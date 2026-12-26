@@ -8,9 +8,8 @@ import (
 	"time"
 )
 
-// The uptime of every visor, from the transport discovery's uptime data,
-// as multi-visor-uptime.component.ts draws it: one bar per visor of hour
-// blocks shaded by how many of the hour's 5 minute slots were up.
+// Uptime of every visor from TPD, as multi-visor-uptime.component.ts draws it, one bar per
+// visor of hour blocks shaded by the number of 5 minute slots up.
 
 // FleetSummary is one visor of /api/network/visor-uptime.
 type FleetSummary struct {
@@ -103,9 +102,8 @@ func blockLevel(b block) string {
 	return "lvl4"
 }
 
-// FleetUptimeOf lays out the bars. tree is the visor list: its visors are
-// the managed ones, and unless all is set only they are shown, each
-// sub-hypervisor's visors under its row.
+// FleetUptimeOf lays out the bars. Unless all is set, only the managed visors in tree are
+// shown, each sub-hypervisor's visors under its row.
 func FleetUptimeOf(sums []FleetSummary, tree []Node, all bool, days int, now time.Time) FleetUptime {
 	managed := map[string]bool{}
 	for _, n := range TreeOrder(tree) {
@@ -329,9 +327,8 @@ func VersionHistoryOf(sums []FleetSummary) VersionHistory {
 	return h
 }
 
-// fleetTreeRows orders the bars best window first, each sub-hypervisor's
-// visors right after its bar. The visors of a sub-hypervisor without a bar
-// of its own stand alone.
+// fleetTreeRows orders bars best window first, each sub-hypervisor's visors after it. Visors
+// of a sub-hypervisor without a bar stand alone.
 func fleetTreeRows(tree []Node, byPK map[string]FleetRow, others []FleetRow) []FleetRow {
 	type group struct {
 		head FleetRow

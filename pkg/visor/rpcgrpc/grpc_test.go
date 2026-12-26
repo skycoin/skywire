@@ -1,14 +1,5 @@
-// Package rpcgrpc — pkg/visor/rpcgrpc/grpc_test.go: end-to-end coverage
-// of the PingService client + server pair. Each test stands up a real
-// gRPC server on a loopback listener backed by a configurable fakeVisor,
-// connects a PingClient to it, and drives one RPC. This exercises the
-// hand-written client/server handlers AND the generated proto
-// marshaling on both sides of the wire — the bulk of the package.
-//
-// The fakeVisor implements the full VisorAPI with working defaults so a
-// test only overrides the behavior it cares about. Streaming RPCs that
-// loop until the client disconnects are driven from a goroutine and torn
-// down by canceling the call context.
+// End-to-end tests of PingService over a real loopback gRPC server with a fakeVisor, whose
+// defaults each test overrides as needed.
 package rpcgrpc
 
 import (
@@ -643,9 +634,7 @@ func TestStreamGroupMessagesDelivers(t *testing.T) {
 
 // --- StreamRouteGroupMuxInfo -----------------------------------------
 
-// TestStreamRouteGroupMuxInfoDelivers drives the smooth per-leg mux
-// telemetry stream backing 'cli proxy mux plot' (default mode) and
-// verifies each sample carries the fakeVisor's route-group legs.
+// TestStreamRouteGroupMuxInfoDelivers verifies each sample carries the route-group legs.
 func TestStreamRouteGroupMuxInfoDelivers(t *testing.T) {
 	fv := newFakeVisor()
 	fv.routeGroupMuxInfo = func(app string) ([]RouteGroupMuxInfoData, error) {
@@ -701,9 +690,8 @@ func TestStreamRouteGroupMuxInfoDelivers(t *testing.T) {
 	}
 }
 
-// TestStreamRouteGroupMuxInfoEmpty verifies an absent route group is NOT
-// a stream error — the handler emits an empty sample and keeps going so
-// the plot renders an empty frame until the app dials.
+// TestStreamRouteGroupMuxInfoEmpty verifies an absent route group sends an empty sample, not
+// an error.
 func TestStreamRouteGroupMuxInfoEmpty(t *testing.T) {
 	client, cleanup := newTestServer(t, newFakeVisor()) // default returns nil, nil
 	defer cleanup()
@@ -723,9 +711,8 @@ func TestStreamRouteGroupMuxInfoEmpty(t *testing.T) {
 	}
 }
 
-// TestStreamGroupMessagesLaggingClock checks that a live message is sent
-// whatever its timestamp, since TS is the sender's clock, and that a message
-// both replayed and on the live channel goes out once.
+// TestStreamGroupMessagesLaggingClock checks that live messages are sent whatever the
+// sender's timestamp and that replayed ones are not repeated.
 func TestStreamGroupMessagesLaggingClock(t *testing.T) {
 	groupCh := make(chan GroupMessageData, 8)
 	fv := newFakeVisor()

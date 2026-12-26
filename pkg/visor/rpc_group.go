@@ -1,7 +1,6 @@
 // Package visor pkg/visor/rpc_group.go c3-vis-core
 //
-// RPC adapter for the chat-group feed manager. Thin wrappers over
-// the Visor methods in group.go. Mirrors rpc_pairing.go shape.
+// RPC adapter for the chat group methods in group.go.
 package visor
 
 import (
@@ -486,11 +485,8 @@ func (r *RPC) GroupLeave(id *string, _ *struct{}) (err error) {
 	return r.visor.GroupLeave(*id)
 }
 
-// GroupHistory returns persisted group messages for a given group.
-// Returns ErrGroupHistoryDisabled when persistence is off, which
-// Skychat.GroupHistoryDB "off" does. Unlike
-// GroupPoll (which drains the in-memory ring), this RPC reads from
-// disk and survives visor restarts.
+// GroupHistory returns group messages from disk, surviving restarts. It returns
+// ErrGroupHistoryDisabled when Skychat.GroupHistoryDB is "off".
 func (r *RPC) GroupHistory(req *visorapi.GroupHistoryRequest, out *[]visorapi.GroupMessage) (err error) {
 	defer rpcutil.LogCall(r.log, "GroupHistory", req)(out, &err)
 	if req == nil {
@@ -504,10 +500,8 @@ func (r *RPC) GroupHistory(req *visorapi.GroupHistoryRequest, out *[]visorapi.Gr
 	return nil
 }
 
-// GroupHistoryPage is GroupHistory with a backward cursor — up to Limit
-// messages strictly older than Before, newest last. A zero Before asks for
-// the newest page, so the first request and every "older, please" request
-// have the same shape.
+// GroupHistoryPage returns up to Limit messages older than Before, newest last. A zero
+// Before asks for the newest page.
 func (r *RPC) GroupHistoryPage(req *visorapi.GroupHistoryPageArgs, out *[]visorapi.GroupMessage) (err error) {
 	defer rpcutil.LogCall(r.log, "GroupHistoryPage", req)(out, &err)
 	if req == nil {
@@ -533,19 +527,10 @@ func (r *RPC) GroupHistoryGroups(_ *struct{}, out *[]string) (err error) {
 	return nil
 }
 
-// GroupFileKey returns the per-file keys that seal and open one group
-// attachment. The group key itself is not part of the response — see
-// Visor.GroupFileKey.
-//
-// On the exposure: anyone who can reach this RPC can already call
-// GroupPoll, which hands back decrypted message bodies, so a per-file
-// attachment key grants strictly less than what the same caller has. What
-// the scoping does buy is that the answer cannot be replayed against any
-// OTHER file, or against the group's message history.
+// GroupFileKey returns the keys for one group attachment, never the group key. They open no
+// other file or message.
 func (r *RPC) GroupFileKey(req *visorapi.GroupFileKeyArgs, out *visorapi.GroupFileKeyResult) (err error) {
-	// Deliberately NOT logged through rpcutil.LogCall's result path: the
-	// response carries key material, and an RPC log line is the one place
-	// it would come to rest in plaintext.
+	// Not logged with the result, since the response carries key material.
 	if req == nil {
 		return fmt.Errorf("nil request")
 	}

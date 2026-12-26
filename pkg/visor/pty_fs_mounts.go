@@ -1,8 +1,6 @@
 // Package visor pkg/visor/pty_fs_mounts.go c3-vis-core
-//
-// Keeps every entry of pty_fs_mounts mounted. Each mount runs in the
-// background and is retried with backoff while its peer is unreachable, so
-// boot never waits on one. Editing the list starts and stops mounts live.
+// Keeps every pty_fs_mounts entry mounted in the background with backoff, so boot never
+// waits. Editing the list applies live.
 package visor
 
 import (
@@ -129,10 +127,8 @@ func ptyFsMountsValidate(mounts []visorconfig.PtyFsMount) error {
 	return nil
 }
 
-// ptyFsMountsDirResolve makes each relative dir absolute against the visor's
-// working directory, as the CLI does with its own. A bare name from the
-// hypervisor UI is resolved here, on the visor that mounts it. On Android the
-// dir only names the mount in the Files app, by its last element.
+// ptyFsMountsDirResolve makes relative dirs absolute against the visor's working dir.
+// On Android only the last element is used, as the mount name.
 func ptyFsMountsDirResolve(mounts []visorconfig.PtyFsMount) error {
 	for i := range mounts {
 		if mounts[i].Dir == "" || filepath.IsAbs(mounts[i].Dir) {

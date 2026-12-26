@@ -19,10 +19,8 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
 
-// offlineHypervisorConfig loads a visor config with a hypervisor whose
-// deployment services are on a key no dmsg server knows, and whose local
-// listeners use free ports and a temp dir. It cannot reach the network or
-// collide with a visor running on this machine. loads counts the calls.
+// offlineHypervisorConfig loads a hypervisor config that cannot reach the network or collide
+// with a local visor. loads counts the calls.
 func offlineHypervisorConfig(t *testing.T, loads *atomic.Int32) func() (*visorconfig.V1, error) {
 	t.Helper()
 	dir := t.TempDir()
@@ -75,10 +73,8 @@ func offlineHypervisorConfig(t *testing.T, loads *atomic.Int32) func() (*visorco
 	}
 }
 
-// TestRunReloadStartsNextVisor sends Reload to a visor that run started and
-// checks that run closes it and starts the next visor with a freshly loaded
-// config, in the same call. Without dmsg the visor stays in startup, which is
-// also when an early Reload has to work.
+// TestRunReloadStartsNextVisor checks that Reload makes run close the visor and start the
+// next with a fresh config. Without dmsg it is still in startup, which must work too.
 func TestRunReloadStartsNextVisor(t *testing.T) {
 	if testing.Short() {
 		t.Skip("starts a visor")

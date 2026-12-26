@@ -1,21 +1,6 @@
 // Package visor pkg/visor/hypervisor_handlers_tpd.go c3-vis-core
-//
-// Network-wide transport metrics proxy for the hvui's Transports
-// home tab. Three fetch strategies are tried in order:
-//
-//  1. CXO subscriber (instant when fresh) — the visor maintains a
-//     long-lived TreeStore subscriber to TPD's metrics-aggregate
-//     publisher (see api_tpd_metrics_subscriber.go). When the
-//     publisher has pushed a Root for the requested day window the
-//     subscriber's local cache returns it immediately, no DMSG
-//     round-trip per hvui open.
-//  2. DMSG-HTTP — bypass the CXO path and ask TPD for /metrics over
-//     dmsghttp through the visor's existing DmsgHTTP RPC.
-//  3. Plain HTTP fallback — last resort when DMSG isn't ready /
-//     TPD doesn't publish a DMSG address.
-//
-// The first strategy that returns 2xx wins; later strategies aren't
-// tried unless the earlier one explicitly missed.
+// Network-wide transport metrics proxy for the Transports tab, trying the CXO subscriber,
+// DMSG-HTTP and plain HTTP.
 package visor
 
 import (
@@ -38,11 +23,8 @@ func (hv *Hypervisor) getNetworkTransports() http.HandlerFunc {
 			return
 		}
 
-		// Reducing 180k records takes a moment, and FetchTransportMetricsCXO
-		// waits out the feed's first sync on a cold cache. Both happen before a
-		// byte goes out, which the server's 10s WriteTimeout would cut short —
-		// slow aggregating endpoints set their own deadline. See
-		// hypervisor_handlers_visors.go for the same pattern.
+		// Reducing and the first CXO sync can exceed the 10s WriteTimeout before any byte is
+		// sent, so set a longer deadline.
 		if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(120 * time.Second)); err != nil {
 			hv.log(r).WithError(err).Debug("network transports: could not extend write deadline")
 		}
@@ -68,16 +50,8 @@ func (hv *Hypervisor) getNetworkTransports() http.HandlerFunc {
 
 		log := hv.visor.MasterLogger().PackageLogger("tpd_proxy")
 
-		// CXO is the only path. The visor holds a long-lived subscriber to
-		// TPD's metrics publisher, and FetchTransportMetricsCXO waits out the
-		// feed's first sync when the cache is cold, so a miss here means the
-		// feed genuinely has nothing yet — not that another transport might.
-		//
-		// There used to be a dmsg-HTTP fallback. It could not work and made
-		// things worse: this payload is ~60 MB, one request pulls the whole
-		// mesh, and the body came back truncated mid-record after about 30s.
-		// All the fallback bought was another ~50s of waiting before the same
-		// failure, turning a fast "not ready yet" into a two-minute hang.
+		// CXO is the only path. A dmsg-HTTP fallback cannot work, because the ~60 MB body comes
+		// back truncated after a long wait.
 		body, ts, err := hv.visor.FetchTransportMetricsCXO(days)
 		if err != nil || len(body) == 0 {
 			if err != nil {
@@ -114,32 +88,8 @@ func (hv *Hypervisor) getNetworkTransports() http.HandlerFunc {
 	}
 }
 
-// getNetworkVisorUptime proxies TPD's `/uptimes?v=v3` for the
-// network-wide Uptime tab. The TPD aggregates visor heartbeats from
-// the integrated tracker (transports + dmsg discovery check-ins);
-// the v3 response includes a 288-char per-day timeline string per
-// visor — exactly the "exact intervals" shape the operator wants.
-//
-// Three fetch strategies, tried in order:
-//
-//  1. CXO subscriber (instant when fresh) — visor maintains a lazy
-//     long-lived TreeStore subscriber to TPD's uptime publisher
-//     (api_tpd_uptime_subscriber.go). When the publisher has pushed
-//     a Root for the requested day window the subscriber returns
-//     it without a DMSG round-trip per hvui open.
-//  2. DMSG-HTTP fallback when the CXO cache misses.
-//  3. Plain HTTP last resort.
-//
-// Query params:
-//
-//	days=N             — selects which CXO bucket to read (1, 7, 30);
-//	                     defaults to 7. Only the publisher-supported
-//	                     windows hit the cache; everything else falls
-//	                     straight through to the HTTP path.
-//	visors=<pk>;<pk>... — semicolon-separated PK filter; only takes
-//	                     effect on the HTTP/DMSG-HTTP fallback path
-//	                     (the CXO bucket is the full fleet for that
-//	                     window — clients filter on their side).
+// getNetworkVisorUptime proxies TPD's /uptimes?v=v3 via CXO, DMSG-HTTP, then HTTP. days
+// picks the CXO bucket (1, 7, 30), and visors filters only the HTTP fallback.
 func (hv *Hypervisor) getNetworkVisorUptime() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if hv.visor == nil {
@@ -166,10 +116,7 @@ func (hv *Hypervisor) getNetworkVisorUptime() http.HandlerFunc {
 
 		log := hv.visor.MasterLogger().PackageLogger("tpd_uptime_proxy")
 
-		// Step 1: CXO subscriber bucket. Hits whenever TPD has pushed
-		// the requested day window since the visor's first hvui-driven
-		// fetch. The X-Skywire-Uptime-Source header lets the UI know
-		// where the response came from.
+		// Try the CXO bucket first. X-Skywire-Uptime-Source tells the UI the source.
 		if version == "v3" {
 			if body, ts, err := hv.visor.FetchVisorUptimeCXO(days); err == nil && len(body) > 0 {
 				w.Header().Set("Content-Type", "application/json")

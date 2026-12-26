@@ -12,9 +12,8 @@ func (api *API) SetWasmModule(path string) {
 	api.wasmModulePath = path
 }
 
-// wasmModule serves a file of the module set by SetWasmModule, as its bytes:
-// the gzipped module is not given a Content-Encoding, since the caller checks
-// it against the manifest's sha256.
+// wasmModule serves a SetWasmModule file as raw bytes. The gzipped module gets no
+// Content-Encoding, since the caller checks it against the manifest's sha256.
 func (api *API) wasmModule(name string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if api.wasmModulePath == "" {

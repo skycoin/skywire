@@ -59,10 +59,8 @@ var (
 	proxyTray *appTray
 )
 
-// appTray bundles the submenu items for a client app (VPN client or
-// skysocks proxy client) so the status poller, public-server list, and
-// connect/disconnect button can be shared between them instead of being
-// duplicated per app.
+// appTray holds the submenu items of a client app (VPN or skysocks), so both share the
+// status poller, server list and connect button.
 type appTray struct {
 	name    string // launcher app name (skyenv.VPNClientName / SkysocksClientName)
 	svcType string // servicedisc.ServiceType* used to list public servers
@@ -138,12 +136,8 @@ func initUIBtns(vc *visorconfig.V1) {
 	mVPNLink.Disable()
 	mOpenHypervisor.Disable()
 
-	// These two items open browser UIs. Hide them when there is no
-	// hypervisor to link to, or when the tray runs as root (a root
-	// process can't open the desktop user's browser). The RPC-driven
-	// controls — client connect/disconnect, suspend/resume, public
-	// autoconnect — stay available in every mode, so a root/headless
-	// visor still gets the full set of controls, just not the links.
+	// Hide the two browser links without a hypervisor or when running as root, which cannot
+	// open the desktop user's browser. The other controls stay.
 	if hvAddr == "" || isRoot() {
 		mOpenHypervisor.Hide()
 		mVPNLink.Hide()
@@ -173,10 +167,7 @@ func initUIBtns(vc *visorconfig.V1) {
 	}()
 }
 
-// initClientBtns builds the VPN and skysocks-proxy client submenus. Both
-// share the same shape (status line, connect/disconnect button, public
-// server picker) via appTray, so the poller/servers/button logic below is
-// written once and driven for each.
+// initClientBtns builds the VPN and skysocks-proxy client submenus.
 func initClientBtns(conf *visorconfig.V1, httpClient *http.Client, logger *logging.MasterLogger) {
 	rpcLogger := logger.PackageLogger("systray:rpc_client")
 	rpcC = rpcClientSystray(conf, rpcLogger)
@@ -204,9 +195,8 @@ func initClientTray(t *appTray, label, desc string, conf *visorconfig.V1, httpCl
 	go serversBtn(t, rpcC)
 }
 
-// appStatusBtn polls the client app's connection summary and reflects it
-// in the tray's status line + button title. lastStatus: 0=off, 1=alive,
-// 2=connecting, 3=just-requested.
+// appStatusBtn polls the client app's connection summary into the tray.
+// lastStatus is 0 off, 1 alive, 2 connecting, 3 just requested.
 func appStatusBtn(t *appTray, rpcClient visorapi.API) {
 	for {
 		t.mx.Lock()
@@ -287,9 +277,8 @@ func handleAppButton(t *appTray, rpcClient visorapi.API) {
 	}
 }
 
-// initVisorControlBtns adds the visor-level controls: a Suspend/Resume
-// toggle (pause the whole visor without stopping the service — see
-// API.Suspend) and a public-autoconnect checkbox.
+// initVisorControlBtns adds the Suspend/Resume toggle and the public-autoconnect
+// checkbox.
 func initVisorControlBtns(conf *visorconfig.V1) {
 	mSuspend = systray.AddMenuItem("Suspend visor", "Tear down networking but keep the visor process (resume without root)")
 	mAutoconnect = systray.AddMenuItemCheckbox("Public autoconnect", "Automatically connect to public visors", conf.Transport != nil && conf.Transport.PublicAutoconnect)

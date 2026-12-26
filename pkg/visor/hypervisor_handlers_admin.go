@@ -16,20 +16,8 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
-// restart restarts a whole visor through its existing Reload RPC: close the
-// module stack, re-read the config from disk, run it again — the process
-// stays, everything inside it is rebuilt.
-//
-// Fired and not waited on, because Reload cannot answer: it tears down the
-// very RPC transport the call is riding, so the caller's outcome is an EOF
-// whether the restart succeeded or the visor died. `cli visor reload` has
-// always worked this way (goroutine + a fixed pause, then "Visor reloaded").
-// So this route reports 202 — dispatched, not completed — and the caller
-// learns the real outcome the honest way: the visor drops out of
-// /api/visors-summary and comes back.
-//
-// The visor being connected at all is already established before we get
-// here: visorCtx answers 404/503 for a PK this hypervisor cannot reach.
+// restart restarts a visor with the Reload RPC. It returns 202 without waiting, because
+// Reload tears down the RPC transport and cannot answer.
 func (hv *Hypervisor) restart() http.HandlerFunc {
 	return hv.withCtx(hv.visorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
 		api := ctx.API
@@ -54,12 +42,8 @@ type restartResp struct {
 
 func (hv *Hypervisor) getRuntimeLogs() http.HandlerFunc {
 	return hv.withCtx(hv.visorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
-		// Diff-streaming mode: caller passes ?since=N to receive
-		// only entries with log_line > N. Returns the
-		// RuntimeLogsDelta JSON shape ({entries, latest, dropped}).
-		// When ?since is absent, the legacy full-buffer array shape
-		// is returned for back-compat with existing callers (curl,
-		// CLI clients without the cursor wired).
+		// With ?since=N only entries after N are returned as RuntimeLogsDelta. Without it the
+		// full array shape is kept for existing callers.
 		if sinceStr := r.URL.Query().Get("since"); sinceStr != "" {
 			since, parseErr := strconv.ParseInt(sinceStr, 10, 64)
 			if parseErr != nil {
@@ -141,9 +125,8 @@ func (hv *Hypervisor) deleteRewardAddress() http.HandlerFunc {
 	})
 }
 
-// rewardSystemGet fetches path from the reward system over dmsg, the only
-// way it is reached. The dmsg URL may live in either config field (the
-// dmsg-only default stores it in the "http" field).
+// rewardSystemGet fetches path from the reward system over dmsg only. The dmsg URL may be
+// in either config field.
 func (hv *Hypervisor) rewardSystemGet(path string) ([]byte, error) {
 	if hv.visor == nil {
 		return nil, errors.New("no reward system dmsg URL configured")

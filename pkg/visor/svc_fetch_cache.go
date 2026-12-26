@@ -7,16 +7,8 @@ import (
 	"time"
 )
 
-// svcFetchCache holds recent service-discovery replies and lets one fetch at
-// a time run per key. Zero value ready to use.
-//
-// The phone opens its SkyVPN and SkySOCKS screens many times a session and
-// each open asked service discovery over dmsg again: a fresh stream, a Noise
-// handshake and the whole list, ten seconds and more on a slow link, and two
-// screens opening together ran two of them. A reply is served for a minute as
-// it is, and when asking again fails, the last good one is served for an hour
-// instead of an error — every server the user could have picked a minute ago
-// is still a better list than none.
+// svcFetchCache holds recent service-discovery replies and runs one fetch at a time per key,
+// because a fetch over dmsg can take ten seconds or more. The zero value is ready to use.
 type svcFetchCache struct {
 	mu       sync.Mutex
 	entries  map[string]svcFetchEntry
@@ -28,10 +20,8 @@ type svcFetchEntry struct {
 	at   time.Time
 }
 
-// get returns the cached body for key while it is fresh, otherwise runs fetch
-// (one at a time per key; other callers wait for it and take its result) and
-// caches what it returns. When fetch fails and a stale copy is within
-// svcFetchStaleFor, that copy is returned instead of the error.
+// get returns the fresh cached body or runs fetch, one at a time per key with shared result.
+// A failed fetch returns a stale copy, if within svcFetchStaleFor, instead of the error.
 func (c *svcFetchCache) get(ctx context.Context, key string, fetch func() ([]byte, error)) ([]byte, error) {
 	for {
 		c.mu.Lock()

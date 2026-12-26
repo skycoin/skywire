@@ -5,7 +5,6 @@ package visor
 
 import "github.com/skycoin/skywire/pkg/logging"
 
-// applyGCTuning is a no-op off wasm: the OS reclaims a transient heap peak, so
-// the default GOGC needs no platform override. See gctune_js.go for why wasm
-// does. GOGC itself still works everywhere.
+// applyGCTuning does nothing off wasm, since the OS reclaims a transient heap peak.
+// See gctune_js.go.
 func applyGCTuning(*logging.Logger) {}

@@ -21,10 +21,8 @@ type RouteHopDetail struct {
 	TpType string // Transport type (stcpr, sudph, dmsg)
 }
 
-// PingResultCallback is called for each ping result received from the stream.
-// routeHopDetails is only set for the setup message (setup=true) for skywire route pings.
-// dmsgServerPK is only set for DMSG pings and contains the server used for the connection.
-// routeCalcTime is the time spent calculating the route (local route mode only, setup=true).
+// PingResultCallback gets each ping result. routeHopDetails and routeCalcTime come only with
+// setup=true, and dmsgServerPK only for DMSG pings.
 type PingResultCallback func(seq int32, latency time.Duration, setup bool, routeHopDetails []RouteHopDetail, dmsgServerPK string, routeCalcTime time.Duration, err error)
 
 // PingClient provides streaming ping operations via gRPC
@@ -33,10 +31,8 @@ type PingClient struct {
 	client PingServiceClient
 }
 
-// NewPingClient creates a new gRPC ping client
-// NewPingClient creates a new gRPC ping client. It dials through vnet, so in
-// a browser tab the address reaches the in-tab visor, and passthrough keeps
-// gRPC from resolving it over DNS, which a tab does not have.
+// NewPingClient creates a gRPC ping client. It dials through vnet with passthrough so a
+// browser tab, which has no DNS, reaches the in-tab visor.
 func NewPingClient(addr string) (*PingClient, error) {
 	conn, err := grpc.NewClient("passthrough:///"+addr,
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
@@ -62,41 +58,25 @@ func (c *PingClient) Close() error {
 	return c.conn.Close()
 }
 
-// StreamPingTree opens the server-side BFS ping-tree stream. The
-// caller drives the returned stream via Recv() and is responsible
-// for handling the io.EOF terminus + any wire errors. Unlike the
-// other PingClient methods this returns the raw protoc-generated
-// stream type because callers want event-level control (e.g. the
-// 'cli visor ping tree-stream' command emits NDJSON envelopes, the
-// ping tree TUI drives its own update loop).
-// Wrapping in a callback pattern here would force every consumer to
-// re-marshal back to the event type.
+// StreamPingTree opens the BFS ping-tree stream. It returns the raw stream, and the caller
+// drives Recv and handles io.EOF.
 func (c *PingClient) StreamPingTree(ctx context.Context, req *PingTreeRequest) (PingService_StreamPingTreeClient, error) {
 	return c.client.StreamPingTree(ctx, req)
 }
 
-// StreamMuxBandwidth opens the multiplexed-route bandwidth + RTT
-// probe stream. Same event-level-control rationale as
-// StreamPingTree — the CLI consumer drives Recv() and the harness
-// path consumes the raw events.
+// StreamMuxBandwidth opens the mux route bandwidth and RTT probe as a raw stream.
 func (c *PingClient) StreamMuxBandwidth(ctx context.Context, req *MuxBandwidthRequest) (PingService_StreamMuxBandwidthClient, error) {
 	return c.client.StreamMuxBandwidth(ctx, req)
 }
 
-// StreamRouteGroupMuxInfo opens the running-app per-leg mux telemetry
-// stream — the smooth server-streaming replacement for the unary
-// RouteGroupMuxInfo poll that 'cli proxy mux plot' (default mode) rides.
-// Same event-level-control rationale as StreamMuxBandwidth: the CLI
-// consumer drives Recv() and renders each sample as it arrives. Returns
-// the raw generated stream so the caller can distinguish a never-
-// implemented RPC (first Recv errors) and fall back to the unary poll.
+// StreamRouteGroupMuxInfo opens the per-leg mux telemetry stream. If the first Recv errors
+// as unimplemented, the caller can fall back to the unary poll.
 func (c *PingClient) StreamRouteGroupMuxInfo(ctx context.Context, req *StreamRouteGroupMuxInfoRequest) (PingService_StreamRouteGroupMuxInfoClient, error) {
 	return c.client.StreamRouteGroupMuxInfo(ctx, req)
 }
 
-// StreamPing performs pings and calls the callback for each result
-// timeout applies only to the ping phase (after route setup), 0 means no timeout
-// setupTimeout applies to route setup phase, 0 means no timeout
+// StreamPing calls the callback per ping result. timeout covers the ping phase and
+// setupTimeout route setup, and 0 means none.
 func (c *PingClient) StreamPing(ctx context.Context, pk string, tries int32, pcktSize int32, localRoute bool, timeout time.Duration, setupTimeout time.Duration, cb PingResultCallback) error {
 	return c.StreamPingWithTransport(ctx, pk, tries, pcktSize, localRoute, timeout, setupTimeout, "", cb)
 }
@@ -217,9 +197,8 @@ func (c *PingClient) StreamPingWithRoute(ctx context.Context, pk string, tries i
 	}
 }
 
-// StreamDmsgPing performs dmsg pings and calls the callback for each result
-// timeout applies only to the ping phase (after dial), 0 means no timeout
-// dmsgServerPK optionally specifies which DMSG server to dial through (empty string for auto-select)
+// StreamDmsgPing calls the callback per dmsg ping. timeout applies after the dial (0 is
+// none), and an empty dmsgServerPK auto-selects.
 func (c *PingClient) StreamDmsgPing(ctx context.Context, pk string, tries int32, pcktSize int32, timeout time.Duration, dmsgServerPK string, cb PingResultCallback) error {
 	stream, err := c.client.StreamDmsgPing(ctx, &PingRequest{
 		PublicKey:     pk,
@@ -326,10 +305,8 @@ func (c *PingClient) StreamDmsgBandwidthTest(ctx context.Context, pk string, dur
 // SystemStatsCallback is called for each system stats update received from the stream.
 type SystemStatsCallback func(stats *SystemStats)
 
-// StreamSystemStats streams system stats and calls the callback for each update.
-// updateInterval specifies how often to receive updates (default 1s).
-// includeProcesses controls whether to include top processes (more expensive).
-// processLimit limits the number of processes to include (default 10).
+// StreamSystemStats streams stats every updateInterval (default 1s). includeProcesses is
+// costlier, and processLimit defaults to 10.
 func (c *PingClient) StreamSystemStats(ctx context.Context, updateInterval time.Duration, includeProcesses bool, processLimit int32, cb SystemStatsCallback) error {
 	stream, err := c.client.StreamSystemStats(ctx, &SystemStatsRequest{
 		UpdateIntervalNs: updateInterval.Nanoseconds(),
@@ -367,20 +344,12 @@ func (c *PingClient) GetSystemStats(ctx context.Context, includeProcesses bool, 
 // AppLogCallback is called for each log entry received from the stream.
 type AppLogCallback func(entry *AppLogEntry)
 
-// CalcRouteCallback is called once per route received from
-// StreamCalcRoutes. Returning false stops further reception (the
-// underlying gRPC stream is canceled, signaling the server to stop
-// the BFS as well).
+// CalcRouteCallback gets each route from StreamCalcRoutes. Returning false cancels the
+// stream and stops the server's search.
 type CalcRouteCallback func(route *CalcRoute) bool
 
-// StreamCalcRoutes runs a server-side route-finder BFS and invokes cb
-// for each path the server emits. count == 0 means "until exhausted";
-// the streaming wire shape lets the caller dump every route as it
-// arrives without buffering the whole set, which matters when the
-// server's BFS is exploring an unbounded result space.
-//
-// Source PK empty means "use the receiving visor's PK".
-// queueCap caps the server's BFS queue (0 = server default).
+// StreamCalcRoutes calls cb for each path of a server-side BFS. count 0 is until exhausted,
+// empty source PK is the visor's own and queueCap 0 is the default.
 func (c *PingClient) StreamCalcRoutes(
 	ctx context.Context,
 	srcPK, dstPK string,
@@ -414,28 +383,15 @@ func (c *PingClient) StreamCalcRoutes(
 			return fmt.Errorf("stream error: %w", err)
 		}
 		if !cb(route) {
-			// Cancel the stream context so the server-side BFS
-			// stops searching too — saves work on the visor when
-			// the user has seen enough.
+			// Canceling also stops the server-side search.
 			cancel()
 			return nil
 		}
 	}
 }
 
-// StreamAppLogs subscribes to the visor's master logger and calls cb
-// for each entry that matches the filter. Blocks until ctx is canceled
-// or the stream errors. Used by 'proxy start --verbose' (app-name
-// scoped) and 'dmsg curl --verbose' (module-prefix scoped).
-//
-// modules is OR-merged with appName; either or both must be non-empty.
-//
-// If subscribed is non-nil, it is closed once the server confirms the
-// subscription is live (via the Subscribed sentinel entry). Callers
-// should wait on this channel before triggering downstream RPCs whose
-// log output they want to capture, so the first burst of activity
-// isn't lost to the subscription handshake. The sentinel itself is
-// not delivered to cb.
+// StreamAppLogs calls cb for logs matching appName or modules until ctx ends. Wait on
+// subscribed before other RPCs, or their first logs are lost.
 func (c *PingClient) StreamAppLogs(ctx context.Context, appName string, includeRouter bool, minLevel string, modules []string, subscribed chan<- struct{}, cb AppLogCallback) error {
 	stream, err := c.client.StreamAppLogs(ctx, &AppLogStreamRequest{
 		AppName:       appName,
@@ -492,31 +448,11 @@ func (c *PingClient) StreamRemoteSystemStats(ctx context.Context, remotePK strin
 	}
 }
 
-// GroupMessageCallback is invoked for every group message the stream
-// delivers. The Subscribed-sentinel entry is filtered out by
-// StreamGroupMessages — callers only see real messages.
+// GroupMessageCallback gets each group message, never the Subscribed sentinel.
 type GroupMessageCallback func(e *GroupMessageEvent)
 
-// StreamGroupMessages opens a server-streaming subscription to the
-// visor's group inbox. Blocks until ctx is canceled or the stream
-// errors. Replaces the net/rpc GroupPoll loop in 'cli skychat group
-// listen', whose underlying conn was killed every 5 minutes by the
-// per-conn deadline at init_apps.go (the deadline exists to bound
-// unary RPC hang detection; it's the wrong tool for long-lived
-// listen-style RPCs).
-//
-// groupID, when non-empty, scopes the stream to one group (server-side
-// filter). Empty subscribes to every group the visor is in.
-//
-// sinceTimestampNs requests backlog replay of messages with TS
-// strictly greater than the value before live deliveries start. Zero
-// means live-only. (Backlog replay is currently honored on the wire
-// but the server-side implementation may be a no-op pending the
-// snapshotAfter accessor — see the server handler comment.)
-//
-// If subscribed is non-nil, it is closed once the server emits the
-// Subscribed sentinel — the same handshake pattern StreamAppLogs uses.
-// The sentinel itself is filtered and not delivered to cb.
+// StreamGroupMessages streams group messages (all if groupID is empty) until ctx ends.
+// sinceTimestampNs replays backlog, and subscribed closes once live.
 func (c *PingClient) StreamGroupMessages(ctx context.Context, groupID string, sinceTimestampNs int64, subscribed chan<- struct{}, cb GroupMessageCallback) error {
 	stream, err := c.client.StreamGroupMessages(ctx, &GroupMessagesRequest{
 		GroupId:          groupID,

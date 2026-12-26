@@ -24,13 +24,8 @@ import (
 	"github.com/skycoin/skywire/pkg/wasmhv/execwasm"
 )
 
-// The js/wasm module a visor serves for the desk is not packaged. It is
-// fetched and refreshed only when the desk is opened: the visor asks its
-// source visor over dmsg for the module's manifest, and when the sha256
-// differs it downloads the module, checks it and swaps it in. With no module
-// yet and no source to reach, it installs the latest release's module over
-// HTTPS. Every visor serves its own copy under wasmModuleRoute on its dmsg log
-// server.
+// The desk's js/wasm module is not packaged. Opening the desk fetches or refreshes it from
+// the source visor over dmsg, or first time from the latest release over HTTPS.
 const (
 	wasmModuleRoute           = "/wasm/"
 	wasmModuleCheckEvery      = 5 * time.Minute
@@ -38,9 +33,8 @@ const (
 	wasmModuleFetchTimeout    = 15 * time.Minute
 )
 
-// wasmModuleReleases is where a module is fetched from when there is none and
-// no source to reach, checked against the release's manifest. That never
-// replaces a module, which can be newer than any release.
+// wasmModuleReleases is the fetch source when there is no module or source, checked against
+// the manifest. It never replaces an existing module.
 var wasmModuleReleases = "https://github.com/skycoin/skywire/releases/"
 
 // releaseTag is the version of a binary built from a release tag.
@@ -72,9 +66,8 @@ type wasmModuleRefresher struct {
 	running   chan struct{} // closed when the refresh in progress ends
 }
 
-// wasmModule is the refresher for the module this visor serves, nil for an
-// explicit path, which is a developer's own build. The source visor is where
-// everyone else's copy comes from, and the source itself refreshes from none.
+// wasmModule is the refresher of the served module, nil for an explicit developer path. The
+// source visor itself refreshes from none.
 func (v *Visor) wasmModule() *wasmModuleRefresher {
 	v.wasmModuleOnce.Do(func() {
 		hc := v.conf.Hypervisor
@@ -133,9 +126,8 @@ func wasmModuleSource(hc *visorconfig.HypervisorConfig) (cipher.PubKey, error) {
 	return pk, err
 }
 
-// refresh brings the module up to its source's when it was last checked more
-// than wasmModuleCheckEvery ago, and waits for a refresh already under way.
-// The download outlives ctx, so a desk that gives up does not waste it.
+// refresh updates the module if last checked over wasmModuleCheckEvery ago, waiting for one
+// under way. The download outlives ctx.
 func (m *wasmModuleRefresher) refresh(ctx context.Context) {
 	if m == nil {
 		return

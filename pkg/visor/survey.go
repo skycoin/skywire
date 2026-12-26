@@ -15,9 +15,8 @@ import (
 	visconf "github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
 
-// GenerateSurvey generates the system survey for reward eligibility verification.
-// The survey is only generated if a valid reward address is set.
-// Does not require root — only needs write access to the visor's local path.
+// GenerateSurvey writes the reward eligibility survey, only with a valid reward address.
+// It needs no root, only write access to the local path.
 func GenerateSurvey(v *Visor, log *logging.Logger, routine bool) {
 	for {
 		// Check for valid reward address: prefer config, fall back to reward file
@@ -91,17 +90,13 @@ func GenerateSurvey(v *Visor, log *logging.Logger, routine bool) {
 		survey.ServicesURLs.ServiceDiscoveryDmsg = v.conf.Launcher.ServiceDiscDmsg
 		survey.DmsgServers = v.dmsgC.ConnectedServersPK()
 
-		// Get public IP from a DMSG server. The IP is required: a survey without
-		// it cannot satisfy reward eligibility, so we keep retrying indefinitely
-		// rather than producing a survey without an IP address.
+		// The IP from a dmsg server is required for eligibility, so retry forever rather than make a
+		// survey without it.
 		const (
 			ipLookupAttemptTimeout = 30 * time.Second
 			ipLookupRetryDelay     = 15 * time.Second
-			// One-shot (non-routine) refreshes — e.g. the background goroutine
-			// SetRewardAddress now spawns — give up after a few attempts so they
-			// can't spin forever when dmsg IP lookup is unavailable. The periodic
-			// survey (routine=true) still retries indefinitely and backstops it
-			// once dmsg recovers.
+			// One-shot refreshes give up after a few attempts, and the periodic survey (routine=true)
+			// still retries forever.
 			ipLookupOneShotMaxAttempts = 3
 		)
 		for attempt := 1; ; attempt++ {

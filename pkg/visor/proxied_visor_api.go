@@ -1,20 +1,6 @@
 // Package visor pkg/visor/proxied_visor_api.go c3-vis-core
-//
-// proxiedVisorAPI lets the hypervisor's HTTP layer talk to a visor
-// that isn't directly connected to it — instead reaching it through
-// a sub-hypervisor that is. The hypervisor walks ProxiedVia from
-// HVListVisors output, finds the sub-hypervisor that has the target
-// visor in its own remoteVisors map, and constructs a
-// proxiedVisorAPI that re-routes each VisorAPI method through the
-// sub-hypervisor's HVxxx RPC method (using the target visor's PK
-// as the first arg).
-//
-// The HVxxx surface on the sub-hypervisor's API is partial — only
-// the ~30 most operator-facing methods have counterparts today.
-// Other methods on proxiedVisorAPI return ErrProxyNotSupported via
-// the embedded proxyDefaultAPI's stubs (generated from api.go's
-// API interface). The hvui falls back to its existing offline-row
-// rendering for fields it can't fetch.
+// proxiedVisorAPI reaches a visor through the sub-hypervisor that has it, using its HVxxx
+// RPCs. Methods without one return ErrProxyNotSupported.
 package visor
 
 import (
@@ -33,17 +19,12 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
-// ErrProxyNotSupported is returned by proxiedVisorAPI methods that
-// don't have an HVxxx counterpart on the sub-hypervisor's API. The
-// hypervisor's HTTP layer surfaces this back as a 5xx so the hvui
-// can show "operation not supported for proxied visor" instead of a
-// generic null/empty.
+// ErrProxyNotSupported is returned for methods with no HVxxx counterpart. The HTTP layer
+// sends it as a 5xx so the hvui can say so.
 var ErrProxyNotSupported = errors.New("operation not supported on proxied visor")
 
-// proxiedVisorAPI satisfies the API interface for a visor that is
-// reachable only through a sub-hypervisor (ProxiedVia). Methods with
-// HVxxx counterparts route through the sub-hypervisor's API; the
-// rest fall through to proxyDefaultAPI's ErrProxyNotSupported stubs.
+// proxiedVisorAPI is the API of a visor reachable only through a sub-hypervisor. Methods it
+// does not override fall to proxyDefaultAPI's stubs.
 type proxiedVisorAPI struct {
 	proxyDefaultAPI
 	targetPK cipher.PubKey
@@ -61,9 +42,7 @@ func (p *proxiedVisorAPI) Summary() (*visorapi.Summary, error) {
 }
 
 func (p *proxiedVisorAPI) Overview() (*visorapi.Overview, error) {
-	// HVVisorSummary returns a full Summary which includes Overview.
-	// Re-projecting saves us a second round-trip and matches the
-	// shape /api/visors/{pk} returns for direct visors.
+	// The full Summary includes Overview, which saves a second round-trip.
 	s, err := p.hvAPI.HVVisorSummary(p.targetPK)
 	if err != nil {
 		return nil, err
@@ -250,9 +229,8 @@ func (p *proxiedVisorAPI) Reload() error {
 	return p.hvAPI.HVReload(p.targetPK)
 }
 
-// Suspend/Resume/Suspended are LOCAL-ONLY: a suspended visor drops off
-// dmsg, so it cannot be reached — let alone resumed — over the hypervisor.
-// They must be invoked on the target's own host RPC (CLIAddr).
+// Suspend, Resume and Suspended are local only, since a suspended visor drops off dmsg. Call
+// them on the target's own RPC (CLIAddr).
 func (p *proxiedVisorAPI) Suspend() error {
 	return errors.New("suspend is local-only: a suspended visor drops off dmsg and cannot be reached or resumed via the hypervisor")
 }
@@ -335,16 +313,10 @@ func (p *proxiedVisorAPI) UpdateForwardedPort(fp visorapi.ForwardedPort) error {
 	return p.hvAPI.HVUpdateForwardedPort(p.targetPK, fp)
 }
 
-// decodeRouteHex is a tiny helper for RoutingRules — Summary carries
-// routes as hex-encoded rules; we decode them back into the
-// routing.Rule slice the API method returns. ignored:json keep
-// imports happy for downstream packages that may need it.
+// decodeRouteHex decodes a hex rule from Summary back into a routing.Rule.
 func decodeRouteHex(hexStr string) (routing.Rule, error) {
-	// The internal representation matches what visor.RoutingRules()
-	// returns directly. Sub-hypervisor proxying is informational —
-	// the operator drilling in mostly wants to see the rules, not
-	// re-edit them per-byte. If a future need arises for bit-exact
-	// round-trip, replace this with a hex.DecodeString.
+	// Matches visor.RoutingRules(). The view is informational, so use hex.DecodeString if a bit
+	// exact round-trip is ever needed.
 	if hexStr == "" {
 		return nil, errors.New("empty rule")
 	}
@@ -355,10 +327,7 @@ func decodeRouteHex(hexStr string) (routing.Rule, error) {
 	return rule, nil
 }
 
-// hexDecodeRule turns a hex string back into a routing.Rule. Routing
-// rules are []byte under the hood with parsing helpers that read
-// the byte slice. encoding/hex's DecodeString gives us the bytes;
-// routing.Rule is a type alias for []byte.
+// hexDecodeRule turns a hex string into a routing.Rule, which is a []byte.
 func hexDecodeRule(s string) (routing.Rule, error) {
 	b, err := hexToBytes(s)
 	if err != nil {

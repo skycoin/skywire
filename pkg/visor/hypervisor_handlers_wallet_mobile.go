@@ -1,9 +1,8 @@
 //go:build mobile
 
 // Package visor pkg/visor/hypervisor_handlers_wallet_mobile.go c3-vis-core
-// Mobile build: the browser wallet is desktop-only. Tagging out the real
-// handler file keeps the wallet's TinyGo cipher out of the binary; the phone
-// wallet is native app-side code and adds no Go payload.
+//
+// Mobile build: the browser wallet is left out, so its TinyGo cipher is not in the binary.
 package visor
 
 import (

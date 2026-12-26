@@ -1,7 +1,6 @@
 // Package logserver pkg/visor/logserver/uptime.go c3-vis-core
-// pkg/serviceuptime HTTP handlers. Wires /uptime/* onto the visor's
-// existing logserver router so a CLI client can render the visor's
-// session history without going through the unix-socket RPC.
+//
+// The /uptime/* handlers, so a CLI can read session history without the unix socket RPC.
 package logserver
 
 import (
@@ -10,10 +9,8 @@ import (
 	"github.com/skycoin/skywire/pkg/serviceuptime"
 )
 
-// SetUptimeRecorder wires the recorder into the log server. Safe
-// to call before or after handler registration; the routes nil-check
-// at request time, so a recorder attached after some early traffic
-// still works for subsequent requests.
+// SetUptimeRecorder sets the recorder. It may be called before or after routes are
+// registered, since they nil-check per request.
 func (api *API) SetUptimeRecorder(r *serviceuptime.Recorder) {
 	api.uptimeRecorder = r
 }

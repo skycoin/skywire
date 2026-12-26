@@ -1,9 +1,5 @@
-// Package rpcgrpc — pkg/visor/rpcgrpc/extra_coverage_grpc_test.go:
-// targeted tests for the meaningful production branches the happy-path
-// suite leaves uncovered: the route-finder BFS success path, the
-// ping-tree dmsg + ping-failure result branches, a bandwidth dial
-// failure, and the StreamRemoteSystemStats DMSG-proxy loop (driven
-// against a real second gRPC server reached over an in-memory pipe).
+// Tests of branches the happy-path suite misses, such as the BFS success path, ping-tree
+// failures and the StreamRemoteSystemStats proxy loop.
 package rpcgrpc
 
 import (
@@ -203,10 +199,7 @@ func (dummyAddr) Network() string { return "pipe" }
 func (dummyAddr) String() string  { return "pipe" }
 
 func TestStreamRemoteSystemStatsProxy(t *testing.T) {
-	// Remote visor: a real second PingServer reachable only over an
-	// in-memory pipe. The local visor's DialDmsgRPC returns the client
-	// end of that pipe, so StreamRemoteSystemStats dials a gRPC client
-	// over it and proxies the remote's StreamSystemStats back out.
+	// The remote visor is a second real PingServer reachable only over an in-memory pipe.
 	serverConn, clientConn := net.Pipe()
 
 	lis := &pipeListener{ch: make(chan net.Conn, 1), closed: make(chan struct{})}

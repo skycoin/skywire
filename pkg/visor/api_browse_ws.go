@@ -20,18 +20,8 @@ import (
 	"golang.org/x/net/websocket"
 )
 
-// A page in a real-origin browse frame opens its WebSockets through here:
-// the frame's WebSocket is a stand-in that hands the connection to the desk,
-// which asks this relay to open the real one through the browse proxy. A
-// browser's own WebSocket goes straight to the network from the reader's
-// address — a service worker never sees it.
-//
-// golang.org/x/net/websocket rather than the vendored coder/websocket: under
-// js/wasm coder/websocket is the BROWSER's WebSocket, the very leak this
-// closes. x/net's is pure Go over whatever net.Conn it is handed.
-//
-// Between the relay and the desk, each message is a frame:
-// [type u8][length u32 BE][payload].
+// Relays a browse frame's WebSockets through the browse proxy to hide the reader's address.
+// It uses x/net/websocket, as coder's is the browser's own under js/wasm.
 const (
 	browseWSText   = 1
 	browseWSBinary = 2
@@ -248,9 +238,8 @@ func readBrowseWSFrame(r io.Reader) (byte, []byte, error) {
 	return hdr[0], payload, nil
 }
 
-// serveBrowseWS answers the desk's upgrade: it opens the site's WebSocket
-// first, so a failure is an ordinary HTTP error the desk can report, then
-// takes over the connection and relays.
+// serveBrowseWS opens the site's WebSocket first, so a failure is an HTTP error, then takes
+// over the conn and relays.
 func (v *Visor) serveBrowseWS(w http.ResponseWriter, r *http.Request) {
 	upgrade := r.Header.Get("Upgrade")
 	standard := strings.EqualFold(upgrade, "websocket")
@@ -258,9 +247,8 @@ func (v *Visor) serveBrowseWS(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "expected Upgrade: websocket or "+BrowseWSUpgrade, http.StatusBadRequest)
 		return
 	}
-	// A browser's own WebSocket (the desk the native hypervisor serves) is
-	// not held back by CORS, so only this visor's own page may open one: any
-	// site could otherwise use the visor as its proxy.
+	// CORS does not limit a browser's WebSocket, so require same origin or any site could use
+	// the visor as a proxy.
 	if standard && !sameOriginRequest(r) {
 		http.Error(w, "cross-origin websocket refused", http.StatusForbidden)
 		return
@@ -333,10 +321,8 @@ type browseWSConn struct {
 
 func (c *browseWSConn) Read(p []byte) (int, error) { return c.r.Read(p) }
 
-// relayBrowseWSDirect relays between the site's WebSocket and a desk that
-// opened a WebSocket of its own to this visor. Its first message is
-// {"open":true,"protocol":…} — the browser API cannot read the negotiated
-// subprotocol any other way — and every later one is the site's, as sent.
+// relayBrowseWSDirect relays a desk's own WebSocket to the site's. The first message carries
+// the subprotocol, which the browser API cannot read otherwise.
 func relayBrowseWSDirect(desk, ws *websocket.Conn, protocol string) {
 	var once sync.Once
 	done := func() {

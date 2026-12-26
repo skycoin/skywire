@@ -1,6 +1,5 @@
-// Package visor pkg/visor/cxo_keepalive_healthy_test.go a recent announce is
-// not enough to skip an HTTP keepalive; the service must be subscribed, and
-// the epoch stays put while the subscription stays on one conn.
+// Package visor tests that skipping the HTTP keepalive needs a subscription, not just an
+// announce, and that the epoch holds on one conn.
 package visor
 
 import (

@@ -19,9 +19,8 @@ func dmsgURL(t *testing.T) (string, string) {
 	return fmt.Sprintf("dmsg://%s:80", pk.Hex()), pk.Hex()
 }
 
-// TestServiceAliasMap asserts the canonical acronyms map to the configured
-// service PKs, that the *Dmsg field is preferred, and that plain-HTTP / unset
-// services are omitted (not aliased to a zero PK).
+// TestServiceAliasMap checks the aliases, *Dmsg preference and that unset or HTTP-only
+// services are omitted.
 func TestServiceAliasMap(t *testing.T) {
 	tpdURL, tpdPK := dmsgURL(t)
 	arURL, arPK := dmsgURL(t)

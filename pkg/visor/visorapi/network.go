@@ -3,9 +3,8 @@ package visorapi
 
 import "time"
 
-// NetworkState is how the visor sees the network it is on, and how it last
-// reacted to a change of network. It is the network section of StateSnapshot
-// and what `skywire cli visor network show` prints.
+// NetworkState is how the visor sees its network and last reacted to a change, shown by
+// `skywire cli visor network show`.
 type NetworkState struct {
 	// PublicIP and PublicIPv6 are the addresses the visor declares to the
 	// address resolver and service discovery.
@@ -90,9 +89,8 @@ var Modes = []string{ModeNormal, ModeLean, ModeDmsgOnly, ModeOffline}
 // NetworkEvent is what an app reports about the network, the body of POST
 // /api/network and the argument of the NetworkEvent RPC.
 type NetworkEvent struct {
-	// Event is "moved" when the network changed under the visor,
-	// "changed" when only its properties did, "offline" (or "lost") when
-	// the device has no network, and "online" when it has one again.
+	// Event is "moved" (network changed), "changed" (properties only), "offline" or "lost" (no
+	// network), or "online".
 	Event string `json:"event"`
 	// Metered is the system's metered flag, nil when the app cannot tell.
 	Metered *bool `json:"metered,omitempty"`
@@ -105,10 +103,8 @@ type NetworkEvent struct {
 	MeteredText string `json:"-"`
 }
 
-// The connectivity states. A visor starts connecting, is online while it
-// has a live transport, dmsg-only while it has none but holds a dmsg
-// session, and offline once it has had neither for a while or an app
-// reported that the device has no network.
+// States are connecting, online (live transport), dmsg-only (dmsg session only) and offline
+// (neither for a while, or an app reported no network).
 const (
 	ConnConnecting = "connecting"
 	ConnOnline     = "online"

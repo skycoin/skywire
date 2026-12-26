@@ -11,11 +11,7 @@ import (
 	tptypes "github.com/skycoin/skywire/pkg/transport/types"
 )
 
-// TestNormalizePingTreeRequest pins the "0 = default" fallback
-// table. Without these, a zero-valued request would either run
-// forever (zero timeout) or hammer the visor with zero-concurrency
-// (no parallelism) or zero-tries (no measurements). Concrete defaults
-// keep an unconfigured call usable.
+// TestNormalizePingTreeRequest pins the defaults that keep a zero-valued request usable.
 func TestNormalizePingTreeRequest(t *testing.T) {
 	t.Run("zero request falls back to all defaults", func(t *testing.T) {
 		req := &PingTreeRequest{}
@@ -71,9 +67,7 @@ func TestNormalizePingTreeRequest(t *testing.T) {
 	})
 
 	t.Run("negative values fall back to defaults", func(t *testing.T) {
-		// Proto fields are int32 so negative-encoded values are
-		// theoretically possible; treat them as "default" rather than
-		// propagate nonsense into the run loop.
+		// Negative int32 values must mean default.
 		req := &PingTreeRequest{
 			Tries:        -5,
 			PacketSizeKb: -100,
@@ -92,10 +86,7 @@ func TestNormalizePingTreeRequest(t *testing.T) {
 	})
 }
 
-// TestAggregatePingSamples pins the stats math (avg/p50/p99/jitter).
-// Synth's directive specifically calls out jitter as a measurement
-// target, so the formula choice (population stddev) is locked in
-// here against accidental changes.
+// TestAggregatePingSamples pins the stats, with jitter as population stddev.
 func TestAggregatePingSamples(t *testing.T) {
 	t.Run("empty samples yields zeros", func(t *testing.T) {
 		avg, p50, p99, jitter := aggregatePingSamples(nil)
@@ -126,12 +117,7 @@ func TestAggregatePingSamples(t *testing.T) {
 	})
 
 	t.Run("five-sample series exercises percentile + stddev", func(t *testing.T) {
-		// Series: 100, 200, 300, 400, 500
-		// avg = 300
-		// sorted [100,200,300,400,500] → p50 = idx 2 (300), p99 = idx 4 (500)
-		// Population stddev: sqrt(sum((x - mean)^2) / N)
-		//   sum of squares = 40000 + 10000 + 0 + 10000 + 40000 = 100000
-		//   stddev = sqrt(100000 / 5) = sqrt(20000) ≈ 141.42
+		// avg 300, p50 300, p99 500, population stddev sqrt(100000/5) = 141.42.
 		avg, p50, p99, jitter := aggregatePingSamples([]float64{100, 200, 300, 400, 500})
 		if avg != 300 {
 			t.Errorf("avg = %d, want 300", avg)
@@ -159,11 +145,7 @@ func TestAggregatePingSamples(t *testing.T) {
 	})
 }
 
-// TestBuildPingTreeAdjacency pins the adjacency-map structure.
-// Operator-visible behavior: every transport produces TWO edges
-// (one per direction) so BFS can walk in either direction. Self-
-// loops (edge a == edge b) only contribute one edge to avoid
-// double-counting in the BFS frontier.
+// TestBuildPingTreeAdjacency pins two edges per transport, but only one for a self-loop.
 func TestBuildPingTreeAdjacency(t *testing.T) {
 	pk := func(b byte) cipher.PubKey {
 		var p cipher.PubKey
@@ -194,10 +176,7 @@ func TestBuildPingTreeAdjacency(t *testing.T) {
 	}
 }
 
-// TestCandidatesFromAdjacency pins the dedup-by-remote-PK behavior.
-// If a peer is reachable via multiple transports we only emit one
-// candidate (the BFS pings the peer, not the transport — the
-// route-finder chooses transport).
+// TestCandidatesFromAdjacency pins one candidate per peer, whatever the transport count.
 func TestCandidatesFromAdjacency(t *testing.T) {
 	pkLocal := "0323272a60895f56aad82cb767fb5c413807adcf7c9fb0578b1b1c5807c7f29d4c"
 	pkPeer1 := "02f9aa588dffa20b205e1c10bd0236130f080af157044d0eaa35753d2f2fcd6c36"
@@ -231,9 +210,7 @@ func TestCandidatesFromAdjacency(t *testing.T) {
 	}
 }
 
-// TestPingTreeTotalsBumpInFlight pins peak-tracking. Operator can't
-// tune concurrency without knowing what peak was actually hit, so the
-// RunDone.PeakInFlight metric needs to be correct under contention.
+// TestPingTreeTotalsBumpInFlight pins that PeakInFlight is correct under contention.
 func TestPingTreeTotalsBumpInFlight(t *testing.T) {
 	tot := &pingTreeTotals{}
 	tot.bumpInFlight(1)
@@ -253,10 +230,7 @@ func TestPingTreeTotalsBumpInFlight(t *testing.T) {
 	}
 }
 
-// TestTransportLatencyResult pins the numeric conversion + skip
-// table for the use_transport_latency fast path. Tests the pure
-// half of tryTransportLatencyFastPath so a regression doesn't need
-// a VisorAPI mock to catch.
+// TestTransportLatencyResult pins the fast path's conversion and skip cases without mocks.
 func TestTransportLatencyResult(t *testing.T) {
 	cand := pingTreeCandidate{
 		tpID:     uuid.NewString(),
@@ -305,9 +279,7 @@ func TestTransportLatencyResult(t *testing.T) {
 	})
 
 	t.Run("sub-millisecond latency rounds to ns floor", func(t *testing.T) {
-		// 0.5 ms = 500_000 ns. The int64 truncation is intentional;
-		// transport-level smoothing already has sub-ms-grained
-		// values clamped by SmoothedRTT's resolution.
+		// 0.5 ms is 500_000 ns. The int64 truncation is intentional.
 		r, ok := transportLatencyResult(cand, 0.5)
 		if !ok || r == nil {
 			t.Fatalf("expected fast-path hit on 0.5ms")

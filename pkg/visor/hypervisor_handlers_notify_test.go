@@ -1,12 +1,5 @@
-// Package visor — pkg/visor/hypervisor_handlers_notify_test.go: pins the
-// notification SSE endpoint's contract with the host app (the Android
-// foreground service).
-//
-// Two of these are structural rather than behavioral, and both guard traps
-// that are invisible at compile time: the route must resolve OUTSIDE the /api
-// group (whose 30s Timeout would sever a long-lived stream) while
-// leaving the group's own routes intact, and the handler must 503 rather than
-// panic when there is no hub — bare-visor Hypervisors are a normal fixture here.
+// Tests of the notification SSE endpoint. The route must be outside /api, and the handler
+// must return 503 instead of panicking without a hub.
 package visor
 
 import (
@@ -126,13 +119,8 @@ func TestGetNotifyStream_StreamsEventAndEndsOnContextCancel(t *testing.T) {
 	}
 }
 
-// TestNotifyStreamRouting pins the structural decision that the route lives
-// OUTSIDE the /api group. Inside it, httputil.Timeout(httpTimeout) puts a 30s
-// deadline on the whole request and would sever the stream every 30s — invisible
-// in a unit test of the handler alone, and on a live-only feed every event in
-// the reconnect gap is simply lost. It also checks the sibling routes still
-// resolve, since a static /api/notifications edge at the "/" level sits beside
-// the /api subrouter.
+// TestNotifyStreamRouting checks that the route is outside /api, whose 30s timeout would
+// sever the stream, and that sibling routes still resolve.
 func TestNotifyStreamRouting(t *testing.T) {
 	config := visorconfig.HypervisorConfig{
 		DBPath:     filepath.Join(t.TempDir(), "users.db"),
@@ -172,15 +160,8 @@ func TestNotifyStreamRouting(t *testing.T) {
 	})
 }
 
-// TestNotifyStreamPlacementRationale pins the router behavior that dictates where
-// the route is registered: a handler inside a group carrying
-// httputil.Timeout(httpTimeout) sees a request-context deadline, and one
-// registered at the "/" level does not — even when its pattern starts /api.
-//
-// That deadline is fatal to SSE (the response is torn down at httpTimeout, and
-// on a live-only feed every event in the reconnect gap is lost), and it is
-// invisible in a handler-level test. Should someone "tidy" the route into the
-// /api group, this fails and says why.
+// TestNotifyStreamPlacementRationale checks that a grouped handler gets a context
+// deadline and a root-level one does not. That deadline is fatal to SSE.
 func TestNotifyStreamPlacementRationale(t *testing.T) {
 	var insideDeadline, outsideDeadline bool
 

@@ -15,9 +15,8 @@ import (
 // the request names no ttl.
 const DefaultTempLogLevelTTL = 15 * time.Minute
 
-// LogLevelStatus is the visor's log level as /debug/loglevel reports it.
-// Base and Until are set only while a temporary level is in force: Base is
-// the level the visor goes back to at Until.
+// LogLevelStatus is what /debug/loglevel reports. Base and Until are set only during a
+// temporary level, which goes back to Base at Until.
 type LogLevelStatus struct {
 	Level string     `json:"level"`
 	Base  string     `json:"base,omitempty"`
@@ -38,14 +37,8 @@ func (api *API) SetLogLevelController(c LogLevelController) {
 	api.logLevelController = c
 }
 
-// registerLogLevelRoutes mounts /debug/loglevel. It lets a survey-whitelisted
-// key turn on debug logging for one visor while a user reproduces a problem,
-// and then read it with /skywire.log?follow=1, instead of every visor logging
-// at debug all the time:
-//
-//	GET    /debug/loglevel                      current level
-//	POST   /debug/loglevel?level=debug&ttl=15m  set a level until ttl runs out
-//	DELETE /debug/loglevel                      go back to the base level now
+// registerLogLevelRoutes mounts /debug/loglevel, so a survey-whitelisted key can GET, POST
+// (level, ttl) or DELETE a temporary log level on one visor.
 func (api *API) registerLogLevelRoutes(route func(string, http.HandlerFunc)) {
 	route("GET /debug/loglevel", func(w http.ResponseWriter, req *http.Request) {
 		if api.logLevelController == nil {

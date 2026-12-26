@@ -1,13 +1,8 @@
 //go:build !js
 
 // Package visorconfig pkg/visor/visorconfig/args_native.go c3-vis-core
-//
-// encoding/json-using halves of args.go. Build-tag-gated off the
-// WASM path because encoding/json's reflect-based marshaller drags
-// reflect.unsafe_New / mapassign / typedmemmove (which TinyGo's
-// stdlib doesn't ship). The browser-side WASM never (de)serializes
-// V1 apps lists; under js V1.Apps stays as raw appsList values and
-// the type's json methods are absent from the build.
+// The encoding/json halves of args.go, kept off wasm because encoding/json needs reflect
+// helpers TinyGo lacks.
 package visorconfig
 
 import (

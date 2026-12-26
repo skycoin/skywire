@@ -7,14 +7,8 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
-// stubAPI is a complete API that answers ErrProxyNotSupported from every
-// method — enough to tell "the call was forwarded" from "the wrapper answered
-// it itself", which is the only behavior these tests are about.
-//
-// The id field is load-bearing: proxyDefaultAPI is an empty struct, and two
-// pointers to distinct ZERO-SIZE allocations may compare EQUAL in Go. Without
-// a field, "a different visor unregistering" and "the same visor
-// unregistering" would be the same test.
+// stubAPI answers ErrProxyNotSupported from every method. The id field keeps it from being
+// zero-size, since pointers to two zero-size values may compare equal.
 type stubAPI struct {
 	proxyDefaultAPI
 	id int

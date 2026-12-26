@@ -9,11 +9,8 @@ import (
 	types "github.com/skycoin/skywire/pkg/transport/types"
 )
 
-// An automatic transport of a type that just failed to a peer is not tried
-// again at once: every route setup to an unreachable peer used to repeat the
-// whole attempt, each try resolving the peer at the address resolver. The
-// wait starts at autoTpCooldownMin and doubles per failure up to
-// autoTpCooldownMax; a success clears it.
+// A failed automatic transport type is not retried at once. The wait doubles from
+// autoTpCooldownMin to autoTpCooldownMax and success clears it.
 const (
 	autoTpCooldownMin = 2 * time.Minute
 	autoTpCooldownMax = 30 * time.Minute

@@ -1,13 +1,6 @@
 // Package visor pkg/visor/init_pairing.go c3-vis-core
-//
-// Init wiring for the chat-pair feed manager. Mirrors initStats and
-// initCXOUserFeeds: depends on dmsgC, opens its own bbolt store under
-// v.conf.LocalPath/pairing/, and resumes any pairs persisted from a
-// previous run.
-//
-// The pairing module sits intentionally low in the dependency graph
-// — it doesn't need transports, routes, or the launcher — so the
-// only init-ordering constraint is "after dmsgC."
+// Init wiring for the chat pair manager, with its bbolt store under pairing/. It only
+// needs to run after dmsgC.
 package visor
 
 import (
@@ -18,20 +11,15 @@ import (
 	"github.com/skycoin/skywire/pkg/skychat/pairing"
 )
 
-// pairingState holds the visor-side runtime state for chat pairs.
-// Lives on the Visor struct so RPC handlers can reach it; populated
-// by initPairing during module startup.
+// pairingState is the runtime state of chat pairs, populated by initPairing.
 type pairingState struct {
 	store   *pairing.Store
 	manager *pairing.Manager
 	inbox   *pairInbox
 }
 
-// initPairing brings up the per-visor chat-pair feed manager. Best-
-// effort: a failure here logs and disables pairing for this run
-// rather than failing visor startup. Pairing is opt-in (pairs are
-// only created via PairAdd RPC) so a missing manager just yields
-// "no pairs" — no other subsystem depends on it.
+// initPairing starts the chat pair manager. A failure only disables pairing, and nothing
+// else depends on it.
 func initPairing(_ context.Context, v *Visor, log *logging.Logger) error {
 	if v.dmsgC == nil {
 		log.Debug("Pairing: dmsg client absent; manager not started")

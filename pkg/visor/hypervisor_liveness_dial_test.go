@@ -13,9 +13,8 @@ import (
 	"github.com/skycoin/skywire/pkg/transport"
 )
 
-// TestDialWithinLateFailedDialLeavesTypedNilAlone is the crash of 2026-11-25:
-// a skynet call back dial that failed after dialBackTimeout handed dialWithin
-// a typed nil *VStream, and the late close ran Close on it in a bare goroutine.
+// TestDialWithinLateFailedDialLeavesTypedNilAlone checks that a dial failing after the
+// timeout does not call Close on its typed nil *VStream, which crashed.
 func TestDialWithinLateFailedDialLeavesTypedNilAlone(t *testing.T) {
 	release := make(chan struct{})
 	returned := make(chan struct{})

@@ -52,28 +52,20 @@ import (
 
 func initDmsgHTTP(ctx context.Context, v *Visor, _ *logging.Logger) error {
 	var keys cipher.PubKeys
-	// Prefer entries the visor has previously learned from dmsg-discovery
-	// (cached on disk in <local_path>/dmsg_servers.json) over the addresses
-	// in skywire.json — those can be months stale if a server has rotated
-	// IP since the config was generated. The cache is written by the
-	// background refresh loop in initDmsg. ResolvedServers unions the
-	// top-level Servers list with any per-discovery Configs[].Servers,
-	// so multi-deployment configs (each discovery with its own disjoint
-	// server set) are honored.
+	// Prefer cached dmsg server addresses over skywire.json, which can be stale.
+	// ResolvedServers unions the top-level list with each discovery's own.
 	configured := v.conf.Dmsg.ResolvedServers()
 	if v.dmsgServersCache != nil && !v.conf.Dmsg.Primary().ServersOnly {
 		configured = v.dmsgServersCache.MergePreferringCache(configured)
 	}
 	log := v.MasterLogger().PackageLogger("dmsg_http")
-	// --dmsg-server pins the direct dmsg client (dmsgDC) to a single
-	// server. The discovery-driven dmsgC is pinned separately by
-	// dmsg.Client.serve() via the "dmsgServer" context value.
+	// --dmsg-server pins dmsgDC here. dmsgC is pinned by dmsg.Client.serve() through the
+	// "dmsgServer" context value.
 	if v.opts.DmsgServer != "" {
 		var pinned []*dmsgdisc.Entry
 		if v.opts.DmsgServerAddr != "" {
-			// pk@host:port form: synthesize the entry from the flag so
-			// dmsg-http works on a bootstrap visor that has no cached
-			// servers and possibly no working discovery.
+			// For pk@host:port, build the entry from the flag, so a bootstrap visor without cached
+			// servers or discovery still works.
 			var pk cipher.PubKey
 			if err := pk.Set(v.opts.DmsgServer); err != nil {
 				log.WithError(err).WithField("dmsg_server", v.opts.DmsgServer).
@@ -104,14 +96,8 @@ func initDmsgHTTP(ctx context.Context, v *Visor, _ *logging.Logger) error {
 	servers := shuffleServers(configured)
 
 	if len(servers) == 0 {
-		// No configured/cached dmsg servers (a minimal dmsg-only config on
-		// first boot, before dmsg_servers.json is written). Fall back to the
-		// embedded deployment set so v.dClient is NEVER left nil — mirrors
-		// seedDmsgServiceEntries' dmsg.Prod.DmsgServers fallback. A nil
-		// v.dClient nil-derefs getHTTPClient on dmsg:// URLs (crashes visor
-		// startup) AND makes dmsgc.New fall through to a plain-HTTP disc with
-		// no seeded server entries, whose first resolve recurses
-		// resolve->RoundTrip->resolve into a goroutine-stack overflow.
+		// With no servers, use the embedded set so v.dClient is never nil. A nil one crashes
+		// startup or recurses into a stack overflow on the first resolve.
 		servers = shuffleServers(deployment.Prod.ToDiscEntries())
 		if len(servers) == 0 {
 			// Truly nothing embedded (e.g. an empty-keyring build); leaving
@@ -123,10 +109,8 @@ func initDmsgHTTP(ctx context.Context, v *Visor, _ *logging.Logger) error {
 	}
 
 	keys = append(keys, v.conf.PK)
-	// Add deployment service PKs so the direct client can look them up
-	// without querying the HTTP discovery (services run as direct clients
-	// and don't register in discovery). GetAllEntries creates a synthetic
-	// client entry for each PK with all servers as delegated servers.
+	// Deployment services do not register in discovery, so add their PKs with synthetic
+	// entries delegating to all servers.
 	keys = append(keys, v.dmsgServicePKs()...)
 	entries := direct.GetAllEntries(keys, servers)
 	dClient := direct.NewClient(entries, v.MasterLogger().PackageLogger("dmsg_http:direct_client"))
@@ -136,16 +120,8 @@ func initDmsgHTTP(ctx context.Context, v *Visor, _ *logging.Logger) error {
 	v.dClient = dClient
 	v.initLock.Unlock()
 
-	// SINGLE-CLIENT CONVERGENCE: do NOT spin up a separate "direct" dmsg
-	// client (dmsgDC) here. It shared the visor PK with the main dmsgC, and
-	// dmsg servers key sessions by client-PK with newest-session-wins
-	// eviction (#3035), so the two clients evicted each other on every shared
-	// server — a continuous self-eviction storm (server-confirmed ~56
-	// session-deaths/min/server, 100% from visors). initDmsg now builds ONE
-	// dmsgC whose disc is a registering fallback over this dClient (static
-	// direct-first reads + self-registration), and wires v.dmsgHTTP to a
-	// dmsg-HTTP transport over that same client. dClient (set above) carries
-	// the preloaded static entries the single client resolves against.
+	// Do not start a second dmsg client here. Servers keep one session per PK, so two clients
+	// with the visor PK evict each other constantly (#3035).
 	return nil
 }
 
@@ -162,45 +138,23 @@ func shuffleServers(in []*dmsgdisc.Entry) []*dmsgdisc.Entry {
 	return in
 }
 
-/*
-func rotateServers(servers []*dmsgdisc.Entry) {
-	if len(servers) == 0 {
-		return
-	}
-	first := servers[0]
-	copy(servers, servers[1:])
-	servers[len(servers)-1] = first
-}
-*/
-
 func initDmsg(ctx context.Context, v *Visor, log *logging.Logger) (err error) {
 	if v.conf.Dmsg == nil {
 		return fmt.Errorf("cannot initialize dmsg: empty configuration")
 	}
 
-	// Pick the primary deployment for the discovery dial choice. The
-	// top-level Discovery / DiscoveryDmsg mirror Deployments[0] after
-	// UnmarshalJSON, so single-deployment configs work without
-	// changes; multi-deployment configs surface deployments[0] here
-	// and the rest are attached inside dmsgc.New.
+	// The top-level Discovery mirrors Deployments[0]. The other deployments are attached in
+	// dmsgc.New.
 	primary := v.conf.Dmsg.Discovery
 	primaryDmsg := v.conf.Dmsg.DiscoveryDmsg
 
-	// Prefer DMSG-HTTP for discovery if configured (more private, no DNS dependency),
-	// fall back to plain HTTP URL. If HTTP URL is empty (DMSG-only deployment),
-	// DMSG is required — not optional.
+	// The discovery URL is now chosen in dmsgc.New (Discovery || DiscoveryDmsg).
 	_ = primary // discovery URL selection now lives in dmsgc.New (Discovery || DiscoveryDmsg)
 	_ = primaryDmsg
 	dmsgConf := *v.conf.Dmsg
 
-	// Prefer the addresses last learned from dmsg-discovery over the ones
-	// baked into skywire.json. dmsgc.New pre-seeds every configured server
-	// entry into the client's entry cache, and resolveServerEntry answers
-	// from that cache before it ever consults the discovery — so a config
-	// address that has gone stale is dialed for the lifetime of the
-	// process, and a restart re-seeds the same stale address. initDmsgHTTP
-	// already guards its bootstrap list this way; without the same merge
-	// here the two paths disagree and the session path keeps the old IP.
+	// Merge cached addresses here as initDmsgHTTP does, because dmsgc.New pre-seeds them and
+	// a stale config address would be dialed for the whole process.
 	if v.dmsgServersCache != nil && !v.conf.Dmsg.Primary().ServersOnly {
 		dmsgConf.Servers = v.dmsgServersCache.MergePreferringCache(dmsgConf.Servers)
 		if len(dmsgConf.Deployments) > 0 {
@@ -212,12 +166,8 @@ func initDmsg(ctx context.Context, v *Visor, log *logging.Logger) (err error) {
 			dmsgConf.Deployments = deps
 		}
 	}
-	// --dmsg-server pins the client to one server (discovery filter in
-	// dmsg.Client.serve). Force sessions_count=1 so the client doesn't
-	// burn retries trying to open additional sessions when only one
-	// server is reachable. Deep-copy Deployments so the override stays
-	// local to this dmsgConf and doesn't leak into v.conf.Dmsg via the
-	// shared slice header.
+	// A pinned server gets sessions_count=1 to avoid useless retries. Deployments is
+	// deep-copied so the override does not leak into v.conf.Dmsg.
 	if v.opts.DmsgServer != "" {
 		if len(dmsgConf.Deployments) > 0 {
 			deps := make([]dmsgc.Deployment, len(dmsgConf.Deployments))
@@ -230,15 +180,8 @@ func initDmsg(ctx context.Context, v *Visor, log *logging.Logger) (err error) {
 			Info("--dmsg-server set: forcing dmsg.sessions_count=1")
 	}
 
-	// SINGLE-CLIENT CONVERGENCE. One dmsg client with a deferred dmsg-HTTP
-	// transport: build the client with an empty http.Client, then wire its
-	// Transport to MakeHTTPTransport(dmsgC) so discovery lookups AND the
-	// visor's own registration ride this client's own sessions. No request
-	// is issued before Serve, so the empty transport is never used. dmsgc.New
-	// wraps the disc in a registering fallback over v.dClient (preloaded with
-	// servers + dmsg-disc + service entries) so those resolve statically with
-	// no HTTP-over-dmsg round-trip — eliminating the second same-PK client
-	// (dmsgDC) that self-evicted on the dmsg servers.
+	// One dmsg client, with its dmsg-HTTP transport wired after it is built. No request is
+	// made before Serve, and seeded entries resolve from v.dClient.
 	httpC := &http.Client{}
 	directOnly := v.conf.Dmsg != nil && v.conf.Dmsg.DirectOnly
 	dmsgC := dmsgc.New(v.conf.PK, v.conf.SK, v.ebc, &dmsgConf, httpC, v.dClient, directOnly, v.MasterLogger())
@@ -248,10 +191,8 @@ func initDmsg(ctx context.Context, v *Visor, log *logging.Logger) (err error) {
 	// skywire route to that visor's dmsg relay (init_dmsg_relay.go).
 	dmsgC.SetSessionDialer(skynetSessionDialer)
 	dmsgTr := dmsghttp.MakeHTTPTransport(ctx, dmsgC)
-	// A request for this visor's own key (a service it hosts under
-	// embedded_services, its own log server) is served in-process: dmsg does
-	// not loop back. The caller identity is the visor's own key, which its
-	// whitelists always carry.
+	// dmsg does not loop back, so requests for the visor's own key are served in-process as
+	// that key, which its whitelists carry.
 	dmsgTr.SetSelfDialer(v.conf.PK, func(port uint16) (net.Conn, error) {
 		return v.services.SelfDialAs(port, v.conf.PK)
 	})
@@ -270,13 +211,8 @@ func initDmsg(ctx context.Context, v *Visor, log *logging.Logger) (err error) {
 		return nil
 	})
 
-	// Carrier convergence. A session can bootstrap on a less-preferred
-	// carrier — a browser visor's FIRST dials are always wss, because the
-	// embedded server seeds carry no WT cert hashes (they rotate) — and
-	// would otherwise stay there forever. Re-dial toward the preferred
-	// carrier as discovery fills in. Self-gating: a no-op unless the
-	// client's carrier preference lists wt ahead of ws, so native visors
-	// (which don't) pay one cheap check per tick.
+	// A session can bootstrap on a lesser carrier, so re-dial toward the preferred one. It is
+	// a no-op unless wt is preferred over ws.
 	go func() {
 		t := time.NewTicker(30 * time.Second)
 		defer t.Stop()
@@ -300,9 +236,8 @@ func initDmsg(ctx context.Context, v *Visor, log *logging.Logger) (err error) {
 	v.initLock.Unlock()
 	// The other half of the skynet carrier: serve attached peers as a dmsg relay.
 	v.initDmsgRelay(ctx, dmsgC)
-	// ...and the LOCAL half: a standalone process on this host attaching to the
-	// same relay over a unix socket (init_dmsg_relay_local.go). Opt-in; a nil
-	// dmsg.local_relay config binds nothing.
+	// The local relay over a unix socket, see init_dmsg_relay_local.go. It binds nothing
+	// without config.
 	v.initLocalDmsgRelay(ctx, dmsgC)
 	go v.nominateRelayPeers(ctx, dmsgC, log)
 	select {
@@ -311,21 +246,8 @@ func initDmsg(ctx context.Context, v *Visor, log *logging.Logger) (err error) {
 		close(v.dmsgHTTPReady)
 	}
 
-	// Wait for DMSG to connect before returning. All modules that depend on
-	// dmsg will only start after this, ensuring DMSG is ready before any
-	// service tries to use it. Without this, services start dialing over DMSG
-	// before sessions are established, causing unnecessary HTTP fallbacks.
-	//
-	// Two readiness regimes:
-	//   - Unpinned (default): wait up to dmsgInitTimeout and continue
-	//     either way; services fall back to HTTP if dmsg is slow.
-	//   - Pinned (--dmsg-server): there's exactly one server we can
-	//     reach, so a timeout doesn't mean "be patient" — it means
-	//     "give up." Poll the dmsg client's pinned-failure counter
-	//     instead and abort startup once it exceeds the configured
-	//     attempt cap. Each failed pass already costs at least one
-	//     backoff (5s → 60s), so 5 attempts is on the order of
-	//     2–3 minutes before shutdown.
+	// Wait for dmsg so dependents do not fall back to HTTP early. With --dmsg-server, abort
+	// after too many pinned failures instead of continuing.
 	const dmsgInitTimeout = 30 * time.Second
 	switch {
 	case selfOnly || ownFileServerOnly(&dmsgConf):
@@ -372,31 +294,17 @@ func initDmsg(ctx context.Context, v *Visor, log *logging.Logger) (err error) {
 		}
 	}
 
-	// Seed the DMSG client's entry cache with deployment service PKs
-	// FIRST, before swapping in the dmsg-only disc client below. The
-	// dmsg-discovery's own PK is in this list, and the dmsg-only disc
-	// client's dmsg-HTTP transport needs to DialStream to that PK —
-	// without the seed already in place, the moment dmsgC.SetDiscoveryClients
-	// installs it, any background AvailableServers / PutEntry refresh that
-	// dmsgC kicks off recurses (DialStream → cache miss → disc →
-	// dmsg-HTTP → DialStream(dmsgdiscPK) → cache miss → ...) until the
-	// goroutine stack overflows.
+	// Seed service entries before installing the dmsg-only disc client, or dialing the
+	// discovery's PK recurses until the stack overflows.
 	v.seedDmsgServiceEntries(dmsgC, log)
 
-	// No disc upgrade needed here: dmsgc.New already wired dmsgC's disc to a
-	// registering client whose HTTP half rides this single client's own
-	// dmsg-HTTP transport (httpC, set above). The one client both registers
-	// itself over dmsg and resolves seeded static entries direct-first.
+	// dmsgc.New already wired the disc to register over this client's own dmsg-HTTP.
 
-	// Follow the deployment's services config: the conf service's CXO feed
-	// delivers a change as it happens, the hourly dmsg-HTTP refresh is the
-	// fallback.
+	// Follow the services config by CXO feed, with an hourly dmsg-HTTP refresh as fallback.
 	go v.startConfCXOSubscriber(ctx)
 	go v.startConfigRefresh(ctx) //nolint:errcheck,gosec
 
-	// Refresh the on-disk dmsg-servers cache from dmsg-discovery so the next
-	// bootstrap uses live addresses. Rides httpC (the single client's
-	// dmsg-HTTP transport).
+	// Refresh the dmsg-servers cache so the next bootstrap uses live addresses.
 	if v.dmsgServersCache != nil && !v.conf.Dmsg.Primary().ServersOnly {
 		refreshURL := v.conf.Dmsg.Discovery
 		if refreshURL == "" {
@@ -410,42 +318,12 @@ func initDmsg(ctx context.Context, v *Visor, log *logging.Logger) (err error) {
 	return nil
 }
 
-// dmsgServersCacheRefreshInterval is how often the cache is refreshed
-// from dmsg-discovery once dmsgC is up. The cache seeds the next start;
-// live dials resolve servers through discovery, so it can lag. Each
-// refresh opens a fresh dmsg stream, a handshake on dmsg discovery, so
-// keep it rare.
+// dmsgServersCacheRefreshInterval is long, since the cache only seeds the next start and
+// each refresh costs dmsg discovery a handshake.
 const dmsgServersCacheRefreshInterval = 30 * time.Minute
 
-// refreshDmsgServersCacheLoop runs until ctx is canceled, refreshing
-// v.dmsgServersCache from dmsg-discovery's all_servers endpoint at a
-// fixed interval. Empty refreshes (dmsgd unreachable, no entries) are
-// skipped — DmsgServersCache.Replace treats empty input as a no-op so
-// a transient outage doesn't wipe the cache.
-// upgradeDmsgDiscToDmsgOnly swaps each of dmsgC's per-deployment disc.APIClient
-// instances for one that registers + resolves the discovery STRICTLY over dmsg
-// (dmsg-HTTP through primaryDmsgC), with NO plain-HTTP fallback. The
-// dmsg-discovery's PK is extracted from each deployment's `discovery_dmsg` URL;
-// when that's absent the entry is left on the explicit plain-HTTP Discovery URL
-// (a legacy / non-dmsg config with no dmsg-disc PK to dial). A no-op if no
-// deployment yields a non-zero PK, or if primaryDmsgC is nil.
-//
-// The plain-HTTP RUNTIME fallback was removed here (was: dmsgfirst, which tried
-// dmsg first and retried on plain HTTP when the dmsg dial failed). The
-// deployment discovery services are no longer served over clear HTTP, so a
-// fallback on a transient dmsg failure only added a doomed roundtrip + a WARN
-// per refresh. A transient dmsg error now simply lets the caller retry over
-// dmsg on its next periodic discovery refresh / re-registration, which
-// self-heals once sessions realign. (The pk-absent branch above is NOT that
-// fallback: it is the explicit "operator configured no dmsg discovery" path.)
-//
-// primaryDmsgC is the dmsg client used for the dmsg-HTTP transport. It must be
-// the direct.Client-backed dmsgDC, not the main dmsgC — the main dmsgC's own
-// discovery is what we're upgrading here, so using it would recurse on every
-// Entry() lookup. dmsgDC carries the dmsg-disc PK as a synthetic direct.Client
-// entry with all known server PKs as delegated, so its DialStream(dmsg-disc)
-// resolves locally and goes through a session dmsg-disc actually has (it
-// preloads the same server set via direct.StartDmsg in dmsgdisc.go).
+// upgradeDmsgDiscToDmsgOnly makes dmsgC register and resolve discovery over dmsg only.
+// primaryDmsgC must not be dmsgC itself, or every Entry() lookup recurses.
 func upgradeDmsgDiscToDmsgOnly(dmsgC *dmsg.Client, primaryDmsgC *dmsg.Client, conf *dmsgc.DmsgConfig, log *logging.Logger) {
 	if conf == nil || primaryDmsgC == nil {
 		return
@@ -502,40 +380,16 @@ func (v *Visor) refreshDmsgServersCacheLoop(ctx context.Context, discURL string,
 	}
 }
 
-// dmsgServicePKs extracts public keys from dmsg:// URLs in the visor config.
-// Falls back to embedded deployment defaults for each missing field so a
-// minimal config (which is the common case — most operators only override
-// the few fields they need) still seeds every direct-client deployment
-// service. Without these fallbacks all but ConfDmsg dropped to "" silently,
-// so DialStream for e.g. TPD hit the HTTP discovery, found no entry (TPD
-// is direct-client by design), and bailed with "entry not found".
+// dmsgServicePKs returns the service PKs from the config's dmsg:// URLs, using embedded
+// defaults for missing fields so minimal configs still seed every service.
 func (v *Visor) dmsgServicePKs() cipher.PubKeys {
-	// Resolve the deployment service endpoints through the SHARED resolver and
-	// derive the direct-client dmsg service PKs through the SHARED derivation
-	// (pkg/visor/visorcore) — the same both used by the browser wasm-visor — so
-	// the two visors can't drift on the operator-override-else-deployment-default
-	// rule NOR on which services get seeded. The wasm edge appends
-	// svc.RouteSetupNodes on top of this set; the native visor seeds those
-	// separately, so they're intentionally not included here.
+	// Use the visorcore derivation shared with the wasm visor so they cannot drift. Route
+	// setup nodes are seeded separately here.
 	return visorcore.DmsgServicePKs(visorcore.ResolveServices(v.conf))
 }
 
-// seedDmsgServiceEntries injects synthetic client entries for deployment
-// services into v.dmsgC's entry cache. These services run as direct DMSG
-// clients (they don't register in the HTTP discovery), so without seeding
-// the cache DialStream's discovery lookup fails with "entry not found".
-//
-// The synthetic entries list ALL known DMSG server PKs as delegated servers.
-// This lets DialStream try each server the visor is connected to — one of
-// them will be able to forward the stream to the service.
-//
-// Server PK list: prefer the visor config's explicit dmsg.servers list,
-// fall back to the embedded prod set (dmsg.Prod.DmsgServers) when the
-// config has none. Most minimal configs leave dmsg.servers empty and
-// rely on discovery to populate sessions at runtime; before this
-// fallback the seed returned early in that case and the service-PK
-// entries were never installed, so direct-client services like TPD
-// remained unreachable via DialStream until a manual seed.
+// seedDmsgServiceEntries caches synthetic entries for deployment services, delegated to
+// all known servers (embedded set if the config has none).
 func (v *Visor) seedDmsgServiceEntries(dmsgC *dmsg.Client, log *logging.Logger) {
 	var serverPKs []cipher.PubKey
 	for _, srv := range v.conf.Dmsg.Servers {
@@ -589,10 +443,8 @@ func initDmsgCtrl(ctx context.Context, v *Visor, _ *logging.Logger) error {
 	logger.Debug("Initializing DMSG transport client...")
 	v.tpM.InitDmsgClient(ctx, dmsgC)
 
-	// WebRTC signals over dmsg, so its client is started only now that the manager
-	// has the dmsg client. InitClient also starts the dmsg signaling listener, so
-	// the visor ACCEPTS WebRTC dials (e.g. from browser visors). On by default,
-	// like stcpr/sudph — a visor accepts every transport type it can.
+	// WebRTC signals over dmsg, so its client starts only now. InitClient also starts the
+	// listener, so browser visors can dial in.
 	if v.hidesAddress() {
 		// An answer to a WebRTC offer carries this host's addresses.
 		logger.Info("WebRTC transport is not started: this visor hides its address")
@@ -601,9 +453,7 @@ func initDmsgCtrl(ctx context.Context, v *Visor, _ *logging.Logger) error {
 		v.tpM.InitClient(ctx, tptypes.WEBRTC, 0)
 	}
 
-	// dmsgctrl setup — listen for incoming control streams (ping/pong).
-	// Each accepted Control is self-serving (handles ping/pong in its own goroutine).
-	// We drain the channel so the listener doesn't block on a full buffer.
+	// Accept dmsgctrl streams and drain the channel so the listener does not block.
 	cl, err := dmsgC.Listen(skyenv.DmsgCtrlPort)
 	if err != nil {
 		return err
@@ -619,10 +469,7 @@ func initDmsgCtrl(ctx context.Context, v *Visor, _ *logging.Logger) error {
 		}
 	}()
 
-	// Mirror on skynet at the same port. dmsgctrl.ServeListener
-	// accepts any net.Listener, so the appnet listener slots in
-	// directly and the resulting Controls flow through the same
-	// drain goroutine pattern.
+	// Skynet mirror at the same port.
 	goServeSkynetMirror(ctx, v.conf.PK, skyenv.DmsgCtrlPort, "dmsgctrl", logger,
 		func(lis net.Listener) {
 			ch := dmsgctrl.ServeListener(lis, 16)
@@ -653,11 +500,8 @@ func initDmsgHTTPLogServer(ctx context.Context, v *Visor, _ *logging.Logger) err
 		requestLog = v.MasterLogger()
 	}
 
-	// The visor's own PK, hypervisors and the dmsgpty whitelist hold
-	// the full surface: logs, pprof, heap dumps, the log level. The
-	// survey whitelist holds only the node survey — whoever holds one
-	// of those keys cannot read the log or write a heap dump to the
-	// visor (security review of mobile 0.0.16, finding 6).
+	// Own PK, hypervisors and pty whitelist get the full log surface. The survey whitelist
+	// gets only the survey, never logs or heap dumps.
 	fullPKs := []cipher.PubKey{v.conf.PK}
 	if v.conf.Hypervisors != nil {
 		fullPKs = append(fullPKs, v.conf.Hypervisors...)
@@ -700,10 +544,7 @@ func initDmsgHTTPLogServer(ctx context.Context, v *Visor, _ *logging.Logger) err
 	mux.HandleFunc(skychatHypervisorPath, v.skychatHypervisorServe)
 	v.dmsgHTTPMux = mux
 
-	// Register the handler so the sky-forwarding server can dispatch
-	// skynet connections to it directly (no localhost TCP bounce). Uses
-	// the SAME mux as the DMSG HTTP server — a request arriving via
-	// skynet is served identically to one arriving via DMSG.
+	// Register the same mux for skynet, so both serve identically without a TCP bounce.
 	v.services.Register(visorconfig.DmsgHTTPPort, "log_server", HTTPHandler(mux, logger))
 	logger.WithField("port", visorconfig.DmsgHTTPPort).Info("Registered log server in service registry")
 
@@ -717,15 +558,8 @@ func initDmsgHTTPLogServer(ctx context.Context, v *Visor, _ *logging.Logger) err
 	// links to authenticated callers on the landing page.
 	lsAPI.SetRelatedNodesProvider(v)
 
-	// Mount the dmsgpty web terminal at /pty, gated by the same
-	// whitelist the dmsgpty Host enforces on direct connections —
-	// configured Dmsgpty.Whitelist + Hypervisors + the visor's own
-	// PK (a hypervisor running locally can reach itself). The
-	// dialer prefers the local CLI socket when it's set up; that
-	// avoids a self-loop through dmsg for a request that's already
-	// in-process. When no CLI socket is configured we fall back to
-	// dialing our own dmsg client at DmsgPtyPort, which works the
-	// same way the hypervisor's per-PK ptyUI does for remote visors.
+	// Serve the pty web terminal at /pty with the dmsgpty whitelist. It dials the local CLI
+	// socket if set, else its own dmsg client.
 	if v.conf.Pty != nil {
 		var ptyDialer pty.UIDialer
 		if v.conf.Pty.CLINet != "" {
@@ -786,10 +620,7 @@ func initDmsgHTTPLogServer(ctx context.Context, v *Visor, _ *logging.Logger) err
 		}
 	})
 
-	// Skynet mirror of the HTTP log server at the same port. Same
-	// http.Server (and therefore same handler, timeouts, and graceful
-	// shutdown) — only the listener differs. Operators dialing the
-	// log server over skynet hit the identical surface as dmsg.
+	// Skynet mirror of the HTTP log server, with the same http.Server.
 	goServeSkynetMirror(ctx, v.conf.PK, visorconfig.DmsgHTTPPort, "dmsg_http", logger,
 		func(skyLis net.Listener) {
 			if err := srv.Serve(skyLis); err != nil &&
@@ -811,12 +642,8 @@ func initDmsgHTTPLogServer(ctx context.Context, v *Visor, _ *logging.Logger) err
 		return nil
 	})
 
-	// Also serve on localhost, without a whitelist, for local tools.
-	// LocalDisabled turns the listener off entirely: every app on the
-	// phone can reach loopback ports, and this listener answers
-	// without a password (security review of mobile 0.0.16, finding
-	// 4). When LocalAddr is configured, use that; otherwise auto-bind
-	// on :0 (OS-assigned port).
+	// The localhost listener has no whitelist or password, so LocalDisabled turns it off.
+	// Without LocalAddr it binds :0.
 	localAddr := ""
 	if v.conf.LogServer != nil && !v.conf.LogServer.LocalDisabled {
 		localAddr = v.conf.LogServer.LocalAddr
@@ -846,11 +673,8 @@ func initDmsgHTTPLogServer(ctx context.Context, v *Visor, _ *logging.Logger) err
 			boundAddr := localLis.Addr().String()
 			logger.WithField("bound_addr", boundAddr).Info("Localhost log server bound")
 
-			// Not registered for skynet forwarding. This API has no
-			// whitelist, so forwarding its port handed /skywire.log,
-			// /node-info and /debug/pprof to any peer that found it.
-			// .skynet URLs reach the log server on port 80 through the
-			// service registry, behind the whitelist.
+			// Do not register this for skynet forwarding. It has no whitelist and would expose logs
+			// and pprof to any peer.
 
 			localSrv := &http.Server{
 				ErrorLog:          logging.NewStdLogger(logger),
@@ -931,13 +755,8 @@ func initDmsgpty(ctx context.Context, v *Visor, log *logging.Logger) error {
 		}
 	}
 
-	// Use the visor's shared peer whitelist as the dmsgpty host's
-	// whitelist. It's seeded with the configured pty whitelist +
-	// hypervisors + the visor's own PK, and is the same reference
-	// dmsgscp and the /pty web terminal consult — so a runtime
-	// transitive addition (a connected hypervisor pushing its own
-	// hypervisors via AddPtyWhitelist) reaches all of them at once.
-	// On a phone it is pty.whitelist alone, see newPtyWhitelist.
+	// Use the shared peer whitelist, also used by dmsgscp and /pty, so runtime additions
+	// reach all. On a phone it is pty.whitelist alone.
 	wl := v.ptyWhitelist
 
 	dmsgC := v.dmsgC
@@ -946,19 +765,11 @@ func initDmsgpty(ctx context.Context, v *Visor, log *logging.Logger) error {
 		return err
 	}
 
-	// Route the dmsgpty Host's OUTBOUND proxy dial through the
-	// MultiDialer chain built in init_dmsg_skywire.go. Strategy
-	// order is skywire-first / dmsg-fallback so `cli dmsg pty
-	// start` rides the visor's already-negotiated transports when
-	// a route exists, then falls through to dmsg on miss. Adding
-	// the chain here rather than at NewHost preserves backward
-	// compat for every other NewHost caller (cmd/dmsg/pty-host,
-	// sshd CLI, tests).
+	// Outbound proxy dials try skywire first and then dmsg. It is added here to keep other
+	// NewHost callers unchanged.
 	host := pty.NewHostWithDialer(dmsgC, wl, buildDmsgptyDialer(dmsgC, v.ensureDirectTransport))
-	// Opt-in persistent pty sessions: an interactive shell survives a dropped
-	// stream and a reconnecting client (the web terminal / `cli pty`) reattaches
-	// by id. Default TTL (0 → host default). The GC sweeper is started in the
-	// pty AppFunc where it has a serving-lifetime ctx.
+	// Opt-in persistent pty sessions survive a dropped stream. TTL 0 means the host default,
+	// and the pty AppFunc starts the sweeper.
 	host.SetPersistentSessions(conf.PersistentSessions, 0)
 	// An invalid entry refuses its key everything until it is fixed.
 	host.SftpChildCommandSet(ptySftpChildCommand())
@@ -967,38 +778,18 @@ func initDmsgpty(ctx context.Context, v *Visor, log *logging.Logger) error {
 	if err := host.KeyAccessSet(ptyKeyAccessOf(conf.KeyAccess)); err != nil {
 		log.WithError(err).Error("pty.key_access has an invalid entry; that key is refused.")
 	}
-	// Expose the Host on the visor so the RPC layer can drive Exec
-	// directly (see pkg/visor/rpc_visor.go DmsgPtyExec). Without this
-	// the integrated `skywire cli dmsg pty exec` path is forced
-	// through the host's CLI control socket — a separate listener
-	// with separate permissions from the visor's RPC.
+	// Expose the Host so RPC can call Exec directly (DmsgPtyExec in rpc_visor.go), not via
+	// the CLI socket.
 	v.dmsgPty = host
 
-	// The dmsg + skynet + TCP listeners moved from the init module
-	// into a launcher-managed Internal app (RFC #2775 Phase 3.3).
-	// Register the AppFunc here while we have closure-access to the
-	// constructed Host and the per-mode config. The launcher's
-	// AutoStart pass (see init_apps.go) brings the listeners up
-	// once the launcher is constructed; visor halt tears them down
-	// via procM.Close. RestartPolicy=Always ensures stop just
-	// triggers an auto-restart — operator-initiated `cli visor app
-	// stop pty` doesn't permanently remove the pty surface from a
-	// remote machine (lockout safety).
+	// pty runs as a launcher app (RFC #2775 Phase 3.3). RestartPolicy=Always stops `app stop
+	// pty` from locking an operator out.
 	ptyPort := conf.DmsgPort
 	sshAddr := conf.SshListen
 	launcher.RegisterApp("pty", buildPtyAppFunc(v, host, ptyPort, sshAddr))
 
-	// dmsgscp Host (scp-over-dmsg). On by default — access is gated
-	// by the same whitelist that dmsgpty uses. Operators opt OUT
-	// via Dmsgscp.Disabled. When Dmsgscp.Whitelist is non-empty it
-	// overrides the dmsgpty whitelist; otherwise the dmsgpty
-	// whitelist (already constructed above with hypervisors + own
-	// PK) is reused so trusting a peer for pty also trusts them
-	// for file transfer.
-	//
-	// Listens on BOTH dmsg and the skywire router at the same port.
-	// dmsg covers the bootstrap path; skynet covers steady-state
-	// operation over arbitrary transports.
+	// dmsgscp is on by default over dmsg and skynet. Dmsgscp.Whitelist overrides the dmsgpty
+	// whitelist, which is otherwise reused.
 	scpConf := v.conf.Dmsgscp
 	if scpConf == nil {
 		scpConf = &visorconfig.Dmsgscp{} // all-defaults: enabled, port 23, default rootDir, dmsgpty whitelist
@@ -1020,10 +811,7 @@ func initDmsgpty(ctx context.Context, v *Visor, log *logging.Logger) error {
 		}
 		// scp has one folder and one user for all, so it cannot keep a key's limits.
 		scpWL = v.unlimitedOnly(scpWL)
-		// Share scp's whitelist with VisorCat so cat's listen-mode
-		// auth matches scp's. Runtime mutations via the dmsgpty
-		// whitelist gateway propagate without rebuilding because
-		// memoryWhitelist mutates in place.
+		// Share scp's whitelist with VisorCat. It mutates in place, so runtime changes apply.
 		v.dmsgWL = scpWL
 		rootDir := scpConf.RootDir
 		if rootDir == "" {
@@ -1046,11 +834,7 @@ func initDmsgpty(ctx context.Context, v *Visor, log *logging.Logger) error {
 				runtimeErrors <- fmt.Errorf("dmsgscp listen-and-serve stopped: %w", err)
 			}
 		})
-		// Skynet mirror — same port, same Host. Polls until the
-		// router's skynet networker is registered (initRouter may
-		// run after this), then binds and serves. Same accept loop
-		// as the dmsg side; per-stream whitelist gate is uniform
-		// across both transports.
+		// Skynet mirror, which waits for the router's networker, with the same whitelist.
 		goServeSkynetMirror(serveCtx, v.conf.PK, scpPort, "dmsgscp", v.log,
 			func(skyLis net.Listener) {
 				if err := scpHost.ServeListener(serveCtx, skyLis); err != nil {
@@ -1064,9 +848,7 @@ func initDmsgpty(ctx context.Context, v *Visor, log *logging.Logger) error {
 		})
 		log.WithField("port", scpPort).WithField("root", rootDir).Info("dmsgscp host started (dmsg + skynet).")
 	} else {
-		// scp disabled — VisorCat still needs an auth source. Fall
-		// back to the dmsgpty whitelist (same shared reference the
-		// pty Host + WhitelistGateway mutate).
+		// With scp disabled, VisorCat falls back to the dmsgpty whitelist.
 		v.dmsgWL = wl
 	}
 
@@ -1113,29 +895,16 @@ func initDmsgpty(ctx context.Context, v *Visor, log *logging.Logger) error {
 	return nil
 }
 
-// dmsgOnlyDisc returns a disc.APIClient that registers + resolves the
-// discovery STRICTLY over dmsg, riding the visor's existing dmsg client —
-// no plain-HTTP egress and no second transit client. Replicated from
-// pkg/services/dmsgsrv.newDmsgOnly to avoid pulling that heavy service
-// package (and its import cycle) into pkg/visor. dmsgC must be able to
-// resolve discPK over dmsg.
+// dmsgOnlyDisc returns a disc client over dmsg only. It is copied from dmsgsrv to avoid
+// an import cycle, and dmsgC must be able to resolve discPK.
 func dmsgOnlyDisc(dmsgC *dmsg.Client, discPK cipher.PubKey, log *logging.Logger) dmsgdisc.APIClient {
 	dmsgURL := fmt.Sprintf("http://%s:%d", discPK.Hex(), dmsg.DefaultDmsgHTTPPort)
 	tr := dmsghttp.MakeHTTPTransport(context.Background(), dmsgC)
 	return dmsgdisc.NewHTTP(dmsgURL, &http.Client{Transport: tr}, log)
 }
 
-// initDmsgServer optionally runs a dmsg SERVER in-process under the visor's
-// own PK/SK, reusing the visor's existing dmsg client (v.dmsgC) for discovery
-// instead of standing up a second transit client. Config-gated and default
-// off: it is a no-op unless Dmsg.Server.Enabled is set. The whole point is
-// shared identity + a single dmsg client — so a visor can also be a dmsg
-// server without a redundant transit client. The client-side self-session
-// guard (SkipSelfServer, wired in dmsgc.New) keeps v.dmsgC from dialing this
-// co-resident server while it knows another one to connect through.
-// dmsgWSTLSCacheDirName is where a folded dmsg server keeps its autocert
-// certificate cache when ws_tls_cache_dir is unset: beside the visor config,
-// which is where the standalone server this fold replaced already kept it.
+// dmsgWSTLSCacheDirName is the folded dmsg server's autocert cache beside the config, used
+// when ws_tls_cache_dir is unset.
 const dmsgWSTLSCacheDirName = "dmsg-autocert"
 
 func initDmsgServer(ctx context.Context, v *Visor, log *logging.Logger) error {
@@ -1155,10 +924,7 @@ func initDmsgServer(ctx context.Context, v *Visor, log *logging.Logger) error {
 		return nil
 	}
 
-	// Wait for the visor's dmsg client to be ready — the server's discovery
-	// registration rides its sessions. When this server is the only one, the
-	// client can only become ready through it, so serve first; srv.Serve
-	// retries the registration until the client's session to it exists.
+	// Wait for dmsgC, unless this server is its only one, when the server must serve first.
 	if !v.dmsgSelfOnly {
 		select {
 		case <-ctx.Done():
@@ -1167,9 +933,7 @@ func initDmsgServer(ctx context.Context, v *Visor, log *logging.Logger) error {
 		}
 	}
 
-	// Discovery PK for dmsg-only registration: the visor's dmsg discovery
-	// URL is dmsg://<pk>:port. Without a resolvable discovery PK the server
-	// can't register over dmsg; log and no-op rather than fail visor init.
+	// Registering over dmsg needs the discovery PK, so without it do nothing, not fail.
 	discPK := dmsgboot.PKFromDmsgURL(v.conf.Dmsg.DiscoveryDmsg)
 	if discPK == (cipher.PubKey{}) {
 		discPK = dmsgboot.PKFromDmsgURL(v.conf.Dmsg.Discovery)
@@ -1179,10 +943,8 @@ func initDmsgServer(ctx context.Context, v *Visor, log *logging.Logger) error {
 		return nil
 	}
 
-	// Share the visor's transport TCP port unless the operator pinned this
-	// server to an address of its own. The shared branch comes from the same
-	// cmux that already splits stcpr from WS, so the server needs no port of
-	// its own and nothing new has to be opened on the host or forwarded.
+	// Share the visor's transport TCP port through its cmux, unless the server has its own
+	// address.
 	lis := v.dmsgSharedLis
 	shared := lis != nil
 	localAddr := srvCfg.LocalAddress
@@ -1193,10 +955,7 @@ func initDmsgServer(ctx context.Context, v *Visor, log *logging.Logger) error {
 	}
 
 	srvConf := dmsg.DefaultServerConfig()
-	// Advertise the binary's version, as the standalone service does. Without
-	// it the entry carries disc.currentVersion ("0.0.1") and the server is
-	// indistinguishable in discovery from any other, so there is no way to see
-	// which servers have picked up a fix.
+	// Advertise the binary's version, or discovery shows "0.0.1" and hides who has a fix.
 	srvConf.Version = dmsgsrv.EntryVersion()
 	srv := dmsg.NewServer(v.conf.PK, v.conf.SK, dmsgOnlyDisc(dmsgC, discPK, log), srvConf, dmsgmetrics.NewEmpty())
 	srv.SetLogger(log)
@@ -1228,12 +987,8 @@ func initDmsgServer(ctx context.Context, v *Visor, log *logging.Logger) error {
 		WithField("shared_transport_port", shared).
 		Info("Started in-process dmsg server on the visor key")
 
-	// Serve dmsg-over-QUIC on the transport port's UDP side. The standalone
-	// server bound that port itself; folded into a visor, the port belongs to
-	// the visor's shared QUIC socket, which refused the dmsg ALPN — so every
-	// client's QUIC dial failed at the handshake ("tls: internal error") and
-	// fell back to TCP. Advertised on the public address's host, as the
-	// standalone server does.
+	// Serve dmsg-over-QUIC on the visor's shared QUIC socket, or every client's QUIC dial
+	// fails and falls back to TCP.
 	if shared && v.dmsgFactory != nil {
 		udpAddr, qerr := v.dmsgFactory.SetDmsgQUICServer(srv)
 		switch {
@@ -1245,10 +1000,8 @@ func initDmsgServer(ctx context.Context, v *Visor, log *logging.Logger) error {
 				log.WithField("addr_udp", adv).Info("Serving dmsg over QUIC on the shared transport port")
 			}
 		}
-		// ...and WebTransport, which browsers dial with the certificate hash
-		// pinned, beside the visor's own WT transport on the same socket. The
-		// certificate rotates before browsers stop accepting it, and each new
-		// hash is advertised as it is made.
+		// WebTransport with a pinned certificate hash for browsers, beside the visor's WT on the
+		// same socket. Each new hash is advertised.
 		_, werr := v.dmsgFactory.SetDmsgWTServer(srv, func(wtAddr net.Addr, wtHash, wtNext [32]byte) {
 			adv := dmsgQUICAdvertisedAddr(srvCfg.PublicAddress, wtAddr)
 			if adv == "" {
@@ -1264,17 +1017,8 @@ func initDmsgServer(ctx context.Context, v *Visor, log *logging.Logger) error {
 		}
 	}
 
-	// Restore the WebSocket front. A standalone dmsg server served
-	// dmsg-over-WS on its own main port and advertised
-	// wss://<DNSLabel>.<suffix>/dmsg, which is the ONLY way a browser or wasm
-	// visor can reach it. Folded into a visor the server shares the transport
-	// port, whose HTTP/1 cmux branch belongs to the WS transport — so the WS
-	// front silently disappeared from every folded server, and browser visors
-	// were left with just the hosts that had never been folded.
-	//
-	// The port is unchanged by the fold (transport_port is pinned to the port
-	// the server already used), so the DNS record still points at the right
-	// place — but the TLS front did NOT survive it; see below.
+	// Restore the dmsg-over-WS route, the only way browsers reach the server, which sharing
+	// the transport port removed.
 	if shared && v.dmsgFactory != nil {
 		suffix, fromDeployment := foldedWSSSuffix(srvCfg, v.conf.PK)
 		if suffix != "" {
@@ -1284,15 +1028,8 @@ func initDmsgServer(ctx context.Context, v *Visor, log *logging.Logger) error {
 			log.WithField("ws_url", wssURL).
 				Info("Serving dmsg over WebSocket on the shared transport port")
 
-			// ...and, where the host has no front of its own, the TLS that
-			// makes that URL dialable. Whether one exists differs per host:
-			// some already run Caddy on :443, and on the rest the terminator
-			// was the standalone dmsg-server's OWN autocert listener, which
-			// the fold retired along with the process that owned it. So
-			// restoring the WS route alone left those hosts advertising a wss
-			// front that refuses the connection. ws_tls_address says which
-			// kind of host this is, exactly as it does in a standalone
-			// dmsg-server config; empty keeps the external front.
+			// Hosts without their own TLS front need one here or the wss URL refuses connections.
+			// ws_tls_address turns it on, and empty keeps the external front.
 			if tlsAddr := srvCfg.WSTLSAddress; tlsAddr != "" {
 				cacheDir := srvCfg.WSTLSCacheDir
 				if cacheDir == "" {
@@ -1326,9 +1063,7 @@ func initDmsgServer(ctx context.Context, v *Visor, log *logging.Logger) error {
 		v.dmsgSrvRole.Store(nil)
 		v.dmsgSrv.Store(nil)
 		cerr := srv.Close()
-		// Only a listener this server owns is closed here. The shared branch
-		// belongs to the transport cmux, which stcpr and WS are still serving;
-		// closing it is the transport stage's job.
+		// Close only a listener this server owns. The transport cmux owns the shared branch.
 		if shared {
 			return cerr
 		}
@@ -1381,9 +1116,7 @@ func initDmsgPing(ctx context.Context, v *Visor, log *logging.Logger) error {
 	}
 	go acceptPings(lis, "dmsg")
 
-	// Skynet mirror of the ping responder at the same port. Same
-	// handler, same response wire — clients can ping the visor over
-	// any transport the router can negotiate.
+	// Skynet mirror of the ping responder at the same port.
 	goServeSkynetMirror(ctx, v.conf.PK, skyenv.DmsgPingPort, "dmsg_ping", log,
 		func(skyLis net.Listener) {
 			acceptPings(skyLis, "skynet")
@@ -1559,33 +1292,13 @@ func initDmsgServerLatency(ctx context.Context, v *Visor, log *logging.Logger) e
 	return nil
 }
 
-// buildPtyAppFunc constructs the AppFunc registered as the "pty"
-// Internal app (RFC #2775 Phase 3.3). Captures the constructed
-// pty.Host plus the configured listener parameters from
-// initDmsgpty so the launcher can start / stop the listeners
-// after init has finished. The shape mirrors what initDmsgpty
-// itself used to do before this phase:
-//
-//   - dmsg listener on conf.DmsgPort (primary entry point)
-//   - skynet listener on the same port (routed peers)
-//   - TCP listener on conf.SshListen (operator-opt-in, ssh-style)
-//
-// All three share the pty.Host's mux and whitelist; the host
-// itself is constructed once at init time and re-used across
-// restart cycles.
+// buildPtyAppFunc builds the "pty" app (RFC #2775 Phase 3.3) with dmsg, skynet and
+// optional TCP listeners sharing one pty.Host across restarts.
 func buildPtyAppFunc(v *Visor, host *pty.Host, dmsgPort uint16, sshAddr string) appcommon.AppFunc {
 	return func(ctx context.Context, _ []string) error {
 		log := v.MasterLogger().PackageLogger("app:pty")
 
-		// Complete the in-process IPC handshake the proc manager
-		// is waiting for. Without this the launcher times out on
-		// ProcStartTimeout (5s), marks the proc stopped, and the
-		// app shows up in `cli visor app ls` as stopped even
-		// though the listeners are running. Pty doesn't need the
-		// app-RPC surface for its own work (it talks straight to
-		// pty.Host), but holding the appCl alive keeps the
-		// proc lifecycle reportable as the other internal apps
-		// (skynet, skychat) do.
+		// Complete the IPC handshake, or the launcher times out and shows pty as stopped.
 		appCl := app.NewClient(nil)
 		defer appCl.Close()
 		appCl.SetStatusOrLog(appserver.AppDetailedStatusStarting)
@@ -1608,11 +1321,7 @@ func buildPtyAppFunc(v *Visor, host *pty.Host, dmsgPort uint16, sshAddr string) 
 				}
 			})
 
-			// Parallel skynet listener — accepts pty over the
-			// skywire networker so routed peers can reach the
-			// service without opening a fresh dmsg stream. nil
-			// runtimeErrors channel is OK; the helper's select
-			// has a default case.
+			// Skynet listener so routed peers need no new dmsg stream. A nil runtimeErrors is fine.
 			if closer := startSkywirePtyListener(listenerCtx, host, v.conf.PK, dmsgPort, nil); closer != nil {
 				wg.Go(func() {
 					<-listenerCtx.Done()
@@ -1624,10 +1333,8 @@ func buildPtyAppFunc(v *Visor, host *pty.Host, dmsgPort uint16, sshAddr string) 
 			}
 		}
 
-		// Direct-TCP entry point — operator opt-in via
-		// Dmsgpty.SshListen. XK-noise handshake gates each accept;
-		// the whitelist is shared with the dmsg path. Exposed at
-		// CLI as `skywire cli pty shell` / `skywire cli pty host`.
+		// Opt-in direct TCP entry (Dmsgpty.SshListen), gated by an XK-noise handshake and the
+		// shared whitelist.
 		if sshAddr != "" {
 			wg.Go(func() {
 				if err := host.ListenAndServeTCP(listenerCtx, sshAddr, v.conf.PK, v.conf.SK); err != nil && !errors.Is(err, context.Canceled) {
@@ -1639,9 +1346,7 @@ func buildPtyAppFunc(v *Visor, host *pty.Host, dmsgPort uint16, sshAddr string) 
 
 		appCl.SetStatusOrLog(appserver.AppDetailedStatusRunning)
 
-		// Block until app ctx cancel — either operator-initiated
-		// `cli visor app stop pty` (auto-restart by Always policy)
-		// or visor halt (procM.Close cancels all proc contexts).
+		// Block until the app is stopped or the visor halts.
 		<-ctx.Done()
 		log.Info("Stopping pty listeners.")
 		cancel()
@@ -1651,10 +1356,8 @@ func buildPtyAppFunc(v *Visor, host *pty.Host, dmsgPort uint16, sshAddr string) 
 	}
 }
 
-// initDmsgServerFromFile runs the standalone dmsg-server service from its
-// config file inside the visor process. The service builds its own transit
-// dmsg client under the server's key, so it neither shares nor collides with
-// the visor's client; it is stopped through the close stack.
+// initDmsgServerFromFile runs the standalone dmsg-server service in the visor with its
+// own key and dmsg client, stopped through the close stack.
 func initDmsgServerFromFile(_ context.Context, v *Visor, log *logging.Logger, path string) error {
 	svc := dmsgsrv.New(&dmsgsrv.Config{ConfigPath: path}, log)
 	runCtx, cancel := context.WithCancel(context.Background())
@@ -1672,9 +1375,8 @@ func initDmsgServerFromFile(_ context.Context, v *Visor, log *logging.Logger, pa
 		ConfigPath: path,
 		StartedAt:  time.Now(),
 	}
-	// The service holds the config privately; re-read the file for the public
-	// half of it (key and addresses — never the secret key) so `visor state`
-	// can name the key this server registers under, which is NOT the visor's.
+	// Re-read the file for the public key and addresses, never the secret key, so `visor
+	// state` can show the server's key.
 	if cfg, lerr := dmsgsrv.LoadFile(path); lerr != nil {
 		log.WithError(lerr).Debug("in-process dmsg server: config unreadable for state reporting")
 	} else {
@@ -1705,9 +1407,8 @@ func foldedWSSSuffix(srvCfg *dmsgc.DmsgServerConfig, pk cipher.PubKey) (suffix s
 	return "", false
 }
 
-// dmsgQUICAdvertisedAddr is the QUIC endpoint a folded dmsg server advertises:
-// the public address's host on the shared UDP socket's port. Empty when there
-// is no public host to advertise.
+// dmsgQUICAdvertisedAddr is the public host on the shared UDP port, or empty without a
+// public host.
 func dmsgQUICAdvertisedAddr(publicAddr string, udpAddr net.Addr) string {
 	host, _, err := net.SplitHostPort(publicAddr)
 	if err != nil || host == "" {

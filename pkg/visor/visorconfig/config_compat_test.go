@@ -11,10 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestPtyLegacyKeyAccepted: an operator config.json carrying the
-// pre-rename `"dmsgpty"` key still populates V1.Pty after the
-// rename. Verifies the UnmarshalJSON fallback path in
-// config_compat.go.
+// TestPtyLegacyKeyAccepted checks that the old "dmsgpty" key still fills V1.Pty.
 func TestPtyLegacyKeyAccepted(t *testing.T) {
 	const raw = `{"dmsgpty": {"dmsg_port": 22, "cli_network": "unix", "cli_address": "/tmp/dmsgpty.sock", "whitelist": [], "ssh_listen": ":2022"}}`
 	var v V1
@@ -32,9 +29,7 @@ func TestPtyLegacyKeyAccepted(t *testing.T) {
 	}
 }
 
-// TestPtyCanonicalKeyWins: when both "pty" and "dmsgpty" appear,
-// the canonical "pty" key wins. Defensive — shouldn't happen in
-// practice (operators have one or the other) but pin the behavior.
+// TestPtyCanonicalKeyWins checks that "pty" wins when both keys appear.
 func TestPtyCanonicalKeyWins(t *testing.T) {
 	const raw = `{"pty": {"dmsg_port": 22, "ssh_listen": ":canonical"}, "dmsgpty": {"dmsg_port": 99, "ssh_listen": ":legacy"}}`
 	var v V1
@@ -49,11 +44,8 @@ func TestPtyCanonicalKeyWins(t *testing.T) {
 	}
 }
 
-// TestPtyUnmarshalPreservesPresetCommon: the loader pre-populates
-// V1.Common before calling json.Unmarshal (see ReadRaw in read.go).
-// V1.UnmarshalJSON must NOT wipe Common — visor.run panics on the
-// first conf.MasterLogger() call if it does. Regression test for
-// the "var alias v1Alias" zero-init mistake.
+// TestPtyUnmarshalPreservesPresetCommon checks that UnmarshalJSON keeps the Common set by
+// ReadRaw, or visor.run panics on conf.MasterLogger().
 func TestPtyUnmarshalPreservesPresetCommon(t *testing.T) {
 	sentinel := &Common{Version: "preset-sentinel"}
 	v := V1{Common: sentinel}

@@ -1,32 +1,6 @@
 // Package visor pkg/visor/hypervisor_handlers_voice_audio.go c3-vis-core
-//
-// The two routes that carry a call's AUDIO between the visor and the app that
-// started it, for a visor whose audio device belongs to that app rather than to
-// itself — Android, where nothing else can work (see pkg/skychat/call/bridge.go
-// and voiceAudioBridged in init_voice.go). The ui2 page uses them too, on
-// Android and on a visor whose own device did not open (ui2.js, ?page=1).
-//
-//	POST /skychat/voice/mic      the app's microphone, streamed in
-//	GET  /skychat/voice/speaker  what the calls want played, streamed out
-//
-// Both carry RAW little-endian int16 PCM, mono, at call.SampleRate — no
-// framing, no JSON, no base64. A voice stream is a continuous 96 KB/s in each
-// direction and every wrapper here would be paid 50 times a second for nothing;
-// the format is fixed on both sides at compile time, so there is nothing to
-// negotiate. The one real cost of that choice is that a wrong sample rate is
-// silent corruption rather than an error, which is why the constant is exported
-// for the app to build its capture and playback from.
-//
-// **Long-lived, and deliberately so.** A call is minutes; a request per frame
-// would be 50 round trips a second in each direction. Each stream instead
-// re-arms its own deadline as it goes, exactly as the notification SSE stream
-// does — the server's 5 s read / 10 s write timeouts are single deadlines for a
-// whole request, and clearing them outright would leave a wedged peer parked in
-// a syscall forever holding the device.
-//
-// LOCAL visor only. The bridge is this process's audio device; proxying it to a
-// remote visor would mean shipping someone else's microphone across the mesh
-// through the operator's browser, which is not a thing this route offers.
+// Mic and speaker streams of raw mono int16 PCM at call.SampleRate, local visor only, for
+// apps that own the audio device. A wrong rate is silent corruption.
 package visor
 
 import (
@@ -42,22 +16,16 @@ import (
 	skycall "github.com/skycoin/skywire/pkg/skychat/call"
 )
 
-// voiceAudioIOTimeout bounds ONE read or write on an audio stream before it is
-// re-armed. Generous next to the 20 ms frame cadence — it is a liveness bound,
-// not a pacing one: it exists so a peer that stops reading (a dozing phone, a
-// zero-window receiver) eventually errors out instead of parking the handler.
+// voiceAudioIOTimeout bounds one read or write before it is re-armed, so a stalled peer
+// errors out instead of parking the handler.
 const voiceAudioIOTimeout = 30 * time.Second
 
-// voiceAudioChunkFrames is how many 20 ms frames one write carries. One frame
-// would be 50 writes a second for a 40 ms round trip's worth of latency saved;
-// two keeps the syscall rate sane and is still well inside what a jitter buffer
-// absorbs.
+// voiceAudioChunkFrames is how many 20 ms frames one write carries, to keep the syscall
+// rate low within what a jitter buffer absorbs.
 const voiceAudioChunkFrames = 2
 
-// voiceBridge returns the local visor's host-app audio device, or writes the
-// reason there isn't one and returns nil. The two failure modes are worth
-// keeping apart: a remote visor is a bad request, while a local visor that
-// opens its own device is a working visor this route simply does not apply to.
+// voiceBridge returns the local visor's host-app audio device, or writes why there is
+// none and returns nil.
 func (hv *Hypervisor) voiceBridge(w http.ResponseWriter, r *http.Request, ctx *httpCtx) *skycall.Bridge {
 	if ctx.remote {
 		httputil.WriteJSON(w, r, http.StatusBadRequest,
@@ -79,10 +47,8 @@ func (hv *Hypervisor) voiceBridge(w http.ResponseWriter, r *http.Request, ctx *h
 	return bridge
 }
 
-// postVoiceMic → POST /skychat/voice/mic : the request body is the host app's
-// microphone, streamed as int16 PCM for as long as it wants to hold the call.
-// Returns when the app closes the body or the stream goes quiet past the
-// deadline.
+// postVoiceMic takes the host app's microphone as int16 PCM until the body closes or the
+// stream stalls past the deadline.
 func (hv *Hypervisor) postVoiceMic() http.HandlerFunc {
 	return hv.withCtx(hv.visorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
 		bridge := hv.voiceBridge(w, r, ctx)
@@ -98,10 +64,8 @@ func (hv *Hypervisor) postVoiceMic() http.HandlerFunc {
 		rc := http.NewResponseController(w)
 		buf := make([]byte, skycall.FrameSamples*2*voiceAudioChunkFrames)
 		pcm := make([]int16, len(buf)/2)
-		// A read can split a sample down the middle. The odd byte is carried
-		// to the FRONT of the next read rather than dropped: drop one byte and
-		// every sample after it is assembled from the wrong pair — not an
-		// error anywhere, just noise for the rest of the call.
+		// Carry an odd byte to the next read. Dropping it would misalign every later sample and
+		// turn the call into noise.
 		pending := 0
 
 		for {
@@ -118,9 +82,7 @@ func (hv *Hypervisor) postVoiceMic() http.HandlerFunc {
 				}
 				bridge.Push(pcm[:samples])
 				pending = total % 2
-				// The bounds are guaranteed (an odd total is at least 1, and
-				// total never exceeds len(buf)) but stated so the reader — and
-				// the analyser — can see it without reconstructing the loop.
+				// The bounds always hold and are stated for readers and the analyser.
 				if last := total - 1; pending == 1 && last >= 0 && last < len(buf) {
 					buf[0] = buf[last]
 				}
@@ -139,12 +101,8 @@ func (hv *Hypervisor) postVoiceMic() http.HandlerFunc {
 	})
 }
 
-// getVoiceSpeaker → GET /skychat/voice/speaker : streams what the calls want
-// played, as int16 PCM, paced at the frame rate, until the app disconnects.
-//
-// Silence is sent too, rather than nothing: playback on the other end wants a
-// frame every tick or its own buffer underruns and clicks, and a stream that
-// goes quiet is indistinguishable from one that died.
+// getVoiceSpeaker streams call audio as int16 PCM at the frame rate. Silence is sent too,
+// so playback does not underrun or seem dead.
 func (hv *Hypervisor) getVoiceSpeaker() http.HandlerFunc {
 	return hv.withCtx(hv.visorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
 		bridge := hv.voiceBridge(w, r, ctx)
@@ -198,10 +156,8 @@ func (hv *Hypervisor) getVoiceSpeaker() http.HandlerFunc {
 	})
 }
 
-// voiceAudioHolders keeps one bridged call's audio with one client. Two
-// clients pulling the speaker would each get half the frames and two pushing
-// the mic would interleave. The host app always wins over a browser page,
-// whose speaker stream it ends, and a second page is refused.
+// voiceAudioHolders gives a call's audio to one client. The host app ends a browser page's
+// speaker stream, and a second page is refused.
 type voiceAudioHolders struct {
 	mu   sync.Mutex
 	apps int

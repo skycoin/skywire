@@ -1,9 +1,8 @@
 //go:build mobile
 
 // Package visor pkg/visor/hypervisor_handlers_browse_mobile.go c3-vis-core
-// Mobile build: the in-browser mesh browser and the embedded manager UI are
-// desktop features. The /api/* surface is untouched; "/" serves a one-line
-// identification page so a health-check in a browser shows the build is alive.
+// The mobile build has no mesh browser or manager UI. /api/* is unchanged and "/" serves
+// a one-line page for health checks.
 package visor
 
 import "net/http"
@@ -38,13 +37,9 @@ func (hv *Hypervisor) getUIVersion() http.HandlerFunc {
 // root, so there is nothing to explain about the UI root.
 func (hv *Hypervisor) logUIRoot() {}
 
-// execModule reports no command module: the mobile build embeds none, and the
-// desk is hosted out of one. The single caller in Serve() uses this to decide
-// whether to start the desk listener at all, so "false" is what keeps the desk
-// off the phone.
+// execModule reports no command module, since mobile embeds none. This keeps Serve() from
+// starting the desk listener.
 func (hv *Hypervisor) execModule() (path string, ok bool) { return "", false }
 
-// deskRootHandler passes the handler through unchanged. execModule is always
-// false on mobile, so the desk listener this wraps is never started; the stub
-// exists to keep that one call site compiling.
+// deskRootHandler returns h unchanged. It only keeps the call site compiling on mobile.
 func deskRootHandler(h http.Handler) http.Handler { return h }

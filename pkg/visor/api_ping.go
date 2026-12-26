@@ -53,11 +53,7 @@ func (v *Visor) DialPing(conf visorapi.PingConfig) error {
 	var err error
 	var conn net.Conn
 
-	// Caller-supplied setup timeout — falls back to the legacy 30s
-	// ceiling when conf.SetupTimeout is zero. mux-bw passes its
-	// per-route setup-timeout flag here so multi-hop routes (4+
-	// intermediates) can complete the saveRouteGroupRules retries
-	// that routinely exceed 30s.
+	// conf.SetupTimeout overrides 30s, which long multi-hop routes such as mux-bw's can exceed.
 	setupTimeout := 30 * time.Second
 	if conf.SetupTimeout > 0 {
 		setupTimeout = conf.SetupTimeout
@@ -82,11 +78,8 @@ func (v *Visor) DialPing(conf visorapi.PingConfig) error {
 			// Use specific transport (skips route calculation)
 			conn, err = appnet.PingContextWithTransport(ctx, conf.PK, addr, conf.TransportID)
 		case conf.MinHops > 0:
-			// Constrain the route-finder to multi-hop paths only.
-			// This is what `mux-bw --min-hops N` rides — without
-			// this branch the router would short-circuit to the
-			// direct transport whenever one existed, making the
-			// flag a no-op.
+			// MinHops forces multi-hop routes, or a direct transport would make `mux-bw --min-hops` a
+			// no-op.
 			conn, err = appnet.PingContextWithMinHops(ctx, conf.PK, addr, conf.MinHops)
 		default:
 			conn, err = appnet.PingContext(ctx, conf.PK, addr)
@@ -115,20 +108,8 @@ func (v *Visor) DialPing(conf visorapi.PingConfig) error {
 	return nil
 }
 
-// Ping implements API.
-// Measures round-trip time by sending ping data and waiting for an echo response.
-//
-// The ping.mu lock protects v.ping.conns (a map) and is released
-// before any wire I/O so concurrent Ping/PingOnceWithEcho calls on
-// DIFFERENT PingRouteRefs (the mux-bw N-routes scenario) don't
-// serialize through one global mutex. The contract for callers
-// using the same RouteRef from multiple goroutines remains
-// "serialize externally" — the conn itself is a net.Conn and the
-// ping protocol's size→ack→data→echo handshake assumes a single
-// writer/reader pair per call. StopPing concurrent with this
-// method's wire I/O will close the conn; the resulting Read/Write
-// errors are caller-visible (and surfaced via MuxRouteFailure
-// for mux-bw — see #2756) rather than indefinite-block.
+// Ping implements API, measuring round-trip time. ping.mu is released before wire I/O, so
+// callers sharing a RouteRef must serialize themselves.
 func (v *Visor) Ping(conf visorapi.PingConfig) ([]time.Duration, error) {
 	v.ping.mu.Lock()
 	pingEntry, ok := v.ping.conns[PingRouteRef{PK: conf.PK, Index: conf.RouteIndex}]
@@ -192,11 +173,7 @@ func doPingRoundTrips(conn net.Conn, conf visorapi.PingConfig) ([]time.Duration,
 	return latencies, nil
 }
 
-// PingOnce implements API.
-// Performs a single ping and returns the round-trip time.
-//
-// See Ping for the mutex-scoping rationale — same pattern: hold
-// ping.mu only for the map lookup, do wire I/O without the lock.
+// PingOnce implements API with a single ping, locking as Ping does.
 func (v *Visor) PingOnce(conf visorapi.PingConfig) (time.Duration, error) {
 	v.ping.mu.Lock()
 	pingEntry, ok := v.ping.conns[PingRouteRef{PK: conf.PK, Index: conf.RouteIndex}]
@@ -226,14 +203,8 @@ func (v *Visor) PingOnce(conf visorapi.PingConfig) (time.Duration, error) {
 
 	start := time.Now()
 
-	// Bound the ENTIRE probe round-trip (write size → read ack → write ping
-	// → read echo) with a single connection deadline, cleared on return.
-	// Previously each read armed its own 30s deadline, so a stuck probe
-	// blocked up to 30s — and because muxBwProbeLoop calls this synchronously,
-	// that blocked the mux-bw pump WaitGroup well past its measurement window,
-	// hanging the whole `cli visor ping mux-bw --probe-rtt` run. conf.Timeout
-	// lets the caller (the probe loop) cap this to the remaining ctx so a
-	// probe can never outlive the pump. Mirrors PingOnceWithEcho's model.
+	// One deadline bounds the whole round trip, so a stuck probe cannot outlive the mux-bw pump.
+	// conf.Timeout can shorten it.
 	readTimeout := conf.Timeout
 	if readTimeout <= 0 {
 		readTimeout = 10 * time.Second
@@ -265,29 +236,8 @@ func (v *Visor) PingOnce(conf visorapi.PingConfig) (time.Duration, error) {
 	return time.Since(start), nil
 }
 
-// PingOnceWithEcho performs a single ping with optional full echo.
-// Returns bytes sent, bytes received, latency, and error.
-// If echoFull is true, server echoes full payload (for bandwidth testing).
-//
-// HOT PATH for mux-bw bandwidth measurements. Previously held
-// ping.mu for the entire wire roundtrip (~287ms at 2-hop with
-// 32 KB payloads), which globally serialized all N parallel pump
-// goroutines through one mutex — bytes-aggregate-across-N didn't
-// scale and per-route avg stayed pinned at ~351 kbps even though
-// peak per-call could hit ~1.7 Mbps. After PR #2761, the lock is
-// held only for the conns-map lookup; wire I/O on the chosen
-// conn runs unlocked, letting N pump goroutines on DIFFERENT
-// PingRouteRefs run truly in parallel. See Ping doc comment for
-// the conn-lifecycle contract.
-//
-// The entire call is bounded by a single 10s conn.SetDeadline at
-// entry (cleared on return). Previously each of the 4 wire steps
-// (write size, read ack, write ping, read echo) had its own 30s
-// deadline, so a single stuck step could hang up to 30s — racing
-// the mux-bw pumpCtx's default 30s duration and causing the pump
-// to suppress the resulting MuxRouteFailure event (task #131).
-// 10s gives the pump 3+ failed iterations within its window so a
-// stuck-route error reliably reaches the consumer.
+// PingOnceWithEcho is the mux-bw hot path, so ping.mu covers only the map lookup. The whole
+// call is bounded by one 10s deadline.
 func (v *Visor) PingOnceWithEcho(conf visorapi.PingConfig, echoFull bool) (bytesSent, bytesReceived uint64, latency time.Duration, err error) {
 	v.ping.mu.Lock()
 	pingEntry, ok := v.ping.conns[PingRouteRef{PK: conf.PK, Index: conf.RouteIndex}]
@@ -316,13 +266,8 @@ func (v *Visor) PingOnceWithEcho(conf visorapi.PingConfig, echoFull bool) (bytes
 		return 0, 0, 0, err
 	}
 
-	// Cap the entire call at 10s. With separate per-step 30s
-	// deadlines, a stuck Write could hang the full 30s — racing
-	// the mux-bw pumpCtx (default 30s duration) so that the
-	// pump's `if ctx.Err() == nil` guard suppressed the
-	// MuxRouteFailure event (task #131). Capping at 10s gives the
-	// pump 3+ iterations within its 30s budget to surface a real
-	// error before pumpCtx expires.
+	// Cap the call at 10s, or a stuck write outlasts the 30s mux-bw pump and its failure event
+	// is lost.
 	conn.SetDeadline(time.Now().Add(10 * time.Second)) //nolint:errcheck,gosec
 	defer conn.SetDeadline(time.Time{})                //nolint:errcheck,gosec
 
@@ -366,13 +311,7 @@ func (v *Visor) PingOnceWithEcho(conf visorapi.PingConfig, echoFull bool) (bytes
 	return bytesSent, bytesReceived, time.Since(start), nil
 }
 
-// StopPing implements API.
-//
-// Tears down ALL routes to the given peer (every PingRouteRef whose
-// PK matches). Callers that want to tear down a single route in a
-// mux-set must use StopPingRoute(ref) instead. The legacy semantics
-// (single PK = single connection) are preserved for the common
-// case where no aux routes exist.
+// StopPing implements API, tearing down every route to pk. Use StopPingRoute for one route.
 func (v *Visor) StopPing(pk cipher.PubKey) error {
 	v.ping.mu.Lock()
 	defer v.ping.mu.Unlock()
@@ -392,16 +331,8 @@ func (v *Visor) StopPing(pk cipher.PubKey) error {
 	return firstErr
 }
 
-// StopPingRoute closes a single route in a mux-set without
-// touching the other parallel routes to the same peer. Used by
-// `cli visor ping mux-bw` when one of N parallel routes fails
-// mid-pump and we want to keep the others alive, and by future
-// mux-aware proxies that want to drop one leg of a multi-route
-// session.
-//
-// Returns nil if the ref doesn't match any known conn (idempotent —
-// safe to call from cleanup paths that aren't sure whether the route
-// was ever established).
+// StopPingRoute closes one route of a mux set and leaves the rest. An unknown ref returns
+// nil.
 func (v *Visor) StopPingRoute(ref PingRouteRef) error {
 	v.ping.mu.Lock()
 	defer v.ping.mu.Unlock()
@@ -438,9 +369,8 @@ func (v *Visor) StopAllPings() (int, []string, error) {
 	return count, errs, nil
 }
 
-// GetPingRoute returns the route hops for the primary ping
-// connection to a peer (RouteIndex 0). For aux routes in a mux-set
-// use GetPingRouteAt(ref).
+// GetPingRoute returns the hops of the primary route (RouteIndex 0). Use GetPingRouteAt for
+// others.
 func (v *Visor) GetPingRoute(pk cipher.PubKey) []cipher.PubKey {
 	return v.GetPingRouteAt(PingRoutePrimary(pk))
 }
@@ -456,18 +386,13 @@ func (v *Visor) GetPingRouteAt(ref PingRouteRef) []cipher.PubKey {
 	return nil
 }
 
-// GetPingRouteDetails returns detailed route information for the
-// PRIMARY ping connection to a peer (RouteIndex 0), including
-// transport IDs and types for each hop. For aux routes use
-// GetPingRouteDetailsAt(ref).
+// GetPingRouteDetails returns hop details for the primary route (RouteIndex 0). Use
+// GetPingRouteDetailsAt for others.
 func (v *Visor) GetPingRouteDetails(pk cipher.PubKey) []router.RouteHopInfo {
 	return v.GetPingRouteDetailsAt(PingRoutePrimary(pk))
 }
 
-// GetPingRouteDetailsAt returns detailed route information for a
-// specific ping route. Used by mux-aware callers (mux-bw) to surface
-// the hops of each parallel route — the primary-keyed accessor
-// can't distinguish among them.
+// GetPingRouteDetailsAt returns hop details for one specific route.
 func (v *Visor) GetPingRouteDetailsAt(ref PingRouteRef) []router.RouteHopInfo {
 	v.ping.mu.Lock()
 	defer v.ping.mu.Unlock()

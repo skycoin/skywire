@@ -16,10 +16,8 @@ import (
 	tptypes "github.com/skycoin/skywire/pkg/transport/types"
 )
 
-// handOffHosted serves a skynet port request naming a service this visor runs
-// under the service's own key. The stream goes to that service's listener on
-// the port, so a caller with a transport to this visor needs no dmsg stream.
-// It reports false when msg names this visor itself, which the caller serves.
+// handOffHosted passes a skynet port request for a hosted own-key service to that
+// service's listener. It returns false when msg names this visor itself.
 func handOffHosted(log *logging.Logger, conn net.Conn, v *Visor, msg clientMsg) bool {
 	var pk cipher.PubKey
 	if err := pk.Set(msg.PK); err != nil {
@@ -67,9 +65,8 @@ func handOffHosted(log *logging.Logger, conn net.Conn, v *Visor, msg clientMsg) 
 	return true
 }
 
-// hostService records an own-key service as hosted here, signing with its key
-// that this visor is its host, and republishes the transport list so TPD
-// shows the local link visors find it by.
+// hostService records a service as hosted here, signs that with its key, and republishes
+// the transport list so TPD shows the local link.
 func (v *Visor) hostService(es *embeddedService) {
 	if es.ownPK.Null() {
 		return

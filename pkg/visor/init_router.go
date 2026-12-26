@@ -36,11 +36,8 @@ func getRouteSetupHooks(ctx context.Context, v *Visor, log *logging.Logger) []ro
 	retrier := netutil.NewRetrier(log, time.Second, time.Second*20, 3, 1.3)
 	return []router.RouteSetupHook{
 		func(rPK cipher.PubKey, tm *transport.Manager) error {
-			// ANY established transport to the peer carries a 1-hop route — a
-			// WebSocket a browser visor opened to this hypervisor as much as an
-			// stcpr this visor dialed. Filtering to stcpr/sudph/dmsg here made
-			// the router dial a NEW stcpr transport to a peer it already held a
-			// swsr to, and fail the dial when that peer had no address to dial.
+			// Any established transport to the peer carries a 1-hop route. Filtering by type made the
+			// router dial a new stcpr that could fail.
 			establishedTransports, _ := v.Transports(nil, []cipher.PubKey{v.conf.PK}, false) //nolint:errcheck
 			for _, transportSum := range establishedTransports {
 				if transportSum.Remote.Hex() == rPK.Hex() {
@@ -49,22 +46,13 @@ func getRouteSetupHooks(ctx context.Context, v *Visor, log *logging.Logger) []ro
 				}
 			}
 
-			// After (or instead of) the AR/STUN-gated STCPR/SUDPH attempts below,
-			// try the REMAINING creatable direct types (QUIC, STCP, WEBRTC, WS, WT)
-			// in preference order before falling back to the DMSG relay —
-			// EnsureBestTransport(skip STCPR,SUDPH), so we don't re-attempt the two
-			// this hook already handles with AR/NAT gating. This keeps the data plane
-			// peer-to-peer: a dmsg transport is created only if EVERY direct type
-			// fails (EnsureBestTransport logs that at WARN as a red flag). Previously
-			// this fell straight to DMSG, skipping webrtc/ws/wt/quic/stcp entirely and
-			// over-using the relay on NAT'd visors.
+			// Try the other direct types before the dmsg relay, skipping STCPR and SUDPH, which this
+			// hook already handles with AR and NAT gating.
 			directFallback := func() error {
 				return tm.EnsureBestTransport(ctx, rPK, types.STCPR, types.SUDPH)
 			}
-			// What the peer advertises to the address resolver, from the
-			// bindings feed; fetching every peer's list over HTTP only until
-			// the feed has synced. dmsg needs no advertisement — every visor is
-			// reachable over it.
+			// Read the peer's advertised types from the AR feed, using HTTP only until it syncs.
+			// dmsg needs no advertisement.
 			advertised, fromFeed := v.arAdvertised(rPK)
 			if !fromFeed {
 				allTransports, err := v.arClient.Transports(ctx)
@@ -89,13 +77,8 @@ func getRouteSetupHooks(ctx context.Context, v *Visor, log *logging.Logger) []ro
 				return directFallback()
 			}
 
-			// SUDPH additionally needs a ready STUN client and a NAT type that
-			// can hole-punch. Evaluated LAZILY: the wait below costs up to 20 s,
-			// and a preference order that reaches dmsg or stcpr first must not
-			// pay it. (Bounded — an unbounded <-v.stun.ready blocks direct-
-			// transport setup for this peer forever when STUN never becomes
-			// ready, wedging automatic transport establishment. Same wedge class
-			// as the AR/service-discovery paths.)
+			// SUDPH needs a ready STUN client and a punchable NAT. It is checked lazily because the
+			// wait takes up to 20s, and it is bounded so it cannot wedge.
 			sudphUsable := func() (bool, error) {
 				stunReady := false
 				select {
@@ -120,26 +103,17 @@ func getRouteSetupHooks(ctx context.Context, v *Visor, log *logging.Logger) []ro
 				return true, nil
 			}
 
-			// Try each type in the configured preference order
-			// (routing.transport_preference), stopping at the first one that
-			// establishes: the operator's primary transport, then the others.
-			// Unset preference = the built-in default = stcpr, then sudph, then
-			// dmsg — the order this was hardcoded to. A phone that pins dmsg
-			// first skips the STCPR/SUDPH dialing a NATed mobile link rarely
-			// wins, and the ~20 s STUN wait with it.
+			// Try each type in routing.transport_preference order until one works. The default is
+			// stcpr, sudph, then dmsg.
 			var lastErr error
 			for _, nType := range types.PreferredOrder(types.STCPR, types.SUDPH, types.DMSG) {
-				// A type this visor has no client for (a browser has no stcpr/sudph
-				// socket) can only fail with ErrUnknownNetwork — skip it rather than
-				// spend the retrier's three attempts (~4 s) on it at every dial.
+				// Skip types this visor has no client for, which would only waste retries.
 				if !tm.KnownNetwork(nType) {
 					continue
 				}
 				switch nType {
 				case types.DMSG:
-					// Same gate as EnsureBestTransport: a browser visor never
-					// mints a dmsg-type transport (it held one per proxy exit
-					// its auto-exit loop had tried, never released).
+					// As in EnsureBestTransport, a browser visor never creates a dmsg transport.
 					if !transport.DmsgRelayFallback {
 						continue
 					}
@@ -209,9 +183,7 @@ func initRouter(ctx context.Context, v *Visor, log *logging.Logger) error {
 	}
 
 	relayCache := router.NewRSNRelayCache(logger)
-	// Legacy route setup (RSN dials each hop directly over dmsg) is the default
-	// for now; the source-driven cascade is opt-in until its multihop data-plane
-	// bug is fixed. forceLegacy is therefore the inverse of the opt-in flag.
+	// Cascade route setup is opt-in until its multihop data-plane bug is fixed.
 	forceLegacy := !v.conf.Routing.EnableCascadeRouteSetup
 	if forceLegacy {
 		log.Info("Route setup using legacy direct-dial path (source-driven cascade disabled; set routing.enable_cascade_route_setup=true to opt in)")
@@ -223,9 +195,7 @@ func initRouter(ctx context.Context, v *Visor, log *logging.Logger) error {
 		log.WithField("order", v.conf.Routing.TransportPreference).Info("Applied configured transport preference order")
 	}
 
-	// Tag rg-scoped log entries with the originating app's name so
-	// 'cli proxy start --verbose' can scope to a session. Resolved lazily via
-	// the proc manager — the manager owns the port↔app mapping.
+	// Tag route group logs with the app name, so 'cli proxy start --verbose' can filter them.
 	appLookup := func(p routing.Port) (string, bool) {
 		if v.procM == nil {
 			return "", false
@@ -236,20 +206,8 @@ func initRouter(ctx context.Context, v *Visor, log *logging.Logger) error {
 	// zero-cost dial path). Threaded into visorcore.BuildRouter as Config.DialHook.
 	var dialHook router.DialHook
 
-	// Operator-programmable routing policy (RFC #2882).
-	// When conf.Routing.PolicyPerDial is set, build a Loader,
-	// start its file-watcher if the path is file-backed, and
-	// plug it into the router as a DialHook. Nil hook = no
-	// integration cost when no policy is configured.
-	// Operator-programmable routing policy. Two scopes:
-	//   - visor-wide:  conf.Routing.PolicyPerDial
-	//   - per-app:     AppConfig.RoutingPolicy (overrides the
-	//                  visor-wide default for dials from that app)
-	// A Hook is installed if either scope has a configured source.
-	// Real Provider backed by the running visor's transport manager,
-	// embedded geoip db, hypervisor list, and dmsgpty whitelist —
-	// without this the script's geo.*, transports.*, and peers.*
-	// stdlib calls would return zero values from policy.NopProvider.
+	// Routing policy (RFC #2882), visor-wide or per app, with per app overriding. A real
+	// Provider is needed or geo, transport and peer calls return zeros.
 	{
 		policyLogger := func(format string, args ...any) {
 			log.Infof(format, args...)
@@ -262,13 +220,8 @@ func initRouter(ctx context.Context, v *Visor, log *logging.Logger) error {
 			return provider
 		}
 
-		// Always install a Hook even when no policy is
-		// configured at startup. The Hook with a nil default
-		// engine and empty byApp map is zero-cost on the dial
-		// path (loaderFor returns nil → BeforeDial / SelectRoute
-		// / OnLegChange all early-return), and an installed
-		// Hook is what makes runtime swaps via
-		// SetAppRoutingPolicy possible without restart.
+		// Always install a Hook, which costs nothing without a policy and lets
+		// SetAppRoutingPolicy work without a restart.
 		hook := policy.NewHook(nil, policy.WithHookProvider(makeProvider()), policy.WithHookLogger(policyLogger))
 
 		if pe, perr := loadPolicyEngine(v.conf.Routing.PolicyPerDial, makeProvider(), policyLogger); perr != nil {
@@ -308,17 +261,13 @@ func initRouter(ctx context.Context, v *Visor, log *logging.Logger) error {
 		dialHook = hook
 	}
 
-	// Replay the persisted router knobs BEFORE the router is built, so a group
-	// created during startup already sees the operator's values rather than the
-	// compiled defaults (the 17 router atomics used to reset on every restart).
+	// Restore router knobs before the router is built, so early groups use them.
 	restoreRouterKnobs(v, log)
 
 	routeSetupHooks := getRouteSetupHooks(ctx, v, log)
 
-	// Assemble + serve the router through the shared visorcore.BuildRouter so the
-	// native visor and the wasm edge can't drift on the router.Config field mapping
-	// or the Serve pattern. Native-only inputs (DialHook, AppLookup, SetupHooks) are
-	// threaded through; the edge passes their zero values.
+	// Build the router through visorcore.BuildRouter, shared with the wasm edge so they
+	// cannot drift.
 	serveCtx, cancel := context.WithCancel(context.Background())
 	r, err := visorcore.BuildRouter(serveCtx, visorcore.RouterDeps{
 		DmsgC:                 v.dmsgC,
@@ -364,24 +313,14 @@ func initRouter(ctx context.Context, v *Visor, log *logging.Logger) error {
 	v.router = r
 	v.initLock.Unlock()
 
-	// Set up route checker so that transport re-creation is blocked when the
-	// existing transport is actively referenced by routing rules. This prevents
-	// a remote visor (or TPS) from breaking an in-flight route by forcing a
-	// transport teardown/recreation under our feet.
+	// Block re-creating a transport that routing rules use, so a remote visor or TPS cannot
+	// break a live route.
 	v.tpM.SetRouteChecker(func(tpID uuid.UUID) bool {
 		return r.Rules() != nil && routeTableHasTransport(r, tpID)
 	})
 
-	// RSN-oracle 2-hop routing. The DESTINATION-side transport-query LISTENER is
-	// ALWAYS on: it answers RSN-signed (TrustedRSNs-gated) queries for THIS
-	// visor's own transports, letting any oracle-enabled peer compute a 2-hop
-	// route to us WITHOUT TPD having our transports. This is the direct
-	// workaround for the TPD fill gap (a busy exit's transports never fully land
-	// in TPD's CXO — [[project_tpd_fill_gap_blocks_mux_diversity]]): a client can
-	// ask us directly. Serving is cheap and signature-gated, so a visor need not
-	// opt into oracle ROUTING to be QUERYABLE — decoupling the two lets an
-	// oracle-enabled client route to any updated node regardless of that node's
-	// own routing config.
+	// The transport-query listener is always on and answers only trusted RSNs, so peers can
+	// route here without TPD holding our transports.
 	{
 		gw := &router.TransportQueryRPCGateway{
 			LocalPK:     v.conf.PK,
@@ -396,25 +335,12 @@ func initRouter(ctx context.Context, v *Visor, log *logging.Logger) error {
 		}()
 	}
 
-	// SOURCE-side oracle: compute 2-hop routes from the destination's own
-	// transports (fetched via the listener above) instead of TPD. Additive +
-	// fail-safe — on any miss the dial falls through to the TPD-backed
-	// route-finder unchanged.
+	// Source-side oracle: 2-hop routes from the destination's transports. On a miss the dial
+	// falls back to the route-finder.
 	{
 		setupNodes := v.conf.EffectiveRouteSetupNodes()
-		// Composite destination-transport oracle:
-		//   1) RSN-signed query to the destination's always-on transport-query
-		//      listener (port 68) — the GENERAL path any visor can use once the
-		//      destination runs the listener; the RSN is a pure signer, so the
-		//      destination itself is authoritative.
-		//   2) visor-RPC (port 65) — a BONUS fallback for destinations THIS visor
-		//      is whitelisted on (hypervisor-managed exits / pty-whitelisted
-		//      peers), which fills the gap until the fleet updates. Never the sole
-		//      source (see dmsg_rpc_transport_oracle.go).
-		// Either way the entries feed computeDisjoint2HopRoutes, which intersects
-		// them with this visor's own transports to yield disjoint 2-hop legs —
-		// TPD-independent, so a busy exit's transports are no longer hidden by the
-		// TPD CXO fill gap.
+		// Ask the destination's RSN-signed listener, or visor-RPC where whitelisted, for its
+		// transports and build disjoint 2-hop legs without TPD.
 		oracle := newCompositeDstOracle(
 			router.NewDmsgRSNOracle(v.dmsgC, setupNodes, logger),
 			newDmsgRPCTransportOracle(v.dmsgC, logger),
@@ -463,14 +389,8 @@ func initEmbeddedRouteSetup(ctx context.Context, v *Visor, log *logging.Logger) 
 	}
 	log.WithField("route_setup_pk", routeSetupPK).Info("Starting embedded Route Setup Node")
 
-	// Create a separate dmsg client with the route setup-node identity.
-	// Reuses the visor's dmsg discovery URL but with route setup-node keys.
-	// MinSessions follows the visor's own sessions_count rather than 0. Zero
-	// means "connect to every server in the deployment" AND disables the
-	// idle-session reaper (reapIdleSessionsLoop returns immediately at <=0), so
-	// this client's sessions only ever grow — see initEmbeddedTransportSetup for
-	// the measured numbers. Reachability does not depend on it: peers dial this
-	// client via the delegated servers in its own discovery entry.
+	// A dmsg client with the setup-node keys. MinSessions follows sessions_count, since 0
+	// connects to every server and disables idle reaping.
 	rsMinSessions := 0
 	if v.conf.Dmsg != nil {
 		rsMinSessions = v.conf.Dmsg.SessionsCount
@@ -503,17 +423,11 @@ func initEmbeddedRouteSetup(ctx context.Context, v *Visor, log *logging.Logger) 
 	case <-ctx.Done():
 		return fmt.Errorf("context canceled waiting for route setup-node dmsg client")
 	}
-	// Seed deployment service PKs into routeSetupDmsgC's entry cache
-	// BEFORE swapping in dmsgfirst — same reason as the main dmsgC
-	// path in initDmsg. Without the seed, dmsgfirst's primary
-	// DialStream(dmsgdiscPK) cache-misses, recurses through the
-	// disc client, and overflows the goroutine stack.
+	// Seed service PKs before swapping in dmsgfirst, or the discovery dial recurses until the
+	// stack overflows.
 	v.seedDmsgServiceEntries(routeSetupDmsgC, log)
-	// Same dmsgfirst upgrade as the main dmsgC: discovery refresh
-	// prefers DMSG and only falls back to plain HTTP per-call. The
-	// dmsg-primary path uses v.dmsgDC (direct-client-backed) so the
-	// DialStream to dmsg-disc resolves locally — see the equivalent
-	// wiring in initDmsg's upgrade for the full rationale.
+	// Same dmsgfirst upgrade as the main dmsgC, dialing through v.dmsgDC so dmsg-disc
+	// resolves locally.
 	v.initLock.Lock()
 	primary := v.dmsgDC
 	v.initLock.Unlock()
@@ -569,10 +483,8 @@ func initNodeHealth(ctx context.Context, v *Visor, log *logging.Logger) error {
 	return nil
 }
 
-// restoreRouterKnobs replays routing.router_settings and
-// routing.router_app_settings into the knob catalog. A value the running binary
-// no longer accepts (a knob renamed or its floor raised) is logged and skipped
-// rather than failing the boot: a stale config must never keep a visor down.
+// restoreRouterKnobs replays saved router settings. A value no longer accepted is logged
+// and skipped, so a stale config never stops the boot.
 func restoreRouterKnobs(v *Visor, log *logging.Logger) {
 	if v.conf == nil || v.conf.Routing == nil {
 		return

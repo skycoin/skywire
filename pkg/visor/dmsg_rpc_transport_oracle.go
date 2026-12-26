@@ -1,11 +1,6 @@
 // Package visor pkg/visor/dmsg_rpc_transport_oracle.go c3-vis-core
-//
-// A destination-transport oracle that sources a peer's OWN transports over the
-// always-on visor RPC (skyenv.DmsgVisorRPCPort), plus a composite that layers
-// the general RSN-signed oracle over it. Feeds the RSN-oracle 2-hop route
-// computation (pkg/router/rsn_oracle_routes.go) so the adaptive mux can find
-// disjoint intermediates WITHOUT depending on TPD's (chronically under-filled)
-// view of a busy exit's transports.
+// Gets a peer's own transports over visor RPC for RSN-oracle 2-hop routes, since TPD's view
+// of a busy exit is under-filled.
 package visor
 
 import (
@@ -22,29 +17,15 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
-// dmsgRPCTransportOracle sources a destination visor's OWN transports over the
-// always-on visor net/rpc server on skyenv.DmsgVisorRPCPort — the exact channel
-// `skywire cli tp ls --via dmsg://<pk>` uses. Its Transports() reply is the
-// destination's authoritative transport list, which is far more complete than
-// TPD's CXO view for a high-degree exit.
-//
-// IMPORTANT — this is NOT a general any-source→any-dest mechanism, and must
-// never be the sole source. That RPC port is whitelist-gated to the
-// destination's Hypervisors + Pty.Whitelist (pkg/visor/init_apps.go), so it only
-// yields data for destinations that already trust THIS visor (an exit this
-// visor's hypervisor manages, or a pty-whitelisted peer). It is wired as a BONUS
-// fallback behind the general RSN-signed oracle (which any visor can use once
-// the destination runs the always-on transport-query listener). "Use the
-// hypervisor connection if present, but the general path is what a normal visor
-// sources."
+// dmsgRPCTransportOracle reads dst's transports over visor RPC, whitelisted to its
+// hypervisors and pty peers, so never use it as the sole source.
 type dmsgRPCTransportOracle struct {
 	dmsgC *dmsg.Client
 	log   *logging.Logger
 }
 
-// newDmsgRPCTransportOracle returns the oracle as a router.DstTransportOracle,
-// or a real nil interface when there is no dmsg client (so the composite's
-// nil-check works — no typed-nil trap).
+// newDmsgRPCTransportOracle returns a true nil interface without a dmsg client, so nil
+// checks work.
 func newDmsgRPCTransportOracle(dmsgC *dmsg.Client, log *logging.Logger) router.DstTransportOracle {
 	if dmsgC == nil {
 		return nil
@@ -74,11 +55,7 @@ func (o *dmsgRPCTransportOracle) DstTransports(ctx context.Context, _, dst ciphe
 		if s == nil {
 			continue
 		}
-		// s.Local == dst (the destination reporting its own transports), s.Remote
-		// is the peer. MakeEntry sorts the edges canonically so RemoteEdge(dst)
-		// yields the intermediate peer — exactly what computeDisjoint2HopRoutes
-		// intersects against the source's own transports. LabelSetup / DMSG
-		// entries are filtered downstream in computeDisjoint2HopRoutes.
+		// s.Local is dst. MakeEntry sorts edges, so RemoteEdge(dst) yields the intermediate.
 		e := transport.MakeEntry(dst, s.Remote, s.Type, s.Label)
 		out = append(out, &e)
 	}
@@ -88,11 +65,8 @@ func (o *dmsgRPCTransportOracle) DstTransports(ctx context.Context, _, dst ciphe
 	return out, nil
 }
 
-// compositeDstOracle tries each member in order and returns the first
-// non-empty, non-error result. It layers the general RSN-signed oracle
-// (primary — any visor can use it once the destination runs the always-on
-// transport-query listener) over the visor-RPC oracle (bonus — only for
-// destinations this visor is whitelisted on). Nil members are skipped.
+// compositeDstOracle returns the first non-empty result, the RSN-signed oracle before the
+// visor RPC one, skipping nil members.
 type compositeDstOracle struct {
 	oracles []router.DstTransportOracle
 }
@@ -113,11 +87,7 @@ func newCompositeDstOracle(oracles ...router.DstTransportOracle) router.DstTrans
 	return &compositeDstOracle{oracles: live}
 }
 
-// perSourceTimeout bounds EACH member's attempt so a slow/failing source (e.g.
-// the RSN listener on a destination that doesn't run it, or a cold dmsg session)
-// cannot starve the next source of budget. Without this, a shared deadline let
-// the first attempt burn all of it and the second (the one that actually works)
-// never ran.
+// perSourceTimeout bounds each source, so a slow first one cannot use the whole deadline.
 const perSourceTimeout = 6 * time.Second
 
 func (c *compositeDstOracle) DstTransports(ctx context.Context, src, dst cipher.PubKey) ([]*transport.Entry, error) {

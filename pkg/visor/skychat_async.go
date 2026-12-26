@@ -76,9 +76,8 @@ func (v *Visor) groupParker(to cipher.PubKey, payload []byte) error {
 	return err
 }
 
-// groupParkHandler opens a parked frame and hands it to take with its signer
-// and the time the host took it.
-// A frame that does not open is dropped.
+// groupParkHandler opens a parked frame and passes it to take with its signer and the time
+// the host took it. A frame that does not open is dropped.
 func (v *Visor) groupParkHandler(take func(from cipher.PubKey, payload []byte, at time.Time) error) dmsgasync.Handler {
 	return func(m dmsgasync.Message) error {
 		msg, signer, err := skymail.OpenSealed(m.Payload, v.conf.SK)

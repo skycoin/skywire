@@ -18,12 +18,8 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
 
-// On a package install, and in the browser visor, skywire.json is rebuilt by
-// `skywire autoconfig` from /etc/skywire.conf on every update (every page load
-// in the browser). A field set on the running visor survives that only if the
-// variable autoconfig reads is changed too. autoconfigFlagFor names, per config
-// path, the autoconfig flag whose variable holds it and the flag text for a
-// value.
+// autoconfigFlagFor maps config paths to autoconfig flags, so runtime changes survive
+// `skywire autoconfig` rebuilding the config from /etc/skywire.conf.
 var autoconfigFlagFor = map[string]func(nv reflect.Value) (flag, value string){
 	"is_public":                          boolFlag("public"),
 	"log_level":                          stringFlag("loglvl"),
@@ -230,9 +226,8 @@ func (v *Visor) skyenvManaged() string {
 	return v.conf.Skyenv
 }
 
-// mirrorToSkyenv writes the given flag values into skywire.conf when autoconfig
-// manages this visor's config. Best effort: a failure is logged, since the
-// change already took effect and only the next regeneration would lose it.
+// mirrorToSkyenv writes flag values into skywire.conf when autoconfig manages the config. A
+// failure is only logged.
 func (v *Visor) mirrorToSkyenv(flags [][2]string) {
 	path := v.skyenvManaged()
 	if path == "" || len(flags) == 0 {
@@ -285,9 +280,8 @@ func (v *Visor) mirrorChanges() {
 	v.mirrorToSkyenv(flags)
 }
 
-// mirroredValues is the autoconfig flag and value of every mirrored setting.
-// A setting whose block is absent counts as its zero value, so removing the
-// block is saved too.
+// mirroredValues returns every mirrored flag and value. An absent block counts as zero, so
+// removing it is saved too.
 func (v *Visor) mirroredValues() map[string][2]string {
 	root := reflect.ValueOf(v.conf).Elem()
 	out := make(map[string][2]string, len(autoconfigFlagFor))

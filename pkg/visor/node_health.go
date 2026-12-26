@@ -24,18 +24,13 @@ const cacheTTL = 60 * time.Second
 // nodeCheckTimeout bounds a single per-node discovery + dial + health-check.
 const nodeCheckTimeout = 10 * time.Second
 
-// NodeHealthTracker computes health status of TPS and RSN nodes on demand,
-// behind a short TTL cache. It re-seeds its node set from the supplied
-// providers on every recompute so runtime config_refresh changes are picked
-// up. Results feed the api_tps UI panel RPCs only; the real transport/route
-// dial path does not depend on this.
+// NodeHealthTracker computes TPS and RSN node health on demand with a TTL cache, for the UI
+// only. Route and transport dials do not use it.
 type NodeHealthTracker struct {
 	dmsgC *dmsg.Client
 	log   *logging.Logger
 
-	// tpsProvider / rsnProvider return the current effective node sets. They
-	// are read fresh on every recompute so config changes take effect without
-	// a restart.
+	// tpsProvider and rsnProvider are read on every recompute, so config changes apply live.
 	tpsProvider func() []cipher.PubKey
 	rsnProvider func() []cipher.PubKey
 
@@ -71,9 +66,7 @@ func NewNodeHealthTracker(dmsgC *dmsg.Client, log *logging.Logger, tpsProvider, 
 	return nht
 }
 
-// Start records the base context used for on-demand checks. It no longer runs
-// a background ticker — health is computed lazily when an api_tps RPC asks for
-// it (see ensureFresh). Kept for lifecycle symmetry.
+// Start records the base context for on-demand checks. It runs no background ticker.
 func (nht *NodeHealthTracker) Start(ctx context.Context) {
 	if ctx != nil {
 		nht.baseCtx = ctx
@@ -81,10 +74,8 @@ func (nht *NodeHealthTracker) Start(ctx context.Context) {
 	nht.log.Debug("Node health tracker ready (on-demand)")
 }
 
-// ensureFresh recomputes health if the cached snapshot is older than cacheTTL.
-// A single recompute runs at a time; concurrent callers block on refreshMu and
-// re-check freshness after acquiring it, so they return the just-computed data
-// without launching a second storm of dials.
+// ensureFresh recomputes health older than cacheTTL. Concurrent callers wait on refreshMu
+// and reuse the result.
 func (nht *NodeHealthTracker) ensureFresh() {
 	nht.mu.RLock()
 	fresh := !nht.lastCheck.IsZero() && time.Since(nht.lastCheck) < cacheTTL
@@ -192,10 +183,7 @@ func (nht *NodeHealthTracker) checkNode(ctx context.Context, pk cipher.PubKey, p
 
 // doHealthCheck performs the actual health check via dmsg against the given port.
 func (nht *NodeHealthTracker) doHealthCheck(ctx context.Context, pk cipher.PubKey, port uint16) error {
-	// Quick discovery lookup before dialing — if the PK isn't registered
-	// as a client in dmsg-discovery, there's no point dialing (it would
-	// fall back to dialViaConnectedServers and burn port reservations
-	// across all servers for the full timeout for nothing).
+	// Skip PKs not in dmsg discovery, or the dial burns ports on all servers for a full timeout.
 	if _, err := nht.dmsgC.DiscEntry(ctx, pk); err != nil {
 		return fmt.Errorf("not in dmsg discovery: %w", err)
 	}

@@ -1,20 +1,6 @@
 // Package visor pkg/visor/reward_push.go c3-vis-core
-//
-// Visor-side survey PUSH: periodically send this visor's node-info survey to the
-// reward system over dmsg, so reward eligibility no longer depends on the reward
-// system pulling the survey on its own (online-gated, silent-drop-prone) schedule.
-//
-// Design: a conditional PUT. Each cycle the visor GETs the sha256 the reward
-// system currently holds for its PK (/node-info/stored-checksum, scoped to the
-// authenticated sender) and only POSTs the full survey when it differs — so a
-// steady-state survey costs one tiny checksum round-trip, and a changed survey (or
-// one the reward system has lost/aged-out) is re-sent. The survey regenerates ~daily
-// (a fresh timestamp), which naturally yields a daily re-assert. The reward system's
-// accept/reject verdict is recorded in v.survey so the hypervisor UI can show reward
-// eligibility (a rejected push → red mark, distinct from the hyphen for no reward
-// address). No-op until a reward address is set and reward_system_dmsg is configured.
-// Setting or deleting the reward address pushes at once instead of at the next
-// hourly check; a deletion sends the last survey without its address.
+// Pushes the node survey to the reward system over dmsg when its stored checksum differs, so
+// eligibility does not depend on pulls. Address changes push at once.
 package visor
 
 import (
@@ -34,9 +20,8 @@ import (
 )
 
 const (
-	// rewardPushInterval is how often the visor checks whether its survey needs
-	// (re-)pushing. The per-cycle cost is a checksum GET; a full POST happens only on
-	// a real change, so this can be frequent without being wasteful.
+	// rewardPushInterval is how often the survey checksum is checked. A full POST happens only
+	// on change.
 	rewardPushInterval = time.Hour
 	// rewardPushWarmup delays the first attempt so dmsg + the first survey generation
 	// have a chance to complete after boot.
@@ -101,16 +86,14 @@ func (v *Visor) pushSurveyNow() {
 	}
 }
 
-// pushSurveyOnce runs one conditional-PUT cycle. Network errors are transient and
-// logged at debug (they don't overwrite a previously-recorded eligibility verdict);
-// only an actual reward-system response updates the verdict.
+// pushSurveyOnce runs one conditional push. Network errors do not overwrite the verdict,
+// which only a reward system response updates.
 func (v *Visor) pushSurveyOnce(ctx context.Context, log *logging.Logger, checksumURL, postURL string) {
 	if v.dmsgC == nil {
 		return
 	}
-	// Snapshot the current survey. Empty PubKey/SkycoinAddress = no reward address
-	// yet (survey not generated) — nothing to push, unless the address was just
-	// deleted: then the last survey goes once without it, so it stops being paid.
+	// No address means nothing to push, unless it was just deleted. Then push once without it
+	// so it stops being paid.
 	v.survey.mu.RLock()
 	survey, optOut := v.survey.data, false
 	if survey.PubKey.Null() || strings.TrimSpace(survey.SkycoinAddress) == "" {

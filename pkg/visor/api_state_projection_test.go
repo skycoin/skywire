@@ -7,9 +7,8 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
-// TestStateFieldSet_All: a nil/empty --select builds every DEFAULT section
-// (proxy stays opt-in even for the full snapshot, so its heavy provider call is
-// never made implicitly).
+// TestStateFieldSet_All checks that an empty --select builds every default section, not
+// proxy.
 func TestStateFieldSet_All(t *testing.T) {
 	for _, fields := range [][]string{nil, {}, {""}, {"", ""}} {
 		set := visorapi.NewStateFieldSet(fields)
@@ -25,9 +24,7 @@ func TestStateFieldSet_All(t *testing.T) {
 	}
 }
 
-// TestStateFieldSet_Projection: --select mux gates ONLY the mux section (this is
-// the efficiency contract — transports/apps/etc are not built, so their ~307 KB
-// work is skipped).
+// TestStateFieldSet_Projection checks that --select mux builds only the mux section.
 func TestStateFieldSet_Projection(t *testing.T) {
 	set := visorapi.NewStateFieldSet([]string{visorapi.SelectMux})
 	if set == nil {
@@ -72,10 +69,8 @@ func TestStateFieldSet_Multi(t *testing.T) {
 	}
 }
 
-// TestStateFieldSet_JSONFieldNameAliases: a --select written with the
-// snapshot's JSON field name resolves to the key that builds that section.
-// `--select mux_route_groups` used to match nothing and return a snapshot with
-// no mux_route_groups at all, which reads as "this visor has none".
+// TestStateFieldSet_JSONFieldNameAliases checks that JSON field names such as
+// mux_route_groups select their section.
 func TestStateFieldSet_JSONFieldNameAliases(t *testing.T) {
 	for field, want := range map[string]string{
 		"mux_route_groups":      visorapi.SelectMux,

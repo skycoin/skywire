@@ -1,24 +1,14 @@
 // Package visor pkg/visor/init_uptime.go c3-vis-core
-// service-self uptime recorder. The recorder itself is constructed
-// in run() (so a panic during NewVisor still leaves a session row);
-// this file owns the wireup that connects an existing recorder to
-// the rest of the visor — logserver routes, RPC accessor, close
-// stack — once NewVisor has succeeded.
+// Connects the service uptime recorder to the visor after NewVisor succeeds. run() creates
+// it, so a panic in NewVisor still leaves a session row.
 package visor
 
 import (
 	"github.com/skycoin/skywire/pkg/serviceuptime"
 )
 
-// SetUptimeRecorder attaches a serviceuptime.Recorder to the visor.
-// Idempotent re-attach is a no-op (first writer wins). Wires:
-//
-//   - the running recorder onto the logserver so /uptime/* routes
-//     surface live data over HTTP.
-//
-// The recorder's keepalive lifecycle is owned by the caller; this
-// method only stores the handle and registers it with surfaces that
-// need to read from it.
+// SetUptimeRecorder attaches the recorder and exposes it on the logserver /uptime routes.
+// The first writer wins and the caller owns the keepalive lifecycle.
 func (v *Visor) SetUptimeRecorder(r *serviceuptime.Recorder) {
 	if r == nil {
 		return
@@ -31,13 +21,8 @@ func (v *Visor) SetUptimeRecorder(r *serviceuptime.Recorder) {
 	v.uptimeRecorder = r
 	v.initLock.Unlock()
 
-	// Wire BOTH logservers — initDmsg builds two independent
-	// instances: the auth'd DMSG-port one (.api, served on
-	// DmsgHTTPPort with PK whitelist) and the localhost-only one
-	// (.localAPI, no auth, used by `skywire cli` and local curl).
-	// Each has its own *logserver.API value, so a single recorder
-	// must be registered on both. Defensive nil-checks cover
-	// init-order drift and the case where LocalAddr binding fails.
+	// initDmsg builds two logservers (.api on dmsg and .localAPI on localhost), and the recorder
+	// must be set on both.
 	v.initLock.RLock()
 	lsAPI := v.logServer.api
 	lsLocal := v.logServer.localAPI
@@ -50,9 +35,7 @@ func (v *Visor) SetUptimeRecorder(r *serviceuptime.Recorder) {
 	}
 }
 
-// UptimeRecorder returns the wired recorder, or nil if SetUptimeRecorder
-// was never called (e.g. recorder open failed at startup). RPC and
-// inspection paths should nil-check.
+// UptimeRecorder returns the recorder, or nil if none was set, so callers must check.
 func (v *Visor) UptimeRecorder() *serviceuptime.Recorder {
 	v.initLock.RLock()
 	defer v.initLock.RUnlock()

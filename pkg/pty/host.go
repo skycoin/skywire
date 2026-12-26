@@ -20,13 +20,8 @@ import (
 	"github.com/skycoin/skywire/pkg/netutil"
 )
 
-// Host represents the main instance of pty.
-//
-// dmsgC is kept for the listening side (ListenAndServe) and logger
-// access; the outbound proxy-dial side now goes through `dialer` so
-// callers can plug in a transport-aware StreamDialer. NewHost wires
-// the default dmsg adapter so behavior is unchanged when callers
-// don't opt in.
+// Host is the main pty instance. dmsgC serves listening and logging, and outbound proxy
+// dials go through dialer.
 type Host struct {
 	dmsgC  *dmsg.Client
 	dialer StreamDialer
@@ -37,20 +32,15 @@ type Host struct {
 	cliN  atomic.Int32
 	connN atomic.Int32
 
-	// sessions tracks persistent detach/reattach pty sessions. Always
-	// allocated; only used when persistSessions is set. See
-	// pty_session_registry.go.
+	// sessions tracks detach/reattach sessions. It is always allocated but used only when
+	// persistSessions is set.
 	sessions   *sessionRegistry
 	persistMu  sync.Mutex
 	persist    bool
 	sessionTTL time.Duration
 
-	// execPool caches established one-shot Exec sessions keyed by
-	// (remote PK, port, dialer) so repeated `cli pty exec` to the same
-	// peer skip the dial + handshake (the ~10-15s/exec cost). See
-	// exec_pool.go — the remote Exec gateway is stateless, so reuse is
-	// safe, and a failed Exec retires the session so a dead conn never
-	// wedges.
+	// execPool caches Exec sessions by remote PK, port and dialer to skip the 10-15s setup. A
+	// failed Exec retires its session.
 	execMu   sync.Mutex
 	execPool map[execKey]*pooledExec
 
@@ -63,24 +53,14 @@ type Host struct {
 	rsyncChildArgv []string
 }
 
-// NewHost creates a new pty.Host with a given dmsg.Client and
-// whitelist. Outbound proxy dials go over dmsg via the default
-// adapter (pre-refactor behavior). Callers that want the outbound
-// side to use a different transport — typically the visor with its
-// transport.Manager — should use NewHostWithDialer instead.
+// NewHost creates a Host that dials outbound over dmsg. Use NewHostWithDialer for another
+// transport.
 func NewHost(dmsgC *dmsg.Client, wl Whitelist) *Host {
 	return NewHostWithDialer(dmsgC, wl, dmsgDialer{c: dmsgC})
 }
 
-// NewHostWithDialer constructs a Host with an explicit outbound
-// StreamDialer. dmsgC is still required for the listening side
-// (ListenAndServe binds the dmsg port for incoming proxy requests)
-// and for logger plumbing — only the OUTBOUND proxy dial flows
-// through the supplied dialer.
-//
-// Pass dmsgDialer{c: dmsgC} to keep dmsg-only outbound (equivalent
-// to NewHost). Pass a transport-aware adapter (Phase 2) to let
-// `cli dmsg pty start` ride the visor's existing transports.
+// NewHostWithDialer creates a Host with its own outbound dialer. dmsgC is still needed for
+// listening and logging.
 func NewHostWithDialer(dmsgC *dmsg.Client, wl Whitelist, dialer StreamDialer) *Host {
 	host := new(Host)
 	host.dmsgC = dmsgC
@@ -90,13 +70,8 @@ func NewHostWithDialer(dmsgC *dmsg.Client, wl Whitelist, dialer StreamDialer) *H
 	return host
 }
 
-// SetPersistentSessions enables (or disables) host-side pty session
-// persistence: when on, an interactive pty's shell survives a dropped stream
-// (the host detaches the follower instead of killing the shell) and lingers in
-// the registry until reattached or GC'd. ttl bounds how long a detached,
-// follower-less session lives before the GC reaps it; ttl <= 0 uses
-// defaultSessionTTL. Off by default — the caller (the visor, from config) opts
-// in, then runs RunSessionGC to start the sweeper.
+// SetPersistentSessions keeps shells alive across dropped streams. ttl <= 0 means
+// defaultSessionTTL. Off by default, and the caller must also run RunSessionGC.
 func (h *Host) SetPersistentSessions(enable bool, ttl time.Duration) {
 	if ttl <= 0 {
 		ttl = defaultSessionTTL
@@ -114,9 +89,8 @@ func (h *Host) persistentSessions() (bool, time.Duration) {
 	return h.persist, h.sessionTTL
 }
 
-// RunSessionGC periodically reaps detached/exited persistent sessions until ctx
-// is done. No-op (returns immediately) when persistence isn't enabled. The
-// visor runs this in a goroutine for the lifetime of the pty listeners.
+// RunSessionGC reaps detached or exited sessions until ctx is done. It returns at once if
+// persistence is off.
 func (h *Host) RunSessionGC(ctx context.Context) {
 	enabled, ttl := h.persistentSessions()
 	if !enabled {
@@ -136,39 +110,21 @@ func (h *Host) RunSessionGC(ctx context.Context) {
 	}
 }
 
-// ExecRemote runs a one-shot command on the remote dmsgpty host at
-// (rPK, rPort) using this host's dmsg client. Equivalent to what a CLI
-// client would obtain via the proxy path, but skips the local CLI
-// socket entirely — callers that already hold a Host (notably the
-// visor's own RPC layer) can drive Exec without the intermediate
-// unix-socket-or-tcp control listener. Same trust model: the remote's
-// whitelist gates the connection on its own PK admission.
+// ExecRemote runs a one-shot command on a remote host with this Host's dmsg client, skipping
+// the local CLI socket. The remote whitelist still gates it.
 func (h *Host) ExecRemote(ctx context.Context, rPK cipher.PubKey, rPort uint16, req *CommandExecReq) (*CommandExecResult, error) {
 	return h.ExecRemoteVia(ctx, h.dialer, rPK, rPort, req)
 }
 
-// ExecRemoteVia runs ExecRemote against the supplied dialer instead
-// of the Host's configured one. Used when the caller wants to pin
-// the transport (e.g. dmsg-only / skynet-only) rather than ride the
-// Host's MultiDialer chain. Pass pty.NewDmsgDialer(c) to force
-// dmsg, or the visor's skywireDialer to force skynet.
-//
-// Same protocol, same wire shape — the dialer only changes the
-// underlying transport that carries the dmsgpty stream.
+// ExecRemoteVia is ExecRemote over the given dialer, to pin the transport to dmsg or skynet.
 func (h *Host) ExecRemoteVia(ctx context.Context, dialer StreamDialer, rPK cipher.PubKey, rPort uint16, req *CommandExecReq) (*CommandExecResult, error) {
 	if rPort == 0 {
 		rPort = DefaultPort
 	}
 	key := execKey{pk: rPK, port: rPort, dialer: fmt.Sprintf("%T", dialer)}
 
-	// Fast path: reuse a pooled session, skipping the dial + handshake (the
-	// dominant ~10-15s/exec). Safe because the remote Exec gateway is
-	// stateless (exec_gateway.go). On an RPC/connection error — NOT a
-	// non-zero command exit, which returns err==nil with the code in resp —
-	// releaseExec retires the dead session; we return the error rather than
-	// silently re-dialing + re-running (the command may already have run, so
-	// auto-retry isn't at-most-once safe). The caller's retry then re-dials
-	// because the stale session is gone.
+	// Reuse a pooled session. A failed one is retired and the error returned, with no auto
+	// retry, since the command may already have run.
 	if pe := h.acquireExec(key); pe != nil {
 		resp, err := execWithin(pe.sess, req)
 		h.releaseExec(key, pe, err)
@@ -310,31 +266,12 @@ func (h *Host) ListenAndServe(ctx context.Context, port uint16) error {
 	}
 }
 
-// PKExtractor pulls the remote public key from an accepted conn so
-// ListenAndServeNet can drive whitelist authorization on transports
-// that aren't dmsg. Returns (pk, true) on success; (zero, false)
-// causes the conn to be rejected before any pty handshake happens
-// — the same defense-in-depth that the dmsg path's whitelist check
-// provides. Callers wrap their listener's conn type (typically
-// appnet.SkywireConn) and read the embedded address.
+// PKExtractor gets the remote PK from an accepted conn for whitelist checks on non-dmsg
+// listeners. Returning false rejects the conn before any handshake.
 type PKExtractor func(conn net.Conn) (cipher.PubKey, bool)
 
-// ListenAndServeNet serves dmsgpty over an arbitrary net.Listener.
-// Generic counterpart of ListenAndServe (which is hard-bound to
-// dmsg.Listener for AcceptStream + dmsg-specific error sentinels);
-// this method handles only the generic surface: accept → extract PK
-// → authorize → fan out to serveConn.
-//
-// Use case: visor wires a parallel listener on appnet.SkywireNetworker
-// so dmsgpty traffic can ride skynet routes in addition to dmsg.
-// Each transport gets its own listener call and they run in
-// parallel — accepted conns are served via the same mux as the
-// dmsg path, so the wire protocol is identical regardless of
-// transport.
-//
-// extractPK must be non-nil; nil short-circuits to a rejected conn
-// because skipping whitelist enforcement would silently weaken the
-// dmsgpty trust model.
+// ListenAndServeNet serves dmsgpty on any net.Listener, such as a skynet one. A nil
+// extractPK rejects conns, since skipping the whitelist would weaken the trust model.
 func (h *Host) ListenAndServeNet(ctx context.Context, lis net.Listener, extractPK PKExtractor) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -441,15 +378,8 @@ func (h *Host) authorize(log logging.FieldLogger, rPK cipher.PubKey) bool {
 	return true
 }
 
-// log returns the logging.FieldLogger that should be used for all log outputs.
-//
-// The direct-TCP host (`cli pty host`, and the sshd command backing it) is
-// constructed as NewHost(nil, wl): it serves the dmsgpty protocol over a
-// plain TCP listener and never joins the overlay, so there is no dmsg client
-// to borrow a logger from. Every other dmsgC read on that path already guards
-// for nil; this one did not, and handlePty's teardown goroutine is the first
-// caller once a connection closes — so the host panicked after serving
-// exactly one session.
+// log returns the logger for all output. It must handle a nil dmsgC, as the direct TCP host
+// is built as NewHost(nil, wl).
 func (h *Host) log() logging.FieldLogger {
 	if h == nil || h.dmsgC == nil {
 		return logging.MustGetLogger("dmsgpty_host")
@@ -457,9 +387,7 @@ func (h *Host) log() logging.FieldLogger {
 	return h.dmsgC.Logger().WithField("dmsgpty", "host")
 }
 
-/*
-	<<< ENDPOINTS >>>
-*/
+// <<< ENDPOINTS >>>
 
 // cliEndpoints returns the endpoints served for CLI connections.
 func cliEndpoints(h *Host) (mux hostMux) {
@@ -502,10 +430,8 @@ func handlePty(h *Host) handleFunc {
 		if err != nil {
 			return err
 		}
-		// Persistent path: back the gateway with a registry-tracked session
-		// whose pump keeps the shell alive across a dropped stream. On
-		// connection teardown we DETACH (keep the shell) instead of Stop
-		// (kill it); the GC reaps it if no reattach arrives within the TTL.
+		// With persistence, a dropped connection detaches rather than stops the shell, and the GC
+		// reaps it if nothing reattaches within the TTL.
 		if enabled, _ := h.persistentSessions(); enabled {
 			gw := newSessionPtyGateway(h, remotePKFromCtx(ctx))
 			gw.runAs = user
@@ -529,10 +455,8 @@ func handlePty(h *Host) handleFunc {
 	}
 }
 
-// ServeProxyConn serves one CLI connection that may only proxy a pty to a
-// remote host, never open a local one. The visor uses it for connections on
-// its RPC port, which any local user can reach. A target of ownPK is refused
-// unless ownPKAllowed, because that loops back to a shell on this machine.
+// ServeProxyConn serves a CLI conn that may only proxy to a remote host, as any local user
+// can reach the RPC port. ownPK is a local shell, so it needs ownPKAllowed.
 func (h *Host) ServeProxyConn(ctx context.Context, conn net.Conn, ownPK cipher.PubKey, ownPKAllowed bool) {
 	var mux hostMux
 	mux.Handle(PtyProxyURI, handleProxyChecked(h, func(pk cipher.PubKey) error { //nolint:errcheck,gosec

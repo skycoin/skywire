@@ -1,38 +1,6 @@
 // Package visor pkg/visor/init_sd_reg_cxo.go c3-vis-core
-//
-// SD-registration-over-CXO publisher. The visor mirrors its own
-// service-discovery entries — the type=visor / vpn / skysocks / coin
-// registrations pkg/app/appdisc POSTs to /api/services and re-POSTs every
-// 90s (skyenv.ServiceDiscUpdateInterval) — onto a persistent CXO feed on
-// DmsgVisorSDRegCXOPort, and announces to the service-discovery, which
-// subscribes back and ingests them. This moves the SD heartbeat off the
-// timer-driven re-registration, each a fresh dmsg stream with a full Noise
-// handshake (the secp256k1 handshakeResponder that dominates discovery-
-// service CPU), onto one warm CXO connection.
-//
-// The feed is inert until an SD subscribes to it. Once the SD is subscribed
-// and answering, its ingest of the heartbeat Roots refreshes the entries' TTL
-// and unchanged heartbeats skip HTTP (servicedisc.KeepaliveSink). HTTP carries
-// a changed entry, the first registration, deletes, and one registration after
-// the SD resubscribes on a new conn or stops answering.
-//
-// # What is published
-//
-// A visor's service set is per-app and changes when apps start and stop, so
-// the feed carries ONE batched leaf holding the visor's WHOLE current live
-// set, republished on every change:
-//
-//	services        // FrameGzip(v1, JSON []servicedisc.Service)
-//
-// The entries are verbatim what the SD accepted and echoed back (the
-// clients feed them in through servicedisc.EntrySink), so the ingest is a
-// drop-in mirror of the HTTP register.
-//
-// Deregistration is ABSENCE, not a tombstone — the same rule SD's own
-// publisher documents (pkg/deployment/sd/api/cxo_publisher.go). A service
-// that stops is simply missing from the next batch, and SD's Redis store
-// expires it on the existing entry TTL. When the set empties, the leaf
-// itself is deleted.
+// Publishes all live SD entries as one CXO leaf the SD ingests, saving heartbeats over
+// HTTP. A stopped service is just absent and expires by TTL.
 package visor
 
 import (
@@ -52,34 +20,18 @@ import (
 	"github.com/skycoin/skywire/pkg/skyenv"
 )
 
-// sdRegLeafPath is the single CXO leaf the visor publishes its whole live
-// service set at. One leaf per feed keeps the Root a fixed two objects
-// however many apps are registered, so it always fills in one round-trip.
+// sdRegLeafPath is the one leaf with the whole service set, so the Root fills in one
+// round trip.
 const sdRegLeafPath = "services"
 
-// sdRegBatchVersion is the wire-format version byte of the batched leaf
-// body (cxoutils.FrameGzip). Bump on any breaking change to the encoding;
-// readers compare it and fall back rather than misparsing.
+// sdRegBatchVersion is the leaf body's wire version. Bump it on any breaking change.
 const sdRegBatchVersion = 1
 
-// sdRegBatchWindow coalesces service-set mutations into the CXO datastore.
-// App start/stop is rare and the 90s heartbeat re-register is a keepalive
-// that usually re-encodes to identical bytes, so a short window adds no
-// latency while batching the startup burst (visor + vpn + skysocks entries
-// all registering at once) into a single publish.
+// sdRegBatchWindow coalesces set changes, such as the startup burst, into one publish.
 const sdRegBatchWindow = 5 * time.Second
 
-// sdEntryMirror holds the visor's live service-discovery entry set and
-// mirrors it onto the SD-registration CXO feed. It implements
-// servicedisc.EntrySink, and every SD client the visor builds is handed it
-// (see appdisc.Factory.EntrySink), so the set spans all of the visor's
-// apps rather than one client's single entry.
-//
-// It exists from NewVisor onward and is publisher-agnostic: entries
-// accumulate whether or not the CXO feed ever starts, and attaching a
-// publisher later flushes whatever has accumulated. That ordering
-// independence is deliberate — apps can register before (or without) the
-// CXO module running.
+// sdEntryMirror holds the live SD entries of all apps as a servicedisc.EntrySink. Entries
+// accumulate before the publisher exists and are flushed when attached.
 type sdEntryMirror struct {
 	mu      sync.Mutex
 	entries map[string]servicedisc.Service
@@ -96,10 +48,7 @@ func newSDEntryMirror() *sdEntryMirror {
 	return &sdEntryMirror{entries: make(map[string]servicedisc.Service)}
 }
 
-// sdEntryKey identifies one registration: an entry is unique per service
-// type AND address, matching SD's own (type, addr) store key — a visor can
-// hold a type=visor and a type=skysocks entry at once, and two apps of one
-// type on different routing ports are two entries.
+// sdEntryKey is (type, addr), matching SD's store key.
 func sdEntryKey(e servicedisc.Service) string {
 	return e.Type + "|" + e.Addr.String()
 }
@@ -116,9 +65,8 @@ func (m *sdEntryMirror) PutEntry(entry servicedisc.Service) {
 	m.flushLocked()
 }
 
-// DelEntry drops a deregistered entry and republishes the set. Its absence
-// from the next batch IS the deregistration — no tombstone. Implements
-// servicedisc.EntrySink.
+// DelEntry drops an entry and republishes, since absence is the deregistration.
+// It implements servicedisc.EntrySink.
 func (m *sdEntryMirror) DelEntry(entry servicedisc.Service) {
 	if m == nil || entry.Type == "" {
 		return
@@ -133,9 +81,8 @@ func (m *sdEntryMirror) DelEntry(entry servicedisc.Service) {
 	m.flushLocked()
 }
 
-// KeepaliveHealthy implements servicedisc.KeepaliveSink: while healthy on the
-// epoch of their last HTTP registration, the SD clients skip unchanged
-// heartbeats.
+// KeepaliveHealthy implements servicedisc.KeepaliveSink, letting SD clients skip
+// unchanged heartbeats while healthy.
 func (m *sdEntryMirror) KeepaliveHealthy() (bool, uint64) {
 	if m == nil {
 		return false, 0
@@ -156,9 +103,7 @@ func (m *sdEntryMirror) setKeepalive(fn func() (bool, uint64)) {
 	m.healthy.Store(&fn)
 }
 
-// setPublisher attaches (or, with nil, detaches) the CXO publisher and
-// immediately flushes the current set, so a feed that starts after the
-// first registrations still carries them.
+// setPublisher attaches or detaches (nil) the publisher and flushes the current set.
 func (m *sdEntryMirror) setPublisher(pub regLeafSink, log *logging.Logger) {
 	if m == nil {
 		return
@@ -172,10 +117,8 @@ func (m *sdEntryMirror) setPublisher(pub regLeafSink, log *logging.Logger) {
 	}
 }
 
-// flushLocked re-encodes the whole live set into the batched leaf, or
-// deletes the leaf when the set is empty. CXO is content-addressed, so a
-// re-encode of an unchanged set is a wire no-op — which is what a steady
-// 90s heartbeat produces. Caller holds m.mu.
+// flushLocked writes the live set to the leaf, or deletes it when empty.
+// The caller holds m.mu.
 func (m *sdEntryMirror) flushLocked() {
 	if m.pub == nil {
 		return
@@ -198,9 +141,8 @@ func (m *sdEntryMirror) flushLocked() {
 	}
 }
 
-// encodeSDEntries serializes the live set as one leaf body: a JSON array of
-// servicedisc.Service sorted by (type, addr) so an unchanged set re-encodes
-// to identical bytes, then version-framed + gzipped.
+// encodeSDEntries encodes entries sorted by (type, addr), so an unchanged set gives
+// identical bytes.
 func encodeSDEntries(entries map[string]servicedisc.Service) ([]byte, error) {
 	keys := make([]string, 0, len(entries))
 	for k := range entries {
@@ -223,9 +165,7 @@ func initSDRegCXO(_ context.Context, v *Visor, log *logging.Logger) error {
 		log.Warn("SD-reg-CXO: dmsg client absent; publisher not started")
 		return nil
 	}
-	// The whole point is to announce to the SD so it subscribes back.
-	// Without a dmsg:// service-discovery PK there is no announce target, so
-	// skip rather than run an orphan publisher.
+	// Without a dmsg:// SD PK there is nothing to announce to, so skip.
 	sdPK, ok := sdCXOPeer(v)
 	if !ok {
 		log.Warn("SD-reg-CXO: no dmsg:// service_discovery PK; cannot announce to SD; skipping")
@@ -245,10 +185,7 @@ func initSDRegCXO(_ context.Context, v *Visor, log *logging.Logger) error {
 	}
 
 	dataDir, inMemDB := v.hostCXOPubStorage(filepath.Join(v.conf.LocalPath, "cxo-sd-reg"), skyenv.DmsgVisorSDRegCXOPort)
-	// Gate the feed: peer whitelist (hypervisors + dmsgpty whitelist + own
-	// PK) plus the consuming SD. The SD MUST be allowed or its announce-conn
-	// subscribe is rejected by the OnSubscribeRemote hook. sdPK is always
-	// known here (we returned early above otherwise).
+	// The SD must be on the allowlist, or its subscribe is rejected.
 	allow := composeFeedAllowlist(v, sdPK, true)
 	pub, err := treestore.NewWithDMSG(v.dmsgC, v.conf.SK, treestore.PubConfig{
 		Dial:                v.cxoDial,
@@ -259,9 +196,7 @@ func initSDRegCXO(_ context.Context, v *Visor, log *logging.Logger) error {
 		DataDir:             dataDir,
 		InMemoryDB:          inMemDB,
 		SubscriberAllowlist: allow,
-		// The leaf is rebuilt from the SD clients' live registrations on
-		// every restart (they re-register on boot), so skipping per-tx
-		// fdatasync is safe (matches the AR-bind + registration publishers).
+		// Skipping fdatasync is safe, since the leaf is rebuilt on every restart.
 		NoSyncCXDS: true,
 	})
 	if err != nil {
@@ -270,9 +205,7 @@ func initSDRegCXO(_ context.Context, v *Visor, log *logging.Logger) error {
 	}
 	v.trackCXOPublisher(skyenv.DmsgVisorSDRegCXOPort, pub)
 
-	// Register so the feed's subscriber allowlist is recomputed and
-	// re-applied when the peer whitelist changes at runtime. The initial
-	// allowlist is already set at construction via PubConfig above.
+	// Register so the allowlist is re-applied when the peer whitelist changes.
 	v.registerGatedCXOFeed(pub, sdPK, true)
 	// Surface this feed's gating in `visor state`: a refused SD subscribe is
 	// otherwise invisible from both ends.
@@ -282,9 +215,7 @@ func initSDRegCXO(_ context.Context, v *Visor, log *logging.Logger) error {
 	// point (the boot burst) are flushed immediately.
 	v.sdEntryMirror.setPublisher(pub, log)
 
-	// Dial the SD so its aggregator sees the inbound conn and subscribes to
-	// our feed (PK = our PK). ConnectPK is idempotent, so the same loop
-	// handles initial announce + reconnect.
+	// Dial the SD so it subscribes back. ConnectPK is idempotent.
 	lastAnnounceOK := new(atomic.Int64)
 	go announceFeed(v.ctx, pub, sdPK, lastAnnounceOK, "SD-reg-CXO", log)
 

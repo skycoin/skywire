@@ -7,17 +7,8 @@ import (
 	"testing"
 )
 
-// TestBrowserSkipsSocketCarriers. A browser has neither TCP nor UDP sockets, so
-// stcpr, sudph, quic and the STUN probe cannot work there. Starting one anyway
-// is not merely useless: the client registers, IsKnownNetwork reports the
-// carrier usable, and autoconnect spends a whole phase dialing it — every
-// attempt waiting out its full timeout. That shipped for squicr and for STUN,
-// which both missed the guard stcpr and sudph already had.
-//
-// This reads the source rather than calling the functions because the guard is
-// a runtime.GOOS check: on the test host GOOS is never "js", so no amount of
-// calling them exercises the branch. What can be checked, and is what regressed,
-// is that each of these carrier inits still HAS the guard.
+// TestBrowserSkipsSocketCarriers checks that the stcpr, sudph, quic and STUN inits keep
+// their browser guard. It reads source because GOOS is never "js" on the test host.
 func TestBrowserSkipsSocketCarriers(t *testing.T) {
 	src, err := os.ReadFile("init_transport.go")
 	if err != nil {

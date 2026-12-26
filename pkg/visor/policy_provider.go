@@ -1,32 +1,6 @@
 // Package visor pkg/visor/policy_provider.go c3-vis-core
-// implementation of pkg/router/policy.Provider. Surfaces the
-// visor's transport-tracker state, embedded geoip database,
-// service-discovery snapshot, operator-configured trust list,
-// and configured hypervisor PKs to the operator's Starlark
-// routing policy script.
-//
-// Geo resolution is layered:
-//  1. SD snapshot (PK→country built from public proxy/vpn/visor
-//     entries). Covers multihop intermediates that advertise
-//     themselves as a service — without this, every non-neighbor
-//     PK would return "??" because the visor has no direct IP
-//     for off-path hops. Refreshed on a TTL so it's not in the
-//     dial hot path more than once every refreshTTL.
-//  2. Direct-transport IP → embedded geoip. Catches direct
-//     neighbors that don't advertise as a service.
-//  3. AR-resolve IP → embedded geoip. Catches AR-registered
-//     intermediaries that are neither advertised as a service nor
-//     directly connected — the common geo-avoid hop. The AR
-//     Resolve hits the network, so it runs OFF the dial hot path:
-//     a miss fires a single background resolve (deduped) and
-//     caches the result (including negatives) per-PK on a TTL;
-//     geo-avoid converges over a couple of selections.
-//  4. "??" — the policy script's filter falls through.
-//
-// SD snapshot source is the CXO subscription manager (zero
-// network cost when running) with an HTTP fallback (the existing
-// servicesFromHTTP path used by VPNServers/ProxyServers/etc.)
-// when CXO isn't installed or returns empty.
+// Implements policy.Provider for routing scripts. Geo tries the SD snapshot, then the direct
+// transport IP, then an async AR resolve, then "??".
 package visor
 
 import (
@@ -44,9 +18,7 @@ import (
 	tptypes "github.com/skycoin/skywire/pkg/transport/types"
 )
 
-// parsePK is the local helper for the multiple Provider methods
-// that take a hex PK string. cipher.PubKey doesn't have a single-
-// expression constructor; .Set() mutates the receiver.
+// parsePK parses a hex PK string.
 func parsePK(s string) (cipher.PubKey, bool) {
 	var pk cipher.PubKey
 	if err := pk.Set(s); err != nil {
@@ -55,46 +27,30 @@ func parsePK(s string) (cipher.PubKey, bool) {
 	return pk, true
 }
 
-// sdGeoRefreshTTL bounds how often the SD snapshot is rebuilt.
-// SD entries change on the order of minutes (apps come and go);
-// 5 minutes keeps the snapshot fresh enough for routing policy
-// without burning CXO walks on every dial.
+// sdGeoRefreshTTL bounds how often the SD geo snapshot is rebuilt, to spare each dial.
 const sdGeoRefreshTTL = 5 * time.Minute
 
-// arGeoTTL bounds how long an AR-resolved country (or negative
-// result) is cached per PK. An AR registration's reachable IP —
-// and therefore its country — is stable on the order of hours; a
-// long TTL keeps the AR out of the dial path to at most one
-// resolve per PK per window. arResolveTimeout bounds each
-// background Resolve so a slow/unreachable AR can't leak
-// goroutines.
+// arGeoTTL caches an AR country or miss per PK, and arResolveTimeout bounds each background
+// resolve so goroutines do not leak.
 const (
 	arGeoTTL         = 30 * time.Minute
 	arResolveTimeout = 4 * time.Second
 )
 
-// arGeoEntry is one cached AR-resolved country. country is the ISO
-// code, or "??" for a negative result (resolve failed / no IP / no
-// geoip hit) so a miss isn't re-resolved on every dial within the
-// TTL.
+// arGeoEntry is a cached AR country, "??" for a miss so it is not retried within the TTL.
 type arGeoEntry struct {
 	country string
 	expires time.Time
 }
 
-// visorPolicyProvider implements router/policy.Provider on top of
-// the running visor's state. Construct via newVisorPolicyProvider
-// inside the router init.
+// visorPolicyProvider implements policy.Provider on the running visor's state.
 type visorPolicyProvider struct {
 	tpM   *transport.Manager
 	visor *Visor // for CXOSubMgr access + servicesFromCXO/HTTP fallback
 
 	geoMu sync.Mutex
 
-	// SD-derived PK→country map. Populated lazily on first Geo
-	// lookup and refreshed on a TTL. Lifetime-scoped to the
-	// provider — no goroutine; lookups outside the TTL window
-	// trigger a fresh refresh inline.
+	// PK to country from SD, refreshed inline on TTL with no goroutine.
 	sdMu      sync.RWMutex
 	sdGeo     map[string]string // hex PK → ISO country code
 	sdExpires time.Time
@@ -102,14 +58,8 @@ type visorPolicyProvider struct {
 	hypervisors map[string]struct{} // hex PK → present
 	trusted     map[string]struct{} // hex PK → present (dmsgpty whitelist + hypervisors)
 
-	// AR-resolve geo cache. Fills the gap between the SD snapshot
-	// (advertised services only) and the direct-transport IP (direct
-	// neighbors only): an intermediary hop that is AR-registered but
-	// neither advertised nor directly connected. Populated
-	// asynchronously — Resolve hits the AR server, so it never runs
-	// on the dial hot path — and cached per-PK (including negatives)
-	// on arGeoTTL. arInFlight dedups concurrent resolves for the
-	// same PK.
+	// AR geo cache for hops neither in SD nor direct neighbors. Resolves run off the dial path,
+	// and arInFlight dedups them.
 	arMu       sync.Mutex
 	arGeo      map[string]arGeoEntry
 	arInFlight map[string]struct{}
@@ -125,10 +75,8 @@ func newVisorPolicyProvider(v *Visor) *visorPolicyProvider {
 		arInFlight:  make(map[string]struct{}),
 	}
 
-	// The embedded geoip DB is opened lazily on the first lookup (geoip.Shared):
-	// inflating it costs ~60 MB of heap for the life of the process, and most
-	// visors never evaluate geo.country(). Failure to open isn't fatal — Geo()
-	// just returns "??".
+	// The geoip DB opens on first use (geoip.Shared) since it costs about 60 MB of heap.
+	// If it fails, Geo() returns "??".
 
 	// Pre-build the hypervisor set from config. Hypervisors are
 	// auto-trusted (they're the operator's control plane).
@@ -137,9 +85,7 @@ func newVisorPolicyProvider(v *Visor) *visorPolicyProvider {
 		p.trusted[pk.Hex()] = struct{}{}
 	}
 
-	// Pre-build the trust set from the dmsgpty whitelist — it's
-	// the most operator-curated trust signal the visor maintains.
-	// (After the dmsgpty → pty rename track this is v.conf.Pty.)
+	// The trust set comes from the pty whitelist.
 	if v.conf.Pty != nil {
 		for _, pk := range v.conf.Pty.Whitelist {
 			p.trusted[pk.Hex()] = struct{}{}
@@ -149,12 +95,8 @@ func newVisorPolicyProvider(v *Visor) *visorPolicyProvider {
 	return p
 }
 
-// Geo implements policy.Provider. Tries the SD snapshot first
-// (covers multihop intermediates), falls back to direct-transport
-// IP + embedded geoip (covers direct neighbors that don't
-// advertise as a service). Returns "??" when neither produces a
-// country code — visor has no direct transport and the peer isn't
-// in any public SD entry.
+// Geo implements policy.Provider, trying SD, the direct transport IP, then AR. It returns
+// "??" when none gives a country.
 func (p *visorPolicyProvider) Geo(pk string) string {
 	pkLower := strings.ToLower(pk)
 
@@ -185,14 +127,8 @@ func (p *visorPolicyProvider) Geo(pk string) string {
 	return "??"
 }
 
-// arGeoForPK returns the cached AR-resolved country for pkLower, or
-// "" when it isn't known (yet). On a cache miss — or an expired
-// entry — it fires a SINGLE background resolve (deduped by
-// arInFlight) and returns "" immediately, so the dial hot path
-// never blocks on the AR server. The resolved country lands in the
-// cache for the next dial; a geo-avoid selection converges once the
-// background resolve completes. A cached "??" (negative) is
-// reported as "" so Geo() falls through to its final "??".
+// arGeoForPK returns the cached AR country or "". A miss starts one background resolve, so
+// the dial path never blocks on AR.
 func (p *visorPolicyProvider) arGeoForPK(pk cipher.PubKey, pkLower string) string {
 	p.arMu.Lock()
 	if e, ok := p.arGeo[pkLower]; ok && time.Now().Before(e.expires) {
@@ -203,9 +139,7 @@ func (p *visorPolicyProvider) arGeoForPK(pk cipher.PubKey, pkLower string) strin
 		}
 		return c
 	}
-	// Miss/expired: only spend a resolve when we actually can (AR
-	// client + geoip db present) and no resolve is already running
-	// for this PK.
+	// Resolve only with an AR client and geoip, and none already running for this PK.
 	if p.tpM == nil || !geoip.Embedded() {
 		p.arMu.Unlock()
 		return ""
@@ -221,11 +155,8 @@ func (p *visorPolicyProvider) arGeoForPK(pk cipher.PubKey, pkLower string) strin
 	return ""
 }
 
-// resolveARGeo resolves pk's reachable IP via the AR client and
-// looks up its country in the embedded geoip db, caching the result
-// (or a "??" negative) under arGeoTTL. Runs in its own goroutine off
-// the dial path; always records SOMETHING so arInFlight is cleared
-// and the miss isn't retried until the TTL lapses.
+// resolveARGeo resolves and caches pk's country. It always records something, so arInFlight
+// clears and a miss waits for the TTL.
 func (p *visorPolicyProvider) resolveARGeo(pk cipher.PubKey, pkLower string) {
 	country := "??"
 	defer func() {
@@ -259,9 +190,7 @@ func (p *visorPolicyProvider) resolveARGeo(pk cipher.PubKey, pkLower string) {
 	}
 }
 
-// countryFromVisorData extracts the reachable IP (v4 preferred, v6
-// fallback) from an AR record and returns its embedded-geoip country
-// code, or "" when no IP resolves to a country.
+// countryFromVisorData returns the country of an AR record's IP (v4 preferred), or "".
 func (p *visorPolicyProvider) countryFromVisorData(vd addrresolver.VisorData) string {
 	for _, addr := range []string{vd.RemoteAddr, vd.RemoteAddrV6} {
 		ip := hostFromAddr(addr)
@@ -290,10 +219,8 @@ func hostFromAddr(addr string) string {
 	return addr
 }
 
-// sdGeoForPK returns the country code for pk from the SD snapshot,
-// refreshing the snapshot if the TTL has elapsed. Returns "" when
-// the snapshot is empty or the PK isn't in it. pkLower must be
-// already lowercased.
+// sdGeoForPK returns pk's country from the SD snapshot, refreshing it when stale, or "".
+// pkLower must be lowercase.
 func (p *visorPolicyProvider) sdGeoForPK(pkLower string) string {
 	p.sdMu.RLock()
 	fresh := time.Now().Before(p.sdExpires) && p.sdGeo != nil
@@ -314,18 +241,8 @@ func (p *visorPolicyProvider) sdGeoForPK(pkLower string) string {
 	return p.sdGeo[pkLower]
 }
 
-// refreshSDGeo rebuilds the SD-derived PK→country map. Tries CXO
-// snapshot first (zero network cost when the subscription is
-// active); falls back to HTTP service-discovery (which honors the
-// visor's configured ServiceDisc URL — dmsg-routed when the visor
-// is configured for dmsg-discovery). Iterates the three public
-// service types so a visor advertised under any of them is
-// resolvable.
-//
-// On total failure (CXO empty + every HTTP call errored) the
-// previous snapshot stays in place; sdExpires is bumped so we
-// don't refresh on every dial. The script falls through to the
-// direct-transport path or "??".
+// refreshSDGeo rebuilds the SD geo map from CXO, else HTTP. On total failure the old map
+// stays and sdExpires is bumped so dials do not retry.
 func (p *visorPolicyProvider) refreshSDGeo() {
 	p.sdMu.Lock()
 	defer p.sdMu.Unlock()
@@ -370,9 +287,7 @@ func (p *visorPolicyProvider) refreshSDGeo() {
 				continue
 			}
 			pkHex := strings.ToLower(s.Addr.PubKey().Hex())
-			// Last write wins across types — a visor advertised
-			// under multiple types should resolve to the same
-			// country regardless of which type was scanned last.
+			// Last write wins when a visor appears under several service types.
 			next[pkHex] = s.Geo.Country
 		}
 	}
@@ -380,10 +295,7 @@ func (p *visorPolicyProvider) refreshSDGeo() {
 	p.sdExpires = time.Now().Add(sdGeoRefreshTTL)
 }
 
-// Latency implements policy.Provider. Returns the most recent
-// ms reading from the transport tracker. Zero means "unknown" —
-// either no transport, no recent measurement, or a measurement
-// of literally zero (which we conflate with unknown).
+// Latency implements policy.Provider in ms from the transport tracker. Zero means unknown.
 func (p *visorPolicyProvider) Latency(pk string) int {
 	if p.tpM == nil {
 		return 0
@@ -398,9 +310,7 @@ func (p *visorPolicyProvider) Latency(pk string) int {
 	return 0
 }
 
-// Kind implements policy.Provider. Returns the network type of
-// the visor's preferred transport to the peer ("stcpr" / "sudph"
-// / "stcp" / "dmsg"). Empty when no transport exists.
+// Kind implements policy.Provider with the preferred transport's type, or "" with none.
 func (p *visorPolicyProvider) Kind(pk string) string {
 	if p.tpM == nil {
 		return ""
@@ -415,9 +325,7 @@ func (p *visorPolicyProvider) Kind(pk string) string {
 	return ""
 }
 
-// Trusted implements policy.Provider. True when the PK is in
-// either the dmsgpty whitelist or the hypervisor list (which is
-// auto-trusted).
+// Trusted implements policy.Provider. It is true for pty whitelist or hypervisor PKs.
 func (p *visorPolicyProvider) Trusted(pk string) bool {
 	_, ok := p.trusted[strings.ToLower(pk)]
 	return ok
@@ -430,12 +338,8 @@ func (p *visorPolicyProvider) Hypervisor(pk string) bool {
 	return ok
 }
 
-// Connected implements policy.Provider. True when the visor
-// already holds a live transport to the peer (any type). Backed by
-// the same preferred-transport lookup Latency/Kind use, so it's a
-// near-instant map hit in the transport manager — cheap enough for
-// the dial hot path. Lets "prefer-connected" policies bias toward
-// peers we're already wired to, avoiding a fresh-transport setup.
+// Connected implements policy.Provider. It is true with a live transport to the peer, and
+// is a cheap map lookup, fit for the dial path.
 func (p *visorPolicyProvider) Connected(pk string) bool {
 	if p.tpM == nil {
 		return false
@@ -447,10 +351,8 @@ func (p *visorPolicyProvider) Connected(pk string) bool {
 	return p.preferredTransport(pubkey) != nil
 }
 
-// preferredTransport returns the most-preferred existing transport
-// to the peer (stcpr > sudph > stcp > dmsg) or nil. Used by
-// Latency() and Kind() to get a single representative transport
-// per peer without enumerating all of them.
+// preferredTransport returns the best existing transport to peer (stcpr, sudph, stcp, dmsg)
+// or nil.
 func (p *visorPolicyProvider) preferredTransport(peer cipher.PubKey) *transport.ManagedTransport {
 	for _, t := range []tptypes.Type{tptypes.STCPR, tptypes.SUDPH, tptypes.STCP, tptypes.DMSG} {
 		if mt, err := p.tpM.GetTransport(peer, t); err == nil && mt != nil {
@@ -460,10 +362,8 @@ func (p *visorPolicyProvider) preferredTransport(peer cipher.PubKey) *transport.
 	return nil
 }
 
-// remoteIPForPeer extracts the remote IP (no port) from the
-// peer's preferred transport's raw remote address. Returns "" if
-// no transport exists or the address isn't an IP form (dmsg
-// addresses don't have a routable IP — they go through a relay).
+// remoteIPForPeer returns the remote IP of the preferred transport, or "" with none or no
+// routable IP, as on dmsg.
 func (p *visorPolicyProvider) remoteIPForPeer(peer cipher.PubKey) string {
 	mt := p.preferredTransport(peer)
 	if mt == nil || mt.Entry.Type == tptypes.DMSG {

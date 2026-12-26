@@ -12,9 +12,8 @@ import (
 	"syscall/js"
 )
 
-// execBuiltin runs a command a browser visor can run: the skywire CLI, as a
-// process on the page's process layer (globalThis.skywireExec). A browser
-// cannot start an OS process, so anything else is refused with a reason.
+// execBuiltin runs the skywire CLI on the page's process layer (globalThis.skywireExec). A
+// browser cannot start OS processes, so anything else is refused.
 func execBuiltin(ctx context.Context, req *CommandExecReq, stdout, stderr io.Writer) (code int, handled bool) {
 	if path.Base(req.Name) != "skywire" {
 		fmt.Fprintf(stderr, "dmsgpty: exec %s: a browser visor runs only the skywire command\n", req.Name) //nolint:errcheck

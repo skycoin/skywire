@@ -26,38 +26,19 @@ var (
 	keyCreatedAt     = []byte("created_at")
 )
 
-// dateFmt is the canonical UTC date key used in tier and service
-// sub-buckets. Matches the format TPD's redis_uptime.go uses, so a
-// future cross-check between the two stores stays trivial.
+// dateFmt is the UTC date key, matching TPD's redis_uptime.go.
 const dateFmt = "2006-01-02"
 
-// Store is the bbolt-backed persistence layer for the visor's local
-// telemetry. Safe for concurrent use; bbolt serializes writes
-// internally and the Store wraps reads in its own transactions.
+// Store is the bbolt store for local telemetry, safe for concurrent use.
 type Store struct {
 	db *bbolt.DB
 }
 
-// OpenStore opens (or creates) the bbolt database at path and ensures
-// the four top-level buckets exist. Schema version is stamped on
-// first run; on subsequent opens the version is verified — a mismatch
-// returns ErrSchemaMismatch so the caller can decide whether to
-// migrate or refuse.
-//
-// Before the open OpenStore runs an integrity check on the existing
-// file (if any). bbolt's own consistency-check (tx.Check) walks pages
-// + freelist + bucket inodes and surfaces problems like the
-// "circular dependency" assertion that bbolt would otherwise panic
-// on during a later commit — a panic that fires in bbolt's internal
-// batch goroutine and is therefore not recoverable from caller code.
-// Treating a corrupt stats DB as "delete + recreate" is safe because
-// the store is local telemetry; everything it holds is regenerated
-// from runtime samples.
+// OpenStore opens the DB or returns ErrSchemaMismatch. It checks integrity first and
+// recreates a corrupt one, since bbolt would later panic unrecoverably.
 func OpenStore(path string) (*Store, error) {
 	if err := bbolthealth.RepairIfCorrupt(path); err != nil {
-		// RepairIfCorrupt only fails when it cannot move the file
-		// aside (permission, ENOSPC). Surface to caller — opening a
-		// known-corrupt file would just defer the panic.
+		// It only fails when it cannot move the file aside, and opening it would panic later.
 		return nil, fmt.Errorf("stats: integrity-check %s: %w", path, err)
 	}
 	db, err := bbolt.Open(path, 0600, &bbolt.Options{
@@ -73,11 +54,7 @@ func OpenStore(path string) (*Store, error) {
 	}
 
 	if err := db.Update(func(tx *bbolt.Tx) error {
-		// Adding bucketTransportBitmaps preserves SchemaVersion: existing
-		// stores at version 1 simply gain the new (empty) bucket on
-		// next open. CreateBucketIfNotExists is idempotent and the
-		// version check below only fires when the on-disk version
-		// doesn't match the binary's, so this is forward-compatible.
+		// New buckets need no SchemaVersion bump, since they are created on open.
 		for _, b := range [][]byte{bucketMeta, bucketTransports, bucketTiers, bucketServices, bucketTransportBitmaps} {
 			if _, err := tx.CreateBucketIfNotExists(b); err != nil {
 				return fmt.Errorf("create bucket %s: %w", b, err)
@@ -110,9 +87,7 @@ func OpenStore(path string) (*Store, error) {
 	return &Store{db: db}, nil
 }
 
-// ErrSchemaMismatch is returned by OpenStore when the persisted schema
-// version does not match the constant SchemaVersion compiled into
-// the binary.
+// ErrSchemaMismatch is returned by OpenStore when the stored schema version differs.
 var ErrSchemaMismatch = errors.New("stats: schema version mismatch")
 
 // Close releases the bbolt file handle.
@@ -123,9 +98,8 @@ func (s *Store) Close() error {
 	return s.db.Close()
 }
 
-// PutTransportRecord overwrites the persisted record for a transport.
-// Callers (the Tracker) read-modify-write under their own mutex; the
-// store does not merge.
+// PutTransportRecord overwrites a record without merging. Callers read, modify and write
+// under their own mutex.
 func (s *Store) PutTransportRecord(rec *TransportRecord) error {
 	data, err := json.Marshal(rec)
 	if err != nil {
@@ -136,27 +110,13 @@ func (s *Store) PutTransportRecord(rec *TransportRecord) error {
 	})
 }
 
-// SampleTx is the per-tick batched store interface handed to the
-// Tracker's sample callback. It wraps a *bbolt.Tx so all of a
-// sample's mutations (PutTransportRecord, MarkTierSlot,
-// MarkServiceSlot, MarkTransportSlot) and reads (GetTransportRecord,
-// TierBitmap, ...) commit in one transaction → one fdatasync per
-// sample instead of one per call. Methods mirror the Store API but
-// without the implicit db.View/Update wrappers.
-//
-// Lifetime: valid only inside the callback passed to Store.UpdateSample.
-// Reading or writing outside that scope is undefined behavior.
+// SampleTx batches a tick's reads and writes into one transaction and fdatasync. It is valid
+// only inside the UpdateSample callback.
 type SampleTx struct {
 	tx *bbolt.Tx
 }
 
-// UpdateSample runs fn inside a single bbolt write transaction.
-// Returns the commit error or the fn's error (whichever fires first).
-//
-// Used by the Tracker to coalesce a full sample tick (N transports +
-// M tiers + S services worth of writes) into one commit. Replaces
-// what used to be 2N + M + S separate Update transactions per sample
-// — each of which fsynced — with one.
+// UpdateSample runs fn in one write transaction, so a tick fsyncs once.
 func (s *Store) UpdateSample(fn func(*SampleTx) error) error {
 	return s.db.Update(func(tx *bbolt.Tx) error {
 		return fn(&SampleTx{tx: tx})
@@ -173,9 +133,7 @@ func (s *SampleTx) PutTransportRecord(rec *TransportRecord) error {
 	return s.tx.Bucket(bucketTransports).Put(rec.ID[:], data)
 }
 
-// GetTransportRecord looks up the persisted record under the open
-// tx. Returns nil + nil if absent (consistent with the standalone
-// Store.GetTransportRecord).
+// GetTransportRecord reads a record in the tx, returning nil, nil if absent.
 func (s *SampleTx) GetTransportRecord(id uuid.UUID) (*TransportRecord, error) {
 	raw := s.tx.Bucket(bucketTransports).Get(id[:])
 	if raw == nil {
@@ -265,9 +223,7 @@ func (s *Store) GetTransportRecord(id uuid.UUID) (*TransportRecord, error) {
 	return rec, err
 }
 
-// AllTransportRecords returns every persisted transport record. Used
-// by the HTTP /stats/transports/history endpoint and by the CXO
-// publisher for initial-state hydration.
+// AllTransportRecords returns every record, for stats history and CXO hydration.
 func (s *Store) AllTransportRecords() ([]*TransportRecord, error) {
 	var out []*TransportRecord
 	err := s.db.View(func(tx *bbolt.Tx) error {
@@ -291,10 +247,7 @@ func (s *Store) DeleteTransportRecord(id uuid.UUID) error {
 	})
 }
 
-// MarkTierSlot ensures the bitmap key for tier/date exists and sets
-// the bit for slot. The read-modify-write happens inside a single
-// bbolt transaction, so concurrent ticks for the same tier/date can
-// safely race — the OR is idempotent.
+// MarkTierSlot sets the slot bit for tier and date, creating the bitmap, in one transaction.
 func (s *Store) MarkTierSlot(tier string, date time.Time, slot int) error {
 	return s.markSlot(bucketTiers, tier, date, slot)
 }
@@ -304,11 +257,8 @@ func (s *Store) MarkServiceSlot(service string, date time.Time, slot int) error 
 	return s.markSlot(bucketServices, service, date, slot)
 }
 
-// MarkTransportSlot is the per-transport analog of MarkTierSlot. The
-// transport ID (UUID string) is the sub-bucket key. Same wire format
-// as the tier/service bitmaps — 36 raw bytes, MSB-first, 288 5-min
-// slots — and bit-identical to TPD's tp-uptime:<id>:<date>:timeline
-// redis bitmap so the two views can be ORed without translation.
+// MarkTransportSlot is MarkTierSlot per transport, bit-identical to TPD's
+// tp-uptime:<id>:<date>:timeline bitmap.
 func (s *Store) MarkTransportSlot(tpID string, date time.Time, slot int) error {
 	return s.markSlot(bucketTransportBitmaps, tpID, date, slot)
 }
@@ -333,9 +283,7 @@ func (s *Store) markSlot(top []byte, name string, date time.Time, slot int) erro
 	})
 }
 
-// TierBitmap returns the persisted bitmap for tier on the given UTC
-// date, or a zero-filled bitmap if none exists. The result is a copy;
-// callers may mutate it freely.
+// TierBitmap returns a copy of the tier's bitmap for a UTC date, zeroed if none.
 func (s *Store) TierBitmap(tier string, date time.Time) ([]byte, error) {
 	return s.getBitmap(bucketTiers, tier, date)
 }
@@ -410,9 +358,7 @@ func (s *Store) ServiceNames() ([]string, error) {
 	return s.listNames(bucketServices)
 }
 
-// TransportBitmapIDs lists every transport ID with a stored bitmap.
-// Returned values are the UUID strings, suitable for re-keying the
-// sink path (transports/<id>/<date>/timeline).
+// TransportBitmapIDs lists the transport IDs with a stored bitmap.
 func (s *Store) TransportBitmapIDs() ([]string, error) {
 	return s.listNames(bucketTransportBitmaps)
 }
@@ -429,9 +375,7 @@ func (s *Store) listNames(top []byte) ([]string, error) {
 	return names, err
 }
 
-// PruneBitmaps deletes tier and service bitmap keys whose date is
-// strictly older than cutoff. Returns the number of keys removed.
-// Called from the retention sweep at UTC-midnight.
+// PruneBitmaps deletes tier and service bitmaps older than cutoff and returns the count.
 func (s *Store) PruneBitmaps(cutoff time.Time) (int, error) {
 	cutoffKey := cutoff.UTC().Format(dateFmt)
 	removed := 0

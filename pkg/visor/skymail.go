@@ -1,11 +1,6 @@
 // Package visor pkg/visor/skymail.go c3-vis-core
-//
-// The visor's side of the skymail app (cmd/apps/skymail). The app is the
-// mailbox: it serves port 25 over dmsg and skynet through the app client,
-// like any app. The visor keeps what an app cannot have: its secret key,
-// which seals and opens envelopes (MailHost), and its hypervisor relation,
-// the default helpers. The visor's mail API is a client of the app's
-// control surface, in process or over TCP.
+// The visor's side of skymail. The app is the mailbox, while the visor keeps the secret key
+// (MailHost) and hypervisor helpers and calls the app's control surface.
 package visor
 
 import (
@@ -46,9 +41,8 @@ func skymailEnabled(conf *visorconfig.V1) bool {
 	return true
 }
 
-// skymailDir is the app's --dir when the config lists the app, else the
-// config section's, else "mail" beside the local path, not inside it: the
-// wasm visor never persists local/, and mail must survive a reload.
+// skymailDir is the app's --dir, else the config's, else "mail" beside the local path. The
+// wasm visor never persists local/, so mail must not go inside.
 func (v *Visor) skymailDir() string {
 	if d := readAppArg(v, skymailApp, "--dir"); d != "" {
 		return d
@@ -137,9 +131,8 @@ func (h mailHost) MailHostInfo() appserver.MailHostInfo {
 	}
 }
 
-// appMailHost serves the gateway's mail calls to the skymail app only. Any
-// app can already send mail as this visor, since the transport
-// authenticates the visor's key, but only the mailbox may open its mail.
+// appMailHost serves mail calls to the skymail app only, since any app can send as this
+// visor but only the mailbox may open its mail.
 func (v *Visor) appMailHost(appName string) appserver.MailHost {
 	if appName != skymailApp || v.conf == nil {
 		return nil
@@ -166,9 +159,8 @@ func (v *Visor) managedVisorPKs() []cipher.PubKey {
 	return out
 }
 
-// mailControl reaches the running app's control surface: the handler an
-// in-process app publishes, or the TCP address the config gives an
-// external one, with the token it wrote beside the mail.
+// mailControl reaches the app's control surface, in process or over TCP with the token the
+// app wrote beside the mail.
 func (v *Visor) mailControl() (skymail.Control, error) {
 	h := v.mailHandler
 	if h == nil {
@@ -258,9 +250,8 @@ func (v *Visor) mailOffReason(enabled bool) string {
 	return "not started"
 }
 
-// MailSetSettings implements visorapi.API: it is kept in the mailbox's
-// settings.json, which survives a restart and, in a browser tab, a
-// reload, and applies at once.
+// MailSetSettings implements visorapi.API. It applies at once and is kept in settings.json
+// across restarts and browser reloads.
 func (v *Visor) MailSetSettings(u visorapi.MailSettingsUpdate) error {
 	v.initLock.Lock()
 	dir := v.skymailDir()

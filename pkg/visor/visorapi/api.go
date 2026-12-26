@@ -94,9 +94,8 @@ type Node interface {
 	GetRuntimeConfig() ([]byte, error)
 	SetRuntimeConfig(rawJSON []byte) error
 	SetConfigFields(fields map[string]json.RawMessage) ([]ConfigFieldChange, error)
-	// Skyenv reads /etc/skywire.conf: the durable settings every config
-	// regen is built from. SetSkyenv edits it the way `skywire autoconfig
-	// --<flag>` does; it takes effect at the next regen.
+	// Skyenv reads /etc/skywire.conf, the settings each config regen is built from. SetSkyenv
+	// edits it as `skywire autoconfig --<flag>` does, effective at the next regen.
 	Skyenv() (SkyenvState, error)
 	SetSkyenv(edits SkyenvEdits) (SkyenvState, error)
 	GetConfigPath() (string, error)
@@ -137,9 +136,8 @@ type Hypervisors interface {
 	NewPairCode(ttl time.Duration) (PairCode, error)
 	RemoveHypervisor(pk cipher.PubKey) error
 	RemoveAllHypervisors() (int, error)
-	// HypervisorNotice waits up to 15s for the goodbye this visor owes the
-	// calling hypervisor: "", "detached" or "restarting". Served only to a
-	// hypervisor, over the link it manages the visor on.
+	// HypervisorNotice waits up to 15s for the goodbye owed to the calling hypervisor ("",
+	// "detached" or "restarting"). Served only to a hypervisor, over its managing link.
 	HypervisorNotice() (string, error)
 	SetHypervisorPassword(oldPassword, newPassword string) error
 	SetHypervisorPasswordForce(newPassword string) error
@@ -249,19 +247,16 @@ type Chat interface {
 	GroupHistoryGroups() ([]string, error)
 	// Skychat 1:1 voice calls (pkg/skychat/call).
 	VoiceCall(peer cipher.PubKey) (string, error)
-	// VoiceDial places a call and returns its id without waiting for an
-	// answer — what a UI needs, and what an HTTP handler can actually
-	// deliver. See Visor.VoiceDial.
+	// VoiceDial places a call and returns its id without waiting for an answer, as UIs and HTTP
+	// handlers need. See Visor.VoiceDial.
 	VoiceDial(peer cipher.PubKey) (string, error)
 	VoiceHangup(callID string) error
 	VoiceActive() ([]string, error)
 	VoiceAnswer(callID string) error
 	VoiceDecline(callID string) error
 	VoiceIncoming() ([]string, error)
-	// VoiceDialing lists the calls this visor is PLACING and that have not
-	// been answered yet. It is what lets a UI show "calling…" and, more to
-	// the point, call it off: hanging up takes a call id, and until the
-	// invite is answered this is the only place one exists.
+	// VoiceDialing lists unanswered outgoing calls. Until an invite is answered, this is the
+	// only source of the call id needed to hang up.
 	VoiceDialing() ([]VoiceDialingInfo, error)
 	// VoiceSetRingback sets the tone callers hear while this visor rings;
 	// empty Data clears it. It is kept across restarts.
@@ -300,16 +295,11 @@ type CXO interface {
 
 // Proxies is the visor's embedded proxies.
 type Proxies interface {
-	// EmbeddedProxies reports the runtime state of the in-process
-	// .dmsg / .skynet resolving proxies. Hypervisor UI consumes this
-	// to render the "browser proxy" widget — listener addresses,
-	// domain suffix, running state.
+	// EmbeddedProxies reports the runtime state of the in-process .dmsg and .skynet resolving
+	// proxies.
 	EmbeddedProxies() (*EmbeddedProxiesStatus, error)
-	// SetEmbeddedProxyEnabled flips a resolver on or off at runtime.
-	// `kind` is "dmsg" or "skynet"; `enable` true starts the
-	// resolver, false stops it. Idempotent. Only affects the live
-	// runtime — the on-disk config is unchanged, so a visor restart
-	// reverts to the config's Enable flag.
+	// SetEmbeddedProxyEnabled turns the "dmsg" or "skynet" resolver on or off, idempotently.
+	// The config is unchanged, so a restart reverts to its Enable flag.
 	SetEmbeddedProxyEnabled(kind string, enable bool) error
 	SetEmbeddedProxyUpstream(kind, addr string) error
 	SetEmbeddedProxyBind(kind, addr string) error
@@ -323,11 +313,8 @@ type Apps interface {
 	AppCatalog() ([]CatalogEntry, error)
 	StartApp(appName string) error
 	StartAppWithMode(appName, launcherMode string) error
-	// SetAppRoutingPolicy installs (or clears, when path is "" /
-	// "none") a per-app routing policy. Backend is dispatched by
-	// file extension: "@/path.star" uses Starlark, "@/path.wasm"
-	// uses WASM. The swap is live — the running app picks up the
-	// new policy on its next dial without a restart.
+	// SetAppRoutingPolicy sets or clears ("" or "none") an app's policy, live from its next
+	// dial. "@/path.star" uses Starlark and "@/path.wasm" uses WASM.
 	SetAppRoutingPolicy(appName, path string) error
 	AddApp(appName, binaryName string) error
 	DeleteApp(appName string) error
@@ -340,9 +327,8 @@ type Apps interface {
 	RestartApp(appName string) error
 	SetAutoStart(appName string, autostart bool) error
 	SetAppWhitelist(appName, whitelist string) error
-	// AddPtyWhitelist merges PKs into the visor's shared peer
-	// whitelist (a connected hypervisor pushing its own hypervisors
-	// for transitive pty + RPC trust).
+	// AddPtyWhitelist merges PKs into the shared peer whitelist, for a hypervisor pushing its
+	// own hypervisors to get transitive pty and RPC trust.
 	AddPtyWhitelist(pks []cipher.PubKey) error
 	// PtyWhitelist lists the keys allowed to use the pty, marking the
 	// ones the hypervisor config or the visor itself allows implicitly.
@@ -385,11 +371,8 @@ type Apps interface {
 	StopSkysocksClients() error
 	ProxyServers(version, country string) ([]servicedisc.Service, error)
 	TestProxy(config ProxyTestConfig) ([]ProxyTestResult, error)
-	// AppDirectStreams reports the live DIRECT (0-hop) streams the named
-	// app holds — the AppDirectMux shortcut's counterpart to
-	// RouteGroupMuxInfo. A dial eligible for that shortcut builds no route
-	// group, so an app using it has a well-defined path that the
-	// route-group queries above cannot see. Empty appName reports all.
+	// AppDirectStreams reports an app's live 0-hop direct streams (all apps if empty), which
+	// build no route group and so are invisible to the route group queries.
 	AppDirectStreams(appName string) ([]transport.VStreamInfo, error)
 }
 
@@ -401,9 +384,8 @@ type Forwarding interface {
 	RegisterForwardedPort(p ForwardedPort) error
 	UpdateForwardedPort(p ForwardedPort) error
 	ListForwardedPorts() ([]ForwardedPort, error)
-	// DialUDPForward / StopUDPForward / ListUDPForwards drive client-side
-	// faithful-UDP port forwarding (#2607): bridge a local UDP socket to
-	// a remote forwarded_ports.udp service via DialPacket.
+	// DialUDPForward, StopUDPForward and ListUDPForwards drive client-side UDP forwarding
+	// (#2607) to a remote forwarded_ports.udp service.
 	DialUDPForward(remotePK cipher.PubKey, remotePort, localPort int) error
 	StopUDPForward(localPort int) error
 	ListUDPForwards() ([]int, error)
@@ -488,50 +470,38 @@ type Routing interface {
 	RemoveRoutingRule(key routing.RouteID) error
 	RouteGroups() ([]RouteGroupInfo, error)
 	RoutingStats() (routing.RoutingTableStats, error)
-	// RoutingPolicies returns a snapshot of the currently-installed
-	// routing-policy state: the visor-wide default plus any per-app
-	// overrides. Empty struct when no policies are configured.
-	// Hypervisor UI consumes this to display the policy panel in
-	// the routing tab.
+	// RoutingPolicies returns the visor-wide default policy and per-app overrides, an empty
+	// struct when none are configured.
 	RoutingPolicies() (*RoutingPoliciesSummary, error)
-	// RouteGroupMuxInfo returns per-mux-leg byte/packet/latency
-	// counters for every active route group tagged with the named
-	// app (skysocks-client, vpn-client, etc.). Empty slice when
-	// nothing is currently dialed via that app.
+	// RouteGroupMuxInfo returns per-leg byte, packet and latency counters for every active
+	// route group of the app, empty when nothing is dialed.
 	RouteGroupMuxInfo(appName string) ([]MuxRouteGroupInfo, error)
 	ActiveRoutes() ([]AppRouteStatus, error)
 	AddMuxRoute(appName string, fwd, rev []routing.Hop, srcPort uint16) error
 	GrowMuxRoute(appName string, target, minHops int, srcPort uint16) (int, error)
-	// GrowMuxFromPool grows the app's tunnel by `legs` additional mux legs,
-	// built on the plans of the app's STANDBY tunnels to the same exit
-	// (already ranked, first-hop transport already up) and falling back to
-	// GrowMuxRoute's route-finder path for whatever the pool cannot cover.
+	// GrowMuxFromPool adds `legs` mux legs to the app's tunnel from the plans of its standby
+	// tunnels to the same exit, falling back to GrowMuxRoute's route finder.
 	GrowMuxFromPool(appName string, legs, minHops int, srcPort uint16) (int, error)
 	RemoveMuxRoute(appName string, tpID uuid.UUID, srcPort uint16) error
-	// SetMuxDirection pins (mode "default"/"flipped") or releases (mode
-	// "auto") the unidirectional direction→leg-class mapping on ALL of the
-	// app's active directional route groups. The pin is coordinated with the
-	// peer over the wire; RouteGroupMuxInfo reports the live state.
+	// SetMuxDirection pins ("default", "flipped") or releases ("auto") the direction to leg
+	// class mapping on all of the app's directional route groups, coordinated with the peer.
 	SetMuxDirection(appName, mode string) error
 	// AddMuxRouteForward is AddMuxRoute with the reverse direction dropped:
 	// the leg adds UPSTREAM send capacity only (`proxy mux add --forward-only`).
 	AddMuxRouteForward(appName string, fwd, rev []routing.Hop, srcPort uint16) error
-	// SetMuxWeights / ClearMuxWeights / MuxWeights are the operator's per-leg
-	// send-weight override on one route group — the reachable form of the
-	// router's WeightModeExplicit. Clearing returns the group to ECF.
+	// SetMuxWeights, ClearMuxWeights and MuxWeights are the operator's per-leg send-weight
+	// override on one route group (WeightModeExplicit). Clearing returns to ECF.
 	SetMuxWeights(appName string, weights map[string]float64, srcPort uint16) (router.MuxWeightsView, error)
 	ClearMuxWeights(appName string, srcPort uint16) (router.MuxWeightsView, error)
 	MuxWeights(appName string, srcPort uint16) (router.MuxWeightsView, error)
 	// RouteGroupMuxNegotiated reports, per route group, the capabilities the
 	// two ends negotiated and the send-window shape this end is applying.
 	RouteGroupMuxNegotiated(appName string) ([]router.MuxNegotiated, error)
-	// RehomeTunnelLeg moves a STANDBY tunnel's whole built chain into an ACTIVE
-	// tunnel as one more mux leg, in place, with no setup-node dial
-	// (`proxy mux adopt`). Both ports are the dst_port `proxy mux info` prints.
+	// RehomeTunnelLeg moves a standby tunnel's chain into an active tunnel as a mux leg with no
+	// setup-node dial. Ports are the dst_port from `proxy mux info`.
 	RehomeTunnelLeg(appName string, targetPort, standbyPort uint16) error
-	// GetRouterDialSettings / SetRouterDialSettings are the DIAL-TIME router
-	// knobs: ranking priors, candidate counts, warm-plan cache shape, the
-	// dead-route young-death window and the prefer-these-peers list.
+	// GetRouterDialSettings and SetRouterDialSettings cover dial-time router knobs such as
+	// ranking priors, candidate counts, warm-plan cache and preferred peers.
 	GetRouterDialSettings() (RouterDialSettings, error)
 	SetRouterDialSettings(RouterDialSettings) error
 	ServiceHealth() ([]ServiceHealthEntry, error)
@@ -591,15 +561,10 @@ type UIServerStatus struct {
 	DmsgPort  uint16 `json:"dmsg_port,omitempty"`
 }
 
-// EmbeddedProxyInfo describes the state of one in-process resolving
-// proxy (dmsgweb or skynetweb). The hypervisor UI renders this so
-// users can copy the SOCKS5 address into their browser without
-// poking at the visor config directly.
+// EmbeddedProxyInfo describes one in-process resolving proxy (dmsgweb or skynetweb).
 type EmbeddedProxyInfo struct {
-	// Enabled is the config flag value, reflecting the intended
-	// state. Running is the observed state; mismatches happen
-	// briefly during Start/Stop or when a dependency is still
-	// bootstrapping.
+	// Enabled is the config flag, Running the observed state. They differ briefly during Start
+	// and Stop or while a dependency bootstraps.
 	Enabled bool `json:"enabled"`
 	// Running is true once the resolver goroutine has been spawned.
 	Running bool `json:"running"`
@@ -617,10 +582,8 @@ type EmbeddedProxyInfo struct {
 	Stats *EmbeddedProxyStats `json:"stats,omitempty"`
 }
 
-// EmbeddedProxyStats is a JSON-friendly stats snapshot common to
-// dmsgweb and skynetweb. Mirrors pkg/dmsgweb.StatsSnapshot /
-// pkg/skynetweb.StatsSnapshot shapes — duplicated here so the RPC
-// surface stays decoupled from the internal stats types.
+// EmbeddedProxyStats is a stats snapshot of dmsgweb and skynetweb, duplicating their
+// StatsSnapshot shapes so the RPC stays decoupled from internal types.
 type EmbeddedProxyStats struct {
 	StartedAt     time.Time  `json:"started_at,omitempty"`
 	UptimeSec     int64      `json:"uptime_sec,omitempty"`
@@ -634,19 +597,16 @@ type EmbeddedProxyStats struct {
 	LastError     string     `json:"last_error,omitempty"`
 }
 
-// EmbeddedProxiesStatus bundles the state of every in-process
-// resolving proxy. Separate fields (not a map) so the UI can treat
-// each proxy's presence/absence as a hard-coded toggle.
+// EmbeddedProxiesStatus bundles every in-process resolving proxy, as separate fields so the
+// UI can hard-code each toggle.
 type EmbeddedProxiesStatus struct {
 	DmsgWeb       *EmbeddedProxyInfo   `json:"dmsg_web,omitempty"`
 	SkynetWeb     *EmbeddedProxyInfo   `json:"skynet_web,omitempty"`
 	SkymailBridge *EmbeddedSkymailInfo `json:"skymail_bridge,omitempty"`
 }
 
-// EmbeddedSkymailInfo is the runtime snapshot for the in-process
-// SMTP bridge. Distinct from EmbeddedProxyInfo (which is SOCKS5-
-// shaped) because the bridge has no upstream-SOCKS concept and its
-// listener is an SMTP server, not a SOCKS5 proxy.
+// EmbeddedSkymailInfo is the in-process SMTP bridge's snapshot. It is separate because the
+// listener is SMTP, not SOCKS5, with no upstream SOCKS.
 type EmbeddedSkymailInfo struct {
 	Enabled bool   `json:"enabled"`
 	Running bool   `json:"running"`
@@ -680,9 +640,7 @@ type Overview struct {
 	LocalIP         string                `json:"local_ip"`
 	PublicIP        string                `json:"public_ip"`
 	SymmetricNAT    bool                  `json:"is_symmetic_nat"`
-	// NATType is the visor's STUN-classified NAT type (e.g. "Full cone NAT",
-	// "Symmetric NAT"), determined once at startup. Surfaced so `cli visor ip`
-	// reports the visor's already-known result instead of re-running STUN.
+	// NATType is the STUN NAT type found once at startup, so `cli visor ip` need not re-run STUN.
 	NATType             string          `json:"nat_type,omitempty"`
 	CountryCode         string          `json:"country_code,omitempty"`
 	RegionName          string          `json:"region_name,omitempty"`
@@ -691,13 +649,8 @@ type Overview struct {
 	Longitude           float64         `json:"longitude,omitempty"`
 	Hypervisors         []cipher.PubKey `json:"hypervisors"`
 	ConnectedHypervisor []cipher.PubKey `json:"connected_hypervisor"`
-	// Hostname is the operating-system hostname the visor process
-	// sees at the time of the Overview call. Best-effort:
-	// os.Hostname() failures (sandbox / containerized environments
-	// missing the syscall) yield an empty string rather than
-	// erroring out the whole Overview. Surfaced to operators in the
-	// hypervisor UI as the default label fallback when no explicit
-	// label is set, and shown in `cli visor info`.
+	// Hostname is the OS hostname, the UI's fallback label. It is empty if os.Hostname fails,
+	// as in some sandboxes.
 	Hostname string `json:"hostname,omitempty"`
 }
 
@@ -715,10 +668,8 @@ type Summary struct {
 	Routes      []RoutingRuleResp `json:"routes"`
 	RouteGroups []RouteGroupInfo  `json:"route_groups,omitempty"`
 	Hypervisor  bool              `json:"is_hypervisor,omitempty"`
-	// HypervisorAddr is the host:port the hypervisor UI is bound to
-	// when Hypervisor=true. Empty when this visor isn't hosting a
-	// hypervisor (or when v.conf.Hypervisor is nil). Sourced from
-	// v.conf.Hypervisor.HTTPAddr.
+	// HypervisorAddr is the host:port of the hypervisor UI (v.conf.Hypervisor.HTTPAddr), empty
+	// when this visor hosts none.
 	HypervisorAddr string                         `json:"hypervisor_addr,omitempty"`
 	DmsgStats      *dmsgtracker.DmsgClientSummary `json:"dmsg_stats"`
 	// HypervisorRoundTrip is the hypervisor's own timing of a small RPC to
@@ -733,42 +684,32 @@ type Summary struct {
 	// State is one of the alerts.State values for a managed visor, as
 	// HVVisorEntry.State.
 	State string `json:"state,omitempty"`
-	// OfflineSince is set on cached summaries served when the live
-	// RPC fails. Lets the UI render a "offline since X" indicator
-	// alongside the otherwise-stale fields. nil when Online=true.
+	// OfflineSince is set on cached summaries served when the live RPC fails, nil when online.
 	OfflineSince *time.Time `json:"offline_since,omitempty"`
-	// LastSeenAt is the timestamp of the last successful live
-	// summary fetch. Set on both fresh and cached responses so the
-	// UI can show "as of HH:MM:SS" even on stale rows. nil only on
-	// the never-seen path.
+	// LastSeenAt is the last successful live summary fetch, set on fresh and cached responses.
+	// It is nil only when never seen.
 	LastSeenAt           *time.Time                       `json:"last_seen_at,omitempty"`
 	MinHops              uint16                           `json:"min_hops"`
 	PersistentTransports []transport.PersistentTransports `json:"persistent_transports"`
 	RewardAddress        string                           `json:"reward_address"`
-	// RewardEligible reflects the reward system's verdict on this visor's most
-	// recent survey PUSH: non-nil false = REJECTED (e.g. version below the reward
-	// floor) — the hypervisor UI shows a red mark, distinct from the hyphen for no
-	// reward address. nil = no verdict yet (never pushed / no reward address).
+	// RewardEligible is the reward system's verdict on the last survey push. False means
+	// rejected, nil means no verdict (never pushed or no reward address).
 	RewardEligible         *bool  `json:"reward_eligible,omitempty"`
 	RewardIneligibleReason string `json:"reward_ineligible_reason,omitempty"`
 	BuildTag               string `json:"build_tag"`
 	ConfigVersion          string `json:"config_version"`
 	PublicAutoconnect      bool   `json:"public_autoconnect"`
 	Public                 bool   `json:"is_public"`
-	// Load is a lightweight resource snapshot (load average, mem %, disk %)
-	// for the `hv ls --load` view. omitempty so the field is absent on
-	// summaries from older visors that don't populate it.
+	// Load is a resource snapshot (load, mem %, disk %) for `hv ls --load`, omitempty since
+	// older visors do not send it.
 	Load *LoadStats `json:"load,omitempty"`
 	// Connectivity is whether the visor can reach the skywire network, nil
 	// from visors older than the field.
 	Connectivity *Connectivity `json:"connectivity,omitempty"`
 }
 
-// HealthInfo carries information about visor's services health.
-// ServicesHealth is the aggregate status — "connecting" if any subsystem is
-// unhealthy, "healthy" only when all are healthy. The per-subsystem fields
-// let the UI show which specific subsystem is the blocker rather than
-// a generic label.
+// HealthInfo is the visor's services health. ServicesHealth is "healthy" only when all
+// subsystems are, else "connecting", and the other fields show the blocker.
 type HealthInfo struct {
 	ServicesHealth         string `json:"services_health"`
 	UptimeTrackerHealth    string `json:"uptime_tracker_health,omitempty"`
@@ -776,37 +717,21 @@ type HealthInfo struct {
 	TransportabilityHealth string `json:"transportability_health,omitempty"`
 }
 
-// DmsgPtyExecArgs is the request shape for API.DmsgPtyExec.
-// RemotePK identifies the target visor's dmsgpty host; RemotePort
-// defaults to pty.DefaultPort (22) when zero. Req carries the
-// command, arguments, optional environment overrides, optional stdin,
-// and per-call timeout — see pty.CommandExecReq.
-//
-// Scheme overrides the dialer choice. The visor's dmsgpty Host is
-// wired with a MultiDialer that tries skynet first (transport-aware,
-// rides existing transports for low latency) and falls back to dmsg
-// on miss. That ordering breaks down when skynet's dial blocks past
-// the caller's ctx without honoring it — dmsg never gets tried and
-// the whole exec hangs. Operators who know the peer has a working
-// dmsg session can pass Scheme="dmsg" to skip skynet entirely. Empty
-// keeps the default MultiDialer behavior.
+// DmsgPtyExecArgs is the request for API.DmsgPtyExec, with RemotePort default 22. Scheme
+// "dmsg" skips skynet, whose dial can block past ctx so dmsg is never tried.
 type DmsgPtyExecArgs struct {
 	RemotePK   cipher.PubKey
 	RemotePort uint16
 	Req        pty.CommandExecReq
-	// Scheme: "" (default — MultiDialer chain), "dmsg" (force dmsg
-	// only), "skynet" (force skynet only), or "tcp" (the remote's
-	// direct-TCP pty listener at Addr, dialed as this visor). Unknown
-	// values return a clear error rather than silently falling back.
+	// Scheme is "" (MultiDialer), "dmsg", "skynet" or "tcp" (direct-TCP pty at Addr). Unknown
+	// values are an error, not a fallback.
 	Scheme string
 	// Addr is the host:port of the direct-TCP listener for Scheme "tcp".
 	Addr string
 }
 
-// UptimeHistoryArgs is the request shape for API.UptimeHistory. All
-// fields are optional: empty Since reads everything in retention,
-// zero Limit returns all rows, IncludeTimeline=false skips the
-// timeline byte slice.
+// UptimeHistoryArgs is the request for API.UptimeHistory. All optional: empty Since reads all
+// retained, zero Limit returns all rows, IncludeTimeline=false skips the bytes.
 type UptimeHistoryArgs struct {
 	Since           time.Time
 	Limit           int
@@ -816,11 +741,8 @@ type UptimeHistoryArgs struct {
 	TimelineDate time.Time
 }
 
-// UptimeHistoryResponse carries the visor's own session history.
-// Current is the in-flight session row; Sessions is everything the
-// recorder has retained, oldest first. Timeline (when requested) is
-// the 36-byte 288-slot bitmap for TimelineDate, suitable for
-// rendering with serviceuptime.FormatBitmap.
+// UptimeHistoryResponse carries the current session and retained Sessions, oldest first.
+// Timeline is the 36-byte, 288-slot bitmap for TimelineDate.
 type UptimeHistoryResponse struct {
 	Current      serviceuptime.SessionRecord   `json:"current"`
 	Sessions     []serviceuptime.SessionRecord `json:"sessions"`
@@ -861,35 +783,17 @@ type PingConfig struct {
 	TransportID string         // Optional: use specific transport (skips route calculation)
 	ForwardHops []RouteHopInfo // Optional: explicit forward route (skips route calculation)
 	ReverseHops []RouteHopInfo // Optional: explicit reverse route (skips route calculation)
-	// RouteIndex identifies which of multiple parallel routes to the
-	// same peer this PingConfig refers to. Zero (the default) means
-	// "primary / single route" and preserves all legacy single-route
-	// behavior. Non-zero values are used by mux-aware callers
-	// (`cli visor ping mux-bw`) to dial multiple routes to the same
-	// target without their conns trampling each other in the visor's
-	// per-route conn map. See PingRouteRef in pkg/visor/ping.go.
+	// RouteIndex picks one of several parallel routes to a peer (0 is the single route), so mux
+	// pings do not overwrite each other's conns. See PingRouteRef.
 	RouteIndex int
-	// MinHops, when > 0, forces the route-finder to skip paths with
-	// fewer than this many hops on THIS dial — overrides the visor-
-	// global routing.min_hops config for the duration of the call.
-	// Plumbed straight into router.DialOptions.MinHops. Used by
-	// `cli visor ping mux-bw --min-hops N` to verify the operator's
-	// "mux via intermediates > direct" hypothesis: without it, the
-	// router's direct-transport fast path would short-circuit every
-	// dial to use the direct stcpr whenever one existed. 0 = inherit
-	// visor-global setting.
+	// MinHops, when above 0, overrides routing.min_hops for this dial, so the direct transport
+	// fast path cannot short-circuit a multihop measurement.
 	MinHops int
-	// SetupTimeout, when > 0, overrides DialPing's hardcoded 30s
-	// dial timeout. Multi-hop route setup through 4+ intermediates
-	// can take 30-120s (route-finder + setup-node round trips +
-	// saveRouteGroupRules retries), exceeding the legacy 30s
-	// ceiling. mux-bw passes its cfg.SetupTimeout here. 0 falls
-	// back to the existing 30s default.
+	// SetupTimeout overrides DialPing's 30s default when above 0, because setup through 4 or
+	// more hops can take 30-120s.
 	SetupTimeout time.Duration
-	// Timeout bounds a single PingOnce round-trip (ack + echo reads).
-	// 0 = 10s default. mux-bw's probe loop sets this to the remaining
-	// pump/idle window so a stuck probe can't outlive the measurement
-	// and hang the run.
+	// Timeout bounds one PingOnce round trip (0 = 10s), so a stuck probe cannot outlive the
+	// measurement.
 	Timeout time.Duration
 }
 
@@ -934,10 +838,8 @@ type ServiceHealthEntry struct {
 	Error     string `json:"error,omitempty"`
 	LatencyMs int64  `json:"latency_ms"`
 	Transport string `json:"transport,omitempty"` // "dmsg" or "http"
-	// IP is the public ip:port of a DMSG server, sourced from the
-	// dmsg-discovery all_servers endpoint (queried over dmsg). Only DMSG
-	// servers carry an address; other services leave it empty and the UI
-	// renders a hyphen.
+	// IP is a DMSG server's public ip:port from dmsg-discovery all_servers. Only DMSG servers
+	// have one.
 	IP string `json:"ip,omitempty"`
 }
 
@@ -951,29 +853,17 @@ type PortDetail struct {
 type DMSGServerInfo struct {
 	PK      cipher.PubKey `json:"pk"`
 	Latency time.Duration `json:"latency"` // Round-trip latency via self-ping, 0 if not measured
-	// Carrier is the transport the client↔server session runs on (tcp | ws | wt |
-	// quic); Protocol is its human-readable label (e.g. "tcp", "wss",
-	// "webtransport", "quic"). Empty when the session can't be matched. Lets the
-	// UI show HOW each server was reached, not just that it was.
+	// Carrier is the session transport (tcp, ws, wt, quic) and Protocol its label. Both are
+	// empty when the session cannot be matched.
 	Carrier  string `json:"carrier,omitempty"`
 	Protocol string `json:"protocol,omitempty"`
-	// Streams is the number of open mux streams on this session: 0 = idle (a
-	// candidate for the idle-session reaper once it is over min_sessions), >0 =
-	// carrying traffic, -1 = unmeasurable (quic, or no session matched this
-	// server PK) which the reaper treats as busy. This is the same count
-	// reapExcessIdleSessions decides on, so an operator seeing more sessions
-	// than sessions_count can tell whether they are legitimately in use or the
-	// reaper is not doing its job.
+	// Streams is the open mux streams on the session, 0 meaning idle and reapable above
+	// min_sessions. -1 means unmeasurable (quic or unmatched), which the reaper counts as busy.
 	Streams int `json:"streams"`
 }
 
-// DmsgClientSessions enumerates every dmsg client running inside the visor
-// (main + embedded route setup node + embedded transport setup node) along
-// with the dmsg server PKs each one currently has an active session to.
-// Used by the `skywire cli dmsg sessions` command for operators investigating
-// connectivity issues — the embedded RSN / TPS use SEPARATE dmsg keys and
-// therefore SEPARATE sets of sessions from the main visor, so checking one
-// doesn't tell you about the others.
+// DmsgClientSessions lists every dmsg client in the visor and its server sessions. Embedded
+// RSN and TPS use separate keys, so their sessions differ from the main visor's.
 type DmsgClientSessions struct {
 	Main           *DmsgClientSessionInfo `json:"main,omitempty"`
 	RouteSetup     *DmsgClientSessionInfo `json:"route_setup,omitempty"`
@@ -986,13 +876,11 @@ type DmsgClientSessionInfo struct {
 	Role    string          `json:"role"` // "main" | "route_setup" | "transport_setup"
 	Count   int             `json:"count"`
 	Servers []cipher.PubKey `json:"servers"`
-	// Sessions carries the same servers plus the protocol each one was reached
-	// over (tcp / ws / wss / webtransport / quic). Parallel to Servers, sorted
-	// the same way, so existing Servers consumers keep working.
+	// Sessions is the same servers with each one's protocol, parallel to Servers and sorted
+	// alike so Servers consumers keep working.
 	Sessions []DmsgServerSession `json:"sessions,omitempty"`
-	// RelayPeers are the visor's current relay nominees (peers it wants a
-	// skynet-carried session through); RelayClients the peers currently
-	// attached to THIS visor's relay acceptor.
+	// RelayPeers are the current relay nominees for skynet-carried sessions. RelayClients are
+	// peers attached to this visor's relay acceptor.
 	RelayPeers   []cipher.PubKey `json:"relay_peers,omitempty"`
 	RelayClients []cipher.PubKey `json:"relay_clients,omitempty"`
 }
@@ -1057,30 +945,20 @@ const (
 	VisorSCPDownload = "download"
 )
 
-// VisorSCPTransport enumerates the transports the visor will dial
-// the peer's dmsgscp host over. Both peers expose the host on dmsg
-// AND skynet at the same port; the caller picks per-call.
+// VisorSCPTransport values are the transports for dialing the peer's dmsgscp host, which is
+// on dmsg and skynet at the same port.
 const (
 	// VisorSCPTransportDmsg dials peer:port over dmsg.
 	VisorSCPTransportDmsg = "dmsg"
-	// VisorSCPTransportSkynet dials peer:port over the skywire router
-	// (appnet TypeSkynet). Routing through skynet keeps the bytes off
-	// the dmsg overlay and lets the transfer ride whatever transports
-	// the router picks for the route group.
+	// VisorSCPTransportSkynet dials peer:port over the skywire router (appnet TypeSkynet),
+	// keeping the bytes off the dmsg overlay.
 	VisorSCPTransportSkynet = "skynet"
 	// VisorSCPTransportAuto tries skynet for up to 5 seconds, then dmsg.
 	VisorSCPTransportAuto = "auto"
 )
 
-// VisorSCPRequest describes a peer-to-peer file transfer the visor
-// should perform on the caller's behalf. The visor process opens the
-// stream over the chosen transport (it has both dmsgC + appnet
-// resolvers wired in, where a standalone CLI does not) and drives
-// the dmsgscp wire protocol entirely inside the visor.
-//
-// Local files are read/written on the visor host's filesystem.
-// Operators running the CLI as the same user as the visor process
-// see the obvious "this is my $HOME" behavior.
+// VisorSCPRequest is a peer file transfer run inside the visor, which has the resolvers a
+// standalone CLI lacks. Local files are on the visor host's filesystem.
 type VisorSCPRequest struct {
 	// ID names the transfer for VisorSCPCancel and VisorSCPProgress. Empty
 	// means neither works.
@@ -1096,12 +974,9 @@ type VisorSCPRequest struct {
 	// LocalPath is the path on the visor host's filesystem. For an
 	// upload it's the source; for a download it's the destination.
 	LocalPath string `json:"local_path"`
-	// RemotePath is the path relative to the peer's rootDir. For an
-	// upload it's the destination; for a download it's the source.
-	// Absolute paths and `..` components are rejected by the peer.
+	// RemotePath is relative to the peer's rootDir. The peer rejects absolute paths and `..`.
 	RemotePath string `json:"remote_path"`
-	// Transport is VisorSCPTransportDmsg, VisorSCPTransportSkynet or
-	// VisorSCPTransportAuto.
+	// Transport is VisorSCPTransportDmsg, VisorSCPTransportSkynet or VisorSCPTransportAuto.
 	// Empty defaults to dmsg.
 	Transport string `json:"transport,omitempty"`
 	// Timeout bounds the whole transfer (dial + scp protocol +
@@ -1153,21 +1028,15 @@ type VisorSCPTreeResult struct {
 
 // VisorCatMode enumerates the two cat operation modes.
 const (
-	// VisorCatModeDial opens an outbound stream to (RemotePK, Port)
-	// over the chosen transport. The visor exposes the stream to the
-	// CLI as a 127.0.0.1 loopback TCP listener — the CLI dials that
-	// listener and the visor splices the two halves.
+	// VisorCatModeDial opens a stream to (RemotePK, Port) and exposes it to the CLI as a
+	// 127.0.0.1 TCP listener that the visor splices.
 	VisorCatModeDial = "dial"
-	// VisorCatModeListen opens a one-shot listener on Port over the
-	// chosen transport (dmsg + skynet mirror), authorizes the first
-	// inbound stream against the dmsgscp whitelist, and splices it
-	// to a 127.0.0.1 loopback the CLI dials.
+	// VisorCatModeListen opens a one-shot listener on Port (dmsg and skynet), checks the first
+	// stream against the dmsgscp whitelist and splices it to a loopback.
 	VisorCatModeListen = "listen"
 )
 
-// VisorCatTransport enumerates the transports the visor will use
-// for a VisorCat call — identical to VisorSCP's set so a caller's
-// `--transport=skynet` keeps the same meaning across both commands.
+// VisorCatTransport values match VisorSCP's, so --transport means the same in both.
 const (
 	// VisorCatTransportDmsg dials/listens over dmsg.
 	VisorCatTransportDmsg = "dmsg"
@@ -1178,41 +1047,28 @@ const (
 	VisorCatTransportAuto = "auto"
 )
 
-// VisorCatRequest describes a stream-splice the visor should perform
-// on the caller's behalf. The visor process opens the remote stream
-// (dial or listen) over the chosen transport and exposes one end as
-// a 127.0.0.1 loopback TCP listener — bytes never traverse the local
-// RPC channel beyond the initial request + response.
+// VisorCatRequest is a stream splice the visor performs. Data flows over a 127.0.0.1 TCP
+// listener, never over the local RPC.
 type VisorCatRequest struct {
 	// Mode is VisorCatModeDial or VisorCatModeListen.
 	Mode string `json:"mode"`
-	// RemotePK is the peer's visor PK. Required in dial mode;
-	// ignored in listen mode (the listener accepts whatever PK the
-	// dmsgscp whitelist authorizes).
+	// RemotePK is the peer PK, required in dial mode. Listen mode ignores it and accepts any PK
+	// the dmsgscp whitelist authorizes.
 	RemotePK cipher.PubKey `json:"remote_pk,omitempty"`
 	// Port is the remote port to dial in dial mode, or the local
 	// port to listen on in listen mode.
 	Port uint16 `json:"port"`
-	// Transport is VisorCatTransportDmsg, VisorCatTransportSkynet or
-	// VisorCatTransportAuto.
+	// Transport is VisorCatTransportDmsg, VisorCatTransportSkynet or VisorCatTransportAuto.
 	// Empty defaults to dmsg.
 	Transport string `json:"transport,omitempty"`
-	// Timeout bounds the dial (dial mode) or the accept-wait (listen
-	// mode) plus the splice. Zero defaults: 60s for dial, 5m for
-	// listen.
+	// Timeout bounds the dial or accept wait plus the splice. Zero means 60s dial, 5m listen.
 	Timeout time.Duration `json:"timeout,omitempty"`
-	// Routes requests N parallel mux routes for the skynet transport
-	// in dial mode. The router opens N route-groups in parallel and
-	// stripes writes across them with sequence numbers + resequencing
-	// on reads — bytes remain ordered at the app layer. Ignored for
-	// dmsg transport and for listen mode (listener accepts whatever
-	// the peer dials). 0 or 1 = single route (default).
+	// Routes opens N parallel skynet mux routes in dial mode, keeping byte order. Ignored for
+	// dmsg and listen mode. 0 or 1 is a single route.
 	Routes int `json:"routes,omitempty"`
 }
 
-// VisorCatResponse carries the 127.0.0.1 loopback address the CLI
-// should dial. The visor's accept-and-splice goroutine waits on this
-// listener; the CLI's dial completes the splice loop.
+// VisorCatResponse carries the 127.0.0.1 address the CLI dials to complete the splice.
 type VisorCatResponse struct {
 	// LocalAddr is "127.0.0.1:PORT" the CLI dials to bridge stdio.
 	LocalAddr string `json:"local_addr"`
@@ -1221,11 +1077,8 @@ type VisorCatResponse struct {
 	Transport string `json:"transport,omitempty"`
 }
 
-// FetchCXOArgs identifies which CXO feed + path the caller wants the
-// visor to read from its lazy-on-demand subscriber cache. Feed names
-// are stable strings the CLI's URL→feed mapping table emits; adding
-// a new feed means adding a case to the visor's FetchCXO switch and
-// a row to the mapping table — nothing in between needs to know.
+// FetchCXOArgs names the CXO feed and path to read from the visor's subscriber cache. A new
+// feed needs a case in FetchCXO and a row in the CLI's mapping table.
 type FetchCXOArgs struct {
 	// Feed is one of: "tpd-metrics", "tpd-uptime".
 	Feed string `json:"feed"`
@@ -1234,10 +1087,8 @@ type FetchCXOArgs struct {
 	Path string `json:"path"`
 }
 
-// FetchCXOResult is the visor's reply for a FetchCXO probe. Hit is
-// true when the subscriber returned a cached payload; a miss carries
-// a Reason string ("not ready", "cooling down", "unknown feed", …)
-// so the CLI's debug log has something concrete to print.
+// FetchCXOResult is the reply to FetchCXO. Hit is true for a cached payload, else Reason
+// says why.
 type FetchCXOResult struct {
 	Hit        bool      `json:"hit"`
 	Body       []byte    `json:"body,omitempty"`
@@ -1245,10 +1096,8 @@ type FetchCXOResult struct {
 	Reason     string    `json:"reason,omitempty"`
 }
 
-// CXORefreshArgs identifies which feed CXORefreshFeed should force a
-// synchronous subscribe → first-Root → walk cycle on. Timeout caps
-// how long the visor will wait for the first Root before giving up;
-// zero means "use the manager's firstSyncTimeout default" (10s).
+// CXORefreshArgs names the feed CXORefreshFeed forces a sync cycle on. Timeout caps the
+// wait for the first Root, zero meaning 10s.
 type CXORefreshArgs struct {
 	Feed    string        `json:"feed"`
 	Timeout time.Duration `json:"timeout,omitempty"`
@@ -1259,10 +1108,8 @@ const (
 	SupportedProtocolVersion = "0.1.0"
 )
 
-// AppSettings is the CLI's read of an app's live tuning knobs: the values the
-// visor intends, the version they carry, and the version the app last reported
-// having installed. Version != Applied is a change still in flight — the app
-// installs it on its next pull (one tunnel.probe_interval, 5 s by default).
+// AppSettings is an app's live tuning knobs, version and last applied version. Version !=
+// Applied means a change is in flight until the next pull (5s default).
 type AppSettings struct {
 	AppName string           `json:"app_name"`
 	Values  map[string]int64 `json:"values,omitempty"`
@@ -1273,10 +1120,8 @@ type AppSettings struct {
 	Applied uint64            `json:"applied"`
 }
 
-// RuntimeLogsDelta is the diff-streaming response shape: only the
-// entries newer than the caller's cursor, plus the new cursor and
-// a count of entries the caller missed because they aged out of
-// the ring buffer between calls (0 when keeping up).
+// RuntimeLogsDelta is the entries newer than the caller's cursor, the new cursor and the
+// count that aged out of the ring.
 type RuntimeLogsDelta struct {
 	// Entries is the JSON-encoded log lines (each is one full JSON
 	// object, same shape returned by RuntimeLogs's array elements).
@@ -1284,9 +1129,7 @@ type RuntimeLogsDelta struct {
 	// Latest is the highest log_line currently buffered. Pass it as
 	// `since` on the next call to receive only newly-arrived entries.
 	Latest int64 `json:"latest"`
-	// Dropped tells the caller how many entries they missed since
-	// their last cursor (because the buffer wrapped past them).
-	// Zero when the caller is keeping up with the poll cadence.
+	// Dropped is the number of entries missed because the buffer wrapped, 0 when keeping up.
 	Dropped int64 `json:"dropped"`
 }
 
@@ -1301,81 +1144,47 @@ type NodeHealth struct {
 
 type NetworkViewResponse = netview.Response
 
-// ARSelfEntry is one transport-type-row of this visor's own AR registration:
-// the IP:port it is reachable on according to the address-resolver.
-//
-// RemoteAddrV6 is the optional IPv6 counterpart of RemoteAddr, populated
-// when this visor has bound the AR over an IPv6 HTTP client (#2719's
-// secondary bind). Empty for v4-only deployments and on older AR servers
-// that don't capture family — same backward-compat shape as the underlying
-// addrresolver.VisorData (#2715).
+// ARSelfEntry is one transport type of our AR registration. RemoteAddrV6 is set only with
+// an IPv6 bind, and is empty on older AR servers.
 type ARSelfEntry struct {
 	Type         string   `json:"type"`                     // "stcpr", "sudph" or "wt"
 	RemoteAddr   string   `json:"remote_addr,omitempty"`    // public IPv4 as AR sees the visor
 	RemoteAddrV6 string   `json:"remote_addr_v6,omitempty"` // public IPv6 as AR sees the visor (#1525 Phase 4a)
 	Port         string   `json:"port,omitempty"`           // listen port
 	Addresses    []string `json:"addresses,omitempty"`      // local interface addresses the visor advertised
-	// CertHash is the SHA-256 of the self-signed certificate a WebTransport
-	// dialler must pin, lowercase hex. WT only — the other carriers have no
-	// certificate. Empty from a visor too old to report it, which is why the
-	// CLI omits the field rather than rendering "(none)": absent here means
-	// "not said", and only a visor that knows about WT can distinguish that
-	// from "not registered".
+	// CertHash is the hex SHA-256 of the WebTransport certificate to pin, WT only. Empty from
+	// older visors means "not said", not "not registered".
 	CertHash string `json:"cert_hash,omitempty"`
 	// CertHashNext is the hash of the certificate served after the next
 	// rotation, pinned alongside CertHash. WT only; empty when not advertised.
 	CertHashNext string `json:"cert_hash_next,omitempty"`
 }
 
-// ARSelfRegistration is the visor's own AR record across transport types.
-// One ARSelfEntry per transport the visor is currently registered for.
-// Empty when the visor has not (yet) bound any transport with AR.
+// ARSelfRegistration is the visor's own AR record, one entry per registered transport type,
+// empty before any bind.
 type ARSelfRegistration struct {
 	Entries []ARSelfEntry `json:"entries,omitempty"`
-	// Queried lists the transport types this visor actually checked, whether or
-	// not it is registered for them. It exists so a caller can tell "asked, not
-	// registered" from "never asked".
-	//
-	// Without it the two are the same silence, and the CLI cannot say which it
-	// is looking at: a type missing from Entries might be unregistered, or the
-	// answering visor might predate that type entirely. That is not
-	// hypothetical here — `--via dmsg://<pk>` and `--rpc` point these commands
-	// at other people's visors across the mesh, running whatever version they
-	// are running. Locally it cannot happen, because the CLI and the visor are
-	// the same binary.
-	//
-	// Empty from a visor too old to report it, which is itself the signal:
-	// nothing can be concluded from a type's absence.
+	// Queried lists the types actually checked, to tell "not registered" from "never asked".
+	// It is empty from older remote visors, where an absent type proves nothing.
 	Queried []string `json:"queried,omitempty"`
 }
 
-// Profile is the RPC-facing shape of a skychat profile.
-//
-// Re-declared rather than aliased for the same reason GroupDescriptor is:
-// the RPC surface carries display-oriented additions the protocol type has
-// no business knowing about — here, the public key it belongs to and a
-// ready-to-render data URI, both of which are derived by the receiver.
+// Profile is the RPC shape of a skychat profile. It is not an alias because it adds display
+// fields (public key, data URI) the protocol type does not need.
 type Profile struct {
-	// PK is whose profile this is. Filled in by the visor from the key it
-	// was asked about (or its own), never from the answer's body — a host
-	// that could name the key in its own response could name someone
-	// else's.
+	// PK is whose profile this is. The visor fills it from the key asked about, never from the
+	// response body, which could name someone else's key.
 	PK cipher.PubKey `json:"pk"`
 
 	Name string `json:"name,omitempty"`
 
-	// Avatar is the encoded image, bounded by profile.MaxAvatarDim and
-	// profile.MaxAvatarBytes on the way in. Carried as a
-	// data URI rather than raw bytes because the only consumer is a
-	// browser <img>, and building it here keeps the declared MIME type
-	// the one the visor actually decoded.
+	// Avatar is the image as a data URI, limited by profile.MaxAvatarDim and MaxAvatarBytes.
+	// The URI keeps the MIME type the visor actually decoded.
 	Avatar string `json:"avatar,omitempty"`
 
 	Updated time.Time `json:"updated,omitzero"`
 
-	// Address is the canonical skychat:// form of this key, so a caller
-	// holding a profile can render, copy or QR-encode the address without
-	// knowing the grammar.
+	// Address is the canonical skychat:// form of this key.
 	Address string `json:"address,omitempty"`
 }
 
@@ -1383,19 +1192,11 @@ type Profile struct {
 type ProfileSetArgs struct {
 	Name string `json:"name"`
 
-	// Avatar is the new image as a data URI (what a browser's canvas
-	// produces) or raw base64. Empty clears the avatar; see Clear for
-	// removing the profile entirely.
-	//
-	// A string rather than []byte so the one caller that matters can pass
-	// exactly what `canvas.toDataURL()` gave it, with no re-encoding step
-	// to get wrong on the way.
+	// Avatar is the new image as a data URI, as canvas.toDataURL() gives it, or raw base64.
+	// Empty clears the avatar. See Clear to remove the profile.
 	Avatar string `json:"avatar,omitempty"`
 
-	// Clear removes the published profile entirely rather than saving an
-	// empty one. Distinct from sending blank fields because "I have no
-	// profile" and "my name is empty" want the same disk state and the
-	// caller should not have to know that.
+	// Clear removes the published profile entirely rather than saving an empty one.
 	Clear bool `json:"clear,omitempty"`
 }
 
@@ -1412,65 +1213,23 @@ type ForwardedPort struct {
 	Whitelist     []cipher.PubKey `json:"whitelist,omitempty"` // empty = accessible to all authenticated peers
 	Skynet        bool            `json:"skynet"`              // forward over skynet (sky-forwarding server)
 	DMSG          bool            `json:"dmsg"`                // forward over DMSG (service registry)
-	// UDP, when true, enables UDP-datagram semantics on this
-	// forward rather than the default TCP-stream semantics.
-	// Implementation rides DatagramRouteGroup (see
-	// pkg/router/datagram_route_group.go and the faithful-UDP
-	// design in #2607): faithful loss, no head-of-line blocking on
-	// reorder, per-datagram AEAD. For DNS / NTP / VoIP / gaming —
-	// anything where a late packet is worse than a lost one.
-	//
-	// Stage 4 of #2607: this field is recognized by the visor's
-	// forwarded-port listener loop, which binds a local UDP socket
-	// at EffectiveLocalPort() and pumps datagrams to/from the
-	// peer-side DatagramRouteGroup. The route-setup machinery that
-	// constructs the DatagramRouteGroup itself lives in stage 5's
-	// app API.
+	// UDP makes this forward use datagrams over DatagramRouteGroup (#2607), with loss and no
+	// head-of-line blocking. The listener binds UDP on EffectiveLocalPort().
 	UDP bool `json:"udp,omitempty"`
-	// ProxyAddr is an optional local address (e.g., "127.0.0.1:3000")
-	// to reverse-proxy to. For port 80, this replaces the visor's
-	// default landing page with content from the local service.
+	// ProxyAddr is an optional local address to reverse-proxy to. On port 80 it replaces the
+	// visor's landing page.
 	ProxyAddr string `json:"proxy_addr,omitempty"`
-	// PreserveHost controls the Host header on the request the
-	// reverse-proxy emits to the backend. Currently effective on the
-	// port-80 HTTP reverse-proxy (the only forward type that touches
-	// HTTP headers; raw-TCP forwards don't see HTTP at all).
-	//
-	//   false (default): visor rewrites Host to the backend's address
-	//                    (target.Host). Useful when the backend
-	//                    validates Host against its listening address
-	//                    — the historical behavior.
-	//   true:            visor preserves whatever Host the incoming
-	//                    request already carried (e.g. magnetosphere
-	//                    .net after the skynetweb resolver's
-	//                    subdomain rewrite). Required when the
-	//                    backend (Caddy, nginx, traefik) dispatches
-	//                    its virtual hosts by Host header.
+	// PreserveHost keeps the incoming Host header (port-80 proxy only) for backends that route
+	// virtual hosts by it. False rewrites Host to the backend address.
 	PreserveHost bool `json:"preserve_host,omitempty"`
-	// InjectPK, when true, makes this forward HTTP-aware: instead of a
-	// raw TCP splice, the visor terminates HTTP and reverse-proxies to
-	// the backend, stamping the noise-authenticated caller into request
-	// headers the backend can trust:
-	//
-	//   X-Skywire-Remote-PK   the caller's 66-hex public key (omitted if
-	//                         the peer can't be identified)
-	//   X-Skywire-Transport   "dmsg" or "skynet"
-	//
-	// Any client-supplied copies of those headers are stripped first, so
-	// they cannot be spoofed over this path. This lets a forwarded website
-	// do per-PK behavior (auth, personalization) that a raw splice can't,
-	// because the backend otherwise never learns who is connecting.
-	//
-	// HTTP only — enabling it on a non-HTTP service breaks the stream. The
-	// header is only trustworthy if the backend is reachable ONLY through
-	// the visor (bind it to loopback); see docs/guides/skynet-website-auth.md.
+	// InjectPK proxies HTTP, setting X-Skywire-Remote-PK and -Transport after stripping client
+	// copies. HTTP only, and bind the backend to loopback. See skynet-website-auth.md.
 	InjectPK bool `json:"inject_pk,omitempty"`
 	// VisorPages serves the visor's own pages on this port instead of a local
 	// service.
 	VisorPages bool `json:"visor_pages,omitempty"`
-	// ModelKeyFile makes this port the model key service: it answers POST
-	// /v1/messages for the whitelisted peers, adding the key read from this
-	// file, so they can use a model without holding its key.
+	// ModelKeyFile makes this port answer POST /v1/messages for whitelisted peers with the key
+	// in the file, so they need not hold it.
 	ModelKeyFile string `json:"model_key_file,omitempty"`
 	// Vhosts are sites on port 80 chosen by the request's Host, each a local
 	// service reverse-proxied without Caddy. Set on the port 80 entry.
@@ -1491,9 +1250,8 @@ type ForwardedPortPeer struct {
 	LastSeen time.Time `json:"last_seen"`
 }
 
-// Vhost is a site the visor serves on port 80 for one or more Host names, as
-// the resolving proxy rewrites them: "status" for status.<pk>.skynet, or
-// "status.skywire.dev" for status.skywire.dev.<pk>.skynet.
+// Vhost is a port-80 site for Host names as the resolving proxy rewrites them, such as
+// "status" for status.<pk>.skynet.
 type Vhost struct {
 	Name      string          `json:"name"`
 	Aliases   []string        `json:"aliases,omitempty"`
@@ -1527,9 +1285,8 @@ func (fp *ForwardedPort) EffectiveLocalPort() int {
 	return fp.Port
 }
 
-// DialTarget returns the address that incoming forwarded connections
-// should be proxied to. ProxyAddr wins when set ("host:port" or
-// "ip:port"); otherwise it falls back to localhost:EffectiveLocalPort.
+// DialTarget returns where forwarded connections are proxied, ProxyAddr if set, else
+// localhost:EffectiveLocalPort.
 func (fp *ForwardedPort) DialTarget() string {
 	if fp.ProxyAddr != "" {
 		return fp.ProxyAddr
@@ -1583,9 +1340,8 @@ type SkyenvState struct {
 	Path string `json:"path"`
 	// Exists is false before the first `skywire autoconfig` run creates it.
 	Exists bool `json:"exists"`
-	// Writable is whether this visor can edit the file. A visor running as
-	// an ordinary user cannot edit a root-owned /etc/skywire.conf; a form
-	// should then show the `sudo skywire autoconfig --<flag>` to run instead.
+	// Writable is whether this visor can edit the file. If not, a form should show the
+	// `sudo skywire autoconfig --<flag>` command instead.
 	Writable bool `json:"writable"`
 	// Values holds the ACTIVE assignments only; a commented line means the
 	// variable is at its default and is absent here.

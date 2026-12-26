@@ -6,9 +6,7 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
 
-// Options are the settings a visor process starts with that are not part of
-// its config file: command-line overrides and where logs go. The zero value
-// runs the visor exactly as its config says.
+// Options are startup settings outside the config file. The zero value runs the config as is.
 type Options struct {
 	// LoadConfig reads the config again for Visor.Reload. When nil the visor
 	// cannot reload, because it was handed a config it has no source for.

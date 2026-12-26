@@ -1,12 +1,6 @@
 // Package visor pkg/visor/transport_rpc.go c3-vis-core
-//
-// TransportRPC serves the visor's RPC interface over skywire transports
-// using VisorRPCPacket (route ID 0) virtual streams. This allows remote
-// management without DMSG or routes — only a direct transport is needed.
-//
-// Access is controlled by the visor's hypervisor PK whitelist: only PKs
-// listed in the config's `hypervisors` field (or the dmsgpty whitelist)
-// are permitted to open RPC streams.
+// TransportRPC serves the visor RPC over transports (VisorRPCPacket, route ID 0), no DMSG.
+// Only PKs in the `hypervisors` config field or the dmsgpty whitelist may open streams.
 package visor
 
 import (
@@ -35,19 +29,8 @@ type TransportRPCServer struct {
 	once       sync.Once
 }
 
-// NewTransportRPCServer creates a transport-level RPC server.
-// rpcServer is the visor's existing RPC server (same one that serves localhost).
-// whitelist is the visor's shared peer whitelist — consulted live per
-// accept, so runtime transitive additions take effect without a restart.
-//
-// mux MUST be the same VStreamMux that's registered as the transport
-// manager's VisorRPCPacket handler (via tm.SetVisorRPCHandler) AND is
-// used by TransportRPCCall's outbound dial path. The transport
-// manager only routes VisorRPCPacket frames to a single handler;
-// dial-side muxes that aren't that handler never receive responses
-// and hang. Caller (initApps in init_apps.go) is responsible for
-// creating the mux once and threading it through both the server
-// (here) and the Visor struct so dial paths use it too.
+// NewTransportRPCServer creates the server with the live-consulted whitelist. mux MUST be
+// the one registered via tm.SetVisorRPCHandler and used to dial, or responses hang.
 func NewTransportRPCServer(
 	log *logging.Logger,
 	rpcServer *rpc.Server,

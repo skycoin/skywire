@@ -1,29 +1,6 @@
 // Package visor pkg/visor/embedded_wisp.go c3-vis-core
-//
-// EmbeddedWisp is the in-process Wisp server: the same protocol
-// `skywire cli wisp serve` speaks, bound to the page's virtual loopback
-// instead of an HTTP port.
-//
-// Why in-process and why vnet. A browser-side Linux guest gets its network by
-// asking a Wisp backend to open connections by name, and the backends such a
-// page normally uses are one central WebSocket somewhere. A visor running in
-// the same tab can be that backend instead, which puts the guest's traffic on
-// a route to a skywire exit. Two things force the shape:
-//
-//   - websocket.Accept is //go:build !js, so a WebSocket server cannot exist
-//     in a tab at all;
-//   - a service worker cannot intercept ws:// or wss://, so a page-served
-//     WebSocket endpoint could not be reached even if one existed.
-//
-// So the session is framed over a plain conn (wisp.Server.ServeConn) and
-// carried on a vnet port, which page JS reaches with vnet.dial(port). Only a
-// browser-tab visor runs it (initEmbeddedWisp). Natively bottle's vnet is net,
-// which is how the tests bind ordinary loopback and reach it with
-// `wisp.DialConn`.
-//
-// Egress is the visor's own skysocks-client. Reaching it needs bottle's vnet
-// as the forward dialer: in a tab the proxy's port lives in the page's port
-// table, which net.Dial knows nothing about.
+// In-process Wisp server on a vnet port, since a browser tab cannot serve WebSockets.
+// Egress is the visor's skysocks-client, which must be dialed through vnet.
 package visor
 
 import (
@@ -45,9 +22,8 @@ import (
 	"github.com/skycoin/skywire/pkg/vpnrouter/meshgw"
 )
 
-// vnetForward reaches a virtual-loopback address. It is bottle's vnet behind
-// the proxy.Dialer shape golang.org/x/net/proxy wants, and on a native visor
-// vnet.DialTimeout is net.DialTimeout.
+// vnetForward reaches a virtual-loopback address as a proxy.Dialer.
+// On a native visor vnet.DialTimeout is net.DialTimeout.
 type vnetForward struct{}
 
 // Dial implements proxy.Dialer.
@@ -160,9 +136,7 @@ func (w *EmbeddedWisp) serve(ctx context.Context, srv *wisp.Server, lis net.List
 			}
 			return
 		}
-		// One session per conn, for as long as the page keeps it. A
-		// page that reloads drops its conn and takes its streams with
-		// it, which is the lifetime a guest NIC wants.
+		// One session per conn. A page reload drops the conn and its streams.
 		go srv.ServeConn(ctx, conn)
 	}
 }
@@ -181,9 +155,8 @@ func (w *EmbeddedWisp) Stop() error {
 	return err
 }
 
-// initEmbeddedWisp starts the server on a browser-tab visor, the only place
-// anything can reach it: page JS dials its vnet port. A native visor has no
-// such page, so it never runs one; the wisp section only tunes the server.
+// initEmbeddedWisp starts the server only on a browser-tab visor, since only page JS can
+// reach it. The wisp config section only tunes the server.
 func initEmbeddedWisp(_ context.Context, v *Visor, log *logging.Logger) error {
 	if runtime.GOOS != "js" {
 		return nil

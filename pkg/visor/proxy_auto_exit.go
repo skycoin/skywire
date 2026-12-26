@@ -25,9 +25,8 @@ const proxyExitCheckInterval = time.Minute
 // error clears once the exit comes back.
 const proxyExitPinRetryInterval = 2 * time.Minute
 
-// proxyAutoExitReplace reports whether the visor should drop the exit it chose.
-// listed holds the proxy servers service discovery returned (empty when the
-// query failed) and verifyFailed whether an end to end probe just failed.
+// proxyAutoExitReplace reports whether to drop the chosen exit. listed is empty if the
+// discovery query failed, and verifyFailed means an end to end probe just failed.
 func proxyAutoExitReplace(exit string, listed []string, verifyFailed bool) bool {
 	if verifyFailed {
 		return true
@@ -35,16 +34,14 @@ func proxyAutoExitReplace(exit string, listed []string, verifyFailed bool) bool 
 	return len(listed) > 0 && !slices.Contains(listed, exit)
 }
 
-// proxyAutoTakenOver reports whether the operator has taken skysocks-client
-// from the auto-exit loop. The loop never writes --srv, so any configured key
-// is the operator's, as is a client running when the loop left it stopped.
+// proxyAutoTakenOver reports whether the operator took over skysocks-client, by setting
+// --srv (the loop never writes it) or running it when the loop left it stopped.
 func proxyAutoTakenOver(configured string, running, expectRunning bool) bool {
 	return configured != "" || (running && !expectRunning)
 }
 
-// skysocksClientArgsWithExit returns the configured args with --srv set to pk,
-// adding --addr when absent and --spare-srv when spares are given and the
-// operator set none. The config itself is not touched.
+// skysocksClientArgsWithExit returns args with --srv set to pk, adding --addr and
+// --spare-srv if absent. The config is not touched.
 func skysocksClientArgsWithExit(args []string, pk string, spares []string) []string {
 	out := make([]string, 0, len(args)+4)
 	for i := 0; i < len(args); i++ {
@@ -102,9 +99,8 @@ func (v *Visor) proxyAutoExitSet(pk string) {
 	v.proxyAutoExit.Store(&pk)
 }
 
-// skysocksClientStartAuto starts skysocks-client on an exit the visor chose,
-// with spares the client keeps warm and fails over to without a restart. The
-// keys go into the start args only and are never written to the config.
+// skysocksClientStartAuto starts skysocks-client on a chosen exit with warm spares. The keys
+// are never written to the config.
 func (v *Visor) skysocksClientStartAuto(pk string, spares []string) error {
 	if v.appL == nil {
 		return ErrAppLauncherNotAvailable
@@ -144,16 +140,14 @@ func (v *Visor) proxyAutoClientTakenOver(log *logging.Logger, expectRunning bool
 	return true
 }
 
-// skysocksClientApp reports whether a launcher entry is a skysocks client: the
-// skysocks-client entry, or one added under another name that runs its binary.
-// A browser visor's entry carries no binary token in its args.
+// skysocksClientApp reports whether a launcher entry is a skysocks client, by name or by
+// binary. A browser visor's args carry no binary token.
 func skysocksClientApp(name string, args []string) bool {
 	return name == skyenv.SkysocksClientName || slices.Contains(args, skyenv.SkysocksClientName)
 }
 
-// proxyAutoClientStop stops the client the loop started, forgets its exit, and
-// waits up to 10s for the proc to go, so the next takeover check does not read
-// the client being stopped as one the operator started.
+// proxyAutoClientStop stops the loop's client and waits up to 10s for it to exit, so it is
+// not then read as an operator's start.
 func (v *Visor) proxyAutoClientStop(ctx context.Context) {
 	v.proxyAutoExitSet("")
 	_ = v.StopSkysocksClients() //nolint:errcheck
@@ -195,15 +189,8 @@ func (v *Visor) proxyServerKeys() []string {
 	return keys
 }
 
-// autoStartProxyClient keeps skysocks-client on a working exit. A pin is the
-// operator's and is only verified and reported. Otherwise the visor picks a
-// random exit from service discovery, verifies it end to end, and picks again
-// when it stops relaying or leaves discovery. The pick is never persisted, so
-// every start chooses afresh.
-//
-// Verification has to be end to end: route formation and even the SOCKS5
-// CONNECT succeed against a zombie exit, so only a relayed HTTP response
-// proves the exit works.
+// autoStartProxyClient keeps skysocks-client on a working exit, never persisted. A pin is
+// only checked. Only a relayed HTTP response proves an exit works.
 func (v *Visor) autoStartProxyClient(log *logging.Logger, pinned bool) {
 	ctx := v.ctx
 	if ctx == nil {
@@ -270,11 +257,8 @@ func (v *Visor) autoStartProxyClient(log *logging.Logger, pinned bool) {
 	}
 }
 
-// holdAutoProxyExit keeps an exit the visor chose until it should be replaced.
-// It returns true to rotate, and false when the visor is shutting down or the
-// operator has taken the client over. The exit is probed when the client loses
-// its session and every proxyExitRecheckInterval, which catches a zombie exit
-// that keeps the session but relays nothing.
+// holdAutoProxyExit keeps a chosen exit, probing it for zombies. It returns true to rotate
+// and false on shutdown or operator takeover.
 func (v *Visor) holdAutoProxyExit(ctx context.Context, log *logging.Logger, exit string) bool {
 	lastVerify := time.Now()
 	for {
@@ -309,9 +293,8 @@ func (v *Visor) holdAutoProxyExit(ctx context.Context, log *logging.Logger, exit
 	}
 }
 
-// holdPinnedProxyExit verifies the operator's pinned exit and keeps the result
-// in PinnedProxyExitError, which app state and the browse error page show. A
-// pin is never replaced: a failed probe also looks like a route still forming.
+// holdPinnedProxyExit verifies the pinned exit into PinnedProxyExitError. It never replaces
+// it, since a failed probe can also mean a route still forming.
 func (v *Visor) holdPinnedProxyExit(ctx context.Context, log *logging.Logger) {
 	pin := v.PinnedProxyExit()
 	wait := 15 * time.Second
@@ -355,9 +338,8 @@ func (v *Visor) holdPinnedProxyExit(ctx context.Context, log *logging.Logger) {
 	}
 }
 
-// browseErrorText explains a failed browse fetch. When the fetch needed this
-// visor's skysocks-client and it has no session, no site answered, so the text
-// says the proxy is not connected instead of passing on a bare dial error.
+// browseErrorText explains a failed browse fetch, saying the proxy is not connected when
+// skysocks-client has no session.
 func (v *Visor) browseErrorText(req BrowseClearnetRequest, err error) string {
 	if !browseUsesOwnExit(req.Proxy, req.URL) || v.proxyClientConnected() {
 		return err.Error()
@@ -398,9 +380,8 @@ func browseUsesOwnExit(proxyAddr, rawURL string) bool {
 	return h != "" && h != "localhost" && h != "vnet"
 }
 
-// browseProxyDownText is the browse error shown while skysocks-client has no
-// session. exit is its --srv, chosenByVisor whether the visor picked it and
-// pinError the pinned exit's verification failure.
+// browseProxyDownText is the error shown while skysocks-client has no session, built from
+// the exit, who chose it and any pin error.
 func browseProxyDownText(exit string, chosenByVisor bool, pinError string, err error) string {
 	head := "This visor's proxy is not connected, so the page was not fetched. No site returned this error."
 	var detail string

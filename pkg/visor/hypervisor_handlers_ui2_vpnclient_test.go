@@ -105,9 +105,7 @@ func newUI2VPNClientAPI() *ui2VPNClientAPI {
 	return &ui2VPNClientAPI{app: appserver.AppState{AppConfig: appserver.AppConfig{Name: "vpn-client"}}}
 }
 
-// TestUI2VPNClient walks the three VPN client pages: connect from the list,
-// the live status with its graph samples, favorites and blocking, settings
-// and disconnect.
+// TestUI2VPNClient walks the three VPN client pages from connect to disconnect.
 func TestUI2VPNClient(t *testing.T) {
 	api := newUI2VPNClientAPI()
 	base := newUI2FakeServer(t, api)

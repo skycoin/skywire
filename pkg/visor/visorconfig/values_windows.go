@@ -95,9 +95,8 @@ type node struct {
 	Hypervisor string `json:"hypervisor,omitempty"`
 }
 
-// cpuInfo mirrors the JSON shape of zcalusic/sysinfo's CPU struct so
-// reward-system survey consumers see the same field names regardless
-// of the visor's OS.
+// cpuInfo mirrors zcalusic/sysinfo's CPU JSON so reward survey consumers see the same fields
+// on every OS.
 type cpuInfo struct {
 	Vendor  string `json:"vendor,omitempty"`
 	Model   string `json:"model,omitempty"`
@@ -120,14 +119,8 @@ func genSysInfo() customSysinfo {
 	return sysInfo
 }
 
-// getWindowsCPUInfo populates CPU vendor + model from the registry key
-// HKLM\HARDWARE\DESCRIPTION\System\CentralProcessor\0, which Windows
-// populates from the CPUID/SMBIOS BIOS info at boot. Fields used:
-//   - VendorIdentifier      e.g. "GenuineIntel" / "AuthenticAMD"
-//   - ProcessorNameString   e.g. "Intel(R) Core(TM) i7-9700 CPU @ 3.00GHz"
-//
-// Threads is populated from runtime.NumCPU() so the field is never
-// zero even if the registry read fails.
+// getWindowsCPUInfo reads CPU vendor and model from the registry. Threads comes from
+// runtime.NumCPU so it is never zero.
 func getWindowsCPUInfo() cpuInfo {
 	ci := cpuInfo{Threads: uint(runtime.NumCPU())} //nolint:gosec // runtime.NumCPU() is always positive
 	k, err := registry.OpenKey(registry.LOCAL_MACHINE,
@@ -145,9 +138,8 @@ func getWindowsCPUInfo() cpuInfo {
 	return ci
 }
 
-// getWindowsOSInfo populates OS name + version from the well-known
-// CurrentVersion key. Vendor is always "Microsoft" since the field
-// lives in the Windows-specific value-builder.
+// getWindowsOSInfo reads OS name and version from the CurrentVersion key, with vendor
+// "Microsoft".
 func getWindowsOSInfo() osInfo {
 	oi := osInfo{Vendor: "Microsoft"}
 	k, err := registry.OpenKey(registry.LOCAL_MACHINE,

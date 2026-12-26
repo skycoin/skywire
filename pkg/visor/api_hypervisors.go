@@ -12,11 +12,8 @@ import (
 	"github.com/skycoin/skywire/pkg/skyenv"
 )
 
-// AddHypervisor adds a remote hypervisor PK and connects to it at runtime.
-// The PK is written to the config's hypervisors list (see persistHypervisors),
-// so the connection survives a restart, and on a package install it is mirrored
-// into HYPERVISORPKS in skywire.conf so the next `skywire autoconfig` run (every
-// package update) keeps it.
+// AddHypervisor connects a hypervisor at runtime and saves it to the config and
+// HYPERVISORPKS in skywire.conf, so it survives restarts and package updates.
 func (v *Visor) AddHypervisor(hvPK cipher.PubKey) error {
 	if v.dmsgC == nil {
 		return fmt.Errorf("DMSG client not running")
@@ -67,9 +64,8 @@ func (v *Visor) AddHypervisor(hvPK cipher.PubKey) error {
 	// hypervisor, not just connecting once). Best-effort — see persistHypervisors.
 	v.persistHypervisors(addPK(v.configuredHypervisors(), hvPK))
 
-	// A hypervisor drives this visor over RPC and pty: admit it now, not on
-	// the next restart when the whitelist is rebuilt from config (#4484 stage
-	// 5 — approval must take effect while the tab waits).
+	// A hypervisor uses RPC and pty, so whitelist it now rather than at the next restart
+	// (#4484).
 	if v.peerWhitelist != nil {
 		if err := v.peerWhitelist.Add(hvPK); err == nil {
 			v.refreshGatedCXOAllowlists()
@@ -108,11 +104,8 @@ func removePK(pks []cipher.PubKey, pk cipher.PubKey) []cipher.PubKey {
 	return out
 }
 
-// persistHypervisors writes want to the config so a runtime add/remove survives
-// a restart. Best-effort: a non-file-backed config (wasm tab / STDIN) can't write
-// — the runtime connection change already took effect, so a write error is only
-// logged, never fatal.
-// The write also saves HYPERVISORPKS to skywire.conf (see mirrorChanges).
+// persistHypervisors saves want to the config and HYPERVISORPKS. A write error is only
+// logged, as a wasm or STDIN config cannot write.
 func (v *Visor) persistHypervisors(want []cipher.PubKey) {
 	if v.conf == nil || v.conf.Path() == "" {
 		return // not file-backed; runtime change stands without persistence
@@ -122,16 +115,8 @@ func (v *Visor) persistHypervisors(want []cipher.PubKey) {
 	}
 }
 
-// RemoveHypervisor tears down a runtime-added hypervisor connection by
-// PK. Only succeeds for hypervisors that were added via AddHypervisor
-// — config-loaded hypervisors take a different code path and don't
-// enter v.hypervisorCancels. Idempotent: returns nil if the PK isn't
-// currently a runtime-added hypervisor.
-//
-// The connection's goroutine, on cancel, runs its deferred delete of
-// hvPK from both connectedHypervisors and hypervisorCancels — so by
-// the time RemoveHypervisor returns, the visor's view of "connected
-// hypervisors" no longer includes hvPK.
+// RemoveHypervisor tears down a runtime-added hypervisor connection. It returns nil if pk is
+// not one.
 func (v *Visor) RemoveHypervisor(hvPK cipher.PubKey) error {
 	v.initLock.Lock()
 	cancel, ok := v.hypervisorCancels[hvPK]
@@ -139,10 +124,8 @@ func (v *Visor) RemoveHypervisor(hvPK cipher.PubKey) error {
 	// Tell the hypervisor first, so it records a detach and does not alert.
 	v.sayGoodbye(byeDetached, hvPK)
 	if ok {
-		// Tear down the live connection; its goroutine's deferred cleanup removes
-		// hvPK from connectedHypervisors + hypervisorCancels. Config-loaded
-		// hypervisors are tracked here too (initHypervisors registers them), so
-		// this now works for them, not only AddHypervisor-added ones.
+		// The goroutine's deferred cleanup removes hvPK. This also works for config-loaded
+		// hypervisors.
 		cancel()
 	}
 	// Persist the removal regardless (even if the connection was already gone or
@@ -152,10 +135,8 @@ func (v *Visor) RemoveHypervisor(hvPK cipher.PubKey) error {
 	return nil
 }
 
-// dropPeerTrust takes a removed hypervisor off the live peer whitelist, so
-// it stops driving RPC and pty now and shows up as pending again if it
-// tries — unless it is whitelisted in its own right (Pty.Whitelist) or is
-// this visor. The inverse of the admission AddHypervisor does.
+// dropPeerTrust removes a removed hypervisor from the live whitelist, unless Pty.Whitelist
+// has it or it is this visor.
 func (v *Visor) dropPeerTrust(pk cipher.PubKey) {
 	if v.peerWhitelist == nil || v.conf == nil || pk == v.conf.PK {
 		return
@@ -172,9 +153,7 @@ func (v *Visor) dropPeerTrust(pk cipher.PubKey) {
 	}
 }
 
-// RemoveAllHypervisors tears down every runtime-added hypervisor
-// connection. Returns the count of hypervisors that were
-// disconnected.
+// RemoveAllHypervisors disconnects every runtime-added hypervisor and returns the count.
 func (v *Visor) RemoveAllHypervisors() (int, error) {
 	v.initLock.Lock()
 	cancels := make([]context.CancelFunc, 0, len(v.hypervisorCancels))
@@ -197,10 +176,8 @@ func (v *Visor) RemoveAllHypervisors() (int, error) {
 	return len(cancels), nil
 }
 
-// SetHypervisorPassword changes the hypervisor UI's "admin" account
-// password. Mirrors the /api/change-password endpoint without the
-// HTTP session check — RPC is local-only and already privileged.
-// Returns an error when this visor isn't hosting a hypervisor.
+// SetHypervisorPassword changes the HV UI admin password over local RPC, erroring if this
+// visor hosts no hypervisor.
 func (v *Visor) SetHypervisorPassword(oldPassword, newPassword string) error {
 	if v.hvInstance == nil {
 		return fmt.Errorf("hypervisor not running on this visor")
@@ -208,11 +185,8 @@ func (v *Visor) SetHypervisorPassword(oldPassword, newPassword string) error {
 	return v.hvInstance.users.ChangeAdminPassword(oldPassword, newPassword)
 }
 
-// SetHypervisorPasswordForce sets the hypervisor UI's "admin" account
-// password WITHOUT the old one, creating the account if none exists. For
-// the local privileged RPC path (skywire cli visor hv passwd --force):
-// forgotten-password reset, or a first-time set from the CLI.
-// Returns an error when this visor isn't hosting a hypervisor.
+// SetHypervisorPasswordForce sets the admin password without the old one, creating the
+// account if needed. It is for the privileged local RPC.
 func (v *Visor) SetHypervisorPasswordForce(newPassword string) error {
 	if v.hvInstance == nil {
 		return fmt.Errorf("hypervisor not running on this visor")

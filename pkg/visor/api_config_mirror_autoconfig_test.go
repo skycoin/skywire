@@ -164,9 +164,8 @@ func TestEverySkyenvVariableIsProbed(t *testing.T) {
 	}
 }
 
-// configDeploymentLists come from the deployment, which config refresh
-// replaces at runtime. Keys an operator adds belong in the user_ lists beside
-// them, which configOnlyProbes covers.
+// configDeploymentLists come from the deployment and are replaced by config refresh.
+// Operator keys belong in the user_ lists.
 var configDeploymentLists = map[string]bool{
 	"survey_whitelist":          true,
 	"routing.route_setup_nodes": true,
@@ -184,11 +183,8 @@ var configOnlyProbes = map[string]string{
 	"persistent_transports":            `[{"pk":"` + probePK + `","type":"stcpr"}]`,
 }
 
-// TestRuntimeChangesSurviveAutoconfig sets, on a visor generated from
-// skywire.conf, every config path a skywire.conf variable feeds, the way a
-// runtime setter does, then runs the regeneration `skywire autoconfig` runs on
-// upgrade. A value that does not come back was neither saved to skywire.conf
-// nor kept by config gen, as the transport port was (#6628).
+// TestRuntimeChangesSurviveAutoconfig checks that every skywire.conf-fed path set at runtime
+// survives the upgrade regeneration (#6628).
 func TestRuntimeChangesSurviveAutoconfig(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds the skywire binary")
@@ -316,9 +312,7 @@ func configJSON(t *testing.T, c *visorconfig.V1) map[string]any {
 	return m
 }
 
-// configPathsDiffering lists, in config set syntax, the paths whose values
-// differ. It descends into config blocks present on both sides, and names
-// launcher apps by name, so each path is one config set could write.
+// configPathsDiffering lists differing paths in config set syntax, naming launcher apps.
 func configPathsDiffering(a, b map[string]any, prefix string) []string {
 	var out []string
 	names := map[string]bool{}
@@ -446,9 +440,8 @@ func withoutSecrets(v any) any {
 	return out
 }
 
-// configPathCopy copies the value at path from want into conf the way a
-// runtime setter does before it flushes. dmsg.sessions_count goes through its
-// own setter, since that json field mirrors the primary deployment.
+// configPathCopy sets path as a runtime setter would. dmsg.sessions_count has its own setter
+// since it mirrors the primary deployment.
 func configPathCopy(conf, want *visorconfig.V1, path string) error {
 	if path == "dmsg.sessions_count" {
 		setSessionsCount(conf.Dmsg, want.Dmsg.Primary().SessionsCount)

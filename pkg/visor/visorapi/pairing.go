@@ -19,40 +19,32 @@ type PairInfo struct {
 	EstablishedAt time.Time      `json:"established_at"`
 	LastMessageAt time.Time      `json:"last_message_at,omitempty"`
 
-	// Epoch is the short-lived key this conversation currently seals
-	// under, as hex. Empty means the pair has not derived one yet and is
-	// still on the legacy static key — which is worth showing, because
-	// the two have materially different guarantees and nothing else in
-	// the UI would distinguish them.
+	// Epoch is the hex short-lived key the conversation seals under. Empty means still the
+	// legacy static key, with weaker guarantees.
 	Epoch string `json:"epoch,omitempty"`
 
 	// ForwardSecret is true once an epoch exists, i.e. once messages
 	// stop being openable with the two visors' identity keys alone.
 	ForwardSecret bool `json:"forward_secret"`
 
-	// KeyGeneration is how many ratchet keys this side has minted for
-	// the pair. Each one retires the previous secret, so it doubles as
-	// "how many times has the window closed behind us".
+	// KeyGeneration is how many ratchet keys this side minted for the pair, each retiring the
+	// previous secret.
 	KeyGeneration uint64 `json:"key_generation,omitempty"`
 }
 
-// PairMessage is one inbound message delivered through the visor's
-// pair inbox. Outbound messages (sent via PairSend) are not echoed
-// here; the caller already knows what it sent.
+// PairMessage is one inbound message from the pair inbox. Outbound PairSend messages are
+// not echoed.
 type PairMessage struct {
 	PeerPK cipher.PubKey `json:"peer_pk"`
 	Text   string        `json:"text"`
 	TS     time.Time     `json:"ts"`
 
-	// ID names this message on both sides of the pair. On a chat message
-	// it is the message's own id (derived from the sender's timestamp);
-	// on a delete record it is the id of the message being retracted.
-	// Clients need it to correlate a delete with the bubble it removes.
+	// ID names this message on both sides, so a client can match a delete to the message it
+	// retracts.
 	ID string `json:"id,omitempty"`
 
-	// Type is empty for a chat message and pairing.MessageTypeDelete for
-	// a retraction. A client that only knows about chat messages should
-	// skip any record with a non-empty Type rather than render it.
+	// Type is empty for a chat message and pairing.MessageTypeDelete for a retraction. Clients
+	// should skip unknown non-empty types.
 	Type string `json:"type,omitempty"`
 }
 

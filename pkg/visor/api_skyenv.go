@@ -1,18 +1,6 @@
 // Package visor pkg/visor/api_skyenv.go c3-vis-core
-//
-// Reading and editing /etc/skywire.conf from the running visor.
-//
-// skywire.json is a derived file: `skywire autoconfig` regenerates it from
-// skywire.conf on every package install and update, and the browser visor
-// does so on every page load. A setting that lives only in the json — which
-// is where SetConfigFields writes — lasts until that next regen. The .conf
-// file is the layer that survives, and until now the only way to edit it was
-// `skywire autoconfig --<flag>` in a shell on the host.
-//
-// Edits are addressed by autoconfig flag name and go through the same
-// flag→variable table (autoconfigcmd) and the same writer (skyenvfile.Update)
-// as that command, so a setting changed here is byte-for-byte the setting
-// `skywire autoconfig --<flag>` would have written.
+// Reads and edits /etc/skywire.conf, which survives autoconfig regeneration, unlike the
+// json. It uses the same writer as `skywire autoconfig`.
 package visor
 
 import (
@@ -31,9 +19,8 @@ import (
 // interleaved calls would each drop the other's edit.
 var skyenvMu sync.Mutex
 
-// skyenvRefused are flags a remote settings edit may not make. The secret
-// key IS the visor's identity; replacing it belongs at the host, with
-// `skywire autoconfig --sk`, not behind a form field.
+// skyenvRefused are flags a remote edit may not set. The SK is the visor's identity, so
+// change it on the host with `skywire autoconfig --sk`.
 var skyenvRefused = map[string]string{
 	"sk": "the secret key is the visor's identity; change it on the host with `skywire autoconfig --sk`",
 }

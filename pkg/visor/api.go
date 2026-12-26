@@ -10,9 +10,7 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 )
 
-// HealthCheckable resource returns its health status as an integer
-// that corresponds to HTTP status code returned from the resource
-// 200 codes correspond to a healthy resource
+// HealthCheckable reports health as an HTTP status code, where 2xx is healthy.
 type HealthCheckable interface {
 	Health(ctx context.Context) (int, error)
 }

@@ -17,10 +17,8 @@ import (
 	"github.com/skycoin/skywire/pkg/skyenv"
 )
 
-// EmbeddedRouteSetup holds the state of an embedded Route Setup Node.
-// It uses a separate dmsg client with its own PK/SK identity to:
-// 1. Accept incoming route setup requests from other visors on DmsgSetupPort (36)
-// 2. Dial remote visors to set up routes for the local visor
+// EmbeddedRouteSetup holds an embedded Route Setup Node, which has its own dmsg client and
+// PK/SK. It takes setup requests on DmsgSetupPort and dials visors to set up routes.
 type EmbeddedRouteSetup struct {
 	dmsgC *dmsg.Client
 	pk    cipher.PubKey
@@ -55,11 +53,8 @@ func (ers *EmbeddedRouteSetup) Serve(ctx context.Context) error {
 		}
 	}()
 
-	// Start porter watchdog: periodically log the RSN's ephemeral port
-	// usage and sweep stale entries as a safety net for any leak paths
-	// that escape the normal cleanup (auto-release, pool eviction,
-	// session reaping). The 5-minute max age matches the pool TTL —
-	// any entry older than this should have been freed already.
+	// The porter watchdog is a safety net for leaked ephemeral ports.
+	// The 5 minute max age matches the pool TTL.
 	const porterMaxAge = 5 * time.Minute
 	go func() {
 		ticker := time.NewTicker(60 * time.Second)
@@ -86,39 +81,19 @@ func (ers *EmbeddedRouteSetup) Serve(ctx context.Context) error {
 	}()
 
 	ers.log.WithField("dmsg_port", skyenv.DmsgSetupPort).Info("Accepting route setup requests")
-	// Use the pre-wired Collector (falling back to Empty if the struct
-	// was constructed without one) so its snapshots include every
-	// attempt that hit the listener.
+	// Use the pre-wired Collector so snapshots include every attempt on the listener.
 	var metrics setupmetrics.Metrics = setupmetrics.NewEmpty()
 	if ers.stats != nil {
 		metrics = ers.stats
 	}
 
-	// Limit concurrent route setup requests. Each request dials remote
-	// visors via dmsg, reserving ephemeral ports for up to
-	// HandshakeTimeout (5s) per dial attempt. With sequential phase
-	// dial trying up to 6 servers per destination, a single request
-	// can hold ~12 ports at peak. The circuit breaker fast-fails
-	// known-bad destinations (0ms), but new/unknown destinations
-	// still burn ports until they time out.
-	//
-	// 128 concurrent × 12 ports = 1536 ports worst case — well within
-	// the 16K porter range while leaving headroom for the visor's own
-	// dmsg operations. Production observations on a busy embedded RSN
-	// showed ~13% concurrency_drops at the old cap of 32; raising the
-	// cap after fixing the circuit-breaker source-vs-dest bug (where
-	// unreachable source visors were poisoning dst breakers and
-	// causing a false 100%-circuit_open rate) lets the extra legitimate
-	// traffic through without the drops.
+	// Each request can hold about 12 ephemeral ports while dialing, so 128 requests stay
+	// within the 16K porter range. A cap of 32 dropped legitimate requests.
 	const maxConcurrent = 128
 	sem := make(chan struct{}, maxConcurrent)
 
-	// Embedded RSN runs under its own PK/SK (separate from the
-	// visor's primary identity) and has no transport manager of its
-	// own — so no skynet mirror. The skywire networker keys to
-	// v.conf.PK; binding on this RSN's PK would either fail or
-	// shadow the visor's own listener at the same port. Stays
-	// dmsg-only by design.
+	// Stays dmsg-only. This RSN has no transport manager, and the skywire networker keys to
+	// v.conf.PK, so a skynet listener would fail or shadow the visor's own port.
 
 	for {
 		conn, err := lis.AcceptStream()
@@ -186,9 +161,7 @@ func (ers *EmbeddedRouteSetup) CreateRouteGroup(ctx context.Context, biRt routin
 	defer cancel()
 
 	dialer := router.WrapDmsgClient(ers.dmsgC)
-	// Share the same Collector as the listener so local self-dials
-	// (visor → own embedded setup-node) show up in the same snapshot
-	// rather than needing a second data source.
+	// Share the listener's Collector so local self-dials show up in the same snapshot.
 	var metrics setupmetrics.Metrics = setupmetrics.NewEmpty()
 	if ers.stats != nil {
 		metrics = ers.stats
@@ -197,9 +170,7 @@ func (ers *EmbeddedRouteSetup) CreateRouteGroup(ctx context.Context, biRt routin
 	return router.CreateRouteGroup(ctx, dialer, nil, nil, biRt, metrics)
 }
 
-// Stats returns the current collector snapshot. Returns a zero-value
-// snapshot if stats are disabled (shouldn't happen in normal use, but
-// keeps the RPC layer simple).
+// Stats returns the current collector snapshot, or a zero value if stats are disabled.
 func (ers *EmbeddedRouteSetup) Stats() setupmetrics.StatsSnapshot {
 	if ers.stats == nil {
 		return setupmetrics.StatsSnapshot{}
@@ -207,9 +178,7 @@ func (ers *EmbeddedRouteSetup) Stats() setupmetrics.StatsSnapshot {
 	return ers.stats.Snapshot()
 }
 
-// ResetStats clears all counters and ring buffers on the embedded
-// route setup-node's stats collector. Useful before starting a
-// diagnostic capture window.
+// ResetStats clears all counters and ring buffers of the route setup-node's collector.
 func (ers *EmbeddedRouteSetup) ResetStats() {
 	if ers.stats != nil {
 		ers.stats.Reset()

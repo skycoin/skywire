@@ -31,9 +31,8 @@ type Bandwidth struct {
 	Err     string
 }
 
-// BandwidthOf sums each transport's traffic over the window: the live
-// snapshot for today, the daily rollups since the cutoff otherwise, and
-// sorts the busiest first.
+// BandwidthOf sums each transport's traffic over the window, live for today and daily
+// rollups otherwise, busiest first.
 func BandwidthOf(pk string, days int, tps []*stats.TransportRecord, now time.Time) Bandwidth {
 	b := Bandwidth{PK: pk, Days: days}
 	cutoff := now.UTC().AddDate(0, 0, -days).Format(time.DateOnly)

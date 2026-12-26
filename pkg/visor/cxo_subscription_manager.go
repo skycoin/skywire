@@ -1,18 +1,6 @@
 // Package visor pkg/visor/cxo_subscription_manager.go c3-vis-core
-//
-// Thin visor-side shim over the reusable pkg/cxo/cxosub cycle-based
-// CXO sync manager. The implementation lives in cxosub, decoupled
-// from *Visor via cxosub.Deps; this file only:
-//
-//   - re-exports the cxosub types/consts under their historical
-//     visor names (CXOFeed, CXOTab, CXOSubscriptionManager, the
-//     FeedXxx/TabXxx consts, FeedStatus) so existing callers compile
-//     unchanged, and
-//   - supplies the visor's dependency wiring: the live dmsg client
-//     accessor and the feed → (peerPK, port, prefix) resolver that
-//     reads service publisher PKs out of the visor config.
-//
-// The manager's cycle semantics are documented in the cxosub package.
+// Visor shim over pkg/cxo/cxosub, re-exporting its types under visor names and wiring in the
+// dmsg client and feed resolver.
 package visor
 
 import (
@@ -79,10 +67,8 @@ var CXOFeedString = cxosub.FeedString
 // visor-package alias for existing callers.
 var CXOFeedFromString = cxosub.FeedFromString
 
-// NewCXOSubscriptionManager constructs a manager wired to the visor:
-// the live dmsg client accessor and the visor's feed resolver. interval
-// comes from hypervisor.cxo_subscribe_interval; <= 0 falls back to the
-// cxosub default. log nil falls back to a default package logger.
+// NewCXOSubscriptionManager builds a manager for the visor. interval <= 0 and nil log use
+// defaults.
 func NewCXOSubscriptionManager(v *Visor, interval time.Duration, log *logging.Logger) *CXOSubscriptionManager {
 	return cxosub.NewManager(cxosub.Deps{
 		Dmsg:     func() *dmsg.Client { return v.dmsgC },
@@ -92,11 +78,8 @@ func NewCXOSubscriptionManager(v *Visor, interval time.Duration, log *logging.Lo
 	}, interval)
 }
 
-// CXOSubMgr returns the visor's manager, constructing it lazily on
-// first use. Returns nil when the visor has no DMSG client (early
-// startup, or DMSG disabled). Callers treat nil as "no manager;
-// fall through to whatever non-CXO source you'd otherwise use" —
-// every method on a nil receiver is a safe no-op.
+// CXOSubMgr lazily builds the manager, nil without a DMSG client. Every method on a nil
+// manager is a safe no-op.
 func (v *Visor) CXOSubMgr() *CXOSubscriptionManager {
 	v.initLock.Lock()
 	defer v.initLock.Unlock()
@@ -116,9 +99,8 @@ func (v *Visor) CXOSubMgr() *CXOSubscriptionManager {
 	return v.cxoSubMgr
 }
 
-// cxoFeedSpec returns the (peerPK, dmsgPort, pathPrefix) tuple for a
-// feed. Returns an error if the visor doesn't have the peer's PK
-// configured. This is the FeedSpec resolver injected into cxosub.
+// cxoFeedSpec returns a feed's (peerPK, dmsgPort, pathPrefix), erroring if the peer PK is
+// not configured.
 func (v *Visor) cxoFeedSpec(fk cxosub.Feed) (cipher.PubKey, uint16, string, error) {
 	switch fk {
 	case FeedTPDMetrics:
@@ -126,9 +108,7 @@ func (v *Visor) cxoFeedSpec(fk cxosub.Feed) (cipher.PubKey, uint16, string, erro
 		if !ok {
 			return cipher.PubKey{}, 0, "", errors.New("no TPD CXO peer (transport.discovery_dmsg unset)")
 		}
-		// "metrics/" covers both the per-day leaves TPD publishes now
-		// and the legacy per-window ones a not-yet-updated TPD still
-		// writes. Must stay in step with cxosub.FeedRoute.
+		// "metrics/" covers per-day and legacy per-window leaves. It must match cxosub.FeedRoute.
 		return pk, skyenv.DmsgTPDMetricsCXOPort, "metrics/", nil
 	case FeedTPDUptime:
 		pk, ok := tpdCXOPeer(v)
@@ -188,16 +168,8 @@ func (v *Visor) cxoFeedSpec(fk cxosub.Feed) (cipher.PubKey, uint16, string, erro
 	return cipher.PubKey{}, 0, "", fmt.Errorf("unknown feed: %d", fk)
 }
 
-// sdCXOPeer extracts the SD publisher PK from the visor's launcher
-// service-discovery configuration.
-//
-// Both service_discovery_dmsg AND service_discovery are tried, in that order,
-// mirroring tpdCXOPeer and initDiscovery's own URL selection. On a dmsg-only
-// deployment the PK lives in `service_discovery` (already `dmsg://<pk>:80`)
-// and service_discovery_dmsg is simply unset — reading only the latter is the
-// same bug that made dmsgdCXOPeer silently never resolve (#4566).
-// parseDmsgPeer rejects a non-dmsg scheme, so a clearnet `service_discovery`
-// is still correctly ignored.
+// sdCXOPeer gets the SD publisher PK from service_discovery_dmsg, else service_discovery,
+// since dmsg-only configs set only the latter (#4566).
 func sdCXOPeer(v *Visor) (cipher.PubKey, bool) {
 	if v.conf.Launcher == nil {
 		return cipher.PubKey{}, false
@@ -210,15 +182,8 @@ func sdCXOPeer(v *Visor) (cipher.PubKey, bool) {
 	return cipher.PubKey{}, false
 }
 
-// dmsgdCXOPeer extracts the DMSG-D publisher PK from the visor's dmsg
-// discovery configuration.
-//
-// Both discovery_dmsg AND discovery are tried, in that order, mirroring
-// tpdCXOPeer. On a dmsg-only deployment the PK lives in `discovery` (already
-// `dmsg://<pk>:80`) and discovery_dmsg is simply unset — reading only the
-// latter meant the feed spec always failed with "no DMSG-D CXO peer".
-// parseDmsgPeer rejects a non-dmsg scheme, so a clearnet `discovery` is
-// still correctly ignored.
+// dmsgdCXOPeer gets the DMSG-D publisher PK from discovery_dmsg, else discovery, since
+// dmsg-only configs set only the latter.
 func dmsgdCXOPeer(v *Visor) (cipher.PubKey, bool) {
 	if v.conf.Dmsg == nil {
 		return cipher.PubKey{}, false

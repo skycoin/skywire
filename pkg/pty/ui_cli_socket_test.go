@@ -93,9 +93,8 @@ func TestUIBannerFollowsBrowserSize(t *testing.T) {
 	require.Contains(t, out.String(), strings.Split(bannerStacked, "\n")[1]+"\n")
 }
 
-// TestUIOverDmsgHTTPServer serves the terminal as a visor's log server does,
-// from an http.Server on a dmsg listener. net/http times out a read when it
-// hijacks the connection, which once left the dmsg stream unreadable.
+// TestUIOverDmsgHTTPServer serves the terminal from an http.Server on dmsg, since the read
+// timeout on hijack once left the stream unreadable.
 func TestUIOverDmsgHTTPServer(t *testing.T) {
 	testUIOverDmsgHTTPServer(t, 60*time.Second, 0)
 }

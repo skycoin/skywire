@@ -41,25 +41,16 @@ const (
 	httpTimeout = 30 * time.Second
 )
 
-// bootstrapSecretEnv names the environment variable that, when set,
-// gates POST /api/create-account while no admin account exists: the
-// request must carry the same value in X-Bootstrap-Secret. The
-// Android core service passes the app's own API password, so the
-// first account can only be created by the process that already
-// holds the password — a local app that reaches the loopback API
-// before the app does cannot take the visor over. Once an admin
-// exists the gate is inert and desktop visors, which set no such
-// variable, are unaffected. Security review of mobile 0.0.16,
-// finding 5.
+// bootstrapSecretEnv names a variable that, when set, requires X-Bootstrap-Secret to
+// create the first account, so another local app cannot take the visor over.
 const bootstrapSecretEnv = "SKYWIRE_BOOTSTRAP_SECRET"
 
 // bootstrapAccountHeader carries the bootstrap secret on
 // POST /api/create-account.
 const bootstrapAccountHeader = "X-Bootstrap-Secret"
 
-// gateCreateAccount wraps the account-creation handler with the
-// bootstrap-secret gate. Without the environment variable set, or
-// once an admin account exists, it is a pass-through.
+// gateCreateAccount gates account creation on the bootstrap secret. It passes through
+// when the variable is unset or an admin exists.
 func (hv *Hypervisor) gateCreateAccount(next http.HandlerFunc) http.HandlerFunc {
 	secret := os.Getenv(bootstrapSecretEnv)
 	if secret == "" {
@@ -118,18 +109,12 @@ type Hypervisor struct {
 	// dialBack replaces callBack in tests.
 	dialBack func(context.Context, cipher.PubKey) dialBackResult
 
-	// wsMux holds the finished router (as a muxRef) so /ws can replay each
-	// frame through the SAME handlers the HTTP surface uses — one API, two
-	// transports. Written once at the end of makeMux, read per request.
+	// wsMux holds the finished router so /ws replays frames through the same handlers as
+	// HTTP. It is written once at the end of makeMux.
 	wsMux atomic.Value
 
-	// summaryCache holds the most recent successful Summary per
-	// remote visor PK so the UI can keep showing version / IP / etc
-	// when the visor is briefly unreachable, instead of replacing
-	// every field with "-". Cache hits are returned with Online=false
-	// and OfflineSince/LastSeenAt set so the UI can dim them and
-	// show a "last seen" timestamp. In-memory only — repopulates
-	// from the next successful summary after a hypervisor restart.
+	// summaryCache keeps the last good Summary per remote visor, so the UI can show an
+	// unreachable visor as offline with its data. It is in memory only.
 	summaryCache   map[cipher.PubKey]cachedSummary
 	summaryCacheMx sync.RWMutex
 
@@ -146,9 +131,8 @@ type Hypervisor struct {
 	tpvizStartOnce sync.Once // tpviz is start-once (its Stop closes a chan that can't be reopened)
 	enableMu       sync.Mutex
 
-	// attachedGraph* version the attached-visor transport graph
-	// (hypervisor_attached_graph.go): the hash of the last ID set and
-	// when it last changed.
+	// attachedGraph* version the attached-visor transport graph by the hash of the last ID
+	// set and when it changed.
 	attachedGraphMu   sync.Mutex
 	attachedGraphHash [32]byte
 	attachedGraphAt   time.Time
@@ -215,26 +199,8 @@ func NewHypervisor(config visorconfig.HypervisorConfig, visor *Visor, dmsgC *dms
 	hv.updater = hv.hostUpdaterNew()
 	hv.loadKnownVisors()
 
-	// tpviz is constructed whenever a hypervisor has a local visor — the
-	// hvui's network-visualizer tab is always shown in the home top bar, so
-	// gating the backend on a config flag just produced 404s on /tp-viz/ for
-	// older configs. The TPViz config block still tunes SurveyDir and
-	// CacheMaxAge. It is STARTED (and stopped) with the web UI in startUI/
-	// stopUI, since it only backs UI routes.
-	//
-	// The mobile build is the one exception, and it is a build tag rather
-	// than the config's TPViz.Enable because that field cannot express the
-	// difference: FillDefaults only sets it inside the `DmsgDiscovery == ""`
-	// branch, so a config that already names a discovery leaves it false and
-	// an absent block is indistinguishable from an explicit false — reading
-	// it is what produced those 404s. The phone ships no hvui at all (the
-	// embedded assets are empty on this build), so nothing can ever call
-	// /tp-viz/, while Start() costs a startup geoip+cache fetch, a ~4m30s
-	// SD/DMSG cache refresh over dmsg-HTTP and a 2s websocket broadcast
-	// ticker. Every use of hv.tpvizServer is already nil-guarded, including
-	// the root /api/* routes it would otherwise mount — none of which the
-	// phone app calls (its service-discovery lookups go through
-	// /api/svc-fetch, not tpviz's root-mounted /api/services).
+	// tpviz is built for any local visor, because gating it on config gave 404s on /tp-viz/.
+	// Mobile excludes it by build tag since it ships no hvui and Start is costly.
 	if visor != nil && tpvizEnabled() {
 		tpvizCfg := tpviz.DefaultConfig()
 		if config.TPViz.SurveyDir != "" {
@@ -246,27 +212,18 @@ func NewHypervisor(config visorconfig.HypervisorConfig, visor *Visor, dmsgC *dms
 		hv.tpvizServer = tpviz.NewServer(tpvizCfg)
 		adapter := &visorAPIAdapter{v: visor}
 		hv.tpvizServer.SetVisorAPI(adapter, visor.conf.PK.Hex())
-		// Wire the on-demand CXO subscription manager so /api/services
-		// (and future per-feed handlers) can serve from the local SD /
-		// DMSG-D subscriber tree. cxoSubMgrAdapter forwards int
-		// tab/feed identifiers from tpviz to the typed CXOTab /
-		// CXOFeed values used by the manager — values match across
-		// both sides by construction.
+		// Let /api/services and other handlers read from the local CXO subscriber tree.
+		// The adapter's tab and feed values match CXOTab and CXOFeed.
 		hv.tpvizServer.SetCXOSubMgr(&cxoSubMgrAdapter{v: visor})
-		// tpviz backs the web UI's network-visualizer tab, so it is
-		// started/stopped with the UI (see startUI/stopUI) — and started
-		// ASYNC there because Start() synchronously fetches geoip + refreshes
-		// its TPD/SD caches over the (prod, HTTP) deployment URLs, which must
-		// never block the hypervisor's control plane from coming up.
+		// tpviz is started and stopped with the UI, and started async because Start() fetches
+		// over HTTP and must not block the control plane.
 	}
 
 	return hv, nil
 }
 
-// Enable starts the hypervisor: the DMSG-RPC listener + managed-visor tracking
-// (the secure, whitelist-gated surface that backs `hv ls`) always, and the web
-// UI unless UIDisable is set. The UI can be toggled independently afterward via
-// EnableUI/DisableUI without affecting the RPC/tracking.
+// Enable always starts the DMSG-RPC listener and visor tracking, and the web UI unless
+// UIDisable is set. EnableUI and DisableUI toggle the UI alone.
 func (hv *Hypervisor) Enable(ctx context.Context) error {
 	hv.enableMu.Lock()
 	defer hv.enableMu.Unlock()
@@ -341,10 +298,8 @@ func (hv *Hypervisor) startUI() error {
 		}
 	}(hv.httpSrv)
 
-	// The desk on its own listener, SAME handler: only the root differs (see
-	// uiHandler). Not started when the build has no command module — there is
-	// nothing to host a desk out of, and the dashboard on HTTPAddr is the
-	// whole web UI then; logUIRoot says so once.
+	// The desk listener uses the same handler with a different root. Without a command module
+	// there is no desk to host, and HTTPAddr serves the whole UI.
 	if _, haveExec := hv.execModule(); haveExec && hv.c.EffectiveDeskAddr() != "" {
 		deskAddr := hv.c.EffectiveDeskAddr()
 		deskLis, derr := vnet.Listen("tcp", deskAddr)
@@ -373,12 +328,8 @@ func (hv *Hypervisor) startUI() error {
 		}
 	}
 
-	// Optionally also serve the SAME handler over dmsg (opt-in DmsgUIPort), so a
-	// browser dmsg client (the WASM hypervisor UI) can reach the fleet BY PUBLIC
-	// KEY — no exposed HTTP port, end-to-end over dmsg. The handler's own
-	// login/CSRF auth applies; the dmsg Noise layer additionally authenticates
-	// the caller's PK. Best-effort + additive: a listen failure leaves the local
-	// HTTP server serving normally.
+	// Optionally serve the same handler over dmsg (DmsgUIPort) so a browser dmsg client can
+	// reach it by public key. Login auth still applies, and a listen failure is not fatal.
 	if hv.c.DmsgUIPort != 0 && hv.dmsgC != nil {
 		dmsgUILis, derr := hv.dmsgC.Listen(hv.c.DmsgUIPort)
 		if derr != nil {
@@ -398,22 +349,12 @@ func (hv *Hypervisor) startUI() error {
 			}()
 		}
 	}
-	// tpviz fetches geoip + prod-HTTP TPD/SD caches synchronously — start async
-	// so a slow/closed upstream can't block (see #3181). Start it AT MOST ONCE
-	// for the hypervisor's lifetime: tpviz.Stop() closes a channel created in
-	// NewServer that Start() doesn't recreate, so a stop+start cycle would panic
-	// on a double close. It's a cheap background cache refresher, so leaving it
-	// running across UI toggles (and until process exit) is fine.
+	// Start tpviz async (#3181) and at most once, because Stop closes a channel that Start
+	// does not recreate and a second stop would panic.
 	if hv.tpvizServer != nil {
 		hv.tpvizStartOnce.Do(func() {
-			// Give tpviz an HTTP-over-dmsg client so its deployment-discovery
-			// fetches (notably /api/services → service-discovery, the source of
-			// per-visor country/geo) resolve over dmsg-HTTP, skynet first, instead of the dead
-			// clearnet SD frontend. Without this the SD CXO feed is the only
-			// source, and when it's empty the network view loses all country
-			// grouping. Mirrors `cli tp viz` / the reward server.
-			// The transport context outlives the hypervisor, so the timeout is
-			// what bounds a fetch to a dmsg peer that accepts and then stalls.
+			// Give tpviz an HTTP-over-dmsg client for discovery, or the network view loses country
+			// grouping when the SD CXO feed is empty. The timeout bounds a stalled peer.
 			if hv.visor != nil && hv.visor.dmsgC != nil {
 				hv.tpvizServer.SetDmsgHTTPClient(&http.Client{
 					Transport: hv.visor.dmsgURLTransport(),
@@ -427,11 +368,8 @@ func (hv *Hypervisor) startUI() error {
 	return nil
 }
 
-// stopUI shuts down the web UI HTTP server. Caller must hold enableMu. tpviz is
-// deliberately NOT stopped here — it's start-once (its Stop closes a one-shot
-// channel) and a cheap background refresher, so it keeps running across UI
-// toggles. The HTTP handler is what gates access; with the server down the
-// tpviz routes are unreachable regardless.
+// stopUI shuts down the web UI server. Caller must hold enableMu. tpviz is not stopped,
+// because its Stop closes a one-shot channel.
 func (hv *Hypervisor) stopUI() {
 	if hv.httpSrv != nil {
 		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -474,17 +412,8 @@ func (hv *Hypervisor) DisableUI() error {
 	return nil
 }
 
-// SetAuth turns the web UI's login requirement on or off at runtime.
-//
-// EnableAuth is read while the router is BUILT, not per request, so setting
-// the flag alone changes nothing on a server that is already serving. The
-// change takes effect by rebuilding the mux, which is what this does: only the
-// HTTP listener is cycled, in the same way EnableUI/DisableUI cycle it. The
-// DMSG-RPC listener, managed-visor tracking and `hv ls` are untouched, and so
-// is the visor — this is the "without restarting the visor" path.
-//
-// Sessions do not survive the switch (the router, and with it the session
-// middleware, is new), so a browser tab open on the UI has to be reloaded.
+// SetAuth turns the UI login on or off by rebuilding the mux, since EnableAuth is read at
+// build time. Only the HTTP listener cycles, and browser sessions are lost.
 func (hv *Hypervisor) SetAuth(enable bool) error {
 	hv.enableMu.Lock()
 	defer hv.enableMu.Unlock()
@@ -570,20 +499,8 @@ func (hv *Hypervisor) ServeRPC(ctx context.Context, dmsgPort uint16) error {
 		}
 	}
 
-	// Background poll loop — keeps summaryCache fresh + streams warm
-	// independent of UI activity. Without this, the hypervisor only
-	// fires Summary RPCs when the operator hits /api/visors-summary;
-	// a closed-UI hypervisor goes silent, peer-side idleConn (#2856)
-	// closes every served stream at 90s, the cache rots, and the
-	// reopened UI takes one poll round per peer to repopulate.
-	//
-	// 30s cadence is faster than the 90s peer-side idle so each
-	// Summary call resets the idle clock — peers stop cycling
-	// redial+re-accept needlessly. It's slower than typical UI
-	// poll cadence so we don't double-fire when both are active
-	// (UI polls overlap-and-skip via summary's own goroutine).
-	// The attached visors' transports become a local graph source for this
-	// visor's route calculation (#4750).
+	// The background poll keeps summaryCache fresh and RPC streams alive with no UI open. The
+	// attached visors' transports also feed local route calculation (#4750).
 	if hv.visor != nil {
 		hv.visor.SetLocalGraphSource(hv.AttachedTransportEntries)
 	}
@@ -599,13 +516,8 @@ func (hv *Hypervisor) ServeRPC(ctx context.Context, dmsgPort uint16) error {
 	}
 	hv.mu.Unlock()
 
-	// Skynet mirror of the RPC accept loop at the same port. A
-	// remote visor that can only reach us over the skywire router
-	// (no dmsg path) still gets hypervisor RPC. The Conn shape
-	// downstream keys on Addr.PK, which we fill from the skynet
-	// addr's PubKey via remotePK; SrvPK stays zero (skynet has no
-	// equivalent of dmsg's relaying server PK — the router selects
-	// the transport per-conn).
+	// Mirror the RPC accept loop on skynet for visors with no dmsg path.
+	// Addr.PK comes from the skynet address and SrvPK stays zero.
 	goServeSkynetMirror(ctx, hv.visor.conf.PK, dmsgPort, "hypervisor_rpc", hv.logger,
 		func(skyLis net.Listener) {
 			for {
@@ -705,16 +617,8 @@ func (hv *Hypervisor) ServeRPC(ctx context.Context, dmsgPort uint16) error {
 		hv.linkUp(addr.PK)
 		go hv.watchGoodbye(addr.PK, visorConn.API)
 
-		// Eager-warm the summaryCache so the next UI poll renders
-		// this peer's row immediately instead of waiting for its
-		// own Summary RPC to complete inside getAllVisorsSummary
-		// (which is bounded by the outer 5s cap and would otherwise
-		// fall through to "no cache entry → row dropped"). One
-		// Summary call per accept is cheap and runs in parallel
-		// across N peers, so a freshly-restarted hypervisor goes
-		// from "list slowly fills as polls land" to "list is
-		// populated as fast as peers redial". Independent of the
-		// LAN DMSG goroutine below — they don't share state.
+		// Warm summaryCache now, so the next UI poll shows this peer without waiting for its own
+		// Summary call.
 		go hv.warmSummaryCache(addr.PK, visorConn.API)
 
 		// Push this hypervisor's own hypervisors so the visor trusts
@@ -745,46 +649,16 @@ func (hv *Hypervisor) ServeRPC(ctx context.Context, dmsgPort uint16) error {
 	}
 }
 
-// hypervisorBackgroundPollInterval is the cadence of the background
-// summaryCache refresh loop spawned from ServeRPC. Tuned against the
-// visor-side hypervisorRPCIdleTimeout (90s, see rpc_client_serve.go):
-// 30s gives every served stream a Summary RPC three times per idle
-// window so peer-side idleConn never fires from "no UI traffic"
-// alone. Also tuned against the 3-minute cacheFreshWindow in
-// hypervisor_handlers_visors.go: 30s is well inside the window so
-// the cache is always-fresh from the UI's perspective.
+// hypervisorBackgroundPollInterval is the cache refresh period. It must stay well under
+// the peer's 90s idle timeout and the 3 minute cacheFreshWindow.
 const hypervisorBackgroundPollInterval = 30 * time.Second
 
-// cacheFreshWindow is how recently a remote visor must have answered a
-// Summary RPC (tracked via summaryCache.seenAt) to count as currently
-// connected. Sized to span the 2-minute dmsg.StreamIdleTimeout plus
-// the peer's redial → hypervisor-accept → next-poll cycle, so a peer
-// whose stream just idle-closed isn't flagged disconnected mid-cycle.
-// Used both by the UI summary handler and by getDmsgSummary to scope
-// the dmsg round-trip tracker to live connections only.
+// cacheFreshWindow is how recently a visor must have answered to count as connected. It
+// spans the 2 minute dmsg.StreamIdleTimeout plus redial and next poll.
 const cacheFreshWindow = 3 * time.Minute
 
-// runBackgroundSummaryPoll keeps hv.summaryCache fresh independent of
-// UI activity. Spawned once from ServeRPC; runs until ctx cancels.
-// Iterates every entry in remoteVisors, fires Summary() in parallel
-// goroutines (one per peer), updates the cache on success. Failures
-// are silent — the UI-driven getAllVisorsSummary handler still does
-// its own per-peer Summary against the same conns and will surface
-// real failures via the deadVisors eviction path. The background
-// poll is purely a cache-warmer + stream-keepalive.
-//
-// Why this matters operationally: pre-this-change, the hypervisor
-// only fired Summary RPCs when the operator hit /api/visors-summary.
-// A closed-UI hypervisor went silent — peer-side idleConn (90s, per
-// #2856) closed every served stream every 90s, peer redialed,
-// hypervisor re-accepted, repeat. Plus the summaryCache rotted, so
-// when the operator reopened the UI it took one poll round per peer
-// to repopulate (visible "list slowly fills" symptom).
-//
-// With this loop running, streams are reset every 30s by the
-// Summary call's wire traffic, peer-side idle never fires
-// gratuitously, and the cache is always-warm — UI reopen renders
-// every peer instantly from cache.
+// runBackgroundSummaryPoll refreshes summaryCache until ctx ends, which also keeps peers
+// from idling out. Failures are silent and left to getAllVisorsSummary.
 func (hv *Hypervisor) runBackgroundSummaryPoll(ctx context.Context) {
 	ticker := time.NewTicker(hypervisorBackgroundPollInterval)
 	defer ticker.Stop()
@@ -800,13 +674,8 @@ func (hv *Hypervisor) runBackgroundSummaryPoll(ctx context.Context) {
 	}
 }
 
-// pollAllForCache snapshots remoteVisors under the read lock, then
-// fans out one goroutine per peer to call Summary() concurrently.
-// Successful calls write to summaryCache; failures are dropped on
-// the floor (the UI-driven path handles eviction). Bounded by the
-// inner RPC timeout (skyenv.RPCTimeout, 20s); a tick that takes
-// longer than the next tick interval is fine — Go's ticker drops
-// elapsed ticks, so we don't pile up goroutines on a slow round.
+// pollAllForCache calls Summary() on every peer concurrently and caches successes.
+// A slow round does not pile up, since the ticker drops missed ticks.
 func (hv *Hypervisor) pollAllForCache(ctx context.Context) {
 	hv.mu.RLock()
 	remotes := make(map[cipher.PubKey]visorapi.API, len(hv.remoteVisors))
@@ -833,13 +702,8 @@ func (hv *Hypervisor) pollAllForCache(ctx context.Context) {
 	wg.Wait()
 }
 
-// pushHypervisorWhitelist tells a freshly-connected visor to also
-// trust this hypervisor's OWN configured hypervisors, so a
-// super-hypervisor that manages this hypervisor can reach the visor
-// transitively (pty + RPC) without being listed on the visor itself.
-// No-op when this hypervisor has no hypervisors configured. The
-// caller spawns it in a goroutine; failures are logged at debug and
-// the next reconnect retries.
+// pushHypervisorWhitelist tells a new visor to trust this hypervisor's own hypervisors,
+// so a super-hypervisor can reach it. It does nothing when there are none.
 func (hv *Hypervisor) pushHypervisorWhitelist(api visorapi.API) {
 	if api == nil {
 		return
@@ -853,12 +717,8 @@ func (hv *Hypervisor) pushHypervisorWhitelist(api visorapi.API) {
 	}
 }
 
-// warmSummaryCache fires a Summary() RPC against a freshly-accepted
-// peer and stores the result in hv.summaryCache. Runs synchronously
-// (the caller spawns it in a goroutine). Failures are silent —
-// the next getAllVisorsSummary poll will retry the Summary call
-// itself and surface whatever it finds. Idempotent; concurrent calls
-// for the same PK race on the cache lock and the last writer wins.
+// warmSummaryCache calls Summary() on a new peer and caches the result. It runs
+// synchronously, and failures are left to the next poll.
 func (hv *Hypervisor) warmSummaryCache(pk cipher.PubKey, api visorapi.API) {
 	if api == nil {
 		return
@@ -963,12 +823,8 @@ func (hv *Hypervisor) makeMux() *httputil.Router {
 
 			r.Get("/user-exists", hv.users.UserExists())
 
-			// Unauthenticated pubkey-discovery route used by
-			// skybian's first-boot autoconfig. SW-Public header
-			// gates it as a soft "looks like another visor"
-			// check. Off by default — only registered when the
-			// operator (typically the skybian / Arch-ARM image
-			// build) sets EnablePKEndpoint=true.
+			// Unauthenticated public key discovery for skybian first-boot autoconfig, gated softly by
+			// the SW-Public header. It is registered only with EnablePKEndpoint.
 			if hv.c.EnablePKEndpoint {
 				r.Get("/pk", hv.getPK())
 			}
@@ -998,10 +854,7 @@ func (hv *Hypervisor) makeMux() *httputil.Router {
 				r.Get("/hostbridge/builds", hv.hostBridgeBuilds())
 				r.Post("/hostbridge/{action}", hv.hostBridgeAction())
 				r.Get("/service-health", hv.getServiceHealth())
-				// Generic deployment-service proxy: fetches /<path> on the
-				// chosen service via the visor's existing FetchServiceData.
-				// Powers the service-health drill-down + per-visor UT
-				// sub-rows (?service=tpd&path=/uptimes, etc.).
+				// Proxy to a deployment service through FetchServiceData.
 				r.Get("/svc-fetch", hv.getSvcFetch())
 				r.Post("/network", hv.postNetwork())
 
@@ -1051,14 +904,8 @@ func (hv *Hypervisor) makeMux() *httputil.Router {
 			})
 		})
 
-		// dmsg-discovery proxy. Visors can be configured to point their
-		// dmsg-discovery URL at this hypervisor; entry GETs for PKs
-		// currently sessioned with the embedded dmsg server are served
-		// from local registry, everything else proxies to upstream.
-		// Routes live outside /api/ because they have to match the path
-		// pattern dmsg-discovery clients hit ("/dmsg-discovery/...").
-		// No auth — managed visors don't authenticate against the
-		// hypervisor's HTTP layer; access is gated by network reach.
+		// dmsg-discovery proxy for visors pointed at this hypervisor. It is outside /api/ to
+		// match the client paths, and has no auth because visors do not log in.
 		if hv.lanDmsg != nil {
 			upstreamRP := hv.upstreamDiscProxy()
 			r.Route("/dmsg-discovery", func(r *httputil.Router) {
@@ -1080,12 +927,8 @@ func (hv *Hypervisor) makeMux() *httputil.Router {
 			})
 		}
 
-		// Notification stream for a host application (the Android foreground
-		// service; later the manager UI's bell). Registered here rather than
-		// inside the /api group on purpose: that group applies
-		// httputil.Timeout(httpTimeout), a 30s deadline on the whole
-		// request, which severs a long-lived SSE response — the same reason
-		// /pty sits out here. Auth is opted into explicitly instead.
+		// The notification stream is outside /api because that group's 30s timeout would cut a
+		// long-lived SSE response. Auth is opted into explicitly.
 		r.Route("/api/notifications", func(r *httputil.Router) {
 			if hv.c.EnableAuth {
 				r.Use(hv.users.Authorize)
@@ -1104,9 +947,7 @@ func (hv *Hypervisor) makeMux() *httputil.Router {
 			r.HandleFunc("/api/visors/{pk}/skychat/proxy/{rest...}", hv.skychatProxyHandler())
 		})
 
-		// A browse frame's WebSockets, relayed through the browse proxy
-		// (api_browse_ws.go). Out of the /api group for the same reason as the
-		// stream above: its timeout would sever a long-lived connection.
+		// The browse-ws relay (api_browse_ws.go) is outside /api to avoid its timeout.
 		r.Route("/api/browse-ws", func(r *httputil.Router) {
 			if hv.c.EnableAuth {
 				r.Use(hv.users.Authorize)
@@ -1123,19 +964,8 @@ func (hv *Hypervisor) makeMux() *httputil.Router {
 			r.Post("/", hv.visor.serveBrowseStream)
 		})
 
-		// A call's audio, for a visor whose device belongs to the app that
-		// started it (Android) — see hypervisor_handlers_voice_audio.go.
-		//
-		// Out here for the same reason the notification stream is, and it cost
-		// a debugging session to find out: inside /api these carry
-		// httputil.Timeout(httpTimeout), which cancels the request context
-		// 30 s in. The symptom is not an error anywhere — the microphone
-		// stream simply broke and silently reopened every 30 seconds, for the
-		// whole call.
-		//
-		// The path shape differs from the sibling /api/visors/{pk}/skychat/
-		// voice/* routes because it has to; {pk} is kept so the same
-		// withCtx(visorCtx) auth + CSRF + local-visor checks apply.
+		// Call audio is outside /api, whose 30s timeout silently broke the stream. {pk} stays in
+		// the path so the same auth and local-visor checks apply.
 		r.Route("/api/voice-audio", func(r *httputil.Router) {
 			if hv.c.EnableAuth {
 				r.Use(hv.users.Authorize)
@@ -1154,11 +984,8 @@ func (hv *Hypervisor) makeMux() *httputil.Router {
 			r.Get("/{pk}", hv.getPty())
 		})
 
-		// /ws — the /api surface as a message transport, for a UI that talks to
-		// its visor over a socket instead of same-origin XHR. Out here beside
-		// /pty rather than under /api: that group's 30s Timeout would cut
-		// a long-lived connection. Auth is opted into explicitly, as /pty does. Replayed
-		// requests still traverse /api and pick that middleware up per request.
+		// /ws carries the /api surface as messages. It is outside /api to avoid the 30s timeout,
+		// and replayed requests still pass through /api's middleware.
 		r.Group(func(r *httputil.Router) {
 			if hv.c.EnableAuth {
 				r.Use(hv.users.Authorize)
@@ -1167,31 +994,17 @@ func (hv *Hypervisor) makeMux() *httputil.Router {
 			r.Get("/ws", hv.getAPIWebSocket())
 		})
 
-		// /tp/ws — a skywire TRANSPORT handshake over a WebSocket on this port.
-		// A page this hypervisor serves knows exactly one address for the visor
-		// behind it: its own origin. It dials the WS transport here with no
-		// address-resolver lookup, no forwarded port and nothing published about
-		// itself. The transport authenticates itself by key in its own handshake,
-		// so this sits outside the session-auth group — the pairing gate is on
-		// the RPC the transport carries, not on the socket. Beside /ws for the
-		// reason /ws is: /api's timeout middleware is not an http.Hijacker.
+		// /tp/ws is a WebSocket skywire transport for pages served here. It authenticates by key
+		// itself, and /api's timeout middleware is not an http.Hijacker.
 		r.Get("/tp/ws", hv.getTransportWS())
 
-		// /pair — pairing for a tab that has no session yet: its own standing,
-		// and the one-time-code fallback to `skywire cli visor hv pair`. See
-		// hypervisor_handlers_pair.go.
+		// /pair lets a tab without a session pair, with `skywire cli visor hv pair` as the one
+		// time code fallback. See hypervisor_handlers_pair.go.
 		r.Get("/pair/status", hv.getPairStatus())
 		r.Post("/pair", hv.postPair())
 
-		// Mount tp-viz UI if enabled.
-		//
-		// Inside its own authenticated group: these paths sit OUTSIDE the
-		// r.Route("/api") group above, so before this they carried no session
-		// check at all — including the two POSTs that add and remove transports
-		// on the visor. Registering them here with the same Authorize middleware
-		// the rest of the hypervisor uses keeps every path identical while
-		// putting them behind the session.
-		// The status page of the hypervisor and its visors, behind the session.
+		// tp-viz paths are outside /api, so give them Authorize here, since they can add and
+		// remove transports. The status page is also behind the session.
 		r.Group(func(r *httputil.Router) {
 			if hv.c.EnableAuth {
 				r.Use(hv.users.Authorize)
@@ -1226,23 +1039,16 @@ func (hv *Hypervisor) makeMux() *httputil.Router {
 			})
 		}
 
-		// Route visualizer: a self-contained static page
-		// that live-renders an app's active route group(s) per-leg from the
-		// /api/visors/{pk}/route-mux endpoint. Mounted before the SPA catch-all
-		// so /route-viz is claimed here; the page fetches the authed /api same
-		// origin. See docs/design/route-visualizer.md.
+		// Route visualizer page, mounted before the SPA catch-all.
+		// See docs/design/route-visualizer.md.
 		r.Get("/route-viz", hv.getRouteViz())
 		r.Get("/route-viz/", hv.getRouteViz())
 
 		// The server rendered htmx pages (pkg/visor/ui2), before the catch-all.
 		hv.ui2Routes(r)
 
-		// HV-served skycoin wallet: embedded /wallet/ static + node API proxied
-		// over the visor's dmsg client — no skycoin-web process/port, the native
-		// equivalent of the wasm visor's /wallet/. Mounted before the UI
-		// catch-all so /wallet/* is claimed here. See
-		// docs/design/gui-app-serving-modes.md.
-		// The node proxy fetches any URL the caller names, so it needs a session.
+		// Embedded wallet and node proxy over dmsg, mounted before the UI catch-all. The proxy
+		// fetches any URL, so it needs a session. See docs/design/gui-app-serving-modes.md.
 		r.Group(func(r *httputil.Router) {
 			if hv.c.EnableAuth {
 				r.Use(hv.users.Authorize)
@@ -1266,10 +1072,8 @@ func (hv *Hypervisor) makeMux() *httputil.Router {
 		r.Handle("/{rest...}", hv.uiHandler())
 	})
 
-	// Hand the finished router to the /ws transport, which replays each frame
-	// through it so the socket and the HTTP surface can never drift apart.
-	// Stored rather than closed over because the routes above are registered
-	// while r is still being built; /ws only reads this at request time.
+	// /ws replays frames through this router. It is stored because routes are still being
+	// registered when r is built.
 	hv.wsMux.Store(muxRef{h: r})
 
 	return r
@@ -1423,12 +1227,8 @@ type dmsgPtyUI struct {
 }
 
 func setupDmsgPtyUI(dmsgC *dmsg.Client, visorPK cipher.PubKey) *dmsgPtyUI {
-	// SkynetFirstUIDialer tries appnet.Dial(skynet) before falling
-	// back to dmsg. The remote visor dual-listens for dmsgpty on
-	// dmsg + skynet at the same port (init_dmsg_skywire.go's
-	// startSkywirePtyListener), so the skynet path lets the pty
-	// stream ride a stcpr / sudph transport when one exists between
-	// us and the visor.
+	// SkynetFirstUIDialer tries skynet before dmsg, so the pty can ride a direct transport.
+	// The remote visor listens for dmsgpty on both.
 	ptyDialer := SkynetFirstUIDialer(dmsgC, dmsg.Addr{PK: visorPK, Port: skyenv.DmsgPtyPort})
 	return &dmsgPtyUI{
 		PtyUI: pty.NewUI(ptyDialer, pty.DefaultUIConfig()),

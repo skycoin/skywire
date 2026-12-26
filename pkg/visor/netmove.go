@@ -1,10 +1,6 @@
 // Package visor pkg/visor/netmove.go c3-vis-core
-//
-// Reacting to a change of network. The visor learns its public IP, NAT class
-// and LAN addresses once at startup and keeps re-sending them, so after a move
-// to another network the address resolver keeps the old endpoints alive and
-// peers dial addresses that no longer reach it. networkMoved re-learns all of
-// them and makes every registration carry the new ones.
+// On a network change, networkMoved re-learns the public IP, NAT class and LAN addresses,
+// or peers keep dialing stale endpoints.
 package visor
 
 import (
@@ -137,9 +133,8 @@ func (v *Visor) currentPublicIP() string {
 	return ip
 }
 
-// networkMoved queues a refresh of everything the visor learned about its
-// network. It never blocks. Triggers that arrive while one is queued or
-// running are folded into a single further refresh.
+// networkMoved queues a network refresh without blocking. Triggers during one are folded
+// into a single further refresh.
 func (v *Visor) networkMoved(reason string) {
 	s := &v.netMove
 	s.mu.Lock()
@@ -217,9 +212,7 @@ func (v *Visor) refreshNetwork(reason string) {
 	arClient := v.arClient
 	v.initLock.Unlock()
 
-	// Sessions dialed from the old network can linger. The public IP lookup
-	// asks these sessions, so they have to be fresh first. Sessions that
-	// just brought the visor back online are kept.
+	// The IP lookup asks these sessions, so drop old ones, except ones that just came online.
 	if v.dmsgC != nil && (reason != netBackOnline || len(v.dmsgC.AllSessions()) == 0) {
 		v.dmsgC.ForceReconnect()
 		deadline := time.Now().Add(netMoveDmsgWait)
@@ -367,11 +360,8 @@ func netFingerprinter() func() string {
 	}
 }
 
-// netFingerprint summarizes the addresses the visor would advertise and the
-// route to the internet. IPv6 counts by /64 prefix, so rotating privacy
-// addresses do not read as a move. A route through an address that is not
-// advertised, such as the vpn-client's tunnel, keeps the last route, so a
-// tunnel coming up or down is not a move.
+// netFingerprint summarizes advertised addresses and the internet route, IPv6 by /64. A
+// route through an unadvertised address, such as a VPN tunnel, keeps the last one.
 func netFingerprint(addrs []string, v4, v6 string, last *netFingerprintRoutes) string {
 	set := make(map[string]bool, len(addrs))
 	for _, a := range addrs {

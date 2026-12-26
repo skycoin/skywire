@@ -3,7 +3,6 @@
 // Package visorconfig pkg/visor/visorconfig/walletconfig_native.go c3-vis-core
 package visorconfig
 
-// walletCustodyDiskCapable: this build has a real filesystem and can run the
-// skycoin-web server, so disk custody is realizable. Covers the native visor
-// and `hv serve` (which is the same binary).
+// walletCustodyDiskCapable is true here, a build with a filesystem that can run skycoin-web
+// (native and `hv serve`).
 const walletCustodyDiskCapable = true

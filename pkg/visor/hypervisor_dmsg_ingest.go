@@ -8,11 +8,8 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
 
-// hypervisorIngestClient returns the dmsg client the hypervisor serves its
-// remote-visor RPC ingest on (Hypervisor.Enable only starts ServeRPC when the
-// client is non-nil). Desktop builds always hand it over — a configured
-// hypervisor manages remote visors. The mobile pair gates it behind
-// hypervisor.dmsg_ingest (the Fleet opt-in).
+// hypervisorIngestClient returns the dmsg client for remote-visor RPC ingest. Desktop
+// always gives it, and mobile gates it on hypervisor.dmsg_ingest.
 func (v *Visor) hypervisorIngestClient(_ *visorconfig.HypervisorConfig) *dmsg.Client {
 	return v.dmsgC
 }

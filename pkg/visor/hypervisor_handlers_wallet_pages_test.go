@@ -124,9 +124,8 @@ func walletPagesDo(t *testing.T, h http.Handler, method, path string, form url.V
 	return w
 }
 
-// TestWalletPagesBrowserMode checks the pages show the browser wallet even
-// when the node offers its wallet API, and that the node's wallet API and
-// the pages' server wallet writes are refused.
+// TestWalletPagesBrowserMode checks that pages show the browser wallet and refuse the
+// node's wallet API and server wallet writes.
 func TestWalletPagesBrowserMode(t *testing.T) {
 	node := &walletPagesNodeMock{}
 	h := walletPagesHandler(node.fetch, (&Hypervisor{}).getCsrf())
@@ -157,9 +156,8 @@ func TestWalletPagesBrowserMode(t *testing.T) {
 	}
 }
 
-// TestWalletPagesKeepSecretsInTheBrowser sends the throwaway seed every way a
-// careless client could, renders every page, and fails when the seed or the
-// secret key shows in a response or reaches the node.
+// TestWalletPagesKeepSecretsInTheBrowser fails if a seed or secret key appears in a
+// response or reaches the node.
 func TestWalletPagesKeepSecretsInTheBrowser(t *testing.T) {
 	node := &walletPagesNodeMock{}
 	h := walletPagesHandler(node.fetch, (&Hypervisor{}).getCsrf())

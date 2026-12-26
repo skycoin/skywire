@@ -24,9 +24,8 @@ type runAs struct {
 	groups []uint32
 }
 
-// runAsResolve looks name up for a child process. It returns nil when name
-// is the visor's own user, and an error when the visor cannot switch to it,
-// which only root can do.
+// runAsResolve returns nil when name is the visor's own user, and an error when the visor
+// cannot switch to it, which only root can.
 func runAsResolve(name string) (*runAs, error) {
 	if name == "" {
 		return nil, nil

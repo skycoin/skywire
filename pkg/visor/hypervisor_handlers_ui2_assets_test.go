@@ -29,9 +29,8 @@ var (
 	ui2BaseRE     = regexp.MustCompile(`<base href="([^"]*)"`)
 )
 
-// TestUI2AssetsWithoutAngular renders every ui2 page and fails when a page or
-// its CSS loads a file that is not embedded with ui2, or anything under the
-// old Angular assets/ tree.
+// TestUI2AssetsWithoutAngular fails when a ui2 page or CSS loads a file not embedded with
+// ui2, or anything under the Angular assets/ tree.
 func TestUI2AssetsWithoutAngular(t *testing.T) {
 	h, pk := newUI2WithoutAngular(t)
 	srv := httptest.NewServer(h)

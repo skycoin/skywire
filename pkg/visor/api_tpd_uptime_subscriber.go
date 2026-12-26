@@ -1,16 +1,6 @@
 // Package visor pkg/visor/api_tpd_uptime_subscriber.go c3-vis-core
-//
-// Reader-side helper for TPD's network-wide visor-uptime feed. The
-// CXO subscription lives in the unified CXOSubscriptionManager (see
-// cxo_subscription_manager.go); this file is a thin facade that
-// AcquireFor's the relevant tab and serves the cached blob.
-//
-// Pre-task-#134 this file owned its own standalone Subscriber that
-// bound DmsgTPDUptimeCXOPort directly. That subscriber raced with
-// the unified manager for the same DMSG port, causing one of them
-// to fail with "dmsg listen on port 52: port already occupied". The
-// duplication is gone now — there's a single subscriber per CXO
-// port, owned by the manager.
+// Reader for TPD's network-wide visor uptime CXO feed, whose subscription the
+// CXOSubscriptionManager owns.
 package visor
 
 import (
@@ -27,21 +17,11 @@ import (
 	"github.com/skycoin/skywire/pkg/deployment/tpd/store"
 )
 
-// ErrTPDUptimeNotReady is returned by FetchVisorUptimeCXO when the
-// local manager has no snapshot for the requested day window yet
-// (manager not initialized, first cycle hasn't completed, or TPD
-// hasn't published that window). Callers should fall back to the
-// HTTP path on this error.
+// ErrTPDUptimeNotReady means no snapshot exists for the window yet. Fall back to HTTP.
 var ErrTPDUptimeNotReady = errors.New("tpd uptime: cxo cache miss")
 
-// FetchVisorUptimeCXO returns the cached visor-uptime blob for the
-// given day window. (bytes, lastRootAt, nil) on a hit; (nil, zero,
-// ErrTPDUptimeNotReady) when the cache has nothing for that path
-// yet.
-//
-// `days` should be one of the values the TPD publisher writes
-// (currently 1, 7, 30); other values always miss because the
-// publisher doesn't write them.
+// FetchVisorUptimeCXO returns the cached uptime blob for days. Only windows the publisher
+// writes (1, 7, 30) can hit.
 func (v *Visor) FetchVisorUptimeCXO(days int) ([]byte, time.Time, error) {
 	mgr := v.CXOSubMgr()
 	if mgr == nil {
@@ -54,9 +34,7 @@ func (v *Visor) FetchVisorUptimeCXO(days int) ([]byte, time.Time, error) {
 	if body, ts, ok := readUptimeWindow(mgr, path); ok {
 		return body, ts, nil
 	}
-	// Cold snapshot: AcquireFor only started the cycle. Block briefly for the
-	// first sync (over dmsg) so CXO serves this call instead of the caller
-	// falling back to dmsg-http — see the sd-services case in FetchCXO.
+	// Block briefly for the first sync so this call need not fall back to dmsg-http.
 	ctx, cancel := context.WithTimeout(context.Background(), feedFirstSyncTimeout(FeedTPDUptime))
 	_, _ = mgr.RefreshNow(ctx, FeedTPDUptime) //nolint:errcheck
 	cancel()
@@ -66,19 +44,15 @@ func (v *Visor) FetchVisorUptimeCXO(days int) ([]byte, time.Time, error) {
 	return nil, time.Time{}, ErrTPDUptimeNotReady
 }
 
-// uptimeCXOSubMgr is the subset of the CXO subscription manager
-// readUptimeWindow needs. Satisfied by *CXOSubscriptionManager; declared as an
-// interface so the reassembly logic is unit-testable without a live manager.
+// uptimeCXOSubMgr is what readUptimeWindow needs from the manager, so tests need no live
+// one.
 type uptimeCXOSubMgr interface {
 	Get(feed CXOFeed, path string) ([]byte, time.Time, bool)
 	Walk(feed CXOFeed, prefix string, fn func(path string, body []byte) bool) bool
 }
 
-// compactVisorSummary mirrors the publisher-side wire shape
-// (pkg/deployment/tpd/api/cxo_uptime_publisher.go): a per-visor uptime
-// leaf whose timeline is the raw 36-byte bitmap rather than the 288-char
-// string. Re-declared here to keep the dependency direction one-way; keep the
-// JSON tags in sync with the publisher.
+// compactVisorSummary mirrors the publisher's wire shape in cxo_uptime_publisher.go, so keep
+// the JSON tags in sync.
 type compactVisorSummary struct {
 	PK       cipher.PubKey     `json:"pk"`
 	Online   bool              `json:"on"`
@@ -87,22 +61,8 @@ type compactVisorSummary struct {
 	Timeline map[string][]byte `json:"tb,omitempty"` // date -> 36-byte bitmap
 }
 
-// readUptimeWindow serves the v3 `[]store.VisorSummary` JSON for a day window
-// from whichever wire form the connected TPD published (dual-parse for the
-// rollout window where publishers and subscribers redeploy independently):
-//
-//   - Current: one gzipped `[]compactVisorSummary` leaf at exactly
-//     "uptimes/days/<n>" — gunzipped and reassembled into `[]store.VisorSummary`,
-//     with each day's bitmap rendered back to the 288-char string so the
-//     CLI/hvui consumers see the exact HTTP /uptimes?v=v3 shape unchanged. One
-//     leaf (not one-per-visor) is what lets the subscriber's Root fill complete
-//     over the transient dmsg conn — see the publisher's type doc.
-//   - Legacy: one per-visor leaf at "uptimes/days/<n>/<pkHex>" carrying a
-//     compactVisorSummary — the previous shape, reassembled the same way. Kept
-//     so a not-yet-redeployed TPD still reads (its Root rarely fills, but when
-//     it does this salvages it).
-//
-// ok is false when neither form has any data yet.
+// readUptimeWindow returns v3 []store.VisorSummary JSON from one gzipped leaf, or legacy
+// per-visor leaves from older TPDs. ok is false with no data.
 func readUptimeWindow(mgr uptimeCXOSubMgr, path string) ([]byte, time.Time, bool) {
 	if body, ts, ok := mgr.Get(FeedTPDUptime, path); ok && len(body) > 0 {
 		var compact []compactVisorSummary
@@ -160,9 +120,8 @@ func marshalSummaries(summaries []store.VisorSummary) ([]byte, bool) {
 	return out, true
 }
 
-// fromCompactVisorSummary reconstructs the full v3 store.VisorSummary from a
-// compact per-visor leaf, rendering each day's 36-byte bitmap back to the
-// 288-char '.'/' ' timeline string.
+// fromCompactVisorSummary rebuilds store.VisorSummary, rendering 36-byte bitmaps back to
+// timeline strings.
 func fromCompactVisorSummary(c compactVisorSummary) store.VisorSummary {
 	s := store.VisorSummary{
 		PK:      c.PK,
@@ -179,9 +138,8 @@ func fromCompactVisorSummary(c compactVisorSummary) store.VisorSummary {
 	return s
 }
 
-// bitmapToTimelineString renders a 36-byte MSB-first uptime bitmap back to the
-// v3 288-char timeline string ('.' = bit set, ' ' = unset) — the inverse of
-// the publisher's timelineStringToBitmap.
+// bitmapToTimelineString renders an MSB-first 36-byte bitmap as 288 chars, '.' set and ' '
+// unset.
 func bitmapToTimelineString(bm []byte) string {
 	out := make([]byte, 288)
 	for i := range out {

@@ -118,11 +118,8 @@ func (r *RPC) RuntimeStats(_ *struct{}, out *visorapi.RuntimeStatsInfo) (err err
 	return err
 }
 
-// UptimeHistory returns the visor's session-level uptime history
-// (one row per process incarnation, version-tagged) plus optionally
-// today's 5-minute slot bitmap. Surfaces ErrUptimeRecorderUnavailable
-// when the recorder isn't wired so the CLI can render a clear
-// "(recorder unavailable)" instead of an empty list.
+// UptimeHistory returns session uptime history and optionally today's slot bitmap, or
+// ErrUptimeRecorderUnavailable.
 func (r *RPC) UptimeHistory(in *visorapi.UptimeHistoryArgs, out *visorapi.UptimeHistoryResponse) (err error) {
 	defer rpcutil.LogCall(r.log, "UptimeHistory", in)(out, &err)
 	if in == nil {
@@ -198,9 +195,7 @@ func (r *RPC) StateSnapshot(_ *struct{}, out *visorapi.StateSnapshot) (err error
 	return nil
 }
 
-// StateSnapshotProjected builds only the requested subtree(s) of the snapshot
-// server-side, so a `--select mux` call skips the expensive transports build.
-// See StateSnapshotProjected in api_state.go.
+// StateSnapshotProjected builds only the requested subtrees, so --select skips costly ones.
 func (r *RPC) StateSnapshotProjected(in *visorapi.StateSnapshotReq, out *visorapi.StateSnapshot) (err error) {
 	defer rpcutil.LogCall(r.log, "StateSnapshotProjected", in)(out, &err)
 	var fields []string
@@ -269,9 +264,8 @@ func (r *RPC) GetRuntimeConfig(_ *struct{}, out *[]byte) (err error) {
 	return err
 }
 
-// SetRuntimeConfig validates rawJSON and writes it to the visor's
-// on-disk config file. Visor restart is required for the change to
-// take effect; this RPC does NOT trigger one.
+// SetRuntimeConfig validates rawJSON and writes the config file. It does not restart, which
+// is needed for the change to apply.
 func (r *RPC) SetRuntimeConfig(rawJSON *[]byte, _ *struct{}) (err error) {
 	defer rpcutil.LogCall(r.log, "SetRuntimeConfig", nil)(nil, &err)
 	if rawJSON == nil {
@@ -300,9 +294,8 @@ func (r *RPC) SetSkyenv(edits *visorapi.SkyenvEdits, out *visorapi.SkyenvState) 
 	return err
 }
 
-// SetConfigFields applies a field-by-field edit to the running visor's
-// config. Live where a live setter is registered for the path, on-disk
-// (restart-required) otherwise. See api_config_fields.go.
+// SetConfigFields edits config fields, live where a live setter exists and otherwise on disk
+// only (api_config_fields.go).
 func (r *RPC) SetConfigFields(fields *map[string]json.RawMessage, out *[]visorapi.ConfigFieldChange) (err error) {
 	defer rpcutil.LogCall(r.log, "SetConfigFields", fields)(out, &err)
 	if fields == nil {
@@ -339,11 +332,8 @@ func (r *RPC) VisorCharts(args *visorapi.VisorChartsArgs, out *visorapi.VisorCha
 	return nil
 }
 
-// LocalUptimeStats returns the visor's tier-uptime bitmaps from the
-// bbolt stats store — process / dmsg / skynet, 5-minute resolution
-// for the requested window. Mirror of /stats/uptime on the
-// logserver, reachable through the hypervisor RPC chain so the hvui
-// can fetch it without per-visor HTTP calls.
+// LocalUptimeStats returns process, dmsg and skynet uptime bitmaps (5 minute slots), so the
+// hvui gets /stats/uptime data over RPC.
 func (r *RPC) LocalUptimeStats(args *visorapi.LocalUptimeArgs, out *visorapi.LocalUptimeResponse) (err error) {
 	defer rpcutil.LogCall(r.log, "LocalUptimeStats", nil)(nil, &err)
 	if args == nil {
@@ -357,12 +347,8 @@ func (r *RPC) LocalUptimeStats(args *visorapi.LocalUptimeArgs, out *visorapi.Loc
 	return nil
 }
 
-// FetchCXO probes the visor's lazy-on-demand CXO subscriber for the
-// requested (feed, path) and returns the cached payload or a miss
-// reason. Used by the CLI's FetchServiceURL to add a CXO step at
-// the front of the RPC→DMSG→HTTP chain — when the visor already has
-// a fresh subscription the CLI can skip the network round-trip
-// entirely.
+// FetchCXO probes the on-demand CXO subscriber for a cached payload or a miss reason, so the
+// CLI can skip a network round-trip.
 func (r *RPC) FetchCXO(args *visorapi.FetchCXOArgs, out *visorapi.FetchCXOResult) (err error) {
 	defer rpcutil.LogCall(r.log, "FetchCXO", args)(nil, &err)
 	if args == nil {
@@ -402,9 +388,7 @@ func (r *RPC) CXORefreshFeed(args *visorapi.CXORefreshArgs, out *visorapi.FeedSt
 	return err
 }
 
-// RuntimeLogs returns the visor's accumulated runtime log buffer.
-// Used by the hypervisor UI's "view logs" action and the
-// `skywire cli visor logs` command.
+// RuntimeLogs returns the visor's runtime log buffer.
 func (r *RPC) RuntimeLogs(_ *struct{}, out *string) (err error) {
 	defer rpcutil.LogCall(r.log, "RuntimeLogs", nil)(out, &err)
 	logs, err := r.visor.RuntimeLogs()
@@ -412,9 +396,7 @@ func (r *RPC) RuntimeLogs(_ *struct{}, out *string) (err error) {
 	return err
 }
 
-// RuntimeLogsSince returns only entries whose log_line is strictly
-// greater than since. Used by the hypervisor UI for diff-based live
-// tailing. Caller passes the previous response's Latest as `since`.
+// RuntimeLogsSince returns entries after since. Pass the previous response's Latest.
 func (r *RPC) RuntimeLogsSince(since *int64, out *visorapi.RuntimeLogsDelta) (err error) {
 	defer rpcutil.LogCall(r.log, "RuntimeLogsSince", since)(out, &err)
 	d, err := r.visor.RuntimeLogsSince(*since)
@@ -422,9 +404,7 @@ func (r *RPC) RuntimeLogsSince(since *int64, out *visorapi.RuntimeLogsDelta) (er
 	return err
 }
 
-// HostStats returns a host-level resource snapshot (CPU%, memory,
-// disk, network, plus the visor process slice). Backs the
-// hypervisor UI's Resource Monitor panel.
+// HostStats returns a host resource snapshot for the hypervisor UI's Resource Monitor.
 func (r *RPC) HostStats(_ *struct{}, out *visorapi.HostStatsInfo) (err error) {
 	defer rpcutil.LogCall(r.log, "HostStats", nil)(out, &err)
 	stats, err := r.visor.HostStats()

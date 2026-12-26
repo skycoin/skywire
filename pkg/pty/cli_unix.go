@@ -42,9 +42,8 @@ func terminalSize(streams ...any) (size *WinSize) {
 	return nil
 }
 
-// prepareStdin sets stdin to raw mode and provides a function to restore the original state.
-// An in-process run whose input is no terminal has none to set: its host
-// already hands each key over unchanged.
+// prepareStdin sets stdin to raw mode and returns a restore function. An in-process run
+// without a terminal skips this, since its host already passes keys unchanged.
 func (cli *CLI) prepareStdin() (restore func(), err error) {
 	stdin, ok := cmdutil.Stdin().(*os.File)
 	if !ok {

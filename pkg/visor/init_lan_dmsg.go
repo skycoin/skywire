@@ -25,10 +25,8 @@ type LANDmsgServer struct {
 	Port          int    // actual port (useful when port 0 was configured)
 }
 
-// startLANDmsgServer creates and starts an embedded DMSG server for LAN visors.
-// It uses direct.NewClient as the discovery backend (in-memory, no public registration).
-// The server keypair is stored in the config and auto-generated on first use.
-// Port 0 is supported — the OS picks a random available port.
+// startLANDmsgServer starts an embedded dmsg server for LAN visors with no public
+// registration. Its keypair is generated into the config, and port 0 picks a port.
 func startLANDmsgServer(conf *visorconfig.LANDmsgServerConf, visorConf *visorconfig.V1, masterLogger *logging.MasterLogger) (*LANDmsgServer, error) {
 	log := masterLogger.PackageLogger("lan_dmsg_server")
 

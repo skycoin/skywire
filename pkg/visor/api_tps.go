@@ -150,9 +150,8 @@ func (v *Visor) GetRSNHealth() ([]visorapi.NodeHealth, error) {
 	return v.nodeHealthTracker.GetRSNHealth(), nil
 }
 
-// RouteSetupStats returns a snapshot of the embedded Route Setup Node's
-// request statistics. Returns an error if no embedded RSN is running on
-// this visor (i.e. route_setup_sk is not configured).
+// RouteSetupStats returns the embedded RSN's request stats, erroring if none runs
+// (route_setup_sk unset).
 func (v *Visor) RouteSetupStats() (*setupmetrics.StatsSnapshot, error) {
 	if v.embeddedRouteSetup == nil {
 		return nil, fmt.Errorf("embedded route setup-node not running on this visor")

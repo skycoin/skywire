@@ -51,9 +51,7 @@ func TestNodeHealthTracker_CacheHit(t *testing.T) {
 	}
 }
 
-// TestNodeHealthTracker_ReseedOnStale verifies that once the cache is stale the
-// node set is re-seeded from the providers, so runtime config changes are
-// picked up without a restart.
+// TestNodeHealthTracker_ReseedOnStale verifies a stale cache re-reads the node providers.
 func TestNodeHealthTracker_ReseedOnStale(t *testing.T) {
 	pk1, _ := cipher.GenerateKeyPair()
 	pk2, _ := cipher.GenerateKeyPair()

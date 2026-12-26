@@ -10,10 +10,7 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/ui2"
 )
 
-// The visor list's rewards view: each visor's last seven days of rewards
-// from the reward system, fetched in parallel as the Angular view does.
-// The visors of a sub-hypervisor are listed under its row, as in the
-// visor list.
+// The visor list's rewards view, with each visor's last seven days fetched in parallel.
 
 func (hv *Hypervisor) ui2RewardsListRoutes(r *httputil.Router) {
 	r.Get("/rewards", hv.ui2RewardsList())

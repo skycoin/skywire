@@ -14,9 +14,7 @@ func TestColorizeLine(t *testing.T) {
 		wantBold  bool
 	}{
 		{
-			// The message text stays contiguous and bright; the trailing
-			// `remote=03dd` field is split off into key/value spans, so the
-			// message we assert on is just the prose before the field.
+			// The trailing field is split into its own spans, so assert only the prose before it.
 			name:      "debug line with module",
 			in:        "[2026-06-18T14:54:52-05:00] DEBUG [embedded_tps]: Health check request remote=03dd\n",
 			wantColor: levelColors["DEBUG"],
@@ -73,9 +71,7 @@ func TestColorizeLine(t *testing.T) {
 }
 
 func TestColorizeLinePerElement(t *testing.T) {
-	// A standard line must split into per-element spans matching the
-	// terminal: dim timestamp, level-colored LEVEL + module, bright
-	// message, and dimmed key / default value for each field.
+	// A standard line must split into a colored span per element.
 	in := "[2026-06-18T15:25:33-05:00] WARN [embedded_tps:dmsg]: Retrying... current_backoff=1.69s\n"
 	out := colorizeLine(in)
 

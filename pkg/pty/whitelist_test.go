@@ -321,9 +321,8 @@ func TestWhitelistClientGateway_Integration(t *testing.T) {
 	require.NoError(t, connClient.Close())
 }
 
-// --- RPC util round-trip tests ---
-// writeRequest/readRequest and writeResponse/readResponse are unexported,
-// so we test them indirectly through the WhitelistClient handshake protocol.
+// The unexported RPC request and response helpers are tested through the WhitelistClient
+// handshake.
 
 func TestRPCUtil_RequestResponseRoundTrip(t *testing.T) {
 	// Test the request/response protocol by simulating what NewWhitelistClient does.

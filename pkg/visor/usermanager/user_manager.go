@@ -71,9 +71,8 @@ func NewUserManager(mLog *logging.MasterLogger, users UserStore, config visorcon
 	}
 }
 
-// UserExists returns a HandlerFunc that reports whether an account has been
-// created. This endpoint is public (no auth required) so the login page can
-// decide whether to show "Create account" or "Log in".
+// UserExists returns a handler reporting whether an account exists. It is public so the
+// login page can choose between "Create account" and "Log in".
 func (s *UserManager) UserExists() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		user, err := s.db.User("admin")
@@ -355,13 +354,8 @@ func (s *UserManager) Close() error {
 	return s.db.Close()
 }
 
-// ChangeAdminPassword updates the password for the "admin" account
-// without requiring an HTTP session — intended for the local RPC
-// path (skywire cli visor hv passwd) which is already privileged.
-// Verifies the old password before writing the new one, enforces
-// the same checkPasswordFormat rules ChangePassword does, and
-// invalidates every active session for the user so old cookies
-// can't be replayed.
+// ChangeAdminPassword changes the "admin" password with no HTTP session, for the local
+// privileged RPC. It checks the old one and format rules, and ends all sessions.
 func (s *UserManager) ChangeAdminPassword(oldPassword, newPassword string) error {
 	user, err := s.db.User("admin")
 	if err != nil {
@@ -380,13 +374,8 @@ func (s *UserManager) ChangeAdminPassword(oldPassword, newPassword string) error
 	return nil
 }
 
-// SetAdminPassword sets the "admin" account password WITHOUT requiring
-// the old one, creating the admin account if it doesn't exist yet.
-// Intended for the local privileged RPC path
-// (skywire cli visor hv passwd --force): a forgotten-password reset, or a
-// first-time set straight from the CLI without the UI's create-account
-// page. Enforces the same checkPasswordFormat rules and invalidates every
-// active session for the user so old cookies can't be replayed.
+// SetAdminPassword sets the "admin" password WITHOUT the old one, creating the account if
+// absent. Local privileged RPC only. It checks format rules and ends all sessions.
 func (s *UserManager) SetAdminPassword(newPassword string) error {
 	user, err := s.db.User("admin")
 	if err != nil || user == nil {

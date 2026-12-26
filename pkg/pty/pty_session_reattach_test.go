@@ -20,10 +20,7 @@ func testShell() string {
 	return "cat"
 }
 
-// startFakeSession spawns a session on the host via a gateway, but with a
-// fakePty injected in place of a real shell (the gateway's start() would call
-// NewPty). We reproduce start()'s registry wiring directly so the data path is
-// driven by a controllable fakePty.
+// startFakeSession repeats start()'s registry wiring with a fakePty instead of a real shell.
 func startFakeSession(t *testing.T, h *Host, owner cipher.PubKey) (*sessionPtyGateway, *ptySession, *fakePty) {
 	t.Helper()
 	fp := newFakePty()
@@ -35,9 +32,8 @@ func startFakeSession(t *testing.T, h *Host, owner cipher.PubKey) (*sessionPtyGa
 	return gw, sess, fp
 }
 
-// TestSessionReattach_ReplaysMissedOutput is the end-to-end reconnect property:
-// after a stream drops (gateway1 detaches), a NEW gateway Attach'd to the same
-// id replays the output produced while detached, then keeps streaming live.
+// TestSessionReattach_ReplaysMissedOutput checks that a new gateway attached by id replays
+// output produced while detached, then streams live.
 func TestSessionReattach_ReplaysMissedOutput(t *testing.T) {
 	owner, _ := cipher.GenerateKeyPair()
 	h := &Host{sessions: newSessionRegistry()}

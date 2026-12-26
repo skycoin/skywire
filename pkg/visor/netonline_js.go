@@ -8,8 +8,7 @@ import (
 	"syscall/js"
 )
 
-// watchBrowserOnline follows the browser's online and offline events. The
-// visor runs in a worker or a page, and both raise them on the global scope
+// watchBrowserOnline follows online and offline events on the global scope
 // (https://html.spec.whatwg.org/multipage/system-state.html#dom-navigator-online).
 func watchBrowserOnline(ctx context.Context, v *Visor) {
 	global := js.Global()

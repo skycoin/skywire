@@ -1,10 +1,6 @@
 // Package visor pkg/visor/init_udp_forwarding.go c3-vis-core
-// faithful-UDP port forwarding (#2607 stage-4c). The dial/client side
-// lives in appnet (DialPacket). This is the accept side: for every
-// forwarded port marked UDP, the visor registers datagram intent with
-// the router, then a single accept loop drains the datagram siblings
-// the route-setup builds for inbound datagram routes and bridges each
-// to the local UDP service via a UDPBridge.
+// Accept side of faithful-UDP port forwarding (#2607 stage-4c), bridging datagram routes to
+// local UDP services. The dial side is appnet DialPacket.
 package visor
 
 import (
@@ -19,15 +15,12 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
-// udpForwardLivenessPoll is how often a UDP-forward bridge checks whether
-// its datagram route is still alive. A one-way UDP flow produces no write
-// traffic to trip the sibling's write-failure detector, so the bridge
-// polls IsAlive instead.
+// udpForwardLivenessPoll is how often a bridge checks its route, since a one-way UDP flow
+// has no writes to trip failure detection.
 const udpForwardLivenessPoll = 10 * time.Second
 
-// registerUDPForwardPorts marks every UDP forwarded port as datagram-
-// capable so the router's accept side builds a sibling for inbound
-// datagram routes targeting them. Idempotent.
+// registerUDPForwardPorts marks every UDP forwarded port datagram-capable so the router
+// accepts datagram routes to it. It is idempotent.
 func (v *Visor) registerUDPForwardPorts() {
 	if v.router == nil {
 		return
@@ -39,9 +32,8 @@ func (v *Visor) registerUDPForwardPorts() {
 	}
 }
 
-// serveUDPForwards is the accept loop: it drains datagram siblings the
-// router accepts and bridges each to its local UDP service. Runs for the
-// visor's lifetime (exits when v.ctx is done / the router closes).
+// serveUDPForwards accepts datagram siblings and bridges each to its local UDP service
+// until v.ctx is done or the router closes.
 func (v *Visor) serveUDPForwards(log *logging.Logger) {
 	for {
 		dg, dstPort, err := v.router.AcceptDatagram(v.ctx)
@@ -75,15 +67,12 @@ func udpPeerAllowed(whitelist []cipher.PubKey, addr net.Addr) bool {
 	return ok && slices.Contains(whitelist, peer.PubKey)
 }
 
-// bridgeUDPForward pumps datagrams between an accepted skynet sibling and
-// the local UDP service the forwarded port targets, until either the
+// bridgeUDPForward pumps datagrams between a sibling and the local UDP service until the
 // route or the visor goes away.
 func (v *Visor) bridgeUDPForward(dg *router.DatagramRouteGroup, fp visorapi.ForwardedPort, log *logging.Logger) {
 	target := &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: fp.EffectiveLocalPort()}
 
-	// Ephemeral local socket that talks to the service. skynetToLocal
-	// writes inbound datagrams to `target`; localToSkynet reads the
-	// service's replies and sends them back over the sibling.
+	// skynetToLocal writes to the service and localToSkynet sends its replies back.
 	local, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0})
 	if err != nil {
 		log.WithError(err).WithField("target", target.String()).
@@ -98,10 +87,7 @@ func (v *Visor) bridgeUDPForward(dg *router.DatagramRouteGroup, fp visorapi.Forw
 	log.WithField("port", fp.Port).WithField("local", target.String()).
 		Debug("UDP-forward bridge established")
 
-	// Tear the bridge down when the datagram route dies (the sibling is
-	// reaped by the router on route close → IsAlive goes false) or the
-	// visor shuts down. The sibling has no write traffic on a one-way
-	// flow, so poll IsAlive rather than relying on a write-failure trip.
+	// Poll IsAlive, since a one-way flow has no write failure to show the route died.
 	defer bridge.Close() //nolint:errcheck
 	for {
 		select {

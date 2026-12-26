@@ -24,9 +24,8 @@ func lotHandler(src string) (http.Handler, error) {
 			pr.SetURL(up)
 			pr.Out.Header.Del("Cookie")
 		},
-		// The frame must stay on the desk's origin and under the desk's own
-		// isolation headers, so the site's are dropped and its redirects kept
-		// under /lot/.
+		// Drop the site's isolation headers and keep its redirects under /lot/, so the frame stays
+		// on the desk's origin and headers.
 		ModifyResponse: func(resp *http.Response) error {
 			for _, h := range []string{"Cross-Origin-Opener-Policy", "Cross-Origin-Embedder-Policy", "Cross-Origin-Resource-Policy", "Set-Cookie"} {
 				resp.Header.Del(h)

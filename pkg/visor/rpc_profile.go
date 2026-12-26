@@ -1,7 +1,6 @@
 // Package visor pkg/visor/rpc_profile.go c3-vis-core
 //
-// RPC adapter for skychat profiles. Thin wrappers over the Visor methods
-// in profile.go. Mirrors rpc_group.go shape.
+// RPC adapter for the skychat profile methods in profile.go.
 package visor
 
 import (

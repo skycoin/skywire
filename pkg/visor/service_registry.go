@@ -1,16 +1,6 @@
 // Package visor pkg/visor/service_registry.go c3-vis-core
-//
-// ServiceRegistry maps port numbers to connection handlers so the
-// sky-forwarding server (and future transports) can dispatch incoming
-// connections to the correct service without needing a localhost TCP
-// bounce. Each handler is a function that owns a net.Conn for its
-// lifetime — it reads requests, writes responses, and closes the
-// conn when done.
-//
-// This replaces the old isPortRegistered / allowed-ports / localhost
-// TCP dial pattern. Registration IS the access control: if a port
-// isn't in the registry, the forwarding server refuses it. Services
-// that shouldn't be exposed (RPC, hypervisor) simply don't register.
+// ServiceRegistry maps ports to conn handlers without a localhost bounce. Registration is
+// the access control, so RPC and hypervisor must not register.
 package visor
 
 import (
@@ -28,9 +18,7 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/logserver"
 )
 
-// ConnHandler serves a single connection. The handler owns conn for
-// its lifetime — it must close conn when done. Called in its own
-// goroutine by the forwarding server.
+// ConnHandler serves one conn in its own goroutine and must close it.
 type ConnHandler func(conn net.Conn)
 
 // ServiceRegistry is a thread-safe port → handler map. The zero
@@ -56,18 +44,14 @@ func NewServiceRegistry() *ServiceRegistry {
 	}
 }
 
-// Register adds a handler for port. Overwrites any existing handler
-// on the same port (last writer wins — matches the "latest init
-// module" semantics of the visor startup sequence).
+// Register adds a handler for port, replacing any existing one.
 func (r *ServiceRegistry) Register(port uint16, label string, handler ConnHandler) {
 	r.mu.Lock()
 	r.handlers[port] = registeredService{label: label, handler: handler}
 	r.mu.Unlock()
 }
 
-// RegisterHidden adds a handler that is forwarded but NOT shown in
-// the /services catalog. Use for services that should be accessible
-// to PK-authenticated peers but not advertised publicly.
+// RegisterHidden adds a handler that is forwarded but left out of the /services catalog.
 func (r *ServiceRegistry) RegisterHidden(port uint16, label string, handler ConnHandler) {
 	r.mu.Lock()
 	r.handlers[port] = registeredService{label: label, handler: handler, hidden: true}
@@ -99,14 +83,8 @@ func (r *ServiceRegistry) Get(port uint16) (ConnHandler, bool) {
 	return svc.handler, true
 }
 
-// SelfDial returns a client-side net.Conn whose peer is the handler
-// registered on port, served in-process over net.Pipe — no transport,
-// no dmsg/skynet hop, no loopback. Used by the embedded resolving
-// proxies to short-circuit a request destined for THIS visor's own PK
-// instead of dialing out over the network back to self (which dmsg does
-// not loopback and which is 202-prone). Errors if no handler is
-// registered on port. The caller owns the returned conn and must close
-// it; the handler goroutine exits when its end closes.
+// SelfDial returns a conn to the handler on port over net.Pipe, since dmsg does not loop
+// back to self. The caller must close it.
 func (r *ServiceRegistry) SelfDial(port uint16) (net.Conn, error) {
 	h, ok := r.Get(port)
 	if !ok {
@@ -120,19 +98,8 @@ func (r *ServiceRegistry) SelfDial(port uint16) (net.Conn, error) {
 	return clientEnd, nil
 }
 
-// SelfDialAs is SelfDial but stamps the server-end conn's RemoteAddr with
-// remotePK (as a dmsg.Addr, which stringifies to "<pk>:<port>") so the
-// in-process handler sees a noise-authenticated-equivalent caller identity.
-//
-// Used by the embedded resolving proxies' self-loopback path: a request for
-// THIS visor's own PK is served in-process over net.Pipe (no transport, no
-// remote PK), which would otherwise render as anonymous on the landing page.
-// Stamping the visor's OWN PK — which is always on its own landing-page
-// whitelist — makes the self view authenticated, because local self-access
-// through one's own proxy is inherently authorized. Only the SERVER end is
-// stamped (the side the handler reads RemoteAddr from); the returned client
-// end is unchanged. The port stamped into the addr is informational only —
-// the landing-page whitelist check keys off the PK host part.
+// SelfDialAs is SelfDial with the server end's RemoteAddr set to remotePK, so the landing
+// page sees our own PK as authenticated.
 func (r *ServiceRegistry) SelfDialAs(port uint16, remotePK cipher.PubKey) (net.Conn, error) {
 	h, ok := r.Get(port)
 	if !ok {
@@ -146,10 +113,7 @@ func (r *ServiceRegistry) SelfDialAs(port uint16, remotePK cipher.PubKey) (net.C
 	return clientEnd, nil
 }
 
-// pkAddrConn overrides RemoteAddr so an in-process self-loopback conn reports a
-// dmsg.Addr ("<pk>:<port>") instead of net.Pipe's address-less pipeAddr. The
-// HTTP server populates Request.RemoteAddr from RemoteAddr().String(), and the
-// logserver landing page extracts the caller PK from it via net.SplitHostPort.
+// pkAddrConn reports "<pk>:<port>" as RemoteAddr, which the landing page reads the PK from.
 type pkAddrConn struct {
 	net.Conn
 	remote net.Addr
@@ -207,11 +171,7 @@ func (r *ServiceRegistry) ListPublic() []logserver.ServiceEntry {
 	return out
 }
 
-// HTTPHandler returns a ConnHandler that serves an http.Handler on
-// the connection. Each call handles exactly one HTTP connection
-// (which may carry multiple requests via keep-alive). This is the
-// adapter used by HTTP-based DMSG services (port 80 log server,
-// port 81 debug) to register in the handler registry.
+// HTTPHandler returns a ConnHandler serving h on one conn, with keep-alive.
 func HTTPHandler(h http.Handler, log logging.FieldLogger) ConnHandler {
 	return func(conn net.Conn) {
 		defer conn.Close()                                                  //nolint:errcheck,gosec
@@ -230,10 +190,8 @@ func HTTPHandler(h http.Handler, log logging.FieldLogger) ConnHandler {
 	}
 }
 
-// singleConnListener is a net.Listener that yields one connection, then
-// blocks Accept until that connection or the listener is closed. Used to feed
-// a single skynet/route connection into http.Server.Serve, which calls Accept
-// again after the connection ends and would otherwise wait there for good.
+// singleConnListener yields one conn and then blocks Accept until it or the listener closes,
+// so http.Server.Serve does not wait forever.
 type singleConnListener struct {
 	conn     net.Conn
 	once     sync.Once

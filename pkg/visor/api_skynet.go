@@ -22,12 +22,8 @@ func (v *Visor) SkynetHTTP(req visorapi.SkynetHTTPRequest) (*visorapi.SkynetHTTP
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 
-	// Dial the remote visor over skynet using the SAME ladder the browse uses:
-	// direct transport → 1-hop relay (route-0, no route-finder) → multihop route.
-	// Previously this went straight to DialRoutes, so general skynet fetches
-	// never used the visor-relay — only the browse UI did. Routing through the
-	// shared dialer makes the relay carry ordinary skynet traffic too.
-	// DialSkynet performs the skynet handshake itself, so we do not repeat it.
+	// Dial with the browse's ladder (direct, 1-hop relay, multihop) so fetches can use the visor
+	// relay. DialSkynet does the handshake.
 	dialer := &routerSkynetDialer{
 		router:       v.router,
 		localPK:      v.conf.PK,
@@ -61,10 +57,7 @@ func (v *Visor) SkynetHTTP(req visorapi.SkynetHTTPRequest) (*visorapi.SkynetHTTP
 		return nil, fmt.Errorf("failed to create request: %w", err)
 	}
 	httpReq.Host = fmt.Sprintf("%s:%d", req.PK.Hex(), req.Port)
-	// Same header policy as the clearnet legs: this is a request the visor
-	// originates over a fresh skynet stream, so the caller's hop-by-hop
-	// headers describe a connection that does not exist here. It used to Set
-	// every name it was given, Content-Length included.
+	// This is a new stream, so apply the clearnet header policy and drop hop-by-hop headers.
 	applyBrowseHeaders(httpReq, req.Header)
 
 	// Send request

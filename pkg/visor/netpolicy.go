@@ -1,8 +1,6 @@
 // Package visor pkg/visor/netpolicy.go c3-vis-core
-//
-// The network policy, transport.network: which interfaces and addresses the
-// visor offers to peers. It filters the address resolver registrations, the
-// reach card and the WebRTC ICE candidates, and applies without a restart.
+// transport.network sets which interfaces and addresses are offered to peers in AR, the
+// reach card and WebRTC ICE. It applies without a restart.
 package visor
 
 import (
@@ -56,9 +54,8 @@ func validateNetworkPolicy(p visorconfig.NetworkPolicy) error {
 	return validMeteredMode(p.Metered)
 }
 
-// setNetworkPolicy validates, installs and saves a policy. A change to the
-// advertised set registers the addresses it leaves, and the metered mode is
-// evaluated again.
+// setNetworkPolicy validates, installs and saves a policy, re-registers changed addresses
+// and re-evaluates the metered mode.
 func (v *Visor) setNetworkPolicy(p visorconfig.NetworkPolicy) error {
 	if err := validateNetworkPolicy(p); err != nil {
 		return err

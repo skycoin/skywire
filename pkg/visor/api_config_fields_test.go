@@ -50,10 +50,8 @@ func newTestConfig(t *testing.T) (*visorconfig.V1, string) {
 			},
 		},
 		STCP: &tnspec.STCPConfig{},
-		// The optional sections that liveConfigFieldTable registers paths under.
-		// A nil section resolves as "not set; set the whole block first", which
-		// is what TestLiveConfigFieldsResolve is here to catch for REAL typos —
-		// so the fixture has to carry every section the table names.
+		// The fixture must hold every optional section in liveConfigFieldTable, or paths under a nil
+		// one resolve as "not set".
 		Pty:         &visorconfig.Pty{},
 		DmsgWeb:     &visorconfig.DmsgWebConfig{},
 		SkynetWeb:   &visorconfig.SkynetWebConfig{},
@@ -150,10 +148,8 @@ func TestResolveConfigTargetRefusesSecrets(t *testing.T) {
 	}
 }
 
-// TestLiveConfigFieldsResolve is the regression that keeps the live table honest:
-// every registered path must still exist on visorconfig.V1. A renamed config
-// field fails here instead of silently downgrading a live knob to
-// restart-required at runtime.
+// TestLiveConfigFieldsResolve checks that every live path still exists on visorconfig.V1, so
+// a rename does not silently make it restart-required.
 func TestLiveConfigFieldsResolve(t *testing.T) {
 	conf, _ := newTestConfig(t)
 	root := reflect.ValueOf(conf).Elem()
@@ -197,9 +193,8 @@ func TestDecodeConfigValue(t *testing.T) {
 	require.Error(t, err)
 }
 
-// TestSetConfigFieldsRestartRequired covers the whole restart-required path:
-// classification, the printed line, the on-disk write, and — the property the
-// other subsystems depend on — that the flush keeps the maps they own.
+// TestSetConfigFieldsRestartRequired covers the restart-required path, including that the
+// flush keeps maps owned by other subsystems.
 func TestSetConfigFieldsRestartRequired(t *testing.T) {
 	conf, path := newTestConfig(t)
 	v := &Visor{conf: conf}
@@ -323,10 +318,8 @@ func TestConfigFieldChangeString(t *testing.T) {
 		visorapi.ConfigFieldChange{Path: "transport.transport_port", Old: []byte("0"), New: []byte("7777")}.String())
 }
 
-// dmsg.sessions_count is printed by `config show` but tagged `json:"-"` on the
-// struct — the canonical value lives in Dmsg.Deployments and the top-level
-// field is a read-only mirror. "no field" would read as a lie against output
-// the operator is looking at, so the resolver names what it actually is.
+// TestResolveConfigTargetNamesMirrorFields checks that a `json:"-"` mirror such as
+// dmsg.sessions_count is described, not reported as "no field".
 func TestResolveConfigTargetNamesMirrorFields(t *testing.T) {
 	conf, _ := newTestConfig(t)
 	conf.Dmsg = &dmsgspec.DmsgConfig{}

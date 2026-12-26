@@ -48,12 +48,8 @@ func (r *RPC) App(appName *string, reply *appserver.AppState) (err error) {
 	defer rpcutil.LogCall(r.log, "App", nil)(reply, &err)
 
 	app, err := r.visor.App(*appName)
-	// Guard the nil-deref (#85): during the early post-restart window the app
-	// launcher isn't wired yet, so App() returns (nil, ErrAppLauncherNotAvailable).
-	// An app polling its own state over RPC right after a restart (the
-	// --reconnect path does exactly this) would otherwise panic the visor's RPC
-	// handler on `*reply = *app`. Leave reply at its zero value and surface the
-	// error instead.
+	// App() returns nil right after a restart, before the launcher is wired, and an app polling
+	// then would panic the RPC handler (#85).
 	if app != nil {
 		*reply = *app
 	}
@@ -88,10 +84,8 @@ func (r *RPC) StartApp(in *visorapi.StartAppIn, _ *struct{}) (err error) {
 	return r.visor.StartAppWithMode(in.AppName, in.LauncherMode)
 }
 
-// SetAppRoutingPolicy installs (or clears, when Path is empty
-// / "none") a per-app routing-policy override at runtime.
-// Backend dispatched by file extension; the running app picks
-// up the change on its next dial.
+// SetAppRoutingPolicy sets a per-app routing policy, or clears it for "" or "none". It
+// takes effect on the app's next dial.
 func (r *RPC) SetAppRoutingPolicy(in *visorapi.SetAppRoutingPolicyIn, _ *struct{}) (err error) {
 	defer rpcutil.LogCall(r.log, "SetAppRoutingPolicy", in)(nil, &err)
 	return r.visor.SetAppRoutingPolicy(in.AppName, in.Path)

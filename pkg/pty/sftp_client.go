@@ -1,14 +1,6 @@
 // Package pty pkg/pty/sftp_client.go c3-vis-pty
-// dmsgpty sftp subsystem.
-//
-// Two surfaces: DialSftpTCP for the direct-TCP path (same noise-XK
-// pin-by-PK model used by `skywire cli pty shell`), and DialSftpDmsg for the
-// dmsg-overlay path. Both return an io.ReadWriteCloser ready to hand
-// to github.com/pkg/sftp.NewClientPipe — the dmsgpty mux handshake
-// (writeRequest(SftpURI) + readResponse) has already been performed.
-//
-// Callers own the returned conn; close it via the resulting
-// *sftp.Client.Close (which closes the conn underneath).
+// Client for the dmsgpty sftp subsystem over direct TCP or dmsg. The mux handshake is
+// already done on the returned conn, which *sftp.Client.Close closes.
 package pty
 
 import (
@@ -28,17 +20,8 @@ import (
 // subsystem request.
 var sftpHandshakeTimeout = 30 * time.Second
 
-// DialSftpTCP opens an sftp-subsystem stream to a remote dmsgpty-host
-// over its direct-TCP entry point (Dmsgpty.SshListen). The noise-XK
-// handshake pins rPK; localPK/localSK identify this client to the
-// remote whitelist. Returns a conn whose stream is positioned at the
-// start of the sftp byte protocol — pass to sftp.NewClientPipe.
-//
-// Error surfaces: dial / handshake errors propagate verbatim; an
-// "invalid request" response from the remote means the server lacks
-// SftpURI registration (older host binary) — surface this as a clear
-// "remote dmsgpty-host has no sftp subsystem" so operators don't
-// chase it as a transport bug.
+// DialSftpTCP opens an sftp stream over direct TCP, pinning rPK, ready for
+// sftp.NewClientPipe. "invalid request" means an older host without SftpURI.
 func DialSftpTCP(
 	ctx context.Context,
 	addr string,
@@ -58,9 +41,8 @@ func DialSftpTCP(
 	return conn, nil
 }
 
-// DialSftpDmsg opens an sftp-subsystem stream to (rPK, rPort) over
-// the supplied dmsg.Client. rPort==0 falls back to DefaultPort (22)
-// to match the rest of the pty surface.
+// DialSftpDmsg opens an sftp stream to (rPK, rPort) over dmsg, with rPort 0 meaning
+// DefaultPort (22).
 func DialSftpDmsg(
 	ctx context.Context,
 	c *dmsg.Client,
@@ -85,14 +67,8 @@ func DialSftpDmsg(
 	return stream, nil
 }
 
-// OpenSftpConn performs the dmsgpty sftp-subsystem handshake on a
-// stream that is ALREADY connected to a remote dmsgpty host — e.g. a
-// conn bridged through the local visor's authorized dmsg client (the
-// `cli pty fs mount` via-visor path). The dial + whitelist auth has
-// happened on the visor side using its own identity; here we only run
-// the mux handshake (writeRequest(SftpURI) + readResponse). On success
-// the returned conn is positioned at the start of the sftp byte
-// protocol — pass to sftp.NewClientPipe. The caller owns conn.
+// OpenSftpConn does the sftp handshake on an already connected and authorized conn, for use
+// with sftp.NewClientPipe. The caller owns conn.
 func OpenSftpConn(conn net.Conn) (io.ReadWriteCloser, error) {
 	return OpenSftpConnAs(conn, "")
 }
@@ -109,9 +85,8 @@ func OpenSftpConnAs(conn net.Conn, user string) (io.ReadWriteCloser, error) {
 	return conn, nil
 }
 
-// openSftpSubsystem performs the dmsgpty mux handshake selecting the
-// sftp subsystem. The conn is positioned for sftp protocol bytes on
-// successful return.
+// openSftpSubsystem does the mux handshake that selects sftp, leaving conn ready for sftp
+// bytes.
 func openSftpSubsystem(conn net.Conn, user string) error {
 	// A peer that accepts the stream and never answers would hold the caller forever.
 	if conn.SetDeadline(time.Now().Add(sftpHandshakeTimeout)) == nil {

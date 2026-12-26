@@ -47,10 +47,8 @@ func lookupFlag(flags []visorapi.AppFlag, key string) (visorapi.AppFlag, bool) {
 	return visorapi.AppFlag{}, false
 }
 
-// BuildFlagArgs rewrites args with the given flag values: leading
-// positional args and tokens that are not known flags stay, every known
-// flag is dropped, then each flag in set is written back, as buildFlagArgs
-// in app-flags.ts does.
+// BuildFlagArgs keeps positional args and unknown flags, drops known flags and writes back
+// those in set, as buildFlagArgs in app-flags.ts does.
 func BuildFlagArgs(args []string, flags []visorapi.AppFlag, values map[string]string, set map[string]bool) []string {
 	var out []string
 	i := 0

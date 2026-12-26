@@ -8,9 +8,8 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/ui2"
 )
 
-// The hypervisor's own settings page. Theme, refresh rate and labels are
-// browser settings, as in the Angular UI, so only the password reaches
-// the server.
+// The hypervisor's settings page. Theme, refresh rate and labels stay in the browser, so
+// only the password reaches the server.
 
 func (hv *Hypervisor) ui2HVSettingsRoutes(r *httputil.Router) {
 	r.Get("/settings", func(w http.ResponseWriter, r *http.Request) {

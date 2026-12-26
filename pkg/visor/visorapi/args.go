@@ -51,51 +51,28 @@ type TransportSummary struct {
 	Log    *transport.LogEntry `json:"log,omitempty"`
 	Setup  bool                `json:"is_setup"`
 	Label  transport.Label     `json:"label"`
-	// LatencyMS is the smoothed average inter-visor RTT for this
-	// transport in milliseconds, measured by transport-level
-	// ping/pong (or RSN-fallback for old peers). Zero means no
-	// measurement yet. Populated from tp.GetLatency().
+	// LatencyMS is the smoothed RTT in ms from transport ping/pong (RSN fallback for old
+	// peers), 0 if not yet measured. From tp.GetLatency().
 	LatencyMS float64 `json:"latency_ms,omitempty"`
-	// ThroughputBps is the passively-observed peak goodput (bytes/sec)
-	// this transport has carried Ã¢ÂÂ a measured CAPACITY lower-bound,
-	// distinct from RTT (a low-latency link can still be low-throughput,
-	// e.g. webrtc). Zero until real traffic has flowed. Populated from
-	// tp.GetThroughputBps().
+	// ThroughputBps is the peak goodput (bytes/sec) observed, a capacity lower bound, 0 until
+	// traffic flows. From tp.GetThroughputBps().
 	ThroughputBps float64 `json:"throughput_bps,omitempty"`
-	// Initiator is true when this visor dialed out to establish the
-	// transport (outgoing); false when it accepted an inbound dial
-	// (incoming). The transport is bidirectional Ã¢ÂÂ this records only
-	// who originated it, for in/out reporting.
+	// Initiator is true when this visor dialed the transport. It records only who originated
+	// it, since traffic is bidirectional.
 	Initiator bool `json:"initiator"`
-	// RemoteIP is the host portion of the underlying transport's raw
-	// remote address (e.g. "1.2.3.4"). Empty for dmsg Ã¢ÂÂ which relays
-	// through a server rather than dialing the peer directly, so an
-	// empty RemoteIP is itself the "relayed, not direct" signal.
-	// Populated from tp.RemoteIP().
+	// RemoteIP is the host of the raw remote address. Empty for dmsg, which relays, so empty
+	// means "relayed, not direct". From tp.RemoteIP().
 	RemoteIP string `json:"remote_ip,omitempty"`
-	// RemoteCountry is the ISO country code the embedded geoip db maps
-	// RemoteIP to (the same db the routing-policy provider uses). Empty
-	// when there is no direct IP (dmsg) or no geoip hit.
+	// RemoteCountry is RemoteIP's ISO country code from the embedded geoip db, empty when there
+	// is no direct IP or no hit.
 	RemoteCountry string `json:"remote_country,omitempty"`
-	// Endpoint carries the per-transport-type low-level connection
-	// metadata Ã¢ÂÂ the direct IP:port for stcp/stcpr/sudph/squicr, the
-	// relaying dmsg server PK for dmsg, the QUIC TLS fingerprint/ALPN
-	// for squicr, the selected ICE candidate for webrtc. Secrets-free
-	// (dmsg = server PK only, never a secret key). nil when the
-	// transport isn't serving or its type exposes no details.
-	// Populated from tp.ConnDetails().
+	// Endpoint is per-type connection detail from tp.ConnDetails(), without secrets (dmsg gives
+	// the server PK only). nil when not serving or no details.
 	Endpoint *network.ConnDetails `json:"endpoint,omitempty"`
 }
 
-// MarshalJSON emits id / local_pk / remote_pk only when they are set.
-//
-// encoding/json's `omitempty` cannot express this: uuid.UUID and
-// cipher.PubKey are fixed-size arrays, and omitempty never treats an
-// array as empty Ã¢ÂÂ so an otherwise-blank entry still costs ~170 bytes
-// of "000Ã¢ÂÂ¦0" on the wire. That is what makes the node-list projection
-// worth doing at all (see compactTransportSummaries, which emits type
-// and direction only). A real transport has all three set and
-// serializes exactly as it did before.
+// MarshalJSON omits unset id and PKs, which omitempty cannot do for arrays. Blank entries
+// would otherwise cost about 170 bytes each in the node list.
 func (ts TransportSummary) MarshalJSON() ([]byte, error) {
 	type alias TransportSummary
 	out := struct {
@@ -138,10 +115,8 @@ type StartAppIn struct {
 	LauncherMode string // "internal", "external", or "" for default
 }
 
-// SetAppRoutingPolicyIn carries (app name, policy-path) for the
-// runtime per-app routing-policy swap RPC. Path forms match the
-// config field: "@/path.star", "@/path.wasm", inline-Starlark,
-// or "" / "none" to clear.
+// SetAppRoutingPolicyIn is an app name and policy path, being "@/path.star", "@/path.wasm",
+// inline Starlark, or ""/"none" to clear.
 type SetAppRoutingPolicyIn struct {
 	AppName string
 	Path    string
@@ -168,10 +143,8 @@ type SetAutoStartIn struct {
 	AutoStart bool
 }
 
-// SetAppWhitelistIn carries a comma-separated list of public keys
-// allowed to connect to skysocks / vpn-server. Empty = open to all
-// authenticated peers. Replaces the prior SetAppPasswordIn Ã¢ÂÂ those
-// apps no longer accept a passcode flag.
+// SetAppWhitelistIn is a comma-separated list of PKs allowed to use skysocks or
+// vpn-server. Empty means any authenticated peer.
 type SetAppWhitelistIn struct {
 	AppName   string
 	Whitelist string
@@ -210,9 +183,7 @@ type SetAppEnvIn struct {
 	Value   string
 }
 
-// SetAppEnvBatchIn carries a multi-key environment mutation. Map
-// values are strings (env vars are KEY=string by definition);
-// empty values delete.
+// SetAppEnvBatchIn is a multi-key env change. Empty values delete.
 type SetAppEnvBatchIn struct {
 	AppName string
 	Env     map[string]string
@@ -279,10 +250,8 @@ type RouteGroupInfo struct {
 	FwdRuleID     routing.RouteID               `json:"fwd_rule_id"`
 	Desc          routing.RouteDescriptorFields `json:"desc"`
 	FwdNextTpID   string                        `json:"fwd_next_tp_id,omitempty"`
-	// Initiator is true when this visor dialed the remote end of the
-	// route, false when the route was accepted from a remote setup-node
-	// request. Distinguishes outbound proxy/VPN client connections from
-	// inbound listener connections.
+	// Initiator is true when this visor dialed the route, false when it was accepted from a
+	// remote setup-node request.
 	Initiator bool `json:"initiator"`
 	// Hops is the stored forward route path (transport IDs, edges, types)
 	// for this route group, populated when the route group is active.
@@ -293,11 +262,8 @@ type RouteGroupInfo struct {
 // counters. Returned by RouteGroupMuxInfo for 'cli proxy mux-info'.
 type MuxRouteGroupInfo struct {
 	Desc routing.RouteDescriptorFields `json:"desc"`
-	// FarEndPK is the peer at the other end of this route group — the exit for
-	// a dialing client. The setup node gives each edge the descriptor that
-	// points AT that edge, so Desc.DstPK is the LOCAL visor on both sides and
-	// consumers reading it as the destination printed this visor as its own
-	// exit. Filled by the router; render this, never an end of Desc.
+	// FarEndPK is the peer at the other end, the exit for a dialing client. Render this, never
+	// Desc, whose DstPK is the local visor on both edges.
 	FarEndPK cipher.PubKey `json:"far_end_pk"`
 	// AppName is the app that dialed this route group. Empty on the accept
 	// side, where this visor is the far end of someone else's dial.
@@ -305,76 +271,47 @@ type MuxRouteGroupInfo struct {
 	MuxEnabled    bool   `json:"mux_enabled"`
 	SACKEnabled   bool   `json:"sack_enabled"`
 	PerFrameNoise bool   `json:"per_frame_noise"`
-	// Directional: unidirectional send selection (CapUniDir) is active Ã¢ÂÂ each
-	// direction rides a disjoint leg class. Flipped: the direction->leg-class
-	// mapping is swapped (heavy direction took the mux). With per-leg `direct`,
-	// this tells which class carries which direction without log-grepping.
+	// Directional means unidirectional send selection (CapUniDir) is active. Flipped means the
+	// direction to leg class mapping is swapped.
 	Directional bool `json:"directional,omitempty"`
 	Flipped     bool `json:"flipped,omitempty"`
-	// FlipPinned is the operator's MANUAL direction pin on a directional group:
-	// "auto" (flip controller in charge), "default" or "flipped" (mapping pinned,
-	// controller dormant until released). Empty on a non-directional mux.
+	// FlipPinned is the operator's pin, "auto", "default" or "flipped" (controller dormant
+	// until released). Empty on a non-directional mux.
 	FlipPinned string `json:"flip_pinned,omitempty"`
-	// Distribution names how the mux spreads outbound packets across its legs
-	// (weight mode: "auto", "round-robin", "weighted", "capacity",
-	// "latency-adaptive", "sticky:5tuple", "size-threshold", "dscp-priority").
-	// Empty for a single-leg / non-mux group.
+	// Distribution is the mux weight mode, such as "auto", "round-robin" or "sticky:5tuple".
+	// Empty for a non-mux group.
 	Distribution string `json:"distribution,omitempty"`
-	// ReorderPending is the number of received packets buffered out-of-order
-	// (head-of-line-blocking depth); ReorderGapAgeMS is how long the current
-	// reorder frontier gap has stayed open in ms (0 when contiguous). A rising
-	// pending count with a growing gap age marks a stalled/black-holing leg.
+	// ReorderPending is packets buffered out of order and ReorderGapAgeMS the gap's age. Both
+	// rising marks a stalled or black-holing leg.
 	ReorderPending  int     `json:"reorder_pending,omitempty"`
 	ReorderGapAgeMS float64 `json:"reorder_gap_age_ms,omitempty"`
 	// WriteSeq is the total DATA frames this mux has emitted outbound Ã¢ÂÂ a cheap
 	// aggregate send-progress counter across all legs.
 	WriteSeq uint32 `json:"write_seq,omitempty"`
-	// AggSentBytes / AggRecvBytes are the rg-scoped totals summed across every
-	// leg (what this route group moved, distinct from per-transport totals that
-	// also count other groups sharing the transport).
+	// AggSentBytes and AggRecvBytes total what this route group moved across all legs, unlike
+	// per-transport totals that include other groups.
 	AggSentBytes uint64 `json:"agg_sent_bytes,omitempty"`
 	AggRecvBytes uint64 `json:"agg_recv_bytes,omitempty"`
-	// AggGoodputBps is the route-group's recent goodput Ã¢ÂÂ the sum of the
-	// per-leg goodput RATES (bytes/sec), i.e. what the whole group is moving
-	// right now, distinct from the cumulative AggSentBytes/AggRecvBytes totals.
-	// AggGoodputUpBps/AggGoodputDownBps split it by direction (sum of the
-	// per-leg send-rates / recv-rates); AggGoodputBps is their sum.
+	// AggGoodputBps is the group's current rate (bytes/sec), the sum of per-leg rates, split
+	// into AggGoodputUpBps and AggGoodputDownBps.
 	AggGoodputBps     float64 `json:"agg_goodput_bps,omitempty"`
 	AggGoodputUpBps   float64 `json:"agg_goodput_up_bps,omitempty"`
 	AggGoodputDownBps float64 `json:"agg_goodput_down_bps,omitempty"`
-	// FEC (forward error correction) telemetry. FECEnabled reports whether both
-	// peers negotiated CapFEC on this group. FECRepairBytesSent/Recv are cumulative
-	// repair-frame bytes scheduled onto / received from legs Ã¢ÂÂ the TRUE FEC
-	// overhead, separable from data (AggRecvBytes) and retransmit (per-leg
-	// Retransmits). FECReconstructs counts frontier frames recovered from repair
-	// (each a slow-leg head-of-line stall this group avoided).
+	// FEC telemetry. FECEnabled means both peers negotiated CapFEC, repair bytes are the true
+	// overhead, and FECReconstructs counts frames recovered.
 	FECEnabled         bool         `json:"fec_enabled,omitempty"`
 	FECRepairBytesSent uint64       `json:"fec_repair_bytes_sent,omitempty"`
 	FECRepairBytesRecv uint64       `json:"fec_repair_bytes_recv,omitempty"`
 	FECReconstructs    uint64       `json:"fec_reconstructs,omitempty"`
 	Legs               []MuxLegInfo `json:"legs"`
-	// Events is this route group's most recent leg/group changes with their
-	// reasons, oldest first Ã¢ÂÂ the churn next to the legs, so a reading that
-	// shows a leg missing also shows who took it and why. The whole-visor ring
+	// Events is the group's recent leg changes with reasons, oldest first. The visor-wide ring
 	// is diag.mux_events in `visor state`.
 	Events []router.MuxEvent `json:"events,omitempty"`
-	// Recovery is the group's loss-recovery state: the sender-side retransmit
-	// machinery (retx buffer occupancy and held seq range, retransmits sent /
-	// skipped-because-no-longer-held / failed, tail-loss probes, inbound SACK
-	// feedback) next to the receiver-side reorder frontier (the seq waited on,
-	// the packets dammed behind it, outbound SACK feedback, wedge counters). A
-	// reorder wedge is a two-ended failure, and before this only the RECEIVER
-	// logged anything Ã¢ÂÂ the sender had nothing to show. Nil when the group has
-	// no mux.
+	// Recovery is the group's loss recovery state on both sender and receiver side, since a
+	// reorder wedge fails at both ends. Nil without a mux.
 	Recovery *router.MuxRecovery `json:"recovery,omitempty"`
-	// TunnelRole is the DIALING end's label for this route group Ã¢ÂÂ "active"
-	// (it carries streams) or "standby" (held open, kept alive and measured,
-	// carrying nothing, ready to take over). Absent for every route group that
-	// is not one of a multi-tunnel app's tunnels.
-	//
-	// Read it on the LOCAL end. An exit sees how many tunnels a client holds
-	// but not which of them are in standby, so this field is always empty in
-	// an accepting visor's `visor state`.
+	// TunnelRole is the dialing end's "active" or "standby" label, absent unless a multi-tunnel
+	// app. An accepting visor cannot see it, so it is always empty there.
 	TunnelRole string `json:"tunnel_role,omitempty"`
 	// DisjointRoutes: routes to the far end sharing no intermediate and no first
 	// hop; what an auto-sized standby pool holds (0 = not yet counted).
@@ -382,24 +319,16 @@ type MuxRouteGroupInfo struct {
 	// LegReserve: a standby group a leg split built — composable as a leg,
 	// never promotable to a tunnel (it has no app session).
 	LegReserve bool `json:"leg_reserve,omitempty"`
-	// AgeMS is how long this route group has existed â for a pooled STANDBY
-	// tunnel, its AUDITION age: how long it has been held open and measured
-	// without carrying a stream.
+	// AgeMS is how long this route group has existed. For a standby tunnel it is how long it
+	// has been held and measured without a stream.
 	AgeMS float64 `json:"age_ms,omitempty"`
-	// Shape is the SESSION's measured multiplexing shape: every ACTIVE tunnel
-	// this app holds to this exit with its live leg count — "2x2" is two
-	// tunnels of two legs, "4x1" pure stream level, "1x4" pure packet level.
-	// ShapeTarget is the shape it is being held at, ShapeSource whether that
-	// came from the auto rule (tunnel.count x pool.active_width) or from the
-	// mux.shape knob. Advisory: reported, not yet converged toward. Empty on
-	// a standby tunnel and on every accept-side group.
+	// Shape is the session's active tunnels and legs ("2x2"), with ShapeTarget and ShapeSource.
+	// Advisory, and empty on standby and accept-side groups.
 	Shape       string `json:"shape,omitempty"`
 	ShapeTarget string `json:"shape_target,omitempty"`
 	ShapeSource string `json:"shape_source,omitempty"`
-	// ShapeTunnels is the k the target asks for (0 under auto); LastMove and
-	// MoveCounts are the session's shape-move history, keyed by the four move
-	// names pool_leg_taken / pool_leg_released / tunnel_promoted /
-	// tunnel_parked.
+	// ShapeTunnels is the target tunnel count (0 under auto). LastMove and MoveCounts use the
+	// names pool_leg_taken, pool_leg_released, tunnel_promoted and tunnel_parked.
 	ShapeTunnels int                  `json:"shape_tunnels,omitempty"`
 	LastMove     *router.MuxShapeMove `json:"last_move,omitempty"`
 	MoveCounts   map[string]uint64    `json:"move_counts,omitempty"`
@@ -414,15 +343,12 @@ type MuxLegInfo struct {
 	// Source names where a leg that is not this group's own dial came from —
 	// a leg the standby-pool arbiter took ("standby :4, re-homed in place").
 	Source string `json:"source,omitempty"`
-	// LatencyMS is the FIRST-HOP transport RTT; RouteLatencyMS is the leg's
-	// TRUE end-to-end route latency (all hops, from the leg-liveness pong) Ã¢ÂÂ
-	// on a multihop leg the two differ sharply. Direct is true for a 1-hop
-	// route straight to the destination, false for a relayed (multihop) leg.
+	// LatencyMS is the first-hop RTT and RouteLatencyMS the true end-to-end latency. Direct is
+	// true for a 1-hop route, false for a relayed leg.
 	LatencyMS      float64 `json:"latency_ms,omitempty"`
 	RouteLatencyMS float64 `json:"route_latency_ms,omitempty"`
-	// AckDelayMS is the leg's own EWMA sendÃ¢ÂÂack delay; InflightBytes and
-	// WindowBytes are its real unacknowledged bytes and the send window they
-	// are bounded by (see router.MuxLeg).
+	// AckDelayMS is the leg's EWMA send-to-ack delay. InflightBytes and WindowBytes are its
+	// unacked bytes and send window (see router.MuxLeg).
 	AckDelayMS    float64 `json:"ack_delay_ms"`
 	InflightBytes float64 `json:"inflight_bytes"`
 	WindowBytes   float64 `json:"window_bytes"`
@@ -431,29 +357,18 @@ type MuxLegInfo struct {
 	SentPackets   uint64  `json:"sent_packets"`
 	RecvBytes     uint64  `json:"recv_bytes"`
 	RecvPackets   uint64  `json:"recv_packets"`
-	// PayloadBytes is the UNIQUE in-order payload this leg delivered (each seq
-	// counted once, retransmits/duplicates excluded) Ã¢ÂÂ so per-leg values sum to
-	// the transfer size and cleanly attribute which legs carried a direction's
-	// data, unlike RecvBytes which includes retransmit inflation.
+	// PayloadBytes is unique in-order payload delivered, excluding retransmits, so per-leg
+	// values sum to the transfer size, unlike RecvBytes.
 	PayloadBytes uint64 `json:"payload_bytes"`
-	// DupBytes is inbound DUPLICATE data (seqs already delivered/buffered on
-	// arrival) Ã¢ÂÂ the peer's spurious-retransmit waste, which rides the fastest
-	// leg. RepairBytes is inbound FEC repair frames (deliberate overhead).
-	// With PayloadBytes they decompose RecvBytes, so a standby leg showing
-	// traffic is attributable from telemetry.
+	// DupBytes is inbound duplicate data (the peer's spurious retransmits) and RepairBytes FEC
+	// repair. With PayloadBytes they decompose RecvBytes.
 	DupBytes    uint64 `json:"dup_bytes"`
 	RepairBytes uint64 `json:"repair_bytes"`
-	// Retransmits is SACK retransmit packets carried by this leg (loss
-	// signal). Alive/Standby are the leg's gate_state: Alive=false once the
-	// transport is closed; Standby=true for a warm standby (rules kept,
-	// not sending). Surfaced for the per-leg telemetry harness.
+	// Retransmits counts SACK retransmits on this leg. Alive is false once the transport is
+	// closed, and Standby is a warm standby that does not send.
 	Retransmits uint64 `json:"retransmits"`
-	// GoodputBps is this leg's recent goodput Ã¢ÂÂ the EWMA of (sent+recv) bytes
-	// per second over the telemetry refresh window (~1s for the status page).
-	// The RATE the leg is currently moving, as opposed to the cumulative
-	// SentBytes/RecvBytes totals. 0 until a second sample lands.
-	// GoodputUpBps/GoodputDownBps split it by direction (send-rate / recv-rate);
-	// GoodputBps is their sum.
+	// GoodputBps is the leg's current EWMA rate of sent plus received bytes/sec, split into up
+	// and down. It is 0 until a second sample.
 	GoodputBps     float64 `json:"goodput_bps,omitempty"`
 	GoodputUpBps   float64 `json:"goodput_up_bps,omitempty"`
 	GoodputDownBps float64 `json:"goodput_down_bps,omitempty"`
@@ -462,15 +377,13 @@ type MuxLegInfo struct {
 	// Hops is the leg's full forward route (every hop to the destination),
 	// with full PKs and per-hop transport type + latency where known.
 	Hops []MuxHopInfo `json:"hops,omitempty"`
-	// CapacityPriorBps is the pool arbiter's PRIOR throughput estimate for
-	// this leg (router.throughputPrior) — what a standby tunnel is ranked by
-	// before it has carried anything to measure.
+	// CapacityPriorBps is the pool arbiter's prior estimate (router.throughputPrior), used to
+	// rank a standby tunnel before it carries anything.
 	CapacityPriorBps float64 `json:"capacity_prior_bps,omitempty"`
 }
 
-// MuxHopInfo is one hop of a mux leg's forward route. From/To are FULL
-// public keys (never truncated). LatencyMS is the hop's transport RTT
-// where known (first hop owned; single-intermediate far hop derived).
+// MuxHopInfo is one forward hop of a mux leg, with full (never truncated) public keys and
+// the hop RTT where known.
 type MuxHopInfo struct {
 	TpID      string  `json:"tp_id"`
 	From      string  `json:"from"`
@@ -486,26 +399,20 @@ type FetchServiceDataIn struct {
 
 type MuxRouteInput struct {
 	AppName string
-	// Forward and Reverse are the caller-supplied hop lists for
-	// AddMuxRoute. Same shape 'cli route calc' emits. Empty for
-	// RemoveMuxRoute.
+	// Forward and Reverse are caller-supplied hop lists for AddMuxRoute, shaped as
+	// 'cli route calc' emits. Empty for RemoveMuxRoute.
 	Forward []routing.Hop
 	Reverse []routing.Hop
 	// TransportID identifies the leg to remove; unused by AddMuxRoute.
 	TransportID uuid.UUID
-	// Target is the desired total leg count for GrowMuxRoute and MinHops
-	// is the hop-count floor for the legs it adds. Both unused by
-	// Add/RemoveMuxRoute.
+	// Target is the total leg count for GrowMuxRoute and MinHops the hop floor for added legs.
+	// Add and RemoveMuxRoute ignore both.
 	Target  int
 	MinHops int
-	// Legs is the RELATIVE leg count for GrowMuxFromPool Ã¢ÂÂ "grow this group
-	// by k legs" Ã¢ÂÂ as opposed to Target's absolute "grow it to N legs".
-	// Unused by every other op.
+	// Legs is the relative leg count to add for GrowMuxFromPool, unlike the absolute Target.
 	Legs int
-	// SrcPort disambiguates between concurrent rg's owned by the same
-	// app (one per concurrent SOCKS5 connection on skysocks-client,
-	// etc.). Zero means "auto-pick if exactly one rg is active for
-	// the app, error otherwise."
+	// SrcPort picks among an app's concurrent route groups. Zero auto-picks if exactly one is
+	// active and errors otherwise.
 	SrcPort uint16
 }
 
@@ -526,9 +433,8 @@ type DeregisterServiceIn struct {
 	ServiceType string
 }
 
-// SkychatPasswordChangeIn carries the old + new password for the
-// hypervisor's "Skychat password" set/change flow. Mirrors the
-// shape of usermanager.ChangePassword.
+// SkychatPasswordChangeIn carries old and new skychat password, shaped like
+// usermanager.ChangePassword.
 type SkychatPasswordChangeIn struct {
 	OldPassword string
 	NewPassword string
@@ -611,9 +517,7 @@ type TPSExternalGetTransportsIn struct {
 	TargetPK cipher.PubKey
 }
 
-// HypervisorPasswordChangeIn carries the old + new password for the
-// hypervisor UI "admin" account. Mirrors the shape of
-// usermanager.ChangePassword and SkychatPasswordChangeIn.
+// HypervisorPasswordChangeIn carries old and new password of the hypervisor "admin" account.
 type HypervisorPasswordChangeIn struct {
 	OldPassword string
 	NewPassword string

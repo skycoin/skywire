@@ -13,18 +13,12 @@ import (
 	"github.com/skycoin/skywire/pkg/wasmhv"
 )
 
-// servedVersionToken is the placeholder a pre-rendered page carries where its
-// served-build fingerprint goes; renderServedVersion fills it per request. The
-// pages are rendered once at startup, but the fingerprint is not a startup-time
-// constant: it folds in the skywire command module served from disk, which is
-// rebuilt in place while the server runs.
+// servedVersionToken is the page placeholder filled per request, since the command module on
+// disk can be rebuilt while the server runs.
 const servedVersionToken = "__SKYWIRE_SERVED_VERSION__"
 
-// deskAssetsStamp fingerprints the desk client the host binary embeds and
-// serves itself (desk-boot, the browse bundle, the exec worker) plus the
-// binary's version, once. A rebuilt host that changes any of them changes the
-// served build; one that changes none of them does not, and an open desk is
-// not reloaded for nothing.
+// deskAssetsStamp fingerprints the embedded desk client and binary version, once, so an open
+// desk reloads only when they change.
 var deskAssetsStamp = sync.OnceValue(func() string {
 	h := sha256.New()
 	h.Write(wasmhv.DeskBootJS())
@@ -35,9 +29,8 @@ var deskAssetsStamp = sync.OnceValue(func() string {
 	return hex.EncodeToString(h.Sum(nil))[:16]
 })
 
-// servedVersion is the fingerprint a desk page boots with and polls for: the
-// served build plus the command module's stamp when one is served. It changes
-// iff a reload would load something different.
+// servedVersion is the build fingerprint a desk page boots with and polls, plus the command
+// module's stamp. It changes iff a reload would load something else.
 func servedVersion(build, execWasmPath string) string {
 	if s := execwasm.Stamp(execWasmPath); s != "" {
 		return build + "-" + s
@@ -45,9 +38,8 @@ func servedVersion(build, execWasmPath string) string {
 	return build
 }
 
-// renderServedVersion fills a pre-rendered page's servedVersionToken with the
-// current fingerprint. The token is hex/dash-free of quoting hazards on both
-// sides, so it sits inside a JS string literal in the page.
+// renderServedVersion fills the token, which sits in a JS string literal and needs no
+// quoting.
 func renderServedVersion(page []byte, version string) []byte {
 	return bytes.ReplaceAll(page, []byte(servedVersionToken), []byte(version))
 }

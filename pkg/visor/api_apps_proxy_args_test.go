@@ -15,11 +15,8 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
 
-// newProxyArgsVisor builds the minimum Visor that reaches the arg-rewriting
-// part of StartSkysocksClient: a STDIN-pathed config (so the flush that
-// follows every arg update is a no-op), a zero launcher for ResetConfig, and
-// no proc manager — so the call returns ErrProcNotAvailable at the point where
-// it would otherwise spawn the app, with the args already settled.
+// newProxyArgsVisor builds a minimal Visor that rewrites args, then returns
+// ErrProcNotAvailable instead of spawning the app.
 func newProxyArgsVisor(t *testing.T, args []string) *Visor {
 	t.Helper()
 	common, err := visorconfig.NewCommon(logging.NewMasterLogger(), visorconfig.Stdin, nil)
@@ -34,11 +31,7 @@ func newProxyArgsVisor(t *testing.T, args []string) *Visor {
 	}
 }
 
-// TestStartSkysocksClientKeepsOtherArgs pins the contract that made an
-// operator's proxy configuration evaporate: starting the client on an exit
-// REPLACED the whole args slice with a canonical six-token form, dropping
-// --reconnect / --direct / --tunnels and forcing --addr back to the default —
-// and persisting that loss to skywire-config.json. Only --srv may change.
+// TestStartSkysocksClientKeepsOtherArgs checks that starting on an exit changes only --srv.
 func TestStartSkysocksClientKeepsOtherArgs(t *testing.T) {
 	oldExit, _ := cipher.GenerateKeyPair()
 	newExit, _ := cipher.GenerateKeyPair()
@@ -75,9 +68,8 @@ func TestStartSkysocksClientKeepsOtherArgs(t *testing.T) {
 	}
 }
 
-// TestStartSkysocksClientAddsAddrWhenAbsent covers the one arg the start path
-// may still ADD: a client configured without --addr has to get the default
-// listener, or it binds nothing the browser can reach.
+// TestStartSkysocksClientAddsAddrWhenAbsent checks that a client without --addr gets the
+// default listener.
 func TestStartSkysocksClientAddsAddrWhenAbsent(t *testing.T) {
 	exit, _ := cipher.GenerateKeyPair()
 	v := newProxyArgsVisor(t, []string{"app", "skysocks-client", "--reconnect"})
@@ -97,9 +89,8 @@ func TestStartSkysocksClientAddsAddrWhenAbsent(t *testing.T) {
 	}
 }
 
-// TestPinnedProxyExitRecorded covers the value `proxy status` reports as
-// "pinned": the configured exit as it stood at boot, kept even after the app
-// is re-pointed at something else.
+// TestPinnedProxyExitRecorded checks that "pinned" keeps the boot-time exit after the app is
+// re-pointed.
 func TestPinnedProxyExitRecorded(t *testing.T) {
 	pin, _ := cipher.GenerateKeyPair()
 	v := &Visor{}

@@ -12,10 +12,8 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// TestStampSkywireIdentity verifies the anti-spoof contract of the
-// inject_pk forward: a client-supplied X-Skywire-* header is overwritten
-// (never trusted), the authentic PK + transport are set, other headers are
-// untouched, and an unidentifiable peer leaves the PK header absent.
+// TestStampSkywireIdentity checks that client X-Skywire-* headers are overwritten and that
+// an unknown peer gets no PK header.
 func TestStampSkywireIdentity(t *testing.T) {
 	var pk cipher.PubKey
 	if err := pk.Set("0323272a60895f56aad82cb767fb5c413807adcf7c9fb0578b1b1c5807c7f29d4c"); err != nil {
@@ -56,9 +54,8 @@ func TestStampSkywireIdentity(t *testing.T) {
 	})
 }
 
-// TestBuildReverseProxy_HostRewriteDefault checks the historical
-// default — preserveHost=false → backend sees Host = target.Host —
-// because some apps validate Host against their listening address.
+// TestBuildReverseProxy_HostRewriteDefault checks that without preserveHost the backend sees
+// target.Host, which some apps require.
 func TestBuildReverseProxy_HostRewriteDefault(t *testing.T) {
 	var gotHost string
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -102,9 +99,8 @@ func TestBuildReverseProxy_HostRewriteDefault(t *testing.T) {
 	}
 }
 
-// TestBuildReverseProxy_HostPreserved is the new branch. With
-// preserveHost=true the backend sees whatever Host the incoming
-// request carried — Caddy/nginx vhost dispatch path.
+// TestBuildReverseProxy_HostPreserved checks that preserveHost passes the incoming Host for
+// vhost dispatch.
 func TestBuildReverseProxy_HostPreserved(t *testing.T) {
 	var gotHost string
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

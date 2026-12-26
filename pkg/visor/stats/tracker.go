@@ -1,14 +1,6 @@
 // Package stats pkg/visor/stats/tracker.go c3-vis-core
-//
-// The Tracker owns the periodic sampling loop, holds the in-memory
-// day-start baselines for per-transport bandwidth deltas, and exposes
-// probes that the visor wires into the transport manager, the dmsg
-// init code, and the app discovery manager.
-//
-// Probes are pull-style: the Tracker queries them on each tick rather
-// than receiving push events. This avoids any callback / event bus
-// machinery and keeps the wiring trivial — the visor just provides
-// closures over its existing fields.
+// The Tracker samples on a ticker, holding day-start bandwidth baselines. It pulls from
+// probes, so there is no event machinery.
 package stats
 
 import (
@@ -35,25 +27,14 @@ type Tracker struct {
 	probes   Probes
 	interval time.Duration
 	keep     time.Duration
-	// publishKeep caps how many trailing days' worth of paths are
-	// mirrored to the Sink. 0 means "match retention" (mirror
-	// everything). Typical use: store keeps 30 days, publisher
-	// exposes only 7.
+	// publishKeep is how much trailing history is mirrored to the Sink. 0 matches retention.
 	publishKeep time.Duration
 
 	mu        sync.Mutex
 	sink      Sink
 	baselines map[uuid.UUID]bandwidthBaseline
-	// publishedShards records, per shard (0..15), the MEANINGFUL-content
-	// signature of the shard telemetry blob last mirrored to the sink at
-	// transports/telemetry/<sh>. The signature is computed over every
-	// entry's sent/recv/throughput/latency/type — deliberately EXCLUDING
-	// sampled_at (see shardSig) — so a shard whose transports are all idle
-	// (only their timestamps advancing each tick) does NOT re-Put and does
-	// not churn the telemetry Root. A shard is re-Put only when a
-	// meaningful field of one of its transports moves; a shard that goes
-	// empty (all its transports closed) is sink-Deleted and dropped from
-	// this map so it stops occupying the Root. Guarded by mu.
+	// publishedShards holds each shard's last published signature, without sampled_at, so idle
+	// shards are not re-Put. Guarded by mu.
 	publishedShards map[uint8][32]byte
 	// publishedCheckpoints is the same for the checkpoint shards.
 	publishedCheckpoints map[uint8][32]byte
@@ -64,30 +45,21 @@ type Tracker struct {
 	done   chan struct{}
 }
 
-// Probes is the set of pull functions the Tracker calls on each tick.
-// All probes are expected to be non-blocking and safe to call from a
-// dedicated goroutine.
+// Probes are the pull functions of each tick. They must be non-blocking and goroutine safe.
 type Probes struct {
-	// Transports returns a snapshot of the visor's currently live
-	// transports. The Tracker iterates the result and reads bandwidth
-	// + latency from each.
+	// Transports returns the currently live transports.
 	Transports func() []TransportProbe
 
-	// TierStates returns the current state of each named tier:
-	// process / dmsg / skynet. Tiers absent from the map are treated
-	// as offline. Returning nil disables tier sampling for the tick.
+	// TierStates returns process, dmsg and skynet states, absent meaning offline. Nil disables
+	// tier sampling for the tick.
 	TierStates func() map[string]bool
 
-	// ServiceStates returns the current state of each registered
-	// service slug. Returning nil disables service sampling for the
-	// tick.
+	// ServiceStates returns each service slug's state. Nil disables service sampling.
 	ServiceStates func() map[string]bool
 }
 
-// TransportProbe is the per-transport view the Tracker needs each
-// tick. The visor adapter constructs these by walking the transport
-// manager — keeping the type local insulates the package from the
-// wider transport API surface.
+// TransportProbe is the per-transport view of each tick, local to keep the package apart
+// from the transport API.
 type TransportProbe struct {
 	ID            uuid.UUID
 	Edges         []cipher.PubKey
@@ -120,17 +92,13 @@ type bandwidthBaseline struct {
 type Config struct {
 	SampleInterval time.Duration // default 1m
 	RetentionDays  int           // default 30
-	// PublishWindowDays caps the number of trailing days mirrored
-	// to the Sink. 0 means "match RetentionDays" — the Sink sees
-	// every day the bbolt store keeps. Typical: 7 (publisher
-	// exposes one week, store retains 30 days).
+	// PublishWindowDays caps days mirrored to the Sink. 0 matches RetentionDays.
 	PublishWindowDays int
 	Logger            *logging.Logger
 }
 
-// NewTracker constructs a Tracker but does not start the sample loop;
-// call Run to begin. The store is owned by the Tracker for the
-// lifetime of Run; Close releases it.
+// NewTracker constructs a Tracker without starting it. It owns the store during Run, and
+// Close releases it.
 func NewTracker(store *Store, probes Probes, conf Config) *Tracker {
 	if conf.SampleInterval <= 0 {
 		conf.SampleInterval = time.Minute
@@ -159,13 +127,8 @@ func NewTracker(store *Store, probes Probes, conf Config) *Tracker {
 	}
 }
 
-// SeedPublishedShards records the shard signatures the sink was already
-// primed with before the sampler started — the live set hydrated by
-// HydrateSink at startup (see the visor's seedSinkFromStore). Seeding
-// them means the first sample tick does NOT redundantly re-Put every
-// shard that hydrate already published with identical content; a shard
-// only re-Puts once one of its transports actually changes. Call before
-// Run. The passed map is adopted directly.
+// SeedPublishedShards records what HydrateSink already published, so the first tick does not
+// re-Put it. Call before Run. The map is adopted.
 func (t *Tracker) SeedPublishedShards(sigs map[uint8][32]byte) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -175,16 +138,13 @@ func (t *Tracker) SeedPublishedShards(sigs map[uint8][32]byte) {
 	t.publishedShards = sigs
 }
 
-// Store returns the underlying bbolt-backed store. Exposed so HTTP
-// handlers and the CXO publisher can read snapshots without going
-// through the tracker (which is sample-loop-only).
+// Store returns the bbolt store so HTTP and CXO readers can bypass the tracker.
 func (t *Tracker) Store() *Store {
 	return t.store
 }
 
-// Run starts the sampler. Returns immediately; sampling continues
-// until ctx is canceled or Close is called. Idempotent: a second
-// Run on the same tracker is a no-op.
+// Run starts the sampler and returns at once. It stops on ctx or Close, and a second Run
+// does nothing.
 func (t *Tracker) Run(ctx context.Context) {
 	t.mu.Lock()
 	if t.cancel != nil {
@@ -235,17 +195,8 @@ func (t *Tracker) loop(ctx context.Context) {
 	}
 }
 
-// safeSample wraps sample with a panic recover so a single bad
-// observation (corrupt bbolt row, probe returning unexpected nil,
-// per-day rollover edge cases) doesn't silently kill the goroutine
-// and freeze the local uptime/bandwidth view for the rest of the
-// process lifetime. Recovered panics are logged at Error level with
-// the stack so the underlying cause is locatable, then the loop
-// keeps ticking — best effort over correctness on a single
-// observation. Discovered in production where slot fills dropped
-// from ~100% to ~2% across a multi-day window with no log signal;
-// without recover the panic-once / dead-forever behavior was
-// indistinguishable from "everything is fine".
+// safeSample recovers panics, which would else silently kill the sampler and freeze uptime
+// and bandwidth records.
 func (t *Tracker) safeSample(now time.Time) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -257,16 +208,8 @@ func (t *Tracker) safeSample(now time.Time) {
 	t.sample(now)
 }
 
-// sample is the per-tick body. Exposed for tests; callers pass the
-// "now" instant so behavior at day boundaries is exercisable without
-// sleeping.
-//
-// All bbolt mutations for this tick — transport records, tier/service
-// slot bitmaps, transport timeline bitmaps — go through a single
-// Store.UpdateSample transaction so the whole sample commits in one
-// fdatasync. Sink mirroring (CXO publisher Put) happens after the tx
-// commits, outside the bbolt critical section, so a slow sink doesn't
-// hold the write lock.
+// sample is one tick at time now. All bbolt writes share one transaction, and sink mirroring
+// runs after commit so a slow sink holds no lock.
 func (t *Tracker) sample(now time.Time) {
 	utc := now.UTC()
 	today := utc.Format(dateFmt)
@@ -281,12 +224,7 @@ func (t *Tracker) sample(now time.Time) {
 		t.runRetention(utc)
 	}
 
-	// entries collects the per-transport telemetry rows to publish AFTER
-	// the bbolt tx commits, as compact sharded binary leaves. ranProbe
-	// records whether the Transports probe actually ran this tick, so
-	// publishShards can distinguish "no probe" (leave the published shards
-	// alone) from "probe returned zero live transports" (delete every
-	// previously-published shard leaf).
+	// ranProbe lets publishShards tell "no probe" from "no live transports".
 	var entries []telemetrywire.Entry
 	var checkpoints []telemetrywire.CheckpointEntry
 	var ranProbe bool
@@ -309,10 +247,8 @@ func (t *Tracker) sample(now time.Time) {
 			}
 		}
 
-		// Tier / service online-slot bitmaps are marked in bbolt for the
-		// visor's own /stats history, but NOT mirrored to the CXO sink —
-		// they are historical telemetry, not current discovery data (see
-		// recordTransportTx for why the TPD feed stays current-only).
+		// Tier and service bitmaps stay in bbolt and are not mirrored, since the TPD feed is current
+		// only.
 		if probe := t.probes.TierStates; probe != nil {
 			for tier, online := range probe() {
 				if !online {
@@ -347,26 +283,8 @@ func (t *Tracker) sample(now time.Time) {
 	t.publishCheckpoints(checkpoints, ranProbe)
 }
 
-// publishShards groups this tick's live-transport entries into the 16
-// fixed shards (by telemetrywire.ShardOf), encodes each non-empty shard
-// as one compact binary leaf, and mirrors ONLY the shards whose
-// meaningful content changed since they were last published. A shard
-// that has gone empty (all its transports closed) but was previously
-// published is sink-Deleted, so absence-on-the-feed == dead exactly as
-// the per-transport reconcile used to guarantee. This keeps the
-// telemetry Root at ≤16 telemetry leaves regardless of transport count
-// — the whole point of the sharded shape (a busy hub's ~851
-// per-transport current leaves collapse to ≤16 objects, so TPD's
-// whole-Root fill completes over the short announce conn).
-//
-// ranProbe == false means the Transports probe didn't run this tick
-// (no data to reconcile against); leave the published shards untouched.
-//
-// The change-gate signature (shardSig) deliberately excludes each
-// entry's sampled_at, so a shard whose transports are all idle — their
-// only per-tick change being the timestamp advancing — does not re-Put
-// and does not churn the Root, matching the anti-churn guarantee of the
-// old per-transport publishedSig.
+// publishShards mirrors only changed shards to at most 16 leaves and deletes emptied ones,
+// so absence means dead. With ranProbe false it does nothing.
 func (t *Tracker) publishShards(entries []telemetrywire.Entry, ranProbe bool) {
 	if !ranProbe {
 		return
@@ -417,11 +335,8 @@ func (t *Tracker) publishShards(entries []telemetrywire.Entry, ranProbe bool) {
 	}
 }
 
-// shardSig is the byte-stable, sampled_at-EXCLUDING signature of a
-// shard's entries. Two ticks with the same transports carrying the same
-// bandwidth/throughput/latency/type produce the same signature even
-// though each entry's sampled_at advanced — so an idle shard does not
-// re-Put. Entries must already be sorted by ID for stability.
+// shardSig is a signature without sampled_at, so idle shards are not re-Put. Entries must be
+// sorted by ID.
 func shardSig(entries []telemetrywire.Entry) [32]byte {
 	stable := make([]telemetrywire.Entry, len(entries))
 	copy(stable, entries)
@@ -437,11 +352,8 @@ func shardSig(entries []telemetrywire.Entry) [32]byte {
 	return sha256.Sum256(telemetrywire.EncodeShard(sh, stable))
 }
 
-// sinkDelete snapshots the sink under the lock and dispatches the
-// delete outside it, so a slow sink doesn't pin the sample loop's
-// mutex. Called from the retention paths when a row falls outside the
-// publish window (or the retention window) so the publisher's view
-// drops the key in sync with bbolt.
+// sinkDelete reads the sink under the lock and deletes outside it, so a slow sink does not
+// hold the mutex.
 func (t *Tracker) sinkDelete(path string) {
 	t.mu.Lock()
 	sink := t.sink
@@ -449,12 +361,8 @@ func (t *Tracker) sinkDelete(path string) {
 	sink.Delete(path)
 }
 
-// recordTransportTx is the in-tx variant of recordTransport. Reads
-// the existing record, merges the new probe, writes back, and marks the
-// timeline bit — all under the caller's SampleTx. Returns the compact
-// telemetrywire.Entry for this transport, which the caller collects and
-// hands to publishShards after the tx commits (the sampled_at-excluding
-// change-gate + shard packing happen there, not per-transport).
+// recordTransportTx is recordTransport inside a SampleTx. It returns the wire entry for
+// publishShards after commit.
 func (t *Tracker) recordTransportTx(stx *SampleTx, tp TransportProbe, now time.Time, today string) (telemetrywire.Entry, error) {
 	rec, err := stx.GetTransportRecord(tp.ID)
 	if err != nil {
@@ -510,23 +418,11 @@ func (t *Tracker) recordTransportTx(stx *SampleTx, tp TransportProbe, now time.T
 	}
 
 	idStr := tp.ID.String()
-	// The daily rollup (row) is persisted to bbolt above (PutTransportRecord)
-	// but deliberately NOT mirrored to the CXO sink: no subscriber reads it
-	// (TPD's aggregator has no /rollup branch; the visor's own /stats reads it
-	// from bbolt), and publishing a per-transport-per-minute leaf onto the
-	// telemetry feed steals fill budget from the discovery leaf on the
-	// short-lived announce conn — the constraint behind the discovery gap.
+	// The daily rollup is not mirrored, since nothing reads it and it would take fill budget
+	// from the discovery leaf.
 
-	// The per-transport timeline bitmap is marked in bbolt (below) for the
-	// visor's own /stats + `visor state` consumption, but is NOT mirrored to
-	// the CXO sink. TPD is a discovery service: it needs only the tp-list
-	// discovery leaf plus the compact sharded telemetry, and derives its own
-	// uptime history from what it observes each cycle (RecordTransportHeartbeat
-	// → Redis per-date keys). Publishing 7–30 days of per-transport-per-day
-	// bitmaps onto the announce feed was the root of the discovery gap — it
-	// grew the Root to ~23k objects, so TPD couldn't fill it over the short
-	// announce conn and under-reported the transport list. Historical
-	// telemetry stays bbolt-only.
+	// Timeline bitmaps stay in bbolt only. Publishing them grew the Root so TPD could not fill
+	// it and under-reported transports.
 	slot := SlotForTime(now)
 	if err := stx.MarkTransportSlot(idStr, now, slot); err != nil {
 		t.log.WithError(err).WithField("tp_id", idStr).
@@ -535,9 +431,7 @@ func (t *Tracker) recordTransportTx(stx *SampleTx, tp TransportProbe, now time.T
 	return snapshotToEntry(tp.ID, rec.Current), nil
 }
 
-// findOrAppendDaily returns a pointer to today's daily row, creating
-// it on append if the most recent row is for an earlier date. The
-// daily list is kept sorted by date; new days append to the tail.
+// findOrAppendDaily returns today's row, appending if needed. The list stays sorted by date.
 func findOrAppendDaily(rec *TransportRecord, today string) *DailyRollup {
 	if n := len(rec.Daily); n > 0 && rec.Daily[n-1].Date == today {
 		return &rec.Daily[n-1]
@@ -546,9 +440,8 @@ func findOrAppendDaily(rec *TransportRecord, today string) *DailyRollup {
 	return &rec.Daily[len(rec.Daily)-1]
 }
 
-// mergeLatency folds a fresh sample into the day's accumulator. Min
-// shrinks toward the smallest non-zero observation; Avg uses Welford's
-// online mean over Samples (incremented by the caller after this).
+// mergeLatency folds a sample into the day. Avg is Welford's mean, and the caller increments
+// Samples afterwards.
 func mergeLatency(row *DailyRollup, s LatencyTriple) {
 	if s.Avg <= 0 {
 		// No measurement this tick (transport may not have completed
@@ -567,16 +460,8 @@ func mergeLatency(row *DailyRollup, s LatencyTriple) {
 	row.LatencyAvgMS = (row.LatencyAvgMS*n + s.Avg) / (n + 1)
 }
 
-// runRetention drops bitmap keys outside the retention window and
-// trims daily rollups on each transport record. Called from the
-// sampler when it observes a UTC-day rollover, and once at startup
-// (via maybeRunStartupRetention) to catch up missed sweeps.
-//
-// Sink mirroring follows: anything pruned from the bbolt store is
-// deleted from the sink, and anything that's still in bbolt but
-// outside the (narrower) publish window is also sink-deleted so the
-// publisher's view stays bounded at the configured rolling-window
-// size even though the durable store keeps more.
+// runRetention prunes old data at UTC-day rollover and startup, and deletes from the sink
+// what left the store or the publish window.
 func (t *Tracker) runRetention(now time.Time) {
 	cutoff := now.Add(-t.keep)
 	if removed, err := t.store.PruneBitmaps(cutoff); err != nil {
@@ -592,10 +477,7 @@ func (t *Tracker) runRetention(now time.Time) {
 		return
 	}
 	for _, rec := range records {
-		// Sink-delete daily rows that are about to fall out of the
-		// bbolt store. (Sink already wouldn't have the ones outside
-		// the publish window — those were pruned at the previous
-		// midnight — but be defensive.)
+		// Sink-delete rows about to leave bbolt, to be defensive.
 		droppedFromBolt := map[string]struct{}{}
 		trimmed := rec.Daily[:0]
 		for _, d := range rec.Daily {
@@ -618,17 +500,11 @@ func (t *Tracker) runRetention(now time.Time) {
 		}
 	}
 
-	// Sink-prune dates that remain in bbolt but are outside the
-	// publish window — keeps the publisher's exposed dataset
-	// bounded at the configured rolling-window size.
+	// Sink-prune dates still in bbolt but outside the publish window.
 	t.sinkPruneOutsidePublishWindow(now)
 
-	// Prune day-start bandwidth baselines for transports not sampled today.
-	// A live transport recreates its baseline (keyed to today) on its next
-	// sample, so any entry still tagged with an earlier day belongs to a
-	// transport that has gone away. Without this, baselines grows unbounded
-	// with transport churn — every other prune path reclaimed records/bitmaps
-	// but structurally never touched this map.
+	// Drop baselines of transports not sampled today, or the map grows with churn. Live ones
+	// recreate theirs.
 	today := now.UTC().Format(dateFmt)
 	t.mu.Lock()
 	for id, base := range t.baselines {
@@ -640,9 +516,7 @@ func (t *Tracker) runRetention(now time.Time) {
 	t.mu.Unlock()
 }
 
-// sinkPruneOutsidePublishWindow walks the store and sink-deletes any
-// path whose date is older than now-publishKeep. Called from
-// runRetention after bbolt pruning.
+// sinkPruneOutsidePublishWindow sink-deletes paths older than now-publishKeep.
 func (t *Tracker) sinkPruneOutsidePublishWindow(now time.Time) {
 	if t.publishKeep == 0 || t.publishKeep >= t.keep {
 		// No narrower window than retention — nothing to prune.
@@ -697,10 +571,7 @@ func (t *Tracker) sinkPruneOutsidePublishWindow(now time.Time) {
 		}
 	}
 
-	// Transport timeline bitmaps. Walk the bucket directly rather
-	// than rec.Daily — bitmaps can persist for transports whose
-	// TransportRecord was deleted (e.g. closed transports during
-	// retention) until the bbolt prune sweep drops them.
+	// Walk the bucket, not rec.Daily, since bitmaps can outlive their transport record.
 	tpIDs, err := t.store.TransportBitmapIDs()
 	if err != nil {
 		t.log.WithError(err).Warn("Stats: enumerate transport bitmaps for publish-window prune failed")
@@ -719,9 +590,8 @@ func (t *Tracker) sinkPruneOutsidePublishWindow(now time.Time) {
 	}
 }
 
-// publishCheckpoints mirrors the transports' stream checkpoints as one leaf
-// per shard, like publishShards, re-Putting only shards whose content changed
-// and deleting shards left with none.
+// publishCheckpoints mirrors stream checkpoints as one leaf per shard, re-Putting changed
+// shards and deleting empty ones.
 func (t *Tracker) publishCheckpoints(entries []telemetrywire.CheckpointEntry, ranProbe bool) {
 	if !ranProbe {
 		return

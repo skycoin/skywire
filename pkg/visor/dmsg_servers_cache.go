@@ -1,27 +1,6 @@
 // Package visor pkg/visor/dmsg_servers_cache.go c3-vis-core
-//
-// DmsgServersCache persists dmsg-server discovery entries (the
-// "static" PK plus the live `server.address` and metadata) to a JSON
-// file in the visor's local_path. Its purpose is to remember the
-// addresses learned from dmsg-discovery across visor restarts so the
-// bootstrap direct client doesn't have to start from the addresses
-// frozen into skywire.json (which can be months stale).
-//
-// Read order at startup:
-//
-//  1. cache file  (`<local_path>/dmsg_servers.json`)
-//  2. main config (`v.conf.Dmsg.Servers` — typically /opt/skywire/skywire.json)
-//
-// The two are merged: for any PK present in the cache, the cached
-// entry wins; PKs only in the config are kept; PKs only in the cache
-// are also included. This way a server that has rotated its address
-// is reached via the new address without losing PKs the cache hasn't
-// seen yet.
-//
-// Write trigger: a background loop in initDmsg refreshes the cache
-// from dmsg-discovery once dmsgC is connected, then on a fixed
-// interval. If dmsgd is unreachable, the previous cache contents are
-// kept (no destructive write on transient errors).
+// Persists dmsg server entries from discovery, preferred over skywire.json's stale addresses
+// at startup. Failed refreshes keep the old cache.
 package visor
 
 import (
@@ -43,9 +22,7 @@ type DmsgServersCache struct {
 	filePath string // empty means in-memory only
 }
 
-// NewDmsgServersCache creates a cache backed by the given file. If
-// filePath is empty the cache is in-memory only. If the file exists it
-// is loaded immediately; a missing file is not an error (first run).
+// NewDmsgServersCache loads filePath if it exists, or is in memory only if empty.
 func NewDmsgServersCache(filePath string) *DmsgServersCache {
 	c := &DmsgServersCache{
 		entries:  make(map[cipher.PubKey]*dmsgdisc.Entry),
@@ -68,12 +45,8 @@ func (c *DmsgServersCache) Set(e *dmsgdisc.Entry) error {
 	return c.save()
 }
 
-// Replace swaps the entire map for the given list and saves. Entries
-// without a Server.Address are dropped. Use this when a refresh
-// returned a complete fresh list — PKs no longer present in dmsgd
-// are pruned. An empty input list is treated as a no-op (callers
-// should check for and skip empty refreshes themselves to avoid
-// destroying the cache during a dmsgd outage).
+// Replace swaps in a complete list and saves, dropping entries without an address. An empty
+// list is a no-op.
 func (c *DmsgServersCache) Replace(es []*dmsgdisc.Entry) error {
 	if len(es) == 0 {
 		return nil
@@ -105,14 +78,8 @@ func (c *DmsgServersCache) All() []*dmsgdisc.Entry {
 	return out
 }
 
-// MergePreferringCache returns a list of dmsg-server entries built by
-// preferring the cached entry for any PK present in the cache, and
-// using the corresponding entry from `configured` for PKs only in the
-// configured list. PKs in the cache but not configured are appended.
-//
-// Used by the bootstrap path so that on restart the visor connects
-// using the address it last learned from dmsg-discovery, not whatever
-// address was in skywire.json when it was generated.
+// MergePreferringCache merges cache and configured entries by PK, preferring the cache, so
+// restarts use the last learned address.
 func (c *DmsgServersCache) MergePreferringCache(configured []*dmsgdisc.Entry) []*dmsgdisc.Entry {
 	c.mu.RLock()
 	defer c.mu.RUnlock()

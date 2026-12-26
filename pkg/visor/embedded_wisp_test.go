@@ -18,9 +18,8 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
 
-// freePort returns a port nothing is listening on. On a native visor
-// bottle's vnet is net, so the embedded server binds a real socket and the
-// test needs a real free port for it.
+// freePort returns an unused port. On a native visor the embedded server binds a real
+// socket, so the test needs a real one.
 func freePort(t *testing.T) uint {
 	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.1:0")
@@ -145,9 +144,8 @@ func serveOneConnect(c net.Conn) {
 	io.Copy(c, target)    //nolint:errcheck,gosec // test proxy
 }
 
-// TestEmbeddedWispServesASessionOnItsPort is the wiring end to end: the
-// embedded server binds the virtual-loopback port, a client dials it with no
-// WebSocket anywhere, and the stream comes out of the configured proxy.
+// TestEmbeddedWispServesASessionOnItsPort dials the server's vnet port without WebSocket
+// and checks that the stream leaves through the configured proxy.
 func TestEmbeddedWispServesASessionOnItsPort(t *testing.T) {
 	echo := echoServer(t)
 	proxyAddr := connectSocks(t)
@@ -255,9 +253,8 @@ func TestEmbeddedWispDefaults(t *testing.T) {
 	}
 }
 
-// TestInitEmbeddedWispNativeRunsNothing: nothing on a native host can reach
-// the server, so a native visor never starts one, wisp section or not. (These
-// tests run natively; the tab starts it unconditionally.)
+// TestInitEmbeddedWispNativeRunsNothing checks that a native visor never starts the
+// server, with or without a wisp section.
 func TestInitEmbeddedWispNativeRunsNothing(t *testing.T) {
 	for _, conf := range []*visorconfig.V1{{}, {Wisp: &visorconfig.WispConfig{UpstreamSOCKS: "127.0.0.1:1"}}} {
 		v := &Visor{conf: conf, initLock: new(sync.RWMutex)}

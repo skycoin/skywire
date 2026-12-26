@@ -98,9 +98,8 @@ func serveCXRun(t *testing.T) string {
 	return ""
 }
 
-// TestSkyForwarding_ServeEntryWhitelistsCXProgram serves a CX program on
-// loopback with a whitelisted serve entry: the listed key gets its greeting,
-// another key gets nothing.
+// TestSkyForwarding_ServeEntryWhitelistsCXProgram checks that a whitelisted serve entry
+// greets the listed key and gives others nothing.
 func TestSkyForwarding_ServeEntryWhitelistsCXProgram(t *testing.T) {
 	const servedPort = 9100
 	backend := serveCXRun(t)

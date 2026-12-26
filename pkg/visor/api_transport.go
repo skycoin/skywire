@@ -21,13 +21,8 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
-// GetRouterSettings returns the current runtime values of the four
-// router knobs. MinHops and MuxRoutes are written to Routing.* and
-// seeded back into the router at boot, so they survive a restart;
-// ForceLocalRoutes / ExistingTPOnly are runtime-only, mirroring the
-// CLI's behavior. Surviving a restart is not the same as surviving a
-// config regen — of these, only MinHops has a skywire.conf field
-// (MINHOPS) and is preserved by `config gen -r`.
+// GetRouterSettings returns the four router knobs. MinHops and MuxRoutes survive restarts,
+// and only MinHops (MINHOPS) survives a config regen.
 func (v *Visor) GetRouterSettings() (visorapi.RouterSettings, error) {
 	if v.router == nil {
 		return visorapi.RouterSettings{}, errors.New("router not available")
@@ -74,9 +69,8 @@ func (v *Visor) GetRouterSettings() (visorapi.RouterSettings, error) {
 	}, nil
 }
 
-// knobMap is every knob's live value, formatted the way `route settings k=v`
-// takes it back — Format then Parse is the identity on every kind, so the map a
-// bench runner saves restores the visor exactly.
+// knobMap is every knob's live value in `route settings k=v` form, so a saved map restores
+// the visor exactly.
 func knobMap() map[string]string {
 	out := map[string]string{}
 	for _, e := range routersettings.Snapshot() {
@@ -85,9 +79,7 @@ func knobMap() map[string]string {
 	return out
 }
 
-// knobState pairs every knob's live value with what the config holds for it, so
-// an operator can see before a restart which live values are persisted and which
-// are not.
+// knobState pairs each knob's live value with the configured one, showing what is persisted.
 func (v *Visor) knobState() []visorapi.RouterKnob {
 	var persisted map[string]string
 	if v.conf != nil && v.conf.Routing != nil {
@@ -109,11 +101,8 @@ func (v *Visor) knobState() []visorapi.RouterKnob {
 	return out
 }
 
-// SetRouterSettings is the unified setter behind PUT
-// /visors/{pk}/router-settings. Each field is applied via the
-// existing per-knob setter so the same persistence rules apply.
-// Returns an error mid-way if any setter fails; partial application
-// is possible — UI surfaces should re-fetch on error.
+// SetRouterSettings applies each field with its own setter. An error can leave it partly
+// applied, so the UI should re-fetch.
 func (v *Visor) SetRouterSettings(s visorapi.RouterSettings) error {
 	if v.router == nil {
 		return errors.New("router not available")
@@ -192,10 +181,8 @@ func (v *Visor) SetRouterSettings(s visorapi.RouterSettings) error {
 	return v.persistRouterKnobs()
 }
 
-// persistRouterKnobs writes the knobs an operator has explicitly set — and every
-// per-app override — to the visor config as two maps, so a sweep survives a
-// restart. Only SET knobs are written: a knob left alone keeps following the
-// binary's default, including a default a later release changes.
+// persistRouterKnobs saves only explicitly set knobs and per-app overrides, so others still
+// follow the binary's default.
 func (v *Visor) persistRouterKnobs() error {
 	if v.conf == nil || v.conf.Routing == nil {
 		return nil
@@ -213,13 +200,8 @@ func (v *Visor) persistRouterKnobs() error {
 	return v.conf.Flush()
 }
 
-// SetTransportPreference installs the transport-type priority order and
-// writes it to routing.transport_preference, so it survives a restart — but
-// not a config regen: `skywire autoconfig` rebuilds the json from
-// /etc/skywire.conf, which has no field for it. An empty slice reverts to
-// the built-in default. Every name must be a known transport type — a
-// silently-dropped typo would leave the caller believing a preference is
-// in force that isn't.
+// SetTransportPreference saves the transport priority order, empty meaning default. Unknown
+// types are refused, and a config regen drops it.
 func (v *Visor) SetTransportPreference(order []string) error {
 	parsed := types.ParsePreferenceOrder(order)
 	if len(parsed) != len(order) {
@@ -257,10 +239,7 @@ func (v *Visor) SetForceLocalRoutes(enabled bool) error {
 	return nil
 }
 
-// SetMuxMode implements API.
-// Sets the weight distribution mode for mux transport selection.
-// Runtime-only: held in the router, never written to the config, lost on
-// restart. There is no skywire.conf field for it.
+// SetMuxMode implements API. The mux weight mode is runtime only and lost on restart.
 func (v *Visor) SetMuxMode(mode string) error {
 	if v.router == nil {
 		return errors.New("router not available")
@@ -287,36 +266,24 @@ func (v *Visor) SetMuxMode(mode string) error {
 	return nil
 }
 
-// SetMuxCap implements API. Sets the hard ceiling on adaptive mux active width
-// (the aggregation ceiling) at runtime — the adaptive engine reads it on the
-// next tick of every route group, so it takes effect live without a restart.
-//
-// This drives the process-global preset atomic. For a preset:* (wasm) policy the
-// value now reaches the sandboxed wazero guest via the decide/tick input wire
-// (the host stamps it, the guest applies it before dispatch — see
-// pkg/router/policy/wasm), so the reported applied value is honest for the wasm
-// path too, not only the native/wasm-visor in-process path (#4325).
+// SetMuxCap implements API, setting the adaptive mux width ceiling live, for wasm presets
+// too (#4325).
 func (v *Visor) SetMuxCap(n int) error {
 	applied := preset.SetAdaptCap(n)
 	v.log.Infof("SetMuxCap: requested %d, applied %d (clamped to [1, standby])", n, applied)
 	return nil
 }
 
-// SetMuxWidth implements API. Sets the steady active download width (the floor
-// the adaptive engine converges to when idle) at runtime. Takes effect live.
-// Clamped to [1, cap]; reaches wasm presets via the input wire (see SetMuxCap).
+// SetMuxWidth implements API, setting the idle floor of active download width, clamped to
+// [1, cap].
 func (v *Visor) SetMuxWidth(n int) error {
 	applied := preset.SetAdaptRevActive(n)
 	v.log.Infof("SetMuxWidth: requested %d, applied %d (clamped to [1, cap])", n, applied)
 	return nil
 }
 
-// SetMuxStandby implements API. Sets the warm-standby reserve pool size — the
-// number of full-duplex spare legs the adaptive default holds parked for
-// instant, dip-free promotion (decideAdaptive requests Mux = width + standby).
-// Takes effect on the next dial (the requested Mux width) and tick. Clamped to
-// >= 1; pulls cap (and width) down if they would exceed the new pool. Reaches
-// wasm presets via the input wire (see SetMuxCap).
+// SetMuxStandby implements API, setting the warm spare leg pool, at least 1. It pulls cap
+// and width down if needed.
 func (v *Visor) SetMuxStandby(n int) error {
 	applied := preset.SetAdaptStandbyMax(n)
 	v.log.Infof("SetMuxStandby: requested %d, applied %d", n, applied)
@@ -447,20 +414,8 @@ func (v *Visor) RemoveAllTransports() error {
 	return nil
 }
 
-// GetTransportLatencyByRemotePK returns the smoothed average RTT
-// in milliseconds for the local managed transport to remotePK, or
-// 0 if no such transport exists or its latency is not yet sampled.
-//
-// Used by the ping-tree streaming RPC's UseTransportLatency
-// fast-path: at level-1 (direct neighbors) the visor already has
-// continuously-sampled transport-level RTT; re-pinging would
-// duplicate work without adding signal. Returning 0 lets the
-// caller fall back to a live ping when the transport doesn't yet
-// have measurements (e.g. just-established).
-//
-// O(N) over local transports. Stops on first match. Callers should
-// not invoke per-packet — this is intended for the BFS level-1
-// pass where N is the direct-neighbor count.
+// GetTransportLatencyByRemotePK returns the direct transport's average RTT in ms, or 0 so
+// the caller pings live. It is O(N).
 func (v *Visor) GetTransportLatencyByRemotePK(remotePK cipher.PubKey) float64 {
 	var latency float64
 	v.tpM.WalkTransports(func(tp *transport.ManagedTransport) bool {
@@ -497,14 +452,8 @@ func (v *Visor) DiscoverTransportByID(id uuid.UUID) (*transport.Entry, error) {
 	return entry, nil
 }
 
-// GetTransportLogs implements API.
-// Returns one entry per (transport, day) for the last N UTC days, drawn
-// from the bbolt-backed stats store. The on-disk CSV transport log was
-// retired — see pkg/transport/log.go and pkg/visor/stats. Each entry's
-// RecvBytes/SentBytes is the within-day delta (matches the historical
-// CSV semantics, where the per-day file accumulated bytes from a
-// zero-anchored start-of-day baseline). Timestamp is the start of the
-// UTC day, expressed as a Unix epoch second.
+// GetTransportLogs implements API, returning per transport and UTC day byte deltas for the
+// last days days, with day-start Unix timestamps.
 func (v *Visor) GetTransportLogs(days int) ([]visorapi.TransportLogEntry, error) {
 	if days <= 0 {
 		return nil, nil
@@ -518,9 +467,7 @@ func (v *Visor) GetTransportLogs(days int) ([]visorapi.TransportLogEntry, error)
 		return nil, fmt.Errorf("read stats store: %w", err)
 	}
 
-	// Keep entries whose date is within the last `days` UTC days
-	// (inclusive of today). Lexical comparison works because the
-	// daily-rollup date format is YYYY-MM-DD.
+	// Lexical comparison works since dates are YYYY-MM-DD.
 	cutoff := time.Now().UTC().AddDate(0, 0, -(days - 1)).Format("2006-01-02")
 
 	var out []visorapi.TransportLogEntry
@@ -544,10 +491,8 @@ func (v *Visor) GetTransportLogs(days int) ([]visorapi.TransportLogEntry, error)
 	return out, nil
 }
 
-// SetPersistentTransports replaces the visor's persistent_transports list —
-// in the transport manager's cache and in skywire-config.json, so it survives
-// a restart. Not a config regen: `skywire autoconfig` rebuilds the json from
-// /etc/skywire.conf, which has no field for persistent_transports.
+// SetPersistentTransports replaces persistent_transports in the manager and config. A config
+// regen drops it.
 func (v *Visor) SetPersistentTransports(pTps []transport.PersistentTransports) error {
 	v.tpM.SetPTpsCache(pTps)
 	return v.conf.UpdatePersistentTransports(pTps)

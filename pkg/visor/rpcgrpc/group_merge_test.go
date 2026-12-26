@@ -1,17 +1,5 @@
-// Package rpcgrpc — pkg/visor/rpcgrpc/group_merge_test.go: pins the
-// mergeGroupBacklog contract added so StreamGroupMessages can backfill
-// a reconnecting subscriber whose disconnect gap is longer than the
-// in-memory inbox ring (groupInboxCap = 256) can cover. The merge
-// interleaves the durable bbolt history snapshot with the inbox
-// snapshot, dropping the duplicates that result from both layers
-// observing the same delivery.
-//
-// Behavior under test:
-//   - chronological output ordering (caller's lastSentNs gate requires it)
-//   - exact-match dedup on (GroupID, TimestampNs, SenderPK)
-//   - empty-input fast paths return the other slice verbatim (no copy)
-//   - history-side TimestampNs equality preserved (handler's `<= lastSentNs`
-//     skip handles the first-after-cursor case correctly)
+// Pins mergeGroupBacklog, which merges history and inbox in time order, dedups on (GroupID,
+// TimestampNs, SenderPK) and returns the other slice if one is empty.
 package rpcgrpc
 
 import (
@@ -31,9 +19,7 @@ func TestMergeGroupBacklog_BothEmpty(t *testing.T) {
 }
 
 func TestMergeGroupBacklog_HistoryOnlyReturnsHistory(t *testing.T) {
-	// History without inbox → return history verbatim (no copy
-	// required). Common case when the visor has GroupHistoryDB
-	// enabled but the in-memory inbox is empty for this group.
+	// With an empty inbox, history is returned as is.
 	hist := []GroupMessageData{
 		msg("g1", "p1", 100, "a"),
 		msg("g1", "p1", 200, "b"),
@@ -58,12 +44,7 @@ func TestMergeGroupBacklog_InboxOnlyReturnsInbox(t *testing.T) {
 }
 
 func TestMergeGroupBacklog_OverlapDedupsByKey(t *testing.T) {
-	// Realistic case: same group, same publisher, same TS — inbox
-	// and history both observed the message. Dedup key is the
-	// (group, ts, sender) triple; message should appear once in
-	// the output. lastSentNs in the handler relies on this so
-	// "the message arrived at deliver()" + "the message is in
-	// history" doesn't double-fire on the wire.
+	// A message seen by both inbox and history must appear once.
 	hist := []GroupMessageData{
 		msg("g1", "p1", 100, "a"),
 		msg("g1", "p1", 200, "b"),
@@ -87,10 +68,7 @@ func TestMergeGroupBacklog_OverlapDedupsByKey(t *testing.T) {
 }
 
 func TestMergeGroupBacklog_OutputIsChronological(t *testing.T) {
-	// Caller's lastSentNs gate requires chronological order (each
-	// emit advances lastSentNs and subsequent in-order messages
-	// pass the >-test). Interleaved input must produce a single
-	// merged-ascending stream.
+	// The caller's lastSentNs gate needs a single ascending stream.
 	hist := []GroupMessageData{
 		msg("g1", "p1", 100, "h1"),
 		msg("g1", "p1", 300, "h3"),
@@ -115,10 +93,7 @@ func TestMergeGroupBacklog_OutputIsChronological(t *testing.T) {
 }
 
 func TestMergeGroupBacklog_DifferentSendersAtSameTSBothEmit(t *testing.T) {
-	// Two senders publishing within the same nanosecond is rare but
-	// possible (members on different visors hitting the same clock
-	// tick). They must both emit — the dedup key includes SenderPK
-	// specifically to keep them distinct.
+	// Two senders with the same nanosecond must both emit, so the key includes SenderPK.
 	hist := []GroupMessageData{
 		msg("g1", "p1", 100, "from-p1"),
 	}
@@ -132,11 +107,7 @@ func TestMergeGroupBacklog_DifferentSendersAtSameTSBothEmit(t *testing.T) {
 }
 
 func TestMergeGroupBacklog_DifferentGroupsAtSameTSBothEmit(t *testing.T) {
-	// Cross-group dedup must NOT collapse — same TS in two
-	// different groups is a coincidence, not a dup. The handler
-	// already filters by req.GroupId after the merge; this test
-	// guards against an over-eager dedup that would silently drop
-	// the "wrong group" half of the merge before the filter fires.
+	// The same TS in two groups must not collapse, since the group filter runs after the merge.
 	hist := []GroupMessageData{
 		msg("g1", "p1", 100, "g1-body"),
 	}

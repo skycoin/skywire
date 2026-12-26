@@ -1,18 +1,6 @@
 // Package visor pkg/visor/cxo_user_feeds.go c3-vis-core
-//
-// CXO user-feed registry. Each visor publishes one always-on system
-// feed (the telemetry feed wired up by initStats on
-// skyenv.DmsgCXOPort) and any number of user feeds — distinct CXO
-// TreeStore publishers running on distinct DMSG ports under the
-// visor's PK. Subscribers discover them via the dmsghttp logserver's
-// /feeds endpoint, then connect their CXO subscriber to
-// (visor PK, feed.DmsgPort) directly.
-//
-// The system feed is reserved at skyenv.DmsgCXOPort. User feeds must
-// pick a different port; collisions with system DMSG ports listed in
-// pkg/skyenv (hypervisor=46, transport-setup=47, http=80, dht=100,
-// etc.) are rejected at registration so a user feed can't shadow a
-// reserved listener.
+// Registry of user CXO feeds, listed at the logserver's /feeds. The system feed holds
+// DmsgCXOPort and user feeds may not use reserved ports.
 package visor
 
 import (
@@ -33,14 +21,10 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
-// systemCXOFeedName is the well-known name of the visor's telemetry
-// feed (the one initStats wires up on skyenv.DmsgCXOPort). Reserved
-// so user-registered feeds can't collide with it.
+// systemCXOFeedName is the telemetry feed's name, reserved against user feeds.
 const systemCXOFeedName = "stats"
 
-// tplistCXOFeedName is the well-known name of the visor's dedicated
-// transport-list discovery feed (the second CXO node initStats wires
-// up on skyenv.DmsgVisorTPListCXOPort).
+// tplistCXOFeedName is the name of the transport list feed on DmsgVisorTPListCXOPort.
 const tplistCXOFeedName = "tp-list"
 
 // cxoUserFeed wraps a treestore.Publisher with the metadata needed for
@@ -52,15 +36,8 @@ type cxoUserFeed struct {
 	pub         *treestore.Publisher
 }
 
-// reservedDmsgPorts enumerates DMSG ports already bound by visor
-// subsystems. Registering a CXO feed on one of these would either
-// silently fail to listen or shadow the existing service, so we reject
-// the request up front.
-//
-// Kept in code rather than discovered at runtime because the listeners
-// come up after init in a way that races RegisterCXOFeed; a static
-// table is simpler and the cost of staying in sync with skyenv is one
-// line per new system port.
+// reservedDmsgPorts lists ports held by visor subsystems. It is a static table, so add every
+// new system port in skyenv here.
 func reservedDmsgPorts() map[uint16]string {
 	return map[uint16]string{
 		skyenv.DmsgCtrlPort:                  "dmsgctrl",
@@ -80,11 +57,8 @@ func reservedDmsgPorts() map[uint16]string {
 	}
 }
 
-// RegisterCXOFeed creates and starts a user CXO feed under name on
-// dmsgPort. Idempotent on (name, port) — registering an existing feed
-// returns nil without re-creating it. Conflicts (same name with a
-// different port, or a port collision with another feed/system port)
-// return errors.
+// RegisterCXOFeed starts a user feed on dmsgPort. It is idempotent on name and port and
+// errors on any conflict.
 func (v *Visor) RegisterCXOFeed(name string, dmsgPort uint16, description string) error {
 	if name == "" {
 		return errors.New("cxo feed: name required")
@@ -98,9 +72,7 @@ func (v *Visor) RegisterCXOFeed(name string, dmsgPort uint16, description string
 	if used, ok := reservedDmsgPorts()[dmsgPort]; ok {
 		return fmt.Errorf("cxo feed: dmsg port %d reserved for %s", dmsgPort, used)
 	}
-	// Reject ports inside the chat-pair allocator's deterministic
-	// range. A user feed there would shadow some pair's CXO node,
-	// causing silent, hard-to-debug failures for the affected pair.
+	// Ports in the chat pair range would shadow a pair's CXO node and fail silently.
 	if dmsgPort >= pairing.PortBase && dmsgPort < pairing.PortBase+pairing.PortSpan {
 		return fmt.Errorf("cxo feed: dmsg port %d reserved for chat-pair feeds (range [%d, %d))",
 			dmsgPort, pairing.PortBase, pairing.PortBase+pairing.PortSpan)
@@ -132,20 +104,14 @@ func (v *Visor) RegisterCXOFeed(name string, dmsgPort uint16, description string
 
 	log := v.MasterLogger().PackageLogger("cxo_user_feed:" + name)
 	dataDir, inMemDB := cxoPubStorage(filepath.Join(v.conf.LocalPath, "cxo-user-feeds", name))
-	// Same 10s coalescing window as the stats publisher — user-feed
-	// puts are typically operator-driven (skychat hub broadcasts,
-	// custom RPC writes) where ~10s latency between publish and
-	// downstream visibility is fine, and it cuts CXO bbolt commit
-	// frequency by 10x relative to the historic 1s default.
+	// Coalesce over 10s like the stats publisher, which cuts bbolt commits.
 	pub, err := treestore.NewWithDMSG(v.dmsgC, v.conf.SK, treestore.PubConfig{
 		BatchWindow: 10 * time.Second,
 		Logger:      log,
 		DataDir:     dataDir,
 		InMemoryDB:  inMemDB,
 		DmsgPort:    dmsgPort,
-		// User-feed CXDS is content-addressed cache; the publisher's
-		// pub.Put callers re-feed values from RPC / app state on
-		// restart, so a torn write at crash time self-heals.
+		// CXDS is a content-addressed cache refed on restart, so skipping sync is safe.
 		NoSyncCXDS: true,
 	})
 	if err != nil {
@@ -162,9 +128,8 @@ func (v *Visor) RegisterCXOFeed(name string, dmsgPort uint16, description string
 	return nil
 }
 
-// UnregisterCXOFeed stops a previously-registered user feed.
-// Removing the system feed by name is rejected. Unknown names are a
-// no-op (idempotent).
+// UnregisterCXOFeed stops a user feed. The system feed is refused and unknown names are a
+// no-op.
 func (v *Visor) UnregisterCXOFeed(name string) error {
 	if name == systemCXOFeedName {
 		return fmt.Errorf("cxo feed: cannot unregister system feed %q", name)
@@ -185,9 +150,8 @@ func (v *Visor) UnregisterCXOFeed(name string) error {
 	return nil
 }
 
-// ListCXOFeeds implements logserver.CXOFeedsLister. Returns the system
-// telemetry feed plus every user-registered feed, sorted by port for
-// stable output.
+// ListCXOFeeds implements logserver.CXOFeedsLister with the system and user feeds, sorted by
+// port.
 func (v *Visor) ListCXOFeeds() []logserver.CXOFeedEntry {
 	out := []logserver.CXOFeedEntry{
 		{
@@ -222,10 +186,8 @@ func (v *Visor) setSystemCXOPub(pub *treestore.Publisher) {
 	v.cxoUserFeedsMu.Unlock()
 }
 
-// setTPDLeafPubReason records why no CXO transport-list publisher was
-// installed, so `skywire cli visor state --select cxo` can say which of
-// the several non-fatal bail-outs in initStats was taken instead of
-// leaving an empty .cxo to be guessed at. Guarded by cxoUserFeedsMu.
+// setTPDLeafPubReason records why no transport list publisher was installed, for `visor
+// state`. Guarded by cxoUserFeedsMu.
 func (v *Visor) setTPDLeafPubReason(reason string) {
 	v.cxoUserFeedsMu.Lock()
 	v.tpdLeafPubReason = reason
@@ -260,29 +222,22 @@ func (v *Visor) setRegCXOPub(pub *treestore.Publisher) {
 	v.cxoUserFeedsMu.Unlock()
 }
 
-// setSDRegCXOPub retains the SD-registration-over-CXO publisher so its
-// gating (allowlist + denied subscribers) shows up in
-// `skywire cli visor state`.
+// setSDRegCXOPub keeps the SD registration publisher so `visor state` shows its gating.
 func (v *Visor) setSDRegCXOPub(pub *treestore.Publisher) {
 	v.cxoUserFeedsMu.Lock()
 	v.sdRegCXOPub = pub
 	v.cxoUserFeedsMu.Unlock()
 }
 
-// setTPListCXOPub retains the dedicated tp-list discovery feed publisher
-// so CXOFeedStates can read its live PublishState. Called once by
-// initStats; pub is nil when the dedicated publisher didn't start (the
-// combined-feed fallback), in which case no second .cxo entry is emitted.
+// setTPListCXOPub keeps the tp-list publisher for CXOFeedStates. nil means the combined feed
+// fallback.
 func (v *Visor) setTPListCXOPub(pub *treestore.Publisher) {
 	v.cxoUserFeedsMu.Lock()
 	v.tplistCXOPub = pub
 	v.cxoUserFeedsMu.Unlock()
 }
 
-// currentLeafStats walks the publisher's transports/telemetry/<sh> shard
-// leaves, decodes each, and classifies every packed transport row by
-// whether it's in liveIDs. Cheap: ≤16 in-memory leaf decodes plus a map
-// lookup per row.
+// currentLeafStats classifies each telemetry leaf row as live or dead by liveIDs.
 func currentLeafStats(pub *treestore.Publisher, liveIDs map[uuid.UUID]struct{}) visorapi.CurrentLeafStats {
 	var st visorapi.CurrentLeafStats
 	pub.Walk("transports", func(path string, value []byte) bool {
@@ -306,13 +261,7 @@ func currentLeafStats(pub *treestore.Publisher, liveIDs map[uuid.UUID]struct{}) 
 	return st
 }
 
-// CXOFeedStates returns the live PublishState of the system telemetry
-// feed plus every user feed. The system feed (the one TPD subscribes to
-// for a visor's transport list) is first. Empty when no publisher is
-// wired (Stats.Disabled or pre-init). Reads are cheap and concurrency-
-// safe — see treestore.Publisher.PublishState.
-// feedGating snapshots a publisher's subscriber allowlist (as hex PKs;
-// nil = open) and the subscribers it has denied, for CXOFeedState.
+// feedGating returns a publisher's allowlist (nil means open) and denied subscribers.
 func feedGating(pub *treestore.Publisher) (allow []string, denied []visorapi.DeniedSubscriber) {
 	if pub == nil {
 		return nil, nil
@@ -345,9 +294,7 @@ func (v *Visor) CXOFeedStates() []visorapi.CXOFeedState {
 
 	var out []visorapi.CXOFeedState
 	if sysPub != nil {
-		// Live/dead current-leaf breakdown for the telemetry feed: the
-		// feed's own current-leaf paths ∩ the live transport set. Directly
-		// quantifies the dead-leaf bloat that starves TPD's Root fill.
+		// Dead leaves bloat the telemetry feed and starve TPD's Root fill.
 		cls := currentLeafStats(sysPub, liveTransportIDs(v))
 		allow, denied := feedGating(sysPub)
 		out = append(out, visorapi.CXOFeedState{
@@ -360,9 +307,7 @@ func (v *Visor) CXOFeedStates() []visorapi.CXOFeedState {
 			Registrations: registrations,
 		})
 	}
-	// The dedicated tp-list discovery feed (a second CXO node under the
-	// same visor PK). nil when initStats fell back to the combined feed —
-	// then there is only the one telemetry entry above.
+	// The tp-list feed is nil when initStats used the combined feed.
 	if tplistPub != nil {
 		allow, denied := feedGating(tplistPub)
 		out = append(out, visorapi.CXOFeedState{
@@ -385,9 +330,7 @@ func (v *Visor) CXOFeedStates() []visorapi.CXOFeedState {
 			Denied:       denied,
 		})
 	}
-	// The SD-registration-over-CXO feed (this visor's live service entry
-	// set). Same reasoning as above: a service-discovery whose subscribe is
-	// refused only shows up here.
+	// A refused service-discovery subscribe only shows up in this feed's state.
 	if sdRegPub != nil {
 		allow, denied := feedGating(sdRegPub)
 		out = append(out, visorapi.CXOFeedState{
@@ -439,10 +382,8 @@ func sortFeedsByPort(feeds []logserver.CXOFeedEntry) {
 	}
 }
 
-// initCXOUserFeeds wires the user-feed registry into the visor
-// lifecycle. Runs after initStats so the logserver's CXOFeedsLister
-// hookup happens after lsAPI is available. The registry itself starts
-// empty — feeds are added at runtime via RPC.
+// initCXOUserFeeds wires the registry after initStats, when lsAPI exists. Feeds are added by
+// RPC.
 func initCXOUserFeeds(_ context.Context, v *Visor, log *logging.Logger) error {
 	v.initLock.RLock()
 	lsAPI := v.logServer.api

@@ -23,9 +23,8 @@ func TestRedactTopLevelSK(t *testing.T) {
 	require.True(t, json.Valid([]byte(out)), out)
 }
 
-// TestSetRuntimeConfig_SKRedactionRoundTrip verifies the secret key never leaves
-// the process via GetRuntimeConfig, that an edit round-tripped from that redacted
-// view preserves the real key on disk, and that editing the PK is rejected.
+// TestSetRuntimeConfig_SKRedactionRoundTrip checks that the SK is never returned, survives
+// an edit and that a changed PK is rejected.
 func TestSetRuntimeConfig_SKRedactionRoundTrip(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "skywire-config.json")

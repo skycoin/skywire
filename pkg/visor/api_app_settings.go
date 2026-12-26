@@ -1,20 +1,6 @@
 // Package visor pkg/visor/api_app_settings.go c3-vis-core
-//
-// The visor half of the live app-settings surface: a map of tuning knobs per
-// app, held on the proc manager and PULLED by the app on a tick it already
-// runs (pkg/app/appserver/app_settings.go explains why a pull and not a push).
-//
-// The knobs themselves are opaque here — name → int64, plus name → string for
-// the list ones, exactly as pkg/skysocks/skysettings encodes them. The visor
-// carries them; the app's own registry owns their meaning, their kinds and
-// their defaults, so a knob can be added to the client without touching this
-// file or the wire.
-//
-// What the visor DOES own is how long a knob lives. It outlives the app
-// process (the proc manager no longer clears the set on stop) and it outlives
-// the visor: every change is written to visorconfig.V1.AppSettings and
-// restored into the store at boot, the way routing.mux_fec is. An operator who
-// set a value gets to keep it until they reset it.
+// Live app tuning knobs, pulled by the app (see appserver/app_settings.go). The visor treats
+// them as opaque and persists them to the config across restarts.
 package visor
 
 import (
@@ -38,17 +24,8 @@ func (v *Visor) GetAppSettings(appName string) (visorapi.AppSettings, error) {
 	return visorapi.AppSettings{AppName: appName, Values: vals, Text: text, Version: version, Applied: applied}, nil
 }
 
-// SetAppSettings replaces the whole intended knob set for appName and returns
-// the state that results, so a caller sees the new version without a second
-// round-trip. Empty or nil maps are a full reset: a knob the maps do not name
-// goes back to the value the app compiled with.
-//
-// PERSISTED. The set is written to the visor config, so it survives both the
-// app stopping and the visor restarting — the two silent resets that made
-// every bench sweep re-apply itself. `proxy settings --reset` sends empty maps,
-// which clears the app here and drops its entry from the config; the version
-// counter still MOVES, so the running app learns of the reset on its next pull
-// rather than keeping what it already installed.
+// SetAppSettings replaces the whole knob set and persists it. Empty maps reset to compiled
+// defaults, and the version still moves so the app notices.
 func (v *Visor) SetAppSettings(appName string, vals map[string]int64, text map[string]string) (visorapi.AppSettings, error) {
 	if v.procM == nil {
 		return visorapi.AppSettings{}, ErrProcManagerNotAvailable
@@ -60,9 +37,8 @@ func (v *Visor) SetAppSettings(appName string, vals map[string]int64, text map[s
 	return visorapi.AppSettings{AppName: appName, Values: vals, Text: text, Version: version, Applied: applied}, nil
 }
 
-// persistAppSettings writes the whole per-app knob set to the config file. A
-// flush failure is logged, never returned: the value is already in force on the
-// running app, and refusing the call would be a lie about what happened.
+// persistAppSettings writes the knob sets to the config file. A flush failure is only
+// logged, since the values already apply to the running app.
 func (v *Visor) persistAppSettings() {
 	if v.conf == nil || v.procM == nil {
 		return
@@ -90,25 +66,15 @@ func (v *Visor) restoreAppSettings(procM appserver.ProcManager) {
 	}
 }
 
-// The app knobs that FREEZE an app's own tunnel set: pool.freeze stops the
-// pool moving at all, tunnel.freeze_active stops the promoter's discretionary
-// promote and park. They are named here as literals because pkg/visor does not
-// import the app's knob registry (pkg/skysocks/skysettings does, and it imports
-// this tree, not the other way round).
+// App knobs that freeze the tunnel set. They are literals because pkg/visor does not import
+// the knob registry in pkg/skysocks/skysettings.
 const (
 	appKnobPoolFreeze         = "pool.freeze"
 	appKnobTunnelFreezeActive = "tunnel.freeze_active"
 )
 
-// mirrorShapeHold mirrors an app's freeze knobs into the router's
-// mux.shape_hold for that app, so the shape converger holds still while the app
-// is holding its own tunnel set still (docs/design/mux-shape-axis.md I8).
-//
-// The router cannot read the app's knobs: they live in the app PROCESS, behind
-// a pull the visor answers but does not interpret. The visor is the one end
-// that sees both sets, so it is the one that can join them — one knob write per
-// `proxy settings` call and one per app at boot, no new RPC and nothing for the
-// app to remember to send.
+// mirrorShapeHold copies an app's freeze knobs into the router's mux.shape_hold, which the
+// router cannot read itself (docs/design/mux-shape-axis.md I8).
 func (v *Visor) mirrorShapeHold(appName string, vals map[string]int64) {
 	hold := vals[appKnobPoolFreeze] != 0 || vals[appKnobTunnelFreezeActive] != 0
 	raw := "false"

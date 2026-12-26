@@ -8,9 +8,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestUI2TabsB loads the apps, transports and routing tabs of a visor that
-// has none of the subsystems running: each page renders, with the error in
-// the page rather than a broken response.
+// TestUI2TabsB checks that the apps, transports and routing tabs render the error in the
+// page when no subsystem runs.
 func TestUI2TabsB(t *testing.T) {
 	srv, _, pk := newUI2Server(t, true)
 	base := srv.URL + "/visors/" + pk.Hex()

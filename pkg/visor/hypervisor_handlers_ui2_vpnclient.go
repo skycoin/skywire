@@ -19,9 +19,7 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/ui2"
 )
 
-// The VPN client pages (ui2/vpnclient.templ), the port of the Angular /vpn
-// routes. They read the visor summary and the client's connections, and
-// change the app through putApp, as vpn-client.service.ts does.
+// The VPN client pages (ui2/vpnclient.templ), which change the app through putApp.
 
 func (hv *Hypervisor) ui2VPNClientRoutes(r *httputil.Router) {
 	r.Get("/vpn/{pk}", hv.ui2VPNClientAlias)
@@ -50,9 +48,8 @@ func (hv *Hypervisor) ui2VPNClientRoutes(r *httputil.Router) {
 // ui2VPNIPURL answers with the caller's public IP and country.
 var ui2VPNIPURL = "https://ip.skycoin.com/"
 
-// ui2VPNIP looks up the current IP from the hypervisor, as getIpData does
-// from the browser. ip.skycoin.com sends no CORS header, so a browser
-// cannot read it from a hypervisor page.
+// ui2VPNIP looks up the current IP server-side, because ip.skycoin.com sends no CORS
+// header.
 func (hv *Hypervisor) ui2VPNIP(w http.ResponseWriter, r *http.Request) {
 	unknown := hv.ui2T(r, "common.unknown")
 	ip, country, failed := unknown, unknown, true
@@ -178,11 +175,8 @@ func ui2VPNRouteOption(v string) int {
 	return min(n, ui2.VPNRouteOptionMax)
 }
 
-// ui2VPNConnect connects to a server, as processServerChange: it sets the
-// server and the route options, restarting a running client or starting a
-// stopped one. start is the status page's start button, which keeps the
-// selected server and redraws the status. Otherwise the server is srv and
-// the page moves to the status.
+// ui2VPNConnect sets the server and route options and restarts or starts the client. With
+// start it keeps the selected server and redraws the status.
 func (hv *Hypervisor) ui2VPNConnect(start bool) http.HandlerFunc {
 	return hv.withCtx(hv.ui2VisorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
 		pk := r.PathValue("pk")
@@ -345,9 +339,8 @@ func ui2VPNServerEdit(s *ui2.VPNSaved, srv string, r *http.Request) string {
 	return "vpn.server-options.edit-value.changes-made-confirmation"
 }
 
-// ui2VPNServerChange applies f, then redraws the options panel and, when
-// it was opened from a list, the list. Blocking the server the client is
-// connected to stops the client, as VpnHelpers.makeBlocked does.
+// ui2VPNServerChange applies f and redraws the options and list. Blocking the connected
+// server stops the client.
 func (hv *Hypervisor) ui2VPNServerChange(f ui2VPNServerEditFunc) http.HandlerFunc {
 	return hv.withCtx(hv.ui2VisorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
 		var srv cipher.PubKey
@@ -400,9 +393,8 @@ func (hv *Hypervisor) ui2VPNSettings() http.HandlerFunc {
 	})
 }
 
-// ui2VPNSettingSet changes one row of the settings page, as
-// vpn-settings.component.ts: killswitch and DNS are app settings, minimum
-// hops the visor's, IP lookup and data units the saved settings.
+// ui2VPNSettingSet changes one settings row. Killswitch and DNS are app settings, minimum
+// hops is the visor's, the rest are saved settings.
 func (hv *Hypervisor) ui2VPNSettingSet() http.HandlerFunc {
 	return hv.withCtx(hv.ui2VisorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
 		pk, on := r.PathValue("pk"), r.FormValue("on") == "true"
@@ -452,9 +444,8 @@ func ui2ErrString(err error) string {
 	return err.Error()
 }
 
-// ui2VPNImport merges the saved servers and settings the Angular UI kept in
-// this browser's localStorage, which ui2.js posts once per change. A page
-// that gained anything reloads.
+// ui2VPNImport merges the Angular UI's localStorage servers and settings, which ui2.js
+// posts once per change.
 func (hv *Hypervisor) ui2VPNImport() http.HandlerFunc {
 	return hv.withCtx(hv.ui2VisorCtx, func(w http.ResponseWriter, r *http.Request, _ *httpCtx) {
 		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)

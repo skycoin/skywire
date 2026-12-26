@@ -13,9 +13,8 @@ import (
 // without an entry keeps full access as the host's user.
 type KeyAccess struct {
 	PK cipher.PubKey
-	// Root, when set, is the only folder the key may use: its file mount sees
-	// this folder as /, and its shell and exec are refused, because a shell
-	// can leave any folder.
+	// Root, if set, is the only folder the key may use. The file mount sees it as /, and shell
+	// and exec are refused because a shell can leave any folder.
 	Root string
 	// User, when set, is the account the key's shell, exec and file mount
 	// run as. Only a visor running as root can switch to another user.
@@ -60,9 +59,8 @@ func keyAccessEntryCheck(entry KeyAccess) error {
 	return nil
 }
 
-// KeyAccessSet replaces the per-key limits for every connection opened after
-// the call. An invalid entry is kept as a refusal of its key, and the first
-// such problem is returned.
+// KeyAccessSet replaces per-key limits for connections opened afterward. An invalid entry
+// refuses its key, and the first such problem is returned.
 func (h *Host) KeyAccessSet(entries []KeyAccess) error {
 	var problem error
 	byPK := make(map[cipher.PubKey]KeyAccess, len(entries))
@@ -103,9 +101,8 @@ func (h *Host) keyAccessShellRefusal(pk cipher.PubKey) error {
 	return nil
 }
 
-// keyRunAs returns the account pk's processes run as: nil for the visor's
-// own user, or an error that refuses pk. requested is the user the client
-// asked for, or "" for the key's default.
+// keyRunAs returns the account for pk's processes, nil meaning the visor's own user, or an
+// error that refuses pk. requested "" means the key's default.
 func (h *Host) keyRunAs(pk cipher.PubKey, requested string) (*runAs, error) {
 	entry, found := h.keyAccessOf(pk)
 	if found && entry.refused {

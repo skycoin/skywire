@@ -1,10 +1,6 @@
 // Package visor pkg/visor/reach_card.go c3-vis-core
-//
-// Reach cards: a visor tells peers itself how to dial it. It serves the
-// records the address resolver holds for it, signed, on GET /reach over dmsg
-// and skynet, and a dialer asks the peer for its card before it asks the
-// resolver. The resolver is left telling a visor what to put in its card, and
-// answering for peers that do not serve one.
+// Reach cards are signed AR records a visor serves on GET /reach over dmsg and skynet.
+// Dialers ask the peer before the address resolver.
 package visor
 
 import (
@@ -55,16 +51,14 @@ type reachCardEntry struct {
 	at      time.Time
 }
 
-// advertisesReach is the one lever for being dialable by strangers: a visor
-// that keeps out of the address resolver (ar_transport_limit < 0) serves no
-// card either.
+// advertisesReach reports whether strangers can dial us. With ar_transport_limit < 0 the
+// visor serves no card either.
 func (v *Visor) advertisesReach() bool {
 	return v.conf != nil && (v.conf.Transport == nil || v.conf.Transport.ARTransportLimit >= 0)
 }
 
-// hidesAddress reports whether the visor keeps its IP address from other visors:
-// it stays out of the address resolver and opens no direct transports. It then
-// takes none either, and does not ask STUN servers for its address.
+// hidesAddress reports whether the visor hides its IP, so it stays out of AR, opens and
+// takes no direct transports and asks no STUN server.
 func (v *Visor) hidesAddress() bool {
 	return !v.advertisesReach() && v.conf != nil && v.conf.Transport.NoDirectTransports
 }
@@ -111,13 +105,8 @@ func (v *Visor) ReachCardBody() ([]byte, error) {
 	return body, nil
 }
 
-// resolveFast answers an address lookup from the peer's own reach card, then
-// from the resolver's bindings feed, before the resolver is asked.
-//
-// While few peers serve a card, waiting on a fetch before every first dial
-// would slow dials the feed answers at once. So a held card answers first;
-// else the feed answers and the card is fetched in the background for the
-// next dial; else the dial waits on the card before the resolver is asked.
+// resolveFast answers from a held reach card, else the bindings feed while fetching the card
+// for next time, else waits for the card, before asking AR.
 func (v *Visor) resolveFast(ctx context.Context, tType string, pk cipher.PubKey) (addrresolver.VisorData, bool) {
 	if v.conf == nil || pk == v.conf.PK {
 		return v.arResolveFast(ctx, tType, pk)
@@ -245,9 +234,8 @@ func (v *Visor) reachCardStats() *visorapi.DiagReachCards {
 	}
 }
 
-// noteReachBind runs on every address resolver bind. When a type's bound
-// addresses change, as on a move to another network, the visor's own records
-// and card are dropped, so the next card is rebuilt from the resolver's view.
+// noteReachBind runs on every AR bind. Changed addresses drop our records and card so it is
+// rebuilt from the resolver's view.
 func (v *Visor) noteReachBind(netType string, payload addrresolver.LocalAddresses) {
 	b, err := json.Marshal(payload)
 	if err != nil {

@@ -1,15 +1,6 @@
 // Package visorconfig pkg/visor/visorconfig/hypervisorconfig_native.go c3-vis-core
-//
-// Native (non-WASM) implementations for HypervisorConfig methods
-// that touch disk or pull net/http / encoding/json. Kept off the
-// js/wasm build graph so the install-page WASM (genvisor +
-// autoconfigcmd) stays small and TinyGo-compatible.
-//
-//   - CookieConfig.SameSite returns http.SameSite (net/http).
-//   - HypervisorConfig.Parse reads a config file from disk and
-//     decodes via encoding/json — useless in a browser, harmful
-//     for the WASM dep graph because encoding/json pulls reflect
-//     runtime helpers that TinyGo's stdlib lacks.
+// Non-wasm HypervisorConfig methods that touch disk or use net/http or encoding/json, kept
+// off js/wasm to stay small and TinyGo compatible.
 package visorconfig
 
 import (
@@ -27,13 +18,8 @@ func (c *CookieConfig) SameSite() http.SameSite {
 	return http.SameSiteLaxMode
 }
 
-// Parse parses the file at path and decodes its JSON into c.
-//
-// Tagged !js because it pulls encoding/json (and via that, the
-// reflect runtime helpers TinyGo's stdlib doesn't provide). Browsers
-// don't have filesystem access anyway, so the method has no use
-// under js/wasm — callers in that context should construct
-// HypervisorConfig in memory.
+// Parse parses the file at path into c. It is !js because encoding/json needs reflect
+// helpers TinyGo lacks.
 func (c *HypervisorConfig) Parse(path string) error {
 	var err error
 	if path, err = filepath.Abs(path); err != nil {

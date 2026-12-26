@@ -1,11 +1,6 @@
 // Package visor pkg/visor/dmsg_async.go c3-vis-core
-//
-// dmsg-async on the visor (docs/design/dmsg-async.md). As an inbox host the
-// visor holds messages for keys it accepts: its own, the visors it manages as
-// a hypervisor, and the configured extras. As a recipient it registers with
-// its inbox hosts (its hypervisors unless configured), publishes its record
-// to dmsg discovery, and fetches what waits for the ports it has handlers
-// for. As a sender it deposits for a key that cannot be reached.
+// dmsg-async (docs/design/dmsg-async.md), where the visor holds messages as inbox host,
+// registers and fetches as recipient and deposits as sender.
 package visor
 
 import (
@@ -304,9 +299,8 @@ func (v *Visor) asyncInboxLoop(ctx context.Context, log *logging.Logger) {
 	}
 }
 
-// asyncPolicy is the inbox policy: the configured senders, narrowed on the
-// mail port to the mailbox's whitelist. While the mailbox cannot be asked
-// it keeps the registered policy.
+// asyncPolicy is the configured senders, narrowed on the mail port to the mailbox whitelist
+// when it can be asked.
 func (v *Visor) asyncPolicy() dmsgasync.Policy {
 	a := &v.async
 	a.mu.Lock()
@@ -378,9 +372,8 @@ func (v *Visor) asyncCycle(ctx context.Context, log *logging.Logger, force bool)
 	v.asyncFetch(ctx, log)
 }
 
-// asyncRegister registers with every candidate host under a record naming
-// them all, then re-signs the record with only the hosts that accepted and
-// registers that with them, so senders are never sent to a host that refuses.
+// asyncRegister registers with every candidate, then re-signs with only those that accepted,
+// so senders never reach a refusing host.
 func (v *Visor) asyncRegister(ctx context.Context, log *logging.Logger, now time.Time) {
 	a := &v.async
 	a.mu.Lock()

@@ -1,19 +1,6 @@
 // Package visor pkg/visor/init_coinnode.go c3-vis-core
-//
-// Brings up fibercoin node discovery (servicedisc.ServiceTypeCoin). For each
-// v.conf.CoinNodes entry the visor:
-//
-//  1. reverse-proxies the node's local HTTP API over dmsg on the configured
-//     DmsgPort (reusing the forwarded-ports infra), so a remote thin-client
-//     wallet — including the browser wasm visor over its HTTP-over-dmsg shim —
-//     can reach the node's API through the mesh; and
-//  2. on the SD heartbeat interval, probes the node's /api/v1/health, builds a
-//     DETECTED CoinInfo (never operator-claimed), and registers a type=coin SD
-//     entry ONLY while the node answers — deregistering when it goes away, so
-//     the advertisement is always truthful (no dead entries).
-//
-// The node itself runs INDEPENDENTLY of the visor (systemd/terminal); the visor
-// never starts or stops it. See docs and project_skycoin_wallet_over_dmsg.
+// Fibercoin node discovery: proxy each node's API over dmsg and register type=coin in SD
+// only while it is healthy. The visor never starts or stops the node.
 package visor
 
 import (
@@ -35,9 +22,8 @@ import (
 // node can't stall the heartbeat loop.
 const coinHealthProbeTimeout = 10 * time.Second
 
-// coinHealth is the subset of the skycoin /api/v1/health response we read to
-// build a CoinInfo. Every field is generic across fibercoins (skycoin, mdl,
-// aviate, …) — they share the daemon codebase and this response shape.
+// coinHealth is the part of /api/v1/health used to build a CoinInfo. It is the same
+// across fibercoins.
 type coinHealth struct {
 	Coin             string `json:"coin"`
 	BlockchainPubkey string `json:"blockchain_pubkey"`
@@ -55,10 +41,8 @@ type coinHealth struct {
 	} `json:"blockchain"`
 }
 
-// parseCoinHealth maps a raw /api/v1/health JSON body to a CoinInfo. The coin
-// name prefers fiber.name (canonical) and falls back to the top-level "coin"
-// field. Returns an error on malformed JSON so a bad response never registers a
-// bogus entry.
+// parseCoinHealth maps a health body to CoinInfo, preferring fiber.name over "coin".
+// Malformed JSON errors so it never registers.
 func parseCoinHealth(body []byte) (*servicedisc.CoinInfo, error) {
 	var h coinHealth
 	if err := json.Unmarshal(body, &h); err != nil {
@@ -100,9 +84,8 @@ func probeCoinNode(ctx context.Context, client *http.Client, localAddr string) (
 	return parseCoinHealth(body)
 }
 
-// initCoinNodes wires fibercoin node discovery. Best-effort: no configured
-// nodes, or no dmsg client, is a no-op. Each node gets a dmsg forward and a
-// health-gated SD registrar loop.
+// initCoinNodes gives each configured node a dmsg forward and a health-gated SD
+// registrar. Without nodes or a dmsg client it does nothing.
 func initCoinNodes(_ context.Context, v *Visor, log *logging.Logger) error {
 	if v.conf == nil || len(v.conf.CoinNodes) == 0 {
 		return nil
@@ -136,19 +119,8 @@ func initCoinNodes(_ context.Context, v *Visor, log *logging.Logger) error {
 			continue
 		}
 
-		// (1) Expose the node's local API over dmsg on DmsgPort. ProxyAddr fronts
-		// the external local endpoint; LocalPort 0 means "use ProxyAddr".
-		//
-		// InjectPK makes this an HTTP reverse-proxy (not a raw byte splice) so
-		// the visor REWRITES the Host header to the backend (ProxyAddr) — with
-		// PreserveHost left false. Fibercoin daemons run a DNS-rebinding
-		// host-whitelist header-check on their HTTP API: a raw splice forwards
-		// the caller's Host (the visor PK address), which isn't whitelisted, so
-		// the daemon answers 403 "Invalid Host". Rewriting Host to the loopback
-		// backend passes the daemon's built-in localhost exemption, so a mesh
-		// caller reaches the API without the operator having to weaken the
-		// daemon's local header-check. The stamped X-Skywire-Remote-PK header is
-		// a harmless bonus the node may use for caller attribution.
+		// InjectPK makes this an HTTP proxy that rewrites Host. The daemon answers 403 to a
+		// non-whitelisted Host, such as the visor PK.
 		fp := visorapi.ForwardedPort{
 			Port:      int(node.DmsgPort),
 			ProxyAddr: node.LocalAddr,
@@ -193,11 +165,8 @@ func newInfoMasterLogger() *logging.MasterLogger {
 	return ml
 }
 
-// runCoinRegistrar probes the node's /health on the SD heartbeat interval and
-// keeps the type=coin entry registered only while the node answers. It probes
-// once immediately, then on each tick. On a failed probe it deregisters (the
-// node is down / the advertisement would be dead). CoinInfo is refreshed every
-// successful probe so volatile fields (HeadSeq) stay current.
+// runCoinRegistrar probes health on the SD heartbeat interval and keeps the entry
+// registered only while the node answers.
 func runCoinRegistrar(ctx context.Context, log logging.FieldLogger, sd *servicedisc.HTTPClient, localHTTP *http.Client, node visorconfig.CoinNodeConfig) {
 	ticker := time.NewTicker(skyenv.ServiceDiscUpdateInterval)
 	defer ticker.Stop()
@@ -234,9 +203,7 @@ func runCoinRegistrar(ctx context.Context, log logging.FieldLogger, sd *serviced
 		select {
 		case <-ctx.Done():
 			if registered {
-				// ctx is already canceled here (shutdown), so derive a live,
-				// non-cancelable context from it for the final deregister —
-				// keeps values, drops the cancellation, no bare Background.
+				// ctx is canceled at shutdown, so derive a live one for the final deregister.
 				dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), coinHealthProbeTimeout)
 				_ = sd.DeleteEntry(dctx) //nolint:errcheck
 				cancel()

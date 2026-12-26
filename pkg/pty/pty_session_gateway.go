@@ -1,17 +1,6 @@
 // Package pty pkg/pty/pty_session_gateway.go c3-vis-pty
-//
-// sessionPtyGateway is the persistent-session variant of LocalPtyGateway. The
-// classic gateway owns a *Pty directly and the host kills it when the serving
-// connection ends; this gateway instead drives a registry-tracked *ptySession
-// whose single pump keeps the shell alive across a dropped stream. On Start it
-// creates and registers a session; on connection teardown the host calls
-// detach() (not Stop), leaving the shell running for a later reattach until the
-// GC reaps it.
-//
-// The wire protocol is identical to LocalPtyGateway — same RPC method set — so
-// an unmodified client works unchanged; it simply can't reattach yet (it never
-// learns the session id). The id-return + Attach RPC that enables reconnect is
-// a later phase; this gateway is the host-side seam it plugs into.
+// sessionPtyGateway is LocalPtyGateway for persistent sessions, with the same RPC methods.
+// The host calls detach on teardown, not Stop, so the shell survives.
 package pty
 
 import (
@@ -33,26 +22,21 @@ type sessionPtyGateway struct {
 	rdr  *sessionReader
 }
 
-// newSessionPtyGateway returns a session-backed gateway. owner is the
-// authenticated remote PK (zero for the local CLI socket); it stamps the
-// session for future owner-scoped reattach authorization.
+// newSessionPtyGateway returns a session gateway. owner is the authenticated remote PK (zero
+// for the local CLI socket) used to authorize reattach.
 func newSessionPtyGateway(h *Host, owner cipher.PubKey) *sessionPtyGateway {
 	return &sessionPtyGateway{h: h, owner: owner}
 }
 
-// Start spawns the shell, wraps it in a persistent session, registers it, and
-// attaches this gateway as the first follower. Legacy clients use this and
-// never learn the session id, so they can't reattach — but the shell still
-// survives a stream drop until the GC reaps it.
+// Start spawns and registers a session. Legacy clients never learn the id, so they cannot
+// reattach, but the shell survives a drop until the GC reaps it.
 func (g *sessionPtyGateway) Start(req *CommandReq, _ *struct{}) error {
 	_, err := g.start(req)
 	return err
 }
 
-// StartSession is Start that also returns the new session id, so a
-// persistence-aware client can stash it and Attach after a reconnect. Hosts
-// without persistence don't expose this method; the client falls back to Start
-// on an rpc "method not found".
+// StartSession is Start that also returns the session id for a later Attach. Hosts without
+// persistence do not expose it.
 func (g *sessionPtyGateway) StartSession(req *CommandReq, sid *string) error {
 	id, err := g.start(req)
 	if err != nil {
@@ -82,11 +66,8 @@ func (g *sessionPtyGateway) start(req *CommandReq) (string, error) {
 	return sess.id, nil
 }
 
-// Attach rebinds this (fresh) gateway to an already-running session by id,
-// replaying the buffered output produced while detached. Used by a reconnecting
-// client after its stream dropped. Fails if the gateway already Started, if no
-// such session exists (reaped / wrong id), or if the session belongs to a
-// different owner — so one peer can't hijack another's shell.
+// Attach binds a fresh gateway to a running session and replays its output. It refuses
+// another owner's session so one peer cannot hijack a shell.
 func (g *sessionPtyGateway) Attach(sid *string, _ *struct{}) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -105,9 +86,8 @@ func (g *sessionPtyGateway) Attach(sid *string, _ *struct{}) error {
 	return nil
 }
 
-// Read returns output from the session at this follower's offset, blocking
-// until output is available or the session closes. It must not hold g.mu while
-// blocking, or it would stall concurrent Write/Stop RPCs.
+// Read returns session output, blocking until some is available. It must not hold g.mu while
+// blocking, or Write and Stop would stall.
 func (g *sessionPtyGateway) Read(reqN *int, respB *[]byte) error {
 	g.mu.Lock()
 	rdr := g.rdr
@@ -152,9 +132,7 @@ func (g *sessionPtyGateway) SetPtySize(size *WinSize, _ *struct{}) error {
 	return sess.setSize(size)
 }
 
-// Stop kills the shell, removes the session from the registry, and detaches
-// this follower. Unlike a stream teardown (detach), Stop is an explicit
-// end-of-session — the shell does not survive.
+// Stop kills the shell and removes the session, unlike detach.
 func (g *sessionPtyGateway) Stop(_, _ *struct{}) error {
 	g.mu.Lock()
 	sess, rdr := g.sess, g.rdr
@@ -172,17 +150,13 @@ func (g *sessionPtyGateway) Stop(_, _ *struct{}) error {
 // Ping is the no-op keepalive round-trip (see LocalPtyGateway.Ping).
 func (g *sessionPtyGateway) Ping(_, _ *struct{}) error { return nil }
 
-// Exec is the one-shot non-interactive path. It is independent of the
-// persistent session (it spawns its own os/exec.Cmd and never touches the
-// session's pty), so it delegates to the stateless LocalPtyGateway impl.
+// Exec is independent of the persistent session, so it uses the stateless LocalPtyGateway.
 func (g *sessionPtyGateway) Exec(req *CommandExecReq, resp *CommandExecResult) error {
 	return (&LocalPtyGateway{runAs: g.runAs}).Exec(req, resp)
 }
 
-// detach releases this gateway's follower without killing the shell. The host
-// calls it when the serving connection ends, so a dropped stream leaves the
-// session running in the registry for a later reattach (the GC reaps it if no
-// reconnect arrives within the TTL).
+// detach releases the follower without killing the shell, leaving the session for reattach
+// until the GC reaps it.
 func (g *sessionPtyGateway) detach() {
 	g.mu.Lock()
 	rdr := g.rdr

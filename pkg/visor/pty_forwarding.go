@@ -10,12 +10,8 @@ import (
 	"github.com/skycoin/skywire/pkg/pty"
 )
 
-// servePtyOverForwarding offers the pty host, sftp included, on the skynet
-// forwarding server at port, so a peer with a direct transport reaches it
-// without a route or a dmsg server (the visor bridge's dialDmsgOverSkynet).
-// Only direct streams are served: the transport between the two visors
-// encrypts them end to end, while a relay splices a stream's bytes in the
-// clear between its two legs, and this is a shell.
+// servePtyOverForwarding offers the pty host and sftp on skynet at port. Only direct streams
+// are served, since a relay sees the bytes in clear and this is a shell.
 func servePtyOverForwarding(ctx context.Context, v *Visor, host *pty.Host, port uint16) {
 	lis := newConnListener()
 	v.services.RegisterHidden(port, "pty", func(conn net.Conn) {

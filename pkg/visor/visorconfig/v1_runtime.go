@@ -1,17 +1,6 @@
 // Package visorconfig pkg/visor/visorconfig/v1_runtime.go c3-vis-core
-//
-// Non-WASM half of V1's mutator surface. Every method here takes a
-// *launcher.AppLauncher (the running app launcher whose ResetConfig
-// gets called after each mutation), which would drag in
-// pkg/app/launcher's operational deps (process management, bbolt
-// app-state store, james-barrow/golang-ipc) — none of which compile
-// under GOOS=js.
-//
-// This file is build-tag-gated to !js so v1.go (the type
-// definitions + pure mutators that callers compose into a V1) can
-// compile under WASM for in-browser config-generation tooling (the
-// apt-repo install page). The visor binary builds native and
-// includes both files; the WASM build sees only v1.go.
+// The V1 mutators that take a launcher, kept off js (!js) because pkg/app/launcher does not
+// compile there.
 
 package visorconfig
 
@@ -26,10 +15,7 @@ import (
 	"github.com/skycoin/skywire/pkg/routing"
 )
 
-// UpdateAppAutostart modifies a single app's autostart value within the config and also the given
-//
-// The updated config gets flushed to file if there are any changes.
-// func (v1 *V1) UpdateAppAutostart(appName string, autoStart bool) error {
+// UpdateAppAutostart sets an app's autostart and flushes the config if changed.
 func (v1 *V1) UpdateAppAutostart(launch *launcher.AppLauncher, appName string, autoStart bool) error {
 	v1.mu.Lock()
 	defer v1.mu.Unlock()
@@ -51,9 +37,7 @@ func (v1 *V1) UpdateAppAutostart(launch *launcher.AppLauncher, appName string, a
 	return v1.flush(v1)
 }
 
-// UpdateAppArg updates the cli flag of the specified app config and also within the
-// The updated config gets flushed to file if there are any changes.
-// func (v1 *V1) UpdateAppArg(appName, argName string, value interface{}) error {
+// UpdateAppArg updates an app's CLI flag and flushes the config if changed.
 func (v1 *V1) UpdateAppArg(launch *launcher.AppLauncher, appName, argName string, value any) error {
 	v1.mu.Lock()
 	defer v1.mu.Unlock()
@@ -82,9 +66,7 @@ func (v1 *V1) UpdateAppArg(launch *launcher.AppLauncher, appName, argName string
 	return v1.flush(v1)
 }
 
-// UpdateAppArgBatch updates the cli flag of the specified app config and also within the
-// The updated config gets flushed to file if there are any changes.
-// func (v1 *V1) UpdateAppArg(appName, argName string, value interface{}) error {
+// UpdateAppArgBatch updates several CLI flags of an app and flushes the config if changed.
 func (v1 *V1) UpdateAppArgBatch(launch *launcher.AppLauncher, appName string, args map[string]any) error {
 	v1.mu.Lock()
 	defer v1.mu.Unlock()
@@ -107,10 +89,8 @@ func (v1 *V1) UpdateAppArgBatch(launch *launcher.AppLauncher, appName string, ar
 	return v1.flush(v1)
 }
 
-// UpdateAppEnv sets, replaces, or deletes a KEY=value entry on the
-// named app's Env list. An empty value deletes the entry. The
-// updated config gets flushed to file if anything changed and the
-// launcher is reset so the new env takes effect on the next start.
+// UpdateAppEnv sets or deletes (empty value) a KEY=value in an app's Env, flushing and
+// resetting the launcher so it applies at the next start.
 func (v1 *V1) UpdateAppEnv(launch *launcher.AppLauncher, appName, key, value string) error {
 	v1.mu.Lock()
 	defer v1.mu.Unlock()
@@ -133,9 +113,8 @@ func (v1 *V1) UpdateAppEnv(launch *launcher.AppLauncher, appName, key, value str
 	return v1.flush(v1)
 }
 
-// UpdateAppEnvBatch is the multi-key counterpart to UpdateAppEnv.
-// One config flush + one launcher reset for the whole batch. An
-// empty map value deletes that key.
+// UpdateAppEnvBatch is UpdateAppEnv for many keys, with one flush and launcher reset. An
+// empty value deletes its key.
 func (v1 *V1) UpdateAppEnvBatch(launch *launcher.AppLauncher, appName string, env map[string]string) error {
 	v1.mu.Lock()
 	defer v1.mu.Unlock()
@@ -162,10 +141,8 @@ func (v1 *V1) UpdateAppEnvBatch(launch *launcher.AppLauncher, appName string, en
 	return v1.flush(v1)
 }
 
-// updateEnvEntry mutates conf.Apps[i].Env in place: replaces the
-// entry whose KEY= prefix matches `key`, deletes it if value is
-// empty, or appends a new KEY=value entry. Returns true iff the
-// app's Env actually changed (so the caller knows whether to flush).
+// updateEnvEntry replaces, deletes (empty value) or appends a KEY=value in an app's Env. It
+// returns true if Env changed, so the caller knows to flush.
 func updateEnvEntry(conf *Launcher, appName, key, value string) bool {
 	prefix := key + "="
 	desired := key + "=" + value
@@ -260,10 +237,8 @@ func (v1 *V1) AddAppConfig(launch *launcher.AppLauncher, appName, binaryName str
 	v1.mu.Lock()
 	defer v1.mu.Unlock()
 
-	// The binary is exec'd as filepath.Join(bin_path, binary) at
-	// launch, so a name that escapes bin_path is arbitrary code
-	// execution for anyone who can call the app-add APIs. Security
-	// review of mobile 0.0.16, finding 2.
+	// The binary is exec'd from bin_path, so a name escaping it would be arbitrary code
+	// execution through the app-add APIs.
 	if !launcher.ValidBinaryName(binaryName) {
 		return fmt.Errorf("invalid app binary name %q: must be a relative path inside bin_path without \"..\"", binaryName)
 	}
@@ -297,10 +272,8 @@ func (v1 *V1) AddAppConfig(launch *launcher.AppLauncher, appName, binaryName str
 	return v1.flush(v1)
 }
 
-// UpdateAppArgsFull replaces the entire Args slice on the named app.
-// Used by the universal app-settings panel where the operator edits
-// the args as a shell-string and we parse + replace; per-flag
-// UpdateAppArg is for targeted CLI surface, not whole-form save.
+// UpdateAppArgsFull replaces an app's whole Args, for the app-settings panel's shell-string
+// editing.
 func (v1 *V1) UpdateAppArgsFull(launch *launcher.AppLauncher, appName string, args []string) error {
 	v1.mu.Lock()
 	defer v1.mu.Unlock()
@@ -322,11 +295,8 @@ func (v1 *V1) UpdateAppArgsFull(launch *launcher.AppLauncher, appName string, ar
 	return fmt.Errorf("app %q not found in launcher config", appName)
 }
 
-// UpdateAppEnvFull replaces the entire Env slice on the named app.
-// Counterpart to UpdateAppArgsFull for the env list. Per-key
-// UpdateAppEnv is still available for targeted mutation; this
-// method is for whole-form save where deletion of keys not in the
-// new list is the intended semantics.
+// UpdateAppEnvFull replaces an app's whole Env, so keys missing from the new list are
+// deleted.
 func (v1 *V1) UpdateAppEnvFull(launch *launcher.AppLauncher, appName string, env []string) error {
 	v1.mu.Lock()
 	defer v1.mu.Unlock()
@@ -348,9 +318,8 @@ func (v1 *V1) UpdateAppEnvFull(launch *launcher.AppLauncher, appName string, env
 	return fmt.Errorf("app %q not found in launcher config", appName)
 }
 
-// UpdateAppLauncherMode persists the launcher-mode preference for
-// an app entry. Empty string clears the override (visor default).
-// Validated values: "", "internal", "external".
+// UpdateAppLauncherMode persists an app's launcher mode, "" (visor default), "internal" or
+// "external".
 func (v1 *V1) UpdateAppLauncherMode(launch *launcher.AppLauncher, appName, mode string) error {
 	switch mode {
 	case "", "internal", "external":
@@ -377,11 +346,8 @@ func (v1 *V1) UpdateAppLauncherMode(launch *launcher.AppLauncher, appName, mode 
 	return fmt.Errorf("app %q not found in launcher config", appName)
 }
 
-// DeleteAppConfig removes an app entry from the launcher config and
-// flushes the change. The caller is responsible for stopping the
-// running proc (if any) before calling this — V1 doesn't own the
-// procmanager. Returns an error if the named app isn't in the
-// config so accidental no-ops surface to the operator.
+// DeleteAppConfig removes an app and flushes, erroring if absent. The caller must stop a
+// running proc first.
 func (v1 *V1) DeleteAppConfig(launch *launcher.AppLauncher, appName string) error {
 	v1.mu.Lock()
 	defer v1.mu.Unlock()
@@ -408,9 +374,8 @@ func (v1 *V1) DeleteAppConfig(launch *launcher.AppLauncher, appName string) erro
 	return v1.flush(v1)
 }
 
-// updateStringArg updates the cli non-boolean flag of the specified app config and also within the
-// It removes argName from app args if value is an empty string.
-// The updated config gets flushed to file if there are any changes.
+// updateStringArg sets an app's non-boolean flag, removing it when value is empty, and
+// flushes if changed.
 func updateStringArg(conf *Launcher, appName, argName, value string) bool {
 	for i := range conf.Apps {
 		if conf.Apps[i].Name != appName {
@@ -422,10 +387,8 @@ func updateStringArg(conf *Launcher, appName, argName, value string) bool {
 	return false
 }
 
-// appArgsSet sets the string flag argName to value in args, where the flag
-// first appears, else at the end. Every other form of it goes, so a
-// "--srv=old" written elsewhere cannot sit beside the new value. An empty
-// value removes the flag.
+// appArgsSet sets argName where it first appears, else at the end, removing other forms of
+// it. An empty value removes the flag.
 func appArgsSet(args []string, argName, value string) []string {
 	name := strings.TrimLeft(argName, "-")
 	out := make([]string, 0, len(args))
@@ -483,16 +446,8 @@ func AppArgValue(args []string, name string) string {
 	return value
 }
 
-// updateBoolArg updates the cli boolean flag of the specified app config and also within the
-// All flag names and values are formatted as "-name=value" to allow arbitrary values with respect to different
-// possible default values.
-// The updated config gets flushed to file if there are any changes.
-// updateBoolArg sets or clears a boolean flag in the app's Args. A bool flag in
-// pflag is a bare "--flag" token (presence = true); a false value means the flag
-// must be ABSENT. The previous implementation stored "-flag=value" (single dash,
-// value-suffixed), which pflag parses as an unknown shorthand cluster and errors
-// on — making the launched app exit immediately on startup. This normalizes to a
-// proper double-dash bare flag and strips any prior (incl. malformed) form.
+// updateBoolArg sets a bare "--flag" or removes it when false, because pflag errors on the
+// single-dash "-flag=value" form and the app exits.
 func updateBoolArg(conf *Launcher, appName, argName string, value bool) bool {
 	name := strings.TrimLeft(argName, "-") // e.g. "reconnect"
 	flag := "--" + name
@@ -504,9 +459,8 @@ func updateBoolArg(conf *Launcher, appName, argName string, value bool) bool {
 		}
 		configChanged = true
 
-		// Strip every prior occurrence in any form: bare ("--reconnect" /
-		// "-reconnect" / "reconnect"), value-suffixed ("--reconnect=true"), or a
-		// "<flag> true/false" pair from older configs.
+		// Strip every prior form, bare, value-suffixed or a "<flag> true/false" pair from old
+		// configs.
 		out := conf.Apps[i].Args[:0]
 		for j := 0; j < len(conf.Apps[i].Args); j++ {
 			a := conf.Apps[i].Args[j]

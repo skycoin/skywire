@@ -1,12 +1,7 @@
 //go:build !(tinygo && darwin)
 
-// Package rpcgrpc — pkg/visor/rpcgrpc/systemstats_test.go: exercises the
-// gopsutil-backed SystemStatsCollector against the real host. These are
-// best-effort collectors — every sub-collector swallows its error in
-// Collect — so the assertions stay loose (the host may not expose
-// temperatures, per-partition disk usage, etc.). The value here is
-// coverage of the collection paths plus the second-call rate-calculation
-// branches (CPU/network deltas) that only fire once prior samples exist.
+// Runs SystemStatsCollector on the real host, with loose assertions since sub-collectors
+// swallow errors.
 package rpcgrpc
 
 import (

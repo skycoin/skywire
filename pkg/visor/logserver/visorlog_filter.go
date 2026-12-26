@@ -1,11 +1,6 @@
 // Package logserver pkg/visor/logserver/visorlog_filter.go c3-vis-core
-// filtering for the /visor.log endpoint.
-//
-// /visor.log is logrus-formatted text on disk; over dmsg/skynet the wire is
-// often the slowest hop, so filtering at the source — even at the cost of a
-// regex per line — typically beats shipping the whole file to a client that's
-// only going to grep it. The endpoint stays compatible when no query params
-// are set (caller still receives the raw file via http.ServeFile).
+// Server-side filtering for /visor.log, since the wire is often slower than a regex per line.
+// With no query params the raw file is served.
 package logserver
 
 import (
@@ -19,16 +14,11 @@ import (
 	"time"
 )
 
-// logLevelRE captures `LEVEL` and `[module]` from a line shaped like
-// `[2026-06-05T13:36:41Z] DEBUG [tp:abc]: Serving. …`. The level token
-// is one of the logrus levels we accept; module is anything that's not
-// a `]`. Lines that don't match are handled per the strict-filter rule
-// in streamFilteredVisorLog.
+// logLevelRE captures the level and [module] of a logrus line. Other lines follow the strict
+// filter rule in streamFilteredVisorLog.
 var logLevelRE = regexp.MustCompile(`^\[[^\]]+\]\s+(TRACE|DEBUG|INFO|WARN|WARNING|ERROR|FATAL|PANIC)\s+\[([^\]]+)\]`)
 
-// levelOrder is the canonical severity order used by --min-level. Higher
-// = more severe. WARN and WARNING are aliased to the same rank so logs
-// from libraries that emit either spell variant filter identically.
+// levelOrder ranks severity for --min-level. WARN and WARNING share a rank.
 var levelOrder = map[string]int{
 	"TRACE":   0,
 	"DEBUG":   1,
@@ -40,10 +30,8 @@ var levelOrder = map[string]int{
 	"PANIC":   6,
 }
 
-// streamFilteredVisorLog walks logFile line-by-line, applies the filters
-// declared in q, and writes matching lines to w.
-// Returns when the writer is closed, the limit is hit, the file ends
-// (unless ?follow=1), or the context fires.
+// streamFilteredVisorLog writes matching lines to w until the writer closes, the limit is
+// hit, the file ends (unless follow=1) or ctx fires.
 func streamFilteredVisorLog(w http.ResponseWriter, req *http.Request, logFile string, q map[string][]string) {
 	getOne := func(k string) string {
 		v := q[k]
@@ -142,10 +130,8 @@ func streamFilteredVisorLog(w http.ResponseWriter, req *http.Request, logFile st
 	}
 }
 
-// passesFilters returns true when line satisfies every active filter.
-// strictLevelMode drops lines that don't match the standard log shape
-// when a min-level filter is set (so a free-form library line can't
-// sneak past --min-level=error).
+// passesFilters reports whether line passes every active filter. strictLevelMode drops
+// non-standard lines when a min level is set.
 func passesFilters(line string, minRank int, minLevelSet bool, modRE, grepRE *regexp.Regexp, strictLevelMode bool) bool {
 	if grepRE != nil && !grepRE.MatchString(line) {
 		return false

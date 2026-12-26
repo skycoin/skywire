@@ -29,10 +29,8 @@ func walletReq(rest string) *http.Request {
 	return req
 }
 
-// TestWalletHandlerRouting covers the multicoin routing decisions added to the
-// native wallet handler (the /coin/<index> server-proxy model). The paths that
-// need a live visor/gateway (coin 0 node proxy, coin 1 electrum) aren't
-// exercised here — only the classification is.
+// TestWalletHandlerRouting covers only the multicoin path classification, not paths that
+// need a live visor.
 func TestWalletHandlerRouting(t *testing.T) {
 	hv := &Hypervisor{}
 	h := hv.walletHandler()
@@ -106,9 +104,8 @@ func TestWalletHandlerRouting(t *testing.T) {
 	})
 }
 
-// TestDashboardWalletCipher checks the cipher the built-in wallet pages
-// loads: Go's wasm loader, and the TinyGo skycoin-lite sent as embedded
-// (gzipped) to a browser that accepts that, inflated otherwise.
+// TestDashboardWalletCipher checks the wasm loader and that skycoin-lite is sent gzipped
+// only to browsers that accept it.
 func TestDashboardWalletCipher(t *testing.T) {
 	h := (&Hypervisor{}).walletCipherHandler()
 

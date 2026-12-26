@@ -13,10 +13,8 @@ func contains(pks []cipher.PubKey, pk cipher.PubKey) bool {
 	return slices.Contains(pks, pk)
 }
 
-// TestComposeFeedAllowlist_StatsIncludesTPDAndPeers verifies the composed
-// allowlist for a service-consumed feed is exactly the peer whitelist
-// (own PK + hypervisors + pty whitelist) plus the consuming service's PK
-// (the TPD, for the stats/tp-list feeds).
+// TestComposeFeedAllowlist_StatsIncludesTPDAndPeers checks that the list is the peer
+// whitelist plus the consumer PK.
 func TestComposeFeedAllowlist_StatsIncludesTPDAndPeers(t *testing.T) {
 	ownPK, _ := cipher.GenerateKeyPair()
 	hvPK, _ := cipher.GenerateKeyPair()
@@ -45,9 +43,8 @@ func TestComposeFeedAllowlist_StatsIncludesTPDAndPeers(t *testing.T) {
 	}
 }
 
-// TestComposeFeedAllowlist_ConsumerAlwaysIncluded verifies the consuming
-// service PK is included even when the peer whitelist has no non-zero
-// entries — so gating never locks the consumer out.
+// TestComposeFeedAllowlist_ConsumerAlwaysIncluded checks that the consumer is listed even
+// with an empty whitelist.
 func TestComposeFeedAllowlist_ConsumerAlwaysIncluded(t *testing.T) {
 	tpdPK, _ := cipher.GenerateKeyPair()
 
@@ -59,10 +56,8 @@ func TestComposeFeedAllowlist_ConsumerAlwaysIncluded(t *testing.T) {
 	}
 }
 
-// TestComposeFeedAllowlist_OpenWhenNothingKnown verifies the feed is left
-// OPEN (nil allowlist) when both the peer whitelist is empty AND the
-// consumer PK is unknown — rather than gated to an empty set that would
-// reject every subscriber.
+// TestComposeFeedAllowlist_OpenWhenNothingKnown checks that the feed is open (nil) with no
+// peers and no consumer.
 func TestComposeFeedAllowlist_OpenWhenNothingKnown(t *testing.T) {
 	v := &Visor{}
 	if allow := composeFeedAllowlist(v, cipher.PubKey{}, false); allow != nil {
@@ -70,9 +65,8 @@ func TestComposeFeedAllowlist_OpenWhenNothingKnown(t *testing.T) {
 	}
 }
 
-// TestComposeFeedAllowlist_PeersOnlyWhenConsumerUnknown verifies that when
-// the consumer PK is unknown but the peer whitelist is populated, the feed
-// is still gated to the peer whitelist (not left open).
+// TestComposeFeedAllowlist_PeersOnlyWhenConsumerUnknown checks that the feed stays gated to
+// the peers without a consumer PK.
 func TestComposeFeedAllowlist_PeersOnlyWhenConsumerUnknown(t *testing.T) {
 	ownPK, _ := cipher.GenerateKeyPair()
 	conf := &visorconfig.V1{Common: &visorconfig.Common{PK: ownPK}}

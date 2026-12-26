@@ -6,11 +6,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestRuntimeLogsNilLogstore is a regression guard: a runtime-log RPC that
-// arrives before the logstore is wired (the startup window, when the RPC has
-// bound but NewVisor's early wiring hasn't run in some construction path) must
-// return an empty result, NOT segfault the whole visor on a nil-pointer deref.
-// A `cli visor log` during startup previously took the process down this way.
+// TestRuntimeLogsNilLogstore checks that a log RPC before the logstore is wired returns
+// empty instead of panicking.
 func TestRuntimeLogsNilLogstore(t *testing.T) {
 	v := &Visor{} // logstore is nil
 

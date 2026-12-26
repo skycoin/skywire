@@ -8,9 +8,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestChatAvatarDataURL wants a stored avatar, a PNG or JPEG data URL, in
-// the img src. templ's URL check replaced it with about:invalid, so a saved
-// picture showed only the initials.
+// TestChatAvatarDataURL wants a stored avatar data URL in the img src. templ's URL check
+// would replace it with about:invalid.
 func TestChatAvatarDataURL(t *testing.T) {
 	for _, img := range []string{"data:image/png;base64,iVBORw0KGgo=", "data:image/jpeg;base64,/9j/4AAQ"} {
 		var out strings.Builder

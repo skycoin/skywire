@@ -8,10 +8,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestWalletDefaultsPreserveExistingBehavior pins the opt-OUT contract: a
-// config written before the wallet block existed (Wallet == nil) must still
-// serve the wallet, with browser custody. If this flips, every deployed config
-// silently loses its wallet on upgrade.
+// TestWalletDefaultsPreserveExistingBehavior checks that a nil Wallet still serves with
+// browser custody, or deployed configs lose the wallet.
 func TestWalletDefaultsPreserveExistingBehavior(t *testing.T) {
 	v := &V1{}
 	require.True(t, v.WalletServe(), "nil Wallet block must still serve the wallet")
@@ -28,11 +26,8 @@ func TestWalletServeOptOut(t *testing.T) {
 	require.True(t, v.WalletServe())
 }
 
-// TestWalletCustodyClamp covers the capability gate. On a build with a
-// filesystem, disk is honored; on a browser build it must clamp to browser
-// rather than offering a mode that cannot work. Asserting against the same
-// constant the production code uses keeps this meaningful under both builds
-// instead of only the one CI happens to run.
+// TestWalletCustodyClamp checks disk is honored with a filesystem and clamped to browser
+// otherwise, using the production constant so both builds work.
 func TestWalletCustodyClamp(t *testing.T) {
 	v := &V1{Wallet: &WalletConfig{Serve: true, Custody: WalletCustodyDisk, Dir: "/tmp/w"}}
 
@@ -73,9 +68,8 @@ func TestWalletCustodyOptionsMatchCapability(t *testing.T) {
 	}
 }
 
-// The block must survive the v1JSON compat mirror — that mirror is hand-kept in
-// sync with V1, so a field added to one and not the other is silently dropped
-// on every config read/write cycle.
+// The block must survive the hand-kept v1JSON mirror, or it is silently dropped on every
+// read/write.
 func TestWalletSurvivesCompatRoundTrip(t *testing.T) {
 	in := &V1{Wallet: &WalletConfig{
 		Serve:   true,

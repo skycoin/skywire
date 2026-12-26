@@ -14,9 +14,8 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
 
-// TestSkynetPeerAddrPassesPtyGate checks that a request arriving on a direct
-// skynet stream carries its caller's PK to the logserver's /pty gate. The
-// loopback address the stream used to report was refused for every caller.
+// TestSkynetPeerAddrPassesPtyGate checks that a direct skynet stream carries its caller's PK
+// to the logserver's /pty gate.
 func TestSkynetPeerAddrPassesPtyGate(t *testing.T) {
 	hv, _ := cipher.GenerateKeyPair()
 	other, _ := cipher.GenerateKeyPair()

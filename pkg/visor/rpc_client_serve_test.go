@@ -92,10 +92,8 @@ func TestWaitForRedial(t *testing.T) {
 	}
 }
 
-// TestServeRPCClientRedialsPastHungCall is the hypervisor link that stayed
-// down for 41 hours. gobrpc's ServeConn waits for every call in flight before
-// it returns, so a call that never returned kept the visor from redialing
-// after the hypervisor had dropped the conn.
+// TestServeRPCClientRedialsPastHungCall checks that a call that never returns does not stop
+// the redial after the hypervisor drops the conn.
 func TestServeRPCClientRedialsPastHungCall(t *testing.T) {
 	release := make(chan struct{})
 	defer close(release)
@@ -136,9 +134,8 @@ func TestServeRPCClientRedialsPastHungCall(t *testing.T) {
 	}
 }
 
-// A hypervisor that restarts leaves discovery for a moment. One the visor was
-// serving minutes ago keeps the short pause, so it is back within seconds of
-// the hypervisor publishing again. One never served still backs off to a minute.
+// A recently served hypervisor keeps the short pause after a restart. One never served still
+// backs off to a minute.
 func TestHypervisorRedialWaitAfterRestart(t *testing.T) {
 	absentErr := fmt.Errorf("dial: %w", dmsgdisc.ErrKeyNotFound)
 

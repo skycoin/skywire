@@ -8,11 +8,8 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
 
-// hypervisorIngestClient: on the mobile build the remote-visor dmsg ingest is
-// OFF unless the user flips the Fleet opt-in (hypervisor.dmsg_ingest). With a
-// nil client Hypervisor.Enable never starts ServeRPC, so the phone core stays
-// an API-only localhost surface — no dmsg listener for remote visors, no
-// battery cost. The local HTTP API (startUI) is independent of this client.
+// hypervisorIngestClient on mobile returns nil unless hypervisor.dmsg_ingest is set, so
+// there is no dmsg listener or battery cost. The local HTTP API still works.
 func (v *Visor) hypervisorIngestClient(conf *visorconfig.HypervisorConfig) *dmsg.Client {
 	if conf.DmsgIngest {
 		return v.dmsgC

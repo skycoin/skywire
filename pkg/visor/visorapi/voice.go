@@ -11,10 +11,8 @@ import (
 type VoiceDialingInfo struct {
 	CallID string `json:"call_id"`
 	Peer   string `json:"peer"`
-	// State is how far the call has got: "connecting", "calling" (the peer
-	// has the invite but predates ringing reports) or "ringing" — or, for a
-	// few seconds after it ended unanswered, why: "offline", "declined",
-	// "busy", "no_answer" or "failed". Empty from a visor that predates it.
+	// State is "connecting", "calling" or "ringing", or briefly after no answer "offline",
+	// "declined", "busy", "no_answer" or "failed". Empty from older visors.
 	State string `json:"state,omitempty"`
 	// Reason is the detail behind an outcome.
 	Reason string `json:"reason,omitempty"`
@@ -43,9 +41,8 @@ type VoiceAudioSnapshot struct {
 	Recv []int16
 }
 
-// VoiceDevices says whether an active call has a real microphone and speaker.
-// A device that failed to open sends silence or drops the peer's audio, and
-// its error says why.
+// VoiceDevices says whether a call has a real mic and speaker. A failed device sends
+// silence or drops peer audio, and its error says why.
 type VoiceDevices struct {
 	Mic        bool   `json:"mic"`
 	Speaker    bool   `json:"speaker"`

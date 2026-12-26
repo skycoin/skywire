@@ -165,9 +165,8 @@ func TestWatcherFiresOnFingerprintChange(t *testing.T) {
 	require.Equal(t, "off", v.NetworkState().WatchInterval)
 }
 
-// TestNetFingerprintIgnoresTunnelRoute: the vpn-client moves the default route
-// onto its tunnel. That is not a network move, and when the network is torn
-// down for one the vpn loses its transports.
+// TestNetFingerprintIgnoresTunnelRoute: the vpn-client's default route is not a network
+// move, and treating it as one costs the VPN its transports.
 func TestNetFingerprintIgnoresTunnelRoute(t *testing.T) {
 	addrs := []string{"173.0.0.13", "174.0.0.13"}
 	var last netFingerprintRoutes

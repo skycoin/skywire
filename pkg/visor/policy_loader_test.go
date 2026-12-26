@@ -70,9 +70,7 @@ func TestLoadPolicyEngine_DecidesViaWASM(t *testing.T) {
 	}
 	defer pe.engine.Close() //nolint:errcheck
 
-	// Same expectations as the wasm package's own
-	// TestWasmEvaluator_DecidesByApp — but here we go through
-	// the visor-side helper, which is what production code uses.
+	// Goes through the visor helper, which production code uses.
 	cases := []struct {
 		app         string
 		wantMux     int
@@ -121,9 +119,8 @@ func TestHookRegisterApp_ReturnsPrevForRuntimeSwap(t *testing.T) {
 	if prev := hook.RegisterApp("vpn-client", pe1.engine); prev != nil {
 		t.Errorf("first RegisterApp returned non-nil prev: %v", prev)
 	}
-	// Second registration returns the first engine — caller is
-	// expected to Close it. SetAppRoutingPolicy's runtime swap
-	// path relies on this contract.
+	// Registering again returns the first engine for the caller to Close, which
+	// SetAppRoutingPolicy's swap relies on.
 	prev := hook.RegisterApp("vpn-client", pe2.engine)
 	if prev == nil {
 		t.Fatalf("second RegisterApp returned nil prev, want pe1.engine")

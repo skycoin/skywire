@@ -31,14 +31,8 @@ var hopByHopHeaders = map[string]struct{}{
 	"te": {}, "trailer": {}, "transfer-encoding": {}, "upgrade": {},
 }
 
-// initDmsgForwardProxy serves a CLEARNET HTTP forward-proxy over dmsg when
-// DmsgWeb.ForwardProxy is set. A whitelisted peer (e.g. a browser wasm-visor,
-// which can't itself do TLS) sends an absolute-URL HTTP request over dmsg; this
-// visor fetches it from the clearnet and returns the response. Default off, and
-// gated by the same whitelist as the visor's other privileged dmsg surfaces —
-// it is NOT an open relay. Egress prefers UpstreamSOCKS (so the exit IP is the
-// skysocks node, not this visor); only when UpstreamSOCKS is empty does this
-// visor connect directly (its own IP becomes the exit).
+// initDmsgForwardProxy serves a clearnet HTTP forward proxy over dmsg to whitelisted
+// peers, off by default. It exits via UpstreamSOCKS, else from this visor's own IP.
 func initDmsgForwardProxy(ctx context.Context, v *Visor, log *logging.Logger) error {
 	if v.conf.DmsgWeb == nil || !v.conf.DmsgWeb.ForwardProxy {
 		return nil
@@ -136,10 +130,8 @@ func (l *pkGatedListener) allows(conn net.Conn) bool {
 	return ok
 }
 
-// forwardProxyHandler serves one forward-proxy request: an absolute-URL HTTP
-// request (the standard proxy request form, which FetchOverDmsg produces when
-// the caller passes the full URL as the path) is fetched from the clearnet and
-// the response copied back.
+// forwardProxyHandler fetches an absolute-URL request from the clearnet and copies the
+// response back.
 type forwardProxyHandler struct {
 	client *http.Client
 	direct bool
@@ -155,11 +147,8 @@ func (h *forwardProxyHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "forward-proxy expects an absolute http(s) URL", http.StatusBadRequest)
 		return
 	}
-	// On DIRECT egress this visor's IP is the exit, so refuse targets that
-	// resolve to loopback/private/link-local addresses — a whitelisted-but-
-	// curious caller must not be able to probe the proxy operator's LAN or
-	// cloud metadata endpoint. With an upstream SOCKS5 the upstream is the
-	// boundary, so the check is skipped.
+	// On direct egress, refuse non-public targets so a caller cannot probe the operator's LAN.
+	// With an upstream SOCKS5 the upstream is the boundary.
 	if h.direct && !hostIsPublic(r.URL.Hostname()) {
 		http.Error(w, "target host is not a public address", http.StatusForbidden)
 		return
@@ -167,9 +156,8 @@ func (h *forwardProxyHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 
 	ctx, cancel := context.WithTimeout(r.Context(), forwardProxyTimeout)
 	defer cancel()
-	// G704: a forward proxy fetches caller-specified URLs by design; direct-egress
-	// is gated above by hostIsPublic, and non-direct egress is confined to the
-	// skywire overlay. The "taint" is the proxy's whole purpose.
+	// G704: a forward proxy fetches caller-chosen URLs by design. Direct egress is gated by
+	// hostIsPublic above and other egress stays on the skywire overlay.
 	out, err := http.NewRequestWithContext(ctx, r.Method, r.URL.String(), r.Body) //nolint:gosec
 	if err != nil {
 		http.Error(w, "bad request: "+err.Error(), http.StatusBadRequest)
@@ -205,9 +193,8 @@ func copyHeaders(dst, src http.Header) {
 	}
 }
 
-// newForwardProxyClient builds the egress http.Client. With a non-empty
-// upstream it dials every connection through that SOCKS5 proxy (the skysocks
-// exit); empty means direct connect.
+// newForwardProxyClient builds the egress client, dialing through upstreamSOCKS unless it
+// is empty.
 func newForwardProxyClient(upstreamSOCKS string) (*http.Client, error) {
 	transport := &http.Transport{
 		Proxy:                 nil,
@@ -238,9 +225,8 @@ func newForwardProxyClient(upstreamSOCKS string) (*http.Client, error) {
 	}, nil
 }
 
-// hostIsPublic reports whether host (a hostname or IP literal) resolves only to
-// routable public addresses. Loopback, private (RFC1918/ULA), link-local, and
-// unspecified addresses make it return false.
+// hostIsPublic reports whether host resolves only to public addresses, not loopback,
+// private (RFC1918/ULA), link-local or unspecified ones.
 func hostIsPublic(host string) bool {
 	if host == "" {
 		return false

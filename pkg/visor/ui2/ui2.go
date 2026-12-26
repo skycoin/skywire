@@ -1,10 +1,6 @@
 // Package ui2 pkg/visor/ui2/ui2.go c3-vis-core
-//
-// Package ui2 is a server rendered hypervisor UI built with templ and htmx.
-// It only renders. The hypervisor handlers fetch the data from the visor API
-// and hand it here, so the package carries no visor dependency.
-//
-// Never use html/template or text/template here: they panic under TinyGo.
+// Package ui2 is a templ and htmx hypervisor UI that only renders, with no visor dependency.
+// Never use html/template or text/template here, they panic under TinyGo.
 package ui2
 
 import (
@@ -74,9 +70,8 @@ func TourText(lang string) string {
 	return "hv-tour.md"
 }
 
-// BaseFor is the relative path from the request path back to the root. Every
-// URL in a page is relative to it, so pages keep working under the
-// /vnet/<port>/ prefix the in-tab visor's service worker adds.
+// BaseFor is the relative path back to the root. All page URLs are relative to it, so pages
+// work under the /vnet/<port>/ prefix of the in-tab visor's service worker.
 func BaseFor(path string) string {
 	n := strings.Count(path, "/") - 1
 	if n <= 0 {

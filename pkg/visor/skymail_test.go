@@ -65,9 +65,8 @@ func TestMailHostServesOnlySkymail(t *testing.T) {
 	require.Equal(t, pk, signer, "sealed as the visor")
 }
 
-// mailVisor is a visor whose skymail app runs on c, the way the launcher
-// would run it, with the visor's MailHost as its key and peers. hvs are its
-// hypervisors, set before the mailbox starts reading them.
+// mailVisor is a visor running the skymail app on c. hvs are its hypervisors, set before the
+// mailbox reads them.
 func mailVisor(t *testing.T, ctx context.Context, c *dmsg.Client, hvs ...cipher.PubKey) *Visor {
 	t.Helper()
 	v := &Visor{
@@ -134,9 +133,8 @@ func mailEnv(t *testing.T, n int) ([]*dmsg.Client, context.Context) {
 	return env.AllClients(), ctx
 }
 
-// TestMailAPIOverTheApp: the visor's mail API reaches the app's control
-// surface for every call, and a sealed envelope relayed by a third visor
-// opens with the visor's key.
+// TestMailAPIOverTheApp checks every mail API call reaches the app and that an envelope
+// relayed by a third visor opens with our key.
 func TestMailAPIOverTheApp(t *testing.T) {
 	clients, ctx := mailEnv(t, 3)
 	a, b := mailVisor(t, ctx, clients[0]), mailVisor(t, ctx, clients[1])
@@ -202,9 +200,8 @@ func TestMailboxYieldsForwardedPort25(t *testing.T) {
 	require.ErrorIs(t, err, errMailboxOff)
 }
 
-// TestMailSendRPCCarriesTheReasons: net/rpc drops the reply of a call
-// that returns an error, which once turned "B refused A's PK" into a
-// bare "not delivered to any recipient" at the CLI.
+// TestMailSendRPCCarriesTheReasons checks refusal reasons survive RPC, since net/rpc drops
+// the reply of a call that errors.
 func TestMailSendRPCCarriesTheReasons(t *testing.T) {
 	clients, ctx := mailEnv(t, 3)
 	a, b := mailVisor(t, ctx, clients[0]), mailVisor(t, ctx, clients[1])
@@ -225,9 +222,8 @@ func TestMailSendRPCCarriesTheReasons(t *testing.T) {
 	require.Error(t, err, "a send with no result is still an error")
 }
 
-// TestMailSettingsApplyLiveAndPersist: new limits and helper lists apply
-// at once through the app and are in the file a restart reads, and "off"
-// survives a restart too.
+// TestMailSettingsApplyLiveAndPersist checks settings apply at once and survive a restart,
+// including "off".
 func TestMailSettingsApplyLiveAndPersist(t *testing.T) {
 	clients, ctx := mailEnv(t, 1)
 	hv, _ := cipher.GenerateKeyPair()

@@ -42,9 +42,8 @@ type Node struct {
 	// Outdated is a version older than the newest one in the list.
 	Outdated bool
 
-	// ViaSub is a visor only a sub-hypervisor manages, so its pages do not
-	// open here. Children are the visors of a sub-hypervisor, and SubErr
-	// why they could not be listed.
+	// ViaSub marks a visor only a sub-hypervisor manages, so its pages do not open here.
+	// Children are a sub-hypervisor's visors and SubErr is why they could not be listed.
 	ViaSub   bool
 	Children []Node
 	SubErr   string
@@ -96,9 +95,8 @@ func NodeOf(s visorapi.Summary) Node {
 	return n
 }
 
-// RoundTripOf is the visor's ping as text and in milliseconds, "" and 0 when
-// there is no sample. The hypervisor's own row has no RPC connection to time,
-// so it keeps the dmsg tracker's value, which on that row is its own.
+// RoundTripOf is the visor's ping as text and milliseconds, "" and 0 with no sample. The
+// hypervisor's own row has no RPC link, so it keeps the dmsg tracker's value.
 func RoundTripOf(s visorapi.Summary) (string, int) {
 	if rt := s.HypervisorRoundTrip; rt != nil && rt.RoundTrip > 0 {
 		return Millis(rt.RoundTrip), int(rt.RoundTrip.Milliseconds())

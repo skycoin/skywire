@@ -35,33 +35,8 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/rewardconfig"
 )
 
-// closeOnConsecTimeouts is how many CONSECUTIVE per-call deadline
-// expiries (with no completed call in between) it takes before Call
-// gives up on the underlying conn and closes it.
-//
-// Why not close on the first timeout (the old behavior): the
-// hypervisor holds ONE persistent RPC conn per remote visor, shared
-// by the 30s background summary poll, `hv ls` listings, the
-// sub-hypervisor tree probes, and pty/proxy control. Under load — a
-// fleet-wide update ripple, or the re-registration stampede after
-// the hypervisor itself restarts — a Summary reply (which carries
-// every transport summary, easily 100+ entries) can take longer than
-// the 20s call deadline while the conn is perfectly alive. Closing
-// the conn on that single slow call permanently shuts down the
-// net/rpc client ("connection is shut down" on every later call) and
-// the row stays dead until the remote notices the close — up to its
-// 90s idle timeout when close propagation is unreliable (skynet
-// conns) — and redials. Each listing/poll round then re-kills the
-// freshly re-registered conn, so operators saw half the fleet
-// flapping "connection is shut down (cached Ns ago)" for as long as
-// the congestion lasted.
-//
-// Three consecutive timeouts (~60s of nothing completing at the
-// default 20s deadline) still recovers a genuinely blackholed conn
-// on roughly the same timescale as the remote's own 90s idle-redial,
-// without nuking merely-slow conns. Any completed call — success OR
-// a server-side error reply, both prove the conn round-trips —
-// resets the count.
+// closeOnConsecTimeouts is how many consecutive call timeouts close the shared conn. One
+// slow call must not, since closing kills the row until the remote redials.
 const closeOnConsecTimeouts = 3
 
 // API provides methods to call an RPC Server.
@@ -78,13 +53,8 @@ type rpcClient struct {
 	// completed call. See closeOnConsecTimeouts.
 	consecTimeouts atomic.Int32
 
-	// proxyTarget, when non-nil, rewrites every Call so the request
-	// goes to the LOCAL visor's TransportRPCCall method (over the
-	// existing rc.client connection), which then proxies the call to
-	// the named remote visor over a skywire transport. All 167
-	// typed visor.API methods funnel through rc.Call, so setting
-	// proxyTarget once routes ALL of them to the remote visor —
-	// no per-method wrapper code. Used by CLI's --rpc skynet://<pk>.
+	// proxyTarget, when non-nil, routes every Call through the local visor's TransportRPCCall
+	// to that remote visor, for --rpc skynet://<pk>.
 	proxyTarget *cipher.PubKey
 
 	// rec, when set, records calls instead of sending them. See record.go.
@@ -118,16 +88,8 @@ func (rc *rpcClient) Close() error {
 	return nil
 }
 
-// Call calls the internal rpc.Client with the serviceMethod arg prefixed.
-//
-// When proxyTarget is set (constructor was NewProxyRPCClient), the
-// call is rewritten to TransportRPCCall on the underlying
-// connection — the local visor will open a VStream to the remote
-// peer and dispatch the call there, returning the JSON-encoded
-// result. This is what makes `--rpc skynet://<pk>` route every
-// typed visor.API method through the local visor without writing
-// 167 per-method wrappers: each typed method delegates to Call,
-// and Call routes based on proxyTarget.
+// Call calls the internal rpc.Client with the prefixed serviceMethod, going through
+// TransportRPCCall on the local visor when proxyTarget is set.
 func (rc *rpcClient) Call(method string, args, reply any) error {
 	if rc.rec != nil {
 		return rc.rec.record(rc.prefix, method, args)
@@ -166,11 +128,8 @@ func (rc *rpcClient) Call(method string, args, reply any) error {
 	}
 }
 
-// noteCallCompleted resets the consecutive-timeout count when a call
-// actually round-tripped the conn: err == nil, or a server-side error
-// reply (rpc.ServerError) — the server answering proves the conn is
-// alive. Transport-level failures (rpc.ErrShutdown, io errors) prove
-// nothing and leave the count alone.
+// noteCallCompleted resets the timeout count on success or an rpc.ServerError reply, which
+// prove the conn is alive. Transport failures leave it alone.
 func (rc *rpcClient) noteCallCompleted(err error) {
 	if err == nil {
 		rc.consecTimeouts.Store(0)
@@ -181,11 +140,8 @@ func (rc *rpcClient) noteCallCompleted(err error) {
 	}
 }
 
-// noteCallTimeout records a per-call deadline expiry, closing the
-// underlying conn once closeOnConsecTimeouts have accumulated with no
-// completed call in between. Closing shuts down the net/rpc client
-// (pending and future calls fail fast) and, where close propagation
-// works, prompts the peer's serve loop to redial.
+// noteCallTimeout counts a timeout and closes the conn after closeOnConsecTimeouts, which
+// fails calls fast and prompts the peer to redial.
 func (rc *rpcClient) noteCallTimeout() {
 	n := rc.consecTimeouts.Add(1)
 	if int(n) < closeOnConsecTimeouts {
@@ -200,23 +156,14 @@ func (rc *rpcClient) noteCallTimeout() {
 	}
 }
 
-// callViaProxy rewrites a typed RPC call into a TransportRPCCall
-// against the local visor. JSON is used as the wire format for
-// args/reply because TransportRPCCall takes json.RawMessage bytes
-// and the remote visor's TransportRPCServer dispatches the call
-// through net/rpc on its side. No-arg methods (most query methods —
-// Summary, Health, Overview, etc.) work unconditionally. Methods
-// with structured args may not encode cleanly through the JSON
-// roundtrip — see the NewProxyRPCClient doc comment.
+// callViaProxy sends a typed call as TransportRPCCall with JSON args. No-arg methods always
+// work, but structured args may not survive JSON (see NewProxyRPCClient).
 func (rc *rpcClient) callViaProxy(method string, args, reply any) error {
 	argsBytes, err := json.Marshal(args)
 	if err != nil {
 		return fmt.Errorf("proxy rpc: marshal args for %s: %w", method, err)
 	}
-	// "{}" is the empty-struct case — TransportRPCCall's no-arg path
-	// expects empty bytes, not the literal "{}". Normalize so
-	// rpc_transport_proxy.go's `if len(args) > 0` branch picks the
-	// right code path.
+	// TransportRPCCall's no-arg path wants empty bytes, not "{}".
 	if string(argsBytes) == "{}" {
 		argsBytes = nil
 	}
@@ -1006,28 +953,22 @@ func (rc *rpcClient) SetRouterSettings(s RouterSettings) error {
 	return rc.Call("SetRouterSettings", &s, &struct{}{})
 }
 
-// AddMuxRoute adds a leg to the app's active rg using the
-// caller-supplied forward/reverse hop lists (same shape 'cli route
-// calc' emits). srcPort = 0 picks the only matching rg, or errors
-// with the candidate list when more than one is active for the app.
+// AddMuxRoute adds a leg with the given hop lists to the app's active route group. srcPort 0
+// picks the only one, or errors with the candidates.
 func (rc *rpcClient) AddMuxRoute(appName string, fwd, rev []routing.Hop, srcPort uint16) error {
 	return rc.Call("AddMuxRoute", &MuxRouteInput{AppName: appName, Forward: fwd, Reverse: rev, SrcPort: srcPort}, &struct{}{})
 }
 
-// GrowMuxRoute adds disjoint legs to the app's active rg until it has
-// `target` total legs (failover redundancy); minHops floors the added
-// legs' hop count. srcPort disambiguates as in AddMuxRoute. Returns the
-// number of legs added.
+// GrowMuxRoute adds disjoint legs until the app's route group has `target` legs, with
+// minHops as floor. It returns the number added.
 func (rc *rpcClient) GrowMuxRoute(appName string, target, minHops int, srcPort uint16) (int, error) {
 	var added int
 	err := rc.Call("GrowMuxRoute", &MuxRouteInput{AppName: appName, Target: target, MinHops: minHops, SrcPort: srcPort}, &added)
 	return added, err
 }
 
-// GrowMuxFromPool grows the app's tunnel by `legs` additional mux legs, built
-// on the routes of the app's STANDBY tunnels to the same exit; minHops floors
-// a fallback-planned leg's hop count. srcPort disambiguates as in AddMuxRoute.
-// Returns the number of legs added.
+// GrowMuxFromPool adds `legs` mux legs from standby tunnel routes to the same exit, with
+// minHops for fallback legs. It returns the number added.
 func (rc *rpcClient) GrowMuxFromPool(appName string, legs, minHops int, srcPort uint16) (int, error) {
 	var added int
 	err := rc.Call("GrowMuxFromPool", &MuxRouteInput{AppName: appName, Legs: legs, MinHops: minHops, SrcPort: srcPort}, &added)
@@ -1040,9 +981,8 @@ func (rc *rpcClient) RemoveMuxRoute(appName string, tpID uuid.UUID, srcPort uint
 	return rc.Call("RemoveMuxRoute", &MuxRouteInput{AppName: appName, TransportID: tpID, SrcPort: srcPort}, &struct{}{})
 }
 
-// SetMuxDirection pins ("default"/"flipped") or releases ("auto") the
-// unidirectional direction→leg-class mapping on all of the app's active
-// directional route groups.
+// SetMuxDirection pins ("default", "flipped") or releases ("auto") the direction to leg
+// class mapping on the app's directional route groups.
 func (rc *rpcClient) SetMuxDirection(appName, mode string) error {
 	return rc.Call("SetMuxDirection", &MuxDirectionInput{AppName: appName, Mode: mode}, &struct{}{})
 }
@@ -1161,9 +1101,8 @@ func (rc *rpcClient) RuntimeLogs() (string, error) {
 	return logs, err
 }
 
-// RuntimeLogsSince calls RuntimeLogsSince. Pass the previous
-// response's Latest as `since` to receive only newly-arrived
-// entries; pass 0 to fetch the full buffer.
+// RuntimeLogsSince returns entries after `since`, the previous response's Latest, or the
+// full buffer for 0.
 func (rc *rpcClient) RuntimeLogsSince(since int64) (RuntimeLogsDelta, error) {
 	var delta RuntimeLogsDelta
 	err := rc.Call("RuntimeLogsSince", &since, &delta)
@@ -1610,9 +1549,7 @@ func (rc *rpcClient) SkynetHTTP(req SkynetHTTPRequest) (*SkynetHTTPResponse, err
 	return &resp, err
 }
 
-// VisorSCP asks the visor to perform a dmsgscp transfer to a peer
-// over the chosen transport (dmsg or skynet). See api_visor_scp.go
-// for the protocol details.
+// VisorSCP asks the visor to run a dmsgscp transfer to a peer. See api_visor_scp.go.
 func (rc *rpcClient) VisorSCP(req VisorSCPRequest) error {
 	var ok bool
 	return rc.Call("VisorSCP", &req, &ok)
@@ -1636,9 +1573,8 @@ func (rc *rpcClient) VisorSCPTree(req VisorSCPTreeRequest) (*VisorSCPTreeResult,
 	return &out, rc.Call("VisorSCPTree", &req, &out)
 }
 
-// VisorCat asks the visor to open or accept a peer stream over the
-// chosen transport and bridge it to a 127.0.0.1 loopback the CLI
-// can dial. See api_visor_cat.go for the splice contract.
+// VisorCat asks the visor to open or accept a peer stream and bridge it to a 127.0.0.1
+// loopback. See api_visor_cat.go.
 func (rc *rpcClient) VisorCat(req VisorCatRequest) (*VisorCatResponse, error) {
 	var resp VisorCatResponse
 	if err := rc.Call("VisorCat", &req, &resp); err != nil {
@@ -2153,9 +2089,8 @@ func (rc *rpcClient) VoiceMute(callID string, mic, speaker bool) error {
 	return rc.Call("VoiceMute", &VoiceMuteReq{CallID: callID, Mic: mic, Speaker: speaker}, &struct{}{})
 }
 
-// GroupHistory implements API. Returns persisted group messages from
-// the visor's history store; returns the wrapped ErrGroupHistoryDisabled
-// when persistence is off.
+// GroupHistory implements API. It returns persisted group messages, or the wrapped
+// ErrGroupHistoryDisabled when persistence is off.
 func (rc *rpcClient) GroupHistory(groupID string, limit int) ([]GroupMessage, error) {
 	var resp []GroupMessage
 	err := rc.Call("GroupHistory", &GroupHistoryRequest{GroupID: groupID, Limit: limit}, &resp)

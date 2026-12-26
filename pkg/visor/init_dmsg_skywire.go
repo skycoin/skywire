@@ -1,19 +1,6 @@
 // Package visor pkg/visor/init_dmsg_skywire.go c3-vis-core
-// the dmsgpty Host over skynet routes.
-//
-// Lives in pkg/visor (not pkg/dmsg/dmsgpty) because pkg/app/appnet
-// imports are visor-tier — pushing them down into the dmsgpty
-// package would invert the layering. The dmsgpty package keeps its
-// generic StreamDialer / PKExtractor interfaces (Phase 1/2); this
-// file bridges them to appnet.SkywireNetworker on the visor side.
-//
-// Phase 3 effect: the dmsgpty Host gains a parallel listener on
-// appnet.SkywireNetworker AND its MultiDialer chain prepends a
-// skynet strategy. `cli dmsg pty start` now rides the visor's
-// already-negotiated transports first; on miss (no route, remote
-// not exposing skynet listener) the chain falls through to the
-// existing dmsg strategy. Backward-compat: every dmsg-only deploy
-// keeps working unchanged because dmsg is the chain's last entry.
+// Gives the dmsgpty Host a skynet listener and skywire-first dialing. It lives in
+// pkg/visor to keep appnet out of pkg/dmsg/dmsgpty.
 package visor
 
 import (
@@ -33,35 +20,14 @@ import (
 	"github.com/skycoin/skywire/pkg/skynet"
 )
 
-// skywireDialer is a pty.StreamDialer backed by the visor's
-// SkywireNetworker. Each DialStream opens a fresh skynet conn to
-// the remote's dmsgpty listen-port (DefaultPort by convention).
-//
-// Resolving the networker lazily (per call, not at construction) is
-// intentional: ResolveNetworker reads a global registry that may
-// not yet be populated when initDmsg runs. By the time the first
-// pty.ExecRemote actually fires the resolver is wired, so this
-// adapter just returns a "no skywire networker" error in the
-// pre-init window and the MultiDialer falls through to dmsg —
-// matching the behavior we'd want anyway.
-//
-// ensureTransport, when set, is called before the skynet dial to
-// establish a direct transport to the peer if none exists, so skynet
-// has a real route to dial over instead of failing and dropping the
-// caller to the raw-dmsg relay fallback. A co-located peer gets a
-// direct stcpr transport (zero dmsg-server relay), matching what an
-// operator would otherwise do by hand with `tp add --type stcpr`. It
-// runs under the dial's ctx. Its failure (peer not directly reachable,
-// or a standalone dmsgpty-host that cannot peer a transport) does not
-// stop the dial, but it is part of the error when the dial fails too.
+// skywireDialer is a pty.StreamDialer over skynet, resolving the networker per call.
+// ensureTransport first tries for a direct transport.
 type skywireDialer struct {
 	ensureTransport func(context.Context, cipher.PubKey) error
 }
 
-// DialStream resolves the skynet networker on every call and dials
-// pk:port over it. Failure surfaces a wrapped error so the
-// MultiDialer's joined-error output identifies skynet as the
-// strategy that failed.
+// DialStream dials pk:port over skynet and wraps errors so MultiDialer's output names
+// skynet.
 func (d skywireDialer) DialStream(ctx context.Context, pk cipher.PubKey, port uint16) (net.Conn, error) {
 	var tpErr error
 	if d.ensureTransport != nil {
@@ -76,9 +42,8 @@ func (d skywireDialer) DialStream(ctx context.Context, pk cipher.PubKey, port ui
 	return conn, err
 }
 
-// directAttemptShare divides a dial's time: the direct transport attempt gets
-// 1/directAttemptShare of it, and the skynet route dial through other visors
-// keeps the rest for when that attempt fails.
+// directAttemptShare gives the direct transport attempt 1/3 of the dial time, leaving the
+// rest for a routed dial.
 const directAttemptShare = 3
 
 // ensureTransportContext bounds the direct transport attempt of a dial with a
@@ -107,22 +72,8 @@ func (d skywireDialer) dialSkynet(ctx context.Context, pk cipher.PubKey, port ui
 	}, nil)
 }
 
-// skywireConnPK is the pty.PKExtractor for conns accepted by
-// the SkywireNetworker listener. Reaches into RemoteAddr() to pull
-// the remote PK. The accepted conn type is always *appnet.SkywireConn,
-// but the EMBEDDED net.Conn's RemoteAddr() varies by path:
-//
-//   - direct-dial path (tryDirectDial): inner is *directConn which
-//     returns appnet.Addr.
-//   - route-group path (DialRoutes → NoiseRouteGroup): inner returns
-//     routing.Addr (via RouteGroup.RemoteAddr → RouteDescriptor.Src).
-//
-// Both carry a PubKey field. Accept either shape; reject anything
-// else so foreign listeners can't sneak past the whitelist gate.
-// Pre-fix this function only recognized appnet.Addr, which meant
-// every route-group-backed dmsgpty skynet conn was silently
-// rejected at the extractor — including self-dial, since loopback
-// to own PK has no direct transport and falls into DialRoutes.
+// skywireConnPK extracts the remote PK. It must accept both appnet.Addr (direct) and
+// routing.Addr (route group), and reject all others.
 func skywireConnPK(conn net.Conn) (cipher.PubKey, bool) {
 	switch addr := conn.RemoteAddr().(type) {
 	case appnet.Addr:
@@ -134,22 +85,8 @@ func skywireConnPK(conn net.Conn) (cipher.PubKey, bool) {
 	}
 }
 
-// startSkywirePtyListener opens an appnet listener on (localPK,
-// port) over the skynet networker and serves dmsgpty over it.
-// Mirror of pty.ListenAndServe but on the skynet path; runs in its
-// own goroutine alongside the dmsg listener.
-//
-// The skynet networker is registered during initRouter, which may
-// run AFTER initDmsg invokes us here. We can't gate the wire-up on
-// "networker present now" — that'd silently drop the entire skynet
-// pty listener for the lifetime of the process whenever init steps
-// ran in this order. Instead, spawn a goroutine that polls until
-// the networker registers (using the same backoff as
-// goServeSkynetMirror in dual_listen.go), then binds + serves. If
-// ctx cancels before the networker shows up the goroutine exits
-// cleanly.
-//
-// Returns a func that cancels + waits for the serve goroutine.
+// startSkywirePtyListener serves dmsgpty over skynet, waiting for the networker that
+// initRouter may register later. It returns a cancel-and-wait func.
 func startSkywirePtyListener(ctx context.Context, pty *pty.Host, localPK cipher.PubKey, port uint16, runtimeErrors chan<- error) func() error {
 	serveCtx, cancel := context.WithCancel(ctx)
 	wg := new(sync.WaitGroup)
@@ -206,20 +143,8 @@ func startSkywirePtyListener(ctx context.Context, pty *pty.Host, localPK cipher.
 	}
 }
 
-// buildDmsgptyDialer returns the MultiDialer used by the visor's
-// dmsgpty Host. Order: skywire first (transport-aware), dmsg last
-// (fallback). Skywire failures fall through to dmsg via
-// MultiDialer's strategy-walk semantics so an operator with no
-// skynet route to the target peer keeps the historical behavior.
-// The skynet attempt gives up after skynet.DefaultSkynetWait.
-//
-// Future strategies (stcpr, sudpr, direct-TCP) prepend or splice in
-// here without revisiting any other call site.
-//
-// ensureTransport is the visor's ensureDirectTransport (or nil in
-// contexts without a transport manager, e.g. tests): threaded into
-// the skynet strategy so it auto-establishes a direct transport
-// before dialing.
+// buildDmsgptyDialer returns the dmsgpty MultiDialer: skywire first, dmsg as fallback.
+// ensureTransport may be nil.
 func buildDmsgptyDialer(dmsgC *dmsg.Client, ensureTransport func(context.Context, cipher.PubKey) error) pty.StreamDialer {
 	return pty.MultiDialer{
 		skynetWaitDialer{
@@ -231,9 +156,8 @@ func buildDmsgptyDialer(dmsgC *dmsg.Client, ensureTransport func(context.Context
 	}
 }
 
-// skynetWaitDialer gives up on dialer after wait, so the next strategy runs
-// no later than that when no skynet route comes up. service names the caller
-// in the fallback log line.
+// skynetWaitDialer gives up after wait so the next strategy runs. service is named in the
+// fallback log.
 type skynetWaitDialer struct {
 	dialer  pty.StreamDialer
 	wait    time.Duration

@@ -27,17 +27,12 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
 
-// ErrRouterNotAvailable is returned by RPC handlers that need a
-// router (e.g. SetAppRoutingPolicy) before the visor has finished
-// router init.
+// ErrRouterNotAvailable is returned by RPC handlers that need a router before router init
+// ends.
 var ErrRouterNotAvailable = errors.New("router not available")
 
-// ErrPolicyHookUnavailable is returned when no router.DialHook is
-// installed — typically because no policy was configured at startup
-// and the runtime swap is the first policy this visor has seen.
-// (Not currently reachable: init_router.go always installs a hook
-// for the runtime-swap path. Reserved for the case where DialHook
-// is explicitly disabled.)
+// ErrPolicyHookUnavailable means no router.DialHook is installed. It is not reachable now,
+// since init_router.go always installs one.
 var ErrPolicyHookUnavailable = errors.New("routing-policy hook unavailable")
 
 // Apps implements API.
@@ -53,9 +48,7 @@ func (v *Visor) Apps() ([]*appserver.AppState, error) {
 	return states, nil
 }
 
-// annotatePinnedExit stamps the boot-time pinned proxy exit onto a
-// skysocks-client state. AppStates are built fresh per call, so this mutates
-// nothing shared.
+// annotatePinnedExit stamps the boot-time pinned proxy exit on a skysocks-client state.
 func (v *Visor) annotatePinnedExit(st *appserver.AppState) {
 	if st == nil || st.Name != skyenv.SkysocksClientName {
 		return
@@ -84,10 +77,7 @@ func (v *Visor) App(appName string) (*appserver.AppState, error) {
 	return appState, nil
 }
 
-// StartApp implements API. Resolves the launcher mode from the
-// AppConfig.LauncherMode field if set, falling back to the visor's
-// default. StartAppWithMode("") matches; StartAppWithMode(<explicit>)
-// still wins per-call.
+// StartApp implements API, using the app's LauncherMode or else the visor default.
 func (v *Visor) StartApp(appName string) error {
 	mode := ""
 	if v.conf != nil {
@@ -135,19 +125,8 @@ func (v *Visor) StartAppWithMode(appName, launcherMode string) error {
 	return ErrProcNotAvailable
 }
 
-// SetAppRoutingPolicy installs (or clears) a per-app routing
-// policy at runtime. Backend is dispatched by file extension
-// — `.wasm` uses the WASM loader, anything else (including the
-// inline-Starlark form) uses the Starlark loader. The swap is
-// live: the running app picks up the new policy on its next
-// dial, no restart required.
-//
-// path == "" or "none" clears the per-app entry, falling the
-// app back to the visor-wide policy (or no policy if none is
-// configured).
-//
-// Returns ErrRouterNotAvailable when called before router
-// initialization completes.
+// SetAppRoutingPolicy swaps an app's routing policy live, using WASM for .wasm and else
+// Starlark. "" or "none" clears it. It errors before router init.
 func (v *Visor) SetAppRoutingPolicy(appName, path string) error {
 	if v.router == nil {
 		return ErrRouterNotAvailable
@@ -178,10 +157,7 @@ func (v *Visor) SetAppRoutingPolicy(appName, path string) error {
 	}
 	prev := hook.RegisterApp(appName, newEngine)
 	if prev != nil {
-		// Close the displaced engine to release its wazero
-		// runtime / fsnotify watcher. Idempotent for both
-		// backends; safe to call after the new engine is
-		// already serving dials.
+		// Close the old engine to free its wazero runtime or fsnotify watcher.
 		if cerr := prev.Close(); cerr != nil {
 			v.log.WithError(cerr).WithField("app", appName).
 				Warn("Closing displaced routing-policy engine returned an error.")
@@ -207,17 +183,13 @@ func (v *Visor) AddApp(appName, binaryName string) error {
 	return v.conf.AddAppConfig(v.appL, appName, binaryName)
 }
 
-// DeleteApp implements API. Stops the running proc (if any), then
-// removes the app entry from the launcher config and flushes the
-// updated config to disk. Returns an error if the app doesn't
-// exist or the proc fails to stop cleanly.
+// DeleteApp implements API. It stops the proc, removes the app from the config and flushes
+// it.
 func (v *Visor) DeleteApp(appName string) error {
 	if v.appL == nil {
 		return ErrAppLauncherNotAvailable
 	}
-	// Best-effort stop. StopApp on a not-running app returns
-	// ErrAppProcNotRunning, which we tolerate so delete still
-	// proceeds for stopped entries.
+	// Tolerate ErrAppProcNotRunning so stopped entries can still be deleted.
 	if err := v.StopApp(appName); err != nil &&
 		!errors.Is(err, ErrAppProcNotRunning) {
 		v.log.WithField("app", appName).WithError(err).
@@ -226,10 +198,7 @@ func (v *Visor) DeleteApp(appName string) error {
 	return v.conf.DeleteAppConfig(v.appL, appName)
 }
 
-// SetAppArgs replaces the entire Args slice on the named app.
-// Used by the universal app-settings panel where the operator
-// edits args as a shell-string; the caller (HTTP handler / CLI)
-// is responsible for tokenizing.
+// SetAppArgs replaces the app's whole Args slice. The caller tokenizes.
 func (v *Visor) SetAppArgs(appName string, args []string) error {
 	if v.appL == nil {
 		return ErrAppLauncherNotAvailable
@@ -237,9 +206,7 @@ func (v *Visor) SetAppArgs(appName string, args []string) error {
 	return v.conf.UpdateAppArgsFull(v.appL, appName, args)
 }
 
-// SetAppEnvFull replaces the entire Env slice on the named app.
-// Counterpart to SetAppArgs for environment vars; the per-key
-// SetAppEnv RPC is still available for targeted mutation.
+// SetAppEnvFull replaces the app's whole Env slice.
 func (v *Visor) SetAppEnvFull(appName string, env []string) error {
 	if v.appL == nil {
 		return ErrAppLauncherNotAvailable
@@ -247,9 +214,8 @@ func (v *Visor) SetAppEnvFull(appName string, env []string) error {
 	return v.conf.UpdateAppEnvFull(v.appL, appName, env)
 }
 
-// SetAppLauncherMode persists the launcher-mode preference for an
-// app entry. Empty clears the override; "internal" / "external"
-// pin the mode. Honored by StartApp on the next start.
+// SetAppLauncherMode persists an app's launcher mode, "internal", "external" or empty to
+// clear. It applies on the next start.
 func (v *Visor) SetAppLauncherMode(appName, mode string) error {
 	if v.appL == nil {
 		return ErrAppLauncherNotAvailable
@@ -257,11 +223,8 @@ func (v *Visor) SetAppLauncherMode(appName, mode string) error {
 	return v.conf.UpdateAppLauncherMode(v.appL, appName, mode)
 }
 
-// appHelpCache memoizes the --help output so the universal panel's
-// "Show flags" disclosure is cheap to open repeatedly. Keyed by the
-// resolved exec path + leading positional args (the subcommand path
-// for embedded apps); cleared whenever the running skywire binary's
-// mtime changes (operator rebuilt it).
+// appHelpCache memoizes --help output by exec path and positional args. It is cleared when
+// the skywire binary's mtime changes.
 var (
 	appHelpCacheMu sync.Mutex
 	appHelpCache   = make(map[string]appHelpCacheEntry)
@@ -272,23 +235,8 @@ type appHelpCacheEntry struct {
 	help  string
 }
 
-// AppHelp returns the `--help` output for the named app. Three
-// resolution paths to cover the launcher's three app shapes:
-//
-//  1. In-process registered app (launcher.RegisterApp("skysocks", …))
-//     with args like ["app", "skysocks", …] → exec the running
-//     skywire binary with the leading non-flag args + "--help"
-//     (i.e. "skywire app skysocks --help").
-//
-//  2. Embedded cobra subcommand of skywire (skycoin daemon,
-//     skycoin web) with args like ["skycoin", "daemon", …] → same
-//     pattern: "skywire skycoin daemon --help".
-//
-//  3. External standalone binary at <BinPath>/<Binary> → exec the
-//     file directly with --help.
-//
-// Cached per resolved (exec, args-prefix); invalidated by the
-// running skywire binary's mtime so a rebuild surfaces fresh help.
+// AppHelp returns the app's --help output, from the skywire binary for in-process apps and
+// subcommands, else BinPath/Binary. It is cached per binary mtime.
 func (v *Visor) AppHelp(appName string) (string, error) {
 	if v.appL == nil {
 		return "", ErrAppLauncherNotAvailable
@@ -324,15 +272,10 @@ func (v *Visor) AppHelp(appName string) (string, error) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	// execPath comes from os.Executable() (running skywire binary)
-	// or BinPath/Binary from the visor's own AppConfig — both
-	// operator-controlled, not user input. helpArgs is positional
-	// app-args plus the literal "--help" string.
+	// The exec path and args are operator controlled, not user input.
 	cmd := exec.CommandContext(ctx, execPath, helpArgs...) //nolint:gosec
 	out, runErr := cmd.CombinedOutput()
-	// Many CLI binaries exit non-zero on --help; treat the captured
-	// output as authoritative regardless and only surface a hard
-	// error when nothing was emitted.
+	// Many binaries exit non-zero on --help, so error only when nothing was printed.
 	if len(out) == 0 && runErr != nil {
 		return "", fmt.Errorf("exec %s %s: %w", execPath, strings.Join(helpArgs, " "), runErr)
 	}
@@ -343,13 +286,9 @@ func (v *Visor) AppHelp(appName string) (string, error) {
 	return help, nil
 }
 
-// resolveAppHelpExec picks the exec path and args used to fetch
-// help for the given AppConfig. See AppHelp for the resolution
-// strategy. Returns (execPath, [args..., "--help"]).
+// resolveAppHelpExec returns the exec path and args, ending in "--help", for an AppConfig.
 func resolveAppHelpExec(ac appserver.AppConfig, binPath string) (string, []string, error) {
-	// Take the leading run of non-flag positional args. For the
-	// in-process / cobra cases this is the subcommand path
-	// (e.g. ["app", "skysocks"] or ["skycoin", "daemon"]).
+	// The leading non-flag args are the subcommand path, such as ["skycoin", "daemon"].
 	var positional []string
 	for _, a := range ac.Args {
 		if strings.HasPrefix(a, "-") {
@@ -368,13 +307,8 @@ func resolveAppHelpExec(ac appserver.AppConfig, binPath string) (string, []strin
 		return exe, append(positional, "--help"), nil
 	}
 
-	// No positional args. Two cases:
-	//   - In-process app registered via launcher.RegisterApp (the
-	//     launcher resolves this by Name or Binary; same registry
-	//     lookup tells us whether 'skywire app <name>' is the right
-	//     help target). Internal apps whose AppConfig.Args is pure
-	//     flags (vpn-client: ["--dns", "1.1.1.1"]) land here.
-	//   - External standalone binary at <BinPath>/<Binary>.
+	// With no positional args it is a registered in-process app (pure flag args) or an external
+	// binary at BinPath/Binary.
 	registryName := ac.Name
 	if ac.Binary != "" {
 		registryName = ac.Binary
@@ -458,20 +392,8 @@ func (v *Visor) StopApp(appName string) error {
 	return ErrProcNotAvailable
 }
 
-// closeAppRouteGroups closes every route group the visor dialed for appName.
-//
-// Stopping the app tears down its proc, and the proc teardown closes the app
-// conns the ingress gateway still holds (appserver.Proc -> rpcGW.cm.CloseAll).
-// That covers the conns the app took delivery of, and nothing else: a tunnel
-// whose dial completed after the teardown, or a group left behind by a leg
-// removal, is held by no one. It keeps its keep-alive loop running, which
-// keeps refreshing its own routing rules, so the rules GC never collects them
-// either — the group survives the app indefinitely and still shows up in
-// `proxy mux info` and in the `--route reconcile` group count for an app that
-// is stopped (a >1 count there aborts the next `proxy start --route`).
-//
-// Closing by app tag reaps them on both ends: the close packets the router
-// broadcasts are what reaps the peer's mirror group.
+// closeAppRouteGroups closes all of appName's route groups, on both ends. A group held by no
+// conn keeps refreshing its rules and would outlive the app.
 func (v *Visor) closeAppRouteGroups(appName string) {
 	if v.router == nil || appName == "" {
 		return
@@ -517,9 +439,7 @@ func (v *Visor) StartVPNClientWithMode(pk cipher.PubKey, launcherMode string) er
 
 	for index, app := range v.conf.Launcher.Apps {
 		if app.Name == skyenv.VPNClientName {
-			// we set the args in memory and pass it in `v.appL.StartAppWithMode`
-			// unlike the api method `StartApp` where `nil` is passed in `v.appL.StartApp` as args
-			// but the args are set in the config
+			// The args are set in the config and in memory, then passed to StartAppWithMode.
 			v.conf.Launcher.Apps[index].Args = []string{"app", "vpn-client", "--srv", pk.Hex()}
 			maker := vpnEnvMaker(v.conf, v.dmsgC, v.dmsgDC, v.tpM.TransportRemoteAddrs(), v.arUDPAddress)
 			envs, err = maker()
@@ -575,13 +495,8 @@ func (v *Visor) StartSkysocksClient(serverKey string) error {
 				return errors.New("skysocks server pub key is missing")
 			}
 
-			// Only the exit key is (re)written. This used to REPLACE the
-			// whole args slice with a canonical six-token form, which
-			// silently dropped every other flag the operator had configured
-			// — --reconnect, --direct, --tunnels — and forced --addr back to
-			// the default, on every `proxy start`, every auto-exit pick and
-			// every hypervisor click. Those args are also persisted, so one
-			// start erased them from skywire-config.json for good.
+			// Only rewrite the exit key. Replacing all args would drop the operator's other flags and
+			// persist that loss.
 			if serverKey != "" {
 				var pk cipher.PubKey
 				if err := pk.Set(serverKey); err != nil {
@@ -591,10 +506,7 @@ func (v *Visor) StartSkysocksClient(serverKey string) error {
 					return err
 				}
 			}
-			// A config entry with no args at all has nothing to preserve and
-			// nothing to run with — the leading "app skysocks-client" tokens
-			// are the subcommand path for the root binary — so synthesize the
-			// canonical form there, and there only.
+			// Only an entry with no args gets the canonical form, including the subcommand path.
 			if len(v.conf.Launcher.Apps[index].Args) == 0 {
 				v.conf.Launcher.Apps[index].Args = []string{"app", "skysocks-client", "--srv", v.GetSkysocksClientAddress(), "--addr", skyenv.SkysocksClientAddr}
 			} else if !argsContain(v.conf.Launcher.Apps[index].Args, "--addr") {
@@ -605,9 +517,7 @@ func (v *Visor) StartSkysocksClient(serverKey string) error {
 
 			// check process manager availability
 			if v.procM != nil {
-				// we pass the args in `v.appL.StartApp` unlike the api method
-				// `StartApp` where `nil` is passed as args, but the args are
-				// set in the config
+				// Unlike StartApp, which passes nil, this passes the configured args.
 				return v.appL.StartApp(skyenv.SkysocksClientName, v.conf.Launcher.Apps[index].Args, envs)
 			}
 			return ErrProcNotAvailable
@@ -711,15 +621,8 @@ func (v *Visor) setResolverEnable(appName string, enable bool) bool {
 	return false
 }
 
-// SetAppWhitelist implements API. Updates the comma-separated PK
-// whitelist that gates incoming connections on skysocks / vpn-server.
-// Empty value means "open to all authenticated peers" — same
-// semantics as omitting the flag.
-//
-// Replaces the older SetAppPassword: the apps no longer recognize a
-// --passcode flag, so updating that arg was a silent no-op (or
-// worse, would prevent the app from starting if the flag definition
-// was tightened).
+// SetAppWhitelist implements API. It sets the comma-separated PK whitelist for skysocks and
+// vpn-server, where empty means all authenticated peers.
 func (v *Visor) SetAppWhitelist(appName, whitelist string) error {
 	// check app launcher availability
 	if v.appL == nil {
@@ -843,19 +746,8 @@ func (v *Visor) SetAppSecure(appName string, secure bool) error {
 	return nil
 }
 
-// validateAppAddress checks a bind address an operator asked an app to use.
-//
-// Three accepted forms, and the third is why this exists: ":PORT" (loopback)
-// and "*:PORT" (all interfaces) are what this setter has always written, but
-// config-gen writes the app's address as an explicit "HOST:PORT" — skychat's
-// default is skyenv.SkychatAddr, "127.0.0.1:8001". A validator that refused
-// what the generator produces would reject the value the UI had just read back
-// to the user, so saving the form without editing it would fail.
-//
-// A host that is neither an IP literal nor "localhost" is refused: resolving
-// it would be the only way to make it mean anything, and this is a bind
-// address — whatever a name resolves to when it is saved is not necessarily
-// what it resolves to when the app comes to bind it.
+// validateAppAddress accepts ":PORT", "*:PORT" and "HOST:PORT", the form config-gen writes.
+// Hosts must be IPs or "localhost" since a name may resolve differently later.
 func validateAppAddress(address string) error {
 	portStr := ""
 	switch {
@@ -1026,10 +918,8 @@ func (v *Visor) logsSinceStopped(timestamp time.Time, appName string) ([]string,
 	return store.LogsSince(timestamp)
 }
 
-// RecentAppLog implements API. It returns the recent app-scoped route/transport
-// events + log lines captured for appName by the log broadcaster's per-app
-// ring, merged into one time-ordered slice and formatted as visor log lines.
-// level is the minimum severity ("trace".."error"; empty defaults to "debug").
+// RecentAppLog implements API. It returns appName's recent events and log lines in time
+// order at or above level, which defaults to "debug".
 func (v *Visor) RecentAppLog(appName, level string) ([]string, error) {
 	minLevel, err := logging.LevelFromString(level)
 	if err != nil {

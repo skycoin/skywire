@@ -1,10 +1,8 @@
 //go:build !mobile
 
 // Package visor pkg/visor/hypervisor_handlers_browse.go c3-vis-core
-// The native hypervisor's web surfaces: the ui2 dashboard's root, the old
-// /angular/ entry point that forwards to it, and the desk on its own listener,
-// whose browser reaches the mesh and the clearnet through /api/browse* on
-// this visor.
+// The native hypervisor's web surfaces, which are the ui2 root, the /angular/ forward and
+// the desk listener with its /api/browse* endpoints.
 package visor
 
 import (
@@ -36,9 +34,8 @@ func (hv *Hypervisor) uiHandler() http.Handler {
 			return
 		}
 		switch r.URL.Path {
-		// PWA: the desk installs as an app. The manifest and icons are the ones
-		// `hv serve` uses; the service worker precaches THIS context's shell and
-		// is named by the served-build stamp, so a new build re-installs it.
+		// PWA manifest and icons are those of `hv serve`. The service worker is named by the
+		// served-build stamp so a new build reinstalls it.
 		case "/manifest.webmanifest":
 			w.Header().Set("Content-Type", "application/manifest+json")
 			w.Header().Set("Cache-Control", "no-cache")
@@ -74,11 +71,7 @@ func (hv *Hypervisor) uiHandler() http.Handler {
 			serveJS(w, wasmhv.BrowseTransportJS)
 			return
 		case "/vnet-sw.js":
-			// bottle's vnet service worker: pages that run in-page servers
-			// (a wasm visor in a tab) register it to give their nested
-			// browser real /vnet/<port>/ URLs. Same asset on every desk-ish
-			// origin, so a page served by the native HV behaves like one
-			// served by `hv serve`.
+			// bottle's vnet service worker, the same asset on every desk origin.
 			serveJS(w, browseui.VNetSWJS())
 			return
 		case "/fsbridge.js":
@@ -91,10 +84,8 @@ func (hv *Hypervisor) uiHandler() http.Handler {
 			serveJS(w, wasmhv.WasmExecJS)
 			return
 		case "/skywire.wasm":
-			// The ONE skywire command module: the desk host, the visor the
-			// served desk runs in its terminal, every command. Kept beside
-			// the binary and fetched when there is none yet, or the operator's
-			// hypervisor.wasm_serve.exec_wasm.
+			// The one skywire command module, kept beside the binary and fetched if absent, or the
+			// operator's hypervisor.wasm_serve.exec_wasm.
 			if p, ok := hv.execModule(); ok {
 				hv.wasmModule().ready(r.Context())
 				serveExecWasm(w, r, p)
@@ -111,9 +102,7 @@ func (hv *Hypervisor) uiHandler() http.Handler {
 			bootReport(w, r)
 			return
 		case "/desk-boot.js":
-			// The shared desk boot (skywireDeskBoot) — same asset `hv serve`
-			// exposes, so /desk below boots through the one entry point both
-			// serving contexts share.
+			// The shared desk boot asset that `hv serve` also serves.
 			serveJS(w, browseui.DeskBootJS())
 			return
 		case "/index.html":
@@ -122,17 +111,8 @@ func (hv *Hypervisor) uiHandler() http.Handler {
 			w.WriteHeader(http.StatusMovedPermanently)
 			return
 		case "/":
-			// Two roots, one handler. The DESK, with the dashboard as a tab
-			// inside it, is the root of the desk listener (hypervisor.desk_addr,
-			// :8010). Every other root (the dashboard's own listener
-			// hypervisor.addr :8000, the dmsg UI port) is the ui2 visor list. A
-			// framed request is never the desk: a desk inside a desk window is
-			// never what the embedder wanted.
-			//
-			// The desk is `skywire desk-host` out of the command module, which
-			// is fetched the first time the desk is opened. A visor with no
-			// place for one starts no desk listener, and its dashboard is the
-			// whole web UI (logUIRoot says so once).
+			// The desk is the root only of the desk listener (hypervisor.desk_addr). Other roots and
+			// framed requests get ui2, so no desk appears inside a desk window.
 			if r.URL.Query().Get("embed") == "1" {
 				home.ServeHTTP(w, r)
 				return
@@ -145,17 +125,8 @@ func (hv *Hypervisor) uiHandler() http.Handler {
 			home.ServeHTTP(w, r)
 			return
 		case "/desk":
-			// The old separate desk path — gone; the desk IS the root now.
-			//
-			// The Location is written by hand, and is RELATIVE. Reached
-			// through the vnet service worker this page lives under a
-			// /vnet/<port>/ prefix that the server never sees, so an absolute
-			// "/" escapes the prefix and lands on the OUTER server's root — a
-			// different visor entirely. "./" is resolved by the BROWSER
-			// against the URL it actually asked for, which keeps the prefix.
-			// http.Redirect cannot be used here: it resolves a relative
-			// target against the request path server-side, turning it back
-			// into the absolute "/" this is avoiding.
+			// The old desk path. Location is relative and set by hand, because http.Redirect would
+			// make it "/" and escape a /vnet/<port>/ prefix.
 			w.Header().Set("Location", "./")
 			w.WriteHeader(http.StatusMovedPermanently)
 			return
@@ -170,13 +141,8 @@ func serveJS(w http.ResponseWriter, b []byte) {
 	_, _ = w.Write(b) //nolint:errcheck
 }
 
-// browseOriginInjectJS returns a JS snippet that sets window.__SKYWIRE_BROWSE_ORIGIN__
-// so browse.js loads mesh sites from the native real-origin reverse-proxy
-// (meshproxy) instead of the sandboxed-srcdoc transcoder — but ONLY when
-// BrowseOrigin (the mesh_proxy module) is enabled. The origin is
-// <pk>[.<net>]<suffix>:<port> on the meshproxy's loopback listener; the native
-// visor reverse-proxies it over dmsg/skynet server-side (no SW/bridge needed).
-// Empty string when disabled → the transcoder fallback stays in effect.
+// browseOriginInjectJS sets __SKYWIRE_BROWSE_ORIGIN__ so browse.js uses the meshproxy
+// reverse proxy. It returns "" when BrowseOrigin is off.
 func browseOriginInjectJS(v *Visor) string {
 	bo := v.conf.BrowseOrigin
 	// Port mode has no per-site subdomains, which isolated browse origins need.
@@ -202,27 +168,16 @@ func browseOriginInjectJS(v *Visor) string {
 		`,scheme:` + strconv.Quote(scheme) + `,port:` + strconv.Quote(port) + `};`
 }
 
-// serveNativeDesk serves THE desk at the root of the desk listener
-// (hypervisor.desk_addr) — the same page skeleton and the same desk module `skywire cli hv
-// serve` renders (deskShellTemplate in wasmserve.go). There is one desk; what
-// differs here is what it is a shell over. desk-boot probes this origin's /ws,
-// finds the hypervisor, and bridges the desk's virtual-loopback ports to the
-// host visor, so the panels, the nested browser and the terminal all reach the
-// native visor and never a visor of the tab's own: autostartVisor is off, the
-// help terminal and the docs server (both need the skywire command module,
-// which this port does not serve) are off, the dashboard tab is this origin's
-// own dashboard, and the terminal is the host's pty page. The native visor IS
-// the visor; the desk is a shell over it.
+// serveNativeDesk serves the desk as a shell over the native visor, with autostartVisor,
+// help terminal and docs server off. It shares deskShellTemplate with `hv serve`.
 func (hv *Hypervisor) serveNativeDesk(w http.ResponseWriter) {
 	localPK, browseJS := "", ""
 	if hv.visor != nil {
 		localPK = hv.visor.conf.PK.Hex()
 		browseJS = browseOriginInjectJS(hv.visor)
 	}
-	// The local PK, the browse-origin mode, and the served-build fingerprint with
-	// its auto-reloader. The local PK doubles as the desk module's "this page is
-	// served by a visor" signal: its DirectLoader renders same-origin pages
-	// natively only when it is set.
+	// The local PK also tells the desk module that a visor serves this page, so its
+	// DirectLoader renders same-origin pages natively.
 	ver := hv.servedUIVersion()
 	scripts := `<script>window.__SKYWIRE_LOCAL_PK__=` + strconv.Quote(localPK) +
 		`;window.__SKYWIRE_UI_VERSION__=` + strconv.Quote(ver) + `;` + browseJS + `</script>` + "\n" +
@@ -237,27 +192,16 @@ func (hv *Hypervisor) serveNativeDesk(w http.ResponseWriter) {
 	_, _ = w.Write(page) //nolint:errcheck
 }
 
-// nativeDeskBootOpts is the skywireDeskBoot options object for the desk the
-// native hypervisor serves. The desk host is `skywire desk-host` out of the
-// ONE command module (kept beside the binary, or
-// hypervisor.wasm_serve.exec_wasm); serveNativeDesk is only reached when
-// there is one or it can be fetched. No help terminal and no docs server — each is a whole extra
-// Go/wasm runtime the tab never gets back. The dashboard tab is
-// this origin's dashboard — RELATIVE, since through a vnet service worker the
-// page can sit under a /vnet/<port>/ prefix the server never sees, and an
-// absolute URL would escape onto the outer server (the trap #4499 fixed).
-// embed=1 tells the framed dashboard to drop its top bar. terminalURL is the
-// host's pty page, /pty/<pk>, xterm over a websocket; absent when no visor is attached.
+// nativeDeskBootOpts returns the skywireDeskBoot options. URLs are relative so they do not
+// escape a /vnet/<port>/ prefix (#4499), and embed=1 drops the top bar.
 func nativeDeskBootOpts(localPK string) string {
 	opts := "{\n" +
 		"  persistDB: 'skywire-desk',\n" +
 		"  wasmExecURL: '/wasm_exec.js',\n" +
 		"  wasmURL: '/skywire.wasm',\n"
 	if localPK != "" {
-		// The command module is served here, so the desk runs a visor of the
-		// tab's own — ATTACHED to this hypervisor: its one transport is a
-		// WebSocket back to this origin (see /tp/ws), it does not go looking
-		// for public peers, and the host reaches it over that socket.
+		// The desk's tab runs its own visor, whose one transport is a WebSocket to /tp/ws here.
+		// It does not look for public peers.
 		opts += "  autostartVisor: true,\n" +
 			"  execWorkerURL: '/skywire-worker.js',\n" +
 			"  attach: { pk: '" + localPK + "', path: '/tp/ws' },\n"
@@ -266,12 +210,8 @@ func nativeDeskBootOpts(localPK string) string {
 	}
 	opts +=
 		"  helpTerminal: false,\n" +
-			// The docs, in a minimized websh tab, exactly as the docs site runs
-			// them. This was 0 — off — on the reasoning that a native hypervisor
-			// serves its own docs; it does not, and never has: every docs path on
-			// this origin is a 404. The desk that stands in for the hypervisor UI
-			// was the one desk with no documentation in it, which is also why the
-			// pairing procedure had nowhere to open from when a tab is unpaired.
+			// Run the docs in a minimized websh tab. This origin has no docs paths, and an unpaired
+			// tab needs them for the pairing procedure.
 			"  docsPort: 8002,\n" +
 			"  hvWindow: true,\n" +
 			"  dashboardURL: './?embed=1',\n"
@@ -281,14 +221,9 @@ func nativeDeskBootOpts(localPK string) string {
 	return opts + "}"
 }
 
-// logUIRoot says, once at mount, why there is no desk: the build has no
-// skywire command module to host one out of, so no desk listener starts and
-// the dashboard on HTTPAddr is the whole web UI. Nothing is logged when the
-// desk is served.
+// logUIRoot logs once why there is no desk, when the build has no command module.
 func (hv *Hypervisor) logUIRoot() {
-	// Called from makeMux, which Enable/EnableUI run under enableMu: nothing
-	// here may take that mutex again (the native e2e caught a deadlock that
-	// way once: /api/ping never answered).
+	// This runs under enableMu, so nothing here may take that mutex again.
 	if hv.logger == nil {
 		return
 	}
@@ -300,12 +235,8 @@ func (hv *Hypervisor) logUIRoot() {
 		"no desk is served; the web UI is the dashboard on " + hv.c.HTTPAddr)
 }
 
-// servedUIVersion is the fingerprint the pages on this port boot with and poll
-// at /api/ui-version: the desk client this binary embeds, and — when one is
-// served — the skywire command module on disk, stat'd per call. That last part
-// is what a rebuilt skywire.wasm changes: the desk's own visor is that module,
-// and it only ever runs a new one after a reload. Before it was folded in, a
-// desk sat on a blob that had been rebuilt several times.
+// servedUIVersion fingerprints the embedded desk client and the command module on disk,
+// stat'd per call so the desk reloads after a rebuild.
 func (hv *Hypervisor) servedUIVersion() string {
 	execPath, _ := hv.execModule()
 	return servedVersion(deskAssetsStamp(), execPath)
@@ -321,12 +252,8 @@ func (hv *Hypervisor) getUIVersion() http.HandlerFunc {
 	}
 }
 
-// uiAutoReloadJS polls the served-bundle fingerprint and reloads once it changes
-// (a new visor binary shipped a new embedded UI). Silent, with a short grace so
-// an in-flight click isn't cut off. The path is RELATIVE and a non-OK answer is
-// ignored: the UI is also served under a subpath (the desk's /vnet/<port>/), where
-// an absolute /api/ui-version reaches the outer origin's 404 page instead — and
-// that text never equals the booted stamp, so the frame reloaded every 30 s.
+// uiAutoReloadJS reloads when the served fingerprint changes. The path is relative and
+// non-OK answers are ignored, or a subpath frame would reload every 30 s.
 const uiAutoReloadJS = `(function(){
   var booted = window.__SKYWIRE_UI_VERSION__;
   if (!booted) { return; }
@@ -340,9 +267,8 @@ const uiAutoReloadJS = `(function(){
   }, 30000);
 })();`
 
-// execModule is the skywire command module for js/wasm this hypervisor serves
-// for the desk. A visor that can refresh the module serves the desk before it
-// has one, since opening the desk is what fetches it.
+// execModule returns the js/wasm command module served for the desk. A visor that can
+// refresh it serves the desk before it has one, since opening it fetches it.
 func (hv *Hypervisor) execModule() (path string, ok bool) {
 	explicit := ""
 	if hv.c.WasmServe != nil {
@@ -358,11 +284,8 @@ func (hv *Hypervisor) execModule() (path string, ok bool) {
 // deskRootKey marks a request that arrived on the desk listener.
 type deskRootKey struct{}
 
-// deskRootHandler is the desk listener's handler: the ONE mux, each request
-// marked so the root knows to serve the desk. Everything else on the two
-// listeners is identical by construction — same routes, same auth, same
-// pages — which is what lets the desk's browser open the dashboard by a
-// relative URL and land on its own origin.
+// deskRootHandler marks each desk listener request so the root serves the desk. Routes,
+// auth and pages are otherwise identical on both listeners.
 func deskRootHandler(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), deskRootKey{}, true)))
@@ -375,9 +298,8 @@ func isDeskRoot(r *http.Request) bool {
 	return v
 }
 
-// nativeDeskBrowseScripts loads the real-origin browser's desk half when browse
-// origins are on (browseJS is their config): with it every site, clearnet
-// included, opens on an isolated origin meshproxy serves, as on a wasm desk.
+// nativeDeskBrowseScripts loads the desk half of the real-origin browser when browse
+// origins are on, so every site opens on an isolated meshproxy origin.
 func nativeDeskBrowseScripts(browseJS string) string {
 	if browseJS == "" {
 		return ""

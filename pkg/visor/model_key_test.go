@@ -80,9 +80,8 @@ func TestModelKeyNeedsWhitelist(t *testing.T) {
 	require.NoError(t, fps.Register(visorapi.ForwardedPort{Port: 18560, ModelKeyFile: "/k", Whitelist: []cipher.PubKey{pk}}))
 }
 
-// modelKeyUpstreamFake stands in for the provider. It checks what the
-// service sends and streams two events, the second after the returned
-// release is called, which cleanup also does.
+// modelKeyUpstreamFake stands in for the provider and streams two events, the second after
+// release, which cleanup also calls.
 func modelKeyUpstreamFake(t *testing.T) (upstream string, release func()) {
 	t.Helper()
 	ch := make(chan struct{})

@@ -47,12 +47,8 @@ func TestOpenStoreRepairsCorruptFile(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "stats.db")
 
-	// Plant a "corrupt" bbolt file by writing garbage to the path.
-	// bbolt.Open will fail on the magic number / header check, which
-	// is one of the failure modes repairIfCorrupt has to handle (the
-	// other being a successful Open that fails tx.Check — harder to
-	// fabricate without exercising bbolt internals, so this test
-	// covers the open-side path).
+	// Garbage covers the open-failure path of repairIfCorrupt. A tx.Check failure is hard to
+	// fake.
 	if err := os.WriteFile(path, []byte("not a bbolt file at all, just bytes"), 0600); err != nil {
 		t.Fatalf("plant garbage: %v", err)
 	}

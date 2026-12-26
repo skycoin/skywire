@@ -1,13 +1,6 @@
 // Package visorcore pkg/visor/visorcore/autoconnect_backoff.go c3-vis-core
-//
-// Per-target dial backoff for the autoconnect Connector. Offline public
-// visors stay in the discovery lists for a long time, and without this every
-// visor on the network re-dialed the same dead keys each cycle — several
-// address-resolver lookups per attempt, fleet-wide (a third of the AR's
-// load on 2026-09-10 was this plus self-lookups). The wait doubles per
-// consecutive failure from dialBackoffMin up to dialBackoffMax and is
-// forgotten on the first success. Keyed per (target, type): a visor that is
-// unreachable over one carrier may still answer on another.
+// Per-target dial backoff, doubling to dialBackoffMax and reset on success, so offline
+// public visors do not load the AR. Keyed per target and type.
 package visorcore
 
 import (

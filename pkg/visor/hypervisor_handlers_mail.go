@@ -14,10 +14,8 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
-// The hypervisor's view of a visor's mailbox, for the dashboard's mail tab
-// and the phone app's mail screen.
-// Every route calls the visor's mail API, the same one `skywire cli mail` and
-// the desk's mail window use, so it works for remote visors too.
+// Dashboard and phone routes for a visor's mailbox. They call the mail API that
+// `skywire cli mail` uses, so remote visors work too.
 
 // mailRoutes registers the mail routes.
 func (hv *Hypervisor) mailRoutes(r *httputil.Router) {

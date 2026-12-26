@@ -44,10 +44,8 @@ func (r *RPC) MailRaw(in *visorapi.MailMessageRequest, out *[]byte) (err error) 
 	return err
 }
 
-// MailSend sends a message. See Visor.MailSend. A send that reached no
-// recipient still answers with its per-recipient reasons: net/rpc drops
-// the reply of a call that returns an error, and the reasons are the
-// useful part, so only a failure with no result is returned as one.
+// MailSend sends a message. It errors only with no result, since net/rpc drops the reply on
+// error and the per-recipient reasons must survive.
 func (r *RPC) MailSend(in *skymail.Outgoing, out *skymail.SendResult) (err error) {
 	defer rpcutil.LogCall(r.log, "MailSend", nil)(nil, &err)
 	res, err := r.visor.MailSend(*in)

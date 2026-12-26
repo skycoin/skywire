@@ -22,55 +22,19 @@ import (
 	tptypes "github.com/skycoin/skywire/pkg/transport/types"
 )
 
-// rpcSkynetDialTimeout bounds the skynet dial attempt before falling
-// back to dmsg. Skynet only gets attempted at all when a stcpr or
-// sudph transport to the hypervisor already exists, so this timeout
-// is just for the route-setup leg above that existing transport.
+// rpcSkynetDialTimeout bounds the skynet dial before falling back to dmsg. It covers route
+// setup only, since a direct transport must already exist.
 const rpcSkynetDialTimeout = 2 * time.Second
 
-// rpcSkynetCooldown is how long we stop trying skynet for the
-// hypervisor RPC conn after a failure on that path.
-//
-// A "failure" here means either the dial failed, or a previously-
-// established skynet conn ended unexpectedly (caught either by ServeConn
-// returning a read error or by the idleConn watcher). Either signal
-// indicates the skynet route is unhealthy enough that we shouldn't
-// keep cycling onto it on every redial — dmsg is the reliable
-// baseline and we should sit on it for a bit before retrying skynet.
-//
-// 5 min lines up with autoUpgradeHypervisorTransport's reconcile
-// cadence: after that interval, the auto-upgrade pass would have
-// re-checked / re-established the transport, so a fresh skynet try
-// makes sense.
+// rpcSkynetCooldown is how long skynet is skipped after a failed dial or lost conn. 5
+// minutes matches the transport auto-upgrade cadence.
 const rpcSkynetCooldown = 5 * time.Minute
 
-// hypervisorRPCIdleTimeout is the maximum time the visor will hold
-// an idle (no traffic in either direction) served RPC conn to its
-// hypervisor before closing it and redialing.
-//
-// Under normal operation the hypervisor's Summary polling cadence
-// (driven by UI refresh) keeps the conn active. The idle-detect
-// catches the case where the underlying skynet route or dmsg session
-// dies silently: the hypervisor's next poll times out, its close
-// can't deliver a close frame over the broken session, and our
-// blocking Read on the served end of the conn sits parked forever.
-//
-// 90s lines up with the dmsg.StreamIdleTimeout (2min) on the
-// hypervisor side — by the time the hypervisor's view of the
-// stream is decisively dead, the visor's redial path has already
-// fired here. Previous value (10min) left peers showing
-// "last seen N minutes ago" in the hypervisor UI for the full
-// idle window before the visor finally noticed and redialed;
-// operators correctly flagged this as a regression from before
-// the silent-stream-death fix (#2806). Trade-off: a quieter
-// hypervisor (UI closed for >90s) triggers a single redial per
-// 90s window — cheap, the dial completes in ~100ms over an
-// already-established dmsg session.
+// hypervisorRPCIdleTimeout closes and redials an idle hypervisor conn, catching silent
+// session death. It is under the hypervisor's 2 min dmsg stream timeout.
 const hypervisorRPCIdleTimeout = 90 * time.Second
 
-// rpcTransport names the transport carrying a given served RPC conn,
-// recorded by dialHypervisorRPC so ServeRPCClient can apply the
-// skynet cooldown when an unexpectedly-closed conn was on skynet.
+// rpcTransport names what carries a served conn, so a lost skynet one starts the cooldown.
 type rpcTransport string
 
 const (
@@ -87,11 +51,8 @@ func isDone(ctx context.Context) bool {
 	}
 }
 
-// hasFastTransportTo reports whether the visor has an established
-// stcpr or sudph transport to the given peer. This is the gate for
-// trying skynet — without an underlying transport, a skynet dial
-// would go out to the router for a route that can't be built and
-// either fail or hang up to its 2s budget.
+// hasFastTransportTo reports a direct transport to pk. Without one a skynet dial fails or
+// hangs for its whole budget.
 func hasFastTransportTo(tpM *transport.Manager, pk cipher.PubKey) bool {
 	if tpM == nil {
 		return false
@@ -102,35 +63,15 @@ func hasFastTransportTo(tpM *transport.Manager, pk cipher.PubKey) bool {
 	if tp, err := tpM.GetTransport(pk, tptypes.SUDPH); err == nil && tp != nil {
 		return true
 	}
-	// A WebSocket transport is direct too: a browser visor attached to this
-	// hypervisor opens one back to it at the page's own origin, and that socket
-	// is the fast path for the RPC and pty this visor serves it.
+	// WebSocket is direct too, as used by browser visors attached to this hypervisor.
 	if tp, err := tpM.GetTransport(pk, tptypes.WS); err == nil && tp != nil {
 		return true
 	}
 	return false
 }
 
-// dialHypervisorRPC opens the visor's persistent RPC connection to
-// the hypervisor. It prefers skynet (the fast direct path) whenever:
-//
-//  1. A stcpr or sudph transport to the hypervisor exists — i.e.,
-//     autoUpgradeHypervisorTransport has already done its job. Without
-//     this, a skynet dial would either fail or wait out the 2s budget
-//     while the router tries (and fails) to build a route.
-//  2. There has been no recent skynet failure (rpcSkynetCooldown). A
-//     failure here means a previous skynet conn either failed to dial
-//     or died on us silently — there's no point cycling back onto
-//     skynet on every redial when the path is flaky.
-//
-// In all other cases it dials over dmsg. dmsg is the reliable
-// baseline: relay disconnects propagate failure cleanly up the
-// stack as EOF, so the retrier above can redial without operator
-// intervention.
-//
-// The returned rpcTransport identifies which path served the
-// returned conn, so ServeRPCClient can record a skynet failure if
-// the conn ends unexpectedly.
+// dialHypervisorRPC dials skynet if a direct transport exists and no cooldown runs, else
+// dmsg. It returns which path served the conn.
 func dialHypervisorRPC(
 	ctx context.Context,
 	log logging.FieldLogger,
@@ -152,9 +93,7 @@ func dialHypervisorRPC(
 			log.WithField("via", "skynet").Info("Dialed.")
 			return conn, transportSkynet, nil
 		}
-		// Eligible for skynet but the dial failed. Record the failure
-		// so the next redial cycle defers to dmsg until the cooldown
-		// elapses, then fall through to dmsg for this attempt.
+		// Record the failure so redials use dmsg until the cooldown ends.
 		lastSkyFail.Store(time.Now().UnixNano())
 		log.WithError(err).Debug("Skynet dial to hypervisor failed; falling back to dmsg.")
 	}
@@ -177,9 +116,7 @@ func shouldUpgradeToSkynet(fast bool, lastSkyFail *atomic.Int64) bool {
 	return fast && !inSkynetCooldown(lastSkyFail)
 }
 
-// watchForSkynetUpgrade closes conn (a dmsg-served RPC conn) once a direct
-// transport to pk exists and skynet is dialable, so ServeRPCClient redials
-// over skynet. Returns when ctx (the conn's serve context) ends.
+// watchForSkynetUpgrade closes a dmsg conn once skynet is dialable, so it redials on skynet.
 func watchForSkynetUpgrade(ctx context.Context, log logging.FieldLogger, tpM *transport.Manager, pk cipher.PubKey, lastSkyFail *atomic.Int64, conn net.Conn) {
 	t := time.NewTicker(rpcUpgradePoll)
 	defer t.Stop()
@@ -208,31 +145,20 @@ func inSkynetCooldown(lastFail *atomic.Int64) bool {
 }
 
 const (
-	// rpcDialInitBackoff / rpcDialMaxBackoff / rpcDialBackoffFactor pace the
-	// redial after a transient failure (the peer is published but the dial
-	// did not complete).
+	// The rpcDial backoff values pace redials after a transient failure.
 	rpcDialInitBackoff   = time.Second
 	rpcDialMaxBackoff    = 5 * time.Second
 	rpcDialBackoffFactor = 1.3
-	// rpcAbsentMaxBackoff caps the pause between dials to a hypervisor that
-	// has no discovery entry. Each attempt costs a discovery lookup and the
-	// peer will not answer until it publishes again, so the pause doubles
-	// from rpcDialInitBackoff up to this. A direct transport from the peer
-	// cuts the pause short (waitForRedial), so a re-opened desk tab is
-	// served within rpcUpgradePoll, and an off-LAN tab that publishes an
-	// entry is reached within this bound.
+	// rpcAbsentMaxBackoff caps the redial pause for a hypervisor with no discovery entry. A
+	// direct transport from it cuts the pause short.
 	rpcAbsentMaxBackoff = time.Minute
 
-	// absentWarnAfter is the number of consecutive "no discovery entry" dials
-	// before the one-shot operator notice. The backoff is at its 1-minute
-	// ceiling well before this, so reaching it means several minutes of a key
-	// that resolves to nothing — past any plausible "the tab is reloading".
+	// absentWarnAfter is how many "no discovery entry" dials in a row trigger the one notice.
 	absentWarnAfter = 10
 )
 
-// isPeerAbsent reports whether a dial failed because the hypervisor has no
-// discovery entry. The dmsg client wraps dmsgdisc.ErrKeyNotFound through a few
-// layers (some by string), so match both ways, as pkg/dmsg does.
+// isPeerAbsent reports a missing discovery entry. It matches by error and by string, as some
+// layers wrap by string.
 func isPeerAbsent(err error) bool {
 	return err != nil &&
 		(errors.Is(err, dmsgdisc.ErrKeyNotFound) || strings.Contains(err.Error(), dmsgdisc.ErrKeyNotFound.Error()))
@@ -274,9 +200,8 @@ func servedRecently(lastServed, now time.Time) bool {
 	return !lastServed.IsZero() && now.Sub(lastServed) < rpcRestartWindow
 }
 
-// hypervisorRedialWait returns the pause before the next dial after err and
-// the new count of consecutive absent failures. A hypervisor that is
-// restarting drops out of discovery for a moment, so it keeps the short pause.
+// hypervisorRedialWait returns the next pause and absent count. A restarting hypervisor
+// keeps the short pause.
 func hypervisorRedialWait(err error, restarting bool, prev time.Duration, absent int) (time.Duration, int) {
 	if isPeerAbsent(err) && !restarting {
 		return absentDialBackoff(absent + 1), absent + 1
@@ -284,9 +209,8 @@ func hypervisorRedialWait(err error, restarting bool, prev time.Duration, absent
 	return nextDialBackoff(prev), 0
 }
 
-// waitForRedial sleeps for wait, returning early (true) when a direct
-// transport to pk appears — the next dial then rides skynet instead of
-// waiting out a pause meant for an absent peer. Returns false when ctx ends.
+// waitForRedial sleeps wait, returning true early if a direct transport to pk appears, and
+// false when ctx ends.
 func waitForRedial(ctx context.Context, wait time.Duration, tpM *transport.Manager, pk cipher.PubKey) bool {
 	deadline := time.NewTimer(wait)
 	defer deadline.Stop()
@@ -306,14 +230,10 @@ func waitForRedial(ctx context.Context, wait time.Duration, tpM *transport.Manag
 	}
 }
 
-// ServeRPCClient repetitively dials to a remote hypervisor and serves
-// a RPC server to that address. The dial uses dmsg by default, switching
-// to skynet when an underlying fast transport exists and isn't in
-// cooldown — see dialHypervisorRPC.
+// ServeRPCClient repeatedly dials a hypervisor and serves RPC to it, over dmsg or skynet
+// (see dialHypervisorRPC).
 func ServeRPCClient(ctx context.Context, log logging.FieldLogger, tpM *transport.Manager, dmsgC *dmsg.Client, rpcS *rpc.Server, link *hvLink, rAddr dmsg.Addr, errCh chan<- error) {
-	// lastSkyFail is per-hypervisor (this function is one goroutine
-	// per hypervisor PK). Records the most recent skynet failure so
-	// dialHypervisorRPC can apply the cooldown.
+	// This goroutine serves one hypervisor, so this is per hypervisor.
 	var lastSkyFail atomic.Int64
 	dial := func(ctx context.Context) (net.Conn, rpcTransport, error) {
 		return dialHypervisorRPC(ctx, log, tpM, dmsgC, rAddr, &lastSkyFail)
@@ -360,24 +280,11 @@ func serveRPCClientLoop(ctx context.Context, log logging.FieldLogger, tpM *trans
 			}
 			wait, absent = hypervisorRedialWait(err, restarting, wait, absent)
 			if absent > 0 {
-				// The hypervisor has no discovery entry: a desk tab that was
-				// closed, or a paired peer that is simply not online. Every
-				// attempt is a discovery lookup, so back off far longer than
-				// for a transient failure — and wake at once if it reappears
-				// over a direct transport (a re-opened tab).
+				// No discovery entry means a closed tab or offline peer, so back off far longer but wake on
+				// a direct transport.
 				log.WithError(err).WithField("wait", wait).Debug("Hypervisor is not published; waiting.")
-				// Say so ONCE, out loud. Past this many consecutive absences the
-				// backoff is already at its ceiling and this is not a tab that
-				// will be reopened in a moment — it is a key that resolves to
-				// nothing, and the only cure is an operator removing it.
-				//
-				// Debug alone made that invisible. A stale entry costs an EOF
-				// per dmsg server per attempt, forever: on one visor three such
-				// keys were 185 of ~200 dial failures in a 2000-line sample, and
-				// nothing in the logs said which keys or why. The commonest
-				// source is a desk tab that was paired and then had its storage
-				// cleared — pairing makes the TAB the hypervisor, so its key
-				// lands here and outlives the tab.
+				// Warn once, since a stale key fails forever until an operator removes it, often a paired
+				// desk tab whose storage was cleared.
 				if absent == absentWarnAfter && !absentWarned {
 					absentWarned = true
 					log.WithField("attempts", absent).
@@ -405,10 +312,7 @@ func serveRPCClientLoop(ctx context.Context, log logging.FieldLogger, tpM *trans
 		}
 
 		log.WithField("via", string(via)).Info("Serving RPC client...")
-		// Idle-detect wraps the conn so we don't sit parked in Read
-		// forever if the underlying session (skynet route OR dmsg)
-		// dies silently. Defense in depth on top of dmsg's own
-		// session-level close detection.
+		// Close idle conns so a silently dead session cannot leave Read parked forever.
 		idleConn := newIdleConn(conn, hypervisorRPCIdleTimeout, log)
 		connCtx, cancel := context.WithCancel(ctx) //nolint:gosec // cancel is called once the conn ends
 		go func() {
@@ -418,17 +322,11 @@ func serveRPCClientLoop(ctx context.Context, log logging.FieldLogger, tpM *trans
 		if link != nil {
 			link.serving(connCtx.Done())
 		}
-		// A conn that came up over dmsg is only the bootstrap: if a direct
-		// transport to the hypervisor appears while it is serving (the
-		// upgrade loop built one, or a browser visor attached over /tp/ws
-		// after we had already started redialing), drop it so the next
-		// dial rides skynet instead of sitting on the relay until idle.
+		// A dmsg conn is only the bootstrap, so drop it once a direct transport appears.
 		if via == transportDmsg {
 			go watchForSkynetUpgrade(connCtx, log, tpM, hvPK, lastSkyFail, idleConn)
 		}
-		// Redial when the conn ends, not when ServeConn returns: ServeConn
-		// waits for every call in flight, and one that never returns would
-		// keep the visor off its hypervisor for good.
+		// Redial when the conn ends, not when ServeConn returns, which waits on calls that may hang.
 		select {
 		case <-connCtx.Done():
 		case <-idleConn.ended:
@@ -437,10 +335,7 @@ func serveRPCClientLoop(ctx context.Context, log logging.FieldLogger, tpM *trans
 		idleConn.stop()
 		lastServed = time.Now()
 
-		// If a skynet conn ended for any reason other than the
-		// visor shutting down, treat that as a skynet-path failure
-		// and start the cooldown — keeps us from immediately cycling
-		// back onto the same flaky path on the next dial.
+		// A skynet conn that ends outside shutdown starts the cooldown.
 		if via == transportSkynet && !isDone(ctx) {
 			lastSkyFail.Store(time.Now().UnixNano())
 		}
@@ -452,17 +347,8 @@ func serveRPCClientLoop(ctx context.Context, log logging.FieldLogger, tpM *trans
 	}
 }
 
-// idleConn wraps a net.Conn and closes it if no Read or Write
-// activity occurs within idleTimeout. The wrapped Read / Write
-// stamp lastActivity on every successful byte transfer; a watcher
-// goroutine ticks every idleTimeout/4 and closes the conn when the
-// stamp is older than idleTimeout.
-//
-// Close on idle is the safe action — the consumer (rpcS.ServeConn)
-// sees the close as a Read error, returns, and the outer
-// ServeRPCClient loop redials. There's no false-positive harm:
-// reconnect to the hypervisor is cheap relative to staying
-// stranded.
+// idleConn closes a net.Conn with no Read or Write for idleTimeout, so ServeRPCClient
+// redials.
 type idleConn struct {
 	net.Conn
 	lastActivity atomic.Int64 // unix nanos
@@ -518,9 +404,7 @@ func (c *idleConn) Write(p []byte) (int, error) {
 	return n, err
 }
 
-// stop tells the watcher to exit. Called from ServeRPCClient after
-// the ServeConn goroutine returns, so we don't leak the watcher
-// past the conn's lifetime.
+// stop ends the watcher so it does not outlive the conn.
 func (c *idleConn) stop() {
 	c.stopOnce.Do(func() { close(c.stopped) })
 }

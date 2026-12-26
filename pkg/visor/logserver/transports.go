@@ -33,9 +33,8 @@ func OverTransport(ctx context.Context) bool {
 	return v
 }
 
-// transportList serves the signed transport list to callers that reached this
-// visor over a transport, which only a visor on the network has. A bare dmsg
-// client is refused. If-None-Match with the current version gets 304.
+// transportList serves the signed transport list only to callers on a transport, so a bare
+// dmsg client is refused. A matching If-None-Match gets 304.
 func (api *API) transportList(w http.ResponseWriter, req *http.Request) {
 	if !OverTransport(req.Context()) {
 		writeJSON(w, http.StatusForbidden, jsonObj{"error": "the transport list is served only over a skywire transport"})

@@ -40,30 +40,20 @@ type RPC struct {
 	link *hvLink
 }
 
-// The skip list in the go:generate directive above is what the phone
-// profile promises a granted key (RemoteManagement.kt,
-// settings_remote_hint): drive the visor without registering binaries
-// (AddApp family, args and env writes), rewriting the config
-// (SetConfigFields, SetRuntimeConfig, GetRuntimeConfig, SetSkyenv,
-// reward address), changing credentials (passwords, hypervisor auth),
-// managing the hypervisor set or minting a pairing code, and without
-// the remote shell and file transfer surfaces (DmsgPtyExec, VisorSCP,
-// pty whitelist).
+// The go:generate skip list is what the phone profile promises a granted key, with no binary
+// or config changes, credentials, hypervisors, shell or files (RemoteManagement.kt).
 
 func newRPCServer(v *Visor, remoteName string) (*rpc.Server, error) {
 	return newRPCServerWith(v, remoteName, nil, v.rpcRestricted())
 }
 
-// newFullRPCServer always registers the full method set. The local
-// CLI server uses it: it binds the loopback CLI address the operator
-// configures, not a network-facing surface.
+// newFullRPCServer registers every method, for the loopback CLI server only.
 func newFullRPCServer(v *Visor, remoteName string) (*rpc.Server, error) {
 	return newRPCServerWith(v, remoteName, nil, false)
 }
 
-// rpcRestricted reports whether this visor serves the reduced method
-// set to network-facing RPC peers. The phone profile pins
-// hypervisor_rpc_restricted on; desktop visors leave it off.
+// rpcRestricted reports whether network RPC peers get the reduced method set, as on phones
+// (hypervisor_rpc_restricted).
 func (v *Visor) rpcRestricted() bool {
 	return v.conf != nil && v.conf.HypervisorRPCRestricted
 }
@@ -223,10 +213,8 @@ func (r *RPC) NewPairCode(ttl *time.Duration, out *visorapi.PairCode) (err error
 	return err
 }
 
-// RemoveHypervisor tears down a runtime-added hypervisor connection
-// by PK. Idempotent: succeeds with nil if the PK is not currently a
-// runtime-added hypervisor on this visor (covers double-rm, rm of a
-// config-loaded hypervisor, and rm of an already-disconnected PK).
+// RemoveHypervisor drops a runtime-added hypervisor. It returns nil if the PK is not one,
+// including config-loaded ones.
 func (r *RPC) RemoveHypervisor(in *cipher.PubKey, _ *struct{}) (err error) {
 	defer rpcutil.LogCall(r.log, "RemoveHypervisor", in)(nil, &err)
 	return r.visor.RemoveHypervisor(*in)
@@ -241,18 +229,15 @@ func (r *RPC) RemoveAllHypervisors(_ *struct{}, out *int) (err error) {
 	return err
 }
 
-// SetHypervisorPassword changes the hypervisor UI admin password.
-// Local-only RPC; the HTTP session check that /api/change-password
-// enforces is intentionally absent here.
+// SetHypervisorPassword changes the UI admin password. It is local only, so it skips the
+// HTTP session check.
 func (r *RPC) SetHypervisorPassword(in *visorapi.HypervisorPasswordChangeIn, _ *struct{}) (err error) {
 	defer rpcutil.LogCall(r.log, "SetHypervisorPassword", nil)(nil, &err)
 	return r.visor.SetHypervisorPassword(in.OldPassword, in.NewPassword)
 }
 
-// SetHypervisorPasswordForce sets the hypervisor UI admin password
-// without the old one (reset / first-time set). Local-only RPC; same
-// privileged-local rationale as SetHypervisorPassword. OldPassword in the
-// request is ignored.
+// SetHypervisorPasswordForce sets the admin password without the old one. It is local only,
+// and OldPassword is ignored.
 func (r *RPC) SetHypervisorPasswordForce(in *visorapi.HypervisorPasswordChangeIn, _ *struct{}) (err error) {
 	defer rpcutil.LogCall(r.log, "SetHypervisorPasswordForce", nil)(nil, &err)
 	return r.visor.SetHypervisorPasswordForce(in.NewPassword)

@@ -1,12 +1,6 @@
 // Package visorcore pkg/visor/visorcore/services.go c3-vis-core
-// native visor (pkg/visor) and the browser wasm-visor (cmd/wasm-visor), so the
-// two stop diverging on how a visor is wired from its subsystems. It must stay
-// LEAN — it may import pkg/dmsg, pkg/transport, pkg/router, pkg/app/appserver,
-// deployment and visorconfig, but NOT pkg/visor itself (which pulls in the OS
-// launcher / dmsgpty / HTTP-API code that does not compile under js/wasm). A
-// `GOOS=js GOARCH=wasm go build ./pkg/visor/visorcore/` gate enforces that.
-//
-// See docs/visor-core-convergence.md for the full design + incremental plan.
+// Package shared by native and wasm visors. It must NOT import pkg/visor, which does not
+// compile under js/wasm. See docs/visor-core-convergence.md.
 package visorcore
 
 import (
@@ -15,10 +9,8 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
 
-// Services is the resolved set of deployment service endpoints the subsystems
-// need, with both the dmsg-HTTP ("…Dmsg") and clearnet-HTTP variants. It is the
-// single shape both shells build their subsystems from — produced by exactly one
-// merge function (ResolveServices), so config sourcing cannot drift.
+// Services is the resolved deployment endpoints, dmsg and HTTP, produced only by
+// ResolveServices so both shells cannot drift.
 type Services struct {
 	// dmsg
 	DmsgServers       []deployment.DmsgServerEntry // seed/embedded server set
@@ -34,9 +26,8 @@ type Services struct {
 	RouteFinder     string
 	RouteFinderDmsg string
 	RouteSetupNodes []cipher.PubKey
-	// TransportSetupNodes is the trust list for the transport-setup accept side
-	// (dmsg port 47): only these PKs may command this visor to add/remove
-	// transports. Mirrors the native visor's EffectiveTransportSetupPKs.
+	// TransportSetupNodes are the only PKs that may add or remove transports through dmsg port
+	// 47.
 	TransportSetupNodes []cipher.PubKey
 	MinHops             uint16
 	// service discovery
@@ -45,9 +36,8 @@ type Services struct {
 	// config-bootstrap service
 	Conf     string
 	ConfDmsg string
-	// uptime tracker
-	// reward system (theskywirenetwork.net) — dmsg URL powers the "rewards" resolver
-	// alias so the in-tab browser can reach reward.dmsg / rewards.dmsg.
+	// Uptime tracker and reward system. The reward dmsg URL powers the "rewards" resolver alias
+	// (reward.dmsg, rewards.dmsg).
 	RewardSystem     string
 	RewardSystemDmsg string
 	// misc
@@ -62,15 +52,8 @@ func pick(override, fallback string) string {
 	return fallback
 }
 
-// ResolveServices merges an operator config (v1, nullable) over the embedded
-// deployment defaults (deployment.Prod) — the single place the
-// "operator-override-else-deployment-default" rule lives. The native visor's
-// scattered pick() calls across init_*.go collapse onto this; the browser visor
-// passes v1 == nil to get pure deployment defaults.
-//
-// MinHops defaults to 1 (origination enabled; a direct transport still downgrades
-// to a 0-intermediate-hop path) so an edge can SET UP routes; the router treats
-// MinHops==0 as "routing disabled".
+// ResolveServices merges operator config (nil for browser) over deployment.Prod. MinHops
+// defaults to 1, since the router treats 0 as "routing disabled".
 func ResolveServices(v1 *visorconfig.V1) Services {
 	d := deployment.Prod
 	s := Services{

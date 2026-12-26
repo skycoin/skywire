@@ -56,14 +56,8 @@ func (s *Pty) Stop() error {
 	}
 	// Reap the child process to avoid zombies.
 	if s.cmd != nil {
-		// Force-terminate the shell's process GROUP before waiting. Closing the
-		// master alone relies on the foreground app exiting on SIGHUP/EOF, which
-		// a program like cat / vim / top may not do — leaving cmd.Wait to block
-		// forever. That matters for the persistent-session GC, which reaps
-		// detached sessions whose shells may sit in such a program. The shell is
-		// a session/group leader (creack/pty sets Setsid, so pgid == pid), so
-		// the negative pid targets the whole group. Best-effort — an
-		// already-exited process just yields ESRCH.
+		// Kill the shell's process group first, since a program such as vim may ignore SIGHUP and
+		// block cmd.Wait forever. The shell has pgid == pid.
 		if p := s.cmd.Process; p != nil && p.Pid > 0 {
 			_ = syscall.Kill(-p.Pid, syscall.SIGKILL) //nolint:errcheck
 		}
@@ -73,14 +67,8 @@ func (s *Pty) Stop() error {
 	return err
 }
 
-// Read reads any stdout or stderr outputs from the pty.
-//
-// The lock is held only to capture the *os.File, NOT across the blocking read:
-// the read can block indefinitely (waiting for shell output), and holding the
-// RLock that whole time would deadlock Stop, which needs the write lock to close
-// the fd. Capturing then reading outside the lock lets Stop close the fd, which
-// unblocks this read with an error. Safe against fd reuse because os.File.Read
-// returns ErrClosed (without touching the raw fd) once the file is closed.
+// Read reads pty output. The lock only captures the *os.File, since holding it across a
+// blocking read would deadlock Stop.
 func (s *Pty) Read(b []byte) (int, error) {
 	s.mx.RLock()
 	f := s.pty
@@ -93,9 +81,8 @@ func (s *Pty) Read(b []byte) (int, error) {
 	return f.Read(b)
 }
 
-// Write writes to the stdin of the pty. Like Read, it captures the *os.File
-// under the lock and writes outside it — a write can block when the pty buffer
-// is full, and holding the lock would deadlock Stop.
+// Write writes to the pty's stdin outside the lock, since a full buffer can block and
+// deadlock Stop.
 func (s *Pty) Write(b []byte) (int, error) {
 	s.mx.RLock()
 	f, sig := s.pty, s.shellSignals
@@ -200,9 +187,8 @@ func (s *Pty) SetPtySize(size *WinSize) error {
 	return pty.Setsize(s.pty, sz)
 }
 
-// commandNameResolve is name, or when a client asks for the default /bin/bash,
-// the host user's own shell, falling back to a shell the host has (Android
-// has no /bin/bash).
+// commandNameResolve replaces the default /bin/bash with the host user's shell, or one the
+// host has (Android has no /bin/bash).
 func commandNameResolve(name string) string {
 	if name != DefaultCmd {
 		return name
@@ -254,9 +240,8 @@ func (s *Pty) runAsSet(r *runAs) {
 	s.mx.Unlock()
 }
 
-// ptyStartAs starts cmd on a new pty like pty.StartWithSize. When r is set
-// it first gives r the terminal device, as sshd does, so tools that open
-// it by name work for that user.
+// ptyStartAs is pty.StartWithSize, but with r set it first gives r the terminal device, as
+// sshd does, so tools can open it by name.
 func ptyStartAs(cmd *exec.Cmd, sz *pty.Winsize, r *runAs) (*os.File, error) {
 	if r == nil {
 		return pty.StartWithSize(cmd, sz) //nolint:gosec

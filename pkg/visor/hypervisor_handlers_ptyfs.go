@@ -1,9 +1,6 @@
 // Package visor pkg/visor/hypervisor_handlers_ptyfs.go c3-vis-core
-//
-// pty fs mounts for the Android app. The mounts routes edit pty_fs_mounts
-// on any visor, as `skywire cli pty fs mounts` does. The document routes
-// serve this process's mounts from Options.PtyFsDocuments, so the app's
-// DocumentsProvider can show them in the Files app.
+// pty fs mount and document routes for the Android app. The documents come from
+// Options.PtyFsDocuments for its DocumentsProvider.
 package visor
 
 import (

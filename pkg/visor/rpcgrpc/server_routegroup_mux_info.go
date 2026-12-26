@@ -1,12 +1,6 @@
 // Package rpcgrpc pkg/visor/rpcgrpc/server_routegroup_mux_info.go c3-vis-core
-// server-side implementation of the StreamRouteGroupMuxInfo gRPC RPC.
-//
-// This is the server-streaming counterpart of the unary RouteGroupMuxInfo
-// net/rpc call. 'cli proxy mux plot' (default, watch-a-running-app mode)
-// used to poll that unary RPC once per --interval — a gob round-trip per
-// tick that read choppy next to the --pk StreamMuxBandwidth path. This RPC
-// pushes the same per-leg breakdown on a server-side ticker so the plot
-// updates smoothly/continuously without per-tick connection overhead.
+// StreamRouteGroupMuxInfo, the streaming form of the RouteGroupMuxInfo RPC, so 'cli proxy
+// mux plot' updates smoothly.
 package rpcgrpc
 
 import (
@@ -22,14 +16,8 @@ const (
 	minRouteGroupMuxSampleInterval = 100 * time.Millisecond
 )
 
-// StreamRouteGroupMuxInfo streams a running app's per-leg mux telemetry
-// on a fixed cadence. See ping.proto for the wire contract.
-//
-// The first sample fires immediately (so the client renders without
-// waiting a full interval), then every sample_interval_ns until the
-// client disconnects / cancels. A transient absent route group is NOT an
-// error — the handler emits an empty sample and keeps sampling, so the
-// plot shows an empty frame until the app dials.
+// StreamRouteGroupMuxInfo sends a sample at once, then each interval until the client
+// leaves. A missing route group gives an empty sample, not an error.
 func (s *PingServer) StreamRouteGroupMuxInfo(req *StreamRouteGroupMuxInfoRequest, stream PingService_StreamRouteGroupMuxInfoServer) error {
 	ctx := stream.Context()
 
@@ -44,11 +32,7 @@ func (s *PingServer) StreamRouteGroupMuxInfo(req *StreamRouteGroupMuxInfoRequest
 	send := func() error {
 		infos, err := s.visor.RouteGroupMuxInfo(req.AppName)
 		if err != nil {
-			// Never tear the stream down on a transient "no route group
-			// yet" — send an empty sample and keep going so the plot
-			// renders an empty frame instead of dying. Real errors are
-			// rare here (the visor returns an empty slice when the app
-			// has no rg); log for diagnostics either way.
+			// Send an empty sample and keep going, so a missing route group does not end the plot.
 			s.log.Debugf("StreamRouteGroupMuxInfo(app=%q): %v", req.AppName, err)
 			infos = nil
 		}

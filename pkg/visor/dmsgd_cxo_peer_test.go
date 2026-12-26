@@ -18,10 +18,8 @@ func visorWithDmsg(discovery, discoveryDmsg string) *Visor {
 	}}
 }
 
-// TestDmsgdCXOPeerFallsBackToDiscovery is the live bug this fixes. On a
-// dmsg-only deployment the discovery PK lives in `discovery` (already a
-// dmsg:// URL) and `discovery_dmsg` is unset. Reading only the latter made the
-// clients-by-server feed spec fail with "no DMSG-D CXO peer".
+// TestDmsgdCXOPeerFallsBackToDiscovery checks that a dmsg-only config with only `discovery`
+// set still yields the PK.
 func TestDmsgdCXOPeerFallsBackToDiscovery(t *testing.T) {
 	v := visorWithDmsg("dmsg://"+testDmsgdPK+":80", "")
 	pk, ok := dmsgdCXOPeer(v)

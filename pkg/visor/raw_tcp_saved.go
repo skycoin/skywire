@@ -1,7 +1,6 @@
 // Package visor pkg/visor/raw_tcp_saved.go c3-vis-core
 //
-// The remote ports mapped to local ones (ConnectRawTCP) are saved here, so
-// they are open again after a restart.
+// Saves mapped remote ports (ConnectRawTCP) so they reopen after a restart.
 package visor
 
 import (

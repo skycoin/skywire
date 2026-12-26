@@ -106,11 +106,8 @@ const bannerStacked = `
 `
 
 func (ui *UI) writeBanner(w io.Writer, uiAddr string, sID int32, cols int) error {
-	// ANSI Shadow font (https://patorjk.com/software/taag/?f=ANSI%20Shadow).
-	// No enclosing box around the header values — the PTY-HOST (66-char
-	// PK) and UI-URL (PK embedded in the URL) overflow any reasonable
-	// fixed-width box. Drop the box; print the header values flush-left
-	// with a blank-line gap above and below.
+	// ANSI Shadow font (https://patorjk.com/software/taag/?f=ANSI%20Shadow). No box, since the
+	// PK and URL would overflow it.
 	title := bannerWide
 	if cols > 0 && cols < bannerWideCols {
 		title = bannerStacked
@@ -178,9 +175,8 @@ func (ui *UI) serveTerminal(r *http.Request, log logging.FieldLogger, ws *uiSock
 		// Binary mode for PTY data; text mode fails on non-UTF-8 bytes.
 		wsConn := ws.Conn()
 
-		// open pty. ?scheme=dmsg / ?scheme=skynet lets an operator force a
-		// transport when the default (skynet-first) is wedged to this peer;
-		// dialers that don't support schemes ignore it and use Dial().
+		// ?scheme=dmsg or ?scheme=skynet forces a transport when skynet is stuck to this peer.
+		// Dialers without scheme support use Dial().
 		logWS(wsConn, "Dialing...")
 		var ptyConn net.Conn
 		if scheme := r.URL.Query().Get("scheme"); scheme != "" {
@@ -217,9 +213,8 @@ func (ui *UI) serveTerminal(r *http.Request, log logging.FieldLogger, ws *uiSock
 			log.WithError(ptyC.Close()).Debug("Closed ptyC.")
 		}()
 
-		// Resolve to a pty session: reattach when the browser passed a ?sid=
-		// (reconnect), else start fresh. A fresh persistent session yields an id
-		// we hand the browser so its next reconnect can reattach the same shell.
+		// Reattach if the browser passed ?sid=, else start fresh and give it the new id for next
+		// time.
 		reqSID := r.URL.Query().Get("sid")
 		newSID, reattached, err := ui.startOrAttach(ptyC, reqSID)
 		if err != nil {
@@ -235,13 +230,8 @@ func (ui *UI) serveTerminal(r *http.Request, log logging.FieldLogger, ws *uiSock
 			log.WithField("session", reqSID).Debug("Reattached to persistent pty session.")
 		}
 
-		// Keepalive: send a websocket PING every 10s. The browser's ws library
-		// auto-pongs, so this keeps BOTH directions warm (NAT/proxies silently
-		// drop idle conns) AND detects a dead peer — Ping errors when no pong
-		// returns, so we close the session cleanly instead of leaving a
-		// half-open conn that surfaces later as an "inexplicable" error. The
-		// old null-byte DATA frame only warmed server->browser and couldn't
-		// notice a dead browser.
+		// Ping the websocket every 10s. It keeps both directions warm and detects a dead browser, so
+		// the session closes cleanly.
 		go func() {
 			t := time.NewTicker(10 * time.Second)
 			defer t.Stop()
@@ -273,14 +263,8 @@ func (ui *UI) serveTerminal(r *http.Request, log logging.FieldLogger, ws *uiSock
 		done, once := make(chan struct{}), new(sync.Once)
 		closeDone := func() { once.Do(func() { close(done) }) }
 
-		// dmsg-stream keepalive. The interactive pty rides a dmsg stream
-		// whose 2-minute idle read deadline (StreamIdleTimeout) is
-		// refreshed only on a successful read. An idle terminal (no
-		// typing, no shell output) produces no reads, so the stream would
-		// otherwise be torn down every ~2 minutes. A periodic no-op Ping
-		// RPC forces a response read well within that window — the dmsg
-		// analog of SSH's ServerAliveInterval. (The ws Ping above only
-		// warms the browser<->hypervisor websocket, not the dmsg stream.)
+		// An idle dmsg stream is torn down after 2 minutes without a read, so a Ping RPC forces one.
+		// The websocket ping above does not warm the dmsg stream.
 		go func() {
 			t := time.NewTicker(30 * time.Second)
 			defer t.Stop()
@@ -299,10 +283,8 @@ func (ui *UI) serveTerminal(r *http.Request, log logging.FieldLogger, ws *uiSock
 			}
 		}()
 
-		// Keystrokes reach the pty through one writer, in order. Writes in
-		// flight at once could be reordered: the host serves RPC calls
-		// concurrently. What arrives during a write goes in the next, so a
-		// paste costs fewer round trips rather than one per key.
+		// One writer keeps keystrokes in order, since the host serves RPC calls concurrently. Input
+		// that arrives during a write is sent in the next.
 		var (
 			inMu  sync.Mutex
 			inBuf []byte
@@ -347,9 +329,8 @@ func (ui *UI) serveTerminal(r *http.Request, log logging.FieldLogger, ws *uiSock
 			}
 		}()
 
-		// The banner + startup commands belong to a fresh session only — on a
-		// reattach the replayed ring already carries the prior screen, and
-		// re-running the commands would double-execute them.
+		// Banner and startup commands are for fresh sessions only. On reattach the replay already
+		// has them and the commands would run twice.
 		if !reattached {
 			// The browser sends its size first, which decides the banner that fits.
 			cols := 0
@@ -366,11 +347,8 @@ func (ui *UI) serveTerminal(r *http.Request, log logging.FieldLogger, ws *uiSock
 			}
 		}
 
-		// urlCommands joins any ?commands= query into one bash chain.
-		// Skip the write entirely when there's nothing to send — a
-		// bare "\n" gets interpreted by the pty as Enter and the
-		// shell re-renders the prompt, producing a doubled-prompt
-		// on every fresh session.
+		// urlCommands joins ?commands= into one bash chain. Skip the write when empty, since a bare
+		// "\n" acts as Enter and doubles the prompt.
 		if !reattached {
 			if cmdStr := urlCommands(r, customCommands); cmdStr != "" {
 				ptyC.Write([]byte(cmdStr)) //nolint
@@ -386,10 +364,7 @@ func (ui *UI) serveTerminal(r *http.Request, log logging.FieldLogger, ws *uiSock
 		}()
 		<-done
 
-		// The session ended — the pty stream dropped, the shell exited, or a
-		// keepalive failed. Tell the browser explicitly instead of leaving a
-		// frozen, blank-looking terminal, so the user reloads to reconnect
-		// rather than wondering whether it has hung.
+		// Tell the browser the session ended instead of leaving a frozen terminal.
 		logWS(wsConn, "\r\n\x1b[33m[skywire: session closed — reload the page to reconnect]\x1b[0m\r\n")
 	}
 }
@@ -398,15 +373,8 @@ func isWebsocket(h http.Header) bool {
 	return h.Get("Upgrade") == "websocket"
 }
 
-// startOrAttach resolves this websocket to a pty session. When sid is non-empty
-// (a browser reconnect) it tries to reattach to that persistent session,
-// replaying buffered output; on any attach failure (session reaped, wrong
-// owner) it falls back to starting fresh. A fresh start uses StartSession to get
-// a session id the browser can stash for its next reconnect; against an older
-// host without persistence (StartSession returns "method not found") it falls
-// back to the classic StartWithSize and returns an empty id (no reconnect
-// continuity, unchanged behavior). Returns (newSessionID, reattached, err):
-// newSessionID is non-empty only when a NEW persistent session was created.
+// startOrAttach reattaches sid or starts fresh, falling back to StartWithSize on older
+// hosts. It returns a non-empty id only for a new persistent session.
 func (ui *UI) startOrAttach(ptyC *PtyClient, sid string) (string, bool, error) {
 	size, env, err := ui.uiWinSize()
 	if err != nil {
@@ -431,9 +399,8 @@ func (ui *UI) startOrAttach(ptyC *PtyClient, sid string) (string, bool, error) {
 	return newSID, false, nil
 }
 
-// isRPCMethodNotFound reports whether err is net/rpc's "method not found" — the
-// signal that the remote host predates a given RPC (here StartSession), so the
-// caller can degrade gracefully instead of treating it as a hard failure.
+// isRPCMethodNotFound reports net/rpc's "method not found", meaning the remote host predates
+// the RPC.
 func isRPCMethodNotFound(err error) bool {
 	if err == nil {
 		return false
@@ -442,18 +409,14 @@ func isRPCMethodNotFound(err error) bool {
 	return strings.Contains(s, "can't find method") || strings.Contains(s, "can't find service")
 }
 
-// sessionCtrlMsg is the JSON control frame the server sends the browser (as a
-// websocket TEXT frame, distinct from the binary pty data) to hand it the
-// persistent session id. The browser stashes it and passes it back as ?sid= on
-// reconnect so the same shell is reattached.
+// sessionCtrlMsg is the text frame that gives the browser the session id, which it passes
+// back as ?sid= to reattach.
 type sessionCtrlMsg struct {
 	Type string `json:"type"` // always "session"
 	ID   string `json:"id"`
 }
 
-// sendSessionID delivers the persistent session id to the browser over a TEXT
-// frame. Best-effort: a failure here only costs reconnect continuity, not the
-// session itself.
+// sendSessionID sends the session id to the browser. A failure costs only reconnect.
 func sendSessionID(ctx context.Context, ws *uiSocket, sid string) {
 	b, err := stdjson.Marshal(sessionCtrlMsg{Type: "session", ID: sid})
 	if err != nil {
@@ -495,14 +458,8 @@ func writeError(log logging.FieldLogger, w http.ResponseWriter, r *http.Request,
 }
 
 func urlCommands(r *http.Request, customCommands map[string][]string) string {
-	// DMSGPTYTERM=1 used to be exported here as a marker the legacy
-	// bash autoconfig checked to skip its own service-restart step
-	// (avoiding a self-interrupt when operators installed skywire from
-	// inside a dmsgpty session). Replaced by NOAUTOCONFIG=true, which
-	// the Go autoconfig honors at the top of its Run handler — set it
-	// before `apt install` / `yay -S` to install without auto-restart,
-	// then run `systemctl start skywire-autoconfig.service` from
-	// outside the pty to configure + restart.
+	// To install from a pty without auto-restart, set NOAUTOCONFIG=true, then start
+	// skywire-autoconfig.service from outside the pty.
 	var commands []string
 	if commandsQuery, ok := r.URL.Query()["commands"]; ok {
 		if len(commandsQuery[0]) > 0 {
@@ -540,9 +497,8 @@ type resizeMsg struct {
 	Rows int    `json:"rows"`
 }
 
-// wsReader reads from a WebSocket connection, handling resize messages separately.
-// Resize messages are JSON objects with type="resize", cols, and rows fields.
-// All other data is passed through to the PTY.
+// wsReader reads a WebSocket, handling JSON resize messages (type, cols, rows) and passing
+// all other data to the pty.
 type wsReader struct {
 	ws     *uiSocket
 	ptyC   *PtyClient
@@ -665,9 +621,8 @@ func (bw *bufferedWSWriter) Write(p []byte) (int, error) {
 	wasEmpty := len(bw.buf) == 0
 	bw.buf = append(bw.buf, p...)
 	bw.mu.Unlock()
-	// Nudge the flusher on an idle->first-write so interactive echo (the PTY
-	// echoing each keystroke) flushes promptly instead of waiting out a fixed
-	// tick. Non-blocking: the data is already buffered; this is only a signal.
+	// Signal the flusher on the first write after idle so keystroke echo is prompt. It does not
+	// block.
 	if wasEmpty {
 		select {
 		case bw.wake <- struct{}{}:
@@ -677,10 +632,8 @@ func (bw *bufferedWSWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// flushLoop coalesces output bursts — it never writes more than once per
-// interval, but flushes an idle->first-write immediately. The old fixed ticker
-// added up to `interval` of latency to EVERY keystroke's echo; waking on write
-// makes interactive echo prompt while still batching high-frequency bulk output.
+// flushLoop writes at most once per interval, but flushes the first write after idle at once
+// so echo is prompt.
 func (bw *bufferedWSWriter) flushLoop() {
 	var lastFlush time.Time
 	for {

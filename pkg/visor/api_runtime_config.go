@@ -1,25 +1,6 @@
 // Package visor pkg/visor/api_runtime_config.go c3-vis-core
-//
-// Whole-config replacement for the visor's on-disk config file.
-// Companion to GetRuntimeConfig: lets the hvui round-trip the
-// config through an editor pane and write the user-edited JSON
-// back to disk.
-//
-// Validation chain — failure at any step rejects the write:
-//  1. Strict JSON decode into a fresh visorconfig.V1 with
-//     DisallowUnknownFields(), so typos in field names surface
-//     instead of silently dropping data.
-//  2. SK/PK consistency — when both are present the PK must
-//     derive from the SK; when only SK is present the visor
-//     identity isn't accidentally rotated by an empty PK.
-//  3. Non-empty config path on the live visor (refuse on STDIN-
-//     sourced or in-memory configs).
-//
-// We deliberately do NOT attempt a hot-reload: the visor's many
-// subsystems (router, app launcher, dmsg client, etc.) hold
-// references to v.conf at startup, so swapping it in-process
-// would leave them stale. Caller must restart the visor for the
-// change to take effect — the hvui surfaces this in the response.
+// Replaces the on-disk config after strict decoding and SK/PK checks, refusing STDIN
+// configs. There is no hot reload, so restart the visor.
 package visor
 
 import (
@@ -32,9 +13,7 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
 
-// SetRuntimeConfig validates and writes the visor's on-disk config.
-// The visor is NOT hot-reloaded; the operator must restart the
-// process for the new config to take effect.
+// SetRuntimeConfig validates and writes the config. Restart the visor to apply it.
 func (v *Visor) SetRuntimeConfig(rawJSON []byte) error {
 	if v.conf == nil {
 		return errors.New("visor has no current config")
@@ -69,19 +48,12 @@ func (v *Visor) SetRuntimeConfig(rawJSON []byte) error {
 		}
 	}
 
-	// Identity is NOT editable through the runtime-config view. The PK is derived
-	// from the SK, and the SK is redacted out of GetRuntimeConfig, so an honest
-	// edit round-trips with the same PK and a blank SK. Reject anything that would
-	// change the identity: an edited PK, or a freshly-typed SK deriving a different
-	// PK. This prevents a typo (or the redaction) from silently swapping identity.
+	// Identity is not editable, so reject a changed PK or an SK that derives a different one.
 	if !newConf.PK.Null() && !v.conf.PK.Null() && newConf.PK != v.conf.PK {
 		return errors.New("public key is not editable via runtime config")
 	}
 
-	// Preserve the running SK when the editor submitted a blank one (the common
-	// case, since the SK is redacted). Re-marshal below so the real key — not the
-	// redacted blank — lands on disk. A deliberately-typed SK is honored but must
-	// still derive the current PK (checked next).
+	// Keep the running SK when the editor sends a blank one, as the SK is redacted.
 	if newConf.SK.Null() && !v.conf.SK.Null() {
 		newConf.SK = v.conf.SK
 		preservedSK = true
@@ -107,9 +79,7 @@ func (v *Visor) SetRuntimeConfig(rawJSON []byte) error {
 		return errors.New("pk is set but sk is empty; one without the other will fail at startup")
 	}
 
-	// Write the operator's bytes verbatim to preserve their formatting — EXCEPT
-	// when we re-injected the preserved SK, where we re-marshal so the real key
-	// (not the redacted blank the editor round-tripped) is what persists.
+	// Write the operator's bytes verbatim, but re-marshal if the SK was re-injected.
 	toWrite := rawJSON
 	if preservedSK {
 		b, mErr := json.MarshalIndent(&newConf, "", "  ")

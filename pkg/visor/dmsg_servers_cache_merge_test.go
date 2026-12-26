@@ -17,12 +17,8 @@ func cachedServerEntry(t *testing.T, hexPK, addr string) *dmsgdisc.Entry {
 	return &dmsgdisc.Entry{Static: pk, Server: &dmsgdisc.Server{Address: addr}}
 }
 
-// A dmsg server that rotates its IP leaves the address in skywire.json
-// stale. dmsgc.New pre-seeds those configured entries straight into the
-// client's entry cache and resolveServerEntry answers from that cache
-// before consulting discovery, so a stale address is dialed for the whole
-// process lifetime — and a restart re-seeds it. MergePreferringCache is
-// what keeps the learned address winning; assert that directly.
+// TestMergePreferringCacheOverridesStaleConfiguredAddress checks that a learned address
+// beats a stale configured one, which restarts re-seed.
 func TestMergePreferringCacheOverridesStaleConfiguredAddress(t *testing.T) {
 	const (
 		rotated = "03717576ada5b1744e395c66c2bb11cea73b0e23d0dcd54422139b1a7f12e962c4"

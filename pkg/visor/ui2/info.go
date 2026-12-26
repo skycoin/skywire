@@ -203,9 +203,8 @@ func (i Info) Alerts(ctx context.Context) []Alert {
 
 var releaseRe = regexp.MustCompile(`^v?(\d+\.\d+\.\d+)`)
 
-// SameRelease reports whether a visor version and the version that wrote its
-// config are one release: a build adds its commit to the version the config
-// records, which is not a mismatch.
+// SameRelease reports whether a visor and config version are one release. A build adds its
+// commit to the config version, which is not a mismatch.
 func SameRelease(version, configVersion string) bool {
 	a, b := releaseRe.FindStringSubmatch(version), releaseRe.FindStringSubmatch(configVersion)
 	if a != nil && b != nil {

@@ -39,9 +39,7 @@ func TestDmsgTracker_Update(t *testing.T) {
 	cT, err := env.NewClient(&conf)
 	require.NoError(t, err)
 
-	// The dmsg test environment with a single server can have transient
-	// session failures, especially on CI runners. Skip rather than fail
-	// if the environment cannot establish connectivity.
+	// A one-server test env can fail transiently on CI, so skip instead of failing.
 	dt, err := newDmsgTracker(context.TODO(), cT, cL.LocalPK())
 	if err != nil {
 		t.Skipf("Skipping: dmsg test environment unstable: %v", err)

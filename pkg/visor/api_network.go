@@ -35,53 +35,21 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
 
-// buildReverseProxy returns a *httputil.ReverseProxy targeting the local
-// app at `target`. Behaviors beyond NewSingleHostReverseProxy:
-//
-//   - Host header handling is governed by preserveHost:
-//     preserveHost=false (default): Host is rewritten to target.Host.
-//     Backends that verify Host against their listening address
-//     accept the request — the historical default.
-//     preserveHost=true: the incoming request's Host header passes
-//     through unchanged. Required when the backend (Caddy,
-//     nginx, traefik) dispatches its virtual hosts by Host —
-//     e.g. when an operator forwards port 80 to a Caddy that
-//     serves N domains, paired with the resolver's subdomain
-//     rewrite (skynetweb) on the visitor side.
-//   - Origin header is rewritten to the backend's URL ONLY for WebSocket
-//     upgrade requests, so WS handshakes through the visor's port-80 reverse
-//     proxy pass same-origin checks. Without this, audioprism and any other
-//     app that rejects cross-origin WS handshakes silently fail their
-//     audio/data channel even though the WASM/HTML loaded fine. Regular HTTP
-//     requests keep their real Origin — a plain-HTTP backend that validates
-//     Origin against a whitelist or emits CORS (e.g. a fibercoin node API)
-//     needs it preserved, or it 403s the request / returns a mismatched
-//     Access-Control-Allow-Origin that a cross-origin browser rejects.
-//   - ErrorHandler logs reverse-proxy and upgrade failures so the
-//     symptom isn't a silently broken WS connection.
+// buildReverseProxy proxies to a local app. preserveHost keeps Host for vhost backends, and
+// Origin is rewritten only for WebSocket upgrades.
 func buildReverseProxy(log *logging.Logger, target *url.URL, preserveHost bool) *httputil.ReverseProxy {
 	proxy := &httputil.ReverseProxy{
 		Transport: localTransport,
 		Rewrite: func(r *httputil.ProxyRequest) {
 			r.SetURL(target)
-			// SetURL clears Out.Host (see net/http/httputil docs);
-			// we set it explicitly in both branches so the wire
-			// Host header is fully determined by this Rewrite
-			// callback, not by the ServeHTTP default path.
+			// SetURL clears Out.Host, so set it in both branches.
 			if preserveHost {
 				r.Out.Host = r.In.Host
 			} else {
 				r.Out.Host = target.Host
 			}
-			// Rewrite Origin to the backend ONLY for WebSocket upgrades.
-			// WS servers reject cross-origin handshakes (#2377, audioprism),
-			// so the handshake must look same-origin. Regular HTTP backends,
-			// by contrast, may validate Origin against a whitelist and/or emit
-			// CORS (e.g. a skycoin/fibercoin node API): rewriting their Origin
-			// makes the node 403 the request AND makes its
-			// Access-Control-Allow-Origin reflect the wrong origin, so a
-			// cross-origin browser blocks the response. Gate on the upgrade
-			// header so both cases work.
+			// Rewrite Origin only for WebSocket upgrades (#2377). Plain HTTP backends need the real
+			// Origin or they answer 403 or wrong CORS.
 			if r.In.Header.Get("Origin") != "" && strings.EqualFold(r.In.Header.Get("Upgrade"), "websocket") {
 				r.Out.Header.Set("Origin", target.Scheme+"://"+target.Host)
 			}
@@ -97,28 +65,8 @@ func buildReverseProxy(log *logging.Logger, target *url.URL, preserveHost bool) 
 	return proxy
 }
 
-// servePKInjectedForward serves one forwarded HTTP connection by
-// reverse-proxying it to target while stamping the noise-authenticated
-// caller identity into request headers the backend can trust:
-//
-//	X-Skywire-Remote-PK   caller's 66-hex PK (omitted when havePK is false)
-//	X-Skywire-Transport   "dmsg" or "skynet"
-//
-// Any client-supplied copies of those headers are stripped before the
-// authentic values are set, so a caller cannot forge them over this path —
-// the visor (not the client) terminated the skywire transport, so the PK
-// is the cryptographically-verified peer. This is the moral equivalent of
-// an mTLS-terminating proxy exposing the verified client cert to a backend.
-//
-// The header is only meaningful if the backend is reachable ONLY through
-// the visor (bind it to loopback); a backend also exposed directly to
-// clearnet would let a direct client forge the header. See
-// docs/guides/skynet-website-auth.md for the trust model.
-// stampSkywireIdentity rewrites the outbound request so the backend sees the
-// noise-authenticated caller identity and cannot be lied to about it: any
-// client-supplied X-Skywire-* identity headers are stripped first, then the
-// authentic values are set. With havePK false (peer unidentifiable) the PK
-// header is left absent rather than set to a zero value.
+// stampSkywireIdentity strips client X-Skywire-* headers and sets verified ones. The backend
+// must be loopback only (docs/guides/skynet-website-auth.md).
 func stampSkywireIdentity(out *http.Request, pk cipher.PubKey, havePK bool, transport string) {
 	out.Header.Del("X-Skywire-Remote-PK")
 	out.Header.Del("X-Skywire-Transport")
@@ -136,9 +84,7 @@ func (v *Visor) servePKInjectedForward(conn net.Conn, target string, pk cipher.P
 		base(r)
 		stampSkywireIdentity(r.Out, pk, havePK, visit.Transport)
 	}
-	// Serve HTTP over this single connection. ConnState closes the
-	// one-shot listener once the connection is done so Serve's accept
-	// loop returns instead of leaking a goroutine.
+	// Serve HTTP on this one conn. ConnState closes the listener so Serve returns.
 	lis := newSingleConnListener(conn)
 	srv := &http.Server{
 		ErrorLog:          logging.NewStdLogger(v.log),
@@ -153,13 +99,8 @@ func (v *Visor) servePKInjectedForward(conn net.Conn, target string, pk cipher.P
 	_ = srv.Serve(lis) //nolint:errcheck
 }
 
-// refreshWebsiteHandler (re)applies the right website handler to the
-// dmsghttp logserver based on current config + forwarded-port state.
-// Called at startup AND on every register/update/deregister of port 80
-// so a runtime ProxyAddr change takes effect without a visor restart.
-//
-// Precedence: rewards UI (config-driven) > forwarded-port reverse proxy
-// (runtime-driven) > nil (default landing page).
+// refreshWebsiteHandler reapplies the logserver website handler at startup and on port 80
+// changes, preferring rewards UI over a forwarded port.
 func (v *Visor) refreshWebsiteHandler(log *logging.Logger) {
 	v.initLock.RLock()
 	lsAPI := v.logServer.api
@@ -181,15 +122,8 @@ func (v *Visor) refreshWebsiteHandler(log *logging.Logger) {
 		}
 	}
 
-	// Reverse-proxy mode: a forwarded port for 80 with proxy_addr (or
-	// local_port as a fallback). Port 80 is owned by the dmsghttp
-	// logserver — raw-TCP forwarding can't bind it, so the only way
-	// to expose a local service on the visor's port-80 face is the
-	// reverse proxy. If a user registers port 80 with --local-port
-	// instead of --proxy-addr, treat that as their intent and
-	// derive the proxy target from local_port; otherwise the entry
-	// would silently do nothing and the visor landing page would
-	// keep showing.
+	// The logserver owns port 80, so forwarding it uses the reverse proxy, with local_port as
+	// the target if proxy_addr is unset.
 	if fp := v.forwardedPorts.Get(int(visorconfig.DmsgHTTPPort)); fp != nil {
 		addr := fp.ProxyAddr
 		if addr == "" && fp.LocalPort > 0 {
@@ -218,19 +152,8 @@ func (v *Visor) refreshWebsiteHandler(log *logging.Logger) {
 	lsAPI.SetWebsiteHandler(nil)
 }
 
-// ConnectRawTCP implements API. Establishes a raw TCP port forwarding
-// connection over skywire. The network parameter selects the transport:
-//
-//   - "skynet" (default; empty string treated as skynet) — dials the
-//     remote visor's sky-forwarding server, handshakes the requested
-//     remote port, and pipes a local TCP listener to the resulting
-//     stream. Routes traverse the routing layer.
-//   - "dmsg"  — opens a DMSG stream directly to (remotePK, remotePort)
-//     and pipes a local TCP listener to it. Requires the remote visor
-//     to be running a DMSG forwarder for that port. Independent of
-//     the routing layer.
-//
-// Returns the forwarder's ID; pass to DisconnectRawTCP to tear down.
+// ConnectRawTCP implements API, forwarding a local TCP port over "skynet" (default) or
+// "dmsg". It returns the ID for DisconnectRawTCP.
 func (v *Visor) ConnectRawTCP(network string, remotePK cipher.PubKey, remotePort, localPort int) (uuid.UUID, error) {
 	if !isPortAvailable(v.log, localPort) {
 		return uuid.UUID{}, fmt.Errorf(":%v local port already in use", localPort)
@@ -420,9 +343,7 @@ func (v *Visor) RegisterForwardedPort(p visorapi.ForwardedPort) error {
 		return err
 	}
 	v.forwardedPortApply(p)
-	// Faithful-UDP (#2607): mark datagram intent so the router's accept
-	// side builds a sibling for inbound datagram routes to this port. The
-	// accept loop (serveUDPForwards) bridges them to the local service.
+	// Mark datagram intent so the router accepts inbound datagram routes to this port (#2607).
 	if p.UDP && v.router != nil {
 		v.router.RegisterDatagramPort(routing.Port(p.Port)) //nolint:gosec // port fits routing.Port
 	}
@@ -472,10 +393,8 @@ func (v *Visor) ListForwardedPorts() ([]visorapi.ForwardedPort, error) {
 	return ports, nil
 }
 
-// isPeerAllowed reports whether the peer is allowed to access the given
-// forwarded port. The port is treated as open when there is no entry in
-// forwardedPorts (legacy compatibility) or when its Whitelist is empty;
-// otherwise the peer PK must appear in the list.
+// isPeerAllowed reports whether pk may use port, which is open if it has no entry or an
+// empty whitelist.
 func (v *Visor) isPeerAllowed(port int, pk cipher.PubKey) bool {
 	fp := v.forwardedPorts.Get(port)
 	if fp == nil || len(fp.Whitelist) == 0 {
@@ -601,14 +520,7 @@ func shutdownDmsgDependentComponents(v *Visor, log *logging.Logger) error {
 	return nil
 }
 
-// startDmsgForwarder creates parallel dmsg + skynet listeners on the
-// given port and forwards accepted connections to the entry's local target.
-// Enables .dmsg:<port> AND skynet access to forwarded ports — every
-// port forwarded over dmsg is also reachable over skywire transports
-// at the same port number.
-//
-// The function name keeps the historical "Dmsg" prefix for caller
-// stability; behavior covers both transports.
+// startDmsgForwarder forwards a port over both dmsg and skynet to its local target.
 func (v *Visor) startDmsgForwarder(port int) {
 	if v.dmsgC == nil {
 		return
@@ -668,9 +580,7 @@ func (v *Visor) startDmsgForwarder(port int) {
 
 	go serveForward(lis, "dmsg")
 
-	// Skynet mirror at the same port. Same handler, same whitelist
-	// enforcement (via remotePK) — skywire-transport peers reach the
-	// same localhost target as dmsg peers do.
+	// The skynet mirror uses the same port, handler and whitelist as dmsg.
 	goServeSkynetMirror(ctx, v.conf.PK, uint16(port), "fwd", v.log, //nolint:gosec
 		func(skyLis net.Listener) {
 			mirror <- skyLis
@@ -749,9 +659,7 @@ const forwardCountTimeout = time.Second
 // applying the port's whitelist and, when set, the caller-key header.
 func (v *Visor) serveForwardConn(conn net.Conn, port int, transport string, log logging.FieldLogger) {
 	defer conn.Close() //nolint:errcheck
-	// Identify the peer once (used for the whitelist gate AND,
-	// when enabled, the X-Skywire-Remote-PK header injection).
-	// remotePK pulls the PK from either dmsg.Addr or appnet.Addr.
+	// Identify the peer once, for the whitelist and the X-Skywire-Remote-PK header.
 	fp := v.forwardedPorts.Get(port)
 	if fp == nil {
 		log.Warn("Rejected: port is no longer forwarded")
@@ -777,9 +685,7 @@ func (v *Visor) serveForwardConn(conn net.Conn, port int, transport string, log 
 		return
 	}
 	target := fp.DialTarget()
-	// HTTP-aware mode: terminate HTTP and stamp the authenticated
-	// caller PK into a header the backend can trust, instead of a
-	// blind byte splice.
+	// HTTP mode stamps the verified caller PK into a header instead of splicing bytes.
 	if fp.InjectPK {
 		v.servePKInjectedForward(conn, target, pk, pkOK, fp.PreserveHost, visit)
 		return

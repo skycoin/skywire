@@ -1,32 +1,6 @@
 // Package visor pkg/visor/rpc_bridge.go c3-vis-core
-//
-// TCP→{dmsg,skynet} bridge for the CLI's `--via <scheme>://<pk>`
-// flow. Multiplexed onto the visor's existing CLI RPC port
-// (v.conf.CLIAddr, default localhost:3435) via cmux: any conn
-// starting with the 6-byte magic bridgeMagic is routed here,
-// everything else falls through to gRPC or net/rpc.
-//
-// Header (sent by the CLI after cmux matched the magic prefix):
-//
-//	6 bytes — magic ("SKYBRI"). cmux peeks this but doesn't
-//	          consume it, so we read all 42 bytes ourselves.
-//	1 byte  — scheme: 0 = dmsg, 1 = skynet, 2 = hypervisor (rpc_tunnel.go),
-//	          3 = skynet route to the port (pty fs mount)
-//	33 bytes — target visor PK
-//	2 bytes — little-endian uint16. Dmsg port for scheme=0
-//	          (typically DmsgVisorRPCPort = 57). Ignored for
-//	          scheme=1.
-//
-// Total: 42 bytes.
-//
-// After header is read, the visor opens the appropriate stream
-// using ITS OWN identity (dmsg client for scheme=0, transport-RPC
-// mux for scheme=1), then bidirectionally io.Copy's between the
-// TCP conn and the stream. CLI's rpc.Client runs on the TCP conn;
-// remote's rpc.Server runs on the other side of the stream; both
-// speak gob, no protocol translation. CLI inherits the visor's
-// whitelist eligibility on the remote without needing its own
-// keypair.
+// TCP bridge for CLI --via on the CLI RPC port. Header is magic(6), scheme(1: dmsg, skynet,
+// hypervisor, port route), PK(33), port (2, LE). The visor's identity is used.
 package visor
 
 import (
@@ -47,9 +21,7 @@ import (
 	"github.com/skycoin/skywire/pkg/skyenv"
 )
 
-// bridgeMagic is the 6-byte cmux-matched prefix. Chosen so it
-// can't collide with gob's first bytes (used by net/rpc) or the
-// HTTP/2 preface (used by gRPC).
+// bridgeMagic is the cmux prefix, chosen not to collide with gob or the HTTP/2 preface.
 const bridgeMagic = "SKYBRI"
 
 const (
@@ -65,22 +37,14 @@ const (
 	// bridgeHeaderSize = 6 magic + 1 scheme + 33 PK + 2 port = 42.
 	bridgeHeaderSize = 42
 
-	// bridgeHeaderTimeout caps how long the visor waits for the
-	// CLI to send the header. A real CLI sends it immediately
-	// after connecting; a stalled connection without the header
-	// is a misbehaving caller and should be closed quickly.
+	// bridgeHeaderTimeout caps the wait for the header, which a real CLI sends at once.
 	bridgeHeaderTimeout = 5 * time.Second
 
-	// bridgeDialTimeout caps the time spent opening the dmsg or
-	// skynet stream to the target peer. dmsg-discovery / transport
-	// auto-create usually finish well under this; a longer wait
-	// means the target is offline.
+	// bridgeDialTimeout caps opening the stream to the peer. Longer means it is offline.
 	bridgeDialTimeout = 20 * time.Second
 )
 
-// serveRPCBridge accepts conns on lis (which was cmux-matched by
-// the bridgeMagic prefix) and dispatches each to the dmsg or
-// skynet stream opener based on the header's scheme byte.
+// serveRPCBridge accepts bridge conns and opens a stream by the header's scheme byte.
 func serveRPCBridge(ctx context.Context, log *logging.Logger, lis net.Listener, v *Visor) {
 	for {
 		conn, err := lis.Accept()
@@ -95,21 +59,8 @@ func serveRPCBridge(ctx context.Context, log *logging.Logger, lis net.Listener, 
 	}
 }
 
-// isShutdownAcceptErr returns true for the family of accept-loop
-// errors that indicate normal shutdown rather than a real fault.
-// Without matching all of these, visor shutdown produces dozens of
-// DEBUG-level "rpc bridge accept error" log lines (cmux returns one
-// per pending accept when its parent listener closes) that drown the
-// genuine shutdown trace.
-//
-// Two layers of matching:
-//   - errors.Is against the exported sentinels (cmux exports both
-//     ErrListenerClosed and ErrServerClosed; net.ErrClosed is the
-//     stdlib equivalent for the underlying listener).
-//   - String suffix fallback for cmux's internal-wrap paths — its
-//     errListenerClosed is a string-typed value but a future
-//     refactor that wraps it via fmt.Errorf("...: %w", err) would
-//     break errors.Is. The string match keeps the quieting robust.
+// isShutdownAcceptErr reports normal shutdown accept errors, to avoid log floods. The string
+// match covers wrapping that would break errors.Is.
 func isShutdownAcceptErr(err error) bool {
 	if errors.Is(err, net.ErrClosed) ||
 		errors.Is(err, cmux.ErrListenerClosed) ||
@@ -151,9 +102,7 @@ func handleBridgeConn(ctx context.Context, log *logging.Logger, tcpConn net.Conn
 	var path string
 	switch scheme {
 	case bridgeSchemeDmsg:
-		// A peer the visor has a skynet transport to (or a relay that does)
-		// is reached over it, as DmsgHTTP does: the pty host, sftp and scp
-		// listen on skynet at the same port. dmsg servers are the fallback.
+		// Prefer skynet through a direct transport or relay, with dmsg servers as fallback.
 		if !v.isDmsgServiceKey(targetPK) {
 			if conn, serr := v.dialDmsgOverSkynetBounded(ctx, targetPK, targetPort); serr == nil {
 				stream, path = conn, "dmsg over "+bridgeSkynetPath(conn)
@@ -228,9 +177,8 @@ func openDmsgStream(ctx context.Context, dmsgC *dmsg.Client, targetPK cipher.Pub
 	return stream, nil
 }
 
-// dialPortSkynet opens a skynet route to targetPK:targetPort with the pty
-// skynet dialer. ctx bounds the conn's life; the dial alone is capped at
-// bridgeDialTimeout.
+// dialPortSkynet opens a skynet route to the target port. ctx bounds the conn's life, and
+// the dial alone is capped at bridgeDialTimeout.
 func (v *Visor) dialPortSkynet(ctx context.Context, targetPK cipher.PubKey, targetPort uint16) (net.Conn, error) {
 	// A saved pty fs mount starts dialing before the transport module is up.
 	if v.tpM == nil || v.router == nil {
@@ -283,10 +231,8 @@ func (c *connCancel) Close() error {
 	return c.Conn.Close()
 }
 
-// openSkynetStream opens a VStream via the visor's transport-RPC
-// mux to targetPK on route ID 0 (VisorRPCPacket). Auto-creates a
-// stcpr or sudph transport if one doesn't already exist (same
-// stcpr→sudph fallback as autoUpgradeHypervisorTransport).
+// openSkynetStream opens a VStream to targetPK on route ID 0 (VisorRPCPacket), creating a
+// stcpr or sudph transport if needed.
 func openSkynetStream(v *Visor, targetPK cipher.PubKey) (io.ReadWriteCloser, error) {
 	if v.transportRPCMux == nil {
 		return nil, errors.New("transport-RPC mux not initialized (no hypervisors or dmsgpty whitelist configured)")

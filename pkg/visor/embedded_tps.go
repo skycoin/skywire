@@ -19,9 +19,8 @@ import (
 	types "github.com/skycoin/skywire/pkg/transport/types"
 )
 
-// embeddedTPS holds the state of an embedded Transport Setup Node.
-// It uses a separate dmsg client with its own PK/SK identity to dial
-// remote visors on DmsgTransportSetupPort and issue RPC commands.
+// embeddedTPS holds an embedded Transport Setup Node, which uses its own dmsg client and
+// PK/SK to send RPC commands to visors on DmsgTransportSetupPort.
 type embeddedTPS struct {
 	dmsgC *dmsg.Client
 	pk    cipher.PubKey
@@ -96,15 +95,8 @@ func (tps *embeddedTPS) dialRPC(ctx context.Context, targetPK cipher.PubKey) (*r
 	return rpc.NewClient(conn), nil
 }
 
-// Serve starts the dmsg RPC listener for accepting transport setup
-// requests from remote visors.
-//
-// Stays dmsg-only: the embedded TPS runs under its own PK/SK
-// (separate from the visor's primary identity) and has no
-// transport manager of its own. The skywire networker keys to
-// v.conf.PK; mirroring this listener on skynet would bind on the
-// wrong identity. The visor itself doesn't need a skynet mirror
-// here either — outbound TPS dialing goes the other direction.
+// Serve starts the dmsg RPC listener for transport setup requests. It stays dmsg-only,
+// since the TPS has its own PK and a skynet listener would bind on the visor's PK.
 func (tps *embeddedTPS) Serve(ctx context.Context) error {
 	port := skyenv.DmsgTransportSetupServicePort
 	tps.log.WithField("dmsg_port", port).Info("Starting embedded TPS dmsg listener")

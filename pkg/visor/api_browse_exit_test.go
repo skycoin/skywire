@@ -9,11 +9,8 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
 
-// TestBrowseDefaultExit pins where an unnamed clearnet browse gets its exit:
-// the skysocks-client's --srv. It also pins the app-name match itself —
-// GetSkysocksClientAddress compared the app's name against the client's
-// LISTEN ADDRESS constant (":1080") and so never matched anything, which left
-// every caller believing no skysocks server was configured.
+// TestBrowseDefaultExit checks that an unnamed browse uses the skysocks-client's --srv and
+// that the app is matched by name, not by listen address.
 func TestBrowseDefaultExit(t *testing.T) {
 	exit, _ := cipher.GenerateKeyPair()
 	v := &Visor{conf: &visorconfig.V1{Launcher: &visorconfig.Launcher{}}}

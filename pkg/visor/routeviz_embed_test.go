@@ -9,9 +9,8 @@ import (
 	"testing"
 )
 
-// TestGetRouteViz checks the embedded route-visualizer page is served with the
-// right content-type and carries its data-endpoint + telemetry field wiring, so
-// a rename of the /route-mux seam or the MuxLegInfo JSON tags is caught here.
+// TestGetRouteViz checks the page's content type and its wiring to /route-mux and the
+// MuxLegInfo JSON tags.
 func TestGetRouteViz(t *testing.T) {
 	hv := &Hypervisor{}
 	w := httptest.NewRecorder()

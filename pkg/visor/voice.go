@@ -1,8 +1,6 @@
 // Package visor pkg/visor/voice.go c3-vis-core
-//
-// Visor-side RPC surface for skychat 1:1 voice (the manager lives in
-// pkg/skychat/call, brought up by init_voice.go). Place a call, hang up, and
-// list active calls; media rides an encrypted skywire transport.
+// Visor-side RPC for skychat 1:1 voice calls, with the manager in pkg/skychat/call and
+// media over an encrypted skywire transport.
 package visor
 
 import (
@@ -19,18 +17,12 @@ import (
 // needs a dmsg client; see init_voice.go).
 var ErrVoiceDisabled = errors.New("voice: disabled (no dmsg)")
 
-// voiceDialBudget is how long a caller waits for an answer: the whole of the
-// callee's ring, plus room for the reply to come back.
-//
-// Derived rather than chosen, because the two used to be independent numbers
-// that disagreed — a 30s dial against a 45s ring. The caller gave up first and
-// the callee went on ringing for fifteen seconds for a call that no longer
-// had anyone at the other end, which is a phone ringing at nobody.
+// voiceDialBudget is how long a caller waits for an answer. Derived from RingTimeout, so the
+// callee never keeps ringing after the caller gave up.
 const voiceDialBudget = skycall.RingTimeout + 10*time.Second
 
-// VoiceCall places a 1:1 voice call to peer over the mesh and returns the new
-// call id. Blocks until the callee accepts or declines, or until the ring
-// budget elapses; the media session then runs in the background until Hangup.
+// VoiceCall places a call and returns its id, blocking until answer, decline or ring
+// timeout.
 func (v *Visor) VoiceCall(peer cipher.PubKey) (string, error) {
 	if v.voice == nil {
 		return "", ErrVoiceDisabled
@@ -44,13 +36,8 @@ func (v *Visor) VoiceCall(peer cipher.PubKey) (string, error) {
 	return sess.CallID, nil
 }
 
-// VoiceDial places a 1:1 voice call and returns its id at once, without
-// waiting for an answer. The ring then runs in the background and the caller
-// follows it through VoiceDialing / VoiceActive, canceling with VoiceHangup.
-//
-// This is the one an HTTP handler wants: both surfaces that place calls cap a
-// request below the ring budget, so a blocking VoiceCall could never return
-// the id it produced. See call.Manager.Dial.
+// VoiceDial places a call and returns its id at once, for HTTP handlers whose request limit
+// is below the ring budget. See call.Manager.Dial.
 func (v *Visor) VoiceDial(peer cipher.PubKey) (string, error) {
 	if v.voice == nil {
 		return "", ErrVoiceDisabled
@@ -136,19 +123,8 @@ func (v *Visor) VoiceIncoming() ([]string, error) {
 	return out, nil
 }
 
-// VoiceDialing returns the calls being placed right now.
-//
-// It was deliberately kept OFF the API interface, on the grounds that a
-// caller's own dial state is of no use to a remote operator. True, but it is
-// of use to the UI beside this visor, and skychat reaches the visor through
-// this interface — so the one surface that most needs it was the one that
-// could not have it. The consequence was not cosmetic: an outbound call that
-// is still ringing has no id anywhere the desktop UI can see, and the hang-up
-// button works off an id, so a call could be placed and not called off. The
-// phone could, through the hypervisor's own route; the desktop could not.
-//
-// The hypervisor route still answers empty for a REMOTE visor, so what a
-// remote operator can see is unchanged by this.
+// VoiceDialing returns calls being placed, so the local UI has an id to hang up with. The
+// hypervisor route answers empty for a remote visor.
 func (v *Visor) VoiceDialing() ([]visorapi.VoiceDialingInfo, error) {
 	if v.voice == nil {
 		return nil, ErrVoiceDisabled
@@ -205,9 +181,8 @@ func (v *Visor) VoiceDialRingback(callID string) (visorapi.VoiceRingback, error)
 	return visorapi.VoiceRingback{Data: data, Mime: mime}, nil
 }
 
-// VoiceCallAudio returns the most recent buffered sent + received PCM for an
-// active call (only when the visor runs with real audio, which taps call audio).
-// The CLI polls this to draw a live two-panel spectrogram.
+// VoiceCallAudio returns recent sent and received PCM of a call, only with real audio. The
+// CLI draws a spectrogram from it.
 func (v *Visor) VoiceCallAudio(callID string) (sent, recv []int16, err error) {
 	if v.voice == nil {
 		return nil, nil, ErrVoiceDisabled
@@ -227,9 +202,7 @@ func (v *Visor) VoiceCallDevices(callID string) (visorapi.VoiceDevices, error) {
 	return visorapi.VoiceDevices{Mic: d.Mic, Speaker: d.Speaker, MicErr: d.MicErr, SpeakerErr: d.SpeakerErr}, nil
 }
 
-// VoiceMute toggles the mic (send) and speaker (playback) mute of an active
-// call. mic silences what the peer hears from us; speaker silences what we hear
-// from the peer.
+// VoiceMute mutes the mic (what the peer hears) and speaker (what we hear) of a call.
 func (v *Visor) VoiceMute(callID string, mic, speaker bool) error {
 	if v.voice == nil {
 		return ErrVoiceDisabled

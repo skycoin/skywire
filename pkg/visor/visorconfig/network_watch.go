@@ -15,9 +15,8 @@ func (v1 *V1) UpdateNetworkWatch(watch, ipCheck *Duration) error {
 	return v1.flush(v1)
 }
 
-// NetworkPolicy is transport.network: which interfaces and addresses the
-// visor offers to peers. Entries are interface name globs or address ranges,
-// deny wins, and an empty allow list allows everything.
+// NetworkPolicy is transport.network, the interfaces and address ranges offered to peers.
+// Deny wins, and an empty allow list allows everything.
 type NetworkPolicy struct {
 	Allow []string `json:"allow,omitempty"`
 	Deny  []string `json:"deny,omitempty"`

@@ -1,25 +1,6 @@
 // Package pty pkg/pty/exec_gateway.go c3-vis-pty
-//
-// Non-interactive command execution over the existing dmsgpty trust
-// model. Operators can already spawn a remote shell via `cli dmsg pty
-// start <pk>`; this adds a parallel non-PTY path that runs ONE
-// command, captures stdout/stderr/exit-code, and returns — useful for
-// scripted health probes and config inspection on peers where opening
-// a full TTY isn't workable (e.g. from inside another non-TTY tool).
-//
-// Trust model: identical to Start. The same dmsgpty Whitelist gates
-// who may call this. Hosts that already trust a PK to spawn a shell
-// implicitly trust it to run one command — the surface is strictly
-// less powerful.
-//
-// Response cap: stdout + stderr each capped at execMaxOutputBytes
-// (16 MiB). Larger outputs get truncated with a marker. Discourages
-// streaming-shaped tools (use `start` for those); favors config
-// reads, status checks, and small diagnostic commands.
-//
-// Timeout: default 30s, configurable per-call. Process is killed
-// (SIGKILL after grace) when the deadline fires; TimedOut=true in
-// the response.
+// One-shot exec without a PTY, gated by the same whitelist as Start. Output is capped at
+// execMaxOutputBytes and the process is killed at the timeout (default 30s).
 
 package pty
 
@@ -34,24 +15,19 @@ import (
 	"time"
 )
 
-// execMaxOutputBytes caps stdout and stderr each. 16 MiB chosen to
-// fit typical config-file reads (systemd unit, full journalctl dump
-// for an hour) without enabling streaming workloads.
+// execMaxOutputBytes caps stdout and stderr each, enough for config and log reads but not
+// for streaming.
 const execMaxOutputBytes = 16 * 1024 * 1024
 
-// execMaxStdinBytes caps the request-side stdin. Smaller than output
-// because the request travels OVER dmsg (latency-sensitive) and
-// large inputs argue for an interactive Start session instead.
+// execMaxStdinBytes caps stdin, which travels over dmsg. Large input should use Start
+// instead.
 const execMaxStdinBytes = 1 * 1024 * 1024
 
-// execDefaultTimeout is the wall-clock cap when the caller doesn't
-// specify one. Tuned to outlive a `journalctl --since 30min` dump
-// on a slow visor but kill a `tail -f` that's mis-used as Exec.
+// execDefaultTimeout applies when the caller gives none. It allows a slow journalctl dump
+// but kills a misused `tail -f`.
 const execDefaultTimeout = 30 * time.Second
 
-// execMaxTimeout is the upper bound on caller-supplied timeouts.
-// Prevents an authenticated-but-buggy caller from holding the host
-// indefinitely.
+// execMaxTimeout bounds caller timeouts so a buggy caller cannot hold the host indefinitely.
 const execMaxTimeout = 5 * time.Minute
 
 // CommandExecReq is the input to PtyGateway.Exec. Mirrors CommandReq
@@ -64,13 +40,8 @@ type CommandExecReq struct {
 	TimeoutMS int64    // wall-clock cap; 0 = execDefaultTimeout
 }
 
-// CommandExecResult is the output of PtyGateway.Exec.
-//
-// Stdout / Stderr are captured to memory and may be truncated when
-// the command produces more than execMaxOutputBytes; the StdoutTruncated /
-// StderrTruncated flags signal it. ExitCode follows Go's os/exec
-// conventions (-1 on signal-kill, 0 on success, non-zero on exit).
-// TimedOut is set when the deadline fired before the command exited.
+// CommandExecResult is the output of PtyGateway.Exec. Output past execMaxOutputBytes is
+// truncated and flagged, and ExitCode is -1 on signal kill as in os/exec.
 type CommandExecResult struct {
 	Stdout          []byte
 	Stderr          []byte
@@ -78,21 +49,12 @@ type CommandExecResult struct {
 	StderrTruncated bool
 	ExitCode        int
 	TimedOut        bool
-	// DurationMS reports the time from spawn to exit/timeout, useful
-	// for callers measuring command latency without round-tripping
-	// their own timestamps.
+	// DurationMS is the time from spawn to exit or timeout.
 	DurationMS int64
 }
 
-// Exec runs Name + Arg on the host without a PTY. Implements the
-// LocalPtyGateway side of the new RPC method. The session is one-shot
-// — there's no separate Start / Stop / Read / Write protocol; the
-// whole command lifetime is inside this one call.
-//
-// Concurrency: callers can run multiple Exec RPCs in flight; each
-// spawns its own os/exec.Cmd. The local LocalPtyGateway state is NOT
-// touched by Exec, so a concurrent interactive Start session on the
-// same gateway works unaffected.
+// Exec runs Name and Arg without a PTY, all within one call. It does not touch gateway
+// state, so it is safe to run concurrently with other Exec calls and a Start session.
 func (g *LocalPtyGateway) Exec(req *CommandExecReq, resp *CommandExecResult) error {
 	if req == nil || req.Name == "" {
 		return errors.New("dmsgpty: Exec: empty command name")
@@ -180,13 +142,8 @@ func (g *ProxiedPtyGateway) Exec(req *CommandExecReq, resp *CommandExecResult) e
 	return g.ptyC.execCall(req, resp)
 }
 
-// capBuffer is a bytes.Buffer-shaped sink that stops accepting writes
-// once cap bytes have been buffered. Sets truncated=true when the
-// first dropped write occurs. Concurrent Writes are guarded by mx
-// because os/exec uses two goroutines (stdout, stderr) and a single
-// capBuffer is passed to each independent reader — actually no, each
-// stream gets its OWN capBuffer; the mutex is defensive for any
-// future multi-writer reuse.
+// capBuffer buffers up to cap bytes, then drops writes and sets truncated. Each stream has
+// its own, so the mutex mx is only defensive.
 type capBuffer struct {
 	mx        sync.Mutex
 	buf       bytes.Buffer
@@ -221,19 +178,13 @@ func (c *capBuffer) bytes() []byte {
 	return out
 }
 
-// envSnapshotForExec returns the host's environment for use as the
-// exec base. Captured eagerly because os.Environ allocates fresh and
-// we don't want concurrent Exec calls to race on shared state.
-//
-// In tests, this can be stubbed.
+// envSnapshotForExec returns the host environment used as the exec base. Tests can stub it.
 var envSnapshotForExec = func() []string {
 	return defaultEnvSnapshot()
 }
 
-// execSysProcAttr returns the SysProcAttr to apply to spawned commands
-// so context cancellation reaches the full process group. Platform-
-// specific (unix: Setsid; windows: noop). Implementation lives in
-// pty_unix.go / pty_windows.go to match the existing pattern.
+// execSysProcAttr, per platform in the exec_*.go files, sets up commands so that context
+// cancel reaches the whole process group. It is a no-op on Windows.
 
 // _ catches misspell linter on this file when it would otherwise
 // pass without exercise.

@@ -1,9 +1,8 @@
 // Package visor pkg/visor/hypervisor_handlers_ui2_wallet.go c3-vis-core
 package visor
 
-// The wallet tab frames skycoin-web's own wallet, which the hypervisor
-// forwards at wallet/web/ while that app runs, or else the built-in wallet at
-// wallet/pages/, and the coin node settings page.
+// The wallet tab frames skycoin-web's wallet at wallet/web/ while that app runs, else the
+// built-in one, and the coin node settings page.
 
 import (
 	"net/http"

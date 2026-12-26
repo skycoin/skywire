@@ -19,9 +19,8 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// serveExecStream wires the host handler onto one end of a net.Pipe, skipping
-// the dmsgpty mux handshake (which the mux itself performs before the handler
-// is reached). Returns the client end.
+// serveExecStream serves the handler on one end of a net.Pipe, skipping the mux handshake,
+// and returns the client end.
 func serveExecStream(t *testing.T) net.Conn {
 	t.Helper()
 	cliConn, hostConn := net.Pipe()
@@ -66,10 +65,8 @@ func TestExecStreamCarriesOutputAndExitCode(t *testing.T) {
 	}
 }
 
-// The point of the whole subsystem: output must reach the caller while the
-// command is still running, not in one dump at the end. This writes, sleeps,
-// then writes again, and checks the first line arrived long before the
-// command could have exited. A buffering implementation fails it.
+// Output must reach the caller while the command is still running, which a buffering version
+// would fail.
 func TestExecStreamDeliversOutputBeforeExit(t *testing.T) {
 	firstSeen := make(chan time.Duration, 1)
 	start := time.Now()
@@ -104,9 +101,7 @@ func TestExecStreamDeliversOutputBeforeExit(t *testing.T) {
 	}
 }
 
-// Output larger than one frame has to be chunked by the writer and
-// reassembled by the reader, on top of HTTP's own chunked encoding. A build
-// log is exactly this case.
+// Output larger than one frame must be chunked and reassembled.
 func TestExecStreamChunksLargeOutput(t *testing.T) {
 	const lines = 20000
 	res, out, _, err := runOverPipe(t, ExecStreamReq{
@@ -157,12 +152,8 @@ func TestExecStreamReportsSpawnFailure(t *testing.T) {
 	}
 }
 
-// A rejected request must leave the client with something to read. The
-// equivalent test on the hand-rolled-frame branch found a real deadlock: the
-// handler returned without writing anything and the client blocked forever.
-// Here the rejection is an HTTP status line, which the server writes before
-// it can block on anything — so the failure mode is structurally absent. The
-// test guards the claim, and would hang (not fail) if it stopped holding.
+// A rejected request must leave the client something to read. This test would hang, not
+// fail, if that stopped holding.
 func TestExecStreamRejectsEmptyCommandWithoutDeadlock(t *testing.T) {
 	done := make(chan error, 1)
 	go func() {
@@ -226,9 +217,7 @@ func TestExecStreamRejectsMalformedRequest(t *testing.T) {
 	}
 }
 
-// A client that does not ask for the framed media type gets plain interleaved
-// text — the property that makes this debuggable with curl, which is half the
-// argument for choosing HTTP at all.
+// A client that does not ask for the framed media type gets plain interleaved text.
 func TestExecStreamPlainTextForOrdinaryClients(t *testing.T) {
 	conn := serveExecStream(t)
 	body, err := json.Marshal(ExecStreamReq{
@@ -286,12 +275,8 @@ func serveExecStreamWith(t *testing.T, tune func(*http.Server)) net.Conn {
 	return cliConn
 }
 
-// http.Server.WriteTimeout is a hard ceiling on handler runtime, not the
-// idle-write bound its name suggests: net/http installs it as the conn's
-// write deadline once, when the request is read, and never refreshes it. For
-// a streaming handler that makes it a cap on how long the command may run.
-// This reproduces the truncation so the zero in newExecStreamServer is
-// defended by a test rather than by a comment alone.
+// Shows that http.Server.WriteTimeout truncates a long stream, which is why
+// newExecStreamServer leaves it zero.
 func TestExecStreamWriteTimeoutTruncatesTheStream(t *testing.T) {
 	conn := serveExecStreamWith(t, func(s *http.Server) {
 		s.WriteTimeout = 500 * time.Millisecond
@@ -310,12 +295,8 @@ func TestExecStreamWriteTimeoutTruncatesTheStream(t *testing.T) {
 	}
 }
 
-// The mirror image: ReadTimeout stays installed on the conn after the request
-// is read, and net/http's post-body background read would cancel the request
-// context (killing the command) if the deadline fired — except that
-// startBackgroundRead clears it first. That is a stdlib implementation detail
-// this subsystem depends on, so it gets a test: a command far outliving
-// ReadTimeout must still finish normally.
+// A command far longer than ReadTimeout must finish. This relies on net/http clearing the
+// read deadline in startBackgroundRead.
 func TestExecStreamSurvivesRequestReadTimeout(t *testing.T) {
 	conn := serveExecStreamWith(t, func(s *http.Server) {
 		s.ReadTimeout = 300 * time.Millisecond
@@ -336,9 +317,7 @@ func TestExecStreamSurvivesRequestReadTimeout(t *testing.T) {
 	}
 }
 
-// Keepalive frames exist so a silent command does not let the client's dmsg
-// stream hit its 2-minute idle read deadline. They must be invisible to the
-// caller's writers.
+// Keepalive frames must not show up in the caller's writers.
 func TestExecStreamKeepaliveFramesAreNotOutput(t *testing.T) {
 	// Feed the demuxer a body with keepalives interleaved around real output
 	// to assert they are dropped rather than written or mistaken for a tag.
@@ -364,10 +343,8 @@ func TestExecStreamKeepaliveFramesAreNotOutput(t *testing.T) {
 	}
 }
 
-// End-to-end through the real dmsgpty mux: the URI handshake the production
-// dispatch performs, then the HTTP exchange on the same conn. The per-handler
-// tests above bypass the mux, so without this nothing would catch a missing
-// or misspelled ExecStreamURI registration in dmsgEndpoints.
+// Runs through the real mux, so that a missing or misspelled ExecStreamURI registration in
+// dmsgEndpoints is caught.
 func TestExecStreamThroughMux(t *testing.T) {
 	mux := hostMux{}
 	if err := mux.HandleConn(ExecStreamURI, handleExecStream(nil)); err != nil {
@@ -398,9 +375,8 @@ func TestExecStreamThroughMux(t *testing.T) {
 	}
 }
 
-// An older host with no ExecStreamURI registration must reject the handshake
-// rather than half-accept it, and the client must name that plainly instead
-// of reporting it as a transport fault.
+// A host without ExecStreamURI must reject the handshake, and the client must say so rather
+// than report a transport fault.
 func TestExecStreamOlderHostRejectsHandshake(t *testing.T) {
 	mux := hostMux{}
 	srvConn, cliConn := net.Pipe()
@@ -418,14 +394,8 @@ func TestExecStreamOlderHostRejectsHandshake(t *testing.T) {
 	}
 }
 
-// A client that goes away must take the remote command with it, not leave it
-// running to the default 30-minute deadline. net/http gives this for free:
-// once the request body has been consumed the server keeps a background read
-// on the conn, and the EOF from a closed client cancels the request context,
-// which cancels the command's context.
-//
-// The handler returning promptly is the observable: without cancellation it
-// would sit for execStreamDefaultTimeout with an orphan process attached.
+// A client that goes away must cancel the remote command, not leave it running to the 30
+// minute default. The handler returning promptly shows this.
 func TestExecStreamClientDisconnectKillsCommand(t *testing.T) {
 	cliConn, hostConn := net.Pipe()
 	handlerDone := make(chan struct{})
@@ -454,17 +424,8 @@ func TestExecStreamClientDisconnectKillsCommand(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadResponse: %v", err)
 	}
-	// Wait until the command has actually started before walking away, and
-	// drain the WHOLE first frame (header + payload), not just its header.
-	// Reading only the header can leave the server mid-write on the
-	// synchronous net.Pipe — the trailing bytes of the chunked-transfer frame
-	// still pending. A client Close while a server write is in flight surfaces
-	// as a write error, which net/http does NOT turn into a request-context
-	// cancellation; the command then runs to its 30-minute default timeout and
-	// this test fails at its own 20s bound (the intermittent CI orphan). By
-	// draining the payload the server returns to an idle read (its
-	// disconnect-detection background read armed), so the Close below reliably
-	// cancels r.Context() and tears the command down.
+	// Drain the whole first frame before closing. A close during a server write gives a write
+	// error, which does not cancel r.Context(), and the test would time out.
 	hdr := make([]byte, execStreamFrameHdr)
 	if _, err := io.ReadFull(resp.Body, hdr); err != nil {
 		t.Fatalf("reading first frame header: %v", err)

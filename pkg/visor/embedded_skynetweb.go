@@ -1,14 +1,6 @@
 // Package visor pkg/visor/embedded_skynetweb.go c3-vis-core
-//
-// EmbeddedSkynetWeb hosts the `.skynet` resolving proxy inside the
-// visor. Mirrors EmbeddedDmsgWeb's lifecycle (Start/Stop + Stats)
-// but speaks the skynet protocol (route + handshake) instead of
-// DMSG.
-//
-// Skynet dialing requires establishing a route group — a
-// router-internal operation. This file defines the adapter
-// (routerSkynetDialer) that implements pkg/skynetweb.SkynetDialer on
-// top of router.Router.
+// EmbeddedSkynetWeb hosts the .skynet resolving proxy inside the visor. routerSkynetDialer
+// implements skynetweb.SkynetDialer on router.Router.
 package visor
 
 import (
@@ -59,15 +51,13 @@ type EmbeddedSkynetWeb struct {
 	cfg        *visorconfig.SkynetWebConfig
 	log        *logging.Logger
 	stats      *skynetweb.Stats
-	// statusProvider serves the reserved in-process status hosts through this
-	// proxy (http://status.skynet/ etc.). Set by initEmbeddedSkynetWeb; nil
-	// disables the status hosts.
+	// statusProvider serves the in-process status hosts such as http://status.skynet/.
+	// Nil disables them.
 	statusProvider proxystatus.Provider
 	// names resolves the visor's contact names; nil resolves none.
 	names skynetweb.NameLookup
-	// publishLocal / unpublishLocal publish this resolver as an in-process local
-	// service for this visor's own apps. Set by wireLocalResolverPublish; nil
-	// means the resolver is reachable only through its listener.
+	// publishLocal and unpublishLocal publish this resolver as a local service for this
+	// visor's apps. Nil means it is reachable only through its listener.
 	publishLocal   func(svc appnet.LocalService, serve func(net.Conn))
 	unpublishLocal func(port routing.Port)
 
@@ -152,9 +142,8 @@ func (e *EmbeddedSkynetWeb) Stats() skynetweb.StatsSnapshot {
 	return e.stats.Snapshot()
 }
 
-// SetUpstream changes the upstream SOCKS5 address and restarts the
-// resolver so the new upstream takes effect immediately.
-// Pass "" to clear the upstream (non-.skynet traffic connects direct).
+// SetUpstream changes the upstream SOCKS5 address and restarts the resolver.
+// An empty addr clears it, so non-.skynet traffic connects directly.
 func (e *EmbeddedSkynetWeb) SetUpstream(addr string) error {
 	e.mu.Lock()
 	e.cfg.UpstreamSOCKS = addr
@@ -228,10 +217,8 @@ func (e *EmbeddedSkynetWeb) serve(ctx context.Context) {
 		Requests:      e.requests,
 	}
 
-	// Self-loopback: serve requests for THIS visor's own PK in-process
-	// (default on) instead of dialing a skynet route back to self. Set
-	// self_loopback:false to exercise the real self-route (valid for
-	// skynet). Aliases map friendly labels (default "skywire") to a PK.
+	// Requests for this visor's own PK are served in-process by default.
+	// Set self_loopback:false to exercise the real self-route.
 	if e.selfDial != nil && (e.cfg.SelfLoopback == nil || *e.cfg.SelfLoopback) {
 		cfg.LocalPK = e.localPK
 		cfg.SelfLoopback = true
@@ -251,11 +238,7 @@ func (e *EmbeddedSkynetWeb) serve(ctx context.Context) {
 	cfg.StatusProvider = e.statusProvider
 	cfg.StatusSurface = proxystatus.SurfaceSkynet
 
-	// Optional TLS MITM mode. Loading the CA can fail (file
-	// missing, permissions, malformed) — those failures are not
-	// fatal: the resolver continues without MITM and logs the
-	// reason. This keeps the visor running even if the visitor's
-	// CA install is partial.
+	// A CA load failure is not fatal. The resolver continues without MITM and logs why.
 	if e.cfg.TLSMITM {
 		if err := wireSkynetTLSMITM(&cfg, e.cfg, e.log); err != nil {
 			e.log.WithError(err).Warn("skynetweb TLS MITM disabled")
@@ -267,11 +250,8 @@ func (e *EmbeddedSkynetWeb) serve(ctx context.Context) {
 		WithField("tls_mitm", cfg.TLSMITM).
 		Info("Serving skynetweb resolver")
 
-	// Pass a pointer-to-pointer so the dialer can dereference the mux
-	// at *dial* time, not serve time. The mux is wired up by
-	// initSkywireForwardConn, which can finish after this serve loop
-	// starts (runtime RPC toggle race) — capturing once would lock the
-	// dialer into the route-based fallback even after the mux exists.
+	// The mux is read at dial time, because initSkywireForwardConn can finish after this serve
+	// loop starts and an early capture would lock the dialer into the route fallback.
 	dialer := &routerSkynetDialer{
 		router:       e.router,
 		localPK:      e.localPK,
@@ -280,11 +260,8 @@ func (e *EmbeddedSkynetWeb) serve(ctx context.Context) {
 		skynetMuxPtr: e.skynetMux,
 		routeTimeout: time.Duration(e.cfg.RouteTimeout),
 	}
-	// Hold + reuse multihop routes across the resolving proxy's short-lived SOCKS5
-	// connections: without this, every connection dials a fresh route and closes it,
-	// so multihop routes die and re-set-up each time (the "only works for direct
-	// routes" limitation). The pool keeps one route group per destination warm and
-	// yamux-muxes over it; idle groups reclaim after ~10 min. See pkg/skyroute.
+	// The pool keeps one multihop route per destination warm, so short SOCKS5 connections do
+	// not each set up a new route. See pkg/skyroute.
 	dialer.pool = skyroute.New(skyroute.DefaultIdleTTL, e.log)
 	go func() {
 		<-ctx.Done()
@@ -323,9 +300,7 @@ type routerSkynetDialer struct {
 }
 
 // dialRouteForPool dials the destination's mux forwarding port over a route, for
-// skyroute.Pool. Mirrors the route-based path in DialSkynet (fresh ephemeral local
-// port, optional keep-alive override) but targets muxPort so the pool can yamux the
-// route group.
+// skyroute.Pool.
 func (d *routerSkynetDialer) dialRouteForPool(ctx context.Context, dest cipher.PubKey, muxPort uint16) (net.Conn, error) {
 	var opts *router.DialOptions
 	if d.routeTimeout > 0 {
@@ -337,9 +312,8 @@ func (d *routerSkynetDialer) dialRouteForPool(ctx context.Context, dest cipher.P
 }
 
 func (d *routerSkynetDialer) DialSkynet(ctx context.Context, remote cipher.PubKey, port uint16, route []skynetweb.RouteLabel) (net.Conn, error) {
-	// Explicit source-route from the hostname (<hop>.<dest>.skynet): build the
-	// exact forward+reverse hops and dial them, bypassing the direct-transport
-	// fast path and the route-finder. Single-path only (no mux).
+	// An explicit source route from the hostname (<hop>.<dest>.skynet) bypasses the direct
+	// transport path and the route-finder. It is single-path, with no mux.
 	var mux *transport.VStreamMux
 	if d.skynetMuxPtr != nil {
 		mux = *d.skynetMuxPtr
@@ -369,10 +343,8 @@ func (d *routerSkynetDialer) DialSkynet(ctx context.Context, remote cipher.PubKe
 		return d.dialSourceRoute(ctx, remote, port, route)
 	}
 
-	// Try direct transport first — no route setup needed, no RSN dependency.
-	// Uses the shared VStreamMux (same instance as the forwarding server).
-	// Dereference at dial time so we pick up a mux that finished
-	// initializing after this dialer was constructed.
+	// Try a direct transport first, which needs no route setup. The mux is read at dial time
+	// to pick up one that initialized after this dialer was built.
 	if mux != nil {
 		stream, err := mux.Dial(remote, "")
 		if err == nil {
@@ -381,32 +353,24 @@ func (d *routerSkynetDialer) DialSkynet(ctx context.Context, remote cipher.PubKe
 				Debug("Skynet: using direct transport (no route)")
 			conn := &vstreamConn{VStream: stream}
 			if err := skynetweb.PerformHandshake(conn, port); err != nil {
-				// A handshake failure on a LIVE direct transport (the server
-				// returned an error / the port is closed) is a real error:
-				// return it rather than silently falling through to a multihop
-				// route, which masks the error and burns route-setup budget.
-				// Only a transport-DIAL failure (mux.Dial err) falls through.
+				// A handshake failure on a live direct transport is a real error. Returning it avoids
+				// masking it with a multihop route. Only a mux.Dial error falls through.
 				conn.Close() //nolint:errcheck,gosec
 				return nil, err
 			}
 			proxystatus.NotePath(ctx, d.transportNote(stream.TransportID()))
 			return conn, nil
 		}
-		// No direct transport (dial failed) — try a 1-hop relay (a peer we
-		// share a direct transport with that also reaches the destination)
-		// before falling back to a multihop route. PK-addressed forwarding,
-		// no route setup.
+		// With no direct transport, try a 1-hop relay before a multihop route. It needs no route
+		// setup.
 		if conn, rErr := d.dialViaRelay(ctx, remote, port); rErr == nil {
 			return conn, nil
 		}
 		// No usable relay — fall through to route-based dial.
 	}
 
-	// Reuse a HELD, yamux-muxed multihop route via the pool: dial the mux forwarding
-	// port ONCE, then open a stream per connection. The held route group's keepalive
-	// keeps every hop warm, so reconnects don't re-run route setup — the fix for
-	// multihop skynet routes dying under the resolving proxy. Falls back to a fresh
-	// 1:1 route dial only against older visors that don't serve the mux port.
+	// Reuse a held, muxed multihop route from the pool so reconnects skip route setup.
+	// A fresh route is dialed only for older visors without the mux port.
 	if d.pool != nil {
 		// Key the pool on the destination PK: the route-finder picks the path, so all
 		// plain <pk>.skynet fetches to this dest share one warm route group.
@@ -448,13 +412,8 @@ func (d *routerSkynetDialer) DialSkynet(ctx context.Context, remote cipher.PubKe
 	return conn, nil
 }
 
-// dialSourceRoute dials an explicit forward+reverse hop-set parsed from the
-// hostname (route-finder bypassed). It first tries a HELD, yamux-muxed route via
-// the pool — keyed on destination+hops so it doesn't collide with the route-finder
-// path's per-dest group — so an explicit multihop source route stays warm across
-// short SOCKS5 connections instead of being re-set-up each time (the same decay the
-// plain path already fixed). It falls back to a fresh 1:1 dial against older far
-// ends that don't serve the mux forwarding port.
+// dialSourceRoute dials an explicit source route, preferring a held pool route keyed on
+// destination and hops. It dials a fresh one for visors without the mux port.
 func (d *routerSkynetDialer) dialSourceRoute(ctx context.Context, dest cipher.PubKey, port uint16, route []skynetweb.RouteLabel) (net.Conn, error) {
 	if d.pool != nil {
 		key := sourceRouteKey(dest, route)
@@ -488,11 +447,8 @@ func (d *routerSkynetDialer) dialSourceRoute(ctx context.Context, dest cipher.Pu
 	return conn, nil
 }
 
-// dialSourceRouteConn builds explicit forward+reverse hops from the parsed route and
-// dials them to fwdPort with DialRoutes, returning the raw route-group conn with no
-// skynet handshake (the pool yamux-wraps it first; the 1:1 fallback handshakes
-// itself). Single-path; the reverse path mirrors the forward path (transport IDs
-// are symmetric, so the same TpIDs are reused with edges swapped).
+// dialSourceRouteConn dials the parsed route to fwdPort without a skynet handshake, which
+// the caller does. The reverse path reuses the same transport IDs with edges swapped.
 func (d *routerSkynetDialer) dialSourceRouteConn(ctx context.Context, dest cipher.PubKey, route []skynetweb.RouteLabel, fwdPort uint16) (net.Conn, error) {
 	fwd, rev, err := d.buildSourceRoute(ctx, dest, route)
 	if err != nil {
@@ -518,10 +474,8 @@ func (d *routerSkynetDialer) transportNote(id uuid.UUID) string {
 	return "direct transport " + id.String()
 }
 
-// sourceRouteKey derives a stable pool key for an explicit source route: the
-// destination plus each hop label (PK or transport ID) in order. Distinct hop-sets
-// to the same destination get independent warm route groups, and neither collides
-// with the route-finder path (which keys on the bare destination hex).
+// sourceRouteKey derives a pool key from the destination and each hop in order, so it
+// never collides with the route-finder path, which keys on the destination alone.
 func sourceRouteKey(dest cipher.PubKey, route []skynetweb.RouteLabel) string {
 	var b strings.Builder
 	b.WriteString(dest.Hex())
@@ -538,10 +492,8 @@ func sourceRouteKey(dest cipher.PubKey, route []skynetweb.RouteLabel) string {
 	return b.String()
 }
 
-// buildSourceRoute turns the parsed route into forward+reverse routing hops. A
-// TpID label resolves to its edges (and thus the next visor); a PK label names
-// the next visor, whose transport is found or — for this visor's own hop —
-// created. A final hop to dest is appended unless the chain already ends there.
+// buildSourceRoute turns the parsed route into forward and reverse hops. It appends a hop
+// to dest unless the chain already ends there.
 func (d *routerSkynetDialer) buildSourceRoute(ctx context.Context, dest cipher.PubKey, route []skynetweb.RouteLabel) (fwd, rev []routing.Hop, err error) {
 	current := d.localPK
 	for _, rl := range route {
@@ -586,9 +538,8 @@ func (d *routerSkynetDialer) buildSourceRoute(ctx context.Context, dest cipher.P
 	return fwd, rev, nil
 }
 
-// resolveTpEdges returns the two visor PKs a transport connects — from the local
-// transport manager (this visor's own transports) or the transport discovery
-// (downstream hops).
+// resolveTpEdges returns the two visor PKs of a transport, from the local transport
+// manager or the transport discovery.
 func (d *routerSkynetDialer) resolveTpEdges(ctx context.Context, tpID uuid.UUID) (cipher.PubKey, cipher.PubKey, error) {
 	if mt, e := d.tpM.GetTransportByID(tpID); e == nil {
 		return d.localPK, mt.Remote(), nil
@@ -600,10 +551,8 @@ func (d *routerSkynetDialer) resolveTpEdges(ctx context.Context, tpID uuid.UUID)
 	return entry.Edges[0], entry.Edges[1], nil
 }
 
-// findOrCreateTransport returns the ID of a transport connecting from→to. When
-// `from` is this visor it reuses an existing stcpr/sudph transport or creates
-// one; for an intermediate pair it can only find an existing transport via the
-// discovery (no remote-create yet). Skynet routes never use dmsg transports.
+// findOrCreateTransport returns a non-dmsg transport from one visor to another. It can
+// create one only when from is this visor, and otherwise looks it up in discovery.
 func (d *routerSkynetDialer) findOrCreateTransport(ctx context.Context, from, to cipher.PubKey) (uuid.UUID, error) {
 	if from == d.localPK {
 		for _, t := range []types.Type{types.STCPR, types.SUDPH} {
@@ -642,12 +591,8 @@ func initEmbeddedSkynetWeb(ctx context.Context, v *Visor, log *logging.Logger) e
 		log.Warn("skynet_web configured but router not available; skipping")
 		return nil
 	}
-	// Auto-chain: no explicit upstream and the proxy client is set to
-	// autostart → forward non-.skynet CONNECTs to it, completing the
-	// dmsgweb → skynetweb → skysocks-client chain from one config. The
-	// upstream may bind later than this proxy (the client's auto-exit
-	// selection runs in the background); until then clearnet CONNECTs
-	// fail exactly as they would with no upstream at all.
+	// With no explicit upstream and an autostart proxy client, chain non-.skynet CONNECTs to
+	// it. They fail until the upstream has bound.
 	cfg := v.conf.SkynetWeb
 	if cfg.UpstreamSOCKS == "" && v.conf.Launcher != nil {
 		for _, ac := range v.conf.Launcher.Apps {
@@ -668,10 +613,8 @@ func initEmbeddedSkynetWeb(ctx context.Context, v *Visor, log *logging.Logger) e
 	v.embeddedSkynetWeb = runtime
 	v.initLock.Unlock()
 
-	// Register as an Internal app (RFC #2775 Phase 3.2). See
-	// buildDmsgWebAppFunc in embedded_dmsgweb.go for the matching
-	// pattern; both proxies use RestartPolicy=Never (operator
-	// toggles are intentional, not crash-recovery candidates).
+	// Register as an Internal app (RFC #2775 Phase 3.2), like buildDmsgWebAppFunc.
+	// RestartPolicy is Never because operator toggles are intentional.
 	launcher.RegisterApp(skyenvSkynetWebApp, buildSkynetWebAppFunc(runtime, log))
 	return nil
 }

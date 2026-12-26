@@ -30,9 +30,7 @@ func TestMakeStoreAndLevels(t *testing.T) {
 	require.NotContains(t, hook.Levels(), logging.TraceLevel)
 }
 
-// The hook must be a genuine no-op below its level — logrus consults Levels()
-// before calling Fire, so a debug line never reaches the JSON formatter or the
-// store mutex.
+// logrus checks Levels() before Fire, so a debug line must never reach the formatter.
 func TestHookLevelGatesFire(t *testing.T) {
 	store, hook := MakeStore(10)
 

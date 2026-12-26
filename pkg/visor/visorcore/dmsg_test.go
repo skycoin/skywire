@@ -9,10 +9,8 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 )
 
-// TestDmsgServicePKs verifies the shared direct-client dmsg service-PK
-// derivation both the native visor and the wasm edge use: the seven service
-// URLs are parsed to their PKs, empty/unparseable entries are skipped, and
-// RouteSetupNodes is NOT folded in (the callers add it, or not, themselves).
+// TestDmsgServicePKs checks that the seven service URLs parse, bad entries are skipped and
+// RouteSetupNodes is not included.
 func TestDmsgServicePKs(t *testing.T) {
 	// Two distinct valid PKs (real curve points) reused across the URL slots.
 	pubA, _ := cipher.GenerateKeyPair()

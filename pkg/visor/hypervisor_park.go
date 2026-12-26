@@ -1,9 +1,6 @@
 // Package visor pkg/visor/hypervisor_park.go c3-vis-core
-//
-// A hypervisor's change to a managed visor that is offline waits on the
-// visor's dmsg-async inbox, labeled with the hypervisor port. The visor
-// serves the recorded calls when it fetches them, as if the hypervisor had
-// made them over its RPC connection.
+// A change to an offline visor waits on its dmsg-async inbox. The visor serves the calls
+// when it fetches them, as if made over RPC.
 package visor
 
 import (
@@ -202,10 +199,8 @@ func (v *Visor) hvParkedFirst(id string) bool {
 	return true
 }
 
-// parkOrRefuse runs a request for a managed visor that is offline against a
-// recording client. When it succeeds the calls it made are left on the
-// visor's inbox and it answers 202 with the handler's body. A request that
-// needs the visor live is refused as before.
+// parkOrRefuse records the calls of a request for an offline visor on its inbox and
+// answers 202. A request that needs the visor live is refused.
 func (hv *Hypervisor) parkOrRefuse(w http.ResponseWriter, r *http.Request, rv *httpCtx, hFunc handlerFunc) {
 	pk := rv.Addr.PK
 	tw := newTimeoutResponseWriter()

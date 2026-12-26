@@ -1,23 +1,6 @@
 // Package visor pkg/visor/init_registration_cxo.go c3-vis-core
-//
-// Registration-over-CXO publisher. Runs whenever a dmsg-discovery PK
-// resolves (there is no opt-in flag — earlier comments referenced a
-// Dmsg.RegistrationCXO field that was never added). It publishes this
-// visor's own signed discovery entry as a CXO feed on
-// DmsgDMSGDRegistrationCXOPort and announces to the
-// deployment's dmsg-discovery, which subscribes back and ingests the
-// entry. This moves client-entry registration off the timer-driven HTTP
-// PUT — each a fresh dmsg stream with a full Noise + post-quantum
-// handshake, the load that dominates dmsg-discovery CPU — onto a
-// persistent CXO connection kept warm by the treestore heartbeat.
-//
-// The entry is published verbatim from the dmsg client's canonical
-// registration path (see EntityCommon.SetEntryPublishHook): the same
-// bytes, sequence and signature dmsg-discovery accepts over HTTP, so the
-// CXO ingest is a drop-in mirror. HTTP PUT is kept alongside as the
-// fallback, so this is safe to enable ahead of the server-side
-// aggregator rollout — it is simply inert until a dmsg-discovery
-// subscribes to the feed.
+// Publishes the signed discovery entry as a CXO feed dmsg-discovery ingests, saving HTTP
+// handshakes. HTTP PUT stays as fallback, so the feed is inert until subscribed.
 package visor
 
 import (
@@ -34,16 +17,11 @@ import (
 	"github.com/skycoin/skywire/pkg/skyenv"
 )
 
-// registrationEntryPath is the single CXO leaf path the visor publishes
-// its discovery entry at. The dmsg-discovery aggregator reads this leaf,
-// unmarshals a disc.Entry, and ingests it. One leaf per feed (feed PK =
-// visor PK = entry.Static), so there is never more than this one value.
+// registrationEntryPath is the one CXO leaf holding the visor's discovery entry, which
+// the dmsg-discovery aggregator reads.
 const registrationEntryPath = "entry"
 
-// registrationBatchWindow coalesces entry mutations into the CXO
-// datastore. Registrations change rarely (only when the delegated-server
-// set changes), so a short window adds no latency while still batching
-// the startup burst of session establishes into one publish.
+// registrationBatchWindow coalesces entry changes, such as the startup session burst.
 const registrationBatchWindow = 5 * time.Second
 
 func initRegistrationCXO(_ context.Context, v *Visor, log *logging.Logger) error {
@@ -51,10 +29,7 @@ func initRegistrationCXO(_ context.Context, v *Visor, log *logging.Logger) error
 		log.Warn("Registration-CXO: dmsg client absent; publisher not started")
 		return nil
 	}
-	// The whole point is to announce to dmsg-discovery so it subscribes
-	// back. Without a dmsg:// discovery PK there is no announce target, so
-	// the feed would never be consumed — skip rather than run an orphan
-	// publisher.
+	// Without a dmsg:// discovery PK there is nothing to announce to, so skip.
 	dmsgdPK, ok := dmsgdCXOPeer(v)
 	if !ok {
 		log.Warn("Registration-CXO: no dmsg.discovery_dmsg PK; cannot announce to dmsg-discovery; skipping")
@@ -74,10 +49,7 @@ func initRegistrationCXO(_ context.Context, v *Visor, log *logging.Logger) error
 	}
 
 	dataDir, inMemDB := v.hostCXOPubStorage(filepath.Join(v.conf.LocalPath, "cxo-registration"), skyenv.DmsgDMSGDRegistrationCXOPort)
-	// Gate the feed: peer whitelist (hypervisors + dmsgpty whitelist + own
-	// PK) plus the consuming dmsg-discovery. dmsgd MUST be allowed or its
-	// announce-conn subscribe is rejected by the OnSubscribeRemote hook.
-	// dmsgdPK is always known here (we returned early above otherwise).
+	// dmsgd must be on the allowlist, or its subscribe is rejected.
 	allow := composeFeedAllowlist(v, dmsgdPK, true)
 	pub, err := treestore.NewWithDMSG(v.dmsgC, v.conf.SK, treestore.PubConfig{
 		Dial:                v.cxoDial,
@@ -88,9 +60,7 @@ func initRegistrationCXO(_ context.Context, v *Visor, log *logging.Logger) error
 		DataDir:             dataDir,
 		InMemoryDB:          inMemDB,
 		SubscriberAllowlist: allow,
-		// The entry is content-addressed and rebuilt from the dmsg client's
-		// live registration on every restart, so skipping per-tx fdatasync
-		// is safe (matches the telemetry publisher).
+		// Skipping fdatasync is safe, since the entry is rebuilt on every restart.
 		NoSyncCXDS: true,
 	})
 	if err != nil {
@@ -99,34 +69,22 @@ func initRegistrationCXO(_ context.Context, v *Visor, log *logging.Logger) error
 	}
 	v.trackCXOPublisher(skyenv.DmsgDMSGDRegistrationCXOPort, pub)
 
-	// Register so the feed's subscriber allowlist is recomputed and
-	// re-applied when the peer whitelist changes at runtime. The initial
-	// allowlist is already set at construction via PubConfig above.
+	// Register so the allowlist is re-applied when the peer whitelist changes.
 	v.registerGatedCXOFeed(pub, dmsgdPK, true)
 	// Surface this feed's gating in `visor state`: a refused dmsg-discovery
 	// subscribe is otherwise invisible from both ends.
 	v.setRegCXOPub(pub)
 
-	// Mirror every successful primary-discovery registration onto the feed.
-	// The hook runs on the dmsg entry-update goroutine and must not block;
-	// Put coalesces into the next BatchWindow tick, so it returns at once.
+	// Publish each primary registration. The hook must not block, and Put only queues.
 	v.dmsgC.SetEntryPublishHook(entryPublishHook(pub, log))
 
-	// Dial dmsg-discovery so its aggregator sees the inbound conn and
-	// subscribes to our feed (PK = our PK). ConnectPK is idempotent, so the
-	// same loop handles initial announce + reconnect. Each success stamps
-	// lastAnnounceOK, which drives the keepalive-health predicate below.
+	// Dial dmsg-discovery so it subscribes back. ConnectPK is idempotent, and lastAnnounceOK
+	// feeds the keepalive health check.
 	lastAnnounceOK := new(atomic.Int64)
 	go announceFeed(v.ctx, pub, dmsgdPK, lastAnnounceOK, "Registration-CXO", log)
 
-	// Tell the dmsg client the CXO registration keepalive is healthy while we
-	// have recently reached dmsg-discovery and it is subscribed to the feed
-	// (see cxoKeepaliveHealthy). While healthy on the epoch of its last update,
-	// the client makes no periodic HTTP re-PUT at all (see
-	// EntityCommon.cxoKeepaliveHealthyFn); if the feed conn drops or
-	// dmsg-discovery resubscribes on a new conn, the next tick re-registers
-	// over HTTP. Delegated-server CHANGES are unaffected
-	// (they publish immediately over both HTTP and CXO).
+	// While the CXO keepalive is healthy the client skips periodic HTTP re-PUTs. Changes to
+	// delegated servers are still published at once.
 	v.dmsgC.SetCXOKeepaliveHealthyFunc(cxoKeepaliveHealthy(pub, dmsgdPK, lastAnnounceOK, log))
 
 	v.pushCloseStack("registration_cxo", func() error {

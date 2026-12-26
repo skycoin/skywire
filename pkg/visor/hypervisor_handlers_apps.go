@@ -37,13 +37,8 @@ func (hv *Hypervisor) getApp() http.HandlerFunc {
 	})
 }
 
-// postApp adds a new app entry to the visor's launcher config. Used to
-// create additional instances of multi-instance apps (skysocks-client-2,
-// skycoin-daemon-mychain, etc.) from the hypervisor UI without dropping
-// to the CLI. The caller picks both the instance name (must be unique
-// within the visor) and the binary it points at; subsequent
-// configuration / autostart / start are done via the existing PUT
-// /visors/{pk}/apps/{app} route.
+// postApp adds an app entry to the launcher config, for extra instances of multi-instance
+// apps. The caller picks a unique name and the binary.
 func (hv *Hypervisor) postApp() http.HandlerFunc {
 	return hv.withCtx(hv.visorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
 		type req struct {
@@ -87,8 +82,7 @@ func (hv *Hypervisor) getAppStats() http.HandlerFunc {
 	})
 }
 
-// nolint: funlen,gocognit,godox
-// nolint: gocyclo
+// nolint: funlen,gocognit,godox,gocyclo
 //
 //gocyclo:ignore
 func (hv *Hypervisor) putApp() http.HandlerFunc {
@@ -105,9 +99,8 @@ func (hv *Hypervisor) putApp() http.HandlerFunc {
 			PK            *cipher.PubKey    `json:"pk,omitempty"`
 			CustomSetting map[string]any    `json:"custom_setting,omitempty"`
 			Env           map[string]string `json:"env,omitempty"`
-			// Universal-panel fields: full replacements for the
-			// canonical lists. ArgsString is parsed via shellwords;
-			// EnvList replaces .Env wholesale (including deletes).
+			// Full replacements of the canonical lists. ArgsString is parsed with shellwords and
+			// EnvList replaces .Env, including deletes.
 			ArgsString   *string  `json:"args,omitempty"`
 			EnvList      []string `json:"env_full,omitempty"`
 			LauncherMode *string  `json:"launcher_mode,omitempty"`
@@ -252,13 +245,8 @@ func (hv *Hypervisor) putApp() http.HandlerFunc {
 				if ctx.App.Name == skyenv.VPNClientName {
 					appStatus = appserver.AppDetailedStatusVPNConnecting
 				}
-				// Cosmetic, and deliberately best-effort: this only paints the
-				// dot amber until the app reports its own status, which is the
-				// authoritative one. The app can beat this call — against a
-				// remote visor it is a round-trip behind — and a visor that
-				// already has the app's "Running" drops it (see
-				// appserver.Proc.SetDetailedStatus). Failing a start that
-				// actually succeeded over a marker would be the wrong trade.
+				// Best-effort, since this only paints the dot amber until the app reports its own status.
+				// A failure must not fail a start that succeeded.
 				if err := ctx.API.SetAppDetailedStatus(ctx.App.Name, appStatus); err != nil {
 					hv.log(r).WithError(err).
 						Debugf("putApp: %s start marker for %s not applied", appStatus, ctx.App.Name)

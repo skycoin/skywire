@@ -8,11 +8,8 @@ import (
 	"github.com/skycoin/skywire/pkg/router/policy"
 )
 
-// newTestController builds a controller with n active legs (indices 0..n-1),
-// each alive with a distinct intermediate PK and a no-op pumpCancel, plus a
-// lifecycle-event sink. No PingServer.visor is wired, so tests must not trigger
-// AddLeg (which needs the disjoint planner). Mirrors the fixture style of
-// route_mux_standby_test.go.
+// newTestController builds n active legs. It wires no visor, so tests must not trigger
+// AddLeg.
 func newTestController(n int) (*muxBwController, *[]*MuxLegLifecycle) {
 	events := &[]*MuxLegLifecycle{}
 	c := &muxBwController{
@@ -42,10 +39,8 @@ func gateStates(c *muxBwController) []bool {
 	return out
 }
 
-// TestApplyRotationDemotePromote pins the warm-standby executor: a demoted leg
-// flips its standby gate (kept in the active slice, not pumping) and a promote
-// clears it instantly — the in-process analog of routeMux.setLegStandby. Also
-// pins the invariant that the executor refuses to park the last pumping leg.
+// TestApplyRotationDemotePromote pins standby toggling and that the last pumping leg is
+// never parked.
 func TestApplyRotationDemotePromote(t *testing.T) {
 	c, events := newTestController(3)
 	ctx := context.Background()
@@ -94,10 +89,8 @@ func TestApplyRotationDemotePromote(t *testing.T) {
 	}
 }
 
-// TestApplyRotationDropReindexes pins the drop path: the dropped legs leave the
-// active slice (so subsequent snapshots re-index, matching route-group
-// semantics), their pump is canceled + flagged inactive, and the executor
-// never drops the last alive leg.
+// TestApplyRotationDropReindexes pins that dropped legs leave active and are canceled, and
+// the last alive leg is never dropped.
 func TestApplyRotationDropReindexes(t *testing.T) {
 	c, events := newTestController(4)
 	start := time.Now()
@@ -153,9 +146,8 @@ func TestApplyRotationDropReindexes(t *testing.T) {
 	}
 }
 
-// TestSnapshotLegsTransportIDStable pins that TransportID keys per leg on the
-// stable intermediate PK (so a preset can smooth an EWMA across ticks), and
-// falls back to the route index for a leg with no intermediate.
+// TestSnapshotLegsTransportIDStable pins TransportID to the intermediate PK, or the route
+// index without one.
 func TestSnapshotLegsTransportIDStable(t *testing.T) {
 	c, _ := newTestController(2)
 	c.active[0].intermediatePK = "PKA"
@@ -170,12 +162,8 @@ func TestSnapshotLegsTransportIDStable(t *testing.T) {
 	}
 }
 
-// TestRoutingContextMergesCliOverrides pins the threading point that lets the
-// conditional presets (geo-avoid / trust-tiered / time-of-day) be exercised on
-// the mux-bw rig: the operator's `--override key=value` flags, carried on
-// muxBwCfg.CliOverrides, must land in RoutingContext.CLIOverrides — the map
-// preset.Decide reads — alongside the handler-derived mux_routes / min_hops.
-// An explicit override wins over the handler-derived entry (collide-last).
+// TestRoutingContextMergesCliOverrides pins that --override reaches CLIOverrides and wins
+// over derived entries.
 func TestRoutingContextMergesCliOverrides(t *testing.T) {
 	c := &muxBwController{cfg: &muxBwCfg{
 		PolicyApp: "skysocks-client",
@@ -198,9 +186,7 @@ func TestRoutingContextMergesCliOverrides(t *testing.T) {
 	}
 }
 
-// TestRoutingContextNilCliOverrides pins that with no --override the derived
-// mux_routes / min_hops are still present and no preset default is disturbed —
-// the baseline / adaptive-preset path is unchanged.
+// TestRoutingContextNilCliOverrides pins that the derived entries remain without --override.
 func TestRoutingContextNilCliOverrides(t *testing.T) {
 	c := &muxBwController{cfg: &muxBwCfg{Routes: 5, MinHops: 2}}
 	rctx := c.routingContext()

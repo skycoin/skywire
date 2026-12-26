@@ -1,11 +1,6 @@
 // Package visor pkg/visor/autoconnect_reach.go c3-vis-core
-//
-// Autoconnect picks its peers from the address resolver's reach feed: per
-// peer and per transport type, whether a transport is known to work, should
-// work, is untested, or is known to fail (arfeed.Reach.Verdict). Known
-// failures are never dialed; confirmed peers are dialed first; untested
-// ones — visors too old to state anything, bindings not yet probed — get a
-// few dials per cycle so they are not starved, but no more.
+// Autoconnect picks peers by reach verdict: never known failures, confirmed first, and only
+// a few untested per cycle.
 package visor
 
 import (
@@ -118,11 +113,8 @@ func reachTiers(reach map[cipher.PubKey]*arfeed.Reach, targets []cipher.PubKey, 
 	return confirmed, capable, untested, unreachable
 }
 
-// connectByReach dials targets in verdict order: confirmed, then capable,
-// then at most explore untested ones (explore <= 0: no separate cap). maxCount,
-// currentCount and trackAll mean what they do to visorcore.ConnectToVisors;
-// with trackAll the unreachable targets are reported as handled too, so the
-// later phases still see them.
+// connectByReach dials confirmed, capable, then up to explore untested targets (<= 0 no
+// cap). trackAll also reports unreachable ones.
 func (a *autoconnector) connectByReach(ctx context.Context, self cipher.PubKey, targets []cipher.PubKey, t tptypes.Type,
 	existingByPK map[cipher.PubKey]map[tptypes.Type]bool, reach map[cipher.PubKey]*arfeed.Reach, selfNAT string,
 	maxCount, currentCount, explore int, trackAll bool) (visorcore.ConnectPhaseResult, error) {

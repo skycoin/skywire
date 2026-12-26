@@ -1,16 +1,6 @@
 // Package visor pkg/visor/embedded_skymail_bridge.go c3-vis-core
-//
-// EmbeddedSkymailBridge wraps the pkg/skymailbridge SMTP server so it
-// can be hosted directly inside the visor process — the SMTP-side
-// analog of EmbeddedDmsgWeb / EmbeddedSkynetWeb. The bridge accepts
-// inbound SMTP from a co-located Postfix's transport_map, parses the
-// recipient envelope, and dials peers over the visor's existing
-// dmsg client. No separate app, no second dmsg identity.
-//
-// Lifecycle mirrors the resolvers exactly: idempotent Start/Stop,
-// running flag, runtime toggle via RPC
-// (SetEmbeddedProxyEnabled("bridge", …)). Standalone deployments
-// (hosts without a full visor) should use cmd/smb instead.
+// EmbeddedSkymailBridge hosts the pkg/skymailbridge SMTP server inside the visor, on the
+// visor's own dmsg client. Hosts without a full visor should use cmd/smb.
 package visor
 
 import (
@@ -33,9 +23,8 @@ import (
 // is empty. Matches the documented Postfix transport_map example.
 const defaultSkymailBridgeAddr = "127.0.0.1:1025"
 
-// EmbeddedSkymailBridge is the runtime state of the in-process SMTP
-// bridge. Field layout intentionally mirrors EmbeddedDmsgWeb to keep
-// the lifecycle code shape uniform.
+// EmbeddedSkymailBridge is the runtime state of the in-process SMTP bridge.
+// Its fields mirror EmbeddedDmsgWeb to keep the lifecycle code uniform.
 type EmbeddedSkymailBridge struct {
 	dmsgC *dmsg.Client
 	cfg   *visorconfig.SkymailBridgeConfig
@@ -59,9 +48,8 @@ func newEmbeddedSkymailBridge(parentCtx context.Context, dmsgC *dmsg.Client, cfg
 	}
 }
 
-// Start spawns the SMTP server goroutine. Idempotent: calling Start
-// while already running is a no-op. Returns an error if prerequisites
-// (dmsg client) are missing or the listener can't bind.
+// Start spawns the SMTP server and is a no-op if already running. It fails if the dmsg
+// client is missing or the listener cannot bind.
 func (e *EmbeddedSkymailBridge) Start() error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -168,13 +156,8 @@ func (e *EmbeddedSkymailBridge) serve(ctx context.Context, lis net.Listener) {
 	}
 }
 
-// visorDmsgDialer satisfies skymailbridge.Dialer by speaking directly
-// to the peer via the visor's shared dmsg client. No second
-// discovery connection, no second identity — the bridge reuses the
-// visor's running session, same way embedded_dmsgweb does.
-// skynetMailDialer reaches a .skynet address over a skywire route and
-// nothing else: the suffix is the sender's choice of network, so a failed
-// route is reported, not quietly replaced with dmsg.
+// skynetMailDialer reaches a .skynet address over a skywire route only. A failed route is
+// reported and never replaced with dmsg, since the suffix picks the network.
 type skynetMailDialer struct{}
 
 func (skynetMailDialer) Dial(ctx context.Context, peer cipher.PubKey, port uint16) (net.Conn, error) {
@@ -187,12 +170,8 @@ func (d *visorDmsgDialer) Dial(ctx context.Context, peer cipher.PubKey, port uin
 	return d.c.Dial(ctx, dmsg.Addr{PK: peer, Port: port})
 }
 
-// initEmbeddedSkymailBridge constructs the runtime so it can be
-// started and stopped via RPC, then auto-starts it when
-// Enable=true. Mirrors initEmbeddedDmsgWeb: construction is
-// unconditional (within "config section present + dmsg client
-// available"), Start is conditional. This lets the UI flip Enable
-// at runtime without a visor restart.
+// initEmbeddedSkymailBridge always constructs the runtime and starts it only if Enable is
+// true, so the UI can turn it on without a visor restart.
 func initEmbeddedSkymailBridge(ctx context.Context, v *Visor, log *logging.Logger) error {
 	if v.conf == nil || v.conf.SkymailBridge == nil {
 		log.Debug("skymail_bridge section absent; not constructing bridge")

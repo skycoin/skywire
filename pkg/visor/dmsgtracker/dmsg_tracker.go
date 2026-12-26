@@ -18,11 +18,8 @@ import (
 	"github.com/skycoin/skywire/pkg/skyenv"
 )
 
-// isExpectedTrackerLookupErr classifies failures that happen during
-// normal operation: a peer that disappeared from discovery, or the
-// per-attempt deadline firing because we were already shutting down or
-// the network was slow. Loudly logging these spams the warn channel
-// without giving operators anything actionable.
+// isExpectedTrackerLookupErr matches normal failures, such as a vanished peer or a deadline,
+// which should not be warned.
 func isExpectedTrackerLookupErr(err error) bool {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return true
@@ -36,10 +33,8 @@ func isExpectedTrackerLookupErr(err error) bool {
 	if strings.Contains(msg, "context canceled") ||
 		strings.Contains(msg, "context deadline exceeded") ||
 		strings.Contains(msg, "entry is not found") ||
-		// dmsg error 202: the peer is in discovery but we currently can't
-		// reach its delegated dmsg server. For a best-effort latency
-		// tracker this is the same benign "peer unreachable right now"
-		// class as the peer being offline — not a real failure to warn on.
+		// dmsg error 202, the peer's delegated server is unreachable, is as benign as an offline
+		// peer.
 		strings.Contains(msg, "cannot connect to delegated server") {
 		return true
 	}
@@ -54,11 +49,8 @@ const (
 	trackerReadIdle         = 5 * time.Minute
 	DefaultDTMUpdateTimeout = skyenv.DmsgTrackerUpdateTimeout
 
-	// failedEstablishBackoff is how long a PK whose tracker could not be
-	// established (peer offline, not in discovery, or its delegated dmsg
-	// server unreachable — error 202) is skipped before we try again.
-	// Without it, every GetBulk/ShouldGet for an unreachable peer re-dials
-	// it on the spot, flooding the log and churning dmsg dials.
+	// failedEstablishBackoff skips a PK after a failed establish, or every GetBulk or ShouldGet
+	// would redial it.
 	failedEstablishBackoff = 5 * time.Minute
 )
 
@@ -130,10 +122,8 @@ type Manager struct {
 	dts map[cipher.PubKey]*DmsgTracker
 	mx  sync.Mutex
 
-	// Track PKs with establishment attempts in progress to avoid duplicate
-	// goroutines, and the time of the last failed attempt per PK so an
-	// unreachable peer isn't re-dialed on every cycle (negative-cache
-	// backoff). Both are guarded by inProgressMx.
+	// In-progress PKs avoid duplicate goroutines, and failure times back off redials. Both are
+	// guarded by inProgressMx.
 	inProgress   map[cipher.PubKey]struct{}
 	recentFail   map[cipher.PubKey]time.Time
 	inProgressMx sync.Mutex
@@ -314,10 +304,7 @@ func (dtm *Manager) establishTracker(ctx context.Context, pk cipher.PubKey) {
 		dtm.recentFail[pk] = time.Now()
 		dtm.inProgressMx.Unlock()
 
-		// "entry not found", cancel/deadline, and "cannot connect to
-		// delegated server" (202) are expected when a peer is offline or
-		// unreachable via dmsg; downgrade to debug so the warn channel
-		// stays useful for real failures.
+		// Expected errors for offline or unreachable peers go to debug.
 		entry := log.WithError(err).WithField("client_pk", pk)
 		if isExpectedTrackerLookupErr(err) {
 			entry.Debug("Skipped dmsgtracker client (peer not in discovery, unreachable, or lookup canceled).")

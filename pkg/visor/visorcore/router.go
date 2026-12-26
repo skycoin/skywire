@@ -15,15 +15,8 @@ import (
 	"github.com/skycoin/skywire/pkg/transport"
 )
 
-// RouterDeps is the platform-neutral input to BuildRouter: the router.Config
-// fields plus the dmsg client and setup hooks. The caller builds the platform-
-// specific pieces (the route-finder client over its own HTTP/dmsg transport, the
-// setup-node dialer with or without an embedded RSN, and — native only — the
-// routing-policy DialHook / AppLookup / setup hooks); BuildRouter owns the
-// Config field mapping + New + Serve so the two visors can't drift on it.
-//
-// Zero values for the optional native-only fields (AppLookup, DialHook,
-// RulesGCInterval, SetupHooks) are correct for a browser edge.
+// RouterDeps is BuildRouter's platform-neutral input, with platform pieces built by the
+// caller. Zero native-only fields are correct for a browser edge.
 type RouterDeps struct {
 	DmsgC            *dmsg.Client
 	PubKey           cipher.PubKey
@@ -50,29 +43,22 @@ type RouterDeps struct {
 	RulesGCInterval time.Duration
 	SetupHooks      []router.RouteSetupHook
 
-	// PolicyOnControlPorts opts the routing policy back in for control-plane
-	// destination ports (default OFF — those ports bypass the policy). Seeded
-	// from Routing.PolicyOnControlPorts. See router.Config.PolicyOnControlPorts.
+	// PolicyOnControlPorts opts the routing policy back in for control ports (default off). See
+	// router.Config.PolicyOnControlPorts.
 	PolicyOnControlPorts bool
 
 	// MuxFEC advertises CapFEC on mux route groups (repair frames striped
 	// alongside data). Seeded from Routing.MuxFEC; off by default.
 	MuxFEC bool
 
-	// ExcludeSameLANHops (default ON) drops same-LAN peers as routing
-	// intermediates; see router.Config.ExcludeSameLANHops. SelfPublicIP feeds its
-	// NAT-hairpin check (nil until STUN resolves).
+	// ExcludeSameLANHops (default on) drops same-LAN peers as intermediates. SelfPublicIP feeds
+	// the NAT-hairpin check and is nil until STUN resolves.
 	ExcludeSameLANHops bool
 	SelfPublicIP       func() net.IP
 }
 
-// BuildRouter assembles router.Config from deps, creates the router, and starts
-// it serving under serveCtx. router.Serve starts its goroutines and returns
-// immediately, so its error is checked synchronously here — the browser edge
-// previously fired it in a `go r.Serve(ctx)` goroutine that discarded the error.
-// One place owns the Config field mapping + New + Serve, so the native visor and
-// the wasm edge cannot drift on it (e.g. the MinHops==0 ⇒ "routing disabled"
-// gotcha, or a newly-added Config field reaching only one of the two).
+// BuildRouter builds router.Config, creates the router and serves it under serveCtx,
+// returning Serve's error. One place keeps both visors in step.
 func BuildRouter(serveCtx context.Context, deps RouterDeps) (router.Router, error) {
 	rConf := &router.Config{
 		Logger:                deps.Logger,

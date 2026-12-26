@@ -1,19 +1,6 @@
 // Package visor pkg/visor/hypervisor_handlers_disc_proxy.go c3-vis-core
-//
-// Hypervisor-hosted dmsg-discovery proxy.
-//
-// Visors configured with the hypervisor's HTTP address as their dmsg
-// discovery URL hit these routes. For Entry GETs we check the embedded
-// dmsg server's active client sessions first and synthesize a minimal
-// entry (`DelegatedServers: [H]`) when the requested PK is locally
-// connected; that lets sibling visors dial each other through the
-// hypervisor's relay even when public dmsg-discovery is unreachable.
-// Anything else falls through to the upstream public discovery via a
-// reverse proxy — POSTs (entry registration) included, so non-sibling
-// peers continue to find these visors via the canonical discovery.
-//
-// `/dmsg-discovery/local/...` mirrors the local-only view for operator
-// inspection (UI / CLI), without the upstream fall-through.
+// dmsg-discovery proxy. Visors connected to the embedded dmsg server are answered locally
+// so they can reach each other when public discovery is down.
 package visor
 
 import (
@@ -29,13 +16,8 @@ import (
 	"github.com/skycoin/skywire/pkg/httputil"
 )
 
-// localEntryFor synthesizes a dmsg-discovery client entry for `pk` if
-// the embedded dmsg server currently has an active session with it.
-// Returns nil otherwise. The synthesized entry advertises only the
-// embedded server (H) as a delegated server — the local view cannot
-// know about whatever public servers the client is also connected to.
-// That's fine: the resilience path we care about is "public is down,
-// route through H," and `[H]` is exactly what makes that work.
+// localEntryFor synthesizes a client entry for a pk with an active session, else nil.
+// It lists only the embedded server as delegated.
 func (hv *Hypervisor) localEntryFor(pk cipher.PubKey) *dmsgdisc.Entry {
 	if hv.lanDmsg == nil || hv.lanDmsg.Server == nil {
 		return nil
@@ -52,9 +34,8 @@ func (hv *Hypervisor) localEntryFor(pk cipher.PubKey) *dmsgdisc.Entry {
 	}
 }
 
-// upstreamDiscProxy returns a reverse proxy to the configured upstream
-// dmsg-discovery service, or nil when no upstream URL is configured.
-// Used as the fall-through for any path the local view doesn't serve.
+// upstreamDiscProxy returns a reverse proxy to the upstream dmsg-discovery, or nil when
+// no URL is configured.
 func (hv *Hypervisor) upstreamDiscProxy() *gohttputil.ReverseProxy {
 	if hv.c.DmsgDiscovery == "" {
 		return nil
@@ -66,15 +47,11 @@ func (hv *Hypervisor) upstreamDiscProxy() *gohttputil.ReverseProxy {
 		return nil
 	}
 	rp := gohttputil.NewSingleHostReverseProxy(target)
-	// SingleHostReverseProxy forwards exactly the inbound URL.Path to
-	// the upstream — paths arrive as "/dmsg-discovery/..." which is
-	// what dmsg-discovery expects, so no rewriting needed.
+	// Paths already start with "/dmsg-discovery/", so no rewriting is needed.
 	return rp
 }
 
-// discProxyEntryGet returns an http.HandlerFunc that resolves Entry
-// lookups: local synthesis if the PK has an active session, otherwise
-// proxy to upstream public discovery.
+// discProxyEntryGet answers entry lookups locally for sessioned PKs, else from upstream.
 func (hv *Hypervisor) discProxyEntryGet(upstream *gohttputil.ReverseProxy) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		pkStr := r.PathValue("pk")
@@ -97,10 +74,8 @@ func (hv *Hypervisor) discProxyEntryGet(upstream *gohttputil.ReverseProxy) http.
 	}
 }
 
-// discProxyForward returns an http.HandlerFunc that forwards the
-// request to the upstream public discovery unmodified. Used for
-// POST/PUT/DELETE on entries (so visors register / update with
-// upstream as usual) and the various servers-listing endpoints.
+// discProxyForward forwards requests to upstream discovery unmodified, for entry writes
+// and server lists.
 func (hv *Hypervisor) discProxyForward(upstream *gohttputil.ReverseProxy) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if upstream == nil {
@@ -130,9 +105,7 @@ func (hv *Hypervisor) discLocalEntryGet() http.HandlerFunc {
 	}
 }
 
-// discLocalAll returns every PK currently sessioned with the embedded
-// dmsg server, with synthesized entries. Useful for operator
-// inspection ("who is connected to my hypervisor's relay right now?").
+// discLocalAll returns entries for every PK sessioned with the embedded dmsg server.
 func (hv *Hypervisor) discLocalAll() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		entries := []*dmsgdisc.Entry{}
@@ -150,9 +123,7 @@ func (hv *Hypervisor) discLocalAll() http.HandlerFunc {
 	}
 }
 
-// localPKsJSONHandler is a tiny convenience for tooling that just
-// wants the list of locally-connected PK strings without the entry
-// envelopes. Same data as discLocalAll, simpler shape.
+// localPKsJSONHandler returns only the locally connected PKs, for tooling.
 func (hv *Hypervisor) localPKsJSONHandler() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		pks := []string{}
@@ -166,13 +137,8 @@ func (hv *Hypervisor) localPKsJSONHandler() http.HandlerFunc {
 	}
 }
 
-// discoveryURLForVisor returns the URL visors should use as their
-// dmsg-discovery primary when this hypervisor is acting as proxy.
-// Empty when the hypervisor's HTTP address isn't remotely reachable
-// (loopback / unspecified bind) — operator should pin HTTPAddr to a
-// non-loopback host:port for this to work, and ensure the chosen
-// port is reachable from the visors that will use it (firewall /
-// port-forward as appropriate).
+// discoveryURLForVisor returns the URL visors should use as dmsg-discovery here. It is
+// empty when HTTPAddr is loopback or unspecified.
 func (hv *Hypervisor) discoveryURLForVisor() string {
 	addr := hv.c.HTTPAddr
 	if addr == "" {

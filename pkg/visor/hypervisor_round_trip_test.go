@@ -35,9 +35,8 @@ func (a *roundTripDelayAPI) Summary() (*visorapi.Summary, error) {
 	return &visorapi.Summary{Overview: &visorapi.Overview{PubKey: a.pk}, Online: true}, nil
 }
 
-// TestRoundTripPerVisorOnSharedServer: two visors reached through the same
-// dmsg server, so the dmsg tracker gives both one shared value, still get
-// their own round trips in the visor list.
+// TestRoundTripPerVisorOnSharedServer checks that two visors on one dmsg server get their
+// own round trips.
 func TestRoundTripPerVisorOnSharedServer(t *testing.T) {
 	srv, _ := cipher.GenerateKeyPair()
 	nearPK, _ := cipher.GenerateKeyPair()

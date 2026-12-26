@@ -1,38 +1,6 @@
 // Package visor pkg/visor/api_config_fields.go c3-vis-core
-//
-// Field-level editing of the RUNNING visor's config.
-//
-// Editing skywire-config.json by hand while a visor runs does not
-// work: the visor holds the config in memory and re-marshals the
-// whole struct over the file on every setter that persists (see
-// Visor.SetIsPublic, persistHypervisors, persistRouterKnobs, the
-// launcher app updates, …). Whatever the operator typed into the
-// file is erased at the next flush. The only durable edit is one
-// the visor itself makes.
-//
-// SetConfigFields is that edit. It addresses a field by its dotted
-// JSON path, validates the value against the visorconfig.V1 struct,
-// and then either
-//
-//   - hands it to the live setter registered for that path
-//     (liveConfigFields below), so the running subsystem picks it up
-//     immediately, or
-//   - writes it into v.conf and flushes, which takes effect on the
-//     next start ("restart-required").
-//
-// Path resolution is reflection over V1's json tags rather than a
-// hand-written field table: the config grows every release, and a
-// table would be stale the week after it was written. The LIVE half
-// is a table, because "a running subsystem can pick this up" is a
-// property of the code, not of the struct — one place to register a
-// new live setter (see liveConfigFields).
-//
-// Identity is not editable: sk/pk and every *_sk / *secret_key path
-// is refused outright, matching SetRuntimeConfig. Maps another
-// subsystem owns and rewrites wholesale (app_settings,
-// routing.router_app_settings) are refused too, with a pointer at
-// the command that does own them — persisting a value there would
-// be silently overwritten by the owner's next flush.
+// Edits one field of the running config, since the visor overwrites hand edits at its next
+// flush. Secrets and fields another subsystem owns are refused.
 package visor
 
 import (
@@ -66,10 +34,8 @@ type ConfigFieldDoc struct {
 // cannot interleave a partial apply with a flush.
 var setConfigFieldsMu sync.Mutex
 
-// liveConfigField is one config path a running visor can apply without a
-// restart. apply receives the decoded value (already type-checked against
-// the struct field) and the bracket index, if the path had one; it is
-// responsible for persistence — every setter it delegates to flushes.
+// liveConfigField is a config path applied without restart. apply gets the type-checked
+// value and bracket index, and must persist it.
 type liveConfigField struct {
 	// Path is the registry template: the dotted path with "[*]" where
 	// the caller supplies an index (an app name, a knob name).
@@ -79,9 +45,8 @@ type liveConfigField struct {
 	apply func(v *Visor, idx string, nv reflect.Value) error
 }
 
-// liveConfigFieldTable is THE list of config fields a running visor applies
-// without a restart. Add a row here — and nowhere else — when a new live
-// setter lands; `config set` and its help both read this table.
+// liveConfigFieldTable is the only list of fields applied without restart. Add new live
+// setters here, as `config set` and its help read it.
 var liveConfigFieldTable = []liveConfigField{
 	{
 		Path: "is_public",
@@ -413,9 +378,7 @@ var liveConfigFieldByPath = func() map[string]liveConfigField {
 	return m
 }()
 
-// LiveConfigFields returns the config paths a running visor applies without a
-// restart, sorted by path. `skywire cli config set --help` renders this, so the
-// documented list and the implemented list cannot drift.
+// LiveConfigFields returns the live config paths sorted, for `cli config set --help`.
 func LiveConfigFields() []ConfigFieldDoc {
 	out := make([]ConfigFieldDoc, 0, len(liveConfigFieldTable))
 	for _, f := range liveConfigFieldTable {
@@ -427,10 +390,8 @@ func LiveConfigFields() []ConfigFieldDoc {
 	return out
 }
 
-// ownedConfigPaths are config subtrees another subsystem rewrites wholesale on
-// its own flush. A value written here by `config set` would be silently dropped
-// the next time the owner persists, so the write is refused with a pointer at
-// the command that does own it.
+// ownedConfigPaths are subtrees another subsystem rewrites on flush, so a write here would
+// be silently lost and is refused.
 var ownedConfigPaths = map[string]string{
 	"app_settings":                   "skywire cli proxy settings",
 	"app_settings[*]":                "skywire cli proxy settings",
@@ -440,13 +401,8 @@ var ownedConfigPaths = map[string]string{
 	"skyenv":                         "skywire autoconfig",
 }
 
-// SetConfigFields validates every requested field against the visorconfig.V1
-// struct and then applies them: live where a live setter is registered for the
-// path, otherwise into the config file for the next start. Validation is done
-// for ALL fields before ANY is applied, so a typo in the third argument does
-// not leave the first two half-applied.
-//
-// Returns one ConfigFieldChange per field, sorted by path.
+// SetConfigFields validates all fields before applying any, live where possible, else for
+// the next start. It returns the changes sorted by path.
 func (v *Visor) SetConfigFields(fields map[string]json.RawMessage) ([]visorapi.ConfigFieldChange, error) {
 	if v.conf == nil {
 		return nil, errors.New("visor has no current config")
@@ -543,9 +499,8 @@ func (v *Visor) SetConfigFields(fields map[string]json.RawMessage) ([]visorapi.C
 	return out, nil
 }
 
-// setHypervisorsLive reconciles the configured hypervisor list with want,
-// connecting to the added PKs and disconnecting the removed ones. Each
-// Add/RemoveHypervisor persists the list itself.
+// setHypervisorsLive connects added PKs and disconnects removed ones. Add and
+// RemoveHypervisor persist the list.
 func (v *Visor) setHypervisorsLive(want []cipher.PubKey) error {
 	have := v.configuredHypervisors()
 	in := func(set []cipher.PubKey, pk cipher.PubKey) bool {
@@ -568,9 +523,8 @@ func (v *Visor) setHypervisorsLive(want []cipher.PubKey) error {
 	return nil
 }
 
-// configTarget is a resolved config path: the addressed value, how to read and
-// write it, the registry template used for the live lookup, and the bracket
-// index the caller supplied (an app name, a knob name), if any.
+// configTarget is a resolved config path with its value accessors, registry template and
+// bracket index.
 type configTarget struct {
 	typ  reflect.Type
 	get  func() reflect.Value
@@ -586,9 +540,8 @@ type configSeg struct {
 	indexed bool
 }
 
-// parseConfigPath splits a dotted path into segments, pulling out any
-// bracketed index: "launcher.apps[skysocks].auto_start" becomes
-// launcher / apps[skysocks] / auto_start.
+// parseConfigPath splits a dotted path and pulls out bracketed indexes, as in
+// "launcher.apps[skysocks].auto_start".
 func parseConfigPath(path string) ([]configSeg, error) {
 	if strings.TrimSpace(path) == "" {
 		return nil, errors.New("empty config path")
@@ -616,9 +569,8 @@ func parseConfigPath(path string) ([]configSeg, error) {
 	return segs, nil
 }
 
-// secretConfigSeg reports whether a path element names visor identity or any
-// other secret. Those are never editable through this surface — the same rule
-// SetRuntimeConfig enforces on the whole-config write.
+// secretConfigSeg reports whether a path element names identity or a secret, which are never
+// editable here.
 func secretConfigSeg(name string) bool {
 	switch name {
 	case "sk", "pk":
@@ -650,11 +602,7 @@ func resolveConfigTarget(root reflect.Value, path string) (*configTarget, error)
 		}
 		field, ok := fieldByJSONTag(block, seg.name)
 		if !ok {
-			// A field the block MARSHALS but tags `json:"-"` is a mirror of
-			// state that lives somewhere else (dmsg.sessions_count and its
-			// siblings mirror Dmsg.Deployments, and are documented read-only
-			// after unmarshal). It shows up in `config show`, so "no field"
-			// reads as a lie. Say what it actually is.
+			// A `json:"-"` mirror field shows in `config show`, so say what it is instead of "no field".
 			if mirroredJSONField(block, seg.name) {
 				return nil, fmt.Errorf("%s is a read-only mirror of state held elsewhere in the config and cannot be set by path", path)
 			}
@@ -706,9 +654,8 @@ func resolveConfigTarget(root reflect.Value, path string) (*configTarget, error)
 	}, nil
 }
 
-// mapConfigTarget builds a target for one key of a string-keyed map. Map values
-// are not addressable, so read/write go through MapIndex / SetMapIndex; a nil
-// map is allocated on first write.
+// mapConfigTarget targets one key of a string-keyed map through MapIndex, since map values
+// are not addressable. A nil map is allocated on write.
 func mapConfigTarget(m reflect.Value, key, tmpl, idx string) *configTarget {
 	elemType := m.Type().Elem()
 	kv := reflect.ValueOf(key).Convert(m.Type().Key())
@@ -784,9 +731,8 @@ func fieldByJSONTag(s reflect.Value, name string) (reflect.Value, bool) {
 	return reflect.Value{}, false
 }
 
-// indexByNameField locates the element of a slice of structs whose "name" json
-// field equals want — how launcher.apps[<app-name>] addresses an app entry
-// without the operator having to count array positions.
+// indexByNameField finds the slice element whose "name" equals want, as in
+// launcher.apps[<app-name>].
 func indexByNameField(list reflect.Value, want string) int {
 	for i := 0; i < list.Len(); i++ {
 		elem, err := derefConfigValue(list.Index(i))
@@ -804,14 +750,8 @@ func indexByNameField(list reflect.Value, want string) int {
 	return -1
 }
 
-// decodeConfigValue turns the caller's raw JSON into a value of the field's
-// type, which is the type check: a string into an int field, an unknown key in
-// a nested object, or a malformed public key all fail here.
-//
-// The CLI cannot know the field's type when it quotes a bare word, so two
-// forgiving retries follow a failed strict decode: a bare scalar into a string
-// field ("info" for log_level), and a quoted scalar into a non-string field
-// ("8080" for a port).
+// decodeConfigValue decodes raw into type t, which is the type check. It retries a bare word
+// as a string and a quoted scalar as a non-string.
 func decodeConfigValue(t reflect.Type, raw json.RawMessage) (reflect.Value, error) {
 	nv := reflect.New(t)
 	err := strictDecode(raw, nv.Interface())
@@ -854,15 +794,8 @@ func marshalConfigValue(v reflect.Value) (json.RawMessage, error) {
 	return json.Marshal(v.Interface())
 }
 
-// setEmbeddedProxyEnabledPersist / setEmbeddedProxyUpstreamPersist apply a
-// resolving-proxy field to the RUNNING resolver and then write it down.
-//
-// The runtime setters in api_proxies.go are split on persistence:
-// SetEmbeddedProxyBind documents that it persists, while SetEmbeddedProxyEnabled
-// and SetEmbeddedProxyUpstream only touch the running resolver — `proxies set`
-// is a runtime command, and that is a defensible thing for it to be. `config
-// set` is not: its whole contract is that the value is now the config. So the
-// flush lives here rather than changing what `proxies set` means.
+// setEmbeddedProxyEnabledPersist and setEmbeddedProxyUpstreamPersist apply and then flush,
+// since the `proxies set` setters do not persist.
 func (v *Visor) setEmbeddedProxyEnabledPersist(kind string, enable bool) error {
 	if err := v.SetEmbeddedProxyEnabled(kind, enable); err != nil {
 		return err
@@ -905,10 +838,8 @@ func (v *Visor) setEmbeddedProxyUpstreamPersist(kind, addr string) error {
 	return v.conf.Flush()
 }
 
-// mirroredJSONField reports whether the block has a field NAMED for this JSON
-// key but tagged `json:"-"` — a mirror the block's own MarshalJSON writes out
-// while the canonical value lives elsewhere. Matched case-insensitively on the
-// Go field name with the underscores of the snake_case key removed.
+// mirroredJSONField reports whether the block has a `json:"-"` field for this key, a mirror
+// whose canonical value lives elsewhere.
 func mirroredJSONField(block reflect.Value, name string) bool {
 	want := strings.ReplaceAll(name, "_", "")
 	t := block.Type()
@@ -926,9 +857,8 @@ func mirroredJSONField(block reflect.Value, name string) bool {
 	return false
 }
 
-// setEmbeddedProxyRulesPersist validates rules, applies them to the running
-// resolver and writes them to the config. Validation comes first so a bad rule
-// neither reaches the file nor stops the resolver.
+// setEmbeddedProxyRulesPersist validates rules first, so a bad rule neither reaches the file
+// nor stops the resolver.
 func (v *Visor) setEmbeddedProxyRulesPersist(kind string, rules []proxyroute.Rule) error {
 	rules, err := proxyroute.Normalize(rules)
 	if err != nil {
@@ -967,9 +897,8 @@ func (v *Visor) setEmbeddedProxyRulesPersist(kind string, rules []proxyroute.Rul
 	return v.conf.Flush()
 }
 
-// blockConfigTarget addresses one key of an embedded service. A block keeps
-// its own JSON in Raw, which is what the config writes, so the key is edited
-// there. Services read their block at start, so it is never live.
+// blockConfigTarget targets one key of an embedded service's Raw JSON, which the config
+// writes. It is never live, as services read it at start.
 func blockConfigTarget(list reflect.Value, label string, rest []configSeg, path, tmpl string) (*configTarget, error) {
 	if len(rest) != 1 || rest[0].indexed {
 		return nil, fmt.Errorf("%s: name one key of the service block, as embedded_services[<name>].<key>", path)

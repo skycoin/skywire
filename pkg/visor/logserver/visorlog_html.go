@@ -1,27 +1,6 @@
 // Package logserver pkg/visor/logserver/visorlog_html.go c3-vis-core
-// HTML rendering for the /skywire.log (and /visor.log alias) endpoint.
-//
-// The on-disk log is logrus-formatted plain text (DisableColors:true), e.g.
-//
-//	[2026-06-18T14:54:52-05:00] DEBUG [tp:02af…]: Serving. remote_pk=… tp_id=…
-//
-// i.e. `[<timestamp>] LEVEL [module]: message key=val…`. We parse the line
-// into its elements and wrap each (HTML-escaped) part in its own colored
-// <span> so the page mirrors logrus's console TextFormatter rather than
-// flattening to one uniform color:
-//
-//	timestamp   → dim gray            message → bright/light (the focus)
-//	key=         → dimmed             value   → default
-//	LEVEL + [module] colored by level:
-//	  TRACE → gray   DEBUG → blue/gray   INFO → green   WARN → yellow
-//	  ERROR → red    FATAL/PANIC → bold bright-red
-//
-// Everything is inline CSS/HTML — no external assets, no JS, dependency-free.
-// All log content is HTML-escaped before being written, so a log line that
-// happens to contain markup can't inject anything into the page.
-//
-// A plaintext escape hatch (?raw=1) bypasses the HTML wrapper entirely so
-// log-scraping tooling keeps receiving the file verbatim.
+// Colored HTML view of /skywire.log, self-contained and HTML-escaped so a log line cannot
+// inject markup. ?raw=1 returns the file verbatim for scrapers.
 package logserver
 
 import (
@@ -36,11 +15,8 @@ import (
 	"time"
 )
 
-// htmlLogPreamble is the <head> + opening <body> for the colorized log view.
-// It includes a tiny inline auto-scroll script (progressive enhancement: the
-// log streams fine with JS disabled, you just scroll manually) that keeps the
-// view pinned to the newest line while the reader is at the bottom, and stops
-// following the instant they scroll up to inspect history.
+// htmlLogPreamble is the head and opening body of the log view, with a script that follows
+// the newest line until the reader scrolls up.
 const htmlLogPreamble = `<!doctype html><html><head><meta charset="utf-8"><title>skywire.log</title>` +
 	`<style>` +
 	`body{background:#0a0a0a;color:#d0d0d0;font-family:'DejaVu Sans Mono',Menlo,Consolas,monospace;` +
@@ -56,16 +32,12 @@ const htmlLogPreamble = `<!doctype html><html><head><meta charset="utf-8"><title
 // truncated out from under the tail, so the reader sees the discontinuity.
 const logRotatedNotice = `<span style="color:#808080">--- log rotated ---</span>` + "\n"
 
-// logFollowPollInterval is how often the streaming view re-checks the file for
-// appended lines once it has caught up to EOF. Matches the plain-text follow
-// mode in visorlog_filter.go.
+// logFollowPollInterval is how often the streaming view checks for new lines at EOF. It
+// matches the follow mode in visorlog_filter.go.
 const logFollowPollInterval = 250 * time.Millisecond
 
-// levelColors maps a logrus level token (as it appears upper-cased in the
-// on-disk log) to an inline CSS color. The palette tracks logrus's default
-// console ColorScheme: info=green, warn=yellow, error/fatal/panic=red,
-// debug=blue, trace=black(dimmed). Tuned slightly brighter for legibility
-// on the near-black terminal background.
+// levelColors maps an upper-case logrus level to a CSS color, tuned brighter than logrus's
+// for a near-black background.
 var levelColors = map[string]string{
 	"TRACE":   "#808080",
 	"DEBUG":   "#5f87ff",
@@ -84,9 +56,7 @@ var boldLevels = map[string]bool{
 	"PANIC": true,
 }
 
-// Per-element colors mirroring logrus's console TextFormatter: the timestamp
-// is dim gray, the message is the brightest part of the line, and the
-// key=value fields fade back so the eye lands on the message + level first.
+// Element colors like logrus's console formatter, with the message brightest.
 const (
 	colorTimestamp = "#808080" // dim gray — `[<iso8601>]`
 	colorMessage   = "#e0e0e0" // bright/light — the human-readable message
@@ -94,13 +64,7 @@ const (
 	colorDefault   = "#d0d0d0" // fallback level color
 )
 
-// logLineRE splits a standard logrus line into its parts:
-//
-//	[<timestamp>] LEVEL [module]: <rest>
-//
-// group 1 = timestamp (incl. brackets), 2 = LEVEL, 3 = module (incl.
-// brackets), 4 = the remainder (message + any key=value fields). The
-// remainder is optional so a bare `[ts] LEVEL [module]:` still matches.
+// logLineRE splits "[time] LEVEL [module]: rest" into groups 1 to 4. The rest is optional.
 var logLineRE = regexp.MustCompile(
 	`^(\[[^\]]+\])\s+(TRACE|DEBUG|INFO|WARN|WARNING|ERROR|FATAL|PANIC)\s+(\[[^\]]+\]):?\s?(.*)$`)
 
@@ -108,18 +72,8 @@ var logLineRE = regexp.MustCompile(
 // emits these space-separated after the message; values may be quoted.
 var fieldRE = regexp.MustCompile(`([A-Za-z0-9_.\-]+)=("[^"]*"|\S*)`)
 
-// renderVisorLogHTML streams logFile to the client as a terminal-styled HTML
-// page (near-black background, light monospace, one colored line per log entry
-// keyed off its parsed level; content HTML-escaped per line) as a never-ending
-// chunked response: it writes the current backlog, then tails the file —
-// flushing each new line as it is appended — until the client disconnects.
-//
-// The response carries no Content-Length, so Go uses chunked transfer-encoding
-// and each Flush reaches the browser (over the dmsg-HTTP tunnel) immediately,
-// giving a live `tail -f`-in-the-browser view without buffering a multi-MB log
-// into memory. Log rotation/truncation is detected and the tail re-opens the
-// new file. The plaintext one-shot (?raw=1) and filtered follow (?follow=1)
-// modes are unaffected.
+// renderVisorLogHTML streams logFile as a chunked HTML page, then tails it until the client
+// leaves, reopening it on rotation or truncation.
 func renderVisorLogHTML(w http.ResponseWriter, req *http.Request, logFile string) {
 	f, err := os.Open(logFile) //nolint:gosec // path comes from localPath config, not request
 	if err != nil {
@@ -199,14 +153,8 @@ func renderVisorLogHTML(w http.ResponseWriter, req *http.Request, logFile string
 	}
 }
 
-// colorizeLine renders a single (raw, unescaped) log line as terminal-style
-// HTML, coloring each element of the standard logrus shape independently so
-// the page mirrors the console: dim timestamp, level-colored LEVEL + module,
-// a bright message, and faded key=value fields. Every piece of content is
-// HTML-escaped, so a log line containing markup can't inject into the page.
-//
-// Lines that don't match the standard shape (library output, stack frames,
-// continuations) are emitted escaped in the default text color.
+// colorizeLine renders one raw log line as colored, escaped HTML. Lines of other shapes are
+// escaped in the default color.
 func colorizeLine(line string) string {
 	// Preserve the trailing newline outside the spans so copy-paste keeps
 	// line breaks; strip it for parsing.
@@ -253,16 +201,12 @@ func colorizeLine(line string) string {
 	return b.String() + nl
 }
 
-// colorizeRest renders the message + structured fields portion of a log line.
-// The message text is bright; each `key=value` field has a dimmed key and a
-// default-colored value. All content is HTML-escaped.
+// colorizeRest renders the message and key=value fields of a line, all HTML-escaped.
 func colorizeRest(rest string) string {
 	if rest == "" {
 		return ""
 	}
-	// Find where the trailing key=value run begins (if any). logrus appends
-	// fields after the message, so we look for the first field match and treat
-	// everything from there on as fields, leaving the message in front of it.
+	// logrus appends fields after the message, so everything from the first field on is fields.
 	loc := fieldRE.FindStringIndex(rest)
 	if loc == nil {
 		// No fields — the whole remainder is the message.

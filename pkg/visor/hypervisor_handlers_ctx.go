@@ -23,18 +23,8 @@ func (hv *Hypervisor) visorConn(pk cipher.PubKey) (Conn, bool) {
 	return conn, ok
 }
 
-// proxiedVisorConn looks up pk among the visors reachable through
-// any connected sub-hypervisor. When found, returns a Conn whose
-// API is a proxiedVisorAPI that re-routes each operator action
-// through the sub-hypervisor's HVxxx RPC. Returns ok=false when no
-// sub-hypervisor reports the PK as directly connected to it.
-//
-// Walks each direct remote that's also a hypervisor (i.e. has the
-// HVListDirectVisors method) and asks for its visor list. Skips
-// sub-hypervisors that timeout or aren't running as hypervisors.
-// Bounded by hv.mu / RPC timeouts; the goroutine fan-out matches
-// the pattern HVListVisors uses internally so the latency is
-// comparable to one sub-hypervisor round-trip.
+// proxiedVisorConn finds pk among the visors of connected sub-hypervisors and returns a
+// Conn whose API routes through that hypervisor's HVxxx RPCs.
 func (hv *Hypervisor) proxiedVisorConn(pk cipher.PubKey) (Conn, bool) {
 	hv.mu.RLock()
 	remotes := make(map[cipher.PubKey]Conn, len(hv.remoteVisors))
@@ -57,14 +47,8 @@ func (hv *Hypervisor) proxiedVisorConn(pk cipher.PubKey) (Conn, bool) {
 			return Conn{
 				Addr: hyperConn.Addr,
 				API:  newProxiedVisorAPI(pk, hyperConn.API),
-				// Operator actions (RPC) re-route through the
-				// sub-hypervisor, but the pty stream does NOT: this
-				// hypervisor dials the visor's dmsgpty-host directly
-				// over skynet/dmsg (SkynetFirstUIDialer), same as a
-				// directly-connected visor. The visor's dmsgpty
-				// whitelist admits this hypervisor, so the web
-				// terminal works for sub-hypervisor visors too
-				// instead of 503-ing on the nil-PtyUI guard.
+				// RPC goes through the sub-hypervisor, but the pty dials the visor directly, which its
+				// dmsgpty whitelist allows.
 				PtyUI: setupDmsgPtyUI(hv.dmsgC, pk),
 			}, true
 		}
@@ -78,11 +62,8 @@ func (hv *Hypervisor) withCtx(vFunc valuesFunc, hFunc handlerFunc) http.HandlerF
 		if !ok {
 			return
 		}
-		// For remote visors, enforce a timeout so slow/dead visors don't hang the UI.
-		// Uses a buffered response writer so the handler goroutine writes to a buffer,
-		// and only the winner (handler or timeout) writes to the real ResponseWriter.
-		// Skip the timeout wrapper for WebSocket upgrades — the buffered writer
-		// doesn't implement http.Hijacker, which websocket.Accept requires.
+		// Time out remote visors through a buffered writer so only one side writes. WebSockets
+		// are skipped because the buffer is not an http.Hijacker.
 		webSocket := r.Header.Get("Upgrade") == "websocket"
 		if rv.rec != nil {
 			hv.parkOrRefuse(w, r, rv, hFunc)
@@ -146,13 +127,8 @@ func (hv *Hypervisor) visorCtx(w http.ResponseWriter, r *http.Request) (*httpCtx
 			}, true
 		}
 
-		// Not directly connected. Check whether one of our connected
-		// sub-hypervisors has this visor, and if so wrap their API
-		// in a proxiedVisorAPI so the operator can drill into the
-		// node via this hypervisor's UI even though the routing
-		// goes via the sub-hypervisor. Read-side methods become
-		// HVVisorSummary projections; write-side methods route
-		// through the corresponding HVxxx RPCs.
+		// If a sub-hypervisor has this visor, wrap its API in proxiedVisorAPI, which routes reads
+		// and writes through the HVxxx RPCs.
 		if proxyConn, ok := hv.proxiedVisorConn(pk); ok {
 			return &httpCtx{
 				Conn:   proxyConn,
@@ -160,13 +136,8 @@ func (hv *Hypervisor) visorCtx(w http.ResponseWriter, r *http.Request) (*httpCtx
 			}, true
 		}
 
-		// Soften the "never heard of this PK" 404 to a "we knew it
-		// but it's reconnecting" 503 when the summaryCache still
-		// holds a recent snapshot. The UI's retry loop on 503 then
-		// catches the peer the moment its hypervisor_client redials
-		// and re-registers, rather than surfacing a hard-fail "not
-		// found" mid-flap. Caller still gets a clean error message
-		// for the case where the cache itself doesn't know the PK.
+		// Answer 503, not 404, when summaryCache still knows the PK, so the UI retries a visor
+		// that is reconnecting.
 		hv.summaryCacheMx.RLock()
 		cached, cacheHit := hv.summaryCache[pk]
 		hv.summaryCacheMx.RUnlock()

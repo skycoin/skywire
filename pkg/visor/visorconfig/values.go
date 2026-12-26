@@ -9,23 +9,12 @@ import (
 )
 
 var (
-	// DmsgHTTPPort Listening port for dmsghttp logserver. Set to
-	// pkg/dmsg/dmsg.DefaultDmsgHTTPPort's value (80). Hardcoded here
-	// rather than imported so values.go stays WASM-clean — the dmsg
-	// client package pulls in unrelated heavy deps that the
-	// in-browser config-generator doesn't need.
+	// DmsgHTTPPort is the dmsghttp logserver port, hardcoded to pkg/dmsg's value so values.go
+	// stays wasm-clean.
 	DmsgHTTPPort = uint16(80)
 
-	// PublicVisorMaxTransports is the DISTINCT-PEER count at which a public visor
-	// drain-pauses its service-discovery registration (load-shedding). It counts
-	// unique remote visors, not raw transports — several transport types to the
-	// same peer (stcpr + sudph + squicr, for route diversity) count as one — so
-	// the cap describes real peer load, not transport-type multiplication. It
-	// must sit comfortably above the fleet size, because a public visor that also
-	// runs public_autoconnect peers with ~every other public visor. At 1000 (≈
-	// the fleet size) the busiest visors oscillated across the cap and flapped
-	// out of the registry, starving browser/wasm clients of a reachable target.
-	// 2048 gives ~2× headroom over the current fleet.
+	// PublicVisorMaxTransports is the distinct-peer count at which a public visor pauses SD
+	// registration. It must stay well above the fleet size, or busy ones flap.
 	PublicVisorMaxTransports = 2048
 )
 
@@ -34,13 +23,8 @@ func SkywireConfig() string {
 	return skyenv.SkywirePath + "/" + skyenv.ConfigJSON
 }
 
-// Version gets the version of the installation for the config.
-//
-// The runtime version-discovery path (git-describe fallback when
-// buildinfo.Version() returns "unknown") lives in values_native.go
-// behind a !js build tag — it shells out to `git`, which is
-// nonsensical in a browser WASM context. Under js the returned value
-// is just buildinfo.Version() with no fallback.
+// Version returns the install version for the config. The git fallback is in
+// values_native.go (!js), so js returns just buildinfo.Version().
 func Version() string {
 	return resolveVersion(buildinfo.Version())
 }

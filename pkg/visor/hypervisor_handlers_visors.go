@@ -82,11 +82,8 @@ func (hv *Hypervisor) getVisors() http.HandlerFunc {
 	}
 }
 
-// VisorTreeSection is one hypervisor's section in the tree response.
-// Same shape as HVVisorTreeNode in the visor RPC, but rehydrates each
-// HVVisorEntry into the richer Summary the UI's table already knows
-// how to render. Visor entries replicate across sections by design;
-// sections themselves dedup.
+// VisorTreeSection is one hypervisor's section of the tree. Visors may repeat across
+// sections, but sections do not.
 type VisorTreeSection struct {
 	HypervisorPK cipher.PubKey      `json:"hypervisor_pk"`
 	ViaChain     []cipher.PubKey    `json:"via_chain,omitempty"`
@@ -105,9 +102,7 @@ type VisorTreeResponse struct {
 func (hv *Hypervisor) visorTree() []VisorTreeSection {
 	localPK := hv.visor.conf.PK
 
-	// Build the local section by reusing the same Summary
-	// machinery as /visors-summary — same fields, same cache,
-	// same offline-row semantics.
+	// Build the local section with the same Summary code as /visors-summary.
 	localVisors := hv.collectLocalVisorSummaries()
 	sections := []VisorTreeSection{{
 		HypervisorPK: localPK,
@@ -115,11 +110,7 @@ func (hv *Hypervisor) visorTree() []VisorTreeSection {
 		Visors:       localVisors,
 	}}
 
-	// Snapshot direct remotes for the sub-hypervisor walk. Each
-	// remote that's itself a hypervisor contributes a section;
-	// non-hypervisors are silently skipped (every visor in a
-	// deployment would otherwise show as a "this isn't a
-	// hypervisor" placeholder).
+	// Each remote that is a hypervisor adds a section. Others are skipped silently.
 	hv.mu.RLock()
 	type remote struct {
 		pk   cipher.PubKey
@@ -169,11 +160,8 @@ func (hv *Hypervisor) visorTree() []VisorTreeSection {
 			continue
 		}
 		if sr.err != nil {
-			// Skip remotes that simply aren't hypervisors (the
-			// most common case — every plain visor in the
-			// deployment would otherwise show as a no-op error
-			// row in the tree). Mirrors isNotHypervisorErr() in
-			// rpc_hypervisor_proxy.go — kept in sync there.
+			// Skip remotes that are not hypervisors.
+			// Keep in sync with isNotHypervisorErr() in rpc_hypervisor_proxy.go.
 			if isNotHypervisorErr(sr.err) {
 				continue
 			}
@@ -187,14 +175,8 @@ func (hv *Hypervisor) visorTree() []VisorTreeSection {
 			continue
 		}
 		rendered[sr.hyperPK] = true
-		// Project HVVisorEntry → Summary so the UI's existing
-		// table renderer works identically across all sections.
-		// Sub-hypervisor visors don't carry the full Summary
-		// shape (health, dmsg stats, etc.) — those fields stay
-		// zero/empty. The basic fields the table cares about
-		// (PK, version, uptime, transports, apps, IP, country)
-		// come through populateEntryFromSummary on the remote
-		// side, here projected back.
+		// Project to Summary so the UI table works for all sections. Fields not in HVVisorEntry
+		// stay empty.
 		visors := make([]visorapi.Summary, 0, len(sr.entries))
 		type fetchTarget struct {
 			idx int
@@ -203,39 +185,17 @@ func (hv *Hypervisor) visorTree() []VisorTreeSection {
 		var fetchTargets []fetchTarget
 		for i, e := range sr.entries {
 			s := projectEntryToSummary(e)
-			// The sub-section's ★ icon should appear on the
-			// section's own hypervisor row and nowhere else.
-			// Override Hypervisor (which projectEntryToSummary
-			// sets from e.Local) with strict PK-equality
-			// against this section's HypervisorPK. Defends
-			// against any path that might mistakenly mark a
-			// non-local entry with IsLocal=true on the remote
-			// side, and matches the semantic the hvui's
-			// node-list uses for the local section: "star = this
-			// row is the section's hypervisor."
+			// Only the section's own hypervisor row gets the star, matched by PK in case the remote
+			// wrongly marks another entry IsLocal.
 			s.Hypervisor = e.PK == sr.hyperPK
 			visors = append(visors, s)
-			// Pre-#2789 sub-hypervisors return HVVisorEntry with
-			// only the transport COUNT, no per-transport detail.
-			// projectEntryTransports synthesizes typeless "?"
-			// placeholders so the count renders; the frontend
-			// filters those out for cleanliness — net effect is
-			// "Total: N" with no per-type breakdown. Fall back
-			// to HVVisorSummary (which routes through the
-			// proxy chain and ultimately calls the visor's real
-			// Summary()) so the per-type breakdown surfaces
-			// regardless of the sub-hypervisor's version.
+			// Old sub-hypervisors send only a transport count (#2789), so fetch HVVisorSummary to get
+			// the per-type breakdown.
 			if e.Online && len(e.TransportSummaries) == 0 && e.Transports > 0 {
 				fetchTargets = append(fetchTargets, fetchTarget{i, e.PK})
 			}
 		}
-		// Fan-out the fallback Summary fetches in parallel,
-		// bounded by a per-call timeout so a slow visor doesn't
-		// hold the entire tree response. Failures are silently
-		// tolerated — the placeholder row is still rendered as
-		// "Total: N" via projectEntryTransports, so the
-		// per-type breakdown just stays missing if the deeper
-		// query times out or errors.
+		// Fetch in parallel with a per-call timeout. On failure the row just shows the total.
 		if len(fetchTargets) > 0 && hv.visor != nil {
 			var fwg sync.WaitGroup
 			fwg.Add(len(fetchTargets))
@@ -267,15 +227,7 @@ func (hv *Hypervisor) visorTree() []VisorTreeSection {
 			fwg.Wait()
 		}
 
-		// Enrich Hostname from the local summaryCache when the
-		// sub-hypervisor's HVVisorEntry round-trip didn't carry it
-		// — happens when the sub-hypervisor predates the
-		// Hostname-on-HVVisorEntry change (PR #2808). The local
-		// section already polls Summary for any PK we have a
-		// direct conn to, and that Summary's Overview.Hostname is
-		// the source of truth. Without this bridge, sub-section
-		// rows show LAN IP as the default label until the
-		// sub-hypervisor itself updates.
+		// Fill Hostname from summaryCache for sub-hypervisors that do not send it (#2808).
 		hv.summaryCacheMx.RLock()
 		for i := range visors {
 			if visors[i].Overview == nil || visors[i].Overview.Hostname != "" {
@@ -296,30 +248,11 @@ func (hv *Hypervisor) visorTree() []VisorTreeSection {
 		})
 	}
 
-	// Intentionally NOT scrubbing the local section. A visor that
-	// is both (a) directly connected to this hypervisor and (b)
-	// itself a hypervisor with its own section represents two
-	// distinct relationships, and both should be visible. The
-	// local section's row reflects "this visor is one of my
-	// managed visors"; the sub-section's IsLocal row reflects
-	// "this visor runs its own hypervisor too." Operators rely on
-	// the local-section row to manage the visor as a peer — pty
-	// access, transport admin, etc. — independent of its
-	// hypervisor role. Filtering it out hid managed visors that
-	// happened to also run a hypervisor.
-	//
-	// Sections still dedup by hypervisor PK (line 173 onward), so
-	// no section ever appears twice; only visor *rows* replicate
-	// across sections, which matches the doc comment at the top
-	// of this function ("Visor entries replicate across sections
-	// when a visor is connected to multiple hypervisors").
+	// Do not scrub the local section. A managed visor that is also a hypervisor must keep its
+	// row there, while sections dedup by hypervisor PK.
 
-	// A nil Visors slice marshals to JSON `null`, not `[]`. The hvui's
-	// node-list concatenates every section's `visors` and maps over the
-	// result; a `null` there throws "(...).map is not a function", which
-	// crashes buildSwitcherTabs and hangs the whole UI with a spinner. The
-	// SubError branch (an errored/timed-out sub-hypervisor) leaves Visors
-	// nil, so coerce every section to an empty array before writing.
+	// A nil slice marshals to null, which crashes the hvui's map and hangs the UI, so make
+	// every section's visors an empty array.
 	for i := range sections {
 		if sections[i].Visors == nil {
 			sections[i].Visors = []visorapi.Summary{}
@@ -328,17 +261,10 @@ func (hv *Hypervisor) visorTree() []VisorTreeSection {
 	return sections
 }
 
-// collectLocalVisorSummaries returns the Summary slice this
-// hypervisor's main node list shows, reusing the existing fetch /
-// cache / dead-visor cleanup logic. Extracted from
-// getAllVisorsSummary so the tree endpoint can build the local
-// section without duplicating that wiring.
+// collectLocalVisorSummaries returns the main node list's summaries, so the tree endpoint
+// can reuse them.
 func (hv *Hypervisor) collectLocalVisorSummaries() []visorapi.Summary {
-	// Reuse the existing handler's wire by serving it to a discard
-	// writer — keeps the cleanup + caching invariants intact. The
-	// summary set is small enough that the extra encode/decode is
-	// not a concern; alternative is a bigger refactor pulling the
-	// fetch logic into a shared helper.
+	// Serve the existing handler into a buffer to keep its cleanup and caching.
 	rec := newBufferingResponseRecorder()
 	req, _ := http.NewRequest(http.MethodGet, "/api/visors-summary", nil) //nolint:errcheck
 	hv.getAllVisorsSummary()(rec, req)
@@ -350,27 +276,8 @@ func (hv *Hypervisor) collectLocalVisorSummaries() []visorapi.Summary {
 	return out
 }
 
-// compactTransportSummaries projects transports down to the two fields
-// the node-list's Transports column actually renders — the type and
-// the direction — dropping the id, both public keys, the byte
-// counters, latency, throughput and the endpoint block.
-//
-// That array is essentially the whole node-list payload: on a
-// nine-visor deployment carrying 13.6k transports,
-// /api/visors-tree-summary measured 8,810,495 bytes, of which
-// 8,670,341 were overview.transports — and 3,082,324 of those were the
-// endpoint sub-object alone, whose remote_addr / local_addr strings
-// re-state the two public keys the entry already carries. The hvui
-// reads only `type`, `initiator` and the array length from it
-// (node-list.component.ts getTransportCounts / getTransportTotals).
-// Per-transport detail comes from /visors/{pk}/transports and
-// /visors/{pk}/summary, which are untouched.
-//
-// The JSON keys are unchanged, so an hvui build older than this one
-// still renders the column correctly against a newer hypervisor — it
-// just finds the fields it never read absent. TransportSummary's
-// MarshalJSON is what makes the dropped keys actually vanish rather
-// than serialize as zero-filled arrays.
+// compactTransportSummaries keeps only type and initiator, which is all the node list
+// reads and cuts most of the payload. JSON keys are unchanged for older hvui.
 func compactTransportSummaries(in []*visorapi.TransportSummary) []*visorapi.TransportSummary {
 	if len(in) == 0 {
 		return in
@@ -385,12 +292,8 @@ func compactTransportSummaries(in []*visorapi.TransportSummary) []*visorapi.Tran
 	return out
 }
 
-// compactSummaryTransports applies compactTransportSummaries to a
-// slice of summaries bound for a node-list response.
-//
-// Overview is copied rather than mutated in place: the *Overview a
-// Summary carries is shared with hv.summaryCache, and the per-visor
-// detail endpoints serve out of that cache.
+// compactSummaryTransports compacts a list's transports. It copies Overview because the
+// original is shared with hv.summaryCache.
 func compactSummaryTransports(in []visorapi.Summary) []visorapi.Summary {
 	for i := range in {
 		ov := in[i].Overview
@@ -404,18 +307,11 @@ func compactSummaryTransports(in []visorapi.Summary) []visorapi.Summary {
 	return in
 }
 
-// projectEntryTransports returns the per-transport detail the
-// node-list's Transports column iterates. Prefers the full
-// TransportSummaries field populated post-#2789. Falls back to a slice
-// of placeholder TransportSummary entries sized to the count field
-// when the remote sub-hypervisor predates #2789 and only sent the
-// count — the per-type breakdown is unknown but the operator at
-// least sees the right total instead of a "-" dash.
+// projectEntryTransports returns the entry's transports, or placeholders matching the
+// count from sub-hypervisors older than #2789.
 func projectEntryTransports(e visorapi.HVVisorEntry) []*visorapi.TransportSummary {
 	if len(e.TransportSummaries) > 0 {
-		// Compacted here as well as at the source (see
-		// populateEntryFromSummary) because a sub-hypervisor running
-		// an older binary still sends the full per-transport detail.
+		// Compact here too, since older sub-hypervisors send full detail.
 		return compactTransportSummaries(e.TransportSummaries)
 	}
 	if e.Transports <= 0 {
@@ -428,12 +324,8 @@ func projectEntryTransports(e visorapi.HVVisorEntry) []*visorapi.TransportSummar
 	return out
 }
 
-// projectEntryToSummary fills the Summary fields the main node list's
-// table consumes from an HVVisorEntry. Fields the table doesn't
-// render (health, dmsg stats, route group info, etc.) stay zero —
-// the UI's per-row code already guards on field presence (see
-// node.service.ts comments around "Offline rows from the hypervisor
-// cache still carry the visor's last-known fields").
+// projectEntryToSummary fills the Summary fields the node list reads. The rest stay zero,
+// which the UI guards against.
 func projectEntryToSummary(e visorapi.HVVisorEntry) visorapi.Summary {
 	overview := &visorapi.Overview{
 		PubKey:       e.PK,
@@ -441,9 +333,7 @@ func projectEntryToSummary(e visorapi.HVVisorEntry) visorapi.Summary {
 		PublicIP:     e.PublicIP,
 		CountryCode:  e.CountryCode,
 		SymmetricNAT: e.SymmetricNAT,
-		// Hostname is the hvui's default label fallback. Carrying
-		// it through HVVisorEntry → Summary lets sub-section rows
-		// render the same label the visor's own overview would show.
+		// Hostname is the hvui's default label.
 		Hostname: e.Hostname,
 		BuildInfo: &buildinfo.Info{
 			Version: e.Version,
@@ -455,42 +345,15 @@ func projectEntryToSummary(e visorapi.HVVisorEntry) visorapi.Summary {
 		app.Name = name
 		overview.Apps = append(overview.Apps, app)
 	}
-	// Health is partial here — only ServicesHealth carries through
-	// the HVVisorEntry round-trip from the remote hypervisor. That's
-	// enough for nodeStatusClass to choose between dot-green
-	// (healthy), dot-yellow (unhealthy), and dot-outline-gray
-	// (unknown).
-	//
-	// Defaulting: when the remote reports Online=true but doesn't
-	// populate ServicesHealth, we synthesize "healthy" here. Two
-	// scenarios this covers:
-	//
-	//   1. Mixed-version deploy where the remote sub-hypervisor
-	//      predates #2784 — its HVVisorEntry has no ServicesHealth
-	//      field. Without this default the operator would see an
-	//      indefinite gray-outline-circle "unknown" dot across the
-	//      sub-section until every hypervisor in the deployment
-	//      updates.
-	//   2. Future paths where Summary.Health is nil on the remote
-	//      side (e.g. a visor still mid-startup whose health probes
-	//      haven't run yet). "Online + healthy" is a closer
-	//      approximation than "Online + unknown" — the remote
-	//      hypervisor's Online=true means it CAN talk to the visor.
-	//
-	// Offline (Online=false) keeps the empty Health so the UI's red
-	// dot path triggers.
+	// An online entry with no ServicesHealth (older than #2784) is shown healthy, not
+	// unknown. Offline entries keep empty Health for the red dot.
 	var health *visorapi.HealthInfo
 	if e.ServicesHealth != "" {
 		health = &visorapi.HealthInfo{ServicesHealth: e.ServicesHealth}
 	} else if e.Online {
 		health = &visorapi.HealthInfo{ServicesHealth: "healthy"}
 	}
-	// Hypervisor: the only sub-section row that's actually its
-	// section's hypervisor is the one whose PK matches the
-	// sub-hypervisor itself — flagged with IsLocal on the remote's
-	// HVListDirectVisors response. Setting this drives the ★ icon on
-	// the sub-hypervisor's own row in its own section. Other rows
-	// (regular visors connected to that sub-hypervisor) stay false.
+	// Only the sub-hypervisor's own row, flagged IsLocal, gets the star in its section.
 	return visorapi.Summary{
 		Overview:      overview,
 		Health:        health,
@@ -508,9 +371,8 @@ func projectEntryToSummary(e visorapi.HVVisorEntry) visorapi.Summary {
 	}
 }
 
-// bufferingResponseRecorder is a minimal http.ResponseWriter that
-// captures the body so collectLocalVisorSummaries can decode it.
-// Avoids pulling in net/http/httptest just for one internal call.
+// bufferingResponseRecorder is a minimal ResponseWriter that captures the body, without
+// importing httptest.
 type bufferingResponseRecorder struct {
 	hdr  http.Header
 	code int
@@ -577,11 +439,8 @@ func (hv *Hypervisor) getVisorSummary() http.HandlerFunc {
 	})
 }
 
-// getNetworkView surfaces the SD/TPD/UT-aggregated network table
-// the `cli sd` command prints. Hypervisor-scope (network-wide
-// view, not per-visor); cached on the visor side for 5 minutes.
-// Pass ?refresh=true to force the visor to re-aggregate before
-// responding (used by the UI's manual-refresh button).
+// getNetworkView serves the network table of `cli sd`, cached for 5 minutes on the visor.
+// ?refresh=true forces a rebuild.
 func (hv *Hypervisor) getNetworkView() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var (
@@ -642,21 +501,11 @@ func (hv *Hypervisor) allVisorSummaries() []visorapi.Summary {
 	}
 	summaries = append(summaries, makeSummaryResp(err == nil, true, summary))
 
-	// Remote visor summaries with per-visor timeout. The 5s outer
-	// cap keeps the UI snappy; cache update + eviction live in
-	// the inner Summary goroutine so completions that arrive
-	// after the outer fired still land — without this, an RPC
-	// that consistently took 6–20s would never refresh the cache
-	// and the visor would render permanently stale.
+	// The 5s outer cap keeps the UI quick. The cache is updated in the inner goroutine, so a
+	// slower Summary still refreshes it.
 	var mu sync.Mutex
-	// deadVisors accumulates PKs that errored Summary inside the
-	// 5s outer arm — evicted from remoteVisors AFTER wg.Wait so
-	// the eviction can't race with the poll goroutines still
-	// reading their captured Conn copies. The failed conn's API is
-	// kept alongside the PK so eviction can verify the map still
-	// holds the SAME conn: a peer that re-registered between our
-	// snapshot and wg.Wait (restart churn does this constantly)
-	// must not have its FRESH conn deleted for the old conn's sins.
+	// deadVisors are evicted after wg.Wait. The failed API is kept so that a peer that
+	// re-registered meanwhile does not lose its new conn.
 	type deadVisor struct {
 		pk  cipher.PubKey
 		api visorapi.API
@@ -665,19 +514,8 @@ func (hv *Hypervisor) allVisorSummaries() []visorapi.Summary {
 	wg := new(sync.WaitGroup)
 	wg.Add(len(remotes))
 
-	// Visors whose cache was refreshed within this freshness
-	// window count as "live" even if THIS round's Summary RPC
-	// timed out at the 5s outer cap — they're slow, not broken.
-	// 3 minutes covers the 2-minute dmsg.StreamIdleTimeout
-	// (pkg/dmsg/dmsg/types.go) plus a generous slack for the
-	// peer-side redial → hypervisor-accept → next-poll cycle.
-	// Without this, a peer whose stream just idle-closed shows
-	// "last seen 2-3min ago" in the UI for one or two polls
-	// before the new conn's first Summary lands — visible
-	// flicker that operators flag as "nodes are stale". 30s
-	// (the original value) caught only inline RPC slowness
-	// and missed the steady-state 2-min idle pattern entirely.
-	// (cacheFreshWindow is now a package const — see hypervisor.go.)
+	// A cache refreshed within cacheFreshWindow counts as live even if this round timed out,
+	// which avoids flicker when an idle stream closes.
 
 	for _, entry := range remotes {
 		go func(pk cipher.PubKey, c Conn) {
@@ -691,13 +529,8 @@ func (hv *Hypervisor) allVisorSummaries() []visorapi.Summary {
 			go func() {
 				s, e := c.API.Summary()
 				if e == nil && s != nil {
-					// Cache the success here (not in the outer
-					// select arm) so completions that arrive
-					// after the 5s outer timeout still refresh
-					// the cache for the next poll round. This
-					// is the load-bearing half of #2842: slow
-					// peers stay current in cache instead of
-					// rotting to "last seen at" forever.
+					// Cache here, not in the outer select, so results after the 5s timeout still refresh the
+					// cache (#2842).
 					now := time.Now().UTC()
 					cached := *s
 					hv.summaryCacheMx.Lock()
@@ -719,24 +552,8 @@ func (hv *Hypervisor) allVisorSummaries() []visorapi.Summary {
 					mu.Unlock()
 					return
 				}
-				// Inline-arm RPC failure: peer's conn errored
-				// inside the 5s outer budget — that's a strong
-				// signal the underlying stream is broken. Queue
-				// for eviction (deadVisors → mu/deadMu pattern
-				// below). NOTE we intentionally do NOT evict
-				// from inside the inner goroutine when it
-				// returns past the 5s mark: that double-arm
-				// eviction (which earlier iterations of #2842
-				// did) kicked out peers whose Summary was
-				// merely slow (dmsg jitter, route flap, transient
-				// load) and forced redial-and-re-register on
-				// every poll round, surfacing the flicker
-				// operators reported as "things were instant a
-				// week ago, now nodes appear slowly and some
-				// flicker to last-seen-at." Outer-arm-only
-				// eviction matches the pre-#2842 behavior;
-				// the cache update above still recovers slow
-				// peers' state for the next round.
+				// Evict only on errors within the 5s budget (#2842). Evicting late returns kicked slow
+				// peers into redialing and made the list flicker.
 				hv.logger.WithError(r.rpcErr).WithField("pk", pk).Warn("Failed to obtain summary via RPC")
 				mu.Lock()
 				deadVisors = append(deadVisors, deadVisor{pk: pk, api: c.API})
@@ -772,18 +589,12 @@ func (hv *Hypervisor) allVisorSummaries() []visorapi.Summary {
 	}
 	wg.Wait()
 
-	// Now that all goroutines have stopped reading their captured
-	// Conn entries, it's safe to delete the broken ones from
-	// remoteVisors. The peer's hypervisor_client will redial and
-	// the accept loop will re-register a fresh Conn — the cache
-	// keeps the row visible (as offline/stale) in the meantime
-	// via the sweep branch below.
+	// No goroutine reads the Conns now, so delete the broken ones. The cache keeps their rows
+	// visible until the peer redials.
 	if len(deadVisors) > 0 {
 		hv.mu.Lock()
 		for _, d := range deadVisors {
-			// Identity check: evict only if the entry is still the
-			// conn that failed. A differing API means the peer
-			// re-registered mid-poll and the new conn is innocent.
+			// Evict only if the entry is still the failed conn, not a newer registration.
 			if cur, ok := hv.remoteVisors[d.pk]; ok && cur.API == d.api {
 				delete(hv.remoteVisors, d.pk)
 			}
@@ -791,15 +602,8 @@ func (hv *Hypervisor) allVisorSummaries() []visorapi.Summary {
 		hv.mu.Unlock()
 	}
 
-	// Surface stale cache rows for PKs that didn't make it into
-	// summaries this round. The above loop only consults the cache
-	// for visors still present in remoteVisors at fetch time, so
-	// once a visor's been cleaned up after its first transient RPC
-	// failure, subsequent refreshes would drop the row entirely —
-	// operators saw nodes disappearing from the list rather than
-	// staying as offline. Sweeping the cache here makes the offline
-	// state durable across cleanups; rows reappear as live when the
-	// visor reconnects and the cache is overwritten with fresh data.
+	// Add cached rows for visors missing this round, so a cleaned up visor stays listed as
+	// offline instead of disappearing.
 	rendered := make(map[cipher.PubKey]struct{}, len(summaries))
 	for _, s := range summaries {
 		if s.Overview != nil {

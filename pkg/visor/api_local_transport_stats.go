@@ -1,16 +1,6 @@
 // Package visor pkg/visor/api_local_transport_stats.go c3-vis-core
 //
-// Local transport-bandwidth read API. The visor's stats tracker
-// (pkg/visor/stats) already keeps a bbolt-backed rollup of every
-// transport's sent/recv counters and latency stats — current
-// snapshot + per-day daily rollups, retained for a configurable
-// window (default 30d). This file exposes that local data through
-// the Visor RPC surface so the hvui's per-visor Bandwidth tab can
-// render it without round-tripping through TPD.
-//
-// Mirrors what `GET /stats/transports` and `/stats/transports/history`
-// return on the visor's logserver, but reachable via the same
-// hypervisor proxy chain everything else in the hvui uses.
+// Local transport bandwidth API from pkg/visor/stats, so the hvui need not go through TPD.
 package visor
 
 import (
@@ -22,10 +12,8 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
-// LocalTransportStats returns every per-transport record from the
-// local stats store, sorted busiest-first. Returns an empty slice
-// (no error) when the stats subsystem isn't initialized — the hvui
-// then surfaces "no data" rather than an error.
+// LocalTransportStats returns per-transport records, busiest first, or empty with no error
+// if stats are not initialized.
 func (v *Visor) LocalTransportStats() (*visorapi.LocalTransportStatsResponse, error) {
 	if v.statsTracker == nil {
 		return &visorapi.LocalTransportStatsResponse{
@@ -57,9 +45,8 @@ func (v *Visor) LocalTransportStats() (*visorapi.LocalTransportStatsResponse, er
 	}, nil
 }
 
-// totalBytes adds Current + every Daily rollup so transports with
-// historical traffic but no recent activity still rank above
-// genuinely-cold ones.
+// totalBytes adds Current and all Daily rollups, so idle transports with history rank above
+// cold ones.
 func totalBytes(r *stats.TransportRecord) uint64 {
 	if r == nil {
 		return 0

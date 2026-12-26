@@ -1,15 +1,6 @@
 // Package visor pkg/visor/ar_reach_decl.go c3-vis-core
-//
-// The visor's reachability declaration: the "reach" leaf of its AR-bind feed,
-// which the address resolver folds into its reach feed (see
-// pkg/deployment/ar/arfeed/reach.go). It states what the visor alone can
-// know: its STUN-measured NAT class, which types it serves inbound, and when
-// it last accepted an inbound transport of each.
-//
-// It is rebuilt on a timer and Put only when its bytes change. Inbound times
-// are rounded to an hour, so a visor accepting transports all day rewrites
-// the leaf at most hourly; between changes the feed heartbeat carries it
-// unchanged.
+// The "reach" leaf of the AR-bind feed: NAT class, inbound types and last inbound time,
+// rounded to the hour so it is rarely rewritten.
 package visor
 
 import (
@@ -41,10 +32,8 @@ var reachTypes = map[tptypes.Type]string{
 	tptypes.WEBRTC: arfeed.TypeWEBRTC,
 }
 
-// natClass maps a STUN verdict to a reach NAT class. A failed or inconclusive
-// probe is "" (unknown), not blocked: go-stun reports NATBlocked when the STUN
-// servers are merely unreachable, and calling that "no UDP" would exclude the
-// visor from every punch on the strength of one bad server.
+// natClass maps a STUN verdict to a NAT class. A failed probe is "" not blocked, since
+// unreachable STUN servers also report NATBlocked.
 func natClass(n stun.NATType) string {
 	switch n {
 	case stun.NATNone:

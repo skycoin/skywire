@@ -1,14 +1,6 @@
 // Package visor pkg/visor/init_stats_prune_test.go c3-vis-core
-//
-// Pins the telemetry-feed startup-prune invariant for the sharded wire
-// format: after a visor restart the CXO publisher hydrates its in-memory
-// tree from the previously-published Root. On the first run after
-// upgrading from the per-transport `current`-leaf format that Root still
-// holds LEGACY transports/<id>/current leaves (never republished now), and
-// it may hold telemetry shards for transports that have since gone away.
-// pruneStaleTelemetryLeaves must delete every legacy current leaf plus any
-// shard with no live transport, leaving only the freshly-hydrated live
-// shards so the feed TPD fills stays small.
+// Pins that startup pruning deletes every legacy current leaf and every shard with no live
+// transport from the hydrated telemetry tree, so the feed TPD fills stays small.
 package visor
 
 import (
@@ -75,9 +67,7 @@ func TestPruneStaleTelemetryLeavesAfterHydrate(t *testing.T) {
 	sink := &cxoSink{pub: pub2, log: logging.MustGetLogger("test-stats-prune")}
 	liveIDs := map[uuid.UUID]struct{}{liveID: {}}
 
-	// Sanity: the shard leaves decode; the live shard's row is live, the
-	// dead shard's row is dead. (Legacy current leaves are not shard leaves,
-	// so currentLeafStats — now shard-based — doesn't count them.)
+	// Legacy current leaves are not shard leaves, so currentLeafStats does not count them.
 	require.Equal(t, visorapi.CurrentLeafStats{Total: 2, Live: 1, Dead: 1},
 		currentLeafStats(pub2, liveIDs), "one live + one dead shard row after hydrate")
 

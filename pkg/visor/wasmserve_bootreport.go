@@ -16,9 +16,8 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// A browser whose desk fails to start says so here: the page posts what it
-// saw (bootReportJS) and the server logs it. A desk that never boots, on a
-// phone nobody here can attach a debugger to, otherwise leaves no trace at all.
+// A desk that fails to boot posts what it saw (bootReportJS) and the server logs it, as
+// phones cannot be debugged.
 const (
 	bootReportMaxBytes  = 8 << 10
 	bootReportPerWindow = 10 // per client address
@@ -51,9 +50,8 @@ func (l *bootReportLimiter) allow(key string, now time.Time) bool {
 	return true
 }
 
-// bootReportClient is the address a report is counted against: the first
-// X-Forwarded-For hop when a reverse proxy sits in front, else the peer. It is
-// used only for the rate limit and never logged.
+// bootReportClient is the address for the rate limit, the first X-Forwarded-For hop or the
+// peer. It is never logged.
 func bootReportClient(r *http.Request) string {
 	if fwd := r.Header.Get("X-Forwarded-For"); fwd != "" {
 		return strings.TrimSpace(strings.Split(fwd, ",")[0])
@@ -65,9 +63,8 @@ func bootReportClient(r *http.Request) string {
 	return host
 }
 
-// bootReportHandler logs a boot report posted by the desk page and, when file
-// is set, appends it to that file as one JSON line. A busy host's journal can
-// rotate a report away within the hour; the file keeps the last ones.
+// bootReportHandler logs a boot report and appends it as JSON to file, if set, since a busy
+// journal can rotate it away.
 func bootReportHandler(log *logging.Logger, file string) http.HandlerFunc {
 	lim := &bootReportLimiter{perKey: make(map[string]int)}
 	store := &bootReportFile{path: file}
@@ -179,12 +176,8 @@ func bootReportField(rep map[string]any, k string, maxLen int) string {
 	return s
 }
 
-// bootReportJS runs first on the desk page. Until the boot overlay is
-// dismissed it reports script errors, unhandled rejections, resources that
-// failed to load, a boot that rejected, and a boot still unfinished after two
-// minutes, each with the overlay's status line, the last console errors and
-// warnings (where a Go panic or a worker crash shows), and what the browser
-// supports. At most five reports per page load; none once the desk is up.
+// bootReportJS runs first and reports errors, failed loads and a slow boot (over 2 minutes)
+// until the desk is up, at most five per load.
 const bootReportJS = `(function () {
   'use strict';
   var t0 = Date.now(), sent = 0, done = false, recent = [];

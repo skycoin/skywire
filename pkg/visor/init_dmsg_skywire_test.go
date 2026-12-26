@@ -1,7 +1,6 @@
 // Package visor pkg/visor/init_dmsg_skywire_test.go c3-vis-core — pins the
-// Phase 3 wiring contract: PK extractor refuses non-skywire conns
-// (defense-in-depth before the whitelist gate), and the dmsgpty
-// dialer chain is skywire-first / dmsg-fallback.
+// Tests that the PK extractor refuses foreign conns and that the dialer chain is
+// skywire-first.
 package visor
 
 import (
@@ -38,10 +37,7 @@ func TestSkynetWaitDialer_GivesUpAfterWait(t *testing.T) {
 	}
 }
 
-// fakeAppnetConn is a net.Conn whose RemoteAddr returns an
-// appnet.Addr — what SkywireConn would return in production. Only
-// RemoteAddr is exercised; the rest of the surface is unused by the
-// extractor.
+// fakeAppnetConn returns an appnet.Addr from RemoteAddr, as SkywireConn does.
 type fakeAppnetConn struct {
 	net.Conn
 	addr appnet.Addr
@@ -49,10 +45,7 @@ type fakeAppnetConn struct {
 
 func (f *fakeAppnetConn) RemoteAddr() net.Addr { return f.addr }
 
-// fakeOtherConn returns a non-appnet.Addr from RemoteAddr — what
-// e.g. a raw TCP conn would do. Used to confirm the extractor
-// REJECTS such conns rather than passing a zero PK through to the
-// whitelist gate.
+// fakeOtherConn returns a non-appnet.Addr, which the extractor must reject.
 type fakeOtherConn struct {
 	net.Conn
 }
@@ -78,12 +71,7 @@ func TestSkywireConnPK_ExtractsFromAppnetAddr(t *testing.T) {
 }
 
 func TestSkywireConnPK_RejectsNonAppnetConn(t *testing.T) {
-	// Defense-in-depth: a foreign conn type (e.g. a raw TCP
-	// hand-off) must NOT pass extraction, because the whitelist
-	// gate downstream would otherwise check a zero PK that
-	// trivially fails closed — but masking this at extraction is
-	// the more honest signal: foreign conns shouldn't reach the
-	// whitelist at all.
+	// A foreign conn must fail extraction and never reach the whitelist with a zero PK.
 	got, ok := skywireConnPK(fakeOtherConn{})
 	if ok {
 		t.Errorf("extractor accepted non-appnet.Addr conn: got pk=%s", got)
@@ -91,12 +79,7 @@ func TestSkywireConnPK_RejectsNonAppnetConn(t *testing.T) {
 }
 
 func TestBuildDmsgptyDialer_SkywireFirstDmsgFallback(t *testing.T) {
-	// Chain order is the load-bearing contract: skywire MUST be
-	// tried before dmsg so operators with a route to the target
-	// peer get the transport-aware path; dmsg is only the
-	// fallback. Swapping the order would silently regress to
-	// dmsg-only behavior for every call where skywire would
-	// succeed.
+	// skywire must be tried before dmsg, or calls silently regress to dmsg only.
 	chain, ok := buildDmsgptyDialer(nil, nil).(pty.MultiDialer)
 	if !ok {
 		t.Fatalf("buildDmsgptyDialer: got %T, want pty.MultiDialer", chain)
@@ -114,10 +97,7 @@ func TestBuildDmsgptyDialer_SkywireFirstDmsgFallback(t *testing.T) {
 	if first.wait != skynet.DefaultSkynetWait {
 		t.Errorf("chain[0].wait = %s, want %s", first.wait, skynet.DefaultSkynetWait)
 	}
-	// chain[1] is the dmsg adapter (unexported type in dmsgpty);
-	// asserting on type name isn't useful — just confirm it's
-	// non-nil. The presence of 2 entries plus skywire-first is
-	// the meaningful contract.
+	// The dmsg adapter's type is unexported, so only check it is there.
 	if chain[1] == nil {
 		t.Error("chain[1] is nil; dmsg fallback missing")
 	}

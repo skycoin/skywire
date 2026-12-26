@@ -8,10 +8,8 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-// TestUpdateBoolArg covers the bool-flag normalization: a true value must yield
-// a bare double-dash "--flag" token (the form pflag-using in-tree apps expect),
-// a false value must remove it, and prior malformed forms (the old single-dash
-// "-flag=value" that made the launched app exit on startup) must be cleaned up.
+// TestUpdateBoolArg checks that true gives a bare "--flag", false removes it, and old
+// malformed forms are cleaned up.
 func TestUpdateBoolArg(t *testing.T) {
 	mk := func(args ...string) *Launcher {
 		return &Launcher{Apps: appsList{{Name: "skysocks-client", Args: args}}}

@@ -43,10 +43,8 @@ func initAddressResolver(ctx context.Context, v *Visor, log *logging.Logger) err
 	v.installNetworkPolicy()
 	conf := v.conf.Transport
 
-	// Address resolver is dmsg-only — plain HTTP to the AR is no longer
-	// supported. The dmsg URL lives in AddressResolverDmsg (legacy dual configs)
-	// or AddressResolver (dmsg-only default, which stores the dmsg:// URL there).
-	// getHTTPClient rejects a non-dmsg URL, so a clearnet AR fails loud.
+	// The address resolver is dmsg only. getHTTPClient rejects a non-dmsg URL so a clearnet AR
+	// fails loudly. Legacy dual configs keep the dmsg URL in AddressResolverDmsg.
 	arURL := conf.AddressResolverDmsg
 	if arURL == "" {
 		arURL = conf.AddressResolver
@@ -63,15 +61,8 @@ func initAddressResolver(ctx context.Context, v *Visor, log *logging.Logger) err
 	// AR is dmsg://-routed, so the v6-forced clearnet client (#1525 Phase 2b,
 	// only meaningful for a plain-HTTP AR over raw TCP) is gone — pass nil.
 
-	// Construct the AR client immediately with an EMPTY public IP. Determining
-	// the visor's public IP needs a dmsg LookupIPGeo and/or a STUN probe that
-	// can take tens of seconds when dmsg is slow at boot. ar is a transitive
-	// dependency of the RPC (cli → tr → ar), and the init module runner has no
-	// per-module timeout — so doing that lookup synchronously here wedges the
-	// visor's entire control plane until dmsg/STUN answer. Instead push the IP
-	// in asynchronously via SetPublicIP (see resolvePublicIPForAR); BindSTCPR
-	// waits for it (bounded, off the RPC critical path), so registrations still
-	// carry the public IP while the RPC binds promptly.
+	// Start with an empty public IP. Looking it up here would block RPC (cli, tr, ar) for tens of
+	// seconds, so SetPublicIP pushes it later and BindSTCPR waits for it.
 	arClient, err := addrresolver.NewHTTP(arURL, v.conf.PK, v.conf.SK, httpC, nil, "", "", log, v.MasterLogger())
 	if err != nil {
 		err = fmt.Errorf("failed to create address resolver client: %w", err)
@@ -106,20 +97,14 @@ func initAddressResolver(ctx context.Context, v *Visor, log *logging.Logger) err
 		return nil
 	})
 
-	// Deliberately decoupled from the init ctx: resolvePublicIPForAR uses the
-	// visor's long-lived v.ctx, since the init ctx is canceled once this
-	// function returns and would kill the background lookup prematurely.
+	// This uses v.ctx, since the init ctx is canceled on return and would kill the lookup.
 	go v.resolvePublicIPForAR(arClient, log) //nolint:gosec // G118: intentional — uses v.ctx, not the request-scoped init ctx (which is canceled when init returns)
 
 	return nil
 }
 
-// resolvePublicIPForAR determines the visor's public IP(s) and geolocation
-// and pushes the result into the AR client. It runs in the background, off
-// the ar→tr→cli(RPC) init critical path, so the slow lookup never delays the
-// control plane. SetPublicIP is always called (even with empty values) so the
-// bind path's bounded wait is released the moment the determination
-// concludes. networkMoved runs the same lookup again after a network change.
+// resolvePublicIPForAR pushes the public IP and geo to the AR client in the background. It
+// always calls SetPublicIP, even with empty values, to release the bind path's wait.
 func (v *Visor) resolvePublicIPForAR(arClient addrresolver.APIClient, log *logging.Logger) {
 	ctx := v.ctx
 	if ctx == nil {
@@ -136,16 +121,12 @@ type publicIPResult struct {
 	source string // "dmsg", "stun" or "" when none was found
 }
 
-// lookupPublicIP asks a connected dmsg-server for the visor's public IP and
-// geolocation, falling back to STUN, then learns both families from the
-// connected dmsg sessions (#1525 Phase 2c).
+// lookupPublicIP asks a connected dmsg-server for the public IP and geo, falls back to STUN,
+// then learns both IP families from the connected dmsg sessions (#1525 Phase 2c).
 func (v *Visor) lookupPublicIP(ctx context.Context, log *logging.Logger) publicIPResult {
 	var r publicIPResult
-	// LookupIPGeo asks the server to fold in the geoip data using its own
-	// embedded MaxMind DB so the visor doesn't need an HTTP round-trip to the
-	// geoip service. Older dmsg-servers without the geo lookup hook return
-	// GeoCountry="" — we fall back to the visor's own embedded LookupGeo in
-	// that case. STUN is the last-resort path when dmsg can't answer.
+	// The server adds geo from its own GeoIP DB. Older servers return an empty GeoCountry, so we
+	// use the embedded LookupGeo then. STUN is the last resort.
 	lookupCtx, lookupCancel := context.WithTimeout(ctx, 10*time.Second)
 	resp, err := v.dmsgC.LookupIPGeo(lookupCtx, nil)
 	lookupCancel()
@@ -178,11 +159,8 @@ func (v *Visor) lookupPublicIP(ctx context.Context, log *logging.Logger) publicI
 		}
 	}
 
-	// The legacy LookupIPGeo above returns a single family (whichever
-	// session it picked first). Asking every connected session for the
-	// visor's source IP learns both, so the AR can register both family
-	// endpoints even when reached via a dmsg bridge. A v4-only visor leaves
-	// v6 empty.
+	// LookupIPGeo returns one family only. Asking every session learns both, so the AR can
+	// register both endpoints even over a dmsg bridge.
 	if v.dmsgC != nil {
 		v4FamilyIP, v6FamilyIP := v.dmsgC.LookupIPsByFamily(ctx)
 		if v4FamilyIP != nil {
@@ -231,10 +209,8 @@ func initDiscovery(ctx context.Context, v *Visor, _ *logging.Logger) error {
 
 	conf := v.conf.Launcher
 
-	// Prefer the HTTP service-discovery URL; fall back to the dmsg URL when the
-	// operator dropped the HTTP one (dmsg-only). getHTTPClient returns the
-	// dmsg-http client for a dmsg:// URL, so the autoconnector still fetches
-	// public visors over dmsg. Same http-or-dmsg selection as route-finder/AR.
+	// Prefer the HTTP service discovery URL and fall back to dmsg when the operator dropped it.
+	// getHTTPClient returns a dmsg-http client for a dmsg:// URL.
 	sdURL := conf.ServiceDisc
 	if sdURL == "" && conf.ServiceDiscDmsg != "" {
 		sdURL = conf.ServiceDiscDmsg
@@ -253,16 +229,12 @@ func initDiscovery(ctx context.Context, v *Visor, _ *logging.Logger) error {
 		factory.HeartbeatInterval = time.Duration(conf.HeartbeatInterval)
 		factory.Client = httpC
 		factory.Geo = v.serviceGeo()
-		// Live getter: the geoip lookup (resolvePublicIPForAR) runs async and
-		// usually finishes AFTER this point, so the snapshot above is nil for the
-		// race-losers. GeoFunc lets each heartbeat re-read the current geo.
+		// The geo lookup is async and usually finishes after this point, so heartbeats re-read it.
 		factory.GeoFunc = v.serviceGeo
 		// Live getter too, so the entries follow the visor to a new network.
 		factory.PublicIPFunc = v.currentPublicIP
-		// Mirror every entry these clients register onto the visor's live
-		// service set, which the SD-registration-over-CXO feed publishes.
-		// Inert until initSDRegCXO attaches a publisher. See
-		// init_sd_reg_cxo.go.
+		// Mirrors entries into the live service set that the CXO SD registration feed publishes.
+		// Inert until initSDRegCXO attaches a publisher (init_sd_reg_cxo.go).
 		factory.EntrySink = v.sdEntryMirror
 
 		// Get public IP for service discovery (needed for NAT setups).
@@ -274,9 +246,7 @@ func initDiscovery(ctx context.Context, v *Visor, _ *logging.Logger) error {
 		lookupCancel()
 		if err != nil {
 			logger.WithError(err).Debug("Failed to get public IP from dmsg server, trying STUN")
-			// Bound the STUN wait — an unbounded <-v.stun.ready blocks the
-			// discovery module (and the launcher that depends on it) whenever
-			// STUN is slow at boot, the same wedge class as the AR path.
+			// The STUN wait is bounded so slow STUN at boot cannot block discovery and the launcher.
 			select {
 			case <-v.stun.ready:
 			case <-time.After(20 * time.Second):
@@ -304,18 +274,12 @@ func initDiscovery(ctx context.Context, v *Visor, _ *logging.Logger) error {
 	return nil
 }
 
-// stunRetryInterval is how often to retry STUN detection after the initial
-// probe failed with a transient error (NATError / NATUnknown / NATBlocked).
-// These results usually mean STUN servers were unreachable at the moment of
-// the probe — DNS hiccup, transient UDP egress drop, packet loss spike, or
-// the configured STUN servers being briefly down. A periodic retry recovers
-// SUDPH for visors whose network became healthy after boot, instead of
-// requiring a full visor restart.
+// stunRetryInterval is how often STUN is probed again after a transient failure, so SUDPH
+// recovers without a visor restart.
 const stunRetryInterval = 5 * time.Minute
 
-// stunIsTransientFail reports whether a NAT type indicates a probe-side
-// failure (worth retrying) rather than a genuine NAT topology that blocks
-// SUDPH (NATSymmetric, NATSymmetricUDPFirewall — those don't retry).
+// stunIsTransientFail reports whether a NAT type means the probe failed and is worth
+// retrying. Symmetric NAT types are real topologies and are not retried.
 func stunIsTransientFail(t stun.NATType) bool {
 	switch t {
 	case stun.NATError, stun.NATUnknown, stun.NATBlocked:
@@ -327,13 +291,8 @@ func stunIsTransientFail(t stun.NATType) bool {
 
 func initStunClient(_ context.Context, v *Visor, log *logging.Logger) error {
 	if runtime.GOOS == "js" {
-		// STUN is UDP, and the only consumer of its verdict is SUDPH, which a
-		// browser does not start either. Probing anyway logs a "UDP blocked or
-		// STUN server unreachable" warning per configured server, every time,
-		// for a NAT classification nothing will read.
-		//
-		// stun.ready still has to be closed: anything waiting on the STUN
-		// verdict would otherwise block for the life of the visor.
+		// A browser has no SUDPH, so nothing reads the STUN verdict and probing only logs warnings.
+		// stun.ready must still be closed, or waiters block for the life of the visor.
 		log.Debug("stun is not available in a browser; not probed")
 		v.stun.readyOnce.Do(func() { close(v.stun.ready) })
 		return nil
@@ -351,9 +310,7 @@ func initStunClient(_ context.Context, v *Visor, log *logging.Logger) error {
 	v.initLock.Unlock()
 	v.stun.readyOnce.Do(func() { close(v.stun.ready) })
 
-	// If the initial probe failed transiently, schedule a background retry.
-	// On first successful probe the goroutine updates v.stun.client and
-	// lazily starts the SUDPH client (which initSudphClient skipped at boot).
+	// A successful retry updates v.stun.client and starts the SUDPH client skipped at boot.
 	if sc != nil && stunIsTransientFail(sc.NATType) {
 		go v.retryStunOnTransientFail(log)
 	}
@@ -361,10 +318,8 @@ func initStunClient(_ context.Context, v *Visor, log *logging.Logger) error {
 	return nil
 }
 
-// retryStunOnTransientFail periodically re-runs STUN detection until either
-// the visor shuts down or a probe returns a usable NAT type. On success it
-// installs the new StunDetails and starts the SUDPH transport client. Idle
-// when the initial probe was already successful.
+// retryStunOnTransientFail re-runs STUN until shutdown or a usable NAT type, then starts the
+// SUDPH client. It is idle if the first probe succeeded.
 func (v *Visor) retryStunOnTransientFail(log *logging.Logger) {
 	ctx := v.ctx
 	if ctx == nil {
@@ -404,9 +359,7 @@ func (v *Visor) retryStunOnTransientFail(log *logging.Logger) {
 		if !v.advertisesReach() {
 			return
 		}
-		// Lazy-start SUDPH now that STUN has classified a usable NAT.
-		// Mirrors the default branch of initSudphClient. tpM.InitClient is
-		// safe to call post-init: it locks, registers the client, runs it.
+		// tpM.InitClient is safe to call after init.
 		log.Info("STUN: lazy-starting SUDPH transport client now that STUN succeeded")
 		v.tpM.InitClient(ctx, types.SUDPH, v.conf.Transport.SudphPort)
 		return
@@ -425,20 +378,14 @@ func initSudphClient(ctx context.Context, v *Visor, log *logging.Logger) error {
 		log.Debug("sudph transport is not started: ar_transport_limit < 0")
 		return nil
 	}
-	// Previously this short-circuited when AR was reached via dmsg
-	// because the dmsg URL host is a PK with no IP for SUDPH. The AR
-	// client now learns AR's public UDP address from /health
-	// (udp_address); when that field is missing, BindSUDPH returns a
-	// clear error and SUDPH simply stays unavailable for this AR. No
-	// reason to hard-skip up front.
+	// A dmsg AR URL has no IP for SUDPH, so the AR client learns udp_address from /health.
+	// If it is missing, BindSUDPH errors and SUDPH stays unavailable.
 	if sc := v.stun.client.Load(); sc != nil {
 		switch sc.NATType {
 		case stun.NATSymmetric, stun.NATSymmetricUDPFirewall:
 			log.Warnf("SUDPH transport wont be available as visor is under %v", sc.NATType.String())
 		case stun.NATError, stun.NATUnknown, stun.NATBlocked:
-			// Initial STUN probe failed transiently — initStunClient has
-			// scheduled a background retry that will lazy-start SUDPH if
-			// detection later succeeds.
+			// initStunClient has scheduled a background retry that starts SUDPH if it succeeds.
 			log.Warnf("SUDPH transport wont be available yet: STUN detection failed (%v); will retry in background", sc.NATType.String())
 		default:
 			v.tpM.InitClient(ctx, types.SUDPH, v.conf.Transport.SudphPort)
@@ -449,12 +396,8 @@ func initSudphClient(ctx context.Context, v *Visor, log *logging.Logger) error {
 
 func initStcprClient(ctx context.Context, v *Visor, log *logging.Logger) error {
 	if runtime.GOOS == "js" {
-		// A browser has no TCP: it can neither accept nor dial stcpr. Starting
-		// the client here would still "listen" — on a port of the page's
-		// virtual network — and BIND that port in the address resolver, so
-		// every peer that looked the visor up dialed a public IP:port nothing
-		// answers at. The browser visor advertises nothing; its peers reach
-		// it over the transports it opens (ws/wt/webrtc).
+		// A browser has no TCP. Starting stcpr would still bind a virtual port in the address
+		// resolver, and peers would dial an address that nothing answers.
 		log.Debug("stcpr transport is not available in a browser; not started")
 		return nil
 	}
@@ -473,34 +416,15 @@ func applyTCPNotSentLowat(n *int) {
 	network.SetTCPNotSentLowat(*n)
 }
 
-// initWSClient starts the WebSocket transport server. WS has no dedicated
-// listener of its own: it serves over the stcpr+WS TCP cmux — the shared WS
-// virtual listener wired by EnableDefaultTCPDemux / EnableUnifiedTCP in
-// initTransport — so every visor accepts WebSocket transports on its stcpr TCP
-// port with no extra port and no config. This is what lets a browser (wasm)
-// visor — which can only dial WS/WT/WebRTC — reach any public visor over WS.
-//
-// Because WS rides the stcpr socket, the visor's existing stcpr
-// address-resolver registration already advertises the right IP:port for WS
-// dials; no separate WS registration is needed. The wasm autoconnect resolves a
-// peer's IP via the AR's stcpr entry and dials ws://host:<stcpr-port>/, which
-// the cmux peeks and routes to this WS server.
-//
-// Depends on &tr (initTransport), which always enables the TCP demux, so
-// v.tpM and the cmux's WS listener both exist by the time this runs.
+// initWSClient starts WebSocket transports on the stcpr TCP port through the cmux, so the
+// stcpr AR entry covers WS too. It depends on &tr, which enables the TCP demux.
 func initWSClient(ctx context.Context, v *Visor, _ *logging.Logger) error {
 	v.tpM.InitClient(ctx, types.WS, 0)
 	return nil
 }
 
-// initWTClient starts the WebTransport server. WT is a QUIC/HTTP3 carrier with a
-// self-signed cert (no CA): the server binds its own UDP port, generates a cert,
-// and registers BOTH the endpoint and the cert's SHA-256 hash with the address
-// resolver (BindWT) so a dialing peer — especially a browser, which can only
-// reach a visor over WS/WT/WebRTC — can discover the endpoint and pin the cert.
-// Like quic it binds an ephemeral UDP port (registered with the AR, survives
-// restarts via re-register); a fixed firewall port can be pinned later.
-// Depends on &tr so v.tpM and the AR client both exist.
+// initWTClient starts WebTransport on its own UDP port and registers the endpoint and cert
+// SHA-256 hash with the AR (BindWT) so dialers can pin it. It depends on &tr.
 func initWTClient(ctx context.Context, v *Visor, _ *logging.Logger) error {
 	// WT binds its OWN UDP port (it's HTTP/3-over-QUIC and can't share squic's
 	// socket). wt_port PINS it for NAT-forwarding; 0 binds an ephemeral port.
@@ -516,22 +440,13 @@ func initWTClient(ctx context.Context, v *Visor, _ *logging.Logger) error {
 // configured (#2607 QUIC follow-on). Opt-in: a zero port leaves it disabled.
 func initQuicClient(ctx context.Context, v *Visor, log *logging.Logger) error {
 	if runtime.GOOS == "js" {
-		// A browser has no UDP, so QUIC cannot dial and cannot bind. Started
-		// anyway it registers as a carrier, IsKnownNetwork reports it usable, and
-		// autoconnect spends a whole phase dialing squicr to every public visor
-		// — each attempt waiting out its full timeout before failing with
-		// "timeout: no recent network activity". Measured on the wasm visor at
-		// theskywirenetwork.net. Same reason stcpr and sudph stay off here.
+		// A browser has no UDP. A started QUIC client would be reported usable, and autoconnect
+		// would dial it and wait out the full timeout for every public visor.
 		log.Debug("quic transport is not available in a browser; not started")
 		return nil
 	}
-	// QUIC is on by default, like stcpr/sudph — a visor accepts every transport
-	// type it can. quic_port (if set) PINS the UDP port for a stable firewall
-	// rule / AR registration; left 0 it binds an ephemeral port, exactly as
-	// sudph_port does. The QUIC client registers whatever port it actually bound
-	// with the address resolver (BindQUIC), so a random port works and survives
-	// restarts via re-registration. QUIC doesn't hole-punch (it dials AR-resolved
-	// addresses), so unlike sudph it needs no STUN gate and starts immediately.
+	// QUIC is on by default. quic_port pins the UDP port and 0 binds an ephemeral one, which the
+	// client registers with the AR (BindQUIC). QUIC does not hole punch, so no STUN gate.
 	port := 0
 	if v.conf.Transport != nil {
 		port = v.conf.Transport.QUICPort
@@ -562,14 +477,8 @@ func initTransport(ctx context.Context, v *Visor, log *logging.Logger) error {
 		return err
 	}
 
-	// The on-disk CSV log store has been retired — historical
-	// bandwidth/latency now lives in the bbolt-backed stats store
-	// (pkg/visor/stats), reachable via /stats/transports/history and
-	// the GetTransportLogs RPC. This in-memory store only exists so
-	// a transport that closes and re-opens within the same visor
-	// session preserves its cumulative byte counters across the gap.
-	// LogStore.Type / LogStore.Location in config are no-ops; warn
-	// if a config still requests file-mode so operators notice.
+	// This store only keeps byte counters across a transport reconnect. History is in the bbolt
+	// stats store. LogStore settings are no-ops, so warn if a config asks for file mode.
 	if v.conf.Transport.LogStore.Type == visorconfig.FileLogStore {
 		log.Warn("transport.log_store.type=\"file\" is deprecated; the on-disk CSV log store has been retired. " +
 			"Historical bandwidth is now served from the bbolt stats store; this setting is now treated as \"memory\".")
@@ -595,11 +504,8 @@ func initTransport(ctx context.Context, v *Visor, log *logging.Logger) error {
 	tpMConf := transport.ManagerConfig{
 		PubKey: v.conf.PK,
 		SecKey: v.conf.SK,
-		// Wrap the HTTP-backed discovery client so GetAllTransports
-		// reads the CXO tpd-all-transports snapshot first, falling
-		// back to HTTP on miss. The bulk-fetch path is what
-		// calculateLocalRoutes / autoconnect / hvui burn round-trips
-		// on; per-edge lookups keep going to HTTP.
+		// GetAllTransports reads the CXO snapshot first and falls back to HTTP, which saves bulk
+		// round-trips. Per-edge lookups stay on HTTP.
 		DiscoveryClient:           wrapDiscoveryClientWithCXO(tpdC, v),
 		LogStore:                  logS,
 		PersistentTransportsCache: pTps,
@@ -617,17 +523,14 @@ func initTransport(ctx context.Context, v *Visor, log *logging.Logger) error {
 		listenAddr = v.conf.STCP.ListeningAddress
 	}
 	v.stcpTable = table
-	// Static WS peers (transport.ws_table): pin PK → wss:// URL so a WS transport
-	// can be dialed with no address-resolver lookup, the WS analog of skywire-tcp.
-	// nil when unconfigured (runtime/autoconnect entries still work — the WS
-	// client tolerates a nil table).
+	// Static WS peers (transport.ws_table) pin PK to wss URL so no AR lookup is needed.
+	// It may be nil.
 	var wsTable stcp.PKTable
 	if v.conf.Transport != nil && len(v.conf.Transport.WSTable) > 0 {
 		wsTable = stcp.NewTable(v.conf.Transport.WSTable)
 	}
-	// Static WT peers (transport.wt_table): pin PK → {url, cert_hash} so a WT
-	// transport dials with no AR lookup. nil when unconfigured (the WT client
-	// tolerates it; runtime/autoconnect entries still work).
+	// Static WT peers (transport.wt_table) pin PK to URL and cert hash so no AR lookup is
+	// needed. It may be nil.
 	var wtTable network.WTTable
 	if v.conf.Transport != nil && len(v.conf.Transport.WTTable) > 0 {
 		entries := make(map[cipher.PubKey]network.WTEntry, len(v.conf.Transport.WTTable))
@@ -642,12 +545,8 @@ func initTransport(ctx context.Context, v *Visor, log *logging.Logger) error {
 	if v.conf.Transport != nil && len(v.conf.Transport.QUICTable) > 0 {
 		quicTable = stcp.NewTable(v.conf.Transport.QUICTable)
 	}
-	// WebRTC ICE servers: the configured STUN servers, prefixed with the stun:
-	// scheme the WebRTC stack wants. Set on the factory now; the WEBRTC client is
-	// started after dmsg comes up (init_dmsg → InitClient), since its signaling
-	// rides the dmsg client. WebRTC is on by default, like stcpr/sudph — a visor
-	// accepts every transport type it can, so browser visors (which can't do
-	// stcpr/sudph/quic) can always reach it.
+	// WebRTC ICE servers are the STUN servers with the stun: scheme. The WEBRTC client starts in
+	// init_dmsg because its signaling uses the dmsg client.
 	iceURLs := visorcore.ICEURLs(v.conf.StunServers)
 	factory := network.ClientFactory{
 		PK:         v.conf.PK,
@@ -672,20 +571,8 @@ func initTransport(ctx context.Context, v *Visor, log *logging.Logger) error {
 			}
 		},
 	}
-	// Transport-port wiring (see docs/design/transport-port-unification.md +
-	// wasm-public-autoconnect.md):
-	//   - transport_port SET   → QUIC+sudph share one master UDP socket AND
-	//     stcpr+WS share that same TCP port (full unification, opt-in).
-	//   - transport_port UNSET → phase 2 default: stcpr+WS still share a TCP cmux,
-	//     bound on the stcpr port (random if unset), so EVERY visor accepts
-	//     WebSocket on its stcpr socket with NO config and NO port change (the
-	//     cmux peeks: WS-upgrade → WS, else raw handshake → stcpr; existing stcpr
-	//     peers unaffected). This is what lets a browser visor reach any visor
-	//     over WS. UDP-side unification stays opt-in (it would shift sudph's port).
-	// A visor running the in-process dmsg server on its own key shares this
-	// TCP port with it by default: the server binds nothing of its own unless
-	// dmsg.server.local_address says otherwise. Decided before the bind — the
-	// cmux branch cannot be added afterwards.
+	// stcpr and WS always share a TCP port, and transport_port also unifies QUIC and sudph
+	// (docs/design/transport-port-unification.md). Set dmsg sharing before the bind.
 	factory.ShareTCPWithDmsgServer = dmsgServerSharesTransportPort(v.conf)
 	if runtime.GOOS == "js" {
 		// A browser has no sockets of its own. stcpr and sudph get them from a host
@@ -722,12 +609,8 @@ func initTransport(ctx context.Context, v *Visor, log *logging.Logger) error {
 		log.WithField("addr", lis.Addr()).
 			Info("In-process dmsg server will share the visor's transport TCP port")
 	}
-	// Shared construction (pkg/visor/visorcore) — the same seam the wasm edge
-	// uses. Serve stays in this visor's own WaitGroup-wrapped goroutine below
-	// (the close-stack needs the wg handle for graceful shutdown); dmsg-client
-	// init is deferred to the init_dmsg stage; and the gated stcp*/sudph/ws/wt/
-	// quic clients register from their own init modules — so no DmsgC, Serve, or
-	// DialOnlyClients are passed here.
+	// No DmsgC, Serve or DialOnlyClients here. Serve runs under this visor's WaitGroup, init_dmsg
+	// starts the dmsg client, and the other transport clients register from their own modules.
 	tpM, err := visorcore.BuildTransportManager(context.Background(), visorcore.TransportManagerDeps{
 		Log:      managerLogger,
 		ARClient: v.arClient,
@@ -806,23 +689,8 @@ func initEmbeddedTPS(ctx context.Context, v *Visor, log *logging.Logger) error {
 	}
 	log.WithField("tps_pk", tpsPK).Info("Starting embedded Transport Setup Node")
 
-	// Create a separate dmsg client with the TPS identity.
-	// Reuses the visor's dmsg discovery URL but with TPS keys.
-	//
-	// MinSessions defaults to the VISOR's own sessions_count, not 0. Zero means
-	// "connect to every server in the deployment" AND disables the idle-session
-	// reaper (reapIdleSessionsLoop returns immediately at <=0), so the setup
-	// node's sessions only ever grow. Measured on a visor with
-	// sessions_count: 2 — the main client held 6 sessions while this one held 9,
-	// one per server in the deployment, permanently.
-	//
-	// Connect-to-all was never needed for reachability: a dmsg client is dialed
-	// via the delegated servers published in its own discovery entry, so peers
-	// find it through those regardless of how many it holds. What connect-to-all
-	// buys is a rendezvous shortcut; what it costs is N_visors x N_servers
-	// connections across the fleet, which is the shape that does not scale.
-	// transport.tps_dmsg.min_sessions still overrides for a deployment that
-	// wants the old behavior (0 = all).
+	// MinSessions defaults to the visor's sessions_count. 0 means connect to every dmsg server
+	// and never reap, which does not scale. tps_dmsg.min_sessions overrides it.
 	minSessions := 0
 	if v.conf.Dmsg != nil {
 		minSessions = v.conf.Dmsg.SessionsCount
@@ -862,16 +730,11 @@ func initEmbeddedTPS(ctx context.Context, v *Visor, log *logging.Logger) error {
 	case <-ctx.Done():
 		return fmt.Errorf("context canceled waiting for TPS dmsg client")
 	}
-	// Seed the deployment service PKs into tpsDmsgC's entry cache
-	// BEFORE swapping in dmsgfirst — same reason as the main dmsgC
-	// path in initDmsg. Without the seed, dmsgfirst's primary
-	// DialStream(dmsgdiscPK) cache-misses, recurses through the
-	// disc client, and overflows the goroutine stack.
+	// Seed service PKs before the dmsgfirst swap, or the dmsgdisc lookup recurses through the
+	// disc client and overflows the stack.
 	v.seedDmsgServiceEntries(tpsDmsgC, log)
-	// Same dmsgfirst upgrade as the main dmsgC: avoids pinning the
-	// embedded TPS's discovery refresh to plain HTTP for the process
-	// lifetime when initDmsgHTTP's dmsgDC isn't ready at construction.
-	// Primary path uses v.dmsgDC (direct-client-backed) — see initDmsg.
+	// The dmsgfirst upgrade keeps TPS discovery refresh off plain HTTP when dmsgDC was not ready
+	// at construction. The primary path uses v.dmsgDC (see initDmsg).
 	v.initLock.Lock()
 	primary := v.dmsgDC
 	v.initLock.Unlock()
@@ -918,14 +781,8 @@ func (v *Visor) startPublicAutoconnectInternal(ctx context.Context, log *logging
 		return nil // already running
 	}
 
-	// Prefer the dmsg SD URL. The autoconnect's discovery client is the
-	// dmsg-HTTP transport (v.serviceDisc.Client, built from the dmsg URL in
-	// initDiscovery), so a clearnet HTTP SD URL can't work here anyway — pairing
-	// e.g. sd.skycoin.com with the dmsg-http client makes the connector dial it
-	// over dmsg → "invalid host address: Invalid public key". The default config
-	// is dmsg-only (the dmsg URL lives in ServiceDisc); legacy dual configs put
-	// it in ServiceDiscDmsg. Take whichever holds the dmsg URL, never a clearnet
-	// one — no plain-HTTP service-discovery fallback.
+	// The autoconnect client is dmsg-HTTP, so a clearnet SD URL fails as an invalid public key.
+	// Take whichever field holds the dmsg URL, with no plain HTTP fallback.
 	serviceDisc := v.conf.Launcher.ServiceDiscDmsg
 	if serviceDisc == "" {
 		serviceDisc = v.conf.Launcher.ServiceDisc
@@ -935,10 +792,8 @@ func (v *Visor) startPublicAutoconnectInternal(ctx context.Context, log *logging
 		return nil
 	}
 
-	// todo: refactor updatedisc: split connecting to services in updatedisc and
-	// advertising oneself as a service. Currently, config is tailored to
-	// advertising oneself and requires things like port that are not used
-	// in connecting to services
+	// TODO refactor updatedisc to split connecting to services from advertising one, since this
+	// config needs fields such as port that connecting does not use.
 	conf := servicedisc.Config{
 		Type:          servicedisc.ServiceTypeVisor,
 		PK:            v.conf.PK,
@@ -958,11 +813,8 @@ func (v *Visor) startPublicAutoconnectInternal(ctx context.Context, log *logging
 	// serviceDisc.Client is typed `any` (it is net/http-free on the appdisc
 	// struct so appdisc compiles under TinyGo); recover the *http.Client here.
 	httpClient, _ := v.serviceDisc.Client.(*http.Client)
-	// 0 = every public visor. The quantity only reaches the HTTP service-
-	// discovery fallback, which a visor uses when its CXO snapshot has no public
-	// visors — a browser visor, typically. Asking for 3 there left a tab three
-	// candidates (and so at most three relays, often on one machine) where a
-	// native visor reads every public visor from the snapshot.
+	// 0 means every public visor. The count only limits the HTTP discovery fallback, used when
+	// the CXO snapshot has no public visors, as in a browser.
 	connector := MakeConnector(conf, 0, v.tpM, v.dmsgC, httpClient, pIP, log, v.MasterLogger())
 
 	cctx, cancel := context.WithCancel(ctx) //nolint:gosec // cancel stored in v.autoconnect.cancel, called in pushCloseStack
@@ -1018,9 +870,7 @@ func (v *Visor) PublicAutoconnectRunning() bool {
 // advertise this visor as public in service discovery
 // this service is not considered critical and always returns true
 func initPublicVisor(_ context.Context, v *Visor, log *logging.Logger) error { //nolint:revive
-	// Always attempt to deregister stale entries on startup.
-	// This handles the case where visor crashed while public and restarts,
-	// ensuring old service discovery entries are cleaned up before re-registering.
+	// Always deregister stale entries, in case the visor crashed while public.
 	v.serviceDisc.VisorUpdater(0).Stop()
 
 	if !v.conf.Public {
@@ -1058,12 +908,7 @@ func initPublicVisor(_ context.Context, v *Visor, log *logging.Logger) error { /
 		registrationTimeout,
 		maxTransports,
 		func() int {
-			// Count DISTINCT remote visors, not raw transports. The drain cap is
-			// meant to describe how many peers this visor serves — its real load —
-			// so holding several transport TYPES to the same peer (stcpr + sudph +
-			// squicr, for route/path diversity) must count as one, not inflate the
-			// cap. Otherwise adding transport types would re-trigger the drain even
-			// though the peer set is unchanged.
+			// The drain cap counts distinct peers, so several transport types to one peer count once.
 			seen := make(map[cipher.PubKey]struct{})
 			v.tpM.WalkTransports(func(mt *transport.ManagedTransport) bool {
 				seen[mt.Remote()] = struct{}{}
@@ -1122,9 +967,7 @@ func initEnsureVisorIsTransportable(ctx context.Context, v *Visor, log *logging.
 
 		if tries >= 3 {
 			log.Warn("Visor is not transportable after 3 failed attempts — will keep retrying")
-			// Reset counter and keep trying. The visor should not shut down
-			// because of transient DMSG issues — many have been fixed and the
-			// self-transport test is not a reliable indicator of visor health.
+			// Do not shut down on transient dmsg issues. The self-transport test does not show health.
 			tries = 0
 			ticker.Reset(5 * time.Minute) // Back off to 5 minutes
 		}
@@ -1231,25 +1074,8 @@ func reconcileTPDWithRetry(ctx context.Context, v *Visor, log *logging.Logger) {
 }
 
 func reconcileTPD(ctx context.Context, v *Visor, log *logging.Logger) error {
-	// CXO mirroring installed means CXO owns registration. This visor publishes
-	// its full transport list as one snapshot leaf and TPD's aggregator
-	// reconciles against it: entries absent from the snapshot are deregistered,
-	// and a dropped registration is re-asserted by the next publish. Nothing
-	// here has anything to repair.
-	//
-	// Deliberately no HTTP backstop for a stalled feed. It would not be one: a
-	// stalled feed's real failure is that new registrations never land, and
-	// this function cannot register anything — it only deletes TPD entries the
-	// visor no longer holds. Running it anyway would clear the visible symptom
-	// (stale entries) while the actual outage continued unnoticed, which is
-	// worse than not running it. A stalled publisher is meant to be found by
-	// looking at publisher health (`visor state --jq '.cxo'`) and fixed, not
-	// papered over from a second code path.
-	//
-	// The 5-minute HTTP pass below is for visors that are not on CXO at all —
-	// Stats.Disabled, or buildStatsPublisher having failed (non-fatal by
-	// design, see init_stats.go). That is a different deployment mode, not a
-	// fallback.
+	// With CXO publishing, TPD reconciles from the snapshot. Do not add an HTTP backstop, which
+	// only deletes entries and would hide a stalled publisher. Non-CXO visors use HTTP below.
 	if v.tpM != nil && v.tpM.TPDLeafPublisherSet() {
 		return nil
 	}
@@ -1309,11 +1135,7 @@ func reconcileTPD(ctx context.Context, v *Visor, log *logging.Logger) error {
 		}
 	}
 
-	// Diff both directions from the two sets we already hold.
-	//
-	// Was a nested loop over tpdIDs x localIDs — a million comparisons per pass
-	// on a visor carrying ~1000 transports, every 5 minutes, to find a handful
-	// of stale IDs.
+	// Sets avoid a quadratic loop on visors with about 1000 transports.
 	localSet := make(map[uuid.UUID]struct{}, len(localIDs))
 	for _, id := range localIDs {
 		localSet[id] = struct{}{}
@@ -1331,12 +1153,7 @@ func reconcileTPD(ctx context.Context, v *Visor, log *logging.Logger) error {
 		}
 	}
 
-	// Missing: local but not reflected in TPD — our published set did not take.
-	// This is the signal pkg/transport's discovery-conformance loop used to
-	// produce on its own 5-minute timer with its own GetTransportsByEdge call.
-	// Nothing ever read the DiscoveryConformance value it stored, so the only
-	// outcome was this warning; we already have both sets here, so it costs
-	// nothing and the fleet stops issuing a second identical TPD query.
+	// Missing means local but not in TPD, so the published set did not take.
 	var missing int
 	for _, localID := range localIDs {
 		if _, ok := tpdSet[localID]; !ok {
@@ -1398,16 +1215,10 @@ func connectToTpDisc(ctx context.Context, v *Visor, log *logging.Logger) (transp
 		maxBO  = 10 * time.Second
 		tries  = 0
 		factor = 1
-		// tpdDmsgReadyWait bounds how long boot waits for dmsg to be ready
-		// before the transport-discovery attempt. The select on dmsgC.Ready()
-		// returns early once ready; this cap just prevents a never-ready dmsg
-		// from blocking boot here indefinitely.
+		// tpdDmsgReadyWait caps how long boot waits for dmsg before trying transport discovery.
 		tpdDmsgReadyWait = 60 * time.Second
-		// tpdBootWait bounds how long boot tries to reach the transport
-		// discovery before proceeding without it. Long enough to cover a
-		// deployment that is merely slow to answer, short enough that an
-		// unreachable one costs a visor half a minute rather than its whole
-		// control plane.
+		// tpdBootWait caps how long boot tries to reach transport discovery before going on without
+		// it.
 		tpdBootWait = 30 * time.Second
 		// tpdDeferredRetry is how often the background connector retries once
 		// boot has moved on.
@@ -1421,12 +1232,8 @@ func connectToTpDisc(ctx context.Context, v *Visor, log *logging.Logger) (transp
 		return nil, err
 	}
 
-	// Resolve the transport-discovery URL. Prefer the dmsg address; use the
-	// plain-HTTP URL only when no dmsg address is configured. There is no
-	// fallback between the two transports: a dmsg-only deployment that cannot
-	// yet reach the TPD over dmsg retries the dmsg path rather than silently
-	// degrading to the (empty) HTTP URL — which previously resolved to
-	// http://localhost and wedged boot forever (tries=0).
+	// Prefer the dmsg URL and use plain HTTP only if there is none. There is no fallback between
+	// them, since an empty HTTP URL resolved to localhost and hung boot.
 	tpdURL := conf.DiscoveryDmsg
 	if tpdURL == "" {
 		tpdURL = conf.Discovery
@@ -1462,9 +1269,7 @@ func connectToTpDisc(ctx context.Context, v *Visor, log *logging.Logger) (transp
 		return transport.NewDeferredDiscoveryClient(v.ctx, log, tpdDeferredRetry, connect), nil
 	}
 
-	// One bounded attempt on the boot path, so the common case (TPD reachable)
-	// is connected by the time the transport manager starts and nothing below
-	// changes.
+	// One bounded attempt at boot, so a reachable TPD is connected before the manager starts.
 	tpdCRetrier := netutil.NewRetrier(log, initBO, maxBO, tries, factor)
 	bootCtx, cancelBoot := context.WithTimeout(ctx, tpdBootWait)
 	defer cancelBoot()
@@ -1484,37 +1289,15 @@ func connectToTpDisc(ctx context.Context, v *Visor, log *logging.Logger) (transp
 		return tpdC, nil
 	}
 
-	// Boot must NOT wait on the transport discovery. Constructing the client
-	// does network I/O (an httpauth nonce fetch), and this used to retry it
-	// unbounded on context.Background() — so a visor that could not reach the
-	// TPD never finished starting. The transport module gates the RPC server,
-	// the launcher (dmsgpty, the hypervisor RPC, every app listener) and the
-	// router, so such a visor holds dmsg sessions, answers nothing and cannot
-	// be managed remotely for as long as the TPD is away.
-	//
-	// That cascades. The deployment services are reached over dmsg, so when a
-	// visor co-located with the TPD wedges this way it takes the TPD with it,
-	// and every visor that restarts afterwards wedges on the missing TPD —
-	// observed in production spreading host by host with a rollout.
-	//
-	// Transports work before they are registered and registration is already
-	// retried on a timer, so carry on with a deferred client that connects in
-	// the background.
+	// Boot must not wait on TPD. This module gates RPC, launcher and router, and a wedged visor
+	// next to TPD takes TPD down with it. Connect in the background instead.
 	log.WithField("tpd", tpdURL).
 		Warn("Transport discovery unreachable at boot; continuing without it and connecting in the background")
 	return transport.NewDeferredDiscoveryClient(v.ctx, log, tpdDeferredRetry, connect), nil
 }
 
-// newV6ForcedHTTPClient returns an *http.Client whose underlying
-// Transport.DialContext forces "tcp6" for every dial. Used by
-// initTransport when the operator's AR URL is plain HTTP, to bind
-// the AR over a v6 socket so the AR server captures RemoteAddrV6
-// per #1525 Phase 2b. The 10s dial timeout matches the visor's
-// general AR-reach budget; the 30s overall timeout is conservative
-// for a small POST (bind payload). When the AR has no AAAA record
-// or the host has no v6 connectivity, dials fail quickly and the
-// AR client falls through to v4-only behavior — see
-// addrresolver.httpClient.initHTTPClient's best-effort v6 init.
+// newV6ForcedHTTPClient returns a client that dials only tcp6, so a plain HTTP AR captures
+// the visor's v6 address (#1525 Phase 2b). Without v6 the AR client stays v4 only.
 func newV6ForcedHTTPClient() *http.Client {
 	dialer := &net.Dialer{Timeout: 10 * time.Second}
 	tr := &http.Transport{
@@ -1525,11 +1308,8 @@ func newV6ForcedHTTPClient() *http.Client {
 	return &http.Client{Transport: tr, Timeout: 30 * time.Second}
 }
 
-// dmsgServerSharesTransportPort reports whether the in-process dmsg server
-// should serve on the visor's shared transport TCP port rather than bind its
-// own. It does when it is enabled, runs on the visor's key (a standalone
-// config_path server has its own key and its own addresses), and the operator
-// has not pinned it to an address with dmsg.server.local_address.
+// dmsgServerSharesTransportPort reports whether the in-process dmsg server uses the
+// transport TCP port, which needs it enabled, on the visor key and with no local_address.
 func dmsgServerSharesTransportPort(conf *visorconfig.V1) bool {
 	if conf == nil || conf.Dmsg == nil || conf.Dmsg.Server == nil {
 		return false

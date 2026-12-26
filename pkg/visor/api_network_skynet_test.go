@@ -42,9 +42,8 @@ func (n skynetPipeNetworker) Dial(addr appnet.Addr) (net.Conn, error) {
 	return n.DialContext(context.Background(), addr)
 }
 
-// forwardingServerFake speaks the server side of the SkyForwardingServerPort
-// handshake the way init_services.go does: a ready byte, then the reply. The
-// ready byte is written aside because a pipe, unlike a route, has no buffer.
+// forwardingServerFake speaks the server handshake of init_services.go. The ready byte is
+// written separately as a pipe has no buffer.
 func forwardingServerFake(t *testing.T, conn net.Conn, served chan<- clientMsg) {
 	go func() { _, _ = conn.Write([]byte{0x00}) }() //nolint:errcheck
 	var msg clientMsg

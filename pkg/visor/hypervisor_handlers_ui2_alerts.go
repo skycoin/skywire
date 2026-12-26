@@ -13,9 +13,7 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/ui2"
 )
 
-// The offline alerts part of the settings tab, as the Angular node alerts
-// panel: mail addresses, delay, webhook, sender, SMTP relay, a test send,
-// and the push devices.
+// The offline alerts part of the settings tab.
 
 func (hv *Hypervisor) ui2AlertsRoutes(r *httputil.Router) {
 	r.Get("/visors/{pk}/settings/alerts", hv.ui2Alerts(""))
@@ -64,9 +62,8 @@ func ui2SplitList(v string) []string {
 	return strings.FieldsFunc(v, func(r rune) bool { return r == ',' || r == ' ' || r == '\n' || r == '\t' })
 }
 
-// ui2AlertsForm checks the form as formError does and builds the settings,
-// keeping the watch list, disk warning and push devices as read. An empty
-// password keeps the relay's saved one (alerts.Merge).
+// ui2AlertsForm checks the form and builds the settings, keeping unedited fields.
+// An empty password keeps the saved one (alerts.Merge).
 func (hv *Hypervisor) ui2AlertsForm(r *http.Request, cur alerts.Settings) (alerts.Settings, string) {
 	f := r.PostForm
 	s := alerts.Settings{Webhook: strings.TrimSpace(f.Get("webhook")), From: strings.TrimSpace(f.Get("from")), Watch: cur.Watch, DiskWarnPercent: cur.DiskWarnPercent, Push: cur.Push}

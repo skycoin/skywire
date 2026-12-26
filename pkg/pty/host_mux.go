@@ -15,9 +15,7 @@ import (
 
 type muxEntry struct {
 	pat string
-	// Exactly one of fn / connFn is set per entry. fn is the
-	// classic net/rpc dispatch (pty / whitelist / proxy); connFn is the
-	// raw-conn dispatch used by subsystems that own the wire (sftp).
+	// Exactly one of fn or connFn is set. fn is net/rpc dispatch and connFn owns the raw conn.
 	fn     handleFunc
 	connFn connHandleFunc
 }
@@ -31,10 +29,8 @@ type hostMux struct {
 
 type handleFunc func(ctx context.Context, uri *url.URL, rpcS *rpc.Server) error
 
-// connHandleFunc is the raw-conn handler shape for subsystems that
-// don't use net/rpc (e.g. sftp). The mux still does request parsing,
-// pattern dispatch, and writes the accept response; the handler then
-// takes ownership of the conn for the rest of the session.
+// connHandleFunc is the raw conn handler for subsystems without net/rpc. It owns the conn
+// after the mux sends the accept response.
 type connHandleFunc func(ctx context.Context, uri *url.URL, conn net.Conn) error
 
 func (h *hostMux) Handle(pattern string, fn handleFunc) error {
@@ -49,9 +45,7 @@ func (h *hostMux) Handle(pattern string, fn handleFunc) error {
 	return nil
 }
 
-// HandleConn registers a raw-conn subsystem handler against pattern.
-// After URI dispatch + accept-response, the conn is handed to fn for
-// the remainder of the session — there is no net/rpc layer.
+// HandleConn registers a raw conn handler for pattern.
 func (h *hostMux) HandleConn(pattern string, fn connHandleFunc) error {
 	pattern = strings.TrimPrefix(pattern, "/")
 	if _, err := path.Match(pattern, ""); err != nil {

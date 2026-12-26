@@ -222,11 +222,8 @@ func TestHost(t *testing.T) {
 	env.Shutdown()
 }
 
-// TestHost_PersistentSessionReattach drives the full persistence path over the
-// real RPC wire: StartSession returns an id, a dropped stream leaves the shell
-// running (not killed), and a fresh connection Attaches by id and replays the
-// buffered output. This complements the deterministic gateway/registry unit
-// tests by confirming the StartSession/Attach RPC plumbing end to end.
+// TestHost_PersistentSessionReattach checks over real RPC that a dropped stream leaves the
+// shell running and a new connection attaches by id and replays output.
 func TestHost_PersistentSessionReattach(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("pty reattach test is unix-only")
@@ -255,9 +252,8 @@ func TestHost_PersistentSessionReattach(t *testing.T) {
 	require.NoError(t, err)
 
 	sz := &WinSize{Rows: 24, Cols: 80}
-	// `cat` keeps the shell alive (blocked on stdin) yet exits promptly when
-	// Stop closes the pty (stdin EOF) — unlike `sleep`, which would make Stop's
-	// cmd.Wait block for the full duration.
+	// `cat` stays alive on stdin but exits when Stop closes the pty, while `sleep` would make
+	// Stop block for its whole duration.
 	sid, err := ptyC1.StartSession(DefaultCmd, []string{"-c", "cat"}, sz, nil)
 	require.NoError(t, err)
 	require.NotEmpty(t, sid)
@@ -268,12 +264,8 @@ func TestHost_PersistentSessionReattach(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, cipher.PubKey{}, sess.ownerPK)
 
-	// Produce the marker by WRITING it (cat echoes stdin back), not via a
-	// startup `echo`: a startup echo can be pumped into the ring before
-	// follow() captures the follower's start offset, so the first connection
-	// (which doesn't replay) races to see it — flaky under -race on CI. A write
-	// happens strictly after the follower is attached, so its echo is always in
-	// view here AND buffered in the ring for the reattach replay below.
+	// Write the marker rather than echo it at startup, which can run before follow() records its
+	// offset and flake under -race.
 	_, werr := ptyC1.Write([]byte("REPLAY_MARKER\n"))
 	require.NoError(t, werr)
 	require.True(t, readContains(t, ptyC1, "REPLAY_MARKER", 30*time.Second),
@@ -306,9 +298,8 @@ func TestHost_PersistentSessionReattach(t *testing.T) {
 	connC2.Close() //nolint:errcheck,gosec
 }
 
-// readContains reads from ptyC until it has seen marker or the deadline passes.
-// Each read runs in its own goroutine with its own buffer so a slow read left
-// blocking past the deadline can't race the caller.
+// readContains reads until marker is seen or d passes. Each read has its own goroutine and
+// buffer so a late read cannot race the caller.
 func readContains(t *testing.T, ptyC *PtyClient, marker string, d time.Duration) bool {
 	t.Helper()
 	deadline := time.Now().Add(d)
@@ -375,9 +366,7 @@ func checkPty(t *testing.T, ptyC *PtyClient, msg string) {
 		require.Equal(t, msg, string(readB))
 	}
 
-	// The keepalive Ping (used by the interactive terminal to refresh the
-	// dmsg stream's idle read deadline) must round-trip through the host —
-	// direct and proxied.
+	// The keepalive Ping must round-trip through the host, direct and proxied.
 	require.NoError(t, ptyC.Ping())
 
 	require.NoError(t, ptyC.Stop())
@@ -413,11 +402,3 @@ func getConfig(c *dmsg.Client) Config {
 	conf.PK = c.LocalPK().Hex()
 	return conf
 }
-
-// NewHost creates a new pty.Host with a given dmsg.Client and whitelist.
-// func ewHost(dmsgC *dmsg.Client, wl Whitelist) *Host {
-// 	host := new(Host)
-// 	host.dmsgC = dmsgC
-// 	host.wl = wl
-// 	return host
-// }

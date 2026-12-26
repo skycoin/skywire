@@ -10,9 +10,8 @@ import (
 	"github.com/skycoin/skywire/pkg/routing"
 )
 
-// A skynet mirror listener hands out conns of two shapes: a direct
-// app-dial stream (appnet.Addr) and a route-group conn (routing.Addr).
-// Both must identify the peer, or the hypervisor rejects the conn.
+// Both conn shapes of a skynet mirror, appnet.Addr and routing.Addr, must identify the peer
+// or the hypervisor rejects the conn.
 func TestRemotePKAcceptsEveryAcceptedConnShape(t *testing.T) {
 	pk, _ := cipher.GenerateKeyPair()
 	for name, addr := range map[string]net.Addr{

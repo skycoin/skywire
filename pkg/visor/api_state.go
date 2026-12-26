@@ -10,9 +10,7 @@ import (
 	"github.com/skycoin/skywire/pkg/wasmhv/execwasm"
 )
 
-// poolTableFrom projects the standby-tunnel pool table out of mrgs — the
-// SAME MuxRouteGroupInfo slice the mux section builds — so the pool table
-// costs nothing beyond the AllRouteGroupMuxInfo call already made for it.
+// poolTableFrom builds the standby tunnel pool table from the mux section's data.
 func poolTableFrom(mrgs []visorapi.MuxRouteGroupInfo) []visorapi.PoolTunnelInfo {
 	var out []visorapi.PoolTunnelInfo
 	for _, mrg := range mrgs {
@@ -43,16 +41,8 @@ func (v *Visor) StateSnapshot() (*visorapi.StateSnapshot, error) {
 	return v.StateSnapshotProjected(nil)
 }
 
-// StateSnapshotProjected assembles the runtime StateSnapshot, building ONLY the
-// sections named in fields (see the StateSelect* keys). A nil/empty fields slice
-// builds the full default snapshot (proxy stays opt-in). This is the efficiency
-// win behind `cli visor state --select`: `--select mux` skips the ~307 KB
-// transports build entirely, so a 1 s mux watch is cheap.
-//
-// Each requested section is best-effort and never panics on a not-yet-
-// initialized subsystem; failures are recorded in Notes. Secrets are never
-// included (see the StateSnapshot type doc). At + Suspended are always populated
-// (both cheap).
+// StateSnapshotProjected builds only the sections in fields, or all but proxy if empty, so
+// `--select mux` skips heavy work. Failures go in Notes, secrets never.
 func (v *Visor) StateSnapshotProjected(fields []string) (*visorapi.StateSnapshot, error) {
 	want := visorapi.NewStateFieldSet(fields)
 	snap := &visorapi.StateSnapshot{At: time.Now()}
@@ -157,9 +147,7 @@ func (v *Visor) StateSnapshotProjected(fields []string) (*visorapi.StateSnapshot
 	}
 
 	if want.Has(visorapi.SelectTransports) {
-		// logs=true so each TransportSummary.Log carries the transport's
-		// cumulative recv/sent byte counters — the passive throughput totals an
-		// operator debugging a slow/idle link wants, surfaced without a second call.
+		// logs=true so each transport carries its cumulative recv and sent byte counters.
 		if tps, err := v.Transports(nil, nil, true); err != nil {
 			note("transports", err)
 		} else {
@@ -209,9 +197,7 @@ func (v *Visor) StateSnapshotProjected(fields []string) (*visorapi.StateSnapshot
 		snap.Network = v.NetworkState()
 	}
 
-	// proxy is opt-in (never in the default snapshot): the visor-side
-	// proxystatus snapshot for the skysocks surface — per-leg mux telemetry,
-	// running flag, and the range-split summary when the client has pushed it.
+	// proxy is opt-in and never in the default snapshot.
 	if want.Has(visorapi.SelectProxy) {
 		if ps, err := v.proxyStatusProvider().StatusSnapshot(proxystatus.SurfaceSkysocks); err != nil {
 			note("proxy", err)

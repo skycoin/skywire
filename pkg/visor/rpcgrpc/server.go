@@ -30,10 +30,8 @@ type RouteHopInfo struct {
 	TpType string
 }
 
-// PingRouteRef identifies a specific route in a mux-set. Mirrors
-// visor.PingRouteRef across the package boundary to avoid the
-// rpcgrpc → visor import cycle. The visorPingAdapter converts at
-// the boundary.
+// PingRouteRef identifies one route in a mux set. It mirrors visor.PingRouteRef to avoid an
+// import cycle.
 type PingRouteRef struct {
 	PK    cipher.PubKey
 	Index int
@@ -45,16 +43,12 @@ type VisorAPI interface {
 	PingOnce(conf PingConf) (time.Duration, error)
 	PingOnceWithEcho(conf PingConf, echoFull bool) (bytesSent, bytesReceived uint64, latency time.Duration, err error)
 	StopPing(pk cipher.PubKey) error
-	// StopPingRoute tears down a single route in a mux-set without
-	// touching the peer's other parallel routes. Used by
-	// StreamMuxBandwidth to drop a failed aux route mid-pump.
+	// StopPingRoute tears down one route of a mux set and leaves the others.
 	StopPingRoute(ref PingRouteRef) error
 	GetPingRoute(pk cipher.PubKey) []cipher.PubKey
 	GetPingRouteDetails(pk cipher.PubKey) []RouteHopInfo
-	// GetPingRouteDetailsAt returns the hops for a specific route in
-	// a mux-set. The peer-keyed accessor (GetPingRouteDetails) can't
-	// distinguish among N parallel routes to the same target, so
-	// per-route emit paths (MuxRouteEstablished.hops) ride this.
+	// GetPingRouteDetailsAt returns the hops of one route, which the peer-keyed
+	// GetPingRouteDetails cannot tell apart.
 	GetPingRouteDetailsAt(ref PingRouteRef) []RouteHopInfo
 	GetLastRouteCalcTime() time.Duration
 	DialDmsgPing(pk cipher.PubKey) error
@@ -66,69 +60,35 @@ type VisorAPI interface {
 	GetRemoteDmsgServers(pk cipher.PubKey) ([]cipher.PubKey, error)
 	// DialDmsgRPC dials a remote visor's gRPC/RPC port over DMSG and returns the connection
 	DialDmsgRPC(pk cipher.PubKey) (net.Conn, error)
-	// SubscribeLogs returns a channel of logrus entries matching the
-	// filter; cancel() unsubscribes and returns the dropped count.
-	// Both may be nil (visor without a broadcaster wired up).
+	// SubscribeLogs returns matching log entries, and cancel returns the drop count. Both may be
+	// nil without a broadcaster.
 	SubscribeLogs(f logging.Filter, capacity int) (<-chan *logging.Entry, func() uint64)
-	// SubscribeGroupMessages returns a channel of inbound group
-	// messages converted into GroupMessageData (rpcgrpc's wire-friendly
-	// mirror of visor.GroupMessage to avoid the visor → rpcgrpc import
-	// cycle). cancel() unsubscribes and returns the dropped count.
-	// Returns (nil, no-op) when grouping is not yet initialized on
-	// the visor or running in a test harness.
+	// SubscribeGroupMessages returns inbound group messages, and cancel returns the drop count.
+	// It returns nil and a no-op if grouping is not set up.
 	SubscribeGroupMessages(capacity int) (<-chan GroupMessageData, func() uint64)
-	// SnapshotGroupMessagesAfterNs returns inbox-buffered group
-	// messages with TS > sinceNs (UnixNano). Used by
-	// StreamGroupMessages to replay events that landed during a
-	// client's reconnect gap before entering the live dispatch loop.
-	// Empty slice when grouping is uninitialized; bounded by the
-	// inbox ring capacity (long disconnect → only the tail is
-	// recoverable).
+	// SnapshotGroupMessagesAfterNs returns inbox messages with TS > sinceNs for replay. The ring
+	// is bounded, so a long disconnect recovers only the tail.
 	SnapshotGroupMessagesAfterNs(sinceNs int64) []GroupMessageData
-	// SnapshotGroupHistoryAfterNs returns durably-persisted group
-	// messages with TS > sinceNs for the named group. Powers the
-	// history-fallback path that backfills a subscriber whose
-	// reconnect gap exceeds the in-memory inbox ring. Empty when the
-	// operator hasn't enabled GroupHistoryDB, when the group has no
-	// stored messages, or when no messages newer than sinceNs exist.
+	// SnapshotGroupHistoryAfterNs returns persisted messages with TS > sinceNs, for gaps larger
+	// than the inbox ring. It is empty without GroupHistoryDB.
 	SnapshotGroupHistoryAfterNs(groupID string, sinceNs int64) []GroupMessageData
-	// IncGroupStreamSend records one successful stream.Send call from
-	// StreamGroupMessages — i.e. one data event handed to the gRPC
-	// transport. Called by the streaming handler after each successful
-	// Send so the visor can surface a stream_send_count alongside the
-	// inbox-side DeliverCount and SubDropCount in GroupInfo. The two
-	// PingServer instances (local CLI + dmsg-RPC) share a single
-	// adapter, so the counter aggregates across both transports.
-	//
-	// The Subscribed sentinel is NOT counted — operators care about
-	// data delivery throughput, not handshake bookkeeping.
+	// IncGroupStreamSend counts one data message sent by StreamGroupMessages, not the sentinel.
+	// Both PingServers share the counter.
 	IncGroupStreamSend()
 	// LocalPK returns the visor's own public key. Used by route-calc
 	// gRPC handlers that default the src PK to the local visor.
 	LocalPK() cipher.PubKey
-	// FetchAllTransportEntries pulls every transport entry from TPD via
-	// the visor's existing discovery client. The route-calc gRPC
-	// handler builds the BFS graph from this slice.
+	// FetchAllTransportEntries returns every TPD entry, for the route-calc graph.
 	FetchAllTransportEntries(ctx context.Context) ([]*transport.Entry, error)
-	// GetTransportLatencyByRemotePK returns the smoothed avg RTT (ms)
-	// for the local managed transport to remotePK, or 0 if no such
-	// transport exists or its latency is not yet sampled. Powers the
-	// ping-tree UseTransportLatency fast-path at level-1.
+	// GetTransportLatencyByRemotePK returns smoothed RTT in ms of the local transport to
+	// remotePK, or 0 if there is none or no sample.
 	GetTransportLatencyByRemotePK(remotePK cipher.PubKey) float64
-	// RouteGroupMuxInfo returns the per-mux-leg counters for every active
-	// route group tagged with appName — the same data the unary
-	// RouteGroupMuxInfo net/rpc call returns, projected into the
-	// rpcgrpc-local mirror so this package stays free of pkg/visor
-	// imports. Powers StreamRouteGroupMuxInfo (the smooth server-stream
-	// backing 'cli proxy mux plot'). Returns an empty slice (not an
-	// error) when the app has no route group yet.
+	// RouteGroupMuxInfo returns per-leg counters of appName's route groups, or an empty slice
+	// when there is none.
 	RouteGroupMuxInfo(appName string) ([]RouteGroupMuxInfoData, error)
 }
 
-// RouteGroupMuxInfoData mirrors visor.MuxRouteGroupInfo at the rpcgrpc
-// boundary so VisorAPI doesn't pull pkg/visor into rpcgrpc's import
-// graph. The adapter at the visor's init transcribes the visor type
-// into this one.
+// RouteGroupMuxInfoData mirrors visor.MuxRouteGroupInfo so rpcgrpc need not import visor.
 type RouteGroupMuxInfoData struct {
 	MuxEnabled  bool
 	SACKEnabled bool
@@ -152,11 +112,7 @@ type RouteGroupMuxLegData struct {
 	Standby     bool
 }
 
-// GroupMessageData mirrors visor.GroupMessage one-for-one but lives in
-// rpcgrpc so VisorAPI.SubscribeGroupMessages doesn't pull pkg/visor
-// into rpcgrpc's import graph. The adapter at the visor's init wires
-// a tiny converter goroutine between the inbox's
-// chan visor.GroupMessage and this chan GroupMessageData.
+// GroupMessageData mirrors visor.GroupMessage so rpcgrpc need not import visor.
 type GroupMessageData struct {
 	TimestampNs int64
 	GroupID     string
@@ -173,21 +129,13 @@ type PingConf struct {
 	TransportID string         // Optional: use specific transport (skips route calculation)
 	ForwardHops []RouteHopInfo // Optional: explicit forward route (skips route calculation)
 	ReverseHops []RouteHopInfo // Optional: explicit reverse route (skips route calculation)
-	// RouteIndex selects among N parallel routes to the same peer.
-	// Zero = primary / single-route (legacy behavior). Mirrors
-	// visor.PingConfig.RouteIndex; the adapter passes it through.
+	// RouteIndex selects among parallel routes to a peer, 0 being primary.
 	RouteIndex int
-	// MinHops is the per-call route-finder min-hops constraint.
-	// Mirrors visor.PingConfig.MinHops; adapter passes it through.
-	// 0 = inherit visor-global routing.min_hops.
+	// MinHops is the per-call route-finder minimum. 0 inherits routing.min_hops.
 	MinHops int
-	// SetupTimeoutNs is the dial-setup ceiling in nanoseconds.
-	// Mirrors visor.PingConfig.SetupTimeout; adapter converts to
-	// time.Duration. 0 falls back to DialPing's 30s default.
+	// SetupTimeoutNs caps dial setup in ns. 0 means DialPing's 30s default.
 	SetupTimeoutNs int64
-	// Timeout bounds a single PingOnce round-trip. Mirrors
-	// visor.PingConfig.Timeout; 0 = the visor-side 10s default. The
-	// mux-bw probe loop sets it to the remaining measurement window.
+	// Timeout bounds one PingOnce round-trip. 0 means the visor's 10s default.
 	Timeout time.Duration
 }
 
@@ -755,25 +703,8 @@ func (s *PingServer) GetSystemStats(ctx context.Context, req *SystemStatsRequest
 	return stats, nil
 }
 
-// StreamAppLogs subscribes to the visor's master logger and forwards
-// matching entries to the gRPC client. Used by 'proxy start --verbose'
-// and 'dmsg curl --verbose'.
-//
-// Filtering: AppName matches by _module exact equality OR app/app_name
-// field. Modules matches by _module prefix. The two are OR-merged; at
-// least one must be specified (AppName="*" enables wildcard mode for
-// diagnostics).
-//
-// The visor's router/mux/setup layers attach app_name=<n> to rg-scoped
-// entries (see router.Config.AppLookup), so AppName filtering scopes
-// to one app's session — including layered events that happen on
-// behalf of the app, not just app stdout.
-//
-// IncludeRouter is retained on the wire for forward compatibility but
-// is currently ignored — Modules is the explicit replacement.
-//
-// The subscription's per-stream buffer is bounded; bursts beyond it
-// are dropped and counted (cancel returns the count).
+// StreamAppLogs streams logs matching AppName ("*" for all) or a Modules prefix.
+// IncludeRouter is ignored, and bursts past the buffer are dropped and counted.
 func (s *PingServer) StreamAppLogs(req *AppLogStreamRequest, stream PingService_StreamAppLogsServer) error {
 	if req.AppName == "" && len(req.Modules) == 0 {
 		return fmt.Errorf("app_name or modules required")
@@ -806,11 +737,7 @@ func (s *PingServer) StreamAppLogs(req *AppLogStreamRequest, stream PingService_
 	s.log.Debugf("gRPC StreamAppLogs: subscribed app=%s include_router=%v min_level=%s",
 		req.AppName, req.IncludeRouter, level)
 
-	// Sentinel: tell the client the subscription is live so it can
-	// race-safely trigger downstream RPCs whose log output we want
-	// to capture. Sent BEFORE entering the dispatch loop so any
-	// activity from the moment the client sees this entry forward
-	// is guaranteed to reach the broadcaster.
+	// Sentinel sent before dispatch, so the client can safely start RPCs it wants logs from.
 	if err := stream.Send(&AppLogEntry{
 		TimestampNs: time.Now().UnixNano(),
 		Subscribed:  true,
@@ -833,9 +760,8 @@ func (s *PingServer) StreamAppLogs(req *AppLogStreamRequest, stream PingService_
 	}
 }
 
-// toAppLogEntry converts a logging.Entry to the wire AppLogEntry. The
-// _module field, when present, is hoisted into Module; remaining
-// fields land in Fields as strings (best-effort fmt.Sprint).
+// toAppLogEntry converts a log entry to wire form, with _module as Module and other fields
+// as strings.
 func toAppLogEntry(e *logging.Entry) *AppLogEntry {
 	module := ""
 	fields := make(map[string]string, len(e.Data))
@@ -857,18 +783,8 @@ func toAppLogEntry(e *logging.Entry) *AppLogEntry {
 	}
 }
 
-// StreamCalcRoutes runs a route-finder BFS server-side and streams each
-// valid path back to the caller as it's discovered. The streaming wire
-// shape lets callers consume routes incrementally — neither side has to
-// hold every result in memory at once, which matters for unbounded
-// requests on dense graphs.
-//
-// Source PK defaults to this visor's own. Max-hops defaults to a safe
-// 5 if zero. count == 0 means "until exhausted"; the server will keep
-// emitting until no more routes exist or the client disconnects.
-//
-// The route-finder package's StreamRoutes drives the search; the loop
-// here is just transport-graph fetch + protocol marshaling.
+// StreamCalcRoutes streams each path of a server-side BFS as found. Source defaults to this
+// visor, max hops to 5, and count 0 is until exhausted.
 func (s *PingServer) StreamCalcRoutes(req *CalcRoutesRequest, stream PingService_StreamCalcRoutesServer) error {
 	var dstPK cipher.PubKey
 	if err := dstPK.Set(req.DstPk); err != nil {
@@ -887,10 +803,7 @@ func (s *PingServer) StreamCalcRoutes(req *CalcRoutesRequest, stream PingService
 	}
 	minHops := max(int(req.MinHops), 0)
 
-	// Fetch the transport graph. Only TPD is wired here — DHT-source
-	// support can land separately if the offline-DHT path is needed
-	// from the gRPC side. The CLI's local-fallback path still has it
-	// for visor-less use.
+	// Only TPD is wired here. The DHT source is only in the CLI's local fallback.
 	entries, err := s.visor.FetchAllTransportEntries(stream.Context())
 	if err != nil {
 		return fmt.Errorf("fetch transports: %w", err)
@@ -929,19 +842,15 @@ func (s *PingServer) StreamCalcRoutes(req *CalcRoutesRequest, stream PingService
 		}
 		return true
 	})
-	// ErrRouteNotFound is informational: the search ran clean to
-	// completion without finding any matching path. Translate it to
-	// nil here when at least one route was sent (hop-length retries
-	// can hit ErrRouteNotFound after emitting valid paths).
+	// ErrRouteNotFound after routes were sent is not a failure.
 	if streamErr != nil && (sent == 0 || streamErr != routeFinder.ErrRouteNotFound) {
 		return streamErr
 	}
 	return nil
 }
 
-// calcMemStore is a tiny in-process store.Store impl for the route-finder
-// package. It only needs to answer GetTransportsByEdge during graph
-// construction — every other method is a stub.
+// calcMemStore is an in-memory store.Store for the route finder. Only GetTransportsByEdge
+// works and the rest are stubs.
 type calcMemStore struct {
 	byEdge map[cipher.PubKey][]*transport.Entry
 }
@@ -1109,50 +1018,8 @@ func (s *PingServer) StreamRemoteSystemStats(req *RemoteSystemStatsRequest, stre
 	}
 }
 
-// StreamGroupMessages opens a long-lived subscription to the visor's
-// group inbox. The server registers with the inbox via the VisorAPI
-// adapter, then forwards every delivered message to the client over
-// the gRPC stream. Stream lifetime is the subscription lifetime — no
-// per-conn deadline applies (the deadline-driven 5-minute reconnect
-// pattern is exactly what this RPC was added to escape).
-//
-// Sequence:
-//  1. Register the subscription on the inbox (bounded buffer). This
-//     happens BEFORE the backlog snapshot — any message arriving
-//     during the snapshot read is captured by the live channel and
-//     deduped against the backlog by the replayed set.
-//  2. Send a Subscribed sentinel so the client can confirm the stream
-//     is live before downstream actions (mirrors the AppLogStream
-//     pattern; lets the CLI gate Ctrl+C handler installation, etc.).
-//  3. If req.SinceTimestampNs > 0, drain inbox-buffered messages with
-//     TS > since via SnapshotGroupMessagesAfterNs. Each replayed
-//     message is remembered so the same message arriving on the
-//     live channel (the subscribe/snapshot race window) is suppressed.
-//     Bounded by the inbox ring size (groupInboxCap) — a client
-//     disconnected longer than the ring turnover gets only the tail.
-//  4. Loop: select on stream.Context().Done() or the subscription
-//     channel; forward each message the replay did not already send.
-//
-// Filter: req.GroupId, when set, scopes the stream to one group. Empty
-// matches every group the visor is in.
-// mergeGroupBacklog interleaves the durable history snapshot with the
-// in-memory inbox snapshot in TimestampNs order, dropping the
-// duplicates that result from the inbox-and-history both observing
-// the same delivery. Output is chronological (oldest first) so the
-// streaming handler emits each message exactly once.
-//
-// Dedup key: (GroupID, TimestampNs, SenderPK). The deliver path
-// writes one history record + one inbox entry per Message, both
-// carrying the same triple — exact-match dedup is sufficient. Body
-// is not part of the key because (a) it's expensive to compare on a
-// hot path and (b) two messages with the same triple but different
-// bodies would already be a corruption signal worth surfacing
-// upstream rather than silently merging.
-//
-// Pre-condition: each input is itself in TimestampNs ascending order.
-// The history walker (BoltStore.ListGroupSince) walks the bbolt
-// cursor forward from a tsKey-based Seek; the inbox snapshot iterates
-// the ring forward. Both satisfy the pre-condition by construction.
+// mergeGroupBacklog merges history and inbox, each ascending by TimestampNs, into one
+// ascending list deduped on (GroupID, TimestampNs, SenderPK).
 func mergeGroupBacklog(history, inbox []GroupMessageData) []GroupMessageData {
 	if len(history) == 0 {
 		return inbox
@@ -1205,17 +1072,7 @@ func (s *PingServer) StreamGroupMessages(req *GroupMessagesRequest, stream PingS
 	if ch == nil {
 		return fmt.Errorf("group inbox not available on this visor")
 	}
-	// On tear-down, log the subscriber's final dropCount at WARN if
-	// non-zero. Pre-fix this number was silently discarded, leaving a
-	// gap where an operator watching subscriber_alive=true could
-	// reasonably believe the receive path was healthy while the CLI
-	// listener was actually missing messages dropped between
-	// inbox.deliver and the gRPC stream's bounded channel. Inbox-
-	// wide rolling total is also surfaced live via GroupInfo
-	// .SubDropCount (#groupInbox.SubDropCount); the per-subscriber
-	// number from cancel() is the just-departing stream's
-	// contribution, useful for correlating a specific reconnect's
-	// shape with the rolling visor-wide total.
+	// Warn on this stream's drop count, or a listener missing messages looks healthy.
 	defer func() {
 		dropped := cancel()
 		if dropped > 0 {
@@ -1226,10 +1083,7 @@ func (s *PingServer) StreamGroupMessages(req *GroupMessagesRequest, stream PingS
 
 	s.log.Debugf("gRPC StreamGroupMessages: subscribed group_id=%q since_ns=%d", req.GroupId, req.SinceTimestampNs)
 
-	// Sentinel: tell the client the subscription is live so it can
-	// safely drop fallback paths / install signal handlers / etc.
-	// before the first real message arrives. Sent BEFORE entering
-	// the dispatch loop.
+	// Sentinel sent before dispatch, so the client knows the subscription is live.
 	if err := stream.Send(&GroupMessageEvent{
 		TimestampNs: time.Now().UnixNano(),
 		Subscribed:  true,
@@ -1237,48 +1091,22 @@ func (s *PingServer) StreamGroupMessages(req *GroupMessagesRequest, stream PingS
 		return err
 	}
 
-	// replayed holds what the backlog sent, so a message that landed in
-	// the subscribe-but-not-yet-read window goes out once. Live messages
-	// are not filtered by timestamp: TS is the sender's clock, and one
-	// that lags would have its messages dropped behind other senders'.
+	// replayed dedups backlog against live. Do not filter live by timestamp, since TS is the
+	// sender's clock and a lagging one would lose messages.
 	replayed := make(map[backlogKey]struct{})
 
 	// Backlog replay. Skips when client didn't pass a since (fresh
 	// listen — current behavior, only live messages).
 	if req.SinceTimestampNs > 0 {
-		// Two-source backlog:
-		//   inbox    — in-memory ring (~256 messages, every group),
-		//              bounded by groupInboxCap; long disconnects roll past.
-		//   history  — durable bbolt sink (per-group buckets), on unless
-		//              GroupHistoryDB is "off". nil/empty
-		//              when persistence is off.
-		//
-		// Strategy: query both, merge by TimestampNs, skip what is not
-		// after since. The inbox is a strict superset of "messages
-		// landed since this visor's startup"; history is a strict
-		// superset of "messages landed since persistence began".
-		// In steady state every inbox entry is also in history (same
-		// deliver path writes both), so the merge mostly de-dupes. The gain is correctness on
-		// disconnect gaps longer than the inbox ring — without
-		// history, those messages were silently lost from the
-		// replay even though they survived on disk.
-		//
-		// History is queried only when the request scopes to a single
-		// group (req.GroupId set). The history store is per-group; a
-		// "stream every group" request fans across an unbounded set,
-		// which would defeat the bounded-cost intent of the inbox
-		// fallback. Streaming-every-group is the same case
-		// pre-this-PR — inbox only — and that's the right default
-		// without operator opt-in to broader replay.
+		// Merge the bounded inbox ring with on-disk history, which covers longer gaps. History is
+		// read only for a single group, to keep the cost bounded.
 		var history []GroupMessageData
 		if req.GroupId != "" {
 			history = s.visor.SnapshotGroupHistoryAfterNs(req.GroupId, req.SinceTimestampNs)
 		}
 		backlog := s.visor.SnapshotGroupMessagesAfterNs(req.SinceTimestampNs)
 		merged := mergeGroupBacklog(history, backlog)
-		// Diagnostic log: tell history-hit, inbox-hit, and merged
-		// counts apart so operators can confirm the history fallback
-		// actually fired when the gap was long.
+		// Log each source's count so operators can see whether history fired.
 		s.log.Debugf("gRPC StreamGroupMessages: replay since_ns=%d group=%q inbox=%d history=%d merged=%d",
 			req.SinceTimestampNs, req.GroupId, len(backlog), len(history), len(merged))
 		for _, m := range merged {
@@ -1309,9 +1137,7 @@ func (s *PingServer) StreamGroupMessages(req *GroupMessagesRequest, stream PingS
 			if !ok {
 				return nil
 			}
-			// Server-side filter by group_id. The inbox fans every
-			// message to every subscriber; filtering here avoids
-			// per-stream filtering layers in the inbox itself.
+			// Filter by group here, since the inbox sends every message to every subscriber.
 			if req.GroupId != "" && m.GroupID != req.GroupId {
 				continue
 			}

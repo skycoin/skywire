@@ -3,15 +3,8 @@
 // Package visor pkg/visor/hypervisor_handlers_wallet_pages.go c3-vis-core
 package visor
 
-// The built-in wallet at wallet/pages/: skycoin's own server rendered wallet
-// (github.com/skycoin/skycoin/src/ui2) in its browser wallet mode, with no
-// skycoin-web process. Its wallets stay in the browser's localStorage in the
-// Angular wallet's format, so a wallet made at #/wallet opens here too. Keys
-// are derived and transactions signed in the page by the same TinyGo cipher
-// the Angular wallet loads (static/bw.js in that package). The server renders
-// balances, addresses, transactions and outputs from the public addresses the
-// page posts, and reads the node through the dmsg proxy the Angular wallet
-// uses. See docs/design/gui-app-serving-modes.md.
+// skycoin's server rendered wallet at wallet/pages/. Keys and signing stay in the page,
+// and the server only sees addresses. See docs/design/gui-app-serving-modes.md.
 
 import (
 	"errors"
@@ -69,9 +62,8 @@ func (hv *Hypervisor) walletPagesNode(r *http.Request) string {
 	return walletNodeConfigured(chosen, walletNodesConfigured(apps))
 }
 
-// walletNodesConfigured are the nodes the operator configured: the
-// deployment's default node, first, and each skycoin-daemon app of the visor
-// at http://127.0.0.1:<port>, as the Angular wallet tab's "use local" sets it.
+// walletNodesConfigured returns the deployment's default node first, then each
+// skycoin-daemon app of the visor.
 func walletNodesConfigured(apps []spec.AppConfig) []string {
 	nodes := []string{walletNodeDefault()}
 	for _, a := range apps {
@@ -97,9 +89,8 @@ func walletDaemonPort(args []string) int {
 	return 6420
 }
 
-// walletNodeConfigured is the entry of nodes that chosen names by scheme and
-// host, or nodes[0] when none does. The answer is always an entry of nodes, so
-// a request never names the host the hypervisor fetches from.
+// walletNodeConfigured returns the node matching chosen, or nodes[0]. It only returns
+// entries of nodes, so a request cannot choose the host fetched from.
 func walletNodeConfigured(chosen string, nodes []string) string {
 	want, ok := walletNodeKey(chosen)
 	for _, n := range nodes {
@@ -131,15 +122,12 @@ func walletNodeKey(node string) (string, bool) {
 	return strings.ToLower(u.Scheme) + "://" + host, true
 }
 
-// walletPagesWrites are the only writes the pages take. They carry public
-// data: the addresses and labels of browser wallets, and transactions the
-// page built or signed. The node's own wallet routes, which take seeds and
-// passwords, are refused.
+// walletPagesWrites are the only writes the pages take, all with public data. The node's
+// wallet routes, which take seeds and passwords, are refused.
 var walletPagesWrites = map[string]bool{"/hw/list": true, "/tx/review": true, "/tx/broadcast": true}
 
-// walletPagesHandler is the pages and what they load relative to the mount:
-// the node API at api/ and the cipher at assets/scripts/. ui2 serves its own
-// static files and favicon.
+// walletPagesHandler serves the pages, the node API at api/ and the cipher at
+// assets/scripts/.
 func walletPagesHandler(fetch walletNodeFetch, csrf http.Handler) http.Handler {
 	node := walletPagesNodeAPI(fetch)
 	pages := skycoinui2.Handler(walletPagesNodeClient{api.HandlerClient(node, "localhost")}, skycoinui2.Options{})
@@ -211,10 +199,8 @@ func walletPagesNodeAPI(fetch walletNodeFetch) http.Handler {
 	})
 }
 
-// walletPagesNodeClient is the node as the pages see it: one without the
-// wallet API, so every page is the browser wallet one. An unreachable node
-// reads as one with no peers, which keeps the browser wallets listed; their
-// balances then show the node's error.
+// walletPagesNodeClient is a node without the wallet API, so pages use the browser
+// wallet. An unreachable node reads as peerless, keeping wallets listed.
 type walletPagesNodeClient struct {
 	*api.Client
 }

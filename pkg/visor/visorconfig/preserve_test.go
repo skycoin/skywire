@@ -55,14 +55,8 @@ func dig(t *testing.T, tree map[string]any, keys ...string) map[string]any {
 	return tree
 }
 
-// TestFlushPreservesUnknownKeys is the regression test for the data
-// loss this file exists to fix: a config key the running binary has no
-// field for must survive a load → modify → flush cycle, at the top
-// level and at every level of nesting the visor rewrites.
-//
-// The nesting mirrors the real incident — hypervisor.wasm_serve.exec_wasm
-// was added by a newer build, and one restart on an older binary erased
-// it from disk. Here `future_setting` stands in for any such key.
+// TestFlushPreservesUnknownKeys checks that unknown keys, at every nesting level, survive a
+// load, modify and flush cycle.
 func TestFlushPreservesUnknownKeys(t *testing.T) {
 	path := writeConf(t, `{
 	"version": "v1.3.29",
@@ -115,9 +109,8 @@ func TestFlushPreservesUnknownKeys(t *testing.T) {
 	}
 }
 
-// TestFlushDoesNotResurrectClearedKnownFields: preserving unknown keys
-// must not make KNOWN keys sticky. Clearing a field the struct models
-// still clears it on disk.
+// TestFlushDoesNotResurrectClearedKnownFields checks that clearing a modeled field still
+// clears it on disk.
 func TestFlushDoesNotResurrectClearedKnownFields(t *testing.T) {
 	path := writeConf(t, `{
 	"version": "v1.3.29",
@@ -139,10 +132,8 @@ func TestFlushDoesNotResurrectClearedKnownFields(t *testing.T) {
 	}
 }
 
-// TestFlushDoesNotResurrectRetiredKeys: the legacy "dmsgpty" key is
-// consumed by a rename migration (config_compat.go). Preserving
-// unknown keys must not defeat that migration by writing the retired
-// key back alongside its canonical replacement.
+// TestFlushDoesNotResurrectRetiredKeys checks that the legacy "dmsgpty" key is not written
+// back beside its replacement.
 func TestFlushDoesNotResurrectRetiredKeys(t *testing.T) {
 	path := writeConf(t, `{
 	"version": "v1.3.29",
@@ -169,9 +160,8 @@ func TestFlushDoesNotResurrectRetiredKeys(t *testing.T) {
 	}
 }
 
-// TestFlushUnchangedWithoutUnknownKeys: a config fully modeled by this
-// binary must flush to exactly the bytes json.MarshalIndent produces,
-// so the merge changes nothing for the overwhelmingly common case.
+// TestFlushUnchangedWithoutUnknownKeys checks that a fully modeled config flushes to exactly
+// json.MarshalIndent's bytes.
 func TestFlushUnchangedWithoutUnknownKeys(t *testing.T) {
 	path := writeConf(t, `{"version": "v1.3.29", "cli_addr": "localhost:3435"}`)
 
@@ -196,9 +186,8 @@ func TestFlushUnchangedWithoutUnknownKeys(t *testing.T) {
 	}
 }
 
-// TestFlushPreservesUnknownKeysInsideArrays: unknown keys inside array
-// elements re-attach by index while the array keeps its length, and are
-// dropped rather than misplaced when it does not.
+// TestFlushPreservesUnknownKeysInsideArrays checks that array keys re-attach by index, and
+// are dropped when the array changes length.
 func TestFlushPreservesUnknownKeysInsideArrays(t *testing.T) {
 	const body = `{
 	"version": "v1.3.29",
@@ -243,9 +232,7 @@ func TestFlushPreservesUnknownKeysInsideArrays(t *testing.T) {
 	}
 }
 
-// TestFlushWithNoPriorFile: a config synthesized in memory (config gen,
-// STDIN) has no residue and must still write cleanly to a path that
-// does not exist yet.
+// TestFlushWithNoPriorFile checks that an in-memory config writes cleanly to a new path.
 func TestFlushWithNoPriorFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "new-config.json")
 	_, sk := cipher.GenerateKeyPair()
@@ -264,11 +251,7 @@ func TestFlushWithNoPriorFile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stat: %v", err)
 	}
-	// Windows has no POSIX mode bits: Go synthesizes them from the read-only
-	// attribute, so Perm() reports 0666 (or 0444) whatever mode WriteFile was
-	// given, and 0640 can never hold. The rest of this test — that a config
-	// flushes and loads back when no prior file exists — is meaningful on every
-	// platform, so only the permission assertion is skipped.
+	// Windows has no POSIX mode bits, so skip only the permission check there.
 	if runtime.GOOS == "windows" {
 		return
 	}
@@ -287,11 +270,8 @@ func TestCaptureUnknownOnInvalidJSON(t *testing.T) {
 	}
 }
 
-// TestFlushPreservesUnknownKeysAfterCommonSwap: `skywire cli config
-// update` re-points the config at a fresh Common before flushing (see
-// initUpdate in cmd/skywire-cli/commands/config/update.go), so the
-// preserved keys cannot be carried on the loaded struct — they have to
-// come from the file being overwritten. Pins that.
+// TestFlushPreservesUnknownKeysAfterCommonSwap checks a fresh Common, as `config update`
+// uses, so keys must come from the file being overwritten.
 func TestFlushPreservesUnknownKeysAfterCommonSwap(t *testing.T) {
 	path := writeConf(t, `{
 	"version": "v1.3.29",
@@ -322,9 +302,8 @@ func TestFlushPreservesUnknownKeysAfterCommonSwap(t *testing.T) {
 	}
 }
 
-// TestFlushDropsRetiredRSNOracleSwitch: the RSN-oracle 2-hop route path is
-// always on, so an older config's routing.enable_rsn_oracle_routes switches
-// nothing and is not written back, while the rest of the block is.
+// TestFlushDropsRetiredRSNOracleSwitch checks that routing.enable_rsn_oracle_routes is not
+// written back while the rest of the block is.
 func TestFlushDropsRetiredRSNOracleSwitch(t *testing.T) {
 	path := writeConf(t, `{
 	"version": "v1.3.29",

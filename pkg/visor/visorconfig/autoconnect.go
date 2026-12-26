@@ -10,13 +10,11 @@ import (
 // autoconnect keeps between two sites when SiteLinks is unset.
 const DefaultAutoconnectSiteLinks = 2
 
-// Autoconnect limits the transports public autoconnect dials. Each limit
-// counts only the automatic transports this visor dialed itself, and
-// reaching one stops new dials without closing any transport.
+// Autoconnect limits public autoconnect. Each limit counts only automatic transports this
+// visor dialed, and reaching one stops new dials without closing any.
 type Autoconnect struct {
-	// SiteLinks is how many transports of SiteTypes autoconnect keeps between
-	// two sites. A site is the visors behind one public IP that share a LAN
-	// subnet. Unset means DefaultAutoconnectSiteLinks; 0 turns the limit off.
+	// SiteLinks is the transports of SiteTypes kept between two sites (visors behind one public
+	// IP and LAN subnet). Unset is DefaultAutoconnectSiteLinks, 0 disables.
 	SiteLinks *int `json:"site_links,omitempty"`
 	// SiteTypes are the transport types SiteLinks applies to; empty means sudph.
 	SiteTypes []string `json:"site_types,omitempty"`

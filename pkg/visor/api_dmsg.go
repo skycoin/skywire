@@ -198,12 +198,8 @@ func (v *Visor) GetRemoteDmsgServers(pk cipher.PubKey) ([]cipher.PubKey, error) 
 	return entry.Client.DelegatedServers, nil
 }
 
-// DmsgPing implements API. Measures round-trip time over dmsg connection.
-//
-// Mutex scope: same pattern as the skynet-side Ping — hold
-// dmsgPing.mu only for the map lookup, release before wire I/O.
-// Lets concurrent DmsgPing calls on different PKs proceed in
-// parallel instead of serializing through one global lock.
+// DmsgPing implements API, measuring dmsg round-trip time. dmsgPing.mu is held only for the
+// map lookup, so pings to different PKs run in parallel.
 func (v *Visor) DmsgPing(conf visorapi.PingConfig) ([]time.Duration, error) {
 	v.dmsgPing.mu.Lock()
 	pingEntry, ok := v.dmsgPing.conns[conf.PK]
@@ -238,9 +234,7 @@ func (v *Visor) DmsgPingViaServer(conf visorapi.PingConfig, serverPK cipher.PubK
 	return latencies, nil
 }
 
-// DmsgPingOnce implements API. Performs a single ping over dmsg connection.
-//
-// See DmsgPing for mutex-scoping rationale.
+// DmsgPingOnce implements API with a single dmsg ping, locking as DmsgPing does.
 func (v *Visor) DmsgPingOnce(conf visorapi.PingConfig) (time.Duration, error) {
 	v.dmsgPing.mu.Lock()
 	pingEntry, ok := v.dmsgPing.conns[conf.PK]
@@ -300,11 +294,8 @@ func (v *Visor) DmsgPingOnce(conf visorapi.PingConfig) (time.Duration, error) {
 	return time.Since(start), nil
 }
 
-// DmsgPingOnceWithEcho performs a single dmsg ping with optional full echo.
-// Returns bytes sent, bytes received, latency, and error.
-// If echoFull is true, server echoes full payload (for bandwidth testing).
-//
-// See DmsgPing for mutex-scoping rationale.
+// DmsgPingOnceWithEcho does one dmsg ping, with echoFull echoing the whole payload for
+// bandwidth tests.
 func (v *Visor) DmsgPingOnceWithEcho(conf visorapi.PingConfig, echoFull bool) (bytesSent, bytesReceived uint64, latency time.Duration, err error) {
 	v.dmsgPing.mu.Lock()
 	dmsgEntry, ok := v.dmsgPing.conns[conf.PK]
@@ -532,14 +523,8 @@ func (v *Visor) DMSGServers() ([]visorapi.DMSGServerInfo, error) {
 		return []visorapi.DMSGServerInfo{}, nil
 	}
 
-	// Map each server PK to the carrier/protocol of its live session, so the UI
-	// can show HOW the visor reached each server (tcp/ws/wt/quic), not just that
-	// it did — the same data `cli dmsg sessions` reports.
-	//
-	// The open-stream count of each session comes along for the ride: it is the
-	// number reapExcessIdleSessions decides on, and without it an operator
-	// holding more sessions than dmsg.sessions_count cannot tell a session
-	// legitimately carrying streams from an idle one the reaper failed to close.
+	// Record each session's carrier and open stream count, which tells a busy session from an
+	// idle one the reaper missed.
 	carrier := make(map[cipher.PubKey]string)
 	protocol := make(map[cipher.PubKey]string)
 	streams := make(map[cipher.PubKey]int)
@@ -590,13 +575,8 @@ func (v *Visor) DMSGServers() ([]visorapi.DMSGServerInfo, error) {
 	return servers, nil
 }
 
-// DmsgConnectAll enumerates every dmsg server in discovery and ensures the
-// visor's dmsg client has an active session to each one. This is a one-shot
-// action intended for RSN / TPS visors that need to reach arbitrary
-// destinations without relying on phase-3 new-session dials during route
-// setup. It does not mutate the visor's configured sessions_count — for
-// persistent behavior use SetDmsgSessionsCount with 0 (connect to all)
-// or edit sessions_count in the visor config.
+// DmsgConnectAll opens a session to every dmsg server once, for RSN and TPS visors. It does
+// not change sessions_count.
 func (v *Visor) DmsgConnectAll() (*visorapi.DmsgConnectAllResult, error) {
 	if err := v.mustWaitDmsgReady(); err != nil {
 		return nil, err
@@ -622,17 +602,8 @@ func (v *Visor) DmsgConnectAll() (*visorapi.DmsgConnectAllResult, error) {
 	return out, nil
 }
 
-// SetDmsgSessionsCount updates the visor's dmsg.sessions_count setting
-// (written to skywire-config.json so it survives restart — but not a config
-// regen, which rebuilds the json from /etc/skywire.conf; set MINDMSGSESS
-// there to make it durable on an autoconfig-managed host) and
-// immediately attempts to maximize current session count if the new value
-// is higher or zero (zero = connect to all available servers).
-//
-// Note: the live dmsg.Client's MinSessions is not currently mutable at
-// runtime — the change takes full effect on next visor restart. The
-// DmsgConnectAll one-shot is invoked inline so the visor reaches the
-// desired connectivity immediately in addition to persisting the change.
+// SetDmsgSessionsCount saves dmsg.sessions_count (0 means all) and connects now. MinSessions
+// changes only at restart, and a config regen needs MINDMSGSESS.
 func (v *Visor) SetDmsgSessionsCount(count int) (*visorapi.DmsgConnectAllResult, error) {
 	if count < 0 {
 		return nil, errors.New("sessions_count must be >= 0")
@@ -651,13 +622,8 @@ func (v *Visor) SetDmsgSessionsCount(count int) (*visorapi.DmsgConnectAllResult,
 	return v.DmsgConnectAll()
 }
 
-// DmsgSessions enumerates all dmsg clients running inside the visor and
-// returns the server PKs each one has an active session with. Covers the
-// main visor dmsg client, the embedded route setup node's dmsg client
-// (if configured), and the embedded transport setup node's dmsg client
-// (if configured). Each of these runs under a DIFFERENT identity/key and
-// maintains its OWN session set, so checking `visor info` alone does not
-// tell you whether the RSN or TPS is actually reaching the network.
+// DmsgSessions lists the server sessions of the main, RSN and TPS dmsg clients, which have
+// separate identities and sessions.
 func (v *Visor) DmsgSessions() (*visorapi.DmsgClientSessions, error) {
 	out := &visorapi.DmsgClientSessions{}
 
@@ -702,11 +668,8 @@ func (v *Visor) DmsgSessions() (*visorapi.DmsgClientSessions, error) {
 	return out, nil
 }
 
-// DmsgConverge optionally sets the main dmsg client's ordered carrier
-// preference (empty = leave as-is) and runs one carrier-convergence pass,
-// re-dialing each server session onto the most-preferred carrier it currently
-// advertises. Returns the effective preference, how many sessions converged,
-// and the resulting per-session carriers.
+// DmsgConverge optionally sets the carrier preference, then re-dials each session onto the
+// most preferred carrier it advertises.
 func (v *Visor) DmsgConverge(carriers []string) (*visorapi.DmsgConvergeResult, error) {
 	if v.dmsgC == nil {
 		return nil, errors.New("dmsg client not available")
@@ -723,10 +686,8 @@ func (v *Visor) DmsgConverge(carriers []string) (*visorapi.DmsgConvergeResult, e
 	}, nil
 }
 
-// dmsgClientServerSessions returns the dmsg servers the given client currently
-// has an active session with, both as bare PKs (Servers, kept for existing
-// consumers) and enriched with the protocol each was reached over (Sessions).
-// Both slices are sorted by server PK for stable output.
+// dmsgClientServerSessions returns the client's servers as PKs and with protocol, both
+// sorted by PK.
 func dmsgClientServerSessions(c *dmsg.Client) ([]cipher.PubKey, []visorapi.DmsgServerSession) {
 	all := c.AllSessions()
 	sessions := make([]visorapi.DmsgServerSession, 0, len(all))
@@ -749,9 +710,7 @@ func dmsgClientServerSessions(c *dmsg.Client) ([]cipher.PubKey, []visorapi.DmsgS
 	return pks, sessions
 }
 
-// DmsgProbe checks whether a remote PK is reachable on a given dmsg port
-// by performing a DialStream + immediate Close. The noise handshake completing
-// confirms end-to-end reachability. Returns true if reachable.
+// DmsgProbe reports whether pk:port is reachable over dmsg by dialing and closing a stream.
 func (v *Visor) DmsgProbe(pk cipher.PubKey, port uint16) (bool, error) {
 	if err := v.mustWaitDmsgReady(); err != nil {
 		return false, err
@@ -761,10 +720,8 @@ func (v *Visor) DmsgProbe(pk cipher.PubKey, port uint16) (bool, error) {
 	return v.dmsgC.Probe(ctx, pk, port), nil
 }
 
-// DmsgProbeReason is DmsgProbe with the failure reason kept. Unreachable is
-// a result, not an RPC error, so the reason comes back as a string and the
-// error return stays reserved for the RPC itself — callers that only want
-// the boolean keep using DmsgProbe. reason is "" when reachable.
+// DmsgProbeReason is DmsgProbe that also returns why it failed. err is only for the RPC, and
+// reason is "" when reachable.
 func (v *Visor) DmsgProbeReason(pk cipher.PubKey, port uint16) (reachable bool, reason string, err error) {
 	if err := v.mustWaitDmsgReady(); err != nil {
 		return false, "", err
@@ -777,9 +734,7 @@ func (v *Visor) DmsgProbeReason(pk cipher.PubKey, port uint16) (reachable bool, 
 	return true, "", nil
 }
 
-// DmsgProbeViaServer probes dmsg reachability of pk:port forced through a
-// specific dmsg server (serverPK), for per-server reachability diagnosis.
-// Returns true if reachable via that server.
+// DmsgProbeViaServer probes pk:port forced through the dmsg server serverPK.
 func (v *Visor) DmsgProbeViaServer(pk cipher.PubKey, port uint16, serverPK cipher.PubKey) (bool, error) {
 	if err := v.mustWaitDmsgReady(); err != nil {
 		return false, err
@@ -789,10 +744,7 @@ func (v *Visor) DmsgProbeViaServer(pk cipher.PubKey, port uint16, serverPK ciphe
 	return v.dmsgC.ProbeViaServer(ctx, pk, port, serverPK), nil
 }
 
-// SkynetProbe probes reachability of pk:port over skynet (skywire's routed
-// p2p transports) by dialing a route to the destination and closing it.
-// A completed dial (route setup + connection) means reachable. Returns
-// true if reachable.
+// SkynetProbe reports whether a route to pk:port over skynet can be dialed.
 func (v *Visor) SkynetProbe(pk cipher.PubKey, port uint16) (bool, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -810,10 +762,7 @@ func (v *Visor) DmsgHTTP(req visorapi.DmsgHTTPRequest) (*visorapi.DmsgHTTPRespon
 	return v.dmsgHTTPCtx(context.Background(), req)
 }
 
-// dmsgHTTPCtx is DmsgHTTP bounded by ctx: a caller that has gone away — an
-// HTTP request whose client hung up, or whose server deadline passed — stops
-// the wait for dmsg, the dial and the read, instead of each running out its
-// own budget for nobody.
+// dmsgHTTPCtx is DmsgHTTP bounded by ctx, so a caller that has gone away stops the wait.
 func (v *Visor) dmsgHTTPCtx(ctx context.Context, req visorapi.DmsgHTTPRequest) (*visorapi.DmsgHTTPResponse, error) {
 	// HTTP over the visor's one dmsg client (v.dmsgC), or over its skynet
 	// transports when a peer is reachable that way (dialDmsgHTTP).
@@ -850,10 +799,8 @@ func (v *Visor) dmsgHTTPCtx(ctx context.Context, req visorapi.DmsgHTTPRequest) (
 		httpReq.URL.Scheme = "http"
 	}
 
-	// Set headers. A "Host" header is special: Go sends req.Host (not a header)
-	// as the on-wire Host, and the transport dials req.URL.Host (the dmsg pk:port),
-	// so put the caller's vhost on req.Host — it reaches the backend as the Host
-	// header (for Caddy/nginx vhost routing) without affecting which pk we dial.
+	// A "Host" header must go on req.Host, which sets the vhost without changing which pk we
+	// dial.
 	for k, val := range req.Header {
 		if strings.EqualFold(k, "Host") {
 			httpReq.Host = val

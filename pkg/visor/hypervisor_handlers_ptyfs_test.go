@@ -27,9 +27,8 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
 
-// TestPtyFsRoutes saves a mount through the API, as the Android app does,
-// and works its files through the document routes, served from a local
-// sftp server in place of the peer.
+// TestPtyFsRoutes saves a mount through the API and works its files through the document
+// routes, with a local sftp server as the peer.
 func TestPtyFsRoutes(t *testing.T) {
 	conf, _ := newTestConfig(t)
 	docs := ptyfsdocuments.NewProvider()

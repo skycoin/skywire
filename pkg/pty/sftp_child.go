@@ -15,10 +15,8 @@ import (
 // errSftpChildMissing refuses a key with a user when no child command is set.
 var errSftpChildMissing = errors.New("this visor has no command to serve files as another user")
 
-// SftpChildCommandSet sets the command that serves one sftp session on its
-// stdin and stdout, such as {"/opt/skywire/bin/skywire", "cli", "pty",
-// "sftp-server"}. The host runs it as a key's user, adding --root when the
-// key has a folder. The binary must be executable by that user.
+// SftpChildCommandSet sets the command for one sftp session on stdio, run as the key's user
+// with --root for a folder. That user must be able to execute the binary.
 func (h *Host) SftpChildCommandSet(argv []string) {
 	h.keyAccessMu.Lock()
 	h.sftpChildArgv = append([]string(nil), argv...)

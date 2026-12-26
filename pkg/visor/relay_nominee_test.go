@@ -20,9 +20,8 @@ func hubEntry(pk cipher.PubKey) *dmsgdisc.Entry {
 	return e
 }
 
-// A hub is a visor that ALSO runs a dmsg server on its own key, which shows up
-// as a discovery entry carrying both sections. Those get nominated; a plain
-// server, having no visor behind it and so no relay acceptor, does not.
+// Only a visor that also runs a dmsg server on its key is nominated, since a plain server
+// has no relay acceptor.
 func TestHubRelayNominees(t *testing.T) {
 	self, _ := cipher.GenerateKeyPair()
 	cache := NewDmsgServersCache(filepath.Join(t.TempDir(), "dmsg_servers.json"))
@@ -72,9 +71,8 @@ func TestRelayNominees_NeedNoConfiguration(t *testing.T) {
 	require.Equal(t, []cipher.PubKey{hub}, v.relayNominees())
 }
 
-// This visor's hypervisors are never nominated: on a hypervisor that list
-// includes the desk tabs it serves, and a host must not carry its dmsg through
-// a browser it is hosting.
+// Hypervisors are never nominated, since that list includes desk tabs and a host must not
+// relay its dmsg through a browser it hosts.
 func TestRelayNominees_NeverRelayThroughAHypervisor(t *testing.T) {
 	self, _ := cipher.GenerateKeyPair()
 	hv, _ := cipher.GenerateKeyPair()

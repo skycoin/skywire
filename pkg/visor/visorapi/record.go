@@ -23,9 +23,8 @@ type CallRecorder struct {
 	frames [][]byte
 }
 
-// NewRecordingRPCClient returns an API that records the calls allow accepts
-// instead of sending them, and refuses the rest with ErrNotDeferrable. Every
-// recorded call returns a zero reply.
+// NewRecordingRPCClient records calls that allow accepts instead of sending them, returning
+// zero replies, and refuses others with ErrNotDeferrable.
 func NewRecordingRPCClient(allow func(method string) bool) (API, *CallRecorder) {
 	rec := &CallRecorder{allow: allow}
 	return &rpcClient{log: logging.MustGetLogger("visor_rpc_record"), rec: rec, prefix: RPCPrefix}, rec

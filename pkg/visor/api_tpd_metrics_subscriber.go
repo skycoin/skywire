@@ -1,29 +1,6 @@
 // Package visor pkg/visor/api_tpd_metrics_subscriber.go c3-vis-core
-//
-// Reader-side helper for TPD's network-wide transport metrics feed.
-// The CXO subscription lives in the unified CXOSubscriptionManager
-// (see cxo_subscription_manager.go); this file is a thin facade that
-// AcquireFor's the relevant tab and serves the cached blob.
-//
-// TPD publishes one leaf per calendar day at
-// "metrics/day/<YYYY-MM-DD>", so a day window is assembled HERE from
-// the N newest leaves — see the pivot/merge pair in
-// pkg/deployment/tpd/store/cxo_metrics_layout.go. Callers still get
-// the single JSON array of store.TransportMetric they always got.
-//
-// The reader also still understands the previous layout, one leaf
-// per window at "metrics/days/<n>". TPD and visors update
-// independently from the same develop-latest binary on a ~5 minute
-// timer, so a new visor talking to a not-yet-updated TPD is a real
-// state, and it is one visor-side branch rather than a second set of
-// leaves TPD would have to keep publishing.
-//
-// Pre-task-#134 this file owned its own standalone Subscriber that
-// bound DmsgTPDMetricsCXOPort directly. That subscriber raced with
-// the unified manager for the same DMSG port, causing one of them to
-// fail with "dmsg listen on port 51: port already occupied". The
-// duplication is gone now — there's a single subscriber per CXO
-// port, owned by the manager.
+// Reads TPD's per-day CXO metrics leaves and joins them into one window, still accepting the
+// old "metrics/days/<n>" layout from older TPDs.
 package visor
 
 import (
@@ -42,21 +19,11 @@ import (
 	tpdstore "github.com/skycoin/skywire/pkg/deployment/tpd/store"
 )
 
-// ErrTPDMetricsNotReady is returned by FetchTransportMetricsCXO when
-// the local manager has no snapshot for the requested day window yet
-// (manager not initialized, first cycle hasn't completed, or TPD
-// hasn't published anything). Callers should fall back to the HTTP
-// path on this error.
+// ErrTPDMetricsNotReady means no snapshot exists for the window yet. Fall back to HTTP.
 var ErrTPDMetricsNotReady = errors.New("tpd metrics: cxo cache miss")
 
-// FetchTransportMetricsCXO returns the metrics blob for the given day
-// window as a single JSON array of store.TransportMetric —
-// (bytes, lastRootAt, nil) on a hit, (nil, zero,
-// ErrTPDMetricsNotReady) when the feed has nothing to serve it from.
-//
-// `days` may be any positive count; it is satisfied from however many
-// day leaves TPD is currently publishing (30 at present), so asking
-// for more days than exist returns the days that do.
+// FetchTransportMetricsCXO returns the window as one JSON array of store.TransportMetric.
+// Asking for more days than are published returns those that are.
 func (v *Visor) FetchTransportMetricsCXO(days int) ([]byte, time.Time, error) {
 	if days < 1 {
 		days = 1
@@ -65,37 +32,16 @@ func (v *Visor) FetchTransportMetricsCXO(days int) ([]byte, time.Time, error) {
 	if mgr == nil {
 		return nil, time.Time{}, ErrTPDMetricsNotReady
 	}
-	// Pinned, not acquired for the duration of the call.
-	//
-	// AcquireFor holds the feed only while this function runs. On the
-	// production mesh the first sync of this feed does not finish inside one
-	// call — it is ~180k records across many day leaves — so the wait below
-	// timed out, the reference dropped, the 10s grace tore the subscriber
-	// down, and the next request began the whole sync again from nothing. The
-	// feed could never become readable no matter how often the page retried;
-	// measured 2026-09-28, fifteen minutes of polling never produced a hit.
-	//
-	// Pin keeps the subscription up between requests, so a sync that needs
-	// longer than one call simply finishes, and thereafter live Root pushes
-	// keep it fresh. It is idempotent, and pinning happens here rather than in
-	// CXOSubMgr so that only a visor actually serving this page pays for the
-	// feed — the same reason FeedTPDAllTransports is pinned where it is used.
+	// Pin the feed, since its first sync outlasts one call and releasing it would restart the
+	// sync from nothing every time.
 	mgr.Pin(FeedTPDMetrics)
 
-	// Still acquired for the tab as well: TabMetrics also depends on
-	// FeedTPDUptime, and dropping that here would quietly change what the
-	// uptime tab finds cached.
+	// Also acquire the tab, since TabMetrics keeps FeedTPDUptime cached.
 	mgr.AcquireFor(TabMetrics)
 	defer mgr.ReleaseFor(TabMetrics)
 
-	// Cold cache: the first fill is in flight. Wait a bounded time for it —
-	// the caller gets "still syncing" rather than a hang if it needs longer,
-	// and because the feed is pinned that progress is not thrown away.
-	//
-	// Nothing is read before that fill completes. A part-filled snapshot
-	// already lists day leaves whose records have not arrived, and reading
-	// it answered an empty window as a hit — which the reward system took
-	// as a day on which no visor moved a byte (2026-09-22).
+	// Wait a bounded time for the first fill and read nothing before it, or a part-filled
+	// snapshot reads as a day with no traffic.
 	if !mgr.WaitForFirstSync(context.Background(), FeedTPDMetrics, cxosub.FeedFirstSyncTimeout(FeedTPDMetrics)) {
 		return nil, time.Time{}, ErrTPDMetricsNotReady
 	}
@@ -117,9 +63,8 @@ func metricsSnapshotStale(mgr metricsSnapshot, now time.Time) bool {
 	return dates[0] < yesterday
 }
 
-// metricsSnapshot is the slice of CXOSubscriptionManager the assembly
-// below reads. Named as an interface so the assembly is exercised by
-// unit tests against a plain map instead of a live DMSG subscription.
+// metricsSnapshot is the part of CXOSubscriptionManager the assembly reads, so tests can use
+// a map.
 type metricsSnapshot interface {
 	Get(feed CXOFeed, path string) ([]byte, time.Time, bool)
 	SyncedAt(feed CXOFeed, path string) (time.Time, bool)
@@ -135,15 +80,8 @@ func readTransportMetricsCXO(mgr metricsSnapshot, days int) ([]byte, time.Time, 
 	return fetchLegacyMetricsWindow(mgr, days)
 }
 
-// assembleTransportMetricDays merges the N newest day leaves into one
-// window.
-//
-// The window is decoded and re-encoded rather than spliced at the
-// byte level, because a window is a JOIN: the same transport has a
-// row in every day it moved bytes, and the caller's record shape is
-// one record per transport carrying N daily rows. A one-day window
-// skips that entirely and passes the leaf's bytes straight through,
-// which is the case pkg/tpviz and the hvui's default view take.
+// assembleTransportMetricDays joins the N newest day leaves to one record per transport. A
+// one day window passes through unchanged.
 func assembleTransportMetricDays(mgr metricsSnapshot, days int) ([]byte, time.Time, error) {
 	dates := transportMetricDates(mgr)
 	if len(dates) == 0 {
@@ -183,9 +121,8 @@ func assembleTransportMetricDays(mgr metricsSnapshot, days int) ([]byte, time.Ti
 	return merged, newest, nil
 }
 
-// transportMetricDates returns the dates TPD currently has leaves
-// for, NEWEST FIRST. It Walks paths only — the callback never touches
-// a body, so enumerating 30 days costs a map scan, not 30 gunzips.
+// transportMetricDates returns the dates with leaves, newest first, walking paths only so no
+// body is gunzipped.
 func transportMetricDates(mgr metricsSnapshot) []string {
 	seen := make(map[string]struct{})
 	mgr.Walk(FeedTPDMetrics, tpdstore.MetricsDayPrefix, func(p string, _ []byte) bool {
@@ -211,9 +148,7 @@ func transportMetricDates(mgr metricsSnapshot) []string {
 func dayLeafBody(mgr metricsSnapshot, date string) ([]byte, time.Time, error) {
 	base := tpdstore.MetricsDayPath(date)
 	if body, ts, ok := mgr.Get(FeedTPDMetrics, base); ok && len(body) > 0 {
-		// Gunzip passes a raw body through unchanged, so this reads both
-		// the gzipped bodies the publisher writes and any uncompressed
-		// ones still cached from an older TPD.
+		// Gunzip passes raw bodies through, so this reads gzipped and older uncompressed ones.
 		return cxoutils.Gunzip(body), ts, nil
 	}
 	return joinTransportMetricParts(mgr, base)
@@ -229,10 +164,8 @@ func fetchLegacyMetricsWindow(mgr metricsSnapshot, days int) ([]byte, time.Time,
 	return joinTransportMetricParts(mgr, path)
 }
 
-// joinTransportMetricParts concatenates the part leaves under base into one
-// JSON array. Parts are spliced as bytes rather than decoded and re-encoded:
-// the parts of one leaf are disjoint slices of the same array, so no join is
-// needed and these bodies run to megabytes.
+// joinTransportMetricParts splices a leaf's part bodies into one array without decoding, as
+// they are disjoint and large.
 func joinTransportMetricParts(mgr metricsSnapshot, base string) ([]byte, time.Time, error) {
 	type part struct {
 		path string
@@ -274,9 +207,7 @@ func joinTransportMetricParts(mgr metricsSnapshot, base string) ([]byte, time.Ti
 	return joined, newest, nil
 }
 
-// spliceJSONArrays concatenates JSON arrays into one array at the byte level.
-// Splicing a body that is not an array would produce silently malformed JSON,
-// so that is an error rather than something the caller discovers downstream.
+// spliceJSONArrays concatenates JSON arrays at byte level and errors on a non-array body.
 func spliceJSONArrays(bodies [][]byte) ([]byte, error) {
 	var buf bytes.Buffer
 	buf.WriteByte('[')

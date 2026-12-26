@@ -6,23 +6,8 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 )
 
-// ApplyDeploymentServices updates the deployment-managed fields of v1 from
-// next, the deployment's current services config, and returns the JSON
-// names of the fields it changed.
-//
-// A service address, the STUN list or survey_whitelist is deployment-managed
-// when the config holds nothing, the value prev held (the services config the
-// visor last applied), or the embedded deployment default. Anything else was
-// set by the operator and is left alone, so pointing one service at your own
-// instance or trimming survey_whitelist survives a refresh. An empty service
-// address is filled only when next differs from the embedded default, since
-// empty already resolves to it.
-//
-// The route_setup_nodes and transport_setup key sets are replaced outright, as
-// before: operators' own keys live in the user_* fields beside them and are
-// merged at use time.
-//
-// prev may be nil, meaning nothing has been applied yet.
+// ApplyDeploymentServices updates deployment-managed fields and returns changed names.
+// Operator values are kept, route_setup_nodes and transport_setup replaced. prev may be nil.
 func (v1 *V1) ApplyDeploymentServices(next, prev *Services) []string {
 	if next == nil {
 		return nil

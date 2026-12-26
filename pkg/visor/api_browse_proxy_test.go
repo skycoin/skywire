@@ -6,9 +6,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestParseBrowseProxy: the one proxy field a browser has (#4484 stage 6) —
-// "[scheme://]host:port", socks5 by default, loopback names resolved to the
-// visor's own loopback.
+// TestParseBrowseProxy checks "[scheme://]host:port" parsing, with socks5 as default and
+// loopback names mapped to loopback (#4484).
 func TestParseBrowseProxy(t *testing.T) {
 	u, err := parseBrowseProxy("vnet:1080")
 	require.NoError(t, err)

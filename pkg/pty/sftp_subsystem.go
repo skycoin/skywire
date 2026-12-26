@@ -1,18 +1,6 @@
 // Package pty pkg/pty/sftp_subsystem.go c3-vis-pty
-// that rides the same noise-protected stream and whitelist auth as the
-// pty subsystem, dispatched by SftpURI.
-//
-// Trust model: the conn arriving here has ALREADY been authorized by
-// h.authorize() in the listening loop (ListenAndServe / ListenAndServeNet
-// / ListenAndServeTCP). The remote PK is on the dmsgpty whitelist; that
-// is the same gate as the interactive-pty path. There is no separate
-// sftp ACL by design — operators who trust a peer for shell access
-// implicitly trust them for filesystem access, mirroring OpenSSH's
-// default where sshd grants both unless explicitly subsystem-restricted.
-//
-// A key with a KeyAccess root is served only that folder (serveSftpRoot,
-// key_access.go). Every other whitelisted key gets the host process's
-// filesystem view, as it would over ssh.
+// sftp subsystem, gated by the same whitelist as the pty with no separate ACL. A key with a
+// KeyAccess root sees only that folder, others the whole host filesystem.
 package pty
 
 import (
@@ -28,10 +16,8 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// handleSftp returns the connHandleFunc registered against SftpURI. Each
-// accepted conn gets its own sftp session, which runs until the client
-// closes or the stream breaks. A key with a KeyAccess user is served by a
-// child process running as that user.
+// handleSftp returns the SftpURI handler, one sftp session per conn. A key with a KeyAccess
+// user is served by a child process running as that user.
 func handleSftp(h *Host) connHandleFunc {
 	return func(ctx context.Context, uri *url.URL, conn net.Conn) error {
 		log := logging.MustGetLogger("dmsgpty:sftp")
@@ -59,9 +45,8 @@ func handleSftp(h *Host) connHandleFunc {
 	}
 }
 
-// SftpServe serves one sftp session on rw until the client closes it or
-// ctx ends. A non-empty root limits the session to that folder, which the
-// client sees as "/". `skywire cli pty sftp-server` runs it in a child.
+// SftpServe serves one sftp session on rw until close or ctx end. A non-empty root is all
+// the client sees, as "/". `skywire cli pty sftp-server` runs it.
 func SftpServe(ctx context.Context, rw io.ReadWriteCloser, root string) error {
 	var serve, stop func() error
 	if root == "" {

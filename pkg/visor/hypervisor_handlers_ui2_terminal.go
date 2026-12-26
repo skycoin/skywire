@@ -36,10 +36,8 @@ func ui2PtyFsMountsOf(pk string, api visorapi.API) ui2.PtyFsMounts {
 	return out
 }
 
-// ui2PtyFsMountsEdit adds the mount in the form, removes the one at the form
-// field dir, or replaces the one at old_dir (op edit), and answers with the
-// whole section. The ops edit-open and edit-cancel only show or hide the edit
-// form of the row at dir.
+// ui2PtyFsMountsEdit adds, removes or replaces a mount and returns the whole section.
+// edit-open and edit-cancel only show or hide the edit form.
 func (hv *Hypervisor) ui2PtyFsMountsEdit() http.HandlerFunc {
 	return hv.withCtx(hv.ui2VisorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
 		op := r.PathValue("op")

@@ -1,10 +1,6 @@
 // Package visor pkg/visor/init_voice.go c3-vis-core
-//
-// Brings up the skychat 1:1 voice-call manager (pkg/skychat/call): it listens
-// for inbound call signaling on skyenv.SkychatVoiceSignalPort over BOTH dmsg AND
-// skynet (same port), and dials outbound calls over whichever network resolves.
-// Media (RTP) rides the signaling conn (a Noise-encrypted skywire transport),
-// never a raw-internet/ICE path — see docs/skychat-voice-rfc.md.
+// Sets up the skychat 1:1 voice call manager over dmsg and skynet. Media rides the Noise
+// encrypted signaling conn, never ICE (docs/skychat-voice-rfc.md).
 package visor
 
 import (
@@ -22,27 +18,20 @@ import (
 	"github.com/skycoin/skywire/pkg/skyenv"
 )
 
-// voiceAudioBridged reports whether capture and playback go to the process
-// that started the visor (see pkg/skychat/call.Bridge). That is Android, where
-// nothing else can work: GOOS=android satisfies the `linux` build tag, so the
-// device path opens the PulseAudio backend, finds no server, and degrades to a
-// mute call. The host app owns the only real device on the platform.
+// voiceAudioBridged reports whether the host app owns audio, as on Android, where the linux
+// build tag picks PulseAudio, finds no server and leaves the call mute.
 func voiceAudioBridged() bool { return runtime.GOOS == "android" }
 
-// VoiceAudioBridge returns the audio device an app or the ui2 page lends this
-// visor, nil without voice. On Android it is the only device. Elsewhere a call
-// uses it only when the visor's own device did not open.
+// VoiceAudioBridge returns the audio device an app or ui2 page lends, or nil without voice.
+// Outside Android it is used only when the visor's own device did not open.
 func (v *Visor) VoiceAudioBridge() *skycall.Bridge { return v.voiceAudio }
 
-// voiceSkynetDialBudget caps one skynet signaling attempt. Long enough for
-// route setup on a mesh that has a path, short enough that the dmsg fallback
-// still has most of the caller's 30 s to place the call.
+// voiceSkynetDialBudget caps one skynet signaling attempt, leaving most of the caller's 30 s
+// for the dmsg fallback.
 const voiceSkynetDialBudget = 10 * time.Second
 
-// dialSkynetBounded makes one skynet dial under its own deadline and reports
-// nil rather than an error: the caller has a fallback and nothing to decide
-// from the reason it failed. Never outlives ctx — a shorter caller deadline
-// still wins.
+// dialSkynetBounded dials skynet under its own deadline and returns nil on failure, since
+// the caller has a fallback. It never outlives ctx.
 func dialSkynetBounded(ctx context.Context, addr appnet.Addr) net.Conn {
 	dctx, cancel := context.WithTimeout(ctx, voiceSkynetDialBudget)
 	// Safe on the success path too: the context governs route setup, not the
@@ -64,17 +53,8 @@ func initVoice(_ context.Context, v *Visor, log *logging.Logger) error {
 	localPK := v.conf.PK
 	port := skyenv.SkychatVoiceSignalPort
 
-	// Dial prefers skynet (on-mesh, IP-anonymous, multi-hop) when its networker
-	// is up, and falls back to a direct dmsg stream. Both target the SAME port.
-	//
-	// The skynet attempt is given its OWN slice of the caller's budget rather
-	// than the whole of it. Preferring skynet only makes sense if failing at it
-	// still leaves time to try dmsg, and route setup to an unreachable peer
-	// does not fail fast: it asks the setup nodes, falls back to a local BFS,
-	// then tries to build a direct transport, and burns the entire deadline
-	// getting there. That is the ordinary state of a phone — no inbound
-	// reachability, so no direct transport and no route — and it meant a call
-	// to one timed out having never tried the carrier that does work.
+	// Skynet gets only a slice of the budget, since route setup to an unreachable peer such as
+	// a phone burns the whole deadline and dmsg would never be tried.
 	dial := func(dctx context.Context, peer cipher.PubKey, p uint16) (net.Conn, error) {
 		if _, err := appnet.ResolveNetworker(appnet.TypeSkynet); err == nil {
 			addr := appnet.Addr{Net: appnet.TypeSkynet, PubKey: peer, Port: routing.Port(p)}
@@ -93,10 +73,8 @@ func initVoice(_ context.Context, v *Visor, log *logging.Logger) error {
 		ConnPeer:   func(conn net.Conn) (cipher.PubKey, bool) { return remotePK(conn.RemoteAddr()) },
 	}
 
-	// Opus is pure-Go (thesyncim/gopus — no cgo, no libopus, always available), so
-	// use it for EVERY call — both the silent auto-answer path and the real-audio
-	// path — so both ends always agree on the codec. Each session gets its own
-	// (opus is stateful); fall back to PCM only if the encoder can't initialize.
+	// Every call uses pure-Go Opus so both ends agree. Opus is stateful, so each session gets
+	// its own encoder, with PCM only if it fails to start.
 	cfg.NewCodec = func() skycall.Codec {
 		c, err := skycall.NewOpusCodec()
 		if err != nil {
@@ -105,23 +83,15 @@ func initVoice(_ context.Context, v *Visor, log *logging.Logger) error {
 		return c
 	}
 
-	// Voice ALWAYS uses explicit-answer: a visor never streams audio to a caller
-	// until the call is accepted (the Answer button in the hvui, or `skychat
-	// voice answer`). That privacy guarantee is what lets us enable real audio
-	// BY DEFAULT — no env var or restart needed for voice chats to actually
-	// carry audio. On a headless host with no audio device, capture/playback
-	// degrade to silence and the call still connects (receive-only). On
-	// Android the device belongs to the host app (voiceAudioBridged).
+	// Voice always needs an explicit answer, so no audio is sent before the call is accepted.
+	// That makes real audio safe by default. Without a device the call is receive only.
 	ring := func(inv skycall.Sig) {
 		log.WithField("from", inv.FromPK.Hex()).WithField("call", inv.CallID).
 			Warn("voice: INCOMING CALL — answer in the hvui or `skywire cli skychat voice answer <id>`")
 	}
 	switch {
 	case voiceAudioBridged():
-		// The device belongs to the process that started us; we only present
-		// it to the call manager. Nothing is held open until a call exists,
-		// and a call still connects (mute) if the app never attaches — which
-		// is the same degradation as a host with no sound card.
+		// The host process owns the device. A call still connects mute if the app never attaches.
 		bridge := skycall.NewBridge()
 		v.voiceAudio = bridge
 		cfg.ManualAnswer = true

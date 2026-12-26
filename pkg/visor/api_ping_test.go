@@ -1,6 +1,4 @@
-// Package visor — pkg/visor/api_ping_test.go: unit tests for the
-// per-route teardown surface added when PingRouteRef became the
-// pingState.conns map key.
+// Package visor tests per-route ping teardown, keyed by PingRouteRef.
 package visor
 
 import (
@@ -14,9 +12,7 @@ import (
 	"github.com/skycoin/skywire/pkg/router"
 )
 
-// fakeConn satisfies net.Conn and records Close() calls for tests.
-// Avoids dragging in netpipe / real sockets just to verify the
-// teardown bookkeeping in the visor's pingState map.
+// fakeConn is a net.Conn that records Close calls.
 type fakeConn struct {
 	closed bool
 	err    error
@@ -31,9 +27,7 @@ func (c *fakeConn) SetDeadline(_ time.Time) error      { return nil } //nolint:u
 func (c *fakeConn) SetReadDeadline(_ time.Time) error  { return nil }
 func (c *fakeConn) SetWriteDeadline(_ time.Time) error { return nil }
 
-// helperPK constructs a deterministic 33-byte PubKey from an int.
-// Avoids running the curve to generate real keys — we only need
-// distinct values for map-key tests.
+// helperPK builds a distinct PubKey from a byte without generating real keys.
 func helperPK(b byte) cipher.PubKey {
 	var pk cipher.PubKey
 	pk[0] = 2 // compressed-Y marker — any constant works for map equality
@@ -41,9 +35,7 @@ func helperPK(b byte) cipher.PubKey {
 	return pk
 }
 
-// newPingStateVisor builds the smallest Visor that the ping
-// teardown methods touch. They only read v.ping.conns + v.ping.mu;
-// nothing else. Keeps the test free of init plumbing.
+// newPingStateVisor builds the smallest Visor the ping teardown methods need.
 func newPingStateVisor() *Visor {
 	return &Visor{
 		ping: pingState{
@@ -53,11 +45,8 @@ func newPingStateVisor() *Visor {
 	}
 }
 
-// TestPingRouteRefMapIsolation pins the central invariant: two
-// PingRouteRef values that share PK but differ in Index are
-// distinct map keys. If this regresses (e.g. someone redefines
-// PingRouteRef to ignore Index), mux-bw's N parallel routes
-// silently collapse back to a single shared conn.
+// TestPingRouteRefMapIsolation checks that refs differing only in Index are distinct keys,
+// or mux-bw routes collapse into one conn.
 func TestPingRouteRefMapIsolation(t *testing.T) {
 	pk := helperPK(1)
 	r0 := PingRouteRef{PK: pk, Index: 0}
@@ -75,9 +64,7 @@ func TestPingRouteRefMapIsolation(t *testing.T) {
 	}
 }
 
-// TestPingRoutePrimary pins the legacy-caller convenience: callers
-// passing a bare PK keep working because PingRoutePrimary(pk) maps
-// to Index 0.
+// TestPingRoutePrimary checks that PingRoutePrimary(pk) is Index 0.
 func TestPingRoutePrimary(t *testing.T) {
 	pk := helperPK(2)
 	ref := PingRoutePrimary(pk)
@@ -89,11 +76,8 @@ func TestPingRoutePrimary(t *testing.T) {
 	}
 }
 
-// TestStopPingClosesAllRoutesForPeer pins the legacy-semantics
-// preservation: StopPing(pk) closes every route for that peer, not
-// just the primary. This matters because existing callers
-// (init_services teardown, hypervisor_handlers_reachability) call
-// StopPing expecting "tear it all down for this PK".
+// TestStopPingClosesAllRoutesForPeer checks that StopPing closes every route of a peer,
+// which callers expect.
 func TestStopPingClosesAllRoutesForPeer(t *testing.T) {
 	v := newPingStateVisor()
 	pk := helperPK(3)
@@ -128,10 +112,7 @@ func TestStopPingClosesAllRoutesForPeer(t *testing.T) {
 	}
 }
 
-// TestStopPingRouteOnlyClosesOneRoute pins the new affordance: the
-// caller can drop a single route without touching the parallel
-// routes. mux-bw relies on this when one of N pump goroutines
-// finishes / errors out.
+// TestStopPingRouteOnlyClosesOneRoute checks that other routes stay open.
 func TestStopPingRouteOnlyClosesOneRoute(t *testing.T) {
 	v := newPingStateVisor()
 	pk := helperPK(5)
@@ -158,9 +139,7 @@ func TestStopPingRouteOnlyClosesOneRoute(t *testing.T) {
 	}
 }
 
-// TestStopPingRouteIdempotent pins idempotency: cleanup paths that
-// aren't sure whether a route was ever established should be safe
-// to call StopPingRoute on a missing ref. Returns nil, no panic.
+// TestStopPingRouteIdempotent checks that a missing ref returns nil without panic.
 func TestStopPingRouteIdempotent(t *testing.T) {
 	v := newPingStateVisor()
 	pk := helperPK(6)
@@ -177,9 +156,7 @@ func TestStopPingRouteIdempotent(t *testing.T) {
 	}
 }
 
-// TestStopPingRoutePropagatesCloseError pins that conn-close errors
-// surface to the caller — mux-bw's defer chain logs them, so
-// swallowing would mask real issues.
+// TestStopPingRoutePropagatesCloseError checks that close errors reach the caller.
 func TestStopPingRoutePropagatesCloseError(t *testing.T) {
 	v := newPingStateVisor()
 	pk := helperPK(7)
@@ -195,10 +172,8 @@ func TestStopPingRoutePropagatesCloseError(t *testing.T) {
 	}
 }
 
-// TestGetPingRouteDetailsAtPerRoute pins per-route hop lookup —
-// the consumer for MuxRouteEstablished.hops. Without this the
-// peer-keyed GetPingRouteDetails(pk) returns whichever route was
-// stored last, which is non-deterministic in the mux setup phase.
+// TestGetPingRouteDetailsAtPerRoute checks per-route hop lookup, used for
+// MuxRouteEstablished.hops.
 func TestGetPingRouteDetailsAtPerRoute(t *testing.T) {
 	v := newPingStateVisor()
 	pk := helperPK(8)

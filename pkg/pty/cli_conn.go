@@ -7,9 +7,8 @@ import (
 	"net"
 )
 
-// ExecRemoteConn runs req on the remote host at the other end of conn, a
-// stream already connected and authorized, such as one bridged through the
-// local visor. It asks the remote to run it as cli.RemoteUser.
+// ExecRemoteConn runs req, as cli.RemoteUser, over conn, a stream to the remote host that is
+// already connected and authorized.
 func (cli *CLI) ExecRemoteConn(conn net.Conn, req *CommandExecReq) (*CommandExecResult, error) {
 	defer conn.Close() //nolint:errcheck
 	ptyC, err := NewPtyClientAs(conn, cli.RemoteUser)

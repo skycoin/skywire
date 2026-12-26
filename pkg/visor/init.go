@@ -1,15 +1,6 @@
 // Package visor pkg/visor/init.go c3-vis-core
-//
-// This file is the "table of contents" for visor initialization. It declares all
-// init modules, registers them with their dependencies, and provides the shared
-// context helpers used by the init functions spread across the init_*.go files.
-//
-// Actual initialization logic lives in:
-//   - init_dmsg.go      — DMSG client, ctrl, pty, ping, server latency
-//   - init_transport.go — Transport manager, STCPR/SUDPH/STCP, address resolver, TPD
-//   - init_router.go    — Router, route setup hooks, embedded route setup, node health
-//   - init_apps.go      — App launcher, CLI/RPC, hypervisors
-//   - init_services.go  — Event broadcaster, uptime, survey, forwarding, ping, UI server
+// The table of contents of visor init: it declares and registers the modules. The logic
+// is in the init_*.go files.
 package visor
 
 import (
@@ -36,10 +27,8 @@ const runtimeErrsKey runtimeErrsCtxKey = iota
 
 const ownerRWX = 0700
 
-// Visor initialization is split into modules, that can be initialized independently.
-// modules is one visor's module graph: each module needs an init function, its
-// dependencies and its name. To add a piece of functionality to the visor, add a
-// field here and register it in registerModules.
+// modules is one visor's module graph. To add functionality, add a field here and
+// register it in registerModules.
 type modules struct {
 	// Event broadcasting system
 	ebc vinit.Module
@@ -162,9 +151,8 @@ type modules struct {
 	// arBindCXOMod mirrors this visor's AR bindings onto a CXO feed the
 	// address-resolver aggregates (AR-bind-over-CXO), always-on/additive
 	arBindCXOMod vinit.Module
-	// sdRegCXOMod mirrors this visor's live service-discovery entry set onto
-	// a CXO feed the service-discovery aggregates (SD-registration-over-CXO),
-	// always-on/additive
+	// sdRegCXOMod mirrors this visor's live service-discovery entries onto a CXO feed that
+	// service-discovery aggregates. It is always on.
 	sdRegCXOMod vinit.Module
 	// netWatch reacts to a move to another network
 	netWatch vinit.Module
@@ -178,10 +166,8 @@ type modules struct {
 	vis vinit.Module
 }
 
-// registerModules builds a module graph: modules with their names and
-// dependencies, and init functions wrapped to reach the visor and its runtime
-// errors channel. Dependencies point at fields of the same graph, so a module
-// can name one that is assigned further down.
+// registerModules builds the module graph. Dependencies point at fields of the graph, so
+// a module may name one assigned later.
 func registerModules(logger *logging.MasterLogger) *modules {
 	m := &modules{}
 	// utility module maker, to avoid passing logger and wrapping each init function
@@ -207,16 +193,11 @@ func registerModules(logger *logging.MasterLogger) *modules {
 	m.wtC = maker("swtr", initWTClient, &m.tr)
 	m.dmsgC = maker("dmsg", initDmsg, &m.ebc, &m.dmsgHTTP)
 	m.dmsgCtrl = maker("dmsg_ctrl", initDmsgCtrl, &m.dmsgC, &m.tr)
-	// dmsghttp_logserver mounts /pty on top of dmsgpty's CLI socket
-	// (or self-dialed dmsg when no CLI socket is configured), so it
-	// must run after pty has finished its setup.
+	// This mounts /pty on top of dmsgpty, so it must run after pty setup.
 	m.dmsgHTTPLogServer = maker("dmsghttp_logserver", initDmsgHTTPLogServer, &m.dmsgC, &m.tr, &m.ptyModule)
 	m.systemSurvey = maker("system_survey", initSystemSurvey, &m.dmsgHTTPLogServer)
-	// Embedded services mount on the mux dmsghttp_logserver creates and
-	// run their CXO work on the dmsg client.
-	// Services under their own key start first and wait on nothing: the
-	// visor's address resolver client blocks until an address resolver
-	// answers, and on its host that is one of them.
+	// Embedded services need the logserver mux. Own-key services start first with no deps,
+	// since the AR client blocks until an AR answers, and one of them may be it.
 	m.ownKeyServices = maker("own_key_services", initOwnKeyServices)
 	m.embeddedServices = maker("embedded_services", initEmbeddedServices, &m.dmsgC, &m.dmsgHTTPLogServer,
 		&m.statsMod, &m.regCXOMod, &m.arBindCXOMod, &m.sdRegCXOMod)
@@ -227,54 +208,29 @@ func registerModules(logger *logging.MasterLogger) *modules {
 	m.embDmsgWeb = maker("embedded_dmsgweb", initEmbeddedDmsgWeb, &m.dmsgC)
 	m.embFwdProxy = maker("dmsg_forward_proxy", initDmsgForwardProxy, &m.dmsgC)
 	m.embSkymailBridge = maker("embedded_skymail_bridge", initEmbeddedSkymailBridge, &m.dmsgC)
-	// The mailbox binds dmsg port 25 at once; its skynet mirror waits for
-	// the router on its own, and forwarded ports decide whether 25 is free.
-	// The embedded Wisp server needs nothing from the mesh at init: its
-	// egress is dialed per stream, so it binds its vnet port immediately and
-	// a page can connect before any route exists. launch is the dependency
-	// only so the skysocks-client it dials has had its chance to bind first.
+	// The embedded Wisp server dials egress per stream. It depends on launch only so
+	// skysocks-client can bind first.
 	m.embWisp = maker("embedded_wisp", initEmbeddedWisp, &m.launch)
 	m.hostBridge = maker("host_bridge", initHostBridge, &m.launch)
-	// routerListener pre-opens DmsgAwaitSetupPort the moment dmsgC is
-	// ready so peers dialing it during the rt-init window (held up by
-	// &m.tr) don't hit "request has no associated listener". rt picks up
-	// the listener via router.Config.AwaitSetupListener.
+	// Open DmsgAwaitSetupPort as soon as dmsgC is ready, so peers dialing during rt init find
+	// a listener.
 	m.routerListener = maker("router_listener", initRouterListener, &m.dmsgC)
 	m.rt = maker("router", initRouter, &m.tr, &m.dmsgC, &m.dmsgHTTP, &m.embRouteSetup, &m.routerListener)
 	// skynetweb depends on the router being up, unlike dmsgweb.
 	m.embSkynetWeb = maker("embedded_skynetweb", initEmbeddedSkynetWeb, &m.rt)
-	// The additional `resolvers` list can hold entries of BOTH kinds, so it
-	// takes the stricter of the two dependencies: rt (which transitively
-	// brings up dmsgC) rather than dmsgC alone. A dmsg-only list would be
-	// happy earlier, but gating on the kinds actually present would make the
-	// module graph depend on config contents — and get it wrong the first
-	// time someone adds a skynet entry.
+	// resolvers may hold both kinds, so depend on rt. Gating on the configured kinds would
+	// make the graph depend on config.
 	m.embResolvers = maker("embedded_resolvers", initEmbeddedResolvers, &m.rt)
-	// Native real-origin browse proxy: reverse-proxies mesh sites over dmsg AND
-	// skynet from an isolated loopback origin. Depends on the router module (rt) —
-	// which transitively brings up dmsgC (assigns v.dmsgHTTP) AND sets v.router
-	// (needed for the skynet transport). Without the rt dep the skynet round-
-	// tripper would be built before v.router exists.
+	// The mesh browse proxy needs rt, which brings up dmsgC and sets v.router for the skynet
+	// transport.
 	m.meshProxy = maker("mesh_proxy", initMeshProxy, &m.rt)
-	// launch also waits on the embedded resolving proxies: initLauncher builds
-	// the app list from v.embeddedDmsgWeb / v.embeddedSkynetWeb, and without
-	// these deps whether the "dmsgweb"/"skynetweb" app rows exist (and thus
-	// whether Enable=true autostarts them) is a RACE against their inits.
-	// Observed live: dmsgweb (dep dmsgC, early) reliably won its race while
-	// skynetweb (dep rt — the same module launch waits on, so they start
-	// concurrently) reliably lost: skynet_web.enable=true bound nothing and
-	// `app ls` had no skynetweb row.
+	// launch must wait on the embedded resolving proxies, or their app rows and autostart
+	// race their inits.
 	m.launch = maker("launcher", initLauncher, &m.ebc, &m.disc, &m.dmsgC, &m.tr, &m.rt, &m.embDmsgWeb, &m.embSkynetWeb, &m.embResolvers)
-	// cli depends on tr so v.tpM is set when initCLI wires up the
-	// shared VStreamMux for transport-RPC (registered as the manager's
-	// VisorRPCPacket handler). Without this dep, initCLI could run
-	// before initTransport, the mux would be skipped, and every
-	// TransportRPCCall would error with "transport RPC not initialized".
+	// cli depends on tr so v.tpM is set, or the transport-RPC mux is skipped and every
+	// TransportRPCCall fails.
 	m.cli = maker("cli", initCLI, &m.tr)
-	// hvs depends on tr for the same reason: ServeRPCClient takes
-	// v.tpM to gate its skynet-preferred dial path. Without this dep
-	// the dial would always fall through to dmsg even when a fast
-	// transport exists.
+	// hvs depends on tr, or ServeRPCClient always falls back to dmsg.
 	m.hvs = maker("hypervisors", initHypervisors, &m.dmsgC, &m.tr)
 	m.uptime = maker("uptime", initUptimeHeartbeat, &m.dmsgHTTP)
 	m.pv = maker("public_autoconnect", initPublicAutoconnect, &m.tr, &m.disc)
@@ -293,14 +249,10 @@ func registerModules(logger *logging.MasterLogger) *modules {
 	m.embTPS = maker("embedded_tps", initEmbeddedTPS, &m.dmsgC)
 	m.nodeHealth = maker("node_health", initNodeHealth, &m.dmsgC)
 	m.selfProbe = maker("self_probe", initSelfProbe, &m.dmsgC, &m.dmsgHTTPLogServer, &m.rt)
-	// Register localhost ports for skynet forwarding AFTER all
-	// services are up (cli, ui, logserver) so the ports are
-	// actually listening when we probe them.
+	// Register skynet forward ports after cli, ui and logserver are listening.
 	m.skynetPorts = maker("skynet_ports", initSkynetForwardPorts, &m.cli, &m.dmsgHTTPLogServer, &m.skyFwd)
-	// Stats depends on tr (transport probe), dmsgC (dmsg-online probe),
-	// and launch (proc manager — service probe). The probes are
-	// pull-style and tolerate nil at probe time, so missing-but-still-
-	// initializing deps just yield "offline" for that subsystem.
+	// Stats probes are pull-style and tolerate nil, so a subsystem still starting just reads
+	// offline.
 	m.statsMod = maker("stats", initStats, &m.tr, &m.dmsgC, &m.launch)
 	// User-feed registry depends on stats (it shares the logserver
 	// hookup) and dmsgC (each user feed gets its own dmsg listener).
@@ -308,36 +260,24 @@ func registerModules(logger *logging.MasterLogger) *modules {
 	// Chat-pair manager: opt-in per-partner CXO feeds with allowlist.
 	// Depends only on dmsgC.
 	m.pairingMod = maker("pairing", initPairing, &m.dmsgC)
-	// Chat-group manager: D1 owner-centric group CXO feeds. Same
-	// shape as pairingMod, same dmsgC dependency, separate bbolt
-	// store. See init_group.go.
+	// Owner-centric chat group CXO feeds, with their own bbolt store. See init_group.go.
 	m.groupingMod = maker("grouping", initGrouping, &m.dmsgC)
 	// dmsg-async: inbox host and this visor's own inbox. See dmsg_async.go.
 	m.dmsgAsyncMod = maker("dmsg_async", initDmsgAsync, &m.dmsgC)
 	// Skychat 1:1 voice: signaling + RTP media over dmsg/skynet. Depends on
 	// dmsgC. See init_voice.go.
 	m.voiceMod = maker("voice", initVoice, &m.dmsgC)
-	// Fibercoin node discovery: forward configured coin-node HTTP APIs over
-	// dmsg + health-gated type=coin SD registration. Depends on dmsgC (forward
-	// + SD dmsg client) and skyFwd (dmsg forwarder). See init_coinnode.go.
+	// Forwards coin-node APIs over dmsg and registers type=coin in SD while healthy.
+	// See init_coinnode.go.
 	m.coinNodesMod = maker("coin_nodes", initCoinNodes, &m.dmsgC, &m.skyFwd)
-	// Registration-over-CXO publisher: runs whenever a dmsg-discovery PK
-	// resolves (no opt-in flag exists, despite older comments). Mirrors this visor's signed discovery entry onto a CXO feed that
-	// dmsg-discovery aggregates, off the timer-driven HTTP re-PUT. Depends on
-	// dmsgC (the entry it publishes + the feed's transport), and on stats when
-	// the entry rides the system feed. See init_registration_cxo.go.
+	// Mirrors the signed discovery entry onto a CXO feed for dmsg-discovery whenever its PK
+	// resolves. There is no opt-in flag. See init_registration_cxo.go.
 	m.regCXOMod = maker("registration_cxo", initRegistrationCXO, &m.dmsgC, &m.statsMod)
-	// AR-bind-over-CXO publisher: mirror this visor's address-resolver
-	// bindings onto a CXO feed the AR aggregates, off the timer-driven
-	// re-registration (each a fresh dmsg Noise handshake). Depends on the AR
-	// client (the bind hook it publishes from) and dmsgC (the feed transport).
-	// See init_ar_bind_cxo.go.
+	// Mirrors AR bindings onto a CXO feed the AR aggregates, saving re-registration
+	// handshakes. See init_ar_bind_cxo.go.
 	m.arBindCXOMod = maker("ar_bind_cxo", initARBindCXO, &m.ar, &m.dmsgC, &m.statsMod)
-	// SD-registration-over-CXO publisher: mirror this visor's live
-	// service-discovery entry set onto a CXO feed the SD aggregates, off the
-	// 90s HTTP re-POST (each a fresh dmsg Noise handshake). Depends on disc
-	// (the SD clients whose entries it mirrors) and dmsgC (the feed
-	// transport). See init_sd_reg_cxo.go.
+	// Mirrors the live SD entries onto a CXO feed, saving the 90s HTTP re-POST.
+	// See init_sd_reg_cxo.go.
 	m.sdRegCXOMod = maker("sd_reg_cxo", initSDRegCXO, &m.disc, &m.dmsgC, &m.statsMod)
 	m.alertsMod = maker("alerts", initAlerts, &m.dmsgC)
 	m.ptyFsMountsMod = maker("pty_fs_mounts", initPtyFsMounts, &m.dmsgC)
@@ -359,12 +299,8 @@ var ErrNoVisorInCtx = errors.New("visor not set in module initialization context
 // ErrNoErrorsCtx is returned when errors channel is not set in module initialization context
 var ErrNoErrorsCtx = errors.New("errors not set in module initialization context")
 
-// withInitCtx wraps init function and returns a hook that can be used in
-// the module system
-// Passed context should have visor value under visorKey key, this visor will be used
-// in the passed function
-// Passed context should have errors channel for module runtime errors. It can be accessed
-// through a function call
+// withInitCtx wraps an init function as a module hook. The context must carry the visor
+// under visorKey and the runtime errors channel.
 func withInitCtx(f initFn) vinit.Hook {
 	return func(ctx context.Context, log *logging.Logger) (err error) {
 		val := ctx.Value(visorKey)
@@ -377,13 +313,8 @@ func withInitCtx(f initFn) vinit.Hook {
 		if !ok && errs == nil {
 			return ErrNoErrorsCtx
 		}
-		// Recover a panicking module init so one bad module can't crash the
-		// whole visor process. This matters most during Resume (Suspend/Resume,
-		// api_suspend.go), which RE-RUNS the module graph and can hit
-		// non-idempotent init (a module init runs in its own goroutine under
-		// InitConcurrent, so an un-recovered panic there kills the process, not
-		// just the module). Convert it to an error the init system reports, and
-		// log the stack so the offending module is identifiable.
+		// Recover a panicking module init, which would otherwise kill the process. Resume re-runs
+		// the graph and can hit non-idempotent inits.
 		defer func() {
 			if r := recover(); r != nil {
 				err = fmt.Errorf("module init panicked: %v", r)
@@ -415,10 +346,8 @@ func getHTTPClient(ctx context.Context, v *Visor, service string) (*http.Client,
 		if err != nil {
 			return nil, fmt.Errorf("provided URL is invalid: %w", err)
 		}
-		// Defense-in-depth: v.dClient is seeded from the embedded deployment
-		// set in initDmsgHTTP so it is normally never nil, but an
-		// empty-keyring build could still leave it nil — fail the call with a
-		// clear error instead of nil-dereferencing and crashing visor startup.
+		// v.dClient is normally set, but an empty-keyring build may leave it nil, so fail clearly
+		// instead of crashing.
 		if v.dClient == nil {
 			return nil, fmt.Errorf("dmsg direct client unavailable (no configured/cached/embedded dmsg servers); cannot resolve %s", serviceURL.Host)
 		}
@@ -452,9 +381,7 @@ func getHTTPClient(ctx context.Context, v *Visor, service string) (*http.Client,
 		if err != nil {
 			return nil, fmt.Errorf("error saving clientEntry: %w", err)
 		}
-		// Wait for the background DMSG HTTP transport to become ready.
-		// initDmsgHTTP starts the connection asynchronously; the channel
-		// is closed once v.dmsgHTTP is set.
+		// initDmsgHTTP connects asynchronously and closes the channel once v.dmsgHTTP is set.
 		select {
 		case <-v.dmsgHTTPReady:
 		case <-ctx.Done():
@@ -465,8 +392,6 @@ func getHTTPClient(ctx context.Context, v *Visor, service string) (*http.Client,
 		}
 		return v.dmsgHTTP, nil
 	}
-	// Deployment services are dmsg-only: plain HTTP to a deployment service is no
-	// longer supported. A non-dmsg URL here is a misconfiguration (a clearnet
-	// service URL) — fail loud instead of silently building a clearnet client.
+	// Deployment services are dmsg-only, so fail loudly on a clearnet URL.
 	return nil, fmt.Errorf("deployment service %q is not a dmsg:// URL — plain HTTP to deployment services is no longer supported", service)
 }

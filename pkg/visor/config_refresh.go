@@ -20,15 +20,12 @@ import (
 
 const configRefreshInterval = 1 * time.Hour
 
-// deploymentServicesFile is where, under local_path, the visor keeps the
-// services config it last applied. It is how a later refresh tells a value
-// the deployment set (still equal to it) from one the operator set.
+// deploymentServicesFile holds the last applied services config under local_path, to tell
+// deployment values from operator ones.
 const deploymentServicesFile = "deployment_services.json"
 
-// startConfigRefresh periodically fetches the deployment's services config
-// from the conf service over dmsg-HTTP and applies it. It is the fallback
-// for the conf service's CXO feed (conf_cxo.go), which delivers the same
-// document as soon as it changes; the two share applyDeploymentServices.
+// startConfigRefresh polls the services config over dmsg-HTTP, the fallback for the CXO feed
+// in conf_cxo.go.
 func (v *Visor) startConfigRefresh(ctx context.Context) {
 	log := v.MasterLogger().PackageLogger("config_refresh")
 
@@ -54,15 +51,8 @@ func (v *Visor) startConfigRefresh(ctx context.Context) {
 	}
 }
 
-// applyDeploymentServices applies next, the deployment's current services
-// config, to the visor config (see visorconfig.ApplyDeploymentServices),
-// writes the config file when anything changed, and records next as the
-// config last applied. The deployment's dmsg servers go into the dmsg-server
-// cache, which bootstrap merges over the configured list.
-//
-// The key sets take effect at once; their readers go through the Effective*
-// accessors on every use. A changed service address is saved but its client
-// was built at startup, so it takes effect when the visor restarts.
+// applyDeploymentServices applies and saves next. Key sets take effect at once, but a
+// changed service address needs a restart.
 func (v *Visor) applyDeploymentServices(next *visorconfig.Services, source string, log *logging.Logger) {
 	v.deploySvcMu.Lock()
 	defer v.deploySvcMu.Unlock()
@@ -138,9 +128,8 @@ func servicesEqual(a, b *visorconfig.Services) bool {
 	return errA == nil && errB == nil && string(ja) == string(jb)
 }
 
-// fetchServicesConfig fetches the services config from the conf service
-// over dmsg-HTTP, through a skynet transport to its host when there is one.
-// Deployment services are dmsg-only; there is no clearnet fallback.
+// fetchServicesConfig fetches the services config over dmsg, via skynet if possible. There
+// is no clearnet fallback.
 func (v *Visor) fetchServicesConfig(ctx context.Context, log *logging.Logger) *visorconfig.Services {
 	confDmsg := visorcore.ResolveServices(v.conf).ConfDmsg
 	if confDmsg == "" || v.dmsgC == nil {
@@ -176,9 +165,8 @@ func (v *Visor) fetchServicesConfig(ctx context.Context, log *logging.Logger) *v
 	return services
 }
 
-// parseServicesConfig parses a services config document. The conf service
-// serves a flat Services object; the {"prod": …, "test": …} envelope of
-// older conf services is accepted too, and its prod half is used.
+// parseServicesConfig parses a flat Services object, or the prod half of the old {prod,
+// test} envelope.
 func parseServicesConfig(data []byte) (*visorconfig.Services, error) {
 	var env visorconfig.EnvServices
 	if err := json.Unmarshal(data, &env); err == nil && len(env.Prod) > 0 {

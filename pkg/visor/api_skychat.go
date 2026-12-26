@@ -1,14 +1,6 @@
 // Package visor pkg/visor/api_skychat.go c3-vis-core
-//
-// Skychat support — password management + reverse proxy.
-//
-// The hypervisor UI surfaces skychat as a first-class tab. The
-// browser doesn't talk to skychat directly; it goes through the
-// hypervisor at /api/visors/<pk>/skychat/* which forwards to the
-// skychat app's local HTTP listener. The proxy attaches a
-// per-startup random "internal token" so authenticated hvui
-// sessions bypass any password the user set on the standalone
-// :8001 surface.
+// Skychat password management and reverse proxy. The proxy adds a per-startup internal token
+// so hvui sessions bypass the standalone password.
 package visor
 
 import (
@@ -40,19 +32,15 @@ const (
 	skychatAddrArg      = "--addr"
 	skychatPortlessArg  = "--portless"
 
-	// passwordSaltLen mirrors the hypervisor user-store value so the
-	// hashing scheme is identical for both surfaces (see
-	// pkg/visor/usermanager/user.go).
+	// passwordSaltLen matches the hypervisor user store so both hash the same way.
 	skychatPasswordSaltLen = 16
 	skychatMinPasswordLen  = 6
 	skychatMaxPasswordLen  = 64
 )
 
 var (
-	// skychatTokenOnce holds the per-process internal token used for
-	// hvui→skychat proxy auth bypass. Generated lazily on first
-	// access and re-used for the visor's lifetime so we don't need
-	// to coordinate token rotation with skychat restart sequencing.
+	// skychatTokenOnce guards the per-process token for the hvui proxy bypass, which lasts the
+	// visor's lifetime.
 	skychatTokenOnce sync.Once
 	skychatToken     string
 )
@@ -71,11 +59,8 @@ func (v *Visor) SkychatPasswordIsSet() (bool, error) {
 	return st.Size() > 0, nil
 }
 
-// SetSkychatPassword writes a salted SHA256 hash of newPassword to
-// the visor's skychat-password file and ensures the skychat app
-// is launched with --password-file pointing at it. If a password
-// is currently set, oldPassword must verify against it. Mirrors
-// the hypervisor's ChangePassword shape.
+// SetSkychatPassword writes a salted SHA256 hash and launches skychat with --password-file.
+// oldPassword must verify if one is set.
 func (v *Visor) SetSkychatPassword(oldPassword, newPassword string) error {
 	if v.appL == nil {
 		return ErrAppLauncherNotAvailable
@@ -121,30 +106,19 @@ func (v *Visor) ClearSkychatPassword(oldPassword string) error {
 			return errors.New("incorrect current skychat password")
 		}
 	}
-	// path is filepath.Join(v.conf.LocalPath, "skychat-password") —
-	// visor-controlled, not user input. The G703 path-traversal flag
-	// is a false positive in this context.
+	// path is visor-controlled, so the G703 path traversal flag is a false positive.
 	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) { //nolint:gosec
 		return err
 	}
-	// Re-launch skychat with --password-file = "" so it knows the
-	// password is gone (UpdateAppArg with empty value clears the arg
-	// and restarts the app via launcher).
+	// An empty --password-file clears the arg and restarts skychat.
 	return v.conf.UpdateAppArg(v.appL, skyenv.SkychatName, skychatPasswordArg, "")
 }
 
-// SkychatProxy proxies a request to the local skychat HTTP server.
-// Returns the response status, headers and body. Used by the
-// hypervisor's /api/visors/<pk>/skychat/* mount.
-//
-// path must be the suffix after "/skychat/" (e.g. "sse",
-// "history/peers"). The proxy attaches the internal token so the
-// password gate is bypassed for in-process hvui calls.
+// SkychatProxy proxies to local skychat for /api/visors/<pk>/skychat/*, with path the suffix
+// and the token attached.
 func (v *Visor) SkychatProxy(method, path string, query string, headers http.Header, body io.Reader) (int, http.Header, []byte, error) {
-	// An in-process skychat publishes its mux to the handler registry — serve
-	// it directly, no loopback dial, whether or not it also binds a TCP port
-	// for its own UI. Falls through to the TCP proxy only when skychat runs as
-	// a separate process, whose registry this one cannot see.
+	// Serve an in-process skychat from its registered handler. A separate process needs the TCP
+	// proxy.
 	if h := launcher.GetHTTPHandler(skyenv.SkychatName); h != nil {
 		return v.serveSkychatInProcess(h, method, path, query, headers, body)
 	}
@@ -156,9 +130,7 @@ func (v *Visor) SkychatProxy(method, path string, query string, headers http.Hea
 	if query != "" {
 		url += "?" + query
 	}
-	// SSRF check is suppressed: addr is the visor's own configured
-	// skychat bind address from the launcher config — not user
-	// input — and only flows to localhost in the default config.
+	// addr is the visor's own configured bind address, not user input, so no SSRF risk.
 	req, err := http.NewRequest(method, url, body) //nolint:gosec // visor-controlled URL
 	if err != nil {
 		return 0, nil, nil, err
@@ -187,10 +159,8 @@ func (v *Visor) SkychatProxy(method, path string, query string, headers http.Hea
 	return resp.StatusCode, resp.Header, respBody, nil
 }
 
-// serveSkychatInProcess runs the in-process skychat mux directly (no TCP),
-// returning the buffered response — the no-loopback twin of the HTTP proxy
-// above. The streaming (SSE) path uses streamSkychatInProcess so the
-// live message stream isn't buffered until an end that never comes.
+// serveSkychatInProcess runs the mux without TCP and buffers the response. SSE must use
+// streamSkychatInProcess instead.
 func (v *Visor) serveSkychatInProcess(h http.Handler, method, path, query string, headers http.Header, body io.Reader) (int, http.Header, []byte, error) {
 	target := "/" + strings.TrimPrefix(path, "/")
 	if query != "" {
@@ -220,9 +190,7 @@ func (v *Visor) serveSkychatInProcess(h http.Handler, method, path, query string
 	return res.StatusCode, res.Header, respBody, nil
 }
 
-// SkychatLocalAddr returns the host:port the visor's skychat is
-// configured to bind. Used by the UI to show / link the standalone
-// surface. Empty when skychat isn't configured on this visor.
+// SkychatLocalAddr returns skychat's configured host:port, or "" if not configured.
 func (v *Visor) SkychatLocalAddr() (string, error) {
 	addr := skychatLocalAddr(v)
 	if addr == "" {
@@ -231,10 +199,7 @@ func (v *Visor) SkychatLocalAddr() (string, error) {
 	return addr, nil
 }
 
-// applySkychatLaunchArgs ensures skychat will start with the
-// password-file + internal-token args set. UpdateAppArg writes the
-// arg to the running config and restarts the app — so the user's
-// next page-load picks up the new gating without any manual step.
+// applySkychatLaunchArgs sets the password file and token args and restarts skychat.
 func (v *Visor) applySkychatLaunchArgs(passwordFile string) error {
 	if err := v.conf.UpdateAppArg(v.appL, skyenv.SkychatName, skychatTokenArg, v.skychatInternalToken()); err != nil {
 		return err
@@ -273,15 +238,8 @@ func (v *Visor) skychatInternalToken() string {
 	return skychatToken
 }
 
-// skychatLocalAddr returns the host:port skychat will bind by
-// reading its --addr arg out of the visor's launcher config. Falls
-// back to the env-configured default. The "*:PORT" form (used by
-// the docker integration configs) is rewritten to "0.0.0.0:PORT"
-// so a Go HTTP client can reach it from the visor process.
-//
-// Empty when skychat is configured --portless: it binds nothing, so
-// reporting the default here would hand the UI an address to link that
-// nothing answers on.
+// skychatLocalAddr returns the --addr host:port, with "*:PORT" as "0.0.0.0:PORT" and "" when
+// --portless.
 func skychatLocalAddr(v *Visor) string {
 	if appHasFlag(v, skyenv.SkychatName, skychatPortlessArg) {
 		return ""
@@ -300,9 +258,7 @@ func skychatLocalAddr(v *Visor) string {
 	}
 }
 
-// readAppArg fetches the value of a "--name VALUE" / "-name VALUE"
-// flag from an app's launcher config. Returns "" when the app or
-// flag isn't present.
+// readAppArg returns the value of a "--name VALUE" launcher flag, or "".
 func readAppArg(v *Visor, appName, flag string) string {
 	if v.conf == nil || v.conf.Launcher == nil {
 		return ""
@@ -322,9 +278,8 @@ func readAppArg(v *Visor, appName, flag string) string {
 	return ""
 }
 
-// appHasFlag reports whether an app's launcher config carries a valueless
-// flag such as "--portless". Separate from readAppArg because that one only
-// recognizes a flag with a value after it, and would never see this one.
+// appHasFlag reports a valueless launcher flag such as "--portless", which readAppArg
+// cannot.
 func appHasFlag(v *Visor, appName, flag string) bool {
 	if v.conf == nil || v.conf.Launcher == nil {
 		return false

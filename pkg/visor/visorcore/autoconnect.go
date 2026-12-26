@@ -16,14 +16,8 @@ import (
 	tptypes "github.com/skycoin/skywire/pkg/transport/types"
 )
 
-// Connector is the platform-neutral "connect to visors" primitive shared by the
-// native visor (pkg/visor) and the browser wasm-visor. It owns the per-target
-// transport-establishment logic (skip self / existing / same-LAN, then
-// SaveTransport) parameterized over the transport TYPE, so the native shell
-// can drive it with [SUDPH, STCPR] while the wasm shell can later drive it with
-// [WS, WT] without the primitive hardcoding either. The platform-coupled pieces
-// (public-visor sourcing, transport-discovery caching, the periodic loop) stay in
-// the calling shell.
+// Connector is the "connect to visors" primitive shared by native and wasm visors,
+// parameterized by transport type. Sourcing and the loop stay in the shell.
 type Connector struct {
 	Tm    *transport.Manager
 	DmsgC *dmsg.Client // for reachability probes
@@ -41,9 +35,8 @@ type ConnectPhaseResult struct {
 	Count     int
 }
 
-// ConnectToVisors attempts to establish transports of the given type to the given PKs.
-// Skips self, existing transports, same-LAN visors, and non-SUDPH-capable visors.
-// Returns the list of PKs we attempted (for tracking) and the count of new transports.
+// ConnectToVisors dials the PKs with the given type, skipping self, existing, same-LAN and
+// non-SUDPH ones. It returns the attempted PKs and the new count.
 func (c *Connector) ConnectToVisors(
 	ctx context.Context,
 	selfPK cipher.PubKey,
@@ -55,32 +48,16 @@ func (c *Connector) ConnectToVisors(
 	currentCount int,
 	trackAll bool, // if true, add to result even on failure (for phase 1 → phase 2 handoff)
 ) (result ConnectPhaseResult, err error) {
-	// Dial the targets CONCURRENTLY (bounded). Each target costs a SaveTransport
-	// (up to perAttemptTransportTimeout, 30s), so dialing them sequentially made
-	// one slow/dead peer stall the whole phase for its full timeout — the measured
-	// cause of ~26s to the first
-	// autoconnect transport. A bounded worker pool overlaps the waits so the phase
-	// finishes in ~the slowest single dial rather than their sum, while the
-	// semaphore keeps a visor from opening dozens of handshakes at once.
-	//
-	// The read-only inputs (existingByPK, sudphCapable) are dialed without a lock;
-	// mu guards the mutated result (Count/Connected) and the budget read. The budget
-	// (maxCount) is still honored, but because successes register asynchronously the
-	// stop point can overshoot by up to dialConcurrency-1 in-flight dials — a couple
-	// of extra transports is harmless (and mildly beneficial for path diversity).
+	// Dial concurrently, so one dead peer does not stall the phase. mu guards results, and
+	// maxCount may be overshot by up to dialConcurrency-1.
 	var (
 		mu sync.Mutex
 		wg sync.WaitGroup
 	)
 	sem := make(chan struct{}, dialConcurrency)
 
-	// A budgeted phase (maxCount > 0 — the few WT/WS/QUIC slots, and for a
-	// browser visor with no raw sockets its ONLY transports) spends its slots on
-	// distinct MACHINES. Public visors are often several to a host, so random
-	// picks put most of a tab's handful of relays on one machine, and when that
-	// machine dropped its sessions the tab lost nearly every relay at once —
-	// every leg of every tunnel. hosts is seeded with the hosts our automatic
-	// transports already reach; a new transport to one of them does not count.
+	// A budgeted phase spends its slots on distinct machines, or one host going down drops most
+	// of a browser visor's relays. hosts starts with those reached.
 	var hosts map[string]bool
 	sameHostExtra := 0
 	if maxCount > 0 {
@@ -171,11 +148,8 @@ func (c *Connector) ConnectToVisors(
 				return
 			}
 
-			// A transport to a host we already reach is KEPT — it is still another
-			// relay, and a browser visor may have few machines to choose from —
-			// but it does not use up a budget slot, so the phase keeps dialing for
-			// a new machine. sameHostExtra bounds those extras to maxCount, so a
-			// phase opens at most 2*maxCount transports.
+			// A transport to an already reached host is kept but uses no budget slot. sameHostExtra
+			// limits these to maxCount, so at most 2*maxCount open.
 			counts := true
 			if hosts != nil {
 				if tp, err := c.Tm.GetTransport(pk, tpType); err == nil && tp != nil {
@@ -222,23 +196,11 @@ func ShufflePubKeys(keys []cipher.PubKey) []cipher.PubKey {
 	return keys
 }
 
-// perAttemptTransportTimeout bounds a SINGLE autoconnect transport-establishment
-// attempt. The autoconnect loop hands its visor-lifetime context straight down to
-// SaveTransport, and a dial that neither completes nor errors blocks that call
-// forever: SaveTransport waits on an unbuffered errCh fed by an async dial, and
-// the WebRTC dialer's awaitConn only unblocks on connCh/errCh/ctx.Done() — so a
-// last-resort Phase-4 WebRTC ICE negotiation to an unreachable peer (no answer,
-// no error) with a never-canceled ctx wedges the whole loop: no further ticks
-// fire and no transports are ever made (observed live, a v1.3.79 visor stuck here
-// for 5+ days with 0 transports). Every dial path (stcpr DialContext, sudph, quic,
-// webrtc awaitConn) honors ctx, so a bounded per-attempt deadline lets a stuck
-// dial return DeadlineExceeded and the loop advances to the next target/tick.
+// perAttemptTransportTimeout bounds one dial. Without it a hung WebRTC negotiation blocks
+// SaveTransport forever and wedges the whole autoconnect loop.
 const perAttemptTransportTimeout = 30 * time.Second
 
-// dialConcurrency bounds how many autoconnect dials run at once within a single
-// ConnectToVisors phase. Chosen to overlap the per-target waits (up to a
-// 30s SaveTransport) without letting a visor open an unbounded number of
-// simultaneous transport handshakes.
+// dialConcurrency bounds simultaneous dials within one ConnectToVisors phase.
 const dialConcurrency = 8
 
 // tryEstablishTransport attempts to establish a transport of the specified type to the given public key, and return error.
@@ -254,9 +216,7 @@ func (c *Connector) tryEstablishTransport(ctx context.Context, pk cipher.PubKey,
 	return nil
 }
 
-// isContextError returns true if the error is a context cancellation/deadline.
-// net/http and url.Error wrap context errors with %w, so errors.Is unwraps to
-// the original context.Canceled / context.DeadlineExceeded sentinel.
+// isContextError reports a context cancellation or deadline, including %w-wrapped ones.
 func isContextError(err error) bool {
 	return errors.Is(err, context.Canceled) ||
 		errors.Is(err, context.DeadlineExceeded)

@@ -16,21 +16,8 @@ import (
 	"github.com/skycoin/skywire/pkg/transport"
 )
 
-// StateSnapshot is a curated, secrets-free view of the visor's live runtime
-// state, aggregated from the same RPC-safe DTOs the individual CLI subcommands
-// return. It exists so an operator (or an agent) can introspect the whole
-// runtime in ONE call — `skywire cli visor state` — and project exactly the
-// field they want with the shared --jq / --shape flags, instead of stitching
-// together a dozen subcommands.
-//
-// SAFETY: every embedded field is an existing API response type, i.e. already
-// designed to cross the RPC boundary — so this carries no mutexes, channels,
-// contexts, live connections, or secret keys. The visor's secret key is NEVER
-// included; identity is public-key only (via Summary.Overview.PubKey). Each
-// section is populated best-effort: a section that errors (e.g. a subsystem not
-// yet initialized, or the visor suspended) is left nil and the reason recorded
-// in Notes, so a partially-up or suspended visor still returns a useful snapshot
-// rather than failing the whole call.
+// StateSnapshot is the secrets-free live state for `skywire cli visor state`. It must never
+// hold secret keys, and a failed section is left nil with the reason in Notes.
 type StateSnapshot struct {
 	At        time.Time `json:"at"`
 	Suspended bool      `json:"suspended"`
@@ -46,74 +33,45 @@ type StateSnapshot struct {
 	Persistent    []transport.PersistentTransports `json:"persistent_transports,omitempty"`
 	Modules       *ModulePresence                  `json:"modules,omitempty"`
 
-	// RouterConfig is the routing configuration actually IN FORCE at
-	// runtime (min_hops / mux_routes / force_local / existing_tp_only
-	// / transport_preference are the live router values, which can
-	// differ from the config file after a runtime set; cascade +
-	// policy_per_dial are the configured source). This is the
-	// policy-vs-globals view — what the router will do independent of
-	// any per-app routing policy.
+	// RouterConfig is the routing config in force at runtime, which may differ from the file.
+	// It does not reflect per-app routing policy.
 	RouterConfig *EffectiveRoutingConfig `json:"router_config,omitempty"`
-	// MuxRouteGroups is the per-leg mux shape of EVERY active route
-	// group (the same RouteGroupMuxInfo 'mux plot' reads), so the live
-	// multipath layout — each leg's transport, type, remote, rtt,
-	// bandwidth, and alive/standby gate state — is visible in one
-	// snapshot rather than one-app-at-a-time.
+	// MuxRouteGroups is the per-leg mux shape of every active route group, as RouteGroupMuxInfo
+	// returns it.
 	MuxRouteGroups []MuxRouteGroupInfo `json:"mux_route_groups,omitempty"`
 
-	// MuxCounters are the whole-router cumulative tallies (tunnel
-	// promotions/flips, leg re-homes sent/received/acked/failed, forward
-	// fan-out engage/release) that the bounded mux event ring does not keep
-	// once it wraps. Built alongside MuxRouteGroups (--select mux).
+	// MuxCounters are whole-router cumulative mux tallies that the bounded event ring loses
+	// once it wraps. Built with --select mux.
 	MuxCounters *router.MuxCounters `json:"mux_counters,omitempty"`
 
-	// Pool is the standby-tunnel pool table: one row per route group this
-	// visor's local end labeled "standby" (pool_arbiter.go), projected from
-	// the SAME MuxRouteGroupInfo entries MuxRouteGroups holds — local port,
-	// first-hop pk+transport type, hop count, capacity prior bps, audition
-	// age, leg source, and leg count, at a glance across the whole pool.
+	// Pool is one row per "standby" route group on this end, projected from the MuxRouteGroups
+	// entries.
 	Pool []PoolTunnelInfo `json:"pool,omitempty"`
 
-	// CXOFeeds is the live publish-health of each CXO feed (system
-	// telemetry/tp-list feed first, then user feeds): dirty state, secs
-	// since last OK publish, in-memory leaf/node counts, and any standing
-	// publish error with its concrete type + isMissingObject verdict.
-	// This is the diagnostic surface for TPD-agreement issues — a frozen
-	// stats feed (Frozen=true, a climbing SecsSinceOKPublish, a LastErr)
-	// is exactly why TPD under-reports a visor's transports, and it's now
-	// a query against the live visor (local or --via dmsg://<pk>).
+	// CXOFeeds is the publish health of each CXO feed (system first). A frozen stats feed is
+	// why TPD under-reports a visor's transports.
 	CXOFeeds []CXOFeedState `json:"cxo,omitempty"`
 
 	Services []EmbeddedServiceState `json:"services,omitempty"`
 
-	// TPDLeafPub says whether the transport manager holds the CXO
-	// transport-list snapshot publisher, and — when it does not — why.
-	// Without it transport registration silently falls back to the HTTP
-	// re-register path, which an empty .cxo alone does not distinguish
-	// from "stats module still starting".
+	// TPDLeafPub says whether the transport manager holds the CXO tp-list publisher and why not.
+	// Without it registration falls back to HTTP.
 	TPDLeafPub *TPDLeafPublisherState `json:"tpd_leaf_publisher,omitempty"`
 
-	// Proxy is the visor-side live proxystatus snapshot for the skysocks
-	// surface — the same per-leg mux telemetry, running flag, and (when the
-	// client pushes it) range-split summary the status.skysocks page renders.
-	// It is OPT-IN: built only for `--select proxy`, never in the full/default
-	// snapshot, so the default payload is unchanged.
+	// Proxy is the skysocks proxystatus snapshot (mux telemetry, running, range split). Built
+	// only for `--select proxy`.
 	Proxy *proxystatus.Snapshot `json:"proxy,omitempty"`
 
-	// Diag is the in-process plumbing view (router intake, transport read
-	// queue and handlers, VStream muxes, dmsg ping/relay state, Go runtime) —
-	// see DiagSnapshot. Cheap; part of the default snapshot.
+	// Diag is the in-process plumbing view (see DiagSnapshot), cheap and in the default
+	// snapshot.
 	Diag *DiagSnapshot `json:"diag,omitempty"`
 
-	// Runtime is the garbage collector and memory view read from runtime/metrics,
-	// with pause share and collection rate over the last 1 and 5 minutes. It
-	// reads the same on Go and TinyGo. Cheap; part of the default snapshot.
+	// Runtime is GC and memory from runtime/metrics over 1 and 5 minutes, the same on Go and
+	// TinyGo. It is in the default snapshot.
 	Runtime *gcmon.State `json:"runtime,omitempty"`
 
-	// Roles is what this visor is FOR the network: the in-process dmsg
-	// server (if any, and on which key/address), both directions of the dmsg
-	// relay, and whether it refuses transit. See RolesSnapshot. Cheap; part
-	// of the default snapshot.
+	// Roles is what the visor does for the network (dmsg server, relay, transit refusal). See
+	// RolesSnapshot. It is in the default snapshot.
 	Roles *RolesSnapshot `json:"roles,omitempty"`
 
 	// Network is the public IP, NAT class and advertised LAN addresses, and
@@ -125,13 +83,8 @@ type StateSnapshot struct {
 	Notes []string `json:"notes,omitempty"`
 }
 
-// State*-select keys name the projectable subtrees of a StateSnapshot. Passing a
-// subset to StateSnapshotProjected makes the SERVER build and marshal ONLY those
-// sections, so a cheap `--select mux` skips the expensive transports build (the
-// full snapshot is ~900 KB, dominated by transports at ~307 KB; mux is ~75 KB).
-// The keys match the snapshot's JSON field names (or a short alias) so a --jq
-// expression written against the full snapshot transfers to a projection
-// unchanged.
+// State*-select keys name StateSnapshot subtrees, so the server builds only those. Keys
+// match JSON field names or a short alias, so --jq expressions transfer.
 const (
 	SelectSummary    = "summary"    // summary
 	SelectHealth     = "health"     // health + service_health
@@ -157,12 +110,8 @@ var StateSelectKeys = []string{
 	SelectRoles, SelectRuntime, SelectNetwork,
 }
 
-// stateSelectAliases maps a snapshot JSON field name onto the --select key
-// that builds it, for the sections whose key is a short alias rather than the
-// field name. The doc comment above promises "the keys match the snapshot's
-// JSON field names (or a short alias)", and `--select mux_route_groups`
-// silently built NOTHING (an unrecognized key matches no section) — which reads
-// as "this visor has no mux route groups" rather than "wrong key".
+// stateSelectAliases maps JSON field names to --select keys for aliased sections, or
+// `--select mux_route_groups` would silently build nothing.
 var stateSelectAliases = map[string]string{
 	"mux_route_groups":      SelectMux,
 	"routing_stats":         SelectRouting,
@@ -173,9 +122,8 @@ var stateSelectAliases = map[string]string{
 	"persistent_transports": SelectTransports,
 }
 
-// StateFieldSet is the parsed --select set. A nil set means "everything in the
-// default full snapshot" (proxy stays opt-in even then). An entry present but
-// unknown is ignored here and surfaced as a Note by the builder.
+// StateFieldSet is the parsed --select set. Nil means the default full snapshot (proxy stays
+// opt-in), and unknown entries become a Note.
 type StateFieldSet map[string]bool
 
 // NewStateFieldSet parses the requested field keys. An empty/nil fields slice
@@ -209,13 +157,10 @@ func (s StateFieldSet) Has(k string) bool {
 	return s == nil || s[k]
 }
 
-// PoolTunnelInfo is one row of the standby-tunnel pool table (`visor state
-// --select pool`). Every field is projected from the leading leg of a
-// MuxRouteGroupInfo entry whose TunnelRole is "standby" — see poolTableFrom.
+// PoolTunnelInfo is one standby-tunnel pool row, from the leading leg of a "standby"
+// MuxRouteGroupInfo. See poolTableFrom.
 type PoolTunnelInfo struct {
-	// LocalPort is the standby route group's local port (Desc.SrcPort on
-	// this end) — the same port the pool arbiter and `mux_route_groups`
-	// already key on.
+	// LocalPort is the standby route group's local port (Desc.SrcPort on this end).
 	LocalPort routing.Port `json:"local_port"`
 	// FirstHopPK/TpType are the leading leg's remote pk and transport type.
 	FirstHopPK string `json:"first_hop_pk,omitempty"`
@@ -235,12 +180,8 @@ type PoolTunnelInfo struct {
 	Legs int `json:"legs"`
 }
 
-// EffectiveRoutingConfig is the routing configuration in force at
-// runtime. MinHops/MuxRoutes/ForceLocalRoutes/ExistingTPOnly/
-// TransportPreference are read from the live router (GetRouterSettings),
-// so they reflect any runtime set that diverged from the config file;
-// EnableCascadeRouteSetup and PolicyPerDial are the configured source
-// (PolicyPerDial is a path/inline-source string, never a secret).
+// EffectiveRoutingConfig is the runtime routing config. The first five fields come from the
+// live router, and cascade setup and PolicyPerDial from the config.
 type EffectiveRoutingConfig struct {
 	MinHops                 uint16   `json:"min_hops"`
 	ForceLocalRoutes        bool     `json:"force_local_routes"`
@@ -250,9 +191,8 @@ type EffectiveRoutingConfig struct {
 	PolicyPerDial           string   `json:"policy_per_dial,omitempty"`
 }
 
-// ModulePresence reports which optional subsystems are wired on this visor.
-// A false here means the module was not configured/started (nil), which is
-// often exactly the thing being debugged ("why is there no stats feed?").
+// ModulePresence reports which optional subsystems are wired. False means not configured or
+// not started.
 type ModulePresence struct {
 	StatsTracker       bool `json:"stats_tracker"`
 	UptimeRecorder     bool `json:"uptime_recorder"`
@@ -292,15 +232,12 @@ type RolesSnapshot struct {
 
 // DmsgServerRole is the in-process dmsg server (dmsg.server.* in the config).
 type DmsgServerRole struct {
-	// Enabled is what the config asks for; Running is what actually started.
-	// Enabled && !Running is the interesting case — e.g. no dmsg discovery PK
-	// to register with, so the server no-opped at init.
+	// Enabled is what the config asks, Running what started. Enabled && !Running can mean no
+	// dmsg discovery PK to register with.
 	Enabled bool `json:"enabled"`
 	Running bool `json:"running"`
-	// Mode distinguishes the two servers a visor can host: "own_key" is the
-	// bare server sharing the visor's PK/SK and dmsg client, "config_path" is
-	// the whole standalone dmsg-server service run in-process from its own
-	// config file, on its OWN key. Empty when no server is configured.
+	// Mode is "own_key" (visor's PK and dmsg client) or "config_path" (standalone service on its
+	// own key), empty if no server.
 	Mode string `json:"mode,omitempty"`
 	// PK is the key the server registers under: the visor's own key in
 	// "own_key" mode, the config file's key in "config_path" mode.
@@ -308,8 +245,7 @@ type DmsgServerRole struct {
 	// OwnKey is true when the server shares the visor's identity, i.e. one
 	// discovery entry carries both the Client and the Server section.
 	OwnKey bool `json:"own_key"`
-	// SharedTransportPort: the server took the dmsg branch of the transport
-	// port's TCP multiplexer instead of opening a listener of its own, so no
+	// SharedTransportPort means the server uses the transport port's TCP multiplexer, so no
 	// second port is bound or forwarded.
 	SharedTransportPort bool   `json:"shared_transport_port"`
 	LocalAddress        string `json:"local_address,omitempty"`
@@ -317,28 +253,15 @@ type DmsgServerRole struct {
 	ConfigPath          string `json:"config_path,omitempty"`
 	// StartedAt is when the server was started (zero when it is not running).
 	StartedAt time.Time `json:"started_at,omitempty"`
-	// SessionCount is how many dmsg sessions this server currently holds, and
-	// Clients names them. Answering "who is actually on this dmsg server" used
-	// to require asking the discovery — which reports what CLIENTS claim about
-	// their delegated servers, not what the server itself is holding, and says
-	// nothing about how much traffic each one is running. A co-resident visor
-	// knows the real answer; this reports it.
-	//
-	// Peers are separated from ordinary clients because a server-to-server link
-	// is not a client at all: counting the two together makes a server look
-	// busier than it is, and the peer mesh is the part an operator tunes
-	// separately.
-	//
-	// Only populated in own_key mode — config_path mode runs the server inside
-	// an unexported service type that exposes no session handle.
+	// SessionCount is the server's own session count, with peers (server links) kept apart from
+	// Clients. Only set in own_key mode.
 	SessionCount int                `json:"session_count"`
 	PeerCount    int                `json:"peer_count"`
 	Clients      []DmsgServerClient `json:"clients,omitempty"`
 }
 
-// DmsgServerClient is one session held by this visor's in-process dmsg server:
-// the connected key, how many streams it has open, and whether the session is
-// another dmsg server (a peer link) rather than a client.
+// DmsgServerClient is one session of the in-process dmsg server: key, open streams and
+// whether it is a peer server.
 type DmsgServerClient struct {
 	PK      cipher.PubKey `json:"pk"`
 	Streams int           `json:"streams"`
@@ -350,29 +273,19 @@ type DmsgServerClient struct {
 type DmsgRelayRole struct {
 	// Port is the dmsg port the relay acceptor listens on over skynet.
 	Port uint16 `json:"relay_port"`
-	// RelayPeers are the peers this visor NOMINATED as its relays
-	// (relayNominees → dmsg.Client.SetRelayPeers). Same field name and
-	// meaning as `dmsg sessions`.
+	// RelayPeers are the peers this visor nominated as relays (dmsg.Client.SetRelayPeers).
 	RelayPeers []cipher.PubKey `json:"relay_peers,omitempty"`
-	// Attached is the subset of RelayPeers this visor currently holds a
-	// session with, and the carrier that session rides. Carrier "skynet" is
-	// an actual relay attachment; anything else means the nominee was reached
-	// as a plain dmsg server instead.
+	// Attached is the RelayPeers with a live session and its carrier. Only "skynet" is a real
+	// relay attachment, else it was reached as a plain dmsg server.
 	Attached []DmsgRelayAttachment `json:"attached,omitempty"`
-	// RelayClients are the peers attached TO this visor's relay acceptor,
-	// each with the streams open on its relay session. Same field name and
-	// meaning as `dmsg sessions`, which reports the keys alone.
+	// RelayClients are peers attached to this visor's relay acceptor, with their open streams.
 	RelayClients []DmsgRelayClient `json:"relay_clients,omitempty"`
-	// RelayedStreams is the relay slots in use across all attached peers, and
-	// MaxRelayedStreams the cap they are charged against (dmsg.relay_max_streams).
-	// A cap of 0 or less means this visor relays for nobody.
+	// RelayedStreams is the relay slots in use and MaxRelayedStreams the cap
+	// (dmsg.relay_max_streams). A cap of 0 or less relays for nobody.
 	RelayedStreams    int `json:"relayed_streams"`
 	MaxRelayedStreams int `json:"max_relayed_streams"`
-	// RelayRefused counts stream requests turned away at capacity (dmsg error
-	// 308) since start. Nonzero means this hub refused traffic it was asked to
-	// carry — at the dialer that refusal is indistinguishable from the
-	// destination being down, so without this it is only ever diagnosed from
-	// the wrong end.
+	// RelayRefused counts streams refused at capacity (dmsg error 308). Dialers cannot tell
+	// this from the destination being down.
 	RelayRefused int `json:"relay_refused"`
 }
 
@@ -393,15 +306,11 @@ type DmsgRelayClient struct {
 // DiagSnapshot is the `diag` section of a StateSnapshot.
 type DiagSnapshot struct {
 	Runtime DiagRuntime `json:"runtime"`
-	// Panics is the recovered-panic accounting: how many have happened since
-	// start and the most recent few with their stacks. An UNrecovered panic
-	// goes to local/log/skywire-crash.log (debug.SetCrashOutput, see
-	// storeLog); this is the other half, which nothing else records. Omitted
-	// when none have happened, so its presence is the signal.
+	// Panics counts recovered panics with recent stacks, omitted if none. Unrecovered ones go
+	// to skywire-crash.log.
 	Panics *DiagPanics `json:"panics,omitempty"`
-	// TransportReadQueue is the shared queue every transport read loop feeds
-	// and the router drains; at capacity, every transport stalls behind the
-	// router (pings and pongs included).
+	// TransportReadQueue is the queue all transport read loops feed and the router drains. When
+	// full, every transport stalls, pings included.
 	TransportReadQueue *DiagQueue `json:"transport_read_queue,omitempty"`
 	// Intake is the router's inbound-path view: unknown/control packets by
 	// type, stale-route drops, and each route group's app queue depth.
@@ -409,14 +318,11 @@ type DiagSnapshot struct {
 	// RouteSource is where multi-hop routes came from: the local graph (a
 	// hypervisor's attached visors), the route finder, or the local fallback.
 	RouteSource *router.RouteSourceStats `json:"route_source,omitempty"`
-	// RouteSetup is how this visor's route setups were ISSUED: batched vs
-	// single vs fell back because the setup node is un-upgraded, plus whether
-	// the RSN-oracle queried once per fill and whether the concurrent dials of a
-	// fill landed on distinct intermediates.
+	// RouteSetup is how route setups were issued (batched, single or fallback for an old setup
+	// node) and whether concurrent dials took distinct intermediates.
 	RouteSetup *router.SetupPathStats `json:"route_setup,omitempty"`
-	// VStream is one entry per virtual-stream mux (skynet forwarding,
-	// app-direct dials, visor RPC): open streams, relay legs, and frames that
-	// arrived for streams this side does not have.
+	// VStream is one entry per virtual-stream mux, with open streams, relay legs and frames for
+	// unknown streams.
 	VStream []DiagVStreamMux `json:"vstream,omitempty"`
 	// Autoconnect is the site limit as this visor applies it.
 	Autoconnect *DiagAutoconnect `json:"autoconnect,omitempty"`
@@ -427,35 +333,21 @@ type DiagSnapshot struct {
 	// SUDPH is this visor's sudph control sessions with the address resolver:
 	// how many it opened and why each ended.
 	SUDPH *DiagSUDPHControl `json:"sudph,omitempty"`
-	// Transports is per-transport liveness: missed pongs, last packet age,
-	// and which route-ID-0 handlers are wired (a missing one means that
-	// packet type is dropped by the router — #4725).
+	// Transports is per-transport liveness and which route-ID-0 handlers are wired. The router
+	// drops packet types with none (#4725).
 	Transports []DiagTransport `json:"transports,omitempty"`
-	// TransportEvents is the last transport.TransportEventRingSize opens and
-	// closes, oldest first, each close with the reason the code gave. This is
-	// where to look when a transport that was in `tp ls` is gone: the visor log
-	// ring holds minutes; this holds the events.
+	// TransportEvents is the last TransportEventRingSize opens and closes with close reasons,
+	// oldest first. It outlasts the visor log ring.
 	TransportEvents []transport.TransportEvent `json:"transport_events,omitempty"`
-	// TransportLastClose is the last close event of each of the last
-	// transport.TransportLastCloseMax transports that closed, keyed by
-	// transport id. TransportEvents is a ring and on a public visor it is
-	// flooded by autoconnect opens — 256 entries spanned three minutes on one
-	// exit visor — so the one close being chased was already gone. This
-	// survives any amount of open churn: look up the transport id here to get
-	// the reason it died and how old it was.
+	// TransportLastClose is the last close of each of the last TransportLastCloseMax closed
+	// transports by ID. Open churn cannot flush it, unlike TransportEvents.
 	TransportLastClose map[uuid.UUID]transport.TransportEvent `json:"transport_last_close,omitempty"`
-	// DialStats counts outbound transport dials per type: attempts, successes,
-	// failures and the last error. DialFailures is the last
-	// transport.DialFailureRingSize failed dials, oldest first, which the event
-	// ring cannot show because those transports never opened.
+	// DialStats counts outbound dials per type. DialFailures is the last failed dials, which
+	// the event ring cannot show as they never opened.
 	DialStats    map[string]transport.DialStat `json:"dial_stats,omitempty"`
 	DialFailures []transport.DialFailure       `json:"dial_failures,omitempty"`
-	// MuxEvents is the last router.MuxEventRingSize route-group and mux-leg
-	// changes, oldest first, each with the reason the code gave and who
-	// initiated it (local/remote/operator/adaptive/policy). This is where to
-	// look when a leg that was in `proxy mux info` is gone and
-	// transport_events shows its transport still open — the removal came from
-	// the router, not the transport layer.
+	// MuxEvents is the last route-group and leg changes with reason and initiator. Use it when
+	// a leg vanished but its transport is still open.
 	MuxEvents []router.MuxEvent `json:"mux_events,omitempty"`
 }
 
@@ -485,9 +377,8 @@ type DiagPressure struct {
 	Since      time.Time `json:"since"`
 }
 
-// DiagPanics is the recovered-panic accounting. Count keeps rising after Last
-// has wrapped, so the two together say whether what Last shows is the whole
-// story.
+// DiagPanics is recovered-panic accounting. Count exceeding what Last holds means Last
+// wrapped.
 type DiagPanics struct {
 	Count uint64               `json:"count"`
 	Last  []logging.PanicEntry `json:"last,omitempty"`
@@ -499,10 +390,8 @@ type DiagQueue struct {
 	Capacity int `json:"capacity"`
 }
 
-// DiagVStreamMux names one VStream mux and carries its counters, plus one row
-// per live stream. The rows are what turn "streams: 27" into an answer: which
-// app (or none) opened each one, over which transport, how long ago, and how
-// deep its inbound queue is right now.
+// DiagVStreamMux is one VStream mux with its counters and one row per live stream (app,
+// transport, age, queue depth).
 type DiagVStreamMux struct {
 	Name string `json:"name"`
 	transport.VStreamMuxStats
@@ -518,9 +407,8 @@ type DiagDmsg struct {
 	RelayingFor   []DiagRelayClient `json:"relaying_for,omitempty"`
 	RelayBackoff  []DiagRelayTimer  `json:"relay_backoff,omitempty"`
 	RelayDialSkip []DiagRelayTimer  `json:"relay_dial_skip,omitempty"`
-	// OverSkynet counts the dials to .dmsg peers (DmsgHTTP and the resolving
-	// proxy) the visor carried over its skynet transports, and those that
-	// fell back to dmsg, with the last reason one fell back.
+	// OverSkynet counts .dmsg dials carried over skynet and those that fell back to dmsg, with
+	// the last reason.
 	OverSkynet *DiagDmsgOverSkynet `json:"over_skynet,omitempty"`
 }
 
@@ -585,9 +473,8 @@ type DiagTransport struct {
 	Type        string        `json:"type"`
 	MissedPongs int64         `json:"missed_pongs"`
 	PongSeen    bool          `json:"pong_seen"`
-	// LastRecvAgoS is seconds since the read loop last received any packet
-	// (-1 = never). A transport with pongs flowing but climbing app-level
-	// timeouts is the router-intake case, not a link problem.
+	// LastRecvAgoS is seconds since any packet was received (-1 = never). Pongs flowing while
+	// app timeouts climb means router intake, not the link.
 	LastRecvAgoS float64 `json:"last_recv_ago_s"`
 	// MalformedFrames counts frames whose type byte was outside the known
 	// range — the peer wrote a packet whose size field did not match it.
@@ -608,9 +495,8 @@ type DiagReachCards struct {
 	Misses  uint64 `json:"misses"`
 }
 
-// DiagSUDPHControl counts this visor's sudph control sessions with the address
-// resolver. A session that stays up needs no reconnect, and each new one can
-// bind a new NAT-mapped address.
+// DiagSUDPHControl counts sudph control sessions with the AR. Each new one can bind a new
+// NAT-mapped address.
 type DiagSUDPHControl struct {
 	Sessions        uint64            `json:"sessions"`
 	ConnectFailures uint64            `json:"connect_failures"`
@@ -623,10 +509,8 @@ type DiagSUDPHControl struct {
 	CurrentSessionSecs float64 `json:"current_session_secs,omitempty"`
 }
 
-// DiagAutoconnect is autoconnect's site limit as this visor sees the network:
-// the sites it groups visors into from the address-resolver feed, its own
-// site, and how many sudph peers the limit leaves to other members of their
-// site this cycle.
+// DiagAutoconnect is autoconnect's site limit: the sites from the AR feed, our own site and
+// how many sudph peers it leaves to site members this cycle.
 type DiagAutoconnect struct {
 	SiteLinks int      `json:"site_links"`
 	SiteTypes []string `json:"site_types,omitempty"`

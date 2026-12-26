@@ -195,9 +195,8 @@ func TestFlushMirrorsARemovedBlock(t *testing.T) {
 	require.Contains(t, string(env), "DMSGWEB=false")
 }
 
-// sessions_count lives in the primary deployment once a config is loaded.
-// Setting only the top-level copy was never written, and the old value came
-// back at the next start. The change is also saved to MINDMSGSESS.
+// TestSessionsCountIsWrittenAndMirrored checks that sessions_count reaches the primary
+// deployment and MINDMSGSESS, or the old value returns at restart.
 func TestSessionsCountIsWrittenAndMirrored(t *testing.T) {
 	conf, path := newTestConfig(t)
 	envFile := filepath.Join(t.TempDir(), "skywire.conf")

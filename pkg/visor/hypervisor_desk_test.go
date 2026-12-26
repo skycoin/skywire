@@ -32,13 +32,8 @@ func deskTestHypervisor(t *testing.T) (*Hypervisor, cipher.PubKey) {
 	return hv, pk
 }
 
-// TestNativeDeskServing pins the root serving contract of the native
-// hypervisor in BOTH build states. The desk listener's root is the converged
-// desk, hosted out of the ONE skywire command module (installed beside the
-// binary or none), and without a module there is no desk host. Either way the
-// old Angular address only forwards to ui2, the retired paths stay gone, and
-// the legacy wasm-visor blob is not served: netscrape, the desk host and the
-// tab's visor all live in the command module now.
+// TestNativeDeskServing checks root serving with and without a command module. The old
+// Angular address forwards to ui2 and the retired paths and wasm-visor blob stay gone.
 func TestNativeDeskServing(t *testing.T) {
 	hv, pk := deskTestHypervisor(t)
 	_, haveModule := hv.execModule()
@@ -79,10 +74,8 @@ func TestNativeDeskServing(t *testing.T) {
 			t.Errorf("Content-Type=%q, want text/html", ct)
 		}
 		body := w.Body.String()
-		// ONE desk: the page boots the desk host out of the one command
-		// module, the dashboard tab on this origin's own UI, no help terminal
-		// and no docs server. With a local PK the tab's visor attaches to this
-		// hypervisor (TestNativeDeskAttachedVisor pins that wiring).
+		// The page boots the desk host from the one command module, with the dashboard tab and no
+		// help terminal or docs server.
 		for _, want := range []string{"wasmURL: '/skywire.wasm'", "autostartVisor: true", "helpTerminal: false", "docsPort: 8002", "hvWindow: true"} {
 			if !strings.Contains(body, want) {
 				t.Errorf("page lacks %s", want)
@@ -91,9 +84,7 @@ func TestNativeDeskServing(t *testing.T) {
 		if strings.Contains(body, "wasm-visor.wasm") {
 			t.Error("page still names the retired wasm-visor.wasm blob")
 		}
-		// RELATIVE and rooted: an absolute URL escapes the /vnet/<port>/ prefix
-		// onto the outer server's root (the trap #4499 fixed for /desk), and the
-		// dashboard lives at the framed root now, not a /dashboard path.
+		// Relative, since an absolute URL escapes the /vnet/<port>/ prefix (#4499).
 		if !strings.Contains(body, "dashboardURL: './?embed=1'") {
 			t.Error("page lacks the relative framed-root dashboard window URL")
 		}
@@ -110,9 +101,7 @@ func TestNativeDeskServing(t *testing.T) {
 		if !strings.Contains(body, pk.Hex()) {
 			t.Error("page lacks the injected local PK")
 		}
-		// The terminal window: the host visor's pty page, relative like the
-		// dashboard URL, keyed by the local PK. Parity with the wasm desk's
-		// console window.
+		// The terminal window is the host's pty page, relative and keyed by the local PK.
 		if !strings.Contains(body, "terminalURL: './pty/"+pk.Hex()+"'") {
 			t.Error("page lacks the relative pty terminal window URL")
 		}
@@ -127,10 +116,8 @@ func TestNativeDeskServing(t *testing.T) {
 			t.Fatalf("desk-boot status=%d, want 200", w.Code)
 		}
 		body := w.Body.String()
-		// Over the host bridge netscrape's transport is this visor's streaming
-		// browse endpoint and WebSocket relay; without a hook it falls back to a
-		// same-origin /fetch proxy this server does not have, and every foreign
-		// URL renders a 404 body.
+		// Without these hooks netscrape uses a /fetch proxy this server lacks, and every foreign
+		// URL returns 404.
 		for _, want := range []string{"__netscrapeFetch", "/api/browse-stream/", "__netscrapeWebSocket", "/api/browse-ws/"} {
 			if !strings.Contains(body, want) {
 				t.Errorf("desk-boot lacks %s", want)
@@ -143,9 +130,7 @@ func TestNativeDeskServing(t *testing.T) {
 		if w.Code != http.StatusMovedPermanently {
 			t.Fatalf("status=%d, want 301", w.Code)
 		}
-		// RELATIVE on purpose: served under a /vnet/<port>/ prefix an absolute
-		// "/" escapes to the outer server's root, a different visor. See the
-		// handler.
+		// Relative on purpose, since "/" under a /vnet/<port>/ prefix reaches another visor.
 		if loc := w.Header().Get("Location"); loc != "./" {
 			t.Errorf("Location=%q, want ./ (relative, so the vnet prefix survives)", loc)
 		}
@@ -170,9 +155,8 @@ func TestNativeDeskServing(t *testing.T) {
 	})
 
 	t.Run("the retired boot path is never exposed on the hypervisor port", func(t *testing.T) {
-		// hv-boot.js and worker.js were the retired SharedWorker boot path;
-		// nothing serves them any more, and nothing may bring them back.
-		// skywire.wasm is served exactly when there is a command module.
+		// The retired SharedWorker boot files must stay unserved. skywire.wasm is served exactly
+		// when there is a command module.
 		for _, p := range []string{"/hv-boot.js", "/worker.js"} {
 			if w := get(p); w.Code != http.StatusNotFound {
 				t.Errorf("GET %s → %d, want 404", p, w.Code)
@@ -203,9 +187,8 @@ func TestNativeDeskServing(t *testing.T) {
 	})
 }
 
-// TestDeskShellHTMLWasmMode guards the refactor of the wasm /desk page onto
-// the shared skeleton: `hv serve`'s desk must still wire the wasm assets and
-// the harness injection anchor exactly as before.
+// TestDeskShellHTMLWasmMode checks that `hv serve`'s desk on the shared skeleton still
+// wires the wasm assets and the harness injection anchor.
 func TestDeskShellHTMLWasmMode(t *testing.T) {
 	page := string(deskShellHTML(wasmDeskScripts(wasmBrowseOriginScripts(WasmServeConfig{}, "http", "8443", ".mesh.localhost")), deskWasmBootOpts(false, 0, false)))
 	for _, want := range []string{
@@ -214,14 +197,10 @@ func TestDeskShellHTMLWasmMode(t *testing.T) {
 		"skywireDeskBoot(",
 		// The exact tag ServeWasm's --harness injection keys on.
 		`<script src="/desk-boot.js"></script>`,
-		// The served-build stamp the poller compares against, and the poller
-		// itself — without both, a desk tab never learns that the skywire.wasm
-		// its visor runs has been rebuilt (one sat 22 h on a stale blob).
+		// Without the version stamp and poller a desk tab never learns skywire.wasm was rebuilt.
 		`window.__SKYWIRE_WASM_VERSION__="` + servedVersionToken + `"`,
 		`<script src="/autoupdate.js"></script>`,
-		// The real-origin browser's V-side half. Omitting these is what left
-		// the browser dormant on every `hv serve` desk: B was deployed and
-		// answering, V had no responder to shake hands with.
+		// The real-origin browser needs these, or it stays dormant on every `hv serve` desk.
 		`<script src="/browse-responder.js"></script>`,
 		`<script src="/browse-transport.js"></script>`,
 		`window.__SKYWIRE_BROWSE_ORIGIN__=`,
@@ -243,11 +222,8 @@ func TestDeskShellHTMLWasmMode(t *testing.T) {
 	}
 }
 
-// TestServedUIVersionTracksExecWasm pins that the native port's /api/ui-version
-// — what the desk's poller compares against — changes when the skywire command
-// module it serves changes (appears, or is rebuilt in place), and that the
-// served desk page boots with exactly the value the endpoint answers, so a
-// poll compares like with like.
+// TestServedUIVersionTracksExecWasm checks that /api/ui-version changes with the command
+// module and that the desk page boots with that same value.
 func TestServedUIVersionTracksExecWasm(t *testing.T) {
 	hv, _ := deskTestHypervisor(t)
 	h := deskRootHandler(hv.uiHandler())
@@ -299,12 +275,8 @@ func TestServedUIVersionTracksExecWasm(t *testing.T) {
 	}
 }
 
-// TestNativeDeskAttachedVisor pins the ATTACHED desk: when the operator has a
-// skywire command module for js/wasm (hypervisor.wasm_serve.exec_wasm), the
-// hypervisor UI port serves it and its worker, and the page boots a visor of
-// the tab's own whose one transport is a WebSocket back to this origin — the
-// same-origin transport at /tp/ws, addressed by the host's public key, no
-// address-resolver lookup — with public autoconnect off.
+// TestNativeDeskAttachedVisor checks that with a command module the tab boots its own
+// visor, attached by WebSocket at /tp/ws, with public autoconnect off.
 func TestNativeDeskAttachedVisor(t *testing.T) {
 	hv, pk := deskTestHypervisor(t)
 	_, haveModule := hv.execModule()
@@ -372,9 +344,7 @@ func TestNativeDeskAttachedVisor(t *testing.T) {
 	})
 }
 
-// TestTransportWSEndpoint pins /tp/ws on the hypervisor port: it is the WS
-// transport client's own acceptor, so with no visor (or no transport manager)
-// behind the hypervisor it refuses rather than pretending.
+// TestTransportWSEndpoint checks that /tp/ws refuses without a visor or transport manager.
 func TestTransportWSEndpoint(t *testing.T) {
 	hv, _ := deskTestHypervisor(t)
 	w := httptest.NewRecorder()
@@ -390,10 +360,8 @@ func TestTransportWSEndpoint(t *testing.T) {
 	}
 }
 
-// logUIRoot runs from makeMux, which Enable/EnableUI call under enableMu, so it
-// must not take that mutex. A re-entrant LegacyUI() call deadlocked every
-// hypervisor without a command module — the native e2e's /api/ping never
-// answered (chunk A of #4484).
+// TestLogUIRootDoesNotTakeEnableMu checks that logUIRoot, which runs under enableMu, does
+// not take it again and deadlock (#4484).
 func TestLogUIRootDoesNotTakeEnableMu(t *testing.T) {
 	hv, _ := deskTestHypervisor(t)
 	if hv.logger == nil {
@@ -413,9 +381,8 @@ func TestLogUIRootDoesNotTakeEnableMu(t *testing.T) {
 	}
 }
 
-// TestUIAutoReloaderIsSubpathSafe pins the two properties that stop the
-// injected reloader from looping under a subpath mount: it asks for the
-// fingerprint RELATIVE to the page, and it ignores a non-OK answer.
+// TestUIAutoReloaderIsSubpathSafe checks that the reloader uses a relative path and
+// ignores a non-OK answer, so it cannot loop under a subpath.
 func TestUIAutoReloaderIsSubpathSafe(t *testing.T) {
 	if strings.Contains(uiAutoReloadJS, "'/api/ui-version'") {
 		t.Fatal("reloader fetches an absolute /api/ui-version: under /vnet/<port>/ that is the outer origin's 404 page")
@@ -425,13 +392,8 @@ func TestUIAutoReloaderIsSubpathSafe(t *testing.T) {
 	}
 }
 
-// TestWasmBrowseOriginScripts pins the V-side half of the real-origin browser:
-// the order the three pieces load in, and the PUBLIC browse origin each serving
-// mode advertises.
-//
-// Order is load bearing. browse-transport.js calls realOrigin.configure, which
-// browse-responder.js defines, and reads __SKYWIRE_BROWSE_ORIGIN__, which the
-// inline config sets. Any other order throws on a page nobody is watching.
+// TestWasmBrowseOriginScripts checks the script load order, which must be responder,
+// config, then transport, and the public browse origin of each serving mode.
 func TestWasmBrowseOriginScripts(t *testing.T) {
 	t.Run("local mode shares the V listener", func(t *testing.T) {
 		got := wasmBrowseOriginScripts(WasmServeConfig{}, "http", "8443", ".mesh.localhost")
@@ -452,9 +414,7 @@ func TestWasmBrowseOriginScripts(t *testing.T) {
 			BrowseOriginAddr: "127.0.0.1:7998",
 			VOrigin:          "https://theskywirenetwork.net",
 		}, "http", "7999", ".haltingstate.net")
-		// The listener is plain http behind Caddy; the ORIGIN the browser sees
-		// is https on 443. Advertising the listener's scheme and port here
-		// builds a browse URL that resolves to nothing.
+		// The listener is http behind Caddy, but the browser's origin is https on 443.
 		if !strings.Contains(got, `scheme:"https"`) || !strings.Contains(got, `port:""`) {
 			t.Errorf("hosted browse-origin config should be https with no port\ngot: %s", got)
 		}
