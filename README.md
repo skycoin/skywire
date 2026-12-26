@@ -34,11 +34,25 @@ Contents:
 
 ## Quick start
 
-Install as a package, release binary, Docker image, Nix flake or from
-source. See [docs/guides/install.md](docs/guides/install.md), or the
-[install command generator](docs/guides/install-generator.md).
+| System | How |
+|---|---|
+| Debian, Ubuntu, Raspberry Pi OS | the [apt repository](https://deb.skywire.skycoin.com/) |
+| Arch Linux | `yay -S skywire-bin` |
+| macOS | the `.pkg` from the [releases](https://github.com/skycoin/skywire/releases/latest) |
+| Windows | the `.msi` from the [releases](https://github.com/skycoin/skywire/releases/latest) |
+| Android | the `.apk` from the [releases](https://github.com/skycoin/skywire/releases/latest) |
+| Any browser, nothing to install | [skywire.dev](https://skywire.dev) |
 
-With go installed, a visor runs straight from source. The bundled apps
+[install.md](docs/guides/install.md) has the details, and also covers
+Docker, Nix, plain binaries and source builds. The
+[install command generator](docs/guides/install-generator.md) writes the
+command for your system and settings.
+
+The packages for Linux, macOS and Windows run `skywire autoconfig`, which
+writes the config from the settings in `skywire.conf`. An update keeps the
+visor's key and those settings.
+
+With Go installed, a visor also runs straight from source. The bundled apps
 (vpn, skysocks, skychat and others) run inside the visor process.
 
 ```
@@ -59,7 +73,7 @@ Next steps are [visor.md](docs/guides/visor.md) and
 ## Which Skywire to run
 
 The same visor runs as a native program, [in a browser tab](https://skywire.dev)
-with nothing to install, and in the [Android app](android/README.md). They share
+with nothing to install, and in [Skywire Mobile](android/README.md) on Android. They share
 one network but not every capability. A browser visor can borrow its
 computer's sockets through the [host bridge](docs/guides/host-bridge.md), a small
 program it hands out itself. The bridge is only for the browser (wasm) visor.
@@ -100,6 +114,10 @@ Native and Android visors already have their computer's sockets.
 ⁸ The reward calculation leaves out the `wasm` architecture.
 
 ⁹ The app does not generate the survey or set a reward address yet.
+
+The Android column is Skywire Mobile, the app in the releases. A second app
+puts the whole `skywire` command, with its terminal and visor, in one window
+on Android. It is built from source with `make android-sh-apk`.
 
 ### Try it
 
@@ -172,6 +190,9 @@ or [skywire.dev/?dmsg=rewards.dmsg](https://skywire.dev/?dmsg=rewards.dmsg). `&k
   key-authenticated transport.**
   - `skywire cli pty` opens an interactive shell (`shell`, `start`)
     or runs one command (`exec`) on a remote visor, like SSH.
+  - `skywire cli scp` and `skywire cli rsync` copy files and folders
+    to and from a remote visor, and `skywire cli pty fs mount` mounts its
+    files.
   - `skywire cli gotop --remote <pk>` shows a remote visor's CPU,
     memory and temperature in the terminal over DMSG.
   - The hypervisor browser UI manages a group of visors from a
@@ -423,7 +444,7 @@ These come from multipath TCP, QUIC and TCP congestion control research
 
 ### Skywire Control and Data Planes
 
-[dmsg](https://github.com/skycoin/dmsg) (read "D-message") is the
+[dmsg](cmd/dmsg/README.md) (read "D-message") is the
 **control plane**. It is the always-on relay layer that visors use to
 reach the discovery services of the public
 [Skywire Network](https://conf.skywire.skycoin.com), or a self-hosted
@@ -808,18 +829,16 @@ Further docs: [skywire wiki](https://github.com/skycoin/skywire/wiki).
 
 ## Resource usage
 
-These are approximate memory figures. The visor figures are the in-use
-heap, read from live fleet visors over dmsg with pprof. The dmsg server
-figure is the process's peak RSS. The measurements were taken on
-2026-10-04 on visors running v1.3.97 and v1.3.98, and on a dmsg server
-running v1.3.98-103-g960cf0872.
+These are approximate memory figures. The visor figures are the live heap,
+read over dmsg with pprof on 2026-12-26 from two visors running v1.3.143.
+The dmsg server figure is the peak RSS of a server running
+v1.3.98-103-g960cf0872, measured on 2026-10-04.
 
-- **Visor.** A visor holds about **215 to 240 MB of live heap**, almost
-  regardless of its number of transports. Three healthy visors with 28, 29
-  and 232 transports held 232, 237 and 216 MB. Most of it is a fixed base. Its two largest fixed parts
-  are the embedded GeoIP database behind the hypervisor's transport map
-  (~59 MB) and the gzipped wasm visor the hypervisor serves (~38 MB). In June
-  2026 (v1.3.66) a visor was ~110 MB plus ~90 KB per transport.
+- **Visor.** The two visors held **121 MB with 1501 transports** and
+  **143 MB with 1491 transports**. The process takes more than its live
+  heap, because Go collects garbage only when the heap has grown. The
+  network view and the metrics tab of the dashboard load the network's
+  metrics history while they are open, which takes several hundred MB more.
 - **dmsg server.** A server uses about **0.5 MB of RSS per connected
   client**, for that client's noise session, yamux mux and relay stream
   buffers. A server with
@@ -848,7 +867,6 @@ running v1.3.98-103-g960cf0872.
 ### Testing Deps
 
 * `golangci-lint`
-* `goimports-reviser` from github.com/incu6us/goimports-reviser/v2
 * `goimports` from golang.org/x/tools/cmd/goimports
 
 ## Dependency Graph
