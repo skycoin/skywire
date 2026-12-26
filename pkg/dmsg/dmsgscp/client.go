@@ -13,7 +13,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"net"
 	"os"
 	"path"
@@ -139,48 +138,40 @@ func (c *Client) Download(remotePath, localPath string) error {
 			return c.fileRefuse(fmt.Errorf("dmsgscp: mkdir parent: %w", err))
 		}
 	}
-	f, err := os.OpenFile(localPath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, mode) //nolint:gosec
+	f, err := partialFileCreate(localPath, mode)
 	if err != nil {
 		return c.fileRefuse(fmt.Errorf("dmsgscp: open local file: %w", err))
 	}
 
-	cleanup := func(success bool) error {
-		closeErr := f.Close()
-		if !success {
-			if rerr := os.Remove(localPath); rerr != nil && !errors.Is(rerr, fs.ErrNotExist) {
-				return fmt.Errorf("close=%v, remove=%w", closeErr, rerr)
-			}
-		}
-		return closeErr
-	}
+	defer f.Discard()
 
 	if err := WriteAck(c.conn); err != nil {
-		_ = cleanup(false) //nolint:errcheck
 		return fmt.Errorf("dmsgscp: ack header: %w", err)
 	}
 
 	// Step 4: read exactly Size bytes.
 	if _, err := c.copyPayload(f, c.reader, hdr.Size); err != nil {
-		_ = cleanup(false) //nolint:errcheck
 		return fmt.Errorf("dmsgscp: read payload: %w", err)
 	}
 
 	// Step 5: read the host's trailing ack on the payload.
 	if msg, err := ReadAck(c.reader); err != nil {
-		_ = cleanup(false) //nolint:errcheck
 		if len(msg) > 0 {
 			return fmt.Errorf("dmsgscp: peer error: %s: %w", msg, err)
 		}
 		return fmt.Errorf("dmsgscp: read trailing ack: %w", err)
 	}
 
+	if err := f.Commit(); err != nil {
+		return c.fileRefuse(fmt.Errorf("dmsgscp: save local file: %w", err))
+	}
+
 	// Step 6: send our final ack.
 	if err := WriteAck(c.conn); err != nil {
-		_ = cleanup(false) //nolint:errcheck
 		return fmt.Errorf("dmsgscp: final ack: %w", err)
 	}
 
-	return cleanup(true)
+	return nil
 }
 
 // fileRefuse tells the host, which waits for the ack of its header, that the

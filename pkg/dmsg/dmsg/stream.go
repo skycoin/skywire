@@ -26,6 +26,9 @@ import (
 // of whichever it is, so client↔client confidentiality through the relay is
 // identical across transports.
 type Stream struct {
+	readIdleMx    sync.Mutex
+	readIdleUntil time.Time // zero once the application has set a deadline
+
 	ses  *ClientSession // back reference
 	yStr *yamux.Stream
 	sStr *smux.Stream
@@ -433,7 +436,7 @@ func (s *Stream) Read(b []byte) (int, error) {
 	}
 	if n > 0 {
 		// Reset the read deadline on successful read to keep the stream alive.
-		s.SetReadDeadline(time.Now().Add(StreamIdleTimeout)) //nolint:errcheck,gosec
+		s.readIdleArm(StreamIdleTimeout) //nolint:errcheck,gosec
 		// These bytes reached us through the session's dmsg server, which is
 		// the one fact its liveness ping goes looking for. Recording it here
 		// is what stops the ping reaper closing a session that is carrying a
@@ -464,6 +467,9 @@ func (s *Stream) Write(b []byte) (int, error) {
 	if n > 0 && s.traffic != nil {
 		s.traffic.out.Add(uint64(n))
 	}
+	if n > 0 {
+		s.readIdleExtend()
+	}
 	if err != nil && s != nil {
 		s.closeMu.Lock()
 		closeFn := s.close
@@ -475,13 +481,40 @@ func (s *Stream) Write(b []byte) (int, error) {
 	return n, err
 }
 
+// readIdleArm ends a pending read after limit, unless data moves before that or
+// the application sets a deadline of its own.
+func (s *Stream) readIdleArm(limit time.Duration) error {
+	s.readIdleMx.Lock()
+	defer s.readIdleMx.Unlock()
+	s.readIdleUntil = time.Now().Add(limit)
+	return s.muxStream().SetReadDeadline(s.readIdleUntil)
+}
+
+// readIdleExtend moves the idle limit on after a write. A long upload gets no
+// data back, and its pending read must not end while it runs.
+func (s *Stream) readIdleExtend() {
+	s.readIdleMx.Lock()
+	defer s.readIdleMx.Unlock()
+	if s.readIdleUntil.IsZero() || time.Until(s.readIdleUntil) > StreamIdleTimeout*3/4 {
+		return
+	}
+	s.readIdleUntil = time.Now().Add(StreamIdleTimeout)
+	s.muxStream().SetReadDeadline(s.readIdleUntil) //nolint:errcheck,gosec
+}
+
 // SetDeadline implements net.Conn
 func (s *Stream) SetDeadline(t time.Time) error {
+	s.readIdleMx.Lock()
+	defer s.readIdleMx.Unlock()
+	s.readIdleUntil = time.Time{}
 	return s.muxStream().SetDeadline(t)
 }
 
 // SetReadDeadline implements net.Conn
 func (s *Stream) SetReadDeadline(t time.Time) error {
+	s.readIdleMx.Lock()
+	defer s.readIdleMx.Unlock()
+	s.readIdleUntil = time.Time{}
 	return s.muxStream().SetReadDeadline(t)
 }
 

@@ -100,7 +100,7 @@ func TestQUICSession_ClosedStreamsFreeTheirSlots(t *testing.T) {
 		_, err := clientA.DialStream(ctx, Addr{PK: pkB, Port: 9999})
 		cancel()
 		require.Error(t, err)
-		clientA.dialFailClear(pkB) // the backoff would skip the next dial without opening a stream
+		clientA.dialFailClear(Addr{PK: pkB}) // the backoff would skip the next dial without opening a stream
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*quicStreamOpenTimeout)
 	defer cancel()

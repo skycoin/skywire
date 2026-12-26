@@ -41,22 +41,19 @@ func fileReceive(p string, mode os.FileMode, size int64, r io.Reader, copyTo fun
 		mode = 0600
 	}
 	refused = os.MkdirAll(filepath.Dir(p), 0700)
-	var f *os.File
+	var f *partialFile
 	if refused == nil {
-		f, refused = os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, mode) //nolint:gosec // the callers check the path
+		f, refused = partialFileCreate(p, mode)
 	}
 	if refused != nil {
 		_, err = copyTo(io.Discard, r, size)
 		return refused, err
 	}
-	_, err = copyTo(f, r, size)
-	if cerr := f.Close(); err == nil && cerr != nil {
-		refused = cerr
+	defer f.Discard()
+	if _, err = copyTo(f, r, size); err != nil {
+		return nil, err
 	}
-	if err != nil || refused != nil {
-		_ = os.Remove(p) //nolint:errcheck // a part of a file is of no use
-	}
-	return refused, err
+	return f.Commit(), nil
 }
 
 func (h *Host) serveGet(log logging.FieldLogger, conn net.Conn, name string) bool {

@@ -280,7 +280,7 @@ type Client struct {
 	// minutes straight in a wasm visor whose dmsgd path had wedged). Within
 	// the backoff window DialStream fast-fails with the recorded error; any
 	// success clears the state. Lazily initialized.
-	dialFail   map[cipher.PubKey]*dialFailState
+	dialFail   map[Addr]*dialFailState // Port 0 stands for every port
 	dialFailMx sync.Mutex
 
 	// carrierFailAt records, per dmsg-server PK, the time of the last carrier
@@ -1191,23 +1191,29 @@ type dialFailState struct {
 
 // dialFailCheck reports whether dst is inside its failure-backoff window, and
 // the error to fast-fail with.
-func (ce *Client) dialFailCheck(dst cipher.PubKey) (error, bool) {
+func (ce *Client) dialFailCheck(dst Addr) (error, bool) {
 	ce.dialFailMx.Lock()
 	defer ce.dialFailMx.Unlock()
-	st, ok := ce.dialFail[dst]
-	if !ok || time.Now().After(st.until) {
-		return nil, false
+	for _, key := range []Addr{{PK: dst.PK}, dst} {
+		if st, ok := ce.dialFail[key]; ok && !time.Now().After(st.until) {
+			return st.lastErr, true
+		}
 	}
-	return st.lastErr, true
+	return nil, false
 }
 
-// dialFailRecord notes a full DialStream failure for dst, doubling its
-// backoff window up to the cap.
-func (ce *Client) dialFailRecord(dst cipher.PubKey, err error) {
+// dialFailRecord notes a full DialStream failure for dst, doubling its backoff
+// window up to the cap. A closed port blocks only itself.
+func (ce *Client) dialFailRecord(dst Addr, err error) {
 	ce.dialFailMx.Lock()
 	defer ce.dialFailMx.Unlock()
 	if ce.dialFail == nil {
-		ce.dialFail = make(map[cipher.PubKey]*dialFailState)
+		ce.dialFail = make(map[Addr]*dialFailState)
+	}
+	if errors.Is(err, ErrReqNoListener) {
+		delete(ce.dialFail, Addr{PK: dst.PK})
+	} else {
+		dst.Port = 0
 	}
 	st, ok := ce.dialFail[dst]
 	if !ok {
@@ -1222,8 +1228,9 @@ func (ce *Client) dialFailRecord(dst cipher.PubKey, err error) {
 }
 
 // dialFailClear wipes dst's failure state on a successful dial.
-func (ce *Client) dialFailClear(dst cipher.PubKey) {
+func (ce *Client) dialFailClear(dst Addr) {
 	ce.dialFailMx.Lock()
+	delete(ce.dialFail, Addr{PK: dst.PK})
 	delete(ce.dialFail, dst)
 	ce.dialFailMx.Unlock()
 }
