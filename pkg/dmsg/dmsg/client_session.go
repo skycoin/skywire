@@ -186,7 +186,7 @@ func (cs *ClientSession) DialStream(ctx context.Context, dst Addr) (dStr *Stream
 	}
 
 	// Set idle timeout — refreshed on each successful read.
-	if err = dStr.SetReadDeadline(time.Now().Add(StreamIdleTimeout)); err != nil {
+	if err = dStr.readIdleArm(StreamIdleTimeout); err != nil {
 		return nil, err
 	}
 	// Clear the write deadline so writes are not affected.
@@ -374,7 +374,7 @@ func (cs *ClientSession) handshakeResponder(dStr *Stream) error {
 	}
 
 	// Set idle timeout — refreshed on each successful read.
-	if err := dStr.SetReadDeadline(time.Now().Add(StreamIdleTimeout)); err != nil {
+	if err := dStr.readIdleArm(StreamIdleTimeout); err != nil {
 		return err
 	}
 	// Clear the write deadline so writes are not affected.

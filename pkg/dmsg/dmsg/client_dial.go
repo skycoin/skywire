@@ -56,7 +56,7 @@ func (ce *Client) DialStream(ctx context.Context, addr Addr) (*Stream, error) {
 	// Client.dialFail): a persistently unreachable destination otherwise costs
 	// every periodic caller the full dial ladder — stream attempts across all
 	// existing sessions plus new-session noise handshakes — every tick.
-	if failErr, backing := ce.dialFailFastCheck(ctx, addr.PK); backing {
+	if failErr, backing := ce.dialFailFastCheck(ctx, addr); backing {
 		return nil, failErr
 	}
 
@@ -80,7 +80,7 @@ func (ce *Client) DialStream(ctx context.Context, addr Addr) (*Stream, error) {
 		stream, ok, cause := ce.sequentialPhaseDial(ctx, addr, relaySessions, len(relaySessions))
 		noteDialCause(&lastCause, cause)
 		if ok {
-			ce.dialFailClear(addr.PK)
+			ce.dialFailClear(addr)
 			return stream, nil
 		}
 		// The relay could not reach this destination (its servers may predate
@@ -113,7 +113,7 @@ func (ce *Client) DialStream(ctx context.Context, addr Addr) (*Stream, error) {
 			defer fallbackCancel()
 			stream, err := ce.dialViaConnectedServers(fallbackCtx, addr)
 			if err == nil {
-				ce.dialFailClear(addr.PK)
+				ce.dialFailClear(addr)
 				return stream, nil
 			}
 		}
@@ -121,12 +121,12 @@ func (ce *Client) DialStream(ctx context.Context, addr Addr) (*Stream, error) {
 		// seeded, so nothing named a server for it. Sweep every server.
 		if serverSweepEnabled(ctx) {
 			if stream, sErr := ce.sweepNewSessions(ctx, addr); sErr == nil {
-				ce.dialFailClear(addr.PK)
+				ce.dialFailClear(addr)
 				return stream, nil
 			}
 		}
 		if ctx.Err() == nil {
-			ce.dialFailRecord(addr.PK, discErr)
+			ce.dialFailRecord(addr, discErr)
 		}
 		return nil, discErr
 	}
@@ -140,7 +140,7 @@ func (ce *Client) DialStream(ctx context.Context, addr Addr) (*Stream, error) {
 					Debug("DialStream failed via cached route, evicting")
 				ce.evictCachedRoute(addr.PK)
 			} else {
-				ce.dialFailClear(addr.PK)
+				ce.dialFailClear(addr)
 				return stream, nil
 			}
 		} else {
@@ -188,7 +188,7 @@ func (ce *Client) DialStream(ctx context.Context, addr Addr) (*Stream, error) {
 	stream, ok, cause := ce.sequentialPhaseDial(ctx, addr, delegatedSessions, maxPerExistingPhase)
 	noteDialCause(&lastCause, cause)
 	if ok {
-		ce.dialFailClear(addr.PK)
+		ce.dialFailClear(addr)
 		return stream, nil
 	}
 
@@ -200,7 +200,7 @@ func (ce *Client) DialStream(ctx context.Context, addr Addr) (*Stream, error) {
 	stream, ok, cause = ce.sequentialPhaseDial(ctx, addr, meshSessions, maxPerExistingPhase)
 	noteDialCause(&lastCause, cause)
 	if ok {
-		ce.dialFailClear(addr.PK)
+		ce.dialFailClear(addr)
 		return stream, nil
 	}
 
@@ -222,7 +222,7 @@ func (ce *Client) DialStream(ctx context.Context, addr Addr) (*Stream, error) {
 			continue
 		}
 		ce.setCachedRoute(addr.PK, srvPK)
-		ce.dialFailClear(addr.PK)
+		ce.dialFailClear(addr)
 		return stream, nil
 	}
 
@@ -230,7 +230,7 @@ func (ce *Client) DialStream(ctx context.Context, addr Addr) (*Stream, error) {
 	// stale entry listing servers the destination has since left. Sweep the rest.
 	if serverSweepEnabled(ctx) {
 		if stream, sErr := ce.sweepNewSessions(ctx, addr); sErr == nil {
-			ce.dialFailClear(addr.PK)
+			ce.dialFailClear(addr)
 			return stream, nil
 		}
 	}
@@ -239,7 +239,7 @@ func (ce *Client) DialStream(ctx context.Context, addr Addr) (*Stream, error) {
 	// out (its short deadline says nothing about the destination — recording
 	// it would fast-fail other callers with healthy budgets).
 	if ctx.Err() == nil {
-		ce.dialFailRecord(addr.PK, dialLadderErr(lastCause))
+		ce.dialFailRecord(addr, dialLadderErr(lastCause))
 	}
 	return nil, dialLadderErr(lastCause)
 }
@@ -800,7 +800,7 @@ func WithoutDialFailBackoff(ctx context.Context) context.Context {
 
 // dialFailFastCheck is dialFailCheck unless ctx opted out with
 // WithoutDialFailBackoff.
-func (ce *Client) dialFailFastCheck(ctx context.Context, dst cipher.PubKey) (error, bool) {
+func (ce *Client) dialFailFastCheck(ctx context.Context, dst Addr) (error, bool) {
 	if off, _ := ctx.Value(dialFailBackoffOffKey{}).(bool); off {
 		return nil, false
 	}

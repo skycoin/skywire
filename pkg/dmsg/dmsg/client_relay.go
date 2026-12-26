@@ -113,6 +113,7 @@ func (ce *Client) acceptRelaySession(ctx context.Context, conn net.Conn, allow f
 	}
 	ss.relayInbound = true
 	ss.relayLocal = local
+	conn = ss.GetConn() // holds data that came with the last handshake message
 
 	ss.sm.mutx.Lock()
 	ss.sm.yamux, err = yamux.Server(conn, YamuxConfig())

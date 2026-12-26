@@ -446,59 +446,44 @@ func (h *Host) serveSink(_ context.Context, log logging.FieldLogger, conn net.Co
 		}
 	}
 
-	// Open the destination O_TRUNC so a repeat upload overwrites
-	// cleanly. Permissions come from the wire-supplied mode masked
+	// Permissions come from the wire-supplied mode masked
 	// by 0700 (umask-style) so we never grant world access via a
 	// malicious upload.
 	mode := hdr.Mode & 0700
 	if mode == 0 {
 		mode = 0600
 	}
-	f, err := os.OpenFile(safePath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, mode) //nolint:gosec // path validated
+	f, err := partialFileCreate(safePath, mode)
 	if err != nil {
 		return WriteFatal(conn, "open: "+err.Error()) == nil
 	}
-	// Close hooks here matter — io.CopyN below can fail mid-write
-	// and we want the partial file to be removed rather than left
-	// as a confusing artifact.
-	cleanup := func(success bool) {
-		if cerr := f.Close(); cerr != nil {
-			log.WithError(cerr).Debug("dmsgscp: file close error.")
-		}
-		if !success {
-			if rerr := os.Remove(safePath); rerr != nil && !errors.Is(rerr, fs.ErrNotExist) {
-				log.WithError(rerr).Debug("dmsgscp: failed to remove partial upload.")
-			}
-		}
-	}
+	defer f.Discard()
 
 	// Only now, so a client learns why its file cannot be written.
 	if err := WriteAck(conn); err != nil {
 		log.WithError(err).Debug("dmsgscp: header-ack write failed.")
-		cleanup(false)
 		return false
 	}
 
 	if _, err := copyNIdle(f, r, hdr.Size, conn, DefaultIdleTimeout); err != nil {
 		log.WithError(err).Debug("dmsgscp: payload copy failed.")
-		cleanup(false)
 		return false
 	}
 
 	// Read the sender's trailing payload ack.
 	if msg, err := ReadAck(r); err != nil {
 		log.WithError(err).WithField("msg", string(msg)).Debug("dmsgscp: peer did not send trailing ack.")
-		cleanup(false)
 		return false
 	}
 
+	if err := f.Commit(); err != nil {
+		log.WithError(err).Debug("dmsgscp: file not saved.")
+		return WriteFatal(conn, "save: "+err.Error()) == nil
+	}
 	if err := WriteAck(conn); err != nil {
 		log.WithError(err).Debug("dmsgscp: final ack write failed.")
-		cleanup(false)
 		return false
 	}
-
-	cleanup(true)
 	log.WithField("path", safePath).WithField("bytes", hdr.Size).Info("dmsgscp: SINK complete.")
 	return true
 }

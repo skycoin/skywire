@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"sync/atomic"
 	"time"
 
@@ -488,8 +489,9 @@ func (ss *ServerSession) bridge(log logging.FieldLogger, yStr io.ReadWriteCloser
 	// Wrap both streams with idle-timeout deadlines. Ownership of the
 	// underlying yamux streams passes to CopyReadWriteCloser, which
 	// closes both sides when either direction errors out.
-	yStr = &idleTimeoutConn{rwc: yStr, timeout: streamIdleTimeout, read: &ss.entity.relay.up}
-	yStr2 = &idleTimeoutConn{rwc: yStr2, timeout: streamIdleTimeout, read: &ss.entity.relay.down}
+	lastMoved := new(atomic.Int64)
+	yStr = &idleTimeoutConn{rwc: yStr, timeout: streamIdleTimeout, lastMoved: lastMoved, read: &ss.entity.relay.up}
+	yStr2 = &idleTimeoutConn{rwc: yStr2, timeout: streamIdleTimeout, lastMoved: lastMoved, read: &ss.entity.relay.down}
 	ss.entity.relay.streams.Add(1)
 	ss.entity.relay.active.Add(1)
 	defer ss.entity.relay.active.Add(-1)
@@ -502,35 +504,59 @@ func (ss *ServerSession) bridge(log logging.FieldLogger, yStr io.ReadWriteCloser
 	return true, netutil.CopyReadWriteCloser(yStr, yStr2)
 }
 
-// idleTimeoutConn wraps a ReadWriteCloser with per-operation deadlines.
-// If the underlying connection supports SetReadDeadline/SetWriteDeadline,
-// each Read/Write resets the deadline. If the connection goes idle (no data
-// in either direction), the deadline fires and the blocked io.Copy returns.
+// idleTimeoutConn is one end of a bridge that ends once no data moved in either
+// direction for timeout.
 type idleTimeoutConn struct {
 	rwc     io.ReadWriteCloser
 	timeout time.Duration
+	// lastMoved is shared by both ends: the time, in Unix nanoseconds, of the
+	// last data in either direction.
+	lastMoved   *atomic.Int64
+	interrupted atomic.Bool // CopyReadWriteCloser wants pending calls to end
 	// read, when set, counts the bytes read from rwc.
 	read *atomic.Uint64
 }
 
 func (c *idleTimeoutConn) Read(p []byte) (int, error) {
-	// Asserted on the method, not net.Conn: a QUIC stream has it without
-	// being a net.Conn, and must not keep the 5 s handshake deadline.
-	if conn, ok := c.rwc.(interface{ SetReadDeadline(time.Time) error }); ok {
-		conn.SetReadDeadline(time.Now().Add(c.timeout)) //nolint:errcheck,gosec
+	deadline := time.Now().Add(c.timeout)
+	for {
+		// Asserted on the method, not net.Conn: a QUIC stream has it without
+		// being a net.Conn, and must not keep the 5 s handshake deadline.
+		if conn, ok := c.rwc.(interface{ SetReadDeadline(time.Time) error }); ok {
+			conn.SetReadDeadline(deadline) //nolint:errcheck,gosec
+		}
+		if c.interrupted.Load() {
+			return 0, os.ErrDeadlineExceeded
+		}
+		n, err := c.rwc.Read(p)
+		if n > 0 {
+			c.lastMoved.Store(time.Now().UnixNano())
+			if c.read != nil {
+				c.read.Add(uint64(n))
+			}
+			return n, err
+		}
+		// A long transfer one way leaves the other way silent, which is not idle.
+		var timeout net.Error
+		if !errors.As(err, &timeout) || !timeout.Timeout() {
+			return n, err
+		}
+		deadline = time.Unix(0, c.lastMoved.Load()).Add(c.timeout)
+		if !deadline.After(time.Now()) {
+			return n, err
+		}
 	}
-	n, err := c.rwc.Read(p)
-	if n > 0 && c.read != nil {
-		c.read.Add(uint64(n))
-	}
-	return n, err
 }
 
 func (c *idleTimeoutConn) Write(p []byte) (int, error) {
 	if conn, ok := c.rwc.(interface{ SetWriteDeadline(time.Time) error }); ok {
 		conn.SetWriteDeadline(time.Now().Add(c.timeout)) //nolint:errcheck,gosec
 	}
-	return c.rwc.Write(p)
+	n, err := c.rwc.Write(p)
+	if n > 0 {
+		c.lastMoved.Store(time.Now().UnixNano())
+	}
+	return n, err
 }
 
 func (c *idleTimeoutConn) Close() error {
@@ -540,6 +566,9 @@ func (c *idleTimeoutConn) Close() error {
 // SetReadDeadline forwards to the underlying connection if supported.
 // Used by CopyReadWriteCloser to force-interrupt blocked Reads.
 func (c *idleTimeoutConn) SetReadDeadline(t time.Time) error {
+	if !t.After(time.Now()) {
+		c.interrupted.Store(true)
+	}
 	if conn, ok := c.rwc.(interface{ SetReadDeadline(time.Time) error }); ok {
 		return conn.SetReadDeadline(t)
 	}
@@ -675,7 +704,8 @@ func (ss *ServerSession) forwardRequest(req StreamRequest) (mStr io.ReadWriteClo
 	// Set a deadline for the forwarding handshake. If the destination visor
 	// accepts the stream but never responds, readObject blocks forever,
 	// leaking goroutines. Observed as 2K+ stuck goroutines per DMSG server.
-	if conn, ok := mStr.(net.Conn); ok {
+	conn, ok := mStr.(interface{ SetDeadline(time.Time) error }) // a QUIC stream is no net.Conn
+	if ok {
 		conn.SetDeadline(time.Now().Add(HandshakeTimeout)) //nolint:errcheck,gosec
 	}
 	if err = ss.writeObject(mStr, req.raw); err != nil {
@@ -685,7 +715,7 @@ func (ss *ServerSession) forwardRequest(req StreamRequest) (mStr io.ReadWriteClo
 		return mStr, nil, err
 	}
 	// Clear deadline before returning the stream for long-lived bridging.
-	if conn, ok := mStr.(net.Conn); ok {
+	if ok {
 		conn.SetDeadline(time.Time{}) //nolint:errcheck,gosec
 	}
 	var resp StreamResponse

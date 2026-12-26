@@ -7,6 +7,7 @@
 package dmsgc
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"net/http"
@@ -213,7 +214,7 @@ func New(pk cipher.PubKey, sk cipher.SecKey, eb *appevent.Broadcaster, conf *Dms
 	// clients once dmsgC has a usable session.
 	for i := 1; i < len(deployments); i++ {
 		dmsgC.AddDiscovery(
-			disc.NewHTTP(deployments[i].Discovery, httpC, masterLogger.PackageLogger("dmsgC:disc")),
+			disc.NewHTTP(cmp.Or(deployments[i].Discovery, deployments[i].DiscoveryDmsg), httpC, masterLogger.PackageLogger("dmsgC:disc")),
 			spec.PKFromDmsgURL(deployments[i].DiscoveryDmsg),
 		)
 	}
