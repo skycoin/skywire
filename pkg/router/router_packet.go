@@ -34,6 +34,9 @@ func closeCodeFromPacket(packet routing.Packet) (routing.CloseCode, error) {
 }
 
 func (r *router) handleTransportPacket(ctx context.Context, packet routing.Packet) error {
+	if err := packet.ValidatePayloadSize(); err != nil {
+		return err
+	}
 	switch packet.Type() {
 	case routing.DataPacket, routing.HandshakePacket:
 		return r.handleDataHandshakePacket(ctx, packet)
