@@ -127,6 +127,9 @@ type singleflight struct {
 // poll rate of the cache, not the request rate of the API.
 const allClientsCacheTTL = 15 * time.Second
 
+// allClientsRefreshTimeout bounds one refresh of that response.
+const allClientsRefreshTimeout = 30 * time.Second
+
 // maxBodyBytes caps a request body. Every legitimate body here is under
 // 100 KiB, the largest a key list of all ~1150 visors (2026-10-05).
 const maxBodyBytes = 1 << 20
@@ -753,20 +756,23 @@ func (a *API) getCachedAllClientEntries(ctx context.Context) ([]*disc.Entry, err
 		a.allClientsSingle.mu.Unlock()
 		a.allClientsMu.Unlock()
 
-		// We own the refresh. Run it, then publish and broadcast.
-		entries, err := a.db.AllClientEntries(ctx)
+		defer func() {
+			a.allClientsSingle.mu.Lock()
+			a.allClientsSingle.done = nil
+			close(inflight)
+			a.allClientsSingle.mu.Unlock()
+		}()
+
+		// Others wait for this result too, so it does not end with this request.
+		refreshCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), allClientsRefreshTimeout)
+		defer cancel()
+		entries, err := a.db.AllClientEntries(refreshCtx)
 
 		a.allClientsMu.Lock()
 		a.allClientsCache = entries
 		a.allClientsErr = err
 		a.allClientsAt = time.Now()
 		a.allClientsMu.Unlock()
-
-		a.allClientsSingle.mu.Lock()
-		a.allClientsSingle.done = nil
-		close(inflight)
-		a.allClientsSingle.mu.Unlock()
-
 		return entries, err
 	}
 	a.allClientsSingle.mu.Unlock()

@@ -1169,7 +1169,10 @@ func (ce *Client) serveWait() {
 		newBO = ce.maxBO
 	}
 	ce.bo = newBO
-	<-t.C
+	select {
+	case <-t.C:
+	case <-ce.done:
+	}
 }
 
 func hasPK(pks []cipher.PubKey, pk cipher.PubKey) bool {
@@ -1181,6 +1184,9 @@ const (
 	dialFailBackoffMin = 2 * time.Second
 	dialFailBackoffMax = 60 * time.Second
 )
+
+// failureRecordsMax is the count at which records of past failures are cleared.
+const failureRecordsMax = 1024
 
 // dialFailState is one destination's failure-backoff record.
 type dialFailState struct {
@@ -1209,6 +1215,9 @@ func (ce *Client) dialFailRecord(dst Addr, err error) {
 	defer ce.dialFailMx.Unlock()
 	if ce.dialFail == nil {
 		ce.dialFail = make(map[Addr]*dialFailState)
+	}
+	if len(ce.dialFail) >= failureRecordsMax {
+		maps.DeleteFunc(ce.dialFail, func(_ Addr, st *dialFailState) bool { return time.Now().After(st.until) })
 	}
 	if errors.Is(err, ErrReqNoListener) {
 		delete(ce.dialFail, Addr{PK: dst.PK})
@@ -1885,8 +1894,11 @@ func (ce *Client) reapOrphanPorts() {
 		return
 	}
 	for _, s := range toFree {
-		if s.close != nil {
-			s.close()
+		s.closeMu.Lock()
+		closeFn := s.close
+		s.closeMu.Unlock()
+		if closeFn != nil {
+			closeFn()
 		}
 	}
 	ce.log.WithField("count", len(toFree)).

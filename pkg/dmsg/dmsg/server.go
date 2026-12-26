@@ -244,6 +244,14 @@ func (s *Server) GetSessions() map[cipher.PubKey]*SessionCommon {
 	return sessions
 }
 
+const (
+	// entryDeleteTimeout keeps a discovery that does not answer from holding Close.
+	entryDeleteTimeout = 5 * time.Second
+	// acceptErrorPause is the wait after a passing accept error, such as having no
+	// free file descriptor.
+	acceptErrorPause = 200 * time.Millisecond
+)
+
 // Close implements io.Closer
 func (s *Server) Close() error {
 	if s == nil {
@@ -253,7 +261,9 @@ func (s *Server) Close() error {
 	s.once.Do(func() {
 		close(s.done)
 		s.wg.Wait()
-		closeErr = s.delEntry(context.Background())
+		ctx, cancel := context.WithTimeout(context.Background(), entryDeleteTimeout)
+		defer cancel()
+		closeErr = s.delEntry(ctx)
 		if closeErr != nil {
 			s.log.Warn("Cannot delete entry from db.")
 		}
@@ -321,6 +331,16 @@ func (s *Server) Serve(lis net.Listener, addr string) error {
 			// If server is closed, there is no error to report.
 			if isClosed(s.done) {
 				return nil
+			}
+			var netErr net.Error
+			if errors.As(err, &netErr) && netErr.Temporary() { //nolint:staticcheck // as net/http does
+				log.WithError(err).Warn("Cannot accept a connection now, trying again.")
+				select {
+				case <-s.done:
+					return nil
+				case <-time.After(acceptErrorPause):
+				}
+				continue
 			}
 			return err
 		}

@@ -134,8 +134,9 @@ func (r *redisStore) Entry(ctx context.Context, staticPubKey cipher.PubKey) (*di
 	}
 
 	var entry *disc.Entry
-	if err := json.Unmarshal(payload, &entry); err != nil {
+	if err := json.Unmarshal(payload, &entry); err != nil || entry == nil {
 		log.WithError(err).Warnf("Failed to unmarshal payload %q", payload)
+		return nil, disc.ErrKeyNotFound // so that its owner can register again
 	}
 
 	r.cache.set(staticPubKey, entry)
@@ -377,7 +378,10 @@ func (r *redisStore) RemoveOldServerEntries(ctx context.Context) error {
 		if err := json.Unmarshal(payload, &entry); err != nil {
 			continue
 		}
-		if entry == nil || entry.Server == nil || serverEntryIsStale(entry, now) {
+		if entry == nil {
+			continue
+		}
+		if entry.Server == nil || serverEntryIsStale(entry, now) {
 			log.WithField("server_pk", server).
 				WithField("registered_at", entry.Timestamp).
 				Info("Withdrawing stale dmsg-server entry from the servers set")
@@ -461,7 +465,7 @@ func (r *redisStore) AllClientEntries(ctx context.Context) ([]*disc.Entry, error
 			continue
 		}
 
-		if entry.Client != nil {
+		if entry != nil && entry.Client != nil {
 			entries = append(entries, entry)
 		}
 	}

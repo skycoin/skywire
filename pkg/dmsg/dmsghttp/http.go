@@ -70,8 +70,11 @@ func ListenAndServe(ctx context.Context, _ cipher.SecKey, a http.Handler, _ disc
 	go func() { //nolint:gosec
 		select {
 		case <-ctx.Done():
-			if err := srv.Shutdown(context.Background()); err != nil {
-				log.WithError(err).Error()
+			shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if err := srv.Shutdown(shutdownCtx); err != nil {
+				log.WithError(err).Debug("Closing the connections that are left")
+				srv.Close() //nolint:errcheck,gosec
 			}
 		case <-done:
 		}
