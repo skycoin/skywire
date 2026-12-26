@@ -119,7 +119,7 @@ HTTP Endpoints:
 
 Example:
   skywire cli config gen-keys | tee sd-keys.txt
-  service-discovery --sk $(tail -n1 sd-keys.txt)`,
+  skywire svc sd --sk $(tail -n1 sd-keys.txt)`,
 	Run: func(_ *cobra.Command, _ []string) {
 		if _, err := buildinfo.Get().WriteTo(cmdutil.Stdout()); err != nil {
 			log.Printf("Failed to output build info: %v", err)

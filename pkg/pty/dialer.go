@@ -34,6 +34,9 @@ func NewDmsgDialer(c *dmsg.Client) StreamDialer {
 
 // DialStream forwards to the underlying dmsg.Client.
 func (d dmsgDialer) DialStream(ctx context.Context, pk cipher.PubKey, port uint16) (net.Conn, error) {
+	if d.c == nil {
+		return nil, errors.New("dmsgpty: this host runs without dmsg")
+	}
 	return d.c.DialStream(ctx, dmsg.Addr{PK: pk, Port: port})
 }
 

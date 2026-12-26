@@ -172,3 +172,27 @@ func TestConfigFromJSON(t *testing.T) {
 		assert.Error(t, err)
 	})
 }
+
+// The server reads the file whatever its command is called.
+func TestGetConfigReadsFile(t *testing.T) {
+	oldPath, oldSK, oldPK := confPath, sk, pk
+	t.Cleanup(func() { confPath, sk, pk = oldPath, oldSK, oldPK })
+	wantPK, wantSK := cipher.GenerateKeyPair()
+	confPath = filepath.Join(t.TempDir(), "c.json")
+	require.NoError(t, os.WriteFile(confPath, []byte("{\"sk\":\""+wantSK.Hex()+"\",\"pk\":\""+wantPK.Hex()+"\"}"), 0600))
+
+	sk = cipher.SecKey{}
+	_, err := getConfig(RootCmd, false)
+	require.NoError(t, err)
+	assert.Equal(t, wantSK, sk)
+
+	_, visorSK := cipher.GenerateKeyPair()
+	sk = visorSK
+	_, err = getConfig(RootCmd, false)
+	require.NoError(t, err)
+	assert.Equal(t, visorSK, sk, "a key from --sk-from-visor wins over the file")
+
+	sk, confPath = cipher.SecKey{}, filepath.Join(t.TempDir(), "none.json")
+	_, err = getConfig(RootCmd, false)
+	require.Error(t, err)
+}

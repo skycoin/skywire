@@ -103,14 +103,13 @@ func init() {
 
 var groupCmd = &cobra.Command{
 	Use:   "group",
-	Short: "D1 owner-centric group chat over CXO feeds",
+	Short: "Group chat over CXO feeds",
 	Long: `Group chat over CXO TreeStore feeds.
 
-Architecture (v1, D1): one member owns the group's CXO feed and
-publishes messages; other members subscribe (read-only in v1; a
-follow-up adds member-side relay). Owner generates an invite link
-that carries the group ID, owner PK, port, and (for private groups)
-the AES-GCM key.`,
+Every member publishes their own messages in a CXO feed and follows the
+feeds of the others. The owner and the admins manage the members. An
+invite link carries the group ID, the owner's PK, the port and, for a
+private group, the key.`,
 }
 
 var groupCreateCmd = &cobra.Command{

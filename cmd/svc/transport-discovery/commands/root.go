@@ -157,13 +157,13 @@ HTTP Endpoints:
   DEL  /transports/deregister         Deregister transport
   GET  /bandwidth/transport/{id}      Bandwidth for transport
   GET  /bandwidth/visor/{pk}          Bandwidth for visor
-  GET  /uptimes                       Visor uptimes (proxied from UT)
+  GET  /uptimes                       Visor uptimes
   GET  /security/nonces/{pk}          Get nonce for signing
 ` + generateExamples() + `
 
 Example:
   skywire cli config gen-keys | tee tpd-keys.txt
-  transport-discovery --sk $(tail -n1 tpd-keys.txt)`,
+  skywire svc tpd --sk $(tail -n1 tpd-keys.txt)`,
 	SilenceErrors:         true,
 	SilenceUsage:          true,
 	DisableSuggestions:    true,

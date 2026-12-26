@@ -3,11 +3,14 @@ package pty
 
 import (
 	"context"
+	"net"
 	"net/url"
 	"testing"
 	"time"
 
 	rpc "github.com/0magnet/gobrpc"
+
+	"github.com/skycoin/skywire/pkg/cipher"
 )
 
 // TestHostLog_NilDmsgClient checks that log() works on NewHost(nil, wl), as `cli pty host`
@@ -33,4 +36,21 @@ func TestHandlePty_TeardownWithNilDmsgClient(t *testing.T) {
 	// Canceling is what fires the teardown goroutine.
 	cancel()
 	time.Sleep(250 * time.Millisecond)
+}
+
+// TestServeCLI_NilDmsgClient checks that a host without dmsg serves its CLI listener.
+func TestServeCLI_NilDmsgClient(t *testing.T) {
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	h := NewHost(nil, NewMemoryWhitelist())
+	if err := h.ServeCLI(ctx, lis); err != nil {
+		t.Fatalf("ServeCLI: %v", err)
+	}
+	if _, err := h.dialer.DialStream(context.Background(), cipher.PubKey{}, 22); err == nil {
+		t.Fatal("a dial without dmsg must fail")
+	}
 }
