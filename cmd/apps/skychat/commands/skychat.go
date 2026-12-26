@@ -1062,7 +1062,7 @@ func RunSkychat(ctx context.Context, args []string) error {
 	// Wire optional password protection. If passwordFile is empty or
 	// the file is missing, requireAuth* are no-ops.
 	if err := loadSkychatPassword(passwordFile); err != nil {
-		appLog("password file load: %v — continuing without auth", err)
+		appLog("password file load: %v — refusing requests until the password is set again", err)
 	}
 	setSkychatInternalToken(internalToken)
 
@@ -1123,8 +1123,9 @@ func RunSkychat(ctx context.Context, args []string) error {
 	// The clear on the way out is identity-checked: an app restart re-registers
 	// before the old instance's defer runs, and an unconditional delete-by-name
 	// would take the new instance's handler down with it.
-	launcher.RegisterHTTPHandler(skyenv.SkychatName, mux)
-	defer launcher.ClearHTTPHandler(skyenv.SkychatName, mux)
+	handler := handlerUntil(ctx, mux)
+	launcher.RegisterHTTPHandler(skyenv.SkychatName, handler)
+	defer launcher.ClearHTTPHandler(skyenv.SkychatName, handler)
 
 	// Portless-internal mode: no TCP port at all, so the registration above is
 	// the only way in. The dmsg:1 / skynet:1 mesh listeners (the actual chat
@@ -1175,7 +1176,7 @@ func RunSkychat(ctx context.Context, args []string) error {
 	appCl.SetStatusOrLog(appserver.AppDetailedStatusRunning)
 	srv := &http.Server{
 		Addr:    url,
-		Handler: mux,
+		Handler: handler,
 		// ReadHeaderTimeout (not ReadTimeout) bounds only the request-header read
 		// for slowloris protection; the BODY read is left unbounded so a large
 		// file upload (/send-file) is never truncated by a whole-request deadline
@@ -1213,12 +1214,25 @@ func RunSkychat(ctx context.Context, args []string) error {
 		}
 	case <-ctx.Done():
 		appCl.SetStatusOrLog(appserver.AppDetailedStatusStopped)
-		if err := srv.Shutdown(context.Background()); err != nil {
-			return err
+		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := srv.Shutdown(sctx); err != nil {
+			_ = srv.Close() //nolint:errcheck
 		}
 	}
 
 	return nil
+}
+
+// handlerUntil ends the requests of next when ctx ends. The event streams run as
+// long as their page is open, and would keep a stopped app alive.
+func handlerUntil(ctx context.Context, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rctx, cancel := context.WithCancel(r.Context())
+		defer cancel()
+		defer context.AfterFunc(ctx, cancel)()
+		next.ServeHTTP(w, r.WithContext(rctx))
+	})
 }
 
 func messageHandler(ctx context.Context) func(w http.ResponseWriter, rreq *http.Request) {

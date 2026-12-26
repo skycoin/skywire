@@ -101,6 +101,22 @@ func NewBoltStore(path string, limits Limits) (*BoltStore, error) {
 	return s, nil
 }
 
+// capReached reports whether the pages in use reach the cap. The file itself never
+// shrinks, so its size would keep a store full after messages are deleted.
+func (s *BoltStore) capReached() bool {
+	if s.limits.TotalCapBytes <= 0 {
+		return false
+	}
+	var used int64
+	err := s.db.View(func(tx *bolt.Tx) error {
+		used = tx.Size()
+		return nil
+	})
+	stats := s.db.Stats()
+	used -= int64(stats.FreePageN+stats.PendingPageN) * int64(s.db.Info().PageSize)
+	return err == nil && used >= s.limits.TotalCapBytes
+}
+
 // Append implements Store.
 func (s *BoltStore) Append(msg Message) error {
 	if msg.Peer == "" {
@@ -124,14 +140,8 @@ func (s *BoltStore) Append(msg Message) error {
 		return ErrRateLimited
 	}
 
-	// Total storage cap check. bolt.DB.Stats().TxStats doesn't give file size
-	// directly, so we stat the file. Cheap, called on each write.
-	if s.limits.TotalCapBytes > 0 {
-		if fi, err := os.Stat(s.db.Path()); err == nil {
-			if fi.Size() >= s.limits.TotalCapBytes {
-				return ErrStorageFull
-			}
-		}
+	if s.capReached() {
+		return ErrStorageFull
 	}
 
 	raw, err := json.Marshal(msg)
@@ -409,12 +419,8 @@ func (s *BoltStore) AppendGroup(msg GroupMessage) error {
 		return ErrRateLimited
 	}
 
-	if s.limits.TotalCapBytes > 0 {
-		if fi, err := os.Stat(s.db.Path()); err == nil {
-			if fi.Size() >= s.limits.TotalCapBytes {
-				return ErrStorageFull
-			}
-		}
+	if s.capReached() {
+		return ErrStorageFull
 	}
 
 	raw, err := json.Marshal(msg)
@@ -735,11 +741,9 @@ func (s *BoltStore) Import(msgs []Message, groups []GroupMessage) (ImportResult,
 	// grows the file, and re-stat'ing it for every row would be a syscall
 	// each to learn the same thing. A store already at the cap takes
 	// nothing at all, which is the honest answer to "import my history".
-	if s.limits.TotalCapBytes > 0 {
-		if fi, err := os.Stat(s.db.Path()); err == nil && fi.Size() >= s.limits.TotalCapBytes {
-			res.Rejected = len(msgs) + len(groups)
-			return res, ErrStorageFull
-		}
+	if s.capReached() {
+		res.Rejected = len(msgs) + len(groups)
+		return res, ErrStorageFull
 	}
 
 	byPeer := make(map[string][]Message)

@@ -201,6 +201,14 @@ func newRecentSet(capacity int) *recentSet {
 	return &recentSet{cap: capacity, idx: make(map[string]struct{}, capacity)}
 }
 
+// Has reports whether key was added and is still in the window.
+func (r *recentSet) Has(key string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	_, ok := r.idx[key]
+	return ok
+}
+
 // Add inserts key and returns true if it was not already present.
 // Returns false (without re-inserting) when key is a duplicate
 // within the current window. Empty keys are always treated as new
@@ -608,6 +616,8 @@ type Session struct {
 	// gossip_seal.go.
 	deferredGossipMu sync.Mutex
 	deferredGossip   []deferredGossipLeaf
+
+	unread unreadLeaves
 }
 
 // subscriberStaleThreshold is defined in manager.go (it's used by
@@ -2384,6 +2394,11 @@ func (s *Session) handleRelay(c net.Conn) {
 		s.log.Debug("group: relay rejected: empty sender PK")
 		return
 	}
+	if pk, ok := remotePKOf(c); !ok || pk != rm.SenderPK {
+		s.log.WithField("sender", rm.SenderPK.Hex()).
+			Warn("group: relay rejected: the connection belongs to another key")
+		return
+	}
 	if !s.isMember(rm.SenderPK) {
 		s.log.WithField("sender", rm.SenderPK.Hex()).
 			Warn("group: relay rejected: sender not in allowlist")
@@ -2956,10 +2971,11 @@ func (s *Session) applyUpdates(events []treestore.UpdateEvent, ownToo bool, sour
 		// seen keys. dedupKey returns "" for non-message subtrees,
 		// which recentSet.Add treats as always-new — those flow through
 		// to handler invocation as before (heartbeats / config / etc.).
-		if key := dedupKey(ev.Path); key != "" {
-			if !s.dedup.Add(key) {
-				continue
-			}
+		// A leaf counts as seen only once it has passed every check below, so a
+		// bad or unreadable copy does not hide the real one.
+		key := dedupKey(ev.Path)
+		if key != "" && s.dedup.Has(key) {
+			continue
 		}
 		var msg Message
 		if err := json.Unmarshal(ev.Value, &msg); err != nil {
@@ -3075,6 +3091,25 @@ func (s *Session) applyUpdates(events []treestore.UpdateEvent, ownToo bool, sour
 		// Failures are debug-logged, not propagated. The mirror is
 		// opportunistic redundancy — the user-facing inbox fan-out below
 		// MUST NOT be gated on the Put succeeding.
+		var (
+			plain   []byte
+			openErr error
+		)
+		if s.cfg.Record.Mode == ModePrivate {
+			// The current key first, then every retired one: a peer may not have
+			// the latest rotation yet, and older history has to open too.
+			plain, openErr = decryptWithRing(s.decryptionKeys(), msg.Ciphertext, msg.Nonce)
+		}
+		if openErr != nil {
+			s.log.WithError(openErr).WithField("path", ev.Path).
+				Debug("group: keeping a message until a key arrives that opens it")
+			// A heartbeat is replaced every 30 s, so it is not worth keeping.
+			if ev.Path == heartbeatPath(msg.SenderPK) || !s.unreadLeafKeep(ev, ownToo, sourcePK) {
+				continue
+			}
+		} else if key != "" && !s.dedup.Add(key) {
+			continue // another copy got here first
+		}
 		if s.pub != nil && !Heartbeat(msg) && msg.SenderPK != s.cfg.MyPK && s.shouldMirrorLeaves() {
 			if err := s.pub.Put(ev.Path, ev.Value); err != nil {
 				s.log.WithError(err).WithField("path", ev.Path).WithField("sender_pk", msg.SenderPK.String()).
@@ -3082,14 +3117,7 @@ func (s *Session) applyUpdates(events []treestore.UpdateEvent, ownToo bool, sour
 			}
 		}
 		if s.cfg.Record.Mode == ModePrivate {
-			// Try the current key first, then every retired one: a peer
-			// that hasn't applied the latest rotation yet is still
-			// encrypting under the previous epoch, and pre-rotation
-			// history has to keep opening too.
-			plain, err := decryptWithRing(s.decryptionKeys(), msg.Ciphertext, msg.Nonce)
-			if err != nil {
-				s.log.WithError(err).WithField("path", ev.Path).
-					Debug("group: ignoring leaf failing decrypt")
+			if openErr != nil {
 				continue
 			}
 			msg.Text = string(plain)

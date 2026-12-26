@@ -261,6 +261,7 @@ func (s *Session) drainDeferredGossip() {
 	parked := s.deferredGossip
 	s.deferredGossip = nil
 	s.deferredGossipMu.Unlock()
+	defer s.unreadLeavesReplay()
 	if len(parked) == 0 {
 		return
 	}

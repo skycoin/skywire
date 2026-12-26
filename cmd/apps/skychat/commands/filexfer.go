@@ -210,7 +210,7 @@ func acceptInbound(from cipher.PubKey, offer xfer.Offer) (io.WriteCloser, bool) 
 		appLog("skychat: downloads dir: %v", err)
 		return nil, false
 	}
-	dst := filepath.Join(dir, safeFileName(offer.Name, offer.ID))
+	dst := inboundPathNew(dir, offer)
 	if !fileQuotaReserve(dir, dst, offer.Size) {
 		return fileRefuse(from, offer, fileStatusRefusedFull, false), false
 	}
@@ -220,7 +220,34 @@ func acceptInbound(from cipher.PubKey, offer xfer.Offer) (io.WriteCloser, bool) 
 		appLog("skychat: create download %q: %v", dst, err)
 		return nil, false
 	}
+	inboundPaths.Store(inboundFile{from, offer.ID}, dst)
 	return &namedFile{File: f, path: dst}, true
+}
+
+// inboundFile names one transfer to this visor.
+type inboundFile struct {
+	from cipher.PubKey
+	id   string
+}
+
+// inboundPaths maps a running inbound transfer to the path it is saved at.
+var inboundPaths sync.Map
+
+// inboundPathNew is where an offered file is saved: under its own name, or with
+// the transfer id added when another file has that name.
+func inboundPathNew(dir string, offer xfer.Offer) string {
+	dst := filepath.Join(dir, safeFileName(offer.Name, offer.ID))
+	if _, err := os.Lstat(dst); os.IsNotExist(err) && !fileQuotaReserved(dst) {
+		return dst
+	}
+	return filepath.Join(dir, receivedCopyName(offer.Name, offer.ID))
+}
+
+// receivedCopyName is safeFileName with the transfer id before the extension.
+func receivedCopyName(name, id string) string {
+	name = safeFileName(name, id)
+	ext := filepath.Ext(name)
+	return strings.TrimSuffix(name, ext) + "-" + fileIDForPath(id) + ext
 }
 
 // fileStatusHeld marks a 1:1 file the receiver did not take but keeps a
@@ -361,6 +388,7 @@ func onXferDone(dir xfer.Direction, peer cipher.PubKey, offer xfer.Offer, err er
 		ev.Dir = "in"
 		ev.From = peer.Hex()
 		wasRequested = isRequestedFile(offer.ID, peer)
+		saved, tracked := inboundPaths.LoadAndDelete(inboundFile{peer, offer.ID})
 		clearRequestedFile(offer.ID) // fulfilled (or terminal) — drop the pending request
 		if err != nil {
 			ev.FileStatus = "failed"
@@ -368,7 +396,9 @@ func onXferDone(dir xfer.Direction, peer cipher.PubKey, offer xfer.Offer, err er
 		} else {
 			ev.FileStatus = "received"
 			ev.Text = fmt.Sprintf("📎 %s (%s)", offer.Name, humanSize(offer.Size))
-			if dir, derr := downloadsDir(); derr == nil {
+			if tracked {
+				ev.FilePath, _ = saved.(string)
+			} else if dir, derr := downloadsDir(); derr == nil {
 				ev.FilePath = filepath.Join(dir, safeFileName(offer.Name, offer.ID))
 			}
 		}

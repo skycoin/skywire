@@ -77,16 +77,18 @@ func TestLoadSkychatPassword_Malformed(t *testing.T) {
 	resetAuth(t)
 	dir := t.TempDir()
 
-	// No colon -> treated as no-auth (nil, not set).
+	// No colon -> an error, and requests are refused.
 	noColon := filepath.Join(dir, "nocolon")
 	if err := os.WriteFile(noColon, []byte("garbage"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := loadSkychatPassword(noColon); err != nil {
-		t.Fatalf("malformed line should be nil, got %v", err)
+	if err := loadSkychatPassword(noColon); err == nil {
+		t.Fatal("malformed line should be an error")
 	}
-	if authPasswordSet {
-		t.Error("malformed line should not set a password")
+	rec := httptest.NewRecorder()
+	requireAuth(http.NotFoundHandler()).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/history", nil))
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Errorf("damaged password file: got %d, want the request refused", rec.Code)
 	}
 
 	// Empty (whitespace-only) file -> no auth.
@@ -101,14 +103,14 @@ func TestLoadSkychatPassword_Malformed(t *testing.T) {
 		t.Error("empty file should not set a password")
 	}
 
-	// Wrong hash length -> not set (returns nil).
+	// Wrong hash length -> error.
 	shortHash := filepath.Join(dir, "shorthash")
 	line := hex.EncodeToString([]byte("salt")) + ":" + hex.EncodeToString([]byte("tooshort"))
 	if err := os.WriteFile(shortHash, []byte(line), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := loadSkychatPassword(shortHash); err != nil {
-		t.Fatalf("short hash should be nil, got %v", err)
+	if err := loadSkychatPassword(shortHash); err == nil {
+		t.Fatal("short hash should be an error")
 	}
 	if authPasswordSet {
 		t.Error("short hash should not set a password")

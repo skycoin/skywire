@@ -30,21 +30,25 @@ import (
 )
 
 var (
-	authMu            sync.RWMutex
-	authPasswordSalt  []byte
-	authPasswordHash  cipher.SHA256
-	authPasswordSet   bool
-	authInternalToken string
+	authMu           sync.RWMutex
+	authPasswordSalt []byte
+	authPasswordHash cipher.SHA256
+	authPasswordSet  bool
+	// authPasswordDamaged: a password was set, but its file cannot be used.
+	authPasswordDamaged bool
+	authInternalToken   string
 )
 
+var errPasswordFileMalformed = errors.New("the password file is not in the form <hex-salt>:<hex-hash>")
+
 // loadSkychatPassword reads "<hex-salt>:<hex-hash>" from path.
-// Empty file or missing path → no auth. Errors other than ENOENT
-// are surfaced; the caller should log and continue with auth
-// disabled rather than blocking startup on a transient FS hiccup.
-func loadSkychatPassword(path string) error {
+// Empty file or missing path → no auth. A file that is there but cannot be
+// used is an error, and requests are refused until it is replaced.
+func loadSkychatPassword(path string) (err error) {
 	authMu.Lock()
 	defer authMu.Unlock()
 	authPasswordSet = false
+	defer func() { authPasswordDamaged = err != nil }()
 	if path == "" {
 		return nil
 	}
@@ -61,7 +65,7 @@ func loadSkychatPassword(path string) error {
 	}
 	parts := strings.SplitN(line, ":", 2)
 	if len(parts) != 2 {
-		return nil // malformed — treat as no auth, log-handled by caller
+		return errPasswordFileMalformed
 	}
 	salt, err := hex.DecodeString(parts[0])
 	if err != nil {
@@ -72,7 +76,7 @@ func loadSkychatPassword(path string) error {
 		return err
 	}
 	if len(hashBytes) != len(authPasswordHash) {
-		return nil
+		return errPasswordFileMalformed
 	}
 	copy(authPasswordHash[:], hashBytes)
 	authPasswordSalt = salt
@@ -99,18 +103,24 @@ func requireAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		authMu.RLock()
 		set := authPasswordSet
+		damaged := authPasswordDamaged
 		salt := authPasswordSalt
 		hash := authPasswordHash
 		token := authInternalToken
 		authMu.RUnlock()
 
-		if !set || pageCall(r) {
+		if (!set && !damaged) || pageCall(r) {
 			next.ServeHTTP(w, r)
 			return
 		}
 
 		if token != "" && r.Header.Get("X-Skychat-Internal-Token") == token {
 			next.ServeHTTP(w, r)
+			return
+		}
+
+		if damaged {
+			http.Error(w, "skychat: the password file is damaged, set the password again", http.StatusServiceUnavailable)
 			return
 		}
 

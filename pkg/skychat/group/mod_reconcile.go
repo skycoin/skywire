@@ -427,9 +427,7 @@ func (s *Session) modLeafApply(body []byte) bool {
 		s.membersMu.Unlock()
 		s.log.WithField("issuer", m.IssuerPK.String()).WithField("peer", m.PeerPK.String()).
 			WithField("reason", why).WithField("op", int(m.Op)).
-			WithField("issued_at", m.IssuedAt.UnixNano()).
-			WithField("watermark", s.mutationSeen[wmKey].UnixNano()).
-			Debug("XXDEBUG group: reconcile: rejecting stale moderation mutation")
+			Debug("group: reconcile: rejecting stale moderation mutation")
 		return false
 	}
 	s.mutationSeen = recordMutation(s.mutationSeen, wmKey, m.IssuedAt)
