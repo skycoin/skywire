@@ -4,6 +4,7 @@
 package visor
 
 import (
+	"errors"
 	"io"
 	"net/http"
 	"strconv"
@@ -52,11 +53,8 @@ func (hv *Hypervisor) getNetworkTransports() http.HandlerFunc {
 
 		// CXO is the only path. A dmsg-HTTP fallback cannot work, because the ~60 MB body comes
 		// back truncated after a long wait.
-		body, ts, err := hv.visor.FetchTransportMetricsCXO(days)
-		if err != nil || len(body) == 0 {
-			if err != nil {
-				log.WithError(err).Debug("TPD metrics not in the CXO cache yet")
-			}
+		reduced, ts, err := hv.visor.transportMetricsReduced(days, limit, liveOnly)
+		if errors.Is(err, ErrTPDMetricsNotReady) {
 			// 503 + Retry-After, not 502: nothing is broken, the feed is still
 			// filling. The UI can say "warming up" and try again.
 			w.Header().Set("Retry-After", "20")
@@ -65,10 +63,8 @@ func (hv *Hypervisor) getNetworkTransports() http.HandlerFunc {
 
 			return
 		}
-
-		reduced, rerr := reduceTransportMetrics(body, limit, liveOnly)
-		if rerr != nil {
-			log.WithError(rerr).Warn("TPD metrics from CXO did not decode")
+		if err != nil {
+			log.WithError(err).Warn("TPD metrics from CXO did not decode")
 			httputil.WriteJSON(w, r, http.StatusBadGateway,
 				map[string]string{"error": "tpd metrics unreadable"})
 

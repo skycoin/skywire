@@ -151,8 +151,7 @@ type Tab int
 
 const (
 	// TabNetworkVisualizer is the network visualizer tab — needs SD
-	// services + DMSG-D clients-by-server. Its latency view holds
-	// TabTransportMetrics while it is read.
+	// services + DMSG-D clients-by-server.
 	TabNetworkVisualizer Tab = iota
 	// TabMetrics is the metrics tab — TPD metrics + TPD uptime.
 	TabMetrics
@@ -474,12 +473,15 @@ func (m *Manager) Walk(feed Feed, prefix string, fn func(path string, body []byt
 	if !ok || f == nil {
 		return false
 	}
+	// A snapshot is replaced, never changed, so fn runs without the lock. It
+	// may then call SyncedAt, which deadlocked with a sync waiting to write.
 	f.snapMu.RLock()
-	defer f.snapMu.RUnlock()
-	if len(f.snapshot) == 0 {
+	snapshot := f.snapshot
+	f.snapMu.RUnlock()
+	if len(snapshot) == 0 {
 		return false
 	}
-	for path, body := range f.snapshot {
+	for path, body := range snapshot {
 		if prefix != "" && !hasPathPrefix(path, prefix) {
 			continue
 		}

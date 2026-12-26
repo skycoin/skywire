@@ -5,9 +5,12 @@ package visor
 
 import (
 	"bytes"
+	"compress/gzip"
 	"encoding/json"
 	"errors"
+	"io"
 	"sort"
+	"time"
 )
 
 // tpdEdgeBandwidth and the types after it mirror the tpd store's metrics, keeping only the
@@ -71,65 +74,146 @@ const maxMetricsLimit = 10000
 // reduceTransportMetrics folds a /metrics body element by element, so a truncated body,
 // common on large meshes, still yields records with Partial set.
 func reduceTransportMetrics(body []byte, limit int, liveOnly bool) (compactTransportMetrics, error) {
-	if limit <= 0 {
-		limit = defaultMetricsLimit
+	fold := newTransportMetricsFold()
+	if err := fold.bodyAdd(bytes.NewReader(body)); err != nil {
+		return compactTransportMetrics{Metrics: []compactTransportRow{}}, err
 	}
-	if limit > maxMetricsLimit {
-		limit = maxMetricsLimit
+	return fold.reduced(limit, liveOnly), nil
+}
+
+// reduceTransportMetricDays folds the newest days of a snapshot without holding a decoded
+// day, since one is over 100 MB of JSON.
+func reduceTransportMetricDays(mgr metricsSnapshot, days, limit int, liveOnly bool) (compactTransportMetrics, time.Time, error) {
+	dates := transportMetricDates(mgr)
+	if len(dates) == 0 {
+		body, ts, err := fetchLegacyMetricsWindow(mgr, days)
+		if err != nil {
+			return compactTransportMetrics{}, time.Time{}, err
+		}
+		out, err := reduceTransportMetrics(body, limit, liveOnly)
+		return out, ts, err
 	}
+	fold := newTransportMetricsFold()
+	var newest time.Time
+	read := 0
+	for _, date := range dates[:min(days, len(dates))] {
+		bodies, ts := dayLeafParts(mgr, date)
+		if ts.After(newest) {
+			newest = ts
+		}
+		for _, body := range bodies {
+			reader, err := gunzipReader(body)
+			if err != nil {
+				fold.partial = true
+				continue
+			}
+			if err := fold.bodyAdd(reader); err != nil {
+				return compactTransportMetrics{}, time.Time{}, err
+			}
+			read++
+		}
+	}
+	if read == 0 {
+		return compactTransportMetrics{}, time.Time{}, ErrTPDMetricsNotReady
+	}
+	return fold.reduced(limit, liveOnly), newest, nil
+}
 
-	out := compactTransportMetrics{Metrics: []compactTransportRow{}}
+// gunzipReader reads a leaf that is gzipped, or raw as older publishers wrote it.
+func gunzipReader(body []byte) (io.Reader, error) {
+	if len(body) < 2 || body[0] != 0x1f || body[1] != 0x8b {
+		return bytes.NewReader(body), nil
+	}
+	return gzip.NewReader(bytes.NewReader(body))
+}
 
-	dec := json.NewDecoder(bytes.NewReader(body))
+// transportMetricsFold sums records into one row per transport. Bodies are added newest
+// day first, because only the newest day carries the live flag and the latency.
+type transportMetricsFold struct {
+	rows    map[string]*compactTransportRow
+	keys    map[string]string // one copy of each edge key
+	partial bool
+}
 
-	// Opening '['. A body that is not an array at all is a real error — most
-	// likely TPD returned an error object — and the caller should say so.
+func newTransportMetricsFold() *transportMetricsFold {
+	return &transportMetricsFold{rows: make(map[string]*compactTransportRow), keys: make(map[string]string)}
+}
+
+func (f *transportMetricsFold) bodyAdd(r io.Reader) error {
+	dec := json.NewDecoder(r)
+	// A body that is not an array at all is a real error, most likely an error object from TPD.
 	tok, err := dec.Token()
 	if err != nil {
-		return out, err
+		return err
+	}
+	if tok == nil {
+		return nil // a null part holds no records
 	}
 	if d, ok := tok.(json.Delim); !ok || d != '[' {
-		return out, errNotAnArray
+		return errNotAnArray
 	}
-
-	rows := make([]compactTransportRow, 0, 1024)
 	for dec.More() {
 		var m tpdTransportMetric
 		if err := dec.Decode(&m); err != nil {
-			// Truncated mid-record: keep what we have.
-			out.Partial = true
-			break
+			f.partial = true // truncated mid-record: keep what we have
+			return nil
 		}
-		out.Total++
-		if m.Live {
-			out.Live++
-		}
+		f.recordAdd(&m)
+	}
+	return nil
+}
 
-		if len(m.Edges) < 2 {
-			continue
+func (f *transportMetricsFold) recordAdd(m *tpdTransportMetric) {
+	row, seen := f.rows[m.ID]
+	if !seen {
+		row = &compactTransportRow{ID: m.ID, Type: m.Type, Live: m.Live}
+		f.rows[m.ID] = row
+	}
+	if row.Type == "" {
+		row.Type = m.Type
+	}
+	if row.Latency == nil {
+		row.Latency = m.Latency
+	}
+	if len(row.Edges) == 0 && len(m.Edges) >= 2 {
+		row.Edges = []string{f.key(m.Edges[0]), f.key(m.Edges[1])}
+	}
+	sent, recv := foldDailyBandwidth(m.Daily)
+	row.Sent += sent
+	row.Recv += recv
+}
+
+func (f *transportMetricsFold) key(pk string) string {
+	if held, ok := f.keys[pk]; ok {
+		return held
+	}
+	f.keys[pk] = pk
+	return pk
+}
+
+// reduced returns the rows with the most bandwidth, and totals over all of them.
+func (f *transportMetricsFold) reduced(limit int, liveOnly bool) compactTransportMetrics {
+	if limit <= 0 {
+		limit = defaultMetricsLimit
+	}
+	limit = min(limit, maxMetricsLimit)
+
+	out := compactTransportMetrics{Total: len(f.rows), Partial: f.partial}
+	rows := make([]compactTransportRow, 0, min(len(f.rows), 1024))
+	for _, row := range f.rows {
+		if row.Live {
+			out.Live++
 		}
 		// Filter for live before the cap, because dead transports vastly outnumber live ones and
 		// would fill the page.
-		if liveOnly && !m.Live {
+		if len(row.Edges) < 2 || (liveOnly && !row.Live) {
 			continue
 		}
-		sent, recv := foldDailyBandwidth(m.Daily)
-		out.NetworkBandwidth += sent + recv
-		if sent+recv == 0 && m.Latency == nil {
-			// Same drop the client applied: a transport with neither traffic
-			// nor a latency sample has nothing to show in any column.
-			continue
+		out.NetworkBandwidth += row.Sent + row.Recv
+		if row.Sent+row.Recv == 0 && row.Latency == nil {
+			continue // nothing to show in any column
 		}
-
-		rows = append(rows, compactTransportRow{
-			ID:      m.ID,
-			Type:    m.Type,
-			Live:    m.Live,
-			Edges:   []string{m.Edges[0], m.Edges[1]},
-			Latency: m.Latency,
-			Sent:    sent,
-			Recv:    recv,
-		})
+		rows = append(rows, *row)
 	}
 
 	// Sort by total bandwidth, the table's order, with ID as the tie break for stable output.
@@ -141,14 +225,10 @@ func reduceTransportMetrics(body []byte, limit int, liveOnly bool) (compactTrans
 
 		return rows[i].ID < rows[j].ID
 	})
+	out.Metrics = rows[:min(len(rows), limit)]
+	out.Returned = len(out.Metrics)
 
-	if len(rows) > limit {
-		rows = rows[:limit]
-	}
-	out.Metrics = rows
-	out.Returned = len(rows)
-
-	return out, nil
+	return out
 }
 
 // foldDailyBandwidth mirrors verifiedBandwidth() in tp-metrics.go. It takes the smaller

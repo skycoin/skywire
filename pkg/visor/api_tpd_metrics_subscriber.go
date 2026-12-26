@@ -24,13 +24,28 @@ var ErrTPDMetricsNotReady = errors.New("tpd metrics: cxo cache miss")
 
 // FetchTransportMetricsCXO returns the window as one JSON array of store.TransportMetric.
 // Asking for more days than are published returns those that are.
-func (v *Visor) FetchTransportMetricsCXO(days int) ([]byte, time.Time, error) {
-	if days < 1 {
-		days = 1
-	}
+func (v *Visor) FetchTransportMetricsCXO(days int) (body []byte, ts time.Time, err error) {
+	err = v.transportMetricsRead(days, func(snap metricsSnapshot) (err error) {
+		body, ts, err = readTransportMetricsCXO(snap, max(days, 1))
+		return err
+	})
+	return body, ts, err
+}
+
+// transportMetricsReduced returns the window folded to one row per transport.
+func (v *Visor) transportMetricsReduced(days, limit int, liveOnly bool) (out compactTransportMetrics, ts time.Time, err error) {
+	err = v.transportMetricsRead(days, func(snap metricsSnapshot) (err error) {
+		out, ts, err = reduceTransportMetricDays(snap, max(days, 1), limit, liveOnly)
+		return err
+	})
+	return out, ts, err
+}
+
+// transportMetricsRead runs read on the newest days of the feed once they are synced.
+func (v *Visor) transportMetricsRead(days int, read func(metricsSnapshot) error) error {
 	mgr := v.CXOSubMgr()
 	if mgr == nil {
-		return nil, time.Time{}, ErrTPDMetricsNotReady
+		return ErrTPDMetricsNotReady
 	}
 	// Only the days asked for are fetched. The manager holds the feed for a few minutes after
 	// the release, so a first sync that outlasts this call still completes.
@@ -40,13 +55,12 @@ func (v *Visor) FetchTransportMetricsCXO(days int) ([]byte, time.Time, error) {
 	// Wait a bounded time for the first fill and read nothing before it, or a part-filled
 	// snapshot reads as a day with no traffic.
 	if !mgr.WaitForFirstSync(context.Background(), FeedTPDMetrics, cxosub.FeedFirstSyncTimeout(FeedTPDMetrics)) {
-		return nil, time.Time{}, ErrTPDMetricsNotReady
+		return ErrTPDMetricsNotReady
 	}
 	if metricsSnapshotStale(mgr, time.Now()) {
-		return nil, time.Time{}, ErrTPDMetricsNotReady
+		return ErrTPDMetricsNotReady
 	}
-
-	return readTransportMetricsCXO(mgr, days)
+	return read(mgr)
 }
 
 // metricsSnapshotStale reports a snapshot with day leaves whose newest is
@@ -143,12 +157,16 @@ func transportMetricDates(mgr metricsSnapshot) []string {
 // dayLeafBody returns one day's decoded (gunzipped) JSON array,
 // stitching the part leaves back together if the day was split.
 func dayLeafBody(mgr metricsSnapshot, date string) ([]byte, time.Time, error) {
+	return joinTransportMetricParts(dayLeafParts(mgr, date))
+}
+
+// dayLeafParts returns one day's bodies as published, in publication order.
+func dayLeafParts(mgr metricsSnapshot, date string) ([][]byte, time.Time) {
 	base := tpdstore.MetricsDayPath(date)
 	if body, ts, ok := mgr.Get(FeedTPDMetrics, base); ok && len(body) > 0 {
-		// Gunzip passes raw bodies through, so this reads gzipped and older uncompressed ones.
-		return cxoutils.Gunzip(body), ts, nil
+		return [][]byte{body}, ts
 	}
-	return joinTransportMetricParts(mgr, base)
+	return transportMetricParts(mgr, base)
 }
 
 // fetchLegacyMetricsWindow reads the one-leaf-per-window layout a TPD
@@ -158,12 +176,12 @@ func fetchLegacyMetricsWindow(mgr metricsSnapshot, days int) ([]byte, time.Time,
 	if body, ts, ok := mgr.Get(FeedTPDMetrics, path); ok && len(body) > 0 {
 		return cxoutils.Gunzip(body), ts, nil
 	}
-	return joinTransportMetricParts(mgr, path)
+	return joinTransportMetricParts(transportMetricParts(mgr, path))
 }
 
-// joinTransportMetricParts splices a leaf's part bodies into one array without decoding, as
-// they are disjoint and large.
-func joinTransportMetricParts(mgr metricsSnapshot, base string) ([]byte, time.Time, error) {
+// transportMetricParts returns the part bodies under base, in publication order. They are
+// shared, never changed in place, and decoded after Walk let go of the feed's lock.
+func transportMetricParts(mgr metricsSnapshot, base string) ([][]byte, time.Time) {
 	type part struct {
 		path string
 		body []byte
@@ -172,30 +190,39 @@ func joinTransportMetricParts(mgr metricsSnapshot, base string) ([]byte, time.Ti
 	var newest time.Time
 
 	mgr.Walk(FeedTPDMetrics, base+"/part/", func(p string, body []byte) bool {
-		if len(body) == 0 {
-			return true
-		}
-		// Walk lends the snapshot's bytes; Gunzip of a raw body returns that
-		// same slice, so copy before the callback returns.
-		decoded := cxoutils.Gunzip(body)
-		parts = append(parts, part{path: p, body: append([]byte(nil), decoded...)})
-		if ts, ok := mgr.SyncedAt(FeedTPDMetrics, p); ok && ts.After(newest) {
-			newest = ts
+		if len(body) > 0 {
+			parts = append(parts, part{path: p, body: body})
 		}
 		return true
 	})
-	if len(parts) == 0 {
-		return nil, time.Time{}, ErrTPDMetricsNotReady
-	}
 	// Walk iterates a map, so order is arbitrary; the zero-padded part index
 	// makes a lexical sort the publication order.
 	slices.SortFunc(parts, func(a, b part) int {
 		return cmp.Compare(a.path, b.path)
 	})
-
 	bodies := make([][]byte, len(parts))
 	for i, p := range parts {
 		bodies[i] = p.body
+		if ts, ok := mgr.SyncedAt(FeedTPDMetrics, p.path); ok && ts.After(newest) {
+			newest = ts
+		}
+	}
+	return bodies, newest
+}
+
+// joinTransportMetricParts gunzips part bodies and splices them into one array without
+// decoding, as they are disjoint and large.
+func joinTransportMetricParts(parts [][]byte, newest time.Time) ([]byte, time.Time, error) {
+	if len(parts) == 0 {
+		return nil, time.Time{}, ErrTPDMetricsNotReady
+	}
+	bodies := make([][]byte, len(parts))
+	for i, p := range parts {
+		// Gunzip passes raw bodies through, so this reads gzipped and older uncompressed ones.
+		bodies[i] = cxoutils.Gunzip(p)
+	}
+	if len(bodies) == 1 {
+		return bodies[0], newest, nil
 	}
 	joined, err := spliceJSONArrays(bodies)
 	if err != nil {
