@@ -11,6 +11,7 @@ updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 ### Fixed
 
 - Files tab: an Android visor is no longer said to run as root. (#6831)
+- Skychat: a cancelled pairing can be removed from the list. (#6832)
 
 ## 1.3.141
 

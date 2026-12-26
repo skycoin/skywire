@@ -175,3 +175,19 @@ func (c Chat) PresenceOf(pk string) (online, known bool) {
 
 // chatJoinPoWMax is the most join work a room may ask for.
 const chatJoinPoWMax = int(skychatgroup.MaxJoinPoWBits)
+
+// chatPairRemoveKey is the text key of the button that ends a pairing, or that
+// removes one that has ended from the list.
+func chatPairRemoveKey(status string) string {
+	if status == "revoked" {
+		return "ui2.chat.pair-forget"
+	}
+	return "ui2.chat.pair-remove"
+}
+
+func chatPairRemoveIcon(status string) string {
+	if status == "revoked" {
+		return "delete"
+	}
+	return "remove_circle_outline"
+}

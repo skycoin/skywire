@@ -652,6 +652,8 @@
       "pairs-none": "Noch keine Kopplungen.",
       "pair-remove": "Entkoppeln",
       "pair-remove-confirm": "Von diesem Partner entkoppeln? Du kannst später wieder koppeln.",
+      "pair-forget": "Aus der Liste entfernen",
+      "pair-forget-confirm": "Diese Kopplung aus der Liste entfernen?",
       "pair-pending": "wartet",
       "pair-active": "gekoppelt",
       "pair-revoked": "entkoppelt",

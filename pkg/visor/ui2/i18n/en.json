@@ -2594,6 +2594,8 @@
       "pairs-none": "No pairings yet.",
       "pair-remove": "Unpair",
       "pair-remove-confirm": "Unpair from this peer? You can pair again later.",
+      "pair-forget": "Remove from the list",
+      "pair-forget-confirm": "Remove this pairing from the list?",
       "pair-pending": "waiting",
       "pair-active": "paired",
       "pair-revoked": "unpaired",
