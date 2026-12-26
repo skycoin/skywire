@@ -1,10 +1,6 @@
 // Package visorconfig pkg/visor/visorconfig/parse.go c3-vis-core
-//
-// Parse wraps Reader (from read.go, also !js-tagged) and adds
-// version-compat checking via blang/semver. Both deps (encoding/
-// json transitively, and blang/semver which imports json itself)
-// stay out of the WASM build. Browser-side WASM never parses an
-// on-disk config; it constructs V1 in memory via genvisor.Generate.
+// Parse wraps Reader with a semver compatibility check. It stays off wasm, which builds V1
+// in memory with genvisor.Generate.
 package visorconfig
 
 import (
@@ -23,9 +19,8 @@ var (
 	ErrInvalidSK = errors.New("config has invalid secret key")
 )
 
-// Parse parses the visor config from a given reader.
-// The config version is checked against the visor's version and if not the same we send back the
-// error as well as compat(compatibility) as false.
+// Parse parses the config from a reader. A version different from the visor's returns an
+// error and compat false.
 func Parse(log *logging.Logger, r io.Reader, confPath string, visorBuildInfo *buildinfo.Info) (conf *V1, compat bool, err error) {
 
 	conf, err = Reader(r, confPath)
@@ -33,12 +28,8 @@ func Parse(log *logging.Logger, r io.Reader, confPath string, visorBuildInfo *bu
 		log.Debug(`error on Reader(r, confPath)`)
 		return nil, compat, err
 	}
-	// A visor built without version stamping reports a Go VCS pseudo-version
-	// (v0.0.0-<timestamp>-<commit>), "(devel)", or "unknown" — a dev/CI/container
-	// build with no real release version. The config-vs-binary version check is
-	// meaningless for those: it would reject every valid config against an
-	// unstamped binary (shallow CI checkouts and docker images both build
-	// v0.0.0), so skip it and only enforce for properly released binaries.
+	// Unstamped builds report a pseudo-version, "(devel)" or "unknown", so skip the version
+	// check, which would reject every valid config against them.
 	visorUnversioned := visorBuildInfo.Version == "unknown" ||
 		strings.HasPrefix(visorBuildInfo.Version, "v0.0.0")
 	// we check if the version of the visor and config are the same
@@ -46,15 +37,8 @@ func Parse(log *logging.Logger, r io.Reader, confPath string, visorBuildInfo *bu
 		cVer, cErr := semver.Make(strings.TrimPrefix(conf.Version, "v"))
 		vVer, vErr := semver.Make(strings.TrimPrefix(visorBuildInfo.Version, "v"))
 		if cErr != nil || vErr != nil {
-			// An unparseable version on either side means the comparison cannot
-			// be made — which is not the same thing as the config being wrong,
-			// and is not worth refusing to start over. A build stamped with a
-			// non-semver version puts that string in BOTH places, because
-			// `config gen` writes the binary's version into the config it
-			// writes: Android APKs built from a `mobile-vX.Y.Z` tag did exactly
-			// that. Failing here left those installs with no way forward but
-			// deleting the config — on a phone, the file holding the identity.
-			// So warn, and treat it like a config that says "unknown".
+			// An unparseable version only warns, like "unknown". Refusing to start would leave phones
+			// built from mobile-vX.Y.Z tags with no way but deleting their identity.
 			log.WithField("config_version", conf.Version).
 				WithField("visor_version", visorBuildInfo.Version).
 				Warn("Skipping the config version check: not a valid version. Regenerate the config with `skywire autoconfig` to clear this.")
@@ -62,12 +46,8 @@ func Parse(log *logging.Logger, r io.Reader, confPath string, visorBuildInfo *bu
 			conf.path = confPath
 			return conf, compat, nil
 		}
-		// Surface the config version alongside the visor version (logged
-		// separately at startup) so a mismatch — the usual cause of a
-		// stale-config failure — is visible at a glance. A correctly upgraded
-		// install regenerates the config (skywire autoconfig) on every update,
-		// so config and visor versions should match; any gap means the config
-		// was not regenerated and may be missing settings this release expects.
+		// Log the config version too. A mismatch means the config was not regenerated after an
+		// update and may miss settings this release expects.
 		log.WithField("config_version", conf.Version).
 			WithField("visor_version", visorBuildInfo.Version).
 			Info("Loaded config.")

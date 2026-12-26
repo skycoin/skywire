@@ -1,10 +1,6 @@
 // Package visor pkg/visor/hypervisor_handlers_router.go c3-vis-core
-//
-// Hypervisor HTTP handlers for the unified visor-wide router-knobs
-// resource at GET/PUT /visors/{pk}/router-settings. Backs the
-// hypervisor UI's "Router Settings" panel which gives operators
-// the same knobs the CLI exposes via 'cli proxy start --xxx'
-// (force_local_routes, existing_tp_only, mux_routes, min_hops).
+// HTTP handlers for GET and PUT /visors/{pk}/router-settings, the router knobs that
+// 'cli proxy start' flags expose.
 package visor
 
 import (

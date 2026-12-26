@@ -23,20 +23,16 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
-// The server rendered UI (pkg/visor/ui2) at the root of the hypervisor. Its
-// handlers read and write through the same ctx.API as the JSON
-// routes, behind the same session and CSRF checks, so they work for the local
-// visor and remote ones. Every URL they write is relative, so the pages also
-// work under the /vnet/<port>/ prefix of the in-tab visor.
+// The server rendered UI (pkg/visor/ui2), using the same ctx.API, session and CSRF checks
+// as JSON. Every URL is relative so it works under /vnet/<port>/.
 
 // ui2Catalog reads the translation files embedded with ui2.
 var ui2Catalog = sync.OnceValue(func() *ui2.Catalog {
 	return ui2.NewCatalog(ui2.Translations())
 })
 
-// ui2Routes registers the pages. The visor list at "/" is ui2Home, which the
-// root handler serves. Static files and the login page are
-// public.
+// ui2Routes registers the pages. "/" is ui2Home, served by the root handler.
+// Static files and the login page are public.
 func (hv *Hypervisor) ui2Routes(r *httputil.Router) {
 	r.Handle("/static/{file}", ui2Static())
 	r.Get("/ui2", ui2Legacy)
@@ -108,9 +104,8 @@ func ui2Static() http.Handler {
 	}))
 }
 
-// ui2Redirect answers 303 with a relative Location. http.Redirect would make
-// it absolute and so drop the /vnet/<port>/ prefix. A chrome-less page stays
-// chrome-less.
+// ui2Redirect answers 303 with a relative Location, since http.Redirect would drop the
+// /vnet/<port>/ prefix. Chrome-less pages stay chrome-less.
 func ui2Redirect(w http.ResponseWriter, r *http.Request, loc string) {
 	w.Header().Set("Location", ui2EmbedLocation(r, loc))
 	w.WriteHeader(http.StatusSeeOther)
@@ -146,9 +141,8 @@ func ui2EmbedLocation(r *http.Request, loc string) string {
 	return u.String()
 }
 
-// ui2LocalVisor sends /nodes/local and /nodes/local/<tab>... to the same
-// page of the visor serving the dashboard, as the Angular /nodes/local route
-// does. The query, such as a chat's ?join=, goes along.
+// ui2LocalVisor sends /nodes/local and its tabs to the serving visor's pages, keeping the
+// query.
 func (hv *Hypervisor) ui2LocalVisor(w http.ResponseWriter, r *http.Request) {
 	rest := r.PathValue("rest")
 	if rest == "" {
@@ -446,9 +440,8 @@ func (hv *Hypervisor) ui2Logout() http.HandlerFunc {
 	}
 }
 
-// ui2Nodes serves the visor list page, or with part set only the table the
-// page polls. A visor that runs its own hypervisor lists that hypervisor's
-// visors under its row, as the Angular list does.
+// ui2Nodes serves the visor list, or with part only the polled table. A visor with its
+// own hypervisor lists that one's visors under its row.
 func (hv *Hypervisor) ui2Nodes(part bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		// The sub-hypervisor walk can take longer than the server's write

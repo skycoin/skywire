@@ -19,12 +19,8 @@ type DmsgReconnectResult struct {
 	SessionsClosed int `json:"sessions_closed"`
 }
 
-// --- Per-visor variants used by the hvui's per-visor DMSG tab. ---
-// withCtx + visorCtx hands us an API value that is either the local
-// visor (directly) or an rpcClient to a remote visor — either way,
-// calling DmsgSessions / DmsgConnectAll / SetDmsgSessionsCount on it
-// reaches the right backend. (The HVDmsg* dispatchers exist for the
-// nested-hypervisor case which doesn't apply to the hvui.)
+// Per-visor variants for the hvui's DMSG tab. The API value reaches the local or remote
+// visor, so the HVDmsg* dispatchers are not needed here.
 
 func (hv *Hypervisor) getDmsgSummary() []dmsgtracker.DmsgClientSummary {
 	pks := make([]cipher.PubKey, 0, len(hv.remoteVisors)+1)
@@ -32,16 +28,8 @@ func (hv *Hypervisor) getDmsgSummary() []dmsgtracker.DmsgClientSummary {
 		pks = append(pks, hv.visor.conf.PK) // always track self
 	}
 
-	// Track dmsg round-trip ONLY for visors that are currently
-	// connected — i.e. answered a Summary RPC within cacheFreshWindow.
-	// remoteVisors accumulates every visor that ever connected (it's
-	// pruned on a broken-conn Summary in the UI handler, but only while
-	// the UI is polling), so tracking it directly made the dmsg-tracker
-	// re-resolve + ping long-disconnected peers every cycle — hammering
-	// the dmsg-discovery (the source of the 202 → HTTP-fallback churn)
-	// and emitting "Failed to re-create dmsgtracker" warns for dead
-	// peers. A disconnected visor stops refreshing its summaryCache
-	// entry and ages out here, so the tracker follows live connections.
+	// Track dmsg round-trip only for visors seen within cacheFreshWindow. Tracking all of
+	// remoteVisors kept pinging dead peers and hammered dmsg-discovery.
 	hv.mu.RLock()
 	remotes := make([]cipher.PubKey, 0, len(hv.remoteVisors))
 	for pk := range hv.remoteVisors {
@@ -66,10 +54,8 @@ func (hv *Hypervisor) getDmsgSummary() []dmsgtracker.DmsgClientSummary {
 	return []dmsgtracker.DmsgClientSummary{}
 }
 
-// postNetwork takes the host app's report of the network: {"event":"moved"}
-// when the phone changed network, which refreshes everything the visor
-// advertises (dmsg sessions included), and the system's metered flag, which
-// can switch the visor's mode. It answers with the visor's network section.
+// postNetwork takes the host app's network report, "moved" or the metered flag, which can
+// refresh advertisements or switch mode. It returns the network section.
 func (hv *Hypervisor) postNetwork() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if hv.visor == nil {

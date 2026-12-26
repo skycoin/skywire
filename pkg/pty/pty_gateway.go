@@ -13,13 +13,8 @@ type WinSize struct {
 	Cols uint16
 }
 
-// PtyGateway represents a pty gateway, hosted by the pty.SessionServer.
-//
-// Exec is the non-interactive variant of Start: one command, capture
-// stdout/stderr/exit-code, return. Uses the same whitelist as Start
-// — a host that trusts a PK to spawn a shell implicitly trusts it
-// to run one command (strictly less powerful surface). See
-// exec_gateway.go for the impl + caps.
+// PtyGateway is a pty gateway hosted by pty.SessionServer. Exec runs one command under the
+// same whitelist as Start.
 type PtyGateway interface {
 	Start(req *CommandReq, _ *struct{}) error
 	Stop(_, _ *struct{}) error
@@ -27,9 +22,7 @@ type PtyGateway interface {
 	Write(reqB *[]byte, respN *int) error
 	SetPtySize(size *WinSize, _ *struct{}) error
 	Exec(req *CommandExecReq, resp *CommandExecResult) error
-	// Ping is a no-op round-trip used as a dmsg-stream keepalive for the
-	// interactive terminal — its response read refreshes the stream's
-	// idle read deadline. See pkg/pty/ui.go's keepalive goroutine.
+	// Ping is a no-op keepalive that refreshes the stream's idle read deadline (see ui.go).
 	Ping(_, _ *struct{}) error
 }
 
@@ -88,10 +81,8 @@ func (g *LocalPtyGateway) SetPtySize(size *WinSize, _ *struct{}) error {
 	return g.ses.SetPtySize(size)
 }
 
-// Ping is a no-op keepalive round-trip. The interactive web terminal
-// calls it periodically so an idle pty stream keeps refreshing its
-// StreamIdleTimeout read deadline and isn't torn down after 2 minutes of
-// inactivity (the dmsg analog of SSH's ServerAliveInterval).
+// Ping is a no-op keepalive so an idle pty stream is not torn down after the 2 minute
+// StreamIdleTimeout.
 func (g *LocalPtyGateway) Ping(_, _ *struct{}) error {
 	return nil
 }

@@ -10,11 +10,8 @@ import (
 	"github.com/skycoin/skywire/pkg/routing"
 )
 
-// TestSelectRouteDescByPort: every route group a skysocks-client instance
-// dials to one exit carries the SAME src_port (the app's port, 3) — only
-// dst_port is per-group. The --rg selector must therefore name a group by
-// the port 'mux info' shows for it (desc.dst_port), or `proxy start
-// --tunnels N` has no way to address one tunnel.
+// TestSelectRouteDescByPort checks that --rg selects by dst_port, since all of a client's
+// groups to one exit share src_port 3.
 func TestSelectRouteDescByPort(t *testing.T) {
 	srcPK, _ := cipher.GenerateKeyPair()
 	dstPK, _ := cipher.GenerateKeyPair()

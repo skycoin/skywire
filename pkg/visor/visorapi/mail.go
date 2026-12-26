@@ -86,10 +86,8 @@ type MailAttachmentRequest struct {
 	N      int
 }
 
-// MailSettingsUpdate changes the fields that are set; nil leaves one as
-// it is. A zero limit restores its default, a negative one removes it.
-// Helpers and RelayFor replace their list (empty turns it off), and the
-// Default flags go back to the hypervisor-based default.
+// MailSettingsUpdate changes only non-nil fields. A zero limit restores its default, a
+// negative one removes it, and an empty Helpers or RelayFor list turns it off.
 type MailSettingsUpdate struct {
 	Enable          *bool            `json:"enable,omitempty"`
 	MaxMessageSize  *int64           `json:"max_message_size,omitempty"`
@@ -101,10 +99,8 @@ type MailSettingsUpdate struct {
 	RelayForDefault bool             `json:"relay_for_default,omitempty"`
 }
 
-// MailSettingsWire is MailSettingsUpdate as it crosses the RPC. gob
-// flattens pointers and drops zero values, so a pointer to false or to
-// 0 would arrive as nil: "leave it" instead of "turn it off" or "back
-// to the default". The Set flags carry the difference.
+// MailSettingsWire is MailSettingsUpdate over RPC. gob drops pointers to zero values, so
+// the Set flags keep "turn off" apart from "leave it".
 type MailSettingsWire struct {
 	EnableSet, MaxMessageSizeSet, MaxTotalSizeSet, MaxAgeSet bool
 	HelpersSet, HelpersDefault, RelayForSet, RelayForDefault bool

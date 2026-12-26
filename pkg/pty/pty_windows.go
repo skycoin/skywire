@@ -44,11 +44,8 @@ func (s *Pty) Stop() error {
 	return err
 }
 
-// Read reads any stdout or stderr outputs from the pty.
-//
-// The lock is held only to capture the ConPty, NOT across the blocking read:
-// holding the RLock across an indefinitely-blocking read would deadlock Stop,
-// which needs the write lock to close the pty. See the unix counterpart.
+// Read reads pty output. The lock only captures the ConPty, since holding it across a
+// blocking read would deadlock Stop.
 func (s *Pty) Read(b []byte) (int, error) {
 	s.mx.RLock()
 	p := s.pty

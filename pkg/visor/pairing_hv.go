@@ -1,13 +1,6 @@
 // Package visor pkg/visor/pairing_hv.go c3-vis-core
-//
-// Hypervisor pairing (#4484 stage 5). A peer that holds a same-origin
-// transport to this visor (a desk tab the hypervisor serves) or that tried the
-// transport RPC without being whitelisted is a PENDING hypervisor: listed by
-// fingerprint for `skywire cli visor hv pair`, and approved either there or
-// with a one-time code the operator makes on the board and types into the
-// tab. Approval is the existing AddHypervisor path, so the host dials the
-// peer as its hypervisor and lets it drive RPC and pty — and nothing else
-// grants that.
+// Hypervisor pairing (#4484 stage 5). A pending peer is approved by CLI or one-time code,
+// which goes through AddHypervisor. Nothing else grants that access.
 package visor
 
 import (
@@ -170,9 +163,8 @@ func (p *hvPairing) newCode(ttl time.Duration, now time.Time) (visorapi.PairCode
 	return c, nil
 }
 
-// consume checks code (case- and separator-insensitive) against the
-// outstanding codes; a match is used up. Wrong codes count towards revoking
-// every code.
+// consume checks and uses up a code, ignoring case and separators. Wrong codes count toward
+// revoking all codes.
 func (p *hvPairing) consume(code string, now time.Time) error {
 	norm := normalizePairCode(code)
 	p.mu.Lock()
@@ -251,9 +243,8 @@ func (v *Visor) notePendingHypervisor(pk cipher.PubKey, via string) {
 	}
 }
 
-// scanPendingPairs notices peers that opened a transport through this
-// hypervisor's /tp/ws and are not yet trusted: a desk tab it serves. A browser
-// visor reaching the public WS listener through autoconnect is not one.
+// scanPendingPairs finds untrusted peers that came through our /tp/ws, such as a desk tab.
+// Autoconnect browser visors on the public listener do not count.
 func (v *Visor) scanPendingPairs() {
 	if v.tpM == nil {
 		return

@@ -6,10 +6,8 @@ import (
 	"net/http"
 )
 
-// routeVizHTML is the self-contained route-visualizer page (vanilla JS, no
-// build step). Served at /route-viz; it fetches /api/visors and
-// /api/visors/{pk}/route-mux same-origin to live-render an app's active
-// route group(s) per leg. See docs/design/route-visualizer.md.
+// routeVizHTML is the /route-viz page, which polls /api/visors and route-mux
+// (docs/design/route-visualizer.md).
 //
 //go:embed routeviz/routeviz.html
 var routeVizHTML []byte

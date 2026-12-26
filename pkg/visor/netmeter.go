@@ -1,11 +1,6 @@
 // Package visor pkg/visor/netmeter.go c3-vis-core
-//
-// Metered networks. A phone on mobile data, or any link the operator pays for
-// by the byte, should not carry other visors' traffic. The visor learns that
-// the network is metered from an app (POST /api/network), from the operator
-// (`network set --metered`), or from a rule naming the interfaces that are
-// (transport.network.metered_interfaces), and then runs in the configured
-// metered mode until the signal ends.
+// Metered networks. An app, the operator or an interface rule marks a link as metered, and
+// the visor then runs in the configured metered mode.
 package visor
 
 import (
@@ -327,9 +322,7 @@ func (v *Visor) tpMLocked() *transport.Manager {
 	return v.tpM
 }
 
-// NetworkEvent takes an app's report: a move refreshes what the visor
-// advertises, a metered flag may change the mode, and "offline" or "online"
-// set the connectivity state.
+// NetworkEvent takes an app's report of a move, a metered flag, or "offline" or "online".
 func (v *Visor) NetworkEvent(ev visorapi.NetworkEvent) error {
 	switch ev.Event {
 	case "moved", "changed", "", "offline", "lost", "online":

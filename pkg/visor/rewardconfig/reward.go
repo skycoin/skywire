@@ -17,10 +17,8 @@ type Reward struct {
 	AcceptRisk bool `json:"accept_risk,omitempty"`
 }
 
-// ValidateRewardAddress validates a reward address string.
-// Accepts either a skycoin base58 address or a bip32 xpub key.
-// Returns the canonical string form of the address/xpub, whether it is an xpub,
-// and any validation error.
+// ValidateRewardAddress accepts a skycoin address or bip32 xpub and returns its canonical
+// form, whether it is an xpub, and any error.
 func ValidateRewardAddress(addr string) (canonical string, xpub bool, err error) {
 	addr = strings.TrimSpace(addr)
 	// Try xpub first (starts with "xpub")
@@ -40,9 +38,8 @@ func ValidateRewardAddress(addr string) (canonical string, xpub bool, err error)
 	return cAddr.String(), false, nil
 }
 
-// ErrSingleAddress is returned when a plain address is given where only an
-// account xpub is accepted. A single address shows every reward it was paid
-// to anyone, and spending from it links them; an xpub pays a fresh address.
+// ErrSingleAddress rejects a plain address, which shows all its rewards to anyone and links
+// them when spent. An xpub pays a fresh address.
 var ErrSingleAddress = errors.New("a single skycoin address is accepted as a reward address only with an explicit opt-in: " +
 	"set your wallet's account xpub instead, so each reward goes to a fresh address. " +
 	"In the Skycoin desktop wallet or skycoin-web, copy the wallet's Account xPub. " +
@@ -57,9 +54,8 @@ var ErrAddressSpent = errors.New("this address has already sent coins, so it can
 const SingleAddressRisk = "A single reward address stops earning rewards from the first reward day after it sends coins. " +
 	"Send from it only after switching to an xpub. An account xpub avoids this."
 
-// ValidateRewardSetting validates a reward address being set. An account
-// xpub is always accepted. A single address needs acceptRisk, and the caller
-// must then refuse it if it has sent coins (see AddressExposure).
+// ValidateRewardSetting accepts an xpub, or a single address only with acceptRisk. The
+// caller must then refuse one that has sent coins (see AddressExposure).
 func ValidateRewardSetting(addr string, acceptRisk bool) (canonical string, xpub bool, err error) {
 	canonical, xpub, err = ValidateRewardAddress(addr)
 	if err != nil {
@@ -84,9 +80,8 @@ func ValidateRewardSetting(addr string, acceptRisk bool) (canonical string, xpub
 	return canonical, true, nil
 }
 
-// ErrNotAccountXpub is returned for an xpub that is not a BIP44 account xpub.
-// Rewards derive m/44'/8000'/0'/0/i from it, so a chain xpub (depth 4) would
-// pay addresses its wallet never shows.
+// ErrNotAccountXpub rejects a non-account xpub. A chain xpub (depth 4) would pay addresses
+// its wallet never shows.
 var ErrNotAccountXpub = errors.New("this xpub is not a wallet's account xpub (depth 3). " +
 	"In the Skycoin desktop wallet or skycoin-web, copy the Account xPub, not the xPub of the External Chain. " +
 	"From the CLI: skywire skycoin cli walletKeyExport WALLET -k xpub --path=0")
@@ -101,9 +96,8 @@ func ValidateRewardXpub(addr string) (string, error) {
 	return canonical, err
 }
 
-// CheckXpubDepth returns a message when xpub is not at the BIP44 account level
-// (depth 3), or an empty string if it is. It reports on xpubs set before
-// ValidateRewardXpub rejected other depths.
+// CheckXpubDepth returns a message if xpub is not at BIP44 depth 3, else "", for xpubs set
+// before that was enforced.
 func CheckXpubDepth(xpub string) string {
 	pk, err := bip32.DeserializeEncodedPublicKey(xpub)
 	if err != nil {
@@ -117,10 +111,8 @@ func CheckXpubDepth(xpub string) string {
 	return ""
 }
 
-// RewardAddresses derives the first n external chain addresses of an account
-// xpub, m/44'/8000'/0'/0/0 onward, skipping an index without a key.
-// Rewards are paid to these, in order, each to an address not used before, so
-// they are what the wallet should list.
+// RewardAddresses derives the first n external addresses of an account xpub, skipping
+// keyless indexes. Rewards pay these in order, so wallets should list them.
 func RewardAddresses(xpub string, n uint32) ([]string, error) {
 	if msg := CheckXpubDepth(xpub); msg != "" {
 		return nil, errors.New(msg)
@@ -139,19 +131,16 @@ func RewardAddresses(xpub string, n uint32) ([]string, error) {
 	return addrs, nil
 }
 
-// ErrNoAddressAtIndex is returned for an index BIP32 derives no key for. The
-// spec says to skip to the next index, as the Skycoin wallets do.
-// https://github.com/bitcoin/bips/blob/master/bip-0032.mediawiki#public-parent-key--public-child-key
+// ErrNoAddressAtIndex means BIP32 derives no key here, so skip to the next index.
+// https://github.com/bitcoin/bips/blob/master/bip-0032.mediawiki
 var ErrNoAddressAtIndex = errors.New("BIP32 derives no key at this index")
 
 // deriveChild is the address step of DeriveExternalAddressFromXpub. Tests
 // replace it, since a real index without a key is found once in 2^127.
 var deriveChild = (*bip32.PublicKey).NewPublicChildKey
 
-// DeriveExternalAddressFromXpub derives a reward address from an account xpub key.
-// Uses the BIP44 external chain (m/account'/0/index) — the same chain used for
-// reward distribution addresses. It returns ErrNoAddressAtIndex for an index
-// without a key, which callers skip.
+// DeriveExternalAddressFromXpub derives a reward address on the external chain (0/index).
+// Callers skip ErrNoAddressAtIndex.
 func DeriveExternalAddressFromXpub(xpub string, index uint32) (string, error) {
 	accountKey, err := bip32.DeserializeEncodedPublicKey(xpub)
 	if err != nil {
@@ -182,14 +171,8 @@ func DeriveExternalAddressFromXpub(xpub string, index uint32) (string, error) {
 	return addr.String(), nil
 }
 
-// DeriveLoginAddressFromXpub derives a login verification address from an account xpub key.
-// Uses the BIP44 change chain (m/account'/1/index) so login addresses don't
-// collide with reward addresses (which use the external chain m/account'/0/i).
-//
-// The xpub must be at the account level (depth 3, BIP44 path m/44'/coin'/account').
-// The external chain xpub shown in the Skycoin web wallet GUI is depth 4 and will
-// not work — use 'skywire skycoin cli walletKeyExport WALLET -k xpub --path=0'
-// to export the correct account-level xpub.
+// DeriveLoginAddressFromXpub derives a login address on the change chain (1/index). It needs
+// a depth 3 account xpub, not the web wallet's depth 4 one.
 func DeriveLoginAddressFromXpub(xpub string, index uint32) (string, error) {
 	// Parse the account-level xpub
 	accountKey, err := bip32.DeserializeEncodedPublicKey(xpub)
@@ -197,9 +180,7 @@ func DeriveLoginAddressFromXpub(xpub string, index uint32) (string, error) {
 		return "", fmt.Errorf("invalid xpub: %w", err)
 	}
 
-	// Verify this is an account-level key (depth 3), not a chain-level key (depth 4).
-	// Depth 4 means the user provided the external or change chain xpub directly,
-	// which cannot be used to derive the change chain for login verification.
+	// A depth 4 xpub is a chain key, which cannot derive the change chain.
 	if accountKey.Depth == 4 {
 		return "", fmt.Errorf("xpub is at chain level (depth 4), not account level (depth 3); " +
 			"use 'skywire skycoin cli walletKeyExport WALLET -k xpub --path=0' to get the account-level xpub")

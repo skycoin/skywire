@@ -10,9 +10,7 @@ import (
 	"testing"
 )
 
-// TestPassesFilters covers the per-line predicate independently of the
-// streaming machinery. Each case lists the level/module filters and
-// asserts the expected verdict on a representative line shape.
+// TestPassesFilters checks the per-line predicate without the streaming machinery.
 func TestPassesFilters(t *testing.T) {
 	cases := []struct {
 		name        string
@@ -109,10 +107,8 @@ func TestPassesFilters(t *testing.T) {
 	}
 }
 
-// TestStreamFilteredVisorLog drives the handler end-to-end with a
-// tempfile log + query params, then asserts what comes back over the
-// response body matches the expected filtered subset. Covers the
-// common operator-facing combos.
+// TestStreamFilteredVisorLog runs the handler on a temp log with query params and checks the
+// filtered output.
 func TestStreamFilteredVisorLog(t *testing.T) {
 	tmp, err := os.MkdirTemp("", "logserver-filter-")
 	if err != nil {

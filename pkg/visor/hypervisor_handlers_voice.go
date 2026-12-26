@@ -1,16 +1,6 @@
 // Package visor pkg/visor/hypervisor_handlers_voice.go c3-vis-core
-//
-// Hypervisor HTTP routes for skychat VOICE calls — the native-visor
-// counterpart to the wasm visor's skychatVoice* JS hooks. These thin
-// handlers bridge the hvui skychat panel to the local visor's voice
-// surface (ctx.API.Voice*), so the SAME Angular UI drives voice on a
-// native visor (over HTTP here) and on a wasm visor (over the in-process
-// JS hooks) with no divergence — mirroring the group + proxy handlers.
-//
-// Scope: the LOCAL visor only (hv.visorCtx), matching the skychat
-// password + proxy + group handlers. Voice is disabled (ctx.API returns
-// ErrVoiceDisabled) unless the visor was built/started with voice; that
-// surfaces here as 503 so the UI can hide the controls.
+// Hypervisor HTTP routes for skychat voice calls, for the local visor only. A visor
+// without voice returns 503 so the UI can hide the controls.
 package visor
 
 import (
@@ -131,9 +121,8 @@ func (hv *Hypervisor) postVoiceHangup() http.HandlerFunc {
 	return hv.voiceCallIDAction(func(ctx *httpCtx, callID string) error { return ctx.API.VoiceHangup(callID) })
 }
 
-// getVoiceLevels → GET /skychat/voice/levels?call=<id> : current send/receive
-// audio RMS levels (0..1) of a call, for the live level meter. Tiny payload
-// (two floats) — the UI polls it fast and keeps its own scrolling history.
+// getVoiceLevels returns a call's send and receive RMS levels (0..1) for the level meter,
+// which polls it fast.
 func (hv *Hypervisor) getVoiceLevels() http.HandlerFunc {
 	return hv.withCtx(hv.visorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
 		callID := r.URL.Query().Get("call")
@@ -153,13 +142,8 @@ func (hv *Hypervisor) getVoiceLevels() http.HandlerFunc {
 	})
 }
 
-// getVoiceDialing → GET /skychat/voice/dialing : calls this visor is placing
-// and that have not been answered yet.
-//
-// The caller's missing half of the picture: a call being dialed is in neither
-// the ringing list (that is the callee's) nor the active list (that starts at
-// "answered"), so without this a UI has nothing to show for the whole ring.
-// Local visor only — see (*Visor).VoiceDialing.
+// getVoiceDialing lists unanswered outbound calls, which are in neither the ringing nor
+// the active list. Local visor only.
 func (hv *Hypervisor) getVoiceDialing() http.HandlerFunc {
 	return hv.withCtx(hv.visorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
 		if ctx.remote || hv.visor == nil {
@@ -174,11 +158,8 @@ func (hv *Hypervisor) getVoiceDialing() http.HandlerFunc {
 	})
 }
 
-// getVoiceDialRingback → GET /skychat/voice/ringback?call=<id> : the ringback
-// tone the peer of an outbound call plays, as audio, for the caller's screen
-// to play while it rings. 404 until it has arrived, and for a peer that plays
-// none — the screen then plays an ordinary ring. Local visor only, like
-// getVoiceDialing: it is the local caller's call.
+// getVoiceDialRingback returns the callee's ringback tone for an outbound call, or 404
+// until it arrives or if the peer sends none.
 func (hv *Hypervisor) getVoiceDialRingback() http.HandlerFunc {
 	return hv.withCtx(hv.visorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
 		callID := r.URL.Query().Get("call")
@@ -203,9 +184,8 @@ func (hv *Hypervisor) getVoiceDialRingback() http.HandlerFunc {
 	})
 }
 
-// WriteRingback serves a ringback tone. The type was chosen by another visor,
-// so it is served as nothing but audio: whitelisted by the call manager, never
-// sniffed, and sandboxed in case anything opens it as a page.
+// WriteRingback serves a ringback tone. Another visor chose its type, so it is served
+// only as audio, never sniffed, and sandboxed.
 func WriteRingback(w http.ResponseWriter, tone visorapi.VoiceRingback) {
 	mime := skycall.NormalizeToneMime(tone.Mime)
 	if mime == "" {

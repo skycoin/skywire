@@ -27,20 +27,8 @@ func jsonTags(t *testing.T, typ reflect.Type) map[string]bool {
 	return tags
 }
 
-// TestV1JSONMirrorsEveryTaggedField pins the invariant v1JSON's own
-// comment claims: it mirrors V1's JSON-tagged field set verbatim.
-//
-// It did not. Wisp was added to V1 and never mirrored, so
-// V1.UnmarshalJSON — which decodes into v1JSON and copies the fields
-// back — dropped the `wisp` section from every config it loaded, on
-// every platform. gen wrote the section correctly and every reader
-// lost it, which made the embedded Wisp server impossible to enable:
-// the visor saw a nil Wisp and skipped it. Nothing failed; the
-// section simply evaporated between writing the file and reading it.
-//
-// A hand-maintained duplicate of a struct needs a test that fails when
-// the two drift, which is what this is — the read-side counterpart of
-// genvisor's marshal_compare_test.go.
+// TestV1JSONMirrorsEveryTaggedField checks that v1JSON mirrors V1. A field missing from it
+// is silently dropped on every load, as `wisp` once was.
 func TestV1JSONMirrorsEveryTaggedField(t *testing.T) {
 	want := jsonTags(t, reflect.TypeFor[V1]())
 	got := jsonTags(t, reflect.TypeFor[v1JSON]())
@@ -57,9 +45,8 @@ func TestV1JSONMirrorsEveryTaggedField(t *testing.T) {
 	}
 }
 
-// TestWispSurvivesUnmarshal is the concrete case that exposed the
-// drift: a config file carrying a wisp section must populate V1.Wisp. The
-// enable and port keys of older configs are ignored, not an error.
+// TestWispSurvivesUnmarshal checks that a wisp section populates V1.Wisp. The old enable and
+// port keys are ignored.
 func TestWispSurvivesUnmarshal(t *testing.T) {
 	const raw = `{"wisp": {"enable": true, "port": 6001, "upstream_socks": "127.0.0.1:1081"}}`
 	var v V1
@@ -74,11 +61,8 @@ func TestWispSurvivesUnmarshal(t *testing.T) {
 	}
 }
 
-// TestV1UnmarshalCopiesEverySectionBack closes the gap the tag test
-// leaves: v1JSON can declare a field and V1.UnmarshalJSON can still
-// forget the line that copies it back to V1, and the section is then
-// dropped on load exactly as before. Every pointer or slice section is
-// set, round-tripped through JSON, and must come back set.
+// TestV1UnmarshalCopiesEverySectionBack checks that every pointer or slice section is copied
+// back to V1, which the tag test cannot see.
 func TestV1UnmarshalCopiesEverySectionBack(t *testing.T) {
 	var in V1
 	rv := reflect.ValueOf(&in).Elem()

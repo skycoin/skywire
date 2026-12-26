@@ -1,20 +1,6 @@
 // Package visor pkg/visor/api_mux_controls.go c3-vis-core
-//
-// The visor side of the DIAL-TIME and PER-LEG routing controls: the dial
-// knob set (`skywire cli route settings dial`), the per-leg send-weight
-// override and forward-only leg pin (`skywire cli proxy mux weights` /
-// `proxy mux add --forward-only`), and the negotiated per-group view
-// (`proxy mux negotiated`).
-//
-// Everything here is one file — the API method, the RPC server method, the RPC
-// client method and the two non-visor API stubs for each control — because the
-// set is one feature and reading it in one place is worth more than filing each
-// half next to its neighbors of the same kind.
-//
-// The per-leg controls reach the router through router.MuxLegController, an
-// OPTIONAL capability interface, rather than through the Router interface: a
-// source-only (tinygo) router has no route groups to control, and asserting
-// keeps that build compiling without stubs.
+// Dial-time and per-leg routing controls, all in one file. Per-leg ones use the optional
+// router.MuxLegController so tinygo routers build without stubs.
 package visor
 
 import (
@@ -55,11 +41,8 @@ func (v *Visor) GetRouterDialSettings() (visorapi.RouterDialSettings, error) {
 	return out, nil
 }
 
-// SetRouterDialSettings implements API. Applies every field the caller set;
-// a zero field is left alone (see RouterDialSettings). A refused value — the
-// accessors validate — is reported rather than silently dropped, and the
-// settings applied before it stay applied: the caller asked for each one
-// independently.
+// SetRouterDialSettings implements API, applying non-zero fields. An invalid value is
+// reported and earlier settings stay applied.
 func (v *Visor) SetRouterDialSettings(s visorapi.RouterDialSettings) error {
 	var bad []string
 	set := func(ok bool, name string) {
@@ -112,10 +95,8 @@ func (v *Visor) SetRouterDialSettings(s visorapi.RouterDialSettings) error {
 	if len(bad) > 0 {
 		return fmt.Errorf("refused (out of range): %v", bad)
 	}
-	// Every scalar above is a catalog knob, so the same persistence map carries
-	// it: `route settings dial` and `route settings k=v` write one file and one
-	// restore path. The prefer-PK list is not a catalog entry (its payload is
-	// not an int64) and stays runtime-only.
+	// Scalar settings are persisted as router knobs. The prefer-PK list is not int64, so it
+	// stays runtime only.
 	if err := v.persistRouterKnobs(); err != nil {
 		return err
 	}
@@ -135,9 +116,8 @@ func (v *Visor) muxLegController() (router.MuxLegController, error) {
 	return mc, nil
 }
 
-// SetMuxWeights implements API. Pins the app's route group to operator-supplied
-// per-leg send weights, keyed by the leg's first-hop transport id. rgPort
-// disambiguates concurrent rg's exactly as AddMuxRoute does.
+// SetMuxWeights implements API, pinning per-leg send weights by first-hop transport id.
+// rgPort picks among concurrent route groups.
 func (v *Visor) SetMuxWeights(appName string, weights map[string]float64, rgPort uint16) (router.MuxWeightsView, error) {
 	mc, err := v.muxLegController()
 	if err != nil {
@@ -200,13 +180,8 @@ func (v *Visor) AddMuxRouteForward(appName string, fwd, rev []routing.Hop, rgPor
 	return mc.AddMuxRouteByHopsForward(desc, fwd, rev)
 }
 
-// RehomeTunnelLeg implements API. Moves the STANDBY tunnel's whole built chain
-// into the ACTIVE tunnel as one more mux leg, in place, with no setup-node
-// dial. Both tunnels belong to appName and must join the same peer.
-//
-// On success the app is told its standby tunnel was CONSUMED rather than lost,
-// so it drops it from the pool without the redial backoff reset and pool fill a
-// death triggers. The op lands on the app's next settings pull.
+// RehomeTunnelLeg moves a standby tunnel's chain into the active one as a mux leg, and tells
+// the app it was consumed, not lost.
 func (v *Visor) RehomeTunnelLeg(appName string, targetPort, standbyPort uint16) error {
 	mc, err := v.muxLegController()
 	if err != nil {
@@ -333,14 +308,11 @@ func (proxyDefaultAPI) RouteGroupMuxNegotiated(string) ([]router.MuxNegotiated, 
 }
 func (proxyDefaultAPI) RehomeTunnelLeg(string, uint16, uint16) error { return ErrProxyNotSupported }
 
-// msDuration converts a wire-side millisecond count to a Duration. The dial
-// settings travel as ms rather than as a Duration so a JSON caller (the hvui,
-// a script) writes a plain number instead of a Go duration literal.
+// msDuration converts wire milliseconds to a Duration, since JSON callers write plain
+// numbers.
 func msDuration(ms int64) time.Duration { return time.Duration(ms) * time.Millisecond }
 
-// parsePubKeys turns the operator's comma-separated prefer list into public
-// keys, naming the first bad entry rather than silently dropping it — a typo'd
-// PK in a prefer list is a prefer list that does nothing.
+// parsePubKeys parses the prefer list and names the first bad entry rather than dropping it.
 func parsePubKeys(in []string) ([]cipher.PubKey, error) {
 	out := make([]cipher.PubKey, 0, len(in))
 	for _, s := range in {

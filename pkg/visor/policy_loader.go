@@ -1,11 +1,6 @@
 // Package visor pkg/visor/policy_loader.go c3-vis-core
-// for routing-policy backends. A single config field
-// (`routing.policy_per_dial`, per-app `routing_policy`, or the
-// runtime `app start --routing-policy <path>` flag) accepts
-// both `.star` (Starlark) and `.wasm` (WASM) artifacts; this
-// helper inspects the path and instantiates the matching
-// Loader, returning the shared policy.Engine interface so
-// callers don't branch on backend.
+// Loads routing policy backends. Every policy setting accepts .star and .wasm, and both give
+// the same policy.Engine.
 package visor
 
 import (
@@ -17,29 +12,21 @@ import (
 	wasmpresets "github.com/skycoin/skywire/pkg/router/policy/wasm/presets"
 )
 
-// policyEngine is the runtime triple a caller needs after loading
-// a routing policy: the Engine itself, a Watch callback that
-// installs the hot-reload watcher (no-op when the backend doesn't
-// support it), and a close-stack tag identifying the backend
-// (used as the prefix in v.pushCloseStack).
+// policyEngine is a loaded policy's engine, its hot reload Watch (may be a no-op) and its
+// close-stack tag.
 type policyEngine struct {
 	engine policy.Engine
 	watch  func(logger func(string, ...any)) error
 	tag    string // "router.policy" or "router.policy.wasm"
 }
 
-// loadPolicyEngine reads raw and instantiates either a Starlark
-// or WASM Loader by file extension. Returns nil + nil on
-// empty/none (caller treats as "no policy"). Errors propagate
-// from the underlying NewLoader.
+// loadPolicyEngine loads a Starlark or WASM policy by file extension. It returns nil, nil
+// for empty or none.
 func loadPolicyEngine(raw string, provider policy.Provider, logger func(string, ...any)) (*policyEngine, error) {
 	if raw == "" || raw == "none" {
 		return nil, nil
 	}
-	// preset:<name> resolves to a compiled WASM preset when the name
-	// matches one embedded in pkg/router/policy/wasm/presets; otherwise
-	// it falls through to the Starlark loader, which handles star
-	// presets (and errors on an unknown name).
+	// preset:<name> uses an embedded WASM preset if one matches, else the Starlark loader.
 	if name, ok := strings.CutPrefix(raw, "preset:"); ok {
 		if wasmpresets.Has(name) {
 			l, err := policywasm.NewLoaderBytes(name, wasmpresets.Bundle(),
@@ -70,9 +57,7 @@ func loadPolicyEngine(raw string, provider policy.Provider, logger func(string, 
 	return &policyEngine{engine: l, watch: l.Watch, tag: "router.policy"}, nil
 }
 
-// isWasmPath reports whether raw refers to a `.wasm` file.
-// Inline values (no leading `@`) are always Starlark — a
-// compiled WASM module doesn't fit in a JSON string.
+// isWasmPath reports whether raw names a .wasm file. Inline values (no "@") are Starlark.
 func isWasmPath(raw string) bool {
 	if !strings.HasPrefix(raw, "@") {
 		return false

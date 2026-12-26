@@ -1,16 +1,6 @@
 // Package logserver pkg/visor/logserver/stats.go c3-vis-core
-// /stats/* endpoints that expose the visor's local telemetry store.
-//
-// These routes are mounted under the existing authRoute group, so the
-// survey whitelist gates them. The whitelist here is a DoS bound on
-// arbitrary historical-range queries — the same data flows openly on
-// the visor's CXO publisher feed (added in a follow-up commit), so
-// these endpoints are not the confidentiality boundary.
-//
-// Bitmaps are rendered to 288-char ASCII at the HTTP boundary
-// ('.' = set, ' ' = unset), matching the format the Transport
-// Discovery already uses for its v3 timeline endpoint so dashboards
-// can consume either source unchanged.
+// /stats/* endpoints for the local telemetry store. The survey whitelist only bounds DoS
+// from range queries, since the CXO feed publishes the same data openly.
 package logserver
 
 import (
@@ -24,9 +14,7 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/stats"
 )
 
-// StatsReader is the read-only view of the visor's telemetry store
-// the log server needs. Implemented by *stats.Store via structural
-// typing — no explicit assertion needed.
+// StatsReader is the read-only view of the telemetry store, met by *stats.Store.
 type StatsReader interface {
 	AllTransportRecords() ([]*stats.TransportRecord, error)
 	GetTransportRecord(id uuid.UUID) (*stats.TransportRecord, error)
@@ -44,11 +32,8 @@ func (api *API) SetStatsReader(r StatsReader) {
 	api.statsReader = r
 }
 
-// statsTransportSnapshot is the over-the-wire shape returned by
-// /stats/transports. Mirrors TransportRecord but omits Daily — that
-// lives on /stats/transports/history. Keeping the live and historical
-// surfaces separate avoids dragging large daily arrays through the
-// "what's connected right now?" path.
+// statsTransportSnapshot is the /stats/transports response. It omits Daily, which would
+// bloat the live view and is on /stats/transports/history.
 type statsTransportSnapshot struct {
 	ID        uuid.UUID           `json:"id"`
 	Edges     []string            `json:"edges"`
@@ -59,9 +44,8 @@ type statsTransportSnapshot struct {
 	Current   *stats.LiveSnapshot `json:"current,omitempty"`
 }
 
-// statsTransportHistory is the response shape for
-// /stats/transports/history: the same record body as snapshot, plus
-// the daily rollups filtered to the requested range.
+// statsTransportHistory is the /stats/transports/history response, with daily rollups for
+// the requested range.
 type statsTransportHistory struct {
 	ID        uuid.UUID           `json:"id"`
 	Edges     []string            `json:"edges"`
@@ -72,10 +56,8 @@ type statsTransportHistory struct {
 	Daily     []stats.DailyRollup `json:"daily,omitempty"`
 }
 
-// statsBitmapView wraps a tier or service's per-day bitmaps as a
-// {date: 288-char-ascii} map. Dates absent from the map have no
-// data (not necessarily "all offline" — could mean the visor wasn't
-// running on that day at all).
+// statsBitmapView maps a date to a 288-char bitmap. A missing date means no data, not
+// necessarily offline.
 type statsBitmapView map[string]string
 
 // registerStatsRoutes mounts /stats/* through route, which adds the auth check.
@@ -175,10 +157,8 @@ func (api *API) handleStatsServices(w http.ResponseWriter, req *http.Request) {
 	api.handleBitmapEndpoint(w, req, api.statsReader.ServiceNames, api.statsReader.ServiceDates, api.statsReader.ServiceBitmap)
 }
 
-// handleBitmapEndpoint is the shared body of /stats/uptime and
-// /stats/services — they differ only in which set of buckets they
-// scan. Returns a {name: {date: 288-ascii}} map filtered to the
-// requested time window.
+// handleBitmapEndpoint is the shared body of /stats/uptime and /stats/services. It returns
+// {name: {date: bitmap}} for the requested window.
 func (api *API) handleBitmapEndpoint(
 	w http.ResponseWriter, req *http.Request,
 	listNames func() ([]string, error),
@@ -233,14 +213,11 @@ func (api *API) handleBitmapEndpoint(
 	writeJSON(w, http.StatusOK, out)
 }
 
-// defaultHistoryWindow is the implicit `since` when the caller does
-// not specify one — seven days back, matching the CXO publisher's
-// default rolling window so HTTP and feed answers line up by default.
+// defaultHistoryWindow is the default since, seven days like the CXO publisher's window.
 const defaultHistoryWindow = 7 * 24 * time.Hour
 
-// parseTimeRange reads `since` and `until` query params (RFC3339).
-// Missing `since` defaults to now-window; missing `until` defaults
-// to now. Validates ordering.
+// parseTimeRange reads since and until (RFC3339), defaulting to now minus the window and
+// now, and checks their order.
 func parseTimeRange(req *http.Request, defaultWindow time.Duration) (time.Time, time.Time, error) {
 	now := time.Now().UTC()
 	since := now.Add(-defaultWindow)
@@ -274,10 +251,8 @@ func errBadTime(field string, cause error) error {
 	return &timeRangeError{msg: field + ": " + cause.Error() + " (expected RFC3339)"}
 }
 
-// historyFromRecord builds a statsTransportHistory from a stored
-// record, slicing Daily to the [since, until] window. Daily entries
-// are stored by UTC date string (YYYY-MM-DD) and are kept sorted in
-// the record by the tracker's append-only model.
+// historyFromRecord builds a statsTransportHistory with Daily sliced to the window. Daily is
+// kept sorted by UTC date (YYYY-MM-DD).
 func historyFromRecord(rec *stats.TransportRecord, since, until time.Time) statsTransportHistory {
 	sinceKey := since.UTC().Format("2006-01-02")
 	untilKey := until.UTC().Format("2006-01-02")

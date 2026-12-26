@@ -10,10 +10,8 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
-// getServiceHealth returns the health status of all configured deployment
-// services (TPD, DMSG discovery, AR, RF, UT, SD). Each entry has name, URL,
-// status, latency and version. Fetched via the local visor's DMSG/HTTP
-// client so the UI sees the same view the visor does.
+// getServiceHealth returns the health of all configured deployment services, fetched
+// through the visor so the UI sees what the visor sees.
 func (hv *Hypervisor) getServiceHealth() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if hv.visor == nil {
@@ -29,22 +27,8 @@ func (hv *Hypervisor) getServiceHealth() http.HandlerFunc {
 	}
 }
 
-// getSvcFetch is a generic proxy over the visor's existing
-// FetchServiceData(service, path) method. UI uses this for two
-// distinct purposes:
-//
-//  1. Service-health drill-down — fetch a deeper endpoint on a
-//     specific deployment service (e.g. ?service=ar&path=/transports
-//     to get AR's full transports JSON, not just /health).
-//  2. Service-integrated UT — fetch the per-service "seen-online"
-//     list (tpd /uptimes, sd /uptimes, mdisc /uptimes) for the
-//     Uptime tab's services side-by-side row.
-//
-// Service must be one of: tpd, ut, sd, ar, rf, dmsgd. Path is
-// passed through verbatim (validated by FetchServiceData against
-// the configured base URL). Response body is returned as-is with
-// Content-Type application/octet-stream so the caller can parse
-// the upstream's payload format itself; UI parses the JSON.
+// getSvcFetch proxies FetchServiceData(service, path) for tpd, ut, sd, ar, rf or dmsgd.
+// The body is returned as-is as application/octet-stream.
 func (hv *Hypervisor) getSvcFetch() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if hv.visor == nil {
@@ -59,14 +43,8 @@ func (hv *Hypervisor) getSvcFetch() http.HandlerFunc {
 				map[string]string{"error": "service and path query params required"})
 			return
 		}
-		// The server's WriteTimeout (10s) is a deadline on the WHOLE
-		// response, armed as the request is read — and a fetch over dmsg can
-		// legitimately take longer: up to 30s waiting for dmsg to be up, then
-		// a dial, then the list. A fetch that finished at eleven seconds was
-		// thrown away at the socket, and the phone saw a broken connection
-		// where the list had just arrived. Cleared for this response only,
-		// the way the log stream does it; the /api group's 30s context
-		// timeout still bounds the fetch itself.
+		// A fetch over dmsg can outlast the server's 10s WriteTimeout, so extend the write
+		// deadline for this response. The /api 30s timeout still bounds the fetch.
 		if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(httpTimeout + 5*time.Second)); err != nil {
 			hv.log(r).WithError(err).Debug("getSvcFetch: could not extend the write deadline")
 		}
@@ -74,9 +52,7 @@ func (hv *Hypervisor) getSvcFetch() http.HandlerFunc {
 		if err != nil {
 			status := http.StatusBadGateway
 			if errors.Is(err, ErrDmsgNotReady) {
-				// Not a failure of the service: this visor has no dmsg
-				// session yet. 503 so a client backs off and asks again
-				// rather than reporting the service as down.
+				// No dmsg session yet is not a service failure, so answer 503 and let the client retry.
 				status = http.StatusServiceUnavailable
 			}
 			httputil.WriteJSON(w, r, status, map[string]string{"error": err.Error()})
@@ -84,9 +60,7 @@ func (hv *Hypervisor) getSvcFetch() http.HandlerFunc {
 		}
 		w.Header().Set("Content-Type", "application/octet-stream")
 		w.WriteHeader(http.StatusOK)
-		// G705 false positive: body is binary service data proxied as
-		// application/octet-stream (not text/html), so it is downloaded, not
-		// rendered — there is no XSS sink here.
+		// G705 false positive: the body is served as application/octet-stream, not rendered.
 		if _, err := w.Write(body); err != nil { //nolint:gosec // G705: octet-stream proxy payload, not an HTML sink
 			hv.log(r).WithError(err).Warn("getSvcFetch: failed to write response body")
 		}

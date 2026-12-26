@@ -1,17 +1,6 @@
 // Package visor pkg/visor/api_local_uptime_stats.go c3-vis-core
-//
-// Local tier-uptime read API. The visor's stats tracker
-// (pkg/visor/stats) keeps a 288-slot-per-day bitmap per tier
-// (process / dmsg / skynet) reflecting which 5-minute slots the
-// visor was observed online. This file exposes that data through
-// the Visor RPC surface so the hvui's per-visor and network-wide
-// Uptime tabs can render it through the same hypervisor proxy
-// chain everything else in the hvui uses — no per-visor logserver
-// HTTP client.
-//
-// The wire shape mirrors `GET /stats/uptime` on the visor's
-// logserver (a {tier: {date: 288-ascii}} map): the renderer just
-// reads '.' as online, ' ' as offline.
+// Local tier uptime API, in the shape of GET /stats/uptime (288 five-minute slots per day,
+// '.' online and ' ' offline).
 package visor
 
 import (
@@ -22,15 +11,12 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
-// localUptimeDefaultWindow is the implicit `since` when the caller
-// hasn't passed one. Same value the logserver uses for /stats/*
-// (defaultHistoryWindow) — kept in sync intentionally.
+// localUptimeDefaultWindow is the default `since`, kept equal to the logserver's
+// defaultHistoryWindow.
 const localUptimeDefaultWindow = 7 * 24 * time.Hour
 
-// LocalUptimeStats returns the visor's tier-uptime bitmaps over the
-// requested window. Returns an empty Tiers map (no error) when the
-// stats subsystem isn't initialized so the hvui surfaces "no data"
-// rather than an error.
+// LocalUptimeStats returns tier uptime bitmaps, with empty Tiers and no error if stats are
+// not initialized.
 func (v *Visor) LocalUptimeStats(args visorapi.LocalUptimeArgs) (*visorapi.LocalUptimeResponse, error) {
 	now := time.Now().UTC()
 	until := args.Until

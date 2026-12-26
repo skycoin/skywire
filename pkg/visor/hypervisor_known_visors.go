@@ -59,9 +59,8 @@ func (hv *Hypervisor) snapshotKnownVisors() []knownVisor {
 	return out
 }
 
-// saveKnownVisors writes the known visor list when it changed since the
-// last write. Errors are logged; a read-only or browser filesystem just
-// loses retention across restarts.
+// saveKnownVisors writes the known visor list when it changed. Errors are only logged, so
+// a read-only filesystem just loses retention across restarts.
 func (hv *Hypervisor) saveKnownVisors() {
 	path := hv.knownVisorsPath()
 	if path == "" {
@@ -88,9 +87,8 @@ func (hv *Hypervisor) saveKnownVisors() {
 	hv.knownWritten = b
 }
 
-// loadKnownVisors seeds the summary cache from the known visor file, so
-// the node list and hv ls show those visors as offline until they
-// reconnect.
+// loadKnownVisors seeds the summary cache from the file, so known visors show as offline
+// until they reconnect.
 func (hv *Hypervisor) loadKnownVisors() {
 	path := hv.knownVisorsPath()
 	if path == "" {

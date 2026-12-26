@@ -1,13 +1,6 @@
 // Package visor pkg/visor/embedded_services_cxo.go c3-vis-core
-//
-// The visor as CXO host for the services it embeds. Visors publish their
-// registration and telemetry feeds on fixed DMSG ports and a service
-// aggregates each feed on the same port, dialing visors back there. A
-// visor that embeds the service holds both ends under one key, and a port
-// takes one listener, so the service's aggregator runs on the visor's own
-// publisher node for that port. The visor's own feed on that node never
-// arrives from a peer, so each Root it publishes is handed to the
-// aggregator in-process.
+// The visor as CXO host for embedded services. Both ends share one key and one port, so the
+// aggregator runs on the publisher's node and gets the visor's own Roots in-process.
 package visor
 
 import (
@@ -35,9 +28,8 @@ type embeddedService struct {
 	log    *logging.Logger
 	svc    services.Embeddable
 	err    error
-	// standalone is set for a block with a key other than the visor's, or
-	// one that cannot be mounted. It is rebuilt from ownRaw by factory on
-	// every start and runs as its own service; ownPK is its key, if known.
+	// standalone is set for a block with another key or one that cannot be mounted. It is
+	// rebuilt from ownRaw on every start and runs as its own service.
 	standalone bool
 	ownPK      cipher.PubKey
 	ownRaw     json.RawMessage
@@ -71,9 +63,8 @@ type embeddedSet struct {
 	ports map[uint16]bool
 }
 
-// embeddedServices builds the configured services once. It runs before any
-// of them starts, from whichever needs it first: the publishers (to choose
-// their storage) or the embedding module.
+// embeddedServices builds the configured services once, before any of them starts, when
+// the publishers or the embedding module first need them.
 func (v *Visor) embeddedServices() []*embeddedService {
 	v.embedded.once.Do(func() {
 		// A block's log_level must not set the visor's own.
@@ -152,10 +143,8 @@ func (v *Visor) hostsOwnKeyService(pk cipher.PubKey) bool {
 	return false
 }
 
-// hostCXOPubStorage is cxoPubStorage for a publisher on port: in memory
-// when an embedded service aggregates on that port. The service's
-// aggregator then shares the publisher's node, and holds every visor's feed
-// in that store, which the standalone services keep in memory too.
+// hostCXOPubStorage is cxoPubStorage, but in memory when an embedded service aggregates on
+// port, because the aggregator then keeps every visor's feed in that store.
 func (v *Visor) hostCXOPubStorage(dataDir string, port uint16) (string, bool) {
 	v.embeddedServices()
 	if v.embedded.ports[port] {

@@ -1,10 +1,6 @@
 // Package visor pkg/visor/api_skychat_addr_test.go c3-vis-core
 //
-// Where the visor thinks skychat is listening, and what it will accept as a
-// new answer. Both sides of that question changed when skychat started
-// binding a port by default, and both are read by the hypervisor UI — one to
-// draw a link, the other to save an edit — so a disagreement between them
-// shows up as a link to nowhere or a save that refuses its own default.
+// Tests skychat's address reading and validation, which the HV UI uses to link and to save.
 package visor
 
 import (
@@ -57,10 +53,8 @@ func TestSkychatLocalAddrReportsWhatSkychatBinds(t *testing.T) {
 	}
 }
 
-// The hypervisor reads the current address, shows it, and saves what comes
-// back. If the generator's own default cannot survive that round trip, an
-// untouched save fails — which is what happened when this validator accepted
-// only ":PORT" and "*:PORT".
+// TestSetAppAddressAcceptsTheGeneratedDefault checks that saving the generated default
+// address unedited succeeds.
 func TestSetAppAddressAcceptsTheGeneratedDefault(t *testing.T) {
 	for _, addr := range []string{
 		skyenv.SkychatAddr, // "127.0.0.1:8001" — the generated default

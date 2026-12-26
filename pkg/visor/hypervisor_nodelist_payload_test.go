@@ -35,10 +35,8 @@ func TestTransportSummaryMarshalJSONKeepsSetIdentifiers(t *testing.T) {
 	require.Equal(t, "stcpr", got["type"])
 }
 
-// A compacted entry must not pay for the identifiers it doesn't carry.
-// omitempty cannot do this on its own (uuid.UUID and cipher.PubKey are
-// arrays), so a regression here silently costs ~170 bytes per transport
-// on every node-list poll.
+// TestTransportSummaryMarshalJSONOmitsZeroIdentifiers checks zero IDs are omitted, which
+// omitempty cannot do for arrays and costs about 170 bytes per transport.
 func TestTransportSummaryMarshalJSONOmitsZeroIdentifiers(t *testing.T) {
 	b, err := json.Marshal(visorapi.TransportSummary{Type: types.Type("dmsg"), Initiator: true})
 	require.NoError(t, err)
@@ -83,9 +81,8 @@ func TestCompactTransportSummariesKeepsOnlyTypeAndDirection(t *testing.T) {
 	require.Equal(t, float64(42), in[0].LatencyMS)
 }
 
-// compactSummaryTransports must copy the Overview it rewrites:
-// hv.summaryCache hands the same *Overview to the per-visor detail
-// endpoints, which do need the full transport records.
+// TestCompactSummaryTransportsDoesNotMutateSharedOverview checks the Overview is copied,
+// because hv.summaryCache shares it with the detail endpoints.
 func TestCompactSummaryTransportsDoesNotMutateSharedOverview(t *testing.T) {
 	pk, _ := cipher.GenerateKeyPair()
 	shared := &visorapi.Overview{

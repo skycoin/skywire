@@ -90,14 +90,8 @@ func (cli *CLI) StartRemotePty(ctx context.Context, rPK cipher.PubKey, rPort uin
 	return cli.servePty(ctx, ptyC, cmd, args)
 }
 
-// ExecRemote runs a one-shot command on a remote host (no PTY).
-// Whitelist gating is identical to StartRemotePty — the same dmsgpty
-// host trust check applies. Returns the captured result; a non-nil
-// error here is an RPC-layer failure, not a remote command exit-non-
-// zero (callers must inspect resp.ExitCode and resp.TimedOut).
-//
-// rPort = 0 falls back to the host's default dmsgpty port (22).
-// stdin may be nil for commands that don't read it.
+// ExecRemote runs a one-shot command on a remote host without a PTY. err is an RPC failure,
+// so check resp.ExitCode and resp.TimedOut. rPort 0 means port 22, and stdin may be nil.
 func (cli *CLI) ExecRemote(ctx context.Context, rPK cipher.PubKey, rPort uint16, name string, args []string, env []string, stdin []byte, timeout time.Duration) (*CommandExecResult, error) {
 	_ = ctx // currently unused; the underlying call has its own server-side timeout
 	conn, err := cli.prepareConn()
@@ -122,9 +116,8 @@ func (cli *CLI) ExecRemote(ctx context.Context, rPK cipher.PubKey, rPort uint16,
 	return ptyC.Exec(req)
 }
 
-// ExecLocal runs a one-shot command on the local host (no PTY) via
-// the same dmsgpty client surface. Useful for self-checks where the
-// caller wants the same cap + timeout semantics as the remote path.
+// ExecLocal runs a one-shot command on the local host without a PTY, with the same output
+// cap and timeout behavior as the remote path.
 func (cli *CLI) ExecLocal(ctx context.Context, name string, args []string, env []string, stdin []byte, timeout time.Duration) (*CommandExecResult, error) {
 	_ = ctx
 	conn, err := cli.prepareConn()
@@ -209,12 +202,8 @@ func (cli *CLI) servePty(ctx context.Context, ptyC *PtyClient, cmd string, args 
 		}
 	}()
 
-	// dmsg-stream keepalive. An idle interactive session rides a dmsg
-	// stream whose 2-minute idle read deadline (StreamIdleTimeout) is
-	// refreshed only on a successful read; with no typing or output it
-	// would be torn down every ~2 minutes. A periodic no-op Ping RPC
-	// forces a response read well within that window — the dmsg analog of
-	// SSH's ServerAliveInterval.
+	// An idle session would hit the 2 minute StreamIdleTimeout, which only a successful read
+	// refreshes, so a periodic Ping RPC forces a read.
 	go func() {
 		t := time.NewTicker(30 * time.Second)
 		defer t.Stop()

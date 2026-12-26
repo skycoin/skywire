@@ -27,10 +27,8 @@ func eq(a, b []tptypes.Type) bool {
 	return true
 }
 
-// The upgrade used to gate on stcpr/sudph only, which excluded every visor
-// that has neither — a browser visor opens swtr/swsr/webrtc and nothing
-// else, so it never got off the dmsg relay. Selection must follow the
-// preference order for whatever the visor can actually open.
+// TestDirectCarrierCandidates checks that selection follows the preference order for any
+// openable carrier, not just stcpr and sudph, or browser visors never upgrade.
 func TestDirectCarrierCandidates(t *testing.T) {
 	order := tptypes.PreferenceOrder()
 

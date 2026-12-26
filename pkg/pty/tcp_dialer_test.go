@@ -10,9 +10,8 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 )
 
-// A Host reaches a standalone pty host's direct-TCP listener through
-// NewTCPDialer under the identity it is given, which the listener's
-// whitelist must hold.
+// A Host reaches a standalone host's TCP listener through NewTCPDialer, whose identity must
+// be on the listener's whitelist.
 func TestExecRemoteViaTCPDialer(t *testing.T) {
 	srvPK, srvSK := cipher.GenerateKeyPair()
 	allowedPK, allowedSK := cipher.GenerateKeyPair()

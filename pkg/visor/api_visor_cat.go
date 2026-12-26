@@ -1,25 +1,6 @@
 // Package visor pkg/visor/api_visor_cat.go c3-vis-core
-//
-// VisorCat bridges a remote dmsg / skynet stream to a 127.0.0.1
-// loopback TCP listener inside the visor process. The CLI dials that
-// loopback and the visor splices the two halves bidirectionally so
-// stdio on the CLI side flows to/from the remote peer without the
-// bytes ever crossing the local RPC channel.
-//
-// Two modes:
-//
-//   - dial: the visor opens the outbound stream and waits for the
-//     CLI to dial the returned loopback. Useful for the
-//     `cli cat <pk>:<port>` client.
-//   - listen: the visor binds a one-shot listener on the requested
-//     remote port (dmsg + skynet mirror), accepts the first inbound
-//     stream, authorizes the peer PK against the dmsgscp whitelist,
-//     and splices it to a loopback the CLI dials. Used by
-//     `cli cat listen <port>`.
-//
-// Listener concurrency is one-shot by design — accepting a second
-// stream into the same stdout would interleave bytes meaninglessly.
-// A persistent server would need its own protocol; we don't have one.
+// VisorCat splices a remote dmsg or skynet stream to a 127.0.0.1 listener for the CLI, so
+// bytes skip RPC. It is one-shot so streams cannot interleave.
 package visor
 
 import (
@@ -41,27 +22,15 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
-// Bounds on the loopback wait + remote dial/accept. Dial is short
-// because the CLI is racing the visor to the local listener; listen
-// is long because operators routinely sit on `cat listen` waiting
-// for a peer to call.
+// Loopback wait and remote dial or accept bounds, short for dial and long for listen since
+// operators wait for a peer.
 const (
 	visorCatDefaultDialTimeout   = 60 * time.Second
 	visorCatDefaultListenTimeout = 5 * time.Minute
 )
 
-// VisorCat opens or accepts a remote stream and returns the loopback
-// the CLI should dial. The accept-and-splice work runs in a
-// background goroutine so the RPC returns immediately — the CLI's
-// loopback dial completes the bridge.
-//
-// Error categories:
-//   - Validation: bad mode / transport / missing remote_pk on dial →
-//     wrapped errors the CLI surfaces verbatim.
-//   - Dial: dmsg not ready, skynet networker not yet registered,
-//     remote unreachable.
-//   - Listen: dmsg.Listen / appnet.ListenContext failures, whitelist
-//     rejection of the first peer.
+// VisorCat opens or accepts a remote stream and returns the loopback to dial. Splicing runs
+// in the background so the RPC returns at once.
 func (v *Visor) VisorCat(req visorapi.VisorCatRequest) (*visorapi.VisorCatResponse, error) {
 	transport := req.Transport
 	if transport == "" {
@@ -88,10 +57,8 @@ func (v *Visor) VisorCat(req visorapi.VisorCatRequest) (*visorapi.VisorCatRespon
 	}
 }
 
-// visorCatDial opens the remote stream eagerly (so dial errors surface
-// to the CLI's RPC call), then spawns the loopback-listener
-// goroutine. The CLI dials the returned LocalAddr to finish the
-// splice.
+// visorCatDial dials the remote first so errors reach the RPC caller, then listens on
+// loopback for the CLI.
 func (v *Visor) visorCatDial(req visorapi.VisorCatRequest, transport string) (*visorapi.VisorCatResponse, error) {
 	if req.RemotePK.Null() {
 		return nil, errors.New("VisorCat: remote_pk required in dial mode")
@@ -101,15 +68,8 @@ func (v *Visor) visorCatDial(req visorapi.VisorCatRequest, transport string) (*v
 		timeout = visorCatDefaultDialTimeout
 	}
 
-	// Release the dialCtx immediately after the dial returns —
-	// `defer dialCancel()` would fire only when this function
-	// returns, AFTER the splice goroutine has been spawned. If the
-	// underlying transport (appnet RouteGroup, dmsg.Stream) holds
-	// onto the dial context for any lifecycle hook, the cancel
-	// tears down the stream before the splice goroutine pushes
-	// bytes through it. Empirically: dial returns rc=0 but 0 bytes
-	// propagate to the listener — the stream is dead by the time
-	// the splice runs.
+	// Cancel the dial ctx right after the dial, not by defer. A cancel after the splice starts
+	// can leave the stream dead.
 	dialCtx, dialCancel := context.WithTimeout(context.Background(), timeout)
 	remote, used, err := v.dialCatRemote(dialCtx, transport, req.RemotePK, req.Port, req.Routes)
 	dialCancel()
@@ -126,10 +86,7 @@ func (v *Visor) visorCatDial(req visorapi.VisorCatRequest, transport string) (*v
 
 	go func() {
 		defer lis.Close() //nolint:errcheck
-		// Bound how long we'll sit on the loopback waiting for the
-		// CLI to show up. The RPC call has already returned the
-		// LocalAddr; the CLI dials it ~immediately. Timeout here is
-		// belt-and-braces against a wedged client.
+		// Bound the wait for the CLI's loopback dial in case the client is wedged.
 		acceptCtx, acceptCancel := context.WithTimeout(context.Background(), timeout)
 		defer acceptCancel()
 		local, accErr := acceptOne(acceptCtx, lis)
@@ -144,15 +101,8 @@ func (v *Visor) visorCatDial(req visorapi.VisorCatRequest, transport string) (*v
 	return &visorapi.VisorCatResponse{LocalAddr: lis.Addr().String(), Transport: used}, nil
 }
 
-// visorCatListen binds the remote-side listener(s) eagerly so the RPC
-// returns with the loopback the CLI can dial. The first authorized
-// inbound stream gets spliced to the loopback; subsequent attempts
-// are rejected and the remote listener closed.
-//
-// Listen mode always binds BOTH dmsg and skynet listeners on the
-// requested port — matching dmsgscp's dual-transport posture — and
-// races them. The transport argument is accepted for symmetry with
-// the dial-mode path but is otherwise ignored here.
+// visorCatListen binds both dmsg and skynet listeners, ignoring transport, and splices the
+// first authorized stream to loopback.
 func (v *Visor) visorCatListen(req visorapi.VisorCatRequest, transport string) (*visorapi.VisorCatResponse, error) {
 	timeout := req.Timeout
 	if timeout <= 0 {
@@ -187,14 +137,8 @@ func (v *Visor) visorCatListen(req visorapi.VisorCatRequest, transport string) (
 	go func() {
 		defer listenCancel()
 		defer loopLis.Close() //nolint:errcheck
-		// Listeners always get torn down on goroutine exit so the
-		// dmsg port / skynet route slot is released — even if the CLI
-		// gives up before a remote peer arrives, even on timeout, and
-		// even on panic. The pre-fix version only closed listeners
-		// after acceptCatRemote returned, which could be up to the
-		// full --timeout (default 5m) — leaving the dmsg port
-		// registered and rejecting future listens as "port already
-		// occupied".
+		// Always close listeners on exit, or the port stays "already occupied" after the CLI gives
+		// up.
 		defer func() {
 			if dmsgLis != nil {
 				_ = dmsgLis.Close() //nolint:errcheck
@@ -207,36 +151,15 @@ func (v *Visor) visorCatListen(req visorapi.VisorCatRequest, transport string) (
 		acceptCtx, acceptCancel := context.WithTimeout(context.Background(), timeout)
 		defer acceptCancel()
 
-		// Accept the CLI's loopback dial first — it happens within
-		// milliseconds of the RPC return. Holding `local` early lets
-		// us detect CLI-side give-up (Ctrl-C, exit, timeout) via a
-		// sniffer goroutine so the remote accept can be canceled
-		// rather than waiting for its own timeout.
+		// Accept the CLI's loopback first, so a CLI that gives up can cancel the remote accept.
 		local, err := acceptOne(acceptCtx, loopLis)
 		if err != nil {
 			v.log.WithError(err).Debug("VisorCat: loopback accept failed")
 			return
 		}
 
-		// Sniffer: read 1 byte from local. Cases:
-		//   - local sends a byte before remote arrives (CLI piped
-		//     stdin early): hold the byte and prepend it to the
-		//     splice once remote is ready.
-		//   - local returns io.EOF: CLI did either a CloseWrite
-		//     (post-#2549 half-close on stdin EOF — CLI still alive
-		//     reading the conn) OR a full Close (CLI gave up). The
-		//     kernel doesn't surface the distinction without a
-		//     syscall probe, so we conservatively treat EOF as "CLI
-		//     half-closed, still alive" and wait for stopSniff
-		//     (remote arrival) without canceling acceptCtx. The
-		//     acceptCtx --timeout (5min default) still bounds the
-		//     listen-resource hold if CLI genuinely gave up.
-		//   - local returns a hard error (RST / EPIPE / net.ErrClosed):
-		//     CLI is genuinely gone — cancel acceptCtx so the
-		//     deferred listener-close fires immediately.
-		//   - remote arrives first: signal sniffer to stop via
-		//     stopSniff; if it read a byte before stopping, splice
-		//     prepends.
+		// Read from the CLI while waiting. Keep early bytes for the splice, treat EOF as half-close
+		// and cancel only on a hard error.
 		type sniffResult struct {
 			b   byte
 			has bool
@@ -263,9 +186,7 @@ func (v *Visor) visorCatListen(req visorapi.VisorCatRequest, transport string) (
 							continue
 						}
 					}
-					// io.EOF = CLI sent FIN. Could be alive (CloseWrite
-					// from spliceStdioHalfClose) or gone (full Close).
-					// Conservatively assume alive — wait for remote.
+					// EOF may be a CloseWrite from a live CLI, so keep waiting for the remote.
 					if errors.Is(rerr, io.EOF) {
 						<-stopSniff
 						sniffCh <- sniffResult{}
@@ -360,9 +281,7 @@ func (v *Visor) visorCatListen(req visorapi.VisorCatRequest, transport string) (
 							}
 						}
 					}()
-					// Loop and re-select — may get more bytes or remote.
-					// (Buffered bytes accumulate in `pending`.)
-					// Continue handles multi-byte CLI-pre-remote streams.
+					// Loop for more bytes, which accumulate in pending.
 					continue
 				}
 			}
@@ -380,13 +299,8 @@ func (v *Visor) visorCatListen(req visorapi.VisorCatRequest, transport string) (
 				return
 			}
 		}
-		// Listen mode uses half-close semantics: the CLI's stdin is
-		// often empty (`< /dev/null` or no piped input), which means
-		// the stdin→remote io.Copy returns EOF immediately. With the
-		// symmetric splice that would tear down the whole pair before
-		// inbound data could arrive. spliceHalfClose keeps the
-		// reverse direction open until the remote sender naturally
-		// closes their stream.
+		// The CLI's stdin is often empty, so half-close or the early EOF tears down the pair before
+		// inbound data arrives.
 		_ = spliceHalfClose(local, remote) //nolint:errcheck // best-effort splice; conn lifecycle owned by caller
 	}()
 
@@ -410,11 +324,8 @@ func (v *Visor) dialCatRemote(ctx context.Context, transport string, rPK cipher.
 	return dialSkynetFirst(ctx, "cat", rPK, port, skynetDial, dmsgDial)
 }
 
-// dialCatTransport opens a remote stream over the requested transport.
-// When routes > 1 and the transport is skynet, the router establishes
-// N parallel mux routes via SkywireNetworker.DialContextWithOptions —
-// writes are striped + reads are resequenced inside the route-group's
-// mux layer, so the caller still sees a single ordered net.Conn.
+// dialCatTransport opens a remote stream. With routes > 1 on skynet the router muxes N
+// routes behind one ordered net.Conn.
 func (v *Visor) dialCatTransport(ctx context.Context, transport string, rPK cipher.PubKey, port uint16, routes int) (net.Conn, error) {
 	switch transport {
 	case visorapi.VisorCatTransportDmsg:
@@ -432,34 +343,22 @@ func (v *Visor) dialCatTransport(ctx context.Context, transport string, rPK ciph
 			PubKey: rPK,
 			Port:   routing.Port(port),
 		}
-		// Routes <= 1 keeps the single-route default; otherwise reach
-		// for SkywireNetworker.DialContextWithOptions to ask the router
-		// for N parallel mux routes. Type-asserting to the concrete
-		// networker is the established pattern for opt-passing — the
-		// abstract appnet.Networker has only the no-opts DialContext.
+		// Only the concrete SkywireNetworker takes dial options, needed for routes > 1.
 		if routes > 1 {
 			if sw, ok := nw.(*appnet.SkywireNetworker); ok {
 				opts := router.DefaultDialOptions()
 				opts.MuxRoutes = routes
 				return sw.DialContextWithOptions(ctx, addr, opts)
 			}
-			// Fallback: networker registered under TypeSkynet isn't the
-			// real SkywireNetworker (unlikely in production; a mock in
-			// tests). Single-route dial preserves correctness.
+			// Another networker, such as a test mock, gets a single-route dial.
 		}
 		return appnet.DialContext(ctx, addr)
 	}
 	return nil, fmt.Errorf("unsupported transport %q", transport)
 }
 
-// openCatListener binds BOTH the dmsg and skynet remote-side listeners
-// on the requested port and returns them. Mirrors dmsgscp's Host
-// posture (dmsg + skynet mirror) so listen mode is reachable over
-// whichever transport the peer chooses. Either listener may be nil
-// if its underlying stack isn't available — dmsg requires the visor's
-// dmsg client to be ready; skynet requires the appnet TypeSkynet
-// networker to be registered. At least one must come up; if both
-// fail an error is returned.
+// openCatListener binds dmsg and skynet listeners on port. Either may be nil, and it errors
+// only if both fail.
 func (v *Visor) openCatListener(ctx context.Context, port uint16) (net.Listener, net.Listener, error) {
 	var (
 		dmsgLis net.Listener
@@ -497,9 +396,7 @@ func (v *Visor) openCatListener(ctx context.Context, port uint16) (net.Listener,
 	if dmsgLis == nil && skyLis == nil {
 		return nil, nil, fmt.Errorf("neither transport could bind :%d (dmsg: %v; skynet: %v)", port, dmsgErr, skyErr)
 	}
-	// Log partial failures at debug — having one transport is enough
-	// to serve, but the operator may want to know the other didn't
-	// come up.
+	// One transport is enough, so log a partial failure only at debug.
 	if dmsgLis == nil {
 		v.log.WithError(dmsgErr).Debugf("VisorCat: dmsg listener on :%d not bound", port)
 	}
@@ -509,10 +406,8 @@ func (v *Visor) openCatListener(ctx context.Context, port uint16) (net.Listener,
 	return dmsgLis, skyLis, nil
 }
 
-// acceptCatRemote waits for the first stream on either listener (when
-// both are non-nil, dmsg and skynet are raced), authorizes the peer
-// against wl, and returns the accepted conn. Unauthorized peers are
-// closed and the accept loop retries until ctx expires.
+// acceptCatRemote returns the first conn from either listener whose peer wl allows, closing
+// others until ctx expires.
 func acceptCatRemote(ctx context.Context, wl pty.Whitelist, dmsgLis, skyLis net.Listener, log logging.FieldLogger) (net.Conn, error) {
 	type acceptResult struct {
 		conn net.Conn
@@ -577,9 +472,7 @@ func acceptCatRemote(ctx context.Context, wl pty.Whitelist, dmsgLis, skyLis net.
 	}
 }
 
-// acceptOne accepts a single conn from lis, returning early when ctx
-// is canceled. Closes the listener on ctx cancel so a pending Accept
-// unblocks with ErrClosed.
+// acceptOne accepts one conn, closing lis on ctx cancel to unblock Accept.
 func acceptOne(ctx context.Context, lis net.Listener) (net.Conn, error) {
 	type acceptResult struct {
 		conn net.Conn
@@ -604,17 +497,8 @@ func acceptOne(ctx context.Context, lis net.Listener) (net.Conn, error) {
 	}
 }
 
-// splice runs bidirectional io.Copy between a and b. Returns when
-// either direction errors or hits EOF, closing both ends. Suitable
-// for any pair of net.Conn — dmsg.Stream, appnet route-group conn,
-// loopback TCP — they all satisfy the interface.
-//
-// Symmetric full-close on first EOF. Use this for the dial side
-// where a stdin EOF means "sender done — tear it all down". The
-// listener side wants asymmetric half-close semantics; see
-// spliceHalfClose.
-//
-// Returns the first non-EOF error seen, or nil on a clean EOF.
+// splice copies both ways and closes both on the first EOF, for the dial side. It returns
+// the first non-EOF error.
 func splice(a, b net.Conn) error {
 	var (
 		once    sync.Once
@@ -643,46 +527,20 @@ func splice(a, b net.Conn) error {
 	return first.err
 }
 
-// closeWriter is the optional half-close interface satisfied by
-// *net.TCPConn (and *net.UnixConn). dmsg.Stream and appnet
-// route-group conns don't implement it — we fall back to "wait for
-// the reverse direction to also EOF before full Close" there.
+// closeWriter is the half-close interface of TCP and Unix conns, which dmsg and appnet conns
+// lack.
 type closeWriter interface {
 	CloseWrite() error
 }
 
-// spliceHalfClose is the asymmetric variant of splice used by the
-// listen mode. When one direction of io.Copy returns (its source
-// EOFed), we DO NOT close the whole pair. Instead:
-//
-//   - If the destination supports CloseWrite, we CloseWrite there to
-//     signal "no more bytes from this side" without tearing down the
-//     reverse direction.
-//   - If the destination doesn't (dmsg.Stream / appnet conn), we
-//     do nothing — wait for the reverse direction to also reach EOF
-//     before doing the full pair-Close.
-//
-// Why: the listen-mode CLI's local stdin is often `< /dev/null` or
-// an interactive terminal that never produces bytes; without
-// half-close awareness the immediate stdin-EOF would tear down the
-// whole splice before any inbound data could be received. With this
-// variant the receive direction keeps flowing until the remote sender
-// closes their side naturally.
-//
-// Hazard: if BOTH peers happen to have empty stdin AND no
-// CloseWrite-capable destination (i.e., both pairs are dmsg/dmsg),
-// neither direction will ever EOF and the splice will hang. In
-// practice one half of the pair is always a TCP loopback (the
-// CLI-to-visor bridge) which DOES support CloseWrite, so the cascade
-// completes once one side finishes.
+// spliceHalfClose is splice for listen mode, using CloseWrite or waiting for both EOFs. Two
+// dmsg conns with empty stdin would hang.
 func spliceHalfClose(a, b net.Conn) error {
 	type copyResult struct{ err error }
 	done := make(chan copyResult, 2)
 	go func() {
 		_, err := io.Copy(a, b)
-		// b is exhausted. Signal a that no more bytes are coming
-		// from b, but keep a's read half open so the reverse
-		// direction can still drain.
+		// Half-close a, so the reverse direction can still drain.
 		if cw, ok := a.(closeWriter); ok {
 			_ = cw.CloseWrite() //nolint:errcheck
 		}

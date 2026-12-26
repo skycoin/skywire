@@ -1,9 +1,6 @@
 // Package visor pkg/visor/dmsg_over_skynet.go c3-vis-core
-//
-// "dmsg over skynet transports": serve a .dmsg fetch by reaching the peer's
-// :80 over a skynet transport via the VStreamMux relay (direct → 1-hop relay,
-// route ID 0, PK-addressed, NO route-finder), with dmsg-servers as the only
-// fallback. dmsg is a relay layer — this path never uses a route.
+// Serves .dmsg fetches over skynet transports (direct or 1-hop relay, no route finder), with
+// dmsg servers as the only fallback.
 package visor
 
 import (
@@ -25,11 +22,7 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
-// The connections DmsgHTTP keeps open, per visor. A connection costs a dial
-// (a relay search and the transport handshakes, or a dmsg stream) and is then
-// reused by the requests that follow, as a browser reuses its connections: a
-// dashboard page making a dozen queries to one peer pays for one or a few
-// connections instead of a dial each.
+// DmsgHTTP keeps connections open per visor and reuses them, since each dial is costly.
 const (
 	dmsgHTTPMaxIdleConns        = 32
 	dmsgHTTPMaxIdleConnsPerHost = 4
@@ -69,13 +62,8 @@ func (t dmsgURLRoundTripper) RoundTrip(req *http.Request) (*http.Response, error
 	return t.next.RoundTrip(req)
 }
 
-// dialDmsgHTTP opens a connection to the peer at addr ("<pk>:<port>"): over a
-// skynet transport when the visor has one to the peer or to a relay that
-// does, else a dmsg stream through the dmsg servers. A deployment service is
-// reached through the visor that hosts it (dialServiceOverSkynet). The skynet
-// try for a peer gives up after skynet.DefaultSkynetWait, and a peer it timed
-// out on goes straight to dmsg for skynet.DefaultSkynetBackoff. The visor's
-// own key is served in process, as dmsg does not loop back.
+// dialDmsgHTTP prefers a skynet transport, else dmsg, and backs off from skynet after a
+// timeout. Our own key is served in process.
 func (v *Visor) dialDmsgHTTP(ctx context.Context, _, addr string) (net.Conn, error) {
 	host, portStr, err := net.SplitHostPort(addr)
 	if err != nil {
@@ -104,9 +92,8 @@ func (v *Visor) dialDmsgHTTP(ctx context.Context, _, addr string) (net.Conn, err
 	return v.dmsgC.DialStream(dctx, dmsg.Addr{PK: pk, Port: uint16(port)})
 }
 
-// dialDmsgOverSkynetBounded is dialDmsgOverSkynet that gives up after
-// skynet.DefaultSkynetWait. A peer it timed out on is not tried again for
-// skynet.DefaultSkynetBackoff, so the caller goes to dmsg at once.
+// dialDmsgOverSkynetBounded gives up after skynet.DefaultSkynetWait and skips that peer for
+// skynet.DefaultSkynetBackoff.
 func (v *Visor) dialDmsgOverSkynetBounded(ctx context.Context, pk cipher.PubKey, port uint16) (net.Conn, error) {
 	if v.dmsgSkynet.skynetSkipped(pk) {
 		return nil, errors.New("skynet skipped after a recent timeout")
@@ -120,9 +107,8 @@ func (v *Visor) dialDmsgOverSkynetBounded(ctx context.Context, pk cipher.PubKey,
 	return conn, err
 }
 
-// dialDmsgOverSkynet reaches pk:port over the visor-relay rather than a
-// dmsg-server session: a direct transport, else a 1-hop relay. It works
-// because a visor mirrors :80 over both dmsg and its skynet forwarding server.
+// dialDmsgOverSkynet reaches pk:port by direct transport or 1-hop relay, which works because
+// :80 is mirrored on skynet.
 func (v *Visor) dialDmsgOverSkynet(ctx context.Context, pk cipher.PubKey, port uint16) (net.Conn, error) {
 	if v.router == nil || v.tpM == nil || v.skynetFwdMux == nil {
 		err := fmt.Errorf("skynet not up: %w", errNoRelay)
@@ -149,10 +135,8 @@ func (v *Visor) dialDmsgOverSkynet(ctx context.Context, pk cipher.PubKey, port u
 	return conn, nil
 }
 
-// dmsgWebSkynetDial is the resolving proxy's way onto the skynet transports
-// for a .dmsg peer: the same dial DmsgHTTP uses, without the dmsg fallback,
-// which the proxy makes itself. Deployment services have no skynet transports
-// to reach, so they are refused at once rather than after a relay search.
+// dmsgWebSkynetDial is the resolving proxy's skynet dial without dmsg fallback. Deployment
+// services are refused at once.
 func (v *Visor) dmsgWebSkynetDial(ctx context.Context, pk cipher.PubKey, port uint16) (net.Conn, error) {
 	if v.isDmsgServiceKey(pk) {
 		return nil, errNoRelay

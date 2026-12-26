@@ -1,10 +1,6 @@
 // Package visor pkg/visor/home_page.go c3-vis-core
-//
-// home.skynet (and home.dmsg) is the visor's directory of the mesh: the
-// resolver's names and the visors the address resolver knows, each linked by
-// its base32 name. "home" is an alias for the visor itself, so every path that
-// reaches a mesh name (the resolving proxy, SkyDNS, a Wisp guest) reaches it
-// the same way.
+// home.skynet and home.dmsg are the visor's directory of the mesh. "home" is an alias for
+// the visor itself, so every path to a mesh name reaches it the same way.
 package visor
 
 import (

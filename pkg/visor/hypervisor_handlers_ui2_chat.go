@@ -16,10 +16,8 @@ import (
 	"github.com/skycoin/skywire/pkg/skychat/chatpage"
 )
 
-// The chat tab is the skychat page of pkg/skychat/chatpage, the same one the
-// skychat app serves on its own address. Direct messages go through the
-// visor's skychat app, rooms through the group RPCs. Calls play only on the
-// hypervisor's own visor.
+// The chat tab is the pkg/skychat/chatpage page. DMs use the skychat app, rooms use the
+// group RPCs, and calls play only on the hypervisor's own visor.
 
 // ui2ChatState is the chat page, made on first use.
 type ui2ChatState struct {

@@ -195,9 +195,8 @@ func TestRemoteUserExecOverMux(t *testing.T) {
 	}
 }
 
-// TestRemoteUserSwitchesUser runs as root with SKYWIRE_PTY_RUNAS_USER, as
-// TestRunAsSwitchesUser does. A key whose entry lists that user may ask for
-// it, and no other.
+// TestRemoteUserSwitchesUser runs as root with SKYWIRE_PTY_RUNAS_USER. A key that lists that
+// user may ask for it and no other.
 func TestRemoteUserSwitchesUser(t *testing.T) {
 	name := os.Getenv("SKYWIRE_PTY_RUNAS_USER")
 	if name == "" || os.Geteuid() != 0 {

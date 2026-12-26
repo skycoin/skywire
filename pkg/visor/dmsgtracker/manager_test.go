@@ -1,8 +1,5 @@
-// Package dmsgtracker pkg/visor/dmsgtracker/manager_test.go unit tests for the Manager's
-// deterministic surface — error classification, the done/isDone helper,
-// constructor defaults, and the Get / GetBulk / Close / InProgressCount
-// methods exercised without a live dmsg client (dc == nil, so no serve
-// goroutine and no tracker-establishment dials are triggered).
+// Package dmsgtracker unit tests the Manager without a dmsg client (dc nil), so nothing
+// dials.
 package dmsgtracker
 
 import (

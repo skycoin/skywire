@@ -28,9 +28,8 @@ func proxyRequest(h *forwardProxyHandler, method, absURL string, body io.Reader)
 	return rec
 }
 
-// TestForwardProxy_FetchesAndCopies verifies an absolute-URL request is fetched
-// from the (test) origin and its status/body/headers are copied back, while
-// hop-by-hop headers are stripped.
+// TestForwardProxy_FetchesAndCopies checks that status, body and headers are copied back
+// and hop-by-hop headers are stripped.
 func TestForwardProxy_FetchesAndCopies(t *testing.T) {
 	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		require.Equal(t, "/page?q=1", r.URL.RequestURI())
@@ -70,9 +69,8 @@ func TestForwardProxy_RejectsConnect(t *testing.T) {
 	require.Equal(t, http.StatusMethodNotAllowed, rec.Code)
 }
 
-// TestForwardProxy_DirectGuardsLAN confirms that with direct egress (no upstream)
-// a target resolving to loopback/private is refused (SSRF guard), but is allowed
-// once an upstream is configured (the upstream becomes the boundary).
+// TestForwardProxy_DirectGuardsLAN checks that private targets are refused on direct
+// egress (SSRF guard) but allowed with an upstream.
 func TestForwardProxy_DirectGuardsLAN(t *testing.T) {
 	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -98,9 +96,8 @@ func TestHostIsPublic(t *testing.T) {
 	require.True(t, hostIsPublic("8.8.8.8"))
 }
 
-// TestNewForwardProxyClient_UpstreamWiring confirms that configuring an upstream
-// SOCKS5 installs a custom DialContext (egress routes through it), while the
-// direct client leaves DialContext nil (default net dialer).
+// TestNewForwardProxyClient_UpstreamWiring checks that only an upstream sets a custom
+// DialContext.
 func TestNewForwardProxyClient_UpstreamWiring(t *testing.T) {
 	direct, err := newForwardProxyClient("")
 	require.NoError(t, err)

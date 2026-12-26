@@ -14,9 +14,8 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
 
-// Two rotations in a row both land, also across a restart: the config the
-// visor last applied is saved under local_path and read back by a fresh
-// visor, so the first rotation's values still count as the deployment's.
+// TestApplyDeploymentServicesTwoRotationsAcrossRestart checks that the saved last config
+// lets two rotations land across a restart.
 func TestApplyDeploymentServicesTwoRotationsAcrossRestart(t *testing.T) {
 	dir := t.TempDir()
 	_, sk := cipher.GenerateKeyPair()

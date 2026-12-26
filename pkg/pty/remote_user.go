@@ -10,10 +10,8 @@ import (
 	"strings"
 )
 
-// uriUserInfix joins a subsystem URI and the user a client asks for:
-// "dmsgpty/sftp" for alice is "dmsgpty/sftp-as/alice". A host that predates
-// it has no handler for that path, so it refuses the request instead of
-// serving it as its own user.
+// uriUserInfix joins a URI and the requested user. Older hosts have no such path, so they
+// refuse rather than serve as their own user.
 const uriUserInfix = "-as/"
 
 // SubsystemURIForUser returns the URI that asks the host to serve base as
@@ -53,10 +51,8 @@ func RemoteUserNameValid(name string) bool {
 	return true
 }
 
-// keyAccessUserAllowed reports whether pk may ask to run as requested. The
-// key's own user and the users its entry lists are allowed. The visor's own
-// user is allowed to a key whose entry names no user, since such a key
-// already runs as the visor's user.
+// keyAccessUserAllowed reports whether pk may run as requested, which covers listed users,
+// and the visor's user when the entry names none.
 func keyAccessUserAllowed(entry KeyAccess, found bool, requested string) bool {
 	if found && (requested == entry.User || slices.Contains(entry.Users, requested)) {
 		return true

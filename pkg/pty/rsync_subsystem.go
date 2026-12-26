@@ -15,9 +15,8 @@ import (
 // errRsyncChildMissing refuses rsync when no child command is set.
 var errRsyncChildMissing = errors.New("this visor has no command to serve rsync")
 
-// RsyncChildCommandSet sets the command that serves one rsync stream on its
-// stdin and stdout. The host always uses it, so the visor itself holds no
-// rsync code, and adds --root when the key has a folder.
+// RsyncChildCommandSet sets the command that serves one rsync stream on stdio, so the visor
+// holds no rsync code. --root is added for a key with a folder.
 func (h *Host) RsyncChildCommandSet(argv []string) {
 	h.keyAccessMu.Lock()
 	h.rsyncChildArgv = append([]string(nil), argv...)

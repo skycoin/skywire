@@ -13,15 +13,8 @@ import (
 	"github.com/pkg/sftp"
 )
 
-// TestMux_BackwardsCompat_RejectsUnknownURI confirms the URI-as-
-// subsystem dispatch keeps backwards-compat: an older server with no
-// SftpURI registration replies "invalid request" to a new client's
-// SftpURI request, exactly like any other unrecognized URI. No
-// hidden version bumping; no silent acceptance.
-//
-// An empty mux is the simplest faithful model of an "old server"
-// for this dispatch test — the URI dispatch logic is the same
-// regardless of what other URIs the real production mux registers.
+// TestMux_BackwardsCompat_RejectsUnknownURI checks that a server without SftpURI, here an
+// empty mux, replies "invalid request".
 func TestMux_BackwardsCompat_RejectsUnknownURI(t *testing.T) {
 	mux := hostMux{}
 
@@ -41,19 +34,15 @@ func TestMux_BackwardsCompat_RejectsUnknownURI(t *testing.T) {
 	}
 }
 
-// TestMux_SftpURI_DispatchedToConnHandler confirms the new conn-
-// dispatch path: after the URI handshake the conn lands in the
-// raw-conn handler with NO net/rpc layer between, ready for an
-// arbitrary subsystem protocol.
+// TestMux_SftpURI_DispatchedToConnHandler checks that the conn reaches the raw handler
+// without net/rpc after the handshake.
 func TestMux_SftpURI_DispatchedToConnHandler(t *testing.T) {
 	mux := hostMux{}
 
 	gotConn := make(chan struct{}, 1)
 	handler := func(_ context.Context, _ *url.URL, c net.Conn) error {
 		gotConn <- struct{}{}
-		// Echo one round-trip so the test can verify the conn is live
-		// and positioned past the URI handshake (i.e. the next byte
-		// the client writes is the next byte the handler reads).
+		// Echo one round trip to show the conn is positioned just past the URI handshake.
 		buf := make([]byte, 5)
 		if _, err := io.ReadFull(c, buf); err != nil {
 			return err
@@ -98,19 +87,12 @@ func TestMux_SftpURI_DispatchedToConnHandler(t *testing.T) {
 	}
 }
 
-// TestSftpSubsystem_EndToEnd drives a real sftp.Client through a real
-// in-process sftp.Server registered via the dmsgpty mux. Verifies a
-// minimum-viable Stat across the boundary so we know the URI
-// handshake leaves the conn positioned correctly for the sftp byte
-// protocol — the most common failure mode of adding a subsystem to
-// an existing mux is "first byte of subsystem data got consumed by
-// the handshake reader" and Stat is enough to catch it.
+// TestSftpSubsystem_EndToEnd runs a Stat through the mux, which catches the handshake reader
+// consuming the first sftp bytes.
 func TestSftpSubsystem_EndToEnd(t *testing.T) {
 	mux := hostMux{}
 
-	// Inline equivalent of the real handleSftp without needing a
-	// *Host (which requires a dmsg.Client to construct). Wire shape
-	// is identical.
+	// Stands in for handleSftp without a *Host, which needs a dmsg.Client.
 	if err := mux.HandleConn(SftpURI, func(_ context.Context, _ *url.URL, c net.Conn) error {
 		srv, err := sftp.NewServer(c)
 		if err != nil {

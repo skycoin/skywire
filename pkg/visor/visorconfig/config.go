@@ -9,9 +9,8 @@ import (
 	tnspec "github.com/skycoin/skywire/pkg/transport/network/spec"
 )
 
-// MakeBaseConfig returns a visor config with 'enforced' fields only.
-// This is used as default values if no config is given, or for missing *required* fields.
-// This function always returns the latest config version.
+// MakeBaseConfig returns a latest-version config with only enforced fields, used as
+// defaults for a missing config or required fields.
 func MakeBaseConfig(common *Common, dmsgHTTP bool, services *Services, dmsgHTTPServersList *DmsgHTTPServers) *V1 {
 	if services == nil {
 		services = &deployment.Prod
@@ -37,9 +36,7 @@ func MakeBaseConfig(common *Common, dmsgHTTP bool, services *Services, dmsgHTTPS
 		HypervisorAutoconnect: &hypervisorAutoconnect,
 		DmsgServerTransports:  &dmsgServerTransports,
 		LogStore: &LogStore{
-			// The on-disk CSV log store was retired; "file" is now a no-op that
-			// only earns a deprecation warning at boot (init_transport.go). Default
-			// fresh configs to "memory" so they don't ship that phantom warning.
+			// "file" log store is now a no-op with a boot warning, so fresh configs use "memory".
 			Type:             MemoryLogStore,
 			Location:         skyenv.LocalPath + "/" + skyenv.TpLogStore,
 			RotationInterval: DefaultLogRotationInterval,
@@ -112,13 +109,8 @@ func MakeBaseConfig(common *Common, dmsgHTTP bool, services *Services, dmsgHTTPS
 	return conf
 }
 
-// defaultDmsgPtyCLIAddr is the conventional unix-style temp-socket
-// path the visor's dmsgpty Host listens on. Hardcoded here rather
-// than calling pkg/dmsg/pty.DefaultCLIAddr so config.go stays
-// WASM-clean (dmsgpty's pty.go pulls in syscall.TIOCGWINSZ + friends
-// that don't exist under GOOS=js). Operators on Windows get the
-// right path written by cmd/skywire-cli/commands/config/gen.go,
-// which still calls pty.DefaultCLIAddr() in its native build.
+// defaultDmsgPtyCLIAddr is hardcoded to keep config.go wasm-clean. Windows gets the right
+// path from `config gen`, which calls pty.DefaultCLIAddr().
 func defaultDmsgPtyCLIAddr() string {
 	return "/tmp/pty.sock"
 }

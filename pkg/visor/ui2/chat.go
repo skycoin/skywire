@@ -24,10 +24,8 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
-// The chat tab, as skychat.component.ts: direct messages read from
-// skychat's history and sent through its /message endpoint, and the
-// visor's group rooms. Laid out after Telegram Web: a chat list on the
-// left, the open thread on the right.
+// The chat tab, as skychat.component.ts. It shows direct messages via skychat's history and
+// /message endpoint, plus the visor's group rooms.
 
 // ChatMsg is one direct message, as skychat's /history serves it
 // (pkg/skychat/history.Message).
@@ -358,9 +356,8 @@ func (r ChatRow) roleAttr() string {
 // chatRowFresh is whether a row is the chat just opened with no message yet.
 func chatRowFresh(r ChatRow) bool { return r.Active && r.Time.IsZero() }
 
-// ListRows are the direct chats and rooms in one list: the pinned ones
-// first in their pinned order, then the newest first. A chat just opened
-// with no message yet goes above the dated ones.
+// ListRows are direct chats and rooms in one list, pinned first in pinned order, then
+// newest first. A just-opened chat with no message goes above the dated ones.
 func (c Chat) ListRows() []ChatRow {
 	rows := append(c.PeerRows(), c.RoomRows()...)
 	pinAt := make(map[string]int, len(c.Pins))
@@ -642,10 +639,8 @@ func (c Chat) fileOf(m ChatMsg) ChatFile {
 	return f
 }
 
-// groupFileOf is the card of a room file. Skychat keeps a sent file as
-// <id><ext> and a received one under its own name (findFileByID in
-// cmd/apps/skychat/commands/filebackfill.go), so the link names that copy.
-// A member who does not hold it asks the sender again.
+// groupFileOf is the card of a room file. Sent files are kept as <id><ext> and received ones
+// by name (findFileByID in skychat's filebackfill.go), so the link must match.
 func (c Chat) groupFileOf(g groupFile, sender string, out bool) ChatFile {
 	f := ChatFile{Name: g.Name, Size: g.Size}
 	name := chatSafeFileName(g.Name, g.ID)
@@ -658,8 +653,7 @@ func (c Chat) groupFileOf(g groupFile, sender string, out bool) ChatFile {
 	return f
 }
 
-// chatSafeFileName is skychat's safeFileName
-// (cmd/apps/skychat/commands/filexfer.go): the last path element, without
+// chatSafeFileName is skychat's safeFileName (filexfer.go): the last path element without
 // leading dots, or file-<id> when nothing safe is left.
 func chatSafeFileName(name, id string) string {
 	name = strings.ReplaceAll(name, `\`, "/")
@@ -1006,9 +1000,8 @@ func (c Chat) endedQuery() string {
 	return ""
 }
 
-// The group message envelopes of cmd/apps/skychat/commands (group.go,
-// forward.go): a file reference, a forward and a delete tombstone, which
-// hides an earlier message by the same author.
+// The group message envelopes of skychat (group.go, forward.go). A delete tombstone hides an
+// earlier message by the same author.
 type groupFile struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
@@ -1078,9 +1071,8 @@ func chatTSAttr(l ChatLine) string {
 	return strconv.FormatInt(l.TSNano, 10)
 }
 
-// ForwardBody is text wrapped as a forward, the {"skychat_forward":...}
-// envelope of cmd/apps/skychat/commands/forward.go, which skychat reads in
-// direct chats and rooms alike.
+// ForwardBody wraps text in the {"skychat_forward":...} envelope of skychat's forward.go,
+// which skychat reads in direct chats and rooms.
 func ForwardBody(text string) (string, error) {
 	b, err := json.Marshal(groupEnvelope{Forward: &groupForward{Text: text}})
 	return string(b), err
@@ -1265,9 +1257,8 @@ type ChatMentionPick struct {
 	Name string `json:"name"`
 }
 
-// GroupMentionBody writes each picked member's @label in text as its
-// mention. picks is the composer's JSON list. The longest labels go first,
-// and a label followed by a letter or digit is part of a longer word.
+// GroupMentionBody turns each picked member's @label into its mention, longest labels first.
+// A label followed by a letter or digit is part of a longer word.
 func GroupMentionBody(text, picks string) string {
 	var ps []ChatMentionPick
 	if picks == "" || json.Unmarshal([]byte(picks), &ps) != nil {

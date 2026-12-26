@@ -1,13 +1,5 @@
-// Package visor — pkg/visor/notifyhub_test.go: pins the notification hub's
-// priority chain, which is the whole point of the type. The chain (capable UI >
-// host-app subscribers > host OS > drop) is what guarantees an event surfaces
-// exactly ONCE, so every tier boundary gets a test: silence when a UI holds the
-// lease, no host-OS post while a subscriber is attached, and — the regression
-// that would silently mute a desktop — the host-OS path returning the moment
-// the last subscriber goes away.
-//
-// The real host-OS sink is never invoked: both osnotify seams are replaced with
-// recorders, so the suite posts no desktop notification on a developer machine.
+// Tests each tier boundary of the hub's priority chain. Both osnotify seams are fakes, so no
+// desktop notification is posted.
 package visor
 
 import (
@@ -131,9 +123,7 @@ func TestNotifyHub_SubscriberSuppressesOSSink(t *testing.T) {
 }
 
 func TestNotifyHub_OSSinkReturnsAfterLastSubscriberLeaves(t *testing.T) {
-	// The regression this guards: suppression is DERIVED per publish, never
-	// cached. A stored "a host app is attached" flag plus a dropped phone
-	// connection would mute the desktop permanently.
+	// Suppression is derived per publish, or a dropped phone would mute the desktop for good.
 	h, rec := newTestHub(true)
 	_, cancel := h.Subscribe(4)
 
@@ -263,10 +253,7 @@ func TestNotifyHub_FanoutReachesEverySubscriber(t *testing.T) {
 }
 
 func TestNotifyHub_ConcurrentPublishSubscribeCancel(t *testing.T) {
-	// Race detector coverage for the one genuinely dangerous interaction:
-	// cancel deletes+closes a subscriber channel while a fan-out may be
-	// mid-iteration. Without the write-lock-before-close discipline this is a
-	// send-on-closed-channel panic.
+	// Race coverage for cancel closing a channel during a fanout.
 	h, _ := newTestHub(false) // no OS sink goroutines to leak
 	const workers = 16
 

@@ -20,9 +20,8 @@ import (
 	"github.com/skycoin/skywire/pkg/vpn"
 )
 
-// Changing the server of a running vpn-client restarts it. The in-process
-// client has no exec.Cmd env to carry over, so the restart dropped the
-// vpnEnvMaker env and the client failed with "dmsg servers count is not provided".
+// A server change restarts the vpn-client. The in-process client has no exec.Cmd env, so
+// the vpnEnvMaker env must be kept.
 func TestFunctionalVPNClientRestartKeepsEnv(t *testing.T) {
 	defer appnet.ClearNetworkers()
 

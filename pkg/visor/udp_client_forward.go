@@ -1,9 +1,6 @@
 // Package visor pkg/visor/udp_client_forward.go c3-vis-core
-// faithful-UDP port forwarding (#2607 stage-4d). The server side
-// (init_udp_forwarding.go) bridges inbound datagram routes to a local
-// service; this is the mirror: it dials a remote forwarded_ports.udp
-// service via DialPacket and bridges it to a local UDP socket the
-// operator's UDP app talks to.
+// Client side of faithful-UDP port forwarding (#2607). It dials a remote forwarded_ports.udp
+// service with DialPacket and bridges it to a local UDP socket.
 package visor
 
 import (
@@ -16,12 +13,8 @@ import (
 	"github.com/skycoin/skywire/pkg/routing"
 )
 
-// DialUDPForward opens a faithful-UDP forward: it DialPackets to
-// remotePK:remotePort (which must be a forwarded_ports.udp service on
-// the peer) and binds a local UDP socket on localPort, bridging the two.
-// The operator's UDP app then talks to 127.0.0.1:localPort and its
-// datagrams reach the remote service (and replies come back). Runs until
-// StopUDPForward(localPort) or visor shutdown.
+// DialUDPForward bridges 127.0.0.1:localPort to remotePort on remotePK, which must be a
+// forwarded_ports.udp service. It runs until StopUDPForward or visor shutdown.
 func (v *Visor) DialUDPForward(remotePK cipher.PubKey, remotePort, localPort int) error {
 	if remotePort < 1 || remotePort > 65535 || localPort < 1 || localPort > 65535 {
 		return fmt.Errorf("ports must be in 1..65535 (remote=%d local=%d)", remotePort, localPort)

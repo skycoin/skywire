@@ -253,9 +253,8 @@ func (hv *Hypervisor) ui2AppFlags() http.HandlerFunc {
 	})
 }
 
-// ui2AppFlagsSave checks each changed flag as the Angular flags form does
-// and writes the rebuilt args through the JSON app handler. A flag counts
-// as set when its value differs from the default.
+// ui2AppFlagsSave writes the rebuilt args through the JSON app handler. A flag counts as
+// set when it differs from the default.
 func (hv *Hypervisor) ui2AppFlagsSave() http.HandlerFunc {
 	return hv.withCtx(hv.ui2VisorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
 		if err := r.ParseForm(); err != nil {
@@ -328,9 +327,8 @@ func ui2FlagErr(f visorapi.AppFlag, val string) string {
 	return ""
 }
 
-// ui2AppRemove removes an app entry from the launcher config through the API
-// call behind `skywire cli visor app rm`. The base entries of the official
-// apps are refused, as the list does not offer the action for them.
+// ui2AppRemove removes an app entry, as `skywire cli visor app rm` does. The base entries
+// of official apps are refused.
 func (hv *Hypervisor) ui2AppRemove() http.HandlerFunc {
 	return hv.withCtx(hv.ui2VisorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
 		name := r.PathValue("app")

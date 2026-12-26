@@ -1,25 +1,6 @@
 // Package visor pkg/visor/hypervisor_handlers_tpd_reduce.go c3-vis-core
-//
-// Folding TPD's /metrics payload down to what the hvui Transports tab can
-// actually render.
-//
-// TPD returns one record per transport for the whole mesh, with a daily
-// bandwidth array per record. On the production deployment that is upwards of
-// 180,000 records and over 60 MB of JSON — measured 2026-09-28, and still
-// growing. Proxying it verbatim broke in three places at once:
-//
-//   - the upstream body was cut off mid-record at ~30s, so the client received
-//     HTTP 200 and unparseable JSON;
-//   - 60 MB exceeded the hypervisor's own 10s WriteTimeout, so the browser got
-//     ERR_EMPTY_RESPONSE and the page never loaded at all;
-//   - and had it arrived, the Angular table renders every row it is given, which
-//     wedged the browser's main thread for minutes.
-//
-// The client only ever displayed a fold of each record — two bandwidth totals
-// from the daily array — sorted by bandwidth, so that fold happens here now.
-// The response carries the full total alongside the capped rows, so the UI can
-// say what it is not showing rather than quietly lying about the size of the
-// mesh.
+// Folds TPD's /metrics, over 60 MB, into capped rows with the full total. Proxied
+// verbatim it was truncated, hit WriteTimeout and froze the browser.
 package visor
 
 import (
@@ -29,10 +10,8 @@ import (
 	"sort"
 )
 
-// Local mirrors of pkg/deployment/tpd/store's metric types. Declared here
-// rather than imported so this proxy keeps decoding whatever TPD sends even if
-// the store grows fields the hvui has no use for; the fields below are the only
-// ones the Transports tab has ever read.
+// tpdEdgeBandwidth and the types after it mirror the tpd store's metrics, keeping only the
+// fields the tab reads so new TPD fields do not break decoding.
 type tpdEdgeBandwidth struct {
 	Sent uint64 `json:"sent"`
 	Recv uint64 `json:"recv"`
@@ -70,11 +49,8 @@ type compactTransportRow struct {
 	Recv    uint64               `json:"recv"`
 }
 
-// compactTransportMetrics is the response the hvui Transports tab consumes.
-//
-// Total counts every transport TPD reported; Returned is how many survived the
-// cap. Partial says the upstream body ended mid-document — which happens on a
-// large mesh — and means Total is a floor, not a count.
+// compactTransportMetrics is the Transports tab response. Partial means the upstream body
+// was truncated, so Total is only a floor.
 type compactTransportMetrics struct {
 	Metrics          []compactTransportRow `json:"metrics"`
 	Total            int                   `json:"total"`
@@ -84,24 +60,16 @@ type compactTransportMetrics struct {
 	Partial          bool                  `json:"partial"`
 }
 
-// defaultMetricsLimit caps the rows sent to the browser. A visor's own
-// transports tab renders ~2500 rows in a few seconds, so this is comfortably
-// inside what the same table is known to handle; the mesh-wide view is sorted
-// by bandwidth, so the cap keeps the traffic that matters.
+// defaultMetricsLimit caps the rows sent to the browser. A visor's own tab is known to
+// render about 2500 rows in a few seconds.
 const defaultMetricsLimit = 2000
 
-// maxMetricsLimit bounds what a caller may ask for. The point of the cap is
-// that the browser cannot render an unbounded table; letting ?limit= defeat it
-// entirely would just move the wedge behind a query parameter.
+// maxMetricsLimit bounds ?limit=, so a caller cannot make the browser render an unbounded
+// table.
 const maxMetricsLimit = 10000
 
-// reduceTransportMetrics folds a TPD /metrics body into the compact form.
-//
-// Decoding is element-by-element rather than into one big slice: a truncated
-// body then yields every record that did arrive, with Partial set, instead of
-// failing outright. That matters because the upstream response IS routinely
-// truncated on a large deployment, and a partial answer is worth far more here
-// than an error page.
+// reduceTransportMetrics folds a /metrics body element by element, so a truncated body,
+// common on large meshes, still yields records with Partial set.
 func reduceTransportMetrics(body []byte, limit int, liveOnly bool) (compactTransportMetrics, error) {
 	if limit <= 0 {
 		limit = defaultMetricsLimit
@@ -140,12 +108,8 @@ func reduceTransportMetrics(body []byte, limit int, liveOnly bool) (compactTrans
 		if len(m.Edges) < 2 {
 			continue
 		}
-		// TPD keeps a transport's bandwidth history long after it dies, and on
-		// the production mesh the dead vastly outnumber the living — 153k of
-		// 168k in a 2026-09-28 sample. Sorting by bandwidth therefore fills the
-		// page with history unless the caller asks for live only, so the filter
-		// has to happen BEFORE the cap; applying it afterwards would leave the
-		// reader a handful of rows and no way to see the rest.
+		// Filter for live before the cap, because dead transports vastly outnumber live ones and
+		// would fill the page.
 		if liveOnly && !m.Live {
 			continue
 		}
@@ -168,9 +132,7 @@ func reduceTransportMetrics(body []byte, limit int, liveOnly bool) (compactTrans
 		})
 	}
 
-	// Sorted by total bandwidth, descending — the order the table displays, so
-	// the cap keeps the head of the list the reader was going to look at.
-	// Ties break on ID to keep the output stable across refreshes.
+	// Sort by total bandwidth, the table's order, with ID as the tie break for stable output.
 	sort.Slice(rows, func(i, j int) bool {
 		bi, bj := rows[i].Sent+rows[i].Recv, rows[j].Sent+rows[j].Recv
 		if bi != bj {
@@ -189,10 +151,8 @@ func reduceTransportMetrics(body []byte, limit int, liveOnly bool) (compactTrans
 	return out, nil
 }
 
-// foldDailyBandwidth mirrors verifiedBandwidth() in
-// cmd/skywire-cli/commands/tp/tp-metrics.go: where both edges reported, believe
-// the smaller of the two figures, since an edge can only overstate what it
-// sent.
+// foldDailyBandwidth mirrors verifiedBandwidth() in tp-metrics.go. It takes the smaller
+// of the two edges' figures, since an edge can only overstate.
 func foldDailyBandwidth(daily []tpdDailyBandwidth) (aToB, bToA uint64) {
 	for _, d := range daily {
 		aRep := d.A != nil && (d.A.Sent > 0 || d.A.Recv > 0)
@@ -221,7 +181,6 @@ func minU64(a, b uint64) uint64 {
 	return b
 }
 
-// errNotAnArray means TPD answered with something other than the metrics
-// array — an error object, most likely — and the caller should surface that
-// rather than reporting an empty mesh.
+// errNotAnArray means TPD sent something other than the array, likely an error object, so
+// it is not reported as an empty mesh.
 var errNotAnArray = errors.New("tpd metrics: response is not a JSON array")

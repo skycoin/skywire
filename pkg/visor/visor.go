@@ -97,18 +97,12 @@ type Visor struct {
 	// tempLog is the log level set for a while from /debug/loglevel.
 	tempLog tempLogLevel
 
-	// svcFetch is the short-lived cache in front of FetchServiceData for the
-	// service-discovery lists, with one fetch in flight per key. See
-	// svcFetchCached.
+	// svcFetch caches FetchServiceData's service-discovery lists, one fetch in flight per key.
+	// See svcFetchCached.
 	svcFetch svcFetchCache
 
-	// Suspend/Resume state. Suspend tears down every network subsystem
-	// but keeps the local CLI RPC listener (cli.listener/cli.grpc) alive
-	// so Resume can arrive; Resume re-runs the module graph. See
-	// api_suspend.go. cliLocalUp guards initCLI's once-only local-listener
-	// setup so a Resume re-run only re-creates the dmsg/transport-bound
-	// RPC surfaces. networkCtx is a cancelable parent for all network
-	// modules; Suspend cancels it so ctx-honoring goroutines unwind.
+	// Suspend tears down networking but keeps the local CLI RPC so Resume can rebuild it.
+	// Suspend cancels networkCtx, and cliLocalUp keeps the local listener set up once.
 	suspendMu     sync.Mutex
 	suspended     bool
 	cliLocalUp    bool
@@ -163,20 +157,11 @@ type Visor struct {
 	dmsgHTTPReady      chan struct{}  // closed when dmsgHTTP is set
 	awaitSetupListener *dmsg.Listener // pre-opened DmsgAwaitSetupPort listener; consumed by initRouter
 
-	// dmsgWL is the live, in-memory whitelist shared with the running
-	// pty.Host and (when scp is enabled) dmsgscp.Host. VisorCat's
-	// listen-mode auth reads this same reference so runtime mutations
-	// made via pty.WhitelistGateway are honored without rebuilding
-	// from v.conf. Mirrors scp's precedence: when Dmsgscp.Whitelist is
-	// non-empty, this holds the scp-specific list (so cat behaves like
-	// scp); otherwise it holds the dmsgpty list that scp also reuses.
-	// nil when initDmsgpty was skipped (Dmsgpty config absent).
+	// dmsgWL is the live whitelist shared with pty.Host and dmsgscp.Host, so VisorCat honors
+	// runtime changes. It is the scp list if set, else dmsgpty's, nil without Dmsgpty config.
 	dmsgWL pty.Whitelist
 
-	// dmsgPty is the live pty.Host instance, exposed so the visor
-	// RPC layer can drive remote pty operations (Exec, list) without
-	// going back through the host's CLI control listener (the unix
-	// socket / TCP loopback the standalone dmsgpty-cli uses). nil when
+	// dmsgPty is the live pty.Host, for remote pty operations from the RPC layer. It is nil when
 	// initDmsgpty was skipped.
 	dmsgPty *pty.Host
 
@@ -191,39 +176,30 @@ type Visor struct {
 	meter meterState
 
 	tpM *transport.Manager
-	// dmsgSharedLis is the transport port's cmux branch for dmsg sessions,
-	// handed to the in-process dmsg server so it shares the visor's TCP port.
-	// nil when the server is off, keyed separately, or pinned to its own address.
+	// dmsgSharedLis is the transport port's cmux branch for the in-process dmsg server. It is
+	// nil when the server is off, separately keyed or pinned to its own address.
 	dmsgSharedLis net.Listener
-	// dmsgFactory is the transport ClientFactory, kept so the co-resident dmsg
-	// server can register its WebSocket and QUIC handlers on the shared port
-	// once it is up (see initDmsgServer). Only set when the port is actually
-	// shared.
+	// dmsgFactory lets the co-resident dmsg server register its WebSocket and QUIC handlers on
+	// the shared port. It is set only when the port is shared.
 	dmsgFactory interface {
 		SetDmsgWSHandler(any)
 		SetDmsgQUICServer(any) (net.Addr, error)
 		SetDmsgWTServer(srv any, advertise func(addr net.Addr, certHash, nextCertHash [32]byte)) (bool, error)
 	}
-	// dmsgSrvRole records the in-process dmsg server that actually started
-	// (nil = none), so `visor state --select roles` can report the running
-	// server's key and address rather than only what the config asked for.
+	// dmsgSrvRole records the in-process dmsg server that actually started (nil if none), so
+	// `visor state --select roles` reports the running one.
 	dmsgSrvRole atomic.Pointer[visorapi.DmsgServerRole]
 
 	// dmsgSelfOnly is set when the visor's own-key dmsg server is the only one it
 	// knows, so its client connects to that server and nothing waits for the client first.
 	dmsgSelfOnly bool
 
-	// dmsgSrv is the running own-key in-process dmsg server, kept so the
-	// state API can report the clients CONNECTED TO it. Every co-resident
-	// visor+server ("hub") runs this mode; config_path mode keeps the server
-	// inside an unexported service type and stores nothing here.
+	// dmsgSrv is the running own-key in-process dmsg server, for reporting its clients.
+	// config_path mode stores nothing here.
 	dmsgSrv atomic.Pointer[dmsg.Server]
 
-	// pinnedProxyExit is the skysocks-client --srv key the config carried at
-	// BOOT, recorded by initLauncher before anything can re-point the app.
-	// nil when the client did not autostart on a pinned exit. Read by Apps()
-	// so `proxy status` can say which exit was configured when the app is
-	// running on a different one.
+	// pinnedProxyExit is the skysocks-client --srv key in the config at boot, nil if none, so
+	// `proxy status` can show it when the app runs on a different exit.
 	pinnedProxyExit atomic.Pointer[string]
 
 	// pinnedProxyExitError says why the pinned exit is not relaying, "" while it
@@ -264,14 +240,12 @@ type Visor struct {
 	serviceDisc appdisc.Factory
 	initLock    *sync.RWMutex
 	closeMu     *sync.RWMutex
-	// when module is failed it pushes its error to this channel
-	// used by init and shutdown to show/check for any residual errors
-	// produced by concurrent parts of modules
+	// runtimeErrors receives failed modules' errors, so init and shutdown can show any left
+	// over from concurrent parts of modules.
 	runtimeErrors chan error
 
-	// Aggregate health flag — set by ALL subsystems; any one unhealthy
-	// flips it to connecting. Kept for backward compatibility with the
-	// /visors/{pk}/health API response.
+	// Aggregate health flag set by all subsystems, where any unhealthy one means connecting.
+	// The /visors/{pk}/health API response needs it.
 	isServicesHealthy *internalHealthInfo
 	// Per-subsystem health flags so the UI can show which subsystem is
 	// actually unhealthy instead of one generic "services" label.
@@ -280,11 +254,8 @@ type Visor struct {
 	isTransportabilityHealthy *internalHealthInfo
 	remoteVisors              map[cipher.PubKey]Conn // remote hypervisors the visor is attempting to connect to
 	connectedHypervisors      map[cipher.PubKey]bool // remote hypervisors the visor is currently connected to
-	// peerWhitelist is the shared "who may manage this visor" set
-	// consulted live by every management surface (dmsgpty, dmsgscp,
-	// /pty web terminal, transport-RPC / dmsg-gRPC / dmsg visor-RPC).
-	// Seeded from config; extended at runtime when a connected
-	// hypervisor pushes its own hypervisors. See peer_whitelist.go.
+	// peerWhitelist is the live "who may manage this visor" set for every management surface,
+	// seeded from config and extended at runtime by hypervisors. See peer_whitelist.go.
 	peerWhitelist pty.Whitelist
 	// vouchedKeys are the keys each connected hypervisor vouched for.
 	vouchedKeys   map[cipher.PubKey][]cipher.PubKey
@@ -300,13 +271,8 @@ type Visor struct {
 	// hvPair is the hypervisor pairing state (pairing_hv.go), made on first use.
 	hvPairOnce sync.Once
 	hvPair     *hvPairing
-	// hypervisorCancels holds the per-hypervisor context.CancelFunc
-	// installed by AddHypervisor, keyed by the remote hypervisor PK.
-	// RemoveHypervisor looks up the cancel func and invokes it; the
-	// goroutine's deferred delete from connectedHypervisors completes
-	// the teardown. Populated only for runtime-added hypervisors
-	// (those that came through AddHypervisor / RPC); config-loaded
-	// hypervisors take a different path that doesn't enter this map.
+	// hypervisorCancels holds the cancel funcs of runtime-added hypervisors (AddHypervisor),
+	// used by RemoveHypervisor. Config-loaded ones are not in it.
 	hypervisorCancels map[cipher.PubKey]context.CancelFunc
 	// hvLinks carries the goodbye owed to each hypervisor.
 	hvLinksMu sync.Mutex
@@ -323,18 +289,15 @@ type Visor struct {
 	// forwardAccess writes who visits the forwarded ports and sites.
 	forwardAccess *accesslog.Log
 
-	// Persisted dmsg-server discovery entries — survives restarts so the
-	// bootstrap direct client uses the addresses last learned from
-	// dmsg-discovery, not the (potentially stale) addresses in skywire.json.
+	// Persisted dmsg server entries, so the bootstrap client uses the last learned addresses
+	// rather than possibly stale ones in skywire.json.
 	dmsgServersCache *DmsgServersCache
 
-	// deploySvcMu serializes applying the deployment's services config: the
-	// conf service's CXO feed and the hourly dmsg-HTTP refresh can both
-	// deliver one (see applyDeploymentServices).
+	// deploySvcMu serializes applying the deployment services config, which both the CXO feed
+	// and the hourly dmsg-HTTP refresh can deliver.
 	deploySvcMu sync.Mutex
-	// deploySvcLast is the services config last applied, kept in memory as
-	// well as on disk so a host that cannot write files (the browser) still
-	// tells deployment values from operator ones. Guarded by deploySvcMu.
+	// deploySvcLast is the last applied services config, also in memory so hosts that cannot
+	// write files tell deployment from operator values. Guarded by deploySvcMu.
 	deploySvcLast *visorconfig.Services
 
 	// DMSG listeners for forwarded ports (dmsg=true). Each entry is a
@@ -342,10 +305,8 @@ type Visor struct {
 	dmsgFwdMu        sync.Mutex
 	dmsgFwdListeners map[int]context.CancelFunc
 
-	// udpClientBridges holds active client-side faithful-UDP forwards
-	// (#2607), keyed by the local UDP port they bind. Each bridges a
-	// local UDP socket to a remote forwarded_ports.udp service via
-	// DialPacket. Started by DialUDPForward, stopped by StopUDPForward.
+	// udpClientBridges holds active client-side UDP forwards (#2607) by local port. Started by
+	// DialUDPForward and stopped by StopUDPForward.
 	udpFwdMu         sync.Mutex
 	udpClientBridges map[int]*UDPBridge
 
@@ -378,73 +339,40 @@ type Visor struct {
 	// Embedded Route Setup Node (nil if route_setup_sk not configured)
 	embeddedRouteSetup *EmbeddedRouteSetup
 
-	// arSelf caches our own AR-side bind state (one entry per transport
-	// type, populated by the AR self-refresh loop). Used by ARSelfInfo
-	// to answer the CLI without round-tripping AR.
+	// arSelf caches our AR bind state per transport type, so ARSelfInfo does not query AR.
 	arSelf arSelfState
 
-	// Visor-local telemetry tracker (nil if Stats.Disabled).
-	// Owns the bbolt store at <local_path>/stats.db, samples
-	// transport bw/latency and tier/service uptime once a minute,
-	// and is read by the /stats/* HTTP handlers and the CXO
-	// publisher.
+	// Visor-local telemetry tracker (nil if Stats.Disabled), owning <local_path>/stats.db. The
+	// /stats/* handlers and CXO publisher read it.
 	statsTracker *stats.Tracker
 
-	// Service-self uptime recorder (nil when not wired). Owns the
-	// bbolt store at <local_path>/uptime.db, refreshes the current
-	// session row on a 60s tick, and surfaces both the visor's
-	// running version and its session history via /uptime/* HTTP
-	// endpoints. Distinct from statsTracker: this is for
-	// "was-the-visor-itself-running" with version provenance, not
-	// transport/tier/service uptime.
+	// Uptime recorder of the visor itself, with version history (nil when not wired). It owns
+	// <local_path>/uptime.db and serves /uptime/*.
 	uptimeRecorder *serviceuptime.Recorder
 
-	// User-registered CXO TreeStore feeds keyed by name. Each feed
-	// is its own dmsg listener on a distinct port; the system feed
-	// (telemetry) is published separately by initStats and shows up
-	// in ListCXOFeeds via systemCXOFeed below.
+	// User-registered CXO TreeStore feeds by name, each with its own dmsg port. The system feed
+	// is published separately (systemCXOFeed).
 	cxoUserFeeds   map[string]*cxoUserFeed
 	cxoUserFeedsMu sync.Mutex
 
-	// systemCXOPub is the telemetry/tp-list feed publisher (the one
-	// initStats wires on skyenv.DmsgCXOPort and hands to the transport
-	// manager as the TPD leaf publisher). Retained here — beyond being
-	// closed in the stats close-stack — so CXOFeedStates can read its
-	// live PublishState for `skywire cli visor state`. Guarded by
-	// cxoUserFeedsMu. nil until initStats runs (or if Stats.Disabled).
+	// systemCXOPub is the telemetry/tp-list feed publisher, kept for CXOFeedStates. It is nil
+	// until initStats or with Stats.Disabled. Guarded by cxoUserFeedsMu.
 	systemCXOPub *treestore.Publisher
 
-	// tpdLeafPubReason records why the CXO transport-list snapshot
-	// publisher was never handed to the transport manager (empty while it
-	// is wired, or before initStats runs). Surfaced by
-	// tpdLeafPublisherState in `visor state --select cxo`. Guarded by
-	// cxoUserFeedsMu.
+	// tpdLeafPubReason is why the CXO tp-list publisher was never handed to the transport
+	// manager, empty if wired. Shown by `visor state --select cxo`. Guarded by cxoUserFeedsMu.
 	tpdLeafPubReason string
 
-	// tplistCXOPub is the DEDICATED transport-list discovery feed
-	// publisher (the SECOND CXO node initStats wires under the same visor
-	// identity PK on skyenv.DmsgVisorTPListCXOPort, carrying only the
-	// compact tp-list snapshot leaf). Retained here — beyond being closed
-	// in the stats close-stack — so CXOFeedStates can surface its live
-	// PublishState alongside the telemetry feed. Guarded by
-	// cxoUserFeedsMu. nil when the dedicated publisher didn't start and
-	// initStats fell back to the combined telemetry feed.
+	// tplistCXOPub is the dedicated tp-list feed publisher, nil if initStats fell back to the
+	// telemetry feed. Guarded by cxoUserFeedsMu.
 	tplistCXOPub *treestore.Publisher
 
-	// regCXOPub is the registration-over-CXO publisher (this visor's own
-	// signed discovery entry, on DmsgDMSGDRegistrationCXOPort) — retained so
-	// CXOFeedStates can surface its allowlist and, critically, its DENIED
-	// subscribers. Without that, a dmsg-discovery whose subscribe is refused
-	// is invisible: the visor logs nothing, dmsgd logs only the generic
-	// "subscribe rejected", and registration silently stays on the HTTP PUT
-	// path this feed exists to replace. Guarded by cxoUserFeedsMu.
+	// regCXOPub publishes this visor's discovery entry over CXO, kept so `visor state` shows
+	// denied subscribers, which are otherwise invisible. Guarded by cxoUserFeedsMu.
 	regCXOPub *treestore.Publisher
 
-	// sdRegCXOPub is the SD-registration-over-CXO publisher (this visor's
-	// live service-discovery entry set, on DmsgVisorSDRegCXOPort) — retained
-	// for the same reason as regCXOPub: without its allowlist and DENIED
-	// subscribers in `visor state`, a service-discovery whose subscribe is
-	// refused is invisible from both ends. Guarded by cxoUserFeedsMu.
+	// sdRegCXOPub publishes SD registrations over CXO, kept so `visor state` shows denied
+	// subscribers, which are otherwise invisible. Guarded by cxoUserFeedsMu.
 	sdRegCXOPub *treestore.Publisher
 
 	// systemFeedServices are the services whose registrations ride the system
@@ -453,51 +381,33 @@ type Visor struct {
 	// sysFeedAnnounceOK is when the system feed last reached TPD, in Unix ns.
 	sysFeedAnnounceOK atomic.Int64
 
-	// sdEntryMirror holds the visor's live service-discovery entry set and
-	// mirrors it onto the SD-registration CXO feed. Constructed in NewVisor
-	// (never nil) and handed to every servicedisc client the visor builds,
-	// so entries accumulate regardless of whether the CXO feed ever starts.
-	// See init_sd_reg_cxo.go.
+	// sdEntryMirror mirrors the live SD entries onto the SD-registration CXO feed. It is never
+	// nil and every servicedisc client gets it, feed or not. See init_sd_reg_cxo.go.
 	sdEntryMirror *sdEntryMirror
 
-	// gatedCXOFeeds registers the visor's service-consumed CXO publishers
-	// (stats, tp-list, registration) together with the consuming service's
-	// PK so their subscriber allowlists can be recomputed and re-applied
-	// live whenever the peer whitelist changes (a hypervisor pushing its
-	// own hypervisors via AddPtyWhitelist). See cxo_feed_allowlist.go.
-	// Guarded by gatedCXOFeedsMu.
+	// gatedCXOFeeds are service-consumed publishers with the consumer PK, so allowlists are
+	// re-applied when the peer whitelist changes. Guarded by gatedCXOFeedsMu.
 	gatedCXOFeeds   []gatedCXOFeed
 	gatedCXOFeedsMu sync.Mutex
 
-	// pairing holds the chat-pair feed manager + bbolt store +
-	// inbound message ring. Populated by init_pairing.go after
-	// dmsgC is up. nil when pairing is disabled (dmsgC absent or
-	// init failed); RPC handlers surface ErrPairingDisabled.
+	// pairing holds the chat-pair feed manager, store and inbox, set by init_pairing.go. It is
+	// nil when disabled, and RPC handlers then return ErrPairingDisabled.
 	pairing pairingState
 
-	// grouping holds the chat-group feed manager + bbolt store +
-	// inbound message ring. Same shape as pairing, brought up by
-	// init_group.go. nil when group chat is disabled.
+	// grouping holds the chat-group feed manager, store and inbox, set by init_group.go. It is
+	// nil when group chat is disabled.
 	grouping groupState
 
-	// voice is the skychat 1:1 voice-call manager (signaling over dmsg +
-	// skynet on skyenv.SkychatVoiceSignalPort, RTP media over a skywire
-	// conn). Brought up by init_voice.go; nil when dmsg is unavailable.
+	// voice is the skychat 1:1 voice-call manager, brought up by init_voice.go. It is nil when
+	// dmsg is unavailable.
 	voice *skycall.Manager
 
-	// voiceAudio is the host app's microphone and speaker, borrowed over the
-	// local API, when this visor has no audio device of its own to open — the
-	// default on Android. nil when the visor uses a real local device (or
-	// none at all); see init_voice.go.
+	// voiceAudio is the host app's mic and speaker over the local API, used when the visor has
+	// no audio device (the Android default). See init_voice.go.
 	voiceAudio *skycall.Bridge
 
-	// groupStreamSendCounter ticks once per successful stream.Send on
-	// any rpcgrpc.StreamGroupMessages stream. Bumped from the gRPC
-	// adapter (visorPingAdapter.IncGroupStreamSend) so the counter
-	// aggregates across both PingServer instances (local CLI + dmsg
-	// remote). Surfaced via GroupInfo.StreamSendCount alongside
-	// DeliverCount + SubDropCount to localize drops between the
-	// inbox layer and the CLI listener pipe.
+	// groupStreamSendCounter counts successful StreamGroupMessages sends across both PingServers
+	// (GroupInfo.StreamSendCount), to localize drops between inbox and CLI.
 	groupStreamSendCounter atomic.Uint64
 
 	// Embedded DMSG Web resolver (nil if dmsg_web.enable is false).
@@ -507,14 +417,11 @@ type Visor struct {
 	// Embedded Skynet Web resolver (nil if skynet_web.enable is false).
 	// Like embeddedDmsgWeb but for .skynet hosts, dialed via the visor's router.
 	embeddedSkynetWeb *EmbeddedSkynetWeb
-	// Additional resolving proxies declared by the `resolvers` config list —
-	// beyond the dmsg_web / skynet_web primaries above. Empty on every config
-	// that doesn't use the list, which is the default. See
-	// embedded_resolvers.go.
+	// Extra resolving proxies from the `resolvers` config list, beyond dmsg_web and skynet_web.
+	// Empty by default. See embedded_resolvers.go.
 	embeddedResolvers []*embeddedResolver
-	// Embedded SMTP→skywire bridge (nil if skymail_bridge.enable is false).
-	// Accepts inbound SMTP from a co-located Postfix and dials peers via
-	// the visor's dmsg client. Standalone hosts use cmd/smb.
+	// Embedded SMTP to skywire bridge for a co-located Postfix, nil unless skymail_bridge.enable
+	// is set. Standalone hosts use cmd/smb.
 	embeddedSkymailBridge *EmbeddedSkymailBridge
 	tpdAnnounce           tpdAnnounceStats           // announces of the transport-list feed, for visor state
 	tpdFeed               atomic.Pointer[tpdFeedRef] // the transport-list feed, for tpdFeedHealthy
@@ -526,24 +433,16 @@ type Visor struct {
 	// Shared VStreamMux for skynet forwarding (route ID 0).
 	// Used by both the forwarding server (Accept) and the skynetweb dialer (Dial).
 	skynetFwdMux *transport.VStreamMux
-	// hostedKeys holds the keys of the own-key services running in this visor,
-	// which handleServerConn hands streams to. cipher.PubKey -> cipher.Sig,
-	// the service's signature naming this visor as its host.
+	// hostedKeys maps keys of own-key services in this visor (cipher.PubKey) to the signature
+	// naming this visor as host (cipher.Sig). handleServerConn hands them streams.
 	hostedKeys sync.Map
 	// svcHosts caches the host visor of each deployment service it dials.
 	svcHosts serviceHosts
 	// feedRedials spaces the moves of feed conns off dmsg (cxoRedial).
 	feedRedials  feedRedials
 	appDirectMux *transport.VStreamMux // direct skywire-network app dials (route ID 0); diag only
-	// Shared VStreamMux for visor RPC over transport (VisorRPCPacket,
-	// route ID 0). Used by BOTH the TransportRPCServer's Accept loop
-	// AND by TransportRPCCall's outbound dial. Sharing one mux per
-	// (tm, packet_type) is required because the transport.Manager
-	// only routes incoming VisorRPCPacket frames to a single
-	// registered handler (the mux's HandlePacket) — separate dial-side
-	// muxes wouldn't receive response packets and would hang
-	// indefinitely, which was the cause of every tp-rpc call timing
-	// out before this was fixed.
+	// Visor RPC mux over transport, shared by server and dialer. The transport.Manager routes
+	// VisorRPCPacket to one handler, so a separate dial mux would hang.
 	transportRPCMux *transport.VStreamMux
 
 	// Hypervisor instance (nil if never initialized; may be enabled/disabled at runtime)
@@ -574,32 +473,24 @@ type Visor struct {
 	// STCP PK table for runtime address injection (tp add -t stcp --addr)
 	stcpTable stcp.PKTable
 
-	// cxoSubMgr is the on-demand CXO subscription manager that owns
-	// the network-visualizer / metrics-tab data feeds (SD services,
-	// DMSG-D clients-by-server, TPD aggregates). Constructed in
-	// initCXOSubscriptionManager when the hypervisor is enabled;
-	// nil otherwise. Tabs that source CXO data call AcquireFor on
-	// open and ReleaseFor on close.
+	// cxoSubMgr manages on-demand CXO subscriptions for the visualizer and metrics tabs, which
+	// call AcquireFor and ReleaseFor. It is nil without the hypervisor.
 	cxoSubMgr *CXOSubscriptionManager
 	// routingPinOnce pins FeedTPDRouting on the first route calculation
 	// (see cxoAwareTPD.getAllTransportsBase).
 	routingPinOnce sync.Once
 }
 
-// pingState manages Skywire transport ping connections. Keyed by
-// PingRouteRef (PK + RouteIndex) so multiple parallel routes to the
-// same peer can coexist without overwriting each other — single-route
-// callers use PingRoutePrimary(pk) (RouteIndex=0) and see no change.
+// pingState is a ping connection, keyed by PingRouteRef (PK and RouteIndex) so parallel
+// routes to one peer coexist. PingRoutePrimary(pk) is RouteIndex 0.
 type pingState struct {
 	conns    map[PingRouteRef]ping
 	mu       *sync.Mutex
 	pcktSize int
 }
 
-// geoState caches geolocation data, and the public IP as observed by a
-// connected dmsg server (resolvePublicIPForAR). The dmsg-observed IP is what
-// the Overview prefers: it needs no UDP, so it works where STUN cannot — a
-// browser (js/wasm) visor, or any UDP-blocked network.
+// geoState caches geolocation and the public IP seen by a dmsg server, which works without
+// UDP, unlike STUN. The Overview prefers that IP.
 type geoState struct {
 	data     *GeoData
 	publicIP string
@@ -664,10 +555,8 @@ type allowedPortsState struct {
 type surveyState struct {
 	data visorconfig.Survey
 	mu   *sync.RWMutex
-	// Reward-push verdict: the outcome of the most recent survey PUSH to the reward
-	// system (see reward_push.go). Surfaced in Summary so the hypervisor UI can show
-	// reward eligibility — a rejected push is distinct from "no reward address set".
-	// Guarded by mu.
+	// Outcome of the last survey push to the reward system (reward_push.go), shown in Summary
+	// because a rejected push differs from no reward address. Guarded by mu.
 	pushAttempted bool
 	pushEligible  bool
 	pushReason    string
@@ -705,9 +594,8 @@ func (v *Visor) MasterLogger() *logging.MasterLogger {
 	return v.conf.MasterLogger()
 }
 
-// reload hands a freshly read config to the run that owns v. That run ends v
-// with everything it started, listeners and uptime.db included, before it
-// starts the next visor, so the two never hold the same ports or files.
+// reload hands a new config to the run that owns v, which closes v fully before starting
+// the next visor, so the two never hold the same ports or files.
 func reload(v *Visor) error {
 	if v.opts.LoadConfig == nil || v.opts.reloadConfigs == nil {
 		return errors.New("cannot reload: the visor was started with a config it cannot read again")
@@ -724,23 +612,14 @@ func reload(v *Visor) error {
 	}
 }
 
-// Run is the exported entry point used by pkg/services/visor. parentCtx
-// becomes the parent of the SignalContext run() builds internally —
-// when the multi-service supervisor cancels its ctx, the visor's
-// signal-derived ctx cancels too and the visor unwinds cleanly.
-//
-// The standalone command (cmd/skywire-visor/commands) calls it with
-// context.Background().
+// Run is the entry point for pkg/services/visor and the standalone command. Canceling
+// parentCtx makes the visor unwind cleanly.
 func Run(parentCtx context.Context, conf *visorconfig.V1, opts Options) error {
 	return run(parentCtx, conf, opts)
 }
 
-// preflightSingleInstance refuses to start when another visor is already
-// serving on this visor's configured local RPC address (cli_addr). Without it,
-// a second visor races the first for the transport UDP socket and the
-// hypervisor HTTP port and dies deep in init with an opaque bind error; here we
-// detect it up front and say exactly what is already running. A second visor
-// on the host is configured with its own cli_addr, which this check passes.
+// preflightSingleInstance refuses to start when a visor already serves cli_addr, which
+// would otherwise fail deep in init with an opaque bind error.
 func preflightSingleInstance(conf *visorconfig.V1, log logging.FieldLogger) error {
 	addr := conf.CLIAddr
 	if addr == "" {
@@ -763,22 +642,16 @@ func preflightSingleInstance(conf *visorconfig.V1, log logging.FieldLogger) erro
 		"run `skywire cli visor halt` first, or give this visor its own cli_addr", addr, ov.PubKey)
 }
 
-// run is the implementation for both the standalone cobra entry point
-// and the multi-service supervisor. parentCtx is the parent of the
-// SignalContext built around it. Each Reload ends the running visor and
-// starts the next one here, in the same call.
+// run serves both the cobra command and the supervisor. Each Reload ends the visor and
+// starts the next one in the same call.
 func run(parentCtx context.Context, conf *visorconfig.V1, opts Options) error {
-	// The runtime-log hook JSON-encodes every entry it accepts under a
-	// process-wide mutex, so it captures info and above by default rather than
-	// every level (see logstore.DefaultHookLevel). log_hook_level puts debug
-	// back in the buffer for a debugging session.
+	// The log hook JSON-encodes each entry under a global mutex, so it captures info and above.
+	// log_hook_level restores debug. See logstore.DefaultHookLevel.
 	store, hook := logstore.MakeStoreLevel(runtimeLogMaxEntries, logging.HookLevel(conf.LogHookLevel, logstore.DefaultHookLevel))
 	mLog.AddHook(hook)
 
-	// logBroadcaster fans out logrus entries to gRPC StreamAppLogs
-	// subscribers. Attached to both the package-default mLog and the
-	// config's MasterLogger so PackageLogger entries from anywhere in
-	// the visor end up visible.
+	// logBroadcaster fans log entries out to gRPC StreamAppLogs subscribers. It attaches to both
+	// loggers so every PackageLogger entry is visible.
 	logBroadcaster := logging.NewBroadcaster()
 	mLog.AddHook(logBroadcaster)
 
@@ -794,9 +667,8 @@ func run(parentCtx context.Context, conf *visorconfig.V1, opts Options) error {
 	}
 }
 
-// runUntilReload runs one visor until parentCtx ends, a signal arrives or
-// Reload hands it the next config, which it returns once this visor and
-// everything this call started are shut down.
+// runUntilReload runs one visor until parentCtx ends, a signal or Reload. On Reload it
+// returns the next config after everything it started is shut down.
 func runUntilReload(parentCtx context.Context, conf *visorconfig.V1, opts Options, store logstore.Store, hook logging.Hook, logBroadcaster *logging.Broadcaster) (*visorconfig.V1, error) {
 	runCtx, runCancel := context.WithCancel(parentCtx)
 	defer runCancel()
@@ -842,12 +714,8 @@ func runUntilReload(parentCtx context.Context, conf *visorconfig.V1, opts Option
 		return nil, err
 	}
 
-	// hypervisor.wasm_serve: serve the standalone wasm-visor PWA / testing
-	// harness from this same visor process, so the operator's rebuild-restart
-	// loop re-embeds + re-serves the latest wasm on every restart (no separate
-	// `hv serve` process). Off unless configured. Best-effort — a serve error
-	// is logged, not fatal.
-	// wasmVisor is the visor wasm_serve refreshes its module through, once it is up.
+	// hypervisor.wasm_serve serves the wasm-visor PWA from this process, best-effort.
+	// wasmVisor is the visor it refreshes its module through, once that is up.
 	var wasmVisor atomic.Pointer[Visor]
 	if conf.Hypervisor != nil && conf.Hypervisor.WasmServe != nil && conf.Hypervisor.WasmServe.Addr != "" {
 		ws := conf.Hypervisor.WasmServe
@@ -871,10 +739,7 @@ func runUntilReload(parentCtx context.Context, conf *visorconfig.V1, opts Option
 				BrowseSuffix:     ws.BrowseSuffix,
 				BrowseOriginAddr: ws.BrowseOriginAddr,
 				VOrigin:          ws.VOrigin,
-				// Without this ServeWasm falls back to a standalone package
-				// logger whose output never reaches the visor's log file, so
-				// everything it reports — including the stale-command-module
-				// warning added in #4845 — was invisible in ./local/log.
+				// Without this ServeWasm logs to a standalone logger that never reaches the visor log file.
 				Log: mLog.PackageLogger("wasm-serve"),
 			}); err != nil {
 				mLog.WithError(err).Error("wasm-serve failed")
@@ -882,10 +747,8 @@ func runUntilReload(parentCtx context.Context, conf *visorconfig.V1, opts Option
 		}()
 	}
 
-	// Open the service-self uptime recorder before NewVisor so a panic
-	// during subsystem init still leaves a session row with the
-	// running binary's version. Failure to open is non-fatal — the
-	// visor brings up without it; only the /uptime/* surface is missing.
+	// Open the uptime recorder before NewVisor so an init panic still records the session and
+	// version. Failure is non-fatal and only loses /uptime/*.
 	uptimeRec, uptimeErr := serviceuptime.New(
 		filepath.Join(conf.LocalPath, "uptime.db"),
 		serviceuptime.Config{
@@ -940,9 +803,8 @@ func runUntilReload(parentCtx context.Context, conf *visorconfig.V1, opts Option
 		cancel()
 	}
 	stopVisorFnMx.Unlock()
-	// logBroadcaster + logstore are now installed inside NewVisor (before module
-	// init) so the --verbose stream and `cli visor log` work during startup; no
-	// post-init wiring needed here.
+	// logBroadcaster and logstore are installed inside NewVisor, before module init, so no
+	// wiring is needed here.
 	if opts.LaunchBrowser {
 		if conf.Hypervisor == nil {
 			mLog.Errorln("Hypervisor not started - hypervisor UI unavailable")
@@ -957,13 +819,8 @@ func runUntilReload(parentCtx context.Context, conf *visorconfig.V1, opts Option
 	return nextConf.Load(), nil
 }
 
-// NewVisor constructs new Visor. logBcast (the master-logger Broadcaster hook)
-// and logStore (the in-memory runtime-log ring) are created and attached to the
-// loggers by the caller; both are installed on the Visor BEFORE module init so
-// the RPC log surfaces (--verbose stream + RuntimeLogs/RuntimeLogsSince) work
-// while the visor is still starting up — the RPC binds during module init, so
-// wiring these afterward left a window where a log query hit a nil field and
-// segfaulted the process. Both may be nil (e.g. tests); all readers nil-guard.
+// NewVisor constructs a Visor. logBcast and logStore are installed before module init,
+// because RPC binds during init and log queries would hit nil. Both may be nil.
 func NewVisor(ctx context.Context, conf *visorconfig.V1, opts Options, logBcast *logging.Broadcaster, logStore logstore.Store) (*Visor, bool) {
 	if opts.ForceColor {
 		setForceColor(conf)
@@ -1020,9 +877,8 @@ func NewVisor(ctx context.Context, conf *visorconfig.V1, opts Options, logBcast 
 		dmsgLatency: dmsgLatencyState{
 			servers: make(map[cipher.PubKey]time.Duration),
 		},
-		// Always present so any servicedisc client built during init can be
-		// handed it, whatever order the modules run in; it stays inert until
-		// initSDRegCXO attaches a publisher.
+		// Always present so any servicedisc client built during init can take it. It stays inert
+		// until initSDRegCXO attaches a publisher.
 		sdEntryMirror: newSDEntryMirror(),
 	}
 	v.ptyWhitelist = newPtyWhitelist(conf, v.peerWhitelist)
@@ -1032,22 +888,8 @@ func NewVisor(ctx context.Context, conf *visorconfig.V1, opts Options, logBcast 
 	v.isAutoconnectHealthy.init()
 	v.isTransportabilityHealthy.init()
 
-	// An absent log_level means "unconfigured", so fall back to the SAME
-	// default config generation uses — skyenv.LogLevel ("info"), documented
-	// there as "the default log level of the visor". This used to fall back to
-	// "debug", so any config that reached the visor without the field ran at
-	// debug forever while every other layer said the default was info.
-	//
-	// It bites hardest in the browser: measured on the wasm desk, the visor
-	// emitted 11.6 log lines/sec of which 75% were DEBUG — string formatting
-	// and allocation nobody reads, on a single-threaded runtime where the Go
-	// heap's peak is never returned to the host. The wasm config writer
-	// (pkg/skywireconfig/genvisor/marshal_js.go) writes LogLevel verbatim with
-	// no default of its own, which is one way to arrive here empty.
-	//
-	// The --loglvl flag (opts.LogLevel, validated in run) wins over the
-	// config but is never stored in it: a later Flush would write it to disk,
-	// and the config would keep it after the flag was gone.
+	// An absent log_level uses skyenv.LogLevel, not debug. --loglvl wins over the config but is
+	// never stored in it, or a later Flush would keep it after the flag was gone.
 	logLevel := conf.LogLevel
 	if opts.LogLevel != "" {
 		logLevel = opts.LogLevel
@@ -1062,21 +904,14 @@ func NewVisor(ctx context.Context, conf *visorconfig.V1, opts Options, logBcast 
 	}
 
 	v.ctx = ctx
-	// Install the log broadcaster AND logstore BEFORE the modules init below
-	// (the gRPC/RPC "cli" module among them) so log queries that arrive during
-	// startup — a `cli ... --verbose` stream, or `cli visor log[ --follow]`
-	// hitting RuntimeLogs/RuntimeLogsSince — find these wired instead of racing
-	// the post-NewVisor setters and either getting "log broadcaster not
-	// available" or segfaulting on a nil logstore. The hooks were attached to
-	// the loggers by the caller, so entries are already being captured.
+	// Install the log broadcaster and logstore before module init, or log queries that arrive
+	// during startup get an error or segfault on a nil logstore.
 	v.forwardAccess = accesslog.New(v.conf.MasterLogger().PackageLogger(accesslog.Module))
 	v.logBcast = logBcast
 	v.logstore = logStore
 	v.services = NewServiceRegistry()
 	v.services.SetSelfDialFallback(v.selfDialForwarded)
-	// Constructed eagerly rather than as an init module: the hub has no
-	// dependencies and locks internally, and building it here removes any
-	// window where an app publishing early finds a nil hub.
+	// Built here rather than as an init module, so an app publishing early never finds a nil hub.
 	v.notifyHub = NewNotifyHub(v.conf.MasterLogger().PackageLogger("visor:notify"))
 	v.startedAt = time.Now()
 	v.startupComplete = make(chan struct{})
@@ -1096,28 +931,21 @@ func NewVisor(ctx context.Context, conf *visorconfig.V1, opts Options, logBcast 
 	v.runtimeErrors = make(chan error)
 	ctx = context.WithValue(ctx, runtimeErrsKey, v.runtimeErrors)
 	if opts.DmsgServer != "" {
-		// dmsg.Client.serve() reads ctx.Value("dmsgServer") (string key)
-		// to pin discovery to a single server PK. Match that key exactly
-		// — a private struct type here would silently disable pinning.
+		// dmsg.Client.serve() reads the string key "dmsgServer" to pin discovery to one server. A
+		// private struct key would silently disable pinning.
 		ctx = context.WithValue(ctx, "dmsgServer", opts.DmsgServer) //nolint:staticcheck // SA1029: matches dmsg.Client's existing string key
 		if opts.DmsgServerAddr != "" {
-			// --dmsg-server pk@host:port form. dmsg.Client.serve() reads
-			// "dmsgServerAddr" alongside "dmsgServer" and skips discovery
-			// when both are set, dialing host:port directly.
+			// For --dmsg-server pk@host:port, serve() also reads "dmsgServerAddr" and dials
+			// it directly, skipping discovery.
 			ctx = context.WithValue(ctx, "dmsgServerAddr", opts.DmsgServerAddr) //nolint:staticcheck // SA1029: matches dmsg.Client's existing string key
 		}
 	}
-	// Wrap the fully value-decorated ctx in a cancelable child stored on
-	// the visor, so Suspend can cancel every network module's context
-	// without touching the process-level signal ctx. Resume rebuilds it.
+	// A cancelable child ctx lets Suspend cancel all network modules without touching the
+	// signal ctx. Resume rebuilds it.
 	v.networkCtx, v.networkCancel = context.WithCancel(ctx)
 	ctx = v.networkCtx
-	// Publish this visor to the apps that will run inside its process, BEFORE
-	// module init starts them: the launcher autostarts internal apps during
-	// init, and one that looked for the in-process API a moment too early
-	// would fall back to dialing cli_addr for the rest of its life. Individual
-	// API methods nil-guard the subsystems they read, so being reachable
-	// before those exist answers "not ready" rather than crashing.
+	// Register before module init, or an autostarted internal app would miss it and dial
+	// cli_addr for good. API methods nil-guard subsystems that do not exist yet.
 	visorapi.RegisterLocalAPI(v)
 	v.pushCloseStack("visor.local_api", func() error { visorapi.UnregisterLocalAPI(v); return nil })
 	mods := registerModules(v.MasterLogger())
@@ -1138,10 +966,8 @@ func NewVisor(ctx context.Context, conf *visorconfig.V1, opts Options, logBcast 
 		default:
 			log.WithError(err).Error("Module init failed; shutting down.")
 		}
-		// Always run the close stack so handlers registered before the
-		// failure (dmsg client Serve goroutine, listeners, etc.) get a
-		// chance to exit cleanly — otherwise partial init leaks them
-		// until the process dies.
+		// Run the close stack even on failure, or goroutines and listeners started by the partial
+		// init leak until the process dies.
 		if cerr := v.Close(); cerr != nil {
 			log.WithError(cerr).Error("Visor closed with error.")
 		}
@@ -1181,21 +1007,8 @@ func (v *Visor) processRuntimeErrs() bool {
 	}
 }
 
-// isStunReady reports whether there is a STUN verdict to READ — the channel
-// being closed AND a client behind it.
-//
-// The channel alone is not enough, and the one caller dereferences
-// v.stun.client the moment this returns true. A browser visor closes
-// stun.ready without ever probing (STUN is UDP, initStunClient returns early
-// under GOOS=js) precisely so nothing waits forever on a verdict that is not
-// coming — which left the channel closed and the client nil, and crashed the
-// hypervisor's tpviz refresh loop on every pass:
-//
-//	panic: runtime error: invalid memory address or nil pointer dereference
-//	  pkg/visor.(*Visor).Overview  api_visor.go:50
-//	  pkg/tpviz.(*Server).refreshVisorData
-//
-// "Ready" has to mean readable, or the signal is a trap for its own consumer.
+// isStunReady reports whether a STUN verdict can be read, meaning the channel is closed AND
+// a client exists. A browser visor closes it with a nil client.
 func (v *Visor) isStunReady() bool {
 	select {
 	case <-v.stun.ready:
@@ -1260,11 +1073,7 @@ func (v *Visor) Close() error {
 	if v == nil {
 		return nil
 	}
-	// todo: with timout: wait for the module to initialize,
-	// then try to stop it
-	// don't need waitgroups this way because modules are concurrent anyway
-	// start what you need in a module's goroutine?
-	//
+	// TODO wait with a timeout for each module to initialize, then try to stop it.
 
 	log := v.MasterLogger().PackageLogger("visor:shutdown")
 	log.Info("Begin shutdown.")
@@ -1286,14 +1095,8 @@ func (v *Visor) Close() error {
 		}
 	}
 
-	// Snapshot the close stack under initLock before iterating. Suspend/Resume
-	// mutate v.closeStack concurrently (Suspend replaces it with the kept set,
-	// Resume's re-init appends closers via pushCloseStack), so reading
-	// v.closeStack[i] against a recomputed len(v.closeStack) races and panics
-	// "index out of range" when the slice shrinks mid-loop (e.g. a shutdown
-	// signal arriving during a Suspend). Copy under the lock, then run the
-	// copied closers unlocked — their fns take time / may take the lock. Same
-	// snapshot pattern Suspend itself uses.
+	// Copy the close stack under initLock, because Suspend and Resume change it concurrently
+	// and indexing it would panic. Run the closers unlocked.
 	v.initLock.RLock()
 	closeStack := append([]closer(nil), v.closeStack...)
 	v.initLock.RUnlock()
@@ -1346,17 +1149,13 @@ func (v *Visor) SetLogstore(store logstore.Store) {
 	v.logstore = store
 }
 
-// SetLogBroadcaster wires the visor with the master logger's
-// Broadcaster hook. Stored on the Visor so the gRPC adapter can
-// forward Subscribe calls through to it.
+// SetLogBroadcaster stores the log Broadcaster so the gRPC adapter can subscribe to it.
 func (v *Visor) SetLogBroadcaster(b *logging.Broadcaster) {
 	v.logBcast = b
 }
 
-// SubscribeLogs subscribes to log entries matching the filter.
-// Wraps the broadcaster so callers don't need a direct handle.
-// Returns nil channel + nil cancel when the broadcaster is not
-// installed (e.g. tests).
+// SubscribeLogs subscribes to entries matching the filter. It returns nil channel and
+// cancel when no broadcaster is installed.
 func (v *Visor) SubscribeLogs(f logging.Filter, capacity int) (<-chan *logging.Entry, func() uint64) {
 	if v.logBcast == nil {
 		return nil, func() uint64 { return 0 }
@@ -1364,10 +1163,8 @@ func (v *Visor) SubscribeLogs(f logging.Filter, capacity int) (<-chan *logging.E
 	return v.logBcast.Subscribe(f, capacity)
 }
 
-// RecentAppEvents returns the recent app-scoped route/transport events and log
-// lines captured for appName by the log broadcaster's per-app ring, filtered to
-// entries at least as severe as minLevel. Both slices are oldest-first. Returns
-// empty slices (not an error) when nothing has been captured.
+// RecentAppEvents returns appName's recent events and log lines at minLevel or more severe,
+// oldest first. Empty slices, not an error, when none.
 func (v *Visor) RecentAppEvents(appName string, minLevel logging.Level) (events, logs []logging.Record) {
 	if v.logBcast == nil {
 		return nil, nil
@@ -1375,9 +1172,8 @@ func (v *Visor) RecentAppEvents(appName string, minLevel logging.Level) (events,
 	return v.logBcast.RecentByApp(appName, minLevel)
 }
 
-// RecentAppLogMerged returns the recent events+logs for appName merged into one
-// time-ordered slice (oldest first), filtered to entries at least as severe as
-// minLevel. This is the "reading the log" view `cli proxy log` prints.
+// RecentAppLogMerged returns appName's events and logs in one time-ordered slice (oldest
+// first), filtered by minLevel. `cli proxy log` prints it.
 func (v *Visor) RecentAppLogMerged(appName string, minLevel logging.Level) []logging.Record {
 	if v.logBcast == nil {
 		return nil
@@ -1385,20 +1181,8 @@ func (v *Visor) RecentAppLogMerged(appName string, minLevel logging.Level) []log
 	return v.logBcast.RecentMerged(appName, minLevel)
 }
 
-// SubscribeGroupMessages registers a live subscriber on the visor's
-// group inbox. Every message delivered to the inbox from this point
-// forward is fanned out to the returned channel (bounded; bursts past
-// capacity are dropped and counted via the cancel-returned uint64).
-//
-// Powers the gRPC StreamGroupMessages handler — the long-lived
-// streaming replacement for the net/rpc GroupPoll loop. Backlog
-// (messages already buffered in the ring at subscribe time) is NOT
-// replayed by this method; callers that want that should call
-// SnapshotGroupMessagesAfter alongside Subscribe (the streaming
-// handler does exactly that to replay missed events on reconnect).
-//
-// Returns nil channel + a no-op cancel when grouping is disabled on
-// this visor (e.g. early init or tests).
+// SubscribeGroupMessages streams new group messages, without backlog, dropping and counting
+// overflow. It returns nil and a no-op cancel when grouping is off.
 func (v *Visor) SubscribeGroupMessages(capacity int) (<-chan visorapi.GroupMessage, func() uint64) {
 	v.initLock.RLock()
 	inbox := v.grouping.inbox
@@ -1413,22 +1197,8 @@ func (v *Visor) SubscribeGroupMessages(capacity int) (<-chan visorapi.GroupMessa
 	}
 }
 
-// SnapshotGroupMessagesAfter returns the ring-buffered group inbox
-// snapshot of messages with TS > since. Used by the gRPC streaming
-// handler to replay events that landed during a client's reconnect
-// window — the CLI tracks the last-seen timestamp and the server
-// drains anything newer from the buffer before entering the live
-// dispatch loop. Returns nil when grouping is disabled.
-//
-// Filter contract: strict greater-than (TS > since). The streaming
-// handler's lastSentNs dedup assumes this — a >= filter would
-// quietly reintroduce duplicate cursor-message delivery. Do not
-// relax to >= without auditing every caller.
-//
-// Buffer size bounds the replay depth; see groupInboxCap. A client
-// that's been disconnected longer than the buffer turnover will see
-// only the most recent groupInboxCap messages, not the full gap.
-// Same limitation as PairPoll/snapshotAfter.
+// SnapshotGroupMessagesAfter returns buffered messages with TS > since, at most
+// groupInboxCap. It must stay strictly greater-than, or dedup redelivers the cursor message.
 func (v *Visor) SnapshotGroupMessagesAfter(since time.Time) []visorapi.GroupMessage {
 	v.initLock.RLock()
 	inbox := v.grouping.inbox
@@ -1439,23 +1209,8 @@ func (v *Visor) SnapshotGroupMessagesAfter(since time.Time) []visorapi.GroupMess
 	return inbox.snapshotAfter(since)
 }
 
-// SnapshotGroupHistoryAfter returns persisted group messages with
-// TS > since from the durable history sink (if configured). Powers
-// the gRPC streaming handler's history-fallback path: when a
-// subscriber's reconnect gap is longer than the in-memory inbox
-// ring (groupInboxCap = 256 messages) can cover, the handler falls
-// through to this method to backfill from bbolt. The two sources
-// are merged + dedup'd at the handler layer.
-//
-// Returns nil + nil error when no history sink is configured
-// (operator hasn't set GroupHistoryDB), an unknown group, or no
-// messages newer than `since`. nil-vs-empty is not distinguished;
-// callers treat both as "no history backfill available, stick with
-// inbox-only".
-//
-// Filter contract matches SnapshotGroupMessagesAfter: strict
-// greater-than (TS > since). The handler's lastSentNs dedup
-// depends on it.
+// SnapshotGroupHistoryAfter returns persisted messages with TS > since (strictly, for dedup)
+// to backfill gaps beyond the inbox ring. Nil means no history is available.
 func (v *Visor) SnapshotGroupHistoryAfter(groupID string, since time.Time) []visorapi.GroupMessage {
 	v.initLock.RLock()
 	hist := v.grouping.history
@@ -1483,16 +1238,8 @@ func (v *Visor) LocalPK() cipher.PubKey {
 	return v.conf.PK
 }
 
-// FetchAllTransportEntries pulls every transport from the configured TPD
-// client AND merges in the local transport manager's view. The TPD bulk
-// endpoint can lag behind reality (its cache is async-refreshed), so a
-// transport this visor has actively negotiated may not be present yet.
-// The local transport manager is authoritative for "what this visor can
-// actually dial right now"; merging avoids missed 1-hop routes in calc
-// responses while the BFS depth limit + streaming output bound memory.
-//
-// Dedup is by transport ID — TPD's view is preferred when it has a
-// matching entry (it carries label/QoS metadata the local view lacks).
+// FetchAllTransportEntries merges TPD's transports with the local ones, which TPD may lag.
+// Dedup is by transport ID, preferring TPD's entry for its label and QoS data.
 func (v *Visor) FetchAllTransportEntries(ctx context.Context) ([]*transport.Entry, error) {
 	tpD := v.tpDiscClient()
 	if tpD == nil {
@@ -1537,16 +1284,8 @@ func storeLog(conf *visorconfig.V1, logJSON bool) {
 		mLog.WithError(err).Warn("Failed to create log directory")
 	}
 
-	// Capture unhandled panics / fatal runtime errors to disk. The Go runtime
-	// writes these straight to stderr (the terminal) and NOT through logrus, so a
-	// crash otherwise leaves nothing in skywire.log — worst of all a panic on a
-	// background goroutine, which a top-level recover() can neither catch nor even
-	// stack-trace correctly (by the time a deferred recover runs the stack has
-	// unwound). SetCrashOutput (Go 1.23+) mirrors the FULL original traceback of
-	// any unrecovered panic/fatal error to skywire-crash.log, in ADDITION to
-	// stderr — so the terminal still shows it live and it survives the run for
-	// postmortem. A crash left there by a previous run is surfaced in skywire.log
-	// on the next boot so it isn't missed.
+	// Mirror unrecovered panics to skywire-crash.log as well as stderr. They bypass logrus, and
+	// recover cannot catch background goroutines. The next boot reports the file.
 	crashPath := logPath + "/skywire-crash.log"
 	if prev, err := os.Stat(crashPath); err == nil && prev.Size() > 0 {
 		mLog.PackageLogger("visor").Warnf(
@@ -1585,20 +1324,8 @@ func storeLog(conf *visorconfig.V1, logJSON bool) {
 	}
 }
 
-// addJSONLogHook mirrors every log entry to <local_path>/log/skywire.jsonl as
-// one JSON object per line, IN ADDITION to the human-readable skywire.log.
-//
-// The text log is the right thing to read; it is the wrong thing to query.
-// Answering "what did wasm-serve report during this boot" means grepping a
-// format that was never meant to be parsed, and the fields the logger was given —
-// module, error, and whatever WithField carried — are flattened into the
-// message on the way out. The JSON lines keep them, so the same question is
-// `jq 'select(.module=="wasm-serve")' skywire.jsonl` with no regex at all.
-//
-// Opt-in (--log-json) because it doubles the write volume. Prefer `cli visor
-// state` for anything that is CURRENT state; this is for transient events —
-// boot ordering, a crash sequence, what happened before a restart — which a
-// snapshot cannot express.
+// addJSONLogHook also writes each log entry to <local_path>/log/skywire.jsonl, keeping the
+// fields so they can be queried. Opt-in (--log-json) as it doubles writes.
 func addJSONLogHook(conf *visorconfig.V1) {
 	path := conf.LocalPath + "/log/skywire.jsonl"
 	hook := newJSONLogHook(path)
@@ -1645,11 +1372,8 @@ func setForceColor(conf *visorconfig.V1) {
 
 // HealthStatsProvider implementation for logserver
 
-// GetTransportTypeCounts returns a count of live transports keyed by their
-// actual network type (excluding "user" labeled). The key set is derived from
-// the transports present rather than a hardcoded subset, so every current and
-// future transport type (stcpr, sudph, stcp, dmsg, squicr, swsr, swtr, webrtc,
-// …) is represented.
+// GetTransportTypeCounts counts live transports by actual network type, excluding "user"
+// labeled ones. Keys come from the transports present.
 func (v *Visor) GetTransportTypeCounts() map[string]int {
 	if v.tpM == nil {
 		return nil
@@ -1664,9 +1388,8 @@ func (v *Visor) GetTransportTypeCounts() map[string]int {
 	return counts
 }
 
-// GetTransportCounts returns the count of STCPR and SUDPH transports (excluding
-// "user" labeled). Retained for backward compatibility; GetTransportTypeCounts
-// reports every live transport type.
+// GetTransportCounts returns STCPR and SUDPH counts, excluding "user" labeled ones. It is
+// kept for backward compatibility with GetTransportTypeCounts.
 func (v *Visor) GetTransportCounts() (stcpr, sudph int) {
 	counts := v.GetTransportTypeCounts()
 	return counts[string(tptypes.STCPR)], counts[string(tptypes.SUDPH)]
@@ -1699,13 +1422,8 @@ func (v *Visor) GetNetworkTypes() []string {
 	return types
 }
 
-// newTextLogHook builds the file hook for the human-readable log at path.
-//
-// One writer, deliberately. This once had a lumberjack.Logger per level, all
-// over this same file. Rotation is per writer, so whichever level first
-// crossed MaxSize renamed the file while the others kept writing to the
-// renamed, then reaped, inode, and the INFO, WARN and ERROR lines were lost.
-// One writer keeps every level on a single rotating file.
+// newTextLogHook builds the text log file hook with ONE writer for all levels. A writer per
+// level rotates separately, and lines of other levels are lost.
 func newTextLogHook(path string) logging.Hook {
 	return logging.NewFormatterHook(&lumberjack.Logger{
 		Filename:   path,

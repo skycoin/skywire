@@ -9,11 +9,8 @@ import (
 	"github.com/skycoin/skywire/pkg/flightrec"
 )
 
-// startFlightRecorder starts the execution trace flight recorder
-// (pkg/flightrec) when the config turns it on. It is off by default
-// because it allocates heavily, and `skywire cli config set
-// flight_recorder=true` starts it on a running visor. Not in a browser
-// tab, where the visor shares one thread with everything else on the page.
+// startFlightRecorder starts the trace flight recorder if configured. It is off by default
+// because it allocates heavily, and it does not run in a browser tab.
 func (v *Visor) startFlightRecorder() {
 	if v.conf == nil || !v.conf.FlightRecorder {
 		return

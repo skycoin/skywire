@@ -1,7 +1,6 @@
 // Package visor pkg/visor/api_browse.go c3-vis-core
-// virtual browser (the native analog of the wasm-visor's skywireVisor.fetchDmsg
-// / fetchClearnet). The same browse.js engine runs in the native hypervisor UI;
-// instead of the wasm JS hooks it calls these over /api/browse/*.
+// Native browser fetch API served at /api/browse/*, the counterpart of the wasm visor's
+// fetchDmsg and fetchClearnet.
 package visor
 
 import (
@@ -38,23 +37,18 @@ const browseMaxBody = 16 << 20 // 16 MiB
 // BrowseClearnetRequest.Proxy.
 const browseProxyDialTimeout = 10 * time.Second
 
-// BrowseFetchRequest fetches a dmsg/skynet site for the HV-UI browser. Host is
-// the resolving-proxy form (NOT dmsg://): a bare PK, "<pk>:<port>", "<pk>.dmsg",
-// a friendly alias like "home.dmsg"/"tpd.dmsg", or "name.skynet" — resolved the
-// same way the visor's resolving SOCKS5 proxy resolves http://name.dmsg.
+// BrowseFetchRequest fetches a dmsg or skynet site. Host is the resolving proxy form (not
+// dmsg://), such as a PK, "<pk>.dmsg", "home.dmsg" or "name.skynet".
 type BrowseFetchRequest struct {
 	Host   string `json:"host"`
 	Port   uint16 `json:"port"`
 	Method string `json:"method"`
 	Path   string `json:"path"`
 	Body   []byte `json:"body,omitempty"`
-	// Header is the request headers to send, on either the skynet or the dmsg
-	// leg. A form POST to a mesh-hosted site needs its Content-Type just as a
-	// clearnet one does.
+	// Header is the request headers to send on either leg, as a form POST needs its
+	// Content-Type.
 	Header map[string]string `json:"header,omitempty"`
-	// Scheme: "" / "auto" (skynet route first, dmsg-HTTP fallback), "skynet", or
-	// "dmsg". A visor serves port 80 over BOTH a skynet mirror and dmsg (see
-	// goServeSkynetMirror), so "auto" reaches the same content either way.
+	// Scheme is "" or "auto" (skynet first, then dmsg-HTTP), "skynet" or "dmsg".
 	Scheme string `json:"scheme,omitempty"`
 }
 
@@ -69,9 +63,8 @@ func browseStripHost(host string) string {
 	return host
 }
 
-// browseAliases returns the full resolver alias map (deployment services, setup
-// nodes, dmsg servers) plus this visor's own "self" alias — the same set the
-// embedded dmsgweb resolving proxy resolves names against.
+// browseAliases returns the resolver alias map plus "self", the same names the dmsgweb proxy
+// resolves.
 func (v *Visor) browseAliases() map[string]cipher.PubKey {
 	aliases, _ := resolverAliasesAndDmsgServers(v)
 	for label, lpk := range resolverAliasMap("", v.conf.PK) {
@@ -87,12 +80,8 @@ func (v *Visor) browseNames() skynetweb.ResolverNames {
 	return skynetweb.ResolverNames{Aliases: v.browseAliases(), Lookup: v.contactNameLookup}
 }
 
-// browseHomePage renders the resolver's synthetic "home" alias directory if host
-// is the reserved home label (home.dmsg / home.skynet), else returns nil. The
-// home page is generated in-process and reachable ONLY through the resolver — it
-// is NOT a real endpoint, so resolve+fetch would reach nothing. This mirrors the
-// SOCKS5 resolving proxy's isHomeHost → serveHomeInProcess path (dmsgweb.runtime)
-// so the native browser's home.dmsg matches `curl -x socks5h://… http://home.dmsg/`.
+// browseHomePage renders the synthetic home.dmsg or home.skynet directory, else nil. It is
+// not a real endpoint, so it cannot be fetched.
 func (v *Visor) browseHomePage(host string) *visorapi.SkynetHTTPResponse {
 	host = browseStripHost(host)
 	for _, suffix := range []string{".dmsg", ".skynet"} {
@@ -109,15 +98,8 @@ func (v *Visor) browseHomePage(host string) *visorapi.SkynetHTTPResponse {
 	return nil
 }
 
-// resolveBrowseHost turns a resolving-proxy host into a (PK, port). Accepts a
-// bare hex PK (optionally :port), "<pk>.dmsg", or an "alias.dmsg"/"alias.skynet"
-// resolved via the same alias map the dmsgweb/skynetweb resolving proxy uses.
-// The reserved "home" label is handled earlier by browseHomePage (synthetic
-// directory), not here.
-// resolveBrowseHost resolves a browse/coin host to (pk, port, vhost). vhost is
-// the readable name in a "<name>.<pk>.dmsg" form (e.g. "node.skycoin.com"),
-// empty for a bare pk — callers that HTTP-over-dmsg to a vhost-routing backend
-// (Caddy/nginx) MUST send it as the Host header, or the backend can't route.
+// resolveBrowseHost maps a proxy host to (pk, port, vhost). Send a non-empty vhost as the
+// Host header, or a vhost-routing backend cannot route.
 func (v *Visor) resolveBrowseHost(host string, reqPort uint16) (cipher.PubKey, uint16, string, error) {
 	host = browseStripHost(host)
 	if host == "" {
@@ -127,11 +109,7 @@ func (v *Visor) resolveBrowseHost(host string, reqPort uint16) (cipher.PubKey, u
 	if reqPort != 0 {
 		port = reqPort
 	}
-	// Split off an optional :port up front (a hex PK never contains a colon; a
-	// .dmsg/.skynet host may carry a non-80 port like :6420). The suffix match
-	// below MUST be on the port-stripped host — otherwise "<host>.dmsg:6420"
-	// never matches ".dmsg" and falls through to "cannot resolve" (which broke
-	// the coin node's readable "node.skycoin.com.<pk>.dmsg:6420" form).
+	// Split off the port first, or the .dmsg and .skynet suffix match fails on "host.dmsg:6420".
 	hp := host
 	if i := strings.LastIndexByte(host, ':'); i > 0 {
 		// ParseUint with bitSize 16 bounds the value to a valid port, so the
@@ -191,9 +169,7 @@ func (v *Visor) BrowseFetch(req BrowseFetchRequest) (*visorapi.SkynetHTTPRespons
 		scheme = "auto"
 	}
 
-	// Self-fetch (home.dmsg and friends) has no skynet route to itself — a
-	// DialRoutes to our own PK blocks for the whole timeout. The self landing
-	// page is served on the dmsg:80 peer interface, so go straight to dmsg.
+	// There is no skynet route to our own PK (the dial would time out), so use dmsg.
 	if pk == v.conf.PK && (scheme == "auto" || scheme == "skynet") {
 		scheme = "dmsg"
 	}
@@ -240,44 +216,28 @@ func (v *Visor) dmsgHTTPFetch(pk cipher.PubKey, port uint16, method, path string
 // BrowseClearnetRequest fetches a CLEARNET url through a skysocks exit over a
 // skywire route (IP-anonymous; the exit does the egress).
 type BrowseClearnetRequest struct {
-	// ExitPK names a skysocks exit to route the fetch through; zero means the
-	// visor's default exit (the skysocks-client's server). Ignored when Proxy
-	// is set.
+	// ExitPK is the skysocks exit, zero for the visor's default. It is ignored when Proxy is
+	// set.
 	ExitPK cipher.PubKey `json:"exit_pk"`
-	// Proxy is "[scheme://]host:port" of a proxy THIS visor dials for the
-	// fetch — socks5 (default scheme), socks5h, http or https. It is the one
-	// proxy setting a browser has (#4484 stage 6): "vnet:1080" and
-	// "localhost:1080" name the visor's own loopback (its skysocks-client),
-	// anything else a proxy the visor can reach.
+	// Proxy is "[scheme://]host:port" (socks5 default, socks5h, http, https) dialed by this
+	// visor. "vnet" and "localhost" mean its own loopback (#4484).
 	Proxy  string `json:"proxy,omitempty"`
 	Method string `json:"method"`
 	URL    string `json:"url"`
 	Body   []byte `json:"body,omitempty"`
-	// Header is the request headers to send. A POST that cannot declare its
-	// Content-Type is a form the origin rejects, so the real-origin browser
-	// needs these; before it, every fetch here was a bare GET.
+	// Header is the request headers to send. A POST needs its Content-Type or the origin rejects
+	// it.
 	Header map[string]string `json:"header,omitempty"`
 }
 
-// BrowseClearnet originates a route group to the skysocks server, runs SOCKS5
-// over a yamux stream, and performs the HTTP(S) request — TLS terminates here
-// (system cert pool), so the exit only relays ciphertext for https.
+// BrowseClearnet does the HTTP(S) request through a skysocks exit. TLS ends here, so for
+// https the exit only relays ciphertext.
 func (v *Visor) BrowseClearnet(req BrowseClearnetRequest) (*visorapi.SkynetHTTPResponse, error) {
 	if strings.TrimSpace(req.Proxy) != "" {
 		return v.proxyClearnetFetch(req)
 	}
-	// Self-PK exit = "fall through to clearnet directly": the local visor does the
-	// egress itself (a plain http.Get over the host's default route), NOT a skysocks
-	// route to its own PK (which would hang dialing itself, like the home.dmsg
-	// self-route). This is the opt-in non-anonymous path — the user set the browse
-	// upstream proxy to the local visor's own PK. The visor fetches and the caller
-	// inlines, so unlike a browser-direct iframe load it isn't blocked by the target
-	// site's X-Frame-Options/frame-ancestors.
-	// No exit named: use the one the visor already routes its own proxy traffic
-	// through, the skysocks-client's --srv. That is what the wasm visor's
-	// fetchClearnet does with an empty exit, and what the browse-API caller
-	// (netscrape on the native desk) means by "auto". Routing to the zero key
-	// failed with "empty remote public key", so the choice is this or an error.
+	// Our own PK as exit means direct, non-anonymous egress, since a route to ourselves hangs.
+	// No exit means the skysocks-client's --srv.
 	if req.ExitPK.Null() {
 		pk, ok := v.browseDefaultExit()
 		if !ok {
@@ -375,9 +335,8 @@ type yamuxStreamDialer struct{ sess *yamux.Session }
 
 func (d yamuxStreamDialer) Dial(_, _ string) (net.Conn, error) { return d.sess.Open() }
 
-// tunnelConn ties extra closers (the yamux session + the underlying route conn)
-// to the lifetime of a tunneled stream, so closing the carried connection tears
-// the whole skysocks tunnel down instead of leaking the route group.
+// tunnelConn closes the yamux session and route conn with the stream, so the route group
+// does not leak.
 type tunnelConn struct {
 	net.Conn
 	closers []io.Closer
@@ -391,15 +350,8 @@ func (c *tunnelConn) Close() error {
 	return err
 }
 
-// skysocksDialFunc returns a raw dialer (electrum.DialFunc-shaped) that carries
-// each connection through the given exit visor's skysocks-server: a skywire
-// route to exitPK:skysocks, a yamux client over it, and a SOCKS5 CONNECT to the
-// target host. This is the native equivalent of the wasm visor's in-tab
-// skysocks-lite BTC egress — it lets the native BTC gateway reach a clearnet
-// electrum server through ANOTHER visor for IP privacy, instead of egressing
-// itself. The returned conn owns the yamux session + route conn (both closed on
-// Close), and the electrum backend keeps ONE conn per server, so this is a
-// single tunnel per (exit, electrum-server), reused across chain queries.
+// skysocksDialFunc dials through exitPK's skysocks server, so a clearnet electrum server
+// does not see our IP. Closing the conn closes the tunnel.
 func (v *Visor) skysocksDialFunc(exitPK cipher.PubKey) func(network, addr string) (net.Conn, error) {
 	return func(network, addr string) (net.Conn, error) {
 		if v.router == nil {
@@ -432,9 +384,7 @@ func (v *Visor) skysocksDialFunc(exitPK cipher.PubKey) func(network, addr string
 	}
 }
 
-// browseDefaultExit is the exit a clearnet browse uses when the caller names
-// none: the skysocks server the visor's own skysocks-client is configured
-// against. False when there is no such app or it has no --srv.
+// browseDefaultExit is the skysocks-client's --srv exit, false if there is none.
 func (v *Visor) browseDefaultExit() (cipher.PubKey, bool) {
 	if v.conf == nil || v.conf.Launcher == nil {
 		return cipher.PubKey{}, false
@@ -450,10 +400,8 @@ func (v *Visor) browseDefaultExit() (cipher.PubKey, bool) {
 	return pk, true
 }
 
-// parseBrowseProxy turns "[scheme://]host:port" into a URL the fetch dials
-// through. No scheme means socks5; "vnet" and the loopback names resolve to
-// 127.0.0.1 — the visor's own virtual or real loopback, where its
-// skysocks-client listens.
+// parseBrowseProxy turns "[scheme://]host:port" into a URL. The default is socks5, and
+// "vnet" and loopback names map to 127.0.0.1.
 func parseBrowseProxy(s string) (*url.URL, error) {
 	s = strings.TrimSpace(s)
 	if s == "" {
@@ -481,11 +429,8 @@ func parseBrowseProxy(s string) (*url.URL, error) {
 	return u, nil
 }
 
-// proxyClearnetFetch fetches req.URL through the proxy req.Proxy names, dialed
-// by this visor.
-// browseProxyDialer reaches the chosen proxy through vnet, so in a browser tab
-// 127.0.0.1:<port> is the tab's own skysocks-client; natively it is
-// net.DialTimeout.
+// browseProxyDialer reaches the proxy through vnet, so in a browser 127.0.0.1 is the tab's
+// own skysocks-client. Natively it is net.DialTimeout.
 type browseProxyDialer struct{}
 
 func (browseProxyDialer) Dial(network, addr string) (net.Conn, error) {
@@ -502,9 +447,8 @@ func (v *Visor) proxyClearnetFetch(req BrowseClearnetRequest) (*visorapi.SkynetH
 	return readBrowseResp(resp)
 }
 
-// proxyClearnetDo sends req through req.Proxy and returns the response with
-// its body unread. timeout bounds the whole exchange, body included; zero
-// leaves that to ctx (a stream the reader may take long over).
+// proxyClearnetDo sends req through req.Proxy, leaving the body unread. timeout covers the
+// body, and zero leaves the limit to ctx.
 func (v *Visor) proxyClearnetDo(ctx context.Context, req BrowseClearnetRequest, timeout time.Duration) (*http.Response, error) {
 	pu, err := parseBrowseProxy(req.Proxy)
 	if err != nil {
@@ -550,9 +494,7 @@ func (v *Visor) proxyClearnetDo(ctx context.Context, req BrowseClearnetRequest, 
 	}
 	applyBrowseHeaders(httpReq, req.Header)
 	applyPageCookies(httpReq, browseJar())
-	// The client follows redirects itself, so a Set-Cookie on a redirect (a
-	// login's 302 is the usual place) would reach the jar but never the page.
-	// Carry each hop's onto the final response.
+	// Redirects are followed here, so carry each hop's Set-Cookie to the final response.
 	var hopCookies []string
 	client := &http.Client{Transport: tr, Jar: browseJar(), Timeout: timeout,
 		CheckRedirect: func(next *http.Request, via []*http.Request) error {
@@ -574,24 +516,14 @@ func (v *Visor) proxyClearnetDo(ctx context.Context, req BrowseClearnetRequest, 
 	return resp, nil
 }
 
-// applyBrowseHeaders copies the caller's request headers onto an outgoing
-// browse fetch. The three clearnet paths (skysocks exit, direct, explicit
-// proxy) all build their request the same way and all need it.
-//
-// Hop-by-hop headers are dropped (RFC 7230 §6.1): this is a NEW connection the
-// visor opens, not a relayed one, so a Connection or Transfer-Encoding from the
-// caller describes a hop that no longer exists. Content-Length goes too —
-// net/http derives it from the body, and a stale one from the caller truncates
-// or hangs the request. Host is not a header here; net/http takes it from the
-// URL, which is the address actually being dialed.
+// applyBrowseHeaders copies request headers, dropping hop-by-hop headers (RFC 7230 §6.1) and
+// Content-Length, which net/http sets itself.
 func applyBrowseHeaders(httpReq *http.Request, h map[string]string) {
 	for k, v := range h {
 		switch strings.ToLower(k) {
 		case "host", "connection", "keep-alive", "proxy-connection",
 			"transfer-encoding", "upgrade", "te", "trailer", "content-length",
-			// Go negotiates compression itself and hands back decoded bytes;
-			// a page-set encoding would return compressed bytes no browser
-			// decodes on a response a service worker built.
+			// Go decodes compression itself, so a page-set encoding would return undecoded bytes.
 			"accept-encoding":
 			continue
 		}

@@ -16,10 +16,8 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// AddAppConfig persists the binary as given and the launcher execs it
-// as filepath.Join(bin_path, binary), so a name that escapes bin_path
-// must be refused at registration (security review of mobile 0.0.16,
-// finding 2).
+// The launcher execs filepath.Join(bin_path, binary), so AddAppConfig must refuse names that
+// escape bin_path.
 func TestAddAppConfigRejectsBinaryOutsideBinPath(t *testing.T) {
 	dir := t.TempDir()
 	_, sk := cipher.GenerateKeyPair()

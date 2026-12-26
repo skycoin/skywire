@@ -1,19 +1,8 @@
 //go:build !mobile
 
 // Package visor pkg/visor/hypervisor_handlers_wallet.go c3-vis-core
-// wallet ("wallet HV-served" mode, docs/design/gui-app-serving-modes.md).
-//
-// The wallet is the dashboard's #/wallet page: skycoin-web's wallet module
-// compiled into the dashboard, its crypto client-side in skycoin's TinyGo
-// cipher, its wallets in browser storage. The hypervisor serves that cipher and
-// proxies the wallet's node API (wallet/coins, wallet/coin/<index>/…) to the
-// configured backend over the visor's dmsg client: NO skycoin-web process, NO
-// listening port. The same handlers run in the tab's wasm hypervisor, so
-// native == wasm.
-//
-// When the skycoin-web app runs in this process, wallet/coins and
-// wallet/coin/<index>/… go to it instead, so the same page uses its node
-// settings and its server-side wallet files.
+// The dashboard wallet. The hypervisor serves its cipher and proxies the node API over
+// dmsg, or to a skycoin-web app running in this process. Native and wasm share this.
 package visor
 
 import (
@@ -44,19 +33,8 @@ var (
 	nativeBtcGateways   = map[string]*btcgateway.Gateway{}
 )
 
-// nativeBtcGateway is the HV's BTC electrum gateway for the given skysocks exit.
-// exitPK == "" (or the local visor's own PK) means clearnet egress: a nil dialer
-// so the host visor reaches public electrum servers over its own default route
-// (the zero-config native default — self-egress). A non-empty REMOTE exit PK
-// routes the electrum connection through that visor's skysocks-server for IP
-// privacy (the native twin of the wasm wallet's required skysocks exit). The
-// per-request electrum URL comes from X-Skywire-Btc-Backend; the exit from
-// X-Skywire-Btc-Proxy — both set by the dashboard wallet's interceptor from
-// localStorage (skywire-btc-backend / skywire-btc-proxy, written by the config
-// page).
-//
-// Gateways are cached per exit so the electrum backends (and their long-lived
-// per-server connections) are reused across chain queries.
+// nativeBtcGateway returns the cached BTC electrum gateway for exitPK. Empty or local
+// means clearnet egress, and a remote PK routes through its skysocks-server.
 func (hv *Hypervisor) nativeBtcGateway(exitPK string) *btcgateway.Gateway {
 	exitPK = strings.TrimSpace(exitPK)
 	nativeBtcGatewaysMu.Lock()
@@ -78,12 +56,8 @@ func (hv *Hypervisor) nativeBtcGateway(exitPK string) *btcgateway.Gateway {
 	return g
 }
 
-// walletNodeDefault is the skycoin node the HV-served wallet talks to by DEFAULT,
-// sourced from the embedded services-config.json (prod.skycoin_node_dmsg) — the
-// same value the wasm wallet's coinNodeDefault() uses. Overridden per-request by
-// the X-Skywire-Coin-Node header (from localStorage['skywire-coin-node'], set by
-// the wallet config panel). Falls back to the node.skycoin.com vhost form if the
-// deployment config field is empty. TODO(config): multi-coin /coin/N.
+// walletNodeDefault is the wallet's default skycoin node, from services-config.json.
+// The X-Skywire-Coin-Node header overrides it. TODO(config): multi-coin /coin/N.
 func walletNodeDefault() string {
 	if n := strings.TrimSpace(dmsg.Prod.SkycoinNode); n != "" {
 		return n
@@ -91,10 +65,8 @@ func walletNodeDefault() string {
 	return "https://node.skycoin.com.aong2hr4en7v6bnxr3az5hzruad7qsbv27xr5ajioyicfaor3n2mc.dmsg"
 }
 
-// walletHandler serves /wallet/*: the wallet-config page the dashboard's
-// wallet tab frames, the coin registry, and each coin's node API. The wallet
-// page itself is the built-in wallet at wallet/pages/, so a browser opening the
-// address it used to have here is sent there.
+// walletHandler serves /wallet/*: the config page, coin registry and node APIs. The old
+// wallet page address is redirected to wallet/pages/.
 func (hv *Hypervisor) walletHandler() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		rest := r.PathValue("rest")
@@ -144,9 +116,7 @@ func (hv *Hypervisor) walletHandler() http.HandlerFunc {
 		case rest == "" || rest == "index.html":
 			toDashboardWallet(w)
 		case rest == "config":
-			// The ONE wallet config page (mode / coin nodes / BTC / skysocks exit),
-			// framed by the dashboard's wallet tab. Opened on its own it is out of
-			// context, so it goes to the wallet as well.
+			// The wallet config page is meant to be framed, so opened alone it goes to the wallet.
 			if r.Header.Get("Sec-Fetch-Dest") == "document" {
 				toDashboardWallet(w)
 				return
@@ -163,9 +133,7 @@ func (hv *Hypervisor) walletHandler() http.HandlerFunc {
 			page := browseui.WalletConfigPage(func(key string) string { return ui2.T(ctx, key) })
 			_, _ = w.Write([]byte(page)) //nolint:errcheck
 		case rest == "coins":
-			// Coin registry → the list skycoin-web's coin.service fetches as
-			// /api/v1/coins. Each coin's nodeUrl is a /coin/<index> prefix proxied
-			// below.
+			// The list skycoin-web fetches as /api/v1/coins. Each nodeUrl is a proxied /coin/<index>.
 			w.Header().Set("Content-Type", "application/json")
 			w.Header().Set("Cache-Control", "no-cache")
 			_, _ = w.Write(coins.JSON()) //nolint:errcheck
@@ -186,11 +154,8 @@ func serveAt(h http.Handler, w http.ResponseWriter, r *http.Request, path string
 	h.ServeHTTP(w, r2)
 }
 
-// walletCoinProxy routes a per-coin API call (/wallet/coin/<index>/<path>) to
-// the coin's backend. rest is "<index>/<path…>". Skycoin-style coins go to the
-// dmsg node proxy; bitcoin coins go to the in-visor electrum gateway. This is
-// the server-proxy half of skycoin-web's /coin/<index> multicoin model — see
-// docs/design/skycoin-web-multicoin-wallets.md.
+// walletCoinProxy routes /wallet/coin/<index>/<path> to the dmsg node proxy or the
+// electrum gateway. See docs/design/skycoin-web-multicoin-wallets.md.
 func (hv *Hypervisor) walletCoinProxy(w http.ResponseWriter, r *http.Request, rest string) {
 	idxStr, path := rest, ""
 	if before, after, ok0 := strings.Cut(rest, "/"); ok0 {
@@ -207,12 +172,8 @@ func (hv *Hypervisor) walletCoinProxy(w http.ResponseWriter, r *http.Request, re
 		return
 	}
 	if coin.Bitcoin() {
-		// The browser derives + signs BTC itself; only chain queries come here,
-		// to the in-process electrum gateway. Normalize the path to /v1/btc/… (the
-		// wallet addresses it as coin/<index>/api/v1/btc/…). The backend electrum
-		// server (X-Skywire-Btc-Backend) is reached on the clearnet by default, or
-		// via a skysocks exit (X-Skywire-Btc-Proxy) for IP privacy — headers set
-		// by the dashboard wallet's interceptor from localStorage.
+		// The browser signs BTC itself, so only chain queries come here, over clearnet or a
+		// skysocks exit. The path is normalized to /v1/btc/.
 		if i := strings.Index(path, "v1/btc/"); i >= 0 {
 			r.URL.Path = "/" + path[i:]
 		} else {
@@ -226,12 +187,8 @@ func (hv *Hypervisor) walletCoinProxy(w http.ResponseWriter, r *http.Request, re
 	hv.walletNodeProxy(w, r, path)
 }
 
-// walletNodeProxy forwards a wallet node-API call to the configured coin
-// backend using the SAME resolving fetch the native browser uses — no bespoke
-// routing. A mesh host (<pk>[:port] / <pk>.dmsg / alias / name.skynet) goes via
-// BrowseFetch (resolve + dmsg/skynet); a clearnet URL goes via BrowseClearnet
-// with the self exit (the local visor does the egress). The mesh-vs-clearnet
-// dispatch is the same one browse.js makes. rest is the path after /wallet/.
+// walletNodeProxy forwards a node API call with the native browser's resolving fetch,
+// mesh hosts over BrowseFetch and clearnet URLs over BrowseClearnet.
 func (hv *Hypervisor) walletNodeProxy(w http.ResponseWriter, r *http.Request, rest string) {
 	if hv.visor == nil {
 		http.Error(w, "visor not ready", http.StatusServiceUnavailable)
@@ -245,9 +202,7 @@ func (hv *Hypervisor) walletNodeProxy(w http.ResponseWriter, r *http.Request, re
 	if r.URL.RawQuery != "" {
 		path += "?" + r.URL.RawQuery
 	}
-	// Server-side request log, the parity of the standalone `skywire skycoin web`
-	// proxy logs. Lets a native-HV operator see what wallet traffic is crossing
-	// the mesh (visible at -sl debug) even before a wallet is unlocked.
+	// Log wallet traffic at debug level, even before a wallet is unlocked.
 	hv.logger.WithField("backend", backend).Debugf("[wallet] node %s %s", r.Method, path)
 	var body []byte
 	if r.Body != nil {
@@ -300,19 +255,14 @@ func (v *Visor) coinNodeFetch(backend, method, path string, header map[string]st
 		return &coinNodeResp{resp.StatusCode, resp.Header, resp.Body}, nil
 	}
 
-	// Mesh coin node: resolve the host with the SAME resolver the iframe browser
-	// uses (bare "<pk>[:port]", the readable "<name>.<pk>.dmsg[:port]" alias,
-	// "alias.dmsg", …) via resolveBrowseHost, then dmsg-HTTP over the
-	// visor's dmsg client or its skynet transports (Visor.DmsgHTTP), which
-	// keeps its connections to the node open between requests.
+	// Resolve a mesh coin node with the iframe browser's resolver, then use Visor.DmsgHTTP,
+	// which keeps connections to the node open.
 	pk, port, vhost, err := v.resolveBrowseHost(walletBackendStrip(backend), 0)
 	if err != nil {
 		return nil, fmt.Errorf("coin node resolve failed: %w", err)
 	}
-	// A "<name>.<pk>.dmsg" backend (e.g. node.skycoin.com.<pk>.dmsg) resolves to a
-	// vhost; send it as Host so the destination visor's port-80 forward (Caddy,
-	// --preserve-host) vhost-routes /api to the skycoin node — the same Host the
-	// wasm wallet's fetchDmsg sets, and what clearnet uses.
+	// Send the vhost as Host, so the destination's port-80 forward routes /api to the skycoin
+	// node.
 	if vhost != "" {
 		if header == nil {
 			header = map[string]string{}
@@ -352,10 +302,8 @@ func walletBackendStrip(b string) string {
 	return browseStripHost(b)
 }
 
-// walletBackendIsClearnet reports whether a backend is a plain clearnet host —
-// i.e. NOT a mesh host (bare <pk>[:port], <pk>.dmsg, alias.dmsg, name.skynet).
-// Same split browse.js makes: clearnet → BrowseClearnet (self exit), mesh →
-// BrowseFetch.
+// walletBackendIsClearnet reports whether b is a plain clearnet host and not a mesh host.
+// It is the same split browse.js makes.
 func walletBackendIsClearnet(b string) bool {
 	h := walletBackendStrip(b)
 	if i := strings.LastIndexByte(h, ':'); i > 0 {
@@ -380,12 +328,8 @@ func isHexStr(s string) bool {
 	return s != ""
 }
 
-// walletCipherHandler answers the cipher the built-in wallet pages load:
-// assets/scripts/wasm_exec.js, which it adds to the page, and
-// assets/scripts/skycoin-lite.wasm, which the wallet's CipherProvider fetches
-// relative to the page. Both are skycoin's TinyGo build of skycoin-lite, from
-// the same skycoin module version as the wallet pages. The
-// wasm is embedded gzipped and goes out that way.
+// walletCipherHandler serves wasm_exec.js and the gzipped skycoin-lite.wasm the wallet
+// pages load, from the same skycoin module version as the pages.
 func (hv *Hypervisor) walletCipherHandler() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-cache")
@@ -410,10 +354,8 @@ func (hv *Hypervisor) walletCipherHandler() http.HandlerFunc {
 	}
 }
 
-// toDashboardWallet sends a browser to the built-in wallet at wallet/pages/.
-// The Location stays relative: http.Redirect would make it absolute from the
-// path this handler sees, which in the desk lacks the page's /vnet/<port>/
-// prefix.
+// toDashboardWallet redirects to wallet/pages/ with a relative Location, since
+// http.Redirect would lose the desk's /vnet/<port>/ prefix.
 func toDashboardWallet(w http.ResponseWriter) {
 	w.Header().Set("Location", "pages/")
 	w.WriteHeader(http.StatusSeeOther)

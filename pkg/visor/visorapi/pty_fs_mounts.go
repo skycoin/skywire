@@ -1,7 +1,6 @@
 // Package visorapi pkg/visor/visorapi/pty_fs_mounts.go c3-vis-core
-//
-// Read and edit pty_fs_mounts over the existing config calls, for
-// `skywire cli pty fs mounts` and the ui2 terminal tab.
+// Read and edit pty_fs_mounts over the config calls, for `skywire cli pty fs mounts` and
+// the ui2 terminal tab.
 package visorapi
 
 import (

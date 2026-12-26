@@ -14,9 +14,8 @@ import (
 	"github.com/pkg/sftp"
 )
 
-// sftpRootHandlers serves sftp requests inside one folder. Every path goes
-// through os.Root, which refuses ".." and symlinks that lead out of it
-// (https://pkg.go.dev/os#Root).
+// sftpRootHandlers serves sftp inside one folder through os.Root, which refuses ".." and
+// symlinks that lead out of it (https://pkg.go.dev/os#Root).
 type sftpRootHandlers struct {
 	root *os.Root
 }

@@ -1,21 +1,6 @@
 // Package rpcgrpc pkg/visor/rpcgrpc/server_ping_tree.go c3-vis-core
-// implementation of the StreamPingTree gRPC RPC. Replaces the
-// client-side BFS in cmd/skywire-cli/commands/visor/ping/tree.go,
-// giving the visor direct access to per-transport latency data and
-// the route-finder graph without paying for RPC roundtrips per BFS
-// step.
-//
-// Wire shape: per ping.proto, one PingTreeEvent per discovered entry
-// / ping result / level boundary / run terminus. Per-level
-// concurrency, ctx.Done() observed at every BFS iteration, bounded
-// event channel with drop-StatusUpdate-before-PingResult policy.
-//
-// Authorization: TODO — first cut runs unauthenticated for
-// development; follow-up PR gates on the dmsgWL whitelist
-// (hypervisors + own PK + Dmsgpty.Whitelist) before opening to the
-// network. Local CLI use over the unix-socket RPC is implicitly
-// trusted via filesystem permissions; the gate matters for the
-// dmsg-port gRPC entry point.
+// StreamPingTree runs the ping-tree BFS inside the visor.
+// TODO: gate on the dmsgWL whitelist before opening it to the network.
 package rpcgrpc
 
 import (
@@ -30,9 +15,7 @@ import (
 	"github.com/skycoin/skywire/pkg/transport"
 )
 
-// Defaults for unset PingTreeRequest fields. Kept in one place so
-// changing a default doesn't require chasing magic numbers through
-// the handler.
+// Defaults for unset PingTreeRequest fields.
 const (
 	defaultPingTreeTries         = 1
 	defaultPingTreePacketSizeKb  = 2
@@ -42,9 +25,7 @@ const (
 	pingTreeEventChannelCapacity = 256
 )
 
-// pingTreeCfg is the normalized request — every "0 = default" field
-// resolved, every duration in time.Duration, every PK as cipher.PubKey.
-// Pass this around inside the handler instead of the raw proto.
+// pingTreeCfg is the normalized request with all defaults resolved.
 type pingTreeCfg struct {
 	MaxLevel            int
 	Hops                int
@@ -97,10 +78,8 @@ func normalizePingTreeRequest(req *PingTreeRequest) pingTreeCfg {
 	return c
 }
 
-// pingTreeCandidate is one (transport, peer) pair the BFS has
-// discovered and may try to ping. Keyed in the visited set by
-// remote PK (we don't try to ping the same peer twice via different
-// transports — the route-finder chooses one).
+// pingTreeCandidate is a discovered (transport, peer) pair. Visited is keyed by remote PK,
+// so a peer is pinged once.
 type pingTreeCandidate struct {
 	tpID     string
 	tpType   string
@@ -122,11 +101,7 @@ type pingTreeTotals struct {
 	currentInFlight atomic.Int32 // tracked via atomic, snapshot to peak under mu
 }
 
-// levelStats accumulates per-BFS-level counters consumed by
-// levelDoneFor when emitting a LevelDone event. Separate from the
-// run-wide pingTreeTotals so each level's LevelDone reflects only
-// that level's results (was previously zero-filled because the
-// per-level breakdown wasn't being tracked anywhere).
+// levelStats counts one BFS level for its LevelDone event, apart from run totals.
 type levelStats struct {
 	succeeded     atomic.Int32
 	failed        atomic.Int32
@@ -144,28 +119,8 @@ func (t *pingTreeTotals) bumpInFlight(delta int32) {
 	}
 }
 
-// StreamPingTree walks the visor's neighborhood breadth-first and
-// streams discovery + ping events. See ping.proto for the wire
-// shape; this function is the canonical implementation.
-//
-// Implementation outline:
-//  1. Fetch the global transport-discovery adjacency once
-//     (FetchAllTransportEntries returns every entry in the system).
-//  2. Spawn a sender goroutine that drains a bounded event channel
-//     to stream.Send. The bounded channel + non-blocking send for
-//     StatusUpdate gives backpressure visibility without dropping
-//     measurement data.
-//  3. BFS:
-//     - Level 1: enumerate candidates from adjacency[localPK].
-//     - For each level, emit Discovered, then ping with bounded
-//     concurrency, then emit LevelDone.
-//     - At each iteration check ctx.Done() so a client disconnect
-//     tears the walk down within one in-flight ping.
-//  4. Emit RunDone with termination_reason.
-//
-// Level-1 fast path via TransportSummary.LatencyMS is left as a
-// TODO with the explicit hook so the follow-up PR can land it
-// without restructuring (Beta's slice per role split).
+// StreamPingTree walks the neighborhood breadth-first from one TPD snapshot, pinging each
+// level with bounded concurrency (see ping.proto). Level-1 fast path is a TODO.
 func (s *PingServer) StreamPingTree(req *PingTreeRequest, stream PingService_StreamPingTreeServer) error {
 	ctx := stream.Context()
 	cfg := normalizePingTreeRequest(req)
@@ -196,11 +151,7 @@ func (s *PingServer) StreamPingTree(req *PingTreeRequest, stream PingService_Str
 			TimestampNs: time.Now().UnixNano(),
 			Payload:     payload,
 		}
-		// Discovered / PingResult / LevelDone / RunDone / ServerError
-		// must NOT drop — they carry measurement data. StatusUpdate
-		// may drop under pressure. The sender goroutine handles the
-		// actual send to stream; this channel is purely an
-		// ordering + buffering vehicle.
+		// Only StatusUpdate may drop under pressure. The other events carry measurements.
 		select {
 		case eventCh <- ev:
 		case <-ctx.Done():
@@ -218,9 +169,7 @@ func (s *PingServer) StreamPingTree(req *PingTreeRequest, stream PingService_Str
 				},
 			},
 		}
-		// Non-blocking: StatusUpdate is the drop-eligible event type.
-		// If the channel is full, the consumer is already getting
-		// data events; status text isn't worth blocking on.
+		// Non-blocking, since status text is not worth blocking on.
 		select {
 		case eventCh <- ev:
 		default:
@@ -269,10 +218,7 @@ func (s *PingServer) StreamPingTree(req *PingTreeRequest, stream PingService_Str
 		goto FINALIZE
 	}
 
-	// Levels 2..N: expand from previously-discovered visors. We use
-	// the adjacency we already have (no re-fetch — the snapshot is
-	// per-call). Walk parents from visited set, but only those that
-	// belong to the previous level.
+	// Levels 2..N expand from the previous level's visors using the same snapshot.
 	if cfg.MaxLevel == 0 || cfg.MaxLevel > 1 {
 		parentsByLevel := map[int]map[string]bool{1: pksFromCandidates(level1)}
 		for level := 2; ; level++ {
@@ -309,9 +255,7 @@ func (s *PingServer) StreamPingTree(req *PingTreeRequest, stream PingService_Str
 				break
 			}
 
-			// Decide whether THIS level pings: --hops means only ping
-			// the target level; everything in between is discovered
-			// for BFS continuation but not pinged.
+			// --hops pings only the target level. Levels before it are discovered but not pinged.
 			shouldPing := !cfg.DryRun && (cfg.Hops == 0 || cfg.Hops == level)
 			var levelNStats *levelStats
 			if shouldPing {
@@ -361,16 +305,12 @@ FINALIZE:
 	return <-sendErrCh
 }
 
-// pingTreeSender drains eventCh to stream.Send. Runs until the
-// channel closes; any Send error closes the run with that error.
-// One goroutine per RPC, so per-RPC isolation is automatic.
+// pingTreeSender drains eventCh to stream.Send until it closes. A Send error ends the run.
 func pingTreeSender(stream PingService_StreamPingTreeServer, eventCh <-chan *PingTreeEvent, errCh chan<- error) {
 	for ev := range eventCh {
 		if err := stream.Send(ev); err != nil {
 			errCh <- err
-			// Drain remaining events so the producer's send-to-channel
-			// doesn't block forever. The handler is in tear-down at
-			// this point — events are best-effort.
+			// Drain so the producer never blocks during teardown.
 			for range eventCh {
 			}
 			return
@@ -391,18 +331,8 @@ func (s *PingServer) sendServerError(stream PingService_StreamPingTreeServer, co
 	return nil
 }
 
-// pingTreePingLevel pings every candidate at one BFS level with
-// bounded per-level concurrency. Blocks until all candidates
-// complete (success, failure, or ctx-cancel). Updates totals
-// atomically; emits one PingResult per candidate.
-//
-// When UseTransportLatency is set and level == 1, candidates whose
-// remote PK has a local managed transport with a non-zero smoothed
-// RTT are short-circuited: a PingResult with
-// LatencySource="transport_summary" is emitted without sending a
-// live ping. Saves a full setup+ping cycle on direct neighbors the
-// visor is already measuring. Candidates without a known transport
-// latency fall through to the live-ping path.
+// pingTreePingLevel pings one level with bounded concurrency and waits for all. At level 1
+// UseTransportLatency reuses a known transport RTT.
 func (s *PingServer) pingTreePingLevel(
 	ctx context.Context,
 	cfg *pingTreeCfg,
@@ -425,9 +355,7 @@ func (s *PingServer) pingTreePingLevel(
 			break
 		}
 
-		// UseTransportLatency fast-path: only at level-1 (direct
-		// neighbors). Beyond level-1 there's no local transport to
-		// the candidate — must live-ping through intermediates.
+		// Only level 1 has local transports to the candidates.
 		if level == 1 && cfg.UseTransportLatency {
 			if result, hit := s.tryTransportLatencyFastPath(c); hit {
 				emit(&PingTreeEvent_PingResult{PingResult: result})
@@ -452,10 +380,7 @@ func (s *PingServer) pingTreePingLevel(
 			defer func() {
 				<-sem
 				totals.bumpInFlight(-1)
-				// emitStatus sends on eventCh; it MUST run before
-				// wg.Done so the parent's wg.Wait (and the close(eventCh)
-				// that follows it in StreamPingTree) cannot race with —
-				// or panic on — this send to a now-closed channel.
+				// emitStatus must run before wg.Done, or it can send on the closed eventCh.
 				emitStatus(
 					"pinging_level_"+itoa(level),
 					totals.currentInFlight.Load(),
@@ -481,13 +406,8 @@ func (s *PingServer) pingTreePingLevel(
 	return stats
 }
 
-// tryTransportLatencyFastPath returns (result, true) when the
-// candidate's remote PK has a local managed transport with a
-// non-zero smoothed RTT; the result is a PingTreeResult with
-// LatencySource="transport_summary" suitable for emission. Returns
-// (nil, false) when no such transport exists, the PK is malformed,
-// or the transport's latency has not yet been sampled — caller
-// should fall through to live-ping.
+// tryTransportLatencyFastPath returns a result from a local transport's smoothed RTT, or
+// false so the caller pings live.
 func (s *PingServer) tryTransportLatencyFastPath(cand pingTreeCandidate) (*PingTreeResult, bool) {
 	var pk cipher.PubKey
 	if err := pk.Set(cand.remotePK); err != nil {
@@ -497,12 +417,8 @@ func (s *PingServer) tryTransportLatencyFastPath(cand pingTreeCandidate) (*PingT
 	return transportLatencyResult(cand, latencyMS)
 }
 
-// transportLatencyResult is the pure-data half of the fast path:
-// given a candidate and a smoothed RTT in milliseconds, return the
-// PingTreeResult to emit, or (nil, false) when the latency value is
-// not usable. Split out from tryTransportLatencyFastPath so the
-// numeric conversion + skip-condition logic is unit-testable
-// without constructing a full VisorAPI mock.
+// transportLatencyResult builds the result from an RTT in ms, or false if unusable. It is
+// split out for tests.
 func transportLatencyResult(cand pingTreeCandidate, latencyMS float64) (*PingTreeResult, bool) {
 	if latencyMS <= 0 {
 		return nil, false
@@ -522,10 +438,8 @@ func transportLatencyResult(cand pingTreeCandidate, latencyMS float64) (*PingTre
 	}, true
 }
 
-// pingOneTransport runs a single transport's worth of pings (tries
-// many, computes p50/p99/jitter) and returns the proto PingTreeResult.
-// On ctx-cancel mid-flight the result carries Canceled=true so
-// consumers can distinguish from genuine failures.
+// pingOneTransport pings one transport and returns p50, p99 and jitter. Canceled=true marks
+// a ctx cancel, not a failure.
 func (s *PingServer) pingOneTransport(
 	ctx context.Context,
 	cfg *pingTreeCfg,
@@ -631,11 +545,7 @@ func (s *PingServer) pingOneTransport(
 		pingCancel()
 	}
 
-	// Tear down the persistent route/dmsg connection used by this run.
-	// Tear-down errors are non-actionable at the BFS level — the
-	// underlying conn is going to be GC'd either way, and surfacing
-	// them would split the result emission across success+stop-error
-	// paths.
+	// Teardown errors are ignored since nothing can act on them.
 	if cfg.DmsgOnly {
 		_ = s.visor.StopDmsgPing(pk) //nolint:errcheck
 	} else {
@@ -654,10 +564,8 @@ func (s *PingServer) pingOneTransport(
 	return result
 }
 
-// aggregatePingSamples computes avg / p50 / p99 / population stddev
-// (jitter) over the sample series. All inputs and outputs are in
-// nanoseconds. Returns zeros when len(samples) == 0; only the
-// stddev is zero when len < 2 (no variance defined).
+// aggregatePingSamples returns avg, p50, p99 and population stddev in ns. All are zero with
+// no samples, and stddev is zero below two.
 func aggregatePingSamples(samples []float64) (avg, p50, p99, jitter int64) {
 	if len(samples) == 0 {
 		return 0, 0, 0, 0
@@ -669,9 +577,7 @@ func aggregatePingSamples(samples []float64) (avg, p50, p99, jitter int64) {
 	avgF := sum / float64(len(samples))
 	avg = int64(avgF)
 
-	// Percentiles via sorted copy. cfg.Tries is small (1-100 typical),
-	// so the alloc + sort is negligible compared to the network I/O
-	// the ping itself did.
+	// Percentiles use a sorted copy, which is cheap for so few tries.
 	sorted := make([]float64, len(samples))
 	copy(sorted, samples)
 	slices.Sort(sorted)
@@ -696,9 +602,8 @@ func aggregatePingSamples(samples []float64) (avg, p50, p99, jitter int64) {
 	return avg, p50, p99, jitter
 }
 
-// buildPingTreeAdjacency is the same shape as the client-side BFS
-// used: PK -> [neighbor info]. Each transport produces two edges
-// (one per direction) so the BFS can walk in either direction.
+// pingTreeAdjacencyEntry is a neighbor in the PK map. Each transport makes two edges, one
+// per direction.
 type pingTreeAdjacencyEntry struct {
 	tpID     string
 	tpType   string
@@ -728,10 +633,8 @@ func buildPingTreeAdjacency(entries []*transport.Entry) map[string][]pingTreeAdj
 	return adj
 }
 
-// candidatesFromAdjacency emits the next-level candidates for one
-// parent PK, marking each emitted remote PK as visited so siblings
-// at the same level don't re-emit it. parentPK and parentLevel are
-// recorded on each candidate for tree-rendering on the consumer.
+// candidatesFromAdjacency returns a parent's next-level candidates and marks them visited,
+// so siblings do not repeat them.
 func candidatesFromAdjacency(
 	adj map[string][]pingTreeAdjacencyEntry,
 	pivotPK, parentPK string,

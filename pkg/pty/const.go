@@ -30,22 +30,14 @@ const (
 	WhitelistURI     = "dmsgpty/whitelist"
 )
 
-// Subsystem URIs share the dmsgpty mux + noise-protected stream + whitelist
-// auth. The mux dispatches on URI alone — new subsystems are added by
-// registering a new URI rather than bumping a wire-protocol version, so
-// older peers either serve the URIs they know (pty) and reject the rest
-// (preserving backwards-compat) or, on the client side, simply never ask
-// for what they don't implement.
+// Subsystems share the mux, noise stream and whitelist and are dispatched by URI alone, so a
+// new one needs only a new URI and older peers reject it without a protocol version bump.
 const (
-	// SftpURI is the dispatch key for the sftp subsystem. Server-side
-	// hands the conn to github.com/pkg/sftp.NewServer instead of the
-	// net/rpc-driven pty gateway. Whitelist gating is identical to PtyURI.
+	// SftpURI is the dispatch key for the sftp subsystem, served by github.com/pkg/sftp with the
+	// same whitelist gating as PtyURI.
 	SftpURI = "dmsgpty/sftp"
 
-	// ExecStreamURI is the dispatch key for streaming one-shot exec. Separate
-	// from the net/rpc exec gateway because net/rpc cannot stream: this rides
-	// the raw-conn path, and the conn then speaks ordinary HTTP/1.1 so that
-	// chunked encoding carries the output live and HTTP trailers carry the
-	// exit code once it is known. No cap, no truncation.
+	// ExecStreamURI is the dispatch key for streaming exec. net/rpc cannot stream, so the raw
+	// conn speaks HTTP/1.1, with chunked output, the exit code in a trailer and no cap.
 	ExecStreamURI = "dmsgpty/exec-stream"
 )

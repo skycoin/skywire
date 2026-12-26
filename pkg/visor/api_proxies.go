@@ -1,15 +1,6 @@
 // Package visor pkg/visor/api_proxies.go c3-vis-core
-//
-// Runtime status + live enable/disable for the in-process resolving
-// proxies (dmsgweb, skynetweb). Hypervisor UI reads EmbeddedProxies
-// to render its "browser proxy" widget and calls SetEmbeddedProxyEnabled
-// to toggle resolvers without a visor restart.
-//
-// Design note: toggling only affects the live runtime. The visor
-// config file is NOT rewritten — a restart reverts to whatever
-// Enable says on disk. That keeps runtime toggling a "session-scoped
-// experiment" rather than a destructive operation, and avoids
-// config-file-locking coordination with the config refresh path.
+// Runtime status and live toggling for the in-process resolving proxies. Toggling does not
+// rewrite the config, so a restart reverts to it.
 package visor
 
 import (
@@ -23,11 +14,8 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
 
-// EmbeddedProxies reports runtime state for every in-process
-// resolver. Both fields are populated when configured — UI layers
-// want to show "disabled" as distinct from "absent" so operators
-// can tell the difference between "resolver present but toggled
-// off" and "config section missing".
+// EmbeddedProxies reports each resolver's state, so the UI can tell "disabled" from
+// "absent".
 func (v *Visor) EmbeddedProxies() (*visorapi.EmbeddedProxiesStatus, error) {
 	out := &visorapi.EmbeddedProxiesStatus{}
 	if v == nil || v.conf == nil {
@@ -40,10 +28,8 @@ func (v *Visor) EmbeddedProxies() (*visorapi.EmbeddedProxiesStatus, error) {
 	bridgeRuntime := v.embeddedSkymailBridge
 	v.initLock.RUnlock()
 
-	// Report from config when available, but ALSO from the runtime
-	// when the resolver was constructed on-the-fly via RPC (no config
-	// section). This ensures `proxies set dmsg on` → `proxies` shows
-	// the running state even without a config entry.
+	// Also report from the runtime, since a resolver can be built by RPC without a config
+	// section.
 	if cfg := v.conf.DmsgWeb; cfg != nil {
 		out.DmsgWeb = dmsgProxyInfo(cfg, dmsgRuntime)
 	} else if dmsgRuntime != nil {
@@ -63,11 +49,8 @@ func (v *Visor) EmbeddedProxies() (*visorapi.EmbeddedProxiesStatus, error) {
 	return out, nil
 }
 
-// SetEmbeddedProxyEnabled starts or stops a resolver at runtime.
-// kind is case-insensitive "dmsg" or "skynet". If the resolver was
-// never constructed (no config section), it is constructed on-the-fly
-// with defaults so `proxies set dmsg on` works from a fresh visor
-// without editing the config file.
+// SetEmbeddedProxyEnabled starts or stops the "dmsg" or "skynet" resolver, building it with
+// defaults if it has no config section.
 func (v *Visor) SetEmbeddedProxyEnabled(kind string, enable bool) error {
 	if v == nil {
 		return fmt.Errorf("visor not initialized")
@@ -82,12 +65,8 @@ func (v *Visor) SetEmbeddedProxyEnabled(kind string, enable bool) error {
 				return fmt.Errorf("dmsg client not available; cannot start dmsgweb resolver")
 			}
 			cfg := &visorconfig.DmsgWebConfig{Enable: true}
-			// Auto-chain: set dmsgweb's upstream to skynetweb's
-			// SOCKS5 port so the browser only needs one proxy
-			// entry (localhost:4445) for both .dmsg and .skynet.
-			// If skynetweb isn't running yet, the upstream
-			// connection simply refuses non-.dmsg requests until
-			// it starts — no data loss, just "not available yet".
+			// Chain dmsgweb's upstream to skynetweb's SOCKS5 port so the browser needs one proxy for
+			// both .dmsg and .skynet.
 			cfg.UpstreamSOCKS = fmt.Sprintf("127.0.0.1:%d", defaultSkynetWebProxyPort)
 			log := logging.MustGetLogger("embedded_dmsgweb")
 			aliases, dmsgSet := resolverAliasesAndDmsgServers(v)
@@ -110,9 +89,7 @@ func (v *Visor) SetEmbeddedProxyEnabled(kind string, enable bool) error {
 			if err := runtime.Start(); err != nil {
 				return err
 			}
-			// If skynetweb isn't running yet, start it too so the
-			// auto-chain works immediately. Ignore errors — skynet
-			// is optional.
+			// Start skynetweb too so the chain works. It is optional, so errors are ignored.
 			v.autoStartSkynetWeb()
 			return nil
 		}
@@ -177,9 +154,8 @@ func (v *Visor) SetEmbeddedProxyEnabled(kind string, enable bool) error {
 	}
 }
 
-// SetEmbeddedProxyUpstream changes the upstream SOCKS5 address for a
-// resolving proxy at runtime. The resolver is restarted to apply the
-// change. Pass "" to clear the upstream.
+// SetEmbeddedProxyUpstream sets a resolver's upstream SOCKS5 address and restarts it. ""
+// clears the upstream.
 func (v *Visor) SetEmbeddedProxyUpstream(kind, addr string) error {
 	switch kind {
 	case "dmsg", "dmsgweb", "dmsg_web":
@@ -203,13 +179,8 @@ func (v *Visor) SetEmbeddedProxyUpstream(kind, addr string) error {
 	}
 }
 
-// SetEmbeddedProxyBind changes the SOCKS5 bind host for a resolving proxy at
-// runtime AND persists it (proxy_addr + enable) to the visor config, so it
-// survives a restart — the way to make a board a `.dmsg`/`.skynet` LAN gateway
-// without a config-file edit. Pass "" for loopback (the default) or
-// "0.0.0.0"/a LAN IP to serve the LAN. Note: a subsequent `skywire autoconfig`
-// regenerates the config from skywire.conf and would reset this; on
-// autoconfig-managed hosts, set DMSGWEBADDR in skywire.conf instead.
+// SetEmbeddedProxyBind sets and persists the SOCKS5 bind host, "" being loopback. On
+// autoconfig hosts set DMSGWEBADDR in skywire.conf or it is reset.
 func (v *Visor) SetEmbeddedProxyBind(kind, addr string) error {
 	if v == nil {
 		return fmt.Errorf("visor not initialized")
@@ -269,10 +240,7 @@ func dmsgProxyInfo(cfg *visorconfig.DmsgWebConfig, runtime *EmbeddedDmsgWeb) *vi
 	return info
 }
 
-// skymailBridgeInfo renders the SMTP-bridge status into the API
-// shape. Distinct from {dmsg,skynet}ProxyInfo because the bridge
-// has no SOCKS5 / upstream concepts — just a TCP listener and the
-// rewrite-mode knob.
+// skymailBridgeInfo renders SMTP bridge status. The bridge has no SOCKS5 or upstream.
 func skymailBridgeInfo(cfg *visorconfig.SkymailBridgeConfig, runtime *EmbeddedSkymailBridge) *visorapi.EmbeddedSkymailInfo {
 	info := &visorapi.EmbeddedSkymailInfo{
 		Enabled: cfg.Enable,
@@ -320,12 +288,8 @@ func skynetProxyInfo(cfg *visorconfig.SkynetWebConfig, runtime *EmbeddedSkynetWe
 	return info
 }
 
-// autoStartSkynetWeb is a best-effort helper called after dmsgweb
-// starts. It ensures skynetweb is also running so the auto-chain
-// (dmsgweb upstream → skynetweb) works out of the box. If skynetweb
-// can't be constructed (no router, etc.) the error is silently
-// swallowed — .dmsg still works, just .skynet won't resolve until
-// the router is available and `proxies set skynet on` is called.
+// autoStartSkynetWeb best-effort starts skynetweb after dmsgweb so the chain works. Errors
+// are ignored since .dmsg still resolves.
 func (v *Visor) autoStartSkynetWeb() {
 	v.initLock.Lock()
 	runtime := v.embeddedSkynetWeb
@@ -348,14 +312,8 @@ func (v *Visor) autoStartSkynetWeb() {
 	}
 }
 
-// localSocksAddr returns the fully-qualified localhost listener or
-// empty when disabled. The render layer uses empty as a signal to
-// display "—".
-//
-// Why condition on `enabled` even when ports are set: a user who
-// disabled a resolver via RPC but left the config untouched shouldn't
-// see its port advertised. Enabled reflects the current config, not
-// the live Running state, so it's the right signal here.
+// localSocksAddr returns the localhost listener, or "" when disabled so a configured port is
+// not advertised.
 func localSocksAddr(enabled bool, port uint) string {
 	if !enabled || port == 0 {
 		return ""
@@ -363,11 +321,8 @@ func localSocksAddr(enabled bool, port uint) string {
 	return fmt.Sprintf("127.0.0.1:%d", port)
 }
 
-// dmsgStatsToAPI / skynetStatsToAPI copy the internal stats snapshot
-// to the RPC-surface type. Duplicated rather than factored because
-// the source types differ per package (no shared interface) and the
-// conversion is trivial; a future type unification would collapse
-// both into one adapter.
+// dmsgStatsToAPI and skynetStatsToAPI are duplicated because the source types differ per
+// package.
 func dmsgStatsToAPI(s dmsgweb.StatsSnapshot) *visorapi.EmbeddedProxyStats {
 	return &visorapi.EmbeddedProxyStats{
 		StartedAt:     s.StartedAt,
@@ -398,9 +353,8 @@ func skynetStatsToAPI(s skynetweb.StatsSnapshot) *visorapi.EmbeddedProxyStats {
 	}
 }
 
-// persistSkymailBridge records a bridge toggle in the config. Unlike the
-// resolving proxies, `mail up` is meant to last, and the config flush mirrors
-// it to SKYMAILBRIDGE so the next autoconfig keeps it.
+// persistSkymailBridge saves a bridge toggle, which the flush mirrors to SKYMAILBRIDGE so it
+// survives autoconfig.
 func (v *Visor) persistSkymailBridge(enable bool) error {
 	if v.conf == nil {
 		return nil

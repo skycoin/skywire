@@ -6,9 +6,8 @@ import (
 	"github.com/skycoin/skywire/deployment"
 )
 
-// TestResolveServicesNilMatchesDeployment locks in that ResolveServices(nil)
-// returns exactly the deployment defaults — so the wasm-visor's switch from
-// reading deployment.Prod.* directly to svc.* is a behavior-preserving refactor.
+// TestResolveServicesNilMatchesDeployment checks that ResolveServices(nil) returns exactly
+// the deployment defaults.
 func TestResolveServicesNilMatchesDeployment(t *testing.T) {
 	s := ResolveServices(nil)
 	d := deployment.Prod

@@ -1,10 +1,6 @@
 // Package visor pkg/visor/model_key.go c3-vis-core
-//
-// The model key service: a serve entry with model_key_file set answers only
-// POST /v1/messages and forwards it to the model provider with the key read
-// from that file, so a whitelisted visor (a browser desk) can use a model
-// without ever holding the key. The key is never logged, and neither are
-// request headers or bodies.
+// The model key service forwards only POST /v1/messages with the key from model_key_file, so
+// a whitelisted visor never holds it. Never log the key, headers or bodies.
 package visor
 
 import (

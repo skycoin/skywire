@@ -24,9 +24,7 @@ func (r *RPC) HVListVisors(_ *struct{}, out *[]visorapi.HVVisorEntry) (err error
 	return nil
 }
 
-// HVListDirectVisors returns summaries of visors DIRECTLY connected
-// to this hypervisor (no sub-hypervisor merging). Powers the tree
-// builder's per-sub-hypervisor section.
+// HVListDirectVisors returns directly connected visors only, for the tree builder.
 func (r *RPC) HVListDirectVisors(_ *struct{}, out *[]visorapi.HVVisorEntry) (err error) {
 	defer rpcutil.LogCall(r.log, "HVListDirectVisors", nil)(out, &err)
 	v, ok := r.visor.(*Visor)

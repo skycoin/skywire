@@ -10,10 +10,8 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 )
 
-// When 'ensureKeys' is triggered, a 'Common' struct with:
-// - No keys defined SHOULD generate a random valid key pair.
-// - Both keys defined SHOULD make no changes.
-// - Just the secret key defined SHOULD generate the public key.
+// ensureKeys must generate a pair when none is set, keep both when set, and derive the
+// public key when only the secret key is set.
 func TestCommon_ensureKeys(t *testing.T) {
 
 	t.Run("no_keys", func(t *testing.T) {

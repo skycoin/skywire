@@ -12,9 +12,8 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
-// A visor behind a sub-hypervisor keeps its dmsg servers, running apps and
-// public flags through the HVVisorEntry round trip, so the node list can
-// fill its DMSG servers and services columns for it.
+// TestEntryRoundTripKeepsServiceColumns checks that HVVisorEntry keeps dmsg servers,
+// running apps and public flags.
 func TestEntryRoundTripKeepsServiceColumns(t *testing.T) {
 	pk, _ := cipher.GenerateKeyPair()
 	srv, _ := cipher.GenerateKeyPair()

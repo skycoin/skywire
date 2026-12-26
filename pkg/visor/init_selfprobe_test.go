@@ -115,24 +115,15 @@ func TestHandleProbeResults_IndependentPorts(t *testing.T) {
 		t.Errorf("no recovery yet, got %d calls", rc.calls)
 	}
 
-	// Second failure on port 80 crosses threshold — triggers reconnect.
-	// Recovery is global (one DMSG client, one reconnect), so a single
-	// call covers whichever port was the straw.
+	// A second failure on port 80 crosses the threshold. One reconnect covers all ports.
 	handleProbeResults(rc, state, map[uint16]bool{80: false, 136: true}, now.Add(time.Minute), false, log)
 	if rc.calls != 1 {
 		t.Errorf("expected 1 reconnect after port 80 threshold, got %d", rc.calls)
 	}
 }
 
-// TestProbeRecoveryWithheldWhileRelaying: the probe's recovery is
-// ForceReconnect, which closes every dmsg session this visor holds — so while
-// something is riding them it must not fire.
-//
-// The bug it guards is the one a dropped voice call is made of. A call is a
-// single stream on a shared session; recovery takes the session down and the
-// call with it, on the strength of two self-dials that missed. Against dmsg
-// servers whose measured round-trips run to eight and ten seconds, two misses
-// is a Tuesday.
+// TestProbeRecoveryWithheldWhileRelaying checks that recovery does not close sessions
+// that carry traffic, which would drop a voice call.
 func TestProbeRecoveryWithheldWhileRelaying(t *testing.T) {
 	log := logging.MustGetLogger("selfprobe_test")
 	rc := &fakeReconnector{}

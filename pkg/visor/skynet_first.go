@@ -17,9 +17,8 @@ func (f streamDialerFunc) DialStream(ctx context.Context, pk cipher.PubKey, port
 	return f(ctx, pk, port)
 }
 
-// dialSkynetFirst dials pk:port with skynetDial and, when that fails or takes
-// longer than skynet.DefaultSkynetWait, with dmsgDial. It returns the conn
-// and the network that carries it, skynet or dmsg.
+// dialSkynetFirst tries skynet, then dmsg on failure or after DefaultSkynetWait, and returns
+// the conn and its network.
 func dialSkynetFirst(ctx context.Context, service string, pk cipher.PubKey, port uint16, skynetDial, dmsgDial streamDialerFunc) (net.Conn, string, error) {
 	first := skynetWaitDialer{dialer: skynetDial, wait: skynet.DefaultSkynetWait, service: service}
 	conn, err := first.DialStream(ctx, pk, port)

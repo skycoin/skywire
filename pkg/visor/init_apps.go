@@ -63,16 +63,12 @@ func initLauncher(_ context.Context, v *Visor, _ *logging.Logger) error {
 
 	v.pushCloseStack("launcher.proc_manager", procM.Close)
 
-	// The live app knobs an operator set are restored BEFORE any app starts,
-	// so an app's first settings pull already carries them and a visor restart
-	// is not a silent reset (see api_app_settings.go).
+	// Restore the operator's live app settings before any app starts (see
+	// api_app_settings.go).
 	v.restoreAppSettings(procM)
 
-	// Wire the read-only app→visor status RPC so an app that serves its own
-	// reserved status host (skysocks-client's status.skysocks) can render the
-	// visor's rich per-leg mux telemetry — the same view the visor-side
-	// resolving proxies show — instead of only its own local session view. The
-	// closure captures v and resolves the provider lazily at call time.
+	// Give apps serving their own status host the visor's per-leg mux telemetry. The provider
+	// is resolved lazily at call time.
 	procM.SetProxyStatusFn(func(appName string) (proxystatus.Snapshot, bool) {
 		if appName != skyenv.SkysocksClientName {
 			return proxystatus.Snapshot{}, false
@@ -106,17 +102,12 @@ func initLauncher(_ context.Context, v *Visor, _ *logging.Logger) error {
 		}
 	}
 
-	// Synthesize Internal-app entries for visor subsystems that
-	// have moved into the launcher's lifecycle per RFC #2775
-	// (operator config wins — appsContains skips synthesis when
-	// the operator has set an explicit entry).
+	// Synthesize Internal-app entries for launcher-managed subsystems (RFC #2775). An
+	// explicit operator entry wins.
 	apps := append([]appserver.AppConfig(nil), conf.Apps...)
 
-	// Phase 3.3 — pty as Internal app. RestartPolicy=Always so
-	// `cli visor app stop pty` is a no-op in practice (auto-restart
-	// triggers after a 1s backoff). The only real disable path is
-	// removing conf.Pty and restarting the visor — exactly the
-	// pre-Phase-3.3 disable path.
+	// pty uses RestartPolicy=Always, so stopping the app does nothing. Removing conf.Pty and
+	// restarting is the only way to disable it.
 	if v.dmsgPty != nil && !appsContains(apps, "pty") {
 		apps = append(apps, appserver.AppConfig{
 			Name:          "pty",
@@ -127,13 +118,8 @@ func initLauncher(_ context.Context, v *Visor, _ *logging.Logger) error {
 		})
 	}
 
-	// Phase 3.2 + Phase 4 — embedded SOCKS5 proxies as Internal apps
-	// with RestartPolicy=OnFailure. Operator stop respects intent
-	// (clean exit, no restart) but a runtime crash is recovered
-	// automatically. AutoStart reflects the operator's Enable flag
-	// in config so boot-time behavior is unchanged.
-	// initEmbeddedDmsgWeb / initEmbeddedSkynetWeb register the
-	// RunFunc; the launcher's AutoStart pass starts the listener.
+	// The embedded SOCKS5 proxies restart on failure but respect an operator stop. AutoStart
+	// follows Enable.
 	if v.embeddedDmsgWeb != nil && !appsContains(apps, "dmsgweb") {
 		autostart := false
 		if v.conf.DmsgWeb != nil {
@@ -173,10 +159,8 @@ func initLauncher(_ context.Context, v *Visor, _ *logging.Logger) error {
 			RestartPolicy: string(appcommon.RestartOnFailure),
 		})
 	}
-	// Additional resolvers from the `resolvers` config list, one row each,
-	// named "resolver-<name>". initEmbeddedResolvers registered their RunFuncs
-	// and already dropped any entry that lost a port conflict, so every
-	// runtime here is one that can actually bind.
+	// One row per extra resolver, "resolver-<name>". Port conflict losers were already
+	// dropped.
 	for _, er := range v.embeddedResolvers {
 		if appsContains(apps, er.appName) {
 			continue
@@ -189,13 +173,8 @@ func initLauncher(_ context.Context, v *Visor, _ *logging.Logger) error {
 		})
 	}
 
-	// Proxy-client auto-exit. skysocks-client hard-requires a server key —
-	// autostart with none configured would just crash-loop. Instead of
-	// letting it, defer its autostart and pick an exit from service
-	// discovery in the background (autoStartProxyClient), then start the
-	// app through the same path `cli proxy start` uses. This is what makes
-	// a browser visor's proxy chain work out of the box, and turns the
-	// native "autostart but no PK" misconfiguration into something useful.
+	// skysocks-client would crash-loop without a server key, so defer autostart and pick an
+	// exit from service discovery in the background.
 	autoProxyClient := false
 	pinnedProxy := false
 	for i, ac := range apps {
@@ -230,9 +209,8 @@ func initLauncher(_ context.Context, v *Visor, _ *logging.Logger) error {
 		err := fmt.Errorf("failed to start launcher: %w", err)
 		return err
 	}
-	// The launcher registered this visor's networkers process wide. Left in
-	// place, the next visor of a reload binds its skynet mirrors on this
-	// closed router before its own launcher replaces them.
+	// Networkers are process wide. If left, the next visor after a reload would bind skynet
+	// mirrors on this closed router.
 	v.pushCloseStack("launcher.networkers", func() error {
 		appnet.ClearNetworkers()
 		return nil
@@ -271,11 +249,8 @@ func argValue(args []string, flag string) string {
 	return visorconfig.AppArgValue(args, flag)
 }
 
-// PinnedProxyExit returns the skysocks-client --srv key the CONFIG carried at
-// boot, or "" when the client did not autostart on a pinned exit. It is the
-// operator's choice, recorded before anything can re-point the app, so a
-// consumer can tell a configured exit from one the visor or the operator
-// switched to later.
+// PinnedProxyExit returns the skysocks-client --srv key from config at boot, or "" if it
+// did not autostart on one. This tells it apart from later switches.
 func (v *Visor) PinnedProxyExit() string {
 	if pk := v.pinnedProxyExit.Load(); pk != nil {
 		return *pk
@@ -283,18 +258,8 @@ func (v *Visor) PinnedProxyExit() string {
 	return ""
 }
 
-// proxyClientTakenOver reports whether the operator has taken skysocks-client
-// over from the auto-exit loop, and says so once. The loop owns the client only
-// while it is the last thing to have touched it: want is the exit the loop set
-// ("" when it has set none yet) and expectRunning is whether the loop believes
-// the client is up. An operator's hand — `cli proxy start <pk>`, the
-// hypervisor's proxy page, `visor app set-pk` — shows as either the configured
-// --srv no longer being the loop's pick, or the client running when the loop
-// last stopped it. In both cases the explicit choice wins and the loop stands
-// down: it must never stop or re-point a client it did not start. Without this
-// the loop verified the operator's session as if it were its own candidate and,
-// on a failed probe, "rotated" it onto a random discovery exit — an operator's
-// `proxy start <pk>` lost its exit 30-90s in, every time.
+// proxyClientTakenOver reports, logging once, whether the operator has taken over
+// skysocks-client. The auto-exit loop must then never stop or re-point it.
 func (v *Visor) proxyClientTakenOver(log *logging.Logger, want string, expectRunning bool) bool {
 	configured := v.GetSkysocksClientAddress()
 	running := false
@@ -310,10 +275,8 @@ func (v *Visor) proxyClientTakenOver(log *logging.Logger, want string, expectRun
 	return true
 }
 
-// proxyExitTakenOver is the decision behind proxyClientTakenOver, kept pure so
-// it is unit-tested directly: configured is the client's current --srv, want
-// the exit the loop set ("" = none yet), running whether a skysocks-client proc
-// is live and expectRunning whether the loop believes it left one running.
+// proxyExitTakenOver is the pure decision behind proxyClientTakenOver. want is "" until
+// the loop has set an exit.
 func proxyExitTakenOver(configured, want string, running, expectRunning bool) bool {
 	if want != "" && configured != "" && configured != want {
 		return true
@@ -321,43 +284,22 @@ func proxyExitTakenOver(configured, want string, running, expectRunning bool) bo
 	return running && !expectRunning
 }
 
-// proxyExitRecheckInterval is how often an already-VERIFIED exit is re-probed.
-// Verification is cheap but not free — it fetches a small clearnet page through
-// the exit — and an exit that is relaying is the common case, so this is
-// deliberately slow: half an hour bounds how long a visor can sit on an exit
-// that died AFTER it was accepted (previously: forever) without turning a
-// healthy exit into a metronome of extra traffic, and without risking a rotation
-// off a working exit because of one unlucky probe during a route hiccup —
-// verifyProxyExit already retries for 90s internally before it gives a verdict.
+// proxyExitRecheckInterval is how often a verified exit is re-probed. It is slow to avoid
+// extra traffic and rotating off a working exit.
 const proxyExitRecheckInterval = 30 * time.Minute
 
-// proxyVerifyReadLimit bounds how much of the verification response is read.
-// It has to clear the interstitial's `id="mesh-boot"` wrapper (~3 KiB in, past
-// the inlined CSS and cloud image) so the pre-header fallback marker is still
-// seen when the page comes from an older skysocks-client build.
+// proxyVerifyReadLimit bounds the verification read. It must pass the interstitial's
+// mesh-boot wrapper, about 3 KiB in.
 const proxyVerifyReadLimit = 4096
 
-// verifyProxyExit fetches a tiny plain-HTTP page through the local skysocks-client
-// listener and reports whether a real relayed response arrived. The dial goes
-// through bottle/vnet, so the SAME code verifies a browser visor's listener
-// on the page's virtual loopback and a native visor's on the real one. Route
-// establishment can take a while on a fresh visor, so it retries within a
-// bounded window before giving the verdict.
-//
-// The response is VALIDATED, not merely counted: when every tunnel is down the
-// skysocks client answers a plaintext-HTTP CONNECT itself with the branded
-// interstitial (pkg/skysocks: proxyinterstitial.ServeSOCKS5 on a nil session),
-// and port 80 is exactly that case — so "some bytes arrived" is satisfied by a
-// page this visor just generated for itself, which would certify a dead exit as
-// working. See relayedResponseOK.
+// verifyProxyExit fetches a page through the local skysocks-client, retrying, and checks
+// the reply was relayed, since a dead tunnel makes the client answer itself.
 func (v *Visor) verifyProxyExit(ctx context.Context, log *logging.Logger) bool {
 	ok, _ := v.verifyProxyExitErr(ctx, log) //nolint:errcheck
 	return ok
 }
 
-// verifyProxyExitErr is verifyProxyExit plus the last probe error, so a caller
-// that only REPORTS a failure (the pinned-exit branch) can say what went wrong
-// instead of leaving the reason in a debug line.
+// verifyProxyExitErr is verifyProxyExit that also returns the last probe error.
 func (v *Visor) verifyProxyExitErr(ctx context.Context, log *logging.Logger) (bool, error) {
 	var lastErr error
 	deadline := time.Now().Add(90 * time.Second)
@@ -379,15 +321,10 @@ func (v *Visor) verifyProxyExitErr(ctx context.Context, log *logging.Logger) (bo
 			continue
 		}
 		_ = conn.SetDeadline(time.Now().Add(15 * time.Second)) //nolint:errcheck
-		// The User-Agent matters: neverssl.com (Apache) answers a header-less
-		// request with 403. relayedResponseOK no longer judges the code, but a
-		// 200 is the reply the read limit below was sized for.
+		// neverssl.com answers 403 without a User-Agent.
 		_, _ = conn.Write([]byte("GET / HTTP/1.0\r\nHost: neverssl.com\r\nUser-Agent: skywire-visor\r\nConnection: close\r\n\r\n")) //nolint:errcheck
-		// Read a bounded prefix, not one byte: the verdict needs the status line,
-		// the whole header block and enough body for the pre-header fallback
-		// marker, which sits ~3 KiB into the interstitial. The request asked for
-		// HTTP/1.0 + Connection: close, so this stops at EOF well before the cap
-		// on any real reply.
+		// Read a bounded prefix, enough for the headers and the interstitial's marker about 3 KiB
+		// in.
 		head := make([]byte, proxyVerifyReadLimit)
 		n, rerr := io.ReadFull(conn, head)
 		_ = conn.Close() //nolint:errcheck
@@ -411,24 +348,12 @@ func (v *Visor) verifyProxyExitErr(ctx context.Context, log *logging.Logger) (bo
 	return false, lastErr
 }
 
-// errNoRelayedResponse is the verdict when the probe read a complete reply that
-// the local client synthesized (the interstitial) rather than relayed — there is
-// no I/O error to report in that case, but there is still a reason.
+// errNoRelayedResponse means the local client synthesized the reply instead of relaying
+// it.
 var errNoRelayedResponse = errors.New("no relayed HTTP response through the exit")
 
-// relayedResponseOK reports whether the bytes read back through the skysocks
-// listener are a real reply RELAYED from the exit. Two things have to hold: it
-// must be a well-formed HTTP/1.x status line (a zombie exit that accepts the
-// CONNECT and then relays nothing produces none), and it must not be one of the
-// responses the local client synthesizes when it has no session — those are
-// ordinary-looking 200s carrying an HTML page, and treating one as proof of
-// life is the bug this guards. The status CODE is deliberately not judged: a
-// 4xx/5xx still came from the origin through the exit, which is all that is
-// being proven — the skysocks exit never synthesizes HTTP, and the origin's
-// policy toward the request says nothing about the exit's health. The old
-// 2xx/3xx-only rule, paired with a request that carried no User-Agent,
-// rejected every working exit once neverssl.com started answering such
-// requests with 403.
+// relayedResponseOK reports whether raw is an HTTP/1.x reply relayed from the exit and
+// not the client's interstitial. The status code is deliberately ignored.
 func relayedResponseOK(raw []byte) bool {
 	line, _, ok := bytes.Cut(raw, []byte("\r\n"))
 	if !ok || !bytes.HasPrefix(line, []byte("HTTP/1.")) {
@@ -445,19 +370,16 @@ func relayedResponseOK(raw []byte) bool {
 	return !proxyinterstitial.SyntheticResponse(raw)
 }
 
-// vnetProxyDialer adapts bottle/vnet dialing to x/net/proxy's Dialer, so the
-// verification dial reaches the skysocks listener on whichever loopback this
-// build actually uses (page vnet under js, the real one natively).
+// vnetProxyDialer adapts bottle/vnet to proxy.Dialer, so the probe reaches the listener
+// on this build's loopback.
 type vnetProxyDialer struct{}
 
 func (vnetProxyDialer) Dial(network, addr string) (net.Conn, error) {
 	return vnet.DialTimeout(network, addr, 10*time.Second)
 }
 
-// appsContains reports whether an apps[] slice already contains an
-// entry under name. Used to skip synthesizing pty (and future
-// Internal-app) entries when the operator has set them explicitly
-// in config.json — operator config wins.
+// appsContains reports whether apps has an entry named name, so an operator's entry is
+// not synthesized over.
 func appsContains(apps []appserver.AppConfig, name string) bool {
 	for _, ac := range apps {
 		if ac.Name == name {
@@ -467,17 +389,8 @@ func appsContains(apps []appserver.AppConfig, name string) bool {
 	return false
 }
 
-// vpnDirectDmsgAddr is the address of a dmsg server the vpn-client must route
-// around the tunnel to keep ses alive, and false when there is none.
-//
-// A skynet-carried session has none. It reaches its server over a skywire
-// route, so its "TCP" remote is a routing address — the server's public key
-// and port — and the vpn-client, handed that, DNS-resolved the key and refused
-// to start ("lookup 0281a1…: no such host"). What that session actually rides
-// is skywire transports, whose IPs already travel as TPRemoteIPs.
-//
-// A browser's WebSocket hides the address it reached, so a session dialed
-// by URL gives the URL's host, which resolves as the browser resolved it.
+// vpnDirectDmsgAddr returns the dmsg server address the vpn-client must route around the
+// tunnel, or false for skynet sessions, whose remote is not an IP.
 func vpnDirectDmsgAddr(ses interface {
 	Carrier() string
 	CarrierAddr() string
@@ -566,10 +479,8 @@ func vpnEnvMaker(conf *visorconfig.V1, dmsgC, dmsgDC *dmsg.Client, tpRemoteAddrs
 		envCfg.TPRemoteIPs = tpRemoteAddrs
 
 		envMap := vpn.AppEnvArgs(envCfg)
-		// AppEnvArgs leaves the count out of an empty list, and the vpn-client
-		// reads an absent count as dmsg never having been wired up and refuses
-		// to start. Every session being skynet-carried is not that: dmsg is up,
-		// there is just no server the tunnel has to route around.
+		// The vpn-client refuses to start on an absent count, so send one even when every session
+		// is skynet-carried.
 		if conf.Dmsg != nil {
 			envMap[vpn.DmsgAddrsCountEnvKey] = strconv.Itoa(len(envCfg.DmsgServers))
 		}
@@ -633,19 +544,14 @@ func (s *cliRPCStats) snapshot() (active int32, total uint64, errors uint64, pea
 	return s.activeConns, s.totalConns, s.totalErrors, s.peakConns, s.lastError, s.lastErrorTime
 }
 
-// visorPingAdapter wraps a Visor to implement rpcgrpc.VisorAPI.
-// The adapter is shared across both PingServer instances (local CLI
-// gRPC + dmsg-RPC gRPC) so any counter on the adapter aggregates
-// across both transports.
+// visorPingAdapter wraps a Visor as rpcgrpc.VisorAPI. It is shared by both PingServers,
+// so its counters cover both transports.
 type visorPingAdapter struct {
 	v *Visor
 }
 
-// IncGroupStreamSend implements rpcgrpc.VisorAPI. Called once per
-// successful stream.Send by StreamGroupMessages; surfaced back into
-// pkg/visor.GroupInfo.StreamSendCount via Visor.groupStreamSendCount.
-// Subscribed sentinels are NOT counted — operators care about data
-// events.
+// IncGroupStreamSend implements rpcgrpc.VisorAPI. It counts successful data sends for
+// GroupInfo.StreamSendCount, not Subscribed sentinels.
 func (a *visorPingAdapter) IncGroupStreamSend() {
 	a.v.groupStreamSendCounter.Add(1)
 }
@@ -699,10 +605,8 @@ func (a *visorPingAdapter) StopPing(pk cipher.PubKey) error {
 	return a.v.StopPing(pk)
 }
 
-// StopPingRoute crosses the rpcgrpc → visor boundary by converting
-// the rpcgrpc-local PingRouteRef into the visor-package PingRouteRef.
-// The rpcgrpc-side struct exists only to keep that package free of
-// pkg/visor imports.
+// StopPingRoute converts the rpcgrpc PingRouteRef to the visor one, which keeps rpcgrpc
+// free of pkg/visor imports.
 func (a *visorPingAdapter) StopPingRoute(ref rpcgrpc.PingRouteRef) error {
 	return a.v.StopPingRoute(PingRouteRef{PK: ref.PK, Index: ref.Index})
 }
@@ -715,9 +619,8 @@ func (a *visorPingAdapter) GetPingRouteDetails(pk cipher.PubKey) []rpcgrpc.Route
 	return convertHopInfos(a.v.GetPingRouteDetails(pk))
 }
 
-// GetPingRouteDetailsAt — per-route variant used by mux-bw to fill
-// MuxRouteEstablished.hops at setup time. See StopPingRoute for the
-// boundary-cross note.
+// GetPingRouteDetailsAt is the per-route variant used by mux-bw.
+// See StopPingRoute for the type conversion.
 func (a *visorPingAdapter) GetPingRouteDetailsAt(ref rpcgrpc.PingRouteRef) []rpcgrpc.RouteHopInfo {
 	return convertHopInfos(a.v.GetPingRouteDetailsAt(PingRouteRef{PK: ref.PK, Index: ref.Index}))
 }
@@ -795,14 +698,8 @@ func (a *visorPingAdapter) SubscribeLogs(f logging.Filter, capacity int) (<-chan
 	return a.v.SubscribeLogs(f, capacity)
 }
 
-// SubscribeGroupMessages bridges visor's group inbox into rpcgrpc's
-// import-cycle-safe channel type. Spawns one goroutine per subscriber
-// that drains the inbox channel, converts each GroupMessage to the
-// rpcgrpc-local GroupMessageData mirror, and forwards on the returned
-// channel. The forwarding goroutine exits when the underlying inbox
-// channel closes (the cancel func calls inbox.unsubscribe, which
-// closes that channel) — which then closes the outbound forwarding
-// channel and signals stream end to the gRPC handler.
+// SubscribeGroupMessages forwards the group inbox to an rpcgrpc channel, which closes
+// after cancel unsubscribes.
 func (a *visorPingAdapter) SubscribeGroupMessages(capacity int) (<-chan rpcgrpc.GroupMessageData, func() uint64) {
 	src, cancel := a.v.SubscribeGroupMessages(capacity)
 	if src == nil {
@@ -823,11 +720,8 @@ func (a *visorPingAdapter) SubscribeGroupMessages(capacity int) (<-chan rpcgrpc.
 	return out, cancel
 }
 
-// SnapshotGroupMessagesAfterNs bridges Visor.SnapshotGroupMessagesAfter
-// (time.Time arg, returns []GroupMessage) into rpcgrpc's import-cycle-
-// safe shape (UnixNano arg, returns []GroupMessageData). Empty slice
-// when grouping isn't initialized — matches the SubscribeGroupMessages
-// (nil channel) convention.
+// SnapshotGroupMessagesAfterNs adapts Visor.SnapshotGroupMessagesAfter to rpcgrpc types.
+// It is empty when grouping is not initialized.
 func (a *visorPingAdapter) SnapshotGroupMessagesAfterNs(sinceNs int64) []rpcgrpc.GroupMessageData {
 	since := time.Unix(0, sinceNs)
 	src := a.v.SnapshotGroupMessagesAfter(since)
@@ -846,13 +740,8 @@ func (a *visorPingAdapter) SnapshotGroupMessagesAfterNs(sinceNs int64) []rpcgrpc
 	return out
 }
 
-// SnapshotGroupHistoryAfterNs bridges Visor.SnapshotGroupHistoryAfter
-// into rpcgrpc's import-cycle-safe shape (UnixNano arg, []GroupMessageData
-// return). Empty slice when grouping is uninitialized or no
-// GroupHistoryDB is configured — the StreamGroupMessages handler
-// treats nil as "no history backfill available, stick with inbox-only"
-// which preserves the existing behavior for operators who haven't
-// opted into persistence.
+// SnapshotGroupHistoryAfterNs adapts Visor.SnapshotGroupHistoryAfter. Nil means no
+// history backfill, so the handler uses the inbox only.
 func (a *visorPingAdapter) SnapshotGroupHistoryAfterNs(groupID string, sinceNs int64) []rpcgrpc.GroupMessageData {
 	since := time.Unix(0, sinceNs)
 	src := a.v.SnapshotGroupHistoryAfter(groupID, since)
@@ -883,11 +772,8 @@ func (a *visorPingAdapter) GetTransportLatencyByRemotePK(remotePK cipher.PubKey)
 	return a.v.GetTransportLatencyByRemotePK(remotePK)
 }
 
-// RouteGroupMuxInfo crosses the rpcgrpc → visor boundary by transcribing
-// the visor's []MuxRouteGroupInfo into the rpcgrpc-local mirror slice.
-// Powers the StreamRouteGroupMuxInfo server-stream (smooth 'cli proxy mux
-// plot' telemetry). The rpcgrpc-side structs exist only to keep that
-// package free of pkg/visor imports.
+// RouteGroupMuxInfo copies the visor's mux info into rpcgrpc types for
+// StreamRouteGroupMuxInfo.
 func (a *visorPingAdapter) RouteGroupMuxInfo(appName string) ([]rpcgrpc.RouteGroupMuxInfoData, error) {
 	infos, err := a.v.RouteGroupMuxInfo(appName)
 	if err != nil {
@@ -926,34 +812,20 @@ func (a *visorPingAdapter) DialDmsgRPC(pk cipher.PubKey) (net.Conn, error) {
 }
 
 func initCLI(ctx context.Context, v *Visor, log *logging.Logger) error {
-	// An empty cli_addr disables ONLY the local TCP surface (a listener
-	// any process on the host could reach). The dmsg / transport RPC
-	// surfaces further down are independent of it: they are gated on the
-	// config trusting a peer (hypervisor PKs + dmsgpty whitelist) and
-	// stay off otherwise — so an API-only build that blanks cli_addr
-	// (the Android app does) still becomes remotely diagnosable the
-	// moment its owner grants a management PK. This used to be an early
-	// return that silently took every remote surface down with the
-	// local one.
+	// An empty cli_addr disables only the local TCP surface. The dmsg and transport RPC
+	// surfaces must still come up, so do not return early.
 	cliLocal := v.conf.CLIAddr != ""
 	if !cliLocal {
 		v.log.Debug("'cli_addr' is not configured; local RPC disabled (dmsg/transport RPC surfaces unaffected)")
 	}
 
-	// pingAdapter and grpcLog feed BOTH the local gRPC server (set up
-	// once, below) and the dmsg gRPC server (re-created on every init,
-	// further down), so they live outside the once-only local guard so
-	// Resume can re-wire the dmsg surfaces.
+	// pingAdapter and grpcLog also feed the dmsg gRPC server rebuilt on Resume, so they are
+	// outside the once-only guard.
 	pingAdapter := &visorPingAdapter{v: v}
 	grpcLog := v.MasterLogger().PackageLogger("cli_grpc")
 
-	// LOCAL RPC surface (cli.listener + local gRPC + cmux + net/rpc
-	// accept loop, below). Set up ONCE and intentionally NOT torn down by
-	// Suspend, so operator/systray RPC on CLIAddr stays reachable to call
-	// Resume. On Resume initCLI runs again but skips this block
-	// (v.cliLocalUp); only the dmsg/transport-bound surfaces are
-	// re-created. cliL/rpcS/grpcServer are hoisted so the cmux/accept
-	// block (also guarded by cliLocalUp) can use them.
+	// The local RPC surface is set up once and survives Suspend, so Resume can be called.
+	// Only the dmsg and transport surfaces are rebuilt.
 	var cliL net.Listener
 	var rpcS *nrpc.Server
 	var grpcServer *grpc.Server
@@ -965,11 +837,7 @@ func initCLI(ctx context.Context, v *Visor, log *logging.Logger) error {
 		}
 		v.pushCloseStack("cli.listener", cliL.Close)
 
-		// (Dmsg bridge was previously a dedicated localhost:3437
-		// listener. It's now multiplexed onto v.conf.CLIAddr via cmux
-		// — see the bridgeL match below. One local port for operators
-		// to think about, one config field. The bridge protocol /
-		// security model is unchanged; see pkg/visor/dmsg_bridge.go.)
+		// The dmsg bridge shares CLIAddr through cmux, see pkg/visor/dmsg_bridge.go.
 
 		rpcS, err = newFullRPCServer(v, "CLI")
 		if err != nil {
@@ -1034,11 +902,7 @@ func initCLI(ctx context.Context, v *Visor, log *logging.Logger) error {
 				}
 			}()
 
-			// Skynet mirror of the gRPC server at the same port.
-			// authorizedDmsgListener wraps the skynet listener too —
-			// PK extraction uses the transport-agnostic remotePK
-			// helper, so the same whitelist enforcement runs on both
-			// transports.
+			// Skynet mirror of the gRPC server, with the same whitelist.
 			goServeSkynetMirror(ctx, v.conf.PK, skyenv.DmsgGRPCPort, "dmsg_grpc", dmsgGRPCLog,
 				func(skyLis net.Listener) {
 					authSky := &authorizedDmsgListener{
@@ -1056,22 +920,12 @@ func initCLI(ctx context.Context, v *Visor, log *logging.Logger) error {
 		}
 	}
 
-	// Serve visor RPC over transports (route ID 0, VisorRPCPacket).
-	// The mux is always created when a transport manager exists — it
-	// supports BOTH outbound TransportRPCCall dials (used by every
-	// CLI invocation against a remote visor) AND inbound accepts
-	// from whitelisted peers (hypervisor PKs + dmsgpty whitelist).
-	// The accept loop only runs when there's something to whitelist.
+	// Visor RPC over transports (VisorRPCPacket). The mux serves outbound calls and accepts
+	// from whitelisted peers.
 	if v.tpM != nil {
 		tpRPCLog := v.MasterLogger().PackageLogger("transport_rpc")
-		// One VStreamMux per (tm, packet_type). Registered as the
-		// transport manager's VisorRPCPacket handler so EVERY inbound
-		// frame routes here — both accept-side (new streams from
-		// peers) and dial-side (response frames for streams we opened
-		// via TransportRPCCall). Stored on the visor so
-		// TransportRPCCall can use the same mux for its outbound
-		// dials. Sharing this mux is required: the manager only
-		// routes inbound VisorRPCPacket frames to a single handler.
+		// One VStreamMux handles all inbound and outbound VisorRPCPacket frames. TransportRPCCall
+		// must share it, as the manager routes to only one handler.
 		v.transportRPCMux = transport.NewVStreamMux(v.tpM, routing.VisorRPCPacket, tpRPCLog)
 		v.tpM.SetVisorRPCHandler(v.transportRPCMux.HandlePacket)
 		v.pushCloseStack("transport_rpc.mux", v.transportRPCMux.Close)
@@ -1080,10 +934,8 @@ func initCLI(ctx context.Context, v *Visor, log *logging.Logger) error {
 		if v.conf.Pty != nil {
 			whitelistPKs = append(whitelistPKs, v.conf.Pty.Whitelist...)
 		}
-		// Always serve: the whitelist is consulted live per stream, so a peer
-		// approved at runtime (`hv pair`) is admitted without a restart; with
-		// nothing whitelisted every stream is refused — and recorded as a
-		// pending hypervisor for the operator to approve.
+		// Always serve. The whitelist is checked per stream, so runtime approval needs no
+		// restart, and refused peers are recorded as pending.
 		tpRPCS, tpRPCErr := newRPCServer(v, "TransportRPC")
 		if tpRPCErr != nil {
 			log.WithError(tpRPCErr).Warn("Failed to create transport RPC server")
@@ -1098,11 +950,8 @@ func initCLI(ctx context.Context, v *Visor, log *logging.Logger) error {
 		}
 	}
 
-	// Serve visor net/rpc over dmsg (and skynet mirror) on
-	// DmsgVisorRPCPort. Same auth gate as TransportRPCServer:
-	// hypervisor PKs + dmsgpty whitelist. Reached via
-	// `skywire cli ... --rpc dmsg://<pk>` from a CLI that holds an
-	// authorized SK.
+	// net/rpc over dmsg and skynet on DmsgVisorRPCPort, gated on hypervisor PKs and the
+	// dmsgpty whitelist.
 	if v.dmsgC != nil {
 		dmsgRPCLog := v.MasterLogger().PackageLogger("dmsg_visor_rpc")
 
@@ -1152,9 +1001,7 @@ func initCLI(ctx context.Context, v *Visor, log *logging.Logger) error {
 					}
 				}()
 
-				// Skynet mirror of the visor-RPC server at the same
-				// port. Same authorizedDmsgListener wrapper enforces
-				// the whitelist on the skynet side.
+				// Skynet mirror of the visor RPC server, with the same whitelist.
 				goServeSkynetMirror(ctx, v.conf.PK, skyenv.DmsgVisorRPCPort, "dmsg_visor_rpc", dmsgRPCLog,
 					func(skyLis net.Listener) {
 						authSky := &authorizedDmsgListener{
@@ -1183,15 +1030,10 @@ func initCLI(ctx context.Context, v *Visor, log *logging.Logger) error {
 		}
 	}
 
-	// The cmux + accept goroutines below drive the LOCAL cliL listener,
-	// so they belong to the once-only local surface and are skipped on
-	// Resume and on cli_addr-less builds (cliL/rpcS/grpcServer are nil
-	// then and must not be touched).
+	// These goroutines drive the local cliL listener, so skip them on Resume and without
+	// cli_addr, where cliL, rpcS and grpcServer are nil.
 	if cliLocal && !v.cliLocalUp {
-		// Use cmux to multiplex gRPC, the dmsg-bridge protocol, and
-		// standard RPC on the same port. The bridge matcher peeks for
-		// a fixed magic prefix; conns starting with it are dmsg-bridge
-		// requests, everything else falls through to gRPC or rpc.
+		// cmux shares the port between gRPC, the dmsg bridge (magic prefix) and net/rpc.
 		mux := cmux.New(cliL)
 		grpcL := mux.MatchWithWriters(cmux.HTTP2MatchHeaderFieldSendSettings("content-type", "application/grpc"))
 		bridgeL := mux.Match(cmux.PrefixMatcher(bridgeMagic))
@@ -1199,13 +1041,8 @@ func initCLI(ctx context.Context, v *Visor, log *logging.Logger) error {
 		rpcL := mux.Match(cmux.Any()) // All other connections go to standard RPC
 		go rpcPtyServe(ctx, v.MasterLogger().PackageLogger("rpc_pty"), ptyL, v)
 
-		// Start the RPC bridge accept loop on the bridge-matched
-		// listener. Handles both `--via dmsg://<pk>` and `--via
-		// skynet://<pk>` — the header's scheme byte selects which
-		// stream type the visor opens to the target. Lets the CLI
-		// inherit the visor's dmsg/skynet identity (and its whitelist
-		// eligibility on remote peers) without needing a separate CLI
-		// keypair. Implementation in rpc_bridge.go.
+		// The bridge serves --via dmsg://<pk> and skynet://<pk>, so the CLI uses the visor's
+		// identity and whitelist. See rpc_bridge.go.
 		bridgeLog := v.MasterLogger().PackageLogger("rpc_bridge")
 		go serveRPCBridge(ctx, bridgeLog, bridgeL, v)
 		bridgeLog.WithField("addr", v.conf.CLIAddr).
@@ -1291,10 +1128,7 @@ func initCLI(ctx context.Context, v *Visor, log *logging.Logger) error {
 						rpcLog.Debugf("CLI RPC conn #%d closed after %s (active: %d)", id, time.Since(startTime).Round(time.Millisecond), stats.activeConns)
 					}()
 
-					// Set keepalive and deadline to prevent hung connections.
-					// If an RPC method hangs (e.g., iterating corrupt routing rules),
-					// the deadline ensures the connection is killed after the timeout
-					// rather than blocking a connection slot forever.
+					// Set keepalive and a deadline, so a hung RPC does not hold a connection slot forever.
 					if tc, ok := c.(*net.TCPConn); ok {
 						tc.SetKeepAlive(true)                   //nolint:errcheck,gosec
 						tc.SetKeepAlivePeriod(30 * time.Second) //nolint:errcheck,gosec
@@ -1345,10 +1179,7 @@ func initHypervisors(_ context.Context, v *Visor, _ *logging.Logger) error {
 
 		go func(hvPK cipher.PubKey, cancel context.CancelFunc, hvErrs chan error) {
 			defer wg.Done()
-			// Register the cancel so RemoveHypervisor can tear down this
-			// config-loaded connection at runtime (previously only
-			// AddHypervisor-added connections were removable). Deferred cleanup
-			// clears both maps, mirroring AddHypervisor.
+			// Register the cancel so RemoveHypervisor can also remove config-loaded connections.
 			defer func() {
 				v.initLock.Lock()
 				delete(v.connectedHypervisors, hvPK)
@@ -1362,12 +1193,8 @@ func initHypervisors(_ context.Context, v *Visor, _ *logging.Logger) error {
 			ServeRPCClient(ctx, log, v.tpM, v.dmsgC, rpcS, link, addr, hvErrs)
 		}(hvPK, cancel, hvErrs)
 
-		// Background goroutine: probe the hypervisor via dmsg, then
-		// attempt stcpr / sudph transport creation so subsequent RPC
-		// and skypty dials ride a fast p2p path instead of the dmsg
-		// relay. See init_hypervisor_transport.go for the policy +
-		// reconciliation cadence. Gated by transport.hypervisor_autoconnect
-		// (nil/absent = on, preserving the prior always-on behavior).
+		// Probe the hypervisor and make a stcpr or sudph transport in the background. It is on
+		// unless transport.hypervisor_autoconnect is false.
 		if v.conf.Transport == nil || v.conf.Transport.HypervisorAutoconnect == nil || *v.conf.Transport.HypervisorAutoconnect {
 			go v.autoUpgradeHypervisorTransport(ctx,
 				hvPK,
@@ -1399,9 +1226,8 @@ func initHypervisor(ctx context.Context, v *Visor, log *logging.Logger) error {
 	conf.SK = v.conf.SK
 	conf.DmsgDiscovery = v.conf.Dmsg.Discovery
 
-	// Prepare hypervisor. The dmsg client feeds the remote-visor RPC ingest;
-	// hypervisorIngestClient is tag-paired — desktop always passes it, the
-	// mobile build passes nil unless hypervisor.dmsg_ingest (Fleet) is set.
+	// The dmsg client feeds remote-visor RPC ingest. Mobile passes nil unless
+	// hypervisor.dmsg_ingest is set.
 	hv, err := NewHypervisor(conf, v, v.hypervisorIngestClient(&conf))
 	if err != nil {
 		return fmt.Errorf("failed to start hypervisor: %w", err)
@@ -1459,13 +1285,8 @@ func initHypervisor(ctx context.Context, v *Visor, log *logging.Logger) error {
 	return nil
 }
 
-// authorizedDmsgListener wraps a net.Listener and rejects connections from
-// unauthorized PKs. Only PKs in the authorizedPKs map are allowed to connect.
-// This protects the gRPC server (gotop stats, etc.) from unauthorized access.
-//
-// Works with both dmsg and skynet (appnet) listeners — PK extraction
-// uses the transport-agnostic remotePK helper. Despite the historical
-// "Dmsg" name, the same wrapper is used for the skynet mirror.
+// authorizedDmsgListener rejects conns from PKs not in authorizedPKs. It wraps both the
+// dmsg and skynet listeners.
 type authorizedDmsgListener struct {
 	net.Listener
 	whitelist pty.Whitelist

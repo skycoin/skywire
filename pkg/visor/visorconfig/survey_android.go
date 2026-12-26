@@ -41,11 +41,8 @@ type androidDevice struct {
 	SDK             int    `json:"sdk"`
 }
 
-// SystemSurvey returns the system survey on Android. Most of what sysinfo
-// reads on linux (DMI, machine-id, real MACs) is absent or hidden from apps,
-// so the device's identity and build come from the app instead. The fake MAC
-// apps see is dropped; the reward side keys an Android survey on its machine
-// id.
+// SystemSurvey returns the Android survey from the app, since sysinfo sources are hidden.
+// The fake MAC is dropped, and rewards key on the machine ID.
 func SystemSurvey() (Survey, error) {
 	var si sysinfo.SysInfo
 	si.GetSysInfo()
@@ -111,9 +108,8 @@ func SystemSurvey() (Survey, error) {
 	}, nil
 }
 
-// androidEmulator reports the signs of the Android emulator and the common
-// x86 ones. It is a heuristic, like the hypervisor check on linux: a patched
-// emulator can hide them.
+// androidEmulator reports signs of the Android and common x86 emulators. It is a heuristic
+// that a patched emulator can evade.
 func androidEmulator(d androidDevice) bool {
 	switch strings.ToLower(d.Hardware) {
 	case "goldfish", "ranchu", "vbox86", "ttvm_x86":

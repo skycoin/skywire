@@ -1,12 +1,6 @@
 // Package visor pkg/visor/system_feed_registrations.go c3-vis-core
-//
-// Registrations on the system feed. A host visor labels its local link to each
-// service that runs in the transport discovery's process and takes visor
-// registrations from its system feed subscription (transport.LabelSysFeed).
-// For those the visor puts its registration leaves on the system feed (dmsg
-// port 50, under the sysfeed prefixes) and runs no CXO feed of their own, so it
-// holds one CXO connection to the deployment instead of one per service. Every
-// other service keeps its own feed. See docs/design/cxo-one-feed-per-visor.md.
+// Registrations on the system feed, so a visor holds one CXO connection to the deployment
+// instead of one per service. See docs/design/cxo-one-feed-per-visor.md.
 package visor
 
 import (
@@ -44,10 +38,8 @@ type systemFeedRoute struct {
 	healthy func() (bool, uint64)
 }
 
-// systemFeedFor returns the route for service, whose PK the visor is
-// configured with, when the deployment carries it on the system feed. It
-// returns false, and the service keeps its own feed, unless the system feed
-// runs and both the transport discovery and the service are the deployment's.
+// systemFeedFor returns the route for service. It returns false, keeping its own feed,
+// unless the system feed runs and both TPD and the service are the deployment's.
 func (v *Visor) systemFeedFor(service string, servicePK cipher.PubKey, log *logging.Logger) (systemFeedRoute, bool) {
 	v.cxoUserFeedsMu.Lock()
 	pub := v.systemCXOPub
@@ -73,11 +65,8 @@ func (v *Visor) systemFeedFor(service string, servicePK cipher.PubKey, log *logg
 // registration rides the system feed.
 const systemFeedTimeout = 10 * time.Second
 
-// readsSystemFeed reports whether the service with key servicePK takes its
-// registrations off the system feed of the transport discovery tpdPK. Both
-// must be hosted by one visor, and that host must label the link to the
-// service LabelSysFeed, which it does while TPD in its process delivers to it.
-// When TPD cannot say, the service keeps its own feed.
+// readsSystemFeed reports whether one visor hosts both servicePK and tpdPK and labels the
+// link LabelSysFeed. When TPD cannot say, the service keeps its own feed.
 func (v *Visor) readsSystemFeed(tpdPK, servicePK cipher.PubKey) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), systemFeedTimeout)
 	defer cancel()

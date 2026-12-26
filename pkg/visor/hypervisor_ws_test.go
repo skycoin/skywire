@@ -18,9 +18,8 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// wsTestHypervisor builds the minimum /ws needs: a logger and a router to
-// replay into. The stub router echoes what it received so a test can assert
-// the replayed request, not just the response.
+// wsTestHypervisor builds a minimal hypervisor whose stub router echoes the replayed
+// request.
 func wsTestHypervisor(t *testing.T) *Hypervisor {
 	t.Helper()
 	hv := &Hypervisor{logger: logging.MustGetLogger("ws-test")}
@@ -57,9 +56,8 @@ func TestWSAllowedPath(t *testing.T) {
 	}
 }
 
-// TestWSReplayMatchesHTTP is the contract that makes this a transport rather
-// than a second API: a frame produces the same status, body and headers the
-// equivalent HTTP request would.
+// TestWSReplayMatchesHTTP checks that a frame gives the same status, body and headers as
+// the HTTP request.
 func TestWSReplayMatchesHTTP(t *testing.T) {
 	hv := wsTestHypervisor(t)
 	up := httptest.NewRequest(http.MethodGet, "/ws", nil)
@@ -83,9 +81,8 @@ func TestWSReplayMatchesHTTP(t *testing.T) {
 	}
 }
 
-// TestWSUsesConnectionCredentials: the frame must not be able to present its
-// own Cookie. The connection was authenticated at upgrade; a frame that could
-// override that would let one socket act as another session.
+// TestWSUsesConnectionCredentials checks that a frame cannot present its own Cookie and
+// act as another session.
 func TestWSUsesConnectionCredentials(t *testing.T) {
 	hv := wsTestHypervisor(t)
 	up := httptest.NewRequest(http.MethodGet, "/ws", nil)
@@ -134,10 +131,8 @@ func TestWSRejectsPathAndMethod(t *testing.T) {
 	})
 }
 
-// TestWSRejectsCrossOrigin pins the security property that motivated the
-// explicit Accept options: a WebSocket upgrade is NOT subject to CORS, so
-// without an Origin check any page the operator visits could drive the whole
-// hypervisor API with their cookies attached.
+// TestWSRejectsCrossOrigin checks the Origin check, without which any page could drive
+// the API with the user's cookies.
 func TestWSRejectsCrossOrigin(t *testing.T) {
 	hv := wsTestHypervisor(t)
 	srv := httptest.NewServer(hv.getAPIWebSocket())
@@ -226,9 +221,8 @@ func TestWSMalformedEnvelope(t *testing.T) {
 	}
 }
 
-// TestWSReplayEscapesParentRouteContext checks that a replayed path resolves
-// through the router on its own and not back to /ws, which a live visor once
-// showed when the router kept the /ws request's routing state.
+// TestWSReplayEscapesParentRouteContext checks that a replayed path is routed on its own
+// and not back to /ws.
 func TestWSReplayEscapesParentRouteContext(t *testing.T) {
 	hv := &Hypervisor{logger: logging.MustGetLogger("ws-test")}
 	r := httputil.NewRouter()

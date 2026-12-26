@@ -76,9 +76,7 @@ func TestPeelNetLabel(t *testing.T) {
 	}
 }
 
-// rewriteMeshLocation is what keeps a redirect inside the browse-frame origin.
-// Getting it wrong either strands the user on clearnet (under-rewriting) or
-// rewrites a genuinely external redirect into a bogus same-origin path.
+// Under-rewriting strands the user on clearnet and over-rewriting breaks external redirects.
 func TestRewriteMeshLocation(t *testing.T) {
 	const frameHost = "site.mesh.localhost:8461"
 	const vhost = "site.example"
@@ -146,11 +144,8 @@ func TestInterstitialEligible(t *testing.T) {
 	}
 }
 
-// gateRT is a stub next-RoundTripper: it records each call's context and either
-// returns immediately (fast) or blocks on an explicit release channel, so tests
-// can drive the cold / warm timing of meshInterstitialRT deterministically. It
-// blocks on release (NOT the request context) precisely so a test can prove the
-// detached upstream context outlives the inbound request's cancellation.
+// gateRT is a stub RoundTripper that records contexts and can block on release, not on the
+// request context, so tests can show the detached context outlives cancel.
 type gateRT struct {
 	fast    bool
 	err     error
@@ -216,10 +211,7 @@ func readBody(t *testing.T, resp *http.Response) string {
 	return string(b)
 }
 
-// A cold, eligible request whose upstream blocks past the soft deadline must get
-// the transient (auto-refreshing) interstitial fast, while the underlying dial
-// keeps running on a context that is NOT canceled by the inbound request — the
-// property that lets the route warm and persist for the browser's next reload.
+// A cold request must get the interstitial fast while the dial keeps running uncanceled.
 func TestInterstitialRTColdServesTransient(t *testing.T) {
 	g := &gateRT{release: make(chan struct{})} // blocks until released
 	defer close(g.release)                     // let the warm-up dial finish at teardown
@@ -241,10 +233,7 @@ func TestInterstitialRTColdServesTransient(t *testing.T) {
 		t.Fatalf("status = %d, want 200", resp.StatusCode)
 	}
 	body := readBody(t, resp)
-	// The cold path now STREAMS live progress (chunked) rather than serving a
-	// one-shot meta-refresh page: the opening shell + a progress line, and — since
-	// the warm-up dial stays gated past streamMax here — a manual retry, with NO
-	// client meta-refresh (the streamed page reloads via script on success).
+	// Past streamMax the streamed page offers a manual retry and no meta refresh.
 	for _, want := range []string{"Building a route", "site.example", "Retry"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("streamed interstitial body missing %q", want)
@@ -265,9 +254,7 @@ func TestInterstitialRTColdServesTransient(t *testing.T) {
 	}
 }
 
-// When the detached round-trip lands while the streaming interstitial is still
-// held open, the stream finishes with a "route up" line and a reload-into-content
-// script (no manual retry) — the live-progress success path.
+// A round-trip that lands while streaming ends with a reload script and no retry button.
 func TestInterstitialRTStreamingReloadsOnReady(t *testing.T) {
 	g := &gateRT{release: make(chan struct{})} // gated, then released to succeed
 	rt := newMeshInterstitialRT(g, 30*time.Millisecond)
@@ -294,9 +281,7 @@ func TestInterstitialRTStreamingReloadsOnReady(t *testing.T) {
 	}
 }
 
-// Once a destination has answered, it is marked warm: subsequent navigations
-// bypass the soft deadline and block for real content (a slow origin is waited
-// out, not papered over with a refresh loop).
+// A warm destination skips the soft deadline, so a slow origin is waited out.
 func TestInterstitialRTWarmBypasses(t *testing.T) {
 	g := &gateRT{fast: true}
 	rt := newMeshInterstitialRT(g, 30*time.Millisecond)
@@ -326,9 +311,7 @@ func TestInterstitialRTWarmBypasses(t *testing.T) {
 	}
 }
 
-// A fast upstream error is classified: transient → fast auto-retry and no retry
-// button, hard → a manual Retry button plus the slow auto-retry (the hard page
-// used to stop retrying entirely, which made a misclassification permanent).
+// Transient errors auto-retry fast with no button. Hard ones get a button and slow retry.
 func TestInterstitialRTFailFastClassifies(t *testing.T) {
 	t.Run("transient", func(t *testing.T) {
 		g := &gateRT{fast: true, err: errors.New("dial dmsg: i/o timeout")}

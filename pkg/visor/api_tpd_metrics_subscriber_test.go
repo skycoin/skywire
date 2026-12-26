@@ -14,9 +14,7 @@ import (
 	tpdstore "github.com/skycoin/skywire/pkg/deployment/tpd/store"
 )
 
-// The reader stitches the publisher's part leaves back into the single array
-// its callers expect. Splicing at the byte level is what makes a 30-megabyte
-// window affordable, so the boundaries have to be exactly right.
+// Byte-level splicing of part leaves must get the array boundaries exactly right.
 func TestSpliceJSONArrays(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -49,9 +47,7 @@ func TestSpliceJSONArrays(t *testing.T) {
 	}
 }
 
-// A body that is not an array must be reported, not spliced: pasting it between
-// the brackets would yield malformed JSON that only fails much further
-// downstream, in the hvui.
+// A body that is not an array must be reported, or it yields malformed JSON far downstream.
 func TestSpliceJSONArraysRejectsNonArray(t *testing.T) {
 	for _, bad := range []string{`{"id":"a"}`, ``, `[`, `null`, `"a"`} {
 		if _, err := spliceJSONArrays([][]byte{[]byte(`[{"id":"a"}]`), []byte(bad)}); err == nil {
@@ -133,9 +129,7 @@ func metricsWindowFixture(dates []string) []tpdstore.TransportMetric {
 	return out
 }
 
-// The reader's half of the round trip: a window assembled from day
-// leaves must hold every record and every daily row TPD computed, and
-// must decode as the single JSON array every caller expects.
+// A window assembled from day leaves must hold every record and daily row in one JSON array.
 func TestAssembleTransportMetricDaysRebuildsTheWindow(t *testing.T) {
 	dates := tpdstore.MetricsWindowDates(time.Date(2026, 9, 4, 0, 0, 0, 0, time.UTC), 7)
 	window := metricsWindowFixture(dates)
@@ -228,10 +222,7 @@ func TestAssembleTransportMetricDaysIsDeterministic(t *testing.T) {
 	}
 }
 
-// A visor can outrun the TPD it reads: both update from the same
-// develop-latest binary on a ~5 minute timer. With no day leaves the
-// reader must still serve the previous layout instead of reporting a
-// cold feed and pushing the hvui onto the HTTP path.
+// With no day leaves, from an older TPD, the reader must still serve the previous layout.
 func TestReadFallsBackToTheLegacyWindowLayout(t *testing.T) {
 	legacy := []byte(`[{"id":"tp-legacy","type":"stcpr","live":true,"daily":[]}]`)
 	snap := &fakeSnapshot{
@@ -266,9 +257,7 @@ func TestReadFallsBackToTheLegacyWindowLayout(t *testing.T) {
 	}
 }
 
-// A day too large for one CXO object is published as part leaves; the
-// reader has to stitch them before merging, or that day's records
-// vanish from every window containing it.
+// A day split into part leaves must be stitched or its records vanish from every window.
 func TestAssembleStitchesASplitDayLeaf(t *testing.T) {
 	dates := tpdstore.MetricsWindowDates(time.Date(2026, 9, 4, 0, 0, 0, 0, time.UTC), 2)
 	snap := &fakeSnapshot{leaves: map[string][]byte{}, at: time.Unix(1767225600, 0).UTC()}
@@ -298,9 +287,7 @@ func TestAssembleStitchesASplitDayLeaf(t *testing.T) {
 	}
 }
 
-// A snapshot that stopped at an old day must not answer for today. On
-// 2026-10-16 a visor held only empty September leaves and served "[]" as
-// the one-day window, which bw-collect read as a day with no bandwidth.
+// A snapshot that stopped at an old day must not answer for today.
 func TestMetricsSnapshotStale(t *testing.T) {
 	now := time.Date(2026, 10, 16, 16, 0, 0, 0, time.UTC)
 	snap := func(newest time.Time, n int) *fakeSnapshot {

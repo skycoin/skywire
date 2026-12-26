@@ -1,8 +1,5 @@
-// Package dmsgtracker pkg/visor/dmsgtracker/manager_dmsg_test.go integration coverage for the
-// Manager's establish / update / serve paths, driven against an in-memory
-// dmsg env. Mirrors the existing newDmsgTracker test's skip-on-instability
-// approach since a small dmsg test mesh can have transient session failures
-// on CI runners.
+// Package dmsgtracker integration tests the Manager on an in-memory dmsg mesh, skipping on
+// instability.
 package dmsgtracker
 
 import (
@@ -20,9 +17,7 @@ import (
 	"github.com/skycoin/skywire/pkg/skyenv"
 )
 
-// newTrackerEnv brings up a 2-server dmsg mesh with a listening (dmsgctrl)
-// client and a tracking client, returning the tracking client and the
-// listener's PK.
+// newTrackerEnv builds a 2-server mesh and returns a tracking client and the listener's PK.
 func newTrackerEnv(t *testing.T) (track *dmsg.Client, listenerPK cipher.PubKey) {
 	t.Helper()
 	conf := dmsg.Config{MinSessions: 1}
@@ -85,17 +80,13 @@ func TestManager_ShouldGetSpawnsEstablishment(t *testing.T) {
 	dtm := NewDmsgTrackerManager(logging.NewMasterLogger(), cT, time.Minute, 5*time.Second)
 	t.Cleanup(func() { _ = dtm.Close() }) //nolint
 
-	// A cache-miss ShouldGet returns an empty summary and kicks off a single
-	// background establishment goroutine (covers the non-cached branch). We
-	// deliberately do NOT retry: overlapping dials to the same dmsg session
-	// race inside the dmsg client, so one attempt is the safe unit here.
+	// A cache miss returns empty and starts one background establish. No retry, since
+	// overlapping dials race in the dmsg client.
 	sum, err := dtm.ShouldGet(context.Background(), listenerPK)
 	require.NoError(t, err)
 	require.Equal(t, cipher.PubKey{}, sum.PK)
 
-	// Give the single background establishment a moment to run to completion
-	// (success or expected-miss); we don't assert the outcome since a small
-	// test mesh can transiently fail the one attempt.
+	// Let the establish finish without asserting its outcome, which can transiently fail.
 	require.Eventually(t, func() bool {
 		return dtm.InProgressCount() == 0
 	}, 8*time.Second, 100*time.Millisecond)

@@ -16,10 +16,8 @@ import (
 	"mvdan.cc/sh/v3/interp"
 )
 
-// Pty hosts a websh session in place of a pseudo-terminal. The remote
-// terminal's bytes feed websh's line editor, or the stdin of the command that
-// is running, and the shell's output is what Read returns. The shell works on
-// the visor's own filesystem, the one sftp serves.
+// Pty hosts a websh session instead of a pty. Remote bytes feed the line editor or the
+// running command's stdin, on the same filesystem that sftp serves.
 type Pty struct {
 	mu      sync.Mutex
 	started bool

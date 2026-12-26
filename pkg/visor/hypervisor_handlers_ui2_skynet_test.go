@@ -102,9 +102,8 @@ var (
 	ui2EnglishRE = regexp.MustCompile(`[\p{L}\p{N}]+`)
 )
 
-// ui2EnglishWords lists the English words a user reads on a page, leaving
-// out the product names, language names and loanwords a translated page
-// still shows.
+// ui2EnglishWords lists the English words on a page, leaving out product names, language
+// names and loanwords.
 func ui2EnglishWords(body string, allowed ...string) []string {
 	ok := map[string]bool{"Skywire": true, "Skynet": true, "skynet": true, "DMSG": true, "dmsg": true,
 		"English": true, "Español": true, "Deutsch": true, "Português": true, "Brazil": true, "localhost": true,

@@ -1,27 +1,6 @@
 // Package visor pkg/visor/cxo_feed_allowlist.go c3-vis-core
-//
-// Subscriber-allowlist gating for the visor's service-consumed CXO feeds
-// (telemetry stats, tp-list, dmsg-discovery registration). These feeds
-// were historically PUBLIC — a nil SubscriberAllowlist accepts any
-// subscriber, so any peer could subscribe and read the visor's full
-// transport set, undermining the transport-setup-node-mediated access
-// model. This module composes each feed's allowlist and keeps it in sync
-// with the live peer whitelist.
-//
-// The composed set for a feed is:
-//
-//	v.peerWhitelist  (configured Hypervisors + Pty.Whitelist + own PK)
-//	  ∪ {that feed's consuming-service PK}  (TPD for stats/tp-list,
-//	                                          dmsg-discovery for registration)
-//
-// The consuming-service PK MUST be present or gating breaks that service:
-// the OnSubscribeRemote hook fires even for the consumer over the
-// visor-initiated announce conn (the check keys off c.PeerID()).
-//
-// Guard: if BOTH the peer whitelist is empty AND the consumer PK is
-// unknown, the feed is left OPEN (nil allowlist) rather than gated to an
-// empty set that would lock everyone out. When the consumer PK IS known it
-// is always included, even when the peer whitelist is otherwise empty.
+// Gates service-consumed CXO feeds to the peer whitelist plus the consuming service's PK. A
+// feed with neither is left open.
 package visor
 
 import (
@@ -29,20 +8,16 @@ import (
 	"github.com/skycoin/skywire/pkg/cxo/treestore"
 )
 
-// gatedCXOFeed pairs a service-consumed publisher with the PK of the
-// service that consumes it, so its allowlist can be recomputed against the
-// current peer whitelist on every refresh.
+// gatedCXOFeed pairs a publisher with its consuming service PK, so its allowlist can be
+// recomputed.
 type gatedCXOFeed struct {
 	pub         *treestore.Publisher
 	consumer    cipher.PubKey
 	consumerSet bool
 }
 
-// composeFeedAllowlist builds the subscriber allowlist for one feed:
-// v.peerWhitelist ∪ {consumer} (when known). Returns nil (OPEN) only when
-// the resulting set would be empty — i.e. no peer-whitelist entries and no
-// known consumer — so a feed is never gated to an empty allowlist that
-// locks out every subscriber.
+// composeFeedAllowlist returns the peer whitelist plus consumer, or nil (open) if empty, so
+// no feed locks everyone out.
 func composeFeedAllowlist(v *Visor, consumer cipher.PubKey, consumerSet bool) []cipher.PubKey {
 	seen := make(map[cipher.PubKey]struct{})
 	var out []cipher.PubKey
@@ -76,12 +51,7 @@ func composeFeedAllowlist(v *Visor, consumer cipher.PubKey, consumerSet bool) []
 	return out
 }
 
-// registerGatedCXOFeed records a service-consumed publisher and its
-// consumer PK so refreshGatedCXOAllowlists can re-apply the composed
-// allowlist when the peer whitelist changes. The publisher's initial
-// allowlist is set at construction (via PubConfig.SubscriberAllowlist), so
-// this only records for future refreshes. nil publishers are ignored (the
-// tp-list feed can be nil when the dedicated publisher didn't start).
+// registerGatedCXOFeed records a publisher for later allowlist refreshes, ignoring nil ones.
 func (v *Visor) registerGatedCXOFeed(pub *treestore.Publisher, consumer cipher.PubKey, consumerSet bool) {
 	if pub == nil {
 		return
@@ -95,11 +65,8 @@ func (v *Visor) registerGatedCXOFeed(pub *treestore.Publisher, consumer cipher.P
 	v.gatedCXOFeedsMu.Unlock()
 }
 
-// refreshGatedCXOAllowlists recomputes and re-applies every registered
-// feed's subscriber allowlist against the current peer whitelist. Called
-// after the peer whitelist is mutated at runtime (AddPtyWhitelist) so a
-// newly-trusted hypervisor can immediately subscribe to any of the visor's
-// feeds. Cheap: one SetAllowlist per feed (a mutex-guarded map swap).
+// refreshGatedCXOAllowlists reapplies every feed's allowlist after the peer whitelist
+// changes.
 func (v *Visor) refreshGatedCXOAllowlists() {
 	v.gatedCXOFeedsMu.Lock()
 	feeds := make([]gatedCXOFeed, len(v.gatedCXOFeeds))

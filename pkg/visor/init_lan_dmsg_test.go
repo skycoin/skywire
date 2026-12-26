@@ -48,10 +48,8 @@ func TestStartLANDmsgServer(t *testing.T) {
 
 	t.Logf("LAN DMSG server started on %s (port %d) with PK %s", server.Address, server.Port, server.PK)
 
-	// Don't call server.Server.Close() — dmsg.Server has a race between
-	// Serve() wg.Add and Close() wg.Wait that the race detector catches
-	// regardless of timing. Server is cleaned up on process exit.
-	// Fix pending upstream in dmsg (needs mutex, not select/default guard).
+	// Do not call server.Server.Close(), as dmsg.Server has a WaitGroup race that the race
+	// detector catches. A fix is pending upstream in dmsg.
 }
 
 func TestLANDmsgServerClientConnection(t *testing.T) {

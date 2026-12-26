@@ -1,21 +1,6 @@
 // Package visor pkg/visor/group.go c3-vis-core
-//
-// Visor-level wrapper around the cmd/apps/skychat/group package.
-// Mirrors pkg/visor/pairing.go in shape: owns one group.Manager
-// (initialized in init_group.go) plus an in-memory ring of recently
-// received messages. RPC clients call GroupCreate / GroupJoin /
-// GroupList / GroupSend / GroupPoll / GroupDelete / GroupLeave; the
-// poll model is the same as PairPoll, so apps that already drain a
-// pair-poll loop can layer on a group-poll loop with the same shape.
-//
-// Scope (v1, D1 owner-centric):
-//
-//   - Owners can create groups, invite via link, broadcast messages.
-//   - Members can join via invite, read messages, leave.
-//   - Member-side "send" is NOT in v1. Members read only; the owner
-//     drives the conversation. Phase-2 (project memo group-chat
-//     plan) adds member-side relay via the existing pair-message
-//     wire with a group_id tag.
+// Visor wrapper around the skychat group package, holding a Manager and an inbox ring.
+// RPC clients use the Group* methods and poll like PairPoll.
 package visor
 
 import (
@@ -34,24 +19,19 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
-// ErrGroupingDisabled is returned by Visor group methods when the
-// manager isn't initialized (dmsg unavailable at startup, or the
-// bolt store failed to open).
+// ErrGroupingDisabled is returned when the manager is not initialized, because dmsg was
+// unavailable or the bolt store failed to open.
 var ErrGroupingDisabled = errors.New("grouping: manager not initialized")
 
-// ErrGroupHistoryDisabled is returned by Visor.GroupHistory /
-// GroupHistoryGroups when persistence is off, which
-// Skychat.GroupHistoryDB "off" does.
+// ErrGroupHistoryDisabled is returned by the group history methods when
+// Skychat.GroupHistoryDB is "off".
 var ErrGroupHistoryDisabled = errors.New("grouping: history persistence not enabled")
 
-// ErrGroupNotFound is returned for an ID the local store doesn't
-// know about. Distinct from a generic error so the CLI can render
-// "no such group" vs a transport-layer failure.
+// ErrGroupNotFound is returned for an ID the local store does not know, so the CLI can
+// tell it apart from a transport failure.
 var ErrGroupNotFound = errors.New("grouping: group not found")
 
-// GroupCreate constructs a new owner-side group on this visor.
-// Returns the persisted info and the invite link so the operator
-// can hand the link out.
+// GroupCreate creates an owner-side group and returns its info and invite link.
 func (v *Visor) GroupCreate(args visorapi.GroupCreateArgs) (visorapi.GroupInfo, string, error) {
 	mgr := v.groupManager()
 	if mgr == nil {
@@ -70,15 +50,8 @@ func (v *Visor) GroupCreate(args visorapi.GroupCreateArgs) (visorapi.GroupInfo, 
 	return v.toInfoFor(r, mgr), link, nil
 }
 
-// GroupJoin accepts an invite link OR a short skychat:// group address,
-// registers a member-side record, and opens the subscriber. Returns the
-// info on the joined group.
-//
-// An address route costs one extra round trip (the describe) before the
-// join proper; a link goes straight to the join. Both converge on
-// Manager.RequestJoin, so admission policy, proof of work and rate
-// limiting are identical either way — the address is a shorter way to
-// name the group, not a shortcut past its door.
+// GroupJoin joins by invite link or skychat:// address and opens the subscriber. Both go
+// through Manager.RequestJoin, so admission policy and limits are the same.
 func (v *Visor) GroupJoin(args visorapi.GroupJoinArgs) (visorapi.GroupInfo, error) {
 	mgr := v.groupManager()
 	if mgr == nil {
@@ -120,30 +93,19 @@ func (v *Visor) GroupJoin(args visorapi.GroupJoinArgs) (visorapi.GroupInfo, erro
 	return v.toInfoFor(r, mgr), nil
 }
 
-// groupJoinByAddressBudget caps a join driven from a short address: one
-// describe round trip plus the join fan-out behind it. Generous, because
-// it is a deliberate user action where a spurious timeout is worse than a
-// slow success — the same reasoning as joinResponseReadTimeout.
+// groupJoinByAddressBudget caps a join by address. It is generous because a false timeout
+// on a deliberate user action is worse than a slow success.
 const groupJoinByAddressBudget = 45 * time.Second
 
-// GroupResolve says what a skychat address points at: a person, or a
-// group/channel and what joining it involves.
-//
-// This is what lets one input field accept anything a user can hold. A
-// bare public key is answered locally — a key naming a person and a key
-// hosting a channel are the same string, so only the address's shape can
-// distinguish them, and a DM needs no permission to open. A group address
-// is answered from this visor's own store when it already knows the
-// group, and otherwise by asking the host.
+// GroupResolve says whether a skychat address is a person or a group. A bare PK is
+// answered locally, and an unknown group address is asked of its host.
 func (v *Visor) GroupResolve(args visorapi.GroupResolveArgs) (visorapi.GroupResolveResult, error) {
 	raw := strings.TrimSpace(args.Address)
 	if raw == "" {
 		return visorapi.GroupResolveResult{}, errors.New("grouping: resolve: address required")
 	}
 
-	// A pasted invite link is answered from the link itself. No round
-	// trip, and it works while the host is offline — which is the reason
-	// links still exist alongside addresses.
+	// An invite link is answered from the link itself, so it works while the host is offline.
 	if skychataddr.LooksLikeInvite(raw) {
 		inv, err := skychatgroup.DecodeInvite(raw)
 		if err != nil {
@@ -207,10 +169,8 @@ func (v *Visor) GroupResolve(args visorapi.GroupResolveArgs) (visorapi.GroupReso
 // watching a dialog, so it is deliberately tighter than the join budget.
 const groupResolveBudget = 15 * time.Second
 
-// fillGroupMembership annotates a resolve result with what this visor
-// already knows about the group. Without it the UI would offer "Join" for
-// a group the operator is already in, and would offer it again to someone
-// whose request is still queued.
+// fillGroupMembership adds what this visor knows about the group, so the UI does not offer
+// "Join" to a member or to someone whose request is queued.
 func (v *Visor) fillGroupMembership(res *visorapi.GroupResolveResult, id string) {
 	mgr := v.groupManager()
 	if mgr == nil {
@@ -224,10 +184,8 @@ func (v *Visor) fillGroupMembership(res *visorapi.GroupResolveResult, id string)
 	res.Joined = r.Status == skychatgroup.StatusActive || r.Status == skychatgroup.StatusPending
 }
 
-// GroupAskAgain re-submits a join request an admin has DECLINED — the UI's
-// "ask again" action. Everything is derived from the stored record, so the
-// caller passes only the group id; the request pays the same PoW and
-// rate-limit gates as a first ask (see group.Manager.AskAgain).
+// GroupAskAgain resubmits a declined join request from the stored record. It pays the same
+// PoW and rate limits as a first request.
 func (v *Visor) GroupAskAgain(id string) (visorapi.GroupInfo, error) {
 	mgr := v.groupManager()
 	if mgr == nil {
@@ -240,10 +198,8 @@ func (v *Visor) GroupAskAgain(id string) (visorapi.GroupInfo, error) {
 	return v.toInfoFor(r, mgr), nil
 }
 
-// GroupList returns every persisted group on this visor. The
-// SubscriberAlive field is populated from the live session map —
-// the only API surface where that's needed (the chat-app's /status
-// renders per-group health from this).
+// GroupList returns every persisted group, with SubscriberAlive filled from the live
+// session map.
 func (v *Visor) GroupList() ([]visorapi.GroupInfo, error) {
 	mgr := v.groupManager()
 	if mgr == nil {
@@ -270,16 +226,8 @@ func (v *Visor) GroupList() ([]visorapi.GroupInfo, error) {
 	return out, nil
 }
 
-// groupSubDropCount returns the inbox-wide running total of drops on
-// the gRPC StreamGroupMessages fan-out path. Returns 0 when the
-// grouping subsystem is uninitialized or has no inbox attached
-// (matches the existing pattern for nil-state graceful degradation).
-//
-// Repeated across every GroupInfo in GroupList / GroupGet rather
-// than living in its own RPC because operators viewing per-group
-// /status entries shouldn't have to make a separate call to find
-// the drop count. The value is the same across all groups on this
-// visor — see GroupInfo.SubDropCount docstring.
+// groupSubDropCount returns the inbox-wide drop total of StreamGroupMessages, or 0 without
+// an inbox. It is the same in every GroupInfo.
 func (v *Visor) groupSubDropCount() uint64 {
 	v.initLock.RLock()
 	inbox := v.grouping.inbox
@@ -290,26 +238,14 @@ func (v *Visor) groupSubDropCount() uint64 {
 	return inbox.SubDropCount()
 }
 
-// groupStreamSendCount returns the running total of successful
-// stream.Send calls on rpcgrpc.StreamGroupMessages across both
-// PingServer instances (local CLI + dmsg-RPC). Surfaced via
-// GroupInfo.StreamSendCount; visor-wide, not group-scoped (matches
-// the other layer counters' semantics).
-//
-// Subscribed sentinels are NOT counted. The counter is monotonic
-// across the visor's lifetime; reset only on visor restart.
+// groupStreamSendCount returns the visor-wide count of successful stream.Send calls in
+// StreamGroupMessages, not counting Subscribed sentinels.
 func (v *Visor) groupStreamSendCount() uint64 {
 	return v.groupStreamSendCounter.Load()
 }
 
-// groupDeliverCount returns the running total of groupInbox.deliver()
-// invocations since the visor started — i.e. every message that
-// landed at the inbox layer, regardless of downstream consumption.
-// Operator-facing: the (deliverCount) − (per-peer update count
-// sum) delta tells you what fraction of messages reached the inbox
-// vs. were lost between the CXO peer-subscriber's OnUpdate and the
-// inbox enqueue. Returns 0 on uninitialized grouping. Visor-wide,
-// not per-group (matches SubDropCount semantics).
+// groupDeliverCount returns the visor-wide count of messages that reached the inbox since
+// start, used to find where messages are lost.
 func (v *Visor) groupDeliverCount() uint64 {
 	v.initLock.RLock()
 	inbox := v.grouping.inbox
@@ -320,18 +256,8 @@ func (v *Visor) groupDeliverCount() uint64 {
 	return inbox.deliverCount.Load()
 }
 
-// GroupGet returns the info for a specific group, or ErrGroupNotFound.
-//
-// Populates SubscriberAlive the same way GroupList does — without
-// this, single-group queries (`cli skychat group info <id>`) always
-// reported subscriber_alive=false regardless of the live session
-// state, because toInfo doesn't reach into the session map. The
-// list path was already correct; the single-group path silently
-// dropped the field. Surfaced as a misleading symptom during the
-// agent-coordination work today: persisted last_message_at would
-// advance while subscriber_alive stayed false, and we kept chasing
-// that as a session-state divergence when really it was the RPC
-// shape leaving the field unpopulated.
+// GroupGet returns a group's info or ErrGroupNotFound. It must fill SubscriberAlive
+// itself, because toInfo does not read the session map.
 func (v *Visor) GroupGet(id string) (visorapi.GroupInfo, error) {
 	mgr := v.groupManager()
 	if mgr == nil {
@@ -355,11 +281,8 @@ func (v *Visor) GroupGet(id string) (visorapi.GroupInfo, error) {
 	return info, nil
 }
 
-// peerLivenessHex converts the cipher-keyed Manager.PeerLiveness map
-// into a hex-keyed JSON-friendly map. Returns nil when the input map
-// is empty so the JSON omitempty tag drops the field entirely for
-// records with no peer-level telemetry (e.g. owner-role sessions, or
-// when no live session exists).
+// peerLivenessHex converts PeerLiveness to a hex-keyed map, or nil when empty so that
+// omitempty drops the field.
 func peerLivenessHex(in map[cipher.PubKey]time.Time) map[string]time.Time {
 	if len(in) == 0 {
 		return nil
@@ -371,9 +294,7 @@ func peerLivenessHex(in map[cipher.PubKey]time.Time) map[string]time.Time {
 	return out
 }
 
-// peerUpdateCountHex is the parallel converter for the per-peer
-// OnUpdate-callback counts from Manager.PeerUpdateCount. Same
-// empty-input → nil → JSON-omitted convention.
+// peerUpdateCountHex is peerLivenessHex for Manager.PeerUpdateCount.
 func peerUpdateCountHex(in map[cipher.PubKey]uint64) map[string]uint64 {
 	if len(in) == 0 {
 		return nil
@@ -385,9 +306,7 @@ func peerUpdateCountHex(in map[cipher.PubKey]uint64) map[string]uint64 {
 	return out
 }
 
-// GroupInvite returns a freshly-encoded invite link for an
-// owner-side group. Members get an error (only owners can issue
-// invites in D1).
+// GroupInvite returns a new invite link for an owned group. Members get an error.
 func (v *Visor) GroupInvite(id string) (string, error) {
 	mgr := v.groupManager()
 	if mgr == nil {
@@ -422,9 +341,8 @@ func toJoinRequest(r skychatgroup.JoinRequest) visorapi.GroupJoinRequest {
 	}
 }
 
-// GroupJoinRequests returns the admission queue for a group, newest
-// first. Includes decided entries so callers can show history; filter
-// on Status == "pending" for the actionable set.
+// GroupJoinRequests returns the admission queue, newest first, including decided entries.
+// Filter on Status == "pending" for the open ones.
 func (v *Visor) GroupJoinRequests(id string) ([]visorapi.GroupJoinRequest, error) {
 	mgr := v.groupManager()
 	if mgr == nil {
@@ -501,43 +419,32 @@ func (v *Visor) GroupSetReadOnly(id string, readOnly bool) (visorapi.GroupInfo, 
 	})
 }
 
-// GroupSetJoinPoW sets how much proof of work a join request must carry,
-// in leading zero bits. Zero turns the price off. Admin-only.
-//
-// The lever for a group being flooded: public keys are free, so this is
-// what makes each identity cost measurable CPU. Local to this visor —
-// see skychatgroup.Record.JoinPoWBits.
+// GroupSetJoinPoW sets the join proof of work in leading zero bits, 0 for none. It is
+// admin-only and local to this visor.
 func (v *Visor) GroupSetJoinPoW(id string, bits uint8) (visorapi.GroupInfo, error) {
 	return v.groupRosterOp(id, cipher.PubKey{}, func(mgr *skychatgroup.Manager) (skychatgroup.Record, error) {
 		return mgr.SetJoinPoW(id, bits)
 	})
 }
 
-// GroupSetPeerBackfill decides whether any online member may serve this
-// group's history and messages to a joiner, or only admins. Admin-only.
-//
-// Enabled (the default) is what keeps a group readable while its admins
-// are offline; disabled restores the admins-only topology and the group
-// goes dark whenever no admin is up.
+// GroupSetPeerBackfill lets any online member, or only admins, serve history to joiners.
+// If disabled, the group goes dark when no admin is up. Admin-only.
 func (v *Visor) GroupSetPeerBackfill(id string, enabled bool) (visorapi.GroupInfo, error) {
 	return v.groupRosterOp(id, cipher.PubKey{}, func(mgr *skychatgroup.Manager) (skychatgroup.Record, error) {
 		return mgr.SetPeerBackfill(id, enabled)
 	})
 }
 
-// GroupSetListed publishes (or un-publishes) a group in this visor's
-// discovery catalog. Admin-only, and local rather than gossiped — it says
-// what this visor answers questions about, not what the group is.
+// GroupSetListed lists or unlists a group in this visor's discovery catalog.
+// It is admin-only and not gossiped.
 func (v *Visor) GroupSetListed(id string, listed bool) (visorapi.GroupInfo, error) {
 	return v.groupRosterOp(id, cipher.PubKey{}, func(mgr *skychatgroup.Manager) (skychatgroup.Record, error) {
 		return mgr.SetListed(id, listed)
 	})
 }
 
-// GroupSetMeta updates a group's display metadata — name, picture, or
-// both. Founder-only (the manager enforces it): members mirror the
-// founding visor's record and re-learn these fields from it, so an edit
-// anywhere else would only un-happen.
+// GroupSetMeta updates a group's name or picture. It is founder-only, because members
+// mirror the founder's record and would overwrite other edits.
 func (v *Visor) GroupSetMeta(args visorapi.GroupSetMetaArgs) (visorapi.GroupInfo, error) {
 	mgr := v.groupManager()
 	if mgr == nil {
@@ -572,11 +479,8 @@ func (v *Visor) GroupSetMeta(args visorapi.GroupSetMetaArgs) (visorapi.GroupInfo
 	return v.toInfoFor(r, mgr), nil
 }
 
-// GroupRefreshMeta re-reads a group's display metadata from its founding
-// visor and returns the (possibly updated) info. Best-effort: an
-// unreachable founder returns the local record unchanged rather than an
-// error, because the caller is a UI opening a chat, and the founder being
-// asleep is not a problem the person opening it can act on.
+// GroupRefreshMeta re-reads display metadata from the founder. An unreachable founder
+// returns the local record without an error.
 func (v *Visor) GroupRefreshMeta(id string) (visorapi.GroupInfo, error) {
 	mgr := v.groupManager()
 	if mgr == nil {
@@ -591,10 +495,8 @@ func (v *Visor) GroupRefreshMeta(id string) (visorapi.GroupInfo, error) {
 	return v.toInfoFor(r, mgr), nil
 }
 
-// GroupCatalog asks a visor what groups and channels it publishes.
-//
-// Answered locally when host is this visor, so an operator can see their
-// own listing exactly as others would without a network round trip.
+// GroupCatalog asks host which groups and channels it publishes, answering locally when
+// host is this visor.
 func (v *Visor) GroupCatalog(host cipher.PubKey) ([]visorapi.GroupCatalogEntry, bool, error) {
 	mgr := v.groupManager()
 	if mgr == nil {
@@ -607,9 +509,7 @@ func (v *Visor) GroupCatalog(host cipher.PubKey) ([]visorapi.GroupCatalogEntry, 
 	)
 	if host == (cipher.PubKey{}) || host == v.conf.PK {
 		entries, truncated, err = mgr.Catalog()
-		// The local path returns records, which carry no Address — the
-		// remote path builds one from the host it dialed. Fill it in so
-		// both answers have the same shape.
+		// Local records carry no Address, so fill it to match the remote path.
 		for i := range entries {
 			entries[i].Address = skychataddr.Group(entries[i].HostPK, entries[i].ID).String()
 		}
@@ -636,13 +536,8 @@ func (v *Visor) GroupCatalog(host cipher.PubKey) ([]visorapi.GroupCatalogEntry, 
 // list appear, so it is tight for the same reason groupResolveBudget is.
 const groupCatalogBudget = 15 * time.Second
 
-// GroupRotateKey mints a new key for an encrypted group and hands it to
-// every current member, each copy sealed to that member's own PK.
-// Admin-only.
-//
-// Eviction rotates on its own; this is the operator-driven case — a key
-// believed leaked, or tidying up after someone left out of band. Errors
-// for a plaintext group, which has no key to rotate.
+// GroupRotateKey mints a new group key and seals a copy to each member. It is admin-only
+// and fails for a plaintext group.
 func (v *Visor) GroupRotateKey(id string) (visorapi.GroupInfo, error) {
 	return v.groupRosterOp(id, cipher.PubKey{}, func(mgr *skychatgroup.Manager) (skychatgroup.Record, error) {
 		return mgr.RotateKey(id)
@@ -663,10 +558,7 @@ func (v *Visor) groupRosterOp(_ string, _ cipher.PubKey, op func(*skychatgroup.M
 	return v.toInfoFor(r, mgr), nil
 }
 
-// GroupPromoteAdmin adds pk to the group's Admins set. Callable by
-// any existing admin (founder implicitly, or any explicit Admins
-// entry). Returns the updated info — surfacing Admins so the caller
-// can confirm the grant landed.
+// GroupPromoteAdmin adds pk to the group's admins. Any admin may call it.
 func (v *Visor) GroupPromoteAdmin(id string, pk cipher.PubKey) (visorapi.GroupInfo, error) {
 	mgr := v.groupManager()
 	if mgr == nil {
@@ -679,10 +571,7 @@ func (v *Visor) GroupPromoteAdmin(id string, pk cipher.PubKey) (visorapi.GroupIn
 	return v.toInfoFor(r, mgr), nil
 }
 
-// GroupDemoteAdmin removes pk from the group's explicit Admins set.
-// Refuses to demote the founder (immutable recovery anchor). Other
-// admins can demote each other freely — the assumption is that admins
-// trust each other by virtue of having been promoted.
+// GroupDemoteAdmin removes pk from the group's admins. The founder cannot be demoted.
 func (v *Visor) GroupDemoteAdmin(id string, pk cipher.PubKey) (visorapi.GroupInfo, error) {
 	mgr := v.groupManager()
 	if mgr == nil {
@@ -695,16 +584,8 @@ func (v *Visor) GroupDemoteAdmin(id string, pk cipher.PubKey) (visorapi.GroupInf
 	return v.toInfoFor(r, mgr), nil
 }
 
-// GroupSend publishes a message into the named group's feed.
-// Owners write directly; members open a dmsg stream to the owner's
-// relay listener and submit, the owner re-publishes with sender
-// attribution preserved. Either way the sender's own subscriber
-// renders the message back into its inbox so the UX is consistent
-// across roles.
-//
-// Bounded with a 30s context: a dead owner shouldn't hang an RPC
-// caller forever. Members get a clean dial-timeout error they can
-// surface to the operator.
+// GroupSend publishes into a group. Members submit through the owner's relay, which
+// republishes with the sender's name. It times out after 30s.
 func (v *Visor) GroupSend(args visorapi.GroupSendArgs) error {
 	mgr := v.groupManager()
 	if mgr == nil {
@@ -715,13 +596,8 @@ func (v *Visor) GroupSend(args visorapi.GroupSendArgs) error {
 	return mgr.SendToGroup(ctx, args.ID, args.Text)
 }
 
-// GroupFileKey returns the keys that seal and open one attachment of a
-// group — derived per file, so the group key itself stays in the visor.
-//
-// The chat app calls this on both sides of an attachment's life: once to
-// seal a file it is about to publish, and once per file it needs to render
-// or serve. See the group package's filekey.go for the derivation and
-// cmd/apps/skychat/commands/filecrypt.go for the container.
+// GroupFileKey returns the per-file keys for one group attachment, so the group key stays
+// in the visor. See filekey.go in the group package.
 func (v *Visor) GroupFileKey(args visorapi.GroupFileKeyArgs) (visorapi.GroupFileKeyResult, error) {
 	mgr := v.groupManager()
 	if mgr == nil {
@@ -739,9 +615,8 @@ func (v *Visor) GroupFileKey(args visorapi.GroupFileKeyArgs) (visorapi.GroupFile
 	}, nil
 }
 
-// GroupUnsend deletes a message the local visor published to the group,
-// by its UnixNano timestamp. Only the sender can remove their own
-// message; the deletion propagates to subscribers via CXO snapshot-diff.
+// GroupUnsend deletes a message this visor published, by its UnixNano timestamp.
+// Only the sender can do this.
 func (v *Visor) GroupUnsend(args visorapi.GroupUnsendArgs) error {
 	mgr := v.groupManager()
 	if mgr == nil {
@@ -750,9 +625,8 @@ func (v *Visor) GroupUnsend(args visorapi.GroupUnsendArgs) error {
 	return mgr.Unsend(args.ID, args.TS)
 }
 
-// GroupRemoveMessage deletes another member's message for everyone. Admin
-// only. The body the signed record pins is read from the group's feeds, or
-// from the history store when no feed holds the message any more.
+// GroupRemoveMessage deletes another member's message for everyone. It is admin-only and
+// reads the signed body from the feeds, or else the history store.
 func (v *Visor) GroupRemoveMessage(args visorapi.GroupRemoveMessageArgs) error {
 	mgr := v.groupManager()
 	if mgr == nil {
@@ -873,9 +747,8 @@ func (v *Visor) groupHistoryText(id string, sender cipher.PubKey, tsNano int64) 
 	return "", false
 }
 
-// GroupPoll returns the messages that arrived after since. Callers move
-// since to the newest Arrived they got, not the newest TS, or they miss
-// history that a joiner is sent after newer messages.
+// GroupPoll returns messages that arrived after since. Callers must advance since by
+// Arrived, not TS, or they miss history sent after newer messages.
 func (v *Visor) GroupPoll(since time.Time) ([]visorapi.GroupMessage, error) {
 	v.initLock.RLock()
 	inbox := v.grouping.inbox
@@ -890,9 +763,7 @@ func (v *Visor) GroupPoll(since time.Time) ([]visorapi.GroupMessage, error) {
 // clients.
 const groupWaitMax = 20 * time.Second
 
-// GroupWait is GroupPoll that waits up to wait for a message to arrive
-// when none has since, so a client hears of a message as it lands
-// instead of on its next poll.
+// GroupWait is GroupPoll that waits up to wait for a message when none has arrived.
 func (v *Visor) GroupWait(since time.Time, wait time.Duration) ([]visorapi.GroupMessage, error) {
 	v.initLock.RLock()
 	inbox := v.grouping.inbox
@@ -903,52 +774,33 @@ func (v *Visor) GroupWait(since time.Time, wait time.Duration) ([]visorapi.Group
 	return inbox.waitArrivedAfter(since, min(wait, groupWaitMax)), nil
 }
 
-// GroupHistoryFetcher is the read side of the group history store.
-// Wired in init_group.go as an adapter around skychat/history.BoltStore
-// when persistence is enabled. nil when disabled — callers must
-// nil-check and return ErrGroupHistoryDisabled.
+// GroupHistoryFetcher reads the group history store. It is nil when persistence is off, so
+// callers must check and return ErrGroupHistoryDisabled.
 type GroupHistoryFetcher interface {
 	// ListByGroup returns up to limit most recent messages for the
 	// named group, newest last. Limit <= 0 returns all stored.
 	ListByGroup(groupID string, limit int) ([]visorapi.GroupMessage, error)
-	// ListGroupBefore returns up to limit messages strictly older than
-	// `before`, newest last — the backward page cursor that lets a
-	// client walk a large channel's backlog a chunk at a time instead
-	// of pulling all of it to show anything. A zero `before` means
-	// "from the newest", so it doubles as the first page.
+	// ListGroupBefore returns up to limit messages strictly older than before, newest last.
+	// A zero before means the newest page.
 	ListGroupBefore(groupID string, before time.Time, limit int) ([]visorapi.GroupMessage, error)
-	// Groups returns the set of group IDs that have any stored
-	// messages — useful for operator inspection ('cli skychat group
-	// history --list-groups' style introspection).
+	// Groups returns the IDs of groups that have stored messages.
 	Groups() ([]string, error)
-	// ListGroupSince returns every stored message for the named
-	// group with TS strictly after `since`, oldest first. Powers the
-	// gRPC StreamGroupMessages history-fallback path that backfills
-	// a reconnecting subscriber whose disconnect gap is longer than
-	// the in-memory inbox ring can cover.
+	// ListGroupSince returns stored messages strictly after since, oldest first, to backfill a
+	// subscriber whose gap exceeds the inbox ring.
 	ListGroupSince(groupID string, since time.Time) ([]visorapi.GroupMessage, error)
 	// DeleteGroup erases the stored messages of a group this visor deleted or
 	// left, and reports how many there were.
 	DeleteGroup(groupID string) (int, error)
 }
 
-// GroupHistory returns up to limit most recent persisted messages for
-// the named group. Persistence is on unless configured off (see init_group.go's history
-// store wiring); when disabled, returns ErrGroupHistoryDisabled.
-// Mirrors GroupPoll's RPC shape but reads from disk instead of the
-// in-memory ring buffer — operators can recover messages across visor
-// restarts.
+// GroupHistory returns up to limit recent persisted messages, which survive restarts.
+// It returns ErrGroupHistoryDisabled when persistence is off.
 func (v *Visor) GroupHistory(groupID string, limit int) ([]visorapi.GroupMessage, error) {
 	return v.GroupHistoryPage(visorapi.GroupHistoryPageArgs{GroupID: groupID, Limit: limit})
 }
 
-// GroupHistoryPage is GroupHistory with a backward cursor: up to Limit
-// messages strictly older than Before, newest last.
-//
-// A zero Before asks for the newest page, so a client's first call and its
-// subsequent "older, please" calls are the same request with the oldest
-// timestamp it holds filled in. That is the whole mechanism behind reading
-// a channel's backlog in chunks — see history.Store.ListGroupBefore.
+// GroupHistoryPage returns up to Limit messages strictly older than Before, newest last.
+// A zero Before asks for the newest page.
 func (v *Visor) GroupHistoryPage(args visorapi.GroupHistoryPageArgs) ([]visorapi.GroupMessage, error) {
 	v.initLock.RLock()
 	hist := v.grouping.history
@@ -960,9 +812,7 @@ func (v *Visor) GroupHistoryPage(args visorapi.GroupHistoryPageArgs) ([]visorapi
 	if err != nil {
 		return nil, err
 	}
-	// Stores written by builds that predate the inbox's heartbeat filter
-	// carry the owner's liveness probes as ordinary rows; a page may come
-	// back short of Limit, which readers already tolerate.
+	// Older stores hold heartbeats as rows, so a page may come back short of Limit.
 	kept := msgs[:0]
 	for _, m := range msgs {
 		if m.Text != skychatgroup.HeartbeatMarker {
@@ -1090,14 +940,10 @@ func toInfo(r skychatgroup.Record) visorapi.GroupInfo {
 		CreatedAt:     r.CreatedAt,
 		JoinedAt:      r.JoinedAt,
 		LastMessageAt: r.LastMessageAt,
-		// Same condition as the message bodies: a public group has no key
-		// to seal governance with, so it publishes roster/admin/mod
-		// mutations in the clear and this stays false.
+		// A public group has no key, so its governance is published in the clear.
 		GovernanceSealed: r.Encrypted(),
 	}
-	// Key age / time-to-rotation, for encrypted groups whose key has a
-	// known issue time. A record from before KeyIssuedAt was stamped
-	// leaves both at zero rather than reporting a made-up age.
+	// A record without KeyIssuedAt leaves key age and rotation time at zero.
 	if r.Encrypted() && !r.KeyIssuedAt.IsZero() {
 		age := time.Since(r.KeyIssuedAt.UTC())
 		info.KeyAgeSeconds = int64(age / time.Second)
@@ -1106,10 +952,8 @@ func toInfo(r skychatgroup.Record) visorapi.GroupInfo {
 	return info
 }
 
-// toInfoFor is toInfo plus the fields that depend on who is asking:
-// whether this visor may post, and how many requests await its
-// decision. Every answer to a client goes through it, because a client
-// reads the zero CanPost of a bare toInfo as "may not post".
+// toInfoFor is toInfo plus the caller-specific fields. Every client answer must use it,
+// because a bare toInfo has a zero CanPost that reads as "may not post".
 func (v *Visor) toInfoFor(r skychatgroup.Record, mgr *skychatgroup.Manager) visorapi.GroupInfo {
 	info := toInfo(r)
 	canPost, reason := r.CanPost(v.conf.PK)
@@ -1138,22 +982,8 @@ func (v *Visor) toInfoFor(r skychatgroup.Record, mgr *skychatgroup.Manager) viso
 	return info
 }
 
-// groupInbox is a bounded ring buffer of inbound group messages,
-// drained by GroupPoll. Mirrors pairInbox exactly.
-//
-// mgr is set after construction via setManager; deliver() uses it to
-// tick last_message_at on the persisted record so the indicator stays
-// fresh independent of the wrapped-handler chain in
-// group.Manager.openLocked. Nil-tolerant: if setManager hasn't been
-// called the bookkeeping side-effect is skipped.
-//
-// subs is the live-subscriber set used by the gRPC StreamGroupMessages
-// path. Each subscriber gets its own bounded channel; deliver() fans
-// every inbound message out to all channels with select+default so a
-// slow consumer can't block the inbox. Slow consumers see the dropCount
-// for their subscription advance — they observe the drop, the rest of
-// the system keeps moving. nil-safe; the legacy GroupPoll-only path
-// works fine with subs unused.
+// groupInbox is a bounded ring of inbound group messages for GroupPoll, with live
+// subscribers that drop rather than block when slow. A nil mgr is tolerated.
 type groupInbox struct {
 	mu  sync.Mutex
 	cap int
@@ -1167,35 +997,20 @@ type groupInbox struct {
 	subsMu sync.RWMutex
 	subs   map[*groupSub]struct{}
 
-	// subDropTotal is the running accumulator of drop counts harvested
-	// from torn-down subscribers at unsubscribe time. The live-counter
-	// reads in SubDropCount sum this with each live sub's atomic.Uint64,
-	// keeping the total monotonic across stream restarts. Atomic so
-	// the read path doesn't need the subsMu write lock.
+	// subDropTotal accumulates drop counts of removed subscribers, so SubDropCount stays
+	// monotonic.
 	subDropTotal atomic.Uint64
 
-	// deliverCount ticks once per groupInbox.deliver() call — i.e. every
-	// time a message lands in this visor's group inbox, regardless of
-	// whether any live subscriber consumed it or any history sink
-	// captured it. Operators use the (deliver_count) − (per-sub
-	// receive_count) delta to localize whether drops are at the
-	// inbox→sub fan-out (subDropCount visible) or further upstream
-	// (peer-subscriber OnUpdate count vs deliver_count). Monotonic
-	// across the inbox's lifetime; reset only on visor restart.
+	// deliverCount counts every deliver() call, used to tell whether drops happen at the
+	// inbox fan-out or further upstream.
 	deliverCount atomic.Uint64
 
-	// hist, when non-nil, gets a copy of every delivered message for
-	// disk persistence. Best-effort: write errors are logged but never
-	// block the in-memory ring or the live subscriber fan-out. nil
-	// when persistence is disabled (the default).
+	// hist, when non-nil, persists every delivered message. Write errors never block delivery.
 	hist groupHistorySink
 }
 
-// groupHistorySink is the interface the inbox uses to persist group
-// messages. Defined here (not imported from skychat/history) to keep
-// pkg/visor independent of cmd/apps/skychat at the type level — the
-// init_group.go wires an adapter that bridges to the concrete history
-// store.
+// groupHistorySink persists group messages. It is defined here so that pkg/visor does not
+// depend on cmd/apps/skychat types.
 type groupHistorySink interface {
 	// AppendGroup stores one message. Returns nil on success, or an
 	// error that the caller should log but not propagate.
@@ -1205,9 +1020,7 @@ type groupHistorySink interface {
 	DeleteGroupMessage(groupID string, rm skychatgroup.RemovedMessage) (int, error)
 }
 
-// groupSub is a single live-subscription registered against the inbox.
-// Closed by the inbox on unsubscribe; the subscriber drains ch until it
-// returns ok==false, then exits.
+// groupSub is one live subscription. The inbox closes ch on unsubscribe.
 type groupSub struct {
 	ch        chan visorapi.GroupMessage
 	dropCount atomic.Uint64
@@ -1220,10 +1033,7 @@ func newGroupInbox(capacity int) *groupInbox {
 	return &groupInbox{cap: capacity, buf: make([]visorapi.GroupMessage, 0, capacity)}
 }
 
-// setManager wires the group Manager so deliver() can refresh
-// last_message_at on the persisted record after a successful push.
-// Set once during init_group.go after both the Manager and inbox
-// exist; subsequent calls overwrite atomically under the inbox mutex.
+// setManager wires the group Manager so deliver() can refresh last_message_at.
 func (g *groupInbox) setManager(mgr *skychatgroup.Manager) {
 	g.mu.Lock()
 	g.mgr = mgr
@@ -1231,9 +1041,7 @@ func (g *groupInbox) setManager(mgr *skychatgroup.Manager) {
 }
 
 func (g *groupInbox) deliver(groupID string, senderPK cipher.PubKey, msg skychatgroup.Message) {
-	// The filter Heartbeat was exposed for: the inbox is the user-facing
-	// surface, and a heartbeat that slips past the session layer must not
-	// reach subscribers, the ring, history, or last_message_at.
+	// A heartbeat must not reach subscribers, the ring, history or last_message_at.
 	if skychatgroup.Heartbeat(msg) {
 		return
 	}
@@ -1270,11 +1078,7 @@ func (g *groupInbox) deliver(groupID string, senderPK cipher.PubKey, msg skychat
 		return // a replay, delivered when it first arrived
 	}
 
-	// Fan-out to live subscribers (gRPC StreamGroupMessages path).
-	// select+default so a backed-up subscriber never blocks delivery
-	// of this message to anyone else or to the ring buffer above.
-	// A subscriber that misses messages sees its dropCount tick; the
-	// rest of the system is unaffected.
+	// select with default, so a backed-up subscriber only drops its own copy.
 	g.subsMu.RLock()
 	for sub := range g.subs {
 		select {
@@ -1285,33 +1089,19 @@ func (g *groupInbox) deliver(groupID string, senderPK cipher.PubKey, msg skychat
 	}
 	g.subsMu.RUnlock()
 
-	// Best-effort persist. Errors logged at the sink layer; this path
-	// never blocks delivery to the in-memory ring or the live
-	// subscriber fan-out.
+	// Persisting is best-effort and never blocks delivery.
 	if g.hist != nil {
-		// outgoing is determined upstream — this deliver is the
-		// inbound path, so messages here are by definition not from
-		// us. The hist sink's adapter can override if it ever wires
-		// the outbound side.
+		// This is the inbound path, so outgoing is false.
 		_ = g.hist.AppendGroup(groupID, senderPK.Hex(), msg.Text, msg.TS, false) //nolint:errcheck
 	}
-	// Belt-and-suspenders: also tick the persisted last_message_at on
-	// the manager. The wrapped MessageHandler installed by openLocked
-	// is supposed to do this too, but during the 3-agent coordination
-	// session some peers observed last_message_at not advancing even
-	// while messages were arriving in their group-listen output —
-	// suggesting at least one delivery path bypasses the wrapper.
-	// Updating from inbox.deliver guarantees the indicator tracks
-	// whatever actually lands in the inbox, regardless of which
-	// upstream code path put it there.
+	// Also update last_message_at here, because some delivery paths appear to bypass the
+	// handler installed by openLocked.
 	if mgr != nil {
 		mgr.MarkMessageDelivered(groupID, msg.TS)
 	}
 }
 
-// removedDrop forgets a message a group admin removed after it was
-// delivered: out of the ring that polls and listen read, and out of the
-// history store.
+// removedDrop removes an admin-removed message from the ring and the history store.
 func (g *groupInbox) removedDrop(groupID string, rm skychatgroup.RemovedMessage) {
 	g.mu.Lock()
 	kept := g.buf[:0]
@@ -1404,16 +1194,8 @@ func (g *groupInbox) snapshotAfter(since time.Time) []visorapi.GroupMessage {
 	return out
 }
 
-// subscribe registers a live subscriber that receives every message
-// passed to deliver() from this point forward. The returned channel is
-// owned by the inbox: callers drain it until ok==false, which happens
-// when unsubscribe is called. bufSize bounds the per-subscriber queue;
-// bursts past it are dropped (counted via the returned sub's
-// dropCount).
-//
-// Used by the gRPC StreamGroupMessages handler to push messages to the
-// CLI without the net/rpc poll loop. The handler is responsible for
-// calling unsubscribe on its way out (defer or ctx-done).
+// subscribe registers a live subscriber with a queue of bufSize that drops on overflow.
+// The caller must call unsubscribe when done.
 func (g *groupInbox) subscribe(bufSize int) *groupSub {
 	if bufSize <= 0 {
 		bufSize = 64
@@ -1428,9 +1210,7 @@ func (g *groupInbox) subscribe(bufSize int) *groupSub {
 	return sub
 }
 
-// unsubscribe removes sub from the live-subscriber set and closes its
-// channel so the consumer's range/select exits cleanly. Safe to call
-// once; double-call is a no-op.
+// unsubscribe removes sub and closes its channel. A second call is a no-op.
 func (g *groupInbox) unsubscribe(sub *groupSub) {
 	if sub == nil {
 		return
@@ -1438,29 +1218,15 @@ func (g *groupInbox) unsubscribe(sub *groupSub) {
 	g.subsMu.Lock()
 	if _, ok := g.subs[sub]; ok {
 		delete(g.subs, sub)
-		// Accumulate the departing subscriber's drop count into the
-		// inbox-wide total so SubDropCount stays monotonic across
-		// stream restarts. Doing it under subsMu keeps the live-sum
-		// + accumulator from racing: a fresh subscribe is also
-		// behind the mutex, so the read-then-accumulate sequence on
-		// the same sub-instance is serialized.
+		// Keep SubDropCount monotonic. subsMu stops this from racing with the live sum.
 		g.subDropTotal.Add(sub.dropCount.Load())
 		close(sub.ch)
 	}
 	g.subsMu.Unlock()
 }
 
-// SubDropCount returns the rolling total of inbox-to-stream drops
-// across every live + torn-down subscriber on this inbox. Drops
-// happen in deliver's select+default when a subscriber's bounded
-// channel is full; this method sums the live subscribers' running
-// counters with the accumulator that carries the count forward
-// across unsubscribe events. Inbox-wide (not per-group).
-//
-// Surfaced via GroupInfo.SubDropCount on every GroupList /
-// GroupGet result; the chat-app's /status renders it alongside
-// subscriber_alive + last_message_at so an operator can spot a
-// silently-dropping stream under burst without reading visor logs.
+// SubDropCount returns the inbox-wide total of messages dropped on full subscriber
+// channels, including removed subscribers.
 func (g *groupInbox) SubDropCount() uint64 {
 	total := g.subDropTotal.Load()
 	g.subsMu.RLock()

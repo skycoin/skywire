@@ -1,12 +1,6 @@
 // Package visorconfig pkg/visor/visorconfig/read.go c3-vis-core
-//
-// Reader / ReadFile / ReadRaw load a V1 config from disk or an
-// io.Reader. All three pull encoding/json and os.ReadFile, neither
-// of which is reachable from the install-page WASM — browsers
-// don't have filesystems, and TinyGo's stdlib can't link
-// encoding/json's reflect runtime helpers anyway. Build-tag-gated
-// off the WASM path; callers under js construct V1 in memory via
-// genvisor.Generate.
+// Reader, ReadFile and ReadRaw load a V1 config, kept off wasm, which has no filesystem and
+// builds V1 with genvisor.Generate.
 package visorconfig
 
 import (

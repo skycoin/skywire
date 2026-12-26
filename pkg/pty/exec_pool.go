@@ -1,27 +1,6 @@
 // Package pty pkg/pty/exec_pool.go c3-vis-pty
-//
-// Session reuse for one-shot remote Exec. Establishing a dmsgpty session
-// (dial + noise + the RPC writeRequest/readResponse handshake + the
-// remote's proxy dial) costs ~10-15s and was paid fresh on EVERY
-// `cli pty exec`. The remote Exec gateway is STATELESS — each Exec spawns
-// its own os/exec.Cmd and touches no gateway state (see exec_gateway.go) —
-// so one established session can serve unlimited sequential Exec calls.
-// This pool caches one session per (remote PK, port, dialer) so only the
-// first exec to a peer pays setup; the rest are an RPC round-trip.
-//
-// Correctness over a flaky overlay: a failed Exec (an RPC/connection
-// error, distinct from a non-zero command exit which returns err==nil)
-// retires the session, so the caller's next exec re-dials. A dead pooled
-// conn is never silently reused — the trap that bit the RSN pool (a TTL
-// outliving the underlying conn → handing out shut-down connections).
-//
-// Locking discipline: execMu guards the pool map and every pooledExec
-// field, but is NEVER held across a session Close. *PtyClient.Close() is a
-// synchronous, un-timeouted RPC round-trip (Stop() + rpcC.Close()) over a
-// possibly-dead stream; since execMu is Host-global, closing under it would
-// stall every peer's pooled-exec ops behind one dead peer's slow Close.
-// retireLocked therefore RETURNS the session to close and each public
-// method closes it after releasing the lock.
+// Reuses one-shot Exec sessions, which cost 10-15s to set up. A failed Exec retires the
+// session, and execMu is never held across Close, a slow RPC that would stall all peers.
 package pty
 
 import (
@@ -31,10 +10,8 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 )
 
-// execSessionTTL bounds how long an idle pooled session is kept before it's
-// closed. Short enough that a remote restart / transport drop doesn't leave
-// many dead streams pooled; the stale-on-Exec eviction is the correctness
-// backstop regardless of this value.
+// execSessionTTL bounds how long an idle pooled session is kept. Retiring a session on a
+// failed Exec is the real safeguard against dead streams.
 const execSessionTTL = 90 * time.Second
 
 // execSession is the slice of *PtyClient the pool needs. An interface so the
@@ -44,9 +21,8 @@ type execSession interface {
 	Close() error
 }
 
-// execKey identifies a pooled session. The dialer identity is part of the
-// key so the same peer reached via dmsg vs skynet doesn't alias to one
-// session (different underlying transport, different latency).
+// execKey identifies a pooled session. It includes the dialer so that dmsg and skynet
+// sessions to one peer stay separate.
 type execKey struct {
 	pk     cipher.PubKey
 	port   uint16
@@ -60,9 +36,8 @@ type pooledExec struct {
 	dead     bool
 }
 
-// acquireExec returns a live pooled session for key with refs incremented,
-// or nil if none is usable (absent / retired / idle past TTL). On a non-nil
-// return the caller MUST call releaseExec exactly once.
+// acquireExec returns a usable pooled session with refs raised, or nil. The caller of a
+// non-nil result must call releaseExec exactly once.
 func (h *Host) acquireExec(key execKey) *pooledExec {
 	h.execMu.Lock()
 	pe := h.execPool[key]
@@ -84,9 +59,8 @@ func (h *Host) acquireExec(key execKey) *pooledExec {
 	return pe
 }
 
-// releaseExec returns a session after an Exec. A non-nil execErr means the
-// RPC/connection failed (NOT a non-zero command exit, which comes back with
-// err==nil) — the session is retired so no one reuses a dead conn.
+// releaseExec returns a session after an Exec. A non-nil execErr is an RPC failure, not a
+// non-zero exit, and retires the session.
 func (h *Host) releaseExec(key execKey, pe *pooledExec, execErr error) {
 	h.execMu.Lock()
 	pe.refs--
@@ -106,10 +80,8 @@ func (h *Host) releaseExec(key execKey, pe *pooledExec, execErr error) {
 	}
 }
 
-// retireLocked unmaps pe and marks it dead, returning the session the CALLER
-// must Close() AFTER releasing execMu (or nil if an Exec is still in flight —
-// the last releaseExec closes it then). It never closes under the lock; see
-// the package "Locking discipline" note. Caller holds execMu.
+// retireLocked unmaps pe and returns the session to Close after unlocking execMu, or nil if
+// an Exec is in flight. The caller holds execMu.
 func (h *Host) retireLocked(key execKey, pe *pooledExec) execSession {
 	pe.dead = true
 	if h.execPool[key] == pe {
@@ -121,11 +93,8 @@ func (h *Host) retireLocked(key execKey, pe *pooledExec) execSession {
 	return nil
 }
 
-// cacheExec stores a freshly-dialed live session for reuse and
-// opportunistically retires idle ones (bounds the pool by recently-active
-// peers without a background goroutine). First-writer wins if another
-// goroutine cached the same key concurrently. All Close()s happen after the
-// lock is released.
+// cacheExec stores a new session and retires idle ones. The first writer for a key wins, and
+// all Close calls happen after unlocking.
 func (h *Host) cacheExec(key execKey, sess execSession) {
 	h.execMu.Lock()
 	var toClose []execSession
@@ -156,9 +125,8 @@ var execGrace = 15 * time.Second
 
 var errExecStalled = errors.New("dmsgpty: no reply from the remote within the command's timeout; session dropped")
 
-// execWithin runs Exec but gives up on a session that never answers. A
-// session whose stream died without an error otherwise blocked Exec for
-// good, and the pool kept handing that session to every later exec.
+// execWithin runs Exec but gives up on a session that never answers, since a stream that
+// died without an error would block it forever.
 func execWithin(sess execSession, req *CommandExecReq) (*CommandExecResult, error) {
 	d := time.Duration(req.TimeoutMS) * time.Millisecond
 	if d <= 0 {

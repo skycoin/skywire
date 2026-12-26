@@ -1,9 +1,4 @@
-// Package rpcgrpc — pkg/visor/rpcgrpc/stream_handlers_grpc_test.go:
-// end-to-end coverage of the two heaviest streaming RPCs, StreamPingTree
-// and StreamMuxBandwidth, driven over the loopback gRPC harness. Both
-// spawn internal sender/sampler/probe goroutines and a bounded event
-// channel; the tests use short durations and small graphs so a full run
-// completes in well under a second while still walking every phase.
+// End-to-end tests of StreamPingTree and StreamMuxBandwidth with short runs.
 package rpcgrpc
 
 import (
@@ -140,9 +135,7 @@ func TestStreamPingTreeDryRun(t *testing.T) {
 }
 
 func TestStreamPingTreeNoNeighbors(t *testing.T) {
-	// Default fake returns no transport entries → empty adjacency.
-	// MaxLevel unset (0 = unlimited) so the BFS enters the level loop
-	// and terminates on the empty frontier rather than the level cap.
+	// No transports and unlimited MaxLevel, so the BFS ends on the empty frontier.
 	client, cleanup := newTestServer(t, newFakeVisor())
 	defer cleanup()
 	stream, err := client.StreamPingTree(context.Background(), &PingTreeRequest{})
@@ -234,9 +227,7 @@ func TestStreamMuxBandwidthRun(t *testing.T) {
 	client, cleanup := newTestServer(t, fv)
 	defer cleanup()
 
-	// Short run WITHOUT probing so the setup, pump, sampler, and sender
-	// goroutines all execute fast (probing forces a fixed 5s warmup).
-	// 250ms crosses the 50ms sample ticker several times.
+	// No probing, which would force a 5s warm-up.
 	stream, err := client.StreamMuxBandwidth(context.Background(), &MuxBandwidthRequest{
 		TargetPk:         validPK(t),
 		Routes:           1,
@@ -277,9 +268,7 @@ func TestStreamMuxBandwidthRun(t *testing.T) {
 	}
 }
 
-// TestStreamMuxBandwidthWithProbe covers the RTT-probe path (probe
-// route setup, warm-up, and the probe loop). Enabling ProbeRtt forces a
-// fixed ~5s warm-up phase, so this is intentionally the one slow case.
+// TestStreamMuxBandwidthWithProbe covers the probe path, slow by its fixed 5s warm-up.
 func TestStreamMuxBandwidthWithProbe(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping 5s RTT-probe warm-up run in -short mode")

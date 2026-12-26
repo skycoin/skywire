@@ -19,9 +19,7 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
 
-// linkPair is an in-process visor and hypervisor joined the way
-// ServeRPCClient joins them: the visor serves RPC on a conn the
-// hypervisor holds as a client.
+// linkPair is an in-process visor and hypervisor joined as ServeRPCClient joins them.
 type linkPair struct {
 	hv     *Hypervisor
 	pk     cipher.PubKey

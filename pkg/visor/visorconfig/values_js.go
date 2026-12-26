@@ -1,14 +1,8 @@
 //go:build js
 
 // Package visorconfig pkg/visor/visorconfig/values_js.go c3-vis-core
-//
-// js/wasm counterpart to the platform-gated values_{linux,darwin,
-// windows}.go files. The browser doesn't have a host filesystem or
-// hardware-inventory facility — none of UserConfig, SystemSurvey,
-// or RunningAsRoot make sense in a WASM context. The in-browser config
-// generator never calls them; they exist here so the package's type
-// surface (Survey) compiles cleanly under GOOS=js for callers that
-// reference it indirectly via visorconfig.V1.
+// js counterpart of the values_{linux,darwin,windows}.go files, so the Survey type compiles
+// under GOOS=js.
 
 package visorconfig
 
@@ -32,11 +26,8 @@ func UserConfig() skyenv.PkgConfig {
 	return skyenv.PkgConfig{}
 }
 
-// Survey system hardware survey struct. Browser-side fields are
-// limited to what's meaningful without OS / hardware probes — the
-// time of the survey and any caller-supplied identity fields. The
-// Linux/Darwin/Windows variants populate sysinfo + ghw fields that
-// don't exist here.
+// Survey is the hardware survey, limited in the browser to the time and caller-supplied
+// identity fields.
 type Survey struct {
 	Timestamp      time.Time     `json:"timestamp"`
 	PubKey         cipher.PubKey `json:"public_key,omitempty"`
@@ -45,9 +36,8 @@ type Survey struct {
 	GOARCH         string        `json:"go_arch,omitempty"`
 	SkywireVersion string        `json:"skywire_version,omitempty"`
 	ServicesURLs   Services      `json:"services,omitempty"`
-	// IPAddr mirrors the native Survey's field so IP-enrichment code (the
-	// survey CLI command) compiles unsplit; on js it is set from the same
-	// dmsg-based IP lookup when one succeeds.
+	// IPAddr mirrors the native field so IP-enrichment code compiles unsplit. It is set from the
+	// dmsg IP lookup.
 	IPAddr string `json:"ip_address,omitempty"`
 	// IPProof is the dmsg server's signed answer that IPAddr came from.
 	IPProof     *dmsg.IPProof `json:"ip_proof,omitempty"`

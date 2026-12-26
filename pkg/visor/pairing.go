@@ -1,14 +1,6 @@
 // Package visor pkg/visor/pairing.go c3-vis-core
-//
-// Visor-level wrapper around the cmd/apps/skychat/pairing package.
-//
-// The visor owns one pairing.Manager (initialized in init_pairing.go)
-// and an in-memory ring of recently-received messages. RPC clients
-// call PairAdd / PairRemove / PairList to manage their contact list,
-// PairSend to dispatch a message into the corresponding pair feed,
-// and PairPoll to drain inbound messages. The poll model is
-// intentionally simple — long-poll / SSE delivery to apps can layer
-// on later (PR-4) without changing the Visor surface.
+// Visor wrapper around the skychat pairing package, with an in-memory ring of received
+// messages that RPC clients poll.
 package visor
 
 import (
@@ -23,30 +15,18 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
-// pairConnectTimeout bounds the dmsg dial in PairAdd. PairAdd is
-// operator-initiated (HTTP from the chat-app), so a single
-// unreachable peer shouldn't block the HTTP request beyond this
-// window. The publisher side is up regardless; the subscriber side
-// reconnects on next Resume.
+// pairConnectTimeout bounds the PairAdd dmsg dial, so an unreachable peer does not stall the
+// HTTP request. The subscriber reconnects on next Resume.
 const pairConnectTimeout = 15 * time.Second
 
-// ErrPairingDisabled is returned by Visor pair methods when the
-// pairing manager isn't initialized (dmsg unavailable at startup,
-// or the bolt store failed to open).
+// ErrPairingDisabled is returned when the pairing manager did not start (no dmsg or store).
 var ErrPairingDisabled = errors.New("pairing: manager not initialized")
 
-// defaultInboxCap is the bounded ring size for pair messages.
-// Sized for "few hundred messages a minute under burst" without
-// unbounded growth if the consumer is slow or absent.
+// defaultInboxCap bounds the pair message ring so a slow consumer cannot grow it.
 const defaultInboxCap = 1024
 
-// PairAdd creates a pair record for peerPK, brings up the local
-// publisher (allowlist=[peerPK]) and a subscriber dialing peerPK at
-// the deterministic pair-publisher port. The peer must independently
-// call PairAdd on its own visor for the connection to actually
-// succeed; until then the subscriber sits idle.
-//
-// Idempotent — calling PairAdd for an existing peer returns nil.
+// PairAdd creates the pair, publisher and subscriber for peerPK. The peer must also call it,
+// and repeating it returns nil.
 func (v *Visor) PairAdd(peerPK cipher.PubKey) error {
 	mgr := v.pairManager()
 	if mgr == nil {
@@ -56,16 +36,11 @@ func (v *Visor) PairAdd(peerPK cipher.PubKey) error {
 	if err != nil {
 		return err
 	}
-	// Bound the dial: PairAdd is operator-initiated (HTTP from the
-	// chat-app), so a single unreachable peer shouldn't block the
-	// HTTP request beyond the per-attempt window. Subscriber.Connect's
-	// ctx is plumbed all the way to dmsg.Client.Dial post-T2a.
+	// The dial is bounded since PairAdd is an HTTP request from the chat app.
 	dctx, dcancel := context.WithTimeout(context.Background(), pairConnectTimeout)
 	defer dcancel()
 	if err := p.Connect(dctx); err != nil {
-		// Connect-failure is non-fatal — the publisher side is up,
-		// and Resume on a future restart (or a manual retry) will
-		// pick up the subscriber side once the peer is reachable.
+		// A failed connect is not fatal, since Resume or a retry picks up the subscriber later.
 		v.log.WithError(err).
 			WithField("peer", peerPK.Hex()).
 			Debug("Pairing: subscriber Connect failed; pair record kept")
@@ -96,10 +71,7 @@ func (v *Visor) PairList() ([]visorapi.PairInfo, error) {
 			EstablishedAt: r.EstablishedAt,
 			LastMessageAt: r.LastMessageAt,
 		}
-		// Epoch state comes from the LIVE pair, not the record: the
-		// record's ratchet is the last persisted snapshot, and the pair
-		// may have advanced since. A revoked or not-yet-resumed pair
-		// simply reports no epoch.
+		// Read epochs from the live pair, since the record's ratchet may be stale.
 		if r.Ratchet != nil {
 			info.KeyGeneration = r.Ratchet.Generation
 		}
@@ -119,9 +91,7 @@ func (v *Visor) PairList() ([]visorapi.PairInfo, error) {
 	return out, nil
 }
 
-// PairRemove tears down the pair (closing publisher + subscriber)
-// and marks the record revoked. The bbolt record is preserved for
-// audit; future tooling may add hard-purge.
+// PairRemove closes the pair and marks its record revoked. The record is kept for audit.
 func (v *Visor) PairRemove(peerPK cipher.PubKey) error {
 	mgr := v.pairManager()
 	if mgr == nil {
@@ -130,14 +100,8 @@ func (v *Visor) PairRemove(peerPK cipher.PubKey) error {
 	return mgr.Remove(peerPK)
 }
 
-// PairMarkActive transitions a previously-added pair from
-// pending → active. Called by the initiator's skychat when the
-// peer's pair-ack arrives, signaling that both sides have
-// publishers up and the user-visible status should reflect a
-// confirmed pair.
-//
-// No-op if the record is already active. Returns an error when
-// pairing is disabled or no record exists for peerPK.
+// PairMarkActive moves a pending pair to active when the peer's pair-ack arrives. It errors
+// if pairing is disabled or there is no record.
 func (v *Visor) PairMarkActive(peerPK cipher.PubKey) error {
 	mgr := v.pairManager()
 	if mgr == nil {
@@ -146,10 +110,8 @@ func (v *Visor) PairMarkActive(peerPK cipher.PubKey) error {
 	return mgr.MarkActive(peerPK)
 }
 
-// PairSend publishes one message to peerPK's pair feed and returns the
-// new message's id — the same id the peer will see on it, so the caller
-// can later retract it with PairDelete. Returns ErrNotFound if peerPK
-// isn't a registered pair.
+// PairSend publishes to peerPK's pair feed and returns the id the peer sees, for PairDelete.
+// It returns ErrNotFound for an unpaired PK.
 func (v *Visor) PairSend(peerPK cipher.PubKey, text string) (string, error) {
 	mgr := v.pairManager()
 	if mgr == nil {
@@ -172,11 +134,8 @@ func (v *Visor) PairSend(peerPK cipher.PubKey, text string) (string, error) {
 	return id, nil
 }
 
-// PairDelete retracts a message we previously sent to peerPK, naming it
-// by the id PairSend returned. The retraction is published onto the pair
-// feed, so it reaches the peer even if they are offline right now —
-// delete-for-everyone over CXO, matching what a chat-delete envelope does
-// over a framed DM conn.
+// PairDelete retracts a sent message by id through the pair feed, so it reaches the peer
+// even if it is offline now.
 func (v *Visor) PairDelete(peerPK cipher.PubKey, id string) error {
 	mgr := v.pairManager()
 	if mgr == nil {
@@ -189,11 +148,8 @@ func (v *Visor) PairDelete(peerPK cipher.PubKey, id string) error {
 	return p.SendDelete(id)
 }
 
-// PairPoll returns inbound pair messages with TS strictly after
-// `since`. Pass time.Time{} (zero) to retrieve the entire current
-// inbox window. Messages older than the inbox capacity are dropped
-// silently — clients that want guaranteed delivery should poll
-// often enough that the window doesn't roll over between polls.
+// PairPoll returns messages with TS after since (zero means all). Messages beyond the inbox
+// capacity are dropped silently, so poll often enough.
 func (v *Visor) PairPoll(since time.Time) ([]visorapi.PairMessage, error) {
 	v.initLock.RLock()
 	inbox := v.pairing.inbox
@@ -210,10 +166,7 @@ func (v *Visor) pairManager() *pairing.Manager {
 	return v.pairing.manager
 }
 
-// pairInbox is a bounded ring buffer of inbound pair messages,
-// drained by PairPoll. Single mutex; all operations are O(n) over
-// the current ring contents on snapshot, which is fine at
-// defaultInboxCap.
+// pairInbox is a bounded ring of inbound pair messages, drained by PairPoll.
 type pairInbox struct {
 	mu  sync.Mutex
 	cap int

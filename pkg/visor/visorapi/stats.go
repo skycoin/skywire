@@ -8,11 +8,8 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/stats"
 )
 
-// LoadStats is a lightweight, always-meaningful resource snapshot used by
-// `cli visor hv ls --load`: load averages (which, unlike a single CPUPercent
-// sample, need no prior baseline to be meaningful) plus instantaneous memory
-// and root-disk usage percentages. Cheap to gather (a few /proc reads + one
-// statfs), so it's populated on every Summary without a sampling interval.
+// LoadStats is a cheap resource snapshot (load, mem, root disk) for `hv ls --load`, set on
+// every Summary without a sampling interval.
 type LoadStats struct {
 	Load1           float64 `json:"load1"`
 	Load5           float64 `json:"load5"`
@@ -30,12 +27,8 @@ type LoadStats struct {
 	LastStorageIOError string `json:"last_storage_io_error,omitempty"`
 }
 
-// HostStatsInfo carries a snapshot of host system + visor process
-// resource utilization. Returned by Visor.HostStats and surfaced
-// to the hypervisor UI via /visors/<pk>/host-stats.
-//
-// All byte counts are bytes (not KB/MB); the UI is responsible for
-// scaling for display.
+// HostStatsInfo is host and visor process resource use for /visors/<pk>/host-stats. All
+// byte counts are bytes, scaled by the UI.
 type HostStatsInfo struct {
 	// Host identity (mostly static; useful as a header above the
 	// graphs so the user knows which box they're looking at).
@@ -59,19 +52,14 @@ type HostStatsInfo struct {
 	SwapUsed     uint64  `json:"swap_used,omitempty"`
 	SwapPercent  float64 `json:"swap_percent,omitempty"`
 
-	// Disk — root filesystem only. Per-mount breakdown can be a
-	// follow-up; "/" is the signal users care about for "is the
-	// visor about to run out of room for its log buffer / cxo
-	// tree-store?"
+	// Disk figures cover the root filesystem only.
 	DiskTotal   uint64  `json:"disk_total,omitempty"`
 	DiskUsed    uint64  `json:"disk_used,omitempty"`
 	DiskFree    uint64  `json:"disk_free,omitempty"`
 	DiskPercent float64 `json:"disk_percent,omitempty"`
 
-	// Network — cumulative across all interfaces since boot. Client
-	// diffs to derive Bps. Per-interface breakdown is omitted to
-	// keep the payload small; can be added later as a `Per []…`
-	// field if a user wants it.
+	// Network counts are cumulative over all interfaces since boot, so the client diffs them for
+	// Bps.
 	NetBytesSent   uint64 `json:"net_bytes_sent"`
 	NetBytesRecv   uint64 `json:"net_bytes_recv"`
 	NetPacketsSent uint64 `json:"net_packets_sent,omitempty"`
@@ -95,25 +83,18 @@ type ProcessStatsInfo struct {
 	OpenConns   int     `json:"open_conns,omitempty"`
 }
 
-// LocalTransportStatsResponse is the wire shape returned by
-// LocalTransportStats. Keep this stable independent of the bbolt
-// schema — additive fields only on changes.
+// LocalTransportStatsResponse is the wire shape of LocalTransportStats. Only add fields,
+// independent of the bbolt schema.
 type LocalTransportStatsResponse struct {
-	// Transports is the per-transport rollup, sorted by total
-	// bytes (sent+recv) descending so the busiest transports
-	// come first.
+	// Transports is the per-transport rollup, busiest (sent+recv) first.
 	Transports []*stats.TransportRecord `json:"transports"`
 	// FetchedAt is when the snapshot was assembled. Lets the
 	// hvui surface a "last sample" timestamp.
 	FetchedAt time.Time `json:"fetched_at"`
 }
 
-// LocalUptimeResponse is the wire shape for LocalUptimeStats.
-//
-// The tier name is whatever the tracker recorded (the visor uses
-// "process", "dmsg", "skynet"; future probes may add more — keep
-// the renderer name-agnostic). Dates are UTC YYYY-MM-DD; bitmaps
-// are 288 chars where '.' = online slot and ' ' = offline slot.
+// LocalUptimeResponse is the wire shape of LocalUptimeStats. Tier names are open ended,
+// dates are UTC and bitmaps 288 chars ('.' online).
 type LocalUptimeResponse struct {
 	Tiers     map[string]map[string]string `json:"tiers"`
 	Since     time.Time                    `json:"since"`
@@ -121,10 +102,8 @@ type LocalUptimeResponse struct {
 	FetchedAt time.Time                    `json:"fetched_at"`
 }
 
-// LocalUptimeArgs is the request shape. Empty Since/Until mean
-// "default 7-day window ending now" — caller-side defaults match
-// the logserver's own /stats/uptime behavior so a hypervisor and a
-// direct curl agree on the rendered timeline.
+// LocalUptimeArgs is the request. Empty Since and Until mean a 7-day window ending now, as
+// the logserver's /stats/uptime does.
 type LocalUptimeArgs struct {
 	Since time.Time `json:"since,omitempty"`
 	Until time.Time `json:"until,omitempty"`

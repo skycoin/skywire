@@ -172,14 +172,8 @@ func (r *RPC) SetExistingTPOnly(enabled *bool, _ *struct{}) (err error) {
 	return err
 }
 
-// TransportRPCCall dials a remote visor's transport RPC and calls the
-// specified method. The local visor acts as a proxy — it opens a VStream
-// over an existing transport to the remote visor and forwards the RPC.
-// The remote visor must have this visor's PK in its hypervisor/dmsgpty whitelist.
-//
-// Thin RPC handler: delegates to v.TransportRPCCall so the mux-sharing
-// and error-handling logic stays in one place (rpc_transport_proxy.go).
-// See the comment there for why we use a shared mux.
+// TransportRPCCall calls a remote visor's RPC over a transport, which needs our PK in its
+// whitelist. Logic is in v.TransportRPCCall (rpc_transport_proxy.go).
 func (r *RPC) TransportRPCCall(req *visorapi.TransportRPCCallRequest, out *json.RawMessage) (err error) {
 	defer rpcutil.LogCall(r.log, "TransportRPCCall", req)(out, &err)
 

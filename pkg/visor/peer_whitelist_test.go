@@ -20,9 +20,8 @@ func whitelisted(t *testing.T, wl pty.Whitelist, pk cipher.PubKey) bool {
 	return ok
 }
 
-// TestNewPeerWhitelist_SeedsConfig verifies the shared whitelist is
-// seeded from the visor's own PK, its hypervisors, and its configured
-// pty whitelist — and nothing else.
+// TestNewPeerWhitelist_SeedsConfig verifies the whitelist holds only the visor's own PK, its
+// hypervisors and its pty whitelist.
 func TestNewPeerWhitelist_SeedsConfig(t *testing.T) {
 	ownPK, _ := cipher.GenerateKeyPair()
 	hvPK, _ := cipher.GenerateKeyPair()
@@ -45,9 +44,8 @@ func TestNewPeerWhitelist_SeedsConfig(t *testing.T) {
 	}
 }
 
-// TestVisor_AddPtyWhitelist verifies the transitive-trust mutation:
-// a PK pushed via AddPtyWhitelist becomes part of the live shared
-// whitelist, and nil/empty input is a safe no-op.
+// TestVisor_AddPtyWhitelist verifies pushed PKs join the live whitelist and empty input does
+// nothing.
 func TestVisor_AddPtyWhitelist(t *testing.T) {
 	ownPK, _ := cipher.GenerateKeyPair()
 	conf := &visorconfig.V1{Common: &visorconfig.Common{PK: ownPK}}

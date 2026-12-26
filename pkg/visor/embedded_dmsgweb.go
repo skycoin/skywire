@@ -1,21 +1,6 @@
 // Package visor pkg/visor/embedded_dmsgweb.go c3-vis-core
-//
-// EmbeddedDmsgWeb is the in-process version of the `skywire dmsg web`
-// utility. It runs a localhost SOCKS5 proxy + HTTP bridge that
-// resolves `.dmsg` (or a configured domain suffix) hostnames by
-// tunneling requests through the visor's own dmsg client.
-//
-// Why in-process rather than a separate app: running standalone
-// requires spinning up a second dmsg identity with its own sessions,
-// doubling server load for the same PK's worth of connectivity. By
-// sharing the visor's client the resolver piggybacks on sessions that
-// already exist for routing / health / transport probes. This
-// mirrors the setup-node sharing pattern (see embedded_route_setup.go).
-//
-// Runtime supervision (Start/Stop) is local to this type so the RPC
-// layer can flip resolvers on and off without restarting the visor.
-// Stats live on the struct (not inside pkg/dmsgweb) so counters
-// survive Start→Stop→Start cycles.
+// EmbeddedDmsgWeb is `skywire dmsg web` in process, sharing the visor's dmsg client and
+// sessions, with Start and Stop over RPC.
 package visor
 
 import (
@@ -65,28 +50,19 @@ type EmbeddedDmsgWeb struct {
 	stats    *dmsgweb.Stats                      // persists across Start/Stop cycles
 	localPK  cipher.PubKey                       // this visor's PK, for self-loopback + "self" alias
 	selfDial func(port uint16) (net.Conn, error) // in-process serve of a local service port (nil disables loopback)
-	// selfDialAs is the PK-stamping variant of selfDial: it makes the
-	// in-process self-loopback conn present remotePK as the caller. Used to
-	// render the self view as authenticated (with localPK). Nil falls back to
-	// the unauthenticated selfDial.
+	// selfDialAs is selfDial presenting remotePK as caller, for the authenticated self view. nil
+	// falls back to selfDial.
 	selfDialAs func(port uint16, remotePK cipher.PubKey) (net.Conn, error)
 
-	// serviceAliases maps canonical short labels (tpd, ar, rf, sd, ut, dmsgd,
-	// rsn*, tsn*, dmsg*) to the configured deployment services' PKs, so the
-	// resolving proxy can reach a service's HTTP API by name (e.g.
-	// http://tpd.dmsg/). Derived once from the visor config at construction;
-	// empty when no service has a resolvable dmsg PK.
+	// serviceAliases maps short labels (tpd, ar, sd and others) to service PKs, so
+	// http://tpd.dmsg/ works.
 	serviceAliases map[string]cipher.PubKey
 
-	// directClient + directServerPKs let the resolver reach dmsg SERVERS, which
-	// serve over dmsg-HTTP but register no discovery client entry. A dest in
-	// directServerPKs is dialed through directClient by self-rendezvous instead
-	// of the discovery dial. directClient is the visor's direct dmsg client
-	// (v.dmsgDC); nil disables the path.
+	// directClient reaches dmsg servers in directServerPKs, which have no discovery client
+	// entry. nil disables this.
 	directClient *dmsg.Client
-	// skynetDial reaches a .dmsg peer over the visor's skynet transports
-	// before the dmsg dial is tried; set only when the resolver runs under
-	// the visor's own key (Visor.dmsgWebSkynetDial).
+	// skynetDial tries skynet before dmsg, set only when the resolver runs under the visor's
+	// key.
 	skynetDial      func(ctx context.Context, pk cipher.PubKey, port uint16) (net.Conn, error)
 	directServerPKs map[cipher.PubKey]struct{}
 
@@ -95,13 +71,10 @@ type EmbeddedDmsgWeb struct {
 	// names resolves contact names; nil when the resolver runs under another key.
 	names skynetweb.NameLookup
 
-	// statusProvider serves the reserved in-process status hosts through this
-	// proxy (http://status.dmsg/ etc.). Set by initEmbeddedDmsgWeb; nil disables
-	// the status hosts.
+	// statusProvider serves status hosts such as http://status.dmsg/. nil disables them.
 	statusProvider proxystatus.Provider
-	// publishLocal / unpublishLocal publish this resolver as an in-process local
-	// service for this visor's own apps. Set by wireLocalResolverPublish; nil
-	// means the resolver is reachable only through its listener.
+	// publishLocal and unpublishLocal expose this resolver to the visor's own apps. nil means
+	// listener only.
 	publishLocal   func(svc appnet.LocalService, serve func(net.Conn))
 	unpublishLocal func(port routing.Port)
 
@@ -116,11 +89,8 @@ type EmbeddedDmsgWeb struct {
 
 func (e *EmbeddedDmsgWeb) setRequestLog(l *proxystatus.RequestLog) { e.requests = l }
 
-// newEmbeddedDmsgWeb is the constructor used by initEmbeddedDmsgWeb.
-// Stats starts counting from construction, so UI can distinguish
-// "resolver never ran" from "running but idle". localPK + selfDial
-// enable self-loopback (serving requests for this visor's own PK
-// in-process); pass a zero PK / nil selfDial to disable.
+// newEmbeddedDmsgWeb builds the resolver, counting stats from now. A zero localPK or nil
+// selfDial disables self-loopback.
 func newEmbeddedDmsgWeb(parentCtx context.Context, dmsgC, directClient *dmsg.Client, localPK cipher.PubKey, selfDial func(uint16) (net.Conn, error), selfDialAs func(uint16, cipher.PubKey) (net.Conn, error), serviceAliases map[string]cipher.PubKey, directServerPKs map[cipher.PubKey]struct{}, cfg *visorconfig.DmsgWebConfig, log *logging.Logger) *EmbeddedDmsgWeb {
 	return &EmbeddedDmsgWeb{
 		dmsgC:           dmsgC,
@@ -137,9 +107,7 @@ func newEmbeddedDmsgWeb(parentCtx context.Context, dmsgC, directClient *dmsg.Cli
 	}
 }
 
-// Start spawns the resolver goroutine. Idempotent: calling Start
-// while already running is a no-op. Returns an error if prerequisites
-// (dmsg client) are missing.
+// Start runs the resolver. It is a no-op if running and errors without a dmsg client.
 func (e *EmbeddedDmsgWeb) Start() error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -237,9 +205,7 @@ func (e *EmbeddedDmsgWeb) Upstream() string {
 	return e.cfg.UpstreamSOCKS
 }
 
-// ListenAddr returns the SOCKS5 listener the resolver binds, resolved the same
-// way serve() does (loopback default, default port). Read by the status page so
-// it names the listener the browser actually reached it through.
+// ListenAddr returns the SOCKS5 address as serve() resolves it, for the status page.
 func (e *EmbeddedDmsgWeb) ListenAddr() string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -253,9 +219,7 @@ func (e *EmbeddedDmsgWeb) Suffix() string {
 	return stringOrDefault(e.cfg.DomainSuffix, dmsgweb.DefaultDomainSuffix)
 }
 
-// Aliases returns the name→PK bindings the resolver resolves by name — the
-// canonical service aliases plus this visor's own alias on top, exactly the
-// merge serve() hands to the runtime. The returned map is a copy.
+// Aliases returns a copy of the name to PK map that serve() uses.
 func (e *EmbeddedDmsgWeb) Aliases() map[string]cipher.PubKey {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -276,19 +240,14 @@ func (e *EmbeddedDmsgWeb) serve(ctx context.Context) {
 		Requests:      e.requests,
 	}
 
-	// Self-loopback: serve requests for THIS visor's own PK in-process
-	// (default on) instead of dialing over dmsg back to self. Aliases map
-	// friendly labels (default "skywire") to a PK or self.
+	// Self-loopback (default on) serves our own PK in process instead of dialing dmsg to
+	// ourselves.
 	if e.selfDial != nil && (e.cfg.SelfLoopback == nil || *e.cfg.SelfLoopback) {
 		cfg.LocalPK = e.localPK
 		cfg.SelfLoopback = true
 		cfg.SelfDial = e.selfDial
-		// Self-loopback-authenticated (default on): present THIS visor's own
-		// PK as the caller so the in-process self view renders the
-		// authenticated landing page (pprof, /visor.log, …). The visor's PK
-		// is always on its own landing-page whitelist; local self-access
-		// through one's own proxy is inherently authorized. Disable with
-		// self_loopback_authenticated:false to render the self view anonymously.
+		// Present our own PK so the self view is authenticated, unless self_loopback_authenticated
+		// is false.
 		if e.selfDialAs != nil && (e.cfg.SelfLoopbackAuthenticated == nil || *e.cfg.SelfLoopbackAuthenticated) {
 			localPK := e.localPK
 			cfg.SelfDial = func(port uint16) (net.Conn, error) {
@@ -320,10 +279,7 @@ func (e *EmbeddedDmsgWeb) serve(ctx context.Context) {
 		}
 	}
 
-	// Best-effort, BOUNDED wait for the dmsg client so the first request
-	// doesn't race the initial discovery publish — but never block the
-	// listener bind indefinitely (the app must come up and accept
-	// connections regardless; early requests just fail until dmsg is ready).
+	// Wait a bounded time for dmsg, never blocking the listener bind. Early requests just fail.
 	select {
 	case <-e.dmsgC.Ready():
 	case <-time.After(dmsgWebReadyWait):
@@ -357,10 +313,7 @@ func stringOrDefault(v, d string) string {
 	return v
 }
 
-// resolverAliasMap builds the single-entry label → PK map ParseResolverHost
-// uses to resolve a friendly name for THIS visor. The label defaults to
-// "skywire" when alias is empty (so "skywire.dmsg"/"skywire.skynet" works
-// out of the box). Shared by the dmsgweb and skynetweb resolvers.
+// resolverAliasMap maps the alias, default "skywire", to this visor's PK for both resolvers.
 func resolverAliasMap(alias string, localPK cipher.PubKey) map[string]cipher.PubKey {
 	if alias == "" {
 		alias = "skywire"
@@ -369,20 +322,14 @@ func resolverAliasMap(alias string, localPK cipher.PubKey) map[string]cipher.Pub
 	return map[string]cipher.PubKey{alias: localPK, dmsgweb.HomeAlias: localPK}
 }
 
-// serviceAliasMap derives canonical short aliases for the deployment services
-// this visor is configured to use, by pulling each service's PK out of its
-// dmsg:// URL. The resolving proxy then reaches a service's HTTP API by name —
-// e.g. `curl -x socks5h://127.0.0.1:4445 http://tpd.dmsg/health`. Services
-// without a resolvable dmsg PK (plain-HTTP-only or unset) are simply omitted.
-// The label set mirrors the existing `cli` service namespace (tpd, ar, rf, …).
+// serviceAliasMap maps short names (tpd, ar, rf) to the PKs in configured service dmsg://
+// URLs, omitting services without one.
 func serviceAliasMap(conf *visorconfig.V1) map[string]cipher.PubKey {
 	m := map[string]cipher.PubKey{}
 	if conf == nil {
 		return m
 	}
-	// add registers the first candidate URL that carries a dmsg PK. The *Dmsg
-	// field is preferred; the primary field is a fallback for configs that put
-	// the dmsg URL there directly.
+	// add registers the first candidate URL with a dmsg PK, the *Dmsg field first.
 	add := func(alias string, candidates ...string) {
 		for _, raw := range candidates {
 			if pk := dmsgspec.PKFromDmsgURL(raw); !pk.Null() {
@@ -407,13 +354,8 @@ func serviceAliasMap(conf *visorconfig.V1) map[string]cipher.PubKey {
 	// Reward system (top-level config fields, not a sub-block).
 	add("rewards", conf.RewardSystemDmsg, conf.RewardSystem)
 
-	// Setup nodes are PK lists (not URLs) that serve /health over a dialable
-	// dmsg stream — verified reachable through the resolving proxy. Index them
-	// rsn0.. / tsn0.. with the bare alias pointing at the first.
-	//
-	// dmsg SERVERS are deliberately NOT aliased: they're relays whose /health
-	// lives on a clearnet metrics port, not on a dmsg stream, so the proxy
-	// cannot reach them by PK.
+	// Setup nodes are aliased rsn0.. and tsn0... dmsg servers are not, as their /health is on a
+	// clearnet port.
 	addList := func(prefix string, pks []cipher.PubKey) {
 		for i, pk := range pks {
 			if pk.Null() {
@@ -432,20 +374,14 @@ func serviceAliasMap(conf *visorconfig.V1) map[string]cipher.PubKey {
 	return m
 }
 
-// liveDmsgServerEntries returns the visor's current dmsg-server set: the
-// config's bootstrap servers merged with (and preferring) the on-disk cache
-// the background loop refreshes from dmsg-discovery's all_servers. This is the
-// same list the dmsg clients actually use, so aliases track reality instead of
-// the possibly-stale embedded config (which is bootstrap-only).
+// liveDmsgServerEntries returns the dmsg servers the clients actually use, not the possibly
+// stale config.
 func liveDmsgServerEntries(v *Visor) []*dmsgdisc.Entry {
 	if v == nil || v.conf == nil || v.conf.Dmsg == nil {
 		return nil
 	}
-	// Prefer the live cache (refreshed from dmsg-discovery's all_servers) so
-	// aliases reflect what discovery currently advertises, NOT the stale
-	// bootstrap config. MergePreferringCache unions config+cache by PK, which
-	// would re-introduce decommissioned config-only PKs — so pass nil to get
-	// exactly the cache contents instead.
+	// Pass nil to get only the cache, or a merge with config would bring back decommissioned
+	// PKs.
 	if v.dmsgServersCache != nil {
 		if live := v.dmsgServersCache.MergePreferringCache(nil); len(live) > 0 {
 			return live
@@ -455,11 +391,8 @@ func liveDmsgServerEntries(v *Visor) []*dmsgdisc.Entry {
 	return v.conf.Dmsg.ResolvedServers()
 }
 
-// dmsgServerAliases builds dmsg0.. aliases and the matching direct-dial PK set
-// from a server list, sorted by PK for stable indices across restarts. dmsg
-// servers serve /health (etc.) over dmsg-HTTP but register no discovery client
-// entry, so they're reached via the resolver's direct client (self-rendezvous),
-// not the discovery dial. Null PKs are skipped.
+// dmsgServerAliases builds dmsg0.. aliases sorted by PK, and the direct-dial set since
+// servers have no discovery client entry.
 func dmsgServerAliases(servers []*dmsgdisc.Entry) (map[string]cipher.PubKey, map[cipher.PubKey]struct{}) {
 	pks := make([]cipher.PubKey, 0, len(servers))
 	for _, e := range servers {
@@ -480,9 +413,8 @@ func dmsgServerAliases(servers []*dmsgdisc.Entry) (map[string]cipher.PubKey, map
 	return aliases, set
 }
 
-// resolverAliasesAndDmsgServers assembles the full alias map (URL services +
-// setup nodes from static config, plus dmsg0.. from the LIVE server list) and
-// the direct-dial dmsg-server PK set, for the embedded dmsg resolver.
+// resolverAliasesAndDmsgServers returns the full alias map, with live dmsg servers, and the
+// direct-dial PK set.
 func resolverAliasesAndDmsgServers(v *Visor) (map[string]cipher.PubKey, map[cipher.PubKey]struct{}) {
 	aliases := serviceAliasMap(v.conf)
 	dmsgAliases, set := dmsgServerAliases(liveDmsgServerEntries(v))
@@ -497,11 +429,8 @@ func uintOrDefault(v, d uint) uint {
 	return v
 }
 
-// initEmbeddedDmsgWeb constructs the runtime (always, if config is
-// present) so it can be started and stopped via RPC later, then
-// optionally calls Start() when Enable=true. This differs from the
-// usual "skip if disabled" pattern because we want the UI to be able
-// to flip Enable at runtime without a visor restart.
+// initEmbeddedDmsgWeb builds the runtime even when disabled, so the UI can enable it without
+// a restart.
 func initEmbeddedDmsgWeb(ctx context.Context, v *Visor, log *logging.Logger) error {
 	if v.conf == nil || v.conf.DmsgWeb == nil {
 		log.Debug("dmsg_web section absent; not constructing resolver")
@@ -512,17 +441,10 @@ func initEmbeddedDmsgWeb(ctx context.Context, v *Visor, log *logging.Logger) err
 		return nil
 	}
 
-	// NOTE: do NOT block here on v.dmsgC.Ready(). This init runs under a
-	// bounded boot context; when dmsg is slow to publish (e.g. churn right
-	// after a restart) the wait outlived that context, returned early, and
-	// the app was never registered — so its SOCKS5 listener never bound
-	// (4445), while skynetweb (which doesn't wait on dmsg) came up fine. The
-	// readiness wait now lives in serve(), bounded, so the app always
-	// registers and binds; only the first requests race a not-yet-ready dmsg.
+	// Do not block on v.dmsgC.Ready() here. The boot context can expire and the app never
+	// registers, so serve() does the wait.
 
-	// Auto-chain: if the config doesn't explicitly set an upstream
-	// and skynet_web is also configured, wire dmsgweb → skynetweb so
-	// one browser proxy entry covers both .dmsg and .skynet.
+	// Without an explicit upstream, chain dmsgweb to skynetweb so one browser proxy covers both.
 	cfg := v.conf.DmsgWeb
 	if cfg.UpstreamSOCKS == "" && v.conf.SkynetWeb != nil {
 		cfg.UpstreamSOCKS = fmt.Sprintf("127.0.0.1:%d",
@@ -531,11 +453,8 @@ func initEmbeddedDmsgWeb(ctx context.Context, v *Visor, log *logging.Logger) err
 			Info("Auto-chaining dmsgweb → skynetweb for unified proxy")
 	}
 
-	// Run under the configured key when one is set, borrowing the visor's
-	// client otherwise. A failure here is not fatal: falling back to the
-	// visor's identity keeps the resolver working, and the log says the
-	// identity is not the configured one — which is the part an operator has
-	// to know, since the survey whitelist is keyed on it.
+	// Use the configured key if set. On failure fall back to the visor's identity and log it, as
+	// the survey whitelist is keyed on it.
 	resolverC, resolverPK := v.dmsgC, v.conf.PK
 	if guest, guestPK, err := v.dmsgWebGuestClient(ctx, "dmsg_web", cfg, log); err != nil {
 		log.WithError(err).Error("dmsg_web secret_key configured but its client could not be attached; " +
@@ -558,26 +477,17 @@ func initEmbeddedDmsgWeb(ctx context.Context, v *Visor, log *logging.Logger) err
 	v.embeddedDmsgWeb = runtime
 	v.initLock.Unlock()
 
-	// Register as an Internal app (RFC #2775 Phase 3.2). The
-	// launcher's AutoStart pass brings the SOCKS5 listener up when
-	// cfg.Enable=true; visor halt tears it down via procM.Close.
-	// RestartPolicy=Never so operator-driven toggles via
-	// `cli visor app start|stop dmsgweb` behave as expected (no
-	// surprise auto-restart on stop — different from pty).
+	// Register as an Internal app (#2775) with RestartPolicy Never, so `app stop` is not undone
+	// by a restart.
 	launcher.RegisterApp(skyenvDmsgWebApp, buildDmsgWebAppFunc(runtime, log))
 	return nil
 }
 
-// skyenvDmsgWebApp is the launcher-registered name for the embedded
-// dmsgweb SOCKS5 proxy. Operators see it in `cli visor app ls` and
-// can toggle it via `cli visor app start|stop dmsgweb`.
+// skyenvDmsgWebApp is the launcher name of the embedded dmsgweb proxy.
 const skyenvDmsgWebApp = "dmsgweb"
 
-// buildDmsgWebAppFunc wraps the EmbeddedDmsgWeb runtime in the
-// AppFunc contract — the launcher invokes it on app start; the
-// returned func opens an app.Client to complete the in-process
-// IPC handshake, calls Start, blocks on ctx cancel, then calls
-// Stop. Same shape as buildPtyAppFunc in init_dmsg.go.
+// buildDmsgWebAppFunc wraps the runtime as an AppFunc that does the IPC handshake, Start and
+// Stop.
 func buildDmsgWebAppFunc(rt *EmbeddedDmsgWeb, log *logging.Logger) appcommon.AppFunc {
 	return func(ctx context.Context, _ []string) error {
 		appCl := app.NewClient(nil)
@@ -598,23 +508,8 @@ func buildDmsgWebAppFunc(rt *EmbeddedDmsgWeb, log *logging.Logger) appcommon.App
 	}
 }
 
-// dmsgWebGuestClient builds the resolver's own dmsg client when
-// dmsg_web.secret_key is set, attached in-process to the visor's relay.
-//
-// Returns (nil, zero, nil) when no key is configured — the common case, where
-// the resolver borrows the visor's client and answers as the visor.
-//
-// The guest is RelayOnly + NoRegister: one session, to this visor, over an
-// in-memory pipe, and no discovery entry. That is what separates it from the
-// second full dmsg client this replaces — see dmsg.AttachInProcess for why a
-// registering guest is the thing that got removed in #4500/#4501 and this is
-// not it.
-//
-// name distinguishes this resolver's identity in the package logger and the
-// close stack. With additional resolvers (V1.Resolvers) several guests can be
-// attached at once, each under its own key; a single hardcoded label would
-// make their log lines indistinguishable — exactly when telling them apart
-// matters, since the survey whitelist is keyed per identity.
+// dmsgWebGuestClient builds a RelayOnly, NoRegister client when dmsg_web.secret_key is set,
+// else returns nils. name labels its logs.
 func (v *Visor) dmsgWebGuestClient(ctx context.Context, name string, cfg *visorconfig.DmsgWebConfig, log *logging.Logger) (*dmsg.Client, cipher.PubKey, error) {
 	if cfg == nil || cfg.SecretKey == nil || *cfg.SecretKey == (cipher.SecKey{}) {
 		return nil, cipher.PubKey{}, nil

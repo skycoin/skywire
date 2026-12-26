@@ -1,10 +1,6 @@
 // Package visor pkg/visor/api_tpd_perkey_subscriber.go c3-vis-core
 //
-// Reader-side helper for TPD's per-key feed (perkey/stats): every visor's
-// transports counted by type. The publisher lives in
-// pkg/deployment/tpd/api/cxo_perkey_publisher.go. Served in the exact shape
-// of GET /all-transports/per-key-stats, so a caller of that endpoint takes
-// the feed in its place without knowing which one answered.
+// Reads TPD's perkey/stats feed, served in the shape of GET /all-transports/per-key-stats.
 package visor
 
 import (
@@ -21,9 +17,8 @@ import (
 // to serve. Callers fall through to HTTP.
 var ErrTPDPerKeyNotReady = errors.New("tpd per-key: cxo cache miss")
 
-// perKeyMaxAge bounds how old the leaf may be. The publisher writes every
-// minute, but holds a complete sample through up to five minutes of partial
-// ones after a TPD restart; past both, the leaf is a stopped feed.
+// perKeyMaxAge bounds leaf age. The publisher writes each minute but may hold a sample 5
+// minutes after a TPD restart.
 const perKeyMaxAge = 10 * time.Minute
 
 // FetchTPDPerKeyCXO returns the /all-transports/per-key-stats body from the

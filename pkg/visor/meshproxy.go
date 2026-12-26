@@ -1,32 +1,6 @@
 // Package visor pkg/visor/meshproxy.go c3-vis-core
-// meshproxy — the RFC "real-origin" native browse path (see
-// pkg/wasmhv/browseui/RFC-real-origin-browser.md). Instead of the WinBox
-// browser fetching a page and re-implementing the network stack inside a
-// sandboxed opaque srcdoc, this serves mesh (dmsg) sites from a REAL local
-// origin so the BROWSER does native subresource loading, redirects, cookies,
-// WASM, and streaming — skywire only proxies the transport (over dmsg), exactly
-// like pkg/dmsgweb does for a real external browser via SOCKS5. Content flows
-// through THIS visor's own transports; the listeners are loopback-only.
-//
-// Two origin shapes (BrowseOrigin.Mode), both giving each mesh site its OWN
-// isolated browser origin:
-//
-//   - "subdomain" (default): ONE listener; each site is the origin
-//     <vhost>.<base32pk><suffix> (suffix ".mesh.localhost" resolves to loopback
-//     in every target browser, so no public cert is needed; set a real domain +
-//     TLS for hosted/https parity). Routed by the Host header.
-//   - "port": each site gets its OWN 127.0.0.1:<port> origin from a small pool.
-//     No DNS/wildcard dependency (works anywhere), weaker isolation (cookies are
-//     domain-scoped, not port-scoped). A "portal" on Addr resolves a mesh host
-//     to its per-site port via GET /open?host=<resolver-host> → 302.
-//
-// Optional TLS (BrowseOrigin.TLSCert/TLSKey) serves either mode over HTTPS with
-// a real or locally-trusted cert — for local https parity with the hosted
-// <pk>.<domain> origin (same scheme, secure context, real-domain cookies).
-//
-// It is a SEPARATE listener from the hypervisor UI (:8000) on purpose: untrusted
-// mesh content must never share an origin with the control surface, and these
-// listeners serve ONLY the reverse proxy — no /api, no UI.
+// Serves mesh sites from real loopback origins (subdomain or port mode), kept off the
+// hypervisor UI listener (pkg/wasmhv/browseui/RFC-real-origin-browser.md).
 package visor
 
 import (
@@ -55,25 +29,16 @@ import (
 	"github.com/skycoin/skywire/pkg/wasmhv"
 )
 
-// defaultMeshProxySuffix marks a browse-frame origin for the native localhost
-// case. `*.localhost` resolves to loopback in all target browsers and each label
-// is a distinct, isolated origin — so no public cert is needed. Configurable via
-// BrowseOrigin.Suffix (e.g. ".haltingstate.net" or a user's own domain).
-//
-// The suffix MUST include the leading dot: skynetweb.ParseResolverHost strips it
-// verbatim, and without the dot "foo.<pk>.mesh.localhost" strips to "foo.<pk>."
-// (trailing dot → empty final label → PK parse fails).
+// defaultMeshProxySuffix resolves to loopback with an origin per label. A suffix needs its
+// leading dot, or ParseResolverHost leaves a trailing dot and the PK parse fails.
 const defaultMeshProxySuffix = ".mesh.localhost"
 
-// defaultMeshProxyAddr is the loopback listen address used when
-// BrowseOrigin.Addr is unset. Loopback-only: untrusted mesh content must never
-// share a listener reachable off-box with anything else.
+// defaultMeshProxyAddr is the default listen address. It must stay loopback only because
+// mesh content is untrusted.
 const defaultMeshProxyAddr = "127.0.0.1:8461"
 
-// meshProxyDefaultPort is the dmsg HTTP port dialed on the destination visor when
-// the host carries no explicit port. Mesh HTTP services (incl. skynet port-80
-// forwards) conventionally answer here. TODO(realorigin): allow an explicit dmsg
-// port label so non-80 forwards are addressable.
+// meshProxyDefaultPort is the dmsg port dialed when the host names none.
+// TODO(realorigin): allow an explicit dmsg port label for non-80 forwards.
 const meshProxyDefaultPort = 80
 
 // Port-mode loopback pool defaults (per-site 127.0.0.1:<port> origins).
@@ -91,16 +56,12 @@ const (
 	meshNetKey // selected transport: "dmsg" | "skynet" | "" (auto)
 )
 
-// meshResolveFn maps an inbound browse-frame Host to the destination visor PK,
-// upstream vhost (for the outbound Host header) and the selected transport
-// ("dmsg"/"skynet"/"" = auto). Subdomain mode parses the Host per request; port
-// mode returns a fixed dest baked into the per-site listener.
+// meshResolveFn maps an inbound Host to the destination PK, port, upstream vhost and
+// network ("dmsg", "skynet" or "" for auto).
 type meshResolveFn func(inHost string) (dest cipher.PubKey, port uint16, vhost, network string, err error)
 
-// meshTransport dispatches each browse request to the dmsg or skynet round-
-// tripper by the network stashed in the request context. "" (auto) tries skynet
-// first (a visor mirrors :80 over skynet AND dmsg) and falls back to dmsg. skynet
-// is nil when the router isn't available (e.g. before routing is up) → dmsg only.
+// meshTransport picks dmsg or skynet from the request context. Auto tries skynet first and
+// falls back to dmsg, and a nil skynet means dmsg only.
 type meshTransport struct {
 	dmsg   http.RoundTripper
 	skynet http.RoundTripper
@@ -132,10 +93,8 @@ func (t *meshTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 }
 
-// skynetHTTPTransport is a streaming http.RoundTripper over skynet: it dials a
-// skywire route to the destination's forwarding server, performs the skynet
-// port-handshake, then speaks HTTP/1.1 over the route conn. The outbound URL host
-// (set in Rewrite) is "<hexpk>:<port>", which DialContext parses to (PK, port).
+// skynetHTTPTransport streams HTTP over a skywire route after the skynet port handshake.
+// The outbound URL host is "<hexpk>:<port>".
 func (v *Visor) skynetHTTPTransport() http.RoundTripper {
 	return &http.Transport{
 		DisableCompression: true,
@@ -168,54 +127,24 @@ func (v *Visor) skynetHTTPTransport() http.RoundTripper {
 	}
 }
 
-// meshRoundTripper builds the dmsg+skynet dispatching round-tripper. A .dmsg
-// request goes over a skynet transport to the peer or a relay when there is
-// one (dialDmsgHTTP), else over dmsg. Caller must have verified the dmsg client
-// is up (v.dmsgHTTP.Transport is non-nil).
+// meshRoundTripper builds the dmsg and skynet dispatcher. The caller must have checked that
+// v.dmsgHTTP.Transport is non-nil.
 func (v *Visor) meshRoundTripper() *meshTransport {
-	// The skynet transport is always constructed; its DialContext guards v.router
-	// at dial time (nil until routing is up), so a router that comes up after this
-	// proxy is built still works.
+	// DialContext checks v.router at dial time, so a router that comes up later still works.
 	return &meshTransport{dmsg: v.dmsgURLTransport(), skynet: v.skynetHTTPTransport()}
 }
 
-// meshInterstitialSoftTimeout bounds how long a COLD (not-yet-warm) top-level
-// navigation waits for real content before we hand the browser the branded,
-// auto-refreshing interstitial instead. Kept a touch above a typical warm dmsg
-// stream dial but well under the ~13 s a cold multi-hop route can take, so a
-// route that warms quickly still streams real content on the first load (no
-// interstitial flash) while a genuinely cold one shows the page fast.
+// meshInterstitialSoftTimeout is how long a cold navigation waits for content before the
+// interstitial. It is above a warm dial and well under a cold route (about 13 s).
 const meshInterstitialSoftTimeout = 4 * time.Second
 
-// meshInterstitialRT wraps the raw dmsg/skynet dispatcher with a fast-path for
-// cold-route warm-up. httputil.ReverseProxy only invokes ErrorHandler on a
-// PROMPT error, but the failure mode we care about is the opposite: a cold-but-
-// reachable route makes the round-trip BLOCK for many seconds and then succeed,
-// so the browser just hangs on a blank frame while the route warms. This RT
-// detects that case and serves the interstitial within meshInterstitialSoftTimeout
-// while the real round-trip keeps running on a DETACHED context — establishing
-// the dmsg session (pooled in dmsgC) / skynet route and recycling the warmed
-// stream into the dmsghttp idle pool — so the browser's meta-refresh reload
-// finds the route warm and streams real content.
-//
-// Why the warm-up converges rather than restarting every refresh:
-//   - The background round-trip runs on context.WithoutCancel(req context): when
-//     ServeHTTP returns after we write the interstitial and the inbound request is
-//     canceled, the in-flight dmsg/route setup is NOT torn down. A naive per-request
-//     deadline would cancel it and every refresh would start setup from scratch.
-//   - Only ONE warm-up runs per destination at a time (inFlight dedup), so a burst
-//     of refreshes to a still-cold host can't pile up detached dials/streams.
-//   - Once any round-trip to a destination succeeds it is marked warm, and warm
-//     destinations bypass the soft deadline entirely and block for the real
-//     response. This bounds the interstitial to genuine route warm-up: a slow but
-//     reachable ORIGIN (route already up, server just slow) is waited out, not
-//     papered over with a refresh loop.
+// meshInterstitialRT serves an interstitial for cold routes while a detached round-trip, one
+// per destination, warms them. Warm destinations block for the real response.
 type meshInterstitialRT struct {
 	next http.RoundTripper
 	soft time.Duration
-	// streamMax bounds how long the streaming interstitial holds the browser
-	// open waiting on the detached round-trip before it stops streaming and
-	// offers a manual retry (the background round-trip keeps running).
+	// streamMax bounds how long the streaming interstitial waits before offering a manual retry.
+	// The background round-trip keeps running.
 	streamMax time.Duration
 
 	mu       sync.Mutex
@@ -237,21 +166,15 @@ func newMeshInterstitialRT(next http.RoundTripper, soft time.Duration) *meshInte
 	}
 }
 
-// meshDestKey identifies the destination a request targets, for the warm/in-flight
-// registries. The outbound URL host is "<hexpk>:<port>" (set in Rewrite); the net
-// label keeps the dmsg and skynet variants of one PK distinct.
+// meshDestKey keys the warm and in-flight registries. The net label keeps the dmsg and
+// skynet variants of one PK apart.
 func meshDestKey(req *http.Request) string {
 	network, _ := req.Context().Value(meshNetKey).(string)
 	return network + "|" + req.URL.Host
 }
 
-// interstitialEligible reports whether a request may be answered with an HTML
-// interstitial. Only a top-level document GET qualifies: injecting an HTML page
-// in place of a subresource (image/script/style/XHR) or a non-idempotent method
-// would corrupt the page or silently drop a body. Fetch Metadata
-// (Sec-Fetch-Dest) is authoritative when present; otherwise we fall back to an
-// HTML-accepting Accept header. This is what bounds a slow SUBRESOURCE from ever
-// getting the interstitial — it always waits for (or errors on) real content.
+// interstitialEligible allows only top-level document GETs, since HTML in place of a
+// subresource or POST would corrupt the page or drop a body.
 func interstitialEligible(req *http.Request) bool {
 	if req.Method != http.MethodGet {
 		return false
@@ -275,18 +198,14 @@ func (rt *meshInterstitialRT) markWarm(key string) {
 	rt.mu.Unlock()
 }
 
-// coolDown forgets a warm destination after a warm-path round-trip failed, so the
-// next navigation may show the interstitial again instead of blocking on a route
-// that has since gone cold (e.g. the pooled dmsg session dropped).
+// coolDown forgets a warm destination after a failure, so the interstitial can show again.
 func (rt *meshInterstitialRT) coolDown(key string) {
 	rt.mu.Lock()
 	delete(rt.warm, key)
 	rt.mu.Unlock()
 }
 
-// acquireWarmup marks key as having a warm-up in progress and reports whether THIS
-// caller won the right to run it. Losers serve the interstitial immediately without
-// starting a second dial.
+// acquireWarmup marks key as warming and reports whether this caller won the right to dial.
 func (rt *meshInterstitialRT) acquireWarmup(key string) bool {
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
@@ -337,9 +256,7 @@ func (rt *meshInterstitialRT) RoundTrip(req *http.Request) (*http.Response, erro
 		return rt.interstitialResponse(req, "", false), nil
 	}
 
-	// Run the real round-trip on a DETACHED context so it survives this request
-	// being canceled once we write the interstitial — that is what lets the route
-	// warm and PERSIST for the next (meta-refresh) request instead of restarting.
+	// Detached from request cancel so the route keeps warming for the next refresh.
 	detached := req.WithContext(context.WithoutCancel(req.Context()))
 	ch := make(chan meshRTResult, 1)
 	go func() {
@@ -360,24 +277,13 @@ func (rt *meshInterstitialRT) RoundTrip(req *http.Request) (*http.Response, erro
 		rt.markWarm(key)
 		return res.resp, nil
 	case <-timer.C:
-		// Still warming. Stream the branded interstitial with LIVE progress from
-		// the SAME detached round-trip (the real in-flight attempt) and reload
-		// into content the moment it lands — instead of a static page + blind
-		// meta-refresh. The detached round-trip keeps running regardless, so the
-		// route establishes and the warmed stream recycles into the idle pool.
+		// Stream live progress from the same round-trip and reload into content when it lands.
 		return rt.streamingInterstitialResponse(req, ch, key), nil
 	}
 }
 
-// streamingInterstitialResponse returns a chunked/streamed interstitial whose
-// body renders live route-setup progress driven by the detached round-trip on
-// ch: an initial "building a route" line, then — when the real round-trip lands
-// — either a "route up" line + a reload into live content (success), or the real
-// error + a manual retry. It shares the exact rendering (StreamOpen/Step/Close)
-// with the SOCKS-path streaming interstitial. The ReverseProxy flushes each
-// fragment (FlushInterval < 0 in newMeshReverseProxy), so the browser paints
-// progressively. This is the interstitial surface with a genuine in-flight
-// attempt to observe (the others re-drive one via a probe).
+// streamingInterstitialResponse streams route setup progress from the round-trip on ch,
+// ending in a reload or the error and a retry button.
 func (rt *meshInterstitialRT) streamingInterstitialResponse(req *http.Request, ch <-chan meshRTResult, key string) *http.Response {
 	target := meshInterstitialTarget(req)
 	mech := meshInterstitialMechanism(target)
@@ -421,10 +327,7 @@ func (rt *meshInterstitialRT) streamingInterstitialResponse(req *http.Request, c
 	h := make(http.Header)
 	h.Set("Content-Type", "text/html; charset=utf-8")
 	h.Set("Cache-Control", "no-store, must-revalidate")
-	// Label the page as synthesized here, exactly as the SOCKS-side writer does
-	// (proxyinterstitial.MarkerHeader): the page's own retry script keys on this
-	// header to tell "the proxy answered with the interstitial again" from "the
-	// route is warm and this is the real content".
+	// The page's retry script reads this header to tell another interstitial from real content.
 	h.Set(proxyinterstitial.MarkerHeader, "1")
 	return &http.Response{
 		StatusCode: http.StatusOK,
@@ -438,10 +341,8 @@ func (rt *meshInterstitialRT) streamingInterstitialResponse(req *http.Request, c
 	}
 }
 
-// interstitialResponse builds a synthetic *http.Response carrying the branded
-// interstitial for req, so ReverseProxy streams it to the browser exactly like an
-// upstream response (ModifyResponse's rewriteMeshLocation only touches 3xx, so a
-// 200/502 interstitial passes through untouched).
+// interstitialResponse builds a synthetic response with the interstitial, which
+// ModifyResponse passes through since it only rewrites 3xx.
 func (rt *meshInterstitialRT) interstitialResponse(req *http.Request, detail string, failed bool) *http.Response {
 	target := meshInterstitialTarget(req)
 	body := proxyinterstitial.Page(target, detail, meshInterstitialMechanism(target), failed)
@@ -466,12 +367,8 @@ func (rt *meshInterstitialRT) interstitialResponse(req *http.Request, detail str
 	}
 }
 
-// meshInterstitialTarget is the human-facing host shown on the interstitial:
-// prefer the upstream vhost, fall back to the inbound frame host.
-// meshInterstitialMechanism picks the forwarding-surface label for the
-// interstitial's fetch step from the target host: a ".skynet" host is served
-// over skynet, a ".dmsg" host over dmsg. Empty (→ generic "skywire") when the
-// target carries neither suffix.
+// meshInterstitialMechanism returns the forwarding label for the target, skynet for .skynet
+// and dmsg for .dmsg, else empty (shown as "skywire").
 func meshInterstitialMechanism(target string) string {
 	switch {
 	case strings.Contains(target, "skynet"):
@@ -492,9 +389,7 @@ func meshInterstitialTarget(req *http.Request) string {
 	return frameHost
 }
 
-// drainAndClose recycles a warmed-up response's dmsg stream back into the
-// dmsghttp idle pool (pooledBody.Close returns a fully-drained stream to the
-// pool), so the browser's next request reuses the warm stream.
+// drainAndClose returns a warmed dmsg stream to the idle pool, which needs a full drain.
 func drainAndClose(resp *http.Response) {
 	if resp == nil || resp.Body == nil {
 		return
@@ -503,10 +398,8 @@ func drainAndClose(resp *http.Response) {
 	_ = resp.Body.Close()                 //nolint:errcheck
 }
 
-// peelNetLabel strips an optional "<net>" selector label ("dmsg"/"skynet") that
-// sits immediately before the origin suffix, returning the remaining host-core
-// and the selected network ("" = auto). core is the host with the suffix already
-// removed, e.g. "magnetosphere.net.<pk>.skynet" → ("magnetosphere.net.<pk>", "skynet").
+// peelNetLabel strips an optional dmsg or skynet label from the end of core, the host
+// without its suffix. "" means auto.
 func peelNetLabel(core string) (rest, network string) {
 	for _, n := range []string{"skynet", "dmsg"} {
 		if before, ok := strings.CutSuffix(core, "."+n); ok {
@@ -516,25 +409,18 @@ func peelNetLabel(core string) (rest, network string) {
 	return core, ""
 }
 
-// newMeshReverseProxy builds the httputil.ReverseProxy that forwards a browse-
-// frame request over dmsg and streams the response back verbatim, using resolve
-// to pick the destination.
+// newMeshReverseProxy builds the proxy that forwards browse requests to the destination
+// resolve picks and streams the response back.
 func (v *Visor) newMeshReverseProxy(resolve meshResolveFn) (*httputil.ReverseProxy, error) {
 	if v.dmsgHTTP == nil || v.dmsgHTTP.Transport == nil {
 		return nil, fmt.Errorf("dmsg HTTP client not ready")
 	}
 	return &httputil.ReverseProxy{
-		// dmsg/skynet dispatcher (streaming), wrapped with the cold-route fast-path
-		// that serves the branded interstitial (now streaming live route-setup
-		// progress) while a route warms.
+		// The dispatcher is wrapped with the cold route interstitial.
 		Transport: newMeshInterstitialRT(v.meshRoundTripper(), meshInterstitialSoftTimeout),
-		// Flush each write to the client immediately: the streaming interstitial
-		// paints progress fragments as they arrive, and mesh sites that stream
-		// (SSE / chunked) reach the browser promptly rather than being buffered.
+		// Flush at once so progress fragments and streaming sites reach the browser.
 		FlushInterval: -1,
-		// Rewrite (not Director): does NOT auto-add X-Forwarded-* (privacy) and lets
-		// us stash per-request state in the outbound context instead of leaking
-		// X-Mesh-* headers to the upstream site.
+		// Rewrite, unlike Director, adds no X-Forwarded-* headers, for privacy.
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			dest, port, vhost, network, err := resolve(hostWithoutPort(pr.In.Host))
 			ctx := pr.In.Context()
@@ -564,10 +450,7 @@ func (v *Visor) newMeshReverseProxy(resolve meshResolveFn) (*httputil.ReversePro
 			rewriteMeshLocation(resp, frameHost, vhost)
 			return nil // headers pass through verbatim (the whole point vs. the old bridge)
 		},
-		// ErrorHandler only fires for the residual error paths the interstitial RT
-		// forwards verbatim (warm-but-now-failing, or a non-navigation request that
-		// errored). Render the branded page for navigations; a subresource that
-		// errored gets a plain status so we never inject HTML into it.
+		// Navigations get the branded page. Subresources get a plain status so no HTML is injected.
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			detail := err.Error()
 			failed := true
@@ -596,10 +479,8 @@ func (v *Visor) newMeshReverseProxy(resolve meshResolveFn) (*httputil.ReversePro
 	}, nil
 }
 
-// subdomainResolver parses <vhost>.<base32pk>[.<net>]<suffix> per request, where
-// <net> is an optional "dmsg"/"skynet" transport selector (default auto).
-// aliases maps a bare name label (e.g. "home") to a PK, mirroring the dmsgweb
-// resolver.
+// subdomainResolver parses <vhost>.<base32pk>[.<net>]<suffix>. aliases maps bare names to
+// PKs, as in the dmsgweb resolver.
 func subdomainResolver(suffix string, names skynetweb.ResolverNames) meshResolveFn {
 	return func(inHost string) (cipher.PubKey, uint16, string, string, error) {
 		if !strings.HasSuffix(inHost, suffix) {
@@ -611,10 +492,8 @@ func subdomainResolver(suffix string, names skynetweb.ResolverNames) meshResolve
 	}
 }
 
-// rewriteMeshLocation rewrites a redirect Location whose host is the upstream
-// vhost (or is relative) into a frame-origin-relative URL, so the browser stays
-// within this reverse-proxy origin instead of leaving to clearnet. A Location to
-// a genuinely different host is left as-is.
+// rewriteMeshLocation makes redirects to the upstream vhost relative so the browser stays on
+// this origin. Other hosts are left alone.
 func rewriteMeshLocation(resp *http.Response, frameHost, vhost string) {
 	if resp.StatusCode < 300 || resp.StatusCode >= 400 {
 		return
@@ -681,12 +560,8 @@ func serveMeshHTTP(ctx context.Context, addr string, h http.Handler, certFile, k
 	return nil
 }
 
-// initMeshProxy is the vinit module entry: it starts the native real-origin
-// browse proxy when v.conf.BrowseOrigin is enabled. Modeled on
-// initDmsgForwardProxy — nil-guard the optional config block and return nil when
-// disabled so init proceeds. Unlike forward-proxy, ServeMeshProxy blocks until
-// ctx is done, so it runs in its own goroutine. Registered depending on the dmsg
-// module (which assigns v.dmsgHTTP) so the round-tripper is ready before this runs.
+// initMeshProxy starts the browse proxy if BrowseOrigin is enabled. ServeMeshProxy blocks,
+// so it runs in a goroutine, and this module must depend on dmsg.
 func initMeshProxy(ctx context.Context, v *Visor, log *logging.Logger) error {
 	bo := v.conf.BrowseOrigin
 	if bo == nil || !bo.Enable {
@@ -707,9 +582,8 @@ func initMeshProxy(ctx context.Context, v *Visor, log *logging.Logger) error {
 	return nil
 }
 
-// ServeMeshProxy runs the browse-origin listener(s) until ctx is done, dispatched
-// by cfg.Mode ("subdomain" default, or "port"). aliases maps friendly labels to
-// PKs (same set the dmsgweb resolver uses).
+// ServeMeshProxy runs the browse origin listeners until ctx is done, in subdomain (default)
+// or port mode. aliases maps friendly labels to PKs.
 func (v *Visor) ServeMeshProxy(ctx context.Context, cfg *visorconfig.BrowseOriginConfig, aliases map[string]cipher.PubKey) error {
 	addr := cfg.Addr
 	if addr == "" {
@@ -723,15 +597,8 @@ func (v *Visor) ServeMeshProxy(ctx context.Context, cfg *visorconfig.BrowseOrigi
 	}
 }
 
-// serveMeshSubdomain runs the single Host-routed reverse-proxy origin. The browse
-// iframe targets <scheme>://<vhost>.<base32pk><suffix>[:port]/ against addr.
-//
-// It also answers the loopback suffix (.mesh.localhost) when the configured one
-// differs and no TLS is set. A public suffix (the generated default is the
-// deployment's .haltingstate.net, for its status pages behind a real wildcard
-// cert) resolves to that deployment, never to this machine, so the desk's
-// browse frames could not reach this listener under it; *.mesh.localhost
-// always resolves to loopback and is a secure context over plain HTTP.
+// serveMeshSubdomain runs the Host-routed origin. Without TLS it also answers
+// .mesh.localhost, since a public suffix never resolves to this machine.
 func (v *Visor) serveMeshSubdomain(ctx context.Context, addr string, cfg *visorconfig.BrowseOriginConfig, aliases map[string]cipher.PubKey) error {
 	suffix := normalizeMeshSuffix(cfg.Suffix)
 	main, err := v.meshSubdomainHandler(suffix, aliases)
@@ -757,9 +624,8 @@ func (v *Visor) serveMeshSubdomain(ctx context.Context, addr string, cfg *visorc
 	return serveMeshHTTP(ctx, addr, mux, cfg.TLSCert, cfg.TLSKey, v.log)
 }
 
-// desktopBrowseSuffix is the suffix the native desk's browse frames use: the
-// configured one when the listener serves TLS (its cert names it), else the
-// loopback .mesh.localhost (see serveMeshSubdomain).
+// desktopBrowseSuffix is the desk's browse suffix, the configured one with TLS (its cert
+// names it), else .mesh.localhost.
 func desktopBrowseSuffix(cfg *visorconfig.BrowseOriginConfig) string {
 	if cfg.TLSCert != "" && cfg.TLSKey != "" {
 		return normalizeMeshSuffix(cfg.Suffix)
@@ -774,17 +640,10 @@ func (v *Visor) meshSubdomainHandler(suffix string, aliases map[string]cipher.Pu
 	if err != nil {
 		return nil, err
 	}
-	// Reserved proxy-status hosts (status-<surface><suffix>) served over THIS
-	// listener so the browse-origin's real (wildcard) TLS cert covers them —
-	// warning-free HTTPS status pages. Any non-status host falls through to the
-	// reverse proxy. See meshStatusHandler.
+	// status-<surface><suffix> hosts are served here so the wildcard cert covers them.
 	next := meshStatusHandler(suffix, v.proxyStatusProvider(), rp)
-	// The desk's browser opens every site — clearnet included — on an
-	// isolated browse origin of its own (<id><suffix>, realorigin): this
-	// listener serves those origins' bootstrap and service worker, and the
-	// worker relays each request to the desk, which fetches it through this
-	// visor (/api/browse-stream). The same model `hv serve` runs for a desk
-	// in a browser tab.
+	// The desk opens every site on its own origin, so this serves their bootstrap and service
+	// worker, which relays requests to /api/browse-stream.
 	if origins := v.nativeDeskOrigins(); len(origins) > 0 {
 		ro, err := realorigin.Handler(realorigin.Config{
 			Suffix:    suffix,
@@ -800,14 +659,8 @@ func (v *Visor) meshSubdomainHandler(suffix string, aliases map[string]cipher.Pu
 	return next, nil
 }
 
-// meshStatusHandler serves the reserved proxy-status pages over the browse-origin
-// listener. They are reached at status-<surface>.<suffix> (e.g.
-// status-skysocks.haltingstate.net) — a SINGLE label under the suffix, so the
-// deployment's real single-level wildcard cert (*.<suffix>, terminated here or by
-// a fronting Caddy) covers them and the page loads over https:// with no browser
-// warning. This is the real-cert alternative to the self-signed skynetca leaf
-// path (pkg/skynetweb): no CA install needed. Any non-status host falls through
-// to next (the reverse proxy). A nil provider disables status here entirely.
+// meshStatusHandler serves status-<surface><suffix> pages, one label so the wildcard cert
+// covers them. Other hosts go to next, and a nil provider disables it.
 func meshStatusHandler(suffix string, status proxystatus.Provider, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if status != nil {
@@ -822,9 +675,7 @@ func meshStatusHandler(suffix string, status proxystatus.Provider, next http.Han
 					_, _ = w.Write(proxystatus.RenderFragment(snap)) //nolint:errcheck,gosec // trusted server-rendered HTML, as below
 					return
 				}
-				// G705: proxystatus.Render emits trusted, server-generated HTML that
-				// HTML-escapes every interpolated value (see pkg/proxystatus/render.go);
-				// it is not tainted request input.
+				// G705: proxystatus.Render HTML-escapes every value (pkg/proxystatus/render.go).
 				_, _ = w.Write(proxystatus.Render(snap)) //nolint:errcheck,gosec
 				return
 			}
@@ -833,11 +684,8 @@ func meshStatusHandler(suffix string, status proxystatus.Provider, next http.Han
 	})
 }
 
-// meshStatusSurface reports whether host is a browse-origin status host
-// (status-<surface><suffix>) and which surface it names. The single
-// "status-<surface>" label keeps it under a single-level wildcard cert. Matching
-// is case-insensitive and exact — a multi-label host (a real browse frame) never
-// matches, so status never shadows a <vhost>.<pk><suffix> lookup.
+// meshStatusSurface reports the surface of a status-<surface><suffix> host. A multi-label
+// browse host never matches.
 func meshStatusSurface(host, suffix string) (proxystatus.Surface, bool) {
 	h := strings.ToLower(strings.TrimSpace(host))
 	sfx := strings.ToLower(suffix)
@@ -885,9 +733,8 @@ type meshPortManager struct {
 	order  []string // LRU: front = least-recently-used
 }
 
-// originFor resolves a resolving-proxy host (<pk>.dmsg / alias.dmsg / bare pk /
-// <name>.<pk>.dmsg) to its dedicated loopback origin URL, creating the per-site
-// listener on first use and reusing it thereafter.
+// originFor returns the loopback origin of a resolving proxy host, creating its per-site
+// listener on first use.
 func (m *meshPortManager) originFor(host string) (string, error) {
 	pk, destPort, vhost, err := m.v.resolveBrowseHost(host, 0)
 	if err != nil {
@@ -989,9 +836,8 @@ func (m *meshPortManager) touchLocked(key string) {
 	}
 }
 
-// serveMeshPortMode runs the port-mode "portal" on addr: GET /open?host=<host>
-// resolves the mesh host to a dedicated 127.0.0.1:<port> origin and 302-redirects
-// there (so an iframe pointed at .../open?host=… lands on the isolated origin).
+// serveMeshPortMode runs the portal, where GET /open?host=<host> redirects to the site's own
+// 127.0.0.1:<port> origin.
 func (v *Visor) serveMeshPortMode(ctx context.Context, addr string, cfg *visorconfig.BrowseOriginConfig) error {
 	if v.dmsgHTTP == nil || v.dmsgHTTP.Transport == nil {
 		return fmt.Errorf("dmsg HTTP client not ready")
@@ -1029,18 +875,13 @@ func (v *Visor) serveMeshPortMode(ctx context.Context, addr string, cfg *visorco
 		// manager's own scheme://127.0.0.1:<port> origin from the local pool.
 		http.Redirect(w, r, u, http.StatusFound) //nolint:gosec // G710: redirect target is a local loopback origin we minted, not tainted input
 	})
-	// Reserved proxy-status hosts on the portal listener too (served under the
-	// same suffix + real cert). "/open" is the more specific pattern, so this
-	// root handler only sees other paths; a status host renders, everything else
-	// 404s (the portal has no content of its own).
+	// Status hosts also work on the portal. Other paths except /open return 404.
 	mux.Handle("/", meshStatusHandler(normalizeMeshSuffix(cfg.Suffix), v.proxyStatusProvider(), http.NotFoundHandler()))
 	return serveMeshHTTP(ctx, addr, mux, cfg.TLSCert, cfg.TLSKey, v.log)
 }
 
-// browseOriginRouter sends a browse-origin host (one label of exactly
-// realorigin.IDLen base32 characters under the suffix) to ro and everything
-// else to next. A mesh host always has two labels or more and a status host
-// carries a hyphen, so neither is ever taken for one.
+// browseOriginRouter sends hosts of one realorigin.IDLen base32 label to ro and the rest to
+// next. Mesh hosts have two labels and status hosts a hyphen.
 func browseOriginRouter(suffix string, ro, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if isBrowseOriginHost(hostWithoutPort(r.Host), suffix) {

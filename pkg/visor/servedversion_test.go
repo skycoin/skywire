@@ -12,9 +12,8 @@ import (
 	"github.com/skycoin/skywire/pkg/wasmhv/execwasm"
 )
 
-// TestExecWasmStamp pins the stamp of a module without a manifest: absent →
-// empty, present → stable while untouched and different once rebuilt in
-// place (size or mtime).
+// TestExecWasmStamp pins a manifest-less module's stamp as empty when absent, stable when
+// untouched and new when rebuilt in place.
 func TestExecWasmStamp(t *testing.T) {
 	require.Empty(t, execwasm.Stamp(""))
 	require.Empty(t, execwasm.Stamp(filepath.Join(t.TempDir(), "missing.wasm")))

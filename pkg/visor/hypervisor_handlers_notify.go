@@ -1,19 +1,6 @@
 // Package visor pkg/visor/hypervisor_handlers_notify.go c3-vis-core
-//
-// The host-app sink of the notification hub (tier (b), see notifyhub.go): an
-// SSE stream of the notifications apps publish, for a host application that can
-// surface them natively — the Android foreground service posting through
-// per-app notification channels, and later the manager UI's notification bell.
-//
-// Live-only, no replay: a subscriber sees what arrives while it is connected
-// and nothing else. A reconnecting phone getting a burst of stale "you had a
-// message" toasts is worse than missing them, and the hub's whole contract is
-// best-effort delivery to whoever is listening now.
-//
-// While at least one subscriber is connected the hub stops posting to the
-// host OS, so a desktop running the Android-style host app doesn't double up.
-// That is derived per publish from the live subscriber set — never cached — so
-// a dropped connection restores the desktop path immediately.
+// SSE stream of app notifications for host apps, live only with no replay. While anyone
+// is subscribed the hub stops posting to the host OS.
 package visor
 
 import (
@@ -27,20 +14,16 @@ import (
 // Notifications are sparse; a consumer this far behind has stopped reading.
 const notifyStreamCapacity = 64
 
-// notifyPingInterval keeps an idle stream alive and — more importantly — makes
-// a vanished client observable. Once the write deadline is cleared a failed
-// write is the only disconnect signal, and a notification feed can legitimately
-// be silent for hours (the log stream never needed this because it is chatty).
+// notifyPingInterval keeps an idle stream alive and detects a vanished client, since with
+// no write deadline a failed write is the only signal.
 const notifyPingInterval = 20 * time.Second
 
-// notifyWriteTimeout bounds a single write to a subscriber. Generous — it is
-// not a liveness heartbeat (that's notifyPingInterval) but a backstop that
-// unwedges a handler blocked on a peer that stopped reading without closing.
+// notifyWriteTimeout bounds one write, to unblock a handler whose peer stopped reading
+// without closing.
 const notifyWriteTimeout = 45 * time.Second
 
-// notifyEvent is the wire shape of one SSE event. Declared explicitly rather
-// than marshaling appserver.NotifyReq so the JSON contract the Android client
-// codes against is visible here and can't drift with a Go field rename.
+// notifyEvent is the SSE event wire shape. It is explicit so a Go field rename cannot
+// change the contract with the Android client.
 type notifyEvent struct {
 	App   string `json:"app"`
 	Title string `json:"title"`
@@ -60,19 +43,8 @@ func (hv *Hypervisor) getNotifyStream() http.HandlerFunc {
 			http.Error(w, "notification hub unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		// Long-lived stream: the hypervisor http.Server's WriteTimeout (10s) is
-		// a single deadline for the WHOLE response, so left alone it tears the
-		// stream down ~10s in.
-		//
-		// Re-armed per write rather than cleared outright (which is what getLog
-		// does). Clearing it leaves the handler with NO liveness bound: a peer
-		// that keeps the socket open but stops reading — a dozing phone, a
-		// zero-window TCP receiver — produces neither FIN nor RST, so the
-		// request context never cancels and the goroutine parks forever inside
-		// a write. It would then hold its subscription indefinitely, and since
-		// subscriber presence suppresses the host-OS sink, the desktop would go
-		// permanently silent. A rolling deadline turns that wedge into a write
-		// error, which unwinds to the deferred cancel and restores tier (c).
+		// Re-arm the write deadline per write, over the 10s WriteTimeout. Clearing it would let a
+		// peer that stops reading hold its subscription and silence the host-OS sink.
 		rc := http.NewResponseController(w)
 		armDeadline := func() {
 			if err := rc.SetWriteDeadline(time.Now().Add(notifyWriteTimeout)); err != nil {

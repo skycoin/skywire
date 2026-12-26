@@ -13,14 +13,8 @@ import (
 // breaking change to bucket layout or record shape.
 const SchemaVersion = 1
 
-// TransportRecord is the persisted per-transport rollup state. Stored
-// in the `transports` bucket keyed by the transport ID (UUID, 16 bytes).
-//
-// Current is overwritten on every sample with the live snapshot; Daily
-// is append-only with one entry per UTC day. The day-start cumulative
-// baseline is held in memory by the Tracker, not persisted — on
-// restart the next sample seeds a fresh baseline and the partial day's
-// loss is bounded by StatsSampleInterval.
+// TransportRecord is the per-transport rollup, keyed by transport ID. The day-start baseline
+// is only in memory, so a restart loses at most one sample interval.
 type TransportRecord struct {
 	ID        uuid.UUID       `json:"id"`
 	Edges     []cipher.PubKey `json:"edges"`
@@ -32,22 +26,12 @@ type TransportRecord struct {
 	Daily     []DailyRollup   `json:"daily,omitempty"`
 }
 
-// LiveSnapshot is the most recent observation for a transport.
-//
-// Type carries the wire-protocol type ("stcpr"/"sudph"/"stcp"/"dmsg")
-// so TPD's CXO aggregator can record per-transport uptime heartbeats
-// without a redis lookup. Empty on snapshots produced before the
-// field was added — TPD treats that as "skip uptime, but bandwidth
-// and latency still apply" so old visors keep working.
+// LiveSnapshot is a transport's latest observation. An empty Type (old visors) makes TPD
+// skip uptime only.
 type LiveSnapshot struct {
 	SentBytes uint64 `json:"sent_bytes"`
 	RecvBytes uint64 `json:"recv_bytes"`
-	// ThroughputBps is the transport's passively-observed PEAK goodput
-	// (a tracked EWMA of sent+recv bytes/sec), sourced from
-	// transport.ManagedTransport.GetThroughputBps(). It is a real
-	// capacity metric NOT derivable from the cumulative SentBytes/RecvBytes
-	// counters (those give average-over-interval; this is the tracked
-	// peak), so it is carried alongside them on the telemetry feed.
+	// Tracked peak goodput in bytes/sec, which the cumulative counters cannot give.
 	ThroughputBps float64   `json:"throughput_bps,omitempty"`
 	LatencyMinMS  float64   `json:"latency_min_ms,omitempty"`
 	LatencyMaxMS  float64   `json:"latency_max_ms,omitempty"`
@@ -59,9 +43,8 @@ type LiveSnapshot struct {
 	SameNetwork bool `json:"same_network,omitempty"`
 }
 
-// DailyRollup is the sealed per-day view. Bandwidth values are deltas
-// computed from the day-start baseline; latency stats are the
-// accumulation of all samples taken within the day.
+// DailyRollup is the sealed per-day view, with bandwidth as deltas from the day-start
+// baseline.
 type DailyRollup struct {
 	Date         string  `json:"date"` // YYYY-MM-DD UTC
 	SentBytes    uint64  `json:"sent_bytes"`

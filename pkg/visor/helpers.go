@@ -39,10 +39,8 @@ func (v *Visor) mustWaitDmsgReady() error {
 	return waitDmsgReady(context.Background(), v.dmsgC, 30*time.Second)
 }
 
-// shufflePubKeys shuffles the given public keys in place using a
-// cryptographically-secure Fisher-Yates shuffle and returns the slice. It
-// mirrors shuffleServers (init_dmsg.go) and is used to randomize public-key
-// ordering so callers don't deterministically favor the same peer.
+// shufflePubKeys shuffles the keys in place with a secure shuffle and returns the slice,
+// so callers do not always favor the same peer.
 func shufflePubKeys(in []cipher.PubKey) []cipher.PubKey {
 	for i := len(in) - 1; i > 0; i-- {
 		jBig, err := crand.Int(crand.Reader, big.NewInt(int64(i+1)))

@@ -10,16 +10,12 @@ import (
 	"github.com/skycoin/skywire/pkg/transport"
 )
 
-// relayGraphTTL is how long a destination's transport-graph answer is reused.
-// Every dmsg-addressed fetch to a peer with no direct transport asks for it
-// before dialing, and the TPD client sends one request at a time, so a page
-// making a dozen fetches at once (the wallet's node queries) had them wait in
-// line behind a TPD query each — past the browser's timeout, in a tab.
+// relayGraphTTL reuses a graph answer, since TPD takes one request at a time and concurrent
+// fetches queued past a browser's timeout.
 const relayGraphTTL = 30 * time.Second
 
-// relayGraphCache remembers, per destination, the peers the transport graph
-// says hold a non-dmsg transport to it. Concurrent lookups for one
-// destination share a single query; a failed query is not kept.
+// relayGraphCache remembers per destination its non-dmsg peers. Concurrent lookups share a
+// query, and failures are not cached.
 type relayGraphCache struct {
 	mu sync.Mutex
 	m  map[cipher.PubKey]*relayGraphEntry

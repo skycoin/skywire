@@ -52,13 +52,8 @@ func (c *blockedConn) isClosed() bool {
 	}
 }
 
-// TestRPCClientTimeoutTolerance verifies a single slow call no longer
-// closes the shared conn: the hypervisor holds ONE persistent RPC conn
-// per remote visor, and closing it on the first slow Summary (the old
-// behavior) permanently shut down the net/rpc client — operators saw
-// "connection is shut down (cached Ns ago)" across half the fleet
-// during congestion. The conn must survive closeOnConsecTimeouts-1
-// consecutive timeouts and close on the next one.
+// TestRPCClientTimeoutTolerance checks that the shared conn survives
+// closeOnConsecTimeouts-1 consecutive timeouts and closes on the next.
 func TestRPCClientTimeoutTolerance(t *testing.T) {
 	conn := newBlockedConn()
 	rc, ok := NewRPCClient(nil, conn, RPCPrefix, 50*time.Millisecond).(*rpcClient)
@@ -75,10 +70,8 @@ func TestRPCClientTimeoutTolerance(t *testing.T) {
 	assert.True(t, conn.isClosed(), "conn must close after %d consecutive timeouts", closeOnConsecTimeouts)
 }
 
-// TestRPCClientTimeoutReset verifies the consecutive-timeout count
-// resets on any COMPLETED call — success or a server-side error reply
-// (both prove the conn round-trips) — but not on transport-level
-// failures like rpc.ErrShutdown.
+// TestRPCClientTimeoutReset checks that a completed call resets the timeout count, but
+// transport failures such as rpc.ErrShutdown do not.
 func TestRPCClientTimeoutReset(t *testing.T) {
 	conn := newBlockedConn()
 	rc, ok := NewRPCClient(nil, conn, RPCPrefix, 50*time.Millisecond).(*rpcClient)

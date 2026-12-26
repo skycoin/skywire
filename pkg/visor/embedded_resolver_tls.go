@@ -1,13 +1,6 @@
 // Package visor pkg/visor/embedded_resolver_tls.go c3-vis-core
-//
-// Helpers shared by EmbeddedDmsgWeb and EmbeddedSkynetWeb to wire
-// optional TLS MITM mode onto their underlying runtime configs.
-//
-// Trust model and threat analysis live in pkg/skynetca; the helpers
-// here only handle the visor-side bookkeeping: load the CA from the
-// configured paths, build a LeafMinter, mutate the runtime config.
-// All errors are non-fatal — when CA load fails the resolver
-// continues to run in non-MITM mode and the caller logs the reason.
+// TLS MITM helpers for EmbeddedDmsgWeb and EmbeddedSkynetWeb. A failed CA load is not
+// fatal and leaves the resolver in non-MITM mode. See pkg/skynetca for the trust model.
 package visor
 
 import (
@@ -21,10 +14,8 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
 
-// wireSkynetTLSMITM populates cfg with a LeafMinter loaded from
-// vcfg.TLSCAPath / vcfg.TLSCAKeyPath. Returns an error if the CA
-// cannot be loaded; cfg is left untouched in that case so the
-// resolver runs in plain (non-MITM) mode.
+// wireSkynetTLSMITM loads a LeafMinter into cfg from the configured CA paths. On error
+// cfg is left untouched, so the resolver runs without MITM.
 func wireSkynetTLSMITM(cfg *skynetweb.Config, vcfg *visorconfig.SkynetWebConfig, log *logging.Logger) error {
 	if vcfg.TLSCAPath == "" || vcfg.TLSCAKeyPath == "" {
 		return errors.New("tls_ca_path and tls_ca_key_path must both be set")
@@ -43,8 +34,6 @@ func wireSkynetTLSMITM(cfg *skynetweb.Config, vcfg *visorconfig.SkynetWebConfig,
 }
 
 // wireDmsgTLSMITM is the dmsgweb counterpart of wireSkynetTLSMITM.
-// Same semantics; separate symbol to keep the runtime configs
-// independently typed.
 func wireDmsgTLSMITM(cfg *dmsgweb.Config, vcfg *visorconfig.DmsgWebConfig, log *logging.Logger) error {
 	if vcfg.TLSCAPath == "" || vcfg.TLSCAKeyPath == "" {
 		return errors.New("tls_ca_path and tls_ca_key_path must both be set")

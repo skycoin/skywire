@@ -8,10 +8,8 @@ import (
 	"github.com/skycoin/skywire/pkg/routing"
 )
 
-// TestMuxBwTransportCostMs pins the per-hop ranking cost: the transport-type
-// prior orders stcpr/quic best and webrtc/dmsg worst, but a MEASURED throughput
-// estimate overrides the type entirely — a fast webrtc link beats a slow stcpr
-// one. Mirrors pkg/router.transportCostMs (PR #3989).
+// TestMuxBwTransportCostMs pins that stcpr and quic rank best, webrtc and dmsg worst, and
+// that measured throughput overrides type (PR #3989).
 func TestMuxBwTransportCostMs(t *testing.T) {
 	// Type prior (no measurement).
 	cases := []struct {
@@ -40,9 +38,7 @@ func TestMuxBwTransportCostMs(t *testing.T) {
 	}
 }
 
-// TestMuxBwRouteCostMs verifies the route cost sums per-hop costs, so a route
-// over webrtc is ranked worse than an otherwise-equal route over stcpr — which
-// is what steers disjoint mux-leg selection away from webrtc.
+// TestMuxBwRouteCostMs verifies per-hop costs are summed, so webrtc routes rank below stcpr.
 func TestMuxBwRouteCostMs(t *testing.T) {
 	idA, idB := uuid.New(), uuid.New()
 	tpTypes := map[string]string{idA.String(): "stcpr", idB.String(): "webrtc"}

@@ -1,11 +1,6 @@
 // Package visor pkg/visor/local_graph.go c3-vis-core
-//
-// A local graph source is a set of transport entries this visor knows about
-// beyond its own transport manager and the network-wide TPD snapshot. Today
-// the one source is a hypervisor's view of its attached visors
-// (Hypervisor.AttachedTransportEntries, #4750): every attached visor reports
-// its transports in the summary the hypervisor already polls, so route
-// calculation can use those edges without a TPD or route-finder query.
+// A local graph source gives transport entries beyond our own and TPD's, today the
+// hypervisor's attached visors (#4750), so routes need no TPD or route-finder query.
 package visor
 
 import (
@@ -17,9 +12,8 @@ import (
 	"github.com/skycoin/skywire/pkg/transport"
 )
 
-// LocalGraphSource returns transport entries and a version: a time that
-// advances only when the returned set changes, so a cache keyed on it
-// rebuilds exactly then and not otherwise.
+// LocalGraphSource returns transport entries and a version time that advances only when the
+// set changes, so caches keyed on it rebuild only then.
 type LocalGraphSource func() ([]*transport.Entry, time.Time)
 
 // SetLocalGraphSource installs (or with nil, removes) the local graph source.
@@ -56,9 +50,8 @@ func (v *Visor) localGraphHasPeer(pk cipher.PubKey) bool {
 	return false
 }
 
-// mergeTransportEntries appends the extra entries whose IDs are not already
-// in base. Base wins on a duplicate: the TPD view carries label and QoS
-// metadata a local view may lack.
+// mergeTransportEntries appends extra entries with new IDs. Base wins on duplicates, since
+// the TPD view carries label and QoS data.
 func mergeTransportEntries(base, extra []*transport.Entry) []*transport.Entry {
 	if len(extra) == 0 {
 		return base

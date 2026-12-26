@@ -52,9 +52,8 @@ func asyncSyncTo(t *testing.T, v *Visor, host cipher.PubKey) {
 	}, 10*time.Second, 20*time.Millisecond)
 }
 
-// A hypervisor holds for a visor it is configured to accept. The visor
-// registers with it, a sender that has the visor's record leaves a message,
-// and the visor takes it, or its in-visor handler gets it on sync.
+// TestDmsgAsyncVisor checks that a sender's message to a hypervisor inbox reaches the visor
+// or its handler.
 func TestDmsgAsyncVisor(t *testing.T) {
 	env := dmsgtest.NewEnv(t, 10*time.Second)
 	require.NoError(t, env.Startup(0, 1, 3, &dmsg.Config{MinSessions: 1}))
@@ -122,9 +121,8 @@ func TestDmsgAsyncVisor(t *testing.T) {
 		t.Fatal("the handler did not get the message")
 	}
 
-	// The host leaving a message for a visor it holds for deposits on its
-	// own store, which dmsg cannot loop back to. The recipient's allow list
-	// does not name the host, so it is refused.
+	// The host deposits on its own store, as dmsg cannot loop back, and is refused since it is
+	// not on the allow list.
 	host.async.mu.Lock()
 	host.async.cache[rcptC.LocalPK()] = cachedRecord{rec: *st.Inbox.Record, at: time.Now()}
 	host.async.mu.Unlock()

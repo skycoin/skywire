@@ -8,9 +8,8 @@ import (
 	skychatgroup "github.com/skycoin/skywire/pkg/skychat/group"
 )
 
-// TestGroupInbox_PollFindsLateHistory: a joiner's backfill arrives after
-// newer messages but carries older TSs, and a poll that already saw the
-// newer ones must still return it.
+// TestGroupInbox_PollFindsLateHistory checks that a poll still returns backfill that
+// arrives after newer messages but carries older TSs.
 func TestGroupInbox_PollFindsLateHistory(t *testing.T) {
 	g := newGroupInbox(0)
 	pk, _ := cipher.GenerateKeyPair()

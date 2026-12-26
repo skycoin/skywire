@@ -1,9 +1,6 @@
 // Package visor pkg/visor/hypervisor_attached_graph.go c3-vis-core
-//
-// The hypervisor's attached visors report their transports in the Summary it
-// polls every hypervisorBackgroundPollInterval. AttachedTransportEntries turns
-// that cache into transport entries, so route calculation on the hypervisor's
-// own visor can use those edges without a TPD or route-finder query (#4750).
+// Turns the attached visors' cached Summaries into transport entries for route
+// calculation on the hypervisor's visor, without a TPD or route-finder query (#4750).
 package visor
 
 import (
@@ -19,16 +16,12 @@ import (
 	"github.com/skycoin/skywire/pkg/transport"
 )
 
-// attachedGraphStaleAfter drops a visor whose last summary is older than two
-// poll rounds: it is offline or its RPC conn is being redialed, and its
-// transports may be gone.
+// attachedGraphStaleAfter drops a visor not seen for two poll rounds, as its transports
+// may be gone.
 const attachedGraphStaleAfter = 2 * hypervisorBackgroundPollInterval
 
-// AttachedTransportEntries is the hypervisor's LocalGraphSource: the
-// transports of every attached visor seen within attachedGraphStaleAfter,
-// setup transports excluded, deduplicated by ID (both ends of an edge between
-// two attached visors report it). The returned time advances only when the
-// set of IDs changes.
+// AttachedTransportEntries is the hypervisor's LocalGraphSource, without setup transports
+// and deduplicated by ID. The time advances only when the set of IDs changes.
 func (hv *Hypervisor) AttachedTransportEntries() ([]*transport.Entry, time.Time) {
 	hv.summaryCacheMx.RLock()
 	cache := make(map[cipher.PubKey]cachedSummary, len(hv.summaryCache))

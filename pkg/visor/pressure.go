@@ -1,10 +1,6 @@
 // Package visor pkg/visor/pressure.go c3-vis-core
-//
-// Resource pressure: whether the machine is short of memory, or the visor's
-// CPU is going to its garbage collector. Under pressure the visor takes no new
-// automatic transports. It refuses them at settlement and states it in its
-// reach declaration, so autoconnect elsewhere stops picking it. A small board
-// then settles at what it can carry instead of at a configured number.
+// Under memory or GC pressure the visor takes no new automatic transports and says so in its
+// reach declaration, so a small board settles at what it can carry.
 package visor
 
 import (
@@ -30,9 +26,8 @@ const (
 	pressureInterval = 15 * time.Second
 	// pressureWindow is how far back the GC share is measured.
 	pressureWindow = time.Minute
-	// Memory: pressure starts when the memory still available falls under the
-	// smaller of a share of RAM and a fixed amount, and ends once it is back
-	// over the smaller of a higher pair. The amount keeps a big host out of it.
+	// Memory pressure starts below the smaller of a RAM share and a fixed amount, and ends above
+	// the smaller of a higher pair. The amount keeps big hosts out.
 	pressureMemOnShare  = 0.10
 	pressureMemOnBytes  = 256 << 20
 	pressureMemOffShare = 0.20
@@ -127,9 +122,8 @@ func (s *gcSampler) share(now time.Time) float64 {
 	return 0
 }
 
-// availableMemory returns the memory still available to the visor and the
-// total it may use, from the cgroup when it is limited and /proc/meminfo
-// otherwise. Both are 0 where neither can be read.
+// availableMemory returns available and total memory from the cgroup if limited, else
+// /proc/meminfo. Both are 0 if unreadable.
 func availableMemory() (avail, total int64) {
 	if b, err := os.ReadFile("/proc/meminfo"); err == nil {
 		sc := bufio.NewScanner(strings.NewReader(string(b)))
@@ -206,12 +200,8 @@ func runPressureLoop(ctx context.Context, v *Visor, log *logging.Logger) {
 	}
 }
 
-// inboundGate is the transport manager's check on a new inbound transport.
-// Under pressure it refuses automatic transports, except from this visor's
-// hypervisors and from visors this visor is the hypervisor of. A metered
-// mode refuses them the same way. A visor opted out of the mesh refuses
-// automatic webrtc only, as skynet dials to it need sudph and stcpr.
-// A visor that hides its address takes no direct transport at all.
+// inboundGate refuses automatic inbound transports under pressure or metering, except to or
+// from our hypervisors. A hidden visor takes none, an opted-out one no auto webrtc.
 func (v *Visor) inboundGate(remote cipher.PubKey, netType tptypes.Type, label transport.Label) bool {
 	if t := tptypes.NormalizeType(netType); v.hidesAddress() && tptypes.Direct(t) && !tptypes.Local(t) {
 		return false

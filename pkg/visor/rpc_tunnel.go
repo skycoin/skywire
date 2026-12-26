@@ -1,11 +1,6 @@
 // Package visor pkg/visor/rpc_tunnel.go c3-vis-core
-//
-// RPC tunnels carry a byte stream to a new RPC session on a visor over an
-// RPC connection that already exists. A hypervisor holds one RPC conn per
-// managed visor, so the CLI's `--via hv://<pk>` reaches any visor attached to
-// the local hypervisor, or to one of its sub-hypervisors, without a new dial
-// and without a dmsgpty whitelist entry on the target. Each tunnel is a chain
-// of RPCTunnelRead and RPCTunnelWrite calls, one link per hypervisor hop.
+// RPC tunnels carry a new RPC session over existing hypervisor conns, so --via hv://<pk>
+// needs no new dial or dmsgpty whitelist entry.
 package visor
 
 import (
@@ -26,9 +21,7 @@ import (
 )
 
 const (
-	// rpcTunnelReadWait bounds one RPCTunnelRead. It stays well under the
-	// hypervisor's 20 s RPC timeout so an idle tunnel never counts as a
-	// timed out call on the conn it rides.
+	// rpcTunnelReadWait bounds one RPCTunnelRead, well under the hypervisor's 20 s RPC timeout.
 	rpcTunnelReadWait = 5 * time.Second
 	// rpcTunnelChunkMax caps the bytes moved by one read or write call.
 	rpcTunnelChunkMax = 64 << 10
@@ -266,9 +259,8 @@ func (c *rpcTunnelConn) Close() error {
 	return err
 }
 
-// rpcTunnelDial opens a byte stream to a new RPC session on pk: this visor
-// itself, a visor attached to this hypervisor, or one attached to a
-// sub-hypervisor.
+// rpcTunnelDial opens a stream to a new RPC session on pk, which is this visor, an attached
+// one or one behind a sub-hypervisor.
 func (v *Visor) rpcTunnelDial(pk cipher.PubKey) (io.ReadWriteCloser, error) {
 	if pk == v.conf.PK {
 		rpcS, err := newRPCServer(v, "rpc_tunnel")

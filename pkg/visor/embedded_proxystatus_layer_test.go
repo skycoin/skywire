@@ -18,10 +18,8 @@ func testPK(t *testing.T) cipher.PubKey {
 	return pk
 }
 
-// TestStatusSnapshotDmsgLayer proves the dmsg surface's snapshot is populated
-// from the embedded runtime itself — listener, suffix, chain target and the
-// runtime's own Stats — and that the chain target is labeled from what the visor
-// KNOWS sits behind it (the skynet_web runtime on that port) rather than probed.
+// TestStatusSnapshotDmsgLayer checks that the dmsg snapshot comes from the runtime, with the
+// chain target labeled without probing.
 func TestStatusSnapshotDmsgLayer(t *testing.T) {
 	pk := testPK(t)
 	log := logging.MustGetLogger("test")
@@ -90,9 +88,8 @@ func TestStatusSnapshotDmsgLayer(t *testing.T) {
 	}
 }
 
-// TestStatusSnapshotSkynetLayer proves the skynet surface's snapshot carries its
-// own layer summary, the skysocks chain label, and the skynet-plane forwarded
-// ports — and that non-skynet forwards are filtered out.
+// TestStatusSnapshotSkynetLayer checks the skynet summary, chain label and that only skynet
+// forwards are listed.
 func TestStatusSnapshotSkynetLayer(t *testing.T) {
 	pk := testPK(t)
 	log := logging.MustGetLogger("test")
@@ -137,9 +134,8 @@ func TestStatusSnapshotSkynetLayer(t *testing.T) {
 	}
 }
 
-// TestStatusSnapshotLayerDisabled proves a visor with neither resolver
-// constructed still renders an honest page: a stopped layer plus a note saying
-// why, rather than a panic or a blank section.
+// TestStatusSnapshotLayerDisabled checks that with no resolver the page shows a stopped
+// layer and a note.
 func TestStatusSnapshotLayerDisabled(t *testing.T) {
 	v := &Visor{conf: &visorconfig.V1{Common: &visorconfig.Common{}}}
 	for _, surface := range []proxystatus.Surface{proxystatus.SurfaceDmsg, proxystatus.SurfaceSkynet} {
@@ -166,9 +162,7 @@ func TestStatusSnapshotLayerDisabled(t *testing.T) {
 	}
 }
 
-// TestChainTargetStateUnknown proves an address the visor cannot vouch for gets
-// NO liveness label — the page shows the bare address instead of implying it
-// probed something.
+// TestChainTargetStateUnknown checks that an unknown address gets no liveness label.
 func TestChainTargetStateUnknown(t *testing.T) {
 	v := &Visor{conf: &visorconfig.V1{Common: &visorconfig.Common{}}}
 	p := &visorStatusProvider{v: v}

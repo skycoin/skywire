@@ -3,9 +3,7 @@
 // Package visor pkg/visor/init_embedded_services_register_native.go c3-vis-core
 package visor
 
-// The services only a native deployment host runs. The skywire svc and dmsg
-// commands register them too, but TinyGo builds leave svc out, so the visor
-// registers them itself.
+// Registers native-only services here, since TinyGo builds leave out svc.
 import (
 	_ "github.com/skycoin/skywire/pkg/services/confbs"   // config bootstrapper
 	_ "github.com/skycoin/skywire/pkg/services/dmsgdisc" // dmsg discovery

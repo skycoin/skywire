@@ -1,24 +1,6 @@
 // Package visor pkg/visor/embedded_resolvers.go c3-vis-core
-//
-// initEmbeddedResolvers brings up the ADDITIONAL resolving proxies declared by
-// the `resolvers` config list — the ones beyond the dmsg_web / skynet_web
-// primaries that embedded_dmsgweb.go and embedded_skynetweb.go own.
-//
-// There is no new runtime here. Each entry is projected onto the same
-// DmsgWebConfig / SkynetWebConfig the primaries use and handed to the same
-// EmbeddedDmsgWeb / EmbeddedSkynetWeb type, so an extra resolver is not a
-// second implementation that can drift from the first — it is another instance
-// of the one that already works, with a different listener and, for a dmsg
-// resolver, optionally a different identity.
-//
-// What IS new is the failure this file has to avoid. The primaries could not
-// collide with each other (4445 vs 4446, fixed), so nothing ever checked. With
-// N resolvers the operator picks the ports, and two SOCKS5 listeners on one
-// port do not both fail loudly: the first binds, the second's Run loop returns
-// "address already in use" into a log line, and the app row still says running.
-// So the port map is validated before anything is constructed, and a resolver
-// that loses a conflict is not constructed at all — with an ERROR naming both
-// claimants.
+// Additional resolving proxies from the `resolvers` config list. Ports are validated first,
+// because a second listener on a used port only logs an error while its app says running.
 package visor
 
 import (
@@ -46,23 +28,15 @@ type embeddedResolver struct {
 	skynet *EmbeddedSkynetWeb
 }
 
-// initEmbeddedResolvers constructs every additional resolver and registers it
-// as a launcher app named "resolver-<name>". Construction happens whether or
-// not the entry is enabled — same reasoning as the primaries: the launcher can
-// then start a disabled resolver on operator command without a visor restart.
-//
-// Runs after the router module so a skynet entry has v.router; a dmsg entry's
-// dependency (v.dmsgC) is satisfied transitively by the same module.
+// initEmbeddedResolvers builds every extra resolver, even disabled ones, as launcher app
+// "resolver-<name>". It must run after the router module so a skynet entry has v.router.
 func initEmbeddedResolvers(ctx context.Context, v *Visor, log *logging.Logger) error {
 	if v.conf == nil || len(v.conf.Resolvers) == 0 {
 		return nil
 	}
 
-	// One check for the whole set, including the primaries: a conflict between
-	// an extra resolver and dmsg_web is exactly as silent as one between two
-	// extras. Refusing to construct ANY of them on a conflict is deliberate —
-	// picking a winner would leave the operator with a listener set they did
-	// not ask for and no clear signal which entry was dropped.
+	// One check covers extras and primaries. On a conflict none are built, because picking a
+	// winner would not tell the operator which entry was dropped.
 	if err := v.conf.ValidateResolvers(); err != nil {
 		log.WithError(err).Error("resolvers config rejected; no additional resolving proxies will run")
 		return nil
@@ -96,11 +70,8 @@ func initEmbeddedResolvers(ctx context.Context, v *Visor, log *logging.Logger) e
 			}
 			cfg := rc.ToDmsgWeb()
 			applyResolverChain(v, rc, &cfg.UpstreamSOCKS, rlog)
-			// Own identity when secret_key is set, the visor's otherwise. A
-			// failure here is not fatal for the same reason it isn't for
-			// dmsg_web: falling back keeps the resolver working, and the log
-			// says the identity is not the configured one — the part the
-			// operator must know, since the survey whitelist is keyed on it.
+			// Falling back to the visor's identity is not fatal, but the log must say so, because the
+			// survey whitelist is keyed on the identity.
 			resolverC, resolverPK := v.dmsgC, v.conf.PK
 			if guest, guestPK, err := v.dmsgWebGuestClient(ctx, "resolver_"+rc.Name, cfg, rlog); err != nil {
 				log.WithError(err).WithField("resolver", rc.Name).
@@ -146,15 +117,8 @@ func resolverKindLabel(rc *visorconfig.ResolverConfig) string {
 	return visorconfig.ResolverKindDmsg
 }
 
-// applyResolverChain fills an empty upstream with the same auto-chain the
-// matching primary gets, unless the entry opted out with chain:false.
-//
-// The two chains mirror initEmbeddedDmsgWeb / initEmbeddedSkynetWeb exactly:
-// a dmsg resolver points at the skynet_web listener so one browser proxy entry
-// covers both TLDs, and a skynet resolver points at skysocks-client so
-// clearnet exits over the mesh. Opting out matters for a LAN-facing resolver —
-// chained, it would hand every device on the network a working clearnet SOCKS5
-// proxy, which is an open relay nobody asked for.
+// applyResolverChain fills an empty upstream like the primary's auto-chain, unless opted
+// out with chain:false. A chained LAN-facing resolver would be an open clearnet relay.
 func applyResolverChain(v *Visor, rc *visorconfig.ResolverConfig, upstream *string, log *logging.Logger) {
 	if *upstream != "" || !rc.Chained() {
 		return
@@ -175,10 +139,7 @@ func applyResolverChain(v *Visor, rc *visorconfig.ResolverConfig, upstream *stri
 	if v.conf.SkynetWeb == nil {
 		return
 	}
-	// Never chain a resolver to its own listener: with suffix/port picked by
-	// hand an extra .dmsg resolver CAN be configured on skynet_web's port, and
-	// a self-chain is an instant loop that eats the connection instead of
-	// failing.
+	// An extra .dmsg resolver can sit on skynet_web's port, and chaining to itself would loop.
 	port := v.conf.SkynetWeb.ProxyPort
 	if port == 0 {
 		port = defaultSkynetWebProxyPort
@@ -190,9 +151,8 @@ func applyResolverChain(v *Visor, rc *visorconfig.ResolverConfig, upstream *stri
 	log.WithField("upstream", *upstream).Info("Auto-chaining resolver → skynetweb for unified proxy")
 }
 
-// buildResolverAppFunc wraps an additional resolver in the launcher's AppFunc
-// contract. Same shape as buildDmsgWebAppFunc; see it for why the app client
-// handshake is opened here rather than in Start.
+// buildResolverAppFunc wraps an additional resolver as a launcher AppFunc.
+// See buildDmsgWebAppFunc for why the app client handshake is opened here.
 func buildResolverAppFunc(er *embeddedResolver, log *logging.Logger) appcommon.AppFunc {
 	if er.dmsg != nil {
 		return buildDmsgWebAppFunc(er.dmsg, log)

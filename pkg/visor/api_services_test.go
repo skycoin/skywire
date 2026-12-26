@@ -8,11 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestServiceFetchOrder pins the dmsg-only fetch rule: only dmsg:// endpoints
-// are used (plain HTTP to deployment services is no longer supported), and the
-// dmsg URL is taken from whichever field holds it — the dmsg-only default config
-// stores it in the "http" field (service_discovery = "dmsg://..."), legacy dual
-// configs use the *_dmsg field. Clearnet URLs are dropped entirely.
+// TestServiceFetchOrder checks that only dmsg:// URLs are used, from either field.
 func TestServiceFetchOrder(t *testing.T) {
 	const httpURL = "http://sd.example"
 	const dmsgURL = "dmsg://0204890f:80"
@@ -56,12 +52,8 @@ func TestServiceFetchOrder(t *testing.T) {
 	}
 }
 
-// TestDoHealthProbe_BuildInfoVersion asserts the shared health probe extracts
-// the service version from build_info.version — the field path the DMSG Server
-// rows now rely on. They route their version fetch through doHealthProbe (the
-// same discovery-routed extraction as the deployment-service rows) instead of
-// the old session-pinned dmsg stream, which never reached the server's
-// transit-client /health and left the VERSION column empty.
+// TestDoHealthProbe_BuildInfoVersion checks that the version comes from build_info.version,
+// which DMSG server rows rely on.
 func TestDoHealthProbe_BuildInfoVersion(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		require.Equal(t, "/health", r.URL.Path)

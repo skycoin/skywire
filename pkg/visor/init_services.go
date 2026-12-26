@@ -50,9 +50,8 @@ func initEventBroadcaster(ctx context.Context, v *Visor, log *logging.Logger) er
 
 func initSystemSurvey(ctx context.Context, v *Visor, log *logging.Logger) error {
 	go GenerateSurvey(v, log, true) //nolint:gosec
-	// Push the survey to the reward system over dmsg (conditional on change). Tied to
-	// the module ctx so Suspend cancels it and Resume starts a fresh one. See
-	// reward_push.go.
+	// Push the survey to the reward system over dmsg, tied to the module ctx so Suspend
+	// cancels it. See reward_push.go.
 	go rewardSurveyPush(ctx, v, log)
 	return nil
 }
@@ -60,15 +59,11 @@ func initSystemSurvey(ctx context.Context, v *Visor, log *logging.Logger) error 
 func initUptimeHeartbeat(_ context.Context, v *Visor, log *logging.Logger) error {
 	const (
 		tickDuration = 5 * time.Minute
-		// heartbeatSendTimeout bounds one heartbeat round so a slow or blocked
-		// send (the TPD auth can contend with transport re-registration under
-		// deployment load) can never stall the ticker and drop the next slot's
-		// heartbeat. Kept well under tickDuration so rounds never overlap.
+		// heartbeatSendTimeout bounds one round so a blocked send cannot stall the ticker. Keep
+		// it well under tickDuration.
 		heartbeatSendTimeout = 2 * time.Minute
-		// heartbeatWarnAfter is how many CONSECUTIVE failed rounds pass before
-		// the failure is reported at Warn rather than Debug. 2 gives one free
-		// round for a visor whose dmsg sessions are still coming up, and puts a
-		// real outage on the log within roughly one tick of when it started.
+		// heartbeatWarnAfter is the consecutive failures before Warn, giving one free round while
+		// dmsg sessions come up.
 		heartbeatWarnAfter = 2
 	)
 
@@ -80,11 +75,8 @@ func initUptimeHeartbeat(_ context.Context, v *Visor, log *logging.Logger) error
 		return nil
 	}
 
-	// Connect IN THE BACKGROUND. utclient.NewHTTP runs a blocking auth handshake
-	// with infinite exponential-backoff retry, so a synchronous connect here
-	// would hang initUptimeHeartbeat (and every module that depends on the visor,
-	// most visibly the hypervisor) whenever a service is unreachable. Neither
-	// client may gate startup. Use the visor's long-lived ctx, not the init ctx.
+	// Connect in the background with v.ctx, since NewHTTP retries forever and must not gate
+	// startup.
 	bgCtx := v.ctx
 	if bgCtx == nil {
 		bgCtx = context.Background()
@@ -100,33 +92,12 @@ func initUptimeHeartbeat(_ context.Context, v *Visor, log *logging.Logger) error
 			return
 		}
 
-		// sendHeartbeats fires one heartbeat round, bounded by heartbeatSendTimeout
-		// so a hung send can't run forever.
-		//
-		// consecutiveFails counts rounds that failed in a row, and decides the
-		// LOG LEVEL only — the health flags below flip on the very first failure
-		// either way, so /health and `visor state` are honest immediately.
-		//
-		// Atomic because each round runs in its own goroutine. Today the cap-1
-		// semaphore below orders them, so a plain int would be safe by accident;
-		// raising that cap is a one-character change that would silently make it
-		// a race.
-		//
-		// Why the level waits: the first round fires before a freshly started
-		// visor necessarily has dmsg sessions, and a browser visor reliably has
-		// none for the first few seconds. That produced a WARN calling itself
-		// reward-critical during ordinary startup, every start, for a condition
-		// that cures itself — which is exactly the kind of false alarm that
-		// teaches operators to scroll past this line. The line exists because a
-		// SILENT failure once hid a fleet-wide reward-uptime outage for days, so
-		// it must not be removed or downgraded for a real outage: at
-		// heartbeatWarnAfter consecutive failures (~5 min at this cadence) it
-		// warns exactly as before, and keeps warning.
+		// consecutiveFails sets only the log level, to hide startup noise. Keep the Warn for real
+		// outages, since a silent failure once hid a fleet-wide one.
 		var consecutiveFails atomic.Int64
 		sendHeartbeats := func() {
-			// TPD records this visor's uptime from its transport-list feed
-			// while it is subscribed and answering, so the HTTP heartbeat is
-			// only for when that feed is not reaching TPD.
+			// TPD gets uptime from the transport-list feed, so send HTTP heartbeats only when that
+			// feed is unhealthy.
 			if v.tpdFeedHealthy() {
 				consecutiveFails.Store(0)
 				v.isServicesHealthy.set()
@@ -160,11 +131,8 @@ func initUptimeHeartbeat(_ context.Context, v *Visor, log *logging.Logger) error
 			return nil
 		})
 
-		// Run each round in its own goroutine so a slow send never delays the
-		// ticker and drops the next slot's heartbeat — the tick-dropping that
-		// collapsed recorded uptime to ~30% for heartbeat-dependent visors. The
-		// semaphore skips a round when the previous one is still in flight so a
-		// wedged send can't pile up goroutines.
+		// Run each round in a goroutine so a slow send cannot drop ticks. The semaphore skips a
+		// round while one is in flight.
 		sem := make(chan struct{}, 1)
 		runRound := func() {
 			select {
@@ -177,9 +145,7 @@ func initUptimeHeartbeat(_ context.Context, v *Visor, log *logging.Logger) error
 			}
 		}
 
-		// Fire immediately: a (re)started visor should register presence in the
-		// current slot instead of forfeiting the first full tick — every restart
-		// was silently losing 5 minutes of uptime.
+		// Fire at once, or every restart loses 5 minutes of uptime.
 		runRound()
 		for range ticker.C {
 			runRound()
@@ -198,10 +164,8 @@ func heartbeatURL(discovery, discoveryDmsg string) string {
 	return discoveryDmsg
 }
 
-// buildUptimeClient constructs an authenticated uptime/heartbeat client for the
-// given service URL. It returns nil (after logging at Warn) on any failure, so
-// one unreachable service never gates the other or startup. label is used only
-// in log messages.
+// buildUptimeClient returns nil after a warning on failure, so one unreachable service
+// never gates the other or startup.
 func buildUptimeClient(ctx context.Context, v *Visor, url, label string) utclient.APIClient {
 	httpC, err := getHTTPClient(ctx, v, url)
 	if err != nil {
@@ -234,10 +198,7 @@ func getPublicIP(v *Visor, service string) (string, error) {
 		return pIP, fmt.Errorf("provided URL is invalid: %w", err)
 	}
 
-	// Bound the STUN wait — an unbounded <-v.stun.ready blocks every caller of
-	// getPublicIP (transport setup, the reward heartbeat client) forever when
-	// STUN never becomes ready. The public IP is only a registration hint, so
-	// proceed without it on timeout.
+	// Bound the STUN wait so it cannot block callers forever. The IP is only a hint.
 	select {
 	case <-v.stun.ready:
 	case <-time.After(20 * time.Second):
@@ -247,13 +208,7 @@ func getPublicIP(v *Visor, service string) (string, error) {
 		pIP = ip
 		return pIP, nil
 	}
-	// STUN could not determine a public IP (no reachable STUN server, or the
-	// visor is behind a NAT that STUN can't traverse). Only a PUBLIC visor —
-	// which advertises stcpr/sudph transports others dial by IP — actually needs
-	// one; for a private/NAT'd visor (is_public=false) the public IP is just an
-	// unused TPD-registration hint, so boot with an empty IP instead of aborting.
-	// This lets a visor with no STUN (e.g. a loopback / native e2e deployment)
-	// start and use dmsg-bridged transports.
+	// Only a public visor needs a public IP, so a private one boots with an empty one.
 	if !v.conf.Public {
 		return "", nil
 	}
@@ -271,10 +226,8 @@ type GeoData struct {
 	Longitude   float64 `json:"longitude,omitempty"`
 }
 
-// LookupGeo returns geolocation data for the given IP using the embedded
-// MaxMind GeoLite2-City database. Returns nil if ip is empty or lookup
-// fails. No network round-trip — replaces the previous HTTP call to the
-// configured ip.skycoin.com geoip service.
+// LookupGeo returns geolocation from the embedded GeoLite2-City database with no network
+// call, or nil.
 func LookupGeo(ip string) *GeoData {
 	if ip == "" {
 		return nil
@@ -303,12 +256,8 @@ func LookupGeo(ip string) *GeoData {
 	return g
 }
 
-// serviceGeo returns a snapshot of the visor's cached geolocation in
-// the shape expected by service-discovery / uptime-tracker entries.
-// When the visor populates this on its registrations, the receiving
-// service short-circuits its own IP→geo HTTP lookup. Returns nil
-// when geolocation has not been determined yet (e.g. before the
-// address-resolver init that populates v.geo.data).
+// serviceGeo returns the cached geolocation for registrations, so services skip their own
+// lookup. Nil until it is known.
 func (v *Visor) serviceGeo() *geo.LocationData {
 	v.geo.mu.RLock()
 	defer v.geo.mu.RUnlock()
@@ -380,14 +329,8 @@ func initSkywireForwardConn(ctx context.Context, v *Visor, log *logging.Logger) 
 		}
 	}()
 
-	// Also accept yamux-multiplexed forwarding route groups on SkyForwardingMuxPort:
-	// one accepted route group carries a yamux session, and each accepted stream runs
-	// the same handshake + forward as the 1:1 server above. This lets a client hold
-	// ONE multihop route open (its keepalive keeps the hops warm) and reuse it across
-	// many short connections instead of dialing a fresh route each time — the fix for
-	// multihop skynet routes dying under the resolving proxy. Additive and
-	// version-negotiated: clients that want reuse dial this port and fall back to
-	// SkyForwardingServerPort against older visors. See pkg/skyroute.
+	// Also accept yamux forwarding on SkyForwardingMuxPort, so a client holds one multihop
+	// route warm for many connections. See pkg/skyroute.
 	muxApp := appnet.Addr{
 		Net:    appnet.TypeSkynet,
 		PubKey: v.conf.PK,
@@ -438,13 +381,7 @@ func initSkywireForwardConn(ctx context.Context, v *Visor, log *logging.Logger) 
 		log.Info("Direct skynet forwarding enabled (route ID 0)")
 	}
 
-	// Bring up the AppDirect mux for direct skywire-network app dials
-	// (skysocks-client, vpn-client, etc. — anything riding the
-	// appnet.SkywireNetworker dial path). Mirrors the skynet mux
-	// above: visor owns the mux, the SkywireNetworker registers an
-	// accept loop on it, and clients use it before falling back to
-	// route-setup-mediated DialRoutes. Hands the same mux to the
-	// networker for outbound dials too.
+	// The AppDirect mux serves direct app dials both ways, tried before route setup.
 	if v.tpM != nil {
 		appDirectMux := transport.NewVStreamMux(v.tpM, routing.AppDirectPacket, log)
 		v.appDirectMux = appDirectMux
@@ -461,11 +398,8 @@ func initSkywireForwardConn(ctx context.Context, v *Visor, log *logging.Logger) 
 	return nil
 }
 
-// remotePKFromForwardingConn extracts the remote visor PK from a conn
-// delivered through the skynet sky-forwarding path. Both delivery paths
-// (appnet-wrapped route conns and direct VStream conns) carry the PK;
-// this normalizes the access so callers don't need to switch on the
-// underlying type. Returns ok=false only if neither route works.
+// remotePKFromForwardingConn returns the remote PK of a forwarded conn, either route or
+// VStream.
 func remotePKFromForwardingConn(c net.Conn) (cipher.PubKey, bool) {
 	if pkp, ok := c.(interface{ RemotePK() cipher.PubKey }); ok {
 		return pkp.RemotePK(), true
@@ -496,10 +430,8 @@ func (c *vstreamConn) SetDeadline(_ time.Time) error      { return nil }
 func (c *vstreamConn) SetReadDeadline(_ time.Time) error  { return nil }
 func (c *vstreamConn) SetWriteDeadline(_ time.Time) error { return nil }
 
-// acceptSkyForwardingMux accepts yamux-multiplexed forwarding route groups: each
-// accepted route group is a yamux session whose streams each run handleServerConn
-// (ready byte + ClientMsg + forward). See skyenv.SkyForwardingMuxPort and
-// pkg/skyroute for the client half.
+// acceptSkyForwardingMux accepts yamux route groups whose streams each run
+// handleServerConn. See pkg/skyroute for the client.
 func acceptSkyForwardingMux(ctx context.Context, log *logging.Logger, l net.Listener, v *Visor) {
 	for {
 		conn, err := l.Accept()
@@ -520,10 +452,8 @@ func acceptSkyForwardingMux(ctx context.Context, log *logging.Logger, l net.List
 	}
 }
 
-// serveSkyForwardingMuxSession yamux-serves one accepted forwarding route group,
-// dispatching each accepted stream to handleServerConn. The route group's peer PK
-// is carried onto every stream (muxPeerConn) so the per-port PK whitelist enforced
-// in handleServerConn still works over the muxed path.
+// serveSkyForwardingMuxSession serves one mux route group, carrying its peer PK to each
+// stream so the port whitelist applies.
 func serveSkyForwardingMuxSession(log *logging.Logger, routeConn net.Conn, v *Visor) {
 	defer routeConn.Close() //nolint:errcheck,gosec
 	var peerPK cipher.PubKey
@@ -552,9 +482,8 @@ func serveSkyForwardingMuxSession(log *logging.Logger, routeConn net.Conn, v *Vi
 	}
 }
 
-// muxPeerConn makes a yamux stream report the route group's peer PK via RemotePK,
-// which remotePKFromForwardingConn prefers — so the forwarded-port PK whitelist
-// enforced in handleServerConn works over the muxed path too.
+// muxPeerConn reports the route group's peer PK via RemotePK, so the port whitelist
+// works over the mux.
 type muxPeerConn struct {
 	net.Conn
 	pk cipher.PubKey
@@ -599,13 +528,8 @@ func handleServerConn(log *logging.Logger, remoteConn net.Conn, v *Visor) {
 		return
 	}
 
-	// First check the service registry — this is the preferred path
-	// that dispatches directly to the handler without a localhost
-	// TCP bounce. Falls back to the legacy localhost-dial path for
-	// ports registered via RegisterTCPPort (backward compat for
-	// user-managed forwarded ports).
-	// A serve entry the operator added wins over a hidden built-in on the same
-	// port, such as the pty host on 22, which would otherwise take an ssh forward.
+	// Try the service registry, then localhost dial. An operator's serve entry wins over a
+	// hidden built-in on its port, such as pty on 22.
 	if cMsg.Port > 0 && cMsg.Port <= 65535 && !servedOverHidden(v, cMsg.Port) {
 		if handler, ok := v.services.Get(uint16(cMsg.Port)); ok { //nolint:gosec
 			log.Debugf("Dispatching port %v via service registry", cMsg.Port)
@@ -638,9 +562,7 @@ func handleServerConn(log *logging.Logger, remoteConn net.Conn, v *Visor) {
 		lHost = fp.DialTarget()
 	}
 
-	// Enforce per-port PK whitelist if one is set on the forwarded port.
-	// Fail-closed when a whitelist is set but the peer PK can't be
-	// determined — the alternative would silently bypass the gate.
+	// Enforce the port's PK whitelist, failing closed when the peer PK is unknown.
 	remotePK, pkOK := remotePKFromForwardingConn(remoteConn)
 	visit := accesslog.Visit{Port: cMsg.Port, Peer: accesslog.PeerName(remotePK, pkOK), Transport: "skynet"}
 	if fp != nil && len(fp.Whitelist) > 0 {
@@ -681,9 +603,7 @@ func handleServerConn(log *logging.Logger, remoteConn net.Conn, v *Visor) {
 		return
 	}
 
-	// Skip the local-listener check when ProxyAddr points elsewhere —
-	// the target host:port may not even be on this machine. The dial in
-	// forwardRawTCP will surface a real failure to the peer.
+	// A ProxyAddr target may be on another machine, so skip the local listener check.
 	if fp == nil || fp.ProxyAddr == "" {
 		probe, err := dialLocal(context.Background(), "tcp", lHost)
 		if err != nil {
@@ -732,33 +652,8 @@ func servedOverHidden(v *Visor, port int) bool {
 	return fp != nil && fp.Skynet
 }
 
-// forwardRawTCP does bidirectional raw TCP proxying using io.Copy.
-//
-// When one direction's io.Copy returns (the local app closed its
-// socket, or the remote skynet stream returned EOF), the prior
-// implementation called Close() on BOTH conns immediately. That was
-// the root cause of #2731: io.Copy returns when bytes are accepted
-// by the smux/yamux SEND BUFFER, not when they are delivered to
-// the remote peer. Closing remoteConn at that point dropped the
-// in-flight buffered bytes — producing the "exactly 65536B then
-// Broken pipe" pattern (smux MaxStreamBuffer = 64 KB worth of
-// bytes still in flight when the close fired) and the partial-RST
-// pattern at larger byte counts.
-//
-// Fix: when the finishing-direction's destination supports
-// CloseWrite (net.TCPConn, smux.Stream, yamux.Stream all do via
-// the standard half-close interface), call CloseWrite instead of
-// Close. This signals end-of-stream to the peer (so its io.Copy
-// returns naturally) while leaving the SEND BUFFER intact long
-// enough for buffered bytes to actually reach the peer. After the
-// other direction's io.Copy completes (or the bounded drain
-// deadline fires), both conns are fully closed.
-//
-// Connections that don't implement CloseWrite fall back to the
-// prior immediate-close behavior (no worse than before).
-//
-// It returns the bytes carried from and to the remote peer, and whether the
-// local service was reached.
+// forwardRawTCP proxies TCP, half-closing with CloseWrite, since a full Close drops
+// bytes still in the send buffer (#2731). dialed says the local service was reached.
 func forwardRawTCP(log *logging.Logger, remoteConn net.Conn, lHost string) (bytesIn, bytesOut int64, dialed bool) {
 	localConn, err := dialLocal(context.Background(), "tcp", lHost)
 	if err != nil {
@@ -794,10 +689,7 @@ func forwardRawTCP(log *logging.Logger, remoteConn net.Conn, lHost string) (byte
 		done <- doneEvent{d: dirLocalToRemote, n: n}
 	}()
 
-	// Wait for one direction to finish. Half-close the OTHER side's
-	// write so the peer drains its receive buffer and the other
-	// io.Copy returns naturally. Then wait (bounded) for the second
-	// io.Copy to finish before fully closing both conns.
+	// Half-close the other side when one direction ends, so buffered bytes drain.
 	count := func(e doneEvent) {
 		if e.d == dirRemoteToLocal {
 			bytesIn = e.n
@@ -818,10 +710,7 @@ func forwardRawTCP(log *logging.Logger, remoteConn net.Conn, lHost string) (byte
 		halfCloseWriteOrClose(log, localConn, "local")
 	}
 
-	// Wait for the second direction with a bounded drain so a stuck
-	// peer doesn't pin the goroutines forever. The drain budget is
-	// generous relative to typical RTT but well short of operator
-	// patience for a hung route group.
+	// Bound the wait for the second direction so a stuck peer does not pin goroutines.
 	drained := true
 	select {
 	case second := <-done:
@@ -844,21 +733,12 @@ func forwardRawTCP(log *logging.Logger, remoteConn net.Conn, lHost string) (byte
 	return bytesIn, bytesOut, true
 }
 
-// forwardRawTCPDrainTimeout bounds how long forwardRawTCP waits for
-// the second-direction io.Copy after half-closing the first. 30s is
-// long enough to drain a multi-MB smux/yamux send buffer over even
-// a heavily-loaded dmsg route, short enough that a black-holed peer
-// doesn't permanently pin proxy goroutines.
+// forwardRawTCPDrainTimeout is long enough to drain a multi-MB buffer over a loaded route
+// and short enough for black-holed peers.
 const forwardRawTCPDrainTimeout = 30 * time.Second
 
-// halfCloseWriteOrClose attempts a CloseWrite half-close on c so
-// buffered bytes drain to the peer before the connection is fully
-// closed. Falls back to a full Close when c doesn't implement the
-// CloseWriter interface — preserves the pre-fix behavior for any
-// transport type that hasn't opted in to half-close semantics.
-//
-// net.TCPConn, hashicorp/yamux.Stream, and xtaci/smux.Stream all
-// satisfy the interface (they expose CloseWrite() error directly).
+// halfCloseWriteOrClose calls CloseWrite so buffered bytes drain, or Close if c has
+// none.
 func halfCloseWriteOrClose(log *logging.Logger, c net.Conn, side string) {
 	type closeWriter interface {
 		CloseWrite() error
@@ -1083,11 +963,8 @@ func (a *visorAPIAdapter) RoutingRules() ([]routing.Rule, error) {
 	return a.v.RoutingRules()
 }
 
-// AllTransports implements tpviz.VisorAPI. It returns the network-wide
-// all-transports snapshot from the visor's dmsg/CXO-backed transport-discovery
-// feed (with-self, so the local visor's own transports appear in the graph) —
-// no clearnet HTTP. Returns the not-ready error on a CXO cache miss; tpviz
-// surfaces that instead of falling back to a deprecated clearnet TPD.
+// AllTransports implements tpviz.VisorAPI from the CXO feed with self included. A cache
+// miss returns an error, with no clearnet fallback.
 func (a *visorAPIAdapter) AllTransports(ctx context.Context) ([]byte, error) {
 	// Stay under the hypervisor's 10 s WriteTimeout; the pinned feed keeps
 	// filling after a miss, so a later refresh finds it.
@@ -1219,9 +1096,8 @@ func (a *visorAPIAdapter) DMSGHealth(ctx context.Context, pk string) (*tpviz.DMS
 	}, nil
 }
 
-// Ping implements tpviz.VisorAPI - performs a ping to a remote visor via routes or DMSG.
-// It handles dial, ping, and cleanup in a single call for UI convenience.
-// localRoute: when true and using routes, use cached TPD data instead of querying route finder.
+// Ping implements tpviz.VisorAPI by dial, ping and cleanup over routes or dmsg.
+// localRoute uses cached TPD data instead of the route finder.
 func (a *visorAPIAdapter) Ping(ctx context.Context, pk string, useDMSG, localRoute bool, tries, sizeKB int) (*tpviz.PingResponse, error) {
 	var targetPK cipher.PubKey
 	if err := targetPK.UnmarshalText([]byte(pk)); err != nil {
@@ -1460,17 +1336,12 @@ func (a *tpsAPIAdapter) PK() string {
 	return tps.pk.String()
 }
 
-// cxoSubMgrAdapter wires the visor's on-demand CXO subscription
-// manager into tpviz's narrow CXOSubMgr interface. Tpviz uses int
-// for tab/feed identifiers to keep its API decoupled from
-// pkg/visor (which would close an import cycle). The values match
-// CXOTab / CXOFeed by construction; the cast is safe.
+// cxoSubMgrAdapter adapts the CXO subscription manager to tpviz. The int values match
+// CXOTab and CXOFeed, and avoid an import cycle.
 type cxoSubMgrAdapter struct{ v *Visor }
 
-// AcquireForTab forwards to the visor's lazily-constructed manager.
-// A nil manager (visor has no DMSG client yet) is a no-op — the
-// caller's CXO-first path naturally falls through to its HTTP
-// fallback on a subsequent Walk that returns ok=false.
+// AcquireForTab forwards to the manager, and does nothing when there is none so callers
+// fall back to HTTP.
 func (a *cxoSubMgrAdapter) AcquireForTab(tab int) {
 	a.v.CXOSubMgr().AcquireFor(CXOTab(tab))
 }
@@ -1485,17 +1356,8 @@ func (a *cxoSubMgrAdapter) Walk(feed int, prefix string, fn func(path string, bo
 	return a.v.CXOSubMgr().Walk(CXOFeed(feed), prefix, fn)
 }
 
-// wireDirectDialPolicyHook attaches the visor's routing-policy
-// hook to a VStreamMux so direct dials (sky_forward_conn /
-// VStreamMux short-circuit, which bypasses the route-finder)
-// also fire the operator's script. The script sees
-// ctx.is_direct_dial=true and ctx.transport_kind="stcpr"/etc.
-// A bare RouteSpec() allows the dial; fallback="drop" refuses
-// it (the error propagates as the VStream.Dial return).
-//
-// Other RouteSpec fields (mux/min_hops/distribution) are no-ops
-// for direct dials — there's a single transport, no routing
-// decisions to make beyond accept/refuse.
+// wireDirectDialPolicyHook runs the routing policy on direct dials too, which bypass the
+// route-finder. Only accept or "drop" applies.
 func wireDirectDialPolicyHook(v *Visor, mux *transport.VStreamMux) {
 	if v.router == nil || mux == nil {
 		return
@@ -1517,13 +1379,8 @@ func wireDirectDialPolicyHook(v *Visor, mux *transport.VStreamMux) {
 	mux.SetDirectDialHook(directDialPolicyCheck(hook, sameLANPeer))
 }
 
-// directDialPolicyCheck runs the routing policy for one VStreamMux dial. A
-// "drop" fallback refuses any dial. AvoidDirect only refuses a named app's
-// direct hop to a peer off our LAN: tryDirectDial in skywire_networker then
-// falls through to the route group overlay the policy asked for. The visor's
-// own dials (app "", e.g. dmsg over skynet, deployment services, the
-// resolver) have no overlay to fall back to, and a relay hop is not a direct
-// path, so AvoidDirect never applies to them.
+// directDialPolicyCheck refuses on "drop". AvoidDirect only refuses a named app's direct
+// hop off the LAN, since the visor's own dials have no overlay.
 func directDialPolicyCheck(hook router.DialHook, sameLANPeer func(cipher.PubKey) bool) transport.DirectDialHookFn {
 	return func(remotePK cipher.PubKey, transportKind, appName string, relayHop bool) error {
 		info := router.DialInfo{

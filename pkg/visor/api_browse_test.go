@@ -8,9 +8,8 @@ import (
 	"testing"
 )
 
-// TestApplyBrowseHeaders pins what a caller's headers may and may not set on a
-// browse fetch. The allow case is the one the real-origin browser depends on:
-// without Content-Type a form POST arrives as something the origin rejects.
+// TestApplyBrowseHeaders checks which caller headers are allowed. Content-Type must pass or
+// form POSTs are rejected.
 func TestApplyBrowseHeaders(t *testing.T) {
 	req, err := http.NewRequest(http.MethodPost, "http://example.test/submit", strings.NewReader("a=1"))
 	if err != nil {
@@ -52,11 +51,8 @@ func TestApplyBrowseHeaders(t *testing.T) {
 	}
 }
 
-// TestBrowseFetchCarriesHeaders pins that the MESH legs carry a caller's
-// headers under the same policy as the clearnet ones. Before this they did
-// not: BrowseFetchRequest had no header field at all, so a form POST to a
-// dmsg-hosted site arrived with no Content-Type, and SkynetHTTP Set every
-// name it was handed including the hop-by-hop ones.
+// TestBrowseFetchCarriesHeaders checks that the mesh legs apply the same header policy as
+// the clearnet ones.
 func TestBrowseFetchCarriesHeaders(t *testing.T) {
 	// The field exists and round-trips as JSON — the wire the desk posts on.
 	var req BrowseFetchRequest

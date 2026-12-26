@@ -106,10 +106,8 @@ func TestReduceTransportMetrics_EmptyArray(t *testing.T) {
 	require.NotNil(t, got.Metrics, "must marshal as [] and not null")
 }
 
-// TPD keeps dead transports' bandwidth history, and on the real mesh they
-// outnumber the living ten to one and carry the larger totals. Filtering has
-// to precede the cap, or "live only" returns the handful of live rows that
-// happened to fall inside the top N by bandwidth.
+// TestReduceTransportMetrics_LiveFilterPrecedesTheCap checks that the live filter runs
+// before the cap, since dead transports carry the larger totals.
 func TestReduceTransportMetrics_LiveFilterPrecedesTheCap(t *testing.T) {
 	var b strings.Builder
 	b.WriteString("[")

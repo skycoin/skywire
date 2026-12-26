@@ -1,10 +1,6 @@
 // Package visor pkg/visor/netonline.go c3-vis-core
-//
-// Whether the visor can reach the skywire network. It is online while it
-// has a live transport, dmsg-only while it has none but holds a dmsg
-// session, and offline once it has had neither for offlineGrace, or right
-// away when an app or the browser reports that the device has no network.
-// Leaving offline refreshes every registration at once.
+// Online with a live transport, dmsg-only with only dmsg, offline after offlineGrace with
+// neither or on a device report. Leaving offline refreshes registrations.
 package visor
 
 import (
@@ -51,9 +47,8 @@ type onlineState struct {
 	countTransports, countSessions func() int
 }
 
-// observe takes the live transport and dmsg session counts at now and the
-// mode in force. It returns the log line of a state change, "" when there
-// was none, and whether the change left offline.
+// observe updates the state from transport and session counts. It returns a log line on a
+// change, else "", and whether the change left offline.
 func (s *onlineState) observe(now time.Time, transports, sessions int, mode string) (line string, backOnline bool) {
 	if s.start.IsZero() {
 		s.start, s.state, s.since = now, visorapi.ConnConnecting, now
@@ -172,9 +167,8 @@ func (v *Visor) checkOnline(now time.Time) {
 	}
 }
 
-// reportNetwork takes an app's or the browser's word that the device has a
-// network or not. A report of one asks for a refresh with reason, since the
-// dmsg client may be waiting out a backoff.
+// reportNetwork takes an app's or browser's network report. Online requests a refresh, since
+// the dmsg client may be in backoff.
 func (v *Visor) reportNetwork(online bool, by, reason string) {
 	s := &v.netMove
 	s.mu.Lock()

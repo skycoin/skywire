@@ -18,10 +18,8 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
 
-// resolverTestVisor builds the minimum Visor initEmbeddedResolvers reads: a
-// config, a dmsg client to hand the dmsg-kind runtimes, and the service
-// registry SelfDial comes from. No network is touched — the dmsg client is
-// only stored, never served.
+// resolverTestVisor builds the minimum Visor that initEmbeddedResolvers reads.
+// No network is touched because the dmsg client is never served.
 func resolverTestVisor(t *testing.T, resolvers []visorconfig.ResolverConfig) *Visor {
 	t.Helper()
 	_, sk := cipher.GenerateKeyPair()
@@ -38,9 +36,8 @@ func resolverTestVisor(t *testing.T, resolvers []visorconfig.ResolverConfig) *Vi
 	return &Visor{conf: conf, dmsgC: dc, services: NewServiceRegistry(), initLock: new(sync.RWMutex)}
 }
 
-// TestInitEmbeddedResolvers_StartsN is the end-to-end config→runtime check:
-// N entries in `resolvers` become N constructed runtimes, each bound to its own
-// listener, each registered as its own launcher app row.
+// TestInitEmbeddedResolvers_StartsN checks that N entries become N runtimes, each with its
+// own listener and launcher app row.
 func TestInitEmbeddedResolvers_StartsN(t *testing.T) {
 	v := resolverTestVisor(t, []visorconfig.ResolverConfig{
 		{Name: "one", Enable: true, ProxyPort: 24447, ProxyAddr: "0.0.0.0"},
@@ -56,9 +53,7 @@ func TestInitEmbeddedResolvers_StartsN(t *testing.T) {
 		require.Truef(t, ok, "launcher app %q not registered", name)
 	}
 
-	// Each runtime carries its OWN listener + suffix — the failure this guards
-	// is a shared config pointer, which would give every resolver the last
-	// entry's port.
+	// A shared config pointer would give every resolver the last entry's port.
 	require.Equal(t, "0.0.0.0:24447", v.embeddedResolvers[0].dmsg.ListenAddr())
 	require.Equal(t, "127.0.0.1:24448", v.embeddedResolvers[1].dmsg.ListenAddr())
 	require.Equal(t, ".alt", v.embeddedResolvers[1].dmsg.Suffix())
@@ -89,9 +84,8 @@ func resolverAppRows(v *Visor) map[string]bool {
 	return out
 }
 
-// TestInitEmbeddedResolvers_PortConflictConstructsNothing pins the loud-failure
-// requirement: a set where two enabled resolvers claim one port yields NO
-// resolvers at all, rather than a silent winner and a listener that never binds.
+// TestInitEmbeddedResolvers_PortConflictConstructsNothing checks that two enabled
+// resolvers on one port yield no resolvers at all.
 func TestInitEmbeddedResolvers_PortConflictConstructsNothing(t *testing.T) {
 	v := resolverTestVisor(t, []visorconfig.ResolverConfig{
 		{Name: "a", Enable: true, ProxyPort: 24447},
@@ -102,9 +96,8 @@ func TestInitEmbeddedResolvers_PortConflictConstructsNothing(t *testing.T) {
 	require.Empty(t, v.embeddedResolvers)
 }
 
-// TestInitEmbeddedResolvers_ConflictWithPrimary: the extra resolver landing on
-// dmsg_web's DEFAULT port is the conflict a config never spells out, so it is
-// the one most likely to be missed.
+// TestInitEmbeddedResolvers_ConflictWithPrimary checks a conflict with dmsg_web's default
+// port, which a config never spells out.
 func TestInitEmbeddedResolvers_ConflictWithPrimary(t *testing.T) {
 	v := resolverTestVisor(t, []visorconfig.ResolverConfig{
 		{Name: "a", Enable: true, ProxyPort: visorconfig.DefaultDmsgWebProxyPort},
@@ -114,10 +107,8 @@ func TestInitEmbeddedResolvers_ConflictWithPrimary(t *testing.T) {
 	require.Empty(t, v.embeddedResolvers)
 }
 
-// TestInitEmbeddedResolvers_Chaining covers the chain knob both ways: chained
-// (the default) inherits the same skynetweb upstream the primary dmsgweb gets;
-// chain:false leaves the resolver unchained, which is what keeps a LAN-facing
-// proxy from becoming an open clearnet relay.
+// TestInitEmbeddedResolvers_Chaining checks that chaining is the default and that a
+// resolver with chain:false stays unchained.
 func TestInitEmbeddedResolvers_Chaining(t *testing.T) {
 	v := resolverTestVisor(t, []visorconfig.ResolverConfig{
 		{Name: "chained", Enable: true, ProxyPort: 24447},
@@ -152,14 +143,8 @@ func TestInitEmbeddedResolvers_Absent(t *testing.T) {
 	require.Nil(t, v.embeddedResolvers)
 }
 
-// TestInitEmbeddedResolvers_Bind is the claim that matters operationally: N
-// configured resolvers means N SOCKS5 listeners actually accepting on N ports.
-// The runtimes are started directly (the launcher's AutoStart pass is what does
-// this in a live visor) and both listeners are dialed.
-//
-// Skipped under -short: serve() waits on the dmsg client's readiness before
-// binding, and this Visor's client never becomes ready, so the bind lands on
-// the far side of that bounded wait.
+// TestInitEmbeddedResolvers_Bind checks that N resolvers accept on N ports. It is skipped
+// under -short because serve() waits for a dmsg client that never becomes ready.
 func TestInitEmbeddedResolvers_Bind(t *testing.T) {
 	if testing.Short() {
 		t.Skip("bounded dmsg-readiness wait makes this slow")

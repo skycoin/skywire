@@ -1,8 +1,6 @@
 // Package visor pkg/visor/embedded_proxystatus_skywire.go c3-vis-core
-//
-// The skywire status surface: every app and visor subsystem that holds a route
-// group or a direct stream, each drawn with the same tunnel model as the proxy
-// surfaces.
+// The skywire status surface draws every app and subsystem that holds a route group or
+// direct stream.
 package visor
 
 import (
@@ -38,13 +36,8 @@ func (p *visorStatusProvider) tunnelFrom(index int, info visorapi.MuxRouteGroupI
 // statusTunnelOf converts one route group into a status Tunnel. throughput
 // gives a hop transport's peak goodput, and may be nil.
 func statusTunnelOf(index int, info visorapi.MuxRouteGroupInfo, self cipher.PubKey, throughput func(string) float64) proxystatus.Tunnel {
-	// The exit is the descriptor end that is NOT this visor, which the
-	// router now names outright: a client route group's descriptor carries
-	// the local visor as Dst and the exit as Src, so hardcoding DstPK
-	// mislabeled the local visor as the exit.
-	// The LOCAL port is the far end's mirror image: a route group's
-	// LocalAddr is desc.Dst(), so the port on whichever descriptor end
-	// is this visor is the one the dialing app knows its tunnel by.
+	// The exit is the descriptor end that is not this visor, so do not hardcode DstPK. Our port
+	// is the one the app knows.
 	exit, localPort, remotePort := info.FarEndPK, info.Desc.DstPort, info.Desc.SrcPort
 	if exit == info.Desc.DstPK {
 		localPort, remotePort = info.Desc.SrcPort, info.Desc.DstPort
@@ -84,9 +77,8 @@ func (p *visorStatusProvider) statusTransportOf(tpID uuid.UUID) statusTransport 
 	return statusTransport{Type: tpType, LatencyMS: rtt, ThroughputBps: p.hopThroughputBps(tpID.String())}
 }
 
-// statusDirectTunnelOf models one direct (0-hop) stream as a one-leg tunnel.
-// A shortcut-eligible dial builds no route group, so without this a working
-// session had nothing to draw.
+// statusDirectTunnelOf models a direct stream as a one-leg tunnel, since it has no route
+// group.
 func statusDirectTunnelOf(index int, s transport.VStreamInfo, self cipher.PubKey, lookup func(uuid.UUID) statusTransport) proxystatus.Tunnel {
 	tp := lookup(s.TpID)
 	return proxystatus.Tunnel{
@@ -98,11 +90,7 @@ func statusDirectTunnelOf(index int, s transport.VStreamInfo, self cipher.PubKey
 			TpType:      tp.Type,
 			RemotePK:    s.RemotePK.String(),
 			LatencyMS:   tp.LatencyMS,
-			// The direct path IS one hop, so describe it as one
-			// rather than as a leg with no path. hopToNode then
-			// renders the type, transport id and RTT exactly as
-			// it does for a routed hop — without it the tree drew
-			// a bare public key and nothing else.
+			// Describe the direct path as one hop so the type, transport id and RTT render.
 			Hops: []proxystatus.Hop{{
 				From:          self.String(),
 				To:            s.RemotePK.String(),
@@ -112,12 +100,7 @@ func statusDirectTunnelOf(index int, s transport.VStreamInfo, self cipher.PubKey
 				ThroughputBps: tp.ThroughputBps,
 			}},
 			Direct: true,
-			// Alive is what the tree renderer gates on: it skips
-			// every leg that is not alive, so leaving this false
-			// drew a tree with the local PK and nothing under it
-			// — no exit — on a proxy that was carrying traffic.
-			// A stream in the mux's live map IS alive; StreamInfo
-			// lists no other kind.
+			// The tree renderer skips legs that are not alive, and a stream in StreamInfo is alive.
 			Alive:     true,
 			SentBytes: s.SentBytes,
 			RecvBytes: s.RecvBytes,
@@ -125,9 +108,8 @@ func statusDirectTunnelOf(index int, s transport.VStreamInfo, self cipher.PubKey
 	}
 }
 
-// statusRouteUsers is what the skywire surface's route users are built from.
-// The visor's status page fills it from the visor itself and the hypervisor's
-// routing tab from the visor API, so both draw the same trees.
+// statusRouteUsers is the input for route user trees, shared by the status page and the
+// hypervisor routing tab.
 type statusRouteUsers struct {
 	self   cipher.PubKey
 	groups []visorapi.MuxRouteGroupInfo
@@ -143,10 +125,8 @@ type statusRouteUsers struct {
 	dmsgPeers map[string][]string
 }
 
-// consumers groups every route group and direct stream by the app that
-// dialed it, dialed first and then accepted, by name within each. A route
-// group with no app name is one this visor accepted, named after the local
-// app listening on its port.
+// consumers groups route groups and streams by app, dialed before accepted. An accepted
+// group is named after the app on its port.
 func (s statusRouteUsers) consumers() []proxystatus.Consumer {
 	byName := map[string]*proxystatus.Consumer{}
 	consumer := func(name string, inbound bool) *proxystatus.Consumer {
@@ -277,10 +257,8 @@ func (p *visorStatusProvider) skywireSnapshot() proxystatus.Snapshot {
 	return snap
 }
 
-// domainRoutes lists the resolvers' per-domain upstream rules, then the
-// default they fall back to. The rules are the same on both resolvers
-// (`cli resolver route` sets both); skynet_web is read first because its
-// default is the one that leaves the visor, where dmsg_web's is skynet_web.
+// domainRoutes lists the per-domain upstream rules and default, reading skynet_web first
+// since its default leaves the visor.
 func (p *visorStatusProvider) domainRoutes() []proxystatus.DomainRoute {
 	var rules []proxyroute.Rule
 	var def string
@@ -308,9 +286,7 @@ func (p *visorStatusProvider) domainRoutes() []proxystatus.DomainRoute {
 	return append(out, proxystatus.DomainRoute{Suffix: "*", Upstream: def, Via: p.upstreamApp(def)})
 }
 
-// upstreamApp names the launcher app whose --addr listens on addr's port,
-// with its run state, so the page can say which skysocks-client instance —
-// and so which exit — a domain goes through.
+// upstreamApp names the launcher app listening on addr's port, with its run state.
 func (p *visorStatusProvider) upstreamApp(addr string) string {
 	_, port, err := net.SplitHostPort(addr)
 	if err != nil || p.v.conf == nil || p.v.conf.Launcher == nil {

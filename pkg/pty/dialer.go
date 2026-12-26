@@ -1,26 +1,6 @@
 // Package pty pkg/pty/dialer.go c3-vis-pty
-//
-// StreamDialer abstracts the outbound dial that Host uses to proxy
-// CLI requests to a remote dmsgpty endpoint. Pre-refactor, Host
-// reached into its bound *dmsg.Client directly (h.dmsgC.DialStream)
-// at every call site — pinning the entire dmsgpty stack to dmsg as
-// the only outbound transport, even though the wire-level PtyClient
-// only needs an io.ReadWriteCloser. This file introduces a small
-// interface around just the outbound dial so a transport-aware
-// adapter can be swapped in without touching the rest of Host.
-//
-// Phase 1 (#2671): NewHost wires the default dmsg adapter, behavior
-// is unchanged. Phase 2 (this PR): MultiDialer composes strategies,
-// visor init goes through NewHostWithDialer with a single-strategy
-// chain (still dmsg-only). Phase 3 (next): a transport-aware adapter
-// backed by SkywireNetworker / transport.Manager prepends to the
-// chain so `cli dmsg pty start` rides the visor's already-negotiated
-// transports first and falls through to dmsg only on miss.
-//
-// The listening side (Host.ListenAndServe → h.dmsgC.Listen) and the
-// logger plumbing stay on *dmsg.Client; only the proxy-out dial is
-// pluggable. dmsgpty-hosts are still reached over dmsg by remote
-// peers — only this host's outgoing proxy gets the transport choice.
+// StreamDialer lets Host use a transport other than dmsg for its outbound proxy dial.
+// Listening and logging still use *dmsg.Client.
 package pty
 
 import (
@@ -33,60 +13,36 @@ import (
 	dmsg "github.com/skycoin/skywire/pkg/dmsg/dmsg"
 )
 
-// StreamDialer is the outbound-dial side of pty.Host. Implementations
-// open a bidirectional stream to (pk, port) on whatever transport they're
-// backed by. The returned conn carries the dmsgpty wire protocol that
-// NewPtyClient consumes, so any net.Conn-shaped transport (dmsg.Stream,
-// skynet RouteGroup, raw TCP, …) is a valid backing.
+// StreamDialer is the outbound dial side of pty.Host. Any net.Conn-shaped transport works,
+// as the conn carries the dmsgpty protocol that NewPtyClient reads.
 type StreamDialer interface {
-	// DialStream opens an outbound stream to pk:port. The returned conn
-	// is owned by the caller — close on cleanup. ctx bounds dial-side
-	// work only; in-flight reads/writes on the returned conn are
-	// independent of ctx cancellation.
+	// DialStream opens a stream to pk:port that the caller must close. ctx bounds only the dial,
+	// not later reads and writes.
 	DialStream(ctx context.Context, pk cipher.PubKey, port uint16) (net.Conn, error)
 }
 
-// dmsgDialer is the default StreamDialer used when NewHost wires a
-// host without an explicit dialer override. Bridges to dmsg.Client.
-// DialStream so existing call sites keep the exact wire+timing
-// behavior they had before the refactor.
+// dmsgDialer is the default StreamDialer, which dials with dmsg.Client.DialStream.
 type dmsgDialer struct {
 	c *dmsg.Client
 }
 
-// NewDmsgDialer constructs the dmsg-backed StreamDialer used by
-// NewHost's default wiring and by callers that want to compose it
-// into a MultiDialer alongside non-dmsg strategies. Exposed (vs
-// keeping dmsgDialer private) so the visor's init_dmsg.go can build
-// the same wrapping that NewHost uses internally — both call sites
-// produce identical wire behavior.
+// NewDmsgDialer returns the dmsg StreamDialer that NewHost uses. It is exported so a
+// MultiDialer or the visor's init_dmsg.go can use the same one.
 func NewDmsgDialer(c *dmsg.Client) StreamDialer {
 	return dmsgDialer{c: c}
 }
 
-// DialStream forwards to the underlying dmsg.Client. Pre-refactor
-// behavior is preserved exactly: same address shape, same context
-// semantics, same error surface.
+// DialStream forwards to the underlying dmsg.Client.
 func (d dmsgDialer) DialStream(ctx context.Context, pk cipher.PubKey, port uint16) (net.Conn, error) {
 	return d.c.DialStream(ctx, dmsg.Addr{PK: pk, Port: port})
 }
 
-// MultiDialer tries each StreamDialer in order and returns the first
-// success. Errors are accumulated; if every strategy fails, the
-// joined error surfaces so operators can see which transports were
-// attempted. Empty list errors immediately rather than panicking.
-//
-// Strategy order is caller-controlled — typically transport-aware
-// adapters first (skynet routes / stcpr) with a dmsg fallback last
-// so working dmsg behavior survives a misconfigured upstream
-// strategy. Each strategy gets the full ctx; a strategy that hangs
-// will block fallback until ctx fires, so callers should bound ctx
-// per overall attempt, not per strategy.
+// MultiDialer tries each StreamDialer in order, put dmsg last as fallback. A hanging one
+// blocks the fallback until ctx ends, so bound ctx per attempt. An empty list is an error.
 type MultiDialer []StreamDialer
 
-// DialStream walks the strategies in order. Returns the first conn
-// to succeed; otherwise joins every strategy's error so the caller
-// gets the full attempt list for diagnostics.
+// DialStream returns the first conn that succeeds, or else the joined errors of every
+// strategy.
 func (m MultiDialer) DialStream(ctx context.Context, pk cipher.PubKey, port uint16) (net.Conn, error) {
 	if len(m) == 0 {
 		return nil, fmt.Errorf("dmsgpty: MultiDialer has no strategies")
@@ -102,9 +58,8 @@ func (m MultiDialer) DialStream(ctx context.Context, pk cipher.PubKey, port uint
 	return nil, errors.Join(errs...)
 }
 
-// tcpDialer reaches a pty host's direct-TCP listener at a fixed address,
-// handshaking as the given identity, so a visor can reach a standalone
-// pty host under its own key.
+// tcpDialer dials a pty host's direct TCP listener at a fixed address as the given identity,
+// so a visor can reach a standalone pty host under its own key.
 type tcpDialer struct {
 	addr string
 	pk   cipher.PubKey

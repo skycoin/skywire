@@ -14,9 +14,8 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
-// The VPN client pages: status, servers and settings, as vpn-status,
-// vpn-server-list and vpn-settings in the Angular UI. They drive the visor's
-// vpn-client app.
+// The VPN client pages (status, servers, settings), as in the Angular UI. They drive the
+// visor's vpn-client app.
 
 // VPNClientApp is the app the pages drive.
 const VPNClientApp = "vpn-client"
@@ -140,9 +139,8 @@ func (v *VPNClient) appSet(a *appserver.AppState) {
 	v.DNS, _ = VPNArgValue(a.Args, "dns")
 }
 
-// VPNArgValue finds -name or --name in an app's args, as "--name=v" or
-// "--name v". set is whether it is there at all. A bool flag with no value
-// gives "".
+// VPNArgValue finds -name or --name in args, as "--name=v" or "--name v". set reports
+// presence, and a bool flag with no value gives "".
 func VPNArgValue(args []string, name string) (value string, set bool) {
 	// A repeated flag gives its last value, as the app's flag parser does.
 	for i, a := range args {
@@ -290,9 +288,8 @@ type VPNServerList struct {
 	OOB bool
 }
 
-// VPNServerListOf is the list asked for: the public servers of the service
-// discovery less the blocked ones, or one of the saved lists, filtered by q
-// and sorted by name, the history by last use.
+// VPNServerListOf is the public servers minus blocked ones, or a saved list, filtered by q
+// and sorted by name (history by last use).
 func VPNServerListOf(pk, list string, public []ServerRow, saved VPNSaved, current string, q ListQuery) VPNServerList {
 	if !slices.Contains(VPNServerLists, list) {
 		list = "public"

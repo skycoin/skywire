@@ -12,21 +12,8 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
 
-// The browse fetches a proxied page makes share one transport per proxy and
-// one cookie jar, as a browser shares its connections and cookies across
-// requests.
-//
-// A transport per request (kept-alives off) paid a new proxy stream, TCP
-// connect and TLS handshake for every subresource: 6–19 s per request through
-// the mesh (2026-09-30). Kept-alive connections are reused now, and bounded
-// so they cannot pile up on the proxy: an earlier per-request transport with
-// keep-alives on left each connection open, holding its proxy stream, until
-// skysocks-client stopped answering.
-//
-// The jar is what makes a login stick: a server's Set-Cookie (HttpOnly
-// session cookies included) is stored here and sent back on later requests
-// to that site. The page's own frame cannot keep them — a browser ignores
-// Set-Cookie on a response a service worker built.
+// Browse fetches reuse one bounded transport per proxy, as unbounded kept-alive conns hang
+// skysocks-client. The cookie jar keeps logins, since the frame cannot.
 const (
 	browseMaxIdleConns        = 16
 	browseMaxIdleConnsPerHost = 4
@@ -61,10 +48,8 @@ func browseTransport(key string, mk func() (*http.Transport, error)) (*http.Tran
 	return tr, nil
 }
 
-// browsePageCookieHeader carries the cookies the page itself holds (set
-// through document.cookie, or mirrored there from an earlier response): the
-// frame's service worker reads them from its cookie store, since a browser
-// never shows a service worker the Cookie header.
+// browsePageCookieHeader carries the page's own cookies, read by the service worker, which a
+// browser never shows the Cookie header.
 const browsePageCookieHeader = "X-Realorigin-Cookie"
 
 // applyPageCookies turns the page's cookies into the request's Cookie header,
@@ -92,10 +77,8 @@ func applyPageCookies(req *http.Request, jar http.CookieJar) {
 	}
 }
 
-// defaultBrowseProxy is the proxy a browse request uses when the page names
-// none: this visor's own resolving proxy (dmsg_web), which reaches .dmsg,
-// .skynet and .skysocks names over the mesh and the rest through
-// skysocks-client — what a browser beside a native visor is pointed at.
+// defaultBrowseProxy is this visor's resolving proxy (dmsg_web), used when a request names
+// no proxy.
 func (v *Visor) defaultBrowseProxy() (string, bool) {
 	dw := v.conf.DmsgWeb
 	if dw == nil || !dw.Enable {
@@ -113,9 +96,8 @@ func (v *Visor) defaultBrowseProxy() (string, bool) {
 	return net.JoinHostPort(strings.Trim(host, "[]"), strconv.FormatUint(uint64(port), 10)), true
 }
 
-// nativeDeskOrigins are the origins the native desk is opened at, the only
-// pages a browse frame served by this visor may take orders from: its
-// loopback spellings, and the configured host when it names one.
+// nativeDeskOrigins are the only page origins a browse frame may take orders from, the
+// loopback spellings and the configured host.
 func (v *Visor) nativeDeskOrigins() []string {
 	hc := v.conf.Hypervisor
 	if hc == nil {

@@ -1,16 +1,6 @@
 // Package visor pkg/visor/ar_resolve_cxo.go c3-vis-core
-//
-// Address lookups from the address resolver's bindings feed. The visor holds
-// the feed (about 100 KB for the whole network) and answers stcpr, squicr and
-// swtr lookups from it, in microseconds and with no request to the resolver,
-// where GET /resolve costs an authenticated round trip of about 140 ms
-// (measured in pkg/deployment/ar/arpreview).
-//
-// A miss of any kind falls through to GET /resolve, which stays the authority.
-// The feed trails the resolver's store by its publish window, so an answer may
-// be an address the peer has just left. A peer and type are therefore answered
-// from the feed at most once per fastResolveRepeatAfter: a second lookup inside
-// that window, which usually follows a failed dial, goes to the resolver.
+// Answers AR lookups from the bindings feed, else GET /resolve. A repeat within
+// fastResolveRepeatAfter goes to the resolver, as the feed may be stale.
 package visor
 
 import (
@@ -156,9 +146,7 @@ func (idx *arBindingsIndex) releaseIfIdle(mgr *CXOSubscriptionManager) {
 	mgr.ReleaseFor(TabARResolve)
 }
 
-// arAdvertised reports which transport types pk has a binding for, from the
-// bindings feed, so automatic transports need not fetch every peer's list
-// from the address resolver. ok is false until the feed has synced.
+// arAdvertised reports pk's bound transport types from the feed. ok is false until it syncs.
 func (v *Visor) arAdvertised(pk cipher.PubKey) (map[types.Type]bool, bool) {
 	mgr := v.CXOSubMgr()
 	if mgr == nil {
@@ -181,9 +169,8 @@ func (v *Visor) arAdvertised(pk cipher.PubKey) (map[types.Type]bool, bool) {
 	return out, true
 }
 
-// arBindingsAll returns every peer's bindings from the bindings feed, keyed by
-// hex public key. The map is shared: callers must not change it. ok is false
-// until the feed has synced.
+// arBindingsAll returns all bindings by hex PK. Callers must not change the shared map, and
+// ok is false until the feed syncs.
 func (v *Visor) arBindingsAll() (map[string]*arfeed.PeerBindings, bool) {
 	mgr := v.CXOSubMgr()
 	if mgr == nil {

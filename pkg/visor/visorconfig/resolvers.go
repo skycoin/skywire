@@ -1,26 +1,6 @@
 // Package visorconfig pkg/visor/visorconfig/resolvers.go c3-vis-core
-//
-// ResolverConfig declares an ADDITIONAL resolving proxy beyond the two
-// singular blocks (dmsg_web, skynet_web) the visor has always hosted.
-//
-// Why a list alongside the singular blocks rather than turning dmsg_web into
-// a list: every skywire-config.json in the field carries `dmsg_web` /
-// `skynet_web` objects, and `cli resolver up/down/bind`, the proxy-status
-// pages and the RPC surface all address exactly those two by name. Reshaping
-// them into an array would invalidate every on-disk config and every caller
-// at once for no gain — the two primaries ARE the default resolver pair, and
-// what was missing is the ability to add more. So `resolvers` is purely
-// additive: absent (the case for every config written before this) means
-// exactly today's behavior, and an entry in it is a third, fourth, … proxy
-// that runs beside the primaries.
-//
-// The knobs are a deliberate subset of DmsgWebConfig/SkynetWebConfig rather
-// than an embedding of either. Embedding would flatten `secret_key` and
-// `forward_proxy` (dmsg-only) into a skynet entry and `route_timeout`
-// (skynet-only) into a dmsg entry, where they would be silently ignored —
-// the kind of config that reads as supported and does nothing. Naming the
-// fields once here, and rejecting the ones that don't apply to an entry's
-// kind at parse time, keeps "what you wrote is what runs" true.
+// ResolverConfig adds resolvers beyond dmsg_web and skynet_web, without reshaping them.
+// Fields that do not apply to a kind are rejected, not ignored.
 package visorconfig
 
 import (
@@ -45,80 +25,45 @@ const (
 	ResolverKindSkynet = "skynet"
 )
 
-// DefaultDmsgWebProxyPort / DefaultSkynetWebProxyPort are the SOCKS5 ports the
-// two primary resolvers bind when their block leaves proxy_port at zero. They
-// live here (not only in pkg/visor) because port-conflict detection has to know
-// what an unset port resolves to — a config that sets an extra resolver to 4445
-// collides with a dmsg_web block that never mentions 4445 at all.
+// The default SOCKS5 ports of the two primary resolvers, kept here so conflict checks know
+// what an unset port resolves to.
 const (
 	DefaultDmsgWebProxyPort   = 4445
 	DefaultSkynetWebProxyPort = 4446
 )
 
-// ResolverConfig is ONE additional resolving proxy: its own SOCKS5 listener,
-// its own domain suffix, and — for a dmsg resolver — optionally its own dmsg
-// identity.
-//
-// The point of more than one is that a resolver's listener is also its access
-// policy. A loopback resolver on 4445 serves this host; a second one bound to
-// 0.0.0.0 on another port with a DIFFERENT secret key serves the LAN under an
-// identity the operator can whitelist (or revoke) separately, without the LAN's
-// traffic ever appearing to come from the visor's own key. Before this existed
-// the only way to get that was a second visor.
+// ResolverConfig is one extra resolving proxy with its own listener, suffix and, for dmsg,
+// identity, so a LAN can be served under a separately revocable key.
 type ResolverConfig struct {
-	// Name identifies this resolver in logs and as the launcher app row
-	// ("resolver-<name>", so `cli visor app start resolver-lan` works). It
-	// must be unique among resolvers and is restricted to [a-z0-9-] so it
-	// stays a usable app name. Empty gets "r<index>" assigned at load.
+	// Name identifies the resolver in logs and as app row "resolver-<name>". It must be unique,
+	// [a-z0-9-], and empty gets "r<index>".
 	Name string `json:"name,omitempty"`
 	// Kind is "dmsg" (default) or "skynet" — which transport the resolver
 	// dials destinations over. See the ResolverKind* constants.
 	Kind string `json:"kind,omitempty"`
-	// Enable must be true for this resolver to bind its listener at boot.
-	// A disabled entry is still constructed, so it can be started later
-	// through the launcher, and is excluded from port-conflict checking
-	// (it binds nothing).
+	// Enable binds the listener at boot. A disabled entry can still be started through the
+	// launcher and is not port-checked.
 	Enable bool `json:"enable"`
-	// SecretKey runs a dmsg resolver under its OWN dmsg identity instead of
-	// the visor's, attached in-process to the visor's relay — see
-	// DmsgWebConfig.SecretKey for the full rationale and for why this is not
-	// the second-full-client pattern that got removed in #4500/#4501.
-	//
-	// Meaningless for a skynet resolver, which reaches destinations through
-	// the visor's router and therefore always speaks as the visor; setting it
-	// on one is rejected rather than ignored.
+	// SecretKey runs a dmsg resolver under its own identity (see DmsgWebConfig.SecretKey). It
+	// is rejected on a skynet resolver, which always speaks as the visor.
 	SecretKey *cipher.SecKey `json:"secret_key,omitempty"`
-	// ProxyPort is this resolver's SOCKS5 listener port. REQUIRED and
-	// non-zero: unlike the primaries there is no sensible default to fall
-	// back to, and defaulting would silently land a second resolver on 4445
-	// on top of dmsg_web.
+	// ProxyPort is the SOCKS5 listener port, REQUIRED, since a default would collide with
+	// dmsg_web on 4445.
 	ProxyPort uint `json:"proxy_port"`
-	// ProxyAddr is the host the listener binds. Empty = loopback
-	// ("127.0.0.1"). "0.0.0.0" or a LAN IP serves other devices — only do
-	// that on a trusted network, and prefer giving such a resolver its own
-	// SecretKey so the LAN's requests are attributable to a key you can
-	// revoke without rotating the visor's.
+	// ProxyAddr is the bind host, empty meaning loopback. Use non-loopback only on trusted
+	// networks, preferably with its own SecretKey.
 	ProxyAddr string `json:"proxy_addr,omitempty"`
-	// DomainSuffix is the TLD this resolver treats as mesh addresses.
-	// Empty uses the kind's default (".dmsg" / ".skynet"). A second resolver
-	// may serve the SAME suffix as the primary — that is the LAN-gateway
-	// case, two listeners answering for .dmsg under different identities.
+	// DomainSuffix is the mesh TLD, empty for the kind's default (".dmsg", ".skynet"). It may
+	// equal the primary's, as for a LAN gateway.
 	DomainSuffix string `json:"domain_suffix,omitempty"`
-	// UpstreamSOCKS forwards CONNECTs that don't match DomainSuffix to this
-	// SOCKS5 server. Set explicitly it always wins; left empty its value
+	// UpstreamSOCKS takes CONNECTs not matching DomainSuffix. A set value wins, and empty
 	// depends on Chain.
 	UpstreamSOCKS string `json:"upstream_socks,omitempty"`
-	// UpstreamRules send chosen domains to another upstream (a second
-	// skysocks-client, say) or "direct", ahead of UpstreamSOCKS. The longest
-	// matching suffix wins.
+	// UpstreamRules send chosen domains to another upstream or "direct", ahead of
+	// UpstreamSOCKS. The longest suffix wins.
 	UpstreamRules []proxyroute.Rule `json:"upstream_rules,omitempty"`
-	// Chain, when nil or true (the default), gives an empty UpstreamSOCKS the
-	// same auto-chain the matching primary gets: a dmsg resolver chains to the
-	// skynet_web listener (so one browser proxy entry covers .dmsg and .skynet),
-	// and a skynet resolver chains to skysocks-client (so clearnet exits over
-	// the mesh). Set false to leave the resolver unchained — non-matching
-	// CONNECTs then leave this host directly, which is what a LAN .dmsg gateway
-	// that must NOT become an open clearnet proxy wants.
+	// Chain (default true) chains an empty UpstreamSOCKS like the primary. Set false on a LAN
+	// .dmsg gateway that must not be an open clearnet proxy.
 	Chain *bool `json:"chain,omitempty"`
 	// Alias is the friendly hostname label for THIS visor's own PK under this
 	// resolver's suffix. Defaults to "skywire".
@@ -130,10 +75,8 @@ type ResolverConfig struct {
 	// RouteTimeout is the keepalive for routes a SKYNET resolver creates.
 	// Zero uses the router default. Meaningless for a dmsg resolver.
 	RouteTimeout Duration `json:"route_timeout,omitempty"`
-	// TLSMITM / TLSPort / TLSUpstreamPort / TLSCAPath / TLSCAKeyPath mirror the primaries' TLS
-	// interception knobs; see DmsgWebConfig for the trust model. Off by
-	// default, and a CA that fails to load downgrades to plain HTTP with a
-	// warning rather than failing the resolver.
+	// The TLS interception knobs, as in DmsgWebConfig. Off by default, and an unloadable CA
+	// downgrades to plain HTTP with a warning.
 	TLSMITM         bool   `json:"tls_mitm,omitempty"`
 	TLSPort         uint16 `json:"tls_port,omitempty"`
 	TLSUpstreamPort uint16 `json:"tls_upstream_port,omitempty"`
@@ -144,22 +87,16 @@ type ResolverConfig struct {
 // Skynet reports whether this entry resolves over skywire routing.
 func (r *ResolverConfig) Skynet() bool { return r.Kind == ResolverKindSkynet }
 
-// Chained reports whether an unset UpstreamSOCKS should inherit the matching
-// primary's auto-chain. Nil (the common case, and every entry written before
-// the knob existed) means yes.
+// Chained reports whether an unset UpstreamSOCKS inherits the primary's auto-chain. Nil
+// means yes.
 func (r *ResolverConfig) Chained() bool { return r.Chain == nil || *r.Chain }
 
-// AppName is the launcher app row this resolver appears as. Prefixed so a
-// resolver can never shadow a built-in app's registration — a resolver named
-// "vpn-client" would otherwise replace the VPN client's entry in the global
-// app registry, and the visor would launch a SOCKS5 proxy where the operator
-// asked for a VPN.
+// AppName is the launcher app row, prefixed so a resolver can never replace a built-in app
+// such as "vpn-client".
 func (r *ResolverConfig) AppName() string { return "resolver-" + r.Name }
 
-// ToDmsgWeb projects this entry onto the DmsgWebConfig the EmbeddedDmsgWeb
-// runtime consumes. The returned config is a fresh value the runtime owns:
-// SetUpstream/SetBind mutate it, and those runtime-only changes deliberately
-// do not write back into V1.Resolvers (which is the on-disk shape).
+// ToDmsgWeb converts this entry to a fresh DmsgWebConfig the runtime owns. Runtime changes
+// to it are not written back to V1.Resolvers.
 func (r *ResolverConfig) ToDmsgWeb() *DmsgWebConfig {
 	return &DmsgWebConfig{
 		Enable:                    r.Enable,
@@ -202,9 +139,8 @@ func (r *ResolverConfig) ToSkynetWeb() *SkynetWebConfig {
 	}
 }
 
-// ResolverListenAddr renders a resolving proxy's SOCKS5 listener the way its
-// runtime binds it: an empty addr means loopback, and a zero port means the
-// SOCKS5 front-end is disabled (rendered as empty, never as ":0").
+// ResolverListenAddr renders the SOCKS5 listen address. Empty addr means loopback, and port
+// 0 means disabled, rendered empty, never ":0".
 func ResolverListenAddr(addr string, port uint) string {
 	if port == 0 {
 		return ""
@@ -215,10 +151,8 @@ func ResolverListenAddr(addr string, port uint) string {
 	return fmt.Sprintf("%s:%d", addr, port)
 }
 
-// NormalizeResolvers fills in the defaults a hand-edited config may omit —
-// today just the name, which everything downstream (log fields, app rows)
-// needs to be non-empty and unique. Called from ValidateResolvers so both the
-// config generator and the visor see the same names.
+// NormalizeResolvers fills defaults such as the name. ValidateResolvers calls it, so the
+// config generator and visor see the same names.
 func NormalizeResolvers(rs []ResolverConfig) {
 	for i := range rs {
 		if strings.TrimSpace(rs[i].Name) == "" {
@@ -227,26 +161,8 @@ func NormalizeResolvers(rs []ResolverConfig) {
 	}
 }
 
-// ValidateResolvers checks the extra resolvers against each other AND against
-// the two primary blocks, and returns the FIRST problem found, naming both
-// sides of it.
-//
-// The failure this exists to prevent is a silent one. Two SOCKS5 listeners on
-// the same port do not both work and do not both fail: whichever binds first
-// wins, the other's Run loop returns "address already in use" into a log line
-// nobody reads, and the operator sees a resolver that is enabled, shows as
-// running in `app ls`, and answers nothing. Naming the conflict at config time
-// — and refusing to construct the loser at boot — turns that into a sentence
-// an operator can act on.
-//
-// Only ENABLED entries are port-checked: a disabled resolver binds nothing, so
-// flagging it would fail configs that are perfectly fine today. Everything
-// else (names, kinds, required ports, kind/field mismatches) is checked
-// regardless, since those are wrong whether or not the entry is running.
-//
-// A wildcard bind ("0.0.0.0" / "::" / "*") conflicts with ANY address on the
-// same port, because it already covers loopback — "0.0.0.0:4445" and
-// "127.0.0.1:4445" are not two listeners, they are one bind and one EADDRINUSE.
+// ValidateResolvers returns the first conflict among resolvers and primaries, since a port
+// clash fails silently. Only enabled ones are port-checked, and wildcards clash.
 func (v *V1) ValidateResolvers() error {
 	NormalizeResolvers(v.Resolvers)
 
@@ -354,26 +270,8 @@ func validResolverName(name string) error {
 	return nil
 }
 
-// ParseResolverSpec parses ONE entry of the RESOLVERS bash array / the
-// --resolvers CSV into a ResolverConfig.
-//
-// Grammar, chosen so a whole resolver fits in one shell-array element and a
-// comma can still separate entries:
-//
-//	<kind>:<port>[;key=value]...
-//
-// e.g.
-//
-//	dmsg:4447
-//	dmsg:4447;addr=0.0.0.0;name=lan;sk=<64-hex>;chain=false
-//	skynet:4448;suffix=.skynet;upstream=127.0.0.1:1080
-//
-// Recognized keys: name, addr, suffix, sk, upstream, chain, alias, enable. An
-// unrecognized key is an ERROR, not a shrug — a typo'd "adrr=0.0.0.0" that
-// parsed silently would hand the operator a loopback-only resolver they
-// believe is serving the LAN. Everything else (TLS interception, route
-// timeouts, self-loopback) stays JSON-only: those are set once by hand, not
-// from a .conf one-liner.
+// ParseResolverSpec parses "<kind>:<port>[;key=value]...". Unknown keys are errors, so a
+// typo cannot silently leave a resolver on loopback.
 func ParseResolverSpec(spec string) (ResolverConfig, error) {
 	var out ResolverConfig
 	parts := strings.Split(strings.TrimSpace(spec), ";")
@@ -493,9 +391,8 @@ func FormatResolverSpecs(rs []ResolverConfig) string {
 	return strings.Join(specs, ",")
 }
 
-// ParseResolverSpecs parses a comma-separated list of specs — the shape
-// cmdutil.SkyenvArray hands back for RESOLVERS=('…' '…') — assigning each
-// unnamed entry a stable default name.
+// ParseResolverSpecs parses a comma-separated list of specs, as cmdutil.SkyenvArray gives
+// them, naming unnamed entries.
 func ParseResolverSpecs(csv string) ([]ResolverConfig, error) {
 	var out []ResolverConfig
 	for spec := range strings.SplitSeq(csv, ",") {
@@ -508,10 +405,8 @@ func ParseResolverSpecs(csv string) ([]ResolverConfig, error) {
 		}
 		out = append(out, r)
 	}
-	// Deterministic order regardless of how the shell array was written, so a
-	// regen of the same skywire.conf produces a byte-identical config. Sort
-	// BEFORE naming, or the generated r0/r1 names would not match the order
-	// they end up in and would shuffle between regens.
+	// Sort before naming, so a regen gives a byte-identical config and r0/r1 names do not
+	// shuffle.
 	slices.SortStableFunc(out, func(a, b ResolverConfig) int {
 		return cmp.Compare(a.ProxyPort, b.ProxyPort)
 	})

@@ -1,8 +1,6 @@
 // Package visor pkg/visor/pty_whitelist.go c3-vis-core
-//
-// Live editing of pty.whitelist for `skywire cli pty whitelist` and the
-// ui2 visor page. Edits go through SetConfigFields, so they reach the
-// running pty host at once and are written to the config and skywire.conf.
+// Live editing of pty.whitelist, applied to the running pty host and saved to config and
+// skywire.conf.
 package visor
 
 import (

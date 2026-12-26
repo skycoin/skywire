@@ -1,7 +1,4 @@
-// Package rpcgrpc — pkg/visor/rpcgrpc/server_helpers_test.go: unit tests
-// for the pure server-side helpers that don't need a gRPC stream or a
-// VisorAPI mock: the calcMemStore route-finder adapter, the logrus →
-// AppLogEntry converter, and the ping-tree candidate/level helpers.
+// Unit tests for server helpers that need no gRPC stream or VisorAPI mock.
 package rpcgrpc
 
 import (
@@ -18,10 +15,8 @@ import (
 	tptypes "github.com/skycoin/skywire/pkg/transport/types"
 )
 
-// TestCalcMemStore pins the in-process route-finder store used by
-// StreamCalcRoutes. Only GetTransportsByEdge[NoLatency] carry logic;
-// the remaining store.Store methods are stubs that must stay no-op so
-// graph construction never accidentally mutates anything.
+// TestCalcMemStore pins the route-finder store. Only GetTransportsByEdge[NoLatency] do work,
+// and the stubs must stay no-ops.
 func TestCalcMemStore(t *testing.T) {
 	pkA, _ := cipher.GenerateKeyPair()
 	pkB, _ := cipher.GenerateKeyPair()
@@ -72,9 +67,7 @@ func TestCalcMemStore(t *testing.T) {
 	})
 
 	t.Run("stub methods are inert", func(t *testing.T) {
-		// Exercise every stub once. They must not panic and must return
-		// the documented zero/no-op values. This keeps the store honest
-		// if the store.Store interface grows a method with real intent.
+		// Every stub must return zero values without panicking.
 		id := uuid.New()
 		if err := store.RegisterTransport(ctx, pkA, nil); err != nil {
 			t.Errorf("RegisterTransport: %v", err)
@@ -152,9 +145,7 @@ func TestCalcMemStore(t *testing.T) {
 	})
 }
 
-// TestToAppLogEntry pins the logging.Entry → wire AppLogEntry mapping:
-// the _module field is hoisted to Module, every other field is
-// stringified into Fields, and the level/message/timestamp carry over.
+// TestToAppLogEntry pins the mapping, with _module as Module and other fields as strings.
 func TestToAppLogEntry(t *testing.T) {
 	now := time.Now()
 	e := &logging.Entry{
@@ -192,9 +183,7 @@ func TestToAppLogEntry(t *testing.T) {
 	}
 }
 
-// TestToAppLogEntryNonStringModule pins the guard: a _module whose value
-// is not a string must NOT be hoisted — it falls through to Fields like
-// any other key (the type assertion fails, no Module set).
+// TestToAppLogEntryNonStringModule checks that a non-string _module stays in Fields.
 func TestToAppLogEntryNonStringModule(t *testing.T) {
 	e := &logging.Entry{
 		Time:    time.Now(),

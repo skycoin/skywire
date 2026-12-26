@@ -7,9 +7,8 @@ import (
 	"strings"
 )
 
-// pageTarget is the address the terminal page's pty connects to: this page,
-// relative, with its query (commands=, scheme=) kept. It is always "./" and one
-// path segment, so a crafted link cannot point the page at another server.
+// pageTarget is the pty address, always "./" plus one path segment with the query, so a
+// crafted link cannot point the page at another server.
 func pageTarget(r *http.Request) string {
 	t := "./"
 	if !strings.HasSuffix(r.URL.Path, "/") {

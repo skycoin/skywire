@@ -17,38 +17,16 @@ const selfProbeInterval = 60 * time.Second
 // selfProbeTimeout bounds each individual probe attempt.
 const selfProbeTimeout = 10 * time.Second
 
-// selfProbeRecoveryThreshold is the number of consecutive failed probes
-// to the same port that will trigger a DMSG-session force-reconnect.
-// Kept >1 so a single transient network hiccup doesn't churn sessions.
+// selfProbeRecoveryThreshold is the consecutive failed probes before a dmsg reconnect,
+// above 1 so one hiccup does not churn sessions.
 const selfProbeRecoveryThreshold = 2
 
-// selfProbeRecoveryCooldown is the minimum wait between two recovery
-// reconnects. Prevents thrashing when the root cause is on the server
-// side and reconnecting won't help — we only try once per cooldown.
+// selfProbeRecoveryCooldown is the minimum wait between recovery reconnects, to stop
+// thrashing when the fault is on the server.
 const selfProbeRecoveryCooldown = 5 * time.Minute
 
-// initSelfProbe starts a background loop that verifies the visor's own dmsg
-// listeners are reachable end-to-end, but only when nothing else already proves
-// it. Each probe dials the visor's own PK through the dmsg server — exercising
-// the full path that remote clients use:
-//
-//	visor → session → server → forward back to visor → listener → accept
-//
-// An accepted inbound stream from any real peer traverses that same path, so the
-// loop consults dmsgC.InboundSince first and skips the probe entirely whenever a
-// remote has reached us since the previous tick. A visor with live traffic — any
-// hypervisor with transports, which is the common case — therefore never dials
-// itself at all. The probe remains for the situation it was written for: a visor
-// nobody is contacting, where silence and unreachability look identical from the
-// inside and only an active dial can tell them apart.
-//
-// If a probe fails persistently (selfProbeRecoveryThreshold consecutive
-// misses), the loop calls dmsgC.ForceReconnect() to tear down and re-dial
-// all sessions. This is the recovery action that closes the loop —
-// previously the probe only logged, leaving broken visors advertising
-// themselves as reachable until manual intervention. The visor's
-// delegated_servers list in discovery is refreshed automatically as the
-// reconnect loop re-establishes sessions.
+// initSelfProbe dials the visor's own PK when no remote has reached it lately, and after
+// repeated failures calls ForceReconnect on all sessions.
 func initSelfProbe(ctx context.Context, v *Visor, log *logging.Logger) error {
 	dmsgC := v.dmsgC
 	if dmsgC == nil {
@@ -93,13 +71,7 @@ func selfProbeLoop(ctx context.Context, v *Visor, dmsgC *dmsg.Client, log *loggi
 			return
 		case <-ticker.C:
 			now := time.Now()
-			// Skip the probe when a real remote has reached us since the last tick.
-			// An accepted inbound stream traverses the same path the probe tests —
-			// server forwards to our session, listener accepts — so it is strictly
-			// better evidence than dialing ourselves, and it costs nothing. A busy
-			// visor therefore never probes; the probe survives for the case it was
-			// written for, a visor nobody is reaching, where observation tells us
-			// nothing and we genuinely cannot distinguish quiet from broken.
+			// A real inbound stream since the last tick proves the same path, so skip the probe.
 			if dmsgC.InboundSince(lastTick) {
 				lastTick = now
 				for port := range state.consecutiveFails {
@@ -107,9 +79,7 @@ func selfProbeLoop(ctx context.Context, v *Visor, dmsgC *dmsg.Client, log *loggi
 				}
 				continue
 			}
-			// Whether anything is riding the sessions recovery would
-			// close, read for the window the probe covers — before the
-			// probe runs, so its own dial cannot be what satisfies it.
+			// Read relay activity before probing, so the probe's own dial does not count.
 			relaying := dmsgC.RelayedSince(lastTick)
 			lastTick = now
 			probeResults := runSelfProbes(ctx, v, dmsgC, log)
@@ -118,26 +88,14 @@ func selfProbeLoop(ctx context.Context, v *Visor, dmsgC *dmsg.Client, log *loggi
 	}
 }
 
-// probeReconnector is the subset of dmsg.Client that handleProbeResults
-// uses. Abstracted so the test file can supply a fake without building
-// a real dmsg client.
+// probeReconnector is the part of dmsg.Client that handleProbeResults uses, so tests can
+// fake it.
 type probeReconnector interface {
 	ForceReconnect() int
 }
 
-// handleProbeResults updates consecutive-failure counters and triggers
-// a force-reconnect when the threshold is crossed (subject to cooldown).
-// The now parameter is injected so tests can control cooldown timing
-// deterministically.
-//
-// relaying is whether any dmsg session has carried bytes since the last tick,
-// and it VETOES the recovery. Recovery here is ForceReconnect, which closes
-// every session this visor has — so it does not just re-dial, it hangs up
-// whatever was riding them, a voice call included. Data moving is not proof
-// the listeners are reachable, which is what the probe asks, but it is proof
-// that the cure would cost more than the disease: a visor nobody can reach is
-// worth re-dialing for, a visor mid-call is not. The failure keeps counting,
-// so the moment the traffic stops the next tick recovers.
+// handleProbeResults counts failures and reconnects past the threshold, unless relaying,
+// since ForceReconnect would cut live traffic such as a call. now is for tests.
 func handleProbeResults(reconn probeReconnector, state *probeState, results map[uint16]bool, now time.Time, relaying bool, log *logging.Logger) {
 	anyFailed := false
 	shouldRecover := false
@@ -191,10 +149,8 @@ func runSelfProbes(ctx context.Context, _ *Visor, dmsgC *dmsg.Client, _ *logging
 	results := make(map[uint16]bool)
 	myPK := dmsgC.LocalPK()
 
-	// Probe port 136 (route-setup await port) — raw DialStream + Close.
-	// The visor's router.serveSetup accepts the stream, checks
-	// SetupIsTrusted (our own PK won't be in the setup-nodes list),
-	// closes for untrusted — but the dial success confirms reachability.
+	// The router closes this untrusted dial on port 136, but its success proves
+	// reachability.
 	results[skyenv.DmsgAwaitSetupPort] = probeRawDial(ctx, dmsgC, myPK, skyenv.DmsgAwaitSetupPort)
 
 	return results

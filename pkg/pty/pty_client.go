@@ -71,9 +71,8 @@ func (sc *PtyClient) Close() error {
 	return sc.rpcC.Close()
 }
 
-// Detach closes the connection without stopping the pty. A persistent session
-// keeps its shell for a later Attach, until the host reaps it; a classic one
-// ends with its connection either way.
+// Detach closes the connection without stopping the pty. A persistent session keeps its
+// shell for Attach until the host reaps it.
 func (sc *PtyClient) Detach() error {
 	if closed := sc.close(); !closed {
 		return nil
@@ -145,11 +144,8 @@ func (sc *PtyClient) Start(name string, env []string, arg ...string) error {
 	}, &empty)
 }
 
-// StartSession starts the pty like StartWithSize but returns a persistent-session
-// id the caller can stash and later Attach to after a reconnect. Only
-// persistence-aware hosts expose it; on an older host the RPC returns a "method
-// not found" error (see isRPCMethodNotFound) and the caller should fall back to
-// StartWithSize, giving up reconnect support against that host.
+// StartSession is StartWithSize that returns a session id for Attach. Older hosts return
+// "method not found", and the caller should then use StartWithSize.
 func (sc *PtyClient) StartSession(name string, arg []string, size *WinSize, env []string) (string, error) {
 	var sid string
 	if err := sc.call("StartSession", &CommandReq{Name: name, Arg: arg, Size: size, Env: env}, &sid); err != nil {
@@ -158,20 +154,14 @@ func (sc *PtyClient) StartSession(name string, arg []string, size *WinSize, env 
 	return sid, nil
 }
 
-// Attach rebinds to an existing persistent session by id (from a prior
-// StartSession), replaying output produced while the client was disconnected.
-// Returns an error if the session was reaped or is owned by another key, in
-// which case the caller should start a fresh session.
+// Attach rebinds to a persistent session and replays missed output. It errors if the session
+// was reaped or belongs to another key.
 func (sc *PtyClient) Attach(sid string) error {
 	return processRPCError(sc.call("Attach", &sid, &empty))
 }
 
-// Exec runs a one-shot command on the remote host without a PTY.
-// Same trust model as Start; see exec_gateway.go for the cap +
-// timeout semantics. Returns the captured stdout/stderr/exit-code
-// in the response; a non-nil error here means the RPC itself
-// failed, NOT that the remote command exited non-zero (check
-// resp.ExitCode and resp.TimedOut for that).
+// Exec runs a one-shot command without a PTY. An error means the RPC failed, so check
+// resp.ExitCode and resp.TimedOut for the command.
 func (sc *PtyClient) Exec(req *CommandExecReq) (*CommandExecResult, error) {
 	var resp CommandExecResult
 	if err := sc.call("Exec", req, &resp); err != nil {
@@ -196,10 +186,8 @@ func (sc *PtyClient) SetPtySize(size *WinSize) error {
 	return sc.call("SetPtySize", size, &empty)
 }
 
-// Ping issues a no-op RPC round-trip. The interactive web terminal calls
-// it periodically as a keepalive: the response read refreshes the dmsg
-// stream's idle read deadline, so a terminal left idle isn't dropped
-// after StreamIdleTimeout (2m). The dmsg analog of SSH ServerAliveInterval.
+// Ping is a keepalive whose response read refreshes the dmsg idle read deadline, so an idle
+// terminal is not dropped after StreamIdleTimeout (2m).
 func (sc *PtyClient) Ping() error {
 	return sc.call("Ping", &empty, &empty)
 }

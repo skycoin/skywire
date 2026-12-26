@@ -1,8 +1,4 @@
-// Package logserver pkg/visor/logserver/survey_tier_test.go
-//
-// The survey tier reads the node survey and nothing else: logs,
-// pprof and heap dumps are not survey data (security review of
-// mobile 0.0.16, finding 6).
+// The survey tier reads the node survey only, never logs, pprof or heap dumps.
 package logserver
 
 import (

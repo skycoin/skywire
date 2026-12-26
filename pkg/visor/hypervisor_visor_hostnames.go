@@ -10,9 +10,8 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
-// HVVisorHostnames lists the hostnames of the visors attached to this
-// hypervisor, offline ones included and this visor left out. It answers from
-// the summary cache and asks only the visors that are not in it yet.
+// HVVisorHostnames lists attached visors' hostnames, offline ones included and this visor
+// excluded. It asks only visors missing from the summary cache.
 func (v *Visor) HVVisorHostnames() ([]visorapi.VisorHostname, error) {
 	if v.hvInstance == nil || !v.hvInstance.Enabled() {
 		return nil, fmt.Errorf("hypervisor not enabled")

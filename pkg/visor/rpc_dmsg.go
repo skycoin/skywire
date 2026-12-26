@@ -94,9 +94,8 @@ func (r *RPC) SkynetHTTP(req *visorapi.SkynetHTTPRequest, out *visorapi.SkynetHT
 	return nil
 }
 
-// VisorSCP runs a dmsgscp transfer to the peer using the visor's
-// own dmsg.Client / appnet so the caller can pick either transport
-// without an appnet shim on its side. See api_visor_scp.go.
+// VisorSCP runs a dmsgscp transfer with the visor's own clients, over either transport
+// (api_visor_scp.go).
 func (r *RPC) VisorSCP(req *visorapi.VisorSCPRequest, out *bool) (err error) {
 	defer rpcutil.LogCall(r.log, "VisorSCP", req)(out, &err)
 	if err := r.visor.VisorSCP(*req); err != nil {
@@ -138,9 +137,8 @@ func (r *RPC) VisorSCPTree(req *visorapi.VisorSCPTreeRequest, out *visorapi.Viso
 	return nil
 }
 
-// VisorCat opens or accepts a peer stream over the chosen transport
-// and bridges it to a 127.0.0.1 loopback the CLI dials to splice
-// stdio. See api_visor_cat.go.
+// VisorCat opens or accepts a peer stream and bridges it to a 127.0.0.1 loopback that the
+// CLI dials (api_visor_cat.go).
 func (r *RPC) VisorCat(req *visorapi.VisorCatRequest, out *visorapi.VisorCatResponse) (err error) {
 	defer rpcutil.LogCall(r.log, "VisorCat", req)(out, &err)
 	resp, err := r.visor.VisorCat(*req)
@@ -162,9 +160,7 @@ func (r *RPC) DmsgConnectAll(_ *struct{}, out *visorapi.DmsgConnectAllResult) (e
 	return nil
 }
 
-// SetDmsgSessionsCount updates the persisted sessions_count in the visor
-// config and triggers a one-shot connect-all so the running dmsg client
-// reaches the new target immediately.
+// SetDmsgSessionsCount saves sessions_count and runs one connect-all so it applies at once.
 func (r *RPC) SetDmsgSessionsCount(count *int, out *visorapi.DmsgConnectAllResult) (err error) {
 	defer rpcutil.LogCall(r.log, "SetDmsgSessionsCount", count)(out, &err)
 	resp, err := r.visor.SetDmsgSessionsCount(*count)

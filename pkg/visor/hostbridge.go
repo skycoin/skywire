@@ -58,9 +58,8 @@ func (v *Visor) hostBridgeLog() *logging.Logger {
 	return v.MasterLogger().PackageLogger("hostbridge")
 }
 
-// HostBridgeConnect connects to the bridge at url, replacing any session,
-// and keeps redialing it until HostBridgeDisconnect. The URL is saved in the
-// config, so the visor reconnects at boot.
+// HostBridgeConnect connects to the bridge at url, replacing any session, and redials
+// until HostBridgeDisconnect. The URL is saved, so it reconnects at boot.
 func (v *Visor) HostBridgeConnect(url string) error {
 	hb := &v.hostBridge
 	hb.mu.Lock()
@@ -287,9 +286,8 @@ func (v *Visor) HostBridgeStatus() (visorapi.HostBridgeStatus, error) {
 	return st, nil
 }
 
-// hostBridgeForward listens on host on the bridge's host and passes each
-// connection to local, an address the visor can dial. The forward is kept
-// across reconnects.
+// hostBridgeForward listens on host on the bridge's host and forwards each connection to
+// local. The forward is kept across reconnects.
 func (v *Visor) hostBridgeForward(host, local string) (visorapi.HostBridgeForward, error) {
 	hb := &v.hostBridge
 	hb.mu.Lock()
@@ -363,9 +361,8 @@ func (v *Visor) HostBridgeDisconnect() error {
 	return err
 }
 
-// HostBridgeForward listens on host on the bridge's host and passes each
-// connection to local, an address the visor can dial. The forward is kept
-// across reconnects and saved in the config.
+// HostBridgeForward listens on host on the bridge's host and forwards each connection to
+// local. The forward is kept across reconnects and saved in the config.
 func (v *Visor) HostBridgeForward(host, local string) (visorapi.HostBridgeForward, error) {
 	host, local = loopbackDefault(host), loopbackDefault(local)
 	f, err := v.hostBridgeForward(host, local)
@@ -385,9 +382,8 @@ func (v *Visor) HostBridgeUnforward(host string) error {
 	return err
 }
 
-// hostBridgeAttached lends the new session's sockets to the transports. On
-// the first session of a browser visor it starts stcpr and sudph, which a
-// browser cannot run on its own.
+// hostBridgeAttached lends the session's sockets to the transports. On a browser visor's
+// first session it starts stcpr and sudph.
 func (v *Visor) hostBridgeAttached(c *hostbridge.Client) {
 	hb := &v.hostBridge
 	hb.sockets.attach(c)
@@ -406,9 +402,8 @@ func (v *Visor) hostBridgeAttached(c *hostbridge.Client) {
 	v.tpM.InitClient(v.ctx, types.SUDPH, v.conf.Transport.SudphPort)
 }
 
-// loopbackDefault puts an address with no host, ":1080" or "1080", on the
-// loopback. A forward reaches every interface only when asked to, unlike
-// docker -p, whose default publishes past the host's firewall.
+// loopbackDefault puts an address with no host on the loopback, so a forward is not
+// published on every interface unless asked, unlike docker -p.
 func loopbackDefault(addr string) string {
 	if !strings.Contains(addr, ":") {
 		addr = ":" + addr

@@ -1,8 +1,7 @@
 //go:build !mobile
 
 // Package visor pkg/visor/hypervisor_handlers_angular.go c3-vis-core
-// The Angular UI's old address. Bookmarks and the systray of older builds
-// open /angular/#/<route>, which this forwards to the same ui2 page.
+// Forwards the old /angular/#/<route> address to the same ui2 page.
 // Remove after the v1.3.118 release.
 package visor
 

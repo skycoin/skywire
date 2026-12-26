@@ -1,14 +1,6 @@
 // Package visor pkg/visor/api_visor_scp.go c3-vis-core
-//
-// VisorSCP performs a dmsgscp-protocol file transfer from inside
-// the visor process. The visor has both transports plumbed
-// (dmsg.Client + appnet SkywireNetworker), where a standalone CLI
-// has only the dmsg path. Routing the SCP through the visor lets
-// callers pick either transport without bolting an appnet shim
-// onto the CLI.
-//
-// Lives in its own file so the dmsgscp / appnet imports stay
-// scoped to one compilation unit.
+// VisorSCP runs dmsgscp transfers inside the visor, which can use dmsg or skynet, unlike the
+// standalone CLI.
 package visor
 
 import (
@@ -29,29 +21,13 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
-// visorSCPDefaultTimeout bounds the whole transfer (dial + scp
-// protocol + payload) when the caller doesn't supply one. Five
-// minutes is comfortable for a few-hundred-MB binary over a
-// well-routed transport without being so generous that a wedged
-// stream sits forever.
+// visorSCPDefaultTimeout bounds the whole transfer when the caller gives none.
 const visorSCPDefaultTimeout = 5 * time.Minute
 
 var errVisorSCPCanceled = errors.New("VisorSCP: transfer canceled")
 
-// VisorSCP runs a dmsgscp transfer to req.RemotePK:req.Port over
-// req.Transport ("dmsg" or "skynet"), uploading or downloading per
-// req.Direction. The local-filesystem path req.LocalPath is read
-// or written by THIS visor process — operators running the CLI
-// against a different visor see that visor's filesystem, not the
-// caller's.
-//
-// Error categories:
-//   - Validation: bad PK / direction / transport / empty paths →
-//     wrapped errors with stable prefixes the CLI can surface.
-//   - Dial: dmsg session not ready, or skynet networker not yet
-//     registered when initRouter raced this call.
-//   - Protocol: the dmsgscp.Client surface returns the same
-//     fmt.Errorf-wrapped sentinels the standalone client does.
+// VisorSCP uploads or downloads over "dmsg" or "skynet". req.LocalPath is on this visor's
+// filesystem, not the caller's.
 func (v *Visor) VisorSCP(req visorapi.VisorSCPRequest) error {
 	if req.LocalPath == "" {
 		return errors.New("VisorSCP: local_path required")
@@ -267,9 +243,7 @@ func scpTransferRun(ctx context.Context, t *scpTransfer, conn net.Conn, req viso
 	return err
 }
 
-// dialSCPDmsg opens a dmsg.Stream to (rPK:port). Reuses the visor's
-// existing dmsg.Client (v.dmsgC) so we share sessions with every
-// other dmsg consumer instead of paying a fresh handshake.
+// dialSCPDmsg dials over the visor's own dmsg client to share its sessions.
 func (v *Visor) dialSCPDmsg(ctx context.Context, rPK cipher.PubKey, port uint16) (net.Conn, error) {
 	if err := v.mustWaitDmsgReady(); err != nil {
 		return nil, err
@@ -277,29 +251,14 @@ func (v *Visor) dialSCPDmsg(ctx context.Context, rPK cipher.PubKey, port uint16)
 	return v.dmsgC.DialStream(ctx, dmsg.Addr{PK: rPK, Port: port})
 }
 
-// dialSCPSkynet opens a route-group stream to (rPK:port) via the
-// SkywireNetworker. Goes straight to addr.Port (no
-// SkyForwardingServerPort handshake) because the peer's dmsgscp
-// host binds its appnet listener directly on its visor port via
-// goServeSkynetMirror in init_dmsg.go.
-//
-// The dial blocks until either the route group is established or
-// the caller's deadline fires. Errors propagate verbatim from the
-// router — the wrapping VisorSCP call layers in "skynet PK:port"
-// context for the CLI to surface.
+// dialSCPSkynet dials the port directly, without the SkyForwardingServerPort handshake,
+// since the peer binds it via goServeSkynetMirror.
 func (v *Visor) dialSCPSkynet(ctx context.Context, rPK cipher.PubKey, port uint16) (net.Conn, error) {
 	if _, err := appnet.ResolveNetworker(appnet.TypeSkynet); err != nil {
 		return nil, fmt.Errorf("skynet networker not registered: %w", err)
 	}
-	// Best-effort: ensure a direct (LAN, stcpr or sudph) transport to the peer
-	// exists so skynet has a real route to dial over instead of
-	// blocking to the caller's deadline. This mirrors the pty skynet
-	// dialer (skywireDialer.DialStream), which is what makes `cli pty
-	// exec --scheme skynet` stable; without it the appnet dial below
-	// has no route and stalls. The error is intentionally swallowed —
-	// exactly as the pty path does — so the dial still runs and
-	// surfaces its own "no route" error if the peer is genuinely
-	// unreachable (or is a non-visor host that can't peer a transport).
+	// First ensure a direct transport, or the skynet dial stalls with no route. Errors are
+	// ignored so the dial reports its own.
 	_ = v.ensureDirectTransport(ctx, rPK) //nolint:errcheck // best-effort; the dial below handles a genuine miss
 	return appnet.DialContext(ctx, appnet.Addr{
 		Net:    appnet.TypeSkynet,

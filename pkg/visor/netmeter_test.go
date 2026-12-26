@@ -114,8 +114,8 @@ func TestMeteredModesPullTheirLevers(t *testing.T) {
 	require.Error(t, v.NetworkSet(visorapi.NetworkSettings{Metered: new("maybe")}))
 }
 
-// The operator's override beats an app's report, which beats the rule, and
-// "auto" hands control back.
+// The operator's override beats an app's report, which beats the rule. "auto" hands control
+// back.
 //
 //go:fix inline
 func TestMeteredSignalPrecedence(t *testing.T) {
@@ -245,9 +245,7 @@ func TestPostNetworkEndpoint(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, post(`not json`).Code)
 }
 
-// Over the RPC client a false metered flag arrives as false. gob drops a
-// pointer to false, so without care it arrived as "unknown" and a phone back
-// on Wi-Fi stayed lean.
+// A false metered flag must survive RPC, but gob drops a pointer to false.
 func TestNetworkEventOverRPC(t *testing.T) {
 	fastNetMove(t)
 	v, _ := meterVisor(t)

@@ -1,9 +1,6 @@
 // Package visor pkg/visor/autoconnect_dmsgsrv.go c3-vis-core
-//
-// A visor keeps one automatic transport to each dmsg server it holds a
-// session with, when that server is also a visor in the address resolver.
-// This runs whether public autoconnect is on or not, so a visor with it off
-// (the Android app) still has as many skynet transports as dmsg sessions.
+// Keeps one automatic transport to each dmsg server that is also a visor, even with public
+// autoconnect off.
 package visor
 
 import (
@@ -37,10 +34,8 @@ type dmsgServerDial struct {
 	types []tptypes.Type
 }
 
-// planDmsgServerDials picks the dmsg servers that have no transport yet and
-// orders the locally dialable types for each by reach verdict, then
-// preference. A nil reach (feed not synced) leaves every server untested; a
-// synced feed without the server means it is not a visor, so it is skipped.
+// planDmsgServerDials picks servers without a transport, ordering types by reach. A nil
+// reach is untested, and a server absent from it is skipped.
 func planDmsgServerDials(self cipher.PubKey, servers []cipher.PubKey, reached map[cipher.PubKey]bool,
 	reach map[cipher.PubKey]*arfeed.Reach, local []tptypes.Type, selfNAT string, now time.Time) []dmsgServerDial {
 	var out []dmsgServerDial

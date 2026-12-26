@@ -63,10 +63,8 @@ func isOfficial(name string) bool {
 	return false
 }
 
-// AppRemovable reports whether the list offers to remove the entry. The CLI
-// removes any entry, but an app the visor ships (pty, skydns, vpn-router and
-// the rest of the launcher catalog) is the visor's own, so only numbered
-// instances such as skynet-client-1022 and apps the operator added get it.
+// AppRemovable reports whether the list offers to remove the entry. Catalog apps belong to
+// the visor, so only numbered instances and apps the operator added qualify.
 func AppRemovable(name string) bool {
 	if slices.Contains(officialApps, name) {
 		return false
@@ -201,9 +199,8 @@ func (a Apps) Filter(f AppFilter) Apps {
 	return a
 }
 
-// AppLink is the address of an app's own web UI, as getLink in
-// node-apps-list.component.ts, or empty for an app without one. nodeIP is
-// the visor's address, used for an app that binds all interfaces.
+// AppLink is the address of an app's web UI, or empty. nodeIP is the visor's address, used
+// for apps that bind all interfaces. Mirrors getLink in node-apps-list.component.ts.
 func AppLink(pk, nodeIP string, s *appserver.AppState) string {
 	up := s.Status == appserver.AppStatusRunning || s.Status == appserver.AppStatusStarting
 	switch {
@@ -236,10 +233,8 @@ func AppLink(pk, nodeIP string, s *appserver.AppState) string {
 	return ""
 }
 
-// appLinkAgentServer is the web UI of a running agent-server app, the
-// in-process app of cmd/cx/commands, with its GUI token, which the app
-// publishes as its OTP. The UI listens on -listen, 127.0.0.1:18090 unless
-// the args say otherwise, so the link works from the visor's own host.
+// appLinkAgentServer is the agent-server app's web UI link with its OTP token. It listens on
+// -listen (default 127.0.0.1:18090), so the link works only from the visor's host.
 func appLinkAgentServer(s *appserver.AppState) string {
 	if s.OTP == "" || s.Status != appserver.AppStatusRunning {
 		return ""

@@ -37,9 +37,8 @@ func skipAppFlag(name string) bool {
 	return name == "help" || name == "version" || name == "port"
 }
 
-// AppFlags describes the flags the named app accepts and the values its
-// launcher args give them. In-process apps report the flag set they
-// registered; any other app's flags are read from its cached --help output.
+// AppFlags describes an app's flags and their values from launcher args. In-process apps
+// report their flag set, others are parsed from cached --help.
 func (v *Visor) AppFlags(appName string) (visorapi.AppFlags, error) {
 	if v.appL == nil {
 		return visorapi.AppFlags{}, ErrAppLauncherNotAvailable

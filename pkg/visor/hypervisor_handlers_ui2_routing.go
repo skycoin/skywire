@@ -133,9 +133,8 @@ func (hv *Hypervisor) ui2RouteGroups() http.HandlerFunc {
 	})
 }
 
-// ui2RouteUsers builds the route users status.skywire shows from the visor
-// API, so a remote visor's routing tab draws the same trees as its own
-// status page. Transport type and RTT come from the visor's transport list.
+// ui2RouteUsers builds the route users from the visor API, so a remote visor's routing
+// tab matches its own status page.
 func ui2RouteUsers(ctx *httpCtx, self cipher.PubKey) ([]proxystatus.Consumer, error) {
 	snap, err := ctx.API.StateSnapshotProjected([]string{"mux_route_groups"})
 	if err != nil {

@@ -1,19 +1,6 @@
 // Package visor pkg/visor/autoconnect_sites.go c3-vis-core
-//
-// Autoconnect's site limit. About 300 public IPs carry the network's ~900
-// visors, and many sites run five to eight of them behind one home router.
-// Dialing every reachable peer gave two such sites up to 64 transports
-// between them, all through the same two uplinks and NATs: no extra path
-// diversity, and thousands of UDP mappings for the router to keep alive.
-//
-// A site is the visors behind one public IP that share a LAN subnet, so
-// unrelated visors behind one carrier-grade NAT stay apart. For a limited
-// transport type, autoconnect keeps k links between two sites: of all the
-// member pairs, the k with the lowest hash of the two keys. Both ends work
-// that out from the same address-resolver data, so they agree on who dials
-// whom without talking, and the links spread over each site's members.
-// Siblings in one site are not limited; they reach the rest of the network
-// through each other over the LAN.
+// Limits autoconnect to k links between two sites (one public IP and LAN subnet). The k
+// lowest key-pair hashes let both ends agree.
 package visor
 
 import (
@@ -159,10 +146,8 @@ func pairScore(a, b cipher.PubKey) uint64 {
 	return h.Sum64()
 }
 
-// siteAllows reports whether self may dial a transport of type t to remote
-// under a limit of k links between their two sites. eligible says which
-// members can take a transport of t at all, so links are not spent on pairs
-// that cannot form one; nil counts every member.
+// siteAllows reports whether self may dial remote over t under k links per site pair.
+// eligible limits which members count, nil meaning all.
 func (sm siteMap) siteAllows(self, remote cipher.PubKey, k int, eligible func(cipher.PubKey) bool) bool {
 	if k <= 0 {
 		return true
@@ -204,10 +189,8 @@ func pairKey(a, b cipher.PubKey) string {
 	return string(a[:]) + string(b[:])
 }
 
-// filterBySite drops the targets the site limit keeps self from dialing
-// over t this cycle, and returns them as skipped: their site reaches them,
-// so they are not unreachable peers for a fallback type. It changes nothing
-// while the bindings feed is unsynced.
+// filterBySite drops targets the site limit forbids and returns them as skipped, not
+// unreachable. It does nothing until the feed syncs.
 func (a *autoconnector) filterBySite(v *Visor, t tptypes.Type, targets []cipher.PubKey, reach map[cipher.PubKey]*arfeed.Reach) (kept []cipher.PubKey, skipped map[cipher.PubKey]bool) {
 	ac := v.conf.AutoconnectSettings()
 	k := ac.Links()

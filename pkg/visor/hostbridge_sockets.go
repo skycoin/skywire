@@ -15,10 +15,8 @@ import (
 	"github.com/skycoin/skywire/pkg/vpn"
 )
 
-// hostBridgeSockets gives the transport carriers sockets on the host bridge's
-// host (network.Sockets). Its listeners and packet conns outlive a session:
-// each reconnect rebinds them at the same host address, so a carrier and its
-// address resolver entry never see the bridge go away.
+// hostBridgeSockets gives transport carriers sockets on the bridge's host
+// (network.Sockets). Listeners outlive a session and are rebound at the same address.
 type hostBridgeSockets struct {
 	mu     sync.Mutex
 	client *hostbridge.Client
@@ -100,9 +98,8 @@ func (s *hostBridgeSockets) Listen(network, addr string) (net.Listener, error) {
 	return l, nil
 }
 
-// listenDeferred listens on the bridge's host whenever a session is up, so
-// an app can bind a host address before the bridge connects. Its Addr is the
-// one asked for until a bind reports the port.
+// listenDeferred listens whenever a session is up, so an app can bind before the bridge
+// connects. Addr is the requested one until a bind reports the port.
 func (s *hostBridgeSockets) listenDeferred(network, addr string) (net.Listener, error) {
 	asked, err := net.ResolveTCPAddr("tcp", addr)
 	if err != nil {
@@ -234,9 +231,8 @@ func (l *durableListener) pump(inner net.Listener) {
 	}
 }
 
-// keepBound binds l again whenever a session is up and l is not listening
-// on it, as when its port was still held at the last attempt. It logs only
-// when that changes.
+// keepBound binds l again whenever a session is up and l is not listening, for example
+// when the port was still held. It logs only on changes.
 func (l *durableListener) keepBound() {
 	t := time.NewTicker(time.Second)
 	defer t.Stop()
@@ -294,9 +290,8 @@ func (l *durableListener) Addr() net.Addr {
 	return l.bound
 }
 
-// durablePacketConn is a UDP socket on the bridge's host, bound again at the
-// same address on each reconnect. Datagrams sent while the bridge is away are
-// dropped, as a lossy network would.
+// durablePacketConn is a UDP socket on the bridge's host, rebound on each reconnect.
+// Datagrams sent while the bridge is away are dropped.
 type durablePacketConn struct {
 	s       *hostBridgeSockets
 	network string
@@ -454,9 +449,8 @@ func (p *durablePacketConn) SetWriteDeadline(t time.Time) error {
 	return nil
 }
 
-// rebindAddr keeps the host of the address asked for, usually empty for
-// every interface, with the port the first bind got. The bridge reports a
-// wildcard bind as [::], which a bridge without IPv6 sockets cannot bind.
+// rebindAddr keeps the requested host with the first bound port. The bridge reports a
+// wildcard as [::], which a bridge without IPv6 cannot bind.
 func rebindAddr(asked string, bound net.Addr) string {
 	host, _, err := net.SplitHostPort(asked)
 	if err != nil {

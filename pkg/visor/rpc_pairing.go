@@ -1,7 +1,6 @@
 // Package visor pkg/visor/rpc_pairing.go c3-vis-core
 //
-// RPC adapter for the chat-pair feed manager. Thin wrappers over the
-// Visor methods in pairing.go.
+// RPC adapter for the chat pair methods in pairing.go.
 package visor
 
 import (

@@ -20,9 +20,8 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
 
-// asyncSettingsFile keeps the dmsg-async settings changed at runtime in the
-// dmsg-async directory. They win over the config's dmsg_async section, so a
-// change survives a restart and, in a browser tab, a reload.
+// asyncSettingsFile holds runtime dmsg-async settings, which override the config and survive
+// restarts and tab reloads.
 const asyncSettingsFile = "settings.json"
 
 // asyncSettings is what asyncSettingsFile holds. A nil field is unset.

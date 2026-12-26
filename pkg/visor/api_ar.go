@@ -14,9 +14,8 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
-// CheckAREntry checks if a public key is registered in the address
-// resolver. Returns the transport types the visor is registered for
-// (e.g., ["stcpr", "sudph"]) without revealing its IP address.
+// CheckAREntry returns the transport types pk is registered for in the address resolver,
+// without its IP address.
 func (v *Visor) CheckAREntry(pk string) ([]string, error) {
 	if v.tpM == nil {
 		return nil, fmt.Errorf("transport manager not running")
@@ -48,30 +47,17 @@ func (v *Visor) CheckAREntry(pk string) ([]string, error) {
 	return types, nil
 }
 
-// arSelfTypes are the transport types whose AR registration this visor tracks
-// for itself. WT is here because a visor that serves WebTransport binds an
-// endpoint AND a certificate hash with AR (BindWT), and a browser has to pin
-// that hash to dial it — so "am I registered for WT, and under which cert?" is
-// a question an operator needs answered, and it was previously unanswerable
-// from the CLI.
+// arSelfTypes are the transport types tracked for this visor's own AR registration. WT binds
+// a certificate hash that browsers must pin.
 var arSelfTypes = []string{"stcpr", "sudph", "squicr", "wt"}
 
-// arSelfState caches the visor's own AR-side bind state, populated by a
-// refresh loop that calls Resolve(self) periodically.
-//
-// The cache lets ARSelfInfo() answer the CLI without a fresh AR HTTP
-// round-trip, and gives the DHT publisher a stable source for self-
-// publishing under salts addr:stcpr / addr:sudph (dual-publish: the
-// AR-side mirror also writes the same target signed by AR's PK; older
-// visors that don't self-publish are covered by the AR mirror).
+// arSelfState caches this visor's AR registration, so ARSelfInfo() needs no AR round trip
+// and the DHT publisher has a stable source.
 type arSelfState struct {
 	mu      sync.RWMutex
 	entries map[string]addrresolver.VisorData // key: "stcpr" | "sudph" | "wt"
-	// refreshedAt is when the last refresh completed; zero = never. The CLI
-	// path refreshes on demand when this is older than arSelfMaxAge, so the
-	// background loop can be slow (every visor on the network was asking the
-	// address resolver for its own key three times a minute — a third of the
-	// AR's request load, 2026-09-10).
+	// refreshedAt is when the last refresh completed, zero for never. Callers refresh when older
+	// than arSelfMaxAge.
 	refreshedAt time.Time
 	refreshMu   sync.Mutex // serializes refreshes (loop + on-demand)
 }
@@ -119,19 +105,14 @@ func (s *arSelfState) set(tpType string, d addrresolver.VisorData) {
 	s.entries[tpType] = d
 }
 
-// clear removes the cached AR self-registration for one transport
-// type. Currently unreferenced in-tree but kept on the type for
-// symmetry with set() and to give callers a way to invalidate a
-// stale entry on tear-down.
+// clear drops the cached registration for one transport type. It is currently unused.
 func (s *arSelfState) clear(tpType string) { //nolint:unused
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.entries, tpType)
 }
 
-// snapshot returns a copy of the AR self-registration map. Currently
-// unreferenced in-tree; intended for diagnostic dumps that walk all
-// configured transport types at once.
+// snapshot returns a copy of the registration map. It is currently unused.
 func (s *arSelfState) snapshot() map[string]addrresolver.VisorData { //nolint:unused
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -143,9 +124,7 @@ func (s *arSelfState) snapshot() map[string]addrresolver.VisorData { //nolint:un
 // ARSelfInfo returns the visor's own cached AR registration. Reads the
 // in-memory cache populated by the refresh loop — no HTTP round-trip.
 func (v *Visor) ARSelfInfo() (*visorapi.ARSelfRegistration, error) {
-	// Refresh on demand: the background loop is deliberately slow (see
-	// arSelfRefreshLoop), so a query answers from a cache no older than
-	// arSelfMaxAge, refreshing synchronously when it is.
+	// The background loop is slow, so refresh here when the cache is older than arSelfMaxAge.
 	if v.arSelf.age() > arSelfMaxAge {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		v.arSelfRefreshOnce(ctx, nil)
@@ -170,18 +149,11 @@ func (v *Visor) ARSelfInfo() (*visorapi.ARSelfRegistration, error) {
 	return out, nil
 }
 
-// arSelfRefreshLoop periodically reconciles the visor's local AR-self
-// cache with what the AR HTTP service reports for our own PK. AR's
-// own RedisMirror is the canonical replication channel; the visor
-// just needs the local cache so the CLI display and any callers
-// asking for our public addresses get a recent answer.
-//
-// The first refresh runs after a short warmup, then every refreshEvery.
+// arSelfRefreshLoop keeps the cached AR self-registration recent, first after a warmup and
+// then every refreshEvery.
 func (v *Visor) arSelfRefreshLoop(ctx context.Context, log *logging.Logger) {
-	// refreshEvery was 60 s: every visor on the network resolved its own key
-	// for three transport types each minute, only to keep a CLI display warm —
-	// a third of the address resolver's requests (2026-09-10). The display now
-	// refreshes on demand (ARSelfInfo), so the loop is a slow reconciler.
+	// refreshEvery is slow because frequent self-resolves by every visor load the address
+	// resolver, and ARSelfInfo refreshes on demand.
 	const (
 		warmup       = 15 * time.Second
 		refreshEvery = 15 * time.Minute
@@ -207,9 +179,7 @@ func (v *Visor) arSelfRefreshLoop(ctx context.Context, log *logging.Logger) {
 	}
 }
 
-// arSelfRefreshOnce resolves AR for both transport types and updates
-// the local cache. On Resolve failure we keep the previous cache
-// entry — a transient AR error shouldn't drop the CLI display.
+// arSelfRefreshOnce updates the cache from AR, keeping the old entry on a failed Resolve.
 func (v *Visor) arSelfRefreshOnce(ctx context.Context, _ *logging.Logger) {
 	if v.tpM == nil {
 		return
@@ -227,10 +197,7 @@ func (v *Visor) arSelfRefreshOnce(ctx context.Context, _ *logging.Logger) {
 		data, err := arClient.Resolve(rctx, tpType, v.conf.PK)
 		rcancel()
 		if err != nil {
-			// Treat "not found" as a transient absence rather than a hard
-			// reset: legitimate ARs will report ErrNoEntry for visors that
-			// haven't yet bound, and we'd rather hold the last-known value
-			// over a single failed poll than flicker the CLI display.
+			// Keep the last value on "not found", so one failed poll does not flicker the CLI display.
 			continue
 		}
 		v.arSelf.set(tpType, data)

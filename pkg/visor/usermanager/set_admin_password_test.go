@@ -8,9 +8,8 @@ import (
 	"github.com/google/uuid"
 )
 
-// memUserStore is a tiny in-memory UserStore for tests. User() returns a
-// copy (as BoltUserStore does via gob-decode), so mutating the returned
-// *User only persists via SetUser.
+// memUserStore is an in-memory UserStore for tests. User() returns a copy, as BoltUserStore
+// does, so changes persist only via SetUser.
 type memUserStore struct{ m map[string]User }
 
 func newMemUserStore() *memUserStore { return &memUserStore{m: make(map[string]User)} }
@@ -46,9 +45,8 @@ func newTestUserManager(store UserStore) *UserManager {
 	}
 }
 
-// TestSetAdminPassword_CreatesAdminWhenAbsent: a first-time set from the
-// CLI (--force) must create the "admin" account, so no UI create-account
-// round-trip is needed.
+// TestSetAdminPassword_CreatesAdminWhenAbsent checks that a first set from the CLI (--force)
+// creates the "admin" account.
 func TestSetAdminPassword_CreatesAdminWhenAbsent(t *testing.T) {
 	store := newMemUserStore()
 	um := newTestUserManager(store)

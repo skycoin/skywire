@@ -97,9 +97,8 @@ func ui2MailUnreadCount(t *testing.T, api *ui2MailboxAPI) int {
 	return st.Unread
 }
 
-// TestUI2MailReadAndUnread follows one message through a real mailbox: new
-// mail lists as unread, opening it marks it read, and "Mark as unread" undoes
-// that. The inbox tab's count follows each step.
+// TestUI2MailReadAndUnread follows one message through unread, read and unread again,
+// with the inbox count.
 func TestUI2MailReadAndUnread(t *testing.T) {
 	base, api, send := newUI2Mailbox(t)
 	send("first")

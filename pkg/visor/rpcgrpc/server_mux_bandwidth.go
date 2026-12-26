@@ -1,29 +1,6 @@
 // Package rpcgrpc pkg/visor/rpcgrpc/server_mux_bandwidth.go c3-vis-core
-// server-side implementation of the StreamMuxBandwidth gRPC RPC.
-//
-// Test the operator's hypothesis: bandwidth aggregated across N
-// parallel routes (with min_hops >= 2 forcing the routes through
-// intermediates) should exceed the bandwidth of the single direct
-// transport between the same two visors. This RPC drives N
-// concurrent pump goroutines, sums their throughput, and emits
-// periodic samples + a terminal Done event.
-//
-// Pump shape (per route, in its own goroutine):
-//  1. Dial (with MinHops constraint when set).
-//  2. Pump bytes via PingOnceWithEcho until ctx-cancel or
-//     cfg.Duration elapsed. Each call returns (sent, recvd, _, err).
-//  3. On goroutine exit, decrement activeRoutes.
-//
-// Sampler shape (one goroutine total):
-//   - On a sample_interval ticker, sum all routes' counters and emit
-//     a MuxBandwidthSample event.
-//
-// Optional probe shape (one goroutine when ProbeRtt is set):
-//   - On a probe_interval ticker, run a single PingOnce on the
-//     first established route. Emit a MuxRttProbe event per attempt.
-//
-// All goroutines share a bounded event channel; a single sender
-// drains it to stream.Send so events arrive in a serializable order.
+// StreamMuxBandwidth pumps N parallel routes to test whether their sum beats one direct
+// transport. Pump, sampler and probe goroutines share one event channel and one sender.
 package rpcgrpc
 
 import (
@@ -52,22 +29,12 @@ const (
 	defaultMuxBwProbeInterval  = 100 * time.Millisecond
 	defaultMuxBwSampleInterval = 1 * time.Second
 	muxBwEventChannelCapacity  = 256
-	// muxBwProbeTimeout caps a single RTT probe's round-trip so it cannot
-	// block the pump WaitGroup past the measurement window. Shrunk to the
-	// remaining ctx per-iteration in muxBwProbeLoop.
+	// muxBwProbeTimeout caps one RTT probe so it cannot hold the pump WaitGroup past the window.
 	muxBwProbeTimeout = 5 * time.Second
-	// defaultMuxBwMaxHops caps the route-finder BFS depth when
-	// pre-computing the N disjoint mux routes. Mirrors StreamCalcRoutes'
-	// zero-max-hops default so mux-bw's route planning matches what
-	// `route calc` would return for the same target.
+	// defaultMuxBwMaxHops caps the route BFS depth, matching StreamCalcRoutes' default.
 	defaultMuxBwMaxHops = 5
-	// muxBwWarmupDuration is how long to push traffic before measuring,
-	// when probing, so the idle baseline and load phases both run on a
-	// WARM route (routing rules settled at every hop, hop transports
-	// primed). Without it a freshly set-up route is "cold" — early packets
-	// dropped (rules not yet active) or slow (setup still completing) —
-	// which made the idle baseline measure cold-vs-warm instead of
-	// unloaded-vs-loaded (nonsensical negative queueing deltas at 2-3 hops).
+	// muxBwWarmupDuration warms routes before measuring, so the idle baseline is not cold routes
+	// with dropped or slow packets.
 	muxBwWarmupDuration = 5 * time.Second
 )
 
@@ -85,21 +52,13 @@ type muxBwCfg struct {
 	SampleInterval       time.Duration
 	LocalRoute           bool
 	IdleBaselineDuration time.Duration // 0 = no pre-pump idle probe phase
-	// RoutingPolicy is empty on the pure mux-bw baseline; when set it names the
-	// routing-policy engine driving the run (preset:<name> / @file.wasm /
-	// @file.star / inline Starlark) — see MuxBandwidthRequest.routing_policy.
+	// RoutingPolicy names the policy engine (preset:<name>, @file.wasm, @file.star or inline).
+	// Empty is the pure baseline.
 	RoutingPolicy string
-	// PolicyApp is the app name the policy engine sees in RoutingContext.App.
-	// Presets branch on it (latency-adaptive acts on vpn-client/skysocks-client/
-	// skynet-client; app-mux is per-app). Defaults to "skysocks-client" so the
-	// bandwidth-oriented presets are exercised out of the box.
+	// PolicyApp is the app name presets see in RoutingContext.App, defaulting to skysocks-client.
 	PolicyApp string
-	// CliOverrides carries the operator's ad-hoc `--override key=value` flags
-	// into the routing-policy engine's RoutingContext.CLIOverrides — the map the
-	// conditional presets read (geo-avoid=avoid_geo, trust-tiered=trusted_pks,
-	// time-of-day=business_hours). Nil/empty leaves every preset on its built-in
-	// defaults, so the baseline and the adaptive presets are byte-for-byte
-	// unchanged. See MuxBandwidthRequest.cli_overrides.
+	// CliOverrides carries --override key=value flags to the presets. Empty keeps their
+	// defaults.
 	CliOverrides map[string]string
 }
 
@@ -125,9 +84,7 @@ func normalizeMuxBwRequest(req *MuxBandwidthRequest) (muxBwCfg, error) {
 		c.PolicyApp = "skysocks-client"
 	}
 
-	// Idle baseline only makes sense when probes are running — force
-	// ProbeRTT on so the operator gets the queueing-delay comparison
-	// they asked for without remembering to pass both flags.
+	// The idle baseline needs probes, so force ProbeRTT on.
 	if c.IdleBaselineDuration > 0 {
 		c.ProbeRTT = true
 	}
@@ -153,9 +110,7 @@ func normalizeMuxBwRequest(req *MuxBandwidthRequest) (muxBwCfg, error) {
 	return c, nil
 }
 
-// muxBwRouteState tracks per-route counters during the pump. Each
-// pump goroutine owns one routeState; the sampler reads all of them
-// to compute aggregated totals.
+// muxBwRouteState holds per-route counters, owned by its pump and read by the sampler.
 type muxBwRouteState struct {
 	index       int
 	established atomic.Bool
@@ -164,58 +119,28 @@ type muxBwRouteState struct {
 	// activeFlag flips false when the goroutine exits (success or
 	// failure). The sampler reads this to compute active_routes.
 	activeFlag atomic.Bool
-	// fwdHops/revHops, when populated, pin THIS route to an explicit
-	// pre-computed DISJOINT path (distinct intermediate visor). Set by
-	// the disjoint-route planner before the dial loop so each leg rides
-	// its own path instead of N-copies of the finder's single best
-	// route. Empty → muxBwSetupRoute falls back to the finder dial
-	// (MinHops), preserving prior behavior.
+	// fwdHops and revHops pin this route to a planned disjoint path. Empty means finder dial.
 	fwdHops []RouteHopInfo
 	revHops []RouteHopInfo
-	// intermediatePK / transportKind are this leg's distinguishing
-	// identity, captured from the route's chosen FIRST hop during
-	// setup (the same hop data the route_established event carries).
-	// intermediatePK is the first hop's `to` PK — the first
-	// intermediate — left empty for a direct (single-hop) route.
-	// transportKind is the first hop's transport type (stcpr, sudph,
-	// dmsg, ...). Both are written once in muxBwSetupRoute, on the
-	// success path, BEFORE the pump phase begins (the setup
-	// WaitGroup happens-before the sampler goroutine), then only read
-	// by the sampler — so plain fields are race-free and need no
-	// atomics.
+	// First hop's `to` (empty if direct) and transport type. They are written in setup before
+	// the sampler starts, so plain fields are race-free.
 	intermediatePK string
 	transportKind  string
 
-	// --- policy-bw fields (unused on the pure mux-bw baseline) ---
-	//
-	// standby is the leg's warm-standby gate state, flipped by the on_tick
-	// RotationAction executor (muxBwController.applyRotation). A standby leg
-	// keeps its conn alive via a keepalive PingOnce but is NOT byte-pumped —
-	// the in-process analog of routeMux.setLegStandby. The baseline never sets
-	// it, so muxBwPolicyPumpRoute's standby branch is dead code there.
+	// Policy-bw only. A standby leg is kept alive by PingOnce but not byte-pumped.
 	standby atomic.Bool
-	// latencyNsEWMA is the leg's EWMA-smoothed round-trip latency in
-	// nanoseconds (0 = no measurement yet), updated from each echo/keepalive
-	// round-trip. This is the per-leg latency signal the latency-adaptive /
-	// adaptive presets evict on — mux-bw's single dedicated probe route can't
-	// provide it, so the policy path derives it from the pump round-trip.
+	// latencyNsEWMA is the leg's smoothed round-trip in ns (0 = none), which the adaptive
+	// presets evict on.
 	latencyNsEWMA atomic.Int64
-	// pumpCancel cancels JUST this leg's pump goroutine, so the on_tick
-	// executor can drop one leg without tearing down the others. Set by the
-	// controller when it spawns the leg's pump.
+	// pumpCancel cancels only this leg's pump, so one leg can be dropped.
 	pumpCancel context.CancelFunc
 }
 
-// muxBwEWMAAlpha weights the newest latency sample when folding it into the
-// per-leg EWMA. 0.3 tracks changes within a handful of samples while damping
-// single-packet spikes — matched to the smoothing the route-group on_tick
-// policies assume when they key an EWMA by TransportID across ticks.
+// muxBwEWMAAlpha weights the newest latency sample, tracking changes while damping spikes.
 const muxBwEWMAAlpha = 0.3
 
-// updateLatencyEWMA folds a fresh round-trip sample into the leg's EWMA. The
-// first non-zero sample seeds the average directly. Concurrency-safe via a
-// compare-and-store on the atomic; a lost race just drops one sample, which is
-// harmless for a smoothed signal.
+// updateLatencyEWMA folds a sample into the EWMA, the first one seeding it. A lost
+// compare-and-swap drops one sample, which is harmless.
 func (rs *muxBwRouteState) updateLatencyEWMA(sample time.Duration) {
 	if sample <= 0 {
 		return
@@ -265,10 +190,7 @@ func (s *PingServer) StreamMuxBandwidth(req *MuxBandwidthRequest, stream PingSer
 		}
 	}
 
-	// Phase 0a (policy-bw only): load the routing-policy engine and run its
-	// decide_route hook to pick the mux leg count + min-hops for this run. On
-	// the pure mux-bw baseline (RoutingPolicy=="") ctrl is nil and every policy
-	// branch below is skipped — the baseline path is byte-for-byte unchanged.
+	// Policy-bw only. decide_route picks leg count and min-hops. ctrl stays nil on the baseline.
 	var ctrl *muxBwController
 	if cfg.RoutingPolicy != "" {
 		var perr error
@@ -280,38 +202,22 @@ func (s *PingServer) StreamMuxBandwidth(req *MuxBandwidthRequest, stream PingSer
 		ctrl.decideAtDial(ctx) // mutates cfg.Routes / cfg.MinHops in place
 	}
 
-	// Phase 0: pre-compute up to cfg.Routes DISJOINT routes to the
-	// target — each via a DISTINCT intermediate visor — using the same
-	// transport-graph BFS that `route calc --count N` rides. Each leg is
-	// then dialed with its explicit ForwardHops/ReverseHops so the N
-	// routes are genuinely disjoint rather than N copies of the
-	// route-finder's single best path (the bug this fixes: `--routes 4
-	// --min-hops 2` returned R0=R1=R2=R3, all through one intermediate).
-	//
-	// Best-effort: if planning fails (no TPD graph, build error) or
-	// yields nothing, we fall back to the per-route finder dial (MinHops)
-	// so behavior degrades to the previous path rather than failing.
+	// Pre-plan disjoint routes, or each leg gets the finder's one best path. If planning fails,
+	// fall back to the finder dial.
 	plans, planErr := s.muxBwPlanDisjointRoutes(ctx, cfg.TargetPK, cfg.MinHops, defaultMuxBwMaxHops, cfg.Routes)
 	if planErr != nil {
 		s.log.Debugf("StreamMuxBandwidth: disjoint route planning failed (%v); falling back to finder dial", planErr)
 		plans = nil
 	}
 
-	// Graceful degradation: when the graph yields fewer disjoint routes
-	// than requested, dial the ones found. Done still reports
-	// RoutesRequested = cfg.Routes so the shortfall is visible. When
-	// planning produced nothing we keep cfg.Routes states on the finder
-	// path (unchanged fallback behavior).
+	// Dial fewer routes if fewer are disjoint. Done still reports cfg.Routes as requested.
 	numRoutes := cfg.Routes
 	if len(plans) > 0 && len(plans) < numRoutes {
 		numRoutes = len(plans)
 	}
 
-	// Phase 1: dial all routes in parallel. Each goroutine emits a
-	// RouteEstablished event when its setup completes (success or
-	// failure). Routes that fail setup are excluded from the pump
-	// phase; the pump_time clock starts after ALL setup goroutines
-	// have either succeeded or returned setup errors.
+	// Phase 1 dials all routes in parallel. Failed ones are not pumped, and the pump clock
+	// starts after every setup has finished.
 	routes := make([]*muxBwRouteState, numRoutes)
 	for i := 0; i < numRoutes; i++ {
 		routes[i] = &muxBwRouteState{index: i}
@@ -321,12 +227,8 @@ func (s *PingServer) StreamMuxBandwidth(req *MuxBandwidthRequest, stream PingSer
 		}
 	}
 
-	// Dedicated probe route. When probing, the RTT probe rides its OWN
-	// route/conn (index = cfg.Routes), never a pump route's. PingOnceWithEcho
-	// (the pump) clears the conn deadline on every call; on a conn shared
-	// with the probe that wiped the probe's read deadline mid-read, so the
-	// probe blocked forever and hung the whole run. Kept OUT of `routes` so
-	// it is never pumped, sampled, or counted toward throughput.
+	// The probe has its own route, since the pump clears conn deadlines and left the probe
+	// blocked forever. It stays out of `routes`.
 	var probeRoute *muxBwRouteState
 	if cfg.ProbeRTT {
 		probeRoute = &muxBwRouteState{index: cfg.Routes}
@@ -372,15 +274,8 @@ func (s *PingServer) StreamMuxBandwidth(req *MuxBandwidthRequest, stream PingSer
 		return <-sendErrCh
 	}
 
-	// Phase 1.4: warm-up. When probing, push traffic on every established
-	// route (real echo bytes on the pump routes to prime their hop
-	// transports; small probes on the probe route to settle its rules) for
-	// muxBwWarmupDuration, DISCARDING everything. This brings the routes to
-	// steady state — rules active at every hop, transports primed — so the
-	// idle baseline and load phases measure a WARM route, not the cold
-	// just-set-up one. Crucially this does NOT tear the conns down (it
-	// avoids muxBwPumpRoute, whose defer closes the route) and does NOT
-	// touch the byte counters, so reported throughput is measurement-only.
+	// Warm up all routes and discard the data. Do not use muxBwPumpRoute, whose defer closes the
+	// route, and do not touch byte counters.
 	if cfg.ProbeRTT {
 		warmCtx, warmCancel := context.WithTimeout(ctx, muxBwWarmupDuration)
 		warmWg := &sync.WaitGroup{}
@@ -418,19 +313,12 @@ func (s *PingServer) StreamMuxBandwidth(req *MuxBandwidthRequest, stream PingSer
 		warmCancel()
 	}
 
-	// Phase 1.5: optional idle-baseline probe. Runs the probe loop
-	// only (no pump goroutines, no sampler) for IdleBaselineDuration.
-	// Captures a clean RTT distribution on the same routes the pump
-	// will load — letting the caller compute queueing delay as
-	// (loaded_pXX - idle_pXX) over identical paths. We bookend it
-	// inside a small WaitGroup so the probe goroutine exits cleanly
-	// before the pump phase starts.
+	// Optional idle-baseline probe, run without pumps and finished before they start, so
+	// queueing delay is loaded minus idle.
 	idleProbeSamples := make([]int64, 0)
 	var idleProbesMu sync.Mutex
 	if cfg.IdleBaselineDuration > 0 && probeRoute != nil && probeRoute.established.Load() {
-		// Idle baseline rides the SAME dedicated probe route the loaded
-		// phase uses, so queueing delay (loaded_pXX - idle_pXX) is an
-		// apples-to-apples comparison on identical paths.
+		// Idle and loaded phases share one probe route, so they compare identical paths.
 		idleCtx, idleCancel := context.WithTimeout(ctx, cfg.IdleBaselineDuration)
 		idleStart := time.Now()
 		idleWg := &sync.WaitGroup{}
@@ -441,9 +329,7 @@ func (s *PingServer) StreamMuxBandwidth(req *MuxBandwidthRequest, stream PingSer
 		idleCancel()
 	}
 
-	// Phase 2: pump bytes through each established route + run the
-	// sampler + optional probe. All goroutines share the eventCh
-	// via the emit closure.
+	// Phase 2 pumps each route with the sampler and optional probe, all through emit.
 	pumpStart := time.Now()
 	pumpCtx, pumpCancel := context.WithTimeout(ctx, cfg.Duration)
 	defer pumpCancel()
@@ -455,12 +341,7 @@ func (s *PingServer) StreamMuxBandwidth(req *MuxBandwidthRequest, stream PingSer
 
 	pumpWg := &sync.WaitGroup{}
 	if ctrl != nil {
-		// Policy-bw path: the controller owns the pump goroutines (each with
-		// its own cancel + warm-standby awareness) AND the control loop, which
-		// emits the periodic MuxBandwidthSample and fires the engine's on_tick
-		// hook against the live per-leg stats — applying the returned
-		// add/drop/promote/demote leg actions. It replaces both the baseline
-		// pump-spawn and the baseline sampler.
+		// The policy controller owns the pumps, sampling and on_tick, replacing both baseline paths.
 		ctrl.startPumps(pumpCtx, routes, pumpStart, pumpWg)
 		pumpWg.Go(func() {
 			ctrl.controlLoop(pumpCtx, pumpStart)
@@ -484,10 +365,8 @@ func (s *PingServer) StreamMuxBandwidth(req *MuxBandwidthRequest, stream PingSer
 		})
 	}
 
-	// Probe (optional) — rides the dedicated probe route, NOT a pump conn,
-	// so the pump's per-call deadline clears can't wipe the probe's read
-	// deadline. If the probe route failed setup, probing is skipped (the
-	// pump still runs); queueing delay is simply unavailable for that run.
+	// The probe uses its own route so pumps cannot clear its read deadline. It is skipped if
+	// that route failed setup.
 	if cfg.ProbeRTT && probeRoute != nil && probeRoute.established.Load() {
 		pumpWg.Add(1)
 		go func(idx int) {
@@ -499,10 +378,7 @@ func (s *PingServer) StreamMuxBandwidth(req *MuxBandwidthRequest, stream PingSer
 	pumpWg.Wait()
 	pumpDuration := time.Since(pumpStart)
 
-	// Aggregate totals + emit Done. On the policy path legs may have been
-	// added/dropped mid-run, so sum over the controller's full leg history
-	// (dropped legs' bytes are real traffic that happened) and take its
-	// peak readings; the baseline sums the static routes slice.
+	// The policy path sums every leg it ever had, since dropped legs' bytes are real traffic.
 	var totalSent, totalRecv uint64
 	if ctrl != nil {
 		totalSent, totalRecv = ctrl.totals()
@@ -568,10 +444,7 @@ func (s *PingServer) StreamMuxBandwidth(req *MuxBandwidthRequest, stream PingSer
 	return <-sendErrCh
 }
 
-// muxBwDropRouteEstablished wraps emit to swallow RouteEstablished events.
-// Used for the dedicated probe route so it never surfaces as an extra
-// "R{N}" in the route list / counts — it exists only to give the RTT
-// probe its own conn, isolated from the pump.
+// muxBwDropRouteEstablished swallows RouteEstablished, so the probe route is not listed.
 func muxBwDropRouteEstablished(emit func(isMuxBandwidthEvent_Payload)) func(isMuxBandwidthEvent_Payload) {
 	return func(p isMuxBandwidthEvent_Payload) {
 		if _, ok := p.(*MuxBandwidthEvent_RouteEstablished); ok {
@@ -581,26 +454,14 @@ func muxBwDropRouteEstablished(emit func(isMuxBandwidthEvent_Payload)) func(isMu
 	}
 }
 
-// muxBwRoutePlan is one pre-computed disjoint route to the target: the
-// forward hop list plus its mirrored reverse. muxBwSetupRoute dials it
-// via PingConf.ForwardHops/ReverseHops (explicit path, finder skipped).
+// muxBwRoutePlan is one planned disjoint route, forward and reverse.
 type muxBwRoutePlan struct {
 	forward []RouteHopInfo
 	reverse []RouteHopInfo
 }
 
-// muxBwPlanDisjointRoutes computes up to `count` routes to dstPK whose
-// intermediate visors are mutually DISJOINT, honoring minHops. It builds
-// the transport graph from the same source `route calc` and StreamCalcRoutes
-// use (VisorAPI.FetchAllTransportEntries → route-finder BFS), then greedily
-// selects shortest-first paths, skipping any whose intermediate PKs overlap
-// an already-selected route. This is what turns "N copies of the finder's
-// single best route" into a genuine N-way disjoint mux.
-//
-// Returns fewer than `count` (or an empty slice) when the graph can't yield
-// that many disjoint paths — callers degrade gracefully rather than fail. A
-// non-nil error means the graph itself was unavailable (no transports, build
-// failure); callers fall back to the per-route finder dial.
+// muxBwPlanDisjointRoutes picks up to count routes with distinct intermediates. It may
+// return fewer, and errors only when there is no graph.
 func (s *PingServer) muxBwPlanDisjointRoutes(
 	ctx context.Context,
 	dstPK cipher.PubKey,
@@ -625,14 +486,7 @@ func (s *PingServer) muxBwPlanDisjointRoutes(
 		return nil, fmt.Errorf("no transport entries available")
 	}
 
-	// TpID -> carrier kind + measured throughput. The type feeds per-leg
-	// telemetry (routing.Hop drops it); both feed muxBwTransportCostMs so
-	// disjoint candidates are ranked by transport quality — a slow webrtc
-	// leg loses to a stcpr/quic one, mirroring the client-side ranking
-	// (pkg/router transportCostMs, PR #3989). Previously this planner took
-	// routes in BFS shortest-first order and skipped only for
-	// intermediate-disjointness, so webrtc legs were selected purely because
-	// BFS reached them first — measurably worse under load.
+	// Transport kind and measured throughput, to rank candidates by quality and not BFS order.
 	tpTypes := make(map[string]string, len(entries))
 	tpThroughput := make(map[string]float64, len(entries))
 	for _, e := range entries {
@@ -647,10 +501,7 @@ func (s *PingServer) muxBwPlanDisjointRoutes(
 		return nil, fmt.Errorf("build graph: %w", err)
 	}
 
-	// Collect a bounded candidate pool, then rank by summed transport cost so
-	// disjoint selection prefers fast transports. The cap keeps BFS work
-	// bounded while giving enough diversity to choose between transport types
-	// at the same hop-count.
+	// Rank a capped candidate pool by transport cost before the disjoint selection.
 	type muxBwCandidate struct {
 		plan  muxBwRoutePlan
 		inter []cipher.PubKey
@@ -709,13 +560,8 @@ func (s *PingServer) muxBwPlanDisjointRoutes(
 	return plans, nil
 }
 
-// muxBwRouteCostMs sums the per-hop transport cost across a route — the ranking
-// key that biases disjoint mux-leg selection toward fast transports. It mirrors
-// pkg/router.transportCostMs (PR #3989): a MEASURED throughput estimate
-// (throughput_bps > 0, from the passive observer / packet-pair probe) is used
-// directly, so a link measured fast scores 0 regardless of type and a congested
-// one is penalized regardless of type; the transport-type prior applies only
-// until a measurement exists. Kept in sync with that function by intent.
+// muxBwRouteCostMs sums per-hop cost, preferring measured throughput over the type prior.
+// Keep in sync with pkg/router.transportCostMs (PR #3989).
 func muxBwRouteCostMs(hops []routing.Hop, tpTypes map[string]string, tpThroughput map[string]float64) float64 {
 	var total float64
 	for _, h := range hops {
@@ -725,10 +571,7 @@ func muxBwRouteCostMs(hops []routing.Hop, tpTypes map[string]string, tpThroughpu
 	return total
 }
 
-// muxBwTransportCostMs is the per-hop cost — a mirror of
-// pkg/router.transportCostMs / transportTypeCostMs (PR #3989). Bytes/sec
-// thresholds ≈ 40/10/2/0.4 Mbps; the type prior ranks stcpr/quic best and
-// webrtc/dmsg worst.
+// muxBwTransportCostMs is the per-hop cost, mirroring pkg/router.transportCostMs (PR #3989).
 func muxBwTransportCostMs(tpType string, throughputBps float64) float64 {
 	if throughputBps > 0 {
 		switch {
@@ -762,10 +605,7 @@ func muxBwTransportCostMs(tpType string, throughputBps float64) float64 {
 	}
 }
 
-// muxBwIntermediates returns the DISTINCT intermediate visor PKs of a route
-// — every hop endpoint that is neither the source nor the destination. A
-// direct (single-hop) route has none. Used to test two routes for
-// intermediate-disjointness.
+// muxBwIntermediates returns the distinct PKs of a route other than src and dst.
 func muxBwIntermediates(r routing.Route, src, dst cipher.PubKey) []cipher.PubKey {
 	seen := make(map[cipher.PubKey]struct{})
 	out := make([]cipher.PubKey, 0, len(r.Hops))
@@ -784,13 +624,8 @@ func muxBwIntermediates(r routing.Route, src, dst cipher.PubKey) []cipher.PubKey
 	return out
 }
 
-// muxBwRoutingHopsToInfo converts route-finder routing.Hops into the
-// RouteHopInfo wire shape the explicit-hops dial path consumes. TpID/From/To
-// drive the dial (PingContextWithRoute resolves the transport by TpID);
-// TpType is filled from tpTypes (TpID -> carrier kind) purely so the plan can
-// serve as the per-leg identity source for telemetry — the explicit-hops dial
-// leaves the conn's RouteHopDetails empty, so the plan is the only reliable
-// place to read each leg's intermediate PK + carrier from.
+// muxBwRoutingHopsToInfo converts hops for explicit dialing. TpType is kept for telemetry,
+// since the explicit dial leaves RouteHopDetails empty.
 func muxBwRoutingHopsToInfo(hops []routing.Hop, tpTypes map[string]string) []RouteHopInfo {
 	out := make([]RouteHopInfo, 0, len(hops))
 	for _, h := range hops {
@@ -805,9 +640,7 @@ func muxBwRoutingHopsToInfo(hops []routing.Hop, tpTypes map[string]string) []Rou
 	return out
 }
 
-// muxBwReverseHops mirrors a forward hop list into its reverse: hops in
-// reverse order with From/To swapped. Same derivation the CLI's `route calc`
-// uses so the reverse leg matches what `proxy mux set --legs` would dial.
+// muxBwReverseHops reverses a hop list and swaps From and To, as `route calc` does.
 func muxBwReverseHops(fwd []RouteHopInfo) []RouteHopInfo {
 	rev := make([]RouteHopInfo, len(fwd))
 	for i, h := range fwd {
@@ -816,15 +649,8 @@ func muxBwReverseHops(fwd []RouteHopInfo) []RouteHopInfo {
 	return rev
 }
 
-// muxBwSetupRoute dials one route + emits a RouteEstablished event.
-// Marks rs.established on success so the pump phase knows which
-// routes to spin up.
-//
-// Each route uses a distinct RouteIndex (0..N-1) — the visor's
-// per-route conn map (keyed by PingRouteRef) keeps the N parallel
-// conns separate. Previously the conn map was keyed by PK alone, so
-// concurrent DialPing calls to the same target overwrote each other
-// and "N parallel routes" was N parallel uses of one conn.
+// muxBwSetupRoute dials one route and emits RouteEstablished. Each route needs its own
+// RouteIndex, or parallel dials to one PK overwrite each other.
 func (s *PingServer) muxBwSetupRoute(
 	ctx context.Context,
 	cfg *muxBwCfg,
@@ -840,12 +666,7 @@ func (s *PingServer) muxBwSetupRoute(
 		MinHops:        cfg.MinHops, // enforce --min-hops at the router-finder layer
 		SetupTimeoutNs: cfg.SetupTimeout.Nanoseconds(),
 	}
-	// When the disjoint-route planner assigned this leg an explicit path,
-	// dial it directly (skips the finder). This is what makes the N routes
-	// genuinely disjoint — each rides its own pre-computed distinct-
-	// intermediate path. The visor's DialPing explicit-hops branch takes
-	// priority over MinHops, so the field stays set only as the fallback
-	// signal when no plan exists.
+	// A planned path is dialed directly, which keeps routes disjoint. It beats MinHops.
 	if len(rs.fwdHops) > 0 && len(rs.revHops) > 0 {
 		conf.ForwardHops = rs.fwdHops
 		conf.ReverseHops = rs.revHops
@@ -878,16 +699,9 @@ func (s *PingServer) muxBwSetupRoute(
 		ev.SetupErr = dialErr.Error()
 	} else {
 		rs.established.Store(true)
-		// Surface the chosen hops for this specific route. Now that
-		// the conn map is keyed by PingRouteRef, GetPingRouteDetailsAt
-		// can pick out this route's hops without ambiguity. Consumers
-		// (mux-bw NDJSON, mux-bw-tui dashboard, treeprobe harness)
-		// can verify route diversity from this field.
+		// Report this route's own hops, so consumers can check route diversity.
 		ref := PingRouteRef{PK: cfg.TargetPK, Index: rs.index}
-		// Normalize the leg's hops to (tpID, from, to, tpType) tuples. Prefer
-		// the conn's recorded details; the explicit-hops dial path (disjoint
-		// planner) leaves those empty, so fall back to this leg's plan hops
-		// (rs.fwdHops) — authoritative for what we actually dialed.
+		// Explicit-hops dials record no details, so fall back to the plan hops.
 		type hopTuple struct{ tpID, from, to, tpType string }
 		var hopTuples []hopTuple
 		for _, h := range s.visor.GetPingRouteDetailsAt(ref) {
@@ -906,11 +720,7 @@ func (s *PingServer) muxBwSetupRoute(
 				TpType: h.tpType,
 			})
 		}
-		// Capture the leg's identity from its first hop for the
-		// per-leg sampler. transportKind = the carrier this leg
-		// egresses on; intermediatePK = the first intermediate visor
-		// (first hop's `to`), left empty for a direct route where the
-		// only hop lands straight on the target (no intermediate).
+		// The leg's identity comes from its first hop. A direct route has no intermediate.
 		if len(hopTuples) > 0 {
 			rs.transportKind = hopTuples[0].tpType
 			if len(hopTuples) > 1 {
@@ -921,10 +731,7 @@ func (s *PingServer) muxBwSetupRoute(
 	emit(&MuxBandwidthEvent_RouteEstablished{RouteEstablished: ev})
 }
 
-// muxBwPumpRoute pumps bytes through one route until ctx-cancel or
-// pump duration elapsed. Each PingOnceWithEcho call returns the
-// bytes shipped; we accumulate into the per-route state atomics so
-// the sampler can read them race-free.
+// muxBwPumpRoute pumps one route until ctx or the duration ends, counting bytes atomically.
 func (s *PingServer) muxBwPumpRoute(
 	ctx context.Context,
 	cfg *muxBwCfg,
@@ -940,11 +747,7 @@ func (s *PingServer) muxBwPumpRoute(
 		RouteIndex: rs.index,
 	}
 	defer func() {
-		// Per-route teardown — closes JUST this route's conn, not
-		// the other parallel routes to the same target. Without
-		// this, the first pump goroutine to finish would tear down
-		// every aux route's conn, leaving the other pump goroutines
-		// chasing closed conns.
+		// Close only this route's conn, or the other pumps lose theirs.
 		_ = s.visor.StopPingRoute(PingRouteRef{PK: cfg.TargetPK, Index: rs.index}) //nolint:errcheck
 	}()
 
@@ -956,25 +759,8 @@ func (s *PingServer) muxBwPumpRoute(
 		}
 		bytesSent, bytesRecvd, _, err := s.visor.PingOnceWithEcho(conf, true)
 		if err != nil {
-			// One stalled route doesn't tear down the run — the
-			// other routes can keep pumping. Surface the failure
-			// via a MuxRouteFailure event so the consumer can see
-			// WHY this route's contribution stopped (previously
-			// silently logged to the visor's debug log only — the
-			// 2026-05-21 mux-via-intermediates measurement was
-			// blocked because pump errors were invisible on the
-			// wire, leaving the operator unable to attribute zero
-			// throughput to a specific cause).
-			//
-			// Emit when (a) pumpCtx is still alive (clear in-run
-			// failure), OR (b) we never moved a byte — a clean
-			// shutdown of a healthy pump has bytes > 0, so a
-			// zero-bytes exit is unambiguous "route never worked"
-			// regardless of pumpCtx timing. Pre-task-#131 this
-			// guard suppressed failures when pumpCtx and the
-			// per-call deadline expired in the same instant,
-			// leaving the operator with no MuxRouteFailure event
-			// to explain bytes=0.
+			// Report one route's failure without ending the run. Also report when no byte ever moved,
+			// even if ctx has expired.
 			if ctx.Err() == nil || rs.bytesSent.Load() == 0 {
 				emit(&MuxBandwidthEvent_RouteFailure{
 					RouteFailure: buildRouteFailureEvent(rs, err, pumpStart),
@@ -988,12 +774,8 @@ func (s *PingServer) muxBwPumpRoute(
 	}
 }
 
-// buildRouteFailureEvent constructs a MuxRouteFailure proto from the
-// pump-route state + the error that caused pumpRoute to exit. Split
-// out from the inline emit site so the field-population semantics
-// are unit-testable without standing up a PingServer + VisorAPI
-// mock. ElapsedNs is captured at emit time so the consumer can see
-// where in the pump window the failure landed.
+// buildRouteFailureEvent builds a MuxRouteFailure stamped with elapsed time. It is separate
+// so tests need no mocks.
 func buildRouteFailureEvent(rs *muxBwRouteState, err error, pumpStart time.Time) *MuxRouteFailure {
 	return &MuxRouteFailure{
 		RouteIndex:                 int32(rs.index), //nolint:gosec // route index fits int32
@@ -1004,9 +786,7 @@ func buildRouteFailureEvent(rs *muxBwRouteState, err error, pumpStart time.Time)
 	}
 }
 
-// muxBwSamplerLoop ticks every SampleInterval and emits a
-// MuxBandwidthSample with cumulative + instant throughput numbers.
-// Tracks peak throughput for the Done aggregation.
+// muxBwSamplerLoop emits a sample every SampleInterval and tracks peak throughput.
 func (s *PingServer) muxBwSamplerLoop(
 	ctx context.Context,
 	cfg *muxBwCfg,
@@ -1024,10 +804,7 @@ func (s *PingServer) muxBwSamplerLoop(
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			// Baseline path: static leg set, no per-leg latency probe
-			// (the dedicated probe route carries RTT). includeLatency=false
-			// keeps latency_ms / standby at their zero values so the pure
-			// mux-bw output is byte-for-byte what it was before policy-bw.
+			// The baseline passes includeLatency=false, since RTT comes from the probe route.
 			sample := tracker.sample(routes, time.Now(), pumpStart, false)
 			*peakSend = tracker.peakSend
 			*peakRecv = tracker.peakRecv
@@ -1036,13 +813,8 @@ func (s *PingServer) muxBwSamplerLoop(
 	}
 }
 
-// muxBwSampleTracker holds the previous poll's counters so a poll can compute
-// per-interval instant rates for both the aggregate and each leg. Per-leg
-// previous counters are keyed by the leg's STABLE index (muxBwRouteState.index
-// — the PingRouteRef conn key), not slice position, so the policy path's
-// mid-run add/drop can't misalign a leg's delta with another leg's history.
-// Shared by the pure-baseline sampler and the policy control loop so both emit
-// identically-shaped MuxBandwidthSample events.
+// muxBwSampleTracker keeps previous counters for instant rates, keyed by the leg's stable
+// index since legs can be added or dropped.
 type muxBwSampleTracker struct {
 	lastSent, lastRecv uint64
 	lastLeg            map[int]muxBwLegPrev
@@ -1056,10 +828,8 @@ func newMuxBwSampleTracker(start time.Time) *muxBwSampleTracker {
 	return &muxBwSampleTracker{lastLeg: map[int]muxBwLegPrev{}, lastTick: start}
 }
 
-// sample folds the current per-route counters into a MuxBandwidthSample and
-// advances the tracker. includeLatency populates each leg's latency_ms /
-// standby from the route state (policy path); the baseline passes false. The
-// caller supplies now so tests can drive deterministic intervals.
+// sample builds a MuxBandwidthSample and advances the tracker. includeLatency adds per-leg
+// latency and standby. now is passed so tests can control it.
 func (t *muxBwSampleTracker) sample(routes []*muxBwRouteState, now, pumpStart time.Time, includeLatency bool) *MuxBandwidthSample {
 	elapsed := now.Sub(pumpStart)
 	intervalSec := now.Sub(t.lastTick).Seconds()
@@ -1139,13 +909,7 @@ func (t *muxBwSampleTracker) sample(routes []*muxBwRouteState, now, pumpStart ti
 	}
 }
 
-// muxBwProbeLoop runs a small-packet RTT probe concurrently with
-// the bulk pump. The probe rides RouteIndex 0 (the primary pump's
-// route) — they serialize via the visor's ping mutex so protocol
-// framing stays well-formed even though they share the conn.
-// Adding a dedicated probe-only route (e.g. RouteIndex = N) is a
-// future optimization. Accumulates samples into probesOut for the
-// Done aggregation.
+// muxBwProbeLoop probes RTT during the pump and collects samples into probesOut for Done.
 func (s *PingServer) muxBwProbeLoop(
 	ctx context.Context,
 	cfg *muxBwCfg,
@@ -1163,32 +927,18 @@ func (s *PingServer) muxBwProbeLoop(
 		Tries:      1,
 		PcktSize:   1, // 1 KB probe — small enough to not contribute meaningfully to load
 		LocalRoute: cfg.LocalRoute,
-		// Probe must use the same RouteIndex as the established
-		// route being measured. Hardcoding RouteIndex 0 made every
-		// probe fail with "no ping connection" whenever the first
-		// established route happened to be at a non-zero index
-		// (Phase D's 1-of-8 case where only R2 came up). Caller
-		// passes the route index it picked.
+		// The probe must use the measured route's index, or it finds no ping connection.
 		RouteIndex: routeIndex,
 	}
 	var sequence int64
 
-	// probe runs one RTT probe and emits its event. It returns false when the
-	// measurement window has closed (ctx done, or no time left for a bounded
-	// read) and the caller should stop looping.
+	// probe runs one RTT probe and returns false when the measurement window has closed.
 	probe := func() bool {
-		// Re-check ctx before probing. Without this, a probe that landed in
-		// the same scheduler window as ctx.Done() calls PingOnce *after* the
-		// pump goroutines' StopPingRoute defer has torn down the conn —
-		// producing trailing "no ping connection ... call DialPing first"
-		// events at every run-end. Cosmetic but noisy.
+		// Re-check ctx, or a late probe finds the conn torn down and reports noise.
 		if ctx.Err() != nil {
 			return false
 		}
-		// Bound this probe so its reads cannot outlive the measurement window
-		// (pumpCtx / idleCtx). Without this, PingOnce's default read deadline
-		// blocks pumpWg.Wait() past the run end — the mux-bw "never returns"
-		// hang. Cap at muxBwProbeTimeout, shrunk to whatever ctx time remains.
+		// Bound the probe, or its read blocks pumpWg.Wait() past the run end.
 		probeConf.Timeout = muxBwProbeTimeout
 		if dl, ok := ctx.Deadline(); ok {
 			if rem := time.Until(dl); rem < probeConf.Timeout {
@@ -1217,12 +967,7 @@ func (s *PingServer) muxBwProbeLoop(
 		return true
 	}
 
-	// Probe once immediately. The ticker's first tick is a full ProbeInterval
-	// in, so a measurement window shorter than (or close to) one interval — or
-	// a jittery/loaded scheduler — could otherwise emit ZERO probes for the
-	// whole phase (the flaky "expected at least one RTT probe event"). RTT is a
-	// point-in-time reading, so an immediate first sample is correct and
-	// guarantees the loaded/idle phase always yields at least one probe.
+	// Probe at once, or a window shorter than one interval gets no probes.
 	if !probe() {
 		return
 	}
@@ -1239,10 +984,7 @@ func (s *PingServer) muxBwProbeLoop(
 	}
 }
 
-// muxBwSender drains the bounded event channel to stream.Send. One
-// goroutine per RPC, so per-RPC isolation is automatic. Same shape
-// as pingTreeSender — kept separate to avoid coupling the two
-// handlers' event types.
+// muxBwSender drains the event channel to stream.Send, one goroutine per RPC.
 func muxBwSender(
 	stream PingService_StreamMuxBandwidthServer,
 	eventCh <-chan *MuxBandwidthEvent,
@@ -1261,11 +1003,7 @@ func muxBwSender(
 	errCh <- nil
 }
 
-// sendMuxBwError emits a single Error event then exits the handler.
-// Per the gRPC handler contract, returning a non-nil error from the
-// handler closes the stream with that error visible to the client;
-// we want the event IS the error report instead, so return nil.
-// The return type is constrained by the handler signature.
+// sendMuxBwError emits one Error event and returns nil, so the event is the error report.
 //
 //nolint:unparam // error is the handler-signature contract
 func (s *PingServer) sendMuxBwError(
@@ -1281,10 +1019,7 @@ func (s *PingServer) sendMuxBwError(
 	return nil
 }
 
-// int64ToFloat converts []int64 nanosecond samples to []float64
-// for aggregatePingSamples (which lives in server_ping_tree.go and
-// operates on float64s for percentile math). Pulled into its own
-// helper to keep the StreamMuxBandwidth Done construction readable.
+// int64ToFloat converts ns samples to float64 for aggregatePingSamples.
 func int64ToFloat(in []int64) []float64 {
 	out := make([]float64, len(in))
 	for i, v := range in {
@@ -1293,10 +1028,6 @@ func int64ToFloat(in []int64) []float64 {
 	return out
 }
 
-// quietCompilerUnused references math + sort to keep the imports
-// active even if a future refactor removes the only direct usages;
-// also documents that the file is the home for stats math. Kept as
-// a build-time guard until the runtime tests assert all stats
-// formulas — at which point this can be dropped.
+// Keeps the math and sort imports in use.
 var _ = math.Sqrt
 var _ = sort.Float64s

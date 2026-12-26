@@ -7,9 +7,8 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// uiWinSize returns the initial pty window size and environment for a web
-// terminal. The Start/StartSession/Attach decision is made in ui.go so the
-// persistent-session reconnect logic stays platform-independent.
+// uiWinSize returns the initial window size and environment. The session decision stays in
+// ui.go to be platform independent.
 func (ui *UI) uiWinSize() (*WinSize, []string, error) {
 	ws, err := NewWinSize(&windows.Coord{
 		X: wsCols,

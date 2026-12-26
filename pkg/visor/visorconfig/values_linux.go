@@ -52,14 +52,8 @@ type Survey struct {
 	BootID    string `json:"boot_id,omitempty"`
 }
 
-// RunningAsRoot checks for root permissions.
-//
-// It resolves the effective UID FIRST (0 == root), which never needs a passwd
-// lookup. On a static (musl) build running under a UID with no /etc/passwd
-// entry, user.Current() returns (nil, err); the previous code ignored the error
-// and dereferenced the nil user, panicking in this package's init() — which
-// crashed EVERY skywire command on such hosts (seen on the prod hv-serve unit,
-// crash-looping v1.3.86). Geteuid is both safer and the canonical root test.
+// RunningAsRoot checks euid first, since on static builds with no passwd entry user.Current()
+// returns nil and every command panicked in init().
 func RunningAsRoot() bool {
 	if os.Geteuid() == 0 {
 		return true

@@ -28,9 +28,8 @@ const alertStartGrace = 2 * time.Minute
 
 var errAlertsOff = errors.New("alerts are not running on this visor")
 
-// initAlerts starts the offline alerts. The browser visor keeps the
-// settings API but does not watch, it is not always on and cannot dial
-// SMTP.
+// initAlerts starts the offline alerts. The browser visor keeps the settings API but does
+// not watch, since it is not always on and cannot dial SMTP.
 func initAlerts(ctx context.Context, v *Visor, log *logging.Logger) error {
 	host, _ := os.Hostname() //nolint:errcheck
 	sender := &alerts.Sender{Watcher: v.conf.PK, Hostname: host}
@@ -60,9 +59,8 @@ func (v *Visor) alertService() (*alerts.Service, error) {
 	return v.alertSvc, nil
 }
 
-// alertTargets is the liveness of every watched visor: the visors this
-// visor's hypervisor manages, known ones included, and the watch list,
-// whose liveness is a current dmsg discovery client entry.
+// alertTargets is the liveness of the hypervisor's visors and the watch list, whose liveness
+// is a current dmsg discovery client entry.
 func (v *Visor) alertTargets(ctx context.Context, set alerts.Settings) []alerts.Target {
 	out := map[cipher.PubKey]alerts.Target{}
 	if hv := v.hvInstance; hv != nil && hv.Enabled() {

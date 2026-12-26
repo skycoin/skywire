@@ -326,13 +326,7 @@ func testNodeNoAccessAfterLogout(t *testing.T, config visorconfig.HypervisorConf
 	})
 }
 
-// - Create account.
-// - Login.
-// - Change Password.
-// - Attempt action (should fail).
-// - Logout.
-// - Login with old password (should fail).
-// - Login with new password (should succeed).
+// testNodeChangePassword changes the password and checks that only the new one logs in.
 // nolint: funlen
 func testNodeChangePassword(t *testing.T, config visorconfig.HypervisorConfig) {
 	addr, client, stop := makeStartNode(t, config)
@@ -436,9 +430,7 @@ func decodeErrorBody(rb io.Reader) (*ErrorBody, error) {
 func TestPKEndpoint(t *testing.T) {
 	const callerPKHex = "030000000000000000000000000000000000000000000000000000000000000001"
 
-	// Default config has EnablePKEndpoint=false — the route isn't
-	// registered, so any GET /api/pk returns 404 regardless of
-	// header state. Pins the off-by-default semantics.
+	// EnablePKEndpoint is off by default, so GET /api/pk must return 404 with any header.
 	t.Run("default_off_returns_404", func(t *testing.T) {
 		config := visorconfig.MakeConfig()
 		config.EnableAuth = false

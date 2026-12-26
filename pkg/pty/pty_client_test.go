@@ -25,9 +25,7 @@ func (p echoPty) Read(_ *int, out *[]byte) error {
 
 func (echoPty) Ping(_, _ *struct{}) error { return nil }
 
-// TestPtyClientReadAfterClose closes a client while a Read waits on the host,
-// then lets the host answer. Read must not touch the reply the RPC client
-// decodes late.
+// TestPtyClientReadAfterClose checks that a Read does not touch a reply decoded after Close.
 // Run with -race.
 func TestPtyClientReadAfterClose(t *testing.T) {
 	// A real socket, not net.Pipe: the pipe's channels would order the reply

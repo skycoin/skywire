@@ -1,18 +1,6 @@
 // Package visor pkg/visor/peer_whitelist.go c3-vis-core
-//
-// peerWhitelist is the visor's single source of truth for "which peer
-// PKs may manage this visor". Every management surface consults it
-// live, per-connection: the dmsgpty host, dmsgscp, the /pty web
-// terminal, and the transport-RPC / dmsg-gRPC / dmsg visor-RPC
-// servers. Because they all hold the same mutable reference, a
-// runtime addition propagates to all of them at once. On a phone the
-// shell and file surfaces use a narrower set, see newPtyWhitelist.
-//
-// Transitive trust: a visor configured with hypervisor H connects to
-// H and serves its RPC to it. On accept, H pushes its OWN configured
-// hypervisors to the visor via AddPtyWhitelist, so a super-hypervisor
-// SH that manages H can also reach the visor — trust flows up the
-// hypervisor chain without the operator re-listing SH on every visor.
+// peerWhitelist is the one live list of PKs that may manage the visor. A hypervisor adds its
+// own hypervisors through AddPtyWhitelist, so trust flows up the chain.
 package visor
 
 import (
@@ -25,9 +13,8 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
 
-// newPeerWhitelist builds the shared authorized-peer whitelist from
-// static config: the visor's own PK (local self-management), its
-// configured hypervisors, and any explicit pty whitelist.
+// newPeerWhitelist builds the shared whitelist from the visor's PK, its hypervisors and the
+// pty whitelist.
 func newPeerWhitelist(conf *visorconfig.V1) pty.Whitelist {
 	wl := pty.NewMemoryWhitelist()
 	pks := []cipher.PubKey{conf.PK}
@@ -39,13 +26,8 @@ func newPeerWhitelist(conf *visorconfig.V1) pty.Whitelist {
 	return wl
 }
 
-// newPtyWhitelist builds the set of keys that may open a shell or use files
-// on this visor: the pty host, the /pty web terminal, dmsgscp and VisorCat
-// ask it. It is the shared peer whitelist, except under
-// hypervisor_rpc_restricted (the phone). There a hypervisor may drive the
-// visor but gets no shell and no files, so the set holds pty.whitelist alone.
-// The visor's own key is left out too: a hypervisor can make the visor dial
-// itself.
+// newPtyWhitelist is who gets shell and files. Under hypervisor_rpc_restricted (phone) it is
+// pty.whitelist only, without own PK since a hypervisor can make the visor dial itself.
 func newPtyWhitelist(conf *visorconfig.V1, peers pty.Whitelist) pty.Whitelist {
 	if !conf.HypervisorRPCRestricted {
 		return peers
@@ -57,10 +39,8 @@ func newPtyWhitelist(conf *visorconfig.V1, peers pty.Whitelist) pty.Whitelist {
 	return wl
 }
 
-// AddPtyWhitelist merges PKs into the live shared whitelist, extending
-// pty + RPC trust to peers a connected hypervisor vouches for (its own
-// hypervisors). Idempotent. Every mutation is logged with full PKs for
-// audit. Implements API.
+// AddPtyWhitelist merges PKs into the live whitelist, granting pty and RPC trust. It is
+// idempotent and logs every change with full PKs.
 func (v *Visor) AddPtyWhitelist(pks []cipher.PubKey) error {
 	if v.peerWhitelist == nil || len(pks) == 0 {
 		return nil
@@ -72,9 +52,7 @@ func (v *Visor) AddPtyWhitelist(pks []cipher.PubKey) error {
 	if err := v.peerWhitelist.Add(pks...); err != nil {
 		return err
 	}
-	// The peer whitelist gates the visor's service-consumed CXO feeds
-	// (stats, tp-list, registration). Recompute + re-apply their allowlists
-	// so a newly-trusted hypervisor can immediately subscribe to them.
+	// Re-apply CXO allowlists so a newly trusted hypervisor can subscribe at once.
 	v.refreshGatedCXOAllowlists()
 	return nil
 }
@@ -92,9 +70,8 @@ func (r *RPC) AddPtyWhitelist(in *visorapi.AddPtyWhitelistIn, _ *struct{}) (err 
 	return r.visor.AddPtyWhitelist(in.PKs)
 }
 
-// setPtyWhitelistLive replaces the configured pty whitelist with want. Added
-// keys are admitted at once; removed keys lose trust unless they are this
-// visor or a configured hypervisor.
+// setPtyWhitelistLive replaces the configured pty whitelist. Removed keys lose trust unless
+// they are this visor or a configured hypervisor.
 func (v *Visor) setPtyWhitelistLive(want []cipher.PubKey) error {
 	var had []cipher.PubKey
 	if v.conf.Pty != nil {

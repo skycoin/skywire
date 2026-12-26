@@ -70,10 +70,8 @@ func (s *tpdAnnounceStats) answeredWithin(d time.Duration) bool {
 	return !s.lastOK.IsZero() && time.Since(s.lastOK) < d
 }
 
-// tpdFeedHealthy reports whether TPD is subscribed to the feed carrying this
-// visor's transport list and answered an announce of it recently. TPD records
-// the visor's uptime on every full apply of that feed, at least every 90 s,
-// so while this holds the HTTP uptime heartbeat records nothing new.
+// tpdFeedHealthy reports whether TPD subscribes to the transport list feed and answered an
+// announce recently. While true, the HTTP uptime heartbeat records nothing new.
 func (v *Visor) tpdFeedHealthy() bool {
 	p := v.tpdFeed.Load()
 	if p == nil {

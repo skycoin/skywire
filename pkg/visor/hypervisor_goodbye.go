@@ -12,9 +12,8 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 )
 
-// A visor tells a hypervisor why it is leaving before it disconnects. The
-// hypervisor long polls HypervisorNotice over the RPC conn the visor serves
-// it, so the goodbye needs no new channel. Older peers simply never ask.
+// A visor tells a hypervisor why it is leaving, by answering the hypervisor's long polled
+// HypervisorNotice. Older peers never ask.
 
 // hvNoticeWait is how long one HypervisorNotice call waits for a goodbye,
 // inside the hypervisor's 20s RPC call timeout.
@@ -156,9 +155,8 @@ func (v *Visor) HypervisorNotice() (string, error) {
 	return "", errNotHypervisorLink
 }
 
-// HypervisorNotice waits for the goodbye this visor owes the calling
-// hypervisor: "" for none yet, alerts.StateDetached or
-// alerts.StateRestarting. Not logged, the hypervisor calls it in a loop.
+// HypervisorNotice waits for this visor's goodbye: "", alerts.StateDetached or
+// alerts.StateRestarting. It is not logged because it is called in a loop.
 func (r *RPC) HypervisorNotice(_ *struct{}, out *string) error {
 	if r.link == nil {
 		return errNotHypervisorLink

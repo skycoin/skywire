@@ -15,9 +15,8 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 )
 
-// fakeExecSession is a stand-in for *PtyClient that counts Exec/Close calls
-// and can be told to fail Exec (simulating a dead conn) or block in Close
-// (simulating a slow Close over a dead stream).
+// fakeExecSession stands in for *PtyClient, counts Exec and Close calls, and can fail Exec
+// or block in Close.
 type fakeExecSession struct {
 	execN        int
 	failAt       int // fail Exec at/after this call number; 0 = never
@@ -147,11 +146,8 @@ func TestExecPool_ConcurrentReleaseClosesOnce(t *testing.T) {
 	}
 }
 
-// execMu must never be held across a session Close: a slow/blocking Close on
-// one peer must not freeze pooled-exec ops for other peers. Regression test
-// for the audit finding that retireLocked/releaseExec/cacheExec closed the
-// session inline under the Host-global execMu — a blocking *PtyClient.Close()
-// (an un-timeouted RPC round-trip) would stall every other peer behind it.
+// execMu must not be held across Close, or one peer's slow Close would stall pooled exec for
+// every peer.
 func TestExecPool_CloseNotUnderLock(t *testing.T) {
 	h := &Host{}
 	kA := execKey{port: 1, dialer: "a"}

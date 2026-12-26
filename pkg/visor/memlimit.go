@@ -12,14 +12,8 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// applyMemoryLimit sets GOMEMLIMIT based on the config value.
-// Supported values:
-//   - "auto": set to 90% of the total system RAM (or cgroup limit)
-//   - "256MiB", "512MiB", "1GiB", etc.: explicit limit
-//   - "none", or "": no limit (the default)
-//
-// A GOMEMLIMIT in the environment wins, so a service unit can size the
-// visor without editing its config.
+// applyMemoryLimit sets GOMEMLIMIT from config ("auto" is 90% of RAM or cgroup, a size such
+// as "512MiB", "none" or ""). A GOMEMLIMIT in the environment wins.
 func applyMemoryLimit(log *logging.Logger, limit string) {
 	if limit == "" || limit == "none" {
 		return
@@ -54,9 +48,8 @@ func applyMemoryLimit(log *logging.Logger, limit string) {
 	log.Infof("GOMEMLIMIT set to %s (was %s)", formatBytes(bytes), formatBytes(prev))
 }
 
-// autoMemoryLimit returns the "auto" limit for a machine with total bytes of
-// memory. It is a safety net near the total, not a working budget, because a
-// lower limit only turns memory into back to back GC cycles.
+// autoMemoryLimit returns the "auto" limit, kept near total memory because a lower one only
+// causes back to back GC cycles.
 func autoMemoryLimit(total int64) int64 {
 	return total / 10 * 9
 }

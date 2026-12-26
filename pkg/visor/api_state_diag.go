@@ -1,10 +1,6 @@
 // Package visor pkg/visor/api_state_diag.go c3-vis-core
 //
-// The `diag` section of `visor state`: the in-process plumbing — router
-// intake, transport read queue and per-transport handlers/pong health, VStream
-// muxes, dmsg session ping health and relay state, Go runtime — that until now
-// could only be inferred from logs. Every value is a cheap read of live
-// counters; the section is built for the default snapshot.
+// The `diag` section of `visor state`, cheap reads of live internal counters.
 package visor
 
 import (

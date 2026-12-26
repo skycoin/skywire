@@ -154,9 +154,8 @@ func TestProxyAutoExitNotPersisted(t *testing.T) {
 	}
 }
 
-// TestSkysocksClientApp pins that a browser visor's skysocks-client entry,
-// whose args carry no binary token, still counts, so the auto-exit loop can
-// stop it before rotating.
+// TestSkysocksClientApp pins that a browser entry with no binary token still counts, so the
+// auto-exit loop can stop it.
 func TestSkysocksClientApp(t *testing.T) {
 	for _, c := range []struct {
 		name string

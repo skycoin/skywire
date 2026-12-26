@@ -1,40 +1,6 @@
 // Package visor pkg/visor/hypervisor_ws.go c3-vis-core
-//
-// /ws — the hypervisor API as a message transport.
-//
-// The Angular UI already routes /api through one seam (SkywireHttpBackend,
-// "the bottom of the Angular HttpClient pipeline"), which today has four
-// backends: same-origin XHR for a visor-served build, a function call into an
-// in-tab wasm visor, a dmsg call for the standalone hypervisor, and dmsg frames
-// to a remote PK. Three of those are message-oriented; the native one is the
-// odd one out, and that asymmetry is what stops the two UI variants converging
-// on a single transport.
-//
-// This endpoint closes that gap WITHOUT a second API. A frame names a method, a
-// path and a body; the handler replays it through the hypervisor's OWN router,
-// so every route, middleware, permission check and response is byte-identical
-// to the HTTP call it stands in for. There is exactly one implementation of the
-// API — this is a transport, not a parallel surface.
-//
-// It is deliberately mounted OUTSIDE the /api group: that group's 30s
-// Timeout would kill a long-lived socket. /pty sits outside for the same reason and opts into auth explicitly;
-// this follows it.
-//
-// Wire format is JSON text frames. `type` is carried from the first version so
-// server-push ("type":"event") can be added later without breaking the
-// request/response contract.
-//
-//	client → server  {"type":"req","id":7,"method":"GET","path":"/api/about","body":null,"headers":{}}
-//	server → client  {"type":"res","id":7,"status":200,"body":"{...}","headers":{"Content-Type":"application/json"}}
-//
-// Bodies are strings, not base64: the hypervisor API is JSON in and JSON out,
-// and the UI's gateway contract already decodes a text body.
-//
-// wsReadLimit bounds what a client may SEND; responses are not capped, and some
-// are large — /api/visors-tree-summary is 8.6 MB on a fleet of nine visors, over
-// plain HTTP as much as here. A browser's WebSocket has no read limit so the UI
-// is unaffected, but a Go client must raise coder/websocket's 32 KiB default
-// (SetReadLimit) or the first big response closes the connection.
+// /ws replays API requests through the hypervisor's own router as JSON text frames. Go
+// clients must call SetReadLimit, since some responses exceed 32 KiB.
 package visor
 
 import (
@@ -54,15 +20,11 @@ import (
 )
 
 const (
-	// wsReadLimit caps a single request envelope. The API's largest bodies are
-	// config blobs measured in kilobytes; a megabyte is generous and keeps a
-	// misbehaving client from growing the read buffer without bound.
+	// wsReadLimit caps one request envelope, to bound the read buffer.
 	wsReadLimit = 1 << 20
 
-	// wsMaxInFlight bounds concurrently replayed requests per connection. The UI
-	// fans several /api calls out at once, so serializing them would make the
-	// socket slower than the XHR it replaces; an unbounded fan-out would let one
-	// socket occupy every handler goroutine.
+	// wsMaxInFlight bounds replayed requests per connection, so the UI can fan out without
+	// one socket taking every handler goroutine.
 	wsMaxInFlight = 8
 
 	// wsMaxSubs bounds the subscriptions one connection may hold. The fleet
@@ -106,9 +68,8 @@ type wsResponse struct {
 	Headers map[string]string `json:"headers,omitempty"`
 }
 
-// wsAllowedMethods is what the hypervisor UI actually issues. An allowlist
-// rather than a denylist: this endpoint can reach every /api route, so a method
-// nobody uses is a method nobody has thought about.
+// wsAllowedMethods is an allowlist of the methods the UI uses, since this endpoint can
+// reach every /api route.
 var wsAllowedMethods = map[string]bool{
 	http.MethodGet:    true,
 	http.MethodPost:   true,
@@ -117,8 +78,7 @@ var wsAllowedMethods = map[string]bool{
 }
 
 // wsStrippedHeaders are never taken from the frame. Credentials come from the
-// connection, which was authenticated at upgrade time; hop-by-hop and framing
-// headers belong to the real HTTP request and would be nonsense on a replay.
+// authenticated connection, and framing headers make no sense on replay.
 var wsStrippedHeaders = map[string]bool{
 	"cookie":                   true,
 	"authorization":            true,
@@ -145,9 +105,8 @@ func wsAllowedPath(p string) bool {
 	return p == "/api" || strings.HasPrefix(p, "/api/")
 }
 
-// wsRecorder is a minimal ResponseWriter. net/http/httptest would do, but it
-// registers an -httptest.serve flag in init(), which has no business in a
-// production binary.
+// wsRecorder is a minimal ResponseWriter. httptest is avoided because its init registers
+// a flag.
 type wsRecorder struct {
 	hdr  http.Header
 	buf  strings.Builder
@@ -184,13 +143,8 @@ func (w *wsRecorder) status() int {
 // getAPIWebSocket serves /ws.
 func (hv *Hypervisor) getAPIWebSocket() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		// nil options on purpose: coder/websocket then requires the Origin host
-		// to equal the Host header. A WebSocket upgrade is NOT subject to CORS
-		// and cookies ride along on a cross-origin connection, so skipping this
-		// would hand any page the operator visits the entire hypervisor API —
-		// the same class of hole as a wildcard Access-Control-Allow-Origin, but
-		// covering every route rather than a couple of endpoints. Do not pass
-		// InsecureSkipVerify or OriginPatterns{"*"} here.
+		// nil options make Accept require Origin to match Host. WebSockets ignore CORS, so never
+		// skip the check, or any page could drive the whole API with the user's cookies.
 		c, err := websocket.Accept(w, r, nil)
 		if err != nil {
 			hv.logger.WithError(err).Debug("ws: upgrade rejected")
@@ -256,9 +210,7 @@ func (hv *Hypervisor) getAPIWebSocket() http.HandlerFunc {
 				continue
 			}
 
-			// Labeled: a bare break here would leave the select, not the read
-			// loop, and the handler would keep accepting frames after the
-			// connection's context was already canceled.
+			// Labeled, since a bare break would only leave the select and keep reading frames.
 			select {
 			case sem <- struct{}{}:
 			case <-ctx.Done():
@@ -277,10 +229,8 @@ func (hv *Hypervisor) getAPIWebSocket() http.HandlerFunc {
 	}
 }
 
-// runWSSub serves one subscription: it replays the GET now and then every
-// interval, and sends an "event" frame only when the status or body changed.
-// The hypervisor still asks the visor each time, since visors do not announce
-// changes; what the client saves is its own polling and unchanged resends.
+// runWSSub replays the GET every interval and sends an event only on change, since visors
+// do not announce changes.
 func (hv *Hypervisor) runWSSub(ctx context.Context, c *websocket.Conn, wmu *sync.Mutex, sem chan struct{}, up *http.Request, req wsRequest) {
 	every := wsSubDefaultEvery
 	if req.EveryMs > 0 {
@@ -403,10 +353,8 @@ func (hv *Hypervisor) serveWSRequest(ctx context.Context, up *http.Request, req 
 	return res
 }
 
-// getTransportWS → GET /tp/ws : hands the WebSocket upgrade to the visor's WS
-// transport client, which runs its normal accept-side handshake on it. The
-// same-origin transport a served desk opens back to this visor (see the route
-// comment in hypervisor.go).
+// getTransportWS hands GET /tp/ws to the visor's WS transport client, for the served
+// desk's same-origin transport.
 func (hv *Hypervisor) getTransportWS() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if hv.visor == nil || hv.visor.tpM == nil {

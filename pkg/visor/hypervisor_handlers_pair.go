@@ -1,11 +1,6 @@
 // Package visor pkg/visor/hypervisor_handlers_pair.go c3-vis-core
-//
-// Pre-auth pairing endpoints (#4484 stage 5). A desk tab this hypervisor
-// serves has no session yet; it learns its own standing from GET /pair/status
-// and, as the fallback to `skywire cli visor hv pair`, redeems a one-time code
-// the operator made on the board with POST /pair. Both sit beside /tp/ws,
-// outside the session-auth group; the code is the credential, single-use and
-// revoked after a few wrong attempts.
+// Pre-auth pairing endpoints (#4484 stage 5) outside the session group. The single-use
+// code is the credential and is revoked after a few wrong attempts.
 package visor
 
 import (
@@ -39,9 +34,8 @@ type pairRequest struct {
 	Code string        `json:"code"`
 }
 
-// postPair — POST /pair {"pk","code"}: approve pk if code is an outstanding
-// one-time code. Any failure is 403 with one message, so a guess learns
-// nothing about which codes exist.
+// postPair approves pk if code is an outstanding one-time code. Every failure is the same
+// 403, so a guess learns nothing.
 func (hv *Hypervisor) postPair() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if hv.visor == nil {

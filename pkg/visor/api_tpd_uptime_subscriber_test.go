@@ -47,10 +47,8 @@ func mkTimeline(setSlot int) string {
 	return string(b)
 }
 
-// TestReadUptimeWindowGzippedCompactLeaf exercises the current wire shape: one
-// gzipped []compactVisorSummary leaf at exactly "uptimes/days/<n>". The reader
-// must gunzip, reconstruct the v3 store.VisorSummary shape, and render each
-// bitmap back to the 288-char timeline string.
+// TestReadUptimeWindowGzippedCompactLeaf checks that the gzipped compact leaf is rebuilt
+// with 288-char timelines.
 func TestReadUptimeWindowGzippedCompactLeaf(t *testing.T) {
 	pk, _ := cipher.GenerateKeyPair()
 	compact := []compactVisorSummary{{

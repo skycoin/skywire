@@ -23,11 +23,8 @@ func mustPK(t *testing.T, hex string) cipher.PubKey {
 	return pk
 }
 
-// TestMuxBwIntermediates pins the intermediate-extraction used by the
-// disjoint-route planner: every hop endpoint that is neither src nor dst,
-// de-duplicated, in first-seen order. A direct (single-hop) route has none.
-// This is the key the planner uses to reject routes that share an
-// intermediate — the crux of making the N mux routes actually disjoint.
+// TestMuxBwIntermediates pins that intermediates are hop endpoints other than src and dst,
+// deduplicated in first-seen order.
 func TestMuxBwIntermediates(t *testing.T) {
 	src := mustPK(t, "03cb5eb5741df4d66492f96f89b55861def1e23850583c499805d96e053f9bceac")
 	dst := mustPK(t, "0248bac07d82b54864959d293181ee6c3dc6e1771e28cca8dd80acac94e36aa164")
@@ -66,11 +63,8 @@ func TestMuxBwIntermediates(t *testing.T) {
 	})
 }
 
-// TestMuxBwRoutingHopsToInfoAndReverse pins the calc-route → explicit-dial
-// conversion: forward hops carry TpID/From/To (TpType filled from the
-// tpTypes map so the plan can serve as the per-leg telemetry identity source),
-// and the reverse is the forward reversed with From/To swapped — matching the
-// shape `route calc` emits and `proxy mux set --legs` dials.
+// TestMuxBwRoutingHopsToInfoAndReverse pins the hop conversion with TpType filled in, and
+// the reverse with From and To swapped.
 func TestMuxBwRoutingHopsToInfoAndReverse(t *testing.T) {
 	src := mustPK(t, "03cb5eb5741df4d66492f96f89b55861def1e23850583c499805d96e053f9bceac")
 	dst := mustPK(t, "0248bac07d82b54864959d293181ee6c3dc6e1771e28cca8dd80acac94e36aa164")
@@ -109,13 +103,8 @@ func TestMuxBwRoutingHopsToInfoAndReverse(t *testing.T) {
 	}
 }
 
-// TestNormalizeMuxBwRequestIdleBaselineImpliesProbeRtt pins the
-// implies-relationship: setting idle_baseline_duration_ns > 0 turns
-// ProbeRTT on at the handler regardless of what the caller passed.
-// Without this, an operator who sets --idle-baseline but forgets
-// --probe-rtt would get zero idle probes — no queueing-delay
-// signal, and the failure mode would be silent (no error, just
-// empty distributions in Done).
+// TestNormalizeMuxBwRequestIdleBaselineImpliesProbeRtt pins that an idle baseline turns
+// ProbeRTT on, or it would silently collect nothing.
 func TestNormalizeMuxBwRequestIdleBaselineImpliesProbeRtt(t *testing.T) {
 	pk := "0323272a60895f56aad82cb767fb5c413807adcf7c9fb0578b1b1c5807c7f29d4c"
 
@@ -151,10 +140,7 @@ func TestNormalizeMuxBwRequestIdleBaselineImpliesProbeRtt(t *testing.T) {
 	})
 }
 
-// TestNormalizeMuxBwRequest pins the default-fallback table. Without
-// these, a zero-valued request would dial zero routes (no work),
-// pump for zero duration (no measurement), and emit zero samples
-// (no signal). Concrete defaults keep an unconfigured call usable.
+// TestNormalizeMuxBwRequest pins the defaults that keep a zero-valued request usable.
 func TestNormalizeMuxBwRequest(t *testing.T) {
 	t.Run("invalid PK rejected", func(t *testing.T) {
 		_, err := normalizeMuxBwRequest(&MuxBandwidthRequest{TargetPk: "not-a-pk"})
@@ -253,11 +239,7 @@ func TestNormalizeMuxBwRequest(t *testing.T) {
 	})
 
 	t.Run("negative values fall back to defaults", func(t *testing.T) {
-		// Proto int32 lets negatives through the wire; the handler
-		// should treat them as "default" rather than propagate
-		// nonsense into the pump loop (a negative Routes count
-		// would never reach the dial loop, but a negative Duration
-		// would make context.WithTimeout return immediately).
+		// Negative int32 values from the wire must mean default.
 		c, err := normalizeMuxBwRequest(&MuxBandwidthRequest{
 			TargetPk:     validPK,
 			Routes:       -5,
@@ -275,10 +257,7 @@ func TestNormalizeMuxBwRequest(t *testing.T) {
 	})
 }
 
-// TestInt64ToFloat pins the conversion helper that bridges
-// muxBwProbeLoop's int64 sample accumulator into aggregatePingSamples
-// (which operates on float64). Without this conversion the Done
-// event's probe stats would be wrong.
+// TestInt64ToFloat pins the conversion behind the Done event's probe stats.
 func TestInt64ToFloat(t *testing.T) {
 	in := []int64{1_000_000, 2_500_000, 100_000_000}
 	out := int64ToFloat(in)
@@ -297,11 +276,8 @@ func TestInt64ToFloat(t *testing.T) {
 	}
 }
 
-// TestMuxBwRouteStateAtomics pins the atomic counter semantics
-// used by the pump goroutines + sampler. Each pump writes to its
-// own routeState via Add(); the sampler reads via Load(). Race-free
-// by virtue of sync/atomic — pinned here so accidental conversion
-// to a plain field doesn't silently re-introduce a data race.
+// TestMuxBwRouteStateAtomics pins the atomic counters, so a plain field cannot bring back a
+// data race.
 func TestMuxBwRouteStateAtomics(t *testing.T) {
 	rs := &muxBwRouteState{index: 7}
 	rs.bytesSent.Add(1024)
@@ -329,17 +305,7 @@ func TestMuxBwRouteStateAtomics(t *testing.T) {
 	}
 }
 
-// TestBuildRouteFailureEvent pins the field-population semantics of
-// the MuxRouteFailure builder. The builder is the only logic between
-// detecting PingOnceWithEcho's error and emitting the route_failure
-// event on the wire — testing it directly avoids standing up a full
-// VisorAPI mock just to verify field shapes.
-//
-// Regression target: pre-this-event, pump errors were silently
-// logged to s.log.Debugf and the pump goroutine returned, leaving
-// the operator unable to distinguish "established but never
-// delivered bytes" from "delivered some bytes then died" — both
-// surfaced as a drop in active_routes with no event.
+// TestBuildRouteFailureEvent pins the MuxRouteFailure fields without a VisorAPI mock.
 func TestBuildRouteFailureEvent(t *testing.T) {
 	t.Run("populates index + error + cumulative bytes", func(t *testing.T) {
 		rs := &muxBwRouteState{index: 3}
@@ -366,14 +332,7 @@ func TestBuildRouteFailureEvent(t *testing.T) {
 	})
 
 	t.Run("zero bytes before first-call failure is the common case", func(t *testing.T) {
-		// First PingOnceWithEcho returns err before any bytes shipped.
-		// This is the dominant repro on the 2026-05-21 mux-via-
-		// intermediates measurements: route established, pump enters
-		// loop, first call fails with "no route" / "i/o timeout" /
-		// "route_group closed". Consumers need to distinguish
-		// "established but never delivered" from "delivered some
-		// bytes then died" — both happen but have different
-		// implications for the operator's tuning decisions.
+		// A first call that fails must be distinguishable from a route that delivered then died.
 		rs := &muxBwRouteState{index: 0}
 		ev := buildRouteFailureEvent(rs, errors.New("route_group closed"), time.Now())
 		if ev.BytesSentBeforeFailure != 0 || ev.BytesReceivedBeforeFailure != 0 {
@@ -386,13 +345,8 @@ func TestBuildRouteFailureEvent(t *testing.T) {
 	})
 }
 
-// TestMuxBwSamplerEmitsPerLeg pins requirement #3 of the per-leg
-// measurement work: the sampler must emit one MuxLegSample per route
-// alongside the aggregate, carrying that leg's identity (intermediate
-// PK + transport kind), cumulative bytes, and a non-zero instant rate
-// computed from the delta since the previous sample. The sampler
-// touches no PingServer fields, so a zero-value server is enough to
-// drive it — no VisorAPI mock required.
+// TestMuxBwSamplerEmitsPerLeg pins one MuxLegSample per route with identity, bytes and
+// instant rate. A zero-value server is enough.
 func TestMuxBwSamplerEmitsPerLeg(t *testing.T) {
 	const (
 		midStcpr = "0323c77f295e4930dbb053b6109dae1a992a996e9858cb000a85636e5967c27ae9"

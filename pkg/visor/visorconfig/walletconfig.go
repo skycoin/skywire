@@ -1,62 +1,39 @@
 // Package visorconfig pkg/visor/visorconfig/walletconfig.go c3-vis-core
 package visorconfig
 
-// Wallet custody modes — WHERE the keys and wallet files live. This is the one
-// axis the operator actually chooses; how the frontend is served and how the
-// node API is reached vary by platform and are not the operator's concern.
-//
-// See docs/design/skycoin-web-wallet-architecture.md.
+// Wallet custody modes, meaning where keys and wallet files live. See
+// docs/design/skycoin-web-wallet-architecture.md.
 const (
-	// WalletCustodyBrowser keeps keys in the browser (localStorage on a native
-	// visor or `hv serve`, an OPFS virtual directory under wasm). The host
-	// never sees them. Available EVERYWHERE, because the wallet frontend is
-	// always a browser SPA — hence the default.
+	// WalletCustodyBrowser keeps keys in the browser, never seen by the host. It works
+	// everywhere, so it is the default.
 	WalletCustodyBrowser = "browser"
 
-	// WalletCustodyDisk keeps wallet files on a real filesystem, served by the
-	// skycoin-web server (RunSkycoinWeb) at Wallet.Dir. Requires a backend Go
-	// process AND a filesystem, so it is offered only on a native visor or
-	// `hv serve` — never in a statically-hosted wasm PWA or a single-file
-	// hypervisor. Flips the trust model: the host holds the keys.
+	// WalletCustodyDisk keeps wallet files at Wallet.Dir, served by skycoin-web, on native or
+	// `hv serve` only. The host holds the keys.
 	WalletCustodyDisk = "disk"
 
-	// WalletCustodyRemote delegates to another visor's skycoin-web server over
-	// dmsg (Wallet.RemotePK). Available anywhere a dmsg target is reachable;
-	// you are trusting that remote.
+	// WalletCustodyRemote delegates to another visor's skycoin-web over dmsg (Wallet.RemotePK).
+	// You trust that remote.
 	WalletCustodyRemote = "remote"
 )
 
-// WalletConfig is the single config block behind the wallet feature, in all
-// three realizations (native visor, `hv serve`, wasm/single-file). The block is
-// uniform; what DEGRADES per context is which custody modes can actually be
-// realized — a context with no backend filesystem offers only browser|remote.
-// Keeping one block rather than per-context knobs is what stops the surfaces
-// drifting apart.
-//
-// The existing skycoinweb* config-gen flags (--skycoinweb, --skycoinwebwallet,
-// --skycoinwebaddr, --skycoinwebnodes, --skycoinwebuser) become aliases into
-// this block rather than a parallel source of truth.
+// WalletConfig is the one wallet block for native, `hv serve` and wasm. The skycoinweb*
+// config-gen flags are aliases into it.
 type WalletConfig struct {
-	// Serve controls whether the /wallet/ frontend is served at all — the
-	// feature on/off switch. Deliberately a CLI/config knob rather than a GUI
-	// self-toggle: a GUI that can turn off the surface hosting it is a trap.
+	// Serve turns the /wallet/ frontend on or off. It has no GUI toggle, since a GUI must not
+	// turn off its own host surface.
 	Serve bool `json:"serve"`
 
-	// Custody is browser | disk | remote (the WalletCustody* constants).
-	// Empty means browser. A value the current context cannot realize is
-	// clamped by WalletCustody() rather than failing the config load, so a
-	// config written on a native visor still loads under wasm.
+	// Custody is browser, disk or remote, empty meaning browser. An unrealizable value is
+	// clamped by WalletCustody() instead of failing the load.
 	Custody string `json:"custody,omitempty"`
 
-	// Dir is the disk-custody wallet directory. It is a SEED-wallet store —
-	// one directory holding N seed files — NOT one directory per coin. The
-	// per-coin-directory layout is legacy: since bip44 carries coin_type per
-	// account, one seed file already spans several chains.
+	// Dir is the disk-custody directory, holding N seed files rather than a directory per coin,
+	// since bip44 lets one seed span chains.
 	Dir string `json:"dir,omitempty"`
 
-	// User is the account to drop to when running the wallet server, for
-	// visors running as a system user (_skywire) that should not own the
-	// operator's wallet files. Mirrors SKYCOINWEBUSER. Disk custody only.
+	// User is the account the wallet server drops to, so a system user does not own the
+	// operator's wallet files. Disk custody only.
 	User string `json:"user,omitempty"`
 
 	// RemotePK is the visor whose skycoin-web server holds the wallets, for
@@ -64,9 +41,8 @@ type WalletConfig struct {
 	RemotePK string `json:"remote_pk,omitempty"`
 }
 
-// WalletServe reports whether the wallet frontend should be served. Nil-safe:
-// a config predating this block (or with the block omitted) serves the wallet,
-// preserving existing behavior — the block is opt-OUT, not opt-in.
+// WalletServe reports whether to serve the wallet. Nil-safe, and an omitted block serves it
+// (opt-out).
 func (v *V1) WalletServe() bool {
 	if v == nil {
 		return false
@@ -79,14 +55,8 @@ func (v *V1) WalletServe() bool {
 	return v.Wallet.Serve
 }
 
-// WalletCustody returns the effective custody mode, defaulting to browser and
-// clamping to what this build can actually realize.
-//
-// The clamp is the point of the capability gating: disk needs a backend process
-// with a filesystem. Under wasm there is none, so a config carrying
-// custody:"disk" — perfectly valid on the native visor that wrote it — silently
-// degrades to browser instead of leaving the UI offering a mode that cannot
-// work. See walletCustodyDiskCapable (per-build).
+// WalletCustody returns the effective mode, default browser, degrading disk to browser where
+// there is no filesystem. See walletCustodyDiskCapable.
 func (v *V1) WalletCustody() string {
 	if v == nil {
 		return WalletCustodyBrowser
@@ -136,9 +106,8 @@ func (v *V1) WalletRemotePK() string {
 	return v.Wallet.RemotePK
 }
 
-// WalletCustodyOptions lists the custody modes this build can realize — what a
-// GUI should offer. browser and remote are always available; disk appears only
-// where there is a backend process with a filesystem.
+// WalletCustodyOptions lists the modes this build can realize, disk only with a backend and
+// filesystem.
 func WalletCustodyOptions() []string {
 	if walletCustodyDiskCapable {
 		return []string{WalletCustodyBrowser, WalletCustodyDisk, WalletCustodyRemote}

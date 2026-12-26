@@ -13,14 +13,8 @@ import (
 	"github.com/skycoin/skywire/pkg/dmsg/dmsg"
 )
 
-// TestDmsgServerSessionsReportsConnectedClients covers the question the
-// discovery cannot answer: which clients is this server actually holding, and
-// how many streams is each running.
-//
-// A discovery entry records what a CLIENT claims about the servers it
-// delegated to — self-reported, refresh-interval stale, and with no stream
-// counts. A co-resident visor has the server's own view, and this is how it
-// reports it.
+// TestDmsgServerSessionsReportsConnectedClients checks that the server reports its clients
+// and their stream counts.
 func TestDmsgServerSessionsReportsConnectedClients(t *testing.T) {
 	srvPK, srvSK := cipher.GenerateKeyPair()
 	lis, err := nettest.NewLocalListener("tcp")

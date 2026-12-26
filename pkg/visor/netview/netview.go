@@ -1,12 +1,6 @@
 // Package netview pkg/visor/netview/netview.go c3-vis-core
-//
-// The network-view table (SD services + TPD per-key transport counts + UT
-// uptimes aggregated per-PK), shared by the native visor
-// (pkg/visor) and the wasm-visor (cmd/wasm-visor). It is a near-leaf — only the
-// stdlib (encoding/json + sort + strings + time) plus the wasm-safe tptypes leaf (the
-// canonical transport-type list) — so the wasm-visor can import it; pkg/visor
-// itself does NOT compile for js/wasm. Keeping the aggregation here means the
-// native and browser visors can't drift on how the table is built.
+// The network-view table shared by the native and wasm visors. Keep it a near-leaf, since
+// pkg/visor does not compile for js/wasm.
 package netview
 
 import (
@@ -43,10 +37,8 @@ type Response struct {
 	FetchedAt time.Time `json:"fetched_at"`
 }
 
-// Compute aggregates SD (proxy/vpn/visor) + TPD all-transports + UT uptimes into
-// the per-PK table, via the supplied deployment-service fetch (service ∈
-// {sd,tpd,ut}, path → raw JSON). A partial failure on any source is treated as
-// an empty slice — the table renders with whatever was reachable.
+// Compute builds the per-PK table from SD, TPD and UT through fetch. A source that fails is
+// treated as empty.
 func Compute(fetch func(service, path string) ([]byte, error)) *Response {
 	type sdEntry struct {
 		Address string `json:"address"`
@@ -120,12 +112,8 @@ func Compute(fetch func(service, path string) ([]byte, error)) *Response {
 		}
 	}
 
-	// TPD — per-key-stats: each key's transports counted by type, plus
-	// "total", already reduced by TPD (the visor serves it from the per-key
-	// CXO feed). The type names are as registered, so NormalizeType folds
-	// legacy wire names (quic/squic→squicr, ws→swsr, wt→swtr) into the
-	// canonical bucket. Total is TPD's own, so a type without a column here
-	// still counts toward it.
+	// TPD per-key counts by type. NormalizeType folds legacy wire names, and Total is TPD's own,
+	// so types without a column still count.
 	type tpCount struct{ STCPR, SUDPH, DMSG, STCP, SQUICR, WEBRTC, SWSR, SWTR, Total int }
 	tpMap := make(map[string]*tpCount)
 	if body, err := fetch("tpd", "/all-transports/per-key-stats"); err == nil {

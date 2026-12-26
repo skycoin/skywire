@@ -10,9 +10,8 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
-// Voice is the call strip of the chat tab, as the voice controls of
-// skychat.component.ts. The audio itself is the visor's: a native visor's
-// own device, or the desk's microphone and speaker for the in-tab visor.
+// Voice is the chat tab's call strip. The audio is the visor's own device natively, or the
+// desk's mic and speaker for the in-tab visor.
 type Voice struct {
 	PK      string
 	Peer    string // the open conversation, the callee of the call button

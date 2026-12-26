@@ -14,9 +14,8 @@ import (
 // nobody ends still ends.
 const maxTempLogLevelTTL = time.Hour
 
-// tempLogLevel is a log level set for a bounded time through the log
-// server's /debug/loglevel. It is never written to the config: the timer, a
-// DELETE, or a restart puts back the level the visor was running at.
+// tempLogLevel is a time-bounded log level set through /debug/loglevel. It is never written
+// to the config, so the timer, a DELETE or a restart restores the previous level.
 type tempLogLevel struct {
 	mu    sync.Mutex
 	timer *time.Timer
@@ -36,9 +35,8 @@ func (v *Visor) LogLevelStatus() logserver.LogLevelStatus {
 	return v.logLevelStatusLocked()
 }
 
-// SetTempLogLevel implements logserver.LogLevelController. Setting a level
-// while one is already in force replaces its level and ttl but keeps the
-// original base.
+// SetTempLogLevel implements logserver.LogLevelController. A second call while one is in
+// force replaces level and ttl but keeps the original base.
 func (v *Visor) SetTempLogLevel(level logging.Level, ttl time.Duration) (logserver.LogLevelStatus, error) {
 	if ttl <= 0 || ttl > maxTempLogLevelTTL {
 		return logserver.LogLevelStatus{}, fmt.Errorf("ttl %s out of range (0, %s]", ttl, maxTempLogLevelTTL)

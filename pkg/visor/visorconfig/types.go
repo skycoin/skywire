@@ -1,10 +1,6 @@
 // Package visorconfig pkg/visor/visorconfig/types.go c3-vis-core
-//
-// The Duration type's MarshalJSON / UnmarshalJSON live in
-// types_native.go under //go:build !js because encoding/json
-// drags the reflect runtime helpers TinyGo's stdlib lacks. Under
-// js V1 is never (de)serialized, so the absence of those methods
-// causes no functional change.
+// Duration's JSON methods are in types_native.go (!js), because encoding/json needs reflect
+// helpers TinyGo lacks and js never serializes V1.
 package visorconfig
 
 import (
@@ -24,10 +20,6 @@ const (
 	DefaultLogRotationInterval = Duration(time.Hour * 24 * 7)
 )
 
-// Duration wraps around time.Duration to allow parsing from and to JSON.
-//
-// The Marshal/Unmarshal methods live in types_native.go (!js) —
-// browsers never (de)serialize V1, so dropping the methods under
-// js doesn't change observable behavior; it just frees TinyGo
-// from linking encoding/json's reflect path.
+// Duration wraps time.Duration for JSON. Its Marshal and Unmarshal methods are in
+// types_native.go (!js).
 type Duration time.Duration

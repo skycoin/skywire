@@ -1,22 +1,6 @@
 // Package visor pkg/visor/init_ar_bind_cxo.go c3-vis-core
-//
-// AR-bind-over-CXO publisher. The visor mirrors its address-resolver
-// bindings — the same stcpr/sudph/quic/wt reachable-address payloads it
-// POSTs to /bind (and re-registers over a fresh dmsg stream every ~90s) —
-// onto a persistent CXO feed on DmsgVisorARBindCXOPort and announces to
-// the AR, which subscribes back and ingests them. This moves the address
-// binding off the timer-driven re-registration, each a fresh dmsg stream
-// with a full Noise handshake (the secp256k1 ECDH handshakeResponder that
-// dominates AR CPU), onto one warm CXO connection.
-//
-// Once the AR is subscribed and answering, its ingest of the heartbeat Roots
-// refreshes the bindings' TTL and unchanged re-binds skip HTTP. HTTP carries a
-// changed payload, the first bind, and one re-bind after the AR resubscribes
-// on a new conn or stops answering (see cxoKeepaliveHealthy).
-// The publisher is fed by a hook the AR client fires on every successful
-// bind (see addrresolver.BindPublisher), so the CXO leaf always carries
-// the exact LocalAddresses the visor last registered. It is inert until an
-// AR subscribes to the feed.
+// Mirrors the visor's AR bindings onto a CXO feed the AR subscribes to, to save
+// re-registration handshakes. HTTP still carries changes and the first bind.
 package visor
 
 import (
@@ -34,10 +18,7 @@ import (
 	"github.com/skycoin/skywire/pkg/transport/network/addrresolver"
 )
 
-// arBindBatchWindow coalesces bind mutations into the CXO datastore. Binds
-// change rarely (only when a reachable address changes) and the SUDPH
-// re-registration is a periodic keepalive, so a short window adds no latency
-// while batching the startup burst of per-type binds into one publish.
+// arBindBatchWindow coalesces bind changes into one publish, such as the startup burst.
 const arBindBatchWindow = 5 * time.Second
 
 func initARBindCXO(_ context.Context, v *Visor, log *logging.Logger) error {
@@ -48,19 +29,14 @@ func initARBindCXO(_ context.Context, v *Visor, log *logging.Logger) error {
 		log.Warn("AR-bind-CXO: dmsg client absent; publisher not started")
 		return nil
 	}
-	// The whole point is to announce to the AR so it subscribes back. Without
-	// a dmsg:// AR PK there is no announce target, so skip rather than run an
-	// orphan publisher.
+	// Without a dmsg:// AR PK there is nothing to announce to, so skip.
 	arPK, ok := arBindCXOPeer(v)
 	if !ok {
 		log.Warn("AR-bind-CXO: no dmsg:// address_resolver PK; cannot announce to AR; skipping")
 		return nil
 	}
 
-	// The publisher is driven by the AR client's bind hook. If the AR client
-	// isn't the hook-capable http client (or hasn't been constructed), there is
-	// nothing to mirror — skip. arBindCXOMod depends on the address_resolver
-	// module, so v.arClient is normally set by the time we run.
+	// Skip if the AR client does not support the bind hook or is not built.
 	v.initLock.Lock()
 	arClient := v.arClient
 	v.initLock.Unlock()
@@ -92,9 +68,7 @@ func initARBindCXO(_ context.Context, v *Visor, log *logging.Logger) error {
 		Logger:      log,
 		DataDir:     dataDir,
 		InMemoryDB:  inMemDB,
-		// Each leaf is rebuilt from the AR client's live bind hook on every
-		// restart (the AR re-registers on boot), so skipping per-tx fdatasync
-		// is safe (matches the registration + telemetry publishers).
+		// Skipping fdatasync is safe, since leaves are rebuilt on every restart.
 		NoSyncCXDS: true,
 	})
 	if err != nil {
@@ -104,15 +78,12 @@ func initARBindCXO(_ context.Context, v *Visor, log *logging.Logger) error {
 	}
 	v.trackCXOPublisher(skyenv.DmsgVisorARBindCXOPort, pub)
 
-	// Mirror every successful AR bind onto the feed, one leaf per transport
-	// type (leaf name == the type's canonical wire string). The hook runs on
-	// the AR client's bind goroutine and must not block; Put coalesces into the
-	// next BatchWindow tick, so it returns at once.
+	// Publish each successful bind, one leaf per transport type. The hook must not block, and
+	// Put only queues for the next batch.
 	bp.SetBindPublishHook(v.bindPublishHook(pub, log))
 
-	// Dial the AR so its aggregator sees the inbound conn and subscribes to our
-	// feed (PK = our PK). ConnectPK is idempotent, so the same loop handles
-	// initial announce + reconnect.
+	// Dial the AR so it subscribes back. ConnectPK is idempotent, so one loop handles
+	// announce and reconnect.
 	lastAnnounceOK := new(atomic.Int64)
 	go announceFeed(v.ctx, pub, arPK, lastAnnounceOK, "AR-bind-CXO", log)
 
@@ -136,10 +107,8 @@ func initARBindCXO(_ context.Context, v *Visor, log *logging.Logger) error {
 	return nil
 }
 
-// arBindCXOPeer extracts the AR's dmsg publisher PK from the visor's transport
-// config, preferring the explicit AddressResolverDmsg URL and falling back to
-// AddressResolver (the dmsg-only default stores the dmsg:// URL there). Mirrors
-// initAddressResolver's URL selection.
+// arBindCXOPeer returns the AR's dmsg PK, from AddressResolverDmsg or else
+// AddressResolver, as initAddressResolver does.
 func arBindCXOPeer(v *Visor) (cipher.PubKey, bool) {
 	if v.conf.Transport == nil {
 		return cipher.PubKey{}, false

@@ -10,15 +10,10 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// Hook is a function that can be run at some point as part
-// of module initialization
-// This function will be called with initialization context. Pass your custom
-// data via that context, and retrieve it within your hooks.
+// Hook runs during module initialization with the init context, which carries custom data.
 type Hook func(ctx context.Context, log *logging.Logger) error
 
-// Module is a single system unit that represents a part of the system that must
-// be initialized. Module can have dependencies, that should be initialized before
-// module can start its own initialization
+// Module is a part of the system to initialize, after the modules it depends on.
 type Module struct {
 	Name    string
 	init    Hook
@@ -52,10 +47,7 @@ func MakeModule(name string, init Hook, ml *logging.MasterLogger, deps ...*Modul
 	}
 }
 
-// start module initialiation process
-// return true if successfully started, false otherwise
-// start can fail in case if init has already started concurrently,
-// or if the module has finished initializing
+// start begins initialization and returns false if it already started or finished.
 func (m *Module) start() bool {
 	m.mux.Lock()
 	defer m.mux.Unlock()
@@ -98,11 +90,8 @@ func (m *Module) Wait(ctx context.Context) error {
 	}
 }
 
-// InitConcurrent initializes all module dependencies recursively and concurrently.
-// If module depends on modules a and b, this function will try to run init functions for a and b
-// in each in a separate goroutine. It will block and wait on modules whose dependencies are not
-// yet fully initialized themselves
-// This function blocks until all dependencis are initialized
+// InitConcurrent initializes all dependencies recursively and concurrently, blocking until
+// they are done.
 func (m *Module) InitConcurrent(ctx context.Context) {
 	ok := m.start()
 	// either init process has been started
@@ -116,12 +105,7 @@ func (m *Module) InitConcurrent(ctx context.Context) {
 		go dep.InitConcurrent(ctx)
 	}
 
-	// wait for every dependency to finish
-	// collect error status for each, and set own error in case
-	// any dependency errored
-	// when canceled return immediately
-	// todo: waitgroup + errors channel might be quicker to fail than
-	// iterating and waiting
+	// Wait for every dependency and take on any error, returning at once on cancel.
 	for _, dep := range m.deps {
 		err := dep.Wait(ctx)
 		if err != nil {

@@ -13,9 +13,8 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
 
-// TestHypervisorCloseFreesAddrAndUsers runs the hypervisor part of a reload:
-// the closed hypervisor must leave its HTTP address and users.db free for the
-// one that replaces it.
+// TestHypervisorCloseFreesAddrAndUsers checks that a closed hypervisor frees its HTTP
+// address and users.db for its replacement, as in a reload.
 func TestHypervisorCloseFreesAddrAndUsers(t *testing.T) {
 	lis, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)

@@ -9,12 +9,8 @@ import (
 	"time"
 )
 
-// suspendKeepSrc lists the closeStack entries Suspend must NOT tear down:
-// the LOCAL CLI RPC surface (cli.listener + cli.grpc + its cmux/accept
-// goroutines), which stays up so the operator/systray can call Resume.
-// Everything else — transports, routing, apps, dmsg, autoconnect, the
-// address-resolver/TPD registration, the reward heartbeat, and the
-// dmsg/transport-bound RPC surfaces — is torn down.
+// suspendKeepSrc lists the closeStack entries Suspend keeps, the local CLI RPC surface, so
+// Resume can be called.
 var suspendKeepSrc = map[string]bool{
 	"cli.listener": true,
 	"cli.grpc":     true,
@@ -27,14 +23,8 @@ func (v *Visor) Suspended() (bool, error) {
 	return v.suspended, nil
 }
 
-// Suspend makes the visor quiescent WITHOUT stopping the process: it tears
-// down every network subsystem (transports, routing, apps, dmsg,
-// autoconnect, AR/TPD registration, the reward heartbeat, and the
-// dmsg/transport-bound RPC surfaces) but keeps the local CLI RPC listener
-// alive so Resume can arrive. The node stops earning, routing, and serving
-// apps and drops off dmsg discovery, while remaining controllable on
-// CLIAddr. It is the privilege-free alternative to stopping the service
-// manager unit. Idempotent: a second Suspend is a no-op.
+// Suspend tears down all networking but keeps local CLI RPC, without stopping the process or
+// needing privilege. A second call does nothing.
 func (v *Visor) Suspend() error {
 	v.suspendMu.Lock()
 	defer v.suspendMu.Unlock()
@@ -44,9 +34,7 @@ func (v *Visor) Suspend() error {
 	log := v.MasterLogger().PackageLogger("visor:suspend")
 	log.Info("Suspending: tearing down all network subsystems, keeping local RPC.")
 
-	// 1. Cancel the network ctx first so ctx-honoring module goroutines
-	//    (accept/serve/update loops) begin unwinding before we close the
-	//    listeners and clients they ride on.
+	// 1. Cancel the network ctx first so goroutines unwind before their listeners close.
 	if v.networkCancel != nil {
 		v.networkCancel()
 	}
@@ -64,9 +52,8 @@ func (v *Visor) Suspend() error {
 		v.runCloser("suspend", cl)
 	}
 
-	// 3. Under the init lock: retain only the kept closers, drop
-	//    references to the torn-down subsystems, and reset the one-shot
-	//    readiness state so Resume can re-run the module graph cleanly.
+	// 3. Under the init lock, keep only kept closers and reset readiness so Resume can re-run
+	// init.
 	v.initLock.Lock()
 	kept := make([]closer, 0, len(v.closeStack))
 	for _, cl := range v.closeStack {
@@ -76,20 +63,11 @@ func (v *Visor) Suspend() error {
 	}
 	v.closeStack = kept
 
-	// Deliberately DO NOT nil the torn-down subsystem fields (tpM, router,
-	// dmsgC, …). networkCancel() above signals their goroutines to stop, but
-	// some may still be mid-flight for a moment; nil'ing the field out from
-	// under such a goroutine turns a benign "operate on a closed object"
-	// (which returns an error) into a nil-pointer panic that crashes the whole
-	// live process. Leaving the closed-but-non-nil objects in place is safe:
-	// Resume re-runs the module graph, which reassigns each field to a fresh
-	// instance (the old closed object is then GC'd).
+	// Do not nil torn-down subsystem fields. A goroutine still running would panic on nil, but
+	// only gets an error from a closed object.
 
-	// dmsgHTTPReady is closed under a select/default guard (init_dmsg.go),
-	// so a fresh channel is enough. stun/dmsgTracker are closed via a
-	// sync.Once, so the Once must be reset alongside the channel (same
-	// pattern as api_network.go's reconnect path) or Resume's re-init
-	// won't re-close them and readers would block forever.
+	// Reset each sync.Once with its channel, or Resume will not close it again and readers
+	// block.
 	v.dmsgHTTPReady = make(chan struct{})
 	v.startupComplete = make(chan struct{})
 	v.runtimeErrors = make(chan error)
@@ -104,10 +82,8 @@ func (v *Visor) Suspend() error {
 	return nil
 }
 
-// Resume re-runs the module graph to bring a suspended visor fully back
-// online. The local CLI RPC surface was never torn down (cliLocalUp), so
-// initCLI only re-creates its dmsg/transport-bound surfaces. Idempotent:
-// Resume on a running visor is a no-op.
+// Resume re-runs the module graph to bring a suspended visor online. It does nothing on a
+// running visor.
 func (v *Visor) Resume() error {
 	v.suspendMu.Lock()
 	defer v.suspendMu.Unlock()
@@ -117,9 +93,7 @@ func (v *Visor) Resume() error {
 	log := v.MasterLogger().PackageLogger("visor:resume")
 	log.Info("Resuming: re-running the module graph.")
 
-	// Rebuild the value-decorated, cancelable ctx exactly as NewVisor
-	// does. v.ctx is the still-live process signal ctx (its cancellation
-	// still tears the visor down on real shutdown).
+	// Rebuild the ctx as NewVisor does, from v.ctx, which still cancels on real shutdown.
 	ctx := context.WithValue(v.ctx, visorKey, v)
 	ctx = context.WithValue(ctx, runtimeErrsKey, v.runtimeErrors)
 	if v.opts.DmsgServer != "" {
@@ -166,10 +140,7 @@ func (v *Visor) runCloser(phase string, cl closer) {
 	t := time.NewTimer(moduleShutdownTimeout)
 	log := v.MasterLogger().PackageLogger(fmt.Sprintf("visor:%s:%s", phase, cl.src))
 	go func(cl closer) {
-		// Recover a panicking closer. Unlike Close() (which runs at process
-		// exit, where a panic is harmless), Suspend runs closers on a LIVE
-		// process — an un-recovered panic here would crash the whole visor
-		// (e.g. a double-close). Log it and report as an error instead.
+		// Recover a panicking closer, such as a double close, since Suspend runs on a live process.
 		defer func() {
 			if r := recover(); r != nil {
 				errCh <- fmt.Errorf("panic: %v", r)

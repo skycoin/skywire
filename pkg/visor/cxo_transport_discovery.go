@@ -1,18 +1,6 @@
 // Package visor pkg/visor/cxo_transport_discovery.go c3-vis-core
-//
-// CXO-aware wrapper around the visor's transport.DiscoveryClient. The
-// only override is GetAllTransports — the network-wide snapshot used
-// by calculateLocalRoutes, autoconnect, the hypervisor's calc tools,
-// and a few RPC paths. Every other DiscoveryClient call (per-edge
-// lookups, registrations, deletes) keeps going to HTTP because the
-// CXO publisher doesn't carry that fan-out and a stale single-edge
-// answer can produce route-setup failures that don't self-correct.
-//
-// The CXO snapshot is refreshed on the manager's 5min cycle while the
-// feed is held; for read-heavy paths (mux-bw probes, hvui Transports
-// tab, route calc on every Dial) that's tighter than the per-call HTTP
-// fetch was. AcquireFor on each call keeps the cycle alive across
-// bursts via cxoTabCloseGrace.
+// Serves GetAllTransports from the CXO snapshot. Other calls go to HTTP, since a stale
+// single-edge answer can break route setup.
 package visor
 
 import (
@@ -23,36 +11,20 @@ import (
 	"github.com/skycoin/skywire/pkg/transport"
 )
 
-// cxoAwareTPD wraps a transport.DiscoveryClient, intercepting
-// GetAllTransports to consult the visor's CXO subscription manager
-// first and falling back to the embedded client (HTTP / DMSG-HTTP) on
-// miss. The embed pattern preserves every other DiscoveryClient
-// method unchanged — only the bulk-fetch path benefits from the
-// cache.
+// cxoAwareTPD overrides GetAllTransports to use CXO first, falling back to the embedded
+// client.
 type cxoAwareTPD struct {
 	transport.DiscoveryClient
 	v *Visor
 }
 
-// GetAllTransports returns the network-wide transport list. Reads the
-// CXO snapshot of TPD's routing feed, and reports
-// ErrTPDAllTransportsNotReady until that feed has synced.
-//
-// AcquireFor + ReleaseFor on every call so a burst of route-calc
-// dials inside the close-grace window reuses one live cycle instead
-// of re-tearing-down between dials. JSON unmarshal of the snapshot
-// is the same code the HTTP path runs; cost is negligible compared
-// to a DMSG-HTTP round-trip.
+// getAllTransportsBase reads TPD's routing feed, returning ErrTPDAllTransportsNotReady until
+// it syncs. Acquiring per call lets a burst share one cycle.
 func (c *cxoAwareTPD) getAllTransportsBase(_ context.Context) ([]*transport.Entry, error) {
 	if c.v != nil {
 		if mgr := c.v.CXOSubMgr(); mgr != nil {
-			// Keep the routing subscription up from the first route calculation
-			// on: letting the ~10s-grace teardown drop it between dials forces a
-			// fresh subscription — a new dmsg dial and handshake — on the next
-			// one. It is pinned here, on first use, not when the manager is built:
-			// autoconnect and dmsg lookups build the manager on every visor, and
-			// pinning there made every visor hold the whole transport graph
-			// whether it ever routed or not.
+			// Pin the routing feed on first use, not at manager build, or every visor would hold the
+			// whole transport graph.
 			c.v.routingPinOnce.Do(func() { mgr.Pin(FeedTPDRouting) })
 			mgr.AcquireFor(TabCLITransports)
 			defer mgr.ReleaseFor(TabCLITransports)
@@ -65,10 +37,8 @@ func (c *cxoAwareTPD) getAllTransportsBase(_ context.Context) ([]*transport.Entr
 	return nil, ErrTPDAllTransportsNotReady
 }
 
-// routingTransports assembles TPD's routing feed (a snapshot plus deltas, see
-// routingfeed) into the network's transport list: the transports that exist
-// now, with the latency and throughput routes are weighed by. ok is false
-// until the feed has synced.
+// routingTransports builds the current transport list with latency and throughput from the
+// routing feed, ok false until it syncs.
 func routingTransports(mgr *CXOSubscriptionManager) ([]*transport.Entry, bool) {
 	r := routingfeed.NewReader()
 	mgr.Walk(FeedTPDRouting, routingfeed.Prefix, func(path string, body []byte) bool {
@@ -79,10 +49,8 @@ func routingTransports(mgr *CXOSubscriptionManager) ([]*transport.Entry, bool) {
 	return entries, len(entries) > 0
 }
 
-// AllTransportsSyncedAt reports when the CXO routing feed last advanced, so the router's route-calc cache can invalidate on the
-// CXO sync cadence instead of an independent wall-clock TTL. ok=false
-// (feed not yet primed / CXO unavailable) tells the caller to keep its
-// TTL fallback. Copies no body — a cheap version probe.
+// allTransportsSyncedAtCXO reports when the routing feed last advanced, for route cache
+// invalidation. ok false means keep the TTL fallback.
 func (c *cxoAwareTPD) allTransportsSyncedAtCXO() (time.Time, bool) {
 	if c.v == nil {
 		return time.Time{}, false
@@ -95,9 +63,7 @@ func (c *cxoAwareTPD) allTransportsSyncedAtCXO() (time.Time, bool) {
 	return t, !t.IsZero()
 }
 
-// wrapDiscoveryClientWithCXO returns a CXO-aware wrapper around dc.
-// Returns dc unchanged when v is nil (shouldn't happen in production
-// but keeps the helper safe for tests that pass a bare DC).
+// wrapDiscoveryClientWithCXO wraps dc with CXO reads, returning dc unchanged when v is nil.
 func wrapDiscoveryClientWithCXO(dc transport.DiscoveryClient, v *Visor) transport.DiscoveryClient {
 	if v == nil || dc == nil {
 		return dc
@@ -105,10 +71,8 @@ func wrapDiscoveryClientWithCXO(dc transport.DiscoveryClient, v *Visor) transpor
 	return &cxoAwareTPD{DiscoveryClient: dc, v: v}
 }
 
-// GetAllTransports is the CXO-or-HTTP network view (getAllTransportsBase)
-// plus the visor's local graph source, deduplicated by transport ID with the
-// network view preferred. The merge is what lets route calculation and the
-// router's local BFS see a hypervisor's attached visors without a TPD query.
+// GetAllTransports merges the network view with the local graph by transport ID, so route
+// calculation sees a hypervisor's visors without TPD.
 func (c *cxoAwareTPD) GetAllTransports(ctx context.Context) ([]*transport.Entry, error) {
 	entries, err := c.getAllTransportsBase(ctx)
 	local, _ := c.v.localGraphEntries()
@@ -122,10 +86,8 @@ func (c *cxoAwareTPD) GetAllTransports(ctx context.Context) ([]*transport.Entry,
 	return mergeTransportEntries(entries, local), nil
 }
 
-// AllTransportsSyncedAt is the CXO sync time with the local graph's
-// version folded in: the later of the two, so a change on either side
-// advances it. Only reported when the CXO side is primed — without that the
-// TTL fallback must keep refetching the network view.
+// AllTransportsSyncedAt is the later of the CXO sync and local graph version, reported only
+// once CXO is primed so the TTL keeps refetching.
 func (c *cxoAwareTPD) AllTransportsSyncedAt() (time.Time, bool) {
 	ts, ok := c.allTransportsSyncedAtCXO()
 	if !ok {

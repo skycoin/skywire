@@ -11,18 +11,8 @@ import (
 	types "github.com/skycoin/skywire/pkg/transport/types"
 )
 
-// TransportManagerDeps is the platform-neutral input to BuildTransportManager.
-// The caller builds the platform-specific pieces — the ManagerConfig (native
-// wraps its HTTP discovery client with CXO; the browser edge uses a dmsg-only
-// tpdclient), and the network.ClientFactory (native pre-enables its TCP/UDP
-// port demux, which is not TinyGo-safe, before handing it in) — and this owns
-// the NewManager → optional InitDmsgClient → optional Serve → dial-only
-// InitClient sequence so the native visor and the wasm edge can't drift on it.
-//
-// ARClient and EB are typed `any` for the same reason transport.NewManager
-// types them so: addrresolver (net/http) and appevent must stay out of the
-// TinyGo graph. Native passes its *addrresolver.APIClient / *appevent.Broadcaster;
-// the browser edge passes nil ARClient and its appevent broadcaster.
+// TransportManagerDeps is BuildTransportManager's input. ARClient and EB are `any` to keep
+// net/http and appevent out of TinyGo.
 type TransportManagerDeps struct {
 	Log      *logging.Logger
 	ARClient any
@@ -30,29 +20,21 @@ type TransportManagerDeps struct {
 	Config   *transport.ManagerConfig
 	Factory  network.ClientFactory
 
-	// DmsgC, when non-nil, is registered as the dmsg transport client
-	// (InitDmsgClient) before Serve — the browser edge does this inline; the
-	// native visor defers dmsg-client init to its own init_dmsg stage and
-	// leaves this nil.
+	// DmsgC, when non-nil, is registered as the dmsg transport client before Serve. The native
+	// visor does that in init_dmsg and leaves it nil.
 	DmsgC *dmsg.Client
 
-	// Serve starts `go tm.Serve(serveCtx)`. The browser edge sets it; the
-	// native visor keeps Serve in its own WaitGroup-wrapped goroutine (its
-	// close-stack needs the wg handle for graceful shutdown) and passes false.
+	// Serve starts tm.Serve in a goroutine. The browser edge sets it, and native serves in its
+	// own WaitGroup goroutine.
 	Serve bool
 
-	// DialOnlyClients are transport types registered via InitClient after Serve
-	// — the browser edge's {WS, WT, WEBRTC} dial-only set. The native visor
-	// registers its (STUN/config-gated) clients from its own init modules and
-	// passes nil here.
+	// DialOnlyClients are transport types registered after Serve, such as the browser edge's WS,
+	// WT and WEBRTC. Native passes nil.
 	DialOnlyClients []types.Type
 }
 
-// BuildTransportManager creates the transport.Manager from deps, optionally
-// registers the dmsg client, optionally starts it serving, and registers any
-// dial-only transport clients. One place owns the NewManager call signature and
-// the init/serve ordering, so the native visor and the wasm edge cannot drift
-// on it (e.g. a changed NewManager signature, or a forgotten InitClient).
+// BuildTransportManager creates the manager and does the dmsg init, serve and dial-only
+// registration in one order for both visors.
 func BuildTransportManager(serveCtx context.Context, deps TransportManagerDeps) (*transport.Manager, error) {
 	tm, err := transport.NewManager(deps.Log, deps.ARClient, deps.EB, deps.Config, deps.Factory)
 	if err != nil {
@@ -70,10 +52,7 @@ func BuildTransportManager(serveCtx context.Context, deps TransportManagerDeps) 
 	return tm, nil
 }
 
-// ICEURLs prefixes each bare STUN "host:port" with the "stun:" scheme the
-// WebRTC stack expects, for network.ClientFactory.ICEURLs. Both the native
-// visor and the wasm edge feed their deployment STUN servers through this so
-// the WebRTC transport dials identically on either platform.
+// ICEURLs prefixes each STUN "host:port" with "stun:" for network.ClientFactory.ICEURLs.
 func ICEURLs(stunServers []string) []string {
 	if len(stunServers) == 0 {
 		return nil

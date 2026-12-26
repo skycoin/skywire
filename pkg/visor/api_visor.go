@@ -97,9 +97,7 @@ func (v *Visor) Overview() (*visorapi.Overview, error) {
 		overview.Latitude = v.geo.data.Latitude
 		overview.Longitude = v.geo.data.Longitude
 	}
-	// Prefer the dmsg-observed public IP over STUN's answer: it needs no UDP,
-	// so it is present where STUN can only report failure (a browser visor,
-	// or any UDP-blocked network) — and when both exist they agree anyway.
+	// Prefer the dmsg-observed IP over STUN, since it needs no UDP.
 	if v.geo.publicIP != "" {
 		overview.PublicIP = v.geo.publicIP
 	}
@@ -116,16 +114,8 @@ func (v *Visor) Overview() (*visorapi.Overview, error) {
 		overview.LocalIP = localIPs[0].String()
 	}
 
-	// Hostname — best-effort. os.Hostname rarely fails, but when it
-	// does (sandbox / containerized envs missing the syscall) we
-	// fall through with Hostname="" rather than failing the whole
-	// Overview. The hvui consumes this for the operator-friendly
-	// label default + per-node info row; CLI surfaces it in the
-	// `cli visor info` Hypervisor section.
-	// Under js/wasm os.Hostname "succeeds" with the junk value "js"
-	// (the runtime's fake uname nodename) — no real hostname exists in a
-	// tab. Suppress it so the UI's label default falls through to the
-	// public IP instead of every browser visor being labeled "js".
+	// Hostname is best effort. Under js it returns "js", so skip it and the UI falls back to the
+	// public IP.
 	if h, err := os.Hostname(); err == nil && runtime.GOOS != "js" {
 		overview.Hostname = h
 	}
@@ -266,13 +256,8 @@ func (v *Visor) Health() (*visorapi.HealthInfo, error) {
 	return hi, nil
 }
 
-// hvNotReadyErr distinguishes "no hypervisor section in the config" from
-// "hypervisor section present but its instance isn't initialized yet". The
-// latter happens when the hv module hasn't run — usually because the visor is
-// still starting up, or its init stalled (e.g. a dependency hung) — and the
-// caller raced it. The old code returned the "not configured" message in BOTH
-// cases, sending operators with a perfectly good hypervisor config off to
-// "add a hypervisor section" that already exists.
+// hvNotReadyErr tells "no hypervisor section" from "not yet initialized", so operators are
+// not told to add a section they have.
 func (v *Visor) hvNotReadyErr() error {
 	if v.conf == nil || v.conf.Hypervisor == nil {
 		return fmt.Errorf("hypervisor not configured — add \"hypervisor\" section to visor config")
@@ -351,9 +336,8 @@ func (v *Visor) DisableHypervisorUIPersist(persist bool) error {
 	return nil
 }
 
-// SetHypervisorAuthPersist turns the hypervisor web UI's login requirement on
-// or off without restarting the visor, and optionally writes it to the config.
-// Only the UI's HTTP listener is cycled; see Hypervisor.SetAuth.
+// SetHypervisorAuthPersist toggles the HV UI login without a visor restart, optionally
+// saving it (see Hypervisor.SetAuth).
 func (v *Visor) SetHypervisorAuthPersist(enable, persist bool) error {
 	if v.hvInstance == nil {
 		return v.hvNotReadyErr()
@@ -438,10 +422,8 @@ func (v *Visor) Uptime() (float64, error) {
 	return time.Since(v.startedAt).Seconds(), nil
 }
 
-// UptimeHistory implements API. Reads from the service-self uptime
-// recorder's bbolt store. Returns ErrUptimeRecorderUnavailable when
-// the recorder isn't wired (recorder open failed at startup or the
-// visor is running without LocalPath access).
+// UptimeHistory implements API from the uptime recorder, returning
+// ErrUptimeRecorderUnavailable if it is not wired.
 func (v *Visor) UptimeHistory(args visorapi.UptimeHistoryArgs) (*visorapi.UptimeHistoryResponse, error) {
 	rec := v.UptimeRecorder()
 	if rec == nil {
@@ -474,10 +456,8 @@ func (v *Visor) UptimeHistory(args visorapi.UptimeHistoryArgs) (*visorapi.Uptime
 	return resp, nil
 }
 
-// ErrUptimeRecorderUnavailable is returned by UptimeHistory when the
-// recorder failed to open or wasn't wired into the visor (e.g. the
-// LocalPath is unwritable). Callers should distinguish this from a
-// "the recorder ran but has no data yet" empty response.
+// ErrUptimeRecorderUnavailable means the recorder failed to open or is not wired, unlike an
+// empty history.
 var ErrUptimeRecorderUnavailable = errors.New("service-self uptime recorder not configured")
 
 // RuntimeStats implements API.
@@ -499,9 +479,8 @@ func (v *Visor) RuntimeStats() (*visorapi.RuntimeStatsInfo, error) {
 	}, nil
 }
 
-// GoroutineDump implements API: every goroutine's stack in the pprof debug=2
-// text format. For builds with no pprof listener (a visor in a browser tab):
-// the CLI's `visor goroutines` falls back to it.
+// GoroutineDump implements API with pprof debug=2 stacks, for builds with no pprof listener
+// such as browser tabs.
 func (v *Visor) GoroutineDump() (string, error) {
 	buf := make([]byte, 1<<20)
 	for {
@@ -513,10 +492,8 @@ func (v *Visor) GoroutineDump() (string, error) {
 	}
 }
 
-// SetRewardAddress implements API. The address goes to <local_path>/reward.txt
-// and, when autoconfig manages the config, to REWARDSKYADDR in skywire.conf.
-// The regen on each restart or update takes it from there, and the config
-// value wins over reward.txt.
+// SetRewardAddress implements API, writing reward.txt and REWARDSKYADDR under autoconfig.
+// The config value wins over reward.txt.
 func (v *Visor) SetRewardAddress(p string) (string, error) {
 	p, err := rewardconfig.ValidateRewardXpub(p)
 	if err != nil {
@@ -525,18 +502,13 @@ func (v *Visor) SetRewardAddress(p string) (string, error) {
 	if err := v.storeRewardAddress(p); err != nil {
 		return p, err
 	}
-	// Refresh the survey in the background and push it at once. Setting the
-	// reward address must not block on survey generation — the address is already
-	// persisted above, and survey-gen depends on the address, not the other way
-	// around. Running it synchronously made SetRewardAddress hang whenever the
-	// survey's dmsg IP lookup couldn't complete (see GenerateSurvey's IP-lookup loop).
+	// Refresh the survey in the background, since it can hang on the IP lookup.
 	v.refreshRewardSurvey()
 	return p, nil
 }
 
-// SetSingleRewardAddress implements API. It is SetRewardAddress with the
-// opt-in for a single address, which is refused if it has sent coins or if
-// the skycoin node cannot say whether it has.
+// SetSingleRewardAddress implements API for a single address, refused if it has sent coins
+// or the node cannot say.
 func (v *Visor) SetSingleRewardAddress(p string) (string, error) {
 	p, xpub, err := rewardconfig.ValidateRewardSetting(p, true)
 	if err != nil {
@@ -622,10 +594,7 @@ func (v *Visor) Shutdown() error {
 
 // RuntimeLogs returns visor runtime logs
 func (v *Visor) RuntimeLogs() (string, error) {
-	// Defensive: the logstore is wired early (before module init) but a log
-	// query that races a not-yet-wired logstore must NEVER segfault the whole
-	// visor — return an empty array instead. A nil deref here previously took
-	// the process down (a `cli visor log` during the startup window).
+	// A query can race logstore wiring, so return empty rather than crash the visor.
 	if v.logstore == nil {
 		return "[]", nil
 	}
@@ -637,14 +606,10 @@ func (v *Visor) RuntimeLogs() (string, error) {
 	return builder.String(), nil
 }
 
-// RuntimeLogsSince returns only entries whose log_line is strictly
-// greater than since. Used for diff-based live tailing of the
-// runtime-logs buffer; pass the previous response's Latest as
-// `since` to fetch only the new entries since the last poll.
+// RuntimeLogsSince returns entries with log_line above since. Pass the last Latest to tail.
 func (v *Visor) RuntimeLogsSince(since int64) (visorapi.RuntimeLogsDelta, error) {
-	// Defensive nil-guard — see RuntimeLogs. A `cli visor log --follow` polls
-	// this on a tight loop and reconnects the instant RPC binds on restart, so
-	// it is the most likely caller to race a not-yet-wired logstore.
+	// Nil guard as in RuntimeLogs, since `cli visor log --follow` can race the wiring at
+	// startup.
 	if v.logstore == nil {
 		return visorapi.RuntimeLogsDelta{}, nil
 	}
@@ -656,15 +621,7 @@ func (v *Visor) RuntimeLogsSince(since int64) (visorapi.RuntimeLogsDelta, error)
 	}, nil
 }
 
-// connectedHypervisorPKs snapshots the hypervisors this visor currently holds a
-// connection to, sorted so the summary is stable between calls.
-//
-// Summary.Hypervisors and Summary.ConnectedHypervisor were declared but never
-// assigned, so both reported null on every visor — including one with three
-// hypervisors configured and connected. A state field that always reads empty
-// is worse than an absent one: callers trust it and conclude there are none.
-// Found 2026-09-13 after reading skywire-config.json by hand for an answer
-// `cli visor state` was supposed to give.
+// connectedHypervisorPKs returns the connected hypervisors, sorted for stable summaries.
 func (v *Visor) connectedHypervisorPKs() []cipher.PubKey {
 	v.initLock.RLock()
 	out := make([]cipher.PubKey, 0, len(v.connectedHypervisors))

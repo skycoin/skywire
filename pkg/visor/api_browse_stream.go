@@ -11,19 +11,11 @@ import (
 	"time"
 )
 
-// A browse frame's requests stream through here. /api/browse/clearnet reads a
-// whole response (capped at browseMaxBody, 16 MiB), base64s it into JSON and
-// hands it on, so a large download was cut short silently and every body sat
-// in memory several times over. This answers with the proxied response itself:
-// its status line and headers, then the body as it arrives, until the upstream
-// ends — the desk reads it off the connection into a ReadableStream the frame's
-// service worker responds with.
-//
-// Outside the /api group: its 30 s timeout would cut a long download.
+// Streams browse responses, as /api/browse/clearnet buffers and caps bodies at 16 MiB. It is
+// outside /api, whose 30 s timeout would cut long downloads.
 
-// serveBrowseStream takes a BrowseClearnetRequest as a JSON body (Proxy
-// defaults to this visor's resolving proxy) and answers with the upstream
-// response, streamed.
+// serveBrowseStream takes a BrowseClearnetRequest JSON body and streams the upstream
+// response. Proxy defaults to this visor's resolving proxy.
 func (v *Visor) serveBrowseStream(w http.ResponseWriter, r *http.Request) {
 	var req BrowseClearnetRequest
 	if err := json.NewDecoder(io.LimitReader(r.Body, browseMaxBody)).Decode(&req); err != nil {
@@ -74,9 +66,8 @@ func (v *Visor) serveBrowseStream(w http.ResponseWriter, r *http.Request) {
 	}()
 }
 
-// browseStreamHead renders resp's status line and headers, every value of a
-// repeated header kept (Set-Cookie), the connection-level ones dropped, and
-// the address the request finally landed on after redirects.
+// browseStreamHead renders the status line and headers with every repeated value kept,
+// connection-level ones dropped, and the final URL after redirects.
 func browseStreamHead(resp *http.Response) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "HTTP/1.1 %d %s\r\n", resp.StatusCode, http.StatusText(resp.StatusCode))

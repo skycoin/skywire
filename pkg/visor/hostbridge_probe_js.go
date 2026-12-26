@@ -16,10 +16,8 @@ const hostBridgeProbeWait = 65 * time.Second
 
 var hostBridgeProbed sync.Map
 
-// probeLocalAccess asks the page to open url before the visor dials it, until
-// one probe has opened. The visor runs in a worker, which cannot raise the
-// browser's local network access prompt, and the page can (exec-worker.js
-// __skywireLocalProbe).
+// probeLocalAccess has the page open url first, because the visor's worker cannot raise
+// the browser's local network prompt (exec-worker.js __skywireLocalProbe).
 func probeLocalAccess(ctx context.Context, url string) {
 	probe := js.Global().Get("__skywireLocalProbe")
 	if probe.Type() != js.TypeFunction {

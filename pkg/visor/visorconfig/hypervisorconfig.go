@@ -1,10 +1,6 @@
 // Package visorconfig pkg/visor/visorconfig/hypervisorconfig.go c3-vis-core
-//
-// The CookieConfig.SameSite() method (which returns http.SameSite)
-// is the only net/http user in this file; it's moved to
-// hypervisorconfig_native.go under //go:build !js so this file
-// compiles cleanly for js/wasm. See services.go's package doc for
-// the broader rationale.
+// CookieConfig.SameSite is in hypervisorconfig_native.go (!js), so this file compiles for
+// js/wasm without net/http.
 package visorconfig
 
 import (
@@ -55,40 +51,21 @@ func (hk *Key) UnmarshalText(text []byte) error {
 // HypervisorConfig configures the hypervisor.
 type HypervisorConfig struct {
 	Enable bool `json:"enable"` // Whether the hypervisor is enabled (starts DMSG RPC + tracking + web UI on visor startup).
-	// DmsgIngest is read by MOBILE builds only: it opts in to the remote-visor
-	// dmsg RPC ingest — the listener other visors connect to when this PK is in
-	// their `hypervisors` list (the phone app's Fleet toggle). Off by default so
-	// the mobile core stays an API-only localhost surface. Desktop builds ignore
-	// it: there the ingest always starts with the hypervisor, as before.
+	// DmsgIngest, read by mobile builds only, opts in to the remote-visor dmsg RPC listener
+	// (Fleet toggle). Off by default. Desktop always starts it.
 	DmsgIngest bool `json:"dmsg_ingest,omitempty"`
-	// UIDisable, when true, suppresses ONLY the web UI (HTTP) server while the
-	// hypervisor's DMSG-RPC listener + managed-visor tracking (and `hv ls` over
-	// the visor RPC) stay active. Toggled at runtime with `hv ui enable/disable`.
-	// Default false (UI served) — backward-compatible with configs that omit it.
+	// UIDisable stops only the web UI server, keeping the DMSG-RPC listener and visor tracking.
+	// Toggle with `hv ui enable/disable`.
 	UIDisable bool `json:"ui_disable,omitempty"`
-	// DeskAddr is where the desk — the wasm-visor hypervisor UI, hosted out of
-	// the skywire command module — is served: a second listener carrying the
-	// same handler as HTTPAddr, so the API, the login and every page are the
-	// same on both; only the root differs. The root of HTTPAddr is the ui2
-	// dashboard, the root of DeskAddr is the desk. Set from HVDESKADDR in
-	// skywire.conf or `config gen --hvdeskaddr`; empty takes the platform
-	// default (:8010 native, none in a browser). No listener is started when
-	// the build has no command module to host a desk out of.
+	// DeskAddr serves the desk, the same handler as HTTPAddr with a different root. Empty is the
+	// platform default (:8010 native, none in a browser).
 	DeskAddr   string        `json:"desk_addr"`
 	PK         cipher.PubKey `json:"-"`
 	SK         cipher.SecKey `json:"-"`
 	DBPath     string        `json:"db_path"`     // Path to store database file.
 	EnableAuth bool          `json:"enable_auth"` // Whether to enable user management.
-	// EnablePKEndpoint, when true, exposes an unauthenticated
-	// GET /api/pk route returning the hypervisor's pubkey. Off by
-	// default — only the skybian / Arch-linux-ARM image builds
-	// flip it on so first-boot visors can discover the bundled
-	// hypervisor's pubkey without an account. The route still
-	// requires an SW-Public header naming the caller's PK as a
-	// soft "looks like another visor" gate; see
-	// hypervisor_handlers_misc.go. No omitempty — the field is
-	// always serialized so operators see it in the generated
-	// config and know it exists.
+	// EnablePKEndpoint serves an unauthenticated GET /api/pk (needs an SW-Public header), for
+	// first-boot images. No omitempty, so operators see it.
 	EnablePKEndpoint bool         `json:"enable_pk_endpoint"`
 	Cookies          CookieConfig `json:"cookies"`             // Configures cookies (for session management).
 	DmsgDiscovery    string       `json:"-"`                   // Dmsg discovery address.
@@ -96,39 +73,27 @@ type HypervisorConfig struct {
 	HTTPAddr         string       `json:"http_addr"`           // HTTP address to serve API/web UI on.
 	// AllowedHosts are domain names the UI answers to while it has no login.
 	AllowedHosts []string `json:"allowed_hosts,omitempty"`
-	// DmsgUIPort, when non-zero, also serves the hypervisor HTTP API + web UI
-	// over a dmsg listener on this port — so a browser dmsg client (the WASM
-	// hypervisor UI) can reach the fleet BY PUBLIC KEY with no exposed HTTP
-	// port, end-to-end over dmsg. Off by default (0): exposing fleet control
-	// over dmsg is opt-in. The handler's own login/CSRF auth still applies; the
-	// dmsg Noise layer additionally authenticates the caller's PK.
+	// DmsgUIPort, when non-zero, serves the API and UI over dmsg so a browser can reach the
+	// fleet by PK. Opt-in, and login/CSRF auth still applies.
 	DmsgUIPort    uint16             `json:"dmsg_ui_port,omitempty"`
 	EnableTLS     bool               `json:"enable_tls"`                // Whether to enable TLS.
 	TLSCertFile   string             `json:"tls_cert_file"`             // TLS cert file location.
 	TLSKeyFile    string             `json:"tls_key_file"`              // TLS key file location.
 	TPViz         TPVizConfig        `json:"tp_viz"`                    // Transport visualizer config.
 	LANDmsgServer *LANDmsgServerConf `json:"lan_dmsg_server,omitempty"` // LAN DMSG server config.
-	// CXOSubscribeInterval is the resync floor for the on-demand
-	// CXO subscription manager. Subscriptions stay open while a UI
-	// tab is acquired; the manager won't tear down a feed sooner
-	// than this after its last release. 0 falls back to the
-	// package default (5m). Common knob to tune the bandwidth /
-	// freshness tradeoff for hvui tabs that source CXO data.
+	// CXOSubscribeInterval is the minimum time a CXO feed stays up after its last UI release
+	// (0 = 5m).
 	CXOSubscribeInterval Duration `json:"cxo_subscribe_interval,omitempty"`
-	// WasmServe, when non-nil with a non-empty Addr, also serves the
-	// standalone wasm-visor PWA / testing harness from this same visor
-	// process on that address, so a rebuild-restart serves the latest (no
-	// separate `hv serve`). Off by default. See pkg/visor.ServeWasm.
+	// WasmServe, with a non-empty Addr, also serves the standalone wasm-visor PWA from this
+	// process. Off by default. See pkg/visor.ServeWasm.
 	WasmServe *WasmServeConf `json:"wasm_serve,omitempty"`
-	// WasmModuleSource is the visor the js/wasm module served for the desk
-	// is refreshed from when the desk is opened. Empty means
+	// WasmModuleSource is the visor the desk's js/wasm module is refreshed from, empty meaning
 	// the deployment's wasm_module_source.
 	WasmModuleSource string `json:"wasm_module_source,omitempty"`
 }
 
-// WasmServeConf configures the in-process standalone wasm-visor server —
-// the same surface as `skywire cli hv serve`, hosted by the visor daemon.
-// See pkg/visor.ServeWasm.
+// WasmServeConf configures the in-process standalone wasm-visor server, as
+// `skywire cli hv serve`.
 type WasmServeConf struct {
 	Addr     string `json:"addr"`               // e.g. ":8443"; empty = disabled
 	TLS      bool   `json:"tls,omitempty"`      // HTTPS with a self-signed localhost cert (or TLSCert/TLSKey if set)
@@ -136,17 +101,11 @@ type WasmServeConf struct {
 	TLSKey   string `json:"tls_key,omitempty"`  // optional PEM key, paired with TLSCert
 	Harness  bool   `json:"harness,omitempty"`  // mount the /ctl/* operator control bridge (DEV ONLY — never expose publicly)
 	Password string `json:"password,omitempty"` // optional access-password gate (use with TLS)
-	// ExecWasm is the path to the FULL skywire CLI built for GOOS=js, served at
-	// /skywire.wasm: the desk host, the tab's visor and every command the
-	// desk's terminal runs. Empty means the module kept beside the binary,
-	// which is fetched and refreshed when the desk is opened. A path here is a
-	// developer's own build and is served as it is. Same as
-	// `skywire cli hv serve --exec-wasm`.
+	// ExecWasm is the js build of the CLI served at /skywire.wasm. Empty means the module beside
+	// the binary, fetched and refreshed. A given path is served as is.
 	ExecWasm string `json:"exec_wasm,omitempty"`
-	// DeskHelpTerminal opens a second desk terminal that has already run
-	// `skywire --help`. Off by default: it is a whole extra Go/wasm runtime of
-	// the full binary, and that memory is never returned to the browser. See
-	// pkg/visor.deskWasmBootOpts for the measurement.
+	// DeskHelpTerminal opens a second desk terminal running `skywire --help`. Off by default, as
+	// it costs a whole extra wasm runtime.
 	DeskHelpTerminal bool `json:"desk_help_terminal,omitempty"`
 	// DeskDocsPort runs `skywire doc serve` on this virtual-loopback port of the
 	// desk. 0 (the default) = off, for the same reason.
@@ -157,21 +116,12 @@ type WasmServeConf struct {
 	// BrowseOriginAddr, when set, ALSO serves the browse-origin SW bootstrap on
 	// this second address (Caddy fronts it on *.<browse_suffix>). Empty = off.
 	BrowseOriginAddr string `json:"browse_origin_addr,omitempty"`
-	// VOrigin is the public origin of the visor app V (e.g.
-	// "https://theskywirenetwork.net") that B's bootstrap postMessages to — used
-	// only with BrowseOriginAddr behind a proxy. Empty = derive from Addr.
-	//
-	// Comma-separated for several apps sharing one browse domain, or "*" to
-	// accept any parent. It is the only thing deciding who may feed content
-	// into a browse origin, so "*" is a decision: an uninvited page cannot
-	// reach a visitor's browsing state (storage is partitioned by top-level
-	// site) but it can serve its own content from a subdomain of yours.
+	// VOrigin is who may feed content to a browse origin (with BrowseOriginAddr), empty from
+	// Addr, comma-separated, or "*" which lets any page use your subdomain.
 	VOrigin string `json:"browse_v_origin,omitempty"`
 }
 
-// DefaultHypervisorConfig returns a HypervisorConfig with sensible defaults.
-// Used when enabling the hypervisor at runtime on a visor that wasn't configured
-// as a hypervisor at startup.
+// DefaultHypervisorConfig returns defaults for enabling the hypervisor at runtime.
 func DefaultHypervisorConfig() HypervisorConfig {
 	c := HypervisorConfig{}
 	c.FillDefaults()
@@ -179,13 +129,8 @@ func DefaultHypervisorConfig() HypervisorConfig {
 	return c
 }
 
-// LANDmsgServerConf configures an embedded DMSG server for LAN visors,
-// optionally reachable from outside the LAN as well.
-// When enabled, the hypervisor acts as a local DMSG relay so its managed
-// visors don't need to route through public DMSG servers. With Port pinned
-// and PublicAddress set, remote visors can also reach the server (operator
-// must configure port forwarding on the router for the chosen Port).
-// The server keypair is stored in the config so it persists across restarts.
+// LANDmsgServerConf configures an embedded DMSG server for LAN visors. Remote ones need
+// Port, PublicAddress and router port forwarding. The keypair persists in config.
 type LANDmsgServerConf struct {
 	Enable             bool          `json:"enable"`                         // Enable the LAN/WAN DMSG server.
 	Port               int           `json:"port,omitempty"`                 // TCP port (0 = auto-select; auto-selected port changes on every restart, so set explicitly for stable address).
@@ -254,9 +199,8 @@ func (c *HypervisorConfig) FillDefaults() {
 	}
 }
 
-// EffectiveDeskAddr is where the desk is served: DeskAddr, or the platform
-// default when the config predates the field or leaves it empty. Empty is
-// the browser's default, and there it means no desk listener.
+// EffectiveDeskAddr is DeskAddr or the platform default. In a browser the default is empty,
+// meaning no desk listener.
 func (c *HypervisorConfig) EffectiveDeskAddr() string {
 	if c.DeskAddr != "" {
 		return c.DeskAddr
@@ -264,13 +208,7 @@ func (c *HypervisorConfig) EffectiveDeskAddr() string {
 	return skyenv.DefaultHypervisorDeskAddr
 }
 
-// Parse parses the file at path and decodes its JSON into c.
-//
-// Implementation lives in hypervisorconfig_native.go under
-// //go:build !js — see services.go's package doc for the rationale
-// on keeping encoding/json out of the WASM build graph. Browsers
-// have no filesystem so this method is genuinely unavailable in
-// that context; callers under js/wasm should construct
+// Parse reads the file into c, in hypervisorconfig_native.go (!js). Under js/wasm build
 // HypervisorConfig in memory.
 
 // CookieConfig configures cookies used for hypervisor.
@@ -299,18 +237,10 @@ func (c *CookieConfig) Secure() bool {
 	return c.TLS
 }
 
-// HTTPOnly gets cookie's `HTTPOnly` value.
-//
-// Unconditionally true: the session cookie is never read from JavaScript, so
-// keeping it out of document.cookie costs nothing and blocks XSS-based session
-// theft. It used to return !c.TLS, which inverted the protection exactly when
-// an operator opted into TLS — the safer configuration turned HTTPOnly off.
+// HTTPOnly is always true, even without TLS, because the session cookie is never read from
+// JavaScript and this blocks XSS theft.
 func (c *CookieConfig) HTTPOnly() bool {
 	return true
 }
 
-// SameSite gets cookie's `SameSite` value.
-//
-// Implementation lives in hypervisorconfig_native.go under
-// //go:build !js — see services.go's package doc for the
-// rationale on keeping net/http out of the WASM build graph.
+// SameSite is implemented in hypervisorconfig_native.go (!js), keeping net/http out of wasm.

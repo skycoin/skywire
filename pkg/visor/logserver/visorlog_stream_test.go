@@ -13,11 +13,8 @@ import (
 	"time"
 )
 
-// TestRenderVisorLogHTMLStreams verifies the colorized log view tails the file:
-// it renders the existing backlog AND a line appended after the response has
-// started, then returns when the client (request context) disconnects. Body is
-// read only after the handler goroutine has returned, so there's no concurrent
-// access to the recorder buffer.
+// TestRenderVisorLogHTMLStreams checks that the view renders the backlog and a later line,
+// then returns on disconnect. The body is read only after the handler returns, to not race.
 func TestRenderVisorLogHTMLStreams(t *testing.T) {
 	dir := t.TempDir()
 	logFile := filepath.Join(dir, "skywire.log")
@@ -75,11 +72,8 @@ func TestRenderVisorLogHTMLStreams(t *testing.T) {
 	}
 }
 
-// TestRenderVisorLogHTMLStreamsOverHTTP proves the view streams over a REAL
-// http.Server (chunked transfer-encoding over a TCP conn) — the same transport
-// the dmsg-HTTP server and the in-process self-loopback use. It confirms the
-// response has no Content-Length (so Go chunks it) and that a line appended
-// AFTER the response started reaches the client before the request ends.
+// TestRenderVisorLogHTMLStreamsOverHTTP checks chunked streaming over a real http.Server,
+// including a line appended after the response started.
 func TestRenderVisorLogHTMLStreamsOverHTTP(t *testing.T) {
 	dir := t.TempDir()
 	logFile := filepath.Join(dir, "skywire.log")

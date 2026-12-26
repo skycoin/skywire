@@ -1,10 +1,6 @@
 // Package visor pkg/visor/hypervisor_handlers_rsn.go c3-vis-core
-//
-// Per-RSN remote stats fetch for the ui2 Services Health page.
-// Mirrors `skywire-cli route rsn-remote-stats` — for every RSN PK
-// in EffectiveRouteSetupNodes the local visor's DmsgHTTP RPC is
-// used to GET dmsg://<pk>:80/stats, the response is parsed back
-// into a StatsSnapshot.
+// Per-RSN remote stats for the Services Health page, fetched from dmsg://<pk>:80/stats
+// like `skywire-cli route rsn-remote-stats`.
 package visor
 
 import (
@@ -18,22 +14,17 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
-// RSNRemoteStat is the per-RSN entry the services page shows.
-// Either Snapshot or Error is set; both being absent means the RSN
+// RSNRemoteStat is the per-RSN entry. If Snapshot and Error are both unset, the RSN
 // returned a non-2xx status with no body.
 type RSNRemoteStat struct {
 	PK       cipher.PubKey               `json:"pk"`
 	Snapshot *setupmetrics.StatsSnapshot `json:"snapshot,omitempty"`
 	Error    string                      `json:"error,omitempty"`
-	// Status from the RSN's HTTP response (only set when Snapshot is
-	// nil and Error is empty — i.e. unexpected 2xx body that didn't
-	// parse, or non-2xx with no error message).
+	// Set only when Snapshot is nil and Error is empty.
 	Status int `json:"status,omitempty"`
 }
 
-// rsnRemoteStatsTimeout is the per-RSN deadline for the dmsg-http
-// fetch. The fan-out is parallel, so the total wall-clock is
-// max(per-rsn) rather than sum.
+// rsnRemoteStatsTimeout is the per-RSN fetch deadline. The fetches run in parallel.
 const rsnRemoteStatsTimeout = 8 * time.Second
 
 // rsnRemoteStats fetches every configured route setup node's /stats in

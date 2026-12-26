@@ -76,17 +76,13 @@ type HealthStatsProvider interface {
 	PublicAutoconnectRunning() bool
 	// GetTransportCounts returns the count of STCPR and SUDPH transports (excluding "user" labeled).
 	GetTransportCounts() (stcpr, sudph int)
-	// GetTransportTypeCounts returns a count of live transports keyed by their
-	// actual network type (excluding "user" labeled) — every present type, not
-	// just stcpr/sudph.
+	// GetTransportTypeCounts counts live transports by network type, excluding "user" labeled.
 	GetTransportTypeCounts() map[string]int
 	// GetNetworkTypes returns the network types used by the visor.
 	GetNetworkTypes() []string
 }
 
-// CXOFeedEntry describes one CXO TreeStore feed published by the visor.
-// Subscribers connect to (visor PK, DmsgPort) over DMSG and request
-// the registered prefix, mirroring the data into their own subscriber.
+// CXOFeedEntry describes one CXO TreeStore feed that subscribers reach over DMSG.
 type CXOFeedEntry struct {
 	Name        string `json:"name"`
 	DmsgPort    uint16 `json:"dmsg_port"`
@@ -94,29 +90,18 @@ type CXOFeedEntry struct {
 	System      bool   `json:"system,omitempty"`
 }
 
-// RelatedNodesProvider exposes this node's mesh relationships for the
-// landing page: the visors a hypervisor manages, and the hypervisors a
-// visor is configured to trust. Both are shown ONLY to an authenticated
-// (survey-whitelisted, or self-loopback) caller — they reveal the node's
-// management topology — and rendered as links to each peer's landing page
-// (http://<pk>.dmsg), reachable through a resolving proxy.
-//
-// Implemented by the visor. A nil provider (or empty slices) renders no
-// related-nodes section.
+// RelatedNodesProvider gives the managed visors and trusted hypervisors, shown only to
+// authenticated callers because they reveal management topology. Nil renders nothing.
 type RelatedNodesProvider interface {
-	// ManagedVisors returns the PKs of the visors this node currently
-	// manages as a hypervisor (the same set as `hv ls`). Empty when this
-	// node is not acting as a hypervisor or has no connected visors.
+	// ManagedVisors returns the PKs this node manages as a hypervisor, or nothing otherwise.
 	ManagedVisors() []cipher.PubKey
 	// ConfiguredHypervisors returns the PKs of the hypervisors this visor
 	// is configured to be managed by (v.conf.Hypervisors).
 	ConfiguredHypervisors() []cipher.PubKey
 }
 
-// CXOFeedsLister provides the list of CXO feeds the visor is publishing.
-// Returns the always-on system feed (stats/telemetry) plus any
-// user-registered feeds. Pure metadata — actual feed content is served
-// out-of-band over DMSG by treestore.Publisher.
+// CXOFeedsLister lists the CXO feeds the visor publishes, both system and user. It is
+// metadata only, and feed content is served over DMSG.
 type CXOFeedsLister interface {
 	ListCXOFeeds() []CXOFeedEntry
 }
@@ -156,9 +141,7 @@ type API struct {
 	// statusReaders are other keys that may read /status/visor, the visor's
 	// hypervisors.
 	statusReaders func() []cipher.PubKey
-	// ptyHandler serves /pty (web terminal) when set by the visor.
-	// Gated by ptyWhitelist — typically the dmsgpty whitelist (configured
-	// PKs + hypervisor PKs + the visor's own PK).
+	// ptyHandler serves the /pty web terminal, gated by ptyWhitelist.
 	ptyHandler   http.Handler
 	ptyWhitelist pty.Whitelist
 	// transportListProvider serves GET /transports to callers over a transport.
@@ -171,9 +154,8 @@ type API struct {
 	wasmModulePath string
 }
 
-// ptyPKAllowed reports whether the request's remote host (a PK hex
-// string) is on the live pty whitelist. Fails closed on a nil
-// whitelist or an unparseable host — /pty is high-power.
+// ptyPKAllowed reports whether the remote PK is on the pty whitelist. It fails closed on a
+// nil whitelist or unparseable host because /pty is high power.
 func ptyPKAllowed(wl pty.Whitelist, remoteHost string) bool {
 	if wl == nil {
 		return false
@@ -186,17 +168,8 @@ func ptyPKAllowed(wl pty.Whitelist, remoteHost string) bool {
 	return err == nil && ok
 }
 
-// New creates a new API.
-//
-// whitelistedPKs is the full tier — the visor's own key, hypervisors
-// and the dmsgpty whitelist — and holds every auth'd route. surveyPKs
-// is the survey tier; it may read the node survey only. A listener
-// with no whitelists at all (the localhost API) serves without auth.
-//
-// The trailing unused string parameter is legacy: historical bandwidth is
-// now served from the bbolt stats store via /stats/transports/history, and
-// the on-disk CSV transport-log store (with its /transport_logs/:file route)
-// has been removed.
+// New creates a new API. whitelistedPKs holds every auth route and surveyPKs only the node
+// survey. With no whitelists (localhost) there is no auth. The string parameter is unused.
 func New(log *logging.Logger, localPath, _ string, whitelistedPKs, surveyPKs []cipher.PubKey, survey *visorconfig.Survey, requestLog io.Writer) *API {
 	api := &API{
 		logger:    log,
@@ -214,12 +187,8 @@ func New(log *logging.Logger, localPath, _ string, whitelistedPKs, surveyPKs []c
 		r.Handle(pattern, h)
 	}
 
-	// The node survey is the one surface the survey tier holds:
-	// full-tier keys read it too, and the survey whitelist does not
-	// reach anything else on this listener — logs, pprof and heap
-	// dumps are not survey data (security review of mobile 0.0.16,
-	// finding 6). No whitelists at all — the localhost API — keeps
-	// serving it without auth.
+	// Survey tier keys may read only the node survey, never logs, pprof or heap dumps.
+	// With no whitelists, as on localhost, it needs no auth.
 	nodeInfoPKs := whitelistedPKs
 	if len(surveyPKs) > 0 {
 		nodeInfoPKs = append(append([]cipher.PubKey{}, whitelistedPKs...), surveyPKs...)
@@ -260,10 +229,7 @@ func New(log *logging.Logger, localPath, _ string, whitelistedPKs, surveyPKs []c
 	r.HandleFunc("GET /wasm/skywire.wasm.gz", api.wasmModule("skywire.wasm.gz"))
 	r.HandleFunc("GET /wasm/skywire.wasm.json", api.wasmModule("skywire.wasm.json"))
 
-	// Service catalog — lists ports available for .skynet / skynet
-	// forwarding. Public services are visible; hidden services are
-	// omitted. Browsers visiting http://pk.dmsg/services see what
-	// the visor exposes.
+	// Lists ports open for skynet forwarding, omitting hidden services.
 	r.HandleFunc("GET /services", func(w http.ResponseWriter, _ *http.Request) {
 		if api.serviceLister == nil {
 			writeJSON(w, http.StatusOK, []ServiceEntry{})
@@ -272,11 +238,7 @@ func New(log *logging.Logger, localPath, _ string, whitelistedPKs, surveyPKs []c
 		writeJSON(w, http.StatusOK, api.serviceLister.ListPublic())
 	})
 
-	// CXO feed catalog — lists every feed (system + user-registered)
-	// that the visor publishes over DMSG. Subscribers fetch this once
-	// to discover names + ports, then connect their CXO subscriber to
-	// (this visor's PK, dmsg_port) and apply prefix filtering. Pure
-	// metadata, no auth required.
+	// Public catalog of the CXO feeds published over DMSG, with names and ports.
 	r.HandleFunc("GET /feeds", func(w http.ResponseWriter, _ *http.Request) {
 		if api.cxoFeedsLister == nil {
 			writeJSON(w, http.StatusOK, []CXOFeedEntry{})
@@ -285,42 +247,10 @@ func New(log *logging.Logger, localPath, _ string, whitelistedPKs, surveyPKs []c
 		writeJSON(w, http.StatusOK, api.cxoFeedsLister.ListCXOFeeds())
 	})
 
-	// Serve visor log file (auth'd) — written when visor runs with -s/--save-log
-	//
-	// With no query params: behaves like a static file dump (http.ServeFile).
-	//
-	// Query params (any set → switches to streaming filtered mode):
-	//   ?min-level=<lvl>    keep only lines >= <lvl> (trace<debug<info<warn<error<fatal<panic)
-	//   ?module=<regex>     keep only lines whose `[module]` tag matches the regex
-	//   ?grep=<regex>       keep only lines whose full text matches the regex
-	//   ?since-line=<N>     skip the first N lines (1-based, useful for resume after disconnect)
-	//   ?limit=<N>          stop after writing N matching lines
-	//   ?follow=1           keep reading after EOF (tail -f), polling for appends until ctx fires
-	//
-	// Filtering happens server-side so callers over dmsg/skynet don't burn bandwidth
-	// pulling everything just to grep locally. The standard line format is
-	//   `[<iso8601>] LEVEL [module:...]: msg key=val…`
-	// — anything that doesn't match this shape is passed through unchanged when
-	// no level/module filters apply, and conservatively dropped when they do (so
-	// stray lines from libraries that don't follow the format don't sneak past
-	// a strict --min-level filter).
-	//
-	// Output modes:
-	//   default            → terminal-styled HTML (colored per log level),
-	//                        STREAMED: renders the backlog then tails the file
-	//                        live (chunked) until the client disconnects
-	//   ?raw=1 (or Accept   → verbatim plain text (http.ServeFile) for log-scraping
-	//     text/plain)         (one-shot — completes for scrapers)
-	//   any filter param   → plain-text streaming filtered mode
-	//
-	// Served at /skywire.log (matching the on-disk filename written by
-	// visor.go's log file hook) with /visor.log kept as an alias so
-	// older links and tooling keep working — both routes share this handler.
+	// Log file with server-side filters (min-level, module, grep, since-line, limit, follow) to
+	// save mesh bandwidth. Default is streamed HTML, raw=1 is plain. /visor.log is an alias.
 	serveVisorLog := func(w http.ResponseWriter, req *http.Request) {
-		// The visor writes its rotating log to LocalPath/log/skywire.log
-		// (visor.go, via lumberjack). The endpoint previously looked at
-		// LocalPath/visor.log — wrong subdir AND filename — so it always 404'd
-		// even with file logging enabled.
+		// The visor writes its rotating log to LocalPath/log/skywire.log.
 		logFile := filepath.Join(localPath, "log", "skywire.log")
 		if _, err := os.Stat(logFile); err != nil {
 			writeString(w, http.StatusNotFound, "%s not found (is file logging enabled?)", logFile)
@@ -378,12 +308,8 @@ func New(log *logging.Logger, localPath, _ string, whitelistedPKs, surveyPKs []c
 	// Handlers degrade to 503 when SetLogLevelController hasn't been called.
 	api.registerLogLevelRoutes(authRoute)
 
-	// /pty (web terminal) — gated by ptyWhitelist (set via
-	// SetPtyHandler). Until the visor calls SetPtyHandler, the
-	// route is wired but returns 404 so a misconfigured deployment
-	// doesn't accidentally expose a shell. The dmsgpty UI handler
-	// terminates websocket-upgrade requests for the live session
-	// and serves the static term page on plain GETs.
+	// /pty returns 404 until SetPtyHandler is called, so a misconfigured deployment does not
+	// expose a shell.
 	ptyAuth := func(w http.ResponseWriter, req *http.Request) {
 		if api.ptyHandler == nil {
 			w.WriteHeader(http.StatusNotFound)
@@ -454,11 +380,8 @@ func New(log *logging.Logger, localPath, _ string, whitelistedPKs, surveyPKs []c
 		api.visorStatus.ServeHTTP(w, req)
 	})
 
-	// Landing page with links to available endpoints. When a custom
-	// websiteHandler is set (port 80 reverse-proxy or rewards UI), it
-	// serves the root path too — replacing the default landing page
-	// rather than only catching unmatched routes.
-	// The visor's own page is always at /.skywire/, whatever its root shows.
+	// A custom websiteHandler also takes over the root path. The visor's own page is always at
+	// /.skywire/.
 	landing := func(w http.ResponseWriter, req *http.Request) {
 		wl := isWhitelisted(req)
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -487,11 +410,7 @@ func New(log *logging.Logger, localPath, _ string, whitelistedPKs, surveyPKs []c
 				links = append(links, `<a href="/stats/uptime">/stats/uptime</a> - three-tier uptime bitmaps`)
 				links = append(links, `<a href="/stats/services">/stats/services</a> - per-service uptime bitmaps`)
 			}
-			// /pty link is shown only when the requester's PK is on
-			// the dmsgpty whitelist. The pty whitelist is intentionally
-			// distinct from the survey whitelist (it can include
-			// Dmsgpty.Whitelist entries the survey list doesn't), so
-			// we re-check rather than reuse `wl`.
+			// The pty whitelist differs from the survey whitelist, so check it again for the /pty link.
 			if api.ptyHandler != nil && api.ptyWhitelist != nil {
 				remoteHost, _, err := net.SplitHostPort(req.RemoteAddr)
 				if err == nil && ptyPKAllowed(api.ptyWhitelist, remoteHost) {
@@ -499,9 +418,7 @@ func New(log *logging.Logger, localPath, _ string, whitelistedPKs, surveyPKs []c
 				}
 			}
 
-			// Related nodes — shown ONLY to authenticated callers (this
-			// section is gated strictly on `wl`). As LINKS to each peer's
-			// landing page over a resolving proxy (http://<pk>.dmsg).
+			// Related nodes are shown only to authenticated callers.
 			if api.relatedNodesProvider != nil {
 				// Part 2: visors this node manages as a hypervisor.
 				if managed := api.relatedNodesProvider.ManagedVisors(); len(managed) > 0 {
@@ -522,9 +439,7 @@ func New(log *logging.Logger, localPath, _ string, whitelistedPKs, surveyPKs []c
 				}
 			}
 		}
-		// Add forwarded ports visible on the landing page.
-		// Use the request Host to construct proper URLs that work
-		// in the browser (e.g. http://pk.skynet:8000/).
+		// Use the request Host so forwarded port URLs work in the browser.
 		host := landingHost(req)
 		if n := vhostName(req.Host); n != "" {
 			host = strings.TrimPrefix(host, n+".") // served under a landing vhost
@@ -550,10 +465,7 @@ func New(log *logging.Logger, localPath, _ string, whitelistedPKs, surveyPKs []c
 			links = append(links, fmt.Sprintf(`<a href="%s">%s</a> - site`, url, html.EscapeString(s)))
 		}
 
-		// Render via the shared landingpage package so this page and the browser
-		// wasm-visor's (cmd/wasm-visor) are the same frame — PK identity header
-		// included. The links differ (this visor exposes more, gated on the
-		// whitelist above); the styling/structure is shared.
+		// The landingpage package is shared with cmd/wasm-visor.
 		w.WriteHeader(http.StatusOK)
 		_, _ = io.WriteString(w, landingpage.Render(api.publicKey, links)) //nolint:errcheck,gosec // the request Host is escaped above
 	}
@@ -577,14 +489,8 @@ func New(log *logging.Logger, localPath, _ string, whitelistedPKs, surveyPKs []c
 		writeJSON(w, http.StatusOK, SiteList{PK: api.publicKey, Sites: api.sitesFor(req)})
 	})
 
-	// Catch-all: if a custom website handler is set, serve unmatched
-	// routes through it. Visor endpoints always take priority since
-	// they're registered as explicit routes above.
-	//
-	// Access control tiers on port 80:
-	//   /health, /ping, /services — open to everyone
-	//   /node-info, /visor.log, /debug/pprof — survey whitelist
-	//   everything else (website) — forwarded port whitelist (if set)
+	// Unmatched routes go to the custom website handler behind the forwarded port whitelist.
+	// Explicit visor routes take priority.
 	r.HandleFunc("/", func(w http.ResponseWriter, req *http.Request) {
 		if api.websiteHandler != nil {
 			api.serveWebsite(w, req)
@@ -623,14 +529,8 @@ func (api *API) serveWebsite(w http.ResponseWriter, req *http.Request) {
 	api.accessLog.RequestServe(siteVisit(req, ""), w, req, api.websiteHandler)
 }
 
-// SetWebsiteHandler sets a custom HTTP handler for serving unmatched
-// routes on the visor's DMSG/skynet port 80. Visor system endpoints
-// (/health, /node-info, /services, etc.) always take priority.
-//
-// Use cases:
-// - Static file server: http.FileServer(http.Dir("/path/to/site"))
-// - Reverse proxy to a local web app: httputil.ReverseProxy
-// - The reward system UI handler
+// SetWebsiteHandler sets the handler for unmatched routes on DMSG/skynet port 80. Visor
+// system endpoints always take priority.
 func (api *API) SetWebsiteHandler(h http.Handler) {
 	api.websiteHandler = h
 }
@@ -674,10 +574,7 @@ func (api *API) SetStatusPage(h http.Handler) {
 }
 
 func (api *API) health(w http.ResponseWriter, req *http.Request) {
-	// /health carries the dmsg_address only — the public_key is redundant
-	// (it's the host part of dmsg_address) and is shown on the landing page
-	// instead. PublicKey is left unset; it's omitempty so it drops from the
-	// JSON entirely.
+	// PublicKey is left unset because it is the host part of dmsg_address.
 	resp := httputil.HealthCheckResponse{
 		ServiceName: "visor",
 		BuildInfo:   buildinfo.Get(),
@@ -718,11 +615,8 @@ func (api *API) SetHealthStatsProvider(provider HealthStatsProvider) {
 	api.healthStatsProvider = provider
 }
 
-// SetIdentity records the visor's public key (hex) and dmsg listening
-// address (`<pk>:<dmsg-port>`). The two are surfaced on different pages to
-// avoid redundancy: the landing page names itself by public key, while the
-// /health response carries the dmsg address (whose host part is the same
-// key). Called from visor init.
+// SetIdentity records the visor's public key (hex) for the landing page and its dmsg address
+// (`<pk>:<dmsg-port>`) for /health. Visor init calls it.
 func (api *API) SetIdentity(publicKey, dmsgAddress string) {
 	api.publicKey = publicKey
 	api.dmsgAddress = dmsgAddress
@@ -739,16 +633,8 @@ func (api *API) SetForwardedPortLister(lister ForwardedPortLister) {
 	api.forwardedPortLister = lister
 }
 
-// SetCXOFeedsLister sets the CXO feed catalog provider. Called from
-// visor init after the user-feed registry is wired up.
-// SetPtyHandler installs the dmsgpty UI handler under /pty, gated
-// by the supplied whitelist. The whitelist is expected to mirror
-// the dmsgpty Host's whitelist (configured PKs + hypervisor PKs +
-// the visor's own PK), so the same set of peers that can connect
-// directly to dmsgpty over dmsg can also reach the web terminal.
-// Pass a nil/empty whitelist or nil handler to disable; the route
-// stays registered and returns 404/403, which is the correct
-// signal to a probing client.
+// SetPtyHandler installs the dmsgpty UI under /pty. The whitelist should mirror the dmsgpty
+// Host's. A nil or empty value disables it and the route answers 404/403.
 func (api *API) SetPtyHandler(h http.Handler, whitelist pty.Whitelist) {
 	api.ptyHandler = h
 	api.ptyWhitelist = whitelist
@@ -758,9 +644,8 @@ func (api *API) SetCXOFeedsLister(lister CXOFeedsLister) {
 	api.cxoFeedsLister = lister
 }
 
-// SetRelatedNodesProvider installs the provider whose managed-visors and
-// configured-hypervisors lists are shown (as links) on the landing page to
-// authenticated callers. Called from visor init.
+// SetRelatedNodesProvider sets the source of the node links shown to authenticated callers
+// on the landing page. Visor init calls it.
 func (api *API) SetRelatedNodesProvider(p RelatedNodesProvider) {
 	api.relatedNodesProvider = p
 }
@@ -1015,9 +900,8 @@ func (api *API) SetVhosts(vs []Vhost) {
 	api.vhosts.Store(&m)
 }
 
-// vhostRouter serves a request whose Host names a vhost from that site, all
-// of its paths, and every other request from next. The vhost "*" takes any
-// name no other vhost has, and the visor's own names never reach a vhost.
+// vhostRouter serves a vhost Host from that site and everything else from next. The vhost
+// "*" takes any unclaimed name, and the visor's own names never reach a vhost.
 func (api *API) vhostRouter(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		name := vhostName(req.Host)
@@ -1048,10 +932,8 @@ func (api *API) vhostRouter(next http.Handler) http.Handler {
 	})
 }
 
-// vhostName is the site a Host names: what the resolving proxy left of it
-// ("status", "status.skywire.dev"), or the vhost part of a Host it did not
-// rewrite (status.<pk>.skynet). The visor's own names, a bare PK, an IP
-// address or localhost, name none.
+// vhostName returns the site a Host names, after the resolving proxy or as
+// status.<pk>.skynet. A bare PK, an IP or localhost names none.
 func vhostName(host string) string {
 	h := strings.ToLower(strings.TrimSuffix(host, "."))
 	if hh, _, err := net.SplitHostPort(h); err == nil {
@@ -1097,9 +979,8 @@ func callerAllowed(req *http.Request, wl []cipher.PubKey) bool {
 	return false
 }
 
-// landingHost is the request's Host without its port, as a name links on the
-// landing page can use: a bare PK gets .skynet so they route through the
-// SOCKS5 proxy. Base32 is the canonical form; hex is accepted for older URLs.
+// landingHost is the Host without port for landing page links. A bare PK gets .skynet so it
+// routes through the SOCKS5 proxy. Base32 is canonical and hex is also accepted.
 func landingHost(req *http.Request) string {
 	host := req.Host
 	if h, _, err := net.SplitHostPort(host); err == nil {

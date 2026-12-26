@@ -54,9 +54,8 @@ func TestDmsgServerRole_EnabledNotRunning(t *testing.T) {
 	require.Equal(t, pk, role.PK)
 }
 
-// An own-key server sharing the visor's transport TCP port: same key as the
-// visor, no address of its own in the config, and the address it actually
-// listens on comes from the running server.
+// An own-key server on the visor's transport TCP port has the visor's key and gets its
+// address from the running server.
 func TestDmsgServerRole_OwnKeySharedPort(t *testing.T) {
 	pk, _ := cipher.GenerateKeyPair()
 	started := time.Now()

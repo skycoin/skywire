@@ -26,10 +26,8 @@ func (s fakeCarrierSession) Carrier() string         { return s.carrier }
 func (s fakeCarrierSession) CarrierAddr() string     { return s.dialed }
 func (s fakeCarrierSession) RemoteTCPAddr() net.Addr { return s.remote }
 
-// The vpn-client is handed every dmsg server it must keep reachable outside
-// the tunnel, and resolves each one. A skynet-carried session's remote is the
-// server's key and port, which resolves to nothing — the phone's vpn-client
-// refused to start on it with "lookup <pk>: no such host".
+// The vpn-client resolves each dmsg server to keep outside the tunnel. A skynet session's
+// remote (key and port) does not resolve, so the client refused to start.
 func TestVPNDirectDmsgAddr(t *testing.T) {
 	t.Run("a directly dialed server is routed around the tunnel", func(t *testing.T) {
 		addr, ok := vpnDirectDmsgAddr(fakeCarrierSession{

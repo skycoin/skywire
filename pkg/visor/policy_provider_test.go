@@ -30,10 +30,8 @@ func TestHostFromAddr(t *testing.T) {
 	}
 }
 
-// TestCountryFromVisorData asserts the AR-record → country path: the
-// reachable IP is extracted (v4 preferred, v6 fallback) and looked up
-// in the embedded geoip db, and an AR record with no usable IP yields
-// "".
+// TestCountryFromVisorData checks the AR record to country path, v4 preferred, and "" with
+// no usable IP.
 func TestCountryFromVisorData(t *testing.T) {
 	if _, err := geoip.Shared(); err != nil {
 		t.Skipf("embedded geoip db unavailable: %v", err)
@@ -57,11 +55,8 @@ func TestCountryFromVisorData(t *testing.T) {
 	}
 }
 
-// TestARGeoForPKCache asserts arGeoForPK serves cached values without
-// touching the AR: a fresh positive entry returns its country, a
-// negative ("??") entry returns "" (so Geo falls through), and a miss
-// with no capability (nil tpM/geoDB) returns "" without spawning a
-// resolve.
+// TestARGeoForPKCache checks cached values are served, "??" reads as "", and a miss with no
+// tpM or geoDB starts no resolve.
 func TestARGeoForPKCache(t *testing.T) {
 	p := &visorPolicyProvider{
 		arGeo:      map[string]arGeoEntry{},

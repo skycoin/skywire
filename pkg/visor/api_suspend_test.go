@@ -10,12 +10,8 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
 
-// TestSuspendSelectiveTeardown verifies the risky part of Suspend in
-// isolation (no network): it must run every closeStack entry EXCEPT the
-// kept local-RPC surface, in reverse (LIFO) order, retain only the kept
-// entries afterward, reset the one-shot readiness channels, and be
-// idempotent. Resume's full module re-init needs live validation and is
-// not covered here.
+// TestSuspendSelectiveTeardown checks LIFO closing of all but kept entries, channel reset
+// and idempotence. Resume is not covered.
 func TestSuspendSelectiveTeardown(t *testing.T) {
 	common := &visorconfig.Common{}
 	common.SetLogger(logging.NewMasterLogger())

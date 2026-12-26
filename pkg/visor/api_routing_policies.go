@@ -1,12 +1,6 @@
 // Package visor pkg/visor/api_routing_policies.go c3-vis-core
-// surface for the hypervisor UI's routing-policy panel. Walks
-// the router's installed DialHook (when it's a *policy.Hook)
-// and projects its visor-wide default + per-app overrides into
-// a JSON-friendly shape.
 //
-// Read-only by design — runtime policy installation lives on the
-// SetAppRoutingPolicy path (separate PR). This file only
-// surfaces what's currently configured.
+// Read-only view of the router's default and per-app routing policies for the HV UI.
 package visor
 
 import (
@@ -17,10 +11,8 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
-// RoutingPolicies projects the router's installed DialHook into
-// a summary the hypervisor UI can render. Returns an empty
-// summary (with no default + empty PerApp) when no hook is
-// installed or the installed hook isn't a *policy.Hook.
+// RoutingPolicies summarizes the installed DialHook, empty if there is none or it is not a
+// *policy.Hook.
 func (v *Visor) RoutingPolicies() (*visorapi.RoutingPoliciesSummary, error) {
 	out := &visorapi.RoutingPoliciesSummary{PerApp: map[string]*visorapi.RoutingPolicyInfo{}}
 	if v.router == nil {
@@ -48,10 +40,7 @@ func (v *Visor) RoutingPolicies() (*visorapi.RoutingPoliciesSummary, error) {
 	return out, nil
 }
 
-// backendFromSource derives "skylark" / "wasm" / "" from the
-// engine's Source identifier. File paths get the extension
-// check; inline / noop markers return "" so the UI shows the
-// raw source string.
+// backendFromSource derives "skylark", "wasm" or "" from the engine's Source.
 func backendFromSource(source string) string {
 	if source == "" || source == "<noop>" || source == "<inline>" {
 		return ""

@@ -1,13 +1,8 @@
 //go:build windows
 
 // Package pty pkg/pty/exec_windows.go c3-vis-pty
-//
-// Windows-side platform helpers for the Exec gateway path. Windows
-// has no Setsid analog in syscall.SysProcAttr that maps cleanly to
-// the process-group-kill behavior we want; Exec's context cancel
-// fires CancelCtx + Kill on the immediate process, which is the
-// best the stdlib's exec.CommandContext offers without invoking
-// jobobject APIs.
+// Windows helpers for Exec. Cancel kills only the immediate process, since killing the group
+// would need jobobject APIs.
 
 package pty
 
@@ -16,9 +11,7 @@ import (
 	"syscall"
 )
 
-// execSysProcAttr returns nil on Windows — no process-group setup
-// is performed. Context cancellation still kills the immediate
-// process; child processes spawned by the command are not reached.
+// execSysProcAttr returns nil on Windows, so child processes are not killed on cancel.
 func execSysProcAttr() *syscall.SysProcAttr {
 	return nil
 }

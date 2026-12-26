@@ -1,15 +1,6 @@
 // Package pty pkg/pty/pty_session_registry.go c3-vis-pty
-//
-// sessionRegistry tracks live ptySessions by id so the host side of the pty can
-// survive a dropped stream: when a client's connection tears down the gateway
-// detaches its follower (instead of killing the shell), leaving the session in
-// the registry for a later reattach. A GC goroutine reaps sessions that have
-// either exited (the shell quit) or sat idle (no follower) past a TTL, so an
-// abandoned shell can't leak indefinitely.
-//
-// This is the host-side mechanism for detach/reattach (Option B). The attach
-// protocol that lets a reconnecting client rebind to an id is a later phase;
-// the registry + GC + id allocation live here.
+// sessionRegistry tracks ptySessions by id for reattach. A GC reaps exited ones and those
+// idle past a TTL, so abandoned shells do not leak.
 package pty
 
 import (
@@ -23,27 +14,22 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 )
 
-// Reattach errors. ErrSessionNotFound means the id is unknown — the session was
-// never created, already Stop'd, or GC-reaped after its idle TTL. Both are
-// surfaced to a reconnecting client so it can fall back to starting fresh.
+// Reattach errors are returned so a reconnecting client can start a fresh session.
+// ErrSessionNotFound means never created, stopped or reaped.
 var (
 	ErrSessionNotFound = errors.New("dmsgpty: session not found")
 	ErrSessionNotOwned = errors.New("dmsgpty: session owned by a different public key")
 )
 
-// Defaults for the persistent-session GC. The TTL is how long a detached
-// (follower-less) session lingers before reaping; the interval is how often the
-// sweeper runs. Both are deliberately modest — a detached shell is a convenience
-// for brief reconnects, not a long-lived daemon.
+// GC defaults, the idle TTL for a detached session and the sweep interval. Both are modest
+// since detach is only for brief reconnects.
 const (
 	defaultSessionTTL    = 5 * time.Minute
 	defaultSessionGCTick = 30 * time.Second
 )
 
-// newSessionID returns a short random hex id for a session. crypto/rand.Read
-// effectively never fails on the platforms we run; on the impossible error path
-// the zero-filled id is still unique enough for a single process (the registry
-// only needs uniqueness among live sessions).
+// newSessionID returns a short random hex id. It only needs to be unique among live
+// sessions.
 func newSessionID() string {
 	var b [8]byte
 	_, _ = rand.Read(b[:]) //nolint:errcheck
@@ -86,11 +72,8 @@ func (r *sessionRegistry) count() int {
 	return len(r.m)
 }
 
-// reap removes and stops every session that has exited (pump closed) or been
-// idle — no followers — for at least ttl. The actual stop() runs after the
-// registry lock is released so a slow Stop can't block other registry ops, and
-// stopping an already-exited session is a harmless no-op. Returns the count
-// reaped.
+// reap removes exited sessions and those idle for ttl, returning the count. stop() runs
+// after unlocking so a slow one cannot block the registry.
 func (r *sessionRegistry) reap(now time.Time, ttl time.Duration) int {
 	r.mu.Lock()
 	var dead []*ptySession
@@ -107,9 +90,8 @@ func (r *sessionRegistry) reap(now time.Time, ttl time.Duration) int {
 	return len(dead)
 }
 
-// ctxKeyRemotePK is the context key under which the accept loops stash the
-// authenticated remote PK, so a session gateway can stamp the session's owner
-// without threading the PK through the mux/handleFunc signatures.
+// ctxKeyRemotePK is the context key for the authenticated remote PK, so a session gateway
+// can stamp the session owner.
 type ctxKeyRemotePK struct{}
 
 // withRemotePK returns a child context carrying the remote PK.

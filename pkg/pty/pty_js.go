@@ -2,8 +2,7 @@
 
 // Package pty pkg/pty/pty_js.go c3-vis-pty
 //
-// js/wasm helpers. A browser has no pseudo-terminal or processes, so the pty
-// host runs a websh session instead (pty_websh_js.go).
+// js/wasm helpers. A browser has no pty or processes, so the host runs a websh session.
 package pty
 
 import (

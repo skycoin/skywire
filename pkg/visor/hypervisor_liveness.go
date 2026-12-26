@@ -19,10 +19,8 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
-// A managed visor is in one of the alerts.State values. visorState is the
-// one place that decides it, for hv ls, the node list and the alerts.
-// When a link drops without a goodbye, the hypervisor calls the visor back
-// over skynet and then dmsg before it calls it offline.
+// visorState is the one place that decides a visor's alerts.State. A link dropped without
+// a goodbye is called back over skynet and dmsg before it counts as offline.
 
 const (
 	// dialBackTimeout bounds opening one call back conn.
@@ -287,9 +285,8 @@ func (hv *Hypervisor) watchGoodbye(pk cipher.PubKey, api visorapi.API) {
 	}
 }
 
-// callBack asks pk whether it still has this hypervisor, over skynet when
-// a direct transport exists and then over dmsg, the paths that
-// `--via skynet://` and `--via dmsg://` use.
+// callBack asks pk whether it still has this hypervisor, over skynet with a direct
+// transport and then over dmsg.
 func (hv *Hypervisor) callBack(ctx context.Context, pk cipher.PubKey) dialBackResult {
 	v := hv.visor
 	if v == nil || v.conf == nil {
@@ -357,9 +354,8 @@ func dialWithin(ctx context.Context, d time.Duration, dial func(context.Context)
 	}
 }
 
-// askHypervisors asks the visor on conn for its hypervisors and closes
-// conn. The conn opened, so the visor is up: one that drops it without
-// an answer refused us, one that stays silent did not answer.
+// askHypervisors asks for the visor's hypervisors and closes conn. A dropped conn without
+// an answer means refused, and silence means no answer.
 func askHypervisors(conn io.ReadWriteCloser, self cipher.PubKey) dialBackResult {
 	api := visorapi.NewRPCClient(nil, conn, visorapi.RPCPrefix, dialBackCallTimeout)
 	defer api.Close() //nolint:errcheck

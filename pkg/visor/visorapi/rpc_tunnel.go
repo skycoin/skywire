@@ -23,9 +23,8 @@ type RPCTunnelWriteArgs struct {
 	Bytes []byte
 }
 
-// RPCTunnel carries a byte stream to a new RPC session on a visor over an
-// existing RPC connection. A hypervisor uses it on its managed visors' conns,
-// which is what `--via hv://<pk>` rides on.
+// RPCTunnel carries a byte stream to a new RPC session over an existing RPC connection,
+// which `--via hv://<pk>` uses.
 type RPCTunnel interface {
 	// RPCTunnelOpen opens a tunnel to a new RPC session on pk. pk is the
 	// callee itself, or a visor attached to the callee's hypervisor.

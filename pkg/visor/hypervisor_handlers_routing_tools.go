@@ -1,10 +1,6 @@
 // Package visor pkg/visor/hypervisor_handlers_routing_tools.go c3-vis-core
 //
-// HTTP handlers powering the Routing tab's Find + Calculate forms.
-// route-find queries the route-finder service via the visor's
-// configured rfClient. route-calc enumerates routes locally using
-// the same graph machinery the gRPC StreamCalcRoutes uses, but in
-// a bounded-count one-shot form so it fits a JSON HTTP response.
+// HTTP handlers for the Routing tab's Find and Calculate forms.
 package visor
 
 import (
@@ -26,9 +22,8 @@ import (
 	tptypes "github.com/skycoin/skywire/pkg/transport/types"
 )
 
-// routeFindReq is the JSON body for POST /visors/{pk}/route-find.
-// MinHops/MaxHops match the route-finder service options. SrcPK
-// defaults to the visor's local PK when empty.
+// routeFindReq is the body of POST /visors/{pk}/route-find.
+// SrcPK defaults to the visor's own PK.
 type routeFindReq struct {
 	SrcPK   string `json:"src_pk"`
 	DstPK   string `json:"dst_pk"`
@@ -36,11 +31,8 @@ type routeFindReq struct {
 	MaxHops uint16 `json:"max_hops"`
 }
 
-// routeFindResp wraps the route-finder result in a UI-friendly shape.
-// Each entry is a forward+reverse pair of hop sequences keyed by the
-// underlying PathEdges; the Edges map flattens those for transport
-// over JSON (PathEdges is a [2]cipher.PubKey tuple, not a JSON map
-// key in its native form).
+// routeFindResp is the route-finder result, with Edges flattened because PathEdges cannot
+// be a JSON map key.
 type routeFindResp struct {
 	Routes []routeFindEntry `json:"routes"`
 }
@@ -123,9 +115,8 @@ func (hv *Hypervisor) postRouteFind() http.HandlerFunc {
 	})
 }
 
-// routeCalcReq is the JSON body for POST /visors/{pk}/route-calc.
-// Count caps the number of routes returned (0 = use the server-side
-// default, currently 200). MinHops/MaxHops constrain path length.
+// routeCalcReq is the body of POST /visors/{pk}/route-calc.
+// Count 0 means the server default, 200.
 type routeCalcReq struct {
 	SrcPK    string `json:"src_pk"`
 	DstPK    string `json:"dst_pk"`
@@ -135,11 +126,8 @@ type routeCalcReq struct {
 	QueueCap int    `json:"queue_cap"`
 }
 
-// postRouteCalc handles POST /visors/{pk}/route-calc. Replicates
-// the gRPC StreamCalcRoutes machinery in a non-streaming HTTP
-// response: fetch the TPD transport graph, BFS-enumerate routes,
-// return the first `count` results. Same defaults the gRPC path
-// uses (max=5, count cap=200, queue=DefaultMaxBFSQueue).
+// postRouteCalc enumerates routes over the TPD graph in one response, with the same
+// defaults as the gRPC StreamCalcRoutes.
 func (hv *Hypervisor) postRouteCalc() http.HandlerFunc {
 	return hv.withCtx(hv.visorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
 		var req routeCalcReq
@@ -226,13 +214,8 @@ func (hv *Hypervisor) postRouteCalc() http.HandlerFunc {
 	})
 }
 
-// hvCalcStore is a minimal route-finder store.Store impl that
-// answers GetTransportsByEdge over an in-memory edge → entries
-// map. Mirrors the gRPC server's calcMemStore but lives in the
-// visor package so this handler doesn't import the rpcgrpc subpkg.
-// All other methods on the Store interface are stubbed — the
-// route-finder graph traversal only ever invokes the by-edge
-// lookups.
+// hvCalcStore is an in-memory route-finder store that only implements by-edge lookups. It
+// avoids importing the rpcgrpc subpackage.
 type hvCalcStore struct {
 	byEdge map[cipher.PubKey][]*transport.Entry
 }
@@ -263,9 +246,8 @@ func (s *hvCalcStore) GetTransportsByEdge(_ context.Context, pk cipher.PubKey) (
 	return nil, tpdstore.ErrTransportNotFound
 }
 
-// Stubs to satisfy tpdstore.Store. None of these are reached during
-// route enumeration; they exist only to make the type assignable to
-// the route-finder's parameter type.
+// RegisterTransport and the other stubs are never called. They only satisfy
+// tpdstore.Store.
 func (s *hvCalcStore) RegisterTransport(context.Context, cipher.PubKey, *transport.SignedEntry) error {
 	return nil
 }

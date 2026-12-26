@@ -1,15 +1,6 @@
 // Package visorconfig pkg/visor/visorconfig/config_compat.go c3-vis-core
-// backward-compat JSON unmarshaling for renamed config keys.
-//
-// V1.Pty (canonical) corresponds to operator-config-json's "pty"
-// key. The legacy key "dmsgpty" is still accepted on load so that
-// existing operator config.json files don't break across the
-// rename. Marshaling always emits the canonical "pty" key — V1's
-// struct tag is `json:"pty,omitempty"`.
-//
-// When both keys appear, the canonical "pty" wins. When neither
-// appears, V1.Pty stays nil (the visor's init path treats nil as
-// "pty subsystem disabled").
+// Compatible unmarshaling of renamed keys. "dmsgpty" is still read, "pty" wins and is the
+// one written. With neither, V1.Pty is nil (pty disabled).
 package visorconfig
 
 import (
@@ -23,15 +14,8 @@ import (
 	tspec "github.com/skycoin/skywire/pkg/transport/spec"
 )
 
-// v1JSON mirrors V1's JSON-tagged field set verbatim, MINUS the
-// sync.RWMutex. Used as the unmarshal target so V1.UnmarshalJSON
-// can decode without copying the mutex (which `go vet` flags as
-// a lock-copy violation, and which would be a latent footgun
-// even though UnmarshalJSON only runs at config-load time before
-// any locking happens).
-//
-// Must stay in sync with V1's field list. The compat_test pins
-// the round-trip so a missing field surfaces immediately.
+// v1JSON mirrors V1's JSON fields without the mutex, to avoid copying it. It must stay in
+// sync with V1, which compat_test checks.
 type v1JSON struct {
 	*Common
 
@@ -100,15 +84,8 @@ type v1JSON struct {
 	Hypervisor *HypervisorConfig `json:"hypervisor,omitempty"`
 }
 
-// UnmarshalJSON implements json.Unmarshaler for V1. Decodes via
-// v1JSON (which mirrors V1's field set without the embedded
-// sync.RWMutex), copies the result back field-by-field, then
-// patches V1.Pty from the legacy "dmsgpty" key if the canonical
-// "pty" key was absent.
-//
-// The mirror struct is seeded with v.Common so caller-populated
-// fields like the embedded *Common — set by MakeBaseConfig before
-// the JSON decode runs in ReadRaw — survive the unmarshal.
+// UnmarshalJSON decodes via v1JSON, seeded with v.Common so preset fields survive, and
+// reads the legacy "dmsgpty" key when "pty" is absent.
 func (v *V1) UnmarshalJSON(data []byte) error {
 	mirror := v1JSON{Common: v.Common}
 	if err := json.Unmarshal(data, &mirror); err != nil {

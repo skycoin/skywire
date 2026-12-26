@@ -15,9 +15,8 @@ import (
 	"github.com/skycoin/skywire/pkg/skychat/chatpage"
 )
 
-// TestUI2Embed serves a visor page chrome-less with ?embed=1 and keeps the
-// marker across the redirects a page meets, including htmx ones, which read
-// it from the page that sent them.
+// TestUI2Embed checks that ?embed=1 pages stay chrome-less across redirects, htmx ones
+// included.
 func TestUI2Embed(t *testing.T) {
 	h, pk := newUI2WithoutAngular(t)
 	srv := httptest.NewServer(h)
@@ -59,9 +58,8 @@ func TestUI2Embed(t *testing.T) {
 	require.Equal(t, "../../login?embed=1", resp.Header.Get("Location"))
 }
 
-// TestUI2LocalVisorAlias sends /nodes/local and its tabs to the serving
-// visor's pages, relative so the /vnet/<port>/ prefix survives, with the
-// query.
+// TestUI2LocalVisorAlias checks that /nodes/local redirects relatively to the serving
+// visor's pages, with the query.
 func TestUI2LocalVisorAlias(t *testing.T) {
 	srv, _, pk := newUI2Server(t, true)
 	for path, want := range map[string]string{

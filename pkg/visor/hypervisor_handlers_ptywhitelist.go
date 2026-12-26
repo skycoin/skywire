@@ -1,7 +1,6 @@
 // Package visor pkg/visor/hypervisor_handlers_ptywhitelist.go c3-vis-core
 //
-// The pty whitelist as JSON for the Android app, the same list ui2's
-// terminal tab and `skywire cli pty whitelist` edit.
+// The pty whitelist as JSON for the Android app.
 package visor
 
 import (

@@ -16,16 +16,8 @@ import (
 	"github.com/skycoin/skywire/pkg/skyroute"
 )
 
-// TestSkyForwardingMux_PoolReuseOverRealServer wires the REAL yamux mux forwarding
-// server (serveSkyForwardingMuxSession, the accept half) to the REAL skyroute.Pool
-// (the client half) over a single in-memory conn, and verifies that many logical
-// connections reuse ONE route group and each reaches the registered service through
-// the real handleServerConn handshake+dispatch.
-//
-// A conn is a conn: a router RouteGroup already satisfies net.Conn and is run under
-// yamux in production by skysocks-lite, so exercising the mux server + pool over a
-// net.Pipe covers the integration the skyroute unit tests (which mock the far end)
-// do not — without standing up the full transport/route-setup stack.
+// TestSkyForwardingMux_PoolReuseOverRealServer runs the real mux server and skyroute.Pool
+// over one pipe, checking many conns reuse one route group.
 func TestSkyForwardingMux_PoolReuseOverRealServer(t *testing.T) {
 	const echoPort uint16 = 4321
 
@@ -76,9 +68,8 @@ func TestSkyForwardingMux_PoolReuseOverRealServer(t *testing.T) {
 		"all 5 connections must reuse ONE route group, not re-dial")
 }
 
-// TestMuxPeerConn_CarriesPK asserts the yamux-stream wrapper reports the route
-// group's peer PK — the property that keeps the per-port whitelist working over the
-// muxed path (remotePKFromForwardingConn prefers RemotePK()).
+// TestMuxPeerConn_CarriesPK asserts a yamux stream reports the peer PK, which keeps the
+// per-port whitelist working.
 func TestMuxPeerConn_CarriesPK(t *testing.T) {
 	pk, _ := cipher.GenerateKeyPair()
 	a, b := net.Pipe()

@@ -170,9 +170,8 @@ func (c Chat) SendBlocked(ctx context.Context) string {
 	return ""
 }
 
-// PostBlockedText is why the open room refuses this visor's posts, in the
-// page language when the visor sent one of the PostBlock codes of
-// pkg/skychat/group/group.go.
+// PostBlockedText is why the open room refuses posts, translated when the visor sent a
+// PostBlock code of pkg/skychat/group/group.go.
 func (c Chat) PostBlockedText(ctx context.Context) string {
 	if c.Group == nil {
 		return ""

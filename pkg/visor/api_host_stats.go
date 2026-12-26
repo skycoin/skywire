@@ -1,19 +1,8 @@
 //go:build !(tinygo && darwin)
 
 // Package visor pkg/visor/api_host_stats.go c3-vis-core
-//
-// HostStats — psutil-style resource snapshot of the host the visor
-// is running on. Backs the hypervisor UI's "Resource Monitor"
-// panel; the data shape is meant to be polled at ~1s and graphed.
-//
-// Counter-style fields (network bytes, GC count, …) are cumulative
-// since boot or process start; the client diffs across polls to
-// derive a rate. Gauge-style fields (CPU%, mem%, RSS) are absolute.
-//
-// The first call to cpu.Percent(0, …) returns 0 because there's no
-// previous sample to compare against; that's fine — the second
-// call returns a real value, and 1s polling means the "0 on first
-// reading" only shows up briefly during initial paint.
+// HostStats snapshots host resources for the HV UI, polled about every 1s. Counters are
+// cumulative, so the client diffs them. The first CPU% is 0.
 package visor
 
 import (
@@ -33,9 +22,7 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
-// collectLoadStats gathers a LoadStats snapshot. Every field degrades
-// independently: a metric whose syscall fails (e.g. load.Avg on Windows) is
-// left at zero rather than failing the whole snapshot.
+// collectLoadStats gathers LoadStats, leaving any metric that fails at zero.
 func collectLoadStats() *visorapi.LoadStats {
 	ls := &visorapi.LoadStats{}
 	if avg, err := load.Avg(); err == nil && avg != nil {
@@ -57,9 +44,7 @@ func collectLoadStats() *visorapi.LoadStats {
 	return ls
 }
 
-// HostStats implements API. Best-effort: a probe failure on one
-// subsystem (e.g., disk usage on an unusual mount layout) doesn't
-// take down the whole call — that field is left at its zero value.
+// HostStats implements API, leaving a field at zero when its probe fails.
 func (v *Visor) HostStats() (*visorapi.HostStatsInfo, error) {
 	out := &visorapi.HostStatsInfo{}
 
@@ -74,9 +59,8 @@ func (v *Visor) HostStats() (*visorapi.HostStatsInfo, error) {
 		out.Arch = runtime.GOARCH
 	}
 
-	// CPU — first call returns 0 (no baseline); subsequent calls
-	// return % since previous call. UI's first sample will read
-	// zero, real value lands on the second poll.
+	// The first CPU call returns 0 for lack of a baseline, and later calls give % since the
+	// last.
 	if pcts, err := cpu.Percent(0, false); err == nil && len(pcts) > 0 {
 		out.CPUPercent = pcts[0]
 	}
@@ -145,9 +129,7 @@ func (v *Visor) HostStats() (*visorapi.HostStatsInfo, error) {
 	return out, nil
 }
 
-// secondsAgo helps the UI render uptime cleanly when StartTimeMS is
-// available; kept as a small helper rather than embedded so the
-// formatting choice stays on the client.
+// secondsAgo helps the UI render uptime from StartTimeMS.
 //
 //nolint:unused
 func secondsAgo(unixMS int64) int64 {

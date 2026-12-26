@@ -16,9 +16,8 @@ import (
 )
 
 const (
-	// serviceHostTTL is how long a service's host is remembered before TPD is
-	// asked again, and noServiceHostTTL how long the lack of one is. Hosts
-	// rarely change, and every lookup is a TPD request.
+	// serviceHostTTL and noServiceHostTTL cache a service's host, or its absence, since every
+	// lookup is a TPD request.
 	serviceHostTTL   = 30 * time.Minute
 	noServiceHostTTL = 10 * time.Minute
 	// serviceSkynetBackoff skips skynet for a service after a failed dial, so
@@ -48,9 +47,8 @@ type serviceHost struct {
 // TPD query that finds a host must not itself look for TPD's host.
 type lookupSkipsSkynet struct{}
 
-// dialServiceOverSkynet reaches a deployment service through the visor that
-// hosts it, over a transport to that visor or a 1-hop relay, never a route.
-// The host proves it runs the service (skynetweb.PerformServiceHandshake).
+// dialServiceOverSkynet reaches a service through its host visor over a direct transport or
+// 1-hop relay, never a route. The host must prove it runs it.
 func (v *Visor) dialServiceOverSkynet(ctx context.Context, service cipher.PubKey, port uint16) (net.Conn, error) {
 	if ctx.Value(lookupSkipsSkynet{}) != nil || v.router == nil || v.tpM == nil || v.skynetFwdMux == nil {
 		return nil, errNoRelay
@@ -123,9 +121,8 @@ func (v *Visor) serviceHost(ctx context.Context, service cipher.PubKey) (cipher.
 	return host, nil
 }
 
-// serviceFeedHost returns service's host and whether the host labels the link
-// to it LabelSysFeed, meaning the service reads the system feed of the
-// transport discovery in the host's process.
+// serviceFeedHost returns service's host and whether it labels that link LabelSysFeed, so
+// the service reads TPD's system feed in the host's process.
 func (v *Visor) serviceFeedHost(ctx context.Context, service cipher.PubKey) (cipher.PubKey, bool, error) {
 	host, err := v.serviceHost(ctx, service)
 	if err != nil {
@@ -190,9 +187,8 @@ func (v *Visor) cxoDial(ctx context.Context, addr dmsg.Addr) (net.Conn, error) {
 // feedRedialEvery spaces the attempts to move one feed's conn off dmsg.
 const feedRedialEvery = 10 * time.Minute
 
-// cxoRedial moves a feed's conn to a deployment service off dmsg once the
-// visor has a skynet path to the service's host. Feeds connect at startup,
-// often before that path exists, and a live conn is otherwise kept for good.
+// cxoRedial moves a feed conn off dmsg once a skynet path to the host exists, since a live
+// conn made at startup is otherwise kept for good.
 func (v *Visor) cxoRedial(ctx context.Context, peer cipher.PubKey, addr net.Addr) bool {
 	if _, overDmsg := addr.(dmsg.Addr); !overDmsg || !v.isDmsgServiceKey(peer) {
 		return false

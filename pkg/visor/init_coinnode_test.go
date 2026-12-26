@@ -4,9 +4,8 @@ import (
 	"testing"
 )
 
-// TestParseCoinHealth verifies the /api/v1/health -> CoinInfo mapping, using a
-// representative skycoin mainnet health response (trimmed to the fields we read
-// plus a few extras that must be ignored).
+// TestParseCoinHealth checks the /api/v1/health to CoinInfo mapping, including that extra
+// fields are ignored.
 func TestParseCoinHealth(t *testing.T) {
 	body := []byte(`{
 		"blockchain": {

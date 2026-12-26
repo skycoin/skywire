@@ -32,9 +32,8 @@ func TestAppLink(t *testing.T) {
 	}
 }
 
-// TestFunctionalAppLinkOfficialApps checks the links of the apps that
-// getLink in node-apps-list.component.ts opens, with the args config gen
-// writes for them.
+// TestFunctionalAppLinkOfficialApps checks the links of the apps getLink in
+// node-apps-list.component.ts opens, with the args config gen writes.
 func TestFunctionalAppLinkOfficialApps(t *testing.T) {
 	state := func(name string, status appserver.AppStatus, args ...string) *appserver.AppState {
 		s := &appserver.AppState{Status: status}

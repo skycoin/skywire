@@ -10,10 +10,8 @@ import (
 	"github.com/skycoin/skywire/pkg/proxyroute"
 )
 
-// TestParseResolverSpec covers the grammar RESOLVERS entries are written in.
-// The negative cases matter more than the positive one: a spec that parses
-// into something OTHER than what the operator wrote produces a resolver that
-// runs and misbehaves, which is strictly worse than one that refuses to start.
+// TestParseResolverSpec covers the RESOLVERS grammar. The error cases matter most, since a
+// misparsed spec runs and misbehaves.
 func TestParseResolverSpec(t *testing.T) {
 	_, sk := cipher.GenerateKeyPair()
 
@@ -63,9 +61,8 @@ func TestParseResolverSpec(t *testing.T) {
 		{"no port", "dmsg", "want <kind>:<port>"},
 		{"zero port", "dmsg:0", "invalid port"},
 		{"bad kind", "quic:4447", "unknown kind"},
-		// A typo'd option must NOT be shrugged off: "adrr=0.0.0.0" silently
-		// ignored leaves the operator with a loopback-only resolver they
-		// believe is serving the LAN.
+		// A typo'd option must be an error, or the operator gets a loopback-only resolver they think
+		// serves the LAN.
 		{"typo'd option", "dmsg:4447;adrr=0.0.0.0", "unknown option"},
 		{"option without =", "dmsg:4447;addr", "not key=value"},
 		{"sk on skynet", "skynet:4448;sk=" + sk.Hex(), "only meaningful for a dmsg resolver"},
@@ -82,10 +79,8 @@ func TestParseResolverSpec(t *testing.T) {
 	}
 }
 
-// TestParseResolverSpecs_OrderAndNames pins the stable naming: a regen of the
-// same skywire.conf must produce a byte-identical config, so entries are
-// port-ordered and the generated r0/r1 names follow that order rather than
-// however the shell array happened to be written.
+// TestParseResolverSpecs_OrderAndNames checks port ordering and stable r0/r1 names, for a
+// byte-identical regen.
 func TestParseResolverSpecs_OrderAndNames(t *testing.T) {
 	rs, err := ParseResolverSpecs("skynet:4448, dmsg:4447")
 	if err != nil {
@@ -212,9 +207,8 @@ func TestValidateResolvers(t *testing.T) {
 	})
 }
 
-// TestResolversBackwardCompatible is the hard requirement: a skywire-config.json
-// written before `resolvers` existed must load unchanged and re-marshal without
-// growing a key.
+// TestResolversBackwardCompatible checks that a config without `resolvers` loads and
+// re-marshals without growing a key.
 func TestResolversBackwardCompatible(t *testing.T) {
 	const old = `{
 	  "version": "v1.3.0",
@@ -251,9 +245,8 @@ func TestResolversBackwardCompatible(t *testing.T) {
 	}
 }
 
-// TestResolverConfigRoundTrip pins that every knob survives a JSON round-trip.
-// A resolver that loses its secret_key or its 0.0.0.0 bind on a reload turns a
-// LAN gateway into a loopback proxy under the visor's own identity — silently.
+// TestResolverConfigRoundTrip checks every knob survives JSON. Losing secret_key or the
+// bind would silently change the gateway.
 func TestResolverConfigRoundTrip(t *testing.T) {
 	_, sk := cipher.GenerateKeyPair()
 	want := ResolverConfig{

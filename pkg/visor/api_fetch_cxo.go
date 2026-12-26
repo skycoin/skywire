@@ -1,14 +1,6 @@
 // Package visor pkg/visor/api_fetch_cxo.go c3-vis-core
-//
-// FetchCXO routes a (feed, path) pair to the matching lazy-on-demand
-// CXO subscriber and returns the cached payload — or a miss reason
-// the CLI's fetch chain can decide what to do with.
-//
-// Adding a new feed: register a new (subscriber struct, ensure
-// helper, Fetch helper) under pkg/visor/api_*_subscriber.go using
-// the same lazy-on-demand pattern, then add a case to the switch
-// below. The CLI side learns about it through its URL→feed mapping
-// table; nothing in the RPC/marshal layer needs to change.
+// FetchCXO returns a feed path's cached CXO payload or a miss reason. Add a feed with a
+// subscriber in api_*_subscriber.go and a case below.
 package visor
 
 import (
@@ -26,9 +18,7 @@ import (
 func (v *Visor) FetchCXO(args visorapi.FetchCXOArgs) (*visorapi.FetchCXOResult, error) {
 	switch args.Feed {
 	case "tpd-metrics":
-		// Path is "metrics/days/<n>" — the subscriber-side helper
-		// takes the int directly so the CLI can keep its mapping
-		// table feed-agnostic.
+		// Path is "metrics/days/<n>".
 		days := daysFromPath(args.Path, "metrics/days/")
 		if days <= 0 {
 			return &visorapi.FetchCXOResult{Reason: "invalid path for tpd-metrics: " + args.Path}, nil
@@ -57,10 +47,8 @@ func (v *Visor) FetchCXO(args visorapi.FetchCXOArgs) (*visorapi.FetchCXOResult, 
 		return &visorapi.FetchCXOResult{Hit: true, Body: body, LastRootAt: ts}, nil
 
 	case "sd-services":
-		// Path is "type/<typeName>". Maps onto the SD HTTP endpoint
-		// /api/services?type=<typeName>; the materialized snapshot
-		// lives in the CXOSubscriptionManager's FeedSDServices and
-		// is walked by servicesFromCXO (no extra subscriber needed).
+		// Path is "type/<typeName>", matching SD's /api/services?type= and served from
+		// FeedSDServices.
 		const prefix = "type/"
 		if !strings.HasPrefix(args.Path, prefix) {
 			return &visorapi.FetchCXOResult{Reason: "invalid path for sd-services: " + args.Path}, nil
@@ -69,23 +57,13 @@ func (v *Visor) FetchCXO(args visorapi.FetchCXOArgs) (*visorapi.FetchCXOResult, 
 		if serviceType == "" {
 			return &visorapi.FetchCXOResult{Reason: "sd-services: missing service type"}, nil
 		}
-		// Lazily hold FeedSDServices so the on-demand sync runs, mirroring
-		// tpd-metrics / tpd-uptime / all-transports (each AcquireFor's its tab
-		// in its fetch helper). Without this, servicesFromCXO only ever reads a
-		// snapshot some OTHER consumer (autoconnect, hvui) happened to warm — so
-		// on a visor with no such consumer, `cli tp -m` / `proxy list` /
-		// `vpn list` miss FeedSDServices forever. AcquireFor starts the cycle
-		// (the first probe still misses while it syncs); the close-grace window
-		// keeps it warm so the next probe hits.
+		// AcquireFor FeedSDServices so its sync runs, or a visor with no other consumer always
+		// misses.
 		if mgr := v.CXOSubMgr(); mgr != nil {
 			mgr.AcquireFor(TabCLIServices)
 			defer mgr.ReleaseFor(TabCLIServices)
-			// CXO is itself an over-dmsg subscription, so it should be the source of
-			// truth — not just a fast path that silently defers to the dmsg-http
-			// fallback whenever the snapshot is still cold. AcquireFor only STARTS
-			// the cycle; a short-lived caller (the CLI) would otherwise always miss
-			// on the first call and fall back. So on a cold snapshot, block briefly
-			// for the subscription's first sync (over dmsg) before reporting a miss.
+			// On a cold snapshot, wait briefly for the first sync, or a short-lived CLI caller always
+			// falls back to dmsg-http.
 			if _, ok := v.servicesFromCXO(serviceType, "", ""); !ok {
 				ctx, cancel := context.WithTimeout(context.Background(), feedFirstSyncTimeout(FeedSDServices))
 				_, _ = mgr.RefreshNow(ctx, FeedSDServices) //nolint:errcheck
@@ -123,10 +101,8 @@ func (v *Visor) FetchCXO(args visorapi.FetchCXOArgs) (*visorapi.FetchCXOResult, 
 		return &visorapi.FetchCXOResult{Hit: true, Body: body, LastRootAt: time.Now()}, nil
 
 	case "tpd-stats":
-		// Path is "network", "versions" or "daily". The bodies are small
-		// and republished on a timer (~12s for the first two, ~5m for
-		// daily), so LastRootAt is a real freshness signal here rather
-		// than the wall clock the bulk feeds report.
+		// Path is "network", "versions" or "daily". These are republished on a timer, so LastRootAt
+		// is a real freshness signal.
 		if _, ok := statsPathForKind(args.Path); !ok {
 			return &visorapi.FetchCXOResult{Reason: "invalid path for tpd-stats: " + args.Path}, nil
 		}
@@ -158,15 +134,8 @@ func (v *Visor) FetchCXO(args visorapi.FetchCXOArgs) (*visorapi.FetchCXOResult, 
 	}
 }
 
-// CXOStatus returns the per-feed snapshot/refcount/last-sync/last-err
-// state of the in-memory CXO subscription manager. Used by
-// `skywire cli visor cxo status` so operators can see why a feed is
-// missing data (cycle never started? publisher unreachable? snapshot
-// genuinely empty?).
-//
-// Returns an empty slice when the manager hasn't been initialized
-// (e.g. visor still has no DMSG client). Errors only for genuine
-// internal failures; "no feeds yet" is not an error.
+// CXOStatus returns each feed's state for `cli visor cxo status`, empty without a manager.
+// No feeds yet is not an error.
 func (v *Visor) CXOStatus() ([]visorapi.FeedStatus, error) {
 	mgr := v.CXOSubMgr()
 	if mgr == nil {
@@ -175,11 +144,8 @@ func (v *Visor) CXOStatus() ([]visorapi.FeedStatus, error) {
 	return mgr.Status(), nil
 }
 
-// CXORefreshFeed forces a fresh subscribe → first-Root → walk cycle
-// on the named feed and blocks until it succeeds or the timeout
-// expires. The returned FeedStatus reflects the snapshot *after* the
-// sync attempt, so the operator can tell at a glance whether the
-// publisher is reachable.
+// CXORefreshFeed forces a fresh sync of a feed, blocking until success or timeout, and
+// returns the status after it.
 func (v *Visor) CXORefreshFeed(args visorapi.CXORefreshArgs) (*visorapi.FeedStatus, error) {
 	mgr := v.CXOSubMgr()
 	if mgr == nil {
@@ -199,9 +165,7 @@ func (v *Visor) CXORefreshFeed(args visorapi.CXORefreshArgs) (*visorapi.FeedStat
 	return &st, err
 }
 
-// daysFromPath extracts the trailing integer from a "<prefix>N"
-// path. Returns 0 on any parse miss — the FetchCXO switch treats
-// that as an invalid path and reports back to the caller.
+// daysFromPath returns the trailing integer of "<prefix>N", or 0 on a parse miss.
 func daysFromPath(path, prefix string) int {
 	if len(path) <= len(prefix) || path[:len(prefix)] != prefix {
 		return 0

@@ -1,8 +1,6 @@
 // Package visor pkg/visor/voice_ringback.go c3-vis-core
 //
-// Keeps this visor's ringback tone — what a caller hears while it rings —
-// across restarts. The call manager holds it in memory; this is the copy on
-// disk, beside the rest of the visor's local state.
+// Keeps this visor's ringback tone on disk across restarts.
 package visor
 
 import (
@@ -17,9 +15,8 @@ import (
 	skycall "github.com/skycoin/skywire/pkg/skychat/call"
 )
 
-// voiceRingbackFile holds the tone's bytes; its type is kept in a file of the
-// same name plus voiceRingbackMimeExt, since nothing in the bytes says it
-// reliably.
+// voiceRingbackFile holds the tone's bytes. Its type is in a sibling file with
+// voiceRingbackMimeExt, since the bytes do not say it reliably.
 const (
 	voiceRingbackFile    = "voice-ringback"
 	voiceRingbackMimeExt = ".mime"
@@ -43,9 +40,8 @@ func saveRingback(localPath string, data []byte, mime string) error {
 	if err := os.MkdirAll(localPath, 0o700); err != nil {
 		return fmt.Errorf("voice: ringback tone dir: %w", err)
 	}
-	// The type first, then the bytes: a crash between the two leaves the
-	// old tone under the new type at worst, which the manager re-validates
-	// on load, rather than a tone with no type at all.
+	// Write the type first, so a crash leaves at worst an old tone under a new type, which load
+	// re-validates.
 	if err := writeFileAtomic(path+voiceRingbackMimeExt, []byte(mime)); err != nil {
 		return err
 	}

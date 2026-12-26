@@ -1,11 +1,6 @@
 // Package visor pkg/visor/init_group.go c3-vis-core
-//
-// Init wiring for the chat-group feed manager. Parallel to
-// init_pairing.go — same shape, same best-effort failure
-// semantics, same close-stack registration. Depends on dmsgC, opens
-// its own bbolt store under v.conf.LocalPath/skychat/groups.db, and
-// resumes any non-terminal group records persisted from a previous
-// run.
+// Init wiring for the chat group manager, like init_pairing.go. It depends on dmsgC and
+// resumes groups from skychat/groups.db.
 package visor
 
 import (
@@ -29,31 +24,22 @@ type groupState struct {
 	store   *skychatgroup.Store
 	manager *skychatgroup.Manager
 	inbox   *groupInbox
-	// profile is this visor's published display name + avatar, served on
-	// the manager's describe port. Lives here rather than in its own
-	// Visor field because the describe port is the manager's, and a
-	// profile with nothing to serve it on is not a feature. nil when the
-	// file could not be opened; the RPC surfaces ErrProfileDisabled.
+	// profile is this visor's published name and avatar, served on the describe port.
+	// Nil when the file could not be opened.
 	profile *skychatprofile.Store
-	// history is non-nil when group-message persistence is enabled.
-	// The visor's GroupHistory RPC reads from this; the inbox's
-	// deliver fans messages to it on the write side. nil when
-	// persistence is off.
+	// history is nil when group message persistence is off.
 	history GroupHistoryFetcher
 }
 
-// groupInboxCap mirrors defaultInboxCap on the pairing side. A few
-// hundred messages a minute under burst, hard cap before unbounded
-// growth if the consumer is slow or absent.
+// groupInboxCap mirrors defaultInboxCap and bounds growth with a slow or absent consumer.
 const groupInboxCap = 1024
 
 // defaultGroupHistoryDB is the group history store used when the config
 // names none, relative to <LocalPath>/skychat.
 const defaultGroupHistoryDB = "group-history.db"
 
-// groupStorePath is where the group records live. The wasm visor keeps them
-// in skychat/groups.json beside the local path, as it does mail and contacts,
-// because the page never persists local/ or a *.db file.
+// groupStorePath returns the group records path. wasm uses skychat/groups.json, because
+// the page never persists local/ or *.db files.
 func groupStorePath(localPath string) string {
 	if runtime.GOOS == "js" {
 		return filepath.Join(filepath.Dir(filepath.Clean(localPath)), "skychat", "groups.json")
@@ -95,10 +81,8 @@ func groupHistoryLimits(sc *visorconfig.Skychat) history.Limits {
 	return limits
 }
 
-// initGrouping brings up the per-visor chat-group feed manager. Best
-// effort: a failure here logs and disables group chat for this run
-// rather than failing visor startup. Group RPC handlers return
-// ErrGroupingDisabled when the manager is absent.
+// initGrouping starts the chat group manager. A failure only disables group chat for this
+// run.
 func initGrouping(_ context.Context, v *Visor, log *logging.Logger) error {
 	if v.dmsgC == nil {
 		log.Debug("Grouping: dmsg client absent; manager not started")
@@ -107,27 +91,21 @@ func initGrouping(_ context.Context, v *Visor, log *logging.Logger) error {
 	dataDir := filepath.Join(v.conf.LocalPath, "skychat")
 	storePath := groupStorePath(v.conf.LocalPath)
 
-	// The visor SK derives the key that seals each group's AES key inside
-	// groups.db. Without it the store refuses to open rather than writing
-	// group keys in the clear.
+	// The visor SK seals each group's AES key. Without it the store refuses to open rather
+	// than write keys in the clear.
 	store, err := skychatgroup.OpenStore(storePath, v.conf.SK)
 	if err != nil {
 		log.WithError(err).Warn("Grouping: open store failed; group chat disabled this run")
 		return nil
 	}
-	// One-time on upgrade: records written by a build that kept keys in
-	// plaintext have just been re-sealed. Worth a line — it is the only
-	// visible evidence the migration ran.
+	// Log the one-time re-sealing of plaintext keys, the only visible sign of the migration.
 	if n := store.MigratedRecords(); n > 0 {
 		log.WithField("records", n).
 			Info("Grouping: re-sealed group keys that were stored in plaintext by a previous build")
 	}
 
-	// The published profile — a name and a small avatar this visor answers
-	// describes with. Best effort like everything else here: a store that
-	// will not open costs the profile feature for this run, not group chat.
-	// A nil provider answers every profile request empty, which is exactly
-	// what a visor with nothing to say should do.
+	// A profile store that fails to open only disables profiles, and requests get an empty
+	// answer.
 	profileStore, err := skychatprofile.OpenStore(filepath.Join(dataDir, "profile.json"))
 	if err != nil {
 		log.WithError(err).Warn("Grouping: open profile store failed; profile publishing disabled this run")
@@ -145,12 +123,8 @@ func initGrouping(_ context.Context, v *Visor, log *logging.Logger) error {
 		InMemoryDB: cxoInMem,
 		Logger:     log,
 		Profile:    profileProvider(profileStore),
-		// Owner-side heartbeat emission. Every group this visor owns
-		// publishes a no-op probe every interval so members can detect
-		// a silently-stalled CXO subscriber via "no heartbeat in N
-		// seconds" rather than "no traffic in 5min". The recommended
-		// 30s cadence pairs with the member-side 90s stale threshold
-		// for a 2-misses-then-reconnect policy.
+		// Heartbeats let members detect a stalled CXO subscriber. The 30s interval pairs with the
+		// members' 90s stale threshold.
 		HeartbeatInterval: skychatgroup.DefaultHeartbeatInterval,
 		MemoryMessages:    groupMemoryMessages(v.conf.Skychat),
 	})
@@ -231,14 +205,8 @@ func initGrouping(_ context.Context, v *Visor, log *logging.Logger) error {
 	return nil
 }
 
-// profileProvider adapts the profile store to the manager's interface,
-// returning a genuinely nil interface when there is no store.
-//
-// Spelled out rather than assigning the pointer straight into the config
-// field: a nil *Store in an interface is a NON-nil interface holding a nil
-// pointer, so `if src == nil` on the manager's side would be false and the
-// nil-store path would be reached only by the store's own nil-receiver
-// guards. Both work; only one of them is obvious at the call site.
+// profileProvider returns a true nil interface for a nil store, since a nil *Store in an
+// interface is not nil.
 func profileProvider(s *skychatprofile.Store) skychatgroup.ProfileProvider {
 	if s == nil {
 		return nil
@@ -246,16 +214,8 @@ func profileProvider(s *skychatprofile.Store) skychatgroup.ProfileProvider {
 	return s
 }
 
-// groupHistoryAdapter bridges the visor-side groupHistorySink (write)
-// and GroupHistoryFetcher (read) interfaces to the concrete
-// history.BoltStore implementation. The two interfaces live in
-// pkg/visor/group.go to keep pkg/visor decoupled at the type level
-// from cmd/apps/skychat/history — this adapter is the only spot
-// that needs both sides of that boundary.
-//
-// Append errors are logged-then-swallowed at the write call site
-// (inbox.deliver) so persistence is best-effort and never blocks
-// live delivery. Read errors propagate to RPC callers.
+// groupHistoryAdapter bridges the pkg/visor history interfaces to history.BoltStore.
+// Write errors never block delivery, and read errors reach callers.
 type groupHistoryAdapter struct {
 	store *history.BoltStore
 	log   *logging.Logger
@@ -274,9 +234,7 @@ func (a *groupHistoryAdapter) AppendGroup(groupID, senderPK, text string, ts tim
 		Outgoing:  outgoing,
 	})
 	if err != nil {
-		// Log at debug — most "errors" are expected (rate limit, cap,
-		// whitelist). Only WARN on backend storage errors that suggest
-		// the disk is misbehaving.
+		// Most errors are expected (rate limit, cap, whitelist). Warn only on storage errors.
 		switch err {
 		case history.ErrRateLimited, history.ErrTooLarge, history.ErrStorageFull,
 			history.ErrNotWhitelisted, history.ErrEmptyPeer:
@@ -288,9 +246,7 @@ func (a *groupHistoryAdapter) AppendGroup(groupID, senderPK, text string, ts tim
 	return err
 }
 
-// ListByGroup implements GroupHistoryFetcher (read path). Converts
-// history.GroupMessage → visor.GroupMessage so RPC callers see the
-// existing on-the-wire shape (matching GroupPoll's return type).
+// ListByGroup implements GroupHistoryFetcher, converting to the RPC message shape.
 func (a *groupHistoryAdapter) ListByGroup(groupID string, limit int) ([]visorapi.GroupMessage, error) {
 	hMsgs, err := a.store.ListByGroup(groupID, limit)
 	if err != nil {
@@ -326,13 +282,8 @@ func (a *groupHistoryAdapter) ListGroupBefore(groupID string, before time.Time, 
 	return a.toVisorMessages(groupID, hMsgs, "history-before"), nil
 }
 
-// toVisorMessages converts store rows to the RPC shape, skipping any row
-// whose sender PK will not parse.
-//
-// Shared by the three read paths so they cannot drift on that skip: a
-// record written by a path that failed to validate should not be able to
-// fail one query and pass another. `what` names the caller in the debug
-// line so a bad row is traceable to the query that hit it.
+// toVisorMessages converts rows for all three reads, skipping bad sender PKs the same
+// way. what names the query in the log.
 func (a *groupHistoryAdapter) toVisorMessages(groupID string, hMsgs []history.GroupMessage, what string) []visorapi.GroupMessage {
 	out := make([]visorapi.GroupMessage, 0, len(hMsgs))
 	for _, m := range hMsgs {
@@ -357,17 +308,8 @@ func (a *groupHistoryAdapter) toVisorMessages(groupID string, hMsgs []history.Gr
 	return out
 }
 
-// ListGroupSince implements groupHistorySink (read path beyond the
-// inbox ring). Walks the bolt store from the first message with TS
-// strictly after `since`, returning visor-shaped GroupMessage values
-// in chronological order. The bolt key is the message timestamp so
-// the underlying call is a cursor Seek + forward walk — bounded by
-// "messages since the cursor" rather than "all messages in the
-// group" even on long-running groups.
-//
-// Invalid-PK records on disk are skipped with a debug log (same
-// defense-in-depth as ListByGroup); the rest of the result stream
-// is preserved.
+// ListGroupSince implements groupHistorySink, returning messages strictly after since in
+// time order, by a cursor seek on the timestamp keys.
 func (a *groupHistoryAdapter) ListGroupSince(groupID string, since time.Time) ([]visorapi.GroupMessage, error) {
 	hMsgs, err := a.store.ListGroupSince(groupID, since)
 	if err != nil {

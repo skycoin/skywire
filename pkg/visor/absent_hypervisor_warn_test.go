@@ -3,17 +3,8 @@ package visor
 
 import "testing"
 
-// TestAbsentWarnAfterIsPastTheBackoffCeiling. The one-shot operator notice for a
-// hypervisor key that resolves to nothing must not fire while the peer could
-// still plausibly come back — a desk tab mid-reload looks exactly like an absent
-// one for a few seconds.
-//
-// absentDialBackoff doubles from 1s to a 1-minute ceiling, so by the time this
-// many consecutive absences have accrued the visor has been waiting minutes, not
-// seconds. Below the ceiling the notice would be noise on an ordinary reload;
-// far above it the stale key stays invisible, which is the bug: on one visor
-// three dead keys accounted for 185 of ~200 dial failures in a 2000-line sample
-// with nothing in the log naming them.
+// TestAbsentWarnAfterIsPastTheBackoffCeiling checks that the absent hypervisor notice comes
+// after minutes of absence, so a reload is not noise and stale keys still show.
 func TestAbsentWarnAfterIsPastTheBackoffCeiling(t *testing.T) {
 	if absentDialBackoff(absentWarnAfter) != rpcAbsentMaxBackoff {
 		t.Errorf("by attempt %d the backoff is %v, not the %v ceiling — the notice "+

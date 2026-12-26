@@ -1,8 +1,6 @@
 // Package visor pkg/visor/rpc_hypervisor_proxy.go c3-vis-core
-//
-// RPC methods that proxy through the hypervisor's DMSG connections
-// to remote visors. These enable CLI/TUI access to remote visor data
-// without needing direct transport connections.
+// RPCs that proxy through the hypervisor's DMSG connections, so CLI and TUI can reach remote
+// visors without transports.
 package visor
 
 import (
@@ -23,28 +21,8 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
-// sortHVVisorEntries orders an HVVisorEntry slice deterministically so
-// UI tables / CLI lists stay stable between fetches. Without this the
-// upstream `range hv.remoteVisors` returns entries in Go's randomized
-// map-iteration order, and every refresh shuffles the rows on the
-// operator — visible to the eye as rows jumping around for no reason.
-//
-// Sort key, in priority order:
-//  1. IsLocal first (the hypervisor's own row, when present)
-//  2. PublicIP matches the local hypervisor's PublicIP — these are
-//     "LAN-adjacent" visors (same NAT, same site as the hypervisor).
-//     Same WAN IP is a stronger proxy for "same physical site" than
-//     LocalIP comparison would be, because separate routers on the
-//     same WAN often hand out the same RFC1918 LAN range (e.g.
-//     192.168.0.x) but their WAN IPs match only if they share the
-//     upstream NAT.
-//  3. Has a non-empty PublicIP at all — visors with public-IP info
-//     before visors without (we still know "they're somewhere" vs.
-//     "we don't know where").
-//  4. PK lex order — final tiebreak, deterministic across processes.
-//
-// localPublicIP is the local hypervisor's WAN IP (empty string is
-// fine — disables the bucket-2 priority but the rest still applies).
+// sortHVVisorEntries keeps lists stable, ordering local first, then same public IP (same
+// site), then any public IP, then PK.
 func sortHVVisorEntries(entries []visorapi.HVVisorEntry, localPublicIP string) {
 	bucket := func(e *visorapi.HVVisorEntry) int {
 		switch {
@@ -76,20 +54,14 @@ func populateEntryFromSummary(entry *visorapi.HVVisorEntry, summary *visorapi.Su
 	entry.CountryCode = summary.Overview.CountryCode
 	entry.SymmetricNAT = summary.Overview.SymmetricNAT
 	entry.Transports = len(summary.Overview.Transports)
-	// Only the type and the direction survive: this entry feeds the
-	// node-list table (and `hv ls`, which reads the count alone), and
-	// it crosses dmsg on every HVListDirectVisors call. Sending the
-	// full per-transport detail put ~2.7 MB on the wire per poll for a
-	// three-sub-hypervisor tree. See compactTransportSummaries.
+	// Keep only type and direction, since full detail put megabytes on dmsg each poll.
 	entry.TransportSummaries = compactTransportSummaries(summary.Overview.Transports)
 	entry.Apps = len(summary.Overview.Apps)
 	entry.ConfigVersion = summary.ConfigVersion
 	entry.RewardAddress = summary.RewardAddress
 	entry.Hostname = summary.Overview.Hostname
 	entry.Load = summary.Load
-	// The visor's own conf.Hypervisors, already carried in the Overview it
-	// returns — the hypervisors it answers to, which only it knows. Lifting it
-	// onto the entry is what puts it in `hv ls`.
+	// The visor's configured hypervisors, which only it knows. `hv ls` shows them.
 	entry.Hypervisors = summary.Overview.Hypervisors
 	entry.DMSGServers = summary.DMSGServers
 	entry.PublicAutoconnect = summary.PublicAutoconnect
@@ -104,13 +76,8 @@ func populateEntryFromSummary(entry *visorapi.HVVisorEntry, summary *visorapi.Su
 	}
 }
 
-// HVListDirectVisors returns summaries of visors DIRECTLY connected to
-// this hypervisor — does NOT walk sub-hypervisors. Used by the tree
-// builder to query each sub-hypervisor's own direct visors without
-// pulling its already-flattened sub-merge.
-//
-// Local visor is included first (with IsLocal=true) when this visor
-// has the hypervisor flag enabled, matching HVListVisors's shape.
+// HVListDirectVisors returns only directly connected visors, not those of sub-hypervisors.
+// The local visor is included when it runs a hypervisor.
 func (v *Visor) HVListDirectVisors() ([]visorapi.HVVisorEntry, error) {
 	if v.hvInstance == nil {
 		return nil, fmt.Errorf("hypervisor not running")
@@ -208,10 +175,7 @@ func (v *Visor) HVListVisors() ([]visorapi.HVVisorEntry, error) {
 	}
 	results = append(results, hv.offlineKnownEntries(skip)...)
 
-	// Build the local entry; PublicIP anchors LAN-adjacency in the final
-	// sort. We append rather than prepend here — the single sortHVVisor-
-	// Entries call at the end of this function bubbles IsLocal=true to
-	// the top, so position-on-insert doesn't matter.
+	// The final sort puts IsLocal on top, so insert position does not matter.
 	var localEntry visorapi.HVVisorEntry
 	if hv.visor != nil {
 		localEntry = visorapi.HVVisorEntry{PK: v.conf.PK, Online: true, Local: true}
@@ -221,11 +185,8 @@ func (v *Visor) HVListVisors() ([]visorapi.HVVisorEntry, error) {
 		results = append(results, localEntry)
 	}
 
-	// Merge sub-hypervisor visors: for each direct remote that is itself a
-	// hypervisor, query its HVListVisors and add any visors not already
-	// represented in our list. Tagged with ProxiedVia so write actions can
-	// route through the right hop. Cycle protection: skip any PK that is
-	// already in our `results` (covers immediate H2↔H1 mutual loops).
+	// Add visors of sub-hypervisors, tagged ProxiedVia for writes. Skipping known PKs stops
+	// mutual hypervisor loops.
 	seen := make(map[cipher.PubKey]bool, len(results))
 	for _, e := range results {
 		seen[e.PK] = true
@@ -242,13 +203,7 @@ func (v *Visor) HVListVisors() ([]visorapi.HVVisorEntry, error) {
 			go func() {
 				sub, err := api.HVListVisors()
 				if err != nil {
-					// Errors swallowed silently here previously made
-					// "the feature didn't work" un-diagnosable from the
-					// caller's side. Most common reason: the remote
-					// isn't running as a hypervisor (`hv status:
-					// disabled`) and HVListVisors returns "hypervisor
-					// not enabled". Log so operators can see why a
-					// sub-hypervisor merge yielded nothing.
+					// Log it, since the usual cause is a remote that does not run as a hypervisor.
 					log.WithError(err).WithField("pk", hyperPK.String()).
 						Debug("HVListVisors: sub-hypervisor query failed (likely not a hypervisor)")
 					done <- nil
@@ -279,41 +234,20 @@ func (v *Visor) HVListVisors() ([]visorapi.HVVisorEntry, error) {
 		}
 	}
 
-	// Final stable sort across the merged direct + sub-hypervisor entries.
-	// IsLocal stays at the top via bucket 0; everything else falls into
-	// LAN-adjacent → has-PublicIP → no-PublicIP, PK-tiebroken.
+	// Final stable sort across direct and sub-hypervisor entries.
 	sortHVVisorEntries(results, localEntry.PublicIP)
 
 	return results, nil
 }
 
-// HVListVisorsTree builds a tree-shaped response of every hypervisor
-// reachable from this one (local + direct sub-hypervisors only, depth
-// 2). Each section reports the visors DIRECTLY connected to that
-// hypervisor; cross-section dedup is the UI's job (visors with two
-// hypervisors appear in two sections by design).
-//
-// Cycle protection: tables dedup by hypervisor PK — if a sub-
-// hypervisor is reachable via two paths (e.g. via mutual hypervisor
-// hvVisorEntryFor queries one remote visor's Summary over its cached RPC conn
-// with a 10s timeout, building the listing row. A success ALSO refreshes the
-// hypervisor's summary cache; a failure falls back to that cache. This is what
-// keeps `cli visor hv ls` informative through a fleet-wide restart: peers dial
-// IN to the hypervisor, so after they all restart every cached conn is dead
-// ("connection is shut down") until each peer re-registers minutes later —
-// without the fallback an operator sees a wall of bare error rows where
-// last-known state (version, IP, label) is sitting in the cache. The row is
-// marked offline (Online=false) with the error kept alongside the cached age,
-// so staleness is explicit, never disguised as live state.
+// hvVisorEntryFor queries one visor's Summary with a 10s timeout. On failure it uses the
+// cache, marked offline with the error, so lists stay useful after a fleet restart.
 func hvVisorEntryFor(hv *Hypervisor, pk cipher.PubKey, api visorapi.API, log *logging.Logger, tag string) visorapi.HVVisorEntry {
 	type sumResult struct {
 		summary *visorapi.Summary
 		err     error
 	}
-	// Buffered so the Summary goroutine never blocks on send — if we time
-	// out, the late result is just gc'd. Also avoids the data race the old
-	// shared-entry pattern had (both the Summary goroutine and the timeout
-	// branch could write the same struct).
+	// Buffered so a late Summary never blocks, and no struct is shared with the timeout path.
 	sumCh := make(chan sumResult, 1)
 	go func() {
 		summary, err := api.Summary()
@@ -362,13 +296,8 @@ func hvVisorEntryFor(hv *Hypervisor, pk cipher.PubKey, api visorapi.API, log *lo
 	return entry
 }
 
-// pairs), its table renders once. Per-section query timeout (10s)
-// bounds wall time regardless of depth.
-//
-// Currently 1 level deep (local + direct sub-hypervisors). Walking
-// transitively to depth N would need a request-scoped visited-set
-// on the wire so each hop knows what NOT to recurse into;
-// out-of-scope for v1.
+// HVListVisorsTree returns this hypervisor and its direct sub-hypervisors, one level deep,
+// each with its direct visors. A visor under two appears in both.
 func (v *Visor) HVListVisorsTree() (*visorapi.HVVisorTree, error) {
 	if v.hvInstance == nil {
 		return nil, fmt.Errorf("hypervisor not running")
@@ -405,10 +334,7 @@ func (v *Visor) HVListVisorsTree() (*visorapi.HVVisorTree, error) {
 
 	log := logging.MustGetLogger("hv_list_visors_tree")
 
-	// Query each direct remote's HVListDirectVisors in parallel; only
-	// remotes that respond successfully are themselves hypervisors and
-	// contribute a section. Remotes that error (not a hypervisor / not
-	// reachable) are skipped; the error gets logged for operators.
+	// Query all remotes in parallel. Only those that answer are hypervisors and get a section.
 	type subResult struct {
 		hyperPK cipher.PubKey
 		visors  []visorapi.HVVisorEntry
@@ -442,20 +368,14 @@ func (v *Visor) HVListVisorsTree() (*visorapi.HVVisorTree, error) {
 	}
 	wg.Wait()
 
-	// Dedup sub-hypervisors by PK. The local hypervisor is already in
-	// `sections[0]`; sub-hypervisor PKs that match the local PK (the
-	// mutual-hypervisor case) are skipped — they'd render the same
-	// table the local section already has.
+	// Skip a sub-hypervisor with the local PK (mutual case), already in sections[0].
 	rendered := map[cipher.PubKey]bool{localPK: true}
 	for _, r := range results {
 		if rendered[r.hyperPK] {
 			continue
 		}
 		if r.err != nil {
-			// Sub query failed but we still want to render a section
-			// so operators see WHICH sub-hypervisor failed and how.
-			// Skip if the remote simply isn't a hypervisor (the most
-			// common case — "hypervisor not enabled") to avoid noise.
+			// Show failed sub-hypervisors as sections, but skip remotes that are not hypervisors.
 			if isNotHypervisorErr(r.err) {
 				log.WithError(r.err).WithField("pk", r.hyperPK.String()).
 					Debug("HVListVisorsTree: skipping non-hypervisor remote")
@@ -477,15 +397,7 @@ func (v *Visor) HVListVisorsTree() (*visorapi.HVVisorTree, error) {
 		})
 	}
 
-	// Stabilize sub-hypervisor section order + per-section visor order.
-	// sections[0] is the local hypervisor's own section — pin it at the
-	// top regardless of sort. Sub-hypervisors (sections[1:]) get ordered
-	// by LAN adjacency to the local hypervisor (same PublicIP as our
-	// local section's IsLocal entry, when present), then PK lex.
-	//
-	// For each section's Visors slice, sortHVVisorEntries gives stable
-	// order: IsLocal first (each section has its own IsLocal=true entry,
-	// for its own hypervisor's row), then LAN-adjacent, then by PK.
+	// Keep sections[0] (local) on top and order the rest by LAN adjacency, then PK.
 	var localPublicIP string
 	for _, e := range sections[0].Visors {
 		if e.Local {
@@ -497,11 +409,7 @@ func (v *Visor) HVListVisorsTree() (*visorapi.HVVisorTree, error) {
 		sortHVVisorEntries(sections[i].Visors, localPublicIP)
 	}
 	if len(sections) > 1 {
-		// Bucket each sub-hypervisor by looking up its PK in the local
-		// section's visors. If the sub-hypervisor is also one of our
-		// local hypervisor's known visors, we already have its
-		// PublicIP — use it for LAN-adjacency bucketing. Otherwise it
-		// falls into the "unknown" bucket and sorts by PK alone.
+		// Take public IPs from the local section. Unknown sub-hypervisors sort by PK alone.
 		pubIPByPK := make(map[cipher.PubKey]string, len(sections[0].Visors))
 		for _, e := range sections[0].Visors {
 			if e.PublicIP != "" {
@@ -532,22 +440,8 @@ func (v *Visor) HVListVisorsTree() (*visorapi.HVVisorTree, error) {
 	return &visorapi.HVVisorTree{Sections: sections}, nil
 }
 
-// isNotHypervisorErr identifies the well-known "remote isn't running
-// as a hypervisor" errors from HVListDirectVisors, so we can quietly
-// skip those remotes from the tree (every visor in a deployment that
-// ISN'T also a hypervisor would otherwise show up as a SubError row).
-//
-// Three distinct cases collapse into "not a hypervisor":
-//  1. "hypervisor not running" — remote is fully running but its
-//     hypervisor module never initialized (no config section).
-//  2. "hypervisor not enabled" — module initialized but the runtime
-//     toggle is off (operator disabled via `cli visor hv disable`).
-//  3. rpcutil.MethodMissing — remote
-//     is on a pre-#2633 binary that predates the new RPC method.
-//     Functionally indistinguishable from "not a hypervisor" until
-//     they update. Without this match, every plain visor in a
-//     deployment running an older binary noisily appears as a
-//     SubError row in `hv tree` output until everyone updates.
+// isNotHypervisorErr matches "not running", "not enabled" and MissingMethod from older
+// binaries (before #2633), so such remotes are skipped quietly.
 func isNotHypervisorErr(err error) bool {
 	if err == nil {
 		return false
@@ -574,15 +468,8 @@ func (v *Visor) HVVisorSummary(pk cipher.PubKey) (*visorapi.Summary, error) {
 	return sub.HVVisorSummary(pk)
 }
 
-// hvDispatch finds how to reach pk from this hypervisor:
-//   - direct != nil: pk is local or a directly-connected remote visor; call
-//     `direct.SomeMethod(...)` (the regular API method, not HV-prefixed).
-//   - sub != nil: pk is reachable through one of our connected sub-hypervisors;
-//     call `sub.HVSomeMethod(pk, ...)` (recursing one hop deeper).
-//
-// Sub-hypervisor lookup queries each direct remote's HVListVisors with a 10s
-// timeout. Cycle protection relies on the timeout: a mutual hypervisor pair
-// will fail-fast with timeouts rather than recurse forever.
+// hvDispatch returns direct for a local or connected pk (plain methods), or sub for one
+// behind a sub-hypervisor (HV methods). 10s timeouts stop mutual-pair recursion.
 func (v *Visor) hvDispatch(pk cipher.PubKey) (direct visorapi.API, sub visorapi.API, err error) {
 	if v.hvInstance == nil {
 		return nil, nil, fmt.Errorf("hypervisor not running")
@@ -816,9 +703,7 @@ func (v *Visor) HVHostStats(pk cipher.PubKey) (*visorapi.HostStatsInfo, error) {
 	return sub.HVHostStats(pk)
 }
 
-// HVDmsgSessions returns the per-client dmsg sessions snapshot for
-// the visor identified by pk. Locally — short-circuits to the
-// in-process visor; remotely — forwards over the hypervisor proxy.
+// HVDmsgSessions returns pk's dmsg sessions, local or through the hypervisor proxy.
 func (v *Visor) HVDmsgSessions(pk cipher.PubKey) (*visorapi.DmsgClientSessions, error) {
 	direct, sub, err := v.hvDispatch(pk)
 	if err != nil {

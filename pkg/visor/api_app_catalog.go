@@ -19,9 +19,8 @@ func (v *Visor) AppCatalog() ([]visorapi.CatalogEntry, error) {
 	return buildAppCatalog(launcher.RegisteredApps(), states), nil
 }
 
-// buildAppCatalog merges the registered apps with the configured launcher
-// entries. An instance joins the entry of its name, or else of its binary,
-// whichever is registered. Anything else is its own external entry.
+// buildAppCatalog merges registered apps with launcher entries. An instance joins the entry
+// of its name or binary, and anything else is external.
 func buildAppCatalog(registered []string, states []*appserver.AppState) []visorapi.CatalogEntry {
 	entries := make(map[string]*visorapi.CatalogEntry, len(registered))
 	for _, name := range registered {

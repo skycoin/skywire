@@ -1,12 +1,8 @@
 //go:build !js
 
 // Package visor pkg/visor/rpc_restricted_test.go c3-vis-core
-//
-// The restricted registration served under
-// hypervisor_rpc_restricted must refuse the methods the phone
-// profile promises away, over the same gob wire an out-of-process
-// hypervisor speaks, while the read calls remote management uses
-// keep answering. Security review of mobile 0.0.16, finding 2.
+// The restricted RPC set (hypervisor_rpc_restricted) must refuse what the phone profile
+// rules out over real gob, while reads keep working.
 package visor
 
 import (

@@ -8,9 +8,8 @@ import (
 	"testing"
 )
 
-// TestLotProxyKeepsTheDeskInCharge proxies a site that sends its own
-// isolation headers, a cookie and a root-relative redirect, as
-// next.linuxontab.com does.
+// TestLotProxyKeepsTheDeskInCharge proxies a site with its own isolation headers, cookie and
+// root-relative redirect.
 func TestLotProxyKeepsTheDeskInCharge(t *testing.T) {
 	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cross-Origin-Embedder-Policy", "require-corp")

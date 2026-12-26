@@ -27,31 +27,8 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorcore"
 )
 
-// ServiceHealth checks the health of all configured deployment services.
-//
-// Each service URL is probed over the same transport the visor is configured
-// to use: URLs with a dmsg:// scheme go through the visor's DMSG client,
-// http/https URLs go through the default HTTP transport. This matches the
-// visor's actual traffic path, so the dashboard reflects the reachability
-// the visor itself experiences (not a separate probe path).
-//
-// Entries are returned in a stable order (HTTP/DMSG services first, then
-// DMSG servers sorted by PK, then route setup nodes, then transport setup
-// nodes). Network checks within each group run in parallel so the total
-// response time is dominated by the slowest single check.
-//
-// The following are probed:
-//   - Services: Config Service, Transport Discovery, DMSG Discovery,
-//     Address Resolver, Route Finder, Service Discovery
-//     (each via GET {base}/health, dmsg:// or http://)
-//   - DMSG servers: one entry per server the visor currently has an
-//     active session with; latency comes from the visor's measured
-//     dmsg latency table
-//   - Route Setup Nodes: one entry per PK in EffectiveRouteSetupNodes;
-//     health is determined by whether the DMSG discovery entry has a
-//     non-empty DelegatedServers list (RSN/TPS don't serve HTTP /health
-//     over DMSG, so discovery registration is the health signal)
-//   - Transport Setup Nodes: same scheme as RSN
+// ServiceHealth probes services, DMSG servers, RSN and TPS nodes over the visor's own
+// transport, in parallel. RSN and TPS health is their discovery entry.
 func (v *Visor) ServiceHealth() ([]visorapi.ServiceHealthEntry, error) {
 	// ---------- HTTP / DMSG services (ordered) ----------
 	type svcURLs struct {
@@ -68,12 +45,8 @@ func (v *Visor) ServiceHealth() ([]visorapi.ServiceHealthEntry, error) {
 		{"Route Finder", svcURLs{v.conf.Routing.RouteFinder, v.conf.Routing.RouteFinderDmsg}},
 		{"Service Discovery", svcURLs{v.conf.Launcher.ServiceDisc, v.conf.Launcher.ServiceDiscDmsg}},
 	}
-	// Probe every service over dmsg only — plain HTTP to deployment services is
-	// no longer supported. v.dmsgHTTP connects through a direct client with
-	// pre-loaded entries for all deployment services (no discovery lookup). The
-	// dmsg URL may live in either field: the dmsg-only default config stores it
-	// in the "http" field (e.g. service_discovery = "dmsg://..."), legacy dual
-	// configs use the *_dmsg field — pick whichever holds the dmsg:// URL.
+	// Probe over dmsg only, since plain HTTP is not supported. The dmsg URL may be in either the
+	// "http" or the *_dmsg field.
 	var dmsgClient *http.Client
 	select {
 	case <-v.dmsgHTTPReady:
@@ -108,9 +81,7 @@ func (v *Visor) ServiceHealth() ([]visorapi.ServiceHealthEntry, error) {
 		}
 	}
 
-	// ---------- DMSG servers ----------
-	// Pass the (possibly nil) dmsg-HTTP client so each server's version is
-	// fetched over the same discovery-routed path as the services above.
+	// Fetch each DMSG server's version with the same dmsg-HTTP client, which may be nil.
 	if v.dmsgC != nil {
 		results = append(results, v.dmsgServerHealth(dmsgClient)...)
 	}
@@ -118,15 +89,8 @@ func (v *Visor) ServiceHealth() ([]visorapi.ServiceHealthEntry, error) {
 	return results, nil
 }
 
-// healthProbeTimeout bounds a single /health probe. ServiceHealth fans every
-// probe out in parallel and wg.Wait()s on them, so an unresponsive endpoint
-// (notably a dmsg server whose /health does not answer over the discovery-routed
-// path) would otherwise stall the WHOLE call — and every caller of it — for the
-// underlying dmsg-HTTP client's full timeout (~10s). That in turn made the
-// curated `visor state` snapshot (which folds ServiceHealth in) take ~10s and
-// time out under load, misreported downstream as empty/zero. A per-probe bound
-// caps the blast radius: a dead endpoint costs at most this long, not the whole
-// client timeout, while healthy services (normally ~300ms) are unaffected.
+// healthProbeTimeout bounds one /health probe, or a dead endpoint stalls all of
+// ServiceHealth and `visor state` for the client's full timeout.
 const healthProbeTimeout = 4 * time.Second
 
 // doHealthProbe performs a single GET {baseURL}/health and populates a ServiceHealthEntry.
@@ -189,11 +153,8 @@ func (v *Visor) confServiceDmsg() string {
 	return visorcore.ResolveServices(v.conf).ConfDmsg
 }
 
-// dmsgServerHealth returns one ServiceHealthEntry per DMSG server the
-// visor currently holds an active session with. Latency is the last
-// measured ping RTT (0 if unmeasured). Entries are sorted by PK so the
-// UI order remains stable across polls (DMSGServers() sorts by latency
-// which flips between samples and causes visible reordering).
+// dmsgServerHealth returns an entry per connected DMSG server, sorted by PK because latency
+// order flips between polls.
 func (v *Visor) dmsgServerHealth(httpClient *http.Client) []visorapi.ServiceHealthEntry {
 	servers, err := v.DMSGServers()
 	if err != nil || len(servers) == 0 {
@@ -203,9 +164,7 @@ func (v *Visor) dmsgServerHealth(httpClient *http.Client) []visorapi.ServiceHeal
 		return cmp.Compare(a.PK.String(), b.PK.String())
 	})
 
-	// Map each server PK to its public ip:port from the dmsg-discovery
-	// all_servers cache (refreshed over dmsg). Only DMSG servers carry an
-	// address; the UI shows it in the IP column and a hyphen elsewhere.
+	// Map server PKs to ip:port from the all_servers cache for the UI's IP column.
 	addrByPK := map[cipher.PubKey]string{}
 	if v.dmsgServersCache != nil {
 		for _, e := range v.dmsgServersCache.All() {
@@ -227,15 +186,8 @@ func (v *Visor) dmsgServerHealth(httpClient *http.Client) []visorapi.ServiceHeal
 			LatencyMs: latStr,
 			IP:        addrByPK[s.PK],
 		}
-		// Fetch the version from the server's /health endpoint over dmsg via
-		// the SAME discovery-routed dmsg-HTTP client the other services use —
-		// NOT a stream pinned to this server's own session. A dmsg server
-		// serves /health on its transit dmsg client (dmsg port 80, a normal
-		// client entry in discovery); dialing the relay server's own PK
-		// through the session with THAT server finds no local client session
-		// for the PK and fails, which is why the VERSION column was empty.
-		// doHealthProbe applies the same build_info.version extraction as the
-		// deployment-service rows.
+		// Use the discovery-routed client, not this server's own session, which cannot dial the
+		// server's own PK.
 		if httpClient != nil {
 			wg.Add(1)
 			go func(idx int, serverPK cipher.PubKey) {
@@ -257,12 +209,8 @@ type serviceHop struct {
 	baseURL string
 }
 
-// serviceFetchOrder returns the dmsg endpoints to fetch service data from.
-// Deployment services are dmsg-only: plain HTTP is no longer supported, so only
-// dmsg:// URLs are used and clearnet URLs are ignored. The dmsg URL may live in
-// either argument — the dmsg-only default config stores it in the "http" field
-// (e.g. service_discovery = "dmsg://..."), legacy dual configs use the *_dmsg
-// field — so both are checked and any dmsg:// one is taken.
+// serviceFetchOrder returns the dmsg:// endpoints from either argument. Clearnet URLs are
+// ignored.
 func serviceFetchOrder(httpURL, dmsgURL string) []serviceHop {
 	var order []serviceHop
 	for _, u := range []string{dmsgURL, httpURL} {
@@ -273,35 +221,21 @@ func serviceFetchOrder(httpURL, dmsgURL string) []serviceHop {
 	return order
 }
 
-// FetchServiceData fetches data from a deployment service endpoint via the visor's
-// configured URLs. service is one of: tpd, ut, sd, ar, rf, dmsgd.
-// path is the URL path (e.g., "/all-transports/stats").
-//
-// DMSG-HTTP is preferred whenever the service has a dmsg URL configured — it is
-// the default service transport and a dmsg-only visor has no HTTP URL at all.
-// Plain HTTP is used only as the dual-config fallback or the http-only path.
+// FetchServiceData fetches path from service (tpd, ut, sd, ar, rf, dmsgd), preferring dmsg,
+// with plain HTTP only as fallback.
 func (v *Visor) FetchServiceData(service, path string) ([]byte, error) {
 	return v.fetchServiceDataCtx(context.Background(), service, path)
 }
 
-// svcFetchFreshFor is how long a service-discovery list is served from the
-// cache without asking again, and svcFetchStaleFor how long a copy is still
-// worth serving when asking again fails. A minute is well inside how often a
-// public proxy or VPN server comes or goes; an hour-old list is still every
-// server the user could pick from a minute ago, which beats an error.
+// svcFetchFreshFor is how long an SD list is served without asking again, and
+// svcFetchStaleFor how long it is served when asking fails.
 const (
 	svcFetchFreshFor = time.Minute
 	svcFetchStaleFor = time.Hour
 )
 
-// fetchServiceDataCtx is FetchServiceData bounded by ctx.
-//
-// Service-discovery lists (service "sd") are cached, and one fetch at a time
-// runs per list, because they are what a phone asks for every time its
-// SkyVPN or SkySOCKS screen opens: every open used to be a fresh dmsg stream,
-// a Noise handshake and the whole uncompressed list, ten seconds or more on a
-// slow link, and two screens opening together ran two of them. The other
-// services are health and stats reads whose callers want them live.
+// fetchServiceDataCtx is FetchServiceData with ctx. SD lists are cached with one fetch at a
+// time, since phones ask on every screen open. Others are live.
 func (v *Visor) fetchServiceDataCtx(ctx context.Context, service, path string) ([]byte, error) {
 	if service != "sd" {
 		return v.fetchServiceDataUncached(ctx, service, path)
@@ -361,9 +295,7 @@ func (v *Visor) fetchServiceDataDmsg(ctx context.Context, url string) ([]byte, e
 	return resp.Body, nil
 }
 
-// servicesFromDmsg queries service discovery for service entries matching the
-// given type over dmsg (the CXO snapshot is the primary path; this is the
-// dmsg-HTTP fallback). Deployment services are dmsg-only — no plain HTTP.
+// servicesFromDmsg is the dmsg-HTTP fallback to SD when the CXO snapshot is unavailable.
 func (v *Visor) servicesFromDmsg(serviceType, version, country string) ([]servicedisc.Service, error) {
 	sdURL := v.conf.Launcher.ServiceDiscDmsg
 	if sdURL == "" {
@@ -389,11 +321,8 @@ func (v *Visor) servicesFromDmsg(serviceType, version, country string) ([]servic
 	return sdClient.Services(context.Background(), 0, version, country)
 }
 
-// servicesFromCXO walks the SD services snapshot under
-// services/<serviceType>/<pk>/entry and rebuilds a []Service
-// honoring optional version + country filters. Returns ok=false when
-// the manager isn't installed, the snapshot is empty, or every leaf
-// failed to parse — caller falls through to servicesFromDmsg.
+// servicesFromCXO reads the SD snapshot with optional filters. ok false means fall back to
+// servicesFromDmsg.
 func (v *Visor) servicesFromCXO(serviceType, version, country string) ([]servicedisc.Service, bool) {
 	mgr := v.CXOSubMgr()
 	if mgr == nil {
@@ -441,16 +370,12 @@ func (v *Visor) servicesFromCXO(serviceType, version, country string) ([]service
 	return services, true
 }
 
-// servicesBatchVersion is the wire-format version byte of the batched
-// per-type SD services leaf (must match the SD publisher's
-// servicesBatchVersion). A leaf with any other version is skipped so a
-// future format bump degrades to the HTTP fallback rather than
-// misparsing.
+// servicesBatchVersion must match the SD publisher. Other versions are skipped so the HTTP
+// fallback is used.
 const servicesBatchVersion = 1
 
-// decodeServicesBatch decodes a batched per-type leaf body into its
-// services. Returns nil on any framing/version/JSON error so a bad leaf
-// is skipped, not misparsed.
+// decodeServicesBatch decodes a batched leaf, returning nil on any framing, version or JSON
+// error.
 func decodeServicesBatch(body []byte) []servicedisc.Service {
 	version, payload, ok := cxoutils.UnframeGzip(body)
 	if !ok || version != servicesBatchVersion {
@@ -490,9 +415,8 @@ func (v *Visor) PublicVisors(version, country string) ([]servicedisc.Service, er
 	return v.servicesFromDmsg(servicedisc.ServiceTypeVisor, version, country)
 }
 
-// DeregisterService deregisters the specified public keys from service discovery.
-// The visor's key must be in service discovery's deregistration whitelist.
-// serviceType must be one of: "vpn", "visor", "skysocks" (or "proxy")
+// DeregisterService removes pks from SD. The visor's key must be whitelisted. serviceType is
+// "vpn", "visor", "skysocks" or "proxy".
 func (v *Visor) DeregisterService(pks []cipher.PubKey, serviceType string) error {
 	if len(pks) == 0 {
 		return fmt.Errorf("no public keys provided")
@@ -577,11 +501,8 @@ func (v *Visor) RemoteVisors() ([]string, error) {
 	return visors, nil
 }
 
-// ManagedVisors implements logserver.RelatedNodesProvider. It returns the PKs
-// of the visors this node manages as a hypervisor — the same connected set as
-// `hv ls`. Empty when this node is not acting as a hypervisor (v.conf.Hypervisor
-// nil), so the landing page only shows the managed-visors section for a node
-// that actually IS a hypervisor.
+// ManagedVisors implements logserver.RelatedNodesProvider with the managed visor PKs, empty
+// if not a hypervisor.
 func (v *Visor) ManagedVisors() []cipher.PubKey {
 	if v == nil || v.conf == nil || v.conf.Hypervisor == nil {
 		return nil
@@ -593,9 +514,7 @@ func (v *Visor) ManagedVisors() []cipher.PubKey {
 	return out
 }
 
-// ConfiguredHypervisors implements logserver.RelatedNodesProvider. It returns
-// the PKs of the hypervisors this visor is configured to be managed by
-// (v.conf.Hypervisors).
+// ConfiguredHypervisors implements logserver.RelatedNodesProvider with v.conf.Hypervisors.
 func (v *Visor) ConfiguredHypervisors() []cipher.PubKey {
 	if v == nil || v.conf == nil {
 		return nil
@@ -608,17 +527,8 @@ func (v *Visor) ConfiguredHypervisors() []cipher.PubKey {
 	return out
 }
 
-// DmsgPtyExec runs a one-shot command on the remote visor identified
-// by args.RemotePK using this visor's embedded dmsgpty host. Skips
-// the host's CLI control listener (the unix socket / TCP loopback
-// that the standalone dmsgpty-cli connects to) — the caller already
-// holds an authenticated RPC connection to this visor, so the
-// permission gate is the visor RPC, not the dmsgpty CLI socket.
-//
-// Trust model upstream of this is the visor RPC's auth (whoever can
-// reach :3435). Trust model downstream is unchanged: the remote
-// dmsgpty host enforces its whitelist on the dmsg stream this visor
-// opens; the remote sees this visor's PK as the peer.
+// DmsgPtyExec runs a command on a remote visor through the embedded pty host. Visor RPC auth
+// gates it here and the remote whitelist there.
 func (v *Visor) DmsgPtyExec(args visorapi.DmsgPtyExecArgs) (*pty.CommandExecResult, error) {
 	if v.dmsgPty == nil {
 		return nil, fmt.Errorf("dmsgpty: not initialized on this visor")
@@ -626,36 +536,21 @@ func (v *Visor) DmsgPtyExec(args visorapi.DmsgPtyExecArgs) (*pty.CommandExecResu
 	if args.RemotePK.Null() {
 		return nil, fmt.Errorf("dmsgpty: remote_pk required")
 	}
-	// Local-privesc gate (Pty.AllowRPCExec, default OFF) applies ONLY to exec
-	// targeting THIS visor's own PK: that loops back to the local dmsgpty host and
-	// yields a shell on THIS machine as the dmsgpty-host identity (root on a root
-	// deployment), so any local process reaching the visor RPC socket could
-	// self-escalate. Exec targeting a REMOTE visor is the legitimate hypervisor-
-	// control path (`cli pty exec <remote-pk>`) and is gated by the REMOTE's own
-	// dmsgpty whitelist — the target decides whether to trust this visor's PK — so it
-	// is always allowed. (Earlier this gate blanket-disabled the RPC method, which
-	// also broke a hypervisor driving the pty of the visors it manages.)
+	// Gate only exec on our own PK (Pty.AllowRPCExec, off), which gives any local RPC client a
+	// shell. Remote exec is gated by the remote whitelist.
 	if args.RemotePK == v.conf.PK && (v.conf.Pty == nil || !v.conf.Pty.AllowRPCExec) {
 		return nil, fmt.Errorf("dmsgpty: RPC-initiated exec on this visor's OWN pk is disabled (local-privesc guard); set pty.allow_rpc_exec=true to allow self-exec. Remote targets are unaffected")
 	}
 	req := args.Req
-	// Bound the whole call: Req.TimeoutMS covers the remote command's
-	// execution; we add a 15s dial/handshake budget on top so an
-	// unreachable target (stale dmsg discovery, downed peer, etc.)
-	// doesn't hang this RPC goroutine indefinitely. Without the bound,
-	// the dmsg client's dial blocks in a syscall that doesn't unwind
-	// on RPC-side cancellation, leaking a goroutine per attempt and
-	// preventing the caller's `timeout` wrapper from ever returning.
+	// Add a 15s dial budget to Req.TimeoutMS, as an unreachable target otherwise leaks a blocked
+	// goroutine.
 	const dialBudget = 15 * time.Second
 	callTimeout := time.Duration(req.TimeoutMS)*time.Millisecond + dialBudget
 	ctx, cancel := context.WithTimeout(context.Background(), callTimeout)
 	defer cancel()
 
-	// Scheme selects a specific dialer over the Host's default
-	// MultiDialer chain. Useful when skynet's dial hangs without
-	// honoring ctx and the operator knows dmsg is reachable —
-	// passing Scheme="dmsg" skips skynet entirely. Empty keeps the
-	// default chain (skynet first, dmsg fallback).
+	// Scheme picks one dialer, such as "dmsg" when skynet's dial hangs. Empty keeps skynet first
+	// with dmsg fallback.
 	switch args.Scheme {
 	case "":
 		return v.dmsgPty.ExecRemote(ctx, args.RemotePK, args.RemotePort, &req)
@@ -683,9 +578,7 @@ func (v *Visor) Ports() (map[string]visorapi.PortDetail, error) {
 	ctx := context.Background()
 	var ports = make(map[string]visorapi.PortDetail)
 
-	// Every optional section really is optional here: mobile-profile configs
-	// ship without pty/skywire-tcp and with an empty cli_addr, and this
-	// endpoint must not panic on them.
+	// These sections may be absent in mobile configs, so do not panic on them.
 	if v.conf.Hypervisor != nil {
 		ports["hypervisor"] = visorapi.PortDetail{Port: addrPort(v.conf.Hypervisor.HTTPAddr), Type: "TCP"}
 		if d := v.conf.Hypervisor.EffectiveDeskAddr(); d != "" {
@@ -772,10 +665,8 @@ func (v *Visor) GetIsPublic() bool {
 	return v.conf.Public
 }
 
-// GetRuntimeConfig returns the visor's running config as JSON bytes with the
-// secret key redacted — it never leaves the process via this view (matching the
-// browser wasm-visor). The PK is kept but is not editable on save; see
-// SetRuntimeConfig, which preserves and re-injects the real SK.
+// GetRuntimeConfig returns the running config JSON with the SK redacted. The PK is kept but
+// not editable on save.
 func (v *Visor) GetRuntimeConfig() ([]byte, error) {
 	b, err := json.MarshalIndent(v.conf, "", "  ")
 	if err != nil {
@@ -784,9 +675,7 @@ func (v *Visor) GetRuntimeConfig() ([]byte, error) {
 	return redactSecrets(b), nil
 }
 
-// GetConfigPath returns the filesystem path the visor loaded its config
-// from. Returns "stdin" when the config was read from stdin or supplied
-// via --config-arg; returns an empty string if the path was never set.
+// GetConfigPath returns the config's path, "stdin" for stdin or --config-arg, or "".
 func (v *Visor) GetConfigPath() (string, error) {
 	return visorconfig.VisorConfigFile, nil
 }

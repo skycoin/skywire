@@ -14,9 +14,8 @@ import (
 
 var heapDumpMu sync.Mutex
 
-// heapDumpHandler writes runtime/debug.WriteHeapDump to the visor's log
-// directory, after a GC so only live objects remain, and answers with the
-// path. The world stops while it writes.
+// heapDumpHandler writes a heap dump to the log directory after a GC and returns its path.
+// The world stops while it writes.
 func heapDumpHandler(localPath string) http.HandlerFunc {
 	return func(w http.ResponseWriter, _ *http.Request) {
 		if localPath == "" {

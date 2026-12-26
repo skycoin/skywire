@@ -84,10 +84,8 @@ func (f *fakeStatsReader) ServiceDates(svc string) ([]string, error) {
 	return nil, nil
 }
 
-// newTestAPI builds a minimal API with the auth route group exposed
-// so tests can hit /stats/* directly without assembling the rest of
-// the log server. Whitelist is empty (open access) so we don't fight
-// the auth middleware in tests — auth coverage belongs elsewhere.
+// newTestAPI builds a minimal API with an empty whitelist, so tests reach /stats/* without
+// auth.
 func newTestAPI(t *testing.T, sr StatsReader) *http.ServeMux {
 	t.Helper()
 	r := http.NewServeMux()

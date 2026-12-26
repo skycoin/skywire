@@ -9,13 +9,8 @@ import (
 	"github.com/skycoin/skywire/pkg/geoip"
 )
 
-// geoSummary holds a process-wide, lazily-opened handle to the embedded
-// MaxMind geoip database, reused across TransportSummary enrichments so
-// every `cli visor state` / `cli tp` call doesn't re-open (memory-map)
-// the multi-MB blob per transport. It is the same embedded db the
-// routing-policy provider (policy_provider.go) resolves country codes
-// against, kept consistent so a transport's remote_country matches what
-// a geo-avoid policy would see. Read-only after open.
+// geoSummary is a shared, lazily opened handle to the embedded geoip db, so summaries do
+// not reopen it. It matches the db that policy_provider.go uses.
 var geoSummary struct {
 	once sync.Once
 	mu   sync.Mutex
@@ -25,12 +20,8 @@ var geoSummary struct {
 	byIP map[string]string
 }
 
-// geoCountryForIP returns the ISO country code the embedded geoip db
-// maps ip to, or "" when the db is unavailable, ip is empty, or there
-// is no geoip hit. Concurrency-safe: the reader is opened once and
-// lookups are serialized behind a mutex (cheap — a handful of
-// transports per snapshot), mirroring the routing-policy provider's own
-// guarded access to the shared reader.
+// geoCountryForIP returns the ISO country code for ip, or "" if unknown. It is safe for
+// concurrent use.
 func geoCountryForIP(ip string) string {
 	if ip == "" {
 		return ""

@@ -14,18 +14,14 @@ import (
 	"github.com/skycoin/skywire/pkg/telemetrywire"
 )
 
-// uuidInShard returns a UUID whose telemetrywire shard (byte0>>4) is
-// exactly shard, so a test can place each transport alone in its own
-// shard for deterministic per-shard leaf assertions.
+// uuidInShard returns a UUID in the given shard (byte0>>4).
 func uuidInShard(shard uint8) uuid.UUID {
 	id := uuid.New()
 	id[0] = shard << 4 // high nibble = shard, low nibble 0
 	return id
 }
 
-// shardEntries decodes every transports/telemetry/<sh> leaf in the sink
-// snapshot and returns the packed entries keyed by transport ID, plus the
-// set of shard-leaf paths present.
+// shardEntries decodes every shard leaf into entries by ID and the leaf paths.
 func shardEntries(puts map[string][]byte) (map[uuid.UUID]telemetrywire.Entry, map[string]struct{}) {
 	entries := make(map[uuid.UUID]telemetrywire.Entry)
 	paths := make(map[string]struct{})
@@ -45,9 +41,7 @@ func shardEntries(puts map[string][]byte) (map[uuid.UUID]telemetrywire.Entry, ma
 	return entries, paths
 }
 
-// recordingSink captures every Put and Delete call so tests can
-// assert on the post-sample mirror state. Concurrency-safe so it can
-// stand in for a real sink wired into the tracker's sampler goroutine.
+// recordingSink records every Put and Delete, safely for concurrent use.
 type recordingSink struct {
 	mu       sync.Mutex
 	puts     map[string][]byte
@@ -70,9 +64,7 @@ func (s *recordingSink) Put(path string, value []byte) {
 	s.putCount[path]++
 }
 
-// putCountFor returns how many times a path was Put across the sink's
-// lifetime — used by the change-gate test to assert idle transports are
-// not re-Put every tick.
+// putCountFor returns how many times a path was Put.
 func (s *recordingSink) putCountFor(path string) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -86,10 +78,7 @@ func (s *recordingSink) Delete(path string) {
 	delete(s.puts, path)
 }
 
-// PutBatch fans the ops onto the same recording slots Put/Delete
-// would have hit individually. Lets the existing snapshot-based
-// assertions see batched writes without spotting them as a
-// different shape.
+// PutBatch records ops like single Put and Delete calls.
 func (s *recordingSink) PutBatch(ops []SinkOp) {
 	for _, op := range ops {
 		if op.Value == nil {
@@ -115,11 +104,7 @@ func (s *recordingSink) snapshot() (map[string][]byte, []string) {
 	return puts, dels
 }
 
-// testPublishWindowDays is the rolling-window the sink-mirror tests
-// run against. Bbolt retention is wider (30d) so the publish-window
-// prune path has data to evict from the sink while keeping it in the
-// store; matching the production default of 7 keeps the tests
-// representative.
+// testPublishWindowDays matches the production 7, narrower than the 30 day retention.
 const testPublishWindowDays = 7
 
 func newTrackerWithSink(t *testing.T, sink Sink) *Tracker {
@@ -172,18 +157,14 @@ func TestSinkReceivesTransportPutsOnSample(t *testing.T) {
 	if e.SentBytes != 1000 || e.RecvBytes != 500 {
 		t.Errorf("packed entry bytes = %d/%d, want 1000/500", e.SentBytes, e.RecvBytes)
 	}
-	// The daily rollup is persisted to bbolt but intentionally NOT mirrored to
-	// the CXO sink (no subscriber consumes it; it would only steal fill budget
-	// from the discovery leaf on the announce conn). It must be absent here.
+	// The daily rollup is intentionally not mirrored to the CXO sink.
 	dontWantDaily := "transports/" + id.String() + "/2026-04-27/rollup"
 	if _, ok := puts[dontWantDaily]; ok {
 		t.Errorf("rollup %s should NOT be published to the CXO sink; got %v", dontWantDaily, keysOf(puts))
 	}
 }
 
-// TestTierServiceBitmapsAreBboltOnly asserts the current-only CXO contract:
-// tier/service online-slot bitmaps are written to bbolt (for the visor's own
-// /stats + `visor state`) but are NOT mirrored to the CXO sink TPD reads.
+// TestTierServiceBitmapsAreBboltOnly asserts tier and service bitmaps are not mirrored.
 func TestTierServiceBitmapsAreBboltOnly(t *testing.T) {
 	sink := newRecordingSink()
 	tr := newTrackerWithSink(t, sink)
@@ -258,10 +239,7 @@ func TestSinkPrunedAtPublishWindowBoundary(t *testing.T) {
 }
 
 func TestSinkDeletedOnBboltRetentionDrop(t *testing.T) {
-	// When bbolt prunes a daily row past the retention window, the
-	// sink should also see a Delete for that path. (For long-offline
-	// recovery; the publish-window prune wouldn't have caught it
-	// because the visor wasn't running each midnight.)
+	// Rows pruned past retention must also be deleted from the sink, as after long downtime.
 	sink := newRecordingSink()
 	tr := newTrackerWithSink(t, sink)
 	now := time.Date(2026, 4, 27, 0, 0, 0, 0, time.UTC)
@@ -304,11 +282,8 @@ func TestSinkDeletedOnBboltRetentionDrop(t *testing.T) {
 	}
 }
 
-// TestSinkDeletesShardWhenTransportGoesDead drives two live transports
-// (each alone in its own shard) through a sample, then a second sample
-// where one has closed (probe no longer returns it). The closed
-// transport's now-empty shard leaf must be sink-Deleted; the still-live
-// one's shard remains and is never deleted.
+// TestSinkDeletesShardWhenTransportGoesDead checks a closed transport's empty shard is
+// deleted and the live one is kept.
 func TestSinkDeletesShardWhenTransportGoesDead(t *testing.T) {
 	sink := newRecordingSink()
 	tr := newTrackerWithSink(t, sink)
@@ -361,11 +336,8 @@ func TestSinkDeletesShardWhenTransportGoesDead(t *testing.T) {
 	}
 }
 
-// TestSeedPublishedShardsSuppressesRedundantRePut seeds the tracker with
-// the shard signature the hydrate path already published, then samples
-// the same live set with identical content. The seeded shard must NOT be
-// re-Put — the change-gate matches the seeded signature, mirroring how
-// startup hydrate primes the sink and the first tick doesn't churn it.
+// TestSeedPublishedShardsSuppressesRedundantRePut checks a seeded, unchanged shard is not
+// re-Put.
 func TestSeedPublishedShardsSuppressesRedundantRePut(t *testing.T) {
 	sink := newRecordingSink()
 	tr := newTrackerWithSink(t, sink)
@@ -408,10 +380,7 @@ func TestSeedPublishedShardsSuppressesRedundantRePut(t *testing.T) {
 	}
 }
 
-// TestHydrateSinkPushesShardsOnly asserts the seed path pushes only the
-// compact sharded telemetry leaves to the CXO sink — never historical
-// tier/service or timeline bitmaps (those are bbolt-only and would bloat
-// the TPD feed).
+// TestHydrateSinkPushesShardsOnly asserts hydrate pushes no historical bitmaps.
 func TestHydrateSinkPushesShardsOnly(t *testing.T) {
 	store, err := OpenStore(filepath.Join(t.TempDir(), "stats.db"))
 	if err != nil {
@@ -462,10 +431,7 @@ func TestHydrateSinkPushesShardsOnly(t *testing.T) {
 	}
 }
 
-// TestHydrateSinkPacksLiveTransportsOnly seeds the store with a mix of
-// live and dead transport records and asserts HydrateSink packs exactly
-// the live set into shard leaves — the dead-but-retained records stay
-// bbolt-only and off the discovery feed.
+// TestHydrateSinkPacksLiveTransportsOnly asserts dead records stay off the feed.
 func TestHydrateSinkPacksLiveTransportsOnly(t *testing.T) {
 	store, err := OpenStore(filepath.Join(t.TempDir(), "stats.db"))
 	if err != nil {
@@ -521,11 +487,7 @@ func TestHydrateSinkPacksLiveTransportsOnly(t *testing.T) {
 	}
 }
 
-// TestBusyHubHydratesAtMost16Leaves is the ≤16-leaves proof: a busy hub
-// with 800 live transports must hydrate to at most 16 shard leaves, not
-// 800 per-transport leaves — the whole point of the sharded shape (the
-// Root's telemetry object count no longer scales with the transport
-// count, so TPD's whole-Root fill can complete).
+// TestBusyHubHydratesAtMost16Leaves checks 800 transports hydrate to at most 16 leaves.
 func TestBusyHubHydratesAtMost16Leaves(t *testing.T) {
 	store, err := OpenStore(filepath.Join(t.TempDir(), "stats.db"))
 	if err != nil {

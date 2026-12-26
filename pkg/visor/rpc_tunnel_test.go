@@ -80,9 +80,8 @@ func rpcTunnelTestBridge(t *testing.T, local *Visor, target cipher.PubKey) visor
 	return visorapi.NewRPCClient(nil, cliEnd, visorapi.RPCPrefix, 10*time.Second)
 }
 
-// TestRPCTunnelThroughHypervisors reaches the hypervisor itself, a directly
-// attached visor and a visor behind a sub-hypervisor, each with the normal
-// RPC client over one bridge conn.
+// TestRPCTunnelThroughHypervisors reaches the hypervisor, an attached visor and one behind a
+// sub-hypervisor over one bridge conn.
 func TestRPCTunnelThroughHypervisors(t *testing.T) {
 	top, topPK := rpcTunnelTestVisor(t)
 	direct, directPK := rpcTunnelTestVisor(t)

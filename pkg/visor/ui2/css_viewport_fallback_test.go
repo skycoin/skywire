@@ -6,9 +6,8 @@ import (
 	"testing"
 )
 
-// TestCSSDynamicViewportFallback requires a vh declaration before every dvh
-// one. An engine without dvh drops the declaration, and the chat then has no
-// height and cannot scroll on that phone (Skywire group, 2026-12-09).
+// TestCSSDynamicViewportFallback requires a vh declaration before every dvh one. Engines
+// without dvh drop it, leaving the chat with no height and unable to scroll.
 func TestCSSDynamicViewportFallback(t *testing.T) {
 	css, err := os.ReadFile("static/ui2.css")
 	if err != nil {

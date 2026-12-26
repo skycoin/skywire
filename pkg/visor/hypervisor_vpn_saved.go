@@ -9,10 +9,8 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/ui2"
 )
 
-// The VPN client pages keep their saved servers (favorites, blocked,
-// history, names and notes) and display settings on the hypervisor, in
-// vpnSavedFile beside users.db. The Angular UI kept them in one browser's
-// localStorage, so they did not follow the user to another browser.
+// Saved VPN servers and settings are kept on the hypervisor in vpnSavedFile beside
+// users.db, so they follow the user across browsers.
 
 const vpnSavedFile = "vpn-servers.json"
 
@@ -23,8 +21,7 @@ func (hv *Hypervisor) vpnSavedPath() string {
 	return filepath.Join(filepath.Dir(hv.c.DBPath), vpnSavedFile)
 }
 
-// vpnSavedLoad reads the file once. A hypervisor without a DB path, or one
-// whose file cannot be read, starts empty and keeps the data in memory.
+// vpnSavedLoad reads the file once, starting empty and in memory if it cannot.
 // The caller holds vpnSavedMu.
 func (hv *Hypervisor) vpnSavedLoad() *ui2.VPNSaved {
 	if hv.vpnSaved != nil {

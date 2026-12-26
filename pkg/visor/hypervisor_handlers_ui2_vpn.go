@@ -35,9 +35,8 @@ func (hv *Hypervisor) ui2VPNPickRoutes(r *httputil.Router) {
 	r.Post("/visors/{pk}/vpn/use", hv.ui2VPNUse())
 }
 
-// ui2VPNServers lists the public servers the service discovery knows, read
-// through the same /api/services route the Angular picker calls. Without an
-// app it is the VPN client's servers page.
+// ui2VPNServers lists public servers from /api/services. Without an app it is the VPN
+// client's servers page.
 func (hv *Hypervisor) ui2VPNServers() http.HandlerFunc {
 	return hv.withCtx(hv.ui2VisorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
 		app := r.URL.Query().Get("app")

@@ -13,9 +13,8 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
-// The host resources pages: every visor's host stats, and one visor's
-// host and runtime stats. Network rates come from the byte counters of the
-// previous sample this hypervisor took for the visor.
+// The host resources pages. Network rates come from the byte counters of the previous
+// sample.
 
 func (hv *Hypervisor) ui2ResourcesRoutes(r *httputil.Router) {
 	r.Get("/resources", hv.ui2Resources(false))
@@ -35,9 +34,8 @@ var ui2NetRates = struct {
 	m map[string]ui2NetSample
 }{m: map[string]ui2NetSample{}}
 
-// ui2Rates is the send and receive rate of pk since its previous sample,
-// or -1 before there is one. A sample closer than a second to the previous
-// one keeps the rates already worked out.
+// ui2Rates returns pk's send and receive rate since its last sample, or -1 without one.
+// Samples closer than a second keep the old rates.
 func ui2Rates(pk string, s *visorapi.HostStatsInfo, now time.Time) (float64, float64) {
 	ui2NetRates.Lock()
 	defer ui2NetRates.Unlock()

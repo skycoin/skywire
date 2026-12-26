@@ -1,19 +1,13 @@
 // Package visor pkg/visor/hypervisor_handlers_reachability.go c3-vis-core
-//
-// HTTP handlers for the per-visor Reachability tab: skywire-route
-// ping (DialPing + Ping + StopPing), dmsg ping (DialDmsgPing +
-// DmsgPing + StopDmsgPing), and a remote /health fetch over dmsg.
-// All three wrap RPC methods that already exist on Visor; this file
-// just exposes them to the UI's HTTP API.
+// HTTP handlers for the Reachability tab: skywire-route ping, dmsg ping and a remote
+// /health fetch over dmsg.
 package visor
 
 import (
 	"time"
 )
 
-// pingTargetResp wraps the latency array + computed summary stats
-// the UI renders. Mean/min/max are computed server-side so the UI
-// stays a thin viewer.
+// pingTargetResp is the latencies plus stats computed server-side for the UI.
 type pingTargetResp struct {
 	Target       string  `json:"target"`
 	LatenciesMs  []int64 `json:"latencies_ms"`
@@ -23,10 +17,8 @@ type pingTargetResp struct {
 	SuccessCount int     `json:"success_count"`
 }
 
-// summarizeLatencies folds a []time.Duration into the wire shape the
-// UI expects. Successful tries = entries with non-zero duration; the
-// CLI-side ping protocol fills 0 for failures, so this preserves the
-// same convention.
+// summarizeLatencies builds the UI shape from latencies. A zero duration marks a failed
+// try.
 func summarizeLatencies(target string, ds []time.Duration) pingTargetResp {
 	out := pingTargetResp{
 		Target:      target,

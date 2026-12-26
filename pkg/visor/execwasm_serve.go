@@ -8,9 +8,8 @@ import (
 	"github.com/skycoin/skywire/pkg/wasmhv/execwasm"
 )
 
-// execModuleSource resolves where the skywire command module comes from: an
-// explicit path (the --exec-wasm flag or hypervisor.wasm_serve.exec_wasm),
-// else the module installed beside the binary. ok is false when there is none.
+// execModuleSource returns the skywire command module from an explicit path, else the one
+// beside the binary. ok is false when there is none.
 func execModuleSource(explicit string) (path string, ok bool) {
 	if explicit != "" {
 		return explicit, true

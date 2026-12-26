@@ -1,23 +1,6 @@
 // Package visor pkg/visor/api_state_roles.go c3-vis-core
-//
-// The `roles` section of `visor state`: what this visor is FOR the rest of the
-// network, as opposed to what it is doing for itself. Three answers an operator
-// used to have to assemble from `mdisc entry`, `ss` on the host and the logs:
-//
-//   - dmsg SERVER — is one running in-process, under which key, on which
-//     address, and is it sharing the visor's transport TCP port (#4785/#4787)
-//     or bound to one of its own. An own-key server registers in the SAME
-//     discovery entry as the visor's client; a config_path server is the
-//     standalone dmsg-server service folded into this process on its OWN key.
-//   - dmsg RELAY, both directions (#4789/#4790/#4791) — the peers this visor
-//     nominated as its relays and which of them it is actually attached to
-//     (with the carrier), plus the peers attached TO this visor and the
-//     streams it is carrying for them against the configured slot cap.
-//   - TRANSIT — whether this visor refuses to be an intermediate route hop
-//     (routing.no_transit, #4788).
-//
-// Everything here is a cheap read of live counters and config, so the section
-// is part of the default snapshot and is selectable on its own.
+// The `roles` section of `visor state`, what the visor does for the network: dmsg server,
+// dmsg relay (#4789) and transit (#4788).
 package visor
 
 import (
@@ -40,9 +23,7 @@ type dmsgSessionView struct {
 	LatencyMS float64
 }
 
-// RolesSnapshot builds the roles section. Cheap and best-effort: a
-// not-yet-initialized dmsg client or config leaves the corresponding role
-// zero-valued rather than failing.
+// RolesSnapshot builds the roles section, leaving an uninitialized role at zero.
 func (v *Visor) RolesSnapshot() *visorapi.RolesSnapshot {
 	r := &visorapi.RolesSnapshot{DmsgServer: dmsgServerRole(v.conf, v.dmsgSrvRole.Load())}
 	if srv := v.dmsgSrv.Load(); srv != nil {
@@ -78,9 +59,8 @@ func (v *Visor) RolesSnapshot() *visorapi.RolesSnapshot {
 	return r
 }
 
-// dmsgServerRole reports the in-process dmsg server: what the config asks for,
-// overlaid with what the running server recorded at init (live == nil means no
-// server started).
+// dmsgServerRole overlays what the running server recorded on the config, live nil meaning
+// none started.
 func dmsgServerRole(conf *visorconfig.V1, live *visorapi.DmsgServerRole) visorapi.DmsgServerRole {
 	var role visorapi.DmsgServerRole
 	if conf != nil && conf.Dmsg != nil && conf.Dmsg.Server != nil {
@@ -102,9 +82,7 @@ func dmsgServerRole(conf *visorconfig.V1, live *visorapi.DmsgServerRole) visorap
 	if live == nil {
 		return role
 	}
-	// The running server is authoritative for everything it knows: the address
-	// it actually listens on (the shared branch has no configured address), the
-	// key a config_path server loaded from its file, and the start time.
+	// The running server is authoritative for address, key and start time.
 	out := *live
 	out.Enabled = true
 	out.Running = true
@@ -128,11 +106,8 @@ const (
 	dmsgServerModeConfigPath = "config_path"
 )
 
-// dmsgRelayRole assembles the relay role from the dmsg client's live relay
-// state. nominees are this visor's relay nominees, sessions every session the
-// client holds (to pair a nominee with the carrier it was reached over),
-// clientStreams the per-peer stream count of the peers attached to this visor,
-// and relayed/max the slot usage against the configured cap.
+// dmsgRelayRole builds the relay role from the client's nominees and sessions, attached
+// peers' stream counts and slot use.
 func dmsgRelayRole(nominees []cipher.PubKey, sessions []dmsgSessionView,
 	clientStreams map[cipher.PubKey]int, relayed, maxStreams, refused int) visorapi.DmsgRelayRole {
 
@@ -167,15 +142,8 @@ func dmsgRelayRole(nominees []cipher.PubKey, sessions []dmsgSessionView,
 	return role
 }
 
-// dmsgServerSessions snapshots what the in-process dmsg server is holding:
-// the total session count, how many of those are peer servers rather than
-// clients, and a stable-ordered list naming each one with its open streams.
-//
-// This is the server's own view. The discovery's is not a substitute: an entry
-// records what a CLIENT claims about the servers it delegated to, so it is
-// self-reported, lags reality by the entry refresh interval, and carries no
-// per-client stream count at all. For "which clients is this server actually
-// carrying, and how hard", only the server knows.
+// dmsgServerSessions returns the server's own view of sessions and streams. Discovery only
+// has stale client claims.
 func dmsgServerSessions(srv *dmsg.Server) (total, peers int, clients []visorapi.DmsgServerClient) {
 	sessions := srv.GetSessions()
 	clients = make([]visorapi.DmsgServerClient, 0, len(sessions))

@@ -1,12 +1,8 @@
 //go:build !js
 
 // Package visor pkg/visor/hypervisor_bootstrap_test.go c3-vis-core
-//
-// The bootstrap-secret gate on account creation: with
-// SKYWIRE_BOOTSTRAP_SECRET set, POST /api/create-account must refuse
-// requests that do not carry the secret until the admin account
-// exists, so a local app that reaches the loopback API first cannot
-// take the visor over (security review of mobile 0.0.16, finding 5).
+// Tests the bootstrap-secret gate, which stops another local app from creating the first
+// account and taking the visor over.
 package visor
 
 import (

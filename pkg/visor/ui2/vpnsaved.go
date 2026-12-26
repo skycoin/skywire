@@ -8,11 +8,8 @@ import (
 	"strings"
 )
 
-// The VPN client's saved servers and display settings. The Angular UI keeps
-// them in the browser (vpn-saved-data.service.ts), under the keys
-// <hypervisor pk>VpnServers, VpnGetIp and VpnDataUnits. ui2 keeps them on the
-// hypervisor in the same JSON shape, so VPNSaved.Import can read the Angular
-// copy as it is.
+// The VPN client's saved servers and display settings, kept on the hypervisor in the Angular
+// UI's JSON shape so VPNSaved.Import can read the Angular copy as is.
 
 // VPN server flags, as ServerFlags in vpn-saved-data.service.ts.
 const (
@@ -153,10 +150,8 @@ func (s *VPNSaved) HistoryAdd(pk, country string, nowMS int64) {
 	}
 }
 
-// Import merges the Angular UI's saved servers into s: servers s does
-// not have are added, and for those it has the Angular copy fills what s
-// leaves empty. getIP and units are the VpnGetIp and VpnDataUnits values,
-// taken only while s has none. It reports whether anything changed.
+// Import merges the Angular UI's saved servers into s, filling only what s leaves empty, and
+// getIP and units only if s has none. It reports whether anything changed.
 func (s *VPNSaved) Import(raw, getIP, units string) (bool, error) {
 	var in VPNSaved
 	if strings.TrimSpace(raw) != "" {

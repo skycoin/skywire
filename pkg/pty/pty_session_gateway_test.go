@@ -10,10 +10,8 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 )
 
-// newGatewayWithSession wires a sessionPtyGateway to a fakePty-backed session
-// registered on a bare Host, bypassing Start (which would spawn a real shell).
-// This exercises the gateway's registry interaction + detach/Stop/Read/Write
-// semantics in isolation. Caller stops the fakePty.
+// newGatewayWithSession wires a gateway to a fakePty session, avoiding a real shell. The
+// caller stops the fakePty.
 func newGatewayWithSession(t *testing.T) (*Host, *sessionPtyGateway, *ptySession, *fakePty) {
 	t.Helper()
 	owner, _ := cipher.GenerateKeyPair()
@@ -27,9 +25,8 @@ func newGatewayWithSession(t *testing.T) (*Host, *sessionPtyGateway, *ptySession
 	return h, gw, sess, fp
 }
 
-// TestSessionGateway_DetachKeepsSessionAlive is the core persistence property: a
-// dropped stream (detach) must NOT kill the shell or evict the session — the
-// pump keeps running and a later follower still sees fresh output.
+// TestSessionGateway_DetachKeepsSessionAlive checks that detach neither kills the shell nor
+// evicts the session.
 func TestSessionGateway_DetachKeepsSessionAlive(t *testing.T) {
 	h, gw, sess, fp := newGatewayWithSession(t)
 	defer fp.Stop() //nolint:errcheck
@@ -91,9 +88,8 @@ func TestSessionGateway_ReadWrite(t *testing.T) {
 	}
 }
 
-// TestSessionGateway_DoubleDetachSafe guards the follower count: detaching twice
-// (e.g. stream teardown racing an explicit Stop) must decrement only once, so a
-// second still-attached follower keeps the session non-idle.
+// TestSessionGateway_DoubleDetachSafe checks that detaching twice decrements the follower
+// count once.
 func TestSessionGateway_DoubleDetachSafe(t *testing.T) {
 	_, gw, sess, fp := newGatewayWithSession(t)
 	defer fp.Stop() //nolint:errcheck

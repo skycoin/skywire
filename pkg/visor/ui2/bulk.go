@@ -87,9 +87,8 @@ func flatNodes(ns []Node) map[string]Node {
 	return m
 }
 
-// PlanBulk lists the selected visors with the reason each one is skipped,
-// as the Angular dialogs do, and the apps the form offers: the catalog and
-// the apps of the selected visors for an add, only the latter otherwise.
+// PlanBulk lists the selected visors with why each is skipped. An add offers the catalog
+// plus their apps, other actions only their apps.
 func PlanBulk(b Bulk, ns []Node, pks []string, catalog []string) Bulk {
 	all := flatNodes(ns)
 	apps := map[string]bool{}

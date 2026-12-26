@@ -1,7 +1,6 @@
 // Package visorconfig pkg/visor/visorconfig/common_native.go c3-vis-core
-//
-// Common.flush writes a JSON-encoded config back to its on-disk path.
-// It has no build tag: the browser visor writes to its tab's virtual filesystem.
+// Common.flush writes the config back to disk. It has no build tag, since the browser visor
+// writes to its tab's virtual filesystem.
 package visorconfig
 
 import (
@@ -34,13 +33,8 @@ func (c *Common) flush(v any) (err error) {
 	if err != nil {
 		return err
 	}
-	// Read-modify-WRITE. Marshaling the struct alone ERASES every key
-	// the file holds that this binary has no field for — one restart on
-	// a build predating a config key silently deletes that setting, and
-	// so does any third-party or hand-added key. So read the file we are
-	// about to overwrite and carry its unknown keys across. See
-	// preserve.go; a file that is absent, unreadable or not JSON yields
-	// no residue and the write proceeds exactly as before.
+	// Read before writing to keep keys this binary has no field for, or an older build would
+	// erase settings. See preserve.go.
 	if prior, rErr := os.ReadFile(c.path); rErr == nil { //nolint:gosec // the config's own path
 		if residue := captureUnknown(prior, reflect.TypeOf(v)); residue != nil {
 			merged, mErr := mergeUnknown(raw, residue)
@@ -57,13 +51,8 @@ func (c *Common) flush(v any) (err error) {
 	if err = json.Indent(&indented, raw, "", "\t"); err != nil {
 		return err
 	}
-	// 0640, not 0644: this config file holds the visor's SECRET KEY (Common.SK).
-	// World-readable (0644) let any local user read the identity and impersonate
-	// the visor. The visor writes/reads it as its own service user (or root), so
-	// owner+group access is sufficient; unprivileged desktop helpers (the systray
-	// tray) talk to the visor over RPC by address and never read this file. Note
-	// os.WriteFile only applies this mode when CREATING the file — pre-existing
-	// 0644 configs must be tightened out-of-band (package postinstall chmod).
+	// 0640 because the file holds the visor's secret key. WriteFile applies the mode only on
+	// create, so old 0644 files must be tightened elsewhere.
 	const filePerm = 0640
 	if err = os.WriteFile(c.path, indented.Bytes(), filePerm); err != nil {
 		return err

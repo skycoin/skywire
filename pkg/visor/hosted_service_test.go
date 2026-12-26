@@ -57,9 +57,8 @@ func dialHost(t *testing.T, v *Visor, origin cipher.PubKey) net.Conn {
 	return caller
 }
 
-// TestServiceOverSkynetHandshake: the client handshake reaches a hosted
-// service through its host, the service sees the caller's key, and the
-// host's proof names it.
+// TestServiceOverSkynetHandshake checks that a client reaches a hosted service through its
+// host, with the caller's key and the host's proof.
 func TestServiceOverSkynetHandshake(t *testing.T) {
 	v, svcPK, lis := hostingVisor(t)
 	origin, _ := cipher.GenerateKeyPair()
@@ -113,10 +112,8 @@ func TestServiceHandshakeRejectsUnprovenHost(t *testing.T) {
 	}
 }
 
-// TestServiceHostLookup: a service's host comes from the local link TPD
-// holds, is cached, and a failed dial backs skynet off for that service.
-// The lookup's own dials are marked to skip skynet, or finding TPD's host
-// would ask TPD's host.
+// TestServiceHostLookup checks host lookup, caching and backoff. Lookup dials skip skynet,
+// or finding TPD's host would ask TPD's host.
 func TestServiceHostLookup(t *testing.T) {
 	dc := transport.NewDiscoveryMock()
 	tm, err := transport.NewManager(nil, nil, nil, &transport.ManagerConfig{DiscoveryClient: dc}, network.ClientFactory{})

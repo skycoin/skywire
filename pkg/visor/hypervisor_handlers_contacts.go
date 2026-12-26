@@ -10,9 +10,8 @@ import (
 	"github.com/skycoin/skywire/pkg/httputil"
 )
 
-// The hypervisor's view of a visor's contact book, for the dashboard's
-// contacts tab. Every route calls the visor's contacts API, the same one
-// `skywire cli contacts` uses, so it works for remote visors too.
+// Dashboard routes for a visor's contact book. They call the contacts API that
+// `skywire cli contacts` uses, so remote visors work too.
 
 // maxContactsImport bounds a .vcf upload. A few thousand cards fit easily.
 const maxContactsImport = 4 << 20

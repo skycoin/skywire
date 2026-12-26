@@ -11,9 +11,8 @@ import (
 
 func dmsgURL(pk cipher.PubKey) string { return "dmsg://" + pk.Hex() + ":80" }
 
-// prodConfig is a visor config generated from the embedded deployment. The
-// base config leaves the transport-setup and survey key sets to config gen,
-// which fills them from the deployment; so does this.
+// prodConfig is a config from the embedded deployment, with transport-setup and survey keys
+// filled as config gen would.
 func prodConfig() *V1 {
 	svcs := deployment.Prod
 	conf := MakeBaseConfig(nil, false, &svcs, nil)

@@ -13,9 +13,8 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// uiSocket is the terminal UI's websocket. Natively it is coder/websocket;
-// under js that library is the browser's client and cannot accept, so the
-// browser build uses x/net/websocket (ui_socket_js.go).
+// uiSocket is the terminal websocket. Under js coder/websocket is client only and cannot
+// accept, so ui_socket_js.go uses x/net/websocket.
 type uiSocket struct {
 	ws *websocket.Conn
 	nc net.Conn

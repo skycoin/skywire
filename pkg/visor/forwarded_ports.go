@@ -1,8 +1,6 @@
 // Package visor pkg/visor/forwarded_ports.go c3-vis-core
-//
-// ForwardedPorts manages the set of ports that are accessible over
-// skynet and/or DMSG, with per-port metadata (label, description,
-// visibility on the landing page, PK whitelist).
+// ForwardedPorts manages the ports reachable over skynet or DMSG and their metadata,
+// including a PK whitelist per port.
 package visor
 
 import (
@@ -171,9 +169,8 @@ func (fp *ForwardedPorts) LandingPageEntries() []logserver.ForwardedPortEntry {
 	return out
 }
 
-// PortWhitelist returns the PK whitelist for a given port.
-// An empty slice means the port is accessible to everyone.
-// Satisfies logserver.ForwardedPortLister.
+// PortWhitelist returns the PK whitelist for a port. Empty means open to everyone.
+// It satisfies logserver.ForwardedPortLister.
 func (fp *ForwardedPorts) PortWhitelist(port int) []cipher.PubKey {
 	fp.mu.RLock()
 	defer fp.mu.RUnlock()

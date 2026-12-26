@@ -1,11 +1,8 @@
 //go:build !js
 
 // Package visorconfig pkg/visor/visorconfig/types_native.go c3-vis-core
-//
-// Duration's JSON codec methods. Tagged off the WASM build because
-// json.Marshal / json.Unmarshal pull the reflect runtime helpers
-// TinyGo's stdlib doesn't provide. See types.go's package doc for
-// the broader rationale.
+// Duration's JSON codec, kept off wasm because encoding/json needs reflect helpers TinyGo
+// lacks.
 package visorconfig
 
 import (

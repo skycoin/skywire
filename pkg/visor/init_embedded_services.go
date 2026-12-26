@@ -1,18 +1,6 @@
 // Package visor pkg/visor/init_embedded_services.go c3-vis-core
-//
-// Deployment services running inside the visor. Each block in
-// config.embedded_services is built by its pkg/services factory and
-// mounted under a path prefix on the dmsg HTTP port, next to the log
-// server, so transport-discovery becomes dmsg://<visor pk>:80/tpd/...
-// and is reached the way the visor itself is: one dmsg stream to this
-// key, over any session that reaches it. The service keeps no key, no
-// listener and no dmsg sessions of its own; its CXO aggregators and
-// publishers run on the visor's dmsg client under the visor's key.
-//
-// Requests over dmsg carry the caller's key in RemoteAddr, which is
-// what the services' whitelists and SW-Sig auth read, so their access
-// rules are unchanged. The nonce path only exists for plain HTTP and
-// is not served here.
+// Deployment services inside the visor, mounted by path on the dmsg HTTP port under the
+// visor's key. Callers' keys come from RemoteAddr, so access rules hold.
 package visor
 
 import (
@@ -78,9 +66,7 @@ func initEmbeddedServices(ctx context.Context, v *Visor, log *logging.Logger) er
 			WithField("addr", fmt.Sprintf("dmsg://%s%s", host.DmsgAddr, es.prefix)).
 			Info("Embedded service mounted")
 
-		// A block's plain-HTTP "addr" is honored too, for a host that is
-		// still reached the old way during a transition: the same handler,
-		// without the prefix, on that address.
+		// Also serve a block's plain-HTTP addr, without the prefix, for a transition.
 		if addr := blockAddr(es.block); addr != "" {
 			if err := servePlainHTTP(ctx, addr, handler, es.log); err != nil {
 				return fmt.Errorf("embedded services: %s: listen on %s: %w", es.label, addr, err)
@@ -134,10 +120,8 @@ var (
 	ownKeySteadyRun = 10 * time.Minute
 )
 
-// runOwnKeyService runs a service under its own key, as `svc run` would but
-// inside the visor, until ctx ends. It is built again from its block after
-// every stop, so a failure in one service never takes the visor down. An
-// operator can stop, start and restart it (EmbeddedServiceControl).
+// runOwnKeyService runs an own-key service until ctx ends, rebuilding it after each stop
+// so its failure never takes the visor down.
 func (v *Visor) runOwnKeyService(ctx context.Context, es *embeddedService) {
 	backoff := ownKeyMinBackoff
 	for {
@@ -202,9 +186,8 @@ func (v *Visor) runOwnKeyService(ctx context.Context, es *embeddedService) {
 	}
 }
 
-// EmbeddedServiceControl stops, starts or restarts the embedded service named
-// name. Only a service under its own key runs apart from the visor; a mounted
-// one lives and dies with it.
+// EmbeddedServiceControl stops, starts or restarts a service. Only own-key services run
+// apart from the visor.
 func (v *Visor) EmbeddedServiceControl(name, action string) error {
 	var es *embeddedService
 	for _, s := range v.embeddedServices() {
@@ -244,10 +227,8 @@ func (v *Visor) EmbeddedServiceControl(name, action string) error {
 	return nil
 }
 
-// initOwnKeyServices starts the embedded services that run under their own
-// key. It depends on no other module: such a service has its own dmsg client
-// and identity, and the visor's own modules may need it before they finish,
-// as the address resolver client needs an address resolver run here.
+// initOwnKeyServices has no dependencies, because visor modules may need these services,
+// such as the address resolver, before they finish.
 func initOwnKeyServices(ctx context.Context, v *Visor, _ *logging.Logger) error {
 	for _, es := range v.embeddedServices() {
 		// A block that failed to build, such as one of an unknown type, is

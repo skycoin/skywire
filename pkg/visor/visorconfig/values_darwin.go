@@ -67,9 +67,8 @@ func SystemSurvey() (Survey, error) {
 	return s, nil
 }
 
-// RunningAsRoot checks for root permissions. Resolves euid first (0 == root, no passwd
-// lookup) so a nil user.Current() on a build without a resolvable passwd entry
-// can't nil-deref (see the values_linux.go note).
+// RunningAsRoot checks euid first, which needs no passwd lookup, so a nil user.Current()
+// cannot panic.
 func RunningAsRoot() bool {
 	if os.Geteuid() == 0 {
 		return true

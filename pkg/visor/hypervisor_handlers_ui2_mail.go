@@ -16,9 +16,7 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
-// The mail tab of the server rendered UI. Each action answers with the whole
-// tab, so the folder counts stay current. Attachments and the raw message
-// download from the JSON routes.
+// The ui2 mail tab. Each action returns the whole tab so folder counts stay current.
 
 // ui2MailMaxUpload caps a compose form with its attachments.
 const ui2MailMaxUpload = 64 << 20

@@ -1,10 +1,6 @@
 // Package visor pkg/visor/embedded_wisp_mesh.go c3-vis-core
-//
-// The embedded Wisp server reaches .dmsg and .skynet names over the mesh, the
-// way SkyDNS does for a phone. A guest resolves a name before it connects, so
-// DNS is answered here too: any TCP stream to port 53 gets mesh names answered
-// with a synthetic address and every other query passed to the server it
-// asked, through the exit.
+// The Wisp server reaches .dmsg and .skynet names over the mesh. It answers port 53
+// streams with synthetic addresses for mesh names and passes other queries on.
 package visor
 
 import (
@@ -77,9 +73,8 @@ func (e *meshEgress) Describe() string {
 	return e.next.Describe() + ", .dmsg and .skynet over the mesh"
 }
 
-// serveDNS answers DNS over TCP (RFC 1035 4.2.2, two-byte length frames) on
-// conn. server is the resolver the guest asked, which gets every query that
-// is not for a mesh name.
+// serveDNS answers DNS over TCP (RFC 1035 4.2.2) on conn. Queries that are not for a mesh
+// name go to server, the resolver the guest asked.
 func (e *meshEgress) serveDNS(ctx context.Context, conn net.Conn, server string) {
 	defer conn.Close() //nolint:errcheck
 	var up net.Conn
@@ -112,9 +107,8 @@ func (e *meshEgress) serveDNS(ctx context.Context, conn net.Conn, server string)
 
 var errForward = errors.New("for the resolver the guest asked")
 
-// answerLocal answers a query for a mesh name, and an IPv6 query for any
-// name, or returns errForward. The guest network is IPv4 only, so an IPv6
-// answer only sends a program to an address it cannot reach.
+// answerLocal answers mesh names and every IPv6 query, or returns errForward. The guest
+// network is IPv4 only, so IPv6 addresses would be unreachable.
 func (e *meshEgress) answerLocal(raw []byte) ([]byte, error) {
 	var q dns.Msg
 	if err := q.Unpack(raw); err != nil || len(q.Question) != 1 {

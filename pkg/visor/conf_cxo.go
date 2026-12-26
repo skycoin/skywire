@@ -1,18 +1,6 @@
 // Package visor pkg/visor/conf_cxo.go c3-vis-core
-//
-// The visor's subscription to the conf service's services feed (published by
-// pkg/deployment/conf/api/cxo_publisher.go on DmsgConfCXOPort). The feed is
-// the deployment's current services config, signed by the conf service's
-// key; when it changes, the new config is applied the same way the hourly
-// dmsg-HTTP refresh applies it (applyDeploymentServices), so the deployment
-// can change its service keys without a release.
-//
-// The subscription is held, not cycled: the document changes rarely, and the
-// publisher's heartbeat (every 45s) keeps the one connection warm, so a
-// change arrives within the publisher's interval at the cost of no new
-// handshakes. The subscriber's own watchdog re-dials if that heartbeat stops.
-// Until the first connect succeeds, startConfCXOSubscriber retries with
-// backoff; the watchdog only takes over after one.
+// Holds a subscription to the conf service's signed services feed and applies changes, so
+// keys change without a release. It retries until connected.
 package visor
 
 import (
@@ -59,9 +47,7 @@ func (v *Visor) startConfCXOSubscriber(ctx context.Context) {
 	}
 	defer sub.Close() //nolint:errcheck
 
-	// The callback runs under the subscriber's lock and must not block, so it
-	// hands the newest document to the loop below; an older one still waiting
-	// is replaced.
+	// The callback holds the subscriber lock and must not block, so pass on only the newest.
 	updates := make(chan []byte, 1)
 	offer := func(b []byte) {
 		select {

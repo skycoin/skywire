@@ -12,11 +12,8 @@ import (
 	"github.com/skycoin/skywire/pkg/proxyinterstitial"
 )
 
-// TestRelayedResponseOK covers the verdict verifyProxyExit turns into
-// "this exit works". The load-bearing case is the interstitial: with every
-// tunnel down the local skysocks-client answers a plaintext-HTTP CONNECT
-// itself with a perfectly ordinary-looking 200, so a check that only counts
-// bytes certifies a dead exit.
+// TestRelayedResponseOK checks the exit verdict, above all that the client's own
+// interstitial 200 does not certify a dead exit.
 func TestRelayedResponseOK(t *testing.T) {
 	interstitial := readAllInterstitial(t)
 
@@ -27,9 +24,7 @@ func TestRelayedResponseOK(t *testing.T) {
 		"relayed 200":      {"HTTP/1.1 200 OK\r\nServer: nginx\r\n\r\n<html>hi</html>", true},
 		"relayed 301":      {"HTTP/1.1 301 Moved Permanently\r\nLocation: /x\r\n\r\n", true},
 		"relayed HTTP/1.0": {"HTTP/1.0 200 OK\r\n\r\nbody", true},
-		// An origin's 4xx/5xx still traveled through the exit — that is relay.
-		// neverssl.com answers a User-Agent-less request with 403; rejecting it
-		// failed every working exit.
+		// A 4xx or 5xx from the origin still proves the exit relays.
 		"upstream 403":                     {"HTTP/1.1 403 Forbidden\r\n\r\n<html>", true},
 		"upstream 404":                     {"HTTP/1.1 404 Not Found\r\n\r\n", true},
 		"upstream 502":                     {"HTTP/1.1 502 Bad Gateway\r\n\r\n", true},
@@ -63,11 +58,8 @@ func readAllInterstitial(t *testing.T) string {
 	return string(buf[:n])
 }
 
-// TestRelayedResponseOKRejectsLiveInterstitial drives the REAL wire path the
-// bug ran through: a SOCKS5 client CONNECTs to a plaintext-HTTP target, the
-// local skysocks-client answers it in-process because it has no session to the
-// exit (proxyinterstitial.ServeSOCKS5), and the reply is read back exactly as
-// verifyProxyExit reads it. The verdict must be "not relayed".
+// TestRelayedResponseOKRejectsLiveInterstitial drives the real SOCKS5 path where the
+// client answers with no session. The verdict must be not relayed.
 func TestRelayedResponseOKRejectsLiveInterstitial(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
@@ -156,10 +148,8 @@ func (l *pipeListener) Close() error {
 
 func (l *pipeListener) Addr() net.Addr { return &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)} }
 
-// TestProxyExitTakenOver covers the decision that stops the auto-exit loop from
-// stopping or re-pointing a skysocks-client the operator started. The observed
-// failure was `cli proxy start <pk>` losing its exit to a random discovery pick
-// because the loop treated the operator's session as its own failed candidate.
+// TestProxyExitTakenOver checks that the auto-exit loop does not stop or re-point a
+// skysocks-client the operator started.
 func TestProxyExitTakenOver(t *testing.T) {
 	const loopPK = "02f9aa588dffa20b205e1c10bd0236130f080af157044d0eaa35753d2f2fcd6c36"
 	const operatorPK = "038af6b913d13eb726d8d1e195968af0cb894f2a0316fe98a031135e3c102da165"

@@ -19,17 +19,14 @@ import (
 // hypervisors, on the dmsg HTTP port beside the log server.
 const skychatHypervisorPath = "/skychat/"
 
-// skychatHypervisorHeader marks a response from a visor that serves its
-// skychat to its hypervisors. A hypervisor that does not see it is talking
-// to an older visor.
+// skychatHypervisorHeader marks a response from a visor that serves skychat to hypervisors.
+// Its absence means an older visor.
 const skychatHypervisorHeader = "X-Skywire-Skychat-Hypervisor"
 
 var errSkychatHypervisorForbidden = errors.New("skychat: only a hypervisor of this visor may use its chat")
 
-// skychatHypervisorServe serves skychatHypervisorPath. The caller's key is
-// the dmsg or skynet remote address, and only a configured hypervisor
-// passes. The request then reaches the local skychat like the local
-// hypervisor's proxy does, streamed so the SSE live feed works.
+// skychatHypervisorServe admits only configured hypervisors, by their dmsg or skynet remote
+// key, and streams to the local skychat so SSE works.
 func (v *Visor) skychatHypervisorServe(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set(skychatHypervisorHeader, "1")
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
@@ -45,10 +42,8 @@ func (v *Visor) skychatHypervisorServe(w http.ResponseWriter, r *http.Request) {
 	v.skychatStreamServe(w, r, strings.TrimPrefix(r.URL.Path, skychatHypervisorPath))
 }
 
-// skychatStreamServe forwards r to the local skychat and copies the response
-// back as it arrives, so a live SSE stream is not buffered. It prefers the
-// in-process skychat mux and dials skychat's TCP port only when skychat runs
-// as a separate process. r.Context() ends the stream.
+// skychatStreamServe forwards r to skychat without buffering, in process if possible, else
+// over TCP. r.Context() ends the stream.
 func (v *Visor) skychatStreamServe(w http.ResponseWriter, r *http.Request, skychatPath string) {
 	// The HTTP servers in front of this carry write deadlines that would cut
 	// a long-lived stream, as the SSE handling for /api/log found.

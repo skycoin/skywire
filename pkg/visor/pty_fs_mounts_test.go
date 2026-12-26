@@ -160,9 +160,8 @@ func TestPtyFsMountSkynetDialBeforeTransports(t *testing.T) {
 	require.Error(t, v.ensureFastTransport(pk))
 }
 
-// A skynet dial to a peer with no transport makes one inside the dial's time
-// bound, and a dial that fails says why the transport was not made and that
-// the bound ran out, not only "context canceled".
+// A skynet dial makes a missing transport within its time bound, and a failure must say why
+// and that the bound ran out.
 func TestSkynetDialTransportWithinBound(t *testing.T) {
 	pk, _ := cipher.GenerateKeyPair()
 	d := skywireDialer{ensureTransport: func(ctx context.Context, _ cipher.PubKey) error {

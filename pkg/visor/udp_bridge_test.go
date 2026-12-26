@@ -1,14 +1,5 @@
-// Package visor pkg/visor/udp_bridge_test.go unit tests for the
-// UDPBridge type. Stage 4 of #2607.
-//
-// Tests wire a real net.UDPConn (loopback) as the "local" side and
-// a net.Pipe-shaped mock PacketConn as the "skynet" side. End-to-
-// end the bridge should pump datagrams bidirectionally between
-// them. The skynet side intentionally uses a mock rather than a
-// real DatagramRouteGroup; that integration arrives in Stage 5
-// where the app API plumbing constructs DatagramRouteGroups from
-// a real route setup. Stage 4's scope is the bridge's correctness
-// as a generic net.PacketConn pump.
+// Unit tests for UDPBridge (#2607 stage 4), with a real loopback UDP socket as the local
+// side and a mock PacketConn as the skynet side.
 
 package visor
 
@@ -22,10 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// pipePacketConn is a minimal in-memory net.PacketConn pair used
-// as the "skynet" side of the bridge in tests. Two endpoints
-// connected by buffered channels; either side ReadFrom blocks
-// until the other WriteTo's. Close shuts both directions.
+// pipePacketConn is an in-memory net.PacketConn pair used as the skynet side in tests.
 type pipePacketConn struct {
 	mu      sync.Mutex
 	closed  bool
@@ -119,10 +107,7 @@ func newTestUDPSocket(t *testing.T) *net.UDPConn {
 }
 
 func TestUDPBridgeLocalToSkynet(t *testing.T) {
-	// Bind a real UDP socket as the "local" end of the bridge; a
-	// piped PacketConn as the "skynet" end. Send a datagram FROM
-	// an external UDP sender, expect the bridge to relay it to
-	// the skynet end.
+	// A datagram from an external UDP sender must reach the skynet end.
 	localSocket := newTestUDPSocket(t)
 	defer localSocket.Close() //nolint:errcheck
 
@@ -162,11 +147,8 @@ func TestUDPBridgeLocalToSkynet(t *testing.T) {
 }
 
 func TestUDPBridgeSkynetToLocal(t *testing.T) {
-	// Reverse direction. The bridge's local socket needs to know
-	// where to deliver — it learns this from the first inbound
-	// localToSkynet datagram. So this test first sends a local→
-	// skynet primer, then sends skynet→local and asserts the
-	// datagram reaches the original sender's UDP address.
+	// The bridge learns the local address from the first local datagram, so send a primer first,
+	// then check that a skynet datagram reaches that sender.
 	localSocket := newTestUDPSocket(t)
 	defer localSocket.Close() //nolint:errcheck
 

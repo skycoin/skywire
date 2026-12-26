@@ -35,9 +35,8 @@ func sftpRootClient(t *testing.T, rootPath string) *sftp.Client {
 	return client
 }
 
-// TestSftpRootServesOnlyItsFolder: a key limited to a folder sees it as /,
-// can read and write inside it, and cannot reach a file beside it by ".."
-// or through a symlink.
+// TestSftpRootServesOnlyItsFolder checks that a folder-limited key sees it as / and cannot
+// reach outside it by ".." or a symlink.
 func TestSftpRootServesOnlyItsFolder(t *testing.T) {
 	base := t.TempDir()
 	rootPath := filepath.Join(base, "shared")

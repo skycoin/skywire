@@ -1,35 +1,6 @@
 // Package rpcgrpc pkg/visor/rpcgrpc/server_policy_bandwidth.go c3-vis-core
-// the `policy-bw` control layer that drives the in-process mux-bandwidth rig
-// through the WASM / Starlark routing-policy engine — proving a preset is
-// demonstrably ADAPTIVE over a live multiplexed route.
-//
-// Where the pure mux-bw baseline (server_mux_bandwidth.go) plans a fixed set of
-// disjoint routes and pumps them unchanged for the whole run, this layer:
-//
-//   - at dial time, calls the engine's decide_route hook to pick the mux leg
-//     count + min-hops (muxBwController.decideAtDial), then reuses the same
-//     disjoint planner + setup path; and
-//   - during the pump, on the preset's rotation cadence, fires the engine's
-//     on_tick hook against the live per-leg stats and applies the returned
-//     RotationAction — dropping / adding legs and promoting / demoting warm
-//     standbys (muxBwController.controlLoop → applyRotation).
-//
-// The leg-management surface is the in-process analog of the route group's
-// RotationAction executor (pkg/router/route_group.go rotationServiceFn): a drop
-// cancels one leg's pump + tears down its conn; an add plans a fresh disjoint
-// route and spawns a pump; a demote parks a leg on warm standby (conn kept
-// alive via a keepalive ping, not byte-pumped) and a promote resumes it
-// instantly with no re-dial. Route-group LegInfo semantics are preserved so a
-// preset written against the app path behaves identically here: leg indices are
-// slice positions that compact after a drop, and each leg's TransportID (the
-// key a preset uses to smooth an EWMA across ticks) is its stable intermediate
-// PK.
-//
-// Concurrency: active/all and the sampler tracker are touched ONLY by the
-// single controlLoop goroutine (after a happens-before init in startPumps), so
-// they need no lock; the pump goroutines share state only through the per-leg
-// atomics on muxBwRouteState. totals()/peaks() are read after pumpWg.Wait(),
-// i.e. once controlLoop has returned.
+// The policy-bw layer drives mux-bw through the routing-policy engine, like route_group.go.
+// Only controlLoop touches active/all, and pumps share only atomics.
 package rpcgrpc
 
 import (
@@ -47,22 +18,14 @@ import (
 	wasmpresets "github.com/skycoin/skywire/pkg/router/policy/wasm/presets"
 )
 
-// muxBwDefaultTickInterval is the on_tick cadence used when the preset's
-// decide_route did not set rotation_interval_seconds. The on_tick presets set
-// it themselves (rotating-bw=90s, latency-adaptive=30s, …); this only covers a
-// policy that exports on_tick without declaring a cadence.
+// muxBwDefaultTickInterval is the on_tick cadence when decide_route sets none.
 const muxBwDefaultTickInterval = 10 * time.Second
 
-// muxBwStandbyKeepalive is how often a warm-standby leg sends a small keepalive
-// ping to hold its conn open (and refresh its latency EWMA) while parked out of
-// the pump set.
+// muxBwStandbyKeepalive is how often a standby leg pings to stay open and refresh latency.
 const muxBwStandbyKeepalive = 3 * time.Second
 
-// loadMuxBwPolicyEngine resolves a routing.policy_per_dial-style value into a
-// policy.Engine, mirroring pkg/visor/policy_loader.go: "preset:<name>" prefers
-// the compiled WASM bundle when the name is a bundle preset, else falls through
-// to the Starlark preset registry; a "@*.wasm" path loads a WASM module; any
-// other value (@*.star / inline) loads the Starlark backend.
+// loadMuxBwPolicyEngine loads a policy value as pkg/visor/policy_loader.go does (preset,
+// .wasm or Starlark).
 func loadMuxBwPolicyEngine(raw string, logger func(string, ...any)) (policy.Engine, error) {
 	prov := policy.NopProvider()
 	if name, ok := strings.CutPrefix(raw, "preset:"); ok {
@@ -97,10 +60,8 @@ type muxBwController struct {
 	// preset's rotation_interval_seconds (or the default).
 	tickInterval time.Duration
 
-	// active is the current leg set — the slice on_tick sees (Index = position,
-	// compacted on drop). all is append-only: every leg ever created, so the
-	// Done totals include the bytes of legs later dropped. Both touched only by
-	// the controlLoop goroutine.
+	// active is what on_tick sees. all is append-only so Done counts dropped legs. Only
+	// controlLoop touches them.
 	active []*muxBwRouteState
 	all    []*muxBwRouteState
 
@@ -123,9 +84,7 @@ func (s *PingServer) newMuxBwController(cfg *muxBwCfg, emit func(isMuxBandwidthE
 		engine:       eng,
 		emit:         emit,
 		tickInterval: muxBwDefaultTickInterval,
-		// Added legs start above the pump-route indices AND the dedicated
-		// probe route (index == cfg.Routes), so a fresh conn key never
-		// collides with a still-live route.
+		// Added legs start above the pump and probe indices to avoid conn key clashes.
 		nextIndex: cfg.Routes + 1,
 	}, nil
 }
@@ -136,11 +95,8 @@ func (c *muxBwController) close() {
 	}
 }
 
-// routingContext builds the RoutingContext the engine sees. App drives the
-// preset's per-app branching; CLIOverrides surface the operator's leg-count /
-// min-hops so a preset can honor or override them, plus any ad-hoc
-// `--override key=value` flags — the map the conditional presets read
-// (geo-avoid=avoid_geo, trust-tiered=trusted_pks, time-of-day=business_hours).
+// routingContext builds the engine's RoutingContext from the app, leg count, min-hops and
+// --override flags.
 func (c *muxBwController) routingContext() policy.RoutingContext {
 	overrides := map[string]string{}
 	if c.cfg.Routes > 0 {
@@ -149,10 +105,7 @@ func (c *muxBwController) routingContext() policy.RoutingContext {
 	if c.cfg.MinHops > 0 {
 		overrides["min_hops"] = strconv.Itoa(c.cfg.MinHops)
 	}
-	// Operator-supplied `--override key=value` pairs land last so an explicit
-	// flag wins over the handler-derived mux_routes / min_hops entries. Nil map
-	// (the baseline / no --override) is a no-op, so every preset keeps its
-	// built-in defaults.
+	// Explicit --override pairs go last so they beat the derived values.
 	maps.Copy(overrides, c.cfg.CliOverrides)
 	return policy.RoutingContext{
 		App:          c.cfg.PolicyApp,
@@ -161,11 +114,8 @@ func (c *muxBwController) routingContext() policy.RoutingContext {
 	}
 }
 
-// decideAtDial runs the engine's decide_route hook and folds the result into
-// cfg: the mux leg count (max of Mux / ForwardMux / ReverseMux — the rig pumps
-// symmetric echo traffic) and min-hops become the setup targets, and the
-// rotation cadence drives the on_tick loop. A nil/empty spec leaves the
-// operator's flags in force, so a static preset is a no-op override.
+// decideAtDial folds decide_route into cfg (largest mux count, min-hops, rotation cadence).
+// An empty spec keeps the operator's flags.
 func (c *muxBwController) decideAtDial(ctx context.Context) {
 	spec, err := c.engine.Decide(ctx, c.routingContext(), nil)
 	if err != nil {
@@ -186,9 +136,8 @@ func (c *muxBwController) decideAtDial(ctx context.Context) {
 		c.cfg.Routes, c.cfg.MinHops, c.tickInterval)
 }
 
-// startPumps seeds the leg set from the established routes and spawns a pump
-// goroutine per leg. Called once, from the main goroutine, before controlLoop
-// starts (the `go` that follows establishes happens-before on active/all).
+// startPumps seeds the legs and starts a pump each. Call it once, before controlLoop starts,
+// for happens-before on active/all.
 func (c *muxBwController) startPumps(pumpCtx context.Context, routes []*muxBwRouteState, pumpStart time.Time, wg *sync.WaitGroup) {
 	c.pumpWg = wg
 	c.tracker = newMuxBwSampleTracker(pumpStart)
@@ -214,12 +163,8 @@ func (c *muxBwController) spawnPump(pumpCtx context.Context, rs *muxBwRouteState
 	})
 }
 
-// pumpLeg is the policy-aware pump: an ACTIVE leg bulk-pumps echo bytes
-// (accumulating the per-leg counters + latency EWMA); a warm-STANDBY leg only
-// sends a small keepalive ping to hold its conn open (and refresh its EWMA)
-// without contributing bandwidth — the in-process warm-standby gate. Flipping
-// rs.standby (from applyRotation) switches modes on the next iteration with no
-// re-dial. The defer tears down just this leg's conn.
+// pumpLeg bulk-pumps an active leg and only keepalive-pings a standby one, switching on
+// rs.standby with no re-dial.
 func (c *muxBwController) pumpLeg(ctx context.Context, rs *muxBwRouteState, pumpStart time.Time) {
 	defer func() {
 		_ = c.s.visor.StopPingRoute(PingRouteRef{PK: c.cfg.TargetPK, Index: rs.index}) //nolint:errcheck
@@ -242,9 +187,7 @@ func (c *muxBwController) pumpLeg(ctx context.Context, rs *muxBwRouteState, pump
 		default:
 		}
 		if rs.standby.Load() {
-			// Warm standby: keepalive only, no bandwidth. Latency from the
-			// small round-trip keeps the EWMA fresh so a promotion decision
-			// has a current signal.
+			// Standby sends only a keepalive, which keeps the latency current for promotion.
 			lat, err := c.s.visor.PingOnce(kaConf)
 			if err == nil {
 				rs.updateLatencyEWMA(lat)
@@ -272,10 +215,8 @@ func (c *muxBwController) pumpLeg(ctx context.Context, rs *muxBwRouteState, pump
 	}
 }
 
-// controlLoop drives the run: it emits the periodic MuxBandwidthSample on the
-// sample cadence and fires the engine's on_tick hook on the (usually slower)
-// rotation cadence, applying the returned RotationAction. Runs as a single
-// goroutine, so it is the sole mutator of active/all + tracker.
+// controlLoop emits samples and applies on_tick actions. It is the only mutator of
+// active/all and the tracker.
 func (c *muxBwController) controlLoop(pumpCtx context.Context, pumpStart time.Time) {
 	sampleTick := time.NewTicker(c.cfg.SampleInterval)
 	defer sampleTick.Stop()
@@ -299,11 +240,8 @@ func (c *muxBwController) controlLoop(pumpCtx context.Context, pumpStart time.Ti
 	}
 }
 
-// snapshotLegs builds the []policy.LegInfo on_tick sees from the current active
-// set. Index is the slice position (route-group semantics: not stable across
-// ticks — a drop compacts). TransportID is the leg's stable intermediate PK so
-// a preset can key an EWMA per leg across ticks (falls back to the route index
-// for a direct leg with no intermediate).
+// snapshotLegs builds on_tick's LegInfo. Index shifts after drops, so TransportID is the
+// intermediate PK (route index if direct).
 func (c *muxBwController) snapshotLegs() []policy.LegInfo {
 	legs := make([]policy.LegInfo, 0, len(c.active))
 	for i, r := range c.active {
@@ -324,9 +262,7 @@ func (c *muxBwController) snapshotLegs() []policy.LegInfo {
 			LatencyMs:   r.latencyMs(),
 			Alive:       r.activeFlag.Load(),
 			Standby:     r.standby.Load(),
-			// mux-bw route groups are SYMMETRIC (forward+reverse rules on every
-			// leg), never unidirectional — no leg is a forward-only direct leg, so
-			// the adaptive reverse-active floor is a no-op here.
+			// mux-bw legs are symmetric, never forward-only direct.
 			Direct:    false,
 			Flipped:   false,
 			SentBytes: r.bytesSent.Load(),
@@ -351,17 +287,12 @@ func (c *muxBwController) onTick(pumpCtx context.Context, pumpStart time.Time) {
 	c.applyRotation(pumpCtx, action, pumpStart)
 }
 
-// applyRotation applies one RotationAction against the active leg set, in the
-// SAME order as the route group's executor (pkg/router/route_group.go): promote
-// / demote first (they only flip the standby gate, so they run on the pre-drop
-// indices), then drops (which compact the slice), then a best-effort add. All
-// indices are positions into the snapshot the hook just saw.
+// applyRotation applies promote and demote, then drops, then a best-effort add, in the order
+// of pkg/router/route_group.go. Indices refer to the snapshot.
 func (c *muxBwController) applyRotation(pumpCtx context.Context, action policy.RotationAction, pumpStart time.Time) {
 	elapsed := func() int64 { return time.Since(pumpStart).Nanoseconds() }
 
-	// Promote first, then demote — mirrors route_group.go so a policy that
-	// promotes a spare and demotes an active in the same tick keeps a
-	// selectable leg throughout.
+	// Promote before demote, so one tick never leaves no selectable leg.
 	for _, idx := range action.PromoteFromStandby {
 		if r := c.legAt(idx); r != nil && r.standby.Load() {
 			r.standby.Store(false)
@@ -377,11 +308,8 @@ func (c *muxBwController) applyRotation(pumpCtx context.Context, action policy.R
 		}
 	}
 
-	// Drops: cancel each leg's pump (its defer tears down the conn) and remove
-	// it from active so subsequent snapshots re-index. Never drop the last
-	// alive leg — mirrors the router's dropLegs: precompute the alive
-	// count and decrement per drop, and build a FRESH kept slice so the alive
-	// bookkeeping can't alias the compaction.
+	// Cancel and remove dropped legs, never the last alive one. The kept slice is fresh to avoid
+	// aliasing.
 	if len(action.DropLegs) > 0 {
 		toDrop := map[int]struct{}{}
 		for _, idx := range action.DropLegs {
@@ -443,11 +371,8 @@ func (c *muxBwController) activePumpCount() int {
 	return n
 }
 
-// addLeg plans one fresh disjoint route whose intermediates avoid both the
-// current legs' intermediates and the policy-supplied excludeHops, sets it up,
-// and — on success — appends it to the leg set and spawns its pump. Best-effort:
-// a planning / setup miss is logged and leaves the leg set unchanged, matching
-// the route group's add-leg semantics.
+// addLeg adds one disjoint route that avoids current intermediates and excludeHops. A failed
+// plan or setup is logged and changes nothing.
 func (c *muxBwController) addLeg(pumpCtx context.Context, excludeHops []string, pumpStart time.Time) {
 	exclude := map[string]struct{}{}
 	for _, h := range excludeHops {

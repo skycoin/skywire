@@ -13,11 +13,8 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// TestTextLogHook_LevelsShareOneWriter pins the bug that lost every INFO, WARN
-// and ERROR line from skywire.log. With a lumberjack writer per level over the
-// same path, DEBUG volume rotated the file out from under the other levels and
-// they went on writing to the renamed inode. One writer means an Info line
-// logged after a rotation is in the file that is actually on disk.
+// TestTextLogHook_LevelsShareOneWriter checks that an Info line logged after a rotation is
+// in the file on disk. With a writer per level, the others wrote to the renamed file.
 func TestTextLogHook_LevelsShareOneWriter(t *testing.T) {
 	path := filepath.Join(logTestDir(t), "skywire.log")
 
@@ -54,9 +51,8 @@ func TestTextLogHook_LevelsShareOneWriter(t *testing.T) {
 	}
 }
 
-// logTestDir is a temp dir whose removal failure is tolerated: the hook's
-// lumberjack writer has no Close, so on Windows the log file is still open
-// when the test ends and t.TempDir's cleanup would fail the test.
+// logTestDir is a temp dir whose removal may fail. The log writer has no Close, so on
+// Windows the file is still open and t.TempDir's cleanup would fail the test.
 func logTestDir(t *testing.T) string {
 	t.Helper()
 	dir, err := os.MkdirTemp("", "loghook")

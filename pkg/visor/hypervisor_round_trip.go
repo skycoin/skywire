@@ -9,10 +9,8 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
-// The visor list's ping column. The dmsg tracker's ping rides the
-// hypervisor's dmsg path, which many visors share through one relay or
-// server session, so it reads the same for all of them. This times an RPC
-// on each visor's own hypervisor connection instead.
+// The visor list's ping column, timed by an RPC on each visor's own connection. The dmsg
+// tracker's ping is shared by visors on one relay or server.
 
 // roundTripMinInterval keeps the sampling to at most one RPC per visor in
 // this interval, however often the summary poll runs.
@@ -57,9 +55,8 @@ func (hv *Hypervisor) roundTripMeasure(pk cipher.PubKey, api visorapi.API) {
 	hv.roundTrips.set(pk, visorapi.RoundTripSample{RoundTrip: time.Since(start), MeasuredAt: time.Now().UTC()})
 }
 
-// roundTripAttach sets HypervisorRoundTrip on every summary whose visor has
-// a sample younger than cacheFreshWindow. Older samples are left off, so the
-// list shows the visor as measuring rather than an old number.
+// roundTripAttach sets HypervisorRoundTrip from samples younger than cacheFreshWindow.
+// Older ones are left off so the list shows measuring.
 func (hv *Hypervisor) roundTripAttach(summaries []visorapi.Summary, now time.Time) {
 	for i := range summaries {
 		if summaries[i].Overview == nil {

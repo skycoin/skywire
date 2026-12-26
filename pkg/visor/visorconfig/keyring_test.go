@@ -38,9 +38,8 @@ func TestKeyRingMintAndDerive(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, e0, got)
 
-	// Entry is self-consistent: the recorded PK matches the recorded SK, and
-	// matches the shared cipher.DeriveChildKey primitive (the one
-	// wasmhv.DeriveStandaloneKey also delegates to).
+	// The entry's PK must match its SK and cipher.DeriveChildKey, which
+	// wasmhv.DeriveStandaloneKey also uses.
 	var esk cipher.SecKey
 	require.NoError(t, esk.Set(e0.SecretKey))
 	derivedPK, err := esk.PubKey()

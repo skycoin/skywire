@@ -8,16 +8,10 @@ import (
 	"time"
 )
 
-// TestDoHealthProbe_BoundsHangingEndpoint pins the fix for the ~10s ServiceHealth
-// stall: a single unresponsive /health endpoint must NOT block the probe for the
-// underlying client's full timeout. doHealthProbe caps each request at
-// healthProbeTimeout, so a dead endpoint returns DOWN promptly instead of
-// stalling ServiceHealth (and the `visor state` snapshot that folds it in).
+// TestDoHealthProbe_BoundsHangingEndpoint checks that a hanging /health is cut off at
+// healthProbeTimeout.
 func TestDoHealthProbe_BoundsHangingEndpoint(t *testing.T) {
-	// A server that never responds within the probe budget: it blocks until the
-	// request context is canceled — which is exactly what doHealthProbe's timeout
-	// does to the underlying connection. That both exercises the bound and lets
-	// httptest tear down promptly once the probe gives up.
+	// The server blocks until the request context is canceled, so it exercises the timeout.
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		<-r.Context().Done()
 	}))

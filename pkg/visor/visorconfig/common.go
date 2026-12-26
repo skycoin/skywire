@@ -82,12 +82,8 @@ func (c *Common) ensureKeys() error {
 	return nil
 }
 
-// flush serializes v as JSON and writes it to the Common's
-// on-disk path. Implementation lives in common_native.go under
-// //go:build !js because it pulls encoding/json (which drags the
-// reflect runtime helpers TinyGo's stdlib lacks) and os.WriteFile
-// (no-op in a browser anyway). Callers under js/wasm can't reach
-// this method; any flush attempt panics with a clear error.
+// flush writes v as JSON to the config path, implemented in common_native.go (!js). Under
+// js/wasm any flush attempt panics.
 
 // SetAfterFlush registers f to run after each write of the config file. Set
 // it before anything can flush. f must not lock the config.

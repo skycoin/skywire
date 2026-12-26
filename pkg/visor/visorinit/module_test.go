@@ -1,6 +1,4 @@
-// Package visorinit pkg/visor/visorinit/module_test.go covers the concurrent dependency-graph
-// module initializer. Everything here is in-process (hooks + goroutines), so
-// no network or visor runtime is involved.
+// Tests of the concurrent dependency-graph module initializer, all in process.
 package visorinit
 
 import (

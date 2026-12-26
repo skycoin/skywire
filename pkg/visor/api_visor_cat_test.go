@@ -1,7 +1,4 @@
-// Package visor unit tests for the splice helper used by VisorCat.
-// We don't spin up the full visor RPC + dmsg stack here — the splice
-// behavior is the only thing that's non-trivial to get right and can
-// be exercised in isolation with net.Pipe pairs.
+// Unit tests for VisorCat's splice helper over net.Pipe.
 package visor
 
 import (
@@ -82,9 +79,7 @@ func TestSpliceBidirectional(t *testing.T) {
 	}
 }
 
-// TestSpliceEOFClosesPeer verifies that EOF on one side tears down
-// the other — important so a remote that hangs up doesn't leave
-// stdio dangling.
+// TestSpliceEOFClosesPeer checks that EOF on one side tears down the other.
 func TestSpliceEOFClosesPeer(t *testing.T) {
 	a1, a2 := net.Pipe()
 	b1, b2 := net.Pipe()

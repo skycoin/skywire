@@ -83,9 +83,8 @@ type prefixLeaves struct {
 func (p prefixLeaves) Put(path string, value []byte) error { return p.r.Put(p.prefix+path, value) }
 func (p prefixLeaves) Delete(path string) error            { return p.r.Delete(p.prefix + path) }
 
-// With a labeled link, the dmsg discovery entry goes onto the visor's system
-// feed under the dmsgd prefix, and the keepalive is unhealthy until TPD has
-// answered an announce and subscribed.
+// With a labeled link, the dmsgd entry goes on the system feed, and the keepalive is
+// unhealthy until TPD has answered an announce and subscribed.
 func TestSystemFeedForDmsgdEntry(t *testing.T) {
 	env := dmsgtest.NewEnv(t, 30*time.Second)
 	require.NoError(t, env.Startup(0, 1, 0, &dmsg.Config{MinSessions: 1}))

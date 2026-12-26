@@ -115,10 +115,8 @@ func (u *User) VerifyPassword(password string) bool {
 	return subtle.ConstantTimeCompare(sum[:], u.PwHash[:]) == 1
 }
 
-// UpgradePassword rehashes a verified password saved with the old SHA-256
-// scheme or older costs, reporting whether the user changed and needs saving.
-// The password is not checked against the current format rules, which it may
-// predate.
+// UpgradePassword rehashes a verified password from an old scheme and reports if saving is
+// needed. It skips the current format rules, which the password may predate.
 func (u *User) UpgradePassword(password string) bool {
 	if u.PwParams != nil && *u.PwParams == passwordParams {
 		return false
@@ -167,15 +165,8 @@ func NewBoltUserStore(path string) (*BoltUserStore, error) {
 		return nil, err
 	}
 
-	// Repair-on-corrupt: bbolt panics from inside its batch goroutine
-	// on a corrupt freelist page, which propagates up and crash-loops
-	// the hypervisor during init. Recreating users.db from scratch
-	// resets operator login — the trade-off is "visor down forever
-	// with no recovery path" vs "operator re-creates the first user
-	// at next UI visit." The corrupt file is renamed to
-	// .corrupt.<unix-ts> by RepairIfCorrupt so the prior account
-	// data isn't lost outright; an operator can recover by inspecting
-	// the renamed file if needed.
+	// bbolt panics on a corrupt freelist and would crash-loop the hypervisor. Recreate users.db,
+	// keeping the old file as .corrupt.<unix-ts>, at the cost of a login reset.
 	if err := bbolthealth.RepairIfCorrupt(path); err != nil {
 		return nil, fmt.Errorf("usermanager: integrity-check %s: %w", path, err)
 	}

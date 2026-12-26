@@ -1,13 +1,6 @@
 // Package stats pkg/visor/stats/bitmap.go c3-vis-core
-//
-// pkg/visor/stats/bitmap.go: 288-bit-per-day uptime bitmap helpers.
-//
-// Each UTC day is encoded as 288 bits (one per 5-minute slot) in 36
-// raw bytes. Bit set = the tier or service was online during at least
-// one sampler tick within the slot. The encoding is bit-identical to
-// the format pkg/deployment/tpd/store/redis_uptime.go uses for
-// integrated uptime tracking, so renderers and dashboards can consume
-// either source unchanged.
+// Daily uptime bitmaps of 288 5-minute slots in 36 bytes, bit-identical to TPD's
+// redis_uptime.go format.
 package stats
 
 import (
@@ -26,10 +19,8 @@ func SlotForTime(t time.Time) int {
 	return (utc.Hour()*60 + utc.Minute()) / 5
 }
 
-// SetSlot sets the bit for the given slot index in bm. bm must be at
-// least BitmapSize bytes; the slot index must be in [0, SlotsPerDay).
-// Out-of-range slots are ignored to make the helper safe to call with
-// computed indices at day boundaries.
+// SetSlot sets a slot's bit in bm (at least BitmapSize bytes). Out of range slots are
+// ignored.
 func SetSlot(bm []byte, slot int) {
 	if slot < 0 || slot >= SlotsPerDay {
 		return
@@ -45,9 +36,8 @@ func GetSlot(bm []byte, slot int) bool {
 	return bm[slot/8]&(1<<uint(7-slot%8)) != 0
 }
 
-// Render converts a 36-byte bitmap to its 288-character ASCII form,
-// '.' for set bits and ' ' for unset, matching TPD's v3 timeline shape.
-// A zero-length or nil input renders as 288 spaces.
+// Render converts a bitmap to 288 chars, '.' set and ' ' unset, as TPD's v3 timeline. Empty
+// input renders as spaces.
 func Render(bm []byte) string {
 	out := make([]byte, SlotsPerDay)
 	for i := range out {
@@ -60,10 +50,7 @@ func Render(bm []byte) string {
 	return string(out)
 }
 
-// And returns the bitwise AND of two equal-length bitmaps. Returns nil
-// if the inputs are not both BitmapSize bytes. Used to derive composite
-// views like "process AND dmsg AND skynet" for callers that want a
-// strict online definition.
+// And returns the AND of two bitmaps, or nil unless both are BitmapSize bytes.
 func And(a, b []byte) []byte {
 	if len(a) != BitmapSize || len(b) != BitmapSize {
 		return nil

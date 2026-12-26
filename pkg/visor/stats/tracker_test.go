@@ -86,18 +86,8 @@ func TestTrackerRecordsTransportLifecycle(t *testing.T) {
 	}
 }
 
-// TestTrackerChangeGateSkipsIdleShardRePuts drives three transports —
-// each alone in its own shard so the per-shard change-gate is isolated —
-// across three same-day ticks and asserts:
-//
-//	(a) an IDLE transport's shard (bytes/latency constant, only SampledAt
-//	    advancing) is Put once and NOT re-Put on later idle ticks;
-//	(b) a transport whose sent/recv bytes change re-Puts ITS shard on the
-//	    changing tick, then stops being re-Put once it goes idle;
-//	(c) a transport that goes dead has its now-empty shard sink-Deleted.
-//
-// This is the per-tick Root-churn reduction preserved by the sharded
-// shape: an idle shard does not re-Put despite SampledAt advancing.
+// TestTrackerChangeGateSkipsIdleShardRePuts checks that idle shards are not re-Put, changed
+// ones are, and a dead transport's shard is deleted.
 func TestTrackerChangeGateSkipsIdleShardRePuts(t *testing.T) {
 	sink := newRecordingSink()
 	tr := newTrackerWithSink(t, sink)
@@ -174,9 +164,8 @@ func TestTrackerChangeGateSkipsIdleShardRePuts(t *testing.T) {
 	}
 }
 
-// TestBusyHubSamplePublishesAtMost16Leaves is the ≤16-leaves proof at the
-// sampler level: a single sample of 800 live transports must publish at
-// most 16 shard leaves, not 800 per-transport leaves.
+// TestBusyHubSamplePublishesAtMost16Leaves checks one sample of 800 transports publishes at
+// most 16 leaves.
 func TestBusyHubSamplePublishesAtMost16Leaves(t *testing.T) {
 	sink := newRecordingSink()
 	tr := newTrackerWithSink(t, sink)
@@ -227,9 +216,7 @@ func TestTrackerDayBoundaryAnchorsNewBaseline(t *testing.T) {
 	if rec.Daily[0].SentBytes != 0 {
 		t.Fatalf("day1 delta = %d, want 0 (single-sample day)", rec.Daily[0].SentBytes)
 	}
-	// Day 2 baseline is rebased to 1500 at first day-2 sample, so its
-	// own delta is also 0 — the next tick within day 2 would show a
-	// nonzero value.
+	// Day 2's baseline is rebased to 1500 at its first sample, so its delta is 0.
 	if rec.Daily[1].SentBytes != 0 {
 		t.Fatalf("day2 delta = %d, want 0 at first sample of new day", rec.Daily[1].SentBytes)
 	}
@@ -328,22 +315,12 @@ func TestRunDoubleStartIsNoop(t *testing.T) {
 	<-ctx.Done()
 }
 
-// TestSampler_RecoversFromPanic guards the production-discovered case
-// where a panic inside sample() (corrupt bbolt row, probe returning
-// unexpected nil, day-rollover edge case) silently killed the sampler
-// goroutine — and the visor process kept running for hours/days with
-// stats.db frozen at the last good write. Before the recover() in
-// loop(), this test would deadlock on the second tick assertion
-// because the goroutine would already be dead.
-//
-// The test injects a one-shot panicking probe, ticks once to trigger
-// it, then verifies subsequent ticks still produce bbolt writes.
+// TestSampler_RecoversFromPanic injects a one-shot panic and checks later ticks still write,
+// since a panic once silently killed the sampler.
 func TestSampler_RecoversFromPanic(t *testing.T) {
 	f := newTrackerFixture(t)
 
-	// One-shot panicking TierStates probe: first call panics, then
-	// it switches to returning a normal map so the second tick can
-	// observe a real slot write.
+	// This probe panics once, then returns a normal map.
 	callCount := 0
 	tracker := NewTracker(f.store, Probes{
 		TierStates: func() map[string]bool {

@@ -7,12 +7,8 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 )
 
-// TestSelfDialAsStampsPK verifies the Part-1 self-loopback-authenticated
-// mechanism: SelfDialAs stamps the server-end conn's RemoteAddr so it
-// stringifies to "<pk>:<port>" — exactly the form the landing-page whitelist
-// extracts the caller PK from via net.SplitHostPort. Plain SelfDial leaves the
-// pipe address-less (renders anonymous), which is the behavior the toggle
-// switches between.
+// TestSelfDialAsStampsPK verifies SelfDialAs makes RemoteAddr "<pk>:<port>", as the
+// landing-page whitelist expects.
 func TestSelfDialAsStampsPK(t *testing.T) {
 	pk, _ := cipher.GenerateKeyPair()
 	reg := NewServiceRegistry()
@@ -39,9 +35,7 @@ func TestSelfDialAsStampsPK(t *testing.T) {
 	}
 }
 
-// TestSelfDialAnonymous confirms the un-stamped self-dial does NOT report a PK
-// host — so disabling self_loopback_authenticated renders the self view as an
-// anonymous caller.
+// TestSelfDialAnonymous confirms plain SelfDial reports no PK host.
 func TestSelfDialAnonymous(t *testing.T) {
 	reg := NewServiceRegistry()
 	gotAddr := make(chan net.Addr, 1)

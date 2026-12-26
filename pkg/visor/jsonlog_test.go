@@ -13,11 +13,8 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// TestJSONLogHook_PreservesFields is the point of the whole thing: the text log
-// flattens logrus fields into the message, so answering "what did wasm-serve
-// report during this boot" means grepping a format never meant to be parsed.
-// The JSON lines must keep module and every WithField intact so the same
-// question is a jq select with no regex.
+// TestJSONLogHook_PreservesFields checks that JSON log lines keep module and every
+// WithField, so they can be filtered with jq.
 func TestJSONLogHook_PreservesFields(t *testing.T) {
 	path := filepath.Join(jsonLogDir(t), "skywire.jsonl")
 
@@ -68,19 +65,8 @@ func TestJSONLogHook_TimestampHasSubSecondResolution(t *testing.T) {
 	require.Regexp(t, `\.\d+`, ts, "timestamp %q carries no sub-second part", ts)
 }
 
-// jsonLogDir is t.TempDir with the one behavior this test cannot use: its
-// cleanup calls RemoveAll and FAILS the test if that errors.
-//
-// The hook holds skywire.jsonl open for as long as it exists, which is correct
-// for a log sink, and the hook exposes no Close to undo it. On Unix that is
-// invisible: an open file unlinks fine. On Windows it is not, and both tests
-// failed in cleanup, after every assertion had already passed:
-//
-//	TempDir RemoveAll cleanup: unlinkat ...\skywire.jsonl:
-//	  The process cannot access the file because it is being used by another process.
-//
-// So the directory is removed on a best-effort basis instead. A leftover temp
-// directory on a CI runner is not worth failing a green test over.
+// jsonLogDir is t.TempDir with best-effort cleanup, because the hook holds skywire.jsonl
+// open with no Close and Windows cannot remove an open file.
 func jsonLogDir(t *testing.T) string {
 	t.Helper()
 	dir, err := os.MkdirTemp("", "skywire-jsonlog")

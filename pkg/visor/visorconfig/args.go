@@ -1,21 +1,6 @@
 // Package visorconfig pkg/visor/visorconfig/args.go c3-vis-core
-//
-// Renders the per-app Args slice as a single shell-like string in
-// the on-disk config file. The hand-edit experience is the goal:
-//
-//	"args": "skycoin daemon --port 6420 --data-dir /var/skycoin/sky"
-//
-// is far easier to read and tweak than the array form. The Go
-// internals (launcher, RPC, HTTP API) keep []string — only the
-// JSON file representation changes. Old configs with array-form
-// args still load.
-//
-// The encoding/json-using halves (appsList.MarshalJSON,
-// appsList.UnmarshalJSON, unmarshalAppConfig) live in
-// args_native.go under //go:build !js. This file keeps the type
-// definitions and the json-free shell-arg parser so the WASM
-// build path can still reach SplitArgs, splitArgs, and joinArgs
-// (none of which touch encoding/json).
+// Renders each app's Args as one shell-like string in the config file, for hand editing.
+// Code keeps []string, and array-form old configs still load.
 package visorconfig
 
 import (
@@ -25,29 +10,17 @@ import (
 	appspec "github.com/skycoin/skywire/pkg/app/appserver/spec"
 )
 
-// appsList wraps []appspec.AppConfig so the JSON I/O layer can
-// rewrite Args between string and []string without touching the
-// shared appserver type. Uses the WASM-clean spec subpackage so
-// pkg/visor/visorconfig stays compilable under GOOS=js — the type
-// is identical to appspec.AppConfig (alias) so callers that read
-// the on-disk config through this package keep working unchanged.
+// appsList wraps []appspec.AppConfig to rewrite Args between string and []string. It uses
+// the wasm-clean spec package so this package builds under js.
 type appsList []appspec.AppConfig
 
-// SplitArgs is the exported counterpart to splitArgs — same parser,
-// available to callers outside the package (e.g. config-gen wants
-// to tokenize SKYCOIND_FLAGS using the same rules the on-disk
-// config uses).
+// SplitArgs is the exported splitArgs, for callers that tokenize like the on-disk config.
 func SplitArgs(s string) ([]string, error) {
 	return splitArgs(s)
 }
 
-// splitArgs parses a shell-like argument string into a token slice.
-// Handles whitespace separators plus "double" and 'single' quoted
-// tokens; backslash escapes only inside double quotes. Doesn't do
-// variable expansion or command substitution — those are footguns
-// we don't want in the config file anyway. The grammar is the
-// minimum needed to round-trip joinArgs output back to the
-// original slice.
+// splitArgs splits a shell-like string, honoring quotes, with backslash escapes only in
+// double quotes. No expansion or substitution. It round-trips joinArgs.
 func splitArgs(s string) ([]string, error) {
 	var out []string
 	var cur strings.Builder
@@ -102,9 +75,8 @@ func splitArgs(s string) ([]string, error) {
 	return out, nil
 }
 
-// joinArgs renders tokens as a shell-like string. Tokens containing
-// whitespace or quotes are double-quoted with internal " and \
-// escaped.
+// joinArgs renders tokens as a shell-like string, double-quoting those with whitespace or
+// quotes and escaping " and \.
 func joinArgs(args []string) string {
 	if len(args) == 0 {
 		return ""

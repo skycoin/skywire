@@ -18,9 +18,8 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
 
-// A fetched list is used as is for listFreshFor, then re-checked with
-// If-None-Match. A visor that could not answer is not asked again for
-// listMissBackoff, so a dial does not wait on the same old peer each time.
+// A list is used as is for listFreshFor, then re-checked with If-None-Match. A visor that
+// could not answer is not asked for listMissBackoff, so dials do not wait on it again.
 const (
 	listFreshFor     = 30 * time.Second
 	listMissBackoff  = 5 * time.Minute
@@ -35,9 +34,8 @@ type cachedList struct {
 	missAt  time.Time
 }
 
-// transportListFetcher reads other visors' signed transport lists from their
-// :80 over skywire transports only. It never uses a dmsg server, which would
-// get 403 anyway.
+// transportListFetcher reads other visors' signed transport lists from their :80 over
+// skywire transports only. It never uses a dmsg server, which would get 403.
 type transportListFetcher struct {
 	v      *Visor
 	client *http.Client

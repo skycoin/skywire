@@ -1,14 +1,6 @@
 // Package pty pkg/pty/cli_tcp.go c3-vis-pty
-// for the dmsgpty service. Counterpart to host_tcp.go: dials a raw
-// TCP listener exposed by the remote visor's pty.Host, runs an
-// XK noise handshake pinning the remote PK, and drives the same
-// PtyClient surface used over the dmsg-overlay path.
-//
-// Identity model: the local PK/SK passed to each method is the
-// caller's stable identity, which is what the remote whitelist
-// gates on. Operators wanting ssh-equivalent semantics pass a
-// pinned --sk so the remote can authorize repeated connections
-// from the same client across runs.
+// TCP client for dmsgpty, using an XK noise handshake that pins the remote PK. The remote
+// whitelist checks the local PK, so pass a pinned --sk for repeat access.
 package pty
 
 import (
@@ -21,22 +13,12 @@ import (
 	"github.com/skycoin/skywire/pkg/dmsg/noise"
 )
 
-// tcpDialTimeout bounds the underlying TCP dial. tcpHandshakeTimeout
-// is reused from host_tcp.go for the noise step. Together they bound
-// the time spent on a wedged peer before the caller's outer context
-// can drive cancellation.
+// tcpDialTimeout bounds the TCP dial. With tcpHandshakeTimeout it bounds the time spent on a
+// wedged peer.
 const tcpDialTimeout = 10 * time.Second
 
-// ExecRemoteTCP runs a one-shot command on a remote visor via the
-// dmsgpty-host's direct-TCP entry point (Dmsgpty.SshListen).
-// rPK is pinned during the noise handshake — equivalent to ssh's
-// host-key check. addr is `host:port` (any net.Dial-acceptable form).
-// localPK/localSK is the caller's identity; the remote's whitelist
-// gates on it.
-//
-// Semantics match ExecRemote (dmsg-overlay path): returns the
-// command's stdout / stderr / exit code on success; an err here is
-// dial / handshake / RPC-layer failure, not a non-zero command exit.
+// ExecRemoteTCP runs a one-shot command over the direct TCP entry point (Dmsgpty.SshListen),
+// pinning rPK. An err is a dial, handshake or RPC failure, not a non-zero exit.
 func (cli *CLI) ExecRemoteTCP(
 	ctx context.Context,
 	rPK cipher.PubKey,
@@ -71,9 +53,8 @@ func (cli *CLI) ExecRemoteTCP(
 	return ptyC.Exec(req)
 }
 
-// StartRemotePtyTCP opens an interactive pty session against a
-// remote dmsgpty-host over the direct-TCP entry point. Mirrors
-// StartRemotePty over the dmsg-overlay path.
+// StartRemotePtyTCP opens an interactive pty on a remote host over the direct TCP entry
+// point.
 func (cli *CLI) StartRemotePtyTCP(
 	ctx context.Context,
 	rPK cipher.PubKey,
@@ -104,12 +85,8 @@ func (cli *CLI) StartRemotePtyTCP(
 	return cli.servePty(ctx, ptyC, cmd, args)
 }
 
-// dialNoiseTCP opens a TCP conn to addr, runs an XK noise handshake
-// pinning rPK, and returns the noise-wrapped net.Conn ready for the
-// PtyClient. Failure modes:
-//   - dial: TCP unreachable, dial timeout
-//   - handshake: wrong server PK, expired keypair, peer not a
-//     dmsgpty-tcp endpoint (no noise speaker on the other side)
+// dialNoiseTCP dials addr, runs an XK noise handshake pinning rPK and returns the wrapped
+// conn. The handshake fails on a wrong PK or a peer that does not speak noise.
 func dialNoiseTCP(
 	ctx context.Context,
 	addr string,

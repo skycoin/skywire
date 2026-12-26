@@ -26,9 +26,7 @@ func (f fakeStatsSnapshot) Get(_ CXOFeed, path string) ([]byte, time.Time, bool)
 }
 
 func TestStatsPathForKind(t *testing.T) {
-	// The kinds the CLI accepts must resolve to the paths the TPD
-	// publisher actually writes — the two constants are the contract
-	// between the two packages.
+	// The CLI kinds must map to the paths the TPD publisher writes.
 	for kind, want := range map[string]string{
 		StatsKindNetwork:  tpdapi.StatsPathNetwork,
 		StatsKindVersions: tpdapi.StatsPathVersions,
@@ -47,9 +45,8 @@ func TestStatsPathForKind(t *testing.T) {
 	}
 }
 
-// TestReadStatsLeafRoundTrip is the reader half of the gzip contract:
-// what the publisher Gzips, the reader Gunzips back to the exact JSON,
-// completeness stamp intact.
+// TestReadStatsLeafRoundTrip checks that gzipped publisher JSON reads back exactly, stamp
+// included.
 func TestReadStatsLeafRoundTrip(t *testing.T) {
 	want := tpdapi.NetworkStats{
 		Total:                 10423,
@@ -93,9 +90,8 @@ func TestReadStatsLeafRoundTrip(t *testing.T) {
 	}
 }
 
-// TestReadStatsLeafPassesRawThrough covers a publisher that has not
-// been updated to gzip yet: Gunzip returns a non-gzip body unchanged,
-// so the reader must still serve it rather than treating it as garbage.
+// TestReadStatsLeafPassesRawThrough checks that a non-gzip body from an older publisher is
+// still served.
 func TestReadStatsLeafPassesRawThrough(t *testing.T) {
 	raw := []byte(`{"total_transports":42,"by_type":{},"unique_visors":7}`)
 	mgr := fakeStatsSnapshot{bodies: map[string][]byte{tpdapi.StatsPathVersions: raw}}
@@ -119,9 +115,8 @@ func TestReadStatsLeafMisses(t *testing.T) {
 	}
 }
 
-// TestReadStatsLeafCopiesBody guards against handing the RPC layer a
-// slice the snapshot still owns — Get lends its bytes, and Gunzip of a
-// raw body returns that same slice.
+// TestReadStatsLeafCopiesBody checks that the RPC layer never gets a slice the snapshot
+// owns.
 func TestReadStatsLeafCopiesBody(t *testing.T) {
 	raw := []byte(`{"versions":{"v1.3.93":591},"visors":591}`)
 	stored := append([]byte(nil), raw...)
@@ -136,10 +131,8 @@ func TestReadStatsLeafCopiesBody(t *testing.T) {
 	}
 }
 
-// TestStatsMaxAgeTracksPublisherCadence pins the staleness bounds to the
-// publisher's republish cadence: network and versions are rewritten every ~12s,
-// daily every ~5m, so the bound for the fast leaves must be far tighter than
-// for daily and both must leave room for a slow-but-live cycle.
+// TestStatsMaxAgeTracksPublisherCadence checks that the bounds follow the 12s and 5m publish
+// periods with slack for a slow cycle.
 func TestStatsMaxAgeTracksPublisherCadence(t *testing.T) {
 	fast := statsMaxAge(StatsKindNetwork)
 	if got := statsMaxAge(StatsKindVersions); got != fast {
@@ -160,11 +153,7 @@ func TestStatsMaxAgeTracksPublisherCadence(t *testing.T) {
 	}
 }
 
-// TestStatsFreshnessGate is the read-path decision FetchTPDStatsCXO makes
-// around readStatsLeaf: a present leaf is only servable while it is within the
-// bound for its kind. Before this gate existed a present-but-stale leaf was
-// returned unconditionally, which is how `cli tp net-stats` came to report a
-// total 34% above the live endpoint, frozen for twenty minutes.
+// TestStatsFreshnessGate checks that a present leaf is served only within its kind's bound.
 func TestStatsFreshnessGate(t *testing.T) {
 	raw, err := json.Marshal(tpdapi.NetworkStats{Total: 11551, UniqueVisors: 912})
 	if err != nil {

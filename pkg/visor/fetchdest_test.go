@@ -8,14 +8,8 @@ import (
 	"testing"
 )
 
-// TestFetchDest covers the signal the dashboard-vs-desk choice turns on.
-//
-// Sec-Fetch-Dest is a forbidden header name, so it never survives a service
-// worker: bottle's vnet worker cannot read it off the incoming request and so
-// cannot put it on the outgoing one. Every request reaching us over the vnet
-// wire therefore looks unframed, and the hypervisor UI reloaded into the desk
-// instead of the dashboard. The worker forwards request.destination as
-// X-Vnet-Fetch-Dest instead; both must be honored.
+// TestFetchDest covers the dashboard-or-desk signal. A service worker forwards it as
+// X-Vnet-Fetch-Dest, so both headers must be honored.
 func TestFetchDest(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -27,9 +21,7 @@ func TestFetchDest(t *testing.T) {
 		{"top-level over the network", map[string]string{"Sec-Fetch-Dest": "document"}, "document"},
 		{"top-level through the vnet worker", map[string]string{"X-Vnet-Fetch-Dest": "document"}, "document"},
 		{"nothing said", nil, ""},
-		// The browser's own header wins: it is authoritative when the request
-		// actually reached us over the network, and a forwarded value is only
-		// ever a stand-in for it.
+		// The browser's own header wins over the forwarded one.
 		{"real header beats the forwarded one", map[string]string{
 			"Sec-Fetch-Dest":    "document",
 			"X-Vnet-Fetch-Dest": "iframe",

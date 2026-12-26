@@ -28,9 +28,8 @@ type pkPipeConn struct {
 
 func (c *pkPipeConn) RemotePK() cipher.PubKey { return c.pk }
 
-// slowReplyConn pauses after the client's port request, as a real route's
-// latency does, so the reply and the service's banner are both queued on the
-// stream before the client reads the reply.
+// slowReplyConn pauses after the port request, so the reply and the service banner are both
+// queued before the client reads the reply.
 type slowReplyConn struct {
 	net.Conn
 	once sync.Once
@@ -42,9 +41,8 @@ func (c *slowReplyConn) Write(p []byte) (int, error) {
 	return n, err
 }
 
-// TestSkyForwardingMux_ServeBannerAfterReplyCarriesData runs the skynet-client
-// forward against a serve entry with ProxyAddr and a whitelist over the port 59
-// mux path, with a server that speaks first like sshd, and checks bytes flow.
+// TestSkyForwardingMux_ServeBannerAfterReplyCarriesData checks bytes flow over the port 59
+// mux path with ProxyAddr, a whitelist and a server that speaks first.
 func TestSkyForwardingMux_ServeBannerAfterReplyCarriesData(t *testing.T) {
 	const servedPort = 2222
 	const banner = "SSH-2.0-test\r\n"

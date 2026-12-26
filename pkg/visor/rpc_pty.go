@@ -1,10 +1,6 @@
 // Package visor pkg/visor/rpc_pty.go c3-vis-core
-//
-// Interactive pty sessions over the visor RPC port. `skywire cli pty start`
-// connects to CLIAddr, sends pty.VisorRPCMagic, then speaks the dmsgpty CLI
-// protocol. Only the proxy endpoint is served, so the caller reaches remote
-// visors as this visor, with the same trust model as DmsgPtyExec, and needs
-// no access to the root-owned dmsgpty unix socket.
+// Interactive pty over the CLI RPC port (pty.VisorRPCMagic), reaching visors as this one,
+// like DmsgPtyExec, with no need for the root-owned dmsgpty socket.
 package visor
 
 import (
@@ -32,9 +28,8 @@ func rpcPtyServe(ctx context.Context, log *logging.Logger, lis net.Listener, v *
 	}
 }
 
-// rpcPtyConnServe consumes the magic prefix and hands conn to the visor's
-// dmsgpty host, which is looked up per connection because a network
-// reconfigure can replace it.
+// rpcPtyConnServe consumes the magic and hands conn to the dmsgpty host, looked up per conn
+// since a network reconfigure can replace it.
 func rpcPtyConnServe(ctx context.Context, log *logging.Logger, conn net.Conn, v *Visor) {
 	magic := make([]byte, len(pty.VisorRPCMagic))
 	_ = conn.SetReadDeadline(time.Now().Add(rpcPtyMagicTimeout)) //nolint:errcheck

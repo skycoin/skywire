@@ -1,10 +1,6 @@
 // Package visor pkg/visor/group_deliver_count_test.go c3-vis-core
 //
-// Targeted coverage for the deliverCount counter added to groupInbox
-// for drop-site localization. The full layer-counter surface (also
-// covered by group_sub_dropcount_test.go for the existing sub_drop
-// path) is exercised end-to-end in the 3-agent reliability tests;
-// these unit tests pin the bookkeeping invariants in isolation.
+// Tests for the deliverCount counter of groupInbox.
 
 package visor
 
@@ -35,9 +31,7 @@ func TestDeliverCountIncrementsOncePerDelivery(t *testing.T) {
 }
 
 func TestDeliverCountSurvivesRingOverflow(t *testing.T) {
-	// Cap=2: the ring drops oldest messages once full, but the
-	// deliverCount counter is monotonic and counts every deliver call
-	// regardless of whether the ring kept the message.
+	// The ring drops the oldest messages when full, but deliverCount counts every call.
 	in := newGroupInbox(2)
 	pk, _ := cipher.GenerateKeyPair()
 
@@ -56,11 +50,8 @@ func TestDeliverCountSurvivesRingOverflow(t *testing.T) {
 }
 
 func TestDeliverCountSurvivesSubDrop(t *testing.T) {
-	// A subscriber with a 1-deep buffer that doesn't drain. Each
-	// delivery enqueues onto the ring AND attempts the fan-out
-	// (which drops via select+default on the second message). The
-	// deliver counter still ticks for every call; sub_drop ticks
-	// for the ones that couldn't enqueue.
+	// A 1-deep subscriber that never drains. deliverCount ticks on every call and sub_drop
+	// only for messages that could not be queued.
 	in := newGroupInbox(64)
 	sub := in.subscribe(1)
 	defer in.unsubscribe(sub)

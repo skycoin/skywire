@@ -1,7 +1,6 @@
 // Package pty pkg/pty/dialer_test.go c3-vis-pty — pins the StreamDialer
-// abstraction added so the outbound proxy-dial side of Host is
-// pluggable. Phase 1 contract: the dialer field is what gets invoked
-// on ExecRemote / handleProxy paths, not the bound *dmsg.Client.
+//
+// Tests that Host's outbound proxy dial goes through the dialer field, not the dmsg.Client.
 package pty
 
 import (
@@ -15,11 +14,8 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 )
 
-// fakeDialer captures the (pk, port) of each DialStream call and
-// returns a fixed err. The err short-circuits the rest of ExecRemote
-// before it touches the conn — the test only needs to prove the
-// dialer field is what gets reached, not that an actual PtyClient
-// boots over the returned conn.
+// fakeDialer records the pk and port of each DialStream call and returns err, which ends
+// ExecRemote before it uses a conn.
 type fakeDialer struct {
 	calls   []fakeDialCall
 	dialErr error
@@ -36,17 +32,12 @@ func (f *fakeDialer) DialStream(_ context.Context, pk cipher.PubKey, port uint16
 }
 
 func TestHost_ExecRemote_RoutesThroughInjectedDialer(t *testing.T) {
-	// Custom dialer fed via NewHostWithDialer is what ExecRemote
-	// invokes — proves the Host doesn't reach past the abstraction
-	// to its bound dmsg.Client for the outbound side.
+	// ExecRemote must use the dialer given to NewHostWithDialer, not the dmsg.Client.
 	pk, _ := cipher.GenerateKeyPair()
 	want := errors.New("fake dial failed")
 	fake := &fakeDialer{dialErr: want}
 
-	// dmsgC stays nil because the listening side isn't exercised;
-	// only the outbound path is under test. If anything reached for
-	// h.dmsgC.DialStream pre-refactor, this test would NPE — the
-	// existence of a non-NPE failure surface is the contract.
+	// dmsgC is nil because only the outbound path is tested, so any use of it would panic.
 	h := NewHostWithDialer(nil, nil, fake)
 
 	_, err := h.ExecRemote(context.Background(), pk, 22, &CommandExecReq{Name: "true"})
@@ -69,9 +60,7 @@ func TestHost_ExecRemote_RoutesThroughInjectedDialer(t *testing.T) {
 }
 
 func TestHost_ExecRemote_DefaultPortFallback(t *testing.T) {
-	// rPort=0 falls back to DefaultPort (matches pre-refactor
-	// ExecRemote behavior). The fallback happens BEFORE the dialer
-	// is invoked, so the dialer sees the resolved port.
+	// rPort 0 becomes DefaultPort before the dialer is called, so the dialer sees the real port.
 	pk, _ := cipher.GenerateKeyPair()
 	fake := &fakeDialer{dialErr: errors.New("stop early")}
 	h := NewHostWithDialer(nil, nil, fake)
@@ -90,9 +79,7 @@ func TestHost_ExecRemote_DefaultPortFallback(t *testing.T) {
 type stubConn struct{ net.Conn }
 
 func TestMultiDialer_FirstSuccessWins(t *testing.T) {
-	// First strategy succeeds → later strategies must not be invoked.
-	// Pins the short-circuit: if skynet routes succeed, dmsg fallback
-	// shouldn't open a parallel stream.
+	// When the first strategy succeeds, later ones must not run and open a second stream.
 	pk, _ := cipher.GenerateKeyPair()
 	stub := &stubConn{}
 	first := &captureDialer{conn: stub}
@@ -134,9 +121,7 @@ func TestMultiDialer_FallsThroughOnError(t *testing.T) {
 }
 
 func TestMultiDialer_AllFailJoinsErrors(t *testing.T) {
-	// Every strategy errors → caller gets every strategy's error
-	// for diagnostics (errors.Join surface). Operators need to see
-	// "skynet timed out AND dmsg refused" not just one.
+	// When every strategy fails, the caller must get every error, not only one.
 	pk, _ := cipher.GenerateKeyPair()
 	errA := errors.New("skynet timeout")
 	errB := errors.New("dmsg refused")
@@ -162,9 +147,7 @@ func TestMultiDialer_EmptyErrors(t *testing.T) {
 	}
 }
 
-// captureDialer counts invocations and returns a fixed (conn, err).
-// Distinct from fakeDialer above: that one captures full call args
-// (pk, port) which the MultiDialer tests don't need.
+// captureDialer counts calls and returns a fixed conn and err.
 type captureDialer struct {
 	conn  net.Conn
 	err   error
@@ -176,10 +159,7 @@ func (c *captureDialer) DialStream(_ context.Context, _ cipher.PubKey, _ uint16)
 	return c.conn, c.err
 }
 
-// memListener is a minimal net.Listener that yields a single
-// in-memory pipe conn on its first Accept and blocks until ctx
-// expires. Lets us drive ListenAndServeNet through one accept cycle
-// to exercise the extractor branch.
+// memListener is a net.Listener that yields one pipe conn and then blocks until ctx expires.
 type memListener struct {
 	conn     net.Conn
 	served   bool
@@ -210,10 +190,8 @@ func (l *memListener) Close() error {
 func (l *memListener) Addr() net.Addr { return &net.TCPAddr{} }
 
 func TestListenAndServeNet_RejectsConnWhenExtractorReturnsFalse(t *testing.T) {
-	// Defense-in-depth: a conn whose extractor returns ok=false is
-	// closed before any pty handshake. Whitelist isn't even
-	// consulted — the conn type itself is foreign and shouldn't
-	// reach the trust gate.
+	// A conn whose extractor returns false must be closed before any handshake, without asking
+	// the whitelist.
 	server, client := net.Pipe()
 	defer client.Close() //nolint:errcheck
 

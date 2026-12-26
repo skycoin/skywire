@@ -11,18 +11,12 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
-// dialLANTimeout bounds each address attempt when reaching the hypervisor's
-// embedded dmsg server. Short enough that a wrong / unreachable LAN entry
-// gives way to the public address quickly; long enough to ride out a small
-// network blip.
+// dialLANTimeout bounds each attempt on the hypervisor's dmsg server, so a bad LAN entry
+// soon gives way to the public address.
 const dialLANTimeout = 5 * time.Second
 
-// discoverLANDmsgServer attempts to connect to a previously saved LAN DMSG
-// server for the given hypervisor. Tries each saved entry in turn — usually
-// the LAN entry first, then the operator-set public address, so a managed
-// visor that's no longer on the same subnet as the hypervisor still gets a
-// path through. If no saved entries exist, the hypervisor will push the
-// info via the SetLANDmsgServer RPC when it connects.
+// discoverLANDmsgServer tries the saved dmsg server entries of each hypervisor in turn. With
+// none saved, the hypervisor pushes them through SetLANDmsgServer.
 func (v *Visor) discoverLANDmsgServer() {
 	log := v.MasterLogger().PackageLogger("lan_dmsg_discovery")
 
@@ -51,10 +45,8 @@ func (v *Visor) discoverLANDmsgServer() {
 	log.Debug("No saved embedded DMSG server reachable — waiting for hypervisor to push LAN server info")
 }
 
-// SetLANDmsgServer is called by the hypervisor (via RPC) to inform this visor
-// about the hypervisor's embedded DMSG server. The visor connects to it (LAN
-// address first, public fallback if set) and saves both entries to config so
-// future restarts can reach the server without depending on a fresh push.
+// SetLANDmsgServer is the RPC by which a hypervisor hands over its dmsg server. The visor
+// connects (LAN first, then public) and saves both to config for restarts.
 func (v *Visor) SetLANDmsgServer(info visorapi.LANDmsgServerInfo) error {
 	log := v.MasterLogger().PackageLogger("lan_dmsg_discovery")
 
@@ -97,11 +89,8 @@ func (v *Visor) SetLANDmsgServer(info visorapi.LANDmsgServerInfo) error {
 	return nil
 }
 
-// saveHypervisorDiscoveryURL persists the hypervisor-hosted dmsg-
-// discovery proxy URL so the next visor restart wires it up as the
-// primary discovery (with the existing public discovery as fallback).
-// We do not reconfigure the running dmsg client — the visor uses the
-// new URL on next start. Call with empty string to clear.
+// saveHypervisorDiscoveryURL saves the hypervisor's dmsg discovery proxy URL, used from the
+// next restart. An empty string clears it.
 func (v *Visor) saveHypervisorDiscoveryURL(url string) {
 	log := v.MasterLogger().PackageLogger("lan_dmsg_discovery")
 	if v.conf == nil || v.conf.Dmsg == nil {

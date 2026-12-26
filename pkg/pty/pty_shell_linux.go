@@ -13,9 +13,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// ShellInProcess, where set, is the shell a session started with DefaultCmd
-// runs in this process on the pty's terminal, as in the Android app, which has
-// no skywire binary to exec. sig carries the Ctrl+C and Ctrl+\ typed into it.
+// ShellInProcess, if set, runs the DefaultCmd shell in this process, as in the Android app
+// with no skywire binary. sig carries Ctrl+C and Ctrl+\.
 var ShellInProcess func(tty *os.File, sig <-chan os.Signal, env []string) int
 
 // shellInProcessStart starts ShellInProcess on a new pty when it is set and
