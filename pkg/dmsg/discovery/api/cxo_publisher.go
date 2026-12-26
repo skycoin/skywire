@@ -106,8 +106,8 @@ const clientsByServerKeepRoots = 10
 // server's leaf is current in the tree before the 30s publish captures it.
 const clientsByServerFlushWindow = 3 * time.Second
 
-// json is the package-scope fastjson.JSON codec declared in api.go.
-var _ = json // referenced from api.go; reuse here
+// clientsByServerReconcileEvery is how often expired clients leave the feed.
+const clientsByServerReconcileEvery = 10 * time.Minute
 
 // publishQueueDepth bounds in-flight publish operations. Sized for
 // DMSG-D's expected mutation rate (every client refresh emits one
@@ -130,11 +130,9 @@ type ClientsByServerCXOPublisher struct {
 
 	dropped atomic.Uint64 // atomic; incremented on queue overflow
 
-	// state is the live per-server client set: server PK -> client PK ->
-	// that client's full JSON disc.Entry. Owned exclusively by the single
-	// worker goroutine (run), so it needs no lock; the encode of a
-	// server's batched leaf reads only from here.
-	state map[cipher.PubKey]map[cipher.PubKey][]byte
+	// state is the live per-server client set: server PK -> client PK -> when
+	// it was last set. Worker-only, so it needs no lock.
+	state map[cipher.PubKey]map[cipher.PubKey]time.Time
 
 	// servers is the content key each server leaf was last written for. Worker-only.
 	servers map[cipher.PubKey]string
@@ -178,7 +176,7 @@ func StartClientsByServerCXOPublisher(dmsgC *dmsg.Client, sk cipher.SecKey, logg
 		log:          log,
 		events:       make(chan func(), publishQueueDepth),
 		done:         make(chan struct{}),
-		state:        make(map[cipher.PubKey]map[cipher.PubKey][]byte),
+		state:        make(map[cipher.PubKey]map[cipher.PubKey]time.Time),
 		servers:      make(map[cipher.PubKey]string),
 		pendingDirty: make(map[cipher.PubKey]struct{}),
 		present:      make(map[cipher.PubKey]bool),
@@ -316,18 +314,11 @@ func (p *ClientsByServerCXOPublisher) PublishSetEntry(oldEntry, newEntry *disc.E
 		return
 	}
 
-	body, err := json.Marshal(newEntry)
-	if err != nil {
-		p.log.WithError(err).Debug("Failed to marshal client entry leaf")
-		p.recordError(err)
-		return
-	}
-
 	p.submit(func() {
 		dirty := make(map[cipher.PubKey]struct{}, len(newServers)+len(oldServers))
 		// Add / refresh the client under every server in the new list.
 		for srv := range newServers {
-			p.stateSet(srv, clientPK, body)
+			p.stateSet(srv, clientPK)
 			dirty[srv] = struct{}{}
 		}
 		// Remove the client from every server it left.
@@ -367,14 +358,57 @@ func (p *ClientsByServerCXOPublisher) PublishDelEntry(oldEntry *disc.Entry) {
 	})
 }
 
-// stateSet records clientPK's entry body under serverPK. Worker-only.
-func (p *ClientsByServerCXOPublisher) stateSet(serverPK, clientPK cipher.PubKey, body []byte) {
+// Reconcile makes the feed match entries, which the store held at readAt.
+// Entries that expire there are never deleted through the API.
+func (p *ClientsByServerCXOPublisher) Reconcile(entries []*disc.Entry, readAt time.Time) {
+	if p == nil || p.pub == nil {
+		return
+	}
+	stored := make(map[cipher.PubKey]map[cipher.PubKey]struct{})
+	for _, e := range entries {
+		if e == nil || e.Client == nil {
+			continue
+		}
+		for _, srv := range e.Client.DelegatedServers {
+			if stored[srv] == nil {
+				stored[srv] = make(map[cipher.PubKey]struct{})
+			}
+			stored[srv][e.Static] = struct{}{}
+		}
+	}
+	p.submit(func() { p.reconcile(stored, readAt) })
+}
+
+// reconcile is the worker's part of Reconcile. A client set after readAt stays.
+func (p *ClientsByServerCXOPublisher) reconcile(stored map[cipher.PubKey]map[cipher.PubKey]struct{}, readAt time.Time) {
+	dirty := make(map[cipher.PubKey]struct{})
+	for srv, clients := range p.state {
+		for client, setAt := range clients {
+			if _, ok := stored[srv][client]; !ok && setAt.Before(readAt) {
+				delete(clients, client)
+				dirty[srv] = struct{}{}
+			}
+		}
+	}
+	for srv, clients := range stored {
+		for client := range clients {
+			if _, ok := p.state[srv][client]; !ok {
+				p.stateSet(srv, client)
+				dirty[srv] = struct{}{}
+			}
+		}
+	}
+	p.markDirty(dirty)
+}
+
+// stateSet records clientPK under serverPK. Worker-only.
+func (p *ClientsByServerCXOPublisher) stateSet(serverPK, clientPK cipher.PubKey) {
 	clients := p.state[serverPK]
 	if clients == nil {
-		clients = make(map[cipher.PubKey][]byte)
+		clients = make(map[cipher.PubKey]time.Time)
 		p.state[serverPK] = clients
 	}
-	clients[clientPK] = body
+	clients[clientPK] = time.Now()
 }
 
 // stateDel removes clientPK from serverPK's set. Worker-only.

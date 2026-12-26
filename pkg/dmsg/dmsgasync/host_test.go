@@ -246,3 +246,31 @@ func TestHost_PortPolicy(t *testing.T) {
 	_, err = Deposit(ctx, pipeDialer(stranger.pk, hosts), hpk, rcpt.pk, 1, "", []byte("x"))
 	require.NoError(t, err, "a port the policy does not name")
 }
+
+// TestHost_RefusedBatchDoesNotHoldTheRest: a whole batch the handler refuses
+// stays on the host, and the messages behind it still arrive.
+func TestHost_RefusedBatchDoesNotHoldTheRest(t *testing.T) {
+	ctx := context.Background()
+	rcpt := newParty()
+	h, hpk := newTestHost(t, StoreMemory, rcpt.pk)
+	hosts := map[cipher.PubKey]*Host{hpk: h}
+	rec, err := NewRecord(rcpt.pk, rcpt.sk, []cipher.PubKey{hpk}, 0, 1, time.Hour)
+	require.NoError(t, err)
+	require.NoError(t, Register(ctx, pipeDialer(rcpt.pk, hosts), hpk, rec, Policy{}))
+	for range fetchBatchCount {
+		_, err = h.store.deposit(newParty().pk, rcpt.pk, 25, "", []byte("bad"), Policy{}, time.Now().Add(-time.Minute))
+		require.NoError(t, err)
+	}
+	_, err = h.store.deposit(newParty().pk, rcpt.pk, 25, "", []byte("good"), Policy{}, time.Now())
+	require.NoError(t, err)
+
+	n, err := Fetch(ctx, pipeDialer(rcpt.pk, hosts), hpk, []uint16{25}, func(m Message) error {
+		if string(m.Payload) == "bad" {
+			return errors.New("refused")
+		}
+		return nil
+	})
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
+	require.Equal(t, fetchBatchCount, h.Stats().Messages)
+}

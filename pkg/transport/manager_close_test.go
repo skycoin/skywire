@@ -64,6 +64,7 @@ func TestManagerCloseReturns(t *testing.T) {
 				default:
 					tm.cleanupTransports()
 					tm.pingDueTransports(0)
+					time.Sleep(100 * time.Microsecond) // js has one thread
 				}
 			}
 		}()

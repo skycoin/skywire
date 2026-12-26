@@ -1013,3 +1013,16 @@ func TestClientUsesTransportSetLater(t *testing.T) {
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// TestValidateIterationAfterFastClock: an entry from a clock that ran ahead
+// does not keep out the ones written after the clock was set right.
+func TestValidateIterationAfterFastClock(t *testing.T) {
+	pk, _ := cipher.GenerateKeyPair()
+	ahead := disc.NewClientEntry(pk, 0, nil)
+	ahead.Timestamp = time.Now().Add(time.Hour).UnixNano()
+	next := disc.NewClientEntry(pk, 1, nil)
+	next.Timestamp = time.Now().UnixNano()
+	assert.NoError(t, ahead.ValidateIteration(next))
+	next.Sequence = 0
+	assert.ErrorIs(t, ahead.ValidateIteration(next), disc.ErrValidationWrongSequence)
+}

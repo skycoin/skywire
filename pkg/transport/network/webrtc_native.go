@@ -41,6 +41,9 @@ const dcLabel = "skywire"
 // the largest frame the upper stack writes (Noise messages are <=64 KiB).
 const dcReadBuf = 96 * 1024
 
+// dcReadHighWater is how much unread data makes readPump wait for the reader.
+const dcReadHighWater = 4 << 20
+
 // sctpReceiveBufferBytes is the SCTP receive-window (a_rwnd) this carrier
 // advertises, raised from pion's 1 MiB default (pion/sctp initialRecvBufSize).
 // Throughput over a reliable stream is bounded by window / RTT (the
@@ -319,6 +322,8 @@ type dcConn struct {
 	closed    bool
 	closeErr  error
 	rDeadline time.Time
+	// readRoom wakes readPump once a reader took something from a full buf.
+	readRoom sync.Cond
 	// pushFn is the PushSource notify, run on every wake.
 	pushFn func()
 
@@ -352,6 +357,7 @@ func (c *dcConn) release() {
 
 func newDCConn(raw datachannel.ReadWriteCloser, pc *webrtc.PeerConnection, signal io.Closer) *dcConn {
 	c := &dcConn{raw: raw, pc: pc, signal: signal, notify: make(chan struct{})}
+	c.readRoom.L = &c.mu
 	// Surface a dead path promptly. pion's ICE agent already runs consent-freshness
 	// keepalive (a STUN binding every ~2 s, "disconnected" after ~5 s of silence,
 	// "failed" after ~25 s more) — but that liveness verdict was never wired to the
@@ -384,6 +390,9 @@ func (c *dcConn) readPump() {
 		if n > 0 {
 			b := make([]byte, n)
 			copy(b, buf[:n])
+			if !c.waitReadRoom() {
+				return
+			}
 			c.mu.Lock()
 			c.buf = append(c.buf, b...)
 			c.wake()
@@ -394,6 +403,17 @@ func (c *dcConn) readPump() {
 			return
 		}
 	}
+}
+
+// waitReadRoom waits until less than dcReadHighWater is unread, which slows the
+// peer down through the channel's own window. It reports false once c is closed.
+func (c *dcConn) waitReadRoom() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for len(c.buf) >= dcReadHighWater && !c.closed {
+		c.readRoom.Wait()
+	}
+	return !c.closed
 }
 
 func (c *dcConn) wake() {
@@ -419,6 +439,7 @@ func (c *dcConn) TryRead(p []byte) (int, error) {
 	if len(c.buf) > 0 {
 		n := copy(p, c.buf)
 		c.buf = c.buf[n:]
+		c.readRoom.Signal()
 		return n, nil
 	}
 	if c.closed {
@@ -436,6 +457,7 @@ func (c *dcConn) fail(err error) {
 		c.closed = true
 		c.closeErr = err
 		c.wake()
+		c.readRoom.Signal()
 	}
 	c.mu.Unlock()
 }
@@ -446,6 +468,7 @@ func (c *dcConn) Read(p []byte) (int, error) {
 		if len(c.buf) > 0 {
 			n := copy(p, c.buf)
 			c.buf = c.buf[n:]
+			c.readRoom.Signal()
 			c.mu.Unlock()
 			return n, nil
 		}
@@ -501,6 +524,7 @@ func (c *dcConn) Close() error {
 			c.closeErr = net.ErrClosed
 		}
 		c.wake()
+		c.readRoom.Signal()
 	}
 	c.mu.Unlock()
 	// Unconditionally, even when fail() already marked the conn closed: that

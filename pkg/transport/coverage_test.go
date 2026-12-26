@@ -391,6 +391,7 @@ func TestManagedTransportPingPong(t *testing.T) {
 	// handleTransportPing writes a pong back onto the transport.
 	ping := routing.MakeTransportPingPacket(time.Now().UnixNano())
 	mt.handleTransportPing(ping)
+	require.Eventually(t, func() bool { return !mt.pongPending.Load() }, 5*time.Second, time.Millisecond)
 	require.NotEmpty(t, mem.written, "ping should produce a pong write")
 	require.Equal(t, routing.TransportPongPacket, routing.Packet(mem.written).Type())
 

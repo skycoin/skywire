@@ -323,6 +323,7 @@ type webRTCConn struct {
 	openOnce  sync.Once
 	openErr   error
 	closed    bool
+	released  bool
 	closeErr  error
 	rDeadline time.Time
 	wDeadline time.Time
@@ -337,6 +338,8 @@ type webRTCConn struct {
 const (
 	dcHighWater = 1 << 20
 	dcLowWater  = 256 << 10
+	// dcReadHighWater is how much unread data a channel may hold.
+	dcReadHighWater = 16 << 20
 )
 
 // sendQueueFull reports whether the channel's queue is above dcHighWater.
@@ -364,8 +367,13 @@ func newWebRTCConn(dc, pc js.Value, signal io.Closer) *webRTCConn {
 		js.CopyBytesToGo(b, u8)
 		c.mu.Lock()
 		c.buf = append(c.buf, b...)
+		full := len(c.buf) > dcReadHighWater
 		c.wake()
 		c.mu.Unlock()
+		if full {
+			// A callback cannot wait for the reader, as the native build does.
+			c.fail(errors.New("datachannel: received data is not being read"))
+		}
 		return nil
 	})
 	onClose := js.FuncOf(func(js.Value, []js.Value) any {
@@ -507,15 +515,17 @@ func (c *webRTCConn) Write(p []byte) (int, error) {
 
 func (c *webRTCConn) Close() error {
 	c.mu.Lock()
-	if c.closed {
+	// The peer may have ended the channel before, which frees nothing here.
+	if c.released {
 		c.mu.Unlock()
 		return nil
 	}
-	c.closed = true
-	if c.closeErr == nil {
+	c.released = true
+	if !c.closed {
+		c.closed = true
 		c.closeErr = net.ErrClosed
+		c.wake()
 	}
-	c.wake()
 	signal := c.signal
 	c.signal = nil
 	c.mu.Unlock()

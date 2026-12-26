@@ -133,7 +133,9 @@ func (c *resolvedClient) dialVisor(ctx context.Context, rPK cipher.PubKey, dial 
 			}
 			addr := net.JoinHostPort(host, visorData.Port)
 			c.log.Debugf("Trying LAN address: %s", addr)
-			conn, err := dial(ctx, addr)
+			lanCtx, cancel := c.withAttemptTimeout(ctx, lanAttemptTimeout)
+			conn, err := dial(lanCtx, addr)
+			cancel()
 			if err == nil {
 				c.log.Debugf("Successfully connected via LAN address: %s", addr)
 				return conn, nil
@@ -159,7 +161,11 @@ func (c *resolvedClient) dialVisor(ctx context.Context, rPK cipher.PubKey, dial 
 	switch {
 	case addrV6 != "" && addrV4 != "":
 		c.log.Debugf("Happy Eyeballs: dual-stack %s (v6) / %s (v4)", addrV6, addrV4)
-		return happyEyeballsDial(ctx, addrV6, addrV4, dial, c.log)
+		window := v6HeadStart
+		if c.netType == types.SUDPH {
+			window = v6HeadStartSettled
+		}
+		return happyEyeballsDial(ctx, addrV6, addrV4, window, dial, c.log)
 	case addrV6 != "":
 		c.log.Debugf("Dialing v6-only public address: %s", addrV6)
 		return dial(ctx, addrV6)
@@ -177,13 +183,28 @@ func (c *resolvedClient) dialVisor(ctx context.Context, rPK cipher.PubKey, dial 
 // black-holed v6 route still bounds the extra latency to this much.
 const v6HeadStart = time.Second
 
+// For sudph an attempt includes the hole punch and the handshake, so it gets
+// more time. A LAN address answers at once or is not the peer's.
+const (
+	v6HeadStartSettled = 5 * time.Second
+	lanAttemptTimeout  = 3 * time.Second
+)
+
+// withAttemptTimeout bounds one of several attempts of a sudph dial.
+func (c *resolvedClient) withAttemptTimeout(ctx context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
+	if c.netType != types.SUDPH {
+		return ctx, func() {}
+	}
+	return context.WithTimeout(ctx, timeout)
+}
+
 // happyEyeballsDial tries v6 first with a v6HeadStart-bounded sub-ctx,
 // falls back to v4 on any v6 failure. Sequential by design: one
 // socket + one noise handshake in flight at a time. Caller-supplied
 // ctx still bounds the overall dial; the v6 sub-ctx only narrows the
 // v6 attempt's deadline within ctx's window.
-func happyEyeballsDial(ctx context.Context, addrV6, addrV4 string, dial dialFunc, log *logging.Logger) (net.Conn, error) {
-	v6Ctx, cancel := context.WithTimeout(ctx, v6HeadStart)
+func happyEyeballsDial(ctx context.Context, addrV6, addrV4 string, window time.Duration, dial dialFunc, log *logging.Logger) (net.Conn, error) {
+	v6Ctx, cancel := context.WithTimeout(ctx, window)
 	conn, v6Err := dial(v6Ctx, addrV6)
 	cancel()
 	if v6Err == nil {

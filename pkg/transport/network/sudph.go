@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"math/rand/v2"
 	"net"
 	"time"
@@ -27,6 +28,8 @@ const (
 	dialConnPriority   = 2
 	visorsConnPriority = 3
 	dialTimeout        = 30 * time.Second
+	// sameLANCacheTTL is how long a peer's LAN addresses, or their absence, are kept.
+	sameLANCacheTTL = 10 * time.Minute
 )
 
 type sudphClient struct {
@@ -141,6 +144,7 @@ func (c *sudphClient) acceptAddresses(conn net.PacketConn, addrCh <-chan addrres
 	type lanCache struct {
 		addresses []string
 		port      string
+		resolved  time.Time
 	}
 	sameLANCache := make(map[cipher.PubKey]*lanCache)
 
@@ -156,7 +160,7 @@ func (c *sudphClient) acceptAddresses(conn net.PacketConn, addrCh <-chan addrres
 		if localPublicIP != "" && remoteIP == localPublicIP {
 			// Same public IP - check cache first, then resolve if needed
 			cached, ok := sameLANCache[addr.PK]
-			if !ok {
+			if !ok || time.Since(cached.resolved) > sameLANCacheTTL {
 				c.log.Debugf("Remote visor %s shares same public IP, resolving LAN addresses", addr.PK.String())
 				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 				visorData, err := c.ar.Resolve(ctx, string(c.netType), addr.PK)
@@ -175,6 +179,10 @@ func (c *sudphClient) acceptAddresses(conn net.PacketConn, addrCh <-chan addrres
 					cached = &lanCache{} // Empty cache to avoid retrying
 					c.log.WithError(err).Debug("Failed to resolve LAN addresses, falling back to public IP")
 				}
+				cached.resolved = time.Now()
+				maps.DeleteFunc(sameLANCache, func(_ cipher.PubKey, old *lanCache) bool {
+					return time.Since(old.resolved) > sameLANCacheTTL
+				})
 				sameLANCache[addr.PK] = cached
 			}
 
@@ -230,11 +238,22 @@ func (c *sudphClient) Dial(ctx context.Context, rPK cipher.PubKey, rPort uint16)
 		return nil, fmt.Errorf("SUDPH not available (listen failed; check address resolver UDP binding)")
 	}
 	// this will lookup visor address in address resolver and then dial that address
-	conn, err := c.dialVisor(ctx, rPK, c.dialWithTimeout)
+	conn, err := c.dialVisor(ctx, rPK, func(ctx context.Context, addr string) (net.Conn, error) {
+		return c.dialSettled(ctx, addr, rPK, rPort)
+	})
 	if err != nil {
 		return nil, err
 	}
+	return conn.(*transport), nil //nolint:forcetypeassert // dialSettled returns nothing else
+}
 
+// dialSettled dials addr and runs the handshake over it. A UDP dial succeeds
+// without an answer, so only the handshake tells whether addr is any good.
+func (c *sudphClient) dialSettled(ctx context.Context, addr string, rPK cipher.PubKey, rPort uint16) (net.Conn, error) {
+	conn, err := c.dialWithTimeout(ctx, addr)
+	if err != nil {
+		return nil, err
+	}
 	tp, err := c.initTransport(ctx, conn, rPK, rPort)
 	if err != nil {
 		conn.Close() //nolint:errcheck,gosec

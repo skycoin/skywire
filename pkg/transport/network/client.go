@@ -261,7 +261,11 @@ func (c *genericClient) initTransport(ctx context.Context, conn net.Conn, rPK ci
 	remoteAddr := conn.RemoteAddr()
 	c.log.Debugf("Performing handshake with %v", remoteAddr)
 	hs := handshake.InitiatorHandshake(c.lSK, lAddr, rAddr)
-	return c.wrapTransport(conn, hs, true, freePort)
+	timeout := handshake.Timeout
+	if deadline, ok := ctx.Deadline(); ok {
+		timeout = min(timeout, time.Until(deadline))
+	}
+	return c.wrapTransportWithin(timeout, conn, hs, true, freePort)
 }
 
 // acceptTransports continuously accepts incoming transports that come from given listener
@@ -361,7 +365,11 @@ func (c *genericClient) serveConn(conn net.Conn) {
 // wrapTransport performs handshake over provided raw connection and wraps it in
 // network.Transport type using the data obtained from handshake process
 func (c *genericClient) wrapTransport(rawConn net.Conn, hs handshake.Handshake, initiator bool, onClose func()) (*transport, error) {
-	transport, err := doHandshake(rawConn, hs, c.netType, handshake.Timeout, c.log)
+	return c.wrapTransportWithin(handshake.Timeout, rawConn, hs, initiator, onClose)
+}
+
+func (c *genericClient) wrapTransportWithin(timeout time.Duration, rawConn net.Conn, hs handshake.Handshake, initiator bool, onClose func()) (*transport, error) {
+	transport, err := doHandshake(rawConn, hs, c.netType, timeout, c.log)
 	if err != nil {
 		onClose()
 		return nil, err

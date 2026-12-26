@@ -3,6 +3,7 @@
 package network
 
 import (
+	"context"
 	"io"
 	"net"
 	"reflect"
@@ -11,6 +12,11 @@ import (
 
 	kcp "github.com/0magnet/kcp-go/v5"
 	"github.com/AudriusButkevicius/pfilter"
+	mock "github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
+
+	"github.com/skycoin/skywire/pkg/transport/network/addrresolver"
+	"github.com/skycoin/skywire/pkg/transport/network/handshake"
 )
 
 // kcp-go v5.6 panicked building batch IO on a pfilter conn, which has
@@ -110,4 +116,52 @@ func TestSudphDialReleasesFilterConn(t *testing.T) {
 	if n := reflect.ValueOf(filter).Elem().FieldByName("conns").Len(); n != 0 {
 		t.Fatalf("%d conns left in the packet filter", n)
 	}
+}
+
+// TestSudphDialTriesTheNextAddress: a peer whose first address never answers
+// is reached at the next one.
+func TestSudphDialTriesTheNextAddress(t *testing.T) {
+	srv, err := net.ListenPacket("udp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer srv.Close() //nolint:errcheck
+	srvFilter := pfilter.NewPacketFilter(srv)
+	l, err := kcp.ServeConn(nil, 0, 0, pushPacketConn(srvFilter.NewConn(20, nil)))
+	require.NoError(t, err)
+	srvFilter.Start()
+	defer l.Close() //nolint:errcheck
+
+	_, port, err := net.SplitHostPort(srv.LocalAddr().String())
+	require.NoError(t, err)
+	silent, err := net.ListenPacket("udp", net.JoinHostPort("127.0.0.2", port))
+	require.NoError(t, err)
+	defer silent.Close() //nolint:errcheck
+
+	server := newTestSudph(t, &addrresolver.MockAPIClient{})
+	go func() {
+		conn, err := l.AcceptKCP()
+		if err != nil {
+			return
+		}
+		hs := handshake.ResponderHandshake(func(handshake.Frame2) error { return nil })
+		_, _ = server.wrapTransport(conn, hs, false, func() {}) //nolint:errcheck
+	}()
+
+	ar := &addrresolver.MockAPIClient{}
+	ar.On("LocalPublicIP").Return("")
+	ar.On("Resolve", mock.Anything, mock.Anything, mock.Anything).Return(addrresolver.VisorData{
+		RemoteAddr:     srv.LocalAddr().String(),
+		Local:          true,
+		LocalAddresses: addrresolver.LocalAddresses{Port: port, Addresses: []string{"127.0.0.2"}},
+	}, nil)
+	c := newTestSudph(t, ar)
+	c.packetListener, err = net.ListenPacket("udp", "0.0.0.0:0")
+	require.NoError(t, err)
+	defer c.packetListener.Close() //nolint:errcheck
+	c.filter = pfilter.NewPacketFilter(c.packetListener)
+	c.filter.Start()
+
+	tp, err := c.Dial(context.Background(), server.PK(), 1)
+	require.NoError(t, err)
+	require.Equal(t, server.PK(), tp.RemotePK())
+	require.NoError(t, tp.Close())
 }

@@ -62,6 +62,12 @@ func (tm *Manager) EnsureLocalTransport(ctx context.Context, remote cipher.PubKe
 	case err == nil:
 		tm.localMiss.Delete(remote)
 	case ctx.Err() == nil:
+		tm.localMiss.Range(func(peer, until any) bool {
+			if time.Now().After(until.(time.Time)) { //nolint:forcetypeassert
+				tm.localMiss.Delete(peer)
+			}
+			return true
+		})
 		tm.localMiss.Store(remote, time.Now().Add(backoff))
 	}
 	return err

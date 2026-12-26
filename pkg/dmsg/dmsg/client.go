@@ -646,7 +646,7 @@ serve:
 			// server so it can always rendezvous with a peer delegated to one
 			// that has stopped advertising. MinSessions > 0 keeps the
 			// availability-filtered list (only connect where there's room).
-			entries, err = ce.discoverServers(cancellabelCtx, ce.conf.MinSessions == 0)
+			entries, err = ce.discoverServers(cancellabelCtx, ce.MinSessions() == 0)
 			if err != nil {
 				ce.log.WithError(err).Warn("Failed to discover dmsg servers.")
 				if err == context.Canceled || err == context.DeadlineExceeded {
@@ -694,7 +694,7 @@ serve:
 			// entries (the select further down): block until a session drops,
 			// then re-enter and redial. That path is unreachable from here only
 			// because it sits inside the per-entry loop.
-			if ce.conf.MinSessions != 0 && ce.sessionsSatisfied() {
+			if ce.MinSessions() != 0 && ce.sessionsSatisfied() {
 				select {
 				case <-ce.done:
 					return
@@ -812,7 +812,7 @@ serve:
 
 			// If MinSessions is set to 0 then we connect to all available servers.
 			// If MinSessions is not 0 AND we have enough sessions, we wait for error or done signal.
-			if ce.conf.MinSessions != 0 && ce.sessionsSatisfied() {
+			if ce.MinSessions() != 0 && ce.sessionsSatisfied() {
 				select {
 				case <-ce.done:
 					return
@@ -901,7 +901,7 @@ serve:
 				pingLoopOnce.Do(func() { go ce.pingSessionsLoop(cancellabelCtx) })
 				porterReapLoopOnce.Do(func() { go ce.porterReapLoop(cancellabelCtx) })
 				reapLoopOnce.Do(func() { go ce.reapIdleSessionsLoop(cancellabelCtx) })
-				if ce.conf.MinSessions == 0 {
+				if ce.MinSessions() == 0 {
 					reconnectLoopOnce.Do(func() { go ce.reconnectLoop(cancellabelCtx) })
 				}
 			}
@@ -917,7 +917,7 @@ serve:
 		reapLoopOnce.Do(func() { go ce.reapIdleSessionsLoop(cancellabelCtx) })
 		// When MinSessions is 0 (connect to all), start a reconnect loop that
 		// aggressively retries connecting to servers we failed to reach on the first pass.
-		if ce.conf.MinSessions == 0 {
+		if ce.MinSessions() == 0 {
 			reconnectLoopOnce.Do(func() { go ce.reconnectLoop(cancellabelCtx) })
 		}
 

@@ -634,7 +634,7 @@ func (s *Server) maintainPeerConnection(ctx context.Context, peer PeerEntry) {
 			continue
 		}
 		ses.sm.addr = ses.sm.yamux.RemoteAddr()
-		ses.peer = true
+		ses.peer.Store(true)
 		ses.sm.mutx.Unlock()
 
 		s.peerSessionsMx.Lock()
@@ -743,7 +743,7 @@ const sessionFilingWait = 5 * time.Second
 // own key is a client and stops being treated as a peer. Anything else, or no
 // stream within sessionFilingWait, is filed as it always was.
 func (s *Server) fileSession(ctx context.Context, dSes *SessionCommon) {
-	if !dSes.peer || s.isStaticPeer(dSes.RemotePK()) {
+	if !dSes.peer.Load() || s.isStaticPeer(dSes.RemotePK()) {
 		s.setSession(ctx, dSes)
 		return
 	}
@@ -752,7 +752,7 @@ func (s *Server) fileSession(ctx context.Context, dSes *SessionCommon) {
 		case notFiled:
 			return
 		case filedClient:
-			dSes.peer = false
+			dSes.peer.Store(false)
 		}
 		s.setSession(ctx, dSes)
 	}}
@@ -812,7 +812,7 @@ func (s *Server) sendPeerAnnounce(ses *SessionCommon) error {
 // from serveStream when an inbound announcement is accepted.
 func (s *Server) addAcceptedPeerSession(remotePK cipher.PubKey, ses *SessionCommon) {
 	s.peerSessionsMx.Lock()
-	ses.peer = true
+	ses.peer.Store(true)
 	s.peerPKs[remotePK] = struct{}{}
 	s.peerSessions[remotePK] = ses
 	s.peerSessionsMx.Unlock()
@@ -859,7 +859,7 @@ func (s *Server) handleSession(conn net.Conn) {
 
 	// Mark session as peer if remote PK is a known peer server.
 	if s.isPeerPK(dSes.RemotePK()) {
-		dSes.peer = true
+		dSes.peer.Store(true)
 		log.Info("Started peer server session.")
 	} else {
 		log.Debug("Started session.")
@@ -917,7 +917,7 @@ func (s *Server) handleSession(conn net.Conn) {
 	// already replaced us is not evicted. A statically-configured peer's
 	// inbound session is peer too but is NOT in peerSessions (only the
 	// outbound dial is), so the identity check makes this a no-op there.
-	if dSes.peer {
+	if dSes.peer.Load() {
 		s.peerSessionsMx.Lock()
 		if s.peerSessions[dSes.RemotePK()] == dSes.SessionCommon {
 			delete(s.peerSessions, dSes.RemotePK())

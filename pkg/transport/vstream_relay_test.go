@@ -371,3 +371,45 @@ func TestVStreamSynSenderMatchesTransport(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, peer, s.RemotePK())
 }
+
+// TestVStreamRelaySlowDestination: a destination that takes no frames ends
+// every bridged stream to it after one wait, and the inbound side stays usable.
+func TestVStreamRelaySlowDestination(t *testing.T) {
+	tmR := newTestManager(t)
+	apk, ask := cipher.GenerateKeyPair()
+	bpk := mustPK(t)
+	mtRA, _ := servingTransport(t, tmR, apk, types.STCPR)
+	mtRB, _ := servingTransport(t, tmR, bpk, types.SUDPH)
+	muxR := NewVStreamMux(tmR, routing.SkynetForwardPacket, logging.MustGetLogger("relay-test"))
+	muxR.forwardTimeout = 300 * time.Millisecond
+	for id := uint64(1); id <= 5; id++ {
+		muxR.HandlePacket(buildRelaySyn(t, id, apk, ask, bpk, id, false), mtRA)
+	}
+	require.Equal(t, int64(5), muxR.relayCount.Load())
+
+	mtRB.writeSlot() <- struct{}{} // a write to B that does not end
+	defer func() { <-mtRB.writeSlot() }()
+	start := time.Now()
+	for id := uint64(1); id <= 5; id++ {
+		muxR.HandlePacket(buildVStreamPacket(routing.SkynetForwardPacket, id, apk, VStreamFlagData, []byte("x")), mtRA)
+	}
+	require.Less(t, time.Since(start), 2*muxR.forwardTimeout, "the read loop waited once per stream")
+	require.Zero(t, muxR.relayCount.Load())
+	require.False(t, mtRB.Closed(), "a busy transport is not a dead one")
+}
+
+// TestPongDoesNotHoldTheReadLoop: a ping that arrives during a write in
+// progress is answered later, and handling it returns at once.
+func TestPongDoesNotHoldTheReadLoop(t *testing.T) {
+	mem := newMemTransport()
+	mt := NewManagedTransportForTest(mem)
+	mt.writeSlot() <- struct{}{}
+	start := time.Now()
+	for range 3 {
+		mt.handleTransportPing(routing.MakeTransportPingPacket(time.Now().UnixNano()))
+	}
+	require.Less(t, time.Since(start), time.Second)
+	<-mt.writeSlot()
+	require.Eventually(t, func() bool { return !mt.pongPending.Load() }, 5*time.Second, time.Millisecond)
+	require.Equal(t, routing.TransportPongPacket, routing.Packet(mem.written).Type())
+}

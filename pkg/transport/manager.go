@@ -1615,6 +1615,10 @@ func (tm *Manager) saveTransportInternal(ctx context.Context, remote cipher.PubK
 	if !lead {
 		select {
 		case <-f.done:
+			if shared := errors.Is(f.err, context.DeadlineExceeded) || errors.Is(f.err, context.Canceled); shared && ctx.Err() == nil {
+				// The caller that dialed ran out of time. This one has some left.
+				return tm.saveTransportInternal(ctx, remote, netType, label, opts)
+			}
 			return f.mTp, f.err
 		case <-ctx.Done():
 			return nil, ctx.Err()

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/skycoin/skywire/pkg/cipher"
+	"github.com/skycoin/skywire/pkg/logging"
 )
 
 // Limits bounds a host's store. A zero field takes its default.
@@ -164,27 +165,27 @@ func (s *store) deposit(from, to cipher.PubKey, port uint16, ref string, payload
 	return id, nil
 }
 
-// fetch returns the oldest messages for `to` on ports, up to the batch
-// limits, and whether more wait. Nothing is removed until ack.
-func (s *store) fetch(to cipher.PubKey, ports []uint16) ([]Message, bool, error) {
+// fetch returns the oldest messages for `to` on ports with an id above after,
+// within the batch limits, and whether more wait. ack removes them.
+func (s *store) fetch(to cipher.PubKey, ports []uint16, after string) (msgs []Message, more bool) {
 	s.mu.Lock()
-	msgs := make([]*stored, 0, len(s.byRcpt[to]))
+	waiting := make([]*stored, 0, len(s.byRcpt[to]))
 	for _, m := range s.byRcpt[to] {
-		if slices.Contains(ports, m.Port) {
-			msgs = append(msgs, m)
+		if m.ID > after && slices.Contains(ports, m.Port) {
+			waiting = append(waiting, m)
 		}
 	}
 	s.mu.Unlock()
-	slices.SortFunc(msgs, func(a, b *stored) int {
+	slices.SortFunc(waiting, func(a, b *stored) int {
 		return cmp.Compare(a.ID, b.ID)
 	})
 	var (
 		out   []Message
 		bytes int
 	)
-	for _, m := range msgs {
+	for _, m := range waiting {
 		if len(out) == fetchBatchCount || len(out) > 0 && bytes+m.Size > fetchBatchBytes {
-			return out, true, nil
+			return out, true
 		}
 		payload := m.payload
 		if s.dir != "" {
@@ -194,14 +195,16 @@ func (s *store) fetch(to cipher.PubKey, ports []uint16) ([]Message, bool, error)
 				if errors.Is(err, os.ErrNotExist) {
 					continue
 				}
-				return out, false, fmt.Errorf("%w: %v", ErrInternal, err)
+				// One bad file must not keep the others from the recipient.
+				logging.MustGetLogger("dmsg-async").WithError(err).WithField("id", m.ID).Warn("Skipping a message that cannot be read")
+				continue
 			}
 			payload = sm.payload
 		}
 		out = append(out, Message{Header: m.Header, Payload: payload})
 		bytes += m.Size
 	}
-	return out, false, nil
+	return out, false
 }
 
 // ack deletes the messages for `to` that ids name. An id that is not `to`'s

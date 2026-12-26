@@ -279,7 +279,7 @@ func (ss *ServerSession) serveStream(log logging.FieldLogger, yStr io.ReadWriteC
 	if ss.entity.acceptPeerAnnouncements {
 		if ann, aErr := obj.ObtainPeerAnnounce(); aErr == nil && ann.Verify(ss.rPK) == nil {
 			ss.settleFiling(notFiled)
-			accepted := ss.peer || ss.entity.peerAnnounceAllowed(ss.rPK)
+			accepted := ss.peer.Load() || ss.entity.peerAnnounceAllowed(ss.rPK)
 			if accepted {
 				ss.entity.promoteToPeer(ss.rPK, ss.SessionCommon)
 			}
@@ -336,7 +336,7 @@ func (ss *ServerSession) serveStream(log logging.FieldLogger, yStr io.ReadWriteC
 	} else {
 		ss.settleFiling(filedClient)
 	}
-	if relayed && !ss.peer && !ss.entity.acceptRelayedRequests {
+	if relayed && !ss.peer.Load() && !ss.entity.acceptRelayedRequests {
 		ss.m.RecordStream(metrics.DeltaFailed) // record failed stream
 		return ErrReqInvalidSrcPK
 	}
@@ -410,7 +410,7 @@ func (ss *ServerSession) serveStream(log logging.FieldLogger, yStr io.ReadWriteC
 		// Destination not connected locally. If this request came from a
 		// client (not a peer), try forwarding through peer servers (1-hop).
 		// If this request already came from a peer, do NOT forward further.
-		if ss.peer {
+		if ss.peer.Load() {
 			ss.m.RecordStream(metrics.DeltaFailed)
 			return ErrReqNoNextSession
 		}
@@ -435,7 +435,7 @@ func (ss *ServerSession) bridge(log logging.FieldLogger, yStr io.ReadWriteCloser
 	// this server carrying traffic for someone that is not its own client.
 	// Bound the concurrent count so an always-open relay can't be amplified. A
 	// plain local client↔client bridge is normal operation and is never gated.
-	if !ss.relayLocal && (ss.peer || dst.peer || ss.relayInbound || req.SrcAddr.PK != ss.rPK) {
+	if !ss.relayLocal && (ss.peer.Load() || dst.peer.Load() || ss.relayInbound || req.SrcAddr.PK != ss.rPK) {
 		if !ss.entity.tryAcquireRelaySlot(ss.rPK) {
 			ss.m.RecordStream(metrics.DeltaFailed)
 			ss.entity.relayRefused.Add(1)

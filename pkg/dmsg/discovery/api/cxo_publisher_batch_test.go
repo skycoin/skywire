@@ -6,10 +6,10 @@ package api
 
 import (
 	"testing"
+	"time"
 
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/cxo/cxoutils"
-	"github.com/skycoin/skywire/pkg/dmsg/disc"
 )
 
 // newTestPub builds a publisher with only the in-memory state map wired,
@@ -17,26 +17,10 @@ import (
 // treestore.Publisher (pub stays nil; these helpers never touch it).
 func newTestPub() *ClientsByServerCXOPublisher {
 	return &ClientsByServerCXOPublisher{
-		state:        make(map[cipher.PubKey]map[cipher.PubKey][]byte),
+		state:        make(map[cipher.PubKey]map[cipher.PubKey]time.Time),
 		pendingDirty: make(map[cipher.PubKey]struct{}),
 		present:      make(map[cipher.PubKey]bool),
 	}
-}
-
-func mustEntry(t *testing.T, clientPK cipher.PubKey, servers []cipher.PubKey) []byte {
-	t.Helper()
-	e := &disc.Entry{
-		Version:    "0.0.1",
-		Static:     clientPK,
-		Client:     &disc.Client{DelegatedServers: servers},
-		ClientType: "visor",
-		Signature:  "sig",
-	}
-	b, err := json.Marshal(e)
-	if err != nil {
-		t.Fatalf("marshal entry: %v", err)
-	}
-	return b
 }
 
 // TestBatchLeafCountIsPerServer feeds a large client population across a
@@ -57,9 +41,8 @@ func TestBatchLeafCountIsPerServer(t *testing.T) {
 		clientPK, _ := cipher.GenerateKeyPair()
 		// Each client is delegated to 3 servers → 3 pairs.
 		deleg := []cipher.PubKey{servers[i%nServers], servers[(i+1)%nServers], servers[(i+3)%nServers]}
-		body := mustEntry(t, clientPK, deleg)
 		for _, srv := range deleg {
-			p.stateSet(srv, clientPK, body)
+			p.stateSet(srv, clientPK)
 			pairs++
 		}
 	}
@@ -88,7 +71,7 @@ func TestBatchDelEmptiesServer(t *testing.T) {
 	p := newTestPub()
 	srv, _ := cipher.GenerateKeyPair()
 	clientPK, _ := cipher.GenerateKeyPair()
-	p.stateSet(srv, clientPK, mustEntry(t, clientPK, []cipher.PubKey{srv}))
+	p.stateSet(srv, clientPK)
 	if len(p.state[srv]) != 1 {
 		t.Fatalf("setup: want 1 client, got %d", len(p.state[srv]))
 	}
@@ -124,5 +107,29 @@ func TestMarkDirtyCoalesces(t *testing.T) {
 		if _, ok := p.pendingDirty[s]; !ok {
 			t.Fatalf("server %x missing from pendingDirty", s[0])
 		}
+	}
+}
+
+// TestReconcile: a client the store lost leaves the feed, one it holds comes
+// in, and one that was set after the store was read stays.
+func TestReconcile(t *testing.T) {
+	p := newTestPub()
+	srv, _ := cipher.GenerateKeyPair()
+	expired, _ := cipher.GenerateKeyPair()
+	held, _ := cipher.GenerateKeyPair()
+	fresh, _ := cipher.GenerateKeyPair()
+	p.stateSet(srv, expired)
+	readAt := time.Now().Add(time.Millisecond)
+	p.stateSet(srv, fresh)
+	p.state[srv][fresh] = readAt.Add(time.Millisecond)
+
+	p.reconcile(map[cipher.PubKey]map[cipher.PubKey]struct{}{srv: {held: {}}}, readAt)
+	for client, want := range map[cipher.PubKey]bool{expired: false, held: true, fresh: true} {
+		if _, ok := p.state[srv][client]; ok != want {
+			t.Errorf("client %s in the feed: %v, want %v", client.Hex(), ok, want)
+		}
+	}
+	if len(p.pendingDirty) != 1 {
+		t.Errorf("%d servers marked, want 1", len(p.pendingDirty))
 	}
 }

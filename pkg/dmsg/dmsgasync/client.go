@@ -138,13 +138,15 @@ type Handler func(Message) error
 // to handle and acks the ones it took. It repeats while the host has more and
 // reports how many were handled.
 func Fetch(ctx context.Context, dial Dialer, host cipher.PubKey, ports []uint16, handle Handler) (int, error) {
-	total := 0
+	total, after := 0, ""
 	for {
-		n, more, err := fetchBatch(ctx, dial, host, ports, handle)
+		n, last, more, err := fetchBatch(ctx, dial, host, ports, after, handle)
 		total += n
-		if err != nil || !more || n == 0 {
+		// A host of an older version ignores after and sends the same batch again.
+		if err != nil || !more || last <= after {
 			return total, err
 		}
+		after = last
 	}
 }
 
@@ -152,7 +154,11 @@ func Fetch(ctx context.Context, dial Dialer, host cipher.PubKey, ports []uint16,
 // oldest first, without removing it, and whether more wait. Ack removes what
 // the caller took.
 func List(ctx context.Context, dial Dialer, host cipher.PubKey, ports []uint16) ([]Message, bool, error) {
-	conn, rep, err := do(ctx, dial, host, request{Op: OpFetch, Ports: ports})
+	return listAfter(ctx, dial, host, ports, "")
+}
+
+func listAfter(ctx context.Context, dial Dialer, host cipher.PubKey, ports []uint16, after string) ([]Message, bool, error) {
+	conn, rep, err := do(ctx, dial, host, request{Op: OpFetch, Ports: ports, After: after})
 	if err != nil {
 		return nil, false, err
 	}
@@ -184,22 +190,26 @@ func Ack(ctx context.Context, dial Dialer, host cipher.PubKey, ids []string) (in
 	return rep.Deleted, err
 }
 
-func fetchBatch(ctx context.Context, dial Dialer, host cipher.PubKey, ports []uint16, handle Handler) (int, bool, error) {
-	msgs, more, err := List(ctx, dial, host, ports)
+func fetchBatch(ctx context.Context, dial Dialer, host cipher.PubKey, ports []uint16, after string, handle Handler) (handled int, last string, more bool, err error) {
+	msgs, more, err := listAfter(ctx, dial, host, ports, after)
 	if err != nil {
-		return 0, false, err
+		return 0, "", false, err
 	}
 	var acks []string
 	for _, m := range msgs {
+		if m.ID <= after {
+			continue
+		}
+		last = m.ID
 		if handle(m) == nil {
 			acks = append(acks, m.ID)
 		}
 	}
 	if len(acks) == 0 {
-		return 0, more, nil
+		return 0, last, more, nil
 	}
 	if _, err := Ack(ctx, dial, host, acks); err != nil {
-		return len(acks), false, err
+		return len(acks), last, false, err
 	}
-	return len(acks), more, nil
+	return len(acks), last, more, nil
 }
