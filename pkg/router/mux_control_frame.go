@@ -62,6 +62,10 @@ const muxCtrlSeqBase uint32 = 0xFF000000
 // instruction, and the initiator's ack timeout is the recovery.
 var errCtrlFrameIntegrity = errors.New("leg control frame failed its integrity check")
 
+// errDataSeqSpent tells the application to open a new stream. The peer would take
+// any further frame for a control frame.
+var errDataSeqSpent = errors.New("this route group has used up its sequence numbers")
+
 // isMuxCtrlSeq reports whether a mux sequence number belongs to the reserved
 // control band.
 func isMuxCtrlSeq(seq uint32) bool { return seq >= muxCtrlSeqBase }

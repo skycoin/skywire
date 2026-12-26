@@ -529,6 +529,12 @@ func (c *shapeConverge) blocked(from Shape, why string) {
 			return
 		}
 	}
+	shapeBlockedSaid.Range(func(other, at any) bool {
+		if at, ok := at.(time.Time); ok && c.now.Sub(at) >= shapeBlockedEvery {
+			shapeBlockedSaid.Delete(other)
+		}
+		return true
+	})
 	shapeBlockedSaid.Store(key, c.now)
 	g.logger.Debugf("Shape %s -> %s deferred; %s", from, c.target, why)
 }

@@ -175,7 +175,7 @@ func (r *router) raceCandidateSetup(
 			// Reservation succeeded. Prioritize the setup node that worked for
 			// the next dial (same as the sequential path).
 			if !out.node.Null() {
-				r.conf.SetupNodes = ReorderSetupNodes(r.conf.SetupNodes, out.node)
+				r.setupNodePromote(out.node)
 			}
 			// Serial handshake stage (shared descriptor forbids concurrency).
 			nrg, herr := handshake(ctx, candidates[out.idx], out.rules)
