@@ -121,7 +121,7 @@ func TestSudphClient_ListenEndsWithTheClient(t *testing.T) {
 	_, err := c.listen()
 	require.ErrorIs(t, err, net.ErrClosed)
 	ar.AssertNumberOfCalls(t, "BindSUDPH", 1)
-	_, err = c.packetListener.WriteTo([]byte{0}, c.packetListener.LocalAddr())
+	_, _, err = c.packetListener.ReadFrom(make([]byte, 1))
 	require.ErrorIs(t, err, net.ErrClosed, "the UDP socket must be released")
 }
 
