@@ -6,6 +6,26 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
+## 1.3.143
+
+**Important security fixes. Please update now.** Details follow in a later release.
+1.3.142 had no packages, so an update from 1.3.141 brings the changes of both.
+
+Operators: a skychat password file that is damaged now refuses requests until the
+password is set again. Before, it was ignored.
+
+### Fixed
+
+- Skychat pairing: pairing again with a removed contact works, and both sides can read each other. (#6844)
+- Skychat groups: a message that arrives before its key is shown when the key comes. (#6844)
+- Skychat groups: a post that could not be published is reported as failed. (#6844)
+- Skychat: a received file no longer replaces another one of the same name. (#6844)
+- Skychat: deleting chats frees space in a full history, and the app stops while a chat page is open. (#6844)
+- Proxy: the HTTP proxy of skysocks-client (`--http`) sends HTTPS connections through the proxy too. (#6842)
+- VPN: every client gets its own subnet. (#6842)
+- VPN: the client no longer hangs after a failed system call, and cleans up before it ends. (#6842)
+- Routing: a tunnel works when its first data overtakes the handshake, and both ends follow a late answer. (#6839)
+
 ## 1.3.142
 
 ### Fixed
