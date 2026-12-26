@@ -13,23 +13,23 @@ firewall rule — and some or all direct transports silently fail.
 
 ## The four factors
 
-1. **`is_public: true`** — opt in to being advertised as a public visor. Set it
-   in the config (`"is_public": true`) or toggle **Public** in the hypervisor UI.
-   The visor then registers with service discovery and, once it receives an
-   inbound STCPR connection, is marked validated. If it receives **no** external
-   STCPR within `PublicVisorRegistrationTimeout` (**10 minutes**) it is
-   deregistered — i.e. "public" is only honoured once reachability is proven.
+1. **The visor is public.** Set this in skywire.conf, together with the port
+   from the next step, and run `skywire autoconfig`:
 
-2. **A stable `transport_port`** — set it so every transport type shares one
-   known port instead of random per-type ports you can't forward:
-
-   ```bash
-   skywire cli config gen --transport-port 7773 [other flags]
+   ```
+   VISORISPUBLIC=true
+   TRANSPORTPORT=7773
    ```
 
-   With `transport_port` set, `stcpr`+`swsr` (WS) share that **TCP** port and
-   `squicr`+`sudph`+`swtr` (WT) share that **UDP** port (see the table below).
-   Left at `0`, each type binds a *random* port that no router rule can target.
+   `skywire cli tp public true` or the **Public** switch in the hypervisor UI do the
+   same, and apply after a restart. The visor then registers with service
+   discovery. Another visor has to reach it over STCPR within **10 minutes**.
+   If none does, the visor takes itself off the list.
+
+2. **A stable `transport_port`.** All transport types then share one known port.
+   With `0` each type binds a *random* port that no router rule can target.
+   `stcpr` and `swsr` (WS) share the **TCP** port. `squicr`, `sudph` and `swtr`
+   (WT) share the **UDP** port (see the table below).
 
 3. **Router port-forward — TCP *and* UDP** — forward `transport_port` to the
    visor's LAN IP for **both** protocols. On most consumer routers this is a
@@ -89,10 +89,11 @@ skywire cli tp add -t swtr   <this-visor-pk>
 skywire cli tp rm <transport-id>   # clean up afterwards
 ```
 
-Also confirm from the visor's own side:
+Also confirm:
 
-- Its log shows `Public visor validated: received external STCPR connection`.
-- `skywire cli visor hv ls` lists it (from a connected hypervisor).
+- The visor's log shows `Public visor validated: received external STCPR connection`.
+- `skywire cli tp v -k <this-visor-pk>` finds it in the list of public visors.
+  This works from any visor.
 
 ## Troubleshooting
 
@@ -103,8 +104,8 @@ Also confirm from the visor's own side:
   cause of "my visor won't accept WebTransport / browser connections".
 - **All types fail** — the port isn't forwarded at all, the forward points at the
   wrong LAN IP, or the visor isn't listening on `transport_port` (check
-  `ss -ltn`/`ss -lun` for the port). Confirm `transport_port` is set and the visor
-  restarted after the change.
+  `ss -ltn`/`ss -lun` for the port). A changed `transport_port` applies after a
+  restart.
 - **Visor drops out of service discovery after ~10 minutes** — it never received
   an external STCPR, so its public status was never validated. That's the same
   reachability problem as above, seen from the discovery side.

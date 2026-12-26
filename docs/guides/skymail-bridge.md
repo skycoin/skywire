@@ -18,12 +18,15 @@ skywire cli mail read <id>
 skywire cli mail send bob@<base32-pk>.skynet -s hello -m "hi"
 skywire cli mail send bob@<base32-pk>.skynet -s file --attach ./notes.pdf
 skywire cli mail attachment <id> 0      # save attachment 0
-skywire cli mail whitelist add <pk>     # empty whitelist = accept anyone
+skywire cli mail whitelist              # who may send, then add, rm or clear
 skywire cli mail settings max_total_size=128MiB max_age=30d
 skywire cli mail settings enable=false  # stop receiving
 skywire cli mail outbox                 # mail waiting for an offline visor
 skywire cli mail retry                  # try the Outbox now
 ```
+
+An empty whitelist accepts mail from every PK. Give `add <pk>`, `rm <pk>` or
+`clear` after `mail whitelist` to change it.
 
 Because it is open to every PK by default, the mailbox keeps little: a
 message with over 10 MiB of files is refused (the limit counts the files,
@@ -129,8 +132,9 @@ recipients through the bridge:
 # 1. Start the in-process bridge (listens on 127.0.0.1:1025 by default)
 skywire cli mail up
 
-# 2. Persist across visor restarts by adding to your skywire config:
-#    "skymail_bridge": { "enable": true, "addr": "127.0.0.1:1025", "mode": "b" }
+# 2. Keep it across visor restarts: set this in skywire.conf,
+#    then run `skywire autoconfig`
+#    SKYMAILBRIDGE=true
 
 # 3. Tell Postfix where to send .skynet / .dmsg envelopes:
 cat <<EOF | sudo tee -a /etc/postfix/transport
@@ -175,8 +179,7 @@ sudo tee /etc/postfix/sender_access_skynet >/dev/null <<'EOF'
 /\.skynet$/  OK
 /\.dmsg$/    OK
 EOF
-sudo postconf -e \
-  'smtpd_sender_restrictions = reject_non_fqdn_sender, check_sender_access regexp:/etc/postfix/sender_access_skynet, reject_unknown_sender_domain'
+sudo postconf -e 'smtpd_sender_restrictions = reject_non_fqdn_sender, check_sender_access regexp:/etc/postfix/sender_access_skynet, reject_unknown_sender_domain'
 sudo systemctl reload postfix
 ```
 
@@ -229,34 +232,27 @@ for the bridge:
   -o smtpd_sender_restrictions=reject_non_fqdn_sender,check_sender_access regexp:/etc/postfix/sender_access_skynet,reject_unknown_sender_domain
 ```
 
-Then point the bridge at this listener instead of the global
-`:25`:
-
-```sh
-skywire cli serve add 25 --to 127.0.0.1:25 --label skymail-bridge
-# (still points at localhost:25; the listener above replaces the
-#  default :25 with a relaxed-TLS variant)
-```
+The visor of the receiver already forwards to `127.0.0.1:25`, which this
+listener now answers.
 
 ## Smoke test
 
 From the sender host, send a message to yourself on the receiver:
 
 ```sh
-echo "hello over skywire" | mail -s "skymail smoke test" \
-  d0mo@magnetosphere.net.<receiver-base32-pk>.skynet
+echo "hello over skywire" | mail -s "skymail smoke test" user@example.com.<receiver-base32-pk>.skynet
 ```
 
 Watch the receiver's `journalctl -u postfix -f`. You should see:
 
 ```
 postfix/relay/smtp[...]: ...
-  to=<d0mo@magnetosphere.net.<receiver-base32-pk>.skynet>,
+  to=<user@example.com.<receiver-base32-pk>.skynet>,
   relay=127.0.0.1[127.0.0.1]:1025,
   status=sent (250 2.0.0 Ok: queued via skymail-bridge)
 
 postfix/local[...]: ...
-  to=<d0mo@magnetosphere.net>,
+  to=<user@example.com>,
   relay=local,
   status=sent (delivered to maildir)
 ```
@@ -264,9 +260,8 @@ postfix/local[...]: ...
 The first log line is Postfix handing the envelope to the bridge
 on `127.0.0.1:1025`. The second is the receiver Postfix delivering
 the stripped-form recipient to local Maildir via `virtual_alias`.
-Cross-host pipeline runs the same way; the only difference is
-that the bridge dials a remote visor PK over skywire instead of
-looping back through the same node.
+Mail to another host takes the same way. The bridge then dials the visor of
+that host over skywire.
 
 If the message stays in `mailq` with a `-` prefix, check both
 overrides above — sender-side regexp whitelist and receiver-side
@@ -291,13 +286,12 @@ Two operator modes:
 
 Set the mode in the visor config:
 
-```jsonc
-"skymail_bridge": {
-  "enable": true,
-  "addr": "127.0.0.1:1025",
-  "mode": "b"  // or "a"
-}
 ```
+skywire cli config set skymail_bridge.mode=a --restart
+```
+
+With `SKYMAILBRIDGE=true` in skywire.conf, `skywire autoconfig` sets the mode
+back to `b`. Set mode A again after it.
 
 ## Where the code lives
 

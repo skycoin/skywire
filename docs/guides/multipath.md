@@ -30,18 +30,19 @@ skywire cli skynet start --pk <srv-pk> -r 8080 -l 9090 --routes 4
 The knob is spelled differently per command, and there is no single alias
 that works everywhere:
 
-- `proxy start` takes `--tunnels N` — N independent tunnels (route group +
+- `proxy start` takes `--tunnels N`: N independent tunnels (route group +
   noise + yamux each), auto-steered onto different first-hop transports so
-  their throughputs sum.
-- `skynet start` takes `--routes N` — N parallel routes in one group.
+  their throughputs sum. The default is 2.
+- `skynet start` takes `--routes N`: N parallel routes in one group.
 - `vpn start` takes neither. Start it, then shape its legs with
-  `skywire cli proxy mux set` / `mux auto`, which drive a vpn-client
-  session as well as a skysocks one.
+  `skywire cli proxy mux set` / `mux auto` and `-n vpn-client`.
 
-`--min-hops N` forces every leg through at least N intermediaries. It is
-accepted by `proxy start` and `skynet start`; `vpn start` takes it no more
-than it takes a leg count. There is no visor-global default for either — both
-are per app, per start.
+`--min-hops N` makes every leg at least N hops long. N hops pass N-1 visors in
+between, so `--min-hops 2` rules out a direct route. `proxy start` and
+`skynet start` accept it. `vpn start` does not, but `skywire cli visor app
+start vpn-client --min-hops 2` does. The minimum for every route of the visor
+is `MINHOPS` in skywire.conf, or `skywire cli config set routing.min_hops=<n>` on a running
+visor. A larger value given to an app wins.
 
 ## Observing a live route group
 
@@ -57,7 +58,7 @@ skywire cli proxy mux info --ndjson run.ndjson --duration 60s
 Each sample carries, per leg: route index, intermediate key, transport
 kind, instantaneous send/receive rate, RTT, retransmit count, and gate
 state (`active`/`standby`) — plus lifecycle events
-(`established`/`promoted`/`demoted`/`dropped`) on the same clock. The
+(`established`/`promoted`/`demoted`/`failed`/`dropped`) on the same clock. The
 NDJSON stream is the raw material for any throughput or stability
 analysis.
 
@@ -72,8 +73,15 @@ skywire cli proxy mux auto fastest        # built-in latency control loop
 ```
 
 `mux set` reconciles the running group to a target leg set (add-only
-unless `--prune`). These mutate a live session — expect a brief
+unless `--prune`). These mutate a live session, so expect a brief
 perturbation.
+
+A proxy started with several tunnels has one route group per tunnel. Then
+`set`, `add`, `rm` and `auto` need `--rg <port>` to say which one. `mux info`
+prints the port.
+
+`mux auto` takes `fastest`, `balanced` or `resilient`. It decides once and
+exits. With `--watch` it keeps adjusting.
 
 ## Controlled bandwidth measurement: `mux-bw`
 
@@ -109,8 +117,9 @@ skywire cli proxy start --pk <server-pk> --routing-policy preset:rotating-bw
 # at runtime, no restart
 skywire cli visor app arg routing-policy skysocks-client preset:latency-adaptive
 
-# in the config, for every dial
-#   "routing": { "policy_per_dial": "preset:adaptive" }
+# for every dial of the visor: set POLICYPERDIAL='preset:adaptive' in
+# skywire.conf and run skywire autoconfig, or on a running visor
+skywire cli config set routing.policy_per_dial=preset:adaptive
 ```
 
 Custom policies load from a file: `--routing-policy @my-policy.star`

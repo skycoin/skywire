@@ -63,8 +63,9 @@ The resolving proxy also answers a few names that are not keys:
 | `rewards.dmsg` | the reward system |
 | `rsn.dmsg`, `dmsg0.dmsg`, … | route setup nodes and dmsg servers |
 
-Short names exist only inside the proxy. SkyDNS and other visors do not know
-them. [resolving-proxy.md](resolving-proxy.md#service-aliases-configured-deployment-services)
+Short names exist only inside the proxy. Other visors do not know them, and
+SkyDNS knows only `home`.
+[resolving-proxy.md](resolving-proxy.md#service-aliases-configured-deployment-services)
 has the full list.
 
 ## Contact names
@@ -109,7 +110,7 @@ label is a site name.
 |---|:-:|:-:|:-:|:-:|
 | [resolving proxy](resolving-proxy.md), `127.0.0.1:4445` | ✓ | ✓ | ✓ | ✓ |
 | skysocks-client, `127.0.0.1:1080` | ✓ | ✓ | ✓ | ✓ |
-| [SkyDNS](resolving-proxy.md#skydns-no-proxy-at-all), no proxy | ✗ | ✓ | ✗ | ✓ |
+| [SkyDNS](resolving-proxy.md#skydns-no-proxy-at-all), no proxy | ✗ | ✓ | only `home` | ✓ |
 | the desk browser and [desk links](browser-visor.md#links-that-open-something) | ✓ | ✓ | ✓ | ✓ |
 | HTTPS in a browser, with the [local CA](resolving-proxy.md#https) | ✗ | ✓ | ✓ | ✓ |
 

@@ -1,11 +1,24 @@
-# Testing
+# Testing a change
 
-Before pushing commits to a pull request, it's customary in case of
-edits to any of the golang source code to run the following:
+Before you push a change to Go code, run:
 
 ```
 make format check
 ```
 
-`make check` will run `make test` as well. To explicitly run tests, use
-`make test`.
+`make check` runs the linters, the naming and comment checks, a smoke test of
+the config generation and the help menus, and the tests. Two runs at the same
+time wait for each other. The linters and `goimports` come from
+`make install-linters`.
+
+To run only the tests:
+
+```
+make test
+```
+
+To test one package:
+
+```
+go test ./pkg/router/...
+```

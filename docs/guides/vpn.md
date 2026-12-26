@@ -46,6 +46,13 @@ Stop the VPN:
 skywire cli vpn stop
 ```
 
-_Note: killswitch may be configured for the VPN — see
-`skywire cli config gen --all` help menu or the configuration
-documentation._
+The killswitch blocks other traffic when the VPN connection drops. Set
+`VPNKS=true` in skywire.conf and run `skywire autoconfig`, or on a running
+visor:
+
+```
+skywire cli visor app arg killswitch vpn-client true
+```
+
+[client.md](../vpn/client.md) covers the client in full, and
+[the server page](../vpn/README.md) covers running a server.

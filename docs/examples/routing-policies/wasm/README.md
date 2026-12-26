@@ -36,6 +36,7 @@ alloc(size: i32) -> ptr: i32       // host-driven malloc; freed by guest GC or m
 free(ptr: i32, size: i32)          // no-op safe under host-driven GC
 decide_route(in_ptr: i32, in_len: i32) -> packed: i64
 on_leg_change(in_ptr: i32, in_len: i32) -> packed: i64   // optional
+on_tick(in_ptr: i32, in_len: i32) -> packed: i64         // optional
 ```
 
 The packed return is `(offset | length << 32)`. The host writes the
@@ -59,21 +60,20 @@ skywire.log_warn(msg_ptr, msg_len)
 These mirror the Starlark `geo.*`, `transports.*`, `peers.*` stdlib
 1:1 — porting a `.star` policy to Go-WASM is mostly the JSON wiring.
 
-## Building an example (TinyGo / Go)
+## Building an example (TinyGo)
 
 ```bash
 cd docs/examples/routing-policies/wasm/app-mux
 tinygo build -target=wasi -no-debug -opt=2 -o app-mux.wasm .
 ```
 
-Required: TinyGo 0.32+ (uses the `wasi` target). Standard `go build
--target=wasi` does not produce a WASI module — Go's normal WASM output
-is `js/wasm`, which can't be loaded by wazero.
+This needs TinyGo 0.41 or later. The `js/wasm` output of standard Go cannot be
+loaded here.
 
 Install:
 
 ```bash
-sudo install -m 0644 app-mux.wasm /etc/skywire/policies/
+sudo install -D -m 0644 app-mux.wasm /etc/skywire/policies/app-mux.wasm
 ```
 
 Point the visor at it the same way as a skylark policy. The backend is picked
@@ -101,8 +101,7 @@ Per-app overrides accept WASM too:
 Or supply at app-start time via CLI:
 
 ```bash
-skywire cli visor app start vpn-client \
-    --routing-policy @/etc/skywire/policies/vpn.wasm
+skywire cli visor app start vpn-client --routing-policy @/etc/skywire/policies/vpn.wasm
 ```
 
 ## Hot reload

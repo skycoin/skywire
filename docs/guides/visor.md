@@ -15,85 +15,61 @@ If the default `skywire-config.json` exists in the current dir, this can be shor
 skywire visor
 ```
 
-When running VPN applications, ensure proper permissions are configured:
-```bash
-# With setcap configured (recommended):
-skywire visor
-
-# Or with sudo if setcap is not configured:
-sudo skywire visor
+When running VPN applications, make sure the permissions are configured:
+```
+skywire visor        # with the capability set (recommended)
+sudo skywire visor   # without it
 ```
 
 `skywire visor` can be run on Windows. The setup requires additional
 setup steps specified in the [Windows setup docs](https://github.com/skycoin/skywire/wiki/Windows-Setup)
 if not using the windows .msi installer.
 
-## Process control
+## Keep it running
 
-In the instance that the visor shuts down or stops, it is desirable to restart it automatically. This may be accomplished in a few different ways.
-
-The visor may be run as a systemd service - on linux. The `skywire.service` does just that, and is provided by the linux packages. `skywire.service` is configured to run as root.
-
-The visor may be run directly in a (bash / zsh / git-bash) terminal using a `while` loop with a short timeout between restarts. If one is using the default config path for package-based installation (i.e. starting the visor with the `-p` flag) it will be required to run the visor as root. If not, omit the `-p` flag and skip becoming root.
-
-On windows it may be required to start the git-bash terminal as admin or superuser to obtain elevated privileges.
-
-To become root on linux:
+The Linux packages install a systemd service that starts the visor at boot and
+restarts it when it stops. Its settings are in `/etc/skywire.conf`. After a
+change there, run:
 
 ```
-su - root
+sudo skywire autoconfig
 ```
 
-Start the Visor in a `while` loop
+This generates the config again and restarts the service. [install.md](install.md)
+covers the packages, and [configuration.md](configuration.md) the settings.
+
+Without systemd, a loop in a terminal does the same. Start the visor in the
+folder that has its config:
 
 ```
-while true ; do skywire visor -pl debug ; sleep 5 ; done
-```
-or
-```
-while true ; do go run github.com/skycoin/skywire@develop visor -pl debug ; sleep 5 ; done
+while true ; do skywire visor ; sleep 5 ; done
 ```
 
-A few observations when running the visor in the latter way:
-
-* the config is not updated when the binary is updated
-* the binary executed by the visor to start the apps is not the same one as is being `go run`
-
-To address these two things, it's recommended to first create the human-editable skywire.conf file. This may be done with any path, but for this example, the default path referenced by the autoconfig script included with the linux packages is used.
+To follow the development branch, build and generate the config before each
+start. First write a settings file and edit it:
 
 ```
-go run github.com/skycoin/skywire@develop cli config gen -q | sudo tee /etc/skywire.conf
+skywire cli config gen -q > skywire.conf
 ```
 
-Now, edit `/etc/skywire.conf` as desired.
-Remember to uncomment:
-* `PKGENV=true`
-
-Save the file. Now `config gen` can be added to the while loop
+Then start the loop:
 
 ```
-while true ; do SKYENV=/etc/skywire.conf go run github.com/skycoin/skywire@develop cli config gen -r && go run github.com/skycoin/skywire@develop visor -pl debug ; sleep 5 ; done
+while true ; do go install github.com/skycoin/skywire@develop && SKYENV=./skywire.conf skywire cli config gen -r && skywire visor ; sleep 5 ; done
 ```
 
-To update the binary included with the linux packages so that the visor apps will also be running on the latest commits, it's recommended to `go install github.com/skycoin/skywire@develop` and then replace the binary provided by the package with that one. The complete command becomes:
-
-```
-while true ; do go install github.com/skycoin/skywire@develop && mv $GOPATH/bin/skywire /opt/skywire/bin/skywire && SKYENV=/etc/skywire.conf skywire cli config gen -r && skywire visor -pl debug ; sleep 5 ; done
-```
-
-Note that the binary at: `/opt/skywire/bin/skywire` is already symlinked to `/usr/bin/skywire` by installing the package.
+`go install` puts the binary in `$(go env GOPATH)/bin`, which must be in your
+`PATH`. From a checkout of the repository, `scripts/dev-visor-loop.sh` does all
+of this and keeps the logs of a crash.
 
 ## Transport setup
 
-_Note: transports should be set up automatically when starting an app in most cases. The user should not need to do this manually._
+_Note: an app sets up the transports it needs when it connects. You should not need to do this by hand._
 
-A Transport represents a bidirectional line of communication between two Skywire Visors — see the [Transports wiki page](https://github.com/skycoin/skywire/wiki/Transports).
+A transport is a direct link between two visors. [transports.md](transports.md)
+explains the types and the commands.
 
-Transports are automatically established when a client application connects to a server application.
-Their creation is attempted in the following order:
-- stcpr
-- sudph
-- dmsg
+The visor prefers the types in this order: `stcpr`, `squicr`, `sudph`, `stcp`, `swtr`, `swsr`, `webrtc`, `dmsg`. `routing.transport_preference` in the config changes the order.
 
 Transports can be manually created. Existing suitable transports will be automatically used by client applications when they are started.
 
@@ -122,28 +98,26 @@ Remove a transport:
 skywire cli tp rm -i <transport-id>
 ```
 
-## Files and folders created by skywire at runtime
+## Files the visor creates
 
-_Note: not all of these files will be created by default._
+The visor keeps its state in the `local_path` of its config. That is
+`/opt/skywire/local` for a package install and `./local` otherwise. Not every
+file is there on every visor.
+
 ```
-├──skywire-config.json
-└─┬local
-  ├── apps-pid.txt
-  ├── node-info.json
-  ├── node-info.sha
-  ├── reward.txt
-  ├── skychat
-  ├── skychat_log.db
-  ├── skysocks
-  ├── skysocks-client
-  ├── skysocks-client_log.db
-  ├── skysocks_log.db
-  └── transport_logs
-      ├── 2023-03-06.csv
-      ├── 2023-03-07.csv
-      ├── 2023-03-08.csv
-      ├── 2023-03-09.csv
-      └── 2023-03-10.csv
+├── skywire-config.json
+└── local
+    ├── apps-pid.txt           process IDs of the apps
+    ├── node-info.json         the reward survey
+    ├── reward.txt             the reward address
+    ├── <app>_log.db           log of an app
+    ├── stats.db               bandwidth and latency history
+    ├── uptime.db              uptime history
+    ├── forwarded_ports.json   ports from `skywire cli serve`
+    ├── dmsg_servers.json      dmsg servers seen last
+    ├── skychat                messages and contacts of skychat
+    └── log                    log files
 ```
 
-Some of these files are served via the [dmsghttp logserver](https://github.com/skycoin/skywire/wiki/DMSGHTTP-logserver).
+Some of these files are served to the survey whitelist of the deployment, see
+[the dmsghttp logserver](https://github.com/skycoin/skywire/wiki/DMSGHTTP-logserver).

@@ -103,10 +103,14 @@ skywire cli serve add 8000 --visor-pages            # http://<base32-pk>.skynet:
 Everyone, unless you say otherwise:
 
 - `--whitelist <pk>,<pk>` on `serve add` or `serve vhost add` admits only
-  those visors.
+  those visors. `skywire cli serve whitelist 8092 <pk>,<pk>` changes the list
+  of a port, and `clear` in place of the keys opens it to everyone.
 - `--inject-pk` on `serve add` passes the visitor's verified key to your
   service as a header, so it can decide per visitor. See
   [skynet-website-auth.md](skynet-website-auth.md).
+
+A change to the list of a port applies at once. It closes the open connections of keys
+that are no longer allowed. Removing a port closes all its connections.
 
 ## See who visits
 
@@ -169,9 +173,10 @@ skywire cli serve rm 8092
 skywire cli serve vhost rm blog
 ```
 
-Both tables live in the visor and survive a restart and a regenerate.
-The Skynet tab of the web UI shows and edits both, for a visor managed through a
-hypervisor too.
+Both tables live in the visor and survive a restart and a regenerate. The
+Skynet tab of the web UI shows and edits both, for a visor managed through a
+hypervisor too. `skywire cli serve sites off` takes the list of sites off the
+landing page.
 
 ## A static folder
 
