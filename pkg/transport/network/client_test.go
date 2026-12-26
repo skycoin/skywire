@@ -52,7 +52,7 @@ func TestHappyEyeballsDial(t *testing.T) {
 			dialed = append(dialed, addr)
 			return fakeConn{}, nil
 		}
-		conn, err := happyEyeballsDial(context.Background(), v6, v4, dial, log)
+		conn, err := happyEyeballsDial(context.Background(), v6, v4, v6HeadStart, dial, log)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -73,7 +73,7 @@ func TestHappyEyeballsDial(t *testing.T) {
 			}
 			return fakeConn{}, nil
 		}
-		conn, err := happyEyeballsDial(context.Background(), v6, v4, dial, log)
+		conn, err := happyEyeballsDial(context.Background(), v6, v4, v6HeadStart, dial, log)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -91,7 +91,7 @@ func TestHappyEyeballsDial(t *testing.T) {
 			dialed = append(dialed, addr)
 			return nil, errors.New("nope")
 		}
-		_, err := happyEyeballsDial(context.Background(), v6, v4, dial, log)
+		_, err := happyEyeballsDial(context.Background(), v6, v4, v6HeadStart, dial, log)
 		if err == nil {
 			t.Fatal("expected error")
 		}
@@ -121,7 +121,7 @@ func TestHappyEyeballsDial(t *testing.T) {
 		}
 		parent, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		if _, err := happyEyeballsDial(parent, v6, v4, dial, log); err != nil {
+		if _, err := happyEyeballsDial(parent, v6, v4, v6HeadStart, dial, log); err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
 		if v4Ctx == nil {
@@ -144,7 +144,7 @@ func TestHappyEyeballsDial(t *testing.T) {
 		dial := func(ctx context.Context, _ string) (net.Conn, error) {
 			return nil, ctx.Err()
 		}
-		_, err := happyEyeballsDial(parent, v6, v4, dial, log)
+		_, err := happyEyeballsDial(parent, v6, v4, v6HeadStart, dial, log)
 		if err == nil {
 			t.Fatal("expected error from canceled parent ctx")
 		}

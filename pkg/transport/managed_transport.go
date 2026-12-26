@@ -219,6 +219,8 @@ type ManagedTransport struct {
 	// thousands and get re-published to TPD every cycle. Once writes
 	// have failed pongMissThreshold consecutive ticks the link is closed.
 	pingWriteFails atomic.Int64
+	// pongPending is set while a pong waits for the write slot.
+	pongPending atomic.Bool
 
 	// malformedFrames counts received packets whose type byte is outside the
 	// known range: the peer's framing is off (a size field that did not match
@@ -756,20 +758,8 @@ func (mt *ManagedTransport) sendTransportPing() {
 		return
 	}
 
-	// Set a fresh write deadline. SetWriteDeadline is absolute and sticky
-	// on the conn: WritePacket/WriteRawPacket set it to now+writeTimeout on
-	// every route write, and it is NEVER cleared. Without resetting it here,
-	// an idle transport that last carried route traffic > writeTimeout ago
-	// writes against a deadline that already passed — so this ping fails
-	// instantly with "i/o timeout" even though the link is perfectly alive.
-	// That is the self-inflicted "receives fine but can't send" state that
-	// piled up half-open transports on hubs (types that honor the deadline —
-	// stcpr/sudph/squicr; webrtc's SetWriteDeadline is a no-op and was immune).
-	if err := tp.SetWriteDeadline(time.Now().Add(writeTimeout)); err != nil {
-		mt.log.WithError(err).Debug("Failed to set ping write deadline")
-	}
 	p := routing.MakeTransportPingPacket(time.Now().UnixNano())
-	n, err := mt.sendDig.write(tp, p)
+	n, err := mt.writeProbe(tp, p)
 	if err != nil {
 		mt.log.WithError(err).Debug("Failed to send transport ping")
 		// A persistently failing write means the link is dead in the
@@ -812,21 +802,30 @@ func (mt *ManagedTransport) handleTransportPing(p routing.Packet) {
 		return
 	}
 
-	// Fresh write deadline — same stale-absolute-deadline hazard as
-	// sendTransportPing (a bare Write here inherits the last route write's
-	// now-passed deadline, so we fail to pong a live peer that just pinged us).
-	if err := tp.SetWriteDeadline(time.Now().Add(writeTimeout)); err != nil {
-		mt.log.WithError(err).Debug("Failed to set pong write deadline")
-	}
-	pong := routing.MakeTransportPongPacket(timestamp)
-	n, err := mt.sendDig.write(tp, pong)
-	if err != nil {
-		mt.log.WithError(err).Debug("Failed to send transport pong")
+	// This is the read loop, which must not wait for a write in progress. One
+	// late pong is enough, so further pings are not answered until it is out.
+	if !mt.pongPending.CompareAndSwap(false, true) {
 		return
 	}
-	if n > routing.PacketHeaderSize {
-		mt.logSent(uint64(n - routing.PacketHeaderSize)) //nolint:gosec
-	}
+	go func() {
+		defer mt.pongPending.Store(false)
+		n, err := mt.writeProbe(tp, routing.MakeTransportPongPacket(timestamp))
+		if err != nil {
+			mt.log.WithError(err).Debug("Failed to send transport pong")
+			return
+		}
+		if n > routing.PacketHeaderSize {
+			mt.logSent(uint64(n - routing.PacketHeaderSize)) //nolint:gosec
+		}
+	}()
+}
+
+// writeProbe writes one of the transport's own packets. It takes the write
+// slot, so it does not move the deadline of a route write in progress.
+func (mt *ManagedTransport) writeProbe(tp network.Transport, packet routing.Packet) (int, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), writeTimeout)
+	defer cancel()
+	return mt.writeLocked(ctx, tp, packet)
 }
 
 // handleTransportPong processes a transport-level pong and updates latency.
@@ -904,13 +903,9 @@ func (mt *ManagedTransport) sendBwProbe() {
 	probeID := mt.bwProbeID.Add(1)
 	mt.bwLastProbeNanos.Store(time.Now().UnixNano())
 
-	// Fresh write deadline — same stale-absolute-deadline hazard as the ping.
-	if err := tp.SetWriteDeadline(time.Now().Add(writeTimeout)); err != nil {
-		mt.log.WithError(err).Debug("bw-probe: set write deadline")
-	}
 	for seq := range transportBwProbeTrain {
 		p := routing.MakeTransportBwProbePacket(probeID, uint16(seq), transportBwProbeTrain) //nolint:gosec
-		n, err := mt.sendDig.write(tp, p)
+		n, err := mt.writeProbe(tp, p)
 		if err != nil {
 			mt.log.WithError(err).Debug("bw-probe: train write failed")
 			return
@@ -961,15 +956,14 @@ func (mt *ManagedTransport) handleBwProbe(p routing.Packet) {
 	if tp == nil {
 		return
 	}
-	if err := tp.SetWriteDeadline(time.Now().Add(writeTimeout)); err != nil {
-		mt.log.WithError(err).Debug("bw-probe: set ack write deadline")
-	}
 	ack := routing.MakeTransportBwAckPacket(probeID, uint64(estBps))
-	if n, err := mt.sendDig.write(tp, ack); err != nil {
-		mt.log.WithError(err).Debug("bw-probe: ack write failed")
-	} else if n > routing.PacketHeaderSize {
-		mt.logSent(uint64(n - routing.PacketHeaderSize)) //nolint:gosec
-	}
+	go func() {
+		if n, err := mt.writeProbe(tp, ack); err != nil {
+			mt.log.WithError(err).Debug("bw-probe: ack write failed")
+		} else if n > routing.PacketHeaderSize {
+			mt.logSent(uint64(n - routing.PacketHeaderSize)) //nolint:gosec
+		}
+	}()
 }
 
 // handleBwAck folds the peer's dispersion estimate into the throughput

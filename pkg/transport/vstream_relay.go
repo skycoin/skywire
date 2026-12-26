@@ -7,7 +7,9 @@
 package transport
 
 import (
+	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"math"
 	"net"
@@ -57,6 +59,39 @@ func (m *VStreamMux) teardownRelayLeg(a, b relayKey) bool {
 		m.relayCount.Add(-1)
 	}
 	return ok
+}
+
+// relayLegsOn returns the bridged pairs that use transport tpID.
+func (m *VStreamMux) relayLegsOn(tpID uuid.UUID) [][2]relayKey {
+	m.relaysMu.Lock()
+	defer m.relaysMu.Unlock()
+	var legs [][2]relayKey
+	for a, b := range m.relays {
+		if a.tp == tpID || b.tp == tpID {
+			legs = append(legs, [2]relayKey{a, b})
+		}
+	}
+	return legs
+}
+
+// relayForwardTimeout bounds one forwarded frame. The forward runs in the read
+// loop of the inbound transport, so everything else on it waits meanwhile.
+const relayForwardTimeout = 10 * time.Second
+
+// closeRelaysAfterFailure ends a bridged stream that lost a frame. After a
+// timeout all streams over out go, so the read loop does not wait for each.
+func (m *VStreamMux) closeRelaysAfterFailure(in, out relayKey, cause error) {
+	legs := [][2]relayKey{{in, out}}
+	if errors.Is(cause, context.DeadlineExceeded) {
+		legs = append(legs, m.relayLegsOn(out.tp)...)
+	}
+	for _, ab := range legs {
+		if !m.teardownRelayLeg(ab[0], ab[1]) {
+			continue
+		}
+		go m.forwardRelayFrame(ab[0], VStreamFlagFin, nil) //nolint:errcheck
+		go m.forwardRelayFrame(ab[1], VStreamFlagFin, nil) //nolint:errcheck
+	}
 }
 
 // forwardRelayFrame emits a base-format DATA/FIN frame to the peer leg. The
@@ -238,7 +273,9 @@ func (m *VStreamMux) writePayload(tp *ManagedTransport, payload []byte) error {
 	pkt[routing.PacketTypeOffset] = byte(m.packetType)
 	binary.BigEndian.PutUint16(pkt[routing.PacketPayloadSizeOffset:], uint16(len(payload))) //nolint:gosec
 	copy(pkt[routing.PacketPayloadOffset:], payload)
-	return tp.WriteRawPacket(pkt)
+	ctx, cancel := context.WithTimeout(context.Background(), m.forwardTimeout)
+	defer cancel()
+	return tp.WritePacket(ctx, pkt)
 }
 
 // findDirectTransport returns a live non-dmsg transport to pk, or nil.

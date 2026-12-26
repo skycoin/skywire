@@ -106,6 +106,8 @@ type VStreamMux struct {
 	relaysMu   sync.Mutex
 	relayCount atomic.Int64
 	maxRelays  int
+	// forwardTimeout is relayForwardTimeout, shorter in tests.
+	forwardTimeout time.Duration
 
 	incoming chan *VStream
 	done     chan struct{}
@@ -122,14 +124,15 @@ type VStreamMux struct {
 // NewVStreamMux creates a virtual stream multiplexer for the given packet type.
 func NewVStreamMux(tm *Manager, packetType routing.PacketType, log *logging.Logger) *VStreamMux {
 	m := &VStreamMux{
-		log:        log,
-		tm:         tm,
-		packetType: packetType,
-		streams:    make(map[streamKey]*VStream),
-		relays:     make(map[relayKey]relayKey),
-		maxRelays:  DefaultMaxRelayedVStreams,
-		incoming:   make(chan *VStream, 32),
-		done:       make(chan struct{}),
+		log:            log,
+		tm:             tm,
+		packetType:     packetType,
+		streams:        make(map[streamKey]*VStream),
+		relays:         make(map[relayKey]relayKey),
+		maxRelays:      DefaultMaxRelayedVStreams,
+		forwardTimeout: relayForwardTimeout,
+		incoming:       make(chan *VStream, 32),
+		done:           make(chan struct{}),
 	}
 	// A stream is removed from m.streams only by VStream.Close — called by the
 	// local reader, or by the peer's FIN. A transport that goes away sends
@@ -168,14 +171,7 @@ func (m *VStreamMux) CloseStreamsOnTransport(tpID uuid.UUID) int {
 
 	// Relay legs keyed on the dead transport (either direction) go too, so the
 	// relay count does not drift up by one per closed transport.
-	m.relaysMu.Lock()
-	var legs [][2]relayKey
-	for a, b := range m.relays {
-		if a.tp == tpID || b.tp == tpID {
-			legs = append(legs, [2]relayKey{a, b})
-		}
-	}
-	m.relaysMu.Unlock()
+	legs := m.relayLegsOn(tpID)
 	for _, ab := range legs {
 		if !m.teardownRelayLeg(ab[0], ab[1]) {
 			continue
@@ -468,13 +464,11 @@ func (m *VStreamMux) HandlePacket(p routing.Packet, mt *ManagedTransport) {
 	if peer, ok := m.lookupRelayLeg(inKey); ok {
 		if flags&VStreamFlagFin != 0 {
 			m.teardownRelayLeg(inKey, peer)
-			m.forwardRelayFrame(peer, VStreamFlagFin, nil) //nolint:errcheck,gosec
+			go m.forwardRelayFrame(peer, VStreamFlagFin, nil) //nolint:errcheck
 			return
 		}
-		if err := m.forwardRelayFrame(peer, VStreamFlagData, data); err != nil && m.teardownRelayLeg(inKey, peer) {
-			// The stream has a hole now, so both ends have to learn that it is over.
-			m.forwardRelayFrame(peer, VStreamFlagFin, nil)  //nolint:errcheck,gosec
-			m.forwardRelayFrame(inKey, VStreamFlagFin, nil) //nolint:errcheck,gosec
+		if err := m.forwardRelayFrame(peer, VStreamFlagData, data); err != nil {
+			m.closeRelaysAfterFailure(inKey, peer, err)
 		}
 		return
 	}

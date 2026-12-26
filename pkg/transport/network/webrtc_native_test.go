@@ -12,6 +12,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
 )
 
 // TestWebRTCCarrier_RoundTrip exercises the native pion WebRTC carrier end to
@@ -188,5 +190,38 @@ func TestDCConn_FailSurfacesOnRead(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("Read did not return after fail() — a dead channel would hang")
+	}
+}
+
+// endlessDC always has another message to read.
+type endlessDC struct{ fakeDeadlineDC }
+
+func (*endlessDC) Read(p []byte) (int, error) { return len(p), nil }
+
+// TestDCConn_UnreadDataIsBounded: the pump stops reading while nobody takes the
+// data, goes on after a read, and ends with the conn.
+func TestDCConn_UnreadDataIsBounded(t *testing.T) {
+	c := &dcConn{raw: &endlessDC{}, pc: nil, notify: make(chan struct{})}
+	c.readRoom.L = &c.mu
+	ended := make(chan struct{})
+	go func() { c.readPump(); close(ended) }()
+	unread := func() int {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return len(c.buf)
+	}
+	full := func() bool { return unread() >= dcReadHighWater }
+	require.Eventually(t, full, 5*time.Second, time.Millisecond)
+	time.Sleep(50 * time.Millisecond)
+	require.LessOrEqual(t, unread(), dcReadHighWater+dcReadBuf)
+	if _, err := c.Read(make([]byte, dcReadHighWater)); err != nil {
+		t.Fatal(err)
+	}
+	require.Eventually(t, full, 5*time.Second, time.Millisecond)
+	c.fail(io.EOF)
+	select {
+	case <-ended:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the pump goes on after the conn ended")
 	}
 }
