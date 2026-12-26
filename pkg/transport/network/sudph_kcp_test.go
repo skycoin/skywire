@@ -5,6 +5,7 @@ package network
 import (
 	"io"
 	"net"
+	"reflect"
 	"testing"
 	"time"
 
@@ -83,5 +84,30 @@ func TestKCPDialOverPacketFilterPushes(t *testing.T) {
 	buf := make([]byte, 5)
 	if _, err := io.ReadFull(sess, buf); err != nil || string(buf) != "hello" {
 		t.Fatalf("echo %q, %v", buf, err)
+	}
+}
+
+// TestSudphDialReleasesFilterConn dials, closes, and expects the packet filter
+// to hold no conn of that dial.
+func TestSudphDialReleasesFilterConn(t *testing.T) {
+	udp, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer udp.Close() //nolint:errcheck
+	filter := pfilter.NewPacketFilter(udp)
+	filter.Start()
+	c := &sudphClient{resolvedClient: &resolvedClient{genericClient: &genericClient{}}, filter: filter}
+	for range 3 {
+		conn, err := c.dial("127.0.0.1:9")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := conn.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := reflect.ValueOf(filter).Elem().FieldByName("conns").Len(); n != 0 {
+		t.Fatalf("%d conns left in the packet filter", n)
 	}
 }

@@ -41,6 +41,9 @@ type tcpDemux struct {
 
 func newTCPDemux(master net.Listener, withDMSG bool) *tcpDemux {
 	m := cmux.New(master)
+	// The peer speaks first in all protocols here. One that does not would keep
+	// its connection for good.
+	m.SetReadTimeout(handshake.Timeout)
 	// Order matters: match the HTTP/1 (WebSocket-upgrade) connections first.
 	ws := m.Match(cmux.HTTP1Fast())
 	d := &tcpDemux{master: master, ws: ws}

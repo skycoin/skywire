@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/soheilhy/cmux"
 
@@ -299,6 +300,9 @@ func (c *genericClient) acceptTransports(lis net.Listener) {
 			// A failed Accept is about the LISTENER, not any one peer: there is
 			// no connection to hand off and nothing to retry per-connection.
 			c.log.Warnf("failed to accept incoming connection: %v", err)
+			if !c.sleep(acceptErrorPause) {
+				return
+			}
 			continue
 		}
 
@@ -558,3 +562,6 @@ func (c *genericClient) announceDial(netType types.Type, addr string) {
 	}
 	c.eb.SendTCPDial(context.Background(), string(netType), addr)
 }
+
+// acceptErrorPause keeps an accept that fails at once from using a whole core.
+const acceptErrorPause = 200 * time.Millisecond
