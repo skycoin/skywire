@@ -1,25 +1,24 @@
-# Skywire Example server app (Skywire visor app)
+# Example server app
 
-`example-server-app` app implements server for the `example-client-app` over skywire net.
+`example-server-app` answers the [example-client-app](../example-client-app/README.md)
+on another visor. The visor starts it from its config.
 
-## Configuration
+Build it. The binary goes to `build/apps`:
 
-Full config of the server should look like this:
-```json5
+```sh
+make example-apps
+```
+
+Add it to `launcher.apps` in the visor config, and set `launcher.bin_path` to the
+directory with the binary:
+
+```json
 {
-  "app": "example-server-app",
+  "name": "example-server-app",
+  "binary": "example-server-app",
   "auto_start": true,
-  "port": 45,
+  "port": 45
 }
 ```
 
-## Running app
-
-Compile app binaries, update config with `example-server-app` and start a visor:
-
-```sh
-$ make build-example
-$ cd ./build
-$ ./skywire-cli config gen -irm
-$ ./skywire-visor skywire-config.json
-```
+Then start the visor with `skywire visor -c skywire-config.json`.

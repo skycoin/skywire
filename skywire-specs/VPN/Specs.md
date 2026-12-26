@@ -1,113 +1,62 @@
 # VPN
 
-Basically VPN consists of 2 applications - [client](./Client.md) and [server](./Server.md). Both applications are made in form of a Skywire app (like skychat currently). They are run under control of a Skywire visor.
+| Status   | Implemented |
+|----------|------|
+| Revision | 2026-12-26, skywire 39326defb |
+| Code     | `pkg/vpn`, `cmd/apps/vpn-client`, `cmd/apps/vpn-server` |
 
-## TUN/TAP adapter
+The VPN consists of two apps, a [client](./Client.md) and a [server](./Server.md). Both run under the control of a visor. All traffic of the client's machine leaves the network at the server. The [handshake](./Handshake.md) assigns the addresses.
 
-We use TUN/TAP to create a virtual interface for both client and server. Client and server are connected through a tunnel (SkyTunnel?). This is not a tunnel in common understanding like direct connection, apps are connected over Skywire network through visors like all other apps.
+## TUN Interface
 
-All the system traffic is routed through created virtual network interface to the application which had created it. For the initial implementation I suggest that we go with TUN adapter which allows us to inspect and handle IP packets, so we may concentrate on the overall VPN functionality.
+Client and server create a TUN interface and exchange IP packets through it. They are connected over the Skywire network, like all other apps.
 
-### TUN/TAP creation
+- Linux and macOS use the library `github.com/songgao/water`.
+- Windows uses `golang.zx2c4.com/wireguard/tun`, which needs the WinTUN driver.
+- Android gets the interface from the system's VPN service. See [android/README.md](../../android/README.md).
 
-To create the adapter we may use the following library. Linux is fully supported, MacOS is only for TUN adapter (initial implementation).
+Every interface has an MTU of 1500 and a `/29` netmask.
 
-https://github.com/songgao/water
+## Client Routes
 
-Also, these links may help:
-- http://tuntaposx.sourceforge.net/
+In this example `192.168.1.1` is the default gateway of the machine, `203.0.113.7` is the address of a Skywire service, `192.168.2.12` is the client's TUN IP and `192.168.2.11` its TUN gateway.
 
-For Windows this can only be achieved with the installation of `WinTUN` driver and if running client with the `SYSTEM` account, apparently having administrator privileges is not enough. Library wrapper to create the actual interface we use:
+1. Each address that carries Skywire traffic gets its own `/32` route through the old default gateway.
+2. Two routes cover all IPv4 addresses, `0.0.0.0/1` and `128.0.0.0/1`. They go through the TUN gateway. The default route of the system stays in place, which keeps the cleanup simple.
 
-- https://golang.zx2c4.com/wireguard/tun
-
-The easiest way to get `WinTUN` installed is to install the `Wireguard` itself. Also acquiring `SYSTEM` rights is a plain pain, so, unfortunately I can not guide through these processes. This is not user-ready in any case. But the only thing I'm sure of is that it works, so this approach can be used as a proof of concept.
-
-The route setup trick is done by OpenVPN on all platforms, it's the same, and we do the same.
-
-- Linux/MacOS
-
-This one sets up the interface itself with `192.168.255.6` as interface address and `192.168.255.5` as a destination address for P2P connection:
+The macOS commands are:
 ```
-/sbin/ifconfig utun2 192.168.255.6 192.168.255.5 mtu 1500 netmask 255.255.255.255 up
-```
-
-Example of setting routing up:
-```
-/sbin/route add -net 134.209.17.43 192.168.1.1
-/sbin/route add -net 0.0.0.0 192.168.255.5 128.0.0.1
-/sbin/route add -net 128.0.0.0 192.168.255.5 128.0.0.1
+ifconfig utun2 192.168.2.12 192.168.2.11 mtu 1500 netmask 255.255.255.248 up
+route add -net 203.0.113.7 192.168.1.1 255.255.255.255
+route add -net 0.0.0.0 192.168.2.11 128.0.0.0
+route add -net 128.0.0.0 192.168.2.11 128.0.0.0
 ```
 
-And the corresponding cleanup:
+Linux makes the same changes through netlink. The Windows commands are:
 ```
-/sbin/route delete -net 134.209.17.43 192.168.1.1
-/sbin/route delete -net 0.0.0.0 192.168.255.5
-/sbin/route delete -net 128.0.0.0 192.168.255.5
-```
-
-Setup:
-- `134.209.17.43` is IP of one of Skywire services (we add all the IPs we need to connect directly. Like setup node, Dmsg servers, discoveries, etc).
-- `192.168.1.1` is our router IP which serves as a default gateway when VPN is down. This IP can be fetched on Unix machines by: `netstat -rn | grep default | grep {DEFAULT_INTERFACE_NAME} | awk '{print $2}` 
-- `192.168.255.6` is a TUN interface's IP (question is how this one is being chosen. on this current run my laptop IP in the local network is 192.168.1.5. Probably OpenVPN just gets this addr from `ifconfig` and changes its 3rd octet to 255)
-- `192.168.255.5` is a gateway for TUN interface (destination IP for P2P connection) (can't say for now how this one is determined, probably TUN interface's IP and plus 1 to the 4th octet)
-
-Basically in this example we do the following. Route all the traffic to the Skywire services through our router, like a usual connection does by default. Then we route all traffic from subnets `0.0.0.0` and `128.0.0.0` to the VPN gateway `192.168.255.5`. So, we cover all the IPv4 range of addresses with this. Netmask `128.0.0.0` should be applied to both half ranges. So first half range covers `0.0.0.0` through `127.255.255.255` and the second one covers `128.0.0.0` through `255.255.255.255`. We could use a single route `0.0.0.0/0` but this would override the default route in the system and will make cleanup more complicated. This way we will be routing all the IPv4 traffic from the system to gateway `192.168.255.5`, it will go to `192.168.255.6` by the P2P connection and we'll be reading this traffic out of TUN interface in the app.
-
-This command set should work for all Unix systems, the only difference is the binaries location.
-
-Localhost traffic shouldn't be affected by all this routing. So app/visor communication will be going on as usual. The part that bothers us is visor-to-other-services communication. All of the used services are put into visor's config. So, when visor starts apps, it's fully initialized itself. So, it may take all of external services and pass their domains/IPs to the VPN app. This way VPN app can resolve IPs and add needed routes. The problem for now is Dmsg servers and other visors that are being add to the local STCP table. These entities are being added at runtime, so we need to pass these to the VPN app and to update the routing table. Based on this link https://unix.stackexchange.com/questions/188584/which-order-is-the-route-table-analyzed-in , routing table is being consulted from the most specific rules to the least specific. We're adding highly specific routes, so it should work like a charm. App should have a mechanism to get new values from the visor on the fly.
-
-- Windows
-
-We provide just the examples of commands we use, without specific IPs, cause it is already demonstrated above.
-
-Setting up interface and its MTU requires 2 separate commands:
-
-```
-netsh interface ip set address name="${INTERFACE_NAME}" source=static addr=${IP} mask=${MASK} gateway=${GATEWAY}
-netsh interface ipv4 set subinterface "${INTERFACE_NAME}" mtu=${MTU}
+netsh interface ip set address name="<interface>" source=static addr=<ip> mask=<mask> gateway=<gateway>
+netsh interface ipv4 set subinterface "<interface>" mtu=1500
+route add <ip> mask <mask> <gateway>
 ```
 
-After we use these commands there's a lag before we can set up routes, cause interface doesn't get ready instantly (Windows, what can I say). Just be aware, that it may take several seconds (we wait for 10 in our code just to be sure).
-
-Setting and removing routes:
-```
-route add ${IP} mask ${MASK} ${GATEWAY}
-route delete ${IP} mask ${MASK} ${GATEWAY} 
-```
-
-#### Cleanup
-
-Regardless of other cleanup routines that need to be run on app shutdown, I guess all the possible interruption signals should be caught so we could at least remove the routes and let the system network stack work as usual not to ruin UX.
-
-### MTU
-
-MTU setup is not yet clear. I see that my OpenVPN instance uses 1500 which is an Ethernet MTU. Is it fixed for all hardware configurations possible? We'll have it fixed for now. These links may be useful:
-- https://community.spiceworks.com/topic/217130-mtu-issues-in-vpn-connections
-- https://www.sonassi.com/help/troubleshooting/setting-correct-mtu-for-openvpn
+The client removes the routes when it stops.
 
 ## Configuration
 
-Both client and server can be configured like any other VPN app. 
-
 Server flags:
-- `--pk` - server pub key;
-- `--sk` - server secret key;
-- `--passcode` - password for the client to authenticate;
-- `--secure` - by default client can access machines in the server's local network (SSH in, for example). Some people may use this as a feature, while others consider this a security breach. So, setting this flag forbids access to the local network.
+- `--whitelist` - comma separated public keys that may connect. Empty means everyone.
+- `--netifc` - network interface for the outgoing traffic, when there is more than one.
+- `--secure` - keep clients out of the server's local network. On by default.
 
 Client flags:
-- `--srv` - server's pub key;
-- `--pk` - client's pub key;
-- `--sk` - client's secret key;
-- `--passcode` - password to authenticate;
-- `--killswitch` - If VPN tunnel goes down and client tries to reconnect. By default during this process direct Internet access gets restored. If we set this flag, there won't be any direct Internet access, user will wait till VPN tunnel is up again.  
+- `--srv` - public key of the server.
+- `--killswitch` - keep direct Internet access blocked while the client reconnects. By default it is restored.
+- `--dns` - DNS server for the tunnel.
+- `--mux` - number of parallel routes to the server.
+- `--min-hops` - least number of intermediate visors on the route.
 
-## Encryption
+`skywire app vpn-client --help` lists the remaining flags.
 
-We rely on underlying Skywire transports for encryption.
+## Encryption and Authentication
 
-## Authentication
-
-Authentication is implied by the Skywire protocol itself. No further actions needed.
+The Skywire route is encrypted between the two visors, and each visor is identified by its public key. The VPN adds no encryption of its own. The server decides access by the public key of the client.

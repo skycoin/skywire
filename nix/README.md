@@ -44,7 +44,8 @@ Or as a flake input from somewhere else:
 ## First-time hashes
 
 `skywire-bin.nix` ships with `lib.fakeHash` placeholders for every
-arch's release tarball. The first `nix build .#skywire-bin` will
+arch's release archive. Set `binaryVersion` in `flake.nix` to the
+release you want first. The first `nix build .#skywire-bin` will
 fail and print the expected hash for the arch you're on; copy it
 into the `hashes` attrset in `flake.nix` and rebuild. Repeat for
 each arch you want to support.
@@ -59,7 +60,7 @@ parameter for an explicit src tree is `srcOverride`, to dodge a
 `pkgs.src` callPackage auto-bind collision in nixpkgs:
 
     pkgs.callPackage ./skywire.nix {
-      rev = "v1.3.50";
+      rev = "v<version>";
     }
 
 The first such build will fail with the expected `hash` for
@@ -68,13 +69,12 @@ The first such build will fail with the expected `hash` for
 
 ## Visor app discovery
 
-The visor launches `skychat`, `skysocks`, `vpn-server`, etc. as
-separate processes. Both packages install dispatcher shims under
-`$out/share/skywire/apps/`. Point the visor at that directory:
-
-    skywire visor --apps-dir ${skywire}/share/skywire/apps …
-
-or, in a config file, set `launcher.bin_path` to the same path.
+The apps (`skychat`, `skysocks`, `vpn-server` and so on) run inside the
+visor process, so a generated config needs nothing here. Only a config
+made with `skywire cli config gen --external-apps` starts them as
+separate processes. Both packages install shims for that under
+`$out/share/skywire/apps/`. Set `launcher.bin_path` in the visor config
+to that directory.
 
 ## NixOS module — TODO
 

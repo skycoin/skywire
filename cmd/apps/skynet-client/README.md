@@ -1,74 +1,39 @@
-# SkyNet Client
+# SkyNet client
 
-SkyNet client connects to remote SkyNet servers and forwards their ports to localhost, enabling access to services hosted on other Skywire visors.
-
-## Overview
-
-The SkyNet client is a visor-native application that:
-- Connects to remote SkyNet servers via Skywire transports
-- Forwards a remote TCP port to a local address (protocol-agnostic)
-- Can run multiple instances simultaneously
-
-## Usage
-
-The SkyNet client is controlled via `skywire cli skynet`:
-
-### Start a Client
+The `skynet-client` app forwards a TCP port that another visor exposes to a
+port on localhost. The other side runs a
+[SkyNet server](../skynet/README.md) or `skywire cli serve`.
 
 ```bash
-# Connect to remote server and forward to local port
-skywire cli skynet start --pk <server-public-key> --remote 8080 --local 9000
-
-# Use raw TCP mode (for non-HTTP traffic like databases, SSH, etc.)
-skywire cli skynet start --pk <server-pk> --remote 3306 --local 3306
-
-# With custom name
-skywire cli skynet start --pk <server-pk> --remote 8080 --local 9000 --name my-connection
-```
-
-### Check Status
-
-```bash
+skywire cli skynet start --pk <server-pk> --remote 8080 --local 9000
+curl http://localhost:9000
 skywire cli skynet status
-```
-
-### Stop a Client
-
-```bash
-# By name
 skywire cli skynet stop --name skynet-client-9000
 ```
 
-## Configuration
+It works for any TCP service. Several clients can run at once, each under its
+own name. The default name is `skynet-client-<local-port>`. `stop` without a
+name stops all of them.
 
-SkyNet clients can be configured in `skywire-config.json` under the apps section:
+By default a connection uses a skynet route, and falls back to dmsg when no
+route comes up within 5 seconds. `--transport skynet` or `--transport dmsg`
+allows one path only. The [user guide](../../../docs/guides/skynet.md) explains
+this and the route options.
+
+## App flags
+
+The visor starts the app with these flags in `args`. The server key is `--srv`
+here, and `--pk` on the command line above.
 
 ```json
 {
-  "name": "skynet-client",
-  "args": ["--pk", "02abc...", "--remote", "8080", "--local", "9000"],
-  "auto_start": false,
-  "port": 57
+  "name": "skynet-client-9000",
+  "binary": "skynet-client",
+  "args": ["--srv", "<server-pk>", "--remote", "8080", "--local", "9000"],
+  "auto_start": true,
+  "port": 91
 }
 ```
 
-## Example: Accessing a Remote Web Server
-
-```bash
-# On the server side (remote visor)
-# Start a local web server and expose it via SkyNet
-python -m http.server 8080
-skywire cli skynet srv start --ports 8080
-
-# On the client side (your visor)
-SERVER_PK="02abc..."  # Server's public key
-skywire cli skynet start --pk $SERVER_PK --remote 8080 --local 9000
-
-# Access the remote server locally
-curl http://localhost:9000
-```
-
-## See Also
-
-- [skynet](../skynet/README.md) - Server for hosting SkyNet services
-- [Skywire README](../../../README.md) - Main documentation
+`port` is the routing port of this app. It must differ from the port of every
+other app in the config.

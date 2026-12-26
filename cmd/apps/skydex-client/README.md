@@ -1,90 +1,30 @@
-# SkyDEX - Client UI
+# SkyDEX client
 
-SkyDEX - Client application UI - Built with React + Vite + Bootstrap
+`skydex-client` serves the trading page of SkyDEX and connects it over dmsg to
+a [skydex-market](../skydex-market/README.md) on another visor. There you list
+SKY for sale, buy a listing and follow your orders.
 
-## Features
-- 🎨 Modern design with Skywire color scheme (Navy, White, Blue)
-- 📱 Single Page Application (SPA)
-- 🔌 Market connection via dmsg
-- 💰 Product listing and SKY buy/sell functionality
-- 📋 Order management
-- ⚙️ Wallet settings
+This directory only holds the wrapper that runs it as a Skywire app. The program
+and its web page are in the
+[skycoin](https://github.com/skycoin/skycoin/tree/develop/cmd/skydex-client)
+repository.
 
-## Color Scheme
-- Navy: `#101F34`
-- White: `#FFFFFF`
-- Blue: `#0273FF`
+## Use
 
-## Setup
+A generated visor config has the app, but it does not start by itself:
 
-### Prerequisites
-- Node.js 18+
-- npm or yarn
-
-### Install dependencies
 ```bash
-npm install
+skywire cli visor app start skydex-client
 ```
 
-### Run in development mode
-```bash
-npm run dev
-```
-Server runs on `http://localhost:8787`.
+Then open `http://127.0.0.1:8051` and enter the public key of the market.
 
-### Build for production
-```bash
-npm run build
-```
-Build files are output to the `dist` folder.
+| Flag | Meaning |
+|---|---|
+| `--addr` | address of the trading page, default `:8051` |
+| `--market-pk` | public key that is filled in on the page, not connected by itself |
+| `--market-port` | dmsg port of the market, default 8050 |
+| `--password-file` | file with the login of the trading page, empty means no login |
 
-## Embedding in Go Binary
-
-UI files are served embedded in the Go binary:
-
-```go
-//go:embed dist/*
-var uiFS embed.FS
-
-http.Handle("/", http.FileServer(http.FS(uiFS)))
-```
-
-## Project Structure
-```
-skydex-client/
-├── src/
-│   ├── components/
-│   │   ├── Header.jsx       # Header with connection status
-│   │   ├── Market.jsx       # Market page
-│   │   ├── Orders.jsx       # My orders
-│   │   └── Settings.jsx     # Settings
-│   ├── App.jsx              # Main component
-│   ├── main.jsx             # Entry point
-│   └── index.css            # Styles
-├── public/
-├── dist/                    # Build output
-├── package.json
-├── vite.config.js
-└── index.html
-```
-
-## API Integration
-
-This UI communicates with the market app via dmsg. Message structure is JSON-based:
-
-```javascript
-{
-  "type": "client.get_products",
-  "id": "msg_123",
-  "timestamp": 1234567890,
-  "data": {}
-}
-```
-
-## TODO
-- [ ] Real dmsg connection
-- [ ] Polling for order updates
-- [ ] Payment form with non-round amount display
-- [ ] Countdown timer for 15-minute windows
-- [ ] Error handling and loading states
-- [ ] Go backend integration
+`:8051` listens on every network interface. Use `--addr 127.0.0.1:8051` to keep
+the page on this machine.

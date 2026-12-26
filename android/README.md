@@ -4,9 +4,9 @@ Using the app: see the [user guide](../docs/android/user-guide.md). This file is
 
 The native Android app for Skywire: a Kotlin / Jetpack Compose (Material 3)
 shell around the **Skywire mobile core** — a single Go binary
-(`libskywire-mobile.so`) bundling the visor, config generation, and the four
-client apps (skychat, skysocks-client, vpn-client, skydex-client), which run
-in-process inside the visor. The app drives the core through the visor's
+(`libskywire-mobile.so`) bundling the visor, config generation, and the client
+apps (skychat, skysocks-client, vpn-client, skydex-client, skydns, skymail),
+which run in-process inside the visor. The app drives the core through the visor's
 authenticated local REST API on `127.0.0.1:8000`.
 
 This directory is a self-contained Gradle project; **Android Studio opens
@@ -102,10 +102,11 @@ under a supervisor:
 - **First run:** the service runs the payload's own `config gen` (keys made
   on-device, never leave it), then applies the phone profile in Kotlin
   (`core/ConfigManager.kt`): API pinned to `127.0.0.1:8000` with auth, RPC
-  listener off, `pty`/`skywire-tcp`/`lan_dmsg_server` removed, all paths
-  under `files/skywire/`, all apps in-proc with autostart off. The profile is
-  re-applied on every start, so the pins survive config rewrites and app
-  updates.
+  listener off, `skywire-tcp`/`lan_dmsg_server` removed, the pty host kept but
+  open only to the keys in `pty.whitelist`, all paths under `files/skywire/`,
+  all apps in-proc. Autostart is on for skychat only, and for `skydns` when its
+  switch is on. The profile is re-applied on every start, so the pins survive
+  config rewrites and app updates.
 - **Auth:** single `admin` account with a random device-local password
   (AndroidKeyStore-encrypted at rest, `core/SecretStore.kt`); the client
   (`api/VisorApi.kt`) creates the account on first run and re-logins on 401
@@ -300,7 +301,7 @@ the `android` job with a size budget.
 
 ## Languages
 
-The interface ships in English and Simplified Chinese, chosen in Settings ▸
+The interface ships in English, Simplified Chinese, Spanish and French, chosen in Settings ▸
 Language and remembered per app. On Android 13+ the platform owns that choice
 (it is the same setting as Settings ▸ Apps ▸ Skywire ▸ Language); below 13 it
 lives in the app's own prefs and every Activity and Service picks it up by
@@ -343,8 +344,8 @@ android/
     │   ├── chat/                       # SkyChat client, event stream, local store
     │   ├── dex/                        # SkyDEX local store, legacy import
     │   └── ui/                         # theme/, navigation/, components/, logs/,
-    │                                   # home/ chat/ hub/ socks/ vpn/ dex/
-    │                                   # fleet/ wallet/ settings/
+    │                                   # home/ chat/ hub/ socks/ vpn/ dex/ mail/
+    │                                   # ptyfs/ call/ fleet/ wallet/ settings/
     ├── res/                            # brand logo (drawable-nodpi), Skycoin
     │                                   # fonts (font/), splash + adaptive icon
     └── jniLibs/arm64-v8a/              # Go payload (gitignored build artifact)

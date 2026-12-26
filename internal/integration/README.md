@@ -15,12 +15,12 @@ This configures:
 - IP aliases (12.12.12.1-255) on loopback interface for service discovery
 - IP forwarding for routing tests
 
-These settings persist across reboots, so you only need to run this once per machine.
+Run it again after a reboot.
 
 ### Running Tests
 
 ```bash
-# Build test environment
+# Build test environment (runs the setup above again, so it may ask for sudo)
 make e2e-build
 
 # Start containers
@@ -107,8 +107,7 @@ The e2e tests run in Docker containers with the following architecture:
   (dmsg-discovery, transport-discovery, route-finder, service-discovery,
   address-resolver, setup-node, transport-setup, stun) in its process under the
   service's own key, keeping each service's hostname as a network alias;
-  `redis` backs them all, one logical DB per service. The standalone uptime-tracker is gone — uptime is integrated into the
-  discovery services.
+  `redis` backs them all, one logical DB per service.
 - **1 test runner** - `e2e-test` (compose profile `test`, started by
   `make e2e-test`) executes the Go suite from inside the networks.
 - **Custom networks** - Isolated Docker networks for controlled testing
@@ -120,6 +119,10 @@ The e2e tests run in Docker containers with the following architecture:
 3. **Messaging Tests** - Skychat messaging, multi-hop routing
 4. **Restart Tests** - Visor restarts, transport persistence
 5. **VPN Tests** - VPN client/server, killswitch, transport types
+6. **Transport types** - STCP, SUDPH, QUIC, WebSocket, WebTransport, WebRTC
+7. **Apps** - skynet, skysocks, dmsgweb, dmsgpty
+8. **Routing** - multi-hop and multiplexed routes
+9. **Hypervisor and services** - the hypervisor API and the embedded services
 
 ## Debugging
 
@@ -147,7 +150,7 @@ docker logs visor-c > visor-c.log 2>&1
 
 ```bash
 # CLI commands
-docker exec visor-a /release/skywire cli visor --rpc visor-a:3435 app ls
+docker exec visor-a /release/skywire cli visor app ls --rpc visor-a:3435
 
 # Shell access
 docker exec -it visor-a /bin/sh
@@ -161,8 +164,9 @@ docker exec -it visor-a /bin/sh
 **Port conflicts (8000-8003, etc.)**
 - Four ports are published, all bound to `127.0.0.1`: the skychat UIs on
   8001/8002/8003 (visor-a/b/c) and the hypervisor UI on 8000. If one is already
-  taken on your machine, that container fails to start with a bind error —
-  change the host side of the mapping in `docker/docker-compose.yml`.
+  taken on your machine, that container fails to start with a bind error.
+  Set `E2E_SKYCHAT_A_PORT`, `E2E_SKYCHAT_B_PORT`, `E2E_SKYCHAT_C_PORT` or
+  `E2E_HYPERVISOR_PORT` to a free port.
 - Nothing else is published. The tests reach services by container name
   (`http://visor-a:8001`), so publishing exists only for manual browser use.
 
@@ -172,7 +176,7 @@ docker exec -it visor-a /bin/sh
 
 **Build failures**
 - Check Docker daemon is running
-- Ensure REGISTRY env var is set: `export REGISTRY=skycoin`
+- `REGISTRY` names the registry of the images, for example `export REGISTRY=skycoin`
 
 ## CI Environment
 
@@ -199,7 +203,7 @@ All containers are tagged with `e2e` tag for isolation from production builds.
 
 ### Test Timeout
 
-Default timeout: 15 minutes (configurable in Makefile)
+45 minutes, set in the `e2e-test` target of the Makefile.
 
 ## Contributing
 
@@ -221,7 +225,7 @@ When adding new tests:
 - Stale transport entries in TPD
 - Race condition during app startup
 
-**Solution**: These should now be fixed by transport duplicate key handling
+**Debug**: `make e2e-clean && make e2e-build && make e2e-run` gives a clean state
 
 ### VPN Tests
 
@@ -231,7 +235,7 @@ When adding new tests:
 - VPN client can't reach VPN server
 - Transport issues
 
-**Solution**: Error state now cleared before app start
+**Debug**: Check the log of the client visor for the VPN client's error
 
 ### Restart Tests
 

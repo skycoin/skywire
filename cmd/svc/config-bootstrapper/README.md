@@ -1,5 +1,14 @@
 # Config Bootstrapper
 
+The config bootstrapper serves the addresses of the services of a network over
+HTTP.
+
+```bash
+skywire svc confbs --config ./config.json
+```
+
+It listens on `:9082`.
+
 ## API endpoints
 
 ### GET `/health`
@@ -16,27 +25,20 @@ Gets the health info of the service. e.g.
 ```
 
 ### GET `/`
-Gets the service urls
+Gets the addresses of the services
 ```
 {
-    "dmsg_discovery": "http://dmsgd.skywire.dev",
-    "transport_discovery": "http://tpd.skywire.dev",
-    "address_resolver": "http://ar.skywire.dev",
-    "route_finder": "http://rf.skywire.dev",
-    "setup_nodes": [
-        "026c2a3e92d6253c5abd71a42628db6fca9dd9aa037ab6f4e3a31108558dfd87cf"
-    ],
-    "uptime_tracker": "http://ut.skywire.dev",
-    "service_discovery": "http://sd.skywire.dev",
-    "stun_servers": [
-        "192.46.224.108:3478",
-        "139.177.185.210:3478",
-        "139.162.17.54:3478",
-        "139.162.17.107:3478",
-        "139.162.17.156:3478",
-        "45.118.134.168:3478",
-        "139.177.185.180:3478",
-        "139.162.17.48:3478"
-    ]
+    "dmsg_discovery": "dmsg://<pk>:80",
+    "transport_discovery": "dmsg://<pk>:80",
+    "address_resolver": "dmsg://<pk>:80",
+    "route_finder": "dmsg://<pk>:80",
+    "service_discovery": "dmsg://<pk>:80",
+    "route_setup_nodes": ["<pk>"],
+    "transport_setup": ["<pk>"],
+    "stun_servers": ["<host>:<port>"]
 }
 ```
+
+### GET `/dmsghttp`
+Gets the dmsg servers and the dmsg addresses of the services, for visors that
+reach the services over dmsg only.

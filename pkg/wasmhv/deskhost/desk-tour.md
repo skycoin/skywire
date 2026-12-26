@@ -123,8 +123,8 @@ Title: files — one filesystem, two views
 Body:
 The file browser and the shell share a single in-memory filesystem.
 `echo hi > /notes.txt` in the console appears here; an edit here is visible to
-`cat`. Nothing touches the host disk, and like the tab itself it is ephemeral
-unless exported.
+`cat`. Nothing touches the host disk. The browser keeps the files in its own
+storage, so they are still there after a reload.
 
 ## hostbridge
 
@@ -220,12 +220,14 @@ allows.
 
 ## close
 
-Title: Ephemeral by default
+Title: Nothing installed, still there tomorrow
 
 Body:
 No install, no account, no server: a visor, a desktop, a shell, a browser and a
-mailbox in one tab, and all of it gone when the tab closes unless the key was
-exported or the desk installed.
+mailbox in one tab. The visor stops when the tab closes. Its key, its settings
+and its files stay in this browser's storage and return on the next visit,
+unless the page runs in its temporary mode, which says so at the start.
+Clearing the browser's data removes them, so an exported key is the backup.
 
 The walk continues in the **dashboard**, which has just opened with its own
 tour running: the visor list, transports, routing, the proxy and VPN apps, and

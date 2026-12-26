@@ -22,10 +22,10 @@ Each container generates its own unique configuration automatically.
 
 ## Setup
 
-The script is located in `scripts/` directory. Make it executable:
+Run the script from the root of the repository. Make it executable first:
 
 ```bash
-chmod +x scripts/load-test.sh
+chmod +x scripts/load-test/load-test.sh
 ```
 
 ## Usage
@@ -35,38 +35,38 @@ chmod +x scripts/load-test.sh
 Start a specified number of containers with a delay between each:
 
 ```bash
-./scripts/load-test.sh start <number_of_containers> <delay_seconds>
+./scripts/load-test/load-test.sh start <number_of_containers> <delay_seconds>
 ```
 
 **Examples:**
 ```bash
 # Start 200 containers with 10 seconds delay between each
-./scripts/load-test.sh start 200 10
+./scripts/load-test/load-test.sh start 200 10
 
 # Start 50 containers with 5 seconds delay
-./scripts/load-test.sh start 50 5
+./scripts/load-test/load-test.sh start 50 5
 ```
 
 ### Monitor Containers
 
 **Check status:**
 ```bash
-./scripts/load-test.sh status
+./scripts/load-test/load-test.sh status
 ```
 
 **Get quick count:**
 ```bash
-./scripts/load-test.sh count
+./scripts/load-test/load-test.sh count
 ```
 
 **View resource usage:**
 ```bash
-./scripts/load-test.sh stats
+./scripts/load-test/load-test.sh stats
 ```
 
 **Get aggregated summary:**
 ```bash
-./scripts/load-test.sh summary
+./scripts/load-test/load-test.sh summary
 ```
 
 Example output:
@@ -87,19 +87,19 @@ Containers:
 ### View Logs
 
 ```bash
-./scripts/load-test.sh logs <container_number>
+./scripts/load-test/load-test.sh logs <container_number>
 ```
 
 ### Cleanup
 
 **Stop all containers:**
 ```bash
-./scripts/load-test.sh stop
+./scripts/load-test/load-test.sh stop
 ```
 
 **Stop and remove all containers:**
 ```bash
-./scripts/load-test.sh clean
+./scripts/load-test/load-test.sh clean
 ```
 
 ## Commands
@@ -125,12 +125,7 @@ Containers:
    - Auto-restart policy for high availability
    - Its own configuration generated at startup
 
-3. **Configuration Generation**: Inside each container, the following happens:
-   ```bash
-   /release/skywire cli config gen -t -o /tmp/config.json
-   /release/skywire visor -c /tmp/config.json
-   ```
-   This ensures each instance has a unique configuration without manual intervention.
+3. **Configuration Generation**: Each container generates its own config at startup, so every visor has its own key.
 
 4. **Resource Management**: The script provides various tools to monitor and manage resource usage across all instances.
 
@@ -164,5 +159,5 @@ newgrp docker
 ### Container fails to start
 Check the logs:
 ```bash
-./scripts/load-test.sh logs <container_number>
+./scripts/load-test/load-test.sh logs <container_number>
 ```

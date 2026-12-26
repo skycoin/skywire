@@ -1,9 +1,10 @@
 # skywire dmsg
 
 DMSG (Direct Messaging) is Skywire's relay-based encrypted messaging
-network. The `skywire dmsg` umbrella exposes the dmsg sub-binaries
-(dmsg-server, dmsg-discovery, dmsghttp, dmsgcurl, dmsgweb, dmsgpty,
-self-ping, etc.) under one cobra tree.
+network. `skywire dmsg` holds the standalone dmsg tools: `conf`, `curl`,
+`disc`, `http`, `ip`, `self-ping`, `server`, `socks` and `web`. They
+need no running visor. The [guide](../../docs/guides/dmsg-tools.md)
+explains which one to use.
 
 Command-line documentation lives at
 [/docs/skywire/dmsg/README.md](../../docs/skywire/dmsg/README.md) and is

@@ -1,10 +1,15 @@
 # Transport Management
 
+| Status   | Implemented |
+|----------|------|
+| Revision | 2026-12-26, skywire 39326defb |
+| Code     | `pkg/transport/manager.go`, `pkg/visor/init_transport.go`, `pkg/visor/stats`, `pkg/visor/init_stats.go` |
+
 The *Transport Manager* is responsible for creating, accepting, managing, and logging all transports for a visor.
 
 ## Responsibilities
 
-1. **Network client initialization** — creates transport-type-specific network clients (STCPR, SUDPH, STCP, DMSG) based on the visor's configuration
+1. **Network client initialization** — creates a network client for each transport type in use (see [03](03-Transport.md)) based on the visor's configuration
 2. **Transport lifecycle** — dial outbound transports, accept inbound transports, serve read loops, close and deregister on shutdown
 3. **Transport Discovery registration** — registers transports with the TPD on creation and re-publishes the live transport set every 90 seconds. The published payload is the bare entry (edges, type, label); bandwidth and latency travel on the visor's telemetry feed, not this channel (see §Visor-Local Telemetry Store)
 4. **Bandwidth and latency measurement** — each managed transport tracks cumulative bytes sent/received and RTT via transport-level ping; samples are written to the local telemetry store
@@ -18,9 +23,9 @@ To create a transport to a remote visor the manager SHALL:
 
 1. Reject the creation if a transport of the same type to the remote PK already exists AND that existing transport currently carries active routes.
 2. Dial the remote visor using the network client for the requested type.
-3. Perform the settlement handshake — exchange the proposed Entry and agree on the Transport ID (see §04 Transport Discovery).
-4. Start the managed transport's serve loop (read, log, and ping subloops).
-5. Register the resulting `SignedEntry` with the Transport Discovery.
+3. Perform the settlement handshake (see [03](03-Transport.md)).
+4. Start the managed transport's serve loop.
+5. Publish the transport to the Transport Discovery with the next transport list (see below).
 
 ### Transport Acceptance
 
@@ -35,12 +40,12 @@ The manager runs accept loops for each initialized network client. When a remote
 
 Every 90 seconds the manager SHALL re-publish its live transport set to the Transport Discovery. The published payload SHALL contain only the bare `transport.Entry` fields (id, edges, type, label) for each non-closed transport; this is the TPD's primary liveness signal for the registering visor.
 
-The manager SHALL mirror register / deregister events to two parallel channels:
+The list travels on one of two channels:
 
-- **CXO publisher feed.** Register and deregister events are published as transport-entry leaves on the visor's stats publisher feed (the same feed used for telemetry — see *CXO Publisher* below). The TPD subscribes to this feed via the visor's PK and ingests the leaves into the transport registry.
-- **HTTP POST `/v3/transports/`.** The authenticated v3 endpoint accepts the same bare-entry batch and records a heartbeat for the registering visor on each call.
+- **CXO feed.** The manager publishes the full transport list as one `tp-list` leaf. The Transport Discovery registers new entries and removes those that are gone from the list. This is the normal channel.
+- **HTTP POST `/v3/transports/`.** The fallback, used only when the visor has no CXO publisher. It carries the same batch of bare entries.
 
-Both channels SHOULD be operated concurrently as a dual-write contract; the TPD tolerates the same event arriving via either or both. Bandwidth and latency SHALL NOT appear in the registration payload on either channel — they reach the TPD via the same CXO feed under different leaves (see §Visor-Local Telemetry Store).
+Bandwidth and latency SHALL NOT appear in this list. They reach the TPD as telemetry leaves (see §Visor-Local Telemetry Store). The feeds are specified in [31](31-CXO_Feeds.md).
 
 ## Batch Deregistration
 
@@ -51,16 +56,16 @@ When transports close, their IDs are queued for deferred batch deletion from the
 ```json
 {
   "transport": {
-    "discovery": "http://tpd.skywire.skycoin.com",
+    "discovery": "<url>",
     "discovery_dmsg": "dmsg://<pk>:80",
-    "address_resolver": "http://ar.skywire.skycoin.com",
+    "address_resolver": "<url>",
     "address_resolver_dmsg": "dmsg://<pk>:80",
     "public_autoconnect": true,
     "transport_setup": ["<tps-pk-1>", "<tps-pk-2>"],
     "stcpr_port": 0,
     "sudph_port": 0,
     "log_store": {
-      "type": "file",
+      "type": "memory",
       "location": "./local/transport_logs",
       "rotation_interval": "168h0m0s"
     }
@@ -70,11 +75,11 @@ When transports close, their IDs are queued for deferred batch deletion from the
 
 ## Log Store
 
-A raw-event log of per-transport bandwidth samples MAY be retained for offline diagnostic use. Its format is local to the visor and not part of any wire contract; the structured rollup store described below is the source of truth for queries and remote aggregation. Retention of the raw log is bounded by `rotation_interval`.
+The byte counters of a transport are kept in memory, so they survive a reconnect of that transport. The on-disk CSV log was removed. A `log_store.type` of `file` is treated as `memory`, and `location` and `rotation_interval` have no effect. The telemetry store below holds the history.
 
 ## Visor-Local Telemetry Store
 
-The visor SHALL maintain a local telemetry store recording per-transport bandwidth/latency rollups, three-tier uptime intervals, and per-service uptime intervals. This store is the source of truth for the bandwidth, latency, and uptime data that the Transport Discovery, Uptime Tracker, and Service Discovery aggregate; those services act as subscribers rather than primary recorders.
+The visor SHALL maintain a local telemetry store recording per-transport bandwidth/latency rollups, three-tier uptime intervals, and per-service uptime intervals. This store is the source of truth for the bandwidth, latency, and uptime data that the Transport Discovery aggregates as a subscriber.
 
 ### Data Model
 
@@ -90,7 +95,7 @@ The 288-slot/5-minute uptime bitmap is the wire format shared with the Transport
 
 ### Sampling
 
-A sampler SHALL run on a fixed interval (default `1m`, configurable via `StatsSampleInterval`). On each tick the visor SHALL:
+A sampler SHALL run on a fixed interval (default `1m`, configurable with `stats.sample_interval`). On each tick the visor SHALL:
 
 - For every live transport, sample cumulative bandwidth and latency statistics, update the current UTC day's rollup delta against an in-memory day-start baseline, and overwrite the `current` snapshot.
 - For every tier currently online and every registered service currently online, set the bit corresponding to the present 5-minute slot in that tier or service's bitmap for the current UTC date.
@@ -109,21 +114,21 @@ Tier state SHALL be evaluated on each sampler tick. A consumer requiring a stric
 
 ### Per-Service Uptime
 
-For each app registered with the Service Discovery, the sampler SHALL set the slot bit on each tick for any service that is currently running. The slug used as the bitmap key SHALL match the service name registered with the Service Discovery (e.g. `vpn-server`, `skysocks`, `skychat`). The visor process itself SHALL be tracked under the slug `visor`.
+For each registered app, the sampler SHALL set the slot bit on each tick for any service that is currently running. The slug used as the bitmap key SHALL match the service name registered with the Service Discovery (e.g. `vpn-server`, `skysocks`, `skychat`). The visor process itself SHALL be tracked under the slug `visor`.
 
 ### Retention
 
 A retention sweep SHALL run at each UTC-midnight transition. After the sweep:
 
-- A transport's `daily` series SHALL contain at most the last `StatsRetentionDays` entries (default `30`).
+- A transport's `daily` series SHALL contain at most the last `stats.retention_days` entries (default `30`).
 - A transport record with an empty `daily` series and no recent `current` snapshot MAY be deleted.
-- Tier and service bitmaps whose date is older than `StatsRetentionDays` SHALL be deleted.
+- Tier and service bitmaps whose date is older than `stats.retention_days` SHALL be deleted.
 
 ### Query Surface
 
 The store SHALL be exposed read-only over two channels:
 
-- **HTTP-over-DMSG** on the visor's log server at `dmsg://<pk>:80`, behind the survey-whitelist authorization. The whitelist on these endpoints bounds arbitrary historical ranges (DoS protection); it is not a confidentiality measure, as the same data flows openly on the CXO feed.
+- **HTTP-over-DMSG** on the visor's log server at `dmsg://<pk>:80`, behind the survey-whitelist authorization.
   - `GET /stats/transports` — live snapshot of all current transports
   - `GET /stats/transports/history?since=<RFC3339>&until=<RFC3339>&id=<uuid>` — daily rollups within range; `id` filters to a single transport
   - `GET /stats/uptime?since=<RFC3339>` — tier bitmaps rendered as 288-character ASCII per day
@@ -132,21 +137,16 @@ The store SHALL be exposed read-only over two channels:
 
 ### CXO Publisher
 
-The visor SHALL publish telemetry on a CXO feed signed by its own keypair; the feed PK is therefore identical to the visor's PK. No separate publisher identity is generated. Aggregators that already know a visor's PK from the transport registry can subscribe directly. The feed is open to any subscriber that knows the visor's PK; its sensitivity matches that of TPD's public `/metric` aggregates.
-
-The feed carries two classes of leaf:
-
-- **Transport-entry leaves** that mirror register / deregister events from the transport manager (see §Re-Registration). These are how the TPD ingests a visor's live transport set without the HTTP POST round-trip.
-- **Telemetry leaves** that carry sampled rollups and uptime bitmaps from the local stats store. On each publish tick (aligned with `StatsSampleInterval`) the feed SHALL carry, for the current sample:
+The visor SHALL publish telemetry on a CXO feed signed by its own keypair, so the feed PK is the visor's PK. Only the Transport Discovery and whitelisted peers may subscribe. The leaves, ports and access rules are specified in [31](31-CXO_Feeds.md). The telemetry leaves are:
 
 | Key | Value |
 |---|---|
-| `transports/<id>/current` | Live snapshot (JSON) |
-| `transports/<id>/<date>` | Daily rollup (JSON) |
+| `transports/telemetry/<shard>` | Current counters, latency and throughput of the live transports, in a compact binary form. `<shard>` is `00` to `0f`. |
+| `transports/<id>/<date>/timeline` | Timeline of one transport for one day |
 | `tiers/<tier>/<date>` | 36-byte bitmap (288 bits) |
 | `services/<svc>/<date>` | 36-byte bitmap (288 bits) |
 
-Bitmaps travel as raw bytes on the wire; subscribers MAY convert to the ASCII rendering at egress. Keys older than `CXOPublishWindow` (default `7d`) SHALL be deleted at each tick. The publisher's window is rolling and is decoupled from the local store's `StatsRetentionDays`.
+Bitmaps travel as raw bytes on the wire; subscribers MAY convert to the ASCII rendering at egress. Keys older than `stats.cxo_publish_window` (default 7 days) SHALL be deleted at each tick. The publisher's window is rolling and is decoupled from the local store's `stats.retention_days`.
 
 ### Configuration
 

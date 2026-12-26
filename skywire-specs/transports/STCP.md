@@ -1,5 +1,10 @@
 # STCP - Skywire TCP (Direct)
 
+| Status   | Implemented |
+|----------|------|
+| Revision | 2026-12-26, skywire 39326defb |
+| Code     | `pkg/transport/network/stcp.go`, `pkg/transport/network/stcp` |
+
 STCP (Skywire TCP) is a TCP-based transport that uses a locally configured PK-to-IP mapping table for address resolution. It is designed for controlled environments where visor addresses are known in advance.
 
 ## Overview
@@ -23,7 +28,7 @@ Unlike STCPR which relies on an external address-resolver service, STCP uses a s
 │  │  ├──────────────────────┼──────────────────────────┤    │    │
 │  │  │ 02abc...             │ 192.168.1.100:7777       │    │    │
 │  │  │ 03def...             │ 192.168.1.101:7777       │    │    │
-│  │  │ 04ghi...             │ 10.0.0.50:7777           │    │    │
+│  │  │ 02789...             │ 10.0.0.50:7777           │    │    │
 │  │  └──────────────────────┴──────────────────────────┘    │    │
 │  └─────────────────────────────────────────────────────────┘    │
 └─────────────────────────────────────────────────────────────────┘
@@ -73,7 +78,7 @@ In the visor config file, STCP is configured under the `"skywire-tcp"` key:
         "pk_table": {
             "02abc123def456...": "192.168.1.100:7777",
             "03def456abc123...": "192.168.1.101:7777",
-            "04789ghi012jkl...": "10.0.0.50:8888"
+            "02789abc012def...": "10.0.0.50:8888"
         },
         "listening_address": ":7777"
     }
@@ -150,8 +155,8 @@ authenticate a later one.
 ## Code References
 
 - Implementation: `pkg/transport/network/stcp.go`
-- PK Table interface: `pkg/transport/network/stcp/table.go`
-- Transport type constant: `pkg/transport/types/types.go:15`
+- PK table: `pkg/transport/network/stcp/pktable.go`
+- Transport type constant: `STCP` in `pkg/transport/types/types.go`
 
 ## See Also
 

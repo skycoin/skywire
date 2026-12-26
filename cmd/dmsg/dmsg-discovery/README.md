@@ -1,8 +1,18 @@
-# `dmsg.Discovery`
+# dmsg-discovery
+
+The dmsg discovery is the address book of a dmsg network. Servers and clients
+register an entry there, and others look it up by public key.
+
+```bash
+skywire dmsg disc --redis redis://localhost:6379
+```
+
+It needs redis and listens on `:9090`. `skywire dmsg disc --help` lists the
+flags and shows an example of each response.
 
 ## Entry
 
-An entry within the `dmsg.Discovery` can either represent a `dmsg.Server` or a `dmsg.Client`. The `dmsg.Discovery` is a key-value store, in which entries (of either server or client) use their public keys as their "key".
+An entry represents a `dmsg.Server` or a `dmsg.Client`. The discovery is a key-value store, in which entries (of either server or client) use their public keys as their "key".
 
 The following is the representation of an Entry in Golang.
 
@@ -24,11 +34,17 @@ type Entry struct {
     // Contains the entity's required client meta if it's to be advertised as a Client.
     Client *Client `json:"client,omitempty"`
 
+    // The kind of client, for example "visor".
+    ClientType string `json:"client_type,omitempty"`
+
     // Contains the entity's required server meta if it's to be advertised as a Server.
     Server *Server `json:"server,omitempty"`
 
-    // Signature for proving authenticity of of the Entry.
-    Signature cipher.Sig `json:"signature,omitempty"`
+    // Signature for proving authenticity of the Entry.
+    Signature string `json:"signature,omitempty"`
+
+    // Protocol for multiplexing.
+    Protocol string `json:"protocol,omitempty"`
 }
 
 // Client contains the entity's required client meta, if it is to be advertised as a Client.
@@ -39,11 +55,27 @@ type Client struct {
 
 // Server contains the entity's required server meta, if it is to be advertised as a dmsg Server.
 type Server struct {
-    // IPv4 or IPv6 public address of the dmsg Server.
-    Address string `json:"address"`
+    // host:port for TCP, over IPv4 and over IPv6.
+    Address   string `json:"address"`
+    AddressV6 string `json:"address_v6,omitempty"`
 
-    // Number of connections still available.
-    AvailableConnections int `json:"available_connections"`
+    // host:port for QUIC.
+    AddressUDP   string `json:"address_udp,omitempty"`
+    AddressUDPV6 string `json:"address_udp_v6,omitempty"`
+
+    // URL for WebSocket.
+    AddressWS string `json:"address_ws,omitempty"`
+
+    // URL for WebTransport, with the hashes of its current and next certificate.
+    AddressWT      string `json:"address_wt,omitempty"`
+    CertHashWT     string `json:"cert_hash_wt,omitempty"`
+    CertHashWTNext string `json:"cert_hash_wt_next,omitempty"`
+
+    // Number of sessions still available.
+    AvailableSessions int `json:"availableSessions"`
+
+    ServerType   string `json:"serverType,omitempty"`
+    DHTBootstrap bool   `json:"dht_bootstrap,omitempty"`
 }
 ```
 
@@ -53,8 +85,8 @@ type Server struct {
 
 **Iteration rules:**
 
-- The first entry submitted of a given static public key, needs to have a "Sequence" value of `0`. Any future entries (of the same static public key) need to have a "Sequence" value of `{previous_sequence} + 1`.
-- The "Timestamp" field of an entry, must be of a higher value than the "Timestamp" value of the previous entry.
+- The first entry submitted of a given static public key, needs to have a "Sequence" value of `0`. Any later entry must have a higher "Sequence" value than the one before.
+- The "Timestamp" field is in unix nanoseconds. It must not be older than the "Timestamp" value of the previous entry. For a server entry it must also be close to the current time.
 
 **Signature Rules:**
 
@@ -70,138 +102,33 @@ The process of verifying an entry's signature will be similar.
 
 ## Endpoints
 
-Only 3 endpoints need to be defined; Get Entry, Post Entry, and Get Available Servers.
+| Method and path | Purpose |
+|---|---|
+| `GET /dmsg-discovery/entry/{pk}` | one entry |
+| `POST /dmsg-discovery/entry/` | register or update an entry |
+| `DELETE /dmsg-discovery/entry` | delete the signed entry in the body |
+| `GET /dmsg-discovery/entries` | public keys of all clients |
+| `POST /dmsg-discovery/entries/batch` | entries for a list of public keys |
+| `GET /dmsg-discovery/visorEntries` | public keys of all visors |
+| `DELETE /dmsg-discovery/deregister` | remove entries, for whitelisted keys only |
+| `GET /dmsg-discovery/available_servers` | servers with free sessions |
+| `GET /dmsg-discovery/all_servers` | all servers |
+| `GET /dmsg-discovery/servers/clients` | clients of every server |
+| `GET /dmsg-discovery/server/{pk}/clients` | clients of one server |
+| `GET`, `POST /dmsg-discovery/inbox/{pk}` | the [inbox hosts](../../../skywire-specs/specifications/35-Dmsg_Async.md) of a key |
+| `GET /uptimes` | uptime of the visors |
+| `GET /health` | build, start time and dmsg address |
 
-### GET Entry
+## Status codes
 
-Obtains a dmsg node's entry.
+| Code | Meaning |
+|---|---|
+| 200 | success |
+| 400 | the request could not be read |
+| 401 | wrong signature |
+| 404 | no such entry, or no servers |
+| 413 | the body is larger than 1 MiB |
+| 422 | the entry breaks one of the rules above |
+| 500 | something unexpected happened |
 
-> `GET {domain}/discovery/entries/{public_key}`
-
-**REQUEST**
-
-Header:
-
-```
-Accept: application/json
-```
-
-**RESPONSE**
-
-Possible Status Codes:
-
-- Success (200) - Successfully updated record.
-
-  - Header:
-
-    ```
-    Content-Type: application/json
-    ```
-
-  - Body:
-
-    > JSON-encoded entry.
-
-- Not Found (404) - Entry of public key is not found.
-
-- Unauthorized (401) - invalid signature.
-
-- Internal Server Error (500) - something unexpected happened.
-
-### POST Entry
-
-Posts an entry and replaces the current entry if valid.
-
-> `POST {domain}/discovery/entries`
-
-**REQUEST**
-
-Header:
-
-```
-Content-Type: application/json
-```
-
-Body:
-
-> JSON-encoded, signed Entry.
-
-**RESPONSE**
-
-Possible Response Codes:
-
-- Success (200) - Successfully registered record.
-- Unauthorized (401) - invalid signature.
-- Internal Server Error (500) - something unexpected happened.
-
-### GET Available Servers
-
-Obtains a subset of available server entries.
-
-> `GET {domain}/discovery/available_servers`
-
-**REQUEST**
-
-Header:
-
-```
-Accept: application/json
-```
-
-**RESPONSE**
-
-Possible Status Codes:
-
-- Success (200) - Got results.
-
-  - Header:
-
-    ```
-    Content-Type: application/json
-    ```
-
-  - Body:
-
-    > JSON-encoded `[]Entry`.
-
-- Not Found (404) - No results.
-
-- Forbidden (403) - When access is forbidden.
-
-- Internal Server Error (500) - Something unexpected happened.
-
-### GET All Servers
-
-Obtains a subset of all server entries.
-
-> `GET {domain}/discovery/all_servers`
-
-**REQUEST**
-
-Header:
-
-```
-Accept: application/json
-```
-
-**RESPONSE**
-
-Possible Status Codes:
-
-- Success (200) - Got results.
-
-  - Header:
-
-    ```
-    Content-Type: application/json
-    ```
-
-  - Body:
-
-    > JSON-encoded `[]Entry`.
-
-- Not Found (404) - No results.
-
-- Forbidden (403) - When access is forbidden.
-
-- Internal Server Error (500) - Something unexpected happened.
+An error has a JSON body with `code` and `message`.

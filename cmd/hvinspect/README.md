@@ -24,9 +24,7 @@ Args: `<url> [waitSeconds] [outPrefix]`. Writes `<outPrefix>.html`,
 `<outPrefix>.console.txt`, `<outPrefix>.png` and echoes the console to stdout.
 Self-signed certs (the harness) are accepted.
 
-## Future: `skywire cli hv inspect`
+## Related
 
-The main module already vendors `coder/websocket`, so this could be promoted to
-a first-class `skywire cli hv inspect` command driving the Chrome DevTools
-Protocol directly over that dependency (launching the browser as a subprocess) —
-no new dependency in the main module.
+`skywire cli hv probe` and `skywire cli hv eval` do part of this without a
+separate build, in a browser that already runs with a debug port.
