@@ -336,6 +336,15 @@ func (e *Entry) Validate(validateTimestamp bool) error {
 	return nil
 }
 
+// clockSkewAllowed is how far ahead of this host's clock a timestamp may be.
+const clockSkewAllowed = 5 * time.Minute
+
+// fromFastClock reports whether e was written by a clock that was ahead. Its
+// timestamp then says nothing about the order; the sequence still does.
+func (e *Entry) fromFastClock() bool {
+	return time.Until(time.Unix(0, e.Timestamp)) > clockSkewAllowed
+}
+
 // ValidateIteration verifies Entry's Sequence against nextEntry.
 func (e *Entry) ValidateIteration(nextEntry *Entry) error {
 
@@ -348,7 +357,7 @@ func (e *Entry) ValidateIteration(nextEntry *Entry) error {
 	nextTimeStamp := time.Unix(0, nextEntry.Timestamp)
 
 	// Timestamp must be greater than current timestamp.
-	if nextTimeStamp.Before(currentTimeStamp) {
+	if nextTimeStamp.Before(currentTimeStamp) && !e.fromFastClock() {
 		return ErrValidationWrongTime
 	}
 

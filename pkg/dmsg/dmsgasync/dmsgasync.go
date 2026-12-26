@@ -117,6 +117,7 @@ type request struct {
 	Ref    string        `json:"ref,omitempty"`
 	Ports  []uint16      `json:"ports,omitempty"`
 	IDs    []string      `json:"ids,omitempty"`
+	After  string        `json:"after,omitempty"`
 }
 
 // reply is the host's answer.

@@ -288,11 +288,7 @@ func (h *Host) deposit(conn net.Conn, from cipher.PubKey, req request, now time.
 }
 
 func (h *Host) fetch(conn net.Conn, remote cipher.PubKey, req request) {
-	msgs, more, err := h.store.fetch(remote, req.Ports)
-	if err != nil {
-		_ = writeJSON(conn, errReply(err)) //nolint:errcheck
-		return
-	}
+	msgs, more := h.store.fetch(remote, req.Ports, req.After)
 	heads := make([]Header, len(msgs))
 	for i, m := range msgs {
 		heads[i] = m.Header

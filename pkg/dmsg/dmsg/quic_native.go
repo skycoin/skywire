@@ -294,7 +294,7 @@ func (s *Server) handleQUICConn(qc *quic.Conn) {
 	dSes := makeServerSessionQUIC(s.m, &s.EntityCommon, qc, pk)
 	log = log.WithField("remote_pk", pk)
 	if s.isPeerPK(pk) {
-		dSes.peer = true
+		dSes.peer.Store(true)
 		log.Info("Started peer server session (quic).")
 	} else {
 		log.Info("Started session (quic).")
@@ -311,7 +311,7 @@ func (s *Server) handleQUICConn(qc *quic.Conn) {
 	dSes.Serve()
 	dSes.settleFiling(notFiled)
 
-	if dSes.peer {
+	if dSes.peer.Load() {
 		s.peerSessionsMx.Lock()
 		if s.peerSessions[pk] == dSes.SessionCommon {
 			delete(s.peerSessions, pk)

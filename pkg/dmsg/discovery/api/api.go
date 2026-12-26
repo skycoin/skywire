@@ -313,11 +313,21 @@ func (a *API) logServerRegistration(r *http.Request, entry *disc.Entry, prevSeq 
 func (a *API) RunBackgroundTasks(ctx context.Context, log logging.FieldLogger) {
 	ticker := time.NewTicker(time.Second * 10)
 	defer ticker.Stop()
+	reconcile := time.NewTicker(clientsByServerReconcileEvery)
+	defer reconcile.Stop()
 	a.updateInternalState(ctx, log)
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case <-reconcile.C:
+			readAt := time.Now()
+			entries, err := a.db.AllClientEntries(ctx)
+			if err != nil {
+				log.WithError(err).Debug("Failed to read the clients for the clients-by-server feed")
+				continue
+			}
+			a.cxoPublisher.Reconcile(entries, readAt)
 		case <-ticker.C:
 			a.updateInternalState(ctx, log)
 		}
@@ -444,12 +454,17 @@ func (a *API) deregisterEntry() func(w http.ResponseWriter, r *http.Request) {
 		}
 
 		for _, key := range keys {
+			old, _ := a.db.Entry(r.Context(), key) //nolint:errcheck // nil publishes nothing
 			err := a.db.DelEntry(r.Context(), key)
 			if err != nil {
 				log.WithFields(logging.Fields{"PK": key.Hex(), "Step": "Delete Entry"}).Error("Deregistration process interrupt.")
 				a.handleError(w, r, err)
 				return
 			}
+			if a.dhtMirror != nil {
+				a.dhtMirror.Delete(key)
+			}
+			a.cxoPublisher.PublishDelEntry(old)
 		}
 		log.WithFields(logging.Fields{"Number of Keys": len(keys), "Keys": keys}).Info("Deregistration process completed.")
 		httputil.WriteJSON(w, r, http.StatusOK, nil)

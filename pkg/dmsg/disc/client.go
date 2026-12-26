@@ -287,7 +287,7 @@ func (c *httpClient) PutEntry(ctx context.Context, sk cipher.SecKey, entry *Entr
 		if entryErr != nil {
 			return entryErr
 		}
-		if rE.Timestamp > entry.Timestamp { // If there is a more up to date entry drop update
+		if rE.Timestamp > entry.Timestamp && !rE.fromFastClock() { // If there is a more up to date entry drop update
 			entry.Sequence = rE.Sequence
 			return nil
 		}

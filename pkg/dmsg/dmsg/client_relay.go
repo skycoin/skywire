@@ -443,7 +443,7 @@ func (ce *Client) sessionsSatisfied() bool {
 		// already carries (#4484 stage 4: exactly one session).
 		return true
 	}
-	if ce.SessionCount() < ce.conf.MinSessions {
+	if ce.SessionCount() < ce.MinSessions() {
 		return false
 	}
 	if len(ce.relayEntries()) > 0 && !ce.hasRelaySession() {

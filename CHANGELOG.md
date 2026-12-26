@@ -14,6 +14,11 @@ updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 - Skychat: a cancelled pairing can be removed from the list. (#6832)
 - Skychat pairing: a request shows a notice, the window follows the answer, paired peers are in the chat list and the contacts, and CXO can be chosen for sending again. (#6833)
 - Skychat pairing: the side that asked gets the messages of its peer, and messages sent over CXO are kept in the chat. (#6833)
+- sudph tries every known address of a peer, not only the first. (#NNNN)
+- A visor that relays streams is no longer held up by one slow destination. (#NNNN)
+- Browser visor: WebRTC connections that the peer closed are freed. (#NNNN)
+- dmsg discovery: a client whose clock ran ahead can update its entry again, and expired clients leave the feed of clients per server. (#NNNN)
+- dmsg-async: messages that a recipient refuses no longer hold up newer ones. (#NNNN)
 
 ## 1.3.141
 

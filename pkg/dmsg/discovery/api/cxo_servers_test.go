@@ -27,7 +27,7 @@ func newRunningPublisher(t *testing.T) *ClientsByServerCXOPublisher {
 	p := &ClientsByServerCXOPublisher{
 		pub: pub, log: logging.MustGetLogger("test"),
 		events: make(chan func(), 16), done: make(chan struct{}),
-		state:        make(map[cipher.PubKey]map[cipher.PubKey][]byte),
+		state:        make(map[cipher.PubKey]map[cipher.PubKey]time.Time),
 		servers:      make(map[cipher.PubKey]string),
 		pendingDirty: make(map[cipher.PubKey]struct{}),
 	}
