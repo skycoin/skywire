@@ -94,7 +94,8 @@ serve` serves a standalone desk the same way.
 
 - Inbound transports need the host bridge.
 - It cannot be an exit for others.
-- Its VPN client covers the tab, not the computer.
+- Its VPN client covers the tab. With the host bridge on Linux it can cover the
+  computer, see [host-bridge.md](host-bridge.md#tunnel-the-whole-computer).
 - It runs while the tab is open.
 - The `wasm` architecture is left out of rewards.
 

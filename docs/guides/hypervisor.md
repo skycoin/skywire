@@ -16,6 +16,10 @@ In order to expose the hypervisor UI, generate a config file with the `-i` / `--
 skywire cli config gen -i
 ```
 
+On a packaged install the UI is on by default. `skywire autoconfig --no-ishv`
+turns it off and keeps it off: it writes `ISHYPERVISOR=false` to
+`/etc/skywire.conf`. `skywire autoconfig --ishv` turns it on again.
+
 After starting up the visor, the dashboard is on `http://127.0.0.1:8000` and
 the desk (the wasm-visor hypervisor UI, with the dashboard as a tab inside it)
 on `http://127.0.0.1:8010`. See [the two ports](#the-two-ports) below.
@@ -65,6 +69,21 @@ the visor config:
 
 [Offline alerts](visor-alerts.md) can email you when a visor this hypervisor
 manages goes offline.
+
+### Reaching the UI over the mesh
+
+To open the UI from another visor without a public port, serve it to that
+visor's key only:
+
+```
+skywire cli serve add <port> --to 8000 --whitelist <pk>
+```
+
+The visor with the key `<pk>` then opens `http://<this-visor-pk>.skynet:<port>/`
+through its [resolving proxy](resolving-proxy.md). Set the admin password first.
+Pick another port than 80, which the visor uses for its own page. Taking a key
+off the whitelist with `skywire cli serve whitelist`, or removing the port with
+`skywire cli serve rm`, also closes the connections that key has open.
 
 ### The admin account
 
@@ -118,8 +137,7 @@ changes nothing.
 
 Discarding it gives the tab a new public key, which the machine then sees as
 a new pending peer to pair. The previous approval stays behind, against a key
-nothing holds any more; `skywire cli visor hv rm <old-pk>` removes it. (That
-command is not in `hv --help`'s list but it is there.)
+nothing holds any more; `skywire cli visor hv rm <old-pk>` removes it.
 
 The exec worker holds the database open while the visor runs, so a delete
 attempted from the running page is refused as blocked. Navigate the tab away

@@ -1,9 +1,9 @@
 # Operator Guides
 
-How-to documentation for skywire operators. Conceptual overview and
-the latest install methods stay in the repo-root
+How-to documentation for skywire operators. The conceptual overview is in the
+repo-root
 [README](https://github.com/skycoin/skywire/blob/develop/README.md);
-this directory holds the in-depth setup/usage guides.
+this directory holds the setup and usage guides.
 
 For per-command help text (flags, usage, examples), see the generated
 [command reference](../skywire/README.md) — `docs/skywire/` mirrors the
@@ -15,10 +15,10 @@ cobra subcommand tree.
 - [install-generator.md](install-generator.md) — compose a copy-paste install command (platform, mirror, auto-update, config flags, optional in-browser keygen)
 - [permissions.md](permissions.md) — VPN client CAP_NET_ADMIN, VPN server iptables/sysctl, file system + survey
 - [configuration.md](configuration.md) — which of `autoconfig` / `config gen` to use
-- [config-gen.md](config-gen.md) — how the JSON config is produced, and every SKYENV variable with its default
+- [config-gen.md](config-gen.md) — how the JSON config is produced, and every SKYENV variable
 - [config-runtime.md](config-runtime.md) — changing a running visor without editing the config, and what persists across a restart
-- [docker.md](docker.md) — running a visor in a container: build, run, generate or change its config
-- [hypervisor.md](hypervisor.md) — the hypervisor web UI, serving it on the LAN, its password, pairing a desk tab, the terminal UI, adding a remote hypervisor
+- [docker.md](docker.md) — running a visor in a container: build, generate its config, run, change the config
+- [hypervisor.md](hypervisor.md) — the hypervisor web UI, serving it on the LAN, serving it over the mesh, its password, pairing a desk tab, the terminal UI, adding a remote hypervisor
 - [visor-alerts.md](visor-alerts.md) — mail or webhook alerts when a visor the hypervisor manages goes offline, the visor states and the offline delay
 - [reward-xpub.md](reward-xpub.md) — create a Skycoin BIP44 wallet and set its account xpub as the visor's reward address
 - [reward-xpub-gui.md](reward-xpub-gui.md) — the same step by step with screenshots, using only the wallet web page
@@ -39,8 +39,10 @@ cobra subcommand tree.
 - [mesh-addresses.md](mesh-addresses.md) — every form of a mesh address: hex and base32 keys, ports, site names, short names and route prefixes
 - [cx-host.md](cx-host.md) — run CX programs as visor apps, start, stop and autostart them, and expose them to chosen visor keys
 - [publish-a-site.md](publish-a-site.md) — serve a site or a port to the network by your visor key, with no domain or open port
+- [skynet-website-auth.md](skynet-website-auth.md) — serve a site that knows the public key of each visitor, over skynet or dmsg
 - [resolving-proxy.md](resolving-proxy.md) — the `.dmsg` / `.skynet` resolving SOCKS5 proxies (`skywire cli resolver`): reach visors and deployment services by public key over dmsg/skynet from a browser or `curl` — the supported way to view deployment-service data now that the CLI has no plain-HTTP fallback
 - [dmsg-lan-gateway.md](dmsg-lan-gateway.md) — turn one board with a visor into a `.dmsg` / `.skynet` gateway for your whole LAN (OpenWRT / DD-WRT), so any device reaches dmsg-only deployment services with no per-device skywire install (via `skywire autoconfig --dmsgweb-addr`)
+- [skymail-bridge.md](skymail-bridge.md) — email over skywire: run the skymail bridge as an operator
 - [standalone-skychat.md](standalone-skychat.md) — `skywire app skychat --standalone --tcp-listen :PORT` for visor-independent chat-app with direct-TCP entry point; port-forwarding caveats
 - [skychat-claude-channel.md](skychat-claude-channel.md) — `skywire cli skychat channel`, skychat groups and DMs pushed into a Claude Code session, answered through MCP tools
 - [standalone-dmsgpty-host.md](standalone-dmsgpty-host.md) — `skywire dmsg pty host --tcplisten :PORT` for visor-independent pty server with DMSG + TCP modes; port-forwarding caveats

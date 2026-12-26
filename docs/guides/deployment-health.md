@@ -68,7 +68,8 @@ for everyone; `/debug/*` returns 401 unless the *fetching client's*
 key is whitelisted. The fetch rides a resolving SOCKS5 proxy (see
 [resolving-proxy.md](resolving-proxy.md)) whose dmsg client runs under
 a whitelisted key — a standalone one can be started with
-`skywire dmsg web --sk <whitelisted-sk>`. Below, `$PROXY` is that
+`skywire dmsg web --sk <whitelisted-sk>`. Give it a port of its own with `-q`
+on a computer whose visor already uses 4445. Below, `$PROXY` is that
 proxy's `host:port`:
 
 ```
@@ -102,7 +103,9 @@ A **visor's** dmsg:80 surface serves `/health`, `/node-info`,
 `/debug/pprof/*`, `/stats/transports` (live per-transport
 sent/received/throughput — gold when tracing a dead route hop),
 `/stats/uptime`, `/stats/services`, and its recent log at
-`/skywire.log`. It does **not** serve `/debug/log` — that path exists
+`/skywire.log`. That log exists only when the visor runs with `--storelog`,
+and it is what `skywire cli log file` reads. A visor does **not** serve
+`/debug/log` — that path exists
 only on deployment services. For a visor's live log ring the RPC route
 is usually better anyway:
 
