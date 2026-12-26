@@ -72,10 +72,7 @@ type HypervisorConfig struct {
 	DmsgPort         uint16       `json:"dmsg_port,omitempty"` // Dmsg port to serve the (gob) management RPC on.
 	HTTPAddr         string       `json:"http_addr"`           // HTTP address to serve API/web UI on.
 	// AllowedHosts are domain names the UI answers to while it has no login.
-	AllowedHosts []string `json:"allowed_hosts,omitempty"`
-	// DmsgUIPort, when non-zero, serves the API and UI over dmsg so a browser can reach the
-	// fleet by PK. Opt-in, and login/CSRF auth still applies.
-	DmsgUIPort    uint16             `json:"dmsg_ui_port,omitempty"`
+	AllowedHosts  []string           `json:"allowed_hosts,omitempty"`
 	EnableTLS     bool               `json:"enable_tls"`                // Whether to enable TLS.
 	TLSCertFile   string             `json:"tls_cert_file"`             // TLS cert file location.
 	TLSKeyFile    string             `json:"tls_key_file"`              // TLS key file location.

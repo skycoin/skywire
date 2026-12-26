@@ -81,6 +81,17 @@ func (v *Visor) bridgeUDPForward(dg *router.DatagramRouteGroup, fp visorapi.Forw
 		return
 	}
 
+	var pk cipher.PubKey
+	if peer, ok := dg.RemoteAddr().(routing.Addr); ok {
+		pk = peer.PubKey
+	}
+	defer v.forwardConns.opened(fp.Port, pk, dg)()
+	if !v.isPeerAllowed(fp.Port, pk) {
+		_ = local.Close() //nolint:errcheck
+		_ = dg.Close()    //nolint:errcheck
+		return
+	}
+
 	bridge := NewUDPBridge(local, dg, UDPBridgeConfig{Logger: log})
 	bridge.SetLocalPeer(target) // server side: send inbound to the service
 	bridge.Start()

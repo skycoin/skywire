@@ -11,10 +11,14 @@ import (
 	"syscall"
 )
 
-// execSysProcAttr uses Setsid so that the SIGKILL on cancel also reaches children that would
-// otherwise be orphaned.
+// execSysProcAttr starts the command in a session, and so a process group, of its own.
 func execSysProcAttr() *syscall.SysProcAttr {
 	return &syscall.SysProcAttr{Setsid: true}
+}
+
+// execGroupKill kills the command and the children in its process group.
+func execGroupKill(p *os.Process) {
+	_ = syscall.Kill(-p.Pid, syscall.SIGKILL) //nolint:errcheck
 }
 
 // defaultEnvSnapshot returns the host's current environment as a

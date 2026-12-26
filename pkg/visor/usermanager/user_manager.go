@@ -47,6 +47,18 @@ type Session struct {
 	SID    uuid.UUID `json:"sid"`
 	User   string    `json:"username"`
 	Expiry time.Time `json:"expiry"`
+	// ended is closed by a logout or a password change, not when Expiry passes.
+	ended chan struct{}
+}
+
+// SessionEnded is closed when the session that Authorize put into ctx is logged
+// out. Without a login it is nil, which never ends.
+func SessionEnded(ctx context.Context) <-chan struct{} {
+	session, ok := ctx.Value(sessionKey).(Session)
+	if !ok {
+		return nil
+	}
+	return session.ended
 }
 
 // UserManager manages the users and sessions.
@@ -323,6 +335,7 @@ func (s *UserManager) UserInfo() http.HandlerFunc {
 
 func (s *UserManager) newSession(w http.ResponseWriter, session Session) error {
 	session.SID = uuid.New()
+	session.ended = make(chan struct{})
 
 	s.mu.Lock()
 	s.sessions[session.SID] = session
@@ -413,7 +426,10 @@ func (s *UserManager) delSession(w http.ResponseWriter, r *http.Request) error {
 	}
 
 	s.mu.Lock()
-	delete(s.sessions, sid)
+	if session, ok := s.sessions[sid]; ok {
+		close(session.ended)
+		delete(s.sessions, sid)
+	}
 	s.mu.Unlock()
 
 	// G124 (gosec) false positive: attributes set via s.c accessors (see newSession).
@@ -435,6 +451,7 @@ func (s *UserManager) delAllSessionsOfUser(userName string) {
 
 	for sid, session := range s.sessions {
 		if session.User == userName {
+			close(session.ended)
 			delete(s.sessions, sid)
 		}
 	}

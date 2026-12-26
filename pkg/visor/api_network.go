@@ -315,6 +315,7 @@ func (v *Visor) DeregisterTCPPort(localPort int) error {
 	if err := v.forwardedPorts.Deregister(localPort); err != nil {
 		return err
 	}
+	v.forwardConns.closeRefused(localPort, func(cipher.PubKey) bool { return false })
 	v.forwardPeers.forget(localPort)
 	if localPort == int(visorconfig.DmsgHTTPPort) {
 		v.refreshWebsiteHandler(v.log)
@@ -353,6 +354,7 @@ func (v *Visor) RegisterForwardedPort(p visorapi.ForwardedPort) error {
 // forwardedPortApply makes the live listeners match a stored entry, so a
 // network switched off for a port stops reaching it at once.
 func (v *Visor) forwardedPortApply(p visorapi.ForwardedPort) {
+	defer v.forwardConns.closeRefused(p.Port, func(pk cipher.PubKey) bool { return v.isPeerAllowed(p.Port, pk) })
 	v.allowed.mu.Lock()
 	if p.Skynet {
 		v.allowed.ports[p.Port] = true
@@ -666,6 +668,8 @@ func (v *Visor) serveForwardConn(conn net.Conn, port int, transport string, log 
 		return
 	}
 	pk, pkOK := remotePK(conn.RemoteAddr())
+	// Before the check, so a whitelist changed in between closes conn.
+	defer v.forwardConns.opened(port, pk, conn)()
 	visit := accesslog.Visit{Port: port, Peer: accesslog.PeerName(pk, pkOK), Transport: transport}
 	// Per-port PK whitelist applies regardless of transport;
 	// fail closed if we can't identify the caller.

@@ -16,6 +16,9 @@ func execSysProcAttr() *syscall.SysProcAttr {
 	return nil
 }
 
+// execGroupKill does nothing: the context already kills the command itself.
+func execGroupKill(*os.Process) {}
+
 // defaultEnvSnapshot returns the host's current environment.
 func defaultEnvSnapshot() []string {
 	return os.Environ()

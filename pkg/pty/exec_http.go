@@ -334,8 +334,7 @@ func execStreamHandler(hostCtx context.Context, log *logging.Logger, user *runAs
 		start := time.Now()
 		cmd := exec.CommandContext(runCtx, req.Name, req.Arg...) //nolint:gosec // intentional remote exec; gated by the dmsgpty whitelist
 		cmd.Env = mergeEnv(user.envBase(envSnapshotForExec()), req.Env)
-		// Setsid, as in the buffered path: SIGKILL on timeout then reaches
-		// the whole process group rather than leaving orphans behind.
+		// A process group of its own, which execRun kills when runCtx ends.
 		cmd.SysProcAttr = execSysProcAttr()
 		user.apply(cmd)
 		if len(req.Stdin) > 0 {
@@ -343,8 +342,8 @@ func execStreamHandler(hostCtx context.Context, log *logging.Logger, user *runAs
 		}
 
 		var mu sync.Mutex
-		cmd.Stdout = execStreamWriter{mu: &mu, w: w, f: flusher, tag: execFrameStdout, framed: framed, gone: cancel}
-		cmd.Stderr = execStreamWriter{mu: &mu, w: w, f: flusher, tag: execFrameStderr, framed: framed, gone: cancel}
+		stdout := execStreamWriter{mu: &mu, w: w, f: flusher, tag: execFrameStdout, framed: framed, gone: cancel}
+		stderr := execStreamWriter{mu: &mu, w: w, f: flusher, tag: execFrameStderr, framed: framed, gone: cancel}
 
 		if framed {
 			stopKA := make(chan struct{})
@@ -361,7 +360,7 @@ func execStreamHandler(hostCtx context.Context, log *logging.Logger, user *runAs
 			}()
 		}
 
-		runErr := cmd.Run()
+		runErr := execRun(runCtx, cmd, stdout, stderr)
 
 		exitCode, timedOut, errText := classifyExecResult(runCtx, runErr)
 		mu.Lock()
