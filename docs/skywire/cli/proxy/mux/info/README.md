@@ -30,7 +30,7 @@ skywire cli proxy mux info
       --duration duration   with --ndjson: stop after this long (0 = until ctrl+c)
   -n, --name string         app name to query (e.g. skysocks-client, vpn-client) (default "skysocks-client")
       --ndjson string       per-leg telemetry harness: stream NDJSON samples + lifecycle events to FILE ('-' for stdout); interval = --watch (default 1s)
-  -v, --verbose             show full PKs / transport IDs (default: short hex prefixes)
+  -v, --verbose             show full transport IDs (public keys are always printed in full)
   -w, --watch duration      refresh interval; 0 prints once and exits (e.g. 1s, 500ms)
 ```
 

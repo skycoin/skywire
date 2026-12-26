@@ -7,7 +7,7 @@
  │││││└─┐│ ┬
 ─┴┘┴ ┴└─┘└─┘
 <version>
-built with go1.27.2-X:nodwarf5
+built with go1.27.5
 ```
 
 ## Usage

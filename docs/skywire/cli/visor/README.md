@@ -12,6 +12,7 @@ skywire cli visor
 
 ## Subcommands
 
+- [alerts](alerts/README.md) — Show the offline alerts this visor sends
 - [app](app/README.md) — App settings
 - [cxo](cxo/README.md) — CXO TreeStore controls
 - [dmsg-servers](dmsg-servers/README.md) — List connected DMSG servers with latencies
@@ -24,6 +25,7 @@ skywire cli visor
 - [info](info/README.md) — Summary of visor info
 - [ip](ip/README.md) — IP information of network
 - [log](log/README.md) — Visor runtime logs
+- [network](network/README.md) — The network the visor is on
 - [pair](pair/README.md) — Manage chat-pair feeds
 - [ping](ping/README.md) — Ping commands for testing visor connectivity
 - [pk](pk/README.md) — Public key of the visor

@@ -10,6 +10,10 @@ tokenizer the on-disk config file uses (whitespace separates,
 Examples:
   skywire cli visor app args skycoin-web "skycoin web --host 127.0.0.1 --port 8002 --node-url http://127.0.0.1:6420"
   skywire cli visor app args skycoin-daemon "skycoin daemon --enable-all-api-sets=true --log-level=debug"
+  skywire cli visor app args skychat "--pair-enable --persist"
+
+CLI flags such as --rpc go before the app name. Everything after the
+name is the app's args, even when it starts with --.
 
 ## Usage
 

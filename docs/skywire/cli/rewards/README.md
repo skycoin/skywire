@@ -9,14 +9,10 @@ fetch uptimes, calculate per-visor shares, and serve the metrics UI.
 Node operators who only want to set their own reward address or check their
 payout history want the singular command instead: 'skywire cli reward'.
 
-Typical manual pipeline:
-  Collect surveys:  skywire-cli log
-  Fetch uptimes:    skywire-cli ut > ut.txt
-  Process rewards:  skywire-cli rewards --process
-
-The 'rewards run' subcommand performs the whole hourly cycle in-process
-(the systemd unit calls it); the bare 'rewards' command calculates a single
-day from data already on disk.
+The bare 'rewards' command calculates a single day from data already on disk
+and prints the sections its -0 -1 -2 -e flags select. The 'rewards run'
+subcommand performs the whole hourly cycle and writes every section to its
+file in hist/, through the same calculation.
 
 Architectures:
 [amd64 arm64 386 arm ppc64 riscv64 wasm loong64 mips mips64 mips64le mipsle ppc64le s390x null all]
@@ -35,6 +31,7 @@ skywire cli rewards
 - [run](run/README.md) — run the full hourly reward cycle in-process (no bash)
 - [script](script/README.md) — print reward system scripts
 - [send](send/README.md) — build the day's reward transaction and send it to the reward system
+- [serve](serve/README.md) — reward system UI server with the reward cycle inside
 - [svc](svc/README.md) — verify a visor's service config against the deployment
 - [systemd](systemd/README.md) — set up systemd services for reward system
 - [tp-collect](tp-collect/README.md) — collect transport data and track visors with sufficient transports
@@ -43,27 +40,27 @@ skywire cli rewards
 ## Flags
 
 ```
-  -s, --loglvl string      [ debug | warn | error | fatal | panic | trace ] (default "info")
-  -d, --date string        date for which to calculate reward (default "2026-10-10")
-  -k, --pk string          check reward for pubkey
-  -n, --noarch strings     disallowed architectures, comma separated (default [null,wasm])
-  -w, --a1 strings         allowed arch, comma separated (with --a2, the architectures that qualify) (default [arm64,arm,ppc64,riscv64,loong64,mips,mips64,mips64le,mipsle,ppc64le,s390x])
-  -x, --a2 strings         more allowed arch, comma separated (with --a1, the architectures that qualify) (default [amd64,386])
-  -y, --year int           yearly total rewards per pool (default 408000)
-  -u, --utfile string      uptime tracker data file (default "ut.txt")
-  -p, --lpath string       path to the surveys (default "log_collecting")
-  -0, --h0                 hide statistical data
-  -1, --h1                 hide survey csv data
-  -2, --h2                 hide reward csv data
-  -e, --err                account for non rewarded keys
-  -r, --process            run complete reward processing workflow
-  -t, --require-tp         require minimum transports from hist/YYYY-MM-DD_transports.txt (deprecated — TPD-integrated UT data now gates >= 2 transports inherently; this flag is kept only for historical re-runs of dates before the migration)
-  -T, --tp-hist string     path to transport history directory (default "hist")
-  -b, --require-bw         pay pool 2 by bandwidth from the day's bandwidth file; without it pool 2 repeats pool 1
-      --no-bw-pool         recovery mode: skip the bandwidth pool and fold its budget into a doubled presence pool, so pool 2 repeats pool 1
-  -B, --min-bw uint        minimum bandwidth in bytes to qualify (used with --require-bw) (default 64)
-  -S, --sat-exp float      regional saturation exponent (1.0=no derating, 0.5=sqrt, 0=all countries equal) (default 0.5)
-      --bw-sat-exp float   bandwidth saturation exponent applied to pool 2 (1.0=strict bytes-proportional, 0.5=sqrt, 0=all senders equal) (default 0.5)
+  -s, --loglvl string         [ debug | warn | error | fatal | panic | trace ] (default "info")
+  -d, --date string           date for which to calculate reward (default "2026-12-25")
+      --skycoin-node string   skycoin node API used to find unused xpub reward addresses (default "http://127.0.0.1:6420")
+  -n, --noarch strings        disallowed architectures, comma separated (default [null,wasm])
+  -w, --a1 strings            allowed arch, comma separated (with --a2, the architectures that qualify) (default [arm64,arm,ppc64,riscv64,loong64,mips,mips64,mips64le,mipsle,ppc64le,s390x])
+  -x, --a2 strings            more allowed arch, comma separated (with --a1, the architectures that qualify) (default [amd64,386])
+  -y, --year int              yearly total rewards per pool (default 408000)
+  -p, --lpath string          path to the surveys (default "log_collecting")
+  -t, --require-tp            require minimum transports from hist/YYYY-MM-DD_transports.txt (deprecated — TPD-integrated UT data now gates >= 2 transports inherently; this flag is kept only for historical re-runs of dates before the migration)
+  -b, --require-bw            pay pool 2 by bandwidth from the day's bandwidth file; without it pool 2 repeats pool 1
+      --no-bw-pool            recovery mode: skip the bandwidth pool and fold its budget into a doubled presence pool, so pool 2 repeats pool 1
+  -B, --min-bw uint           minimum bandwidth in bytes to qualify (used with --require-bw) (default 64)
+  -S, --sat-exp float         regional saturation exponent (1.0=no derating, 0.5=sqrt, 0=all countries equal) (default 0.5)
+      --bw-sat-exp float      bandwidth saturation exponent applied to pool 2 (1.0=strict bytes-proportional, 0.5=sqrt, 0=all senders equal) (default 0.5)
+  -k, --pk string             check reward for pubkey
+  -u, --utfile string         uptime tracker data file (default "ut.txt")
+  -T, --tp-hist string        path to transport history directory (default "hist")
+  -0, --h0                    hide statistical data
+  -1, --h1                    hide survey csv data
+  -2, --h2                    hide reward csv data
+  -e, --err                   account for non rewarded keys
 ```
 
 ## Global Flags

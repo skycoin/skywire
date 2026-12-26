@@ -2,7 +2,6 @@
 
 [← skywire cli rewards](../README.md)
 
-```
 Builds the reward transaction of the oldest undistributed day with the local
 skycoin node and wallet, and posts it to the reward system, which broadcasts it.
 
@@ -19,7 +18,6 @@ must be in the reward system's whitelist.
 WALLET_FILE and REWARD_SYS_URL can come from an env file, flags override it:
 
   SKYENV=/path/to/sendrewards.conf skywire cli rewards send
-```
 
 ## Usage
 
@@ -30,17 +28,14 @@ skywire cli rewards send
 ## Flags
 
 ```
-  -w, --wallet string  wallet file name or path (WALLET_FILE)
-      --server string  reward system dmsg://<pk>:80 (REWARD_SYS_URL)
-                       (default the deployment reward_system_dmsg)
-      --proxy string   the visor's resolving SOCKS5 proxy
-                       (default "socks5h://127.0.0.1:4445")
-      --http string    reward system http base URL in place of --server and
-                       --proxy
-                       (e.g. http://127.0.0.1:8081 from skywire dmsg web)
-      --node string    skycoin node API
-                       (default "http://127.0.0.1:6420")
-  -y, --yes            send without asking
+  -w, --wallet string   wallet file name or path (WALLET_FILE)
+      --server string   reward system dmsg://<pk>:80 (REWARD_SYS_URL)
+                        (default the deployment reward_system_dmsg)
+      --proxy string    the visor's resolving SOCKS5 proxy (default "socks5h://127.0.0.1:4445")
+      --http string     reward system http base URL in place of --server and --proxy
+                        (e.g. http://127.0.0.1:8081 from skywire dmsg web)
+      --node string     skycoin node API (default "http://127.0.0.1:6420")
+  -y, --yes             send without asking
 ```
 
 ## Global Flags

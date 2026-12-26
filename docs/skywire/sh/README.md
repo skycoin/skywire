@@ -6,7 +6,10 @@ skywire sh with no arguments is an interactive websh on this terminal: the
 shell, applets and line editor of the browser desk, on this machine's files
 and programs. skywire in it runs in this process, as it does in a desk, so it
 needs no binary of its own. With -c it runs a command line, with FILE a script,
-and with its input not a terminal, the script it reads.
+and with its input not a terminal, the script it reads. With --window it opens a
+window of websh tabs instead, or stays on this terminal where none can open.
+An interactive websh sources ~/.webshrc first, where PS1 sets the prompt, and
+keeps its history in $HISTFILE, else ~/.websh_history.
 
 ## Usage
 
@@ -17,8 +20,11 @@ skywire sh [FILE [ARG...]] [flags]
 ## Flags
 
 ```
-  -c, --command string   run this command line, then exit
-  -l, --login            accepted for login shells; websh reads no profile
+  -c, --command string    run this command line, then exit
+      --font string       the window's font, "Family Size" (default: the desktop terminal's, else Go Mono)
+  -l, --login             accepted for login shells; websh reads no profile, only ~/.webshrc
+      --tab stringArray   start by running this command line; with --window each opens a tab, the first in front
+      --window            open websh in a window with tabs, falling back to this terminal
 ```
 
 ## Global Flags

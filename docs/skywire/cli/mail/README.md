@@ -47,6 +47,7 @@ skywire cli mail
 - [send](send/README.md) — Send mail to skywire addresses
 - [sent](sent/README.md) — List sent mail, newest first
 - [settings](settings/README.md) — Show or change the mailbox's settings, live
+- [unread](unread/README.md) — Mark inbox messages unread
 - [up](up/README.md) — Enable the embedded SMTP bridge
 - [whitelist](whitelist/README.md) — Show or change which PKs may deliver mail
 

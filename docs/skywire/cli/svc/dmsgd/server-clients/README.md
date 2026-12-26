@@ -27,7 +27,7 @@ skywire cli svc dmsgd server-clients
       --shape              print the output schema skeleton (zero values, all fields) instead of data
       --sk cipher.SecKey   secret key for the CLI-owned dmsg client (random if unset; prefer --config to avoid shell-history leak) (default 0000000000000000000000000000000000000000000000000000000000000000)
       --timeout int        RPC timeout in seconds (0 = unlimited) (default 30)
-      --tpdurl string      override the transport-discovery base URL (used by tpd / nm)
+      --tpdurl string      override the transport-discovery base URL (used by tpd)
       --tui                browse commands and help interactively
       --via auto://<pk>    remote visor target — auto://<pk> (skynet, then dmsg after 5s), `dmsg://<pk>`, `skynet://<pk>` or `hv://<pk>` (a visor attached to the local hypervisor)
 ```

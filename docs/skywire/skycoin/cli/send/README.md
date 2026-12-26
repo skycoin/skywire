@@ -11,6 +11,9 @@ Send skycoin from a wallet or an address to a recipient address.
     If you are sending from a wallet without specifying an address,
     the transaction will use one or more of the addresses within the wallet.
 
+    A send that needs more outputs than fit in one transaction is split into several,
+    which are all broadcast and print one txid each.
+
     Use caution when using the “-p” command. If you have command history enabled
     your wallet encryption password can be recovered from the history log.
     If you do not include the “-p” option you will be prompted to enter your password
@@ -26,7 +29,7 @@ skywire skycoin cli send [wallet] [to address] [amount] [flags]
 
 ```
   -c, --change-address string   Specify the change address.
-                                Defaults to one of the spending addresses (deterministic wallets) or to a new change address (bip44 wallets).
+                                Defaults to a new address added to the wallet (an input address for collection wallets).
       --csv string              CSV file containing addresses and amounts to send
   -a, --from-address string     From address in wallet
   -j, --json                    Returns the results in JSON format.

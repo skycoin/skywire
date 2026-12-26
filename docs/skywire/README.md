@@ -5,7 +5,7 @@
 └─┐├┴┐└┬┘││││├┬┘├┤ 
 └─┘┴ ┴ ┴ └┴┘┴┴└─└─┘
 <version>
-built with go1.27.2-X:nodwarf5
+built with go1.27.5 on <build-date>
 ```
 
 ## Usage
@@ -23,6 +23,7 @@ skywire
 - [dmsg](dmsg/README.md) — DMSG services & utilities
 - [hostbridge](hostbridge/README.md) — Lend a browser visor this host's sockets
 - [sh](sh/README.md) — websh, the shell of the browser desk, on this terminal
+- [skycoin](skycoin/README.md) — skycoin daemon & cli
 - [svc](svc/README.md) — Skywire services
 - [visor](visor/README.md) — Skywire Visor
 

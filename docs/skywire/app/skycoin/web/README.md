@@ -12,6 +12,28 @@ Nodes may be reached over a skywire mesh: pass --socks5-proxy (or set
 HTTP(S)_PROXY) to a resolving SOCKS5 proxy and use a mesh --node-url, e.g.
   --socks5-proxy socks5://127.0.0.1:4443 --node-url http://<name>.<pk>.dmsg
 The proxy does remote DNS, so the .dmsg/.skynet hostname resolves through it.
+Reaching nodes over the skywire mesh
+------------------------------------
+Enable the visor's embedded resolving proxy (config-gen --dmsgweb, listens on
+127.0.0.1:4445; --skynetweb adds .skynet on :4446 and auto-chains) and point
+the wallet at it, then use a mesh node URL instead of a clearnet one:
+
+    HTTP_PROXY=socks5://127.0.0.1:4445 HTTPS_PROXY=socks5://127.0.0.1:4445 \
+      skywire skycoin web --node-url http://sky.theskywirenetwork.net.<visor-pk>.dmsg
+
+or equivalently pass --socks5-proxy socks5://127.0.0.1:4445. The proxy resolves
+.dmsg / .skynet hostnames remotely, so no clearnet DNS or exit is used.
+
+Nodes advertised over the mesh are discoverable as type=coin services in the
+service discovery; the wasm-visor wallet auto-addresses them as <pk>:<port>.
+Public thin-client nodes:
+
+    sky.theskywirenetwork.net.<visor-pk>.dmsg   skycoin (over the mesh)
+    https://sky.theskywirenetwork.net           skycoin (clearnet mirror)
+    https://node.skycoin.com                    skycoin (upstream clearnet)
+
+Node URLs are also runtime-reconfigurable from the wallet UI (Settings -> Nodes).
+config-gen sets the default node list via SKYCOINWEBNODES.
 ```
 
 ## Usage
@@ -26,7 +48,10 @@ skywire app skycoin web
       --btc-electrum-url string   Electrum server URLs, comma separated and tried in order, default for the built-in list, or none for no BTC (default "default")
       --btc-node-url string       Bitcoin Core RPC URL (e.g. http://user:pass@127.0.0.1:8332)
       --enable-seed-api           Enable the wallet seed API (requires --wallet-dir)
-  -g, --gui-dir string            Custom GUI directory (overrides embedded GUI)
+      --erc20-tokens string       ERC-20 tokens to offer, comma separated SYMBOL:contract:decimals, or none (default "USDT:0xdAC17F958D2ee523a2206206994597C13D831ec7:6")
+      --eth-indexer-url string    Etherscan-style API for Ethereum history, such as a Blockscout instance (default "https://eth.blockscout.com")
+      --eth-rpc-url string        Ethereum JSON-RPC URLs, comma separated and tried in order, default for the built-in list, or none for no ETH (default "default")
+  -g, --gui-dir string            Deprecated, does nothing (DEPRECATED: it does nothing since the Angular wallet was removed)
   -H, --host string               Host to bind to (default "127.0.0.1")
       --no-listen                 Open no port; serve only through an embedding program's Mount
   -n, --node-url stringArray      Node URL (can be specified multiple times) (default [https://node.skycoin.com])

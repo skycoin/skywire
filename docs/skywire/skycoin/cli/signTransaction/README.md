@@ -2,12 +2,22 @@
 
 [← skywire skycoin cli](../README.md)
 
-Sign an unsigned transaction with specific wallet
+Sign the inputs of a transaction that the wallet owns.
+
+    A joint transaction spends inputs of several wallets. Each wallet signs only
+    its own inputs, found by looking up each input's owner on the node, and the
+    result goes to the next signer. Use --sign-indexes to choose the inputs by hand.
 
 ## Usage
 
 ```
-skywire skycoin cli signTransaction [wallet] [raw transaction]
+skywire skycoin cli signTransaction [wallet] [raw transaction] [flags]
+```
+
+## Flags
+
+```
+      --sign-indexes ints   Input indexes to sign. Defaults to the unsigned inputs the wallet owns
 ```
 
 ## Global Flags

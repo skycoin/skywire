@@ -1,4 +1,4 @@
-//go:build !js
+//go:build linux
 
 // Package commands cmd/skywire/commands/docs_test.go c4-vis-cli
 package commands
@@ -8,11 +8,13 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
 
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
 
 	"github.com/skycoin/skywire/pkg/flags"
@@ -126,7 +128,7 @@ func TestDocsLinks(t *testing.T) {
 			if target != "" {
 				full = filepath.Join(root, filepath.Dir(file), target)
 			}
-			if _, err := os.Stat(full); err != nil {
+			if _, err := os.Stat(full); err != nil { //nolint:gosec
 				t.Errorf("%s: %s does not exist", file, link)
 				continue
 			}
@@ -150,5 +152,39 @@ func TestDocsIndex(t *testing.T) {
 		if !unlisted.MatchString(file) && !bytes.Contains(readme, []byte("]("+strings.ReplaceAll(file, " ", "%20")+")")) {
 			t.Errorf("README.md does not link %s", file)
 		}
+	}
+}
+
+// TestDocsReference checks that docs/skywire has a page for each command of
+// this package, and none for a command that is gone. "make doc-gen" writes them.
+func TestDocsReference(t *testing.T) {
+	flags.InstallHelpTree(RootCmd)
+	_, files := docsFiles(t)
+	pages := map[string]bool{}
+	for _, file := range files {
+		page, inReference := strings.CutPrefix(file, "docs/skywire/")
+		page = strings.TrimSuffix(page, "/README.md")
+		if inReference && !docsNotInTree.MatchString(strings.Split(page, "/")[0]) {
+			pages[page] = true
+		}
+	}
+	var check func(cmd *cobra.Command, page string)
+	check = func(cmd *cobra.Command, page string) {
+		for _, c := range cmd.Commands() {
+			if !c.IsAvailableCommand() || c.Name() == "completion" || c.Name() == "doc" {
+				continue
+			}
+			sub := path.Join(page, c.Name())
+			if !pages[sub] {
+				t.Errorf("docs/skywire has no page for %s, run make doc-gen", c.CommandPath())
+			}
+			delete(pages, sub)
+			check(c, sub)
+		}
+	}
+	check(RootCmd, "")
+	delete(pages, "README.md")
+	for page := range pages {
+		t.Errorf("docs/skywire/%s: there is no such command", page)
 	}
 }

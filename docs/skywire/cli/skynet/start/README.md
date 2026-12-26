@@ -4,10 +4,26 @@
 
 Connect to a remote skynet server and forward traffic to a local port.
 
+--transport picks the path to the server. auto, the default, tries a skynet
+route and sends a connection over dmsg when no route comes up within 5
+seconds, for example when both visors are behind NAT. After a failure it
+uses dmsg alone for a minute before it tries skynet again. skynet uses
+routes only and dmsg uses dmsg only. When a route flag such as --direct,
+--routes or --min-hops is set the default is skynet, since those ask for a
+route that dmsg would not give. Either way the server's whitelist applies.
+skynet status shows how many connections each path holds.
+
 ## Usage
 
 ```
 skywire cli skynet start [pk]
+```
+
+## Examples
+
+```
+skywire cli skynet start -k <server-pk> -r 8096 -l 8096
+  skywire cli skynet start -k <server-pk> -r 8096 -l 8096 --transport dmsg
 ```
 
 ## Flags
@@ -30,6 +46,7 @@ skywire cli skynet start [pk]
       --routes int                                    number of parallel skynet mux routes (0 or 1 = single route)
       --routing-policy proxy start --routing-policy   per-app routing policy for this skynet forward's mesh route: @/path/to/policy.wasm, preset:<name>, or "none" to clear (parity with proxy start --routing-policy)
       --spares int                                    spare routes held for leg fail-over; a dead leg is replaced from them (-1 = 3 with --routes above 1, else 0) (default -1)
+      --transport string                              path to the server: auto tries skynet and sends a connection over dmsg when no skynet route comes up within 5s, skynet uses routes only, dmsg uses dmsg only (default auto, or skynet when a route flag such as --direct or --min-hops is set). The dmsg path needs the server started by skynet srv start with --dmsg, the default
 ```
 
 ## Global Flags

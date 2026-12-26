@@ -23,7 +23,7 @@ skywire skycoin cli createRawTransactionV2 [wallet] [to address] [amount] [flags
 
 ```
   -c, --change-address string                 Specify the change address.
-                                              	Defaults to one of the spending addresses (deterministic wallets) or to a new change address (bip44 wallets).
+                                              	Defaults to a new address added to the wallet: the next unused change address for bip44 wallets, and an input address for collection wallets.
       --csv string                            CSV file containing addresses and amounts to send
   -a, --from-address string                   From address in wallet
       --hours-selection-mode string           Hours selection mode (default "share")

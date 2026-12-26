@@ -20,24 +20,42 @@ skywire cli skychat group
 
 - [add](add/README.md) — Owner: extend the group allowlist by one member PK
 - [address](address/README.md) — Print the short skychat:// address of a group
+- [approve](approve/README.md) — Admin: admit a PK whose join request is pending
 - [ask-again](ask-again/README.md) — Re-request to join a group after an admin declined
+- [avatar](avatar/README.md) — Admin: set the group's picture from an image file, or remove it with --clear
+- [ban](ban/README.md) — Admin: remove a member and refuse their future join requests
 - [catalog](catalog/README.md) — List the groups and channels a visor publishes
 - [create](create/README.md) — Create a new group (this visor becomes the owner)
 - [delete](delete/README.md) — Owner: delete a group (tears down the publisher)
 - [demote](demote/README.md) — Admin: revoke roster authority from PK (founder cannot be demoted)
+- [deny](deny/README.md) — Admin: decline a pending join request
+- [forget](forget/README.md) — Drop a left or deleted group: its record, data and history
 - [history](history/README.md) — Print persisted group messages from the visor's history store
 - [info](info/README.md) — Show one group's full record
 - [invite](invite/README.md) — Re-emit the invite link for an owner-side group
 - [join](join/README.md) — Join a group by invite link or short skychat:// address
+- [join-pow](join-pow/README.md) — Admin: set the proof-of-work a join request must carry (0 turns it off)
 - [leave](leave/README.md) — Member: leave a group (tears down the subscriber)
 - [list](list/README.md) — List all groups this visor knows about
 - [listen](listen/README.md) — Stream inbound group messages (across every joined group)
+- [members](members/README.md) — List a group's members with their names
+- [mute](mute/README.md) — Admin: keep a member in the group but stop them posting
 - [peer-backfill](peer-backfill/README.md) — Admin: allow any online member (on) or only admins (off) to serve history
+- [permissions](permissions/README.md) — Show or set what members may do (admins set)
+- [pin](pin/README.md) — Pin a message for the whole group (admins, or members the group lets pin)
 - [promote](promote/README.md) — Admin: grant roster authority (add/remove members, issue invites) to PK
 - [publish](publish/README.md) — Publish a group or channel in this visor's discovery catalog
+- [read-only](read-only/README.md) — Admin: let only admins post (on) or every member (off)
+- [remove](remove/README.md) — Admin: remove a member, or with a timestamp delete one of their messages for everyone
+- [rename](rename/README.md) — Admin: change the group's display name
+- [requests](requests/README.md) — Admin: list the join requests a group has received
 - [resolve](resolve/README.md) — Report what a skychat address points at
 - [rotate-key](rotate-key/README.md) — Admin: mint a new group key and seal it to each current member
 - [send](send/README.md) — Publish a message to a group (owner-only in v1)
+- [slowmode](slowmode/README.md) — Admin: let each member send one message per interval
+- [unban](unban/README.md) — Admin: lift a ban (the PK is not re-added)
+- [unmute](unmute/README.md) — Admin: let a muted member post again
+- [unpin](unpin/README.md) — Unpin a pinned message
 - [unsend](unsend/README.md) — Delete a message you published, by its UnixNano timestamp
 
 ## Global Flags

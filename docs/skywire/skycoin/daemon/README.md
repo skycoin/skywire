@@ -30,6 +30,11 @@ skywire skycoin daemon [flags]
       --address string                              IP Address to run application on. Leave empty to default to a public interface
       --bip44-coin uint32                           BIP44 coin type (default 8000)
       --block-publisher                             run the daemon as a block publisher
+      --block-round-timeout duration                how long block signers wait for a proposal before the next proposer (0 for three block intervals)
+      --block-signer-threshold int                  signatures that make a block final, more than 2/3 of the signers (0 for the default)
+      --block-signers strings                       public keys of the block signers of a multi-signer chain
+      --blockchain-pq-public-key string             post-quantum (ML-DSA-44) public key of the blockchain
+      --blockchain-pq-secret-key string             post-quantum (ML-DSA-44) secret key of the blockchain
       --blockchain-public-key string                public key of the blockchain (default "0328c576d3f420e7682058a981173a4b374c7cc5ff55bf394d3cf57059bbe6456a")
       --blockchain-secret-key string                secret key of the blockchain
       --burn-factor-create-block uint               coinhour burn factor applied when creating blocks (default 10)
@@ -57,12 +62,12 @@ skywire skycoin daemon [flags]
       --download-peerlist                           download a peers.txt from the peerlist URL (default true)
       --enable-all-api-sets                         enable all API sets except deprecated or insecure. Applied before the disable API sets flag.
       --enable-api-sets string                      enable API set. Options are READ, STATUS, WALLET, TXN, NET_CTRL, INSECURE_WALLET_SEED, STORAGE, EXPLORER. Multiple values should be separated by comma (default "READ,TXN")
-      --enable-gui                                  Enable GUI
+      --enable-gui                                  serve the wallet GUI, with the wallets kept in the node and enable the WALLET API set it needs
       --explorer-url string                         URL of the block explorer (default "https://explorer.skycoin.com")
       --genesis-address string                      genesis address (default "2jBbGxZRGoQG1mqhPBnXnLTxK6oxsTf8os6")
       --genesis-signature string                    genesis block signature (default "eb10468d10054d15f2b6f8946cd46797779aa20a7617ceb4be884189f219bc9a164e56a5b9f7bec392a804ff3740210348d73db77a37adb542a8e08d429ac92700")
       --genesis-timestamp uint                      genesis block timestamp (default 1426562704)
-      --gui-dir string                              static content directory for the HTML interface
+      --gui-dir string                              Deprecated, does nothing (DEPRECATED: it does nothing since the Angular wallet was removed)
       --host-whitelist string                       Hostnames to whitelist in the Host header check. Only applies when the web interface is bound to localhost.
       --http-prof                                   run the HTTP profiling interface
       --http-prof-host string                       hostname to bind the HTTP profiling interface to (default "localhost:6060")
@@ -83,10 +88,13 @@ skywire skycoin daemon [flags]
       --max-outgoing-connections int                Maximum number of outgoing connections allowed (default 8)
       --max-txn-size-create-block uint              maximum size of a transaction applied when creating blocks (default 32768)
       --max-txn-size-unconfirmed uint               maximum size of an unconfirmed transaction (default 32768)
+      --multi-signer-fork-seq uint                  first block that needs the block signers' signatures
       --no-ping-log                                 disable "reply to ping" and "received pong" debug log messages
       --peerlist-size int                           Max number of peers to track in peerlist (default 65535)
       --peerlist-url string                         URL to download peers.txt from (requires peerlist download enabled) (default "https://downloads.skycoin.com/blockchain/peers.txt")
       --port int                                    Port to run application on (default 6000)
+      --pq-address-fork-seq uint                    first block that may hold post-quantum addresses and their spends
+      --pq-fork-seq uint                            first block that needs a post-quantum signature
       --profile-cpu                                 enable cpu profiling
       --profile-cpu-file string                     where to write the cpu profile file (default "cpu.prof")
       --qr-uri-prefix string                        prefix for QR code URIs (default "skycoin")
@@ -109,6 +117,7 @@ skywire skycoin daemon [flags]
       --web-interface-plaintext-auth                allow web interface auth without https
       --web-interface-port int                      port to serve web interface on (default 6420)
       --web-interface-username string               username for the web interface
+      --web-wallet                                  serve the wallet GUI even without the WALLET API set, with the wallets kept in the browser
 ```
 
 ## Global Flags

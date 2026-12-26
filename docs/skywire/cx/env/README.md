@@ -13,11 +13,11 @@ skywire cx env
 ## Global Flags
 
 ```
-  -h, --help[=true|false]    show help menu
-      --jq string            filter JSON output through a jq/gojq expression (implies --json)
-      --json[=true|false]    print output as JSON
-      --shape[=true|false]   print the output schema skeleton (zero values, all fields) instead of data
-      --tui[=true|false]     browse commands and help interactively
+  -h, --help        show help menu
+      --jq string   filter JSON output through a jq/gojq expression (implies --json)
+      --json        print output as JSON
+      --shape       print the output schema skeleton (zero values, all fields) instead of data
+      --tui         browse commands and help interactively
 ```
 
 ---

@@ -4,6 +4,12 @@
 
 Derive child addresses from a bip32 xpub key and return the first unused one.
 
+Accepts a bip44 account xpub (depth 3, m/44'/8000'/0', as exported by a
+skycoin wallet) or a chain xpub (depth 4, such as m/44'/8000'/0'/0).
+An account xpub is first derived to its external chain, so the addresses
+are m/44'/8000'/0'/0/i, the receive addresses a bip44 wallet scans.
+Keys at any other depth have their direct children scanned.
+
 An unused address has zero balance and no transaction history.
 Derivation starts at child index 0 (or the specified start index) and scans
 forward until an unused address is found.

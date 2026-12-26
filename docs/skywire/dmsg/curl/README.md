@@ -32,7 +32,7 @@ skywire dmsg curl
   -t, --try int            download attempts (0 unlimits) (default 1)
   -w, --wait int           time to wait between requests
       --any-server         if the destination is in no discovery and was never seeded, try reaching it through every dmsg server (opens a session to each; off by default)
-  -a, --agent AGENT        identify as AGENT (default "dmsgcurl/unknown")
+  -a, --agent AGENT        identify as AGENT (default "dmsgcurl/<version>")
   -s, --sk cipher.SecKey   a random key is generated if unspecified (default 0000000000000000000000000000000000000000000000000000000000000000)
 ```
 

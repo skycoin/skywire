@@ -18,9 +18,10 @@ Examples:
   skywire cli util nc -lk 9000 > log.bin                 # keep listening
   skywire cli util nc -u 10.0.0.1 514 < syslog.txt       # UDP send
   skywire cli util nc -zw 1s 10.0.0.1 22                 # TCP probe
+  skywire cli util nc --raw 127.0.0.1 9201               # play cx-tetris
 
 This is a pure-stdlib implementation — no skywire transports are
-involved. For dmsg / skynet streams use `skywire cli dmsg cat`.
+involved. For dmsg / skynet streams use `skywire cli cat`.
 
 ## Usage
 
@@ -37,6 +38,7 @@ skywire cli util nc [flags] [host] [port]
   -k, --keep-listening     keep listening after the current connection EOFs (TCP listen only; one-conn-at-a-time)
   -z, --zero-io            zero-IO probe — TCP dial then close, exit 0 on success, 1 on failure
   -v, --verbose            print status to stderr
+      --raw                connect this terminal key by key, for a program that draws on its connection. Ctrl-] disconnects (TCP dial only)
 ```
 
 ## Global Flags

@@ -451,7 +451,7 @@ hostbridge-dist: ## Rebuild the TinyGo host bridges the wasm visor embeds (needs
 	done
 
 doc-gen: ## Regenerate docs/skywire/ from the live cobra command tree
-	go run ./cmd/skywire doc --out docs/skywire
+	go run . doc --out docs/skywire
 
 docs-prepare: ## Stage external doc trees (specs/, rewards/, cmd/apps/, cmd/dmsg/, cmd/svc/) under docs/ for MkDocs
 	bash scripts/docs-prepare.sh

@@ -10,7 +10,9 @@ Other visors can connect to these ports using the skynet client.
 Multiple server instances can run simultaneously with different ports.
 Each instance gets a unique name (e.g., skynet-3435, skynet-8080).
 
-With whitelist support, you can restrict access to specific public keys.
+--whitelist restricts access to the listed public keys. The ports are also
+served over dmsg unless --dmsg=false, so a client behind NAT that cannot
+build a skynet route still reaches them. The whitelist applies on both paths.
 
 ## Usage
 

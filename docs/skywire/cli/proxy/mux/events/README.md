@@ -29,7 +29,7 @@ skywire cli proxy mux events
 
 ```
   -n, --name string   app name to query (e.g. skysocks-client, vpn-client) (default "skysocks-client")
-  -v, --verbose       show full PKs / transport IDs (default: short hex prefixes)
+  -v, --verbose       show full transport IDs (public keys are always printed in full)
 ```
 
 ## Global Flags

@@ -25,17 +25,17 @@ skywire cli serve add <port>
 ## Flags
 
 ```
-  -d, --desc string            description shown on the landing page
-      --dmsg                   expose over DMSG (default true)
-      --inject-pk              HTTP mode: inject the authenticated caller's PK as the X-Skywire-Remote-PK header (any client-supplied copy is stripped) so the backend can do per-PK auth. Bind the backend to loopback only — see docs/guides/skynet-website-auth.md
-  -l, --label string           label shown on the visor landing page
-      --landing                show on the visor landing page (default true)
-      --model-key-file string  serve the model key service instead of --to: POST /v1/messages goes to the Anthropic API with the key read from this file (mode 600), for the --whitelist peers only. The key is never logged
-      --preserve-host          for port-80 HTTP reverse-proxy: keep the original Host header instead of rewriting to --to target. Use when the backend (Caddy / nginx / traefik) dispatches its virtual hosts by Host (e.g. paired with the resolver's subdomain rewrite)
-      --skynet                 expose over skynet (sky-forwarding server) (default true)
-      --to string              local target — host:port (e.g. 127.0.0.1:9883) or just a port (9883 → localhost:9883)
-      --visor-pages            serve the visor's own pages, its landing page at /, on this port instead of --to
-      --whitelist string       comma-separated PKs allowed to access this port (empty = allow all)
+  -d, --desc string             description shown on the landing page
+      --dmsg                    expose over DMSG (default true)
+      --inject-pk               HTTP mode: inject the authenticated caller's PK as the X-Skywire-Remote-PK header (any client-supplied copy is stripped) so the backend can do per-PK auth. Bind the backend to loopback only — see docs/guides/skynet-website-auth.md
+  -l, --label string            label shown on the visor landing page
+      --landing                 show on the visor landing page (default true)
+      --model-key-file string   serve the model key service instead of --to: POST /v1/messages goes to the Anthropic API with the key read from this file (mode 600), for the --whitelist peers only. The key is never logged
+      --preserve-host           for port-80 HTTP reverse-proxy: keep the original Host header instead of rewriting to --to target. Use when the backend (Caddy / nginx / traefik) dispatches its virtual hosts by Host (e.g. paired with the resolver's subdomain rewrite)
+      --skynet                  expose over skynet (sky-forwarding server) (default true)
+      --to string               local target — host:port (e.g. 127.0.0.1:9883) or just a port (9883 → localhost:9883)
+      --visor-pages             serve the visor's own pages, its landing page at /, on this port instead of --to
+      --whitelist string        comma-separated PKs allowed to access this port (empty = allow all)
 ```
 
 ## Global Flags

@@ -69,6 +69,7 @@ skywire cli tp
       --remote strings    list transports on remote visor(s) via TPS (comma-separated PKs)
       --skynet strings    list the transports remote visor(s) sign and serve, fetched over skywire transports (comma-separated PKs)
   -L, --live              live-refresh mode (TUI, 1s tick); shows transport bandwidth/latency updating in place. Skips --more service-disc fetches per tick; not compatible with --remote/--id/--tptypes
+  -k, --link              show carrier link stats: smoothed RTT, packet loss (stcpr, squicr) and congestion window
 ```
 
 ## Global Flags
