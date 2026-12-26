@@ -14,6 +14,7 @@ updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 - A client that has just connected is reachable through peer servers after a second, not half a minute. (#6823)
 - Closing a visor no longer waits for an address resolver that never answers. (#6821)
 - Parallel dials no longer race on the setup nodes, and a failed leg split leaves nothing open. (#6822)
+- Windows: apps start again after an update with the update button. (#6828)
 
 ## 1.3.140
 
