@@ -1048,6 +1048,14 @@ func (mt *ManagedTransport) closeWith(reason string) {
 	}
 }
 
+// closeIfUnset closes a transport that never got a connection. Another inbound
+// connection of the same peer may have settled in the meantime.
+func (mt *ManagedTransport) closeIfUnset(reason string) {
+	if mt.getUnderlying() == nil {
+		mt.closeWith(reason)
+	}
+}
+
 // closeWithoutDeregister closes the transport without deregistering from TPD.
 // Used when batch deregistration is done at the manager level.
 func (mt *ManagedTransport) closeWithoutDeregister() {
@@ -1079,9 +1087,6 @@ func (mt *ManagedTransport) Accept(ctx context.Context, transport network.Transp
 
 // accept is Accept with an inbound gate for the settlement handshake.
 func (mt *ManagedTransport) accept(ctx context.Context, transport network.Transport, gate InboundGate) error {
-	mt.transportMx.Lock()
-	defer mt.transportMx.Unlock()
-
 	if transport.Network() != mt.Type() {
 		return ErrWrongNetwork
 	}
@@ -1098,24 +1103,28 @@ func (mt *ManagedTransport) accept(ctx context.Context, transport network.Transp
 	ctx, cancel := context.WithTimeout(ctx, time.Second*20)
 	defer cancel()
 
-	// Skip settlement handshake for self-connections (noopDiscoveryClient)
-	// Self-connections don't register to TPD and would deadlock during settlement
+	// The handshake waits for the peer, so it runs without transportMx, which
+	// reads and writes of the connection in use need.
+	var receivedLabel Label
 	if _, ok := mt.dc.(*noopDiscoveryClient); !ok {
 		mt.log.Debug("Performing settlement handshake...")
-		receivedLabel, err := makeSettlementRespHS(gate).Do(ctx, mt.dc, transport, mt.client.SK())
-		if err != nil {
+		var err error
+		if receivedLabel, err = makeSettlementRespHS(gate).Do(ctx, mt.dc, transport, mt.client.SK()); err != nil {
 			return fmt.Errorf("settlement handshake failed: %w", err)
-		}
-		// Adopt the initiator's label so both ends agree on the transport's origin.
-		// This is backward-compatible: older visors always send LabelUser, which is
-		// the same default the responder used before this change.
-		if receivedLabel != "" {
-			mt.Entry.Label = receivedLabel
 		}
 	} else {
 		mt.log.Debug("Skipping settlement handshake for self-connection (noop discovery client)")
 	}
 
+	mt.transportMx.Lock()
+	defer mt.transportMx.Unlock()
+	if !mt.isServing() {
+		return ErrNotServing
+	}
+	// Adopt the initiator's label so both ends agree on the transport's origin.
+	if receivedLabel != "" {
+		mt.Entry.Label = receivedLabel
+	}
 	mt.log.Debug("Setting underlying transport...")
 	mt.setTransport(transport)
 	return nil
@@ -1155,6 +1164,9 @@ func (mt *ManagedTransport) dial(ctx context.Context) error {
 	// Self-connections don't register to TPD and would deadlock during settlement
 	if _, ok := mt.dc.(*noopDiscoveryClient); !ok {
 		if _, err := MakeSettlementHS(true, mt.log, mt.Entry.Label).Do(ctx, mt.dc, transport, mt.client.SK()); err != nil {
+			if closeErr := transport.Close(); closeErr != nil {
+				mt.log.WithError(closeErr).Debug("Failed to close a connection that did not settle")
+			}
 			return fmt.Errorf("settlement handshake failed: %w", err)
 		}
 	} else {
@@ -1429,7 +1441,15 @@ func (mt *ManagedTransport) writeLocked(ctx context.Context, tp network.Transpor
 	if err := tp.SetWriteDeadline(writeDeadline(ctx)); err != nil {
 		mt.log.WithError(err).Debug("Failed to set write deadline")
 	}
-	return mt.sendDig.write(tp, packet)
+	n, err = mt.sendDig.write(tp, packet)
+	if err != nil && n > 0 && n < len(packet) {
+		// The peer got part of the packet and would read the next one as its
+		// rest, so this connection cannot be used any more.
+		if closeErr := tp.Close(); closeErr != nil {
+			mt.log.WithError(closeErr).Debug("Failed to close a connection after a cut packet")
+		}
+	}
+	return n, err
 }
 
 // datagramConnOf returns the transport's native datagram channel (QUIC) and

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"slices"
@@ -118,10 +119,11 @@ type Manager struct {
 	// stored and forwarded, never method-called here.
 	ebc any
 
-	readCh chan routing.Packet
-	mx     sync.RWMutex
-	wg     sync.WaitGroup
-	done   chan struct{}
+	readCh  chan routing.Packet
+	closing atomic.Bool // Close has started, see done
+	mx      sync.RWMutex
+	wg      sync.WaitGroup
+	done    chan struct{}
 
 	readyOnce sync.Once // ensure we only ready once.
 	ready     chan struct{}
@@ -248,13 +250,26 @@ func (tm *Manager) Serve(ctx context.Context) {
 	// for cleanup, reconnect, re-registration, deferred deletion, and
 	// transport-maintenance goroutines (the latter replaces what used
 	// to be 2 goroutines per ManagedTransport)
-	tm.wg.Add(6)
-	go tm.runReconnectPersistent(ctx)
-	go tm.runReRegisterTransports(ctx)
-	go tm.runDeferredDeletions(ctx)
-	go tm.runTransportMaintenance(ctx)
-	go func() { defer tm.wg.Done(); tm.serveLockWatchdog(ctx.Done()) }()
+	ctx = tm.contextUntilClose(ctx)
+	tm.wg.Go(func() { tm.runReconnectPersistent(ctx) })
+	tm.wg.Go(func() { tm.runReRegisterTransports(ctx) })
+	tm.wg.Go(func() { tm.runDeferredDeletions(ctx) })
+	tm.wg.Go(func() { tm.runTransportMaintenance(ctx) })
+	tm.wg.Go(func() { tm.serveLockWatchdog(ctx.Done()) })
 	tm.Logger.Debug("transport manager is serving.")
+}
+
+// contextUntilClose is ctx, ended early when the manager closes.
+func (tm *Manager) contextUntilClose(ctx context.Context) context.Context {
+	ctx, cancel := context.WithCancel(ctx)
+	go func() {
+		defer cancel()
+		select {
+		case <-ctx.Done():
+		case <-tm.done:
+		}
+	}()
+	return ctx
 }
 
 // runTransportMaintenance drives the periodic per-transport work
@@ -275,7 +290,6 @@ func (tm *Manager) Serve(ctx context.Context) {
 // pingTicker fires every pingSlotTick and pings only the transports whose
 // slot is due, so the pings go out spread over their interval.
 func (tm *Manager) runTransportMaintenance(ctx context.Context) {
-	defer tm.wg.Done()
 
 	logTicker := time.NewTicker(logWriteInterval)
 	pingTicker := time.NewTicker(pingSlotTick)
@@ -428,7 +442,6 @@ func (tm *Manager) pingDueTransports(tick int) {
 }
 
 func (tm *Manager) runReconnectPersistent(ctx context.Context) {
-	defer tm.wg.Done()
 	ticker := time.NewTicker(reconnectPhaseDelay)
 	defer ticker.Stop()
 	tm.reconnectPersistent(ctx)
@@ -463,7 +476,6 @@ func (tm *Manager) reconnectPersistent(ctx context.Context) {
 }
 
 func (tm *Manager) runReRegisterTransports(ctx context.Context) {
-	defer tm.wg.Done()
 	ticker := time.NewTicker(transportReRegisterInterval)
 	defer ticker.Stop()
 
@@ -519,7 +531,6 @@ const deletionDebounce = 5 * time.Second
 // runDeferredDeletions batch-deletes transport IDs that were queued by closing transports.
 // Uses the same debounce pattern as registration nudges to avoid flooding TPD.
 func (tm *Manager) runDeferredDeletions(ctx context.Context) {
-	defer tm.wg.Done()
 	for {
 		select {
 		case <-tm.delNudge:
@@ -952,6 +963,13 @@ func (tm *Manager) InitClient(ctx context.Context, netType types.Type, port int)
 	// listener and waits on its serve goroutines, which is not work to do while
 	// holding the manager lock every dial and accept contends for.
 	tm.mx.Lock()
+	if tm.isClosing() {
+		tm.mx.Unlock()
+		if cerr := client.Close(); cerr != nil {
+			tm.Logger.WithError(cerr).Debugf("Closing the %s client made during shutdown", netType)
+		}
+		return
+	}
 	prev := tm.netClients[netType]
 	tm.netClients[netType] = client
 	tm.mx.Unlock()
@@ -1019,44 +1037,76 @@ func (tm *Manager) runClient(ctx context.Context, netType types.Type) {
 			tm.Logger.WithError(err).Debugf("network %s is dial-only on this build (cannot listen)", client.Type())
 			return
 		}
+		if tm.isClosing() {
+			return
+		}
 		tm.Logger.WithError(err).Fatalf("failed to listen on network '%s' of port '%d'",
 			client.Type(), skyenv.TransportPort)
 		return
 	}
 	tm.Logger.Debugf("listening on network: %s", client.Type())
+	// Close waits for tm.wg after it took this lock, so nothing may join later.
+	tm.mx.Lock()
+	defer tm.mx.Unlock()
+	if tm.isClosing() {
+		return
+	}
 	if client.Type() != types.DMSG {
 		tm.wg.Add(1)
 	}
 	go tm.acceptTransports(ctx, lis, netType)
 }
 
+// acceptHandshakesMax bounds the inbound handshakes of one type that run at
+// once. A peer that connects and stays silent holds one for up to 20 seconds.
+const acceptHandshakesMax = 64
+
 func (tm *Manager) acceptTransports(ctx context.Context, lis network.Listener, t types.Type) {
 	// we do not close dmsg client explicitly, so we don't have to wait for it to finish
 	if t != types.DMSG {
 		defer tm.wg.Done()
 	}
+	ctx = tm.contextUntilClose(ctx)
+	var handshakes sync.WaitGroup
+	defer handshakes.Wait()
+	slots := make(chan struct{}, acceptHandshakesMax)
 	for {
 		select {
 		case <-ctx.Done():
-		case <-tm.done:
 			return
-		default:
-			if err := tm.acceptTransport(ctx, lis); err != nil {
-				log := tm.Logger.WithError(err)
-				if errors.Is(err, dmsg.ErrEntityClosed) {
-					log.Debug("Dmsg client stopped serving.")
-					return
-				}
-				if errors.Is(err, io.ErrClosedPipe) {
-					return
-				}
-				log.Warnf("Failed to accept transport")
-				// Continue accepting other transports instead of stopping
-				continue
-			}
+		case slots <- struct{}{}:
 		}
+		transport, err := lis.AcceptTransport()
+		if err != nil {
+			<-slots
+			log := tm.Logger.WithError(err)
+			if errors.Is(err, dmsg.ErrEntityClosed) {
+				log.Debug("Dmsg client stopped serving.")
+				return
+			}
+			if errors.Is(err, io.ErrClosedPipe) {
+				return
+			}
+			log.Warnf("Failed to accept transport")
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(acceptErrorPause):
+			}
+			continue
+		}
+		handshakes.Go(func() {
+			defer func() { <-slots }()
+			if err := tm.settleInbound(ctx, transport); err != nil {
+				tm.Logger.WithError(err).Warnf("Failed to accept transport")
+			}
+		})
 	}
 }
+
+// acceptErrorPause keeps a listener that fails at once, as with no free file
+// descriptors, from using a whole core.
+const acceptErrorPause = 100 * time.Millisecond
 
 // cleanupTransports drops closed transports from the map. It runs on the
 // maintenance loop's ping tick so an idle visor wakes once a second, not twice.
@@ -1217,11 +1267,19 @@ func (tm *Manager) acceptTransport(ctx context.Context, lis network.Listener) er
 	if err != nil {
 		return err
 	}
+	return tm.settleInbound(ctx, transport)
+}
 
-	tm.Logger.Debugf("recv transport request: type(%s) remote(%s)", lis.Network(), transport.RemotePK())
+// settleInbound runs the settlement handshake on a new inbound connection and
+// makes it the connection of the managed transport of that peer.
+func (tm *Manager) settleInbound(ctx context.Context, transport network.Transport) error {
+	tm.Logger.Debugf("recv transport request: type(%s) remote(%s)", transport.Network(), transport.RemotePK())
 
 	mTp, created, err := tm.prepareAccept(transport)
 	if err != nil {
+		if closeErr := transport.Close(); closeErr != nil {
+			tm.Logger.WithError(closeErr).Debug("Failed to close the connection of a transport that was not accepted")
+		}
 		return err
 	}
 	if mTp == nil {
@@ -1239,22 +1297,25 @@ func (tm *Manager) acceptTransport(ctx context.Context, lis network.Listener) er
 	}
 	if err := mTp.accept(ctx, transport, gate); err != nil {
 		if errors.Is(err, ErrInboundRefused) {
-			tm.Logger.Debugf("refused inbound tp: type(%s) remote(%s)", lis.Network(), transport.RemotePK())
+			tm.Logger.Debugf("refused inbound tp: type(%s) remote(%s)", transport.Network(), transport.RemotePK())
 			if closeErr := transport.Close(); closeErr != nil {
 				tm.Logger.WithError(closeErr).Debug("Failed to close refused transport")
 			}
-			mTp.closeWith("inbound refused")
+			mTp.closeIfUnset("inbound refused")
 			return nil
 		}
 		// Close the transport to prevent CLOSE_WAIT connection leak
 		if closeErr := transport.Close(); closeErr != nil {
 			tm.Logger.WithError(closeErr).Warn("Failed to close transport after Accept error")
 		}
+		if created {
+			mTp.closeIfUnset("inbound settlement failed")
+		}
 		return err
 	}
 
-	tm.Logger.Debugf("accepted tp: type(%s) remote(%s) tpID(%s) new(%v)", lis.Network(), transport.RemotePK(), mTp.Entry.ID, created)
-	tm.lastInbound.note(lis.Network(), time.Now())
+	tm.Logger.Debugf("accepted tp: type(%s) remote(%s) tpID(%s) new(%v)", transport.Network(), transport.RemotePK(), mTp.Entry.ID, created)
+	tm.lastInbound.note(transport.Network(), time.Now())
 
 	// Nudge the re-registration loop to batch-register this transport with TPD soon.
 	// Registration is deferred to avoid per-transport HTTP calls that hit rate limits.
@@ -1605,6 +1666,11 @@ func (tm *Manager) dialAndSave(ctx context.Context, remote cipher.PubKey, netTyp
 		return nil, err
 	}
 	tm.mx.Lock()
+	if tm.isClosing() {
+		tm.mx.Unlock()
+		mTp.closeWithoutDeregister()
+		return nil, io.ErrClosedPipe
+	}
 	// The lock was released during the dial above (up to ~20s). A concurrent
 	// accept or dial to the same peer — same deterministic tpID — may have
 	// installed a live transport meanwhile. Don't clobber it: discard the one
@@ -1887,11 +1953,12 @@ func (tm *Manager) DeleteAllTransports() {
 
 // ReadPacket reads data packets from routes.
 func (tm *Manager) ReadPacket() (routing.Packet, error) {
-	p, ok := <-tm.readCh
-	if !ok {
+	select {
+	case p := <-tm.readCh:
+		return p, nil
+	case <-tm.done:
 		return nil, ErrNotServing
 	}
-	return p, nil
 }
 
 /*
@@ -1939,18 +2006,20 @@ func (tm *Manager) Local() cipher.PubKey {
 // Close closes opened transports, network clients
 // and all service tasks of transport manager
 func (tm *Manager) Close() {
-	select {
-	case <-tm.done:
+	if !tm.closing.CompareAndSwap(false, true) {
 		return
-	default:
 	}
 	close(tm.done)
+
+	// Work on copies. The goroutines waited for below need tm.mx to finish.
 	tm.mx.Lock()
-	defer tm.mx.Unlock()
+	tps := slices.Collect(maps.Values(tm.tps))
+	clients := slices.Collect(maps.Values(tm.netClients))
+	tm.mx.Unlock()
 
 	// Collect transport IDs for batch deregistration (skip noop clients)
 	var tpIDs []uuid.UUID
-	for _, tr := range tm.tps {
+	for _, tr := range tps {
 		// Skip transports with noop discovery client (self-transports)
 		if _, ok := tr.dc.(*noopDiscoveryClient); !ok {
 			tpIDs = append(tpIDs, tr.Entry.ID)
@@ -1981,11 +2050,11 @@ func (tm *Manager) Close() {
 	}
 
 	// Close underlying transports (skip TPD deregistration since we already did it)
-	for _, tr := range tm.tps {
+	for _, tr := range tps {
 		tr.closeWithoutDeregister()
 	}
 
-	for _, client := range tm.netClients {
+	for _, client := range clients {
 		err := client.Close()
 		if err != nil {
 			tm.Logger.WithError(err).Warnf("Failed to close %s client", client.Type())
@@ -1994,8 +2063,8 @@ func (tm *Manager) Close() {
 	if err := tm.closeARClient(); err != nil {
 		tm.Logger.WithError(err).Warnf("Failed to close arClient")
 	}
+	// readCh stays open. A transport that is still reading could send on it.
 	tm.wg.Wait()
-	close(tm.readCh)
 }
 
 func (tm *Manager) isClosing() bool {
