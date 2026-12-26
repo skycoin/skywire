@@ -26,7 +26,8 @@ var singleRewardCmd = &cobra.Command{
 exists when the operator has set a reward address; absent files
 return 404.
 
-Gated by the remote visor's survey_whitelist.`,
+Allowed for the remote visor's own key, its hypervisors and the keys on
+its pty whitelist.`,
 	Args: cobra.ExactArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
 		log := logging.MustGetLogger("log-cli")

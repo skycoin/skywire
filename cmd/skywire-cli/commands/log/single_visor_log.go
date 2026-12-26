@@ -65,7 +65,8 @@ hops where pulling the whole file is wasteful.
   --limit        stop after N matches
   --follow / -f  tail -f mode
 
-Gated by the remote visor's survey_whitelist.`,
+Allowed for the remote visor's own key, its hypervisors and the keys on
+its pty whitelist.`,
 	Args: cobra.ExactArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
 		log := logging.MustGetLogger("log-cli")

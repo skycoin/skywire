@@ -7,10 +7,10 @@
 //     not exposed here. (See RFC #2775 Phase 3.3.)
 //   - dmsg    standalone process with a dmsg listener (own keys,
 //     own dmsg client). Can also enable a TCP listener via
-//     --tcp-listen; --no-dmsg makes it TCP-only.
+//     --tcplisten; --no-dmsg makes it TCP-only.
 //   - tcp     standalone TCP-only (ssh equivalent). Convenience
 //     wrapper that forces --no-dmsg on `dmsg`; --addr is required
-//     and seeds --tcp-listen.
+//     and seeds --tcplisten.
 //   - http    HTTP/WebSocket bridge — serves a real PTY in a
 //     browser via the pty.UI machinery. Bridges to a running
 //     mode-1/2/3 pty server via --hnet + --haddr.
@@ -56,7 +56,7 @@ The same pty subsystem runs in four modes:
             invoke via 'cli visor app start pty' once Phase 3.3
             lands, not via this command).
   dmsg      Standalone server with a dmsg listener. Pair with
-            --no-dmsg + --tcp-listen for a tcp-only deployment.
+            --no-dmsg + --tcplisten for a tcp-only deployment.
   tcp       Standalone tcp-only listener (ssh equivalent). Same
             crypto as dmsg's noise layer, transported over raw
             TCP. Requires --addr.
@@ -75,10 +75,10 @@ func init() {
 	RootCmd.AddCommand(
 		newDelegateCmd(
 			"dmsg",
-			"Run a standalone pty server (dmsg listener; +TCP via --tcp-listen)",
+			"Run a standalone pty server (dmsg listener; +TCP via --tcplisten)",
 			dph.RootCmd,
 		),
-		newTCPCmd(),
+		newTCPCmd(dph.RootCmd),
 		newDelegateCmd(
 			"http",
 			"Serve a pty over HTTP/WebSocket for browser-rendered terminal",
@@ -118,29 +118,35 @@ func newDelegateCmd(use, short string, target *cobra.Command) *cobra.Command {
 					return target.Help()
 				}
 			}
-			if err := target.ParseFlags(args); err != nil {
-				return err
-			}
-			remaining := target.Flags().Args()
-			if target.RunE != nil {
-				return target.RunE(target, remaining)
-			}
-			if target.Run != nil {
-				target.Run(target, remaining)
-			}
-			return nil
+			return delegateRun(target, args)
 		},
 	}
 }
 
+// delegateRun parses args onto target and runs it. target.Execute would start
+// again at the root command and never end.
+func delegateRun(target *cobra.Command, args []string) error {
+	if err := target.ParseFlags(args); err != nil {
+		return err
+	}
+	remaining := target.Flags().Args()
+	if target.RunE != nil {
+		return target.RunE(target, remaining)
+	}
+	if target.Run != nil {
+		target.Run(target, remaining)
+	}
+	return nil
+}
+
 // newTCPCmd builds the `tcp` mode wrapper. Unlike newDelegateCmd
 // it parses its own flags so we can require --addr; the resulting
-// flag combo (--no-dmsg + --tcp-listen <addr>) is injected onto
+// flag combo (--no-dmsg + --tcplisten <addr>) is injected onto
 // the dmsg-host RootCmd. Operators get a discoverable subcommand
 // for the ssh-equivalent deployment shape without having to know
 // the underlying flag combination.
-func newTCPCmd() *cobra.Command {
-	var addr string
+func newTCPCmd(target *cobra.Command) *cobra.Command {
+	var addr, conf string
 	cmd := &cobra.Command{
 		Use:   "tcp",
 		Short: "Run a standalone pty server with a TCP listener only (ssh equivalent, --no-dmsg)",
@@ -150,12 +156,11 @@ handshake gates inbound connections. The same crypto as dmsg's
 noise layer, transported over raw TCP.
 
 Equivalent to:
-  skywire app pty dmsg --no-dmsg --tcp-listen <addr>
+  skywire app pty dmsg --no-dmsg --tcplisten <addr>
 
-Other dmsg-host flags (--sk, --whitelist, --sk-from-visor, etc.)
-are accepted by the underlying server but expressed here only
-through --addr; pass them via the dmsg subcommand if you need
-the full surface.`,
+The secret key and the whitelist come from the config file. Write one with
+'skywire dmsg pty host confgen'. 'skywire cli pty host' does the same
+without a config file.`,
 		SilenceErrors:         true,
 		SilenceUsage:          true,
 		DisableSuggestions:    true,
@@ -164,12 +169,12 @@ the full surface.`,
 			if addr == "" {
 				return fmt.Errorf("--addr is required for tcp mode (e.g. --addr :2022)")
 			}
-			dph.RootCmd.SetArgs([]string{"--no-dmsg", "--tcp-listen", addr})
-			return dph.RootCmd.Execute()
+			return delegateRun(target, []string{"--no-dmsg", "--tcplisten", addr, "--confpath", conf})
 		},
 	}
 	cmd.Flags().StringVar(&addr, "addr", "",
 		"TCP bind address (required, e.g. ':2022' or '0.0.0.0:2022')")
+	cmd.Flags().StringVarP(&conf, "confpath", "c", "./config.json", "config file with the secret key and the whitelist")
 	return cmd
 }
 

@@ -106,7 +106,7 @@ func init() {
 	}
 
 	systemdServicesCmd.Flags().StringVarP(&userName, "user", "u", defaultUser, "user to set - should have write permission on path")
-	systemdServicesCmd.Flags().StringVarP(&workingDir, "path", "p", currentDir, "reward system data dir path")
+	systemdServicesCmd.Flags().StringVarP(&workingDir, "path", "p", "", "reward system data dir path (default: the current directory)")
 	systemdServicesCmd.Flags().StringVarP(&skyenvConf, "skyenv", "s", "fr.conf", "env config file path")
 	systemdServicesCmd.Flags().StringVarP(&outputPath, "out", "o", "/etc/systemd/system", "path to output systemd services")
 	systemdServicesCmd.Flags().BoolVar(&serveUnit, "serve", false, "write one skywire-reward-serve.service running 'rewards serve' instead of the timer, oneshot and ui units")
@@ -121,6 +121,9 @@ must be run with sufficient permissions to write to output path`,
 	Run: func(_ *cobra.Command, _ []string) {
 		// Get the current user
 
+		if workingDir == "" {
+			workingDir, _ = os.Getwd() //nolint:errcheck
+		}
 		// Prepare the data for the template
 		serviceConfig := svcConfig{
 			User:    userName,

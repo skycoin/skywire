@@ -785,7 +785,7 @@ admin's visor is offline. Demoting a non-admin PK is a no-op
 
 var groupSendCmd = &cobra.Command{
 	Use:   "send <group-id> <text>",
-	Short: "Publish a message to a group (owner-only in v1)",
+	Short: "Publish a message to a group",
 	Args:  cobra.MinimumNArgs(2),
 	Run: func(cmd *cobra.Command, args []string) {
 		id := args[0]
