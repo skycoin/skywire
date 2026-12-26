@@ -210,6 +210,7 @@ type Values struct {
 
 	// --- Memory and autoconnect limits ---
 	MemoryLimit        string // MEMORYLIMIT
+	PolicyPerDial      string // POLICYPERDIAL
 	AutoconnMaxTotal   int    // AUTOCONNMAXTOTAL
 	AutoconnSiteLinks  int    // AUTOCONNSITELINKS
 	AutoconnMaxPerType string // AUTOCONNMAXPERTYPE
@@ -379,7 +380,7 @@ func New(v *Values) *cobra.Command {
 	cmd.Flags().IntVar(&v.StcprPort, "stcpr", 0, "stcp transport listening port (0 = leave unchanged, random at runtime) — writes STCPRPORT in skywire.conf")
 	cmd.Flags().IntVar(&v.SudphPort, "sudph", 0, "sudp transport listening port (0 = leave unchanged, random at runtime) — writes SUDPHPORT in skywire.conf")
 	cmd.Flags().IntVar(&v.TransportPort, "transport-port", 0, "ONE shared master port for ALL transport types — stcpr+WS on <port>/tcp, sudph+quic+wt+webrtc on <port>/udp, and the in-visor dmsg server when --dmsg-server is on, so pin it to a forwarded port in that case (0 = per-type ports) — writes TRANSPORTPORT in skywire.conf")
-	cmd.Flags().IntVar(&v.MinHops, "min-hops", 1, "minimum route hops — 1 = allow direct 1-hop routes, >=2 = force multihop through intermediaries for sender privacy — writes MINHOPS in skywire.conf")
+	cmd.Flags().IntVar(&v.MinHops, "min-hops", 1, "minimum hops per route (1 allows a direct route, 2 puts one visor in between, 0 turns routing off), writes MINHOPS in skywire.conf")
 	cmd.Flags().IntVar(&v.ARTransportLimit, "ar-transport-limit", 0, "address-resolver registration: >=0 = register (default), <0 = never register (inbound-invisible). Only the sign is used; a positive value does NOT deregister after N transports — writes ARTRANSPORTLIMIT in skywire.conf")
 	cmd.Flags().BoolVar(&v.NoDirectTransports, "no-direct-transports", false, "never create direct p2p transports; dmsg relay still allowed — writes NODIRECTTRANSPORTS=true in skywire.conf")
 	cmd.Flags().BoolVar(&v.PtyRPCExec, "pty-rpc-exec", false, "allow visor-RPC-initiated dmsgpty exec (control/jump node opt-in; off closes a local privilege-escalation vector) — writes PTYRPCEXEC=true in skywire.conf")
@@ -411,6 +412,7 @@ func New(v *Values) *cobra.Command {
 	cmd.Flags().BoolVar(&v.HvUIDisable, "hv-ui-disable", false, "run the hypervisor without its web UI — writes HVUIDISABLE=true in skywire.conf")
 
 	// --- Memory and autoconnect limits ---
+	cmd.Flags().StringVar(&v.PolicyPerDial, "policy", "", "routing policy for each dial, none, preset:<name> or @<file>, writes POLICYPERDIAL in skywire.conf")
 	cmd.Flags().StringVar(&v.MemoryLimit, "memory-limit", "", "Go memory limit of the visor, none, auto or a size like 256MiB — writes MEMORYLIMIT in skywire.conf")
 	cmd.Flags().IntVar(&v.AutoconnMaxTotal, "autoconn-max-total", 0, "cap on transports autoconnect dials of all types, 0 for no cap — writes AUTOCONNMAXTOTAL in skywire.conf")
 	cmd.Flags().IntVar(&v.AutoconnSiteLinks, "autoconn-site-links", 2, "transports autoconnect keeps between two sites, 0 for no limit — writes AUTOCONNSITELINKS in skywire.conf")
@@ -612,6 +614,7 @@ var envMap = map[string]EnvMapping{
 	"hv-ui-disable":    {Key: "HVUIDISABLE", Format: EnvFormatBool},
 
 	// Memory and autoconnect limits
+	"policy":                {Key: "POLICYPERDIAL", Format: EnvFormatString, Default: "none"},
 	"memory-limit":          {Key: "MEMORYLIMIT", Format: EnvFormatString, Default: "none"},
 	"autoconn-max-total":    {Key: "AUTOCONNMAXTOTAL", Format: EnvFormatInt, Default: "0"},
 	"autoconn-site-links":   {Key: "AUTOCONNSITELINKS", Format: EnvFormatInt, Default: "2"},

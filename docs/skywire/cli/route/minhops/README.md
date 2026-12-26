@@ -4,9 +4,11 @@
 
 Set the routing.min_hops value on the running visor.
 
-This affects all subsequent route calculations without restarting.
-The change is not persisted to the config file — use SKYENV or
-config update to make it permanent.
+This affects all later route calculations without a restart. 1 allows a
+direct route, 2 puts one visor in between, 0 turns routing off.
+The visor saves the change to its config, so it survives a restart.
+When that config was made from skywire.conf, the visor saves it there
+too, so a later 'skywire autoconfig' run keeps it.
 
 ## Usage
 

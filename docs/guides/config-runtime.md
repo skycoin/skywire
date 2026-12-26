@@ -8,8 +8,12 @@ see [config-gen.md](config-gen.md).
 
 ## The two commands to know
 
-`config set` changes any config field on the running visor and writes it to the
-config file:
+On a packaged install, `sudo skywire autoconfig` with the flag for a setting is
+the usual way to change it for good. See [configuration.md](configuration.md).
+The commands here change a visor while it runs.
+
+`config set` changes any config field on the running visor, writes it to the
+config file and saves it to `/etc/skywire.conf` where it has a variable:
 
 ```bash
 skywire cli config set log_level=debug
@@ -17,9 +21,20 @@ skywire cli config set routing.min_hops=1 transport.public_autoconnect=false
 skywire cli config set 'launcher.apps[skysocks].auto_start=false'
 ```
 
-For each field it prints `live` or `restart-required`. `--restart` halts the
-visor after a change that needs it, so that the service manager starts it
-again. `skywire cli config set --help` lists the fields that apply live.
+For each field it prints whether the change is `live` or `restart-required`,
+and the variable it was saved as:
+
+```
+routing.min_hops: 1 -> 2 (live, saved as MINHOPS in skywire.conf)
+```
+
+It warns about a field that has no variable, because the next autoconfig run
+may drop that change. `--restart` halts the visor after a change that needs it,
+so that the service manager starts it again. `skywire cli config set --help`
+lists the fields that apply live.
+
+`routing.min_hops=0` turns routing off. The visor then sets up no routes, so
+apps that need one cannot connect. Use `1` for no minimum.
 
 `visor skyenv` shows and edits `/etc/skywire.conf`, the file a config is
 generated from. Settings are named by their `skywire autoconfig` flag:
@@ -53,7 +68,8 @@ one of these lifetimes:
 Settings that the visor copies to `skywire.conf` include:
 
 - `hypervisors`, `pty.whitelist`, `is_public`, `log_level`, `reward_address`
-- `routing.min_hops`, `routing.calculate_routes`, `routing.mux_fec`
+- `routing.min_hops`, `routing.policy_per_dial`, `routing.calculate_routes`,
+  `routing.mux_fec`
 - `transport.public_autoconnect`, `transport.autoconnect` and the transport
   ports
 - the hypervisor switches and its addresses

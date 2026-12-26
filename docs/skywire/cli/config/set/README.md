@@ -57,7 +57,7 @@ Fields applied LIVE today — everything else is restart-required:
   pty_fs_mounts                      peer filesystems the visor keeps mounted, [{pk,dir,remote_root,read_only,transport,local_user,remote_user}] (`cli pty fs mounts`)
   reward_address                     skycoin address rewards are paid to (durable store is <local_path>/reward.txt, not this json)
   routing.calculate_routes           calculate routes locally instead of asking the route finder
-  routing.min_hops                   minimum intermediate hops per route
+  routing.min_hops                   minimum hops per route (1 allows a direct route, 2 puts one visor in between, 0 turns routing off)
   routing.mux_fec                    forward error correction on mux route groups
   routing.router_settings[*]         one router knob from the live catalog (see `cli route settings`)
   routing.transport_preference       transport-type priority order, most-preferred first

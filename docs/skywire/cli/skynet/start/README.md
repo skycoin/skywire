@@ -35,7 +35,7 @@ skywire cli skynet start -k <server-pk> -r 8096 -l 8096
       --forward-mux int                               per-direction forward MuxRoutes override (>0 sets forward leg count independent of --routes)
       --internal                                      force internal launcher
   -l, --local int                                     local port to listen on
-      --min-hops int                                  force routes through at least this many intermediates (>=2 rejects direct paths)
+      --min-hops int                                  minimum hops per route (1 allows a direct route, 2 puts one visor in between, 0 uses the visor's setting)
       --mux int                                       alias for --routes (parallel route count)
   -n, --name string                                   custom name for this client instance (default: skynet-client-<local-port>)
   -k, --pk string                                     remote server public key

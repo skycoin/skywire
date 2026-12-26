@@ -44,7 +44,7 @@ skywire cli config gen
       --stcpr int                            tcp transport listening port (0 = random / shared master port)
       --sudph int                            udp transport listening port (0 = random / shared master port)
       --transport-port int                   shared master transport port for all transport types (0 = per-type ports)
-      --min-hops int                         minimum route hops (1 = allow direct 1-hop routes, >=2 = force multihop through intermediaries for sender privacy) (default 1)
+      --min-hops int                         minimum hops per route (1 allows a direct route, 2 puts one visor in between, 0 turns routing off) (default 1)
       --ar-transport-limit int               address-resolver registration: >=0 = register (default), <0 = never register (no inbound direct transports); only the sign matters
       --no-direct-transports                 never create direct p2p transports; dmsg (relay) is still allowed
       --no-dmsg-server-transports            do not keep a transport to each dmsg server the visor holds a session with

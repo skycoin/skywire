@@ -33,7 +33,7 @@ skywire app skychat
       --pair-enable                   enable per-partner CXO pair feeds (HTTP /pair endpoints + handshake)
       --pair-poll-interval duration   how often skychat drains the visor's pair-message inbox onto the SSE stream (default 1s)
       --pair-rpc string               visor RPC address used by the pair manager (default "localhost:3435")
-      --password-file string          path to a file containing a bcrypt hash; when set, gates HTTP endpoints with basic auth
+      --password-file string          file with a line <hex salt>:<hex SHA-256 of password and salt>; when set, the HTTP endpoints need that password (basic auth)
       --persist                       persist chat history to a local BoltDB (off by default)
       --persist-db string             path to the BoltDB file (default: <work-dir>/skychat-history.db)
       --persist-max-size int          maximum persisted message size in bytes (default 4096)

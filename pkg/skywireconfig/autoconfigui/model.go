@@ -68,7 +68,7 @@ var groupExact = map[string]string{
 	"stcpr": "Networking and transports", "sudph": "Networking and transports",
 	"transport-port": "Networking and transports", "lan-dmsg-port": "Networking and transports",
 	"lan-dmsg-public": "Networking and transports", "ws-peer": "Networking and transports",
-	"min-hops": "Privacy and routing", "ar-transport-limit": "Privacy and routing",
+	"policy": "Privacy and routing", "min-hops": "Privacy and routing", "ar-transport-limit": "Privacy and routing",
 	"no-direct-transports": "Privacy and routing", "pty-rpc-exec": "Privacy and routing",
 	"calculate-routes": "Privacy and routing",
 	"dmsgpty-pks":      "Whitelists", "survey": "Whitelists", "routesetup": "Whitelists",

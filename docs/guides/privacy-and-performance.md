@@ -48,8 +48,8 @@ double-encrypted carriers with `transport_preference` (below).
 
 ## The levers
 
-All of these live in the visor config. Set one with its skywire.conf variable
-and `skywire autoconfig`, or with `skywire cli config set <path>=<value>` on a
+All of these live in the visor config. Set one with `sudo skywire autoconfig` and
+its flag, or edit `/etc/skywire.conf` and run `sudo skywire autoconfig`, or with `skywire cli config set <path>=<value>` on a
 running visor, which also saves it to skywire.conf where it has a variable. Do
 not edit the generated json by hand: the next autoconfig rebuilds it.
 
@@ -58,7 +58,7 @@ not edit the generated json by hand: the next autoconfig rebuilds it.
 - **`--public`** registers the visor in the public-visor service discovery so
   others autoconnect *to* it. A public visor advertises reachability.
 - **`public_autoconnect`** (default `true`) runs the periodic loop that builds
-  transports to public visors — the mesh backbone. Disabling it (`config gen
+  transports to public visors — the mesh backbone. Disabling it (`autoconfig
   --disable-public-autoconn`) makes the visor connect only to peers *you* set up.
 - **`ar_transport_limit`** controls the **address-resolver (AR) entry** — the
   record that lets an arbitrary visor resolve your PK to an address and dial you:
@@ -106,7 +106,8 @@ built-in deployment settings and fetches nothing. In the json this is
 
 ### How routes are built — `min_hops`, multiplexing, rotation
 
-- **`min_hops`** (visor-wide): `0` disables routing. `1` allows a direct 1-hop
+- **`min_hops`** (visor-wide): `0` turns routing off, so this visor sets up no
+  routes and apps that need one cannot connect. `1` allows a direct 1-hop
   route when a transport exists. `2` or more **forces every route through at
   least N-1 visors in between**, so with `2` no route is direct and with `3` no
   visor in between touches both ends.

@@ -657,6 +657,8 @@ func (v *Visor) SetPublicAutoconnect(pAc bool) error {
 // SetIsPublic sets is_public config of visor and flushes the config.
 func (v *Visor) SetIsPublic(public bool) error {
 	v.conf.Public = public
+	// Leaving the service discovery can take seconds.
+	go v.publicVisorApply()
 	return v.conf.Flush()
 }
 

@@ -6,22 +6,30 @@ installed.
 
 ## Which one: `autoconfig` or `config gen`
 
-**On a packaged install, use `skywire autoconfig`.** It is the single
-entry point that (re)generates the config and (re)starts the service,
-and the shape of what it writes — paths, owner, systemd unit — is
-driven entirely by the SKYENV file, `/etc/skywire.conf`.
-
-That file is the durable record, not the generated JSON. Every package
-update runs `skywire autoconfig` again, which rebuilds the config from
-`/etc/skywire.conf` — so anything you configured by running
-`skywire cli config gen` by hand, or by editing the JSON, is gone at
-the next update. Configure a packaged install by setting the variable
-in `/etc/skywire.conf`, or by passing the flag to `skywire autoconfig`,
-which records it there for you:
+**With a package (apt, pacman, the Windows or macOS installer), change settings
+with `skywire autoconfig`:**
 
 ```
-skywire autoconfig --ishv --transport-port 7773
+sudo skywire autoconfig --ishv --transport-port 7773
 ```
+
+It writes each setting to `/etc/skywire.conf`, generates the JSON config from
+that file and restarts the visor. You can also edit `/etc/skywire.conf`
+yourself and then run `sudo skywire autoconfig`.
+
+Every package update runs `skywire autoconfig` again. So `/etc/skywire.conf` is
+the config that lasts, and the JSON is made from it. A change made only in the
+JSON, by hand or with `cli config gen` or `cli config update`, can be gone
+after the next update.
+
+Commands that change the running visor, such as `skywire cli config set` and
+`skywire cli visor hv add`, also save the setting to `/etc/skywire.conf` where
+it has a variable. `config set` prints which one. See
+[config-runtime.md](config-runtime.md).
+
+**Without a package, change the JSON.** Nothing generates it again unless you
+do, so use `cli config set` on a running visor, or edit the file while the
+visor is stopped.
 
 `autoconfig --help` lists the flags; each one it accepts corresponds to
 a line it writes into `/etc/skywire.conf`. A setting there also wins over the

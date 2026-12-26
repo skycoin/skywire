@@ -6,7 +6,8 @@ Fetch /uptime from one visor over dmsghttp. Optional sub-path is
 appended verbatim. Response (JSON or 503 when the visor hasn't
 wired its uptime recorder) prints to stdout.
 
-Gated by the remote visor's survey_whitelist.
+Allowed for the remote visor's own key, its hypervisors and the keys on
+its pty whitelist.
 
 ## Usage
 

@@ -357,17 +357,13 @@ or in the hypervisor UI.
 
 On a linux package install, setting it this way on a running visor also saves it as `REWARDSKYADDR` in `/etc/skywire.conf`, so a config regeneration on restart or update keeps it. There is no need to edit that file by hand.
 
-Edit `/etc/skywire.conf` yourself only when the visor is not running. Set the line to
+When the visor is not running, set it with
 
 ```
-REWARDSKYADDR='<account-xpub>'
+sudo skywire autoconfig --rewardaddr <account-xpub>
 ```
 
-for instance with `sudo nano /etc/skywire.conf`, then run `skywire-autoconfig`. If the file does not exist, create it first with
-
-```
-skywire cli config gen -pq | sudo tee /etc/skywire.conf
-```
+This writes `REWARDSKYADDR` to `/etc/skywire.conf`, creating the file if it does not exist, and starts the visor. You can also edit that line yourself and then run `sudo skywire autoconfig`.
 
 ### Connection To DMSG Network
 

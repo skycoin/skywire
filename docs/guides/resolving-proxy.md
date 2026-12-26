@@ -29,14 +29,14 @@ skywire cli resolver up --upstream 127.0.0.1:1080   # send other traffic to a SO
 skywire cli resolver down       # disable both
 ```
 
-To enable them at config-generation / autoconfig time instead (writes
-`DMSGWEB=true` / `SKYNETWEB=true` into `skywire.conf`):
+With a package you can also enable them with autoconfig, which writes
+`DMSGWEB=true` and `SKYNETWEB=true` into `/etc/skywire.conf`:
 
 ```
-skywire cli config gen --dmsgweb --skynetweb ...
-# or, on an installed system:
 sudo skywire autoconfig --dmsgweb --skynetweb
 ```
+
+Without a package, pass the same flags to `skywire cli config gen`.
 
 ## Addressing
 

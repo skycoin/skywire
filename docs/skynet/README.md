@@ -59,7 +59,8 @@ skywire cli skynet srv stop --name skynet-8080
 ## Configuration
 
 A SkyNet server can also be declared in `skywire-config.json` under `launcher.apps`
-so it starts with the visor:
+so it starts with the visor. Stop the visor before you edit the file. `skywire autoconfig` keeps
+the apps you add there.
 
 ```json
 {

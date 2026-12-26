@@ -5,7 +5,7 @@
 └─┐├┴┐└┬┘││││├┬┘├┤ 
 └─┘┴ ┴ ┴ └┴┘┴┴└─└─┘
 <version>
-built with go1.27.5 on <build-date>
+built with go1.27.5
 ```
 
 ## Usage

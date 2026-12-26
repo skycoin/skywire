@@ -2,7 +2,7 @@
 
 Status: built. Clients park messages in a mailbox that dmsg discovery keeps, and
 skychat and skymail use it. The protocol is specified in
-[35-Dmsg_Async.md](../../skywire-specs/specifications/35-Dmsg_Async.md). This
+[35-Dmsg_Async.md](https://github.com/skycoin/skywire/blob/develop/skywire-specs/specifications/35-Dmsg_Async.md). This
 note records the reasoning.
 
 ## Problem

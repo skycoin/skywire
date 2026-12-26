@@ -28,7 +28,7 @@ skywire cli dmsg curl <dmsg-url>
   -r, --replace                replace existing output file
   -t, --try int                download attempts (0 unlimits) (default 1)
   -w, --wait int               time to wait between attempts (seconds)
-  -a, --agent string           HTTP user agent (default "skywire-cli/<version>")
+  -a, --agent string           HTTP user agent (default "skywire-cli/unknown")
   -v, --verbose                stream visor's dmsg-layer logs to stderr while the request is in flight
       --verbose-level string   minimum log level when --verbose is set: trace|debug|info|warn|error (default "debug")
       --wt                     standalone (--sk): dial the dmsg-server session over WebTransport (HTTP/3) with no TCP/QUIC fallback

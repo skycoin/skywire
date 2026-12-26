@@ -88,7 +88,7 @@ set. Uncomment a line to use it.
 | `ROUTESETUPPKS` | `('')` | Add route setup-node public keys |
 | `CASCADE` | `true` | Set up routes from the source (cascade) instead of through a route setup node. A browser visor uses it by default; CASCADE=false turns it off there. |
 | `CALCULATEROUTES` | `true` | Enable local route calculation (instead of using route finder) |
-| `MINHOPS` | `1` | Minimum route hops. 1 allows direct routes, 2 or more always goes through other visors, for sender privacy |
+| `MINHOPS` | `1` | Minimum route hops. 0 turns routing off, 1 allows direct routes, 2 or more always goes through other visors, for sender privacy |
 | `NODIRECTTRANSPORTS` | `true` | Never create direct transports. dmsg is still used |
 | `NODMSGSERVERTRANSPORTS` | `true` | Do not keep a transport to each dmsg server the visor holds a session with |
 | `ARTRANSPORTLIMIT` | `0` | Address resolver registration: 0 or more registers (the default); a negative value never registers, so other visors cannot open direct transports to this one. It can still dial out. Only the sign matters. |

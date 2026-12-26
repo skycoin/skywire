@@ -38,7 +38,10 @@ Teardown is automatic on `skywire cli visor halt`.
 
 ## Configuration (`pty` section of `skywire-config.json`)
 
-The legacy key `dmsgpty` is still accepted on load.
+With a package, set the whitelist with `sudo skywire autoconfig --dmsgpty-pks
+<pk>,<pk>` or `skywire cli pty whitelist add <pk>`. Both keep it in
+`/etc/skywire.conf`, and the JSON below is generated from that. The legacy key
+`dmsgpty` is still accepted on load.
 
 ```json
 {

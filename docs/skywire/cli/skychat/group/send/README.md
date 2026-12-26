@@ -2,7 +2,7 @@
 
 [← skywire cli skychat group](../README.md)
 
-Publish a message to a group (owner-only in v1)
+Publish a message to a group
 
 ## Usage
 

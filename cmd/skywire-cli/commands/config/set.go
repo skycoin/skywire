@@ -108,11 +108,18 @@ honors the global --jq filter:
 
 		var text strings.Builder
 		needRestart := false
+		var notSaved []string
 		for _, c := range changes {
+			if c.SkyenvMissing {
+				notSaved = append(notSaved, c.Path)
+			}
 			text.WriteString(c.String() + "\n")
 			if !c.Live {
 				needRestart = true
 			}
+		}
+		if len(notSaved) > 0 {
+			fmt.Fprintf(&text, "skywire.conf has no variable for %s, so the next `skywire autoconfig` run may drop the change\n", strings.Join(notSaved, ", "))
 		}
 		if needRestart && !setRestart {
 			text.WriteString("restart the visor for the restart-required fields to take effect (--restart does it)\n")

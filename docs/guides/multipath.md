@@ -41,8 +41,8 @@ that works everywhere:
 between, so `--min-hops 2` rules out a direct route. `proxy start` and
 `skynet start` accept it. `vpn start` does not, but `skywire cli visor app
 start vpn-client --min-hops 2` does. The minimum for every route of the visor
-is `MINHOPS` in skywire.conf, or `skywire cli config set routing.min_hops=<n>` on a running
-visor. A larger value given to an app wins.
+is `MINHOPS` in skywire.conf (`sudo skywire autoconfig --min-hops <n>`), or `skywire cli config set routing.min_hops=<n>` on a running
+visor. There `0` turns routing off. A larger value given to an app wins.
 
 ## Observing a live route group
 
@@ -117,8 +117,10 @@ skywire cli proxy start --pk <server-pk> --routing-policy preset:rotating-bw
 # at runtime, no restart
 skywire cli visor app arg routing-policy skysocks-client preset:latency-adaptive
 
-# for every dial of the visor: set POLICYPERDIAL='preset:adaptive' in
-# skywire.conf and run skywire autoconfig, or on a running visor
+# for every dial of the visor (writes POLICYPERDIAL in skywire.conf)
+sudo skywire autoconfig --policy preset:adaptive
+
+# the same on the running visor, for dials after the next restart
 skywire cli config set routing.policy_per_dial=preset:adaptive
 ```
 

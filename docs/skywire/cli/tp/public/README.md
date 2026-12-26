@@ -5,7 +5,7 @@
 Get or set the visor's is_public config (advertise the visor's transports
 in service discovery). This is the CLI equivalent of the hypervisor UI's
 public toggle; both call the same SetIsPublic RPC, which writes and flushes
-the config. The new value takes effect on the next visor restart.
+the config. It takes effect at once.
 
 	skywire cli tp public        - show current setting
 	skywire cli tp public true   - make the visor public

@@ -191,26 +191,31 @@ write actions are routed through the child automatically.
 
 ## Add remote hypervisor
 
-Every visor can be controlled by one or more hypervisors. To allow a hypervisor
-to access a visor, the PubKey of the hypervisor needs to be specified in the
-configuration file. You can add a remote hypervisor to the config with:
+A visor lets a hypervisor control it when it has that hypervisor's public key.
+With a package, add it on the visor with autoconfig. The list replaces the one in
+`/etc/skywire.conf`, so name every hypervisor:
 
 ```
-skywire cli config update hv --add-pks <public-key>
+sudo skywire autoconfig --hvpks <public-key>[,<public-key>...]
 ```
-OR:
-```
-skywire cli config gen --hvpks <public-key>
-```
-OR, on a running visor:
+
+Or add one key on the running visor, without a restart:
+
 ```
 skywire cli visor hv add <public-key>
 ```
+
 This connects out at once and admits the key for RPC and pty at once. It is
 written to skywire-config.json and, on a package install, mirrored into
 `HYPERVISORPKS` in `/etc/skywire.conf`, so it survives the `skywire
 autoconfig` run every package update performs. `hv rm <public-key>` undoes
 all of it. A desk tab pairs the same way through `hv pair` (see above).
+
+Without a package and with the visor stopped, change the JSON:
+
+```
+skywire cli config update hv --add-pks <public-key>
+```
 
 A paired hypervisor that is offline is not dialed aggressively: once its
 dmsg entry is gone the visor doubles its wait up to one minute between

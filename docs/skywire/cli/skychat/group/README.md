@@ -4,11 +4,10 @@
 
 Group chat over CXO TreeStore feeds.
 
-Architecture (v1, D1): one member owns the group's CXO feed and
-publishes messages; other members subscribe (read-only in v1; a
-follow-up adds member-side relay). Owner generates an invite link
-that carries the group ID, owner PK, port, and (for private groups)
-the AES-GCM key.
+Every member publishes their own messages in a CXO feed and follows the
+feeds of the others. The owner and the admins manage the members. An
+invite link carries the group ID, the owner's PK, the port and, for a
+private group, the key.
 
 ## Usage
 
@@ -51,7 +50,7 @@ skywire cli skychat group
 - [requests](requests/README.md) — Admin: list the join requests a group has received
 - [resolve](resolve/README.md) — Report what a skychat address points at
 - [rotate-key](rotate-key/README.md) — Admin: mint a new group key and seal it to each current member
-- [send](send/README.md) — Publish a message to a group (owner-only in v1)
+- [send](send/README.md) — Publish a message to a group
 - [slowmode](slowmode/README.md) — Admin: let each member send one message per interval
 - [unban](unban/README.md) — Admin: lift a ban (the PK is not re-added)
 - [unmute](unmute/README.md) — Admin: let a muted member post again

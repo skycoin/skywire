@@ -2007,7 +2007,7 @@
       "route-options": {
         "title": "Route options",
         "hops": "Hops",
-        "hops-info": "Minimum number of hops in a route. 1 allows a direct route. 2 or more forces a route through other visors: 2 hops have one visor in between.",
+        "hops-info": "Minimum number of hops in a route. 0 turns routing off. 1 allows a direct route. 2 or more forces a route through other visors: 2 hops have one visor in between.",
         "mux": "Multiplexing",
         "mux-info": "Number of parallel routes to dial the server over. 1 disables multiplexing. Experimental: multiplexed routes (2 or more) are not yet stable.",
         "experimental": "experimental"

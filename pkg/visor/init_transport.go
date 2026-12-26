@@ -873,25 +873,63 @@ func initPublicVisor(_ context.Context, v *Visor, log *logging.Logger) error { /
 	// Always deregister stale entries, in case the visor crashed while public.
 	v.serviceDisc.VisorUpdater(0).Stop()
 
-	if !v.conf.Public {
+	v.pushCloseStack("public visor updater", func() error {
+		v.publicVisor.applyMu.Lock()
+		defer v.publicVisor.applyMu.Unlock()
+		v.publicVisor.ready.Store(false)
+		v.publicVisorStop()
 		return nil
+	})
+	v.publicVisor.ready.Store(true)
+	v.publicVisorApply()
+	return nil
+}
+
+// publicVisorApply registers this visor in the service discovery or removes it, as
+// is_public says. Before initPublicVisor ran it does nothing.
+func (v *Visor) publicVisorApply() {
+	v.publicVisor.applyMu.Lock()
+	defer v.publicVisor.applyMu.Unlock()
+	if !v.publicVisor.ready.Load() {
+		return
 	}
+	v.publicVisor.mu.Lock()
+	running := v.publicVisor.updater != nil
+	v.publicVisor.mu.Unlock()
+	if public := v.GetIsPublic(); public && !running {
+		v.publicVisorStart()
+	} else if !public && running {
+		v.publicVisorStop()
+	}
+}
+
+func (v *Visor) publicVisorStop() {
+	v.publicVisor.mu.Lock()
+	updater := v.publicVisor.updater
+	v.publicVisor.updater = nil
+	v.publicVisor.mu.Unlock()
+	if updater != nil {
+		updater.Stop()
+	}
+}
+
+func (v *Visor) publicVisorStart() {
 	logger := v.MasterLogger().PackageLogger("public_visor")
 
 	stcpr, ok := v.tpM.Stcpr()
 	if !ok {
 		logger.Warn("No stcpr client found, stopping")
-		return nil
+		return
 	}
 	addr, err := stcpr.LocalAddr()
 	if err != nil {
 		logger.Warn("Failed to get STCPR local addr")
-		return nil
+		return
 	}
 	port, err := netutil.ExtractPort(addr)
 	if err != nil {
 		logger.Warn("Failed to get STCPR port")
-		return nil
+		return
 	}
 
 	// Get public visor config for validation settings
@@ -920,7 +958,7 @@ func initPublicVisor(_ context.Context, v *Visor, log *logging.Logger) error { /
 
 	if publicUpdater == nil {
 		logger.Warn("Failed to create public visor updater")
-		return nil
+		return
 	}
 
 	// Store the updater so the OnExternalSTCPR callback can access it
@@ -931,11 +969,6 @@ func initPublicVisor(_ context.Context, v *Visor, log *logging.Logger) error { /
 	publicUpdater.Start()
 
 	v.log.Debugf("Sent request to register visor as public")
-	v.pushCloseStack("public visor updater", func() error {
-		publicUpdater.Stop()
-		return nil
-	})
-	return nil
 }
 
 func initEnsureVisorIsTransportable(ctx context.Context, v *Visor, log *logging.Logger) error {

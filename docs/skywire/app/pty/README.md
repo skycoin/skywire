@@ -10,7 +10,7 @@ The same pty subsystem runs in four modes:
             invoke via 'cli visor app start pty' once Phase 3.3
             lands, not via this command).
   dmsg      Standalone server with a dmsg listener. Pair with
-            --no-dmsg + --tcp-listen for a tcp-only deployment.
+            --no-dmsg + --tcplisten for a tcp-only deployment.
   tcp       Standalone tcp-only listener (ssh equivalent). Same
             crypto as dmsg's noise layer, transported over raw
             TCP. Requires --addr.
@@ -28,7 +28,7 @@ skywire app pty
 
 ## Subcommands
 
-- [dmsg](dmsg/README.md) — Run a standalone pty server (dmsg listener; +TCP via --tcp-listen)
+- [dmsg](dmsg/README.md) — Run a standalone pty server (dmsg listener; +TCP via --tcplisten)
 - [exec](exec/README.md) — Dial a remote pty server and run a command (whitelist subcommands underneath)
 - [http](http/README.md) — Serve a pty over HTTP/WebSocket for browser-rendered terminal
 - [tcp](tcp/README.md) — Run a standalone pty server with a TCP listener only (ssh equivalent, --no-dmsg)

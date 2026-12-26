@@ -192,7 +192,7 @@ func init() {
 	// protocol). Per-type ports above override it. Visible because this is the
 	// recommended way to expose a public visor behind a single firewall rule.
 	skyenvIntVar(genConfigCmd.Flags(), &transportPort, "transport-port", "${TRANSPORTPORT:-0}", "shared master transport port for all transport types (0 = per-type ports)")
-	skyenvIntVar(genConfigCmd.Flags(), &genMinHops, "min-hops", "${MINHOPS:-1}", "minimum route hops (1 = allow direct 1-hop routes, >=2 = force multihop through intermediaries for sender privacy)")
+	skyenvIntVar(genConfigCmd.Flags(), &genMinHops, "min-hops", "${MINHOPS:-1}", "minimum hops per route (1 allows a direct route, 2 puts one visor in between, 0 turns routing off)")
 	skyenvIntVar(genConfigCmd.Flags(), &arTransportLimit, "ar-transport-limit", "${ARTRANSPORTLIMIT:-0}", "address-resolver registration: >=0 = register (default), <0 = never register (no inbound direct transports); only the sign matters")
 	skyenvBoolVar(genConfigCmd.Flags(), &noDirectTransports, "no-direct-transports", "${NODIRECTTRANSPORTS:-false}", "never create direct p2p transports; dmsg (relay) is still allowed")
 	skyenvBoolVar(genConfigCmd.Flags(), &noDmsgServerTransports, "no-dmsg-server-transports", "${NODMSGSERVERTRANSPORTS:-false}", "do not keep a transport to each dmsg server the visor holds a session with")
@@ -1266,6 +1266,12 @@ func mergeExistingApps(log *logging.Logger) {
 	}
 }
 
+// genValueDeclared reports whether the flag is on the command line or its variable
+// in skywire.conf. A declared value wins over the old config.
+func genValueDeclared(flag, key string) bool {
+	return (genFlags != nil && genFlags.Changed(flag)) || scriptExecString("${"+key+"}") != ""
+}
+
 // declaredAutostarts returns the autostart of each app whose toggle is set on
 // the command line or in skywire.conf. A regen keeps the old autostart for the rest.
 func declaredAutostarts() map[string]bool {
@@ -1281,10 +1287,9 @@ func declaredAutostarts() map[string]bool {
 		{skyenv.SkycoinWebName, "skycoinweb", "SKYCOINWEB", skycoinWebEnable},
 		{skyenv.SkycoinDaemonName, "skycoind", "SKYCOIND", skycoinDaemonEnable},
 	}
-	fs := genFlags
 	out := make(map[string]bool, len(toggles))
 	for _, t := range toggles {
-		if (fs != nil && fs.Changed(t.flag)) || scriptExecString("${"+t.key+"}") != "" {
+		if genValueDeclared(t.flag, t.key) {
 			out[t.app] = t.on
 		}
 	}
@@ -1526,15 +1531,13 @@ func configureRouting() {
 	}
 
 	if oldConfCache != nil && oldConfCache.Routing != nil {
-		// Preserve the previous min_hops across regen UNLESS --min-hops (or
-		// MINHOPS in skywire.conf) was set to a non-default value this run, in
-		// which case the new value already in the literal above wins.
-		if oldConfCache.Routing.MinHops != 0 && minHopsValue() == 1 {
+		// Keep the old min_hops unless --min-hops or MINHOPS sets one. An old 0 is a
+		// former default that would turn routing off.
+		if oldConfCache.Routing.MinHops != 0 && !genValueDeclared("min-hops", "MINHOPS") {
 			conf.Routing.MinHops = oldConfCache.Routing.MinHops
 		}
-		// Preserve an opted-in cascade across regen (matches MinHops). To turn
-		// it back off, edit enable_cascade_route_setup in the JSON directly.
-		if oldConfCache.Routing.EnableCascadeRouteSetup {
+		// Keep an opted-in cascade unless --cascade or CASCADE says otherwise.
+		if oldConfCache.Routing.EnableCascadeRouteSetup && !genValueDeclared("cascade", "CASCADE") {
 			conf.Routing.EnableCascadeRouteSetup = true
 		}
 		// routing.router_settings / router_app_settings are the visor's

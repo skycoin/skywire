@@ -17,7 +17,7 @@ skywire cli skychat
 - [channel](channel/README.md) — Serve skychat to Claude Code as a channel (MCP on stdio)
 - [chat](chat/README.md) — Interactive chat TUI (split pane)
 - [events](events/README.md) — Stream structured chat events (NDJSON) from the chat app
-- [group](group/README.md) — D1 owner-centric group chat over CXO feeds
+- [group](group/README.md) — Group chat over CXO feeds
 - [history](history/README.md) — Print persisted message history
 - [listen](listen/README.md) — Listen for incoming messages
 - [pair](pair/README.md) — CXO-backed 1:1 chat (paired contacts)

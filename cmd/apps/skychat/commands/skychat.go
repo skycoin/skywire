@@ -747,7 +747,7 @@ func init() {
 	RootCmd.Flags().BoolVar(&useSkynet, "skynet", true, "listen on skynet network")
 	RootCmd.Flags().BoolVar(&useDmsg, "dmsg", true, "listen on dmsg network")
 	RootCmd.Flags().BoolVar(&osNotify, "os-notify", true, "post host-OS desktop notifications for inbound messages when no browser UI is showing them (no-ops on a headless host)")
-	RootCmd.Flags().StringVar(&passwordFile, "password-file", "", "file with a line "<hex salt>:<hex SHA-256 of password and salt>"; when set, the HTTP endpoints need that password (basic auth)")
+	RootCmd.Flags().StringVar(&passwordFile, "password-file", "", "file with a line <hex salt>:<hex SHA-256 of password and salt>; when set, the HTTP endpoints need that password (basic auth)")
 	RootCmd.Flags().StringVar(&internalToken, "internal-token", "", "shared secret used by the hypervisor's reverse proxy to bypass the password gate; managed automatically by the visor")
 
 	// Persistence flags (Phase 1). All default off; when --persist is set,

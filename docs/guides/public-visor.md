@@ -22,7 +22,7 @@ firewall rule — and some or all direct transports silently fail.
    ```
 
    `skywire cli tp public true` or the **Public** switch in the hypervisor UI do the
-   same, and apply after a restart. The visor then registers with service
+   same and apply at once. The visor then registers with service
    discovery. Another visor has to reach it over STCPR within **10 minutes**.
    If none does, the visor takes itself off the list.
 

@@ -54,6 +54,8 @@ skywire cli skynet stop --name skynet-client-9000   # without a name, all stop
 ## Configuration
 
 A SkyNet client can be declared in `skywire-config.json` under `launcher.apps`.
+Stop the visor before you edit the file. `skywire autoconfig` keeps
+the apps you add there.
 The app argument for the server key is `--srv`, while the CLI flag is `--pk`:
 
 ```json
