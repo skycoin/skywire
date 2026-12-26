@@ -67,7 +67,9 @@ func (c *sudphClient) Start() error {
 func (c *sudphClient) serve() {
 	lis, err := c.listen()
 	if err != nil {
-		c.log.Errorf("Failed to listen on port: %v", err)
+		if !c.isClosed() {
+			c.log.Errorf("Failed to listen on port: %v", err)
+		}
 		return
 	}
 	c.acceptTransports(lis)
@@ -98,20 +100,14 @@ func (c *sudphClient) listen() (net.Listener, error) {
 	// BindSUDPH lives on the SUDPHBinder extension (not the base APIClient) so
 	// the pfilter-typed method stays out of the browser build; every real AR
 	// client implements it on native.
-	addrCh, err := c.ar.(addrresolver.SUDPHBinder).BindSUDPH(c.filter, c.makeBindHandshake())
-	if err != nil {
-		// BindSUDPH may fail when the AR has no UDP target (dmsg-only AR
-		// without a published udp_address). Release the listener so we
-		// don't leak the UDP port — keeping it open after a failed bind
-		// served no purpose and made later restarts noisier on shared
-		// hosts.
-		if closeErr := packetListener.Close(); closeErr != nil {
-			c.log.WithError(closeErr).Warn("Failed to close UDP listener after BindSUDPH error")
-		}
-		c.packetListener = nil
-		c.filter = nil
-		c.sudphVisorsConn = nil
-		return nil, err
+	var addrCh <-chan addrresolver.RemoteVisor
+	var err error
+	bound := c.bindUntilBound("sudph", func() error {
+		addrCh, err = c.ar.(addrresolver.SUDPHBinder).BindSUDPH(c.filter, c.makeBindHandshake())
+		return err
+	})
+	if !bound {
+		return nil, net.ErrClosed
 	}
 
 	_, localPort, err := net.SplitHostPort(packetListener.LocalAddr().String())

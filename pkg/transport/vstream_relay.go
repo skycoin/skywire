@@ -44,8 +44,8 @@ func (m *VStreamMux) registerRelayLeg(in, out relayKey) {
 }
 
 // teardownRelayLeg removes both directions of a bridged stream and drops the
-// live-relay count once. Safe to call from either leg's FIN.
-func (m *VStreamMux) teardownRelayLeg(a, b relayKey) {
+// live-relay count once. It reports whether the pair was still there.
+func (m *VStreamMux) teardownRelayLeg(a, b relayKey) bool {
 	m.relaysMu.Lock()
 	_, ok := m.relays[a]
 	if ok {
@@ -56,16 +56,17 @@ func (m *VStreamMux) teardownRelayLeg(a, b relayKey) {
 	if ok {
 		m.relayCount.Add(-1)
 	}
+	return ok
 }
 
 // forwardRelayFrame emits a base-format DATA/FIN frame to the peer leg. The
 // senderPK field is set to this relay's local PK (it is ignored by the
 // receiver for DATA/FIN, which key on streamID alone).
-func (m *VStreamMux) forwardRelayFrame(peer relayKey, flags byte, data []byte) {
+func (m *VStreamMux) forwardRelayFrame(peer relayKey, flags byte, data []byte) error {
 	tp, err := m.tm.GetTransportByID(peer.tp)
 	if err != nil {
 		m.log.WithError(err).Debug("vstream relay: peer transport gone; dropping frame")
-		return
+		return err
 	}
 	localPK := m.localPK()
 	payload := make([]byte, VStreamHeaderSize+len(data))
@@ -75,7 +76,9 @@ func (m *VStreamMux) forwardRelayFrame(peer relayKey, flags byte, data []byte) {
 	copy(payload[VStreamHeaderSize:], data)
 	if err := m.writePayload(tp, payload); err != nil {
 		m.log.WithError(err).Debug("vstream relay: forward frame failed")
+		return err
 	}
+	return nil
 }
 
 // handleRelaySyn processes an inbound SYN carrying the Relay flag: it verifies
@@ -264,7 +267,7 @@ func relaySigPayload(originID uint64, sender, dst cipher.PubKey) []byte {
 // refuseRelaySyn answers a relay SYN this node will not carry with a FIN, so
 // the origin fails at once and falls back instead of waiting out its handshake.
 func (m *VStreamMux) refuseRelaySyn(mt *ManagedTransport, wireID uint64) {
-	m.forwardRelayFrame(relayKey{tp: mt.Entry.ID, streamID: wireID}, VStreamFlagFin, nil)
+	m.forwardRelayFrame(relayKey{tp: mt.Entry.ID, streamID: wireID}, VStreamFlagFin, nil) //nolint:errcheck,gosec
 }
 
 // relayE2ETimeout bounds the Noise handshake on a relayed stream. It matches

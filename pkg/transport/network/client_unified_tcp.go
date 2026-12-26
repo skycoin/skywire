@@ -49,8 +49,8 @@ func (f *ClientFactory) bindTCPDemux(port int) error {
 	}
 	d := newTCPDemux(lis, f.ShareTCPWithDmsgServer)
 	f.tcpDemux = d
-	f.stcprSharedListener = d.STCPR()
-	f.wsSharedListener = d.WS()
+	f.stcprSharedListener = newLeasedListener(d.STCPR())
+	f.wsSharedListener = newLeasedListener(d.WS())
 	f.dmsgSharedListener = d.DMSG()
 	// Allocate BEFORE any MakeClient call, so every copy of this factory shares
 	// the one the WS listener reads. See ClientFactory.dmsgWSHandler.
@@ -70,7 +70,7 @@ func (f *ClientFactory) CloseUnifiedTCP() error {
 // stcpr rides the master port — i.e. its per-type port (stcpr_port) is 0. A
 // non-zero stcpr_port breaks stcpr out onto its own port even when transport_port
 // is set. Returns nil → per-type binding.
-func (f *ClientFactory) stcprSharedListenerFor(perTypePort int) net.Listener {
+func (f *ClientFactory) stcprSharedListenerFor(perTypePort int) *leasedListener {
 	// Default demux (phase 2): the cmux IS bound on the stcpr port, so stcpr
 	// always rides it — there's no master port to break out of.
 	if f.tcpDefaultDemux {

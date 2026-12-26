@@ -1373,6 +1373,7 @@ func (tm *Manager) prepareAccept(transport network.Transport) (*ManagedTransport
 			ebc:            tm.ebc,
 			mlog:           tm.factory.MLogger,
 			QueueDeletion:  tm.queueDeletion,
+			ConnReplaced:   tm.fireTransportClosed,
 			Initiator:      false, // remote dialed us — incoming transport
 		})
 		tm.applyHandlers(mTp)
@@ -1649,6 +1650,7 @@ func (tm *Manager) dialAndSave(ctx context.Context, remote cipher.PubKey, netTyp
 		TransportLabel: label,
 		mlog:           tm.factory.MLogger,
 		QueueDeletion:  tm.queueDeletion,
+		ConnReplaced:   tm.fireTransportClosed,
 		Initiator:      true, // we are dialing out — outgoing transport
 	})
 

@@ -36,7 +36,7 @@ func (f *ClientFactory) makeResolvedClient(netType types.Type, generic *genericC
 	case types.STCPR:
 		c := newStcpr(resolved, port)
 		if lis := f.stcprSharedListenerFor(port); lis != nil {
-			c.(*stcprClient).sharedListener = lis
+			c.(*stcprClient).sharedListener = lis.lease()
 		}
 		return c, nil
 	case types.SUDPH:
