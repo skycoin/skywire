@@ -28,12 +28,10 @@ var (
 	dmsgDisc string
 	//	stdin                bool
 	//	confArg              string
-	pkg              bool
-	usr              bool
-	pkgconfigexists  bool
-	userconfigexists bool
-	conf             *visorconfig.V1
-	dmsgDiscURL      string
+	pkg         bool
+	usr         bool
+	conf        *visorconfig.V1
+	dmsgDiscURL string
 )
 
 func init() {
@@ -42,18 +40,8 @@ func init() {
 	surveyCmd.Flags().StringVarP(&dmsgDisc, "dmsg-disc", "D", dmsgDiscURL, "value of dmsg discovery")
 	//	surveyCmd.Flags().StringVarP(&confArg, "confarg", "C", "", "supply config as argument")
 	//	surveyCmd.Flags().BoolVarP(&stdin, "stdin", "n", false, "read config from stdin")
-	if _, err := os.Stat(skyenv.SkywirePath + "/" + skyenv.ConfigJSON); err == nil {
-		pkgconfigexists = true
-	}
-	if _, err := os.Stat(visorconfig.HomePath() + "/" + skyenv.ConfigName); err == nil {
-		userconfigexists = true
-	}
-	if pkgconfigexists {
-		surveyCmd.Flags().BoolVarP(&pkg, "pkg", "p", false, "use package config "+skyenv.SkywirePath+"/"+skyenv.ConfigJSON)
-	}
-	if userconfigexists {
-		surveyCmd.Flags().BoolVarP(&usr, "user", "u", false, "use config at: "+visorconfig.HomePath()+"/"+skyenv.ConfigName)
-	}
+	surveyCmd.Flags().BoolVarP(&pkg, "pkg", "p", false, "use package config "+skyenv.SkywirePath+"/"+skyenv.ConfigJSON)
+	surveyCmd.Flags().BoolVarP(&usr, "user", "u", false, "use the config in your home folder, ~/"+skyenv.ConfigName)
 }
 
 // RootCmd is surveyCmd
