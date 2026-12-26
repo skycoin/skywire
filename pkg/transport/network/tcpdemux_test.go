@@ -8,6 +8,8 @@ import (
 	"net"
 	"testing"
 	"time"
+
+	"github.com/skycoin/skywire/pkg/transport/network/handshake"
 )
 
 // TestTCPDemux_RoutesByPrefix validates the TCP demux against real connections: a
@@ -90,5 +92,33 @@ func acceptWithTimeout(t *testing.T, lis net.Listener) (net.Conn, error) {
 		return r.c, r.err
 	case <-time.After(5 * time.Second):
 		return nil, io.EOF
+	}
+}
+
+// TestTCPDemux_SilentConnMovesOn connects and sends nothing. The conn must reach
+// the protocol that takes the rest, whose handshake timeout then ends it.
+func TestTCPDemux_SilentConnMovesOn(t *testing.T) {
+	master, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := newTCPDemux(master, true)
+	defer d.Close() //nolint:errcheck
+	c, err := net.Dial("tcp", master.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close() //nolint:errcheck
+	accepted := make(chan net.Conn, 1)
+	go func() {
+		if conn, err := d.DMSG().Accept(); err == nil {
+			accepted <- conn
+		}
+	}()
+	select {
+	case conn := <-accepted:
+		_ = conn.Close() //nolint:errcheck
+	case <-time.After(handshake.Timeout * 3 / 2):
+		t.Fatal("the port still waits for the first bytes")
 	}
 }

@@ -31,8 +31,9 @@ func (s *Server) ServeWithWS(lis net.Listener, advertisedAddr, advertisedWSURL s
 	s.setAdvertisedWSAddr(advertisedWSURL)
 
 	m := cmux.New(lis)
-	httpL := m.Match(cmux.HTTP1Fast()) // the WS upgrade is an HTTP/1 request
-	rawL := m.Match(cmux.Any())        // everything else is raw dmsg (Noise)
+	m.SetReadTimeout(2 * HandshakeTimeout) // a peer that sends nothing must not stay
+	httpL := m.Match(cmux.HTTP1Fast())     // the WS upgrade is an HTTP/1 request
+	rawL := m.Match(cmux.Any())            // everything else is raw dmsg (Noise)
 
 	errCh := make(chan error, 3)
 	go func() { errCh <- s.Serve(rawL, advertisedAddr) }()

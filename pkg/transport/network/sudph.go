@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net"
 	"time"
 
@@ -296,7 +297,9 @@ func (c *sudphClient) dial(remoteAddr string) (net.Conn, error) {
 		return nil, fmt.Errorf("dialConn.WriteTo: %w", err)
 	}
 
-	kcpConn, err := kcp.NewConn(remoteAddr, nil, 0, 0, pushPacketConn(dialConn))
+	// The session owns dialConn. The filter checks every packet against each conn
+	// that is still open, so one left behind costs memory and time for good.
+	kcpConn, err := kcp.NewConn4(rand.Uint32(), rAddr, nil, 0, 0, true, pushPacketConn(dialConn)) //nolint:gosec
 	if err != nil {
 		dialConn.Close() //nolint:errcheck,gosec
 		return nil, err
