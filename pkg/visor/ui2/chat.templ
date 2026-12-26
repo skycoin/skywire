@@ -13,14 +13,17 @@ templ ChatPage(c Chat) {
 			<h1>{ T(ctx, "skychat.title") }</h1>
 			<p class="dim">{ c.Unavailable }</p>
 		} else {
-			<div class={ "tg", templ.KV("thread-open", c.ThreadOpen()) } data-labels data-chat data-chat-pk={ c.PK } data-chat-mode={ chatMode(c) } data-chat-open={ chatOpenID(c) } data-chat-base={ c.url("") }>
+			<div class={ "tg", templ.KV("thread-open", c.ThreadOpen()) } data-labels data-chat data-pair-received={ T(ctx, "ui2.chat.pair-news-received") } data-pair-accepted={ T(ctx, "ui2.chat.pair-news-accepted") } data-pair-declined={ T(ctx, "ui2.chat.pair-news-declined") } data-chat-pk={ c.PK } data-chat-mode={ chatMode(c) } data-chat-open={ chatOpenID(c) } data-chat-base={ c.url("") }>
 				<aside class="tg-side">
 					<div class="tg-side-head">
 						<strong class="tg-side-title">{ T(ctx, "skychat.title") }</strong>
 						<span class="spacer"></span>
 						<span class="tg-conn" data-chat-conn hidden data-on={ T(ctx, "skychat.connected") } data-off={ T(ctx, "skychat.disconnected") }></span>
 						<button class="icon-btn" type="button" data-join-open title={ T(ctx, "ui2.chat.join-group") } aria-label={ T(ctx, "ui2.chat.join-group") }><span class="mi">input</span></button>
-						@chatPanelOpen(c, "pairs", "people", T(ctx, "ui2.chat.pairs"))
+						<span class="tg-head-news">
+							@chatPanelOpen(c, "pairs", "people", T(ctx, "ui2.chat.pairs"))
+							@ChatPairNews(c.PK, 0, true)
+						</span>
 						@chatPanelOpen(c, "calls", "history", T(ctx, "ui2.chat.calls"))
 						@ChatNotifyAll(c)
 						@ChatSettings(c)
@@ -47,6 +50,7 @@ templ ChatPage(c Chat) {
 						@chatDirectMain(c)
 					default:
 						@chatEmptyMain()
+						<span hidden hx-get={ c.url("/list") } hx-trigger="chat:list from:body, every 20s [document.visibilityState === 'visible']" hx-swap="none" data-quiet></span>
 				}
 				@chatMsgMenu(c)
 				@chatForward(c)
@@ -139,6 +143,9 @@ templ chatDirectMain(c Chat) {
 					<option value="auto">{ T(ctx, "ui2.chat.network-auto") }</option>
 					<option value="skynet">skynet</option>
 					<option value="dmsg">dmsg</option>
+					if c.Paired() {
+						<option value="cxo">{ T(ctx, "ui2.chat.network-cxo") }</option>
+					}
 				</select>
 				@chatComposeOpen()
 				if c.Peer != "" {
@@ -282,6 +289,11 @@ templ chatRow(c Chat, r ChatRow) {
 						} else {
 							<span class="tg-preview"></span>
 						}
+				}
+				if r.Pair == "active" {
+					<span class="badge" title={ T(ctx, "ui2.chat.pair-cxo") }>{ "CXO" }</span>
+				} else if r.Pair != "" {
+					<span class="badge" title={ T(ctx, "ui2.chat.pairs") }>{ chatPairStatus(ctx, r.Pair) }</span>
 				}
 				if c.Privacy.Requesting(r.ID) {
 					<span class="badge">{ T(ctx, "ui2.chat.request") }</span>

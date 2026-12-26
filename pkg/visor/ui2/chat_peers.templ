@@ -36,30 +36,38 @@ templ ChatPairs(p ChatPanel) {
 				@chatScanButton()
 				<button class="btn sm primary" type="submit"><span class="mi">people</span>{ T(ctx, "ui2.chat.pair-add") }</button>
 			</form>
-			if len(p.Invites) > 0 {
-				<div class="small dim">{ T(ctx, "ui2.chat.pair-invites") }</div>
-				for _, inv := range p.Invites {
+			<div id="chat-pair-list" hx-get={ p.url("/pairs") } hx-trigger="chat:pairs from:body, every 15s [document.visibilityState === 'visible']" hx-select="#chat-pair-list" hx-swap="outerHTML" data-quiet>
+				if len(p.Invites) > 0 {
+					<div class="small dim">{ T(ctx, "ui2.chat.pair-invites") }</div>
+					for _, inv := range p.Invites {
+						<div class="tg-member">
+							@chatName(p.NameOf(inv.Peer), inv.Peer, "tg-name")
+							<button class="btn sm primary" type="button" hx-post={ p.url("/pairs") } hx-vals={ jsonVals(map[string]string{"action": "accept", "peer": inv.Peer}) } hx-target="#chat-panel-body" hx-swap="innerHTML">{ T(ctx, "ui2.chat.accept") }</button>
+							<button class="btn sm" type="button" hx-post={ p.url("/pairs") } hx-vals={ jsonVals(map[string]string{"action": "decline", "peer": inv.Peer}) } hx-target="#chat-panel-body" hx-swap="innerHTML">{ T(ctx, "ui2.chat.decline") }</button>
+						</div>
+					}
+				}
+				if len(p.Pairs) == 0 {
+					<p class="small dim">{ T(ctx, "ui2.chat.pairs-none") }</p>
+				}
+				for _, pr := range p.Pairs {
 					<div class="tg-member">
-						@chatName(p.NameOf(inv.Peer), inv.Peer, "tg-name")
-						<button class="btn sm primary" type="button" hx-post={ p.url("/pairs") } hx-vals={ jsonVals(map[string]string{"action": "accept", "peer": inv.Peer}) } hx-target="#chat-panel-body" hx-swap="innerHTML">{ T(ctx, "ui2.chat.accept") }</button>
-						<button class="btn sm" type="button" hx-post={ p.url("/pairs") } hx-vals={ jsonVals(map[string]string{"action": "decline", "peer": inv.Peer}) } hx-target="#chat-panel-body" hx-swap="innerHTML">{ T(ctx, "ui2.chat.decline") }</button>
+						<a class="tg-member-who" href={ templ.URL(p.url("?mode=dm&peer=" + pr.Peer)) }>
+							@chatName(p.NameOf(pr.Peer), pr.Peer, "tg-name")
+						</a>
+						<span class="badge">{ chatPairStatus(ctx, pr.Status) }</span>
+						<button class="icon-btn" type="button" hx-post={ p.url("/pairs") } hx-vals={ jsonVals(map[string]string{"action": "remove", "peer": pr.Peer}) } hx-confirm={ T(ctx, chatPairRemoveKey(pr.Status)+"-confirm") } hx-target="#chat-panel-body" hx-swap="innerHTML" title={ T(ctx, chatPairRemoveKey(pr.Status)) } aria-label={ T(ctx, chatPairRemoveKey(pr.Status)) }><span class="mi">{ chatPairRemoveIcon(pr.Status) }</span></button>
 					</div>
 				}
-			}
-			if len(p.Pairs) == 0 {
-				<p class="small dim">{ T(ctx, "ui2.chat.pairs-none") }</p>
-			}
-			for _, pr := range p.Pairs {
-				<div class="tg-member">
-					<a class="tg-member-who" href={ templ.URL(p.url("?mode=dm&peer=" + pr.Peer)) }>
-						@chatName(p.NameOf(pr.Peer), pr.Peer, "tg-name")
-					</a>
-					<span class="badge">{ chatPairStatus(ctx, pr.Status) }</span>
-					<button class="icon-btn" type="button" hx-post={ p.url("/pairs") } hx-vals={ jsonVals(map[string]string{"action": "remove", "peer": pr.Peer}) } hx-confirm={ T(ctx, chatPairRemoveKey(pr.Status)+"-confirm") } hx-target="#chat-panel-body" hx-swap="innerHTML" title={ T(ctx, chatPairRemoveKey(pr.Status)) } aria-label={ T(ctx, chatPairRemoveKey(pr.Status)) }><span class="mi">{ chatPairRemoveIcon(pr.Status) }</span></button>
-				</div>
-			}
+			</div>
 		}
 	</div>
+}
+
+// ChatPairNews is the count of pairing requests on the pairing button. It asks
+// again after an event, and load is whether it asks as soon as it shows.
+templ ChatPairNews(pk string, n int, load bool) {
+	<span id="chat-pair-news" class="tg-badge" hidden?={ n == 0 } title={ T(ctx, "ui2.chat.pair-invites") } hx-get={ VisorURL(pk, "chat/pairs/news") } hx-trigger={ chatPairNewsTrigger(load) } hx-swap="outerHTML" data-quiet>{ itoa(n) }</span>
 }
 
 // ChatCalls is the call log, newest first.
@@ -118,7 +126,7 @@ templ ChatLinkState(l ChatLink) {
 		<span id="chat-link" class="tg-link-state" hidden></span>
 	} else {
 		<span id="chat-link" class={ "tg-link-state", templ.KV("ok", l.Ready), templ.KV("error", l.Err != "") } title={ l.stateText(ctx) } hx-get={ l.url("/link?peer=" + l.Peer) } hx-trigger={ l.pollEvery() } hx-swap="outerHTML">
-			switch {
+			switch  {
 				case l.Ready:
 					<span class="mi">link</span>
 					if l.Network != "" {

@@ -2,11 +2,15 @@
 package commands
 
 import (
+	"context"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/skycoin/skywire/pkg/cipher"
+	"github.com/skycoin/skywire/pkg/skychat/history"
 	"github.com/skycoin/skywire/pkg/skychat/pairing"
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
@@ -38,12 +42,8 @@ func withPairRPC(t *testing.T, api visorapi.API) {
 	})
 }
 
-// TestPairPollSkipsRevokedPeers pins the restart-replay half of "delete a
-// paired chat": the startup tick re-broadcasts the visor's whole inbox window
-// from a zero cursor (pair messages have no history-store copy, so that
-// replay is their delivery), and a revoked pair's surviving entries are the
-// conversation the user deleted. They must not go back out — on a phone the
-// page re-adds a sender the moment one of their messages renders.
+// TestPairPollSkipsRevokedPeers: the first read delivers the visor's whole
+// inbox, but not the messages of a pair whose conversation the user deleted.
 func TestPairPollSkipsRevokedPeers(t *testing.T) {
 	withChatLog(t)
 	prevHub := hub
@@ -66,14 +66,10 @@ func TestPairPollSkipsRevokedPeers(t *testing.T) {
 	}
 	withPairRPC(t, fake)
 
-	// Zero cursor: exactly what a restarted chat-app polls first.
-	since := pollPairInboxOnce(time.Time{})
-
-	// The cursor advanced past BOTH messages — a skipped message must not be
-	// reconsidered on a later tick either.
-	if want := base.Add(2 * time.Second); !since.Equal(want) {
-		t.Fatalf("cursor = %v, want %v", since, want)
-	}
+	var in pairInboxReader
+	in.read()
+	// The second read finds the same inbox and nothing new in it.
+	in.read()
 
 	ch, unsubscribe := hub.subscribe()
 	defer unsubscribe()
@@ -131,5 +127,75 @@ func TestRevokedPairSetEmptyWithoutRPC(t *testing.T) {
 	withPairRPC(t, nil)
 	if set := revokedPairSet(); len(set) != 0 {
 		t.Fatalf("revokedPairSet with no RPC = %v, want empty", set)
+	}
+}
+
+// TestPairPollKeepsMessagesOnce: a pair message lands in the history, does not
+// come back after the user deleted it, and a peer whose clock is ahead does
+// not hide the messages of others.
+func TestPairPollKeepsMessagesOnce(t *testing.T) {
+	withChatLog(t)
+	restoreHistoryStore(t)
+	historyStore = newTempStore(t, history.DefaultLimits())
+	prevHub := hub
+	hub = newSSEHub()
+	t.Cleanup(func() { hub = prevHub })
+
+	ahead, _ := cipher.GenerateKeyPair()
+	peer, _ := cipher.GenerateKeyPair()
+	now := time.Now().UTC()
+	fake := &pairPollFake{msgs: []visorapi.PairMessage{{PeerPK: ahead, Text: "from the future", TS: now.Add(time.Hour), ID: "a1"}}}
+	withPairRPC(t, fake)
+	var in pairInboxReader
+	in.read()
+	fake.msgs = append(fake.msgs, visorapi.PairMessage{PeerPK: peer, Text: "hello", TS: now, ID: "p1"})
+	in.read()
+
+	stored, err := historyStore.ListByPeer(peer.Hex(), 0)
+	if err != nil || len(stored) != 1 || !stored[0].Pair || stored[0].Outgoing || stored[0].Text != "hello" {
+		t.Fatalf("stored = %+v, %v, want the pair message", stored, err)
+	}
+	if early, _ := historyStore.ListByPeer(ahead.Hex(), 0); len(early) != 1 || early[0].Timestamp.After(time.Now()) { //nolint:errcheck
+		t.Errorf("stored = %+v, want one message that is not in the future", early)
+	}
+
+	if _, err := historyStore.DeletePeer(peer.Hex()); err != nil {
+		t.Fatal(err)
+	}
+	// A restarted skychat reads the same inbox with nothing handled yet.
+	var restarted pairInboxReader
+	restarted.read()
+	if again, _ := historyStore.ListByPeer(peer.Hex(), 0); len(again) != 0 { //nolint:errcheck
+		t.Errorf("a deleted message came back: %+v", again)
+	}
+}
+
+// TestPairMessageSentIsStoredAndDeletable: what we send over the feed is in
+// our history, and /delete retracts it through the feed.
+func TestPairMessageSentIsStoredAndDeletable(t *testing.T) {
+	fake := &pairHandlersAPI{}
+	withPairHandlerEnv(t, fake)
+	restoreHistoryStore(t)
+	historyStore = newTempStore(t, history.DefaultLimits())
+	peer := mustPK(t)
+
+	rr := httptest.NewRecorder()
+	pairItemHandler(context.Background())(rr, httptest.NewRequest(http.MethodPost, "/pair/"+peer.Hex()+"/message", strings.NewReader(`{"text":"over the feed"}`)))
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d, body %q", rr.Code, rr.Body.String())
+	}
+	stored, err := historyStore.ListByPeer(peer.Hex(), 0)
+	if err != nil || len(stored) != 1 || !stored[0].Outgoing || !stored[0].Pair {
+		t.Fatalf("stored = %+v, %v, want the sent message", stored, err)
+	}
+
+	rr = httptest.NewRecorder()
+	deleteHandler(context.Background())(rr, httptest.NewRequest(http.MethodPost, "/delete",
+		strings.NewReader(`{"pk":"`+peer.Hex()+`","id":"`+stored[0].ID+`"}`)))
+	if rr.Code != http.StatusNoContent {
+		t.Fatalf("delete status = %d, body %q", rr.Code, rr.Body.String())
+	}
+	if left, _ := historyStore.ListByPeer(peer.Hex(), 0); len(left) != 0 { //nolint:errcheck
+		t.Errorf("left = %+v, want nothing", left)
 	}
 }

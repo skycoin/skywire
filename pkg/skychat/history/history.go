@@ -49,6 +49,8 @@ type Message struct {
 	// reply), mirroring message.Envelope.ReplyTo. Persisting it means the
 	// thread survives a reload / history backfill, not just the live SSE event.
 	ReplyTo string `json:"reply_to,omitempty"`
+	// Pair is whether the message went over the CXO feed of a pairing.
+	Pair bool `json:"pair,omitempty"`
 
 	// File attachment metadata — set only for file messages (Telegram-style
 	// "a file is a message"). FileURL is the /files/<name> path for received
@@ -151,6 +153,10 @@ type Store interface {
 	// the browser's copy came back the next time the page loaded, which on
 	// a phone is every return to the chat tab.
 	DeletePeer(peer string) (int, error)
+
+	// MarkSeen notes that message id of peer arrived and reports whether it
+	// was noted before. The notes outlive the messages.
+	MarkSeen(peer, id string) (bool, error)
 
 	// Peers returns the set of peer PKs that have any stored messages.
 	Peers() ([]string, error)

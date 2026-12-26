@@ -38,12 +38,14 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/skycoin/skywire/pkg/cipher"
+	"github.com/skycoin/skywire/pkg/skychat/history"
 	"github.com/skycoin/skywire/pkg/skychat/message"
 	"github.com/skycoin/skywire/pkg/skychat/pairing"
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
@@ -208,15 +210,8 @@ func connectPairRPC() {
 	}
 }
 
-// startPairPoller bridges visor.PairPoll into the existing SSE
-// pipeline. Polls the visor at pairPollInterval, marshals each
-// message into the same JSON shape the SSE handler emits, and
-// broadcasts via the hub.
-//
-// The hub drops per-client when their buffer is full so a slow
-// SSE consumer doesn't block the poller. The visor's bounded
-// inbox already protects against unbounded growth of buffered
-// messages.
+// startPairPoller moves inbound pair messages from the visor's inbox to the
+// history and the event streams, every pairPollInterval.
 func startPairPoller(parent context.Context) {
 	if !pairEnable {
 		return
@@ -228,7 +223,7 @@ func startPairPoller(parent context.Context) {
 
 	go func() {
 		defer close(stopped)
-		var since time.Time
+		var in pairInboxReader
 		ticker := time.NewTicker(pairPollInterval)
 		defer ticker.Stop()
 		for {
@@ -237,26 +232,28 @@ func startPairPoller(parent context.Context) {
 				return
 			case <-ticker.C:
 			}
-			since = pollPairInboxOnce(since)
+			in.read()
 		}
 	}()
 }
 
-// pollPairInboxOnce drains one tick of the visor's pair inbox onto the SSE
-// pipeline and returns the advanced cursor. Split out of startPairPoller's
-// loop so the per-tick policy — including which messages must NOT go out —
-// is testable without a ticker.
-//
-// Pair messages have no history-store copy (the inbox window and the SSE
-// rings are their only replay), so the startup tick re-broadcasts the whole
-// window from a zero cursor. That replay is delivery for live pairs — and,
-// for a pair the user has deleted the chat of, it was the resurrection: the
-// record only turns revoked, and the visor's ring still held the old
-// messages. Revoked peers are therefore skipped here, on every tick.
-func pollPairInboxOnce(since time.Time) time.Time {
+// pairNoticeMaxAge is how old a message may be and still raise a system
+// notification, since a feed delivers its old messages again after a restart.
+const pairNoticeMaxAge = time.Hour
+
+// pairInboxReader reads the visor's inbox. It reads the whole inbox each time
+// and remembers what it handled. A time cursor would skip messages, because
+// their times come from the clocks of different peers.
+type pairInboxReader struct {
+	handled map[string]bool
+}
+
+// read handles the messages that arrived since the last call. Messages of a
+// revoked pair belong to a conversation the user deleted and are left out.
+func (in *pairInboxReader) read() {
 	var msgs []visorapi.PairMessage
 	err := pairRPCCall("PairPoll", func(c visorapi.API) error {
-		out, e := c.PairPoll(since)
+		out, e := c.PairPoll(time.Time{})
 		msgs = out
 		return e
 	})
@@ -264,16 +261,23 @@ func pollPairInboxOnce(since time.Time) time.Time {
 		if !errors.Is(err, errPairRPCUnavailable) {
 			appLog("Pairing: PairPoll error: %v", err)
 		}
-		return since
+		return
+	}
+	handled := make(map[string]bool, len(msgs))
+	fresh := msgs[:0:0]
+	for _, m := range msgs {
+		k := m.PeerPK.Hex() + "/" + m.Type + "/" + m.ID + "/" + m.TS.String()
+		if !in.handled[k] && !handled[k] {
+			fresh = append(fresh, m)
+		}
+		handled[k] = true
+	}
+	in.handled = handled
+	if len(fresh) == 0 {
+		return
 	}
 	revoked := revokedPairSet()
-	for _, m := range msgs {
-		if m.TS.After(since) {
-			since = m.TS
-		}
-		// A revoked pair is a conversation the user deleted; its surviving
-		// inbox entries are that conversation's messages. The cursor still
-		// advances past them, so they are never reconsidered.
+	for _, m := range fresh {
 		if revoked[m.PeerPK.Hex()] {
 			continue
 		}
@@ -291,6 +295,9 @@ func pollPairInboxOnce(since time.Time) time.Time {
 			} else {
 				appLog("Pairing: skipping unknown record type %q from %s", m.Type, m.PeerPK.Hex())
 			}
+			continue
+		}
+		if !pairMessageKeep(m) {
 			continue
 		}
 		envelope := map[string]string{
@@ -317,8 +324,68 @@ func pollPairInboxOnce(since time.Time) time.Time {
 			From:      m.PeerPK.Hex(),
 			Text:      m.Text,
 		})
+		if time.Since(m.TS) < pairNoticeMaxAge {
+			peer := m.PeerPK.Hex()
+			notifyOSInboundThread(peer, peer, displayName(peer), notifPreview(m.Text))
+		}
 	}
-	return since
+}
+
+// pairMessageKeep stores an inbound message in the history and reports whether
+// it is new. Without a history every message counts as new.
+func pairMessageKeep(m visorapi.PairMessage) bool {
+	if historyStore == nil || m.ID == "" {
+		return true
+	}
+	peer := m.PeerPK.Hex()
+	before, err := historyStore.MarkSeen(peer, m.ID)
+	if err != nil {
+		appLog("Pairing: note message %s of %s: %v", m.ID, peer, err)
+	}
+	if before {
+		return false
+	}
+	ts := m.TS
+	if now := time.Now().UTC(); ts.After(now) {
+		ts = now
+	}
+	pairMessageStore(history.Message{Peer: peer, From: peer, Text: m.Text, Timestamp: ts, ID: m.ID, Pair: true})
+	return true
+}
+
+// pairMessageStore writes a pair message to the history. Import has no rate
+// limit, which would lose messages when a peer's feed arrives all at once.
+func pairMessageStore(m history.Message) {
+	if historyStore == nil {
+		return
+	}
+	res, err := historyStore.Import([]history.Message{m}, nil)
+	if err != nil || res.Rejected > 0 {
+		appLog("Pairing: message %s of %s not stored in the history: %v", m.ID, m.Peer, err)
+	}
+}
+
+// pairMessageSent reports whether message id to peer went over the pair feed.
+func pairMessageSent(peer cipher.PubKey, id string) bool {
+	if historyStore == nil {
+		return false
+	}
+	msgs, err := historyStore.ListByPeer(peer.Hex(), 0)
+	if err != nil {
+		return false
+	}
+	return slices.ContainsFunc(msgs, func(m history.Message) bool { return m.Pair && m.Outgoing && m.ID == id })
+}
+
+// pairMessageDelete retracts message id through the pair feed, which reaches
+// the peer even when it is offline now, and drops our copy.
+func pairMessageDelete(peer cipher.PubKey, id string) error {
+	if err := pairRPCCall("PairDelete", func(c visorapi.API) error { return c.PairDelete(peer, id) }); err != nil {
+		return err
+	}
+	forgetPersisted(peer.Hex(), id)
+	broadcastDMStatus(id, dmStatusDeleted, peer.Hex())
+	return nil
 }
 
 // revokedPairSet returns the hex PKs of pairs whose record is revoked.
@@ -499,19 +566,12 @@ func pairInvitesItemHandler(ctx context.Context) http.HandlerFunc {
 			}
 			pendingDelete(peer)
 			acceptPairPeer(peer)
-			// Best-effort ack to the initiator. If the legacy
-			// connection has dropped, the pair record is still
-			// good and the initiator can converge on next contact.
-			if err := sendPairControl(ctx, peer, pairTypeAck); err != nil {
-				appLog("Pairing: pair-ack to %s failed: %v", peer.Hex(), err)
-			}
+			pairControlSend(ctx, peer, pairTypeAck)
 			w.WriteHeader(http.StatusNoContent)
 
 		case "decline":
 			pendingDelete(peer)
-			if err := sendPairControl(ctx, peer, pairTypeDecline); err != nil {
-				appLog("Pairing: pair-decline to %s failed: %v", peer.Hex(), err)
-			}
+			pairControlSend(ctx, peer, pairTypeDecline)
 			w.WriteHeader(http.StatusNoContent)
 
 		default:
@@ -571,13 +631,7 @@ func pairRootHandler(ctx context.Context) http.HandlerFunc {
 				return
 			}
 			acceptPairPeer(peer)
-			// Best-effort send pair-invite via legacy direct path.
-			// Failure isn't fatal: if the peer is offline, both sides
-			// can converge later with each calling PairAdd manually.
-			if err := sendPairControl(ctx, peer, pairTypeInvite); err != nil {
-				appLog("Pairing: pair-invite to %s failed: %v (record kept; peer can converge later)",
-					peer.Hex(), err)
-			}
+			pairControlSend(ctx, peer, pairTypeInvite)
 			w.WriteHeader(http.StatusNoContent)
 
 		default:
@@ -637,6 +691,7 @@ func pairItemHandler(ctx context.Context) http.HandlerFunc {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}
+			pairMessageStore(history.Message{Peer: peer.Hex(), Outgoing: true, Text: body.Text, Timestamp: time.Now().UTC(), ID: msgID, Pair: true})
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(map[string]any{ //nolint:errcheck
 				"ok": true,
@@ -653,12 +708,10 @@ func pairItemHandler(ctx context.Context) http.HandlerFunc {
 				http.Error(w, "missing id", http.StatusBadRequest)
 				return
 			}
-			if err := pairRPCCall("PairDelete", func(c visorapi.API) error { return c.PairDelete(peer, id) }); err != nil {
+			if err := pairMessageDelete(peer, id); err != nil {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}
-			forgetPersisted(peer.Hex(), id)
-			broadcastDMStatus(id, dmStatusDeleted, peer.Hex())
 			w.WriteHeader(http.StatusNoContent)
 
 		default:
@@ -738,6 +791,19 @@ func handlePairControlFrame(ctx context.Context, peerPK cipher.PubKey, raw []byt
 	}
 	_ = ctx
 	return false
+}
+
+// pairControlSends counts the frames pairControlSend has in progress.
+var pairControlSends sync.WaitGroup
+
+// pairControlSend is sendPairControl for a request that must not wait for the
+// peer. A frame the peer does not take waits in its inbox.
+func pairControlSend(ctx context.Context, peer cipher.PubKey, msgType string) {
+	pairControlSends.Go(func() {
+		if err := sendPairControl(ctx, peer, msgType); err != nil {
+			appLog("Pairing: %s to %s failed: %v", msgType, peer.Hex(), err)
+		}
+	})
 }
 
 // sendPairControl sends a structured pair-control message to peerPK

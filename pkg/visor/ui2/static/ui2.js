@@ -1376,6 +1376,17 @@ document.addEventListener('DOMContentLoaded', function () {
 		}
 		return d.sender === open || d.to === open || d.peer === open;
 	}
+	// pairNews shows a pairing request, or the answer to one, and refreshes
+	// what lists the pairings.
+	function pairNews(d) {
+		var r = root(), msg = r && r.getAttribute('data-pair-' + d.event), t = document.getElementById('toast');
+		if (window.htmx) window.htmx.trigger(document.body, 'chat:pairs');
+		if (!msg || !t) return;
+		t.textContent = msg;
+		t.className = 'show';
+		clearTimeout(pairNews.timer);
+		pairNews.timer = setTimeout(function () { t.className = ''; }, 8000);
+	}
 	function stream() {
 		var r = root();
 		if (!r || es || !window.EventSource) return;
@@ -1398,6 +1409,8 @@ document.addEventListener('DOMContentLoaded', function () {
 				if ((d.status === 'received' || d.status === 'read') && d.id && ticks[d.id] !== 'read') { ticks[d.id] = d.status; applyTicks(); return; }
 				if (d.status !== 'deleted') return;
 			}
+			if (d.channel === 'pair-invite') pairNews(d);
+			if (!log() && d.channel !== 'dm-status' && window.htmx) window.htmx.trigger(document.body, 'chat:list');
 			if (!streamAbout(d)) return;
 			clearTimeout(poke);
 			poke = setTimeout(function () { if (window.htmx) window.htmx.trigger(document.body, 'chat:new'); }, 250);
@@ -1902,8 +1915,9 @@ document.addEventListener('DOMContentLoaded', function () {
 		var d = e.detail, r = root();
 		if (!r || !notifyOn() || document.visibilityState === 'visible') return;
 		var text = d.text || d.message, from = d.sender || d.from || d.peer || '';
+		if (d.channel === 'pair-invite') text = r.getAttribute('data-pair-' + d.event);
 		if (!text || d.dir === 'out' || from === r.getAttribute('data-chat-pk')) return;
-		if (d.channel && d.channel !== 'dm' && d.channel !== 'group') return;
+		if (d.channel && ['dm', 'group', 'pair', 'pair-invite'].indexOf(d.channel) < 0) return;
 		try {
 			var n = new Notification(d.group_id || from, { body: String(text).slice(0, 140), tag: d.group_id || from });
 			n.onclick = function () { window.focus(); n.close(); };

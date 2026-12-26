@@ -20,6 +20,7 @@ type MemStore struct {
 	mu     sync.Mutex
 	peers  map[string][]Message
 	groups map[string][]GroupMessage
+	seen   map[string]bool
 	bytes  int64
 }
 
@@ -28,7 +29,7 @@ func NewMemStore(limits Limits) (*MemStore, error) {
 	if err := limits.Validate(); err != nil {
 		return nil, err
 	}
-	return &MemStore{limits: limits, peers: map[string][]Message{}, groups: map[string][]GroupMessage{}}, nil
+	return &MemStore{limits: limits, peers: map[string][]Message{}, groups: map[string][]GroupMessage{}, seen: map[string]bool{}}, nil
 }
 
 func (s *MemStore) admit(key, text string) error {
@@ -70,6 +71,19 @@ func (s *MemStore) appendLocked(msg Message) int {
 	}
 	s.peers[msg.Peer] = list
 	return evicted
+}
+
+// MarkSeen implements Store.
+func (s *MemStore) MarkSeen(peer, id string) (bool, error) {
+	if peer == "" || id == "" {
+		return false, ErrEmptyPeer
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	k := peer + "\x00" + id
+	before := s.seen[k]
+	s.seen[k] = true
+	return before, nil
 }
 
 // ListByPeer implements Store.

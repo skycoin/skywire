@@ -19,7 +19,6 @@ import (
 	"time"
 
 	"github.com/skycoin/skywire/pkg/cipher"
-	"github.com/skycoin/skywire/pkg/contacts"
 	skychataddr "github.com/skycoin/skywire/pkg/skychat/address"
 	skychatgroup "github.com/skycoin/skywire/pkg/skychat/group"
 	"github.com/skycoin/skywire/pkg/visor/ui2"
@@ -60,6 +59,7 @@ type Route struct {
 var Routes = []Route{
 	{http.MethodGet, "chat", ""},
 	{http.MethodGet, "chat/log", "log"},
+	{http.MethodGet, "chat/list", "list"},
 	{http.MethodGet, "chat/avatar", "avatar"},
 	{http.MethodPost, "chat/send", "send"},
 	{http.MethodPost, "chat/delete", "delete"},
@@ -139,8 +139,10 @@ func (s *Server) names(api Visor, pks []string) (map[string]string, map[string]b
 		for _, c := range all {
 			for _, k := range c.Keys {
 				if c.Name != "" {
-					names[k.Hex()] = c.Name
 					book[k.Hex()] = true
+				}
+				if c.Name != "" && c.Name != k.Hex() {
+					names[k.Hex()] = c.Name
 				}
 			}
 		}
@@ -166,11 +168,51 @@ func (s *Server) direct(api Visor, c ui2.Chat) ui2.Chat {
 			c.Err = err.Error()
 		}
 	}
+	c.Pairs = s.pairsLive(c.PK)
 	c = ui2.ChatOf(c, ms)
 	c.Names, c.Contacts = s.names(api, c.Peers)
 	c.Notify = s.notify(c.PK)
 	c.Privacy = s.privacy(c.PK)
 	return c
+}
+
+// sendDirect sends text to the open peer over network, as a reply to the
+// message with id replyTo if that is set.
+func (s *Server) sendDirect(api Visor, c ui2.Chat, text, replyTo, network string) error {
+	switch network {
+	case "skynet", "dmsg":
+	case "cxo":
+		if replyTo != "" {
+			var err error
+			if text, err = pairReply(s.direct(api, c), text, replyTo); err != nil {
+				return err
+			}
+		}
+		_, _, err := s.Host.SkychatCall(c.PK, http.MethodPost, "pair/"+c.Peer+"/message", "", map[string]string{"text": text})
+		return err
+	default:
+		network = "auto"
+	}
+	body := map[string]any{"recipient": c.Peer, "message": text, "network": network, "receipts": true}
+	if replyTo != "" {
+		body["reply_to"] = replyTo
+	}
+	_, _, err := s.Host.SkychatCall(c.PK, http.MethodPost, "message", "", body)
+	return err
+}
+
+// pairReply is text as a reply to the message with id replyTo in c.
+func pairReply(c ui2.Chat, text, replyTo string) (string, error) {
+	for _, m := range c.Msgs {
+		if m.ID == replyTo {
+			sender := c.Peer
+			if m.Outgoing {
+				sender = c.PK
+			}
+			return ui2.PairReplyBody(text, m, sender)
+		}
+	}
+	return "", ui2.ErrBadReplyReference
 }
 
 // read sends the read receipts of the open conversation's inbound messages.
@@ -383,19 +425,15 @@ func (s *Server) Serve(w http.ResponseWriter, r *http.Request, op string, t Targ
 		c.Online = s.presence(t, c)
 		s.read(c)
 		s.renderPolled(w, r, ui2.ChatLog(c), ui2.ChatList(c, true))
+	case "list":
+		c = s.load(api, c, "")
+		c.Online = s.presence(t, c)
+		s.render(w, r, ui2.ChatList(c, true))
 	case "send", "delete":
 		var err error
 		if op == "send" {
 			if _, c.Peer, err = pkFieldParse(r.FormValue("to")); err == nil {
-				network := r.FormValue("network")
-				if network != "skynet" && network != "dmsg" {
-					network = "auto"
-				}
-				body := map[string]any{"recipient": c.Peer, "message": r.FormValue("message"), "network": network, "receipts": true}
-				if rt := r.FormValue("reply_to"); rt != "" {
-					body["reply_to"] = rt
-				}
-				_, _, err = s.Host.SkychatCall(c.PK, http.MethodPost, "message", "", body)
+				err = s.sendDirect(api, c, r.FormValue("message"), r.FormValue("reply_to"), r.FormValue("network"))
 			}
 		} else {
 			err = eachForm(r, "id", func(id string) error {
@@ -492,6 +530,10 @@ func (s *Server) Serve(w http.ResponseWriter, r *http.Request, op string, t Targ
 		s.more(w, r, api, c, op)
 	case "forget":
 		_, _, err := s.Host.SkychatCall(c.PK, http.MethodPost, "history/forget", "", map[string]any{"pk": c.Peer, "all": true})
+		if _, paired := s.pairsLive(c.PK)[c.Peer]; paired && err == nil {
+			// A live pairing would keep the chat in the list.
+			_, _, err = s.Host.SkychatCall(c.PK, http.MethodDelete, "pair/"+c.Peer, "", nil)
+		}
 		if err != nil {
 			s.render(w, r, ui2.Toast(s.errorText(r, err), true))
 			return
@@ -585,7 +627,7 @@ func (s *Server) contactsAll(api Visor, book map[string]bool, names map[string]s
 		for _, k := range c.Keys {
 			if c.Name != "" {
 				book[k.Hex()] = true
-				if names != nil {
+				if names != nil && c.Name != k.Hex() {
 					names[k.Hex()] = c.Name
 				}
 			}
@@ -828,7 +870,7 @@ func (s *Server) more(w http.ResponseWriter, r *http.Request, api Visor, c ui2.C
 			err = errors.New(s.text(r, "ui2.chat.add-contact-prompt"))
 		}
 		if err == nil {
-			_, err = api.ContactsPut(contacts.Contact{Name: name, Keys: []cipher.PubKey{pk}})
+			err = contactName(api, pk, name)
 		}
 		if group != "" {
 			c.Mode = "groups"

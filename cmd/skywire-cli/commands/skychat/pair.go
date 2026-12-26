@@ -89,7 +89,7 @@ set on the local chat-app.
 
 Lifecycle:
 
-  add <peer>          send a pair invite (status: pending)
+  add -t <pk>         send a pair invite (status: pending)
   accept --from <pk>  accept an incoming invite (status: active)
   decline --from <pk> decline an incoming invite (status: removed)
   list                list known pairs + status

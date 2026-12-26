@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/skycoin/skywire/pkg/cipher"
+	"github.com/skycoin/skywire/pkg/contacts"
 	skychataddr "github.com/skycoin/skywire/pkg/skychat/address"
 	"github.com/skycoin/skywire/pkg/visor/ui2"
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
@@ -21,6 +22,7 @@ import (
 var PeerRoutes = []Route{
 	{http.MethodGet, "chat/pairs", "pairs"},
 	{http.MethodPost, "chat/pairs", "pairs"},
+	{http.MethodGet, "chat/pairs/news", "pairnews"},
 	{http.MethodGet, "chat/calls", "calls"},
 	{http.MethodGet, "chat/link", "link"},
 	{http.MethodPost, "chat/link", "link"},
@@ -33,7 +35,14 @@ var PeerRoutes = []Route{
 func (s *Server) Peers(w http.ResponseWriter, r *http.Request, op string, t Target) {
 	switch op {
 	case "pairs":
+		if r.Method == http.MethodPost {
+			w.Header().Set("HX-Trigger-After-Swap", "chat:pairs, chat:list")
+		}
 		s.render(w, r, ui2.ChatPairs(s.pairs(r, t)))
+	case "pairnews":
+		var invites []ui2.ChatPairInvite
+		_, _ = s.skychatJSON(t, http.MethodGet, "pair/invites", "", nil, &invites) //nolint:errcheck
+		s.render(w, r, ui2.ChatPairNews(t.PK, len(invites), false))
 	case "calls":
 		s.render(w, r, ui2.ChatCalls(s.calls(r, t)))
 	case "link":
@@ -70,7 +79,7 @@ func (s *Server) contactNames(t Target) map[string]string {
 	if all, err := t.Visor.ContactsList(); err == nil {
 		for _, c := range all {
 			for _, k := range c.Keys {
-				if c.Name != "" {
+				if c.Name != "" && c.Name != k.Hex() {
 					out[k.Hex()] = c.Name
 				}
 			}
@@ -103,6 +112,9 @@ func (s *Server) pairs(r *http.Request, t Target) ui2.ChatPanel {
 				p.Err = s.errorText(r, err)
 				return p
 			}
+			if a := r.FormValue("action"); a == "add" || a == "accept" {
+				s.contactPaired(t.Visor, peer)
+			}
 		}
 	}
 	if code, err := s.skychatJSON(t, http.MethodGet, "pair", "", nil, &p.Pairs); err != nil {
@@ -112,6 +124,55 @@ func (s *Server) pairs(r *http.Request, t Target) ui2.ChatPanel {
 	_, _ = s.skychatJSON(t, http.MethodGet, "pair/invites", "", nil, &p.Invites) //nolint:errcheck
 	sort.Slice(p.Pairs, func(i, j int) bool { return p.Pairs[i].EstablishedAt.After(p.Pairs[j].EstablishedAt) })
 	return p
+}
+
+// pairsLive are the pairings of visorPK that are not ended, nil on a skychat
+// without pairing.
+func (s *Server) pairsLive(visorPK string) map[string]ui2.ChatPair {
+	b, _, err := s.Host.SkychatCall(visorPK, http.MethodGet, "pair", "", nil)
+	if err != nil {
+		return nil
+	}
+	var pairs []ui2.ChatPair
+	if json.Unmarshal(b, &pairs) != nil {
+		return nil
+	}
+	live := make(map[string]ui2.ChatPair, len(pairs))
+	for _, p := range pairs {
+		if p.Status != "revoked" {
+			live[p.Peer] = p
+		}
+	}
+	return live
+}
+
+// contactPaired adds a paired peer to the contacts, named by its profile or
+// else its key. A profile may take a while, so it runs in the background.
+func (s *Server) contactPaired(api Visor, peer string) {
+	var pk cipher.PubKey
+	if pk.Set(peer) != nil || s.contactsAll(api, nil, nil)[peer] {
+		return
+	}
+	go func() {
+		name := peer
+		if p, ok := s.state.profile(api, pk); ok && strings.TrimSpace(p.Name) != "" {
+			name = strings.TrimSpace(p.Name)
+		}
+		_ = contactName(api, pk, name) //nolint:errcheck // the panel offers no place for it
+	}()
+}
+
+// contactName names the contact that holds pk, and adds one if there is none.
+func contactName(api Visor, pk cipher.PubKey, name string) error {
+	c := contacts.Contact{Keys: []cipher.PubKey{pk}}
+	if all, err := api.ContactsList(); err == nil {
+		if i := slices.IndexFunc(all, func(o contacts.Contact) bool { return o.OwnsKey(pk) }); i >= 0 {
+			c = all[i]
+		}
+	}
+	c.Name = name
+	_, err := api.ContactsPut(c)
+	return err
 }
 
 // pairingOff is why pairing is not there. Skychat serves /pair only with a
