@@ -90,8 +90,7 @@ func (g *LocalPtyGateway) Exec(req *CommandExecReq, resp *CommandExecResult) err
 	}
 	cmd := exec.CommandContext(ctx, req.Name, req.Arg...) //nolint:gosec // intentional remote exec; gated by dmsgpty whitelist
 	cmd.Env = mergeEnv(g.runAs.envBase(envSnapshotForExec()), req.Env)
-	// Setsid so a hung child doesn't take the parent visor with it
-	// — SIGKILL on context timeout reaches the whole process group.
+	// A process group of its own, which execRun kills at the time limit.
 	cmd.SysProcAttr = execSysProcAttr()
 	g.runAs.apply(cmd)
 
@@ -102,10 +101,8 @@ func (g *LocalPtyGateway) Exec(req *CommandExecReq, resp *CommandExecResult) err
 	var stdoutBuf, stderrBuf capBuffer
 	stdoutBuf.cap = execMaxOutputBytes
 	stderrBuf.cap = execMaxOutputBytes
-	cmd.Stdout = &stdoutBuf
-	cmd.Stderr = &stderrBuf
 
-	err := cmd.Run()
+	err := execRun(ctx, cmd, &stdoutBuf, &stderrBuf)
 
 	resp.Stdout = stdoutBuf.bytes()
 	resp.Stderr = stderrBuf.bytes()

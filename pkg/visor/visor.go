@@ -286,6 +286,7 @@ type Visor struct {
 	// rawTCPForwards is the saved remote ports mapped to local ones.
 	rawTCPForwards *rawTCPForwardsSaved
 	forwardPeers   forwardPeers
+	forwardConns   forwardConns
 	// forwardAccess writes who visits the forwarded ports and sites.
 	forwardAccess *accesslog.Log
 

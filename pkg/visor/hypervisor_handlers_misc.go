@@ -2,12 +2,14 @@
 package visor
 
 import (
+	"context"
 	"net/http"
 	"strings"
 
 	"github.com/skycoin/skywire/pkg/buildinfo"
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/httputil"
+	"github.com/skycoin/skywire/pkg/visor/usermanager"
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
 
@@ -92,8 +94,25 @@ func (hv *Hypervisor) getPty() http.HandlerFunc {
 		}
 		customCommand := make(map[string][]string)
 		customCommand["update"] = visorconfig.UpdateCommand()
-		ctx.PtyUI.PtyUI.Handler(customCommand)(w, r)
+		untilLogout(ctx.PtyUI.PtyUI.Handler(customCommand))(w, r)
 	})
+}
+
+// untilLogout ends the request's context at a logout or a password change. The
+// login is checked only when a request starts, and a terminal stays open.
+func untilLogout(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithCancel(r.Context())
+		defer cancel()
+		go func() {
+			select {
+			case <-usermanager.SessionEnded(ctx):
+				cancel()
+			case <-ctx.Done():
+			}
+		}()
+		next(w, r.WithContext(ctx))
+	}
 }
 
 // useCsrf reports whether state-changing requests need a CSRF token. A

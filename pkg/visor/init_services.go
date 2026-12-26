@@ -580,6 +580,14 @@ func handleServerConn(log *logging.Logger, remoteConn net.Conn, v *Visor) {
 
 	// counted runs serve with the caller on the port's peer list meanwhile.
 	counted := func(serve func()) {
+		if fp != nil {
+			defer v.forwardConns.opened(cMsg.Port, remotePK, remoteConn)()
+			// The whitelist may have changed since the check above.
+			if !v.isPeerAllowed(cMsg.Port, remotePK) {
+				closeConn(log, remoteConn)
+				return
+			}
+		}
 		if fp != nil && pkOK {
 			defer v.forwardPeers.opened(cMsg.Port, remotePK)()
 		}

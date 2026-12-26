@@ -328,27 +328,6 @@ func (hv *Hypervisor) startUI() error {
 		}
 	}
 
-	// Optionally serve the same handler over dmsg (DmsgUIPort) so a browser dmsg client can
-	// reach it by public key. Login auth still applies, and a listen failure is not fatal.
-	if hv.c.DmsgUIPort != 0 && hv.dmsgC != nil {
-		dmsgUILis, derr := hv.dmsgC.Listen(hv.c.DmsgUIPort)
-		if derr != nil {
-			hv.logger.WithError(derr).Warnf("Hypervisor UI: dmsg listen on port %d failed", hv.c.DmsgUIPort)
-		} else {
-			dmsgUISrv := &http.Server{
-				ErrorLog:          logging.NewStdLogger(hv.logger),
-				Handler:           h,
-				ReadHeaderTimeout: 5 * time.Second,
-			}
-			go func() {
-				hv.logger.Infof("Hypervisor HTTP also serving over dmsg on port %d", hv.c.DmsgUIPort)
-				if derr := dmsgUISrv.Serve(dmsgUILis); derr != nil &&
-					!errors.Is(derr, http.ErrServerClosed) && !errors.Is(derr, dmsg.ErrEntityClosed) {
-					hv.logger.WithError(derr).Error("Hypervisor dmsg UI server error")
-				}
-			}()
-		}
-	}
 	// Start tpviz async (#3181) and at most once, because Stop closes a channel that Start
 	// does not recreate and a second stop would panic.
 	if hv.tpvizServer != nil {

@@ -74,5 +74,8 @@ func (cli *CLI) prepareStdin() (restore func(), err error) {
 // execSysProcAttr: no processes to configure on js/wasm.
 func execSysProcAttr() *syscall.SysProcAttr { return nil }
 
+// execGroupKill: no processes to kill on js/wasm.
+func execGroupKill(*os.Process) {}
+
 // defaultEnvSnapshot mirrors the native helper.
 func defaultEnvSnapshot() []string { return os.Environ() }

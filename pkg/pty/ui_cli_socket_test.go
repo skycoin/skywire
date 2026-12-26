@@ -70,6 +70,30 @@ func TestUIOverCLISocket(t *testing.T) {
 	typeAndExpect(ctx, t, ws, 0)
 }
 
+// The end of the request's context, as at a logout, must close the terminal.
+func TestUIEndsWithRequestContext(t *testing.T) {
+	env := dmsgtest.NewEnv(t, dmsgtest.DefaultTimeout)
+	require.NoError(t, env.Startup(dmsgtest.DefaultTimeout, 1, 1, &dmsg.Config{MinSessions: 1}))
+	t.Cleanup(env.Shutdown)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	terminal := NewUI(NetUIDialer("unix", serveCLI(ctx, t, env.AllClients()[0])), DefaultUIConfig()).Handler(nil)
+	login, logout := context.WithCancel(ctx)
+	defer logout()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { terminal(w, r.WithContext(login)) }))
+	defer srv.Close()
+	ws, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http"), nil)
+	require.NoError(t, err)
+	defer ws.CloseNow() //nolint:errcheck
+	typeAndExpect(ctx, t, ws, 0)
+
+	logout()
+	for err == nil {
+		_, _, err = ws.Read(ctx)
+	}
+	require.NoError(t, ctx.Err(), "the terminal stayed open")
+}
+
 // TestUIBannerFollowsBrowserSize checks that the banner waits for the size the
 // browser sends, and is stacked on a narrow one.
 func TestUIBannerFollowsBrowserSize(t *testing.T) {
