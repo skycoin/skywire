@@ -6,7 +6,9 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
-## Unreleased
+## 1.3.140
+
+**Important security fixes. Please update now.** Details follow in a later release.
 
 A key with an entry in `pty.key_access` can no longer use the web terminal, `scp`
 or the visor's remote control. Its folder stays available with `pty fs mount`.
@@ -25,6 +27,27 @@ not open inside a page of another website.
 
 An error in one request of the dashboard or the remote control no longer stops the
 visor.
+
+The dmsg discovery applies the same checks to an entry whichever way it arrives, and
+only the holder of a key can delete its entry. If you run your own discovery, update
+the visors that reach it over plain HTTP too.
+
+A long upload or download over dmsg is no longer cut off after a few minutes when all
+the data goes in one direction.
+
+A file copied with `skywire cli scp` replaces the old one only when the copy is
+complete. A lost connection leaves the old file as it was.
+
+A new stream over several routes no longer stalls when its first packet is lost, and a
+receiver that is slow to read no longer loses data.
+
+A visor that stops, or a peer that stops answering, no longer holds up the other
+transports and routes. Several cases where memory and connections were never freed
+are fixed, among them one on every sudph dial.
+
+Restarting the stcpr transports from the dashboard or the command line keeps the port
+open. Before, no TCP connection could come in until the visor restarted. sudph tries
+again when the address resolver does not answer at the start.
 
 ## 1.3.139
 
