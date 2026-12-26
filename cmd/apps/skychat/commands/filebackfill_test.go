@@ -146,13 +146,13 @@ func TestHandleFileRequestFrame_HeldFileReSend(t *testing.T) {
 	if err != nil {
 		t.Fatalf("downloadsDir: %v", err)
 	}
-	held := filepath.Join(dir, "held-req-id.png")
+	held := filepath.Join(dir, "4e1d00c0ffee0001.png")
 	if err := os.WriteFile(held, []byte("img-bytes"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Remove(held) }) //nolint
 
-	req, _ := json.Marshal(fileReqMsg{Type: fileReqType, FileID: "held-req-id", Name: "pretty.png"}) //nolint:errcheck
+	req, _ := json.Marshal(fileReqMsg{Type: fileReqType, FileID: "4e1d00c0ffee0001", Name: "pretty.png"}) //nolint:errcheck
 	if !handleFileRequestFrame(context.Background(), peer, req) {
 		t.Error("a file-request for a held file should be consumed")
 	}

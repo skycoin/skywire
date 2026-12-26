@@ -122,15 +122,53 @@ func findFileByID(fileID, fileName string) (string, bool) {
 	}
 	candidates := []string{
 		filepath.Join(dir, sentCopyName(xfer.Offer{ID: fileID, Name: fileName})),
-		filepath.Join(dir, fileID+strings.ToLower(filepath.Ext(fileName))),
+		filepath.Join(dir, fileIDForPath(fileID)+strings.ToLower(filepath.Ext(fileName))),
 		filepath.Join(dir, safeFileName(fileName, fileID)),
 	}
-	for _, p := range candidates {
-		if fi, statErr := os.Stat(p); statErr == nil && !fi.IsDir() {
+	return fileFirstHeld(candidates...)
+}
+
+func fileFirstHeld(paths ...string) (string, bool) {
+	for _, p := range paths {
+		if fi, err := os.Lstat(p); err == nil && fi.Mode().IsRegular() {
 			return p, true
 		}
 	}
 	return "", false
+}
+
+// fileIDForPath replaces every character of an id that has no place in one, so
+// an id chosen by a peer cannot name a file outside the downloads directory.
+func fileIDForPath(id string) string {
+	if len(id) > 64 {
+		id = id[:64]
+	}
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_':
+			return r
+		}
+		return '_'
+	}, id)
+}
+
+// fileIDIssued reports whether id looks like one from newEventID.
+func fileIDIssued(id string) bool {
+	return len(id) == 16 && strings.Trim(id, "0123456789abcdef") == ""
+}
+
+// findFileSent locates the kept copy of a file this visor sent. A peer that asks
+// must know its random id: files held by name belong to somebody else.
+func findFileSent(fileID, fileName string) (string, bool) {
+	if !fileIDIssued(fileID) {
+		return "", false
+	}
+	dir, err := downloadsDir()
+	if err != nil {
+		return "", false
+	}
+	ext := filepath.Ext(fileName)
+	return fileFirstHeld(filepath.Join(dir, fileID+ext), filepath.Join(dir, fileID+strings.ToLower(ext)))
 }
 
 // handleFileRequestFrame interprets a frame as a file-request control envelope.
@@ -146,7 +184,7 @@ func handleFileRequestFrame(ctx context.Context, requester cipher.PubKey, raw []
 	if err := json.Unmarshal(trimmed, &env); err != nil || env.Type != fileReqType || env.FileID == "" {
 		return false
 	}
-	path, ok := findFileByID(env.FileID, env.Name)
+	path, ok := findFileSent(env.FileID, env.Name)
 	if !ok {
 		appLog("skychat: file-request %s from %s — not held locally", env.FileID, requester)
 		return true // consumed; we simply don't have it
