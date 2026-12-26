@@ -105,33 +105,28 @@ func TestSudphClient_Close_Fresh(t *testing.T) {
 	require.NoError(t, c.Close())
 }
 
-func TestSudphClient_ListenBindError(t *testing.T) {
+// newUnboundSudph returns a client whose resolver refuses it once and which is closed
+// during that call, so that the retry loop ends.
+func newUnboundSudph(t *testing.T) (*sudphClient, *addrresolver.MockAPIClient) {
 	ar := &addrresolver.MockAPIClient{}
-	// BindSUDPH fails (e.g. AR has no UDP target). listen() must release
-	// the UDP listener and nil out its filter/conn fields.
-	ar.On("BindSUDPH", mock.Anything, mock.Anything).
-		Return(nil, errors.New("no udp target"))
-
 	c := newTestSudph(t, ar)
-	_, err := c.listen()
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "no udp target")
-
-	// Cleanup nilled the transient fields so a later Dial reports
-	// unavailable rather than nil-deref'ing.
-	require.Nil(t, c.filter)
-	require.Nil(t, c.packetListener)
-	require.Nil(t, c.sudphVisorsConn)
+	ar.On("BindSUDPH", mock.Anything, mock.Anything).
+		Run(func(mock.Arguments) { require.NoError(t, c.Close()) }).
+		Return(nil, errors.New("no udp target"))
+	return c, ar
 }
 
-func TestSudphClient_ServeBindError(t *testing.T) {
-	ar := &addrresolver.MockAPIClient{}
-	ar.On("BindSUDPH", mock.Anything, mock.Anything).
-		Return(nil, errors.New("no udp target"))
+func TestSudphClient_ListenEndsWithTheClient(t *testing.T) {
+	c, ar := newUnboundSudph(t)
+	_, err := c.listen()
+	require.ErrorIs(t, err, net.ErrClosed)
+	ar.AssertNumberOfCalls(t, "BindSUDPH", 1)
+	_, err = c.packetListener.WriteTo([]byte{0}, c.packetListener.LocalAddr())
+	require.ErrorIs(t, err, net.ErrClosed, "the UDP socket must be released")
+}
 
-	c := newTestSudph(t, ar)
-	// serve() calls listen(), hits the bind error, logs and returns without
-	// starting the accept loop. It should not panic or block.
+func TestSudphClient_ServeEndsWithTheClient(t *testing.T) {
+	c, _ := newUnboundSudph(t)
 	c.serve()
 	require.Nil(t, c.connListener)
 }
