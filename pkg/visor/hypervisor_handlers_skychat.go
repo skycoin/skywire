@@ -46,6 +46,10 @@ var skychatRemoteRequestHeaders = []string{"Accept", "Content-Type", "Last-Event
 func (hv *Hypervisor) skychatProxyHandler() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		httputil.PeerContentHeaders(w.Header())
+		// A message or a file can take longer than the server's read and write timeouts.
+		rc := http.NewResponseController(w)
+		_ = rc.SetReadDeadline(time.Time{})  //nolint:errcheck
+		_ = rc.SetWriteDeadline(time.Time{}) //nolint:errcheck
 		pk, err := pkFromParam(r)
 		if err != nil {
 			httputil.WriteJSON(w, r, http.StatusBadRequest, err)
@@ -116,7 +120,6 @@ func (hv *Hypervisor) skychatRemoteForward(w http.ResponseWriter, r *http.Reques
 	}
 	defer resp.Body.Close() //nolint:errcheck
 
-	_ = http.NewResponseController(w).SetWriteDeadline(time.Time{}) //nolint:errcheck
 	skychatResponseCopy(w, resp)
 }
 

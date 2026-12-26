@@ -703,7 +703,19 @@
       "record-off": "Dieser Browser kann hier nicht aufnehmen. Aufnahmen brauchen https oder localhost und ein Mikrofon.",
       "bad-key": "Das ist kein öffentlicher Schlüssel.",
       "pairs-off": "Kopplung braucht skychat in einem Visor mit eingeschalteter Kopplung (--pair-enable).",
-      "file-requested": "Den Absender um die Datei gebeten."
+      "file-requested": "Den Absender um die Datei gebeten.",
+      "saved": "Gespeicherte Nachrichten",
+      "saved-help": "Notizen an dich selbst, auf diesem Visor gespeichert",
+      "save": "In Gespeicherte Nachrichten ablegen",
+      "save-done": "In Gespeicherte Nachrichten abgelegt.",
+      "record-cancel": "Aufnahme verwerfen",
+      "rename-contact": "Kontakt umbenennen",
+      "remove-contact": "Aus den Kontakten entfernen",
+      "remove-contact-confirm": "Diesen Kontakt entfernen? Der Chat bleibt erhalten.",
+      "ban": "Aus dem Raum verbannen",
+      "unban": "Verbannung aufheben",
+      "ban-confirm": "Dieses Mitglied verbannen? Es verlässt den Raum und kann erst wieder beitreten, wenn du die Verbannung aufhebst.",
+      "banned-title": "Verbannt"
     },
     "errors": {
       "failed": "Fehler: {{ error }}",

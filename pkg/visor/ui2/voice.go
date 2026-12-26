@@ -19,6 +19,9 @@ type Voice struct {
 	Off     bool   // the visor has no voice
 	Err     string
 
+	// Names are the contact book names of the callers and callees.
+	Names map[string]string
+
 	Incoming []VoiceRing
 	Dialing  []visorapi.VoiceDialingInfo
 

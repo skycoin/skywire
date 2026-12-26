@@ -868,8 +868,19 @@ func sendFileHandler(ctx context.Context) http.HandlerFunc {
 				return
 			}
 			resp := map[string]any{"id": id, "local": true}
-			if url := sentCopyURL(id, path); url != "" {
+			url := sentCopyURL(id, path)
+			if url != "" {
 				resp["file_url"] = url
+			}
+			if historyStore != nil {
+				note := history.Message{ID: id, FileID: id, FileName: filepath.Base(path), FileStatus: "sent", FileURL: url}
+				if fi, serr := os.Stat(path); serr == nil {
+					note.FileSize = fi.Size()
+				}
+				if nerr := noteStore(pagePK(), note); nerr != nil {
+					http.Error(w, "keep file: "+nerr.Error(), http.StatusInternalServerError)
+					return
+				}
 			}
 			writeJSON(w, resp)
 		default:

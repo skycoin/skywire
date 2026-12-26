@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"time"
 
 	"github.com/a-h/templ"
 
@@ -24,6 +25,24 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, cs ...templ.Comp
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	_, _ = w.Write(b) //nolint:errcheck,gosec
+}
+
+// answerTimeout bounds an answer that waits on another visor. A server's 10 s
+// WriteTimeout would drop it, and the browser would send the request again.
+const answerTimeout = 2 * time.Minute
+
+func answerDeadline(w http.ResponseWriter) {
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(answerTimeout)) //nolint:errcheck
+}
+
+// failedHeader marks the answer to a message that was not sent, so the page
+// keeps what was typed (ui2.js).
+const failedHeader = "X-Chat-Failed"
+
+// renderFailed renders c with a toast that says why the message was not sent.
+func (s *Server) renderFailed(w http.ResponseWriter, r *http.Request, err error, c templ.Component) {
+	w.Header().Set(failedHeader, "1")
+	s.render(w, r, c, ui2.Toast(s.errorText(r, err), true))
 }
 
 func (s *Server) renderBytes(w http.ResponseWriter, r *http.Request, cs ...templ.Component) ([]byte, bool) {

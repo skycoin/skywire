@@ -31,6 +31,8 @@ type Visor interface {
 	GroupInvite(id string) (string, error)
 	GroupAddMember(id string, pk cipher.PubKey) (visorapi.GroupInfo, error)
 	GroupRemoveMember(id string, pk cipher.PubKey) (visorapi.GroupInfo, error)
+	GroupBanMember(id string, pk cipher.PubKey) (visorapi.GroupInfo, error)
+	GroupUnbanMember(id string, pk cipher.PubKey) (visorapi.GroupInfo, error)
 	GroupMuteMember(id string, pk cipher.PubKey) (visorapi.GroupInfo, error)
 	GroupUnmuteMember(id string, pk cipher.PubKey) (visorapi.GroupInfo, error)
 	GroupPromoteAdmin(id string, pk cipher.PubKey) (visorapi.GroupInfo, error)
@@ -53,6 +55,7 @@ type Visor interface {
 
 	ContactsList() ([]contacts.Contact, error)
 	ContactsPut(c contacts.Contact) (*contacts.Contact, error)
+	ContactsDelete(uid string) error
 
 	SkychatPasswordIsSet() (bool, error)
 	SetSkychatPassword(oldPassword, newPassword string) error

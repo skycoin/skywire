@@ -71,6 +71,8 @@ type Chat struct {
 	Mode        string // "dm" or "groups"
 	Err         string
 
+	// SavedName is what the chat with this visor's own key is called.
+	SavedName string
 	// Names maps a public key to its contact book or profile name.
 	Names map[string]string
 	// Online is whether each watched peer answered skychat's presence probe;
@@ -182,6 +184,10 @@ func ChatOf(c Chat, ms []ChatMsg) Chat {
 	c.Peers = append(c.Peers, quiet...)
 	return c
 }
+
+// Saved is whether the open chat is Saved Messages, the chat with this
+// visor's own key, whose messages are only stored.
+func (c Chat) Saved() bool { return c.Mode != "groups" && c.Peer != "" && c.Peer == c.PK }
 
 // Paired is whether the open chat can use the CXO feed of a pairing.
 func (c Chat) Paired() bool { return c.Pairs[c.Peer].Status == "active" }
@@ -430,6 +436,10 @@ func (c Chat) PeerRows() []ChatRow {
 	byPeer := map[string]*ChatRow{}
 	rows := make([]ChatRow, 0, len(c.Peers))
 	for _, p := range c.Peers {
+		if p == c.PK && c.SavedName != "" {
+			rows = append(rows, c.savedRow())
+			continue
+		}
 		rows = append(rows, ChatRow{
 			ID: p, Kind: "dm", Href: c.url("?mode=dm&peer=" + p), Name: c.NameOf(p), Mono: c.NameOf(p) == "",
 			Avatar: c.avatarURL(p), Active: p == c.Peer,
@@ -462,6 +472,11 @@ func (c Chat) PeerRows() []ChatRow {
 		}
 	}
 	return rows
+}
+
+// savedRow is the list row of Saved Messages.
+func (c Chat) savedRow() ChatRow {
+	return ChatRow{ID: c.PK, Kind: "dm", Href: c.url("?mode=dm&peer=" + c.PK), Name: c.SavedName, Active: c.Saved()}
 }
 
 func chatPreview(m ChatMsg) string {
@@ -545,7 +560,9 @@ type ChatLine struct {
 	Quote     string
 	Deleted   bool
 	Forwarded bool
-	File      ChatFile
+	// ForwardFrom is who wrote a forwarded message, when the forwarder said so.
+	ForwardFrom string
+	File        ChatFile
 	// TSNano names a group message for delete for everyone.
 	TSNano int64
 	// Bridged is the Telegram sender of a line the bridge relayed, with the
@@ -618,7 +635,7 @@ func (c Chat) Lines(ctx context.Context, now time.Time) []ChatLine {
 				l.Text, l.File = "", c.groupFileOf(f, m.SenderPK.Hex(), l.Out)
 			case isGroupForward(m.Text):
 				f, _ := parseGroupForward(m.Text)
-				l.Text, l.Forwarded = f.Text, true
+				l.Text, l.Forwarded, l.ForwardFrom = f.Text, true, f.From
 			}
 			l.Mention = !l.Out && c.mentionsMe(l.Text)
 			if name, reply, body, ok := chatBridgeSplit(l.Text); ok {
@@ -629,7 +646,7 @@ func (c Chat) Lines(ctx context.Context, now time.Time) []ChatLine {
 	} else {
 		for _, m := range c.Msgs {
 			l := ChatLine{ID: m.ID, From: m.Peer, Out: m.Outgoing, Text: m.Body(), TS: m.TS, ReplyTo: m.ReplyTo,
-				Deleted: m.Deleted, Forwarded: m.Forwarded}
+				Deleted: m.Deleted, Forwarded: m.Forwarded, ForwardFrom: m.ForwardFrom}
 			if m.ReplyTo != "" {
 				l.Quote = c.QuoteOf(m.ReplyTo)
 				if l.Quote == "" {
@@ -910,12 +927,15 @@ func chatMemberIcon(action string, on bool) string {
 		}
 		return "star_border"
 	}
+	if action == "ban" {
+		return "block"
+	}
 	return "remove_circle"
 }
 
 func chatMemberConfirm(ctx context.Context, action string) string {
-	if action == "remove" {
-		return T(ctx, "ui2.chat.remove-confirm")
+	if action == "remove" || action == "ban" {
+		return T(ctx, "ui2.chat."+action+"-confirm")
 	}
 	return ""
 }
@@ -1116,12 +1136,15 @@ func ForwardBody(text string) (string, error) {
 	return string(b), err
 }
 
-// ForwardRows are the chats a message can be forwarded to: every listed
-// chat but the rooms this visor is pending, declined or out of.
+// ForwardRows are the chats a message can be forwarded to: Saved Messages and
+// every listed chat but the rooms this visor is pending, declined or out of.
 func (c Chat) ForwardRows() []ChatRow {
 	var out []ChatRow
+	if c.SavedName != "" {
+		out = append(out, c.savedRow())
+	}
 	for _, r := range c.ListRows() {
-		if r.Disabled == "" && r.roleAttr() != "ended" {
+		if r.Disabled == "" && r.roleAttr() != "ended" && (r.ID != c.PK || c.SavedName == "") {
 			out = append(out, r)
 		}
 	}

@@ -33,7 +33,7 @@ func voiceFrom(r *http.Request, pk string) ui2.Voice {
 	v := ui2.Voice{
 		PK:      pk,
 		Peer:    r.FormValue("peer"),
-		CanCall: r.FormValue("mode") != "groups",
+		CanCall: r.FormValue("mode") != "groups" && r.FormValue("peer") != pk,
 		Call:    r.FormValue("call"),
 		Mic:     r.FormValue("mic") == "1",
 		Spk:     r.FormValue("spk") == "1",
@@ -76,11 +76,15 @@ func VoiceState(api Visor, v ui2.Voice) ui2.Voice {
 	if ds, err := api.VoiceDialing(); err == nil {
 		v.Dialing = ds
 	}
+	if len(v.Incoming)+len(v.Dialing) > 0 {
+		v.Names = contactBookNames(api)
+	}
 	return v
 }
 
 // Voice runs the voice strip action op for the chat t.
 func (s *Server) Voice(w http.ResponseWriter, r *http.Request, op string, t Target) {
+	answerDeadline(w)
 	v := voiceFrom(r, t.PK)
 	if !t.Voice {
 		v.Off = true

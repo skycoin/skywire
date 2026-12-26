@@ -704,7 +704,19 @@
       "record-off": "Este navegador não pode gravar aqui. Gravar precisa de https ou localhost e um microfone.",
       "bad-key": "Isso não é uma chave pública.",
       "pairs-off": "O pareamento precisa do skychat rodando em um visor com o pareamento ativado (--pair-enable).",
-      "file-requested": "O arquivo foi pedido ao remetente."
+      "file-requested": "O arquivo foi pedido ao remetente.",
+      "saved": "Mensagens guardadas",
+      "saved-help": "Notas para ti, guardadas neste visor",
+      "save": "Guardar em Mensagens guardadas",
+      "save-done": "Guardado em Mensagens guardadas.",
+      "record-cancel": "Descartar a gravação",
+      "rename-contact": "Mudar o nome do contacto",
+      "remove-contact": "Remover dos contactos",
+      "remove-contact-confirm": "Remover este contacto? A conversa mantém-se.",
+      "ban": "Banir da sala",
+      "unban": "Readmitir",
+      "ban-confirm": "Banir este membro? Sai da sala e só pode voltar a entrar quando o readmitires.",
+      "banned-title": "Banidos"
     },
     "errors": {
       "failed": "Erro: {{ error }}",

@@ -82,7 +82,16 @@ templ chatDirectMain(c Chat) {
 	<section class={ "tg-main", templ.KV("peer", c.Peer != "") }>
 		<header class="tg-head">
 			<a class="icon-btn tg-back" href={ templ.URL(c.url("?mode=dm")) } aria-label={ T(ctx, "ui2.chat.back") }><span class="mi">arrow_back</span></a>
-			if c.Peer != "" {
+			if c.Saved() {
+				<div class="tg-head-who">
+					@chatAvatar(c.PK, c.SavedName, "", "sm")
+					<span class="tg-head-text">
+						<span class="tg-title">{ c.SavedName }</span>
+						<span class="tg-sub">{ T(ctx, "ui2.chat.saved-help") }</span>
+					</span>
+				</div>
+				@chatPeerMenu(c)
+			} else if c.Peer != "" {
 				<button class="tg-head-btn tg-head-who" type="button" hx-get={ c.url("/info?peer=" + c.Peer) } hx-target="#chat-info" hx-swap="outerHTML" title={ T(ctx, "ui2.chat.profile") }>
 					@chatAvatar(c.Peer, c.NameOf(c.Peer), c.avatarURL(c.Peer), "sm")
 					<span class="tg-head-text">
@@ -139,14 +148,16 @@ templ chatDirectMain(c Chat) {
 			@chatComposeHelp()
 			@chatReplyBar()
 			<div class="tg-compose-row">
-				<select name="network" class="tg-net" title={ T(ctx, "skychat.network") } aria-label={ T(ctx, "skychat.network") }>
-					<option value="auto">{ T(ctx, "ui2.chat.network-auto") }</option>
-					<option value="skynet">skynet</option>
-					<option value="dmsg">dmsg</option>
-					if c.Paired() {
-						<option value="cxo">{ T(ctx, "ui2.chat.network-cxo") }</option>
-					}
-				</select>
+				if !c.Saved() {
+					<select name="network" class="tg-net" title={ T(ctx, "skychat.network") } aria-label={ T(ctx, "skychat.network") }>
+						<option value="auto">{ T(ctx, "ui2.chat.network-auto") }</option>
+						<option value="skynet">skynet</option>
+						<option value="dmsg">dmsg</option>
+						if c.Paired() {
+							<option value="cxo">{ T(ctx, "ui2.chat.network-cxo") }</option>
+						}
+					</select>
+				}
 				@chatComposeOpen()
 				if c.Peer != "" {
 					@chatAttach()
@@ -262,7 +273,7 @@ templ chatRow(c Chat, r ChatRow) {
 					<span class="mi tg-lock">group</span>
 				}
 				@chatName(r.Name, r.ID, "tg-name")
-				if r.Group == nil {
+				if r.Group == nil && r.ID != c.PK {
 					@chatPresence(c, r.ID)
 				}
 				if c.Notify.MutedKey(r.ID) {
@@ -297,6 +308,9 @@ templ chatRow(c Chat, r ChatRow) {
 				}
 				if c.Privacy.Requesting(r.ID) {
 					<span class="badge">{ T(ctx, "ui2.chat.request") }</span>
+				}
+				if r.Group != nil && r.Group.PendingJoins > 0 {
+					<span class="badge" title={ T(ctx, "ui2.chat.requests") }>{ "+" + itoa(r.Group.PendingJoins) }</span>
 				}
 				<span class="tg-badge tg-at" data-at-badge hidden title={ T(ctx, "ui2.chat.mentioned") } aria-label={ T(ctx, "ui2.chat.mentioned") }>{ "@" }</span>
 				<span class="tg-badge" data-badge hidden></span>
@@ -357,7 +371,11 @@ templ chatBubble(c Chat, l ChatLine) {
 				</button>
 			}
 			if l.Forwarded {
-				<div class="tg-fwd"><span class="mi">forward</span>{ T(ctx, "ui2.chat.forwarded") }</div>
+				<div class="tg-fwd"><span class="mi">forward</span>{ T(ctx, "ui2.chat.forwarded") }
+					if l.ForwardFrom != "" {
+						<span>· { l.ForwardFrom }</span>
+					}
+				</div>
 			}
 			if l.Quote != "" {
 				<a class="tg-quote" href={ templ.SafeURL("#m-" + l.ReplyTo) } data-quote-of={ l.ReplyTo }>{ l.Quote }</a>
@@ -388,7 +406,7 @@ templ chatBubble(c Chat, l ChatLine) {
 		if l.ID != "" && !l.Deleted {
 			<div class="tg-acts">
 				<button class="icon-btn" type="button" data-act="reply" data-reply={ l.ID } data-reply-quote={ c.MentionNamed(l.Text) } title={ T(ctx, "ui2.chat.reply") } aria-label={ T(ctx, "ui2.chat.reply") }><span class="mi">reply</span></button>
-				if l.Out && c.Mode != "groups" {
+				if l.Out && c.Mode != "groups" && !c.Saved() {
 					<button class="icon-btn" type="button" data-act="delete" hx-post={ c.url("/delete") } hx-vals={ jsonVals(map[string]string{"peer": c.Peer, "id": l.ID}) } hx-target="#chat-log" hx-swap="outerHTML" hx-confirm={ T(ctx, "ui2.chat.delete-confirm") } title={ T(ctx, "ui2.chat.delete") } aria-label={ T(ctx, "ui2.chat.delete") }><span class="mi">delete</span></button>
 				}
 				if c.Mode != "groups" {
@@ -415,7 +433,7 @@ templ chatBubble(c Chat, l ChatLine) {
 templ chatMeta(c Chat, l ChatLine) {
 	<span class="tg-meta">
 		{ chatTime(l.TS) }
-		if l.Out && c.Mode != "groups" && l.ID != "" && !l.Deleted {
+		if l.Out && c.Mode != "groups" && !c.Saved() && l.ID != "" && !l.Deleted {
 			<span class="mi tg-tick" data-tick title={ T(ctx, "ui2.chat.sent") } data-sent={ T(ctx, "ui2.chat.sent") } data-received={ T(ctx, "ui2.chat.received") } data-read={ T(ctx, "ui2.chat.read") }>done</span>
 		}
 	</span>
@@ -463,6 +481,7 @@ templ chatNewMenu(c Chat) {
 		<summary class="tg-fab-btn" title={ T(ctx, "ui2.chat.new-chat") } aria-label={ T(ctx, "ui2.chat.new-chat") }><span class="mi">edit</span></summary>
 		<div class="tg-pop-body tg-menu">
 			<a class="tg-menu-item" href={ templ.URL(c.url("?mode=dm&new=1")) }><span class="mi">person</span>{ T(ctx, "ui2.chat.new-message") }</a>
+			<a class="tg-menu-item" href={ templ.URL(c.url("?mode=dm&peer=" + c.PK)) }><span class="mi">bookmark</span>{ T(ctx, "ui2.chat.saved") }</a>
 			<details class="tg-fold">
 				<summary class="tg-menu-item"><span class="mi">group_add</span>{ T(ctx, "skychat.create-room") }</summary>
 				<form class="tg-fold-body" hx-post={ c.url("/groups/create") } hx-target="#chat-list" hx-swap="outerHTML">
@@ -703,10 +722,23 @@ templ ChatRoomInfo(c Chat) {
 								@chatMemberAction(c, m.PK, "admin", m.Role == "admin")
 							}
 							@chatMemberAction(c, m.PK, "remove", false)
+							@chatMemberAction(c, m.PK, "ban", false)
 						}
 					</div>
 				}
 			</div>
+			if c.Moderator() && len(c.Group.Banned) > 0 {
+				<div class="tg-info-sec">
+					<div class="small dim">{ T(ctx, "ui2.chat.banned-title") }</div>
+					for _, b := range c.Group.Banned {
+						<div class="tg-member">
+							@chatAvatar(b.Hex(), c.NameOf(b.Hex()), c.avatarURL(b.Hex()), "xs")
+							@chatName(c.NameOf(b.Hex()), b.Hex(), "tg-name")
+							<button class="btn sm" type="button" hx-post={ c.url("/groups/member") } hx-vals={ jsonVals(map[string]string{"group": c.Group.ID, "pk": b.Hex(), "action": "unban"}) } hx-target="#chat-info" hx-swap="outerHTML">{ T(ctx, "ui2.chat.unban") }</button>
+						</div>
+					}
+				</div>
+			}
 			<div class="tg-info-sec">
 				if c.Owner() {
 					<button class="btn sm warn" type="button" hx-post={ c.url("/groups/delete") } hx-vals={ jsonVals(map[string]string{"group": c.Group.ID}) } hx-swap="none" hx-confirm={ T(ctx, "ui2.chat.delete-group-confirm") }><span class="mi">delete</span>{ T(ctx, "ui2.chat.delete-group") }</button>
@@ -961,10 +993,14 @@ templ chatCopyLine(v, label string) {
 // chatPeerActions are what the header menu and the side panel offer for a
 // direct chat: add the peer to contacts, block or unblock, delete the chat.
 templ chatPeerActions(c Chat) {
-	if !c.Contacts[c.Peer] {
+	if c.Saved() {
+	} else if c.Contacts[c.Peer] {
+		<button class="tg-menu-item" type="button" hx-post={ c.url("/contact") } hx-vals={ jsonVals(map[string]string{"peer": c.Peer}) } hx-prompt={ T(ctx, "ui2.chat.add-contact-prompt") } hx-swap="none"><span class="mi">edit</span>{ T(ctx, "ui2.chat.rename-contact") }</button>
+		<button class="tg-menu-item" type="button" hx-post={ c.url("/contact") } hx-vals={ jsonVals(map[string]string{"peer": c.Peer, "action": "remove"}) } hx-confirm={ T(ctx, "ui2.chat.remove-contact-confirm") } hx-swap="none"><span class="mi">remove_circle_outline</span>{ T(ctx, "ui2.chat.remove-contact") }</button>
+	} else {
 		<button class="tg-menu-item" type="button" hx-post={ c.url("/contact") } hx-vals={ jsonVals(map[string]string{"peer": c.Peer}) } hx-prompt={ T(ctx, "ui2.chat.add-contact-prompt") } hx-swap="none"><span class="mi">person_add</span>{ T(ctx, "ui2.chat.add-contact") }</button>
 	}
-	if c.Privacy != nil {
+	if c.Privacy != nil && !c.Saved() {
 		if c.Privacy.BlockedKey(c.Peer) {
 			<button class="tg-menu-item" type="button" hx-post={ c.url("/privacy") } hx-vals={ jsonVals(map[string]string{"pk": c.Peer, "action": "unblock", "peer": c.Peer}) } hx-swap="none"><span class="mi">lock_open</span>{ T(ctx, "ui2.chat.unblock") }</button>
 		} else {
@@ -1137,6 +1173,9 @@ templ chatMsgMenu(c Chat) {
 		<button class="tg-menu-item" type="button" role="menuitem" data-msg-act="reply" data-show="reply"><span class="mi">reply</span>{ T(ctx, "ui2.chat.reply") }</button>
 		<button class="tg-menu-item" type="button" role="menuitem" data-msg-act="copy" data-show="text"><span class="mi">content_copy</span>{ T(ctx, "ui2.chat.copy-text") }</button>
 		<button class="tg-menu-item" type="button" role="menuitem" data-msg-act="forward" data-show="text"><span class="mi">forward</span>{ T(ctx, "ui2.chat.forward") }</button>
+		if !c.Saved() {
+			<button class="tg-menu-item" type="button" role="menuitem" data-msg-act="save" data-show="text"><span class="mi">bookmark</span>{ T(ctx, "ui2.chat.save") }</button>
+		}
 		<button class="tg-menu-item" type="button" role="menuitem" data-msg-act="pin" data-show="pin"><span class="mi">bookmark_border</span>{ T(ctx, "ui2.chat.pin") }</button>
 		<button class="tg-menu-item" type="button" role="menuitem" data-msg-act="unpin" data-show="unpin"><span class="mi">bookmark</span>{ T(ctx, "ui2.chat.unpin") }</button>
 		<button class="tg-menu-item" type="button" role="menuitem" data-msg-act="select" data-show="any"><span class="mi">check_circle</span>{ T(ctx, "ui2.chat.select") }</button>

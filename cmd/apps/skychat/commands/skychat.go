@@ -1265,6 +1265,11 @@ func messageHandler(ctx context.Context) func(w http.ResponseWriter, rreq *http.
 			return
 		}
 
+		if data.Network == noteNetwork {
+			noteWrite(w, pagePK(), pk, data.Message, data.ReplyTo)
+			return
+		}
+
 		// Determine network type - default to skynet, allow dmsg or auto.
 		netType := appnet.TypeSkynet
 		autoNet := false
@@ -1649,8 +1654,8 @@ func unreadHandler(w http.ResponseWriter, req *http.Request) {
 
 // historyHandler returns JSON history. Query params:
 //
-//	peer=<pk>    — filter to a specific peer
-//	limit=<int>  — max messages to return (default 100, max 1000)
+//	peer=<pk>, limit=<int> (default 100, max 1000), and every_peer=1 for the
+//	newest message of each peer the limit left out
 func historyHandler(w http.ResponseWriter, req *http.Request) {
 	if historyStore == nil {
 		http.Error(w, "persistence not enabled", http.StatusServiceUnavailable)
@@ -1674,6 +1679,9 @@ func historyHandler(w http.ResponseWriter, req *http.Request) {
 		msgs, err = historyStore.ListByPeer(peer, limit)
 	} else {
 		msgs, err = historyStore.ListRecent(limit)
+		if err == nil && req.URL.Query().Get("every_peer") != "" {
+			msgs, err = historyQuietPeers(msgs)
+		}
 	}
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -1692,6 +1700,30 @@ func historyHandler(w http.ResponseWriter, req *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(msgs) //nolint:errcheck,gosec
+}
+
+// historyQuietPeers puts the newest message of each peer missing from msgs before them.
+func historyQuietPeers(msgs []history.Message) ([]history.Message, error) {
+	peers, err := historyStore.Peers()
+	if err != nil {
+		return nil, err
+	}
+	present := make(map[string]bool, len(peers))
+	for i := range msgs {
+		present[msgs[i].Peer] = true
+	}
+	var quiet []history.Message
+	for _, peer := range peers {
+		if present[peer] {
+			continue
+		}
+		last, err := historyStore.ListByPeer(peer, 1)
+		if err != nil {
+			return nil, err
+		}
+		quiet = append(quiet, last...)
+	}
+	return append(quiet, msgs...), nil
 }
 
 func historyPeersHandler(w http.ResponseWriter, _ *http.Request) {
