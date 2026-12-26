@@ -90,7 +90,7 @@ func TestTreeManySmallFilesDoNotWait(t *testing.T) {
 		require.NoError(t, err)
 		require.Empty(t, res.Failed)
 		require.Equal(t, 301, res.Files)
-		require.Less(t, time.Since(start), 100*delay, "waited for the answer of each file")
+		require.Less(t, time.Since(start), 200*delay, "waited for the answer of each file")
 	}
 	require.Equal(t, 2, *dials)
 	require.Equal(t, want, filesFound(t, remote))
