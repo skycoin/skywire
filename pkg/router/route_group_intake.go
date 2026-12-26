@@ -80,6 +80,50 @@ func (rg *RouteGroup) serveIntake() {
 	}
 }
 
+// earlyDataMax bounds the data packets held until the handshake.
+const earlyDataMax = 256
+
+func (rg *RouteGroup) handshakeComplete() bool {
+	select {
+	case <-rg.handshakeProcessed:
+		return true
+	default:
+		return false
+	}
+}
+
+// earlyDataHold keeps a data packet that overtook the handshake, or arrived
+// after a lost one, until the handshake says how to read it.
+func (rg *RouteGroup) earlyDataHold(packet routing.Packet) {
+	if len(rg.earlyData) >= earlyDataMax {
+		rg.noteIntakeDrop(packet)
+		return
+	}
+	rg.earlyData = append(rg.earlyData, packet)
+}
+
+// earlyDataDeliver hands on the held packets. Intake worker only.
+func (rg *RouteGroup) earlyDataDeliver() {
+	held := rg.earlyData
+	rg.earlyData = nil
+	for _, packet := range held {
+		if err := rg.handleDataPacket(packet); err != nil {
+			rg.logger.WithError(err).Debug("Failed to handle data that came before the handshake")
+			return
+		}
+	}
+}
+
+// closeCorrupt ends the group after a frame failed its delivery check. The
+// frame was acked and is not sent again, so the stream cannot be made whole.
+func (rg *RouteGroup) closeCorrupt() {
+	go func() {
+		if err := rg.Close(); err != nil {
+			rg.logger.WithError(err).Debug("Closing after a delivery CRC mismatch")
+		}
+	}()
+}
+
 // noteIntakeDrop counts a packet dropped by a full intake queue and warns at
 // most once per intakeWarnInterval for this group.
 func (rg *RouteGroup) noteIntakeDrop(packet routing.Packet) {
@@ -117,18 +161,15 @@ func (rg *RouteGroup) handlePacketNow(packet routing.Packet) error {
 	case routing.DataPacket:
 		// IN-BAND leg control (mux_control_frame.go): a re-home/split message
 		// rides a DataPacket so every relay forwards it. Dispatched here,
-		// before anything reads it as application data — it must not flip the
-		// "first packet is data, so the peer is an old visor" inference below,
-		// and it never reaches the reorder buffer, the SACK tracker or the
-		// delivery CRC.
+		// before anything reads it as application data, so it never reaches the
+		// reorder buffer, the SACK tracker or the delivery CRC.
 		if rg.isMuxControlPacket(packet) {
 			return rg.handleMuxControlFrame(packet)
 		}
-		rg.handshakeProcessedOnce.Do(func() {
-			// first packet is data packet, so we're communicating with the old visor
-			rg.encrypt = false
-			close(rg.handshakeProcessed)
-		})
+		if !rg.handshakeComplete() {
+			rg.earlyDataHold(packet)
+			return nil
+		}
 		return rg.handleDataPacket(packet)
 	case routing.RepairPacket:
 		return rg.handleRepairPacket(packet)
@@ -287,6 +328,7 @@ func (rg *RouteGroup) handlePacketNow(packet routing.Packet) error {
 				// (seq ‖ payload) and every frame it delivers is verified against it.
 				if remoteCaps&routing.CapDeliveryCRC != 0 && DeliveryCRCAdvertised() {
 					rg.mux.deliveryCRC = true
+					rg.mux.onDeliveryCorrupt = rg.closeCorrupt
 					rg.mux.groupPort = rg.desc.SrcPort()
 					rg.logger.Debug("Delivery CRC enabled (both peers support CapDeliveryCRC)")
 				}
@@ -355,6 +397,9 @@ func (rg *RouteGroup) handlePacketNow(packet routing.Packet) error {
 
 			close(rg.handshakeProcessed)
 		})
+		if firstHandshake {
+			defer rg.earlyDataDeliver()
+		}
 		// A duplicate forward handshake means the initiator's retransmit loop is
 		// still running because its reciprocal (reverse) handshake never arrived —
 		// most likely that single reverse-ack packet was lost. Re-emit our reverse

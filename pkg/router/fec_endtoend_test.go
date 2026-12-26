@@ -112,6 +112,7 @@ func fecE2ESetup(t *testing.T, fec bool, legLatencies []time.Duration) (*RouteGr
 	rtB := routing.NewTable(l.PackageLogger("rtB"))
 	descB := routing.NewRouteDescriptor(pkB, pkA, 2, 1)
 	rgB := NewRouteGroup(DefaultRouteGroupConfig(), rtB, descB, l)
+	handshakeSkip(rgB)
 	rgB.mux = newRouteMux(l.PackageLogger("muxB"), true)
 	rgB.mux.growLegs(n)
 	for i := range n {
@@ -134,6 +135,7 @@ func fecE2ESetup(t *testing.T, fec bool, legLatencies []time.Duration) (*RouteGr
 	rtA := routing.NewTable(l.PackageLogger("rtA"))
 	descA := routing.NewRouteDescriptor(pkA, pkB, 1, 2)
 	rgA := NewRouteGroup(DefaultRouteGroupConfig(), rtA, descA, l)
+	handshakeSkip(rgA)
 	rgA.mux = newRouteMux(l.PackageLogger("muxA"), true)
 
 	pipes := make([]*pipeLeg, n)

@@ -192,6 +192,11 @@ func (p *warmRoutePool) putSourced(dst cipher.PubKey, minHops uint16, fwd, rev [
 	b := p.byExit[key]
 	now := p.now()
 	if b == nil || now.Sub(b.filled) > p.planTTL() {
+		for k, old := range p.byExit {
+			if now.Sub(old.filled) > p.planTTL() {
+				delete(p.byExit, k)
+			}
+		}
 		// Fresh bucket (new exit, or the old one expired): start clean so a
 		// stale plan can't outlive its TTL by being appended alongside fresh
 		// ones under the same filled stamp.

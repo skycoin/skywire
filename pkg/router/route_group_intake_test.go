@@ -25,6 +25,8 @@ func TestRouteGroupIntake_StalledGroupDoesNotStallOthers(t *testing.T) {
 
 	stuck := createRouteGroup(cfg)
 	live := createRouteGroup(cfg)
+	handshakeSkip(stuck)
+	handshakeSkip(live)
 	t.Cleanup(func() {
 		_ = stuck.Close() //nolint:errcheck
 		_ = live.Close()  //nolint:errcheck

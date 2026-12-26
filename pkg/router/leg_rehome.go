@@ -148,9 +148,7 @@ func rehomeChain(g, s *RouteGroup) error {
 	if err != nil {
 		return err
 	}
-	ackCh := make(chan byte, 1)
-	rehomeWaiters.Store(nonce, ackCh)
-	defer rehomeWaiters.Delete(nonce)
+	wait := legAckExpect(nonce)
 
 	// The request rides IN-BAND (mux_control_frame.go): a mux control frame
 	// inside a DataPacket, which every relay forwards by route ID whatever
@@ -159,14 +157,17 @@ func rehomeChain(g, s *RouteGroup) error {
 	// every transited re-home time out.
 	chain := &rehomeLeg{fwd: fwd, tp: tp}
 	if err := s.writeLegControl(chain, nonce, g.desc.SrcPort(), g.desc.DstPort(), 0, legControlInBand); err != nil {
+		wait.cancel()
 		return fmt.Errorf("send re-home request: %w", err)
 	}
 	globalMuxCounters.legRehomesSent.Add(1)
 
-	var flags byte
-	select {
-	case flags = <-ackCh:
-	case <-time.After(legRehomeAckTimeout()):
+	flags, answered := wait.await(func() {
+		if err := rehomeFinish(g, s, tp, nonce); err != nil {
+			s.logger.WithError(err).Debug("Re-home: a late ack could not be followed")
+		}
+	})
+	if !answered {
 		globalMuxCounters.legRehomesFailed.Add(1)
 		// Name the chain the request went out on, the FAR end it was addressed
 		// to and the first hop it left on. A re-home that is never acked is
@@ -183,10 +184,16 @@ func rehomeChain(g, s *RouteGroup) error {
 		return fmt.Errorf("%w: no ack from %s (first hop %s) within %s; both groups left intact",
 			ErrRehomeNoAck, far, tp.Remote(), legRehomeAckTimeout())
 	}
-	if flags&routing.LegRehomeRefused != 0 || flags&routing.LegRehomeAck == 0 {
+	if !legAckPositive(flags) {
 		globalMuxCounters.legRehomesFailed.Add(1)
 		return fmt.Errorf("%w: peer %s refused; both groups left intact", ErrRehomeNoAck, s.farEndPK())
 	}
+	return rehomeFinish(g, s, tp, nonce)
+}
+
+// rehomeFinish moves the initiator's end of the chain on tp from s to g, once
+// the peer has acked the move of its own end.
+func rehomeFinish(g, s *RouteGroup, tp *transport.ManagedTransport, nonce uint64) error {
 	globalMuxCounters.legRehomesAcked.Add(1)
 
 	reason := fmt.Sprintf("rehome from :%d", s.desc.DstPort())

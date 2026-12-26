@@ -373,12 +373,14 @@ type routeMux struct {
 	// mux.delivery_crc knob is on). When set, wrapPayload stamps every data frame
 	// with a CRC32C over (seq ‖ payload) and deliverData verifies + strips it on
 	// the in-order delivery path. See delivery_crc.go for the framing.
-	// groupPort/crcWarnOnce only serve the mismatch log: the group's local port
+	// groupPort only serves the mismatch log: the group's local port
 	// identifies it, and the warning is emitted once per group so a corrupting
 	// leg cannot flood the log (every mismatch is still counted).
 	deliveryCRC bool
 	groupPort   routing.Port
-	crcWarnOnce sync.Once
+	// onDeliveryCorrupt runs once, on the first mismatch.
+	onDeliveryCorrupt func()
+	deliveryCorrupt   atomic.Bool
 
 	// Unidirectional per-leg send selection (CapUniDir, see unidir.go). When
 	// directional is set (both peers advertised CapUniDir), each end restricts its

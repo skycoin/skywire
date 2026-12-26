@@ -32,7 +32,6 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"time"
 
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/dmsg/noise"
@@ -216,18 +215,21 @@ func (rg *RouteGroup) requestAdopt(desc routing.RouteDescriptor) (*rehomeLeg, er
 	if err != nil {
 		return nil, err
 	}
-	ackCh := make(chan byte, 1)
-	rehomeWaiters.Store(nonce, ackCh)
-	defer rehomeWaiters.Delete(nonce)
+	wait := legAckExpect(nonce)
 
 	chain := &rehomeLeg{fwd: fwd, tp: tp}
 	if err := rg.writeLegControl(chain, nonce, desc.SrcPort(), desc.DstPort(), routing.LegRehomeAdopt, legControlInBand); err != nil {
+		wait.cancel()
 		return nil, fmt.Errorf("send adopt request: %w", err)
 	}
-	var flags byte
-	select {
-	case flags = <-ackCh:
-	case <-time.After(legRehomeAckTimeout()):
+	// The dial that asked is gone by the time of a late ack. Closing the reserve
+	// sends a close down the chain, which ends the tunnel the peer made of it.
+	flags, answered := wait.await(func() {
+		if err := rg.Close(); err != nil {
+			rg.logger.WithError(err).Debug("Adopt: closing the reserve after a late ack")
+		}
+	})
+	if !answered {
 		rg.logger.WithField("tp_id", tp.Entry.ID).
 			WithField("far_end", rg.farEndPK().String()).
 			WithField("first_hop", tp.Remote().String()).
@@ -235,7 +237,7 @@ func (rg *RouteGroup) requestAdopt(desc routing.RouteDescriptor) (*rehomeLeg, er
 		return nil, fmt.Errorf("%w: no adopt ack from %s within %s; the leg reserve is left as it was",
 			ErrRehomeNoAck, rg.farEndPK(), legRehomeAckTimeout())
 	}
-	if flags&routing.LegRehomeRefused != 0 || flags&routing.LegRehomeAck == 0 {
+	if !legAckPositive(flags) {
 		return nil, fmt.Errorf("%w: peer %s refused to adopt the leg reserve", ErrRehomeNoAck, rg.farEndPK())
 	}
 	return rg.detachLegForRehome(tp.Entry.ID, fmt.Sprintf("adopted as tunnel :%d", desc.DstPort()))
