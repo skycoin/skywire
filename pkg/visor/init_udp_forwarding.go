@@ -9,8 +9,10 @@ package visor
 
 import (
 	"net"
+	"slices"
 	"time"
 
+	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/router"
 	"github.com/skycoin/skywire/pkg/routing"
@@ -54,8 +56,23 @@ func (v *Visor) serveUDPForwards(log *logging.Logger) {
 			dg.Close() //nolint:errcheck,gosec
 			continue
 		}
+		if !udpPeerAllowed(fp.Whitelist, dg.RemoteAddr()) {
+			log.WithField("dst_port", dstPort).WithField("remote", dg.RemoteAddr().String()).Info("UDP forward refused: not whitelisted")
+			dg.Close() //nolint:errcheck,gosec
+			continue
+		}
 		go v.bridgeUDPForward(dg, *fp, log)
 	}
+}
+
+// udpPeerAllowed reports whether the peer at addr may use a UDP forward with
+// this whitelist. An empty whitelist lets everyone in.
+func udpPeerAllowed(whitelist []cipher.PubKey, addr net.Addr) bool {
+	if len(whitelist) == 0 {
+		return true
+	}
+	peer, ok := addr.(routing.Addr)
+	return ok && slices.Contains(whitelist, peer.PubKey)
 }
 
 // bridgeUDPForward pumps datagrams between an accepted skynet sibling and

@@ -43,6 +43,7 @@ func (hv *Hypervisor) ui2Routes(r *httputil.Router) {
 	r.HandleFunc("/ui2/{rest...}", ui2Legacy)
 	r.Group(func(r *httputil.Router) {
 		r.Use(httputil.CompressMin(httputil.CompressMinBytes, 5))
+		r.Use(hv.csrfGuard)
 		r.Get("/login", hv.ui2LoginPage())
 		r.Post("/login", hv.ui2LoginPost())
 		r.Post("/logout", hv.ui2Logout())

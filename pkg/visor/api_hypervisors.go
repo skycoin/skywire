@@ -160,12 +160,14 @@ func (v *Visor) dropPeerTrust(pk cipher.PubKey) {
 	if v.peerWhitelist == nil || v.conf == nil || pk == v.conf.PK {
 		return
 	}
+	v.vouchedKeysDrop(pk)
 	if v.conf.Pty != nil {
 		if slices.Contains(v.conf.Pty.Whitelist, pk) {
 			return
 		}
 	}
 	if err := v.peerWhitelist.Remove(pk); err == nil {
+		v.peerSessionsEnd(pk)
 		v.refreshGatedCXOAllowlists()
 	}
 }
@@ -176,8 +178,10 @@ func (v *Visor) dropPeerTrust(pk cipher.PubKey) {
 func (v *Visor) RemoveAllHypervisors() (int, error) {
 	v.initLock.Lock()
 	cancels := make([]context.CancelFunc, 0, len(v.hypervisorCancels))
-	for _, c := range v.hypervisorCancels {
+	removed := v.configuredHypervisors()
+	for pk, c := range v.hypervisorCancels {
 		cancels = append(cancels, c)
+		removed = append(removed, pk)
 	}
 	v.initLock.Unlock()
 	v.sayGoodbye(byeDetached)
@@ -187,6 +191,9 @@ func (v *Visor) RemoveAllHypervisors() (int, error) {
 	// Persist an empty configured set so none reconnect on restart (now that
 	// config-loaded hypervisors are tracked + canceled here too).
 	v.persistHypervisors(nil)
+	for _, pk := range removed {
+		v.dropPeerTrust(pk)
+	}
 	return len(cancels), nil
 }
 

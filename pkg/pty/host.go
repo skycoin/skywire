@@ -32,6 +32,8 @@ type Host struct {
 	dialer StreamDialer
 	wl     Whitelist
 
+	peerSessions *PeerSessions
+
 	cliN  atomic.Int32
 	connN atomic.Int32
 
@@ -404,6 +406,13 @@ func (h *Host) ListenAndServeNet(ctx context.Context, lis net.Listener, extractP
 func (h *Host) serveConn(ctx context.Context, log logging.FieldLogger, mux *hostMux, conn net.Conn) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	if pk := remotePKFromCtx(ctx); !pk.Null() && h.peerSessions != nil {
+		defer h.peerSessions.Add(pk, cancel)()
+		// Checked again, in case the key was removed since the accept.
+		if !h.authorize(log, pk) {
+			cancel()
+		}
+	}
 
 	closeErr := make(chan error, 1)
 	go func() {

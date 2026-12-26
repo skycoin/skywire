@@ -94,6 +94,8 @@ type HypervisorConfig struct {
 	DmsgDiscovery    string       `json:"-"`                   // Dmsg discovery address.
 	DmsgPort         uint16       `json:"dmsg_port,omitempty"` // Dmsg port to serve the (gob) management RPC on.
 	HTTPAddr         string       `json:"http_addr"`           // HTTP address to serve API/web UI on.
+	// AllowedHosts are domain names the UI answers to while it has no login.
+	AllowedHosts []string `json:"allowed_hosts,omitempty"`
 	// DmsgUIPort, when non-zero, also serves the hypervisor HTTP API + web UI
 	// over a dmsg listener on this port — so a browser dmsg client (the WASM
 	// hypervisor UI) can reach the fleet BY PUBLIC KEY with no exposed HTTP

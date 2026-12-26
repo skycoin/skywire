@@ -93,6 +93,7 @@ func (r *ringBuffer) at(off int, dst []byte) int {
 // pty into a ring, followers read by logical offset, and detach keeps the shell
 // alive. Safe for concurrent use.
 type ptySession struct {
+	runAs   *runAs
 	id      string
 	ownerPK cipher.PubKey
 	p       ptyIO

@@ -500,7 +500,7 @@ func execStreamHandler(hostCtx context.Context, log *logging.Logger, user *runAs
 
 		start := time.Now()
 		cmd := exec.CommandContext(runCtx, req.Name, req.Arg...) //nolint:gosec // intentional remote exec; gated by the dmsgpty whitelist
-		cmd.Env = mergeEnv(envSnapshotForExec(), req.Env)
+		cmd.Env = mergeEnv(user.envBase(envSnapshotForExec()), req.Env)
 		// Setsid, as in the buffered path: SIGKILL on timeout then reaches
 		// the whole process group rather than leaving orphans behind.
 		cmd.SysProcAttr = execSysProcAttr()

@@ -26,6 +26,7 @@ type TransportRPCServer struct {
 	log       *logging.Logger
 	rpcServer *rpc.Server
 	whitelist pty.Whitelist
+	sessions  *pty.PeerSessions
 	// onRejected, when set, is told about each peer refused for not being
 	// whitelisted — the pairing list feeds on it.
 	onRejected func(cipher.PubKey)
@@ -82,9 +83,11 @@ func (s *TransportRPCServer) Serve() {
 		remotePK := stream.RemotePK()
 
 		// Check whitelist.
+		forget := s.sessions.Add(remotePK, func() { stream.Close() }) //nolint:errcheck,gosec
 		if ok, err := s.whitelist.Get(remotePK); err != nil || !ok {
 			s.log.WithField("remote_pk", remotePK.String()).
 				Warn("Transport RPC rejected: PK not in whitelist")
+			forget()
 			if s.onRejected != nil {
 				s.onRejected(remotePK)
 			}
@@ -96,6 +99,7 @@ func (s *TransportRPCServer) Serve() {
 			Debug("Transport RPC connection accepted")
 
 		go func() {
+			defer forget()
 			s.rpcServer.ServeConn(stream)
 			stream.Close() //nolint:errcheck,gosec
 		}()

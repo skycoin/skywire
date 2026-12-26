@@ -3,7 +3,9 @@ package visor
 
 import (
 	"os"
+	"reflect"
 	"runtime"
+	"slices"
 
 	"github.com/skycoin/skywire/pkg/pty"
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
@@ -39,16 +41,27 @@ func ptyRsyncChildCommand() []string {
 }
 
 // setPtyKeyAccessLive checks entries, saves them and gives them to the
-// running pty host. A connection opened after the call gets the new limits.
+// running pty host. What a newly limited key has open ends.
 func (v *Visor) setPtyKeyAccessLive(entries []visorconfig.PtyKeyAccess) error {
 	if err := pty.KeyAccessCheck(ptyKeyAccessOf(entries)); err != nil {
 		return err
 	}
+	var had []visorconfig.PtyKeyAccess
+	if v.conf.Pty != nil {
+		had = v.conf.Pty.KeyAccess
+	}
 	if err := v.conf.UpdatePtyKeyAccess(entries); err != nil {
 		return err
 	}
+	var err error
 	if v.dmsgPty != nil {
-		return v.dmsgPty.KeyAccessSet(ptyKeyAccessOf(entries))
+		err = v.dmsgPty.KeyAccessSet(ptyKeyAccessOf(entries))
 	}
-	return nil
+	for _, entry := range entries {
+		same := func(old visorconfig.PtyKeyAccess) bool { return reflect.DeepEqual(old, entry) }
+		if !slices.ContainsFunc(had, same) {
+			v.peerSessionsEnd(entry.PK)
+		}
+	}
+	return err
 }

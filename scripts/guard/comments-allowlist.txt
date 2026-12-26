@@ -1847,7 +1847,7 @@ pkg/skychat/call/progress_test.go 6
 pkg/skychat/call/pulse_linux.go 11
 pkg/skychat/call/pulse_other.go 3
 pkg/skychat/call/pulse_server_linux.go 1
-pkg/skychat/call/resume.go 55
+pkg/skychat/call/resume.go 46
 pkg/skychat/call/resume_test.go 23
 pkg/skychat/call/ringback.go 21
 pkg/skychat/call/ringwatch.go 27
@@ -2365,7 +2365,7 @@ pkg/visor/api_routing_policies.go 10
 pkg/visor/api_routing_rg_selector_test.go 3
 pkg/visor/api_runtime_config.go 33
 pkg/visor/api_runtime_config_test.go 1
-pkg/visor/api_services.go 106
+pkg/visor/api_services.go 105
 pkg/visor/api_services_probe_test.go 5
 pkg/visor/api_services_test.go 7
 pkg/visor/api_skychat.go 38

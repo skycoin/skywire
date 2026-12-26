@@ -554,11 +554,25 @@ func (v *Visor) DeregisterService(pks []cipher.PubKey, serviceType string) error
 	return nil
 }
 
+// remoteVisorKeys lists the connected remote visors. The hypervisor writes the
+// map under its lock while they come and go.
+func (v *Visor) remoteVisorKeys() []cipher.PubKey {
+	if v.hvInstance != nil {
+		v.hvInstance.mu.RLock()
+		defer v.hvInstance.mu.RUnlock()
+	}
+	keys := make([]cipher.PubKey, 0, len(v.remoteVisors))
+	for _, conn := range v.remoteVisors {
+		keys = append(keys, conn.Addr.PK)
+	}
+	return keys
+}
+
 // RemoteVisors return list of connected remote visors
 func (v *Visor) RemoteVisors() ([]string, error) {
 	var visors []string
-	for _, conn := range v.remoteVisors {
-		visors = append(visors, conn.Addr.PK.String())
+	for _, pk := range v.remoteVisorKeys() {
+		visors = append(visors, pk.String())
 	}
 	return visors, nil
 }
@@ -567,16 +581,12 @@ func (v *Visor) RemoteVisors() ([]string, error) {
 // of the visors this node manages as a hypervisor — the same connected set as
 // `hv ls`. Empty when this node is not acting as a hypervisor (v.conf.Hypervisor
 // nil), so the landing page only shows the managed-visors section for a node
-// that actually IS a hypervisor. Reads v.remoteVisors lock-free, matching the
-// existing RemoteVisors() accessor.
+// that actually IS a hypervisor.
 func (v *Visor) ManagedVisors() []cipher.PubKey {
 	if v == nil || v.conf == nil || v.conf.Hypervisor == nil {
 		return nil
 	}
-	out := make([]cipher.PubKey, 0, len(v.remoteVisors))
-	for _, conn := range v.remoteVisors {
-		out = append(out, conn.Addr.PK)
-	}
+	out := v.remoteVisorKeys()
 	slices.SortFunc(out, func(a, b cipher.PubKey) int {
 		return cmp.Compare(a.Hex(), b.Hex())
 	})

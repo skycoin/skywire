@@ -75,6 +75,7 @@ func (g *sessionPtyGateway) start(req *CommandReq) (string, error) {
 		return "", err
 	}
 	sess := newPtySession(newSessionID(), g.owner, p)
+	sess.runAs = g.runAs
 	g.h.sessions.add(sess)
 	g.sess = sess
 	g.rdr = sess.follow()
@@ -96,7 +97,7 @@ func (g *sessionPtyGateway) Attach(sid *string, _ *struct{}) error {
 	if !ok {
 		return ErrSessionNotFound
 	}
-	if sess.ownerPK != g.owner {
+	if sess.ownerPK != g.owner || !g.runAs.same(sess.runAs) {
 		return ErrSessionNotOwned
 	}
 	g.sess = sess

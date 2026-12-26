@@ -1013,7 +1013,8 @@ func initCLI(ctx context.Context, v *Visor, log *logging.Logger) error {
 			// Wrap listener with access control
 			authL := &authorizedDmsgListener{
 				Listener:  dmsgGRPCL,
-				whitelist: v.peerWhitelist,
+				whitelist: v.managerWhitelist(),
+				sessions:  &v.peerSessions,
 				log:       dmsgGRPCLog,
 			}
 
@@ -1042,7 +1043,8 @@ func initCLI(ctx context.Context, v *Visor, log *logging.Logger) error {
 				func(skyLis net.Listener) {
 					authSky := &authorizedDmsgListener{
 						Listener:  skyLis,
-						whitelist: v.peerWhitelist,
+						whitelist: v.managerWhitelist(),
+						sessions:  &v.peerSessions,
 						log:       dmsgGRPCLog,
 					}
 					if err := dmsgGRPCServer.Serve(authSky); err != nil &&
@@ -1086,7 +1088,8 @@ func initCLI(ctx context.Context, v *Visor, log *logging.Logger) error {
 		if tpRPCErr != nil {
 			log.WithError(tpRPCErr).Warn("Failed to create transport RPC server")
 		} else {
-			tpRPCSrv := NewTransportRPCServer(tpRPCLog, tpRPCS, v.peerWhitelist, v.transportRPCMux)
+			tpRPCSrv := NewTransportRPCServer(tpRPCLog, tpRPCS, v.managerWhitelist(), v.transportRPCMux)
+			tpRPCSrv.sessions = &v.peerSessions
 			tpRPCSrv.SetRejectedHook(func(pk cipher.PubKey) { v.notePendingHypervisor(pk, "rpc") })
 			v.pushCloseStack("transport_rpc.server", tpRPCSrv.Close)
 			go tpRPCSrv.Serve()
@@ -1124,7 +1127,8 @@ func initCLI(ctx context.Context, v *Visor, log *logging.Logger) error {
 			} else {
 				authL := &authorizedDmsgListener{
 					Listener:  dmsgRPCL,
-					whitelist: v.peerWhitelist,
+					whitelist: v.managerWhitelist(),
+					sessions:  &v.peerSessions,
 					log:       dmsgRPCLog,
 				}
 				v.pushCloseStack("dmsg.visor_rpc.listener", dmsgRPCL.Close)
@@ -1155,7 +1159,8 @@ func initCLI(ctx context.Context, v *Visor, log *logging.Logger) error {
 					func(skyLis net.Listener) {
 						authSky := &authorizedDmsgListener{
 							Listener:  skyLis,
-							whitelist: v.peerWhitelist,
+							whitelist: v.managerWhitelist(),
+							sessions:  &v.peerSessions,
 							log:       dmsgRPCLog,
 						}
 						for {
@@ -1464,6 +1469,7 @@ func initHypervisor(ctx context.Context, v *Visor, log *logging.Logger) error {
 type authorizedDmsgListener struct {
 	net.Listener
 	whitelist pty.Whitelist
+	sessions  *pty.PeerSessions
 	log       *logging.Logger
 }
 
@@ -1491,13 +1497,16 @@ func (l *authorizedDmsgListener) Accept() (net.Conn, error) {
 			conn.Close() //nolint:errcheck,gosec
 			continue
 		}
+		tracked := &peerSessionConn{Conn: conn}
+		tracked.forget = l.sessions.Add(pk, func() { _ = conn.Close() }) //nolint:errcheck
 		if ok, err := l.whitelist.Get(pk); err != nil || !ok {
+			tracked.forget()
 			l.log.WithField("remote_pk", pk).Warn("Rejected unauthorized gRPC connection")
 			conn.Close() //nolint:errcheck,gosec
 			continue
 		}
 		l.log.WithField("remote_pk", pk).Debug("Accepted authorized gRPC connection")
-		return conn, nil
+		return tracked, nil
 	}
 }
 

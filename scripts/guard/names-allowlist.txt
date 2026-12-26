@@ -76,6 +76,7 @@ pkg/utclient/client.go:httpClient.Get
 pkg/visor/dmsgtracker/dmsg_tracker.go:Manager
 pkg/visor/dmsgtracker/dmsg_tracker.go:Manager.Get
 pkg/visor/forwarded_ports.go:ForwardedPorts.Get
+pkg/visor/key_limits.go:unlimitedWhitelist.Get
 pkg/visor/rpc_transport.go:RPC.SetIsPublic(isPublic)
 pkg/visor/service_registry.go:ServiceRegistry.Get
 pkg/visor/ui2/i18n.go:Catalog.Get

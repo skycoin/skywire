@@ -4,11 +4,13 @@
 package pty
 
 import (
+	"cmp"
 	"fmt"
 	"os"
 	"os/exec"
 	"os/user"
 	"strconv"
+	"strings"
 	"syscall"
 )
 
@@ -76,5 +78,29 @@ func (r *runAs) apply(cmd *exec.Cmd) {
 	if info, err := os.Stat(r.home); err == nil && info.IsDir() { //nolint:gosec // home comes from the passwd entry the operator named
 		cmd.Dir = r.home
 	}
-	cmd.Env = mergeEnv(cmd.Env, []string{"HOME=" + r.home, "USER=" + r.name, "LOGNAME=" + r.name})
+	cmd.Env = mergeEnv(cmd.Env, []string{"HOME=" + r.home, "USER=" + r.name, "LOGNAME=" + r.name, "SHELL=" + cmp.Or(r.shell, "/bin/sh")})
+}
+
+// envBase is the environment a child starts from. Another user's process gets
+// only what describes the machine, because the visor's own may hold secrets.
+func (r *runAs) envBase(env []string) []string {
+	if r == nil {
+		return env
+	}
+	var out []string
+	for _, entry := range env {
+		name, _, _ := strings.Cut(entry, "=")
+		if name == "PATH" || name == "TERM" || name == "TZ" || name == "LANG" || strings.HasPrefix(name, "LC_") {
+			out = append(out, entry)
+		}
+	}
+	return out
+}
+
+// same reports whether r and other are the same account.
+func (r *runAs) same(other *runAs) bool {
+	if r == nil || other == nil {
+		return r == other
+	}
+	return r.uid == other.uid
 }

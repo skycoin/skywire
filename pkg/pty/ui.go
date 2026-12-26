@@ -198,6 +198,7 @@ func (ui *UI) serveTerminal(r *http.Request, log logging.FieldLogger, ws *uiSock
 			return
 		}
 		defer func() { log.WithError(ptyConn.Close()).Debug("Closed ptyConn.") }()
+		defer context.AfterFunc(r.Context(), func() { _ = ptyConn.Close() })() //nolint:errcheck
 
 		logWS(wsConn, "Opening pty...")
 		ptyC, err := NewPtyClient(ptyConn)

@@ -25,3 +25,7 @@ func runAsResolve(name string) (*runAs, error) {
 }
 
 func (r *runAs) apply(*exec.Cmd) {}
+
+func (r *runAs) envBase(env []string) []string { return env }
+
+func (r *runAs) same(*runAs) bool { return true }

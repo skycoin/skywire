@@ -133,7 +133,7 @@ func (s *Pty) Start(name string, args []string, size *WinSize, env []string) err
 		// A leading dash starts it as a login shell, which reads the user's profile.
 		cmd.Args[0] = "-" + filepath.Base(path)
 	}
-	cmd.Env = mergeEnv(os.Environ(), env)
+	cmd.Env = mergeEnv(s.runAs.envBase(os.Environ()), env)
 	s.runAs.apply(cmd)
 	var sz *pty.Winsize
 	var err error

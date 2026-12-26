@@ -8,6 +8,17 @@ updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
 ## Unreleased
 
+A key with an entry in `pty.key_access` can no longer use the web terminal, `scp`
+or the visor's remote control. Its folder stays available with `pty fs mount`.
+Removing or limiting a key now also ends its open terminals, file transfers and
+remote control.
+
+A hypervisor without a login answers only to IP addresses and local names. To
+reach it by your own domain name, turn on the login or list the name in
+`hypervisor.allowed_hosts`.
+
+## 1.3.139
+
 **Important security fixes. Please update now.** Details follow in a later release.
 
 Web pages, SVG images and PDFs received in skychat are downloaded and no longer

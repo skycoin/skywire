@@ -36,6 +36,8 @@ type Config struct {
 	LocalPK cipher.PubKey
 	// Dial opens a stream to peer:port over an available skywire network.
 	Dial DialFunc
+	// ConnPeer is the key of a connection that has no RemotePK method. Optional.
+	ConnPeer func(net.Conn) (cipher.PubKey, bool)
 	// SignalPort / MediaPort default to the skyenv voice ports when zero.
 	SignalPort uint16
 	// Codec is the template codec, used for the codec NAME in signaling. Defaults
@@ -307,6 +309,12 @@ func (m *Manager) dial(ctx context.Context, callID string, peer cipher.PubKey) (
 // explicit Answer/Decline or the ring timeout. On accept it replies SigAccept
 // and starts a media Session over the same conn.
 func (m *Manager) handleInvite(inv Sig, conn net.Conn) {
+	if !m.isFromPeer(inv.FromPK, inv, conn) {
+		m.log.WithField("claimed", inv.FromPK.Hex()).WithField("call", inv.CallID).Warn("voice: refused a call under another key")
+		_ = writeSig(conn, Sig{Type: SigDecline, CallID: inv.CallID, FromPK: m.cfg.LocalPK, Reason: "declined"}) //nolint:errcheck
+		_ = conn.Close()                                                                                         //nolint:errcheck
+		return
+	}
 	if m.isBlocked(inv.FromPK) {
 		m.ringUnseen(inv, conn)
 		return

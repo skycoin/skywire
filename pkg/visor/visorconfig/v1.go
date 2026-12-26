@@ -2,6 +2,7 @@
 package visorconfig
 
 import (
+	"slices"
 	"sync"
 
 	"github.com/skycoin/skywire/pkg/alerts"
@@ -1379,6 +1380,13 @@ type PtyKeyAccess struct {
 	User string `json:"user,omitempty"`
 	// Users are other accounts the key may ask for with --remote-user.
 	Users []string `json:"users,omitempty"`
+}
+
+// PtyKeyLimited reports whether pk has an entry in pty.key_access.
+func (v1 *V1) PtyKeyLimited(pk cipher.PubKey) bool {
+	v1.mu.RLock()
+	defer v1.mu.RUnlock()
+	return v1.Pty != nil && slices.ContainsFunc(v1.Pty.KeyAccess, func(entry PtyKeyAccess) bool { return entry.PK == pk })
 }
 
 // UpdatePtyKeyAccess replaces the per-key limits and flushes the config.

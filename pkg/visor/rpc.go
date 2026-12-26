@@ -72,6 +72,7 @@ func (v *Visor) rpcRestricted() bool {
 // the link that carries its goodbye.
 func newHypervisorRPCServer(v *Visor, hvPK cipher.PubKey) (*rpc.Server, *hvLink, error) {
 	link := newHVLink()
+	link.hvPK = hvPK
 	rpcS, err := newRPCServerWith(v, hvPK.String()[:shortHashLen], link, v.rpcRestricted())
 	if err != nil {
 		return nil, nil, err

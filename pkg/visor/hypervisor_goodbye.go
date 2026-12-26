@@ -28,6 +28,7 @@ var errNotHypervisorLink = errors.New("HypervisorNotice is only served to a hype
 
 // hvLink is the visor's side of its link to one hypervisor.
 type hvLink struct {
+	hvPK   cipher.PubKey
 	once   sync.Once
 	reason string
 	bye    chan struct{}

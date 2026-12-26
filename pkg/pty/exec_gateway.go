@@ -127,7 +127,7 @@ func (g *LocalPtyGateway) Exec(req *CommandExecReq, resp *CommandExecResult) err
 		}
 	}
 	cmd := exec.CommandContext(ctx, req.Name, req.Arg...) //nolint:gosec // intentional remote exec; gated by dmsgpty whitelist
-	cmd.Env = mergeEnv(envSnapshotForExec(), req.Env)
+	cmd.Env = mergeEnv(g.runAs.envBase(envSnapshotForExec()), req.Env)
 	// Setsid so a hung child doesn't take the parent visor with it
 	// — SIGKILL on context timeout reaches the whole process group.
 	cmd.SysProcAttr = execSysProcAttr()
