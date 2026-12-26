@@ -1,5 +1,10 @@
 # Skywire Visor
 
+| Status   | Implemented |
+|----------|------|
+| Revision | 2026-12-26, skywire 39326defb |
+| Code     | `pkg/visor`, `pkg/visor/init.go`, `pkg/visor/logserver` |
+
 The *Visor* is the primary Skywire network participant. It manages transports, routes packets, and runs applications.
 
 ## Identity
@@ -8,13 +13,13 @@ A visor is identified by a secp256k1 key pair. The public key serves as the viso
 
 ## Initialization
 
-The visor initializes subsystems in a dependency-ordered module chain:
+The visor starts its subsystems as modules. Each module declares the modules it depends on, and modules with no dependency between them start in parallel. `pkg/visor/init.go` holds the full graph. The main modules are:
 
 1. **Event broadcaster** — internal event pub/sub
 2. **DMSG HTTP** — bootstrap DMSG client for service communication
 3. **DMSG client** — primary DMSG connection to relay servers
 4. **STUN client** — NAT type detection
-5. **Transport clients** — STCPR, SUDPH, STCP network clients
+5. **Transport clients** — STCPR, SUDPH, STCP, QUIC, WebSocket and WebTransport network clients
 6. **DMSG Ctrl** — DMSG control protocol
 7. **DMSG HTTP log server** — health, node-info, services on DMSG port 80
 8. **Transport manager** — transport lifecycle, TPD registration
@@ -39,12 +44,15 @@ Every visor serves an HTTP API on DMSG port 80:
 | Endpoint | Auth | Description |
 |---|---|---|
 | `/health` | None | Visor health status (version, uptime, transport counts) |
+| `/transports` | None | List of the visor's transports |
 | `/services` | None | List of registered skynet/DMSG ports |
+| `/feeds` | None | List of the CXO feeds the visor publishes |
+| `/reach` | None | Addresses for reaching the visor directly |
+| `/pty` | Pty whitelist | Web terminal |
 | `/node-info` | Survey whitelist | System survey data |
 | `/node-info/checksum` | Survey whitelist | SHA256 of survey data |
 | `/visor.log` | Survey whitelist | Visor debug log file |
 | `/debug/pprof/*` | Survey whitelist | Go runtime profiling |
-| `/transport_logs/*` | Survey whitelist | Transport bandwidth CSV files |
 | `/stats/transports` | Survey whitelist | Live snapshot of all current transports (id, edges, type, current bw/latency) |
 | `/stats/transports/history` | Survey whitelist | Daily transport rollups; query `since`, `until`, optional `id` filter |
 | `/stats/uptime` | Survey whitelist | Three-tier uptime bitmaps (`process`, `dmsg`, `skynet`), 288-char per day; query `since` |
@@ -70,7 +78,7 @@ Visors can forward local TCP ports over the network. Port forwarding metadata is
     "skynet": true,
     "dmsg": true,
     "proxy_addr": "127.0.0.1:3000",
-    "whitelist": ["02abc..."]
+    "whitelist": ["<pk>"]
   }
 }
 ```

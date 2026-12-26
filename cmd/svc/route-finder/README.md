@@ -33,10 +33,10 @@ Optionally with custom min and max hop parameters.
 Body:
 ```
 {
-    "edges": [["<src-pk>", "<dst-pk>"]],
-    "opts": {
-        "min_hops": 0,
-        "max_hops": 0
+    "Edges": [["<src-pk>", "<dst-pk>"]],
+    "Opts": {
+        "MinHops": 0,
+        "MaxHops": 0
     }
 }
 ```

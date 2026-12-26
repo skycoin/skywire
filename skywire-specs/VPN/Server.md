@@ -1,41 +1,40 @@
 # VPN Server
 
-Server is responsible for listening to incoming VPN client connections over Skywire network, creating TUN/TAP adapter, setting routing up, reading packets from adapter and passing them to the remote VPN server.
+| Status   | Implemented |
+|----------|------|
+| Revision | 2026-12-26, skywire 39326defb |
+| Code     | `pkg/vpn/server.go`, `pkg/vpn/os_server_*.go`, `cmd/apps/vpn-server` |
 
-## Implementation Note
+The server listens for VPN clients on the Skywire network. For each client it creates a TUN interface, passes the packets of the client to that interface, and sends the replies back.
 
-Due to the firewall used on MacOS server cannot be implemented for the system. Windows needs to be investigated.
+## Platforms
+
+The server runs on Linux, macOS and Windows. Secure mode, which keeps clients out of the server's local network, is implemented on Linux only. On macOS and Windows a server with `--secure=true`, the default, refuses every client.
 
 ## Routing
 
-We allocate TUN interface for each VPN client. This way we may easily distribute traffic between clients. For the system to work both client and server TUN interfaces must be in the same subnetwork. And they must have different IPs. Gateway probably may be the same, but just to be sure, we're giving different ones. For the generation process details please consult [handshake](./Handshake.md) section.
+Each client gets its own TUN interface. The client-side and the server-side interface are in one subnet and have different IPs. How the addresses are chosen is described in [Handshake](./Handshake.md).
 
-Let's say we have server-side TUN `tun0` with IP `192.168.255.2` and gateway `192.168.255.1`.
+While it serves, the server does the equivalent of these commands on Linux.
 
-- Linux
+It lets the kernel pass packets between interfaces:
 ```
-/sbin/ifconfig tun0 192.168.255.2 192.168.255.1 mtu 1500 netmask 255.255.255.248 up
-```
-
-Then we set up routing. First, we need to allow kernel pass packets from one interface to another. This is done like this:
-- Linux
-```
-sudo sysctl -w net.ipv4.ip_forward=1 // for IPv4
-sudo sysctl -w net.ipv6.conf.all.forwarding=1 // for IPv6 
+sysctl -w net.ipv4.ip_forward=1
+sysctl -w net.ipv6.conf.all.forwarding=1
+iptables --policy FORWARD ACCEPT
 ```
 
-Then we need to let the system work as NAT, so that packets flow as expected with their source IPs changed to the IP of the default interface.
+It translates the source addresses to the address of the outgoing interface. `eth0` stands for the interface of the default route, or the one set with `--netifc`:
 ```
-sudo iptables -t nat -A POSTROUTING -o wlan0 -j MASQUERADE
+iptables -t nat -A POSTROUTING -o eth0 -j MASQUERADE
 ```
-Here `wlan0` is a default network interface in the system. May be fetched from the output of `netstat -rn` on Unix-like systems.
 
-For cleanup we may fetch the old value of forwarding like:
+In secure mode it adds two rules per client, which drop traffic from the client's interface to private addresses:
 ```
-sudo sysctl net.ipv4.ip_forward
-sudo sysctl net.ipv6.conf.all.forwarding
+iptables -I FORWARD -i tun0 -d 192.168.0.0/16,172.16.0.0/12,10.0.0.0/8 -j DROP
+iptables -I INPUT -i tun0 -d 192.168.0.0/16,172.16.0.0/12,10.0.0.0/8 -j DROP
 ```
-and then we may assign old values on cleanup. Routing rule may be removed like this:
-```
-sudo iptables -t nat -D POSTROUTING -o wlan0 -j MASQUERADE
-```
+
+When the server stops, it removes its rules and restores the old forwarding values and the old FORWARD policy.
+
+macOS uses `sysctl` and a `pf` NAT rule for the same purpose. Windows uses WinNAT (`New-NetNat`).

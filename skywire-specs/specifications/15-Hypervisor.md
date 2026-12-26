@@ -1,6 +1,11 @@
 # Hypervisor
 
-The *Hypervisor* is a web-based management interface for remotely managing one or more visors. It is identified by its public key and serves an HTTP UI over DMSG.
+| Status   | Implemented |
+|----------|------|
+| Revision | 2026-12-26, skywire 39326defb |
+| Code     | `pkg/visor/hypervisor.go`, `pkg/visor/usermanager`, `pkg/visor/visorconfig/hypervisorconfig.go` |
+
+The *Hypervisor* is a web-based management interface for remotely managing one or more visors. It is identified by its public key and serves its web UI over HTTP. Remote visors connect to it over DMSG.
 
 ## Architecture
 
@@ -10,8 +15,8 @@ Remote visors connect to the hypervisor by including its public key in their `hy
 
 ## Authentication
 
-- The DMSG connection between visor and hypervisor is authenticated and encrypted via the Noise protocol (XK handshake pattern) with the visor as initiator.
-- The web UI supports optional password authentication (`hypervisor.enable_auth`). Passwords are stored as bcrypt hashes in a local database (`hypervisor.db_path`).
+- The DMSG connection between visor and hypervisor is authenticated and encrypted by the DMSG stream (Noise `KK`, with the visor as initiator).
+- The web UI has password authentication, on by default (`hypervisor.enable_auth`). Passwords are stored as salted Argon2id keys in a local database (`hypervisor.db_path`).
 - CSRF token protection is enabled by default for sensitive API endpoints.
 
 ## Web UI Features
@@ -52,6 +57,7 @@ The hypervisor web UI provides:
 | `hypervisor.enable_auth` | Require password login for the web UI |
 | `hypervisor.dmsg_port` | DMSG port for remote visor RPC connections (default 46) |
 | `hypervisor.http_addr` | HTTP listen address for the web UI (default `:8000`) |
+| `hypervisor.desk_addr` | HTTP listen address for the browser desk (default `:8010`) |
 | `hypervisors` | List of remote hypervisor PKs this visor connects to |
 
 ## Runtime Management

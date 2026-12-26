@@ -10,8 +10,12 @@ skywire cli vpn server status
 skywire cli vpn server stop
 ```
 
-It runs on Linux only and needs root, because it creates a TUN interface and
-sets up NAT. Client and server must be on different machines.
+It needs root, or administrator rights on Windows, because it creates a TUN
+interface and sets up NAT. Client and server must be on different machines.
+
+It runs on Linux, macOS and Windows. `--secure` works on Linux only, so on
+macOS and Windows set `--secure=false`. Clients can then reach the server's
+local network.
 
 There is no passcode. Access is decided by the public key of the client, and an
 empty whitelist accepts everyone.

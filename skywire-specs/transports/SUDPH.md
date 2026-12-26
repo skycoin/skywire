@@ -1,5 +1,10 @@
 # SUDPH - Skywire UDP Hole-Punch
 
+| Status   | Implemented |
+|----------|------|
+| Revision | 2026-12-26, skywire 39326defb |
+| Code     | `pkg/transport/network/sudph.go`, `pkg/transport/network/addrresolver`, `pkg/transport/network/packetfilter` |
+
 SUDPH (Skywire UDP Hole-Punch) is a UDP-based transport that uses hole-punching techniques to establish direct peer-to-peer connections between visors behind NAT or firewalls.
 
 ## Overview
@@ -48,7 +53,7 @@ When a visor is behind NAT, it has a private IP address that is not directly rea
 When both visors share the same public IP (same LAN), SUDPH:
 1. Detects matching public IPs during address resolution
 2. Retrieves the remote visor's local/LAN addresses
-3. Attempts hole-punch to LAN addresses first for lower latency
+3. Sends the hole-punch packets to those LAN addresses instead of the public address. The looked up addresses are kept for 10 minutes.
 
 ## Connection Flow
 
@@ -78,10 +83,10 @@ The `pfilter.PacketFilter` multiplexes a single UDP socket for multiple logical 
 
 | Priority | Connection Type | Purpose |
 |----------|-----------------|---------|
-| 3 | `visorsConn` | Accepts incoming hole-punch connections |
-| 2 | `dialConn` | Used for outgoing dial attempts |
+| 2 | `dialConn` | Outgoing dials, one per connection, matched by KCP conversation |
+| 3 | `sudphVisorsConn` | Accepts incoming hole-punch connections |
 
-Higher priority connections are checked first when routing incoming packets.
+The connections are checked in the order of this number. The UDP socket can be shared with QUIC (`transport_port`). `udpDemux` (`pkg/transport/network/udpdemux.go`) then splits the packets by protocol first.
 
 ### KCP Protocol
 
@@ -124,7 +129,7 @@ Resolves a public key to network address. Also triggers notification to the targ
 **Response:**
 ```json
 {
-    "address": "203.0.113.50:8080",
+    "remote_addr": "203.0.113.50:8080",
     "port": "8080",
     "addresses": ["192.168.1.100", "10.0.0.5"]
 }
@@ -145,24 +150,21 @@ Returns the next expected nonce for HTTP authentication.
 
 ```json
 {
-    "sudph": {
-        "port": 8080,
-        "address_resolver": "https://ar.skywire.dev"
+    "transport": {
+        "address_resolver": "<url>",
+        "address_resolver_dmsg": "dmsg://<pk>:80",
+        "transport_port": 0,
+        "sudph_port": 7777
     }
 }
 ```
 
 | Field | Description |
 |-------|-------------|
-| `port` | Local UDP port to listen on (0 = auto-select) |
-| `address_resolver` | URL of the address-resolver service |
-
-## Advantages
-
-- **NAT traversal**: Works through most NAT types without port forwarding
-- **Direct connection**: After hole-punch, traffic flows directly between peers
-- **Low latency**: UDP + KCP provides lower latency than TCP
-- **Same-LAN optimization**: Uses local addresses when visors share public IP
+| `sudph_port` | Local UDP port to listen on (0 = `transport_port`, or any free port when that is 0 too) |
+| `transport_port` | One port shared by QUIC and SUDPH over UDP, and by STCPR and WebSocket over TCP |
+| `address_resolver` | HTTP URL of the address-resolver service |
+| `address_resolver_dmsg` | DMSG address of the address-resolver service |
 
 ## Limitations
 
@@ -183,9 +185,9 @@ Returns the next expected nonce for HTTP authentication.
 ## Code References
 
 - Implementation: `pkg/transport/network/sudph.go`
-- Packet filter: `internal/packetfilter/`
+- Packet filter: `pkg/transport/network/packetfilter`
 - Address resolver client: `pkg/transport/network/addrresolver/`
-- Transport type constant: `pkg/transport/types/types.go:13`
+- Transport type constant: `SUDPH` in `pkg/transport/types/types.go`
 
 ## Useful Links
 

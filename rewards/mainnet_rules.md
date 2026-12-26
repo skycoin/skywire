@@ -124,7 +124,6 @@ As a consequence: visors in regions where http requests are blocked (e.g. China)
 View the version of skywire you are running with:
 ```
 skywire cli version --local
-skywire --version
 ```
 
 NOTE: the uptime tracker and other services consider the visor's config version - not the actual binary version.

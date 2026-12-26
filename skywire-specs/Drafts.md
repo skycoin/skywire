@@ -1,5 +1,9 @@
 # Drafts
 
+> **Status: not built.** An early draft, kept for reference. The packet types
+> in use are in [06-Packets.md](specifications/06-Packets.md), and route setup
+> is in [09-Route_Setup_Process.md](specifications/09-Route_Setup_Process.md).
+
 ## Transport State
 
 The modifiable data associated with a *Transport* is stored in a different structure called the *Transport State*. As a *Transport* has two edges (and hence, two perspectives), a *Transport State* is also updated accordingly.
