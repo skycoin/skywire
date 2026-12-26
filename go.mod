@@ -15,7 +15,7 @@ require (
 	github.com/0magnet/desk v0.0.3-0.20261223123826-3f026e486151
 	github.com/0magnet/desk/panes v0.0.1-0.20261223123826-3f026e486151
 	github.com/0magnet/gio v0.10.4-0.20261217162117-bc442ee43a8e
-	github.com/0magnet/gobrpc v0.0.1-0.20261123112112-1292fd9ca4d6
+	github.com/0magnet/gobrpc v0.0.1-0.20261226011236-2e894ab499a2
 	github.com/0magnet/golang-ipc v1.2.5-0.20260915170035-de9342a68204
 	github.com/0magnet/got v0.0.1-0.20261216012200-5ac51085531e
 	github.com/0magnet/gotop/v4 v4.2.1-0.20261013215112-c72a4dc29a54

@@ -126,7 +126,7 @@ github.com/0magnet/gio/widget/material
 github.com/0magnet/go-dsp/dsputils
 github.com/0magnet/go-dsp/fft
 github.com/0magnet/go-dsp/window
-# github.com/0magnet/gobrpc v0.0.1-0.20261123112112-1292fd9ca4d6
+# github.com/0magnet/gobrpc v0.0.1-0.20261226011236-2e894ab499a2
 ## explicit; go 1.25.0
 github.com/0magnet/gobrpc
 github.com/0magnet/gobrpc/gobimpl

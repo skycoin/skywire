@@ -14,12 +14,13 @@ import (
 )
 
 func TestRedactTopLevelSK(t *testing.T) {
-	in := []byte("{\n  \"version\": \"v1.0.0\",\n  \"sk\": \"deadbeef\",\n  \"pk\": \"00\",\n  \"dmsg\": {\n    \"sk\": \"nested-untouched\"\n  }\n}")
+	in := []byte("{\n  \"version\": \"v1.0.0\",\n  \"sk\": \"deadbeef\",\n  \"pk\": \"00\",\n  \"dmsg\": {\n    \"sk\": \"nested-secret\"\n  }\n}")
 	out := string(redactSecrets(in))
-	require.NotContains(t, out, "deadbeef")                  // top-level sk line removed
-	require.Contains(t, out, "\"version\": \"v1.0.0\"")      // sibling fields intact
-	require.Contains(t, out, "\"pk\": \"00\"")               // PK kept
-	require.Contains(t, out, "\"sk\": \"nested-untouched\"") // deeper-indented sk left alone
+	require.NotContains(t, out, "deadbeef")             // top-level sk line removed
+	require.Contains(t, out, "\"version\": \"v1.0.0\"") // sibling fields intact
+	require.Contains(t, out, "\"pk\": \"00\"")          // PK kept
+	require.NotContains(t, out, "nested-secret")
+	require.True(t, json.Valid([]byte(out)), out)
 }
 
 // TestSetRuntimeConfig_SKRedactionRoundTrip verifies the secret key never leaves

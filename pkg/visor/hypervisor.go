@@ -937,13 +937,15 @@ func (hv *Hypervisor) makeMux() *httputil.Router {
 	r.Use(httputil.RequestID)
 	r.Use(httputil.RealIP)
 	r.Use(hv.hostGuard)
+	r.Use(frameGuard)
+	loginLimited := loginLimit()
 
 	if hv.visor != nil {
 		if hv.visor.MasterLogger().GetLevel() == logging.DebugLevel || hv.visor.MasterLogger().GetLevel() == logging.TraceLevel {
 			r.Use(hv.logRequests)
-			r.Use(httputil.Recoverer)
 		}
 	}
+	r.Use(httputil.Recoverer)
 
 	r.Use(httputil.SetLoggerMiddleware(hv.logger))
 
@@ -973,7 +975,7 @@ func (hv *Hypervisor) makeMux() *httputil.Router {
 
 			if hv.c.EnableAuth {
 				r.Group(func(r *httputil.Router) {
-					r.Use(hv.csrfGuard)
+					r.Use(hv.csrfGuard, loginLimited)
 					r.Post("/create-account", hv.gateCreateAccount(hv.users.CreateAccount()))
 					r.Post("/login", hv.users.Login())
 					r.Post("/logout", hv.users.Logout())

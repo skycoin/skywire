@@ -91,12 +91,19 @@ func (hv *Hypervisor) withCtx(vFunc valuesFunc, hFunc handlerFunc) http.HandlerF
 		if rv.remote && !webSocket {
 			tw := newTimeoutResponseWriter()
 			done := make(chan struct{})
+			var aborted any
 			go func() {
 				defer close(done)
-				hFunc(tw, r, rv)
+				// The router's Recoverer does not cover another goroutine, and an
+				// abort passes through this one. It continues on the request's own.
+				defer func() { aborted = recover() }()
+				httputil.Recoverer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hFunc(w, r, rv) })).ServeHTTP(tw, r)
 			}()
 			select {
 			case <-done:
+				if aborted != nil {
+					panic(aborted)
+				}
 				tw.copyTo(w)
 			case <-time.After(remoteVisorTimeout):
 				httputil.WriteJSON(w, r, http.StatusGatewayTimeout,

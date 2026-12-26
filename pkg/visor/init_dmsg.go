@@ -858,7 +858,7 @@ func initDmsgHTTPLogServer(ctx context.Context, v *Visor, _ *logging.Logger) err
 				WriteTimeout:      30 * time.Second,
 				IdleTimeout:       60 * time.Second,
 				ReadHeaderTimeout: 5 * time.Second,
-				Handler:           localAPI,
+				Handler:           localPagesGuard(localAPI),
 			}
 
 			localWg := new(sync.WaitGroup)

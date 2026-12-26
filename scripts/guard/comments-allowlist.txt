@@ -2363,7 +2363,7 @@ pkg/visor/api_proxy_tunnel.go 17
 pkg/visor/api_routing.go 68
 pkg/visor/api_routing_policies.go 10
 pkg/visor/api_routing_rg_selector_test.go 3
-pkg/visor/api_runtime_config.go 33
+pkg/visor/api_runtime_config.go 26
 pkg/visor/api_runtime_config_test.go 1
 pkg/visor/api_services.go 105
 pkg/visor/api_services_probe_test.go 5

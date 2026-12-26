@@ -17,6 +17,15 @@ A hypervisor without a login answers only to IP addresses and local names. To
 reach it by your own domain name, turn on the login or list the name in
 `hypervisor.allowed_hosts`.
 
+The config that the dashboard and `skywire cli config show` read from a running visor
+leaves out every secret, not only the visor's own key. Saving it keeps them.
+
+The login accepts about 20 attempts a minute from one address. The dashboard does
+not open inside a page of another website.
+
+An error in one request of the dashboard or the remote control no longer stops the
+visor.
+
 ## 1.3.139
 
 **Important security fixes. Please update now.** Details follow in a later release.

@@ -206,7 +206,11 @@ func (s *UserManager) ChangePassword() http.HandlerFunc {
 			return
 		}
 
-		user := r.Context().Value(userKey).(User)
+		user, ok := r.Context().Value(userKey).(User)
+		if !ok {
+			httputil.WriteJSON(w, r, http.StatusUnauthorized, ErrBadLogin)
+			return
+		}
 		if ok := user.VerifyPassword(rb.OldPassword); !ok {
 			httputil.WriteJSON(w, r, http.StatusUnauthorized, ErrBadLogin)
 			return
