@@ -1,0 +1,20 @@
+#!/bin/sh
+# Runs as root after each install and update, like the postinst of the Linux
+# packages. A failure is logged and does not fail the install.
+log=/Library/Logs/Skywire/install.log
+config="/Library/Application Support/Skywire/skywire-config.json"
+mkdir -p /Library/Logs/Skywire "/Library/Application Support/Skywire"
+
+{
+	echo "===== $(date) ====="
+	# It holds the secret key.
+	[ -f "$config" ] && chmod 0640 "$config"
+	launchctl print system/com.skycoin.skywire.logtrim >/dev/null 2>&1 ||
+		launchctl bootstrap system /Library/LaunchDaemons/com.skycoin.skywire.logtrim.plist
+	# Writes /etc/skywire.conf if it is missing, updates the config with the same
+	# key, and restarts the service if it runs.
+	/usr/local/bin/skywire autoconfig
+	echo "autoconfig exit $?"
+	[ -f "$config" ] && chmod 0640 "$config"
+} >>"$log" 2>&1
+exit 0

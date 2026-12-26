@@ -49,7 +49,10 @@ echo ===== skywire-autoconfig %DATE% %TIME% =====>> "%SKYLOG%"
 :: defaults (paths under C:\Program Files\Skywire), -q renders the template,
 :: -Q writes it to the file. Mirrors the deb/arch
 :: `[[ ! -f /etc/skywire.conf ]] && skywire cli config gen -pqQ ...` pattern.
+:: A new file gets the Windows defaults below. Later runs keep what the user set.
+set "SKYDEFAULTS="
 if not exist "%SKYENV%" (
+    set "SKYDEFAULTS=--ishv --no-vpnserver"
     "%~dp0skywire.exe" cli config gen -pqQ "%SKYENV%" >> "%SKYLOG%" 2>&1
 )
 
@@ -64,11 +67,9 @@ if not exist "%SKYENV%" (
 :: C:\Program Files\Skywire\skywire-config.json — the exact path the shortcut
 :: launches with. autoconfig calls its own binary by absolute path internally, so
 :: it works even though the install dir is not yet on PATH at MSI-install time.
-:: --ishv persists ISHYPERVISOR=true (Windows runs the local hypervisor UI at
-:: http://127.0.0.1:8000 — replaces the old always-passed `-i`, and keeps the HV
-:: across upgrades, not just on first install). --no-vpnserver persists
-:: VPNSERVER=false (replaces the old `--disableapps vpn-server`). Deployment
+:: SKYDEFAULTS writes ISHYPERVISOR=true and VPNSERVER=false into a new env file,
+:: for the hypervisor UI at http://127.0.0.1:8000. Deployment
 :: service URLs come from the embedded dmsg-only services config (the single
 :: source of truth), so no -S / -D files are needed.
-"%~dp0skywire.exe" autoconfig --ishv --no-vpnserver >> "%SKYLOG%" 2>&1
+"%~dp0skywire.exe" autoconfig %SKYDEFAULTS% >> "%SKYLOG%" 2>&1
 echo ----- autoconfig exit %ERRORLEVEL% ----->> "%SKYLOG%"

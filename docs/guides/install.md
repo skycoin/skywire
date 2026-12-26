@@ -72,11 +72,21 @@ skywire-<version>-darwin-amd64.pkg
 skywire-<version>-darwin-amd64.tar.xz
 ```
 
-The `.pkg` installs one file, `/usr/local/bin/skywire`. It has no app bundle
-and runs no install scripts. There is currently no menu bar or Applications
-integration, so skywire is used from Terminal. See
-[configuration.md](configuration.md) and [visor.md](visor.md) to set up and run
-a visor.
+The `.pkg` installs `/usr/local/bin/skywire` and a system service. Like the Linux
+packages, it runs `skywire autoconfig` after each install and update. That creates
+`/etc/skywire.conf` if it is missing and updates the config with the same key. An
+update restarts the service if it runs. The log of the install is
+`/Library/Logs/Skywire/install.log`.
+
+The service is off after the first install. Turn it on, and off again:
+
+```
+sudo launchctl enable system/com.skycoin.skywire && sudo launchctl bootstrap system /Library/LaunchDaemons/com.skycoin.skywire.plist
+sudo launchctl disable system/com.skycoin.skywire && sudo launchctl bootout system/com.skycoin.skywire
+```
+
+Its log is `/Library/Logs/Skywire/visor.log`. There is no menu bar or Applications
+integration. See [configuration.md](configuration.md) and [visor.md](visor.md).
 
 The binary carries the linker's ad hoc signature, but the `.pkg` is not signed
 or notarized. Gatekeeper therefore blocks a double clicked `.pkg`. Allow it in

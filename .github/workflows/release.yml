@@ -332,13 +332,7 @@ jobs:
       - name: Create macOS package
         run: |
           PKG_NAME="skywire-${{ env.RELEASE_TAG }}-darwin-amd64"
-          mkdir -p pkg-root/usr/local/bin
-          cp bin/skywire pkg-root/usr/local/bin/
-          pkgbuild --root pkg-root \
-            --identifier com.skycoin.skywire \
-            --version "${{ env.RELEASE_TAG }}" \
-            --install-location / \
-            "dist/${PKG_NAME}.pkg"
+          sh scripts/mac_installer/package/build.sh bin/skywire "${{ env.RELEASE_TAG }}" "dist/${PKG_NAME}.pkg"
           shasum -a 256 "dist/${PKG_NAME}.pkg" > "dist/${PKG_NAME}.pkg.sha256"
 
       - name: Upload to release
@@ -414,13 +408,7 @@ jobs:
       - name: Create macOS package
         run: |
           PKG_NAME="skywire-${{ env.RELEASE_TAG }}-darwin-arm64"
-          mkdir -p pkg-root/usr/local/bin
-          cp bin/skywire pkg-root/usr/local/bin/
-          pkgbuild --root pkg-root \
-            --identifier com.skycoin.skywire \
-            --version "${{ env.RELEASE_TAG }}" \
-            --install-location / \
-            "dist/${PKG_NAME}.pkg"
+          sh scripts/mac_installer/package/build.sh bin/skywire "${{ env.RELEASE_TAG }}" "dist/${PKG_NAME}.pkg"
           shasum -a 256 "dist/${PKG_NAME}.pkg" > "dist/${PKG_NAME}.pkg.sha256"
 
       - name: Upload to release
