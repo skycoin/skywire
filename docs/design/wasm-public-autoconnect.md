@@ -1,6 +1,8 @@
 # Wasm-visor public autoconnect (WS/WT)
 
-Status: design (native foundation first; wasm wiring deferred to the TinyGo port)
+Status: built. The browser visor runs the same autoconnect loop as a native
+visor (`pkg/visor/autoconnect.go`, `pkg/visor/visorcore/autoconnect.go`) and
+leaves WS out on HTTPS pages (`pkg/visor/autoconnect_wsgate_js.go`).
 
 ## Goal
 

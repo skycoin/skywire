@@ -6,7 +6,8 @@ Fetch /reward.txt from one visor over dmsghttp. The file only
 exists when the operator has set a reward address; absent files
 return 404.
 
-Gated by the remote visor's survey_whitelist.
+Allowed for the remote visor's own key, its hypervisors and the keys on
+its pty whitelist.
 
 ## Usage
 

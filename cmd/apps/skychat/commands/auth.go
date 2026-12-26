@@ -96,7 +96,7 @@ func setSkychatInternalToken(t string) {
 // requireAuth wraps a handler with HTTP basic auth gating. If no
 // password is configured, the wrapped handler runs unchanged. If a
 // password is configured, the request must either present basic
-// auth that bcrypt-verifies against the stored hash, or carry a
+// auth that matches the stored hash, or carry a
 // matching X-Skychat-Internal-Token header (from the visor's
 // in-process proxy).
 func requireAuth(next http.Handler) http.Handler {

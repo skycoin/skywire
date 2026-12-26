@@ -15,18 +15,19 @@ skywire cli visor hv
 
 ## Subcommands
 
-- [add](add/README.md) — Connect to a remote hypervisor at runtime (survives restart, not config regen)
+- [add](add/README.md) — Connect to a remote hypervisor at runtime and save the change
 - [apps](apps/README.md) — Which visors run which apps, and start, stop or add an app across visors
 - [auth](auth/README.md) — Whether the hypervisor UI requires a login, at runtime
 - [cpk](cpk/README.md) — Public key of remote hypervisor(s) set in config
 - [disable](disable/README.md) — Disable the hypervisor entirely (DMSG-RPC + tracking + web UI) at runtime
 - [enable](enable/README.md) — Enable the hypervisor (DMSG-RPC + tracking + web UI) at runtime
+- [forget](forget/README.md) — Drop an offline visor from this hypervisor's remembered list
 - [ls](ls/README.md) — List visors connected to this hypervisor (default: one section per hypervisor)
 - [map](map/README.md) — Show the visors of this hypervisor with their services, apps and forwarded ports
 - [pair](pair/README.md) — List pending hypervisors by fingerprint and approve one (or mint a one-time code)
 - [passwd](passwd/README.md) — Set the hypervisor UI admin password
 - [pk](pk/README.md) — Public key of remote hypervisor(s)
-- [rm](rm/README.md) — Disconnect from a remote hypervisor at runtime (survives restart, not config regen)
+- [rm](rm/README.md) — Disconnect from a remote hypervisor at runtime and save the change
 - [status](status/README.md) — Whether the hypervisor is enabled, and where its web UI is
 - [tui](tui/README.md) — Hypervisor terminal UI
 - [ui](ui/README.md) — Open Hypervisor UI in default browser

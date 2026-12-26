@@ -63,7 +63,7 @@ func init() {
 	// --routes primary on this command. Passing both = last parsed wins.
 	startCmd.Flags().IntVar(&startRoutes, "mux", 0, "alias for --routes (parallel route count)")
 	startCmd.Flags().MarkHidden("mux") //nolint:errcheck,gosec
-	startCmd.Flags().IntVar(&startMinHops, "min-hops", 0, "force routes through at least this many intermediates (>=2 rejects direct paths)")
+	startCmd.Flags().IntVar(&startMinHops, "min-hops", 0, "minimum hops per route (1 allows a direct route, 2 puts one visor in between, 0 uses the visor's setting)")
 	startCmd.Flags().IntVar(&startFwdMinHops, "forward-min-hops", 0, "per-direction forward MinHops override (>=2 forces multi-hop on forward only)")
 	startCmd.Flags().IntVar(&startRevMinHops, "reverse-min-hops", 0, "per-direction reverse MinHops override (>=2 forces multi-hop on reverse only; combine with low/0 --min-hops for direct-upstream + multi-hop-downstream)")
 	startCmd.Flags().IntVar(&startFwdMux, "forward-mux", 0, "per-direction forward MuxRoutes override (>0 sets forward leg count independent of --routes)")

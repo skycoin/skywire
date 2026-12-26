@@ -163,9 +163,10 @@ func (h *Host) ServeCLI(ctx context.Context, lis net.Listener) error {
 	}()
 
 	log := logging.MustGetLogger("dmsg_pty:cli-server")
-	masterLogger := h.dmsgC.MasterLogger()
-	if masterLogger != nil {
-		log = masterLogger.PackageLogger("dmsg_pty:cli-server")
+	if h.dmsgC != nil {
+		if masterLogger := h.dmsgC.MasterLogger(); masterLogger != nil {
+			log = masterLogger.PackageLogger("dmsg_pty:cli-server")
+		}
 	}
 
 	mux := cliEndpoints(h)

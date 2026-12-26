@@ -59,7 +59,7 @@ skywire svc confbs
 ```
   -a, --addr string               address to bind to
                                    (default ":9082")
-  -c, --config string             stun server list file location
+  -c, --config string             config file of this service
                                    (default "./config.json")
   -D, --dmsg-disc string          plain-HTTP url of dmsg-discovery (deprecated; leave empty for dmsg-only)
                                   

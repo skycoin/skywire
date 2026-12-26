@@ -8,12 +8,11 @@ handshake gates inbound connections. The same crypto as dmsg's
 noise layer, transported over raw TCP.
 
 Equivalent to:
-  skywire app pty dmsg --no-dmsg --tcp-listen <addr>
+  skywire app pty dmsg --no-dmsg --tcplisten <addr>
 
-Other dmsg-host flags (--sk, --whitelist, --sk-from-visor, etc.)
-are accepted by the underlying server but expressed here only
-through --addr; pass them via the dmsg subcommand if you need
-the full surface.
+The secret key and the whitelist come from the config file. Write one with
+'skywire dmsg pty host confgen'. 'skywire cli pty host' does the same
+without a config file.
 
 ## Usage
 
@@ -24,7 +23,8 @@ skywire app pty tcp
 ## Flags
 
 ```
-      --addr string   TCP bind address (required, e.g. ':2022' or '0.0.0.0:2022')
+      --addr string       TCP bind address (required, e.g. ':2022' or '0.0.0.0:2022')
+  -c, --confpath string   config file with the secret key and the whitelist (default "./config.json")
 ```
 
 ## Global Flags

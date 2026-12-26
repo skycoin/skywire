@@ -8,8 +8,8 @@ on that key reachable only over the mesh.
 
 This guide turns **one board running a visor into a `.dmsg` gateway for a whole
 LAN**, so any phone, laptop, or TV behind your OpenWRT / DD-WRT router can reach
-`http://reward.dmsg/` (and any `<pk>.dmsg`) — **with no skywire install on each
-device**. You do **not** need a special skywire build or a port on the router
+any `<pk>.dmsg`, or a name you give it such as `http://rewards.dmsg/`,
+**with no skywire install on each device**. You do **not** need a special skywire build or a port on the router
 itself; the router only forwards to a board that already runs skywire.
 
 There are two ways to do it, and they are genuinely different:
@@ -44,29 +44,36 @@ router.
 
 ### 1a. On the board — run the standalone mesh gateway
 
-The board needs a running visor (so it has mesh transports). Start the gateway
-as a visor app — it serves the mesh-name DNS and the transparent proxy, and does
-**nothing else** (no DHCP, no NAT, no tunnel):
+The board needs a running visor (so it has mesh transports). Set the args of the
+`vpn-router` app and start it. It serves the mesh-name DNS and the transparent
+proxy, and does **nothing else** (no DHCP, no NAT, no tunnel):
 
 ```
-skywire cli visor app start vpn-router --mesh-gateway-only --lan-ifc eth0
+skywire cli visor app args vpn-router "--mesh-gateway-only --lan-ifc eth0 --mesh-alias rewards=<reward-system-pk>"
+skywire cli visor app start vpn-router
+skywire cli visor app arg autostart vpn-router true
 ```
 
-or, launched directly by the visor from its config (add `vpn-router` to the
-app list with args `--mesh-gateway-only --lan-ifc eth0`). Replace `eth0` with
-the board's LAN interface. By default the DNS listens on `0.0.0.0:53` and the
-synthetic pool is `100.64.0.0/16`; override with `--mesh-bind`,
+Replace `eth0` with the board's LAN interface. The default config already lists
+the `vpn-router` app. If yours does not, add it first with
+`skywire cli visor app add vpn-router vpn-router`.
+
+The gateway opens any `<pk>.dmsg`, with the key in its 53 character base32 form,
+since the hex form is too long for a DNS name. `skywire cli visor pk dnslabel`
+converts a key. A friendly name works only when you give its key with
+`--mesh-alias <name>=<pk>`, once per name.
+
+By default the DNS listens on `0.0.0.0:53` and the synthetic pool is `100.64.0.0/16`; override with `--mesh-bind`,
 `--mesh-dns-port`, and `--mesh-gateway-cidr` if those collide with something on
 the board.
 
 For HTTPS to `.dmsg` hosts, add `--mesh-gateway-tls` (the gateway TLS-terminates
-with a self-generated CA that LAN clients must trust) and, for friendly names,
-`--mesh-alias reward=<pk>`.
+with a self-generated CA that LAN clients must trust).
 
 Confirm the DNS answers with a synthetic IP:
 
 ```
-dig +short reward.dmsg @<board-ip>          # → a 100.64.x.x address
+dig +short rewards.dmsg @<board-ip>          # → a 100.64.x.x address
 ```
 
 ### 1b. On the router — forward DNS + route the pool to the board
@@ -115,7 +122,7 @@ and the synthetic pool detour to the board.
 That's it. From **any** LAN device, with nothing configured on the device:
 
 ```
-curl http://reward.dmsg/health
+curl http://rewards.dmsg/health
 ```
 
 resolves through the router → the board's mesh-gateway DNS → a synthetic IP,
@@ -138,7 +145,7 @@ gateway — use the embedded [resolving proxy](resolving-proxy.md)
 (`skywire cli resolver`). It's a SOCKS5 proxy that resolves `*.dmsg` / `*.skynet`
 and tunnels them over the visor's dmsg client. Because SOCKS5 carries the
 hostname itself, **every** `.dmsg` name works through it — short aliases
-(`reward.dmsg`, `tpd.dmsg`) *and* full `<66-hex-pk>.dmsg` addresses.
+(`rewards.dmsg`, `tpd.dmsg`) *and* full `<66-hex-pk>.dmsg` addresses.
 
 ### 2a. On the board — bind the resolver to the LAN
 
@@ -162,7 +169,7 @@ ss -ltn | grep 4445                                          # on the board: 0.0
 curl -x socks5h://192.168.1.50:4445 http://tpd.dmsg/health   # from another LAN host
 ```
 
-> **On an `skywire autoconfig`-managed host** (the usual Linux install), the
+> **On a `skywire autoconfig`-managed host** (the usual Linux install), the
 > visor saves a runtime `--bind` to `skywire.conf` too, so a later `autoconfig`
 > keeps it. To set it there directly instead:
 >
@@ -209,8 +216,8 @@ Three things that entry buys over re-binding 4445:
   working clearnet SOCKS5 proxy for every device on the network.
 - The board's own loopback `4445` keeps the full chain, unchanged.
 
-Generate a key with `skywire cli config gen -n --stdout | grep '"sk"'`, or reuse
-one you already hold. Each entry needs its own port: `config gen` refuses a set
+Generate a key pair with `skywire cli config gen-keys`, or reuse one you already
+hold. Each entry needs its own port: `config gen` refuses a set
 where two enabled resolvers claim the same one, naming both.
 
 ### 2b. On each device (or browser) — point at the proxy
@@ -223,7 +230,7 @@ SOCKS5 proxy on the device or browser to the board:
 
 Firefox: *Settings → Network → Manual proxy → SOCKS v5*, tick *Proxy DNS when
 using SOCKS v5*. Chrome/OS-level: `--proxy-server="socks5://192.168.1.50:4445"`.
-`curl -x socks5h://192.168.1.50:4445 http://reward.dmsg/`. (`.skynet` is on 4446.)
+`curl -x socks5h://192.168.1.50:4445 http://rewards.dmsg/`. (`.skynet` is on 4446.)
 
 **Option B — browser auto-config via WPAD/PAC (OpenWRT, no per-device setup for
 browsers).** Serve a PAC file from the router so browsers pick up the SOCKS proxy

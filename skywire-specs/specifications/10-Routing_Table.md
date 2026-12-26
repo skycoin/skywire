@@ -1,5 +1,10 @@
 # Routing Table
 
+| Status   | Implemented |
+|----------|------|
+| Revision | 2026-12-26, skywire 39326defb |
+| Code     | `pkg/routing/table.go`, `pkg/routing/rule.go` |
+
 The *Routing Table* (`pkg/routing/table.go`) is a per-visor key-value store mapping *Route IDs* to *Routing Rules*. It is used by the router to determine how incoming packets should be handled.
 
 ## Route IDs
@@ -56,15 +61,19 @@ Intermediary rules do not contain source/destination PKs or ports — the interm
 
 ## Rule Expiry
 
-Each rule has a `KeepAlive` duration (default 24 hours). The routing table periodically sweeps for expired rules and removes them. Route groups send periodic `KeepAlivePacket` frames to refresh the rules at each hop.
+Each rule has a `KeepAlive` duration (default 10 minutes). The router removes expired rules every 10 seconds. Route groups send periodic `KeepAlivePacket` frames to refresh the rules at each hop.
 
 ## Rule Operations
 
 | Operation | Description |
 |---|---|
-| `ReserveIDs(n)` | Allocates n unused route IDs (called by RSN during route setup) |
+| `ReserveKeys(n)` | Allocates n unused route IDs. The RSN calls it through the `ReserveIDs` RPC. |
 | `SaveRule(rule)` | Stores a routing rule at its key route ID |
 | `Rule(id)` | Retrieves the rule for a given route ID |
+| `UpdateActivity(id)` | Refreshes the rule so it does not expire |
+| `RulesWithDesc(desc)` | Returns the rules of one route descriptor |
 | `DelRules(ids)` | Removes rules by route ID |
-| `AllRules()` | Returns all rules (for debugging / status display) |
-| `Count()` | Returns the number of active rules |
+| `AllRules()` | Returns all rules that have not expired |
+| `TransportInUse(id)` | Reports whether a rule uses the transport |
+| `CollectGarbage()` | Removes and returns the expired rules |
+| `Count()` | Returns the number of stored rules |

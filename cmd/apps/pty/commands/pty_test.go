@@ -13,6 +13,8 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	dph "github.com/skycoin/skywire/cmd/dmsg/pty-host/commands"
 )
 
 func TestNewDelegateCmdFields(t *testing.T) {
@@ -67,7 +69,7 @@ func TestNewDelegateCmdParseFlagsError(t *testing.T) {
 }
 
 func TestNewTCPCmd(t *testing.T) {
-	cmd := newTCPCmd()
+	cmd := newTCPCmd(dph.RootCmd)
 	assert.Equal(t, "tcp", cmd.Use)
 	require.NotNil(t, cmd.Flags().Lookup("addr"), "tcp command must expose --addr")
 
@@ -75,4 +77,19 @@ func TestNewTCPCmd(t *testing.T) {
 	err := cmd.RunE(cmd, nil)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "--addr is required")
+}
+
+func TestTCPCmdRunsTarget(t *testing.T) {
+	target := &cobra.Command{Use: "host"}
+	target.Flags().AddFlagSet(dph.RootCmd.Flags())
+	runs := 0
+	target.RunE = func(*cobra.Command, []string) error { runs++; return nil }
+	(&cobra.Command{Use: "root"}).AddCommand(target)
+
+	cmd := newTCPCmd(target)
+	require.NoError(t, cmd.Flags().Set("addr", "127.0.0.1:2022"))
+	require.NoError(t, cmd.RunE(cmd, nil))
+	assert.Equal(t, 1, runs)
+	assert.Equal(t, "127.0.0.1:2022", target.Flags().Lookup("tcplisten").Value.String())
+	assert.Equal(t, "true", target.Flags().Lookup("no-dmsg").Value.String())
 }

@@ -15,7 +15,8 @@ With a bridge connected, a browser visor:
 - runs the stcpr and sudph transports on the computer's ports, so other
   visors can reach it and sudph can hole-punch through NAT;
 - forwards ports of the computer to addresses inside the visor, for example
-  to its SOCKS proxy.
+  to its SOCKS proxy;
+- on Linux, can put its VPN client's tunnel on the whole computer.
 
 ## Get the bridge
 
@@ -90,6 +91,19 @@ curl --socks5-hostname 127.0.0.1:1080 https://ip.skycoin.com
 Forwards are kept in the config with the URL and reopened on each
 reconnect. `unforward <host addr>` stops one. The page has the same form.
 
+## Tunnel the whole computer
+
+The VPN client of a browser visor covers only the tab. With `--host` it puts the
+tunnel on the computer, through the bridge:
+
+```
+skywire cli vpn start --pk <server-pk> --host
+```
+
+The bridge creates the tunnel device and the routes, and removes them when the
+session ends. This works on Linux only, and the bridge then needs root or
+`CAP_NET_ADMIN`, as a native VPN client does.
+
 ## Host addresses
 
 An app address that starts with `host:` names a port of the computer. In a
@@ -122,4 +136,5 @@ native visor behind NAT. sudph needs none.
 - The browser's local network permission covers the whole local network
   for that origin, not just the bridge: once granted, any script on that
   origin can reach the router and other devices on the LAN.
-- The bridge runs with the user's privileges. It needs no root.
+- The bridge runs with the user's privileges. It needs no root, except
+  for the VPN tunnel above.

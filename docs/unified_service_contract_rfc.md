@@ -8,7 +8,7 @@ Predecessor PRs (already merged):
 [#2861](https://github.com/skycoin/skywire/pull/2861) phase 2a — promote `setApp*` helpers onto `*app.Client`.
 [#2862](https://github.com/skycoin/skywire/pull/2862) phase 2b — type `ProcConfig.RunFunc` as `AppFunc`.
 
-Status: **Draft.** Scope was revised after the first round of discussion (see "Scope revision" below) — hypervisor is now out of Phase 3.
+Status: **built for `pty`, `dmsgweb` and `skynetweb`**, which run as internal launcher apps (`pkg/visor/init_apps.go`, `pkg/visor/init_dmsg.go`). The hypervisor stayed out of scope, see "Scope revision" below.
 
 ## Scope revision
 

@@ -2,7 +2,7 @@
 | upload retries | `upload.ack_timeout` · `upload.idle_timeout` · `upload.durable_wait` · `upload.resend_passes` · `upload.early_tries` · `upload.early_wait_max` · `upload.busy_backoff` · `upload.busy_tries` · `upload.cut_tries` · `upload.replay_tries` |
 # Route multiplexing: the live campaign to finish it
 
-Status: plan, 2026-09-15. To be taken up after v1.3.94. "Tested" here means
+Status: done, the results are at the end. Planned 2026-09-15. "Tested" here means
 tested live, on the fleet, until the implementation is actually right; the
 unit and CI material is an appendix, because it is the safety net, not the
 work.

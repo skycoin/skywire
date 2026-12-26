@@ -58,7 +58,7 @@ POST /routes
 
 Example:
   skywire cli config gen-keys | tee rf-keys.txt
-  route-finder --sk $(tail -n1 rf-keys.txt)
+  skywire svc rf --sk $(tail -n1 rf-keys.txt)
 ```
 
 ## Usage

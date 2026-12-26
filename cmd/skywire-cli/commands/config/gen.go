@@ -192,7 +192,7 @@ func init() {
 	// protocol). Per-type ports above override it. Visible because this is the
 	// recommended way to expose a public visor behind a single firewall rule.
 	skyenvIntVar(genConfigCmd.Flags(), &transportPort, "transport-port", "${TRANSPORTPORT:-0}", "shared master transport port for all transport types (0 = per-type ports)")
-	skyenvIntVar(genConfigCmd.Flags(), &genMinHops, "min-hops", "${MINHOPS:-1}", "minimum route hops (1 = allow direct 1-hop routes, >=2 = force multihop through intermediaries for sender privacy)")
+	skyenvIntVar(genConfigCmd.Flags(), &genMinHops, "min-hops", "${MINHOPS:-1}", "minimum hops per route (1 allows a direct route, 2 puts one visor in between, 0 turns routing off)")
 	skyenvIntVar(genConfigCmd.Flags(), &arTransportLimit, "ar-transport-limit", "${ARTRANSPORTLIMIT:-0}", "address-resolver registration: >=0 = register (default), <0 = never register (no inbound direct transports); only the sign matters")
 	skyenvBoolVar(genConfigCmd.Flags(), &noDirectTransports, "no-direct-transports", "${NODIRECTTRANSPORTS:-false}", "never create direct p2p transports; dmsg (relay) is still allowed")
 	skyenvBoolVar(genConfigCmd.Flags(), &noDmsgServerTransports, "no-dmsg-server-transports", "${NODMSGSERVERTRANSPORTS:-false}", "do not keep a transport to each dmsg server the visor holds a session with")
@@ -1128,6 +1128,15 @@ var oldConfCache *visorconfig.V1
 // genFlags is gen's flag set once it runs, for Changed checks outside the command.
 var genFlags *pflag.FlagSet
 
+// externalSkysocksArgs adds "serve" to the args of an older config, which has
+// "app skysocks". That is a group of commands now and starts nothing.
+func externalSkysocksArgs(args []string) []string {
+	if len(args) < 2 || args[0] != "app" || args[1] != skyenv.SkysocksName || (len(args) > 2 && args[2] == "serve") {
+		return args
+	}
+	return slices.Concat(args[:2], []string{"serve"}, args[2:])
+}
+
 // mergeExistingApps makes a regenerate non-destructive to the launcher apps.
 // Without it, `config gen -r` rebuilds the apps list from the current defaults,
 // which both adds newly-introduced apps AND silently drops any app the operator
@@ -1208,7 +1217,7 @@ func mergeExistingApps(log *logging.Logger) {
 		}
 		conf.Launcher.Apps[i].AutoStart = prev.AutoStart
 		if len(prev.Args) > 0 {
-			conf.Launcher.Apps[i].Args = prev.Args
+			conf.Launcher.Apps[i].Args = externalSkysocksArgs(prev.Args)
 			// A value set in skywire.conf wins over the kept args, or it could never
 			// reach a config that already has them.
 			if name == skyenv.SkycoinWebName && skycoinWebElectrum != "" {
@@ -1257,6 +1266,12 @@ func mergeExistingApps(log *logging.Logger) {
 	}
 }
 
+// genValueDeclared reports whether the flag is on the command line or its variable
+// in skywire.conf. A declared value wins over the old config.
+func genValueDeclared(flag, key string) bool {
+	return (genFlags != nil && genFlags.Changed(flag)) || scriptExecString("${"+key+"}") != ""
+}
+
 // declaredAutostarts returns the autostart of each app whose toggle is set on
 // the command line or in skywire.conf. A regen keeps the old autostart for the rest.
 func declaredAutostarts() map[string]bool {
@@ -1272,10 +1287,9 @@ func declaredAutostarts() map[string]bool {
 		{skyenv.SkycoinWebName, "skycoinweb", "SKYCOINWEB", skycoinWebEnable},
 		{skyenv.SkycoinDaemonName, "skycoind", "SKYCOIND", skycoinDaemonEnable},
 	}
-	fs := genFlags
 	out := make(map[string]bool, len(toggles))
 	for _, t := range toggles {
-		if (fs != nil && fs.Changed(t.flag)) || scriptExecString("${"+t.key+"}") != "" {
+		if genValueDeclared(t.flag, t.key) {
 			out[t.app] = t.on
 		}
 	}
@@ -1517,15 +1531,13 @@ func configureRouting() {
 	}
 
 	if oldConfCache != nil && oldConfCache.Routing != nil {
-		// Preserve the previous min_hops across regen UNLESS --min-hops (or
-		// MINHOPS in skywire.conf) was set to a non-default value this run, in
-		// which case the new value already in the literal above wins.
-		if oldConfCache.Routing.MinHops != 0 && minHopsValue() == 1 {
+		// Keep the old min_hops unless --min-hops or MINHOPS sets one. An old 0 is a
+		// former default that would turn routing off.
+		if oldConfCache.Routing.MinHops != 0 && !genValueDeclared("min-hops", "MINHOPS") {
 			conf.Routing.MinHops = oldConfCache.Routing.MinHops
 		}
-		// Preserve an opted-in cascade across regen (matches MinHops). To turn
-		// it back off, edit enable_cascade_route_setup in the JSON directly.
-		if oldConfCache.Routing.EnableCascadeRouteSetup {
+		// Keep an opted-in cascade unless --cascade or CASCADE says otherwise.
+		if oldConfCache.Routing.EnableCascadeRouteSetup && !genValueDeclared("cascade", "CASCADE") {
 			conf.Routing.EnableCascadeRouteSetup = true
 		}
 		// routing.router_settings / router_app_settings are the visor's
@@ -2373,7 +2385,7 @@ func configureApps(log *logging.Logger) {
 				Binary:        "skywire",
 				AutoStart:     proxyServerEnable,
 				Port:          routing.Port(skyenv.SkysocksPort),
-				Args:          []string{"app", "skysocks"},
+				Args:          []string{"app", "skysocks", "serve"},
 				RestartPolicy: string(appcommon.RestartOnFailure),
 			},
 			{
@@ -2777,6 +2789,11 @@ func configureResolvingProxies(log *logging.Logger) {
 			Enable: true,
 			Addr:   skyenv.SkymailBridgeAddr,
 			Mode:   "b",
+		}
+		// skywire.conf only has the switch, so a regen keeps the other settings.
+		if regenerate && oldConfCache != nil && oldConfCache.SkymailBridge != nil {
+			*conf.SkymailBridge = *oldConfCache.SkymailBridge
+			conf.SkymailBridge.Enable = true
 		}
 	}
 	configureExtraResolvers(log)

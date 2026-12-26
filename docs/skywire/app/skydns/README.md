@@ -17,7 +17,7 @@ skywire app skydns
 ## Flags
 
 ```
-      --ca string          directory with ca.crt and ca.key from "skywire cli resolver ca gen": terminate HTTPS to mesh names with it
+      --ca string          directory with ca.crt and ca.key from "skywire cli resolver ca gen": terminate HTTPS to mesh names with it, and serve DNS over HTTPS at https://198.19.0.53/dns-query
       --dns string         resolver for names that are not mesh names (empty means the phone's own DNS)
       --setup-tun string   set up the persistent tun for uid:gid as root, then exit
 ```

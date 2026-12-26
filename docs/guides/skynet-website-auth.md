@@ -25,8 +25,7 @@ client certificate to its backend: the visor did the one handshake and vouches
 for the PK.
 
 ```bash
-skywire cli serve 80 --inject-pk --preserve-host --proxy-addr 127.0.0.1:8080
-# (or the deprecated `skywire cli skynet port add 80 --inject-pk ...`)
+skywire cli serve add 80 --to 127.0.0.1:3000 --inject-pk
 ```
 
 Your backend then just reads a header — in any language:
@@ -88,7 +87,7 @@ it. The fix is a **dedicated loopback listener** that only the visor reaches:
 Then forward the **loopback** listener (not the public `:80`):
 
 ```bash
-skywire cli serve 80 --inject-pk --preserve-host --proxy-addr 127.0.0.1:8080
+skywire cli serve add 80 --to 127.0.0.1:8080 --inject-pk --preserve-host
 ```
 
 - `--preserve-host` passes the incoming `Host:` through so Caddy's vhost routing
@@ -110,7 +109,7 @@ A working end-to-end example (Caddyfile + a tiny PK-aware backend) lives in
 - **Plain HTTP between visor and backend.** The visor injects into cleartext
   HTTP; if the backend speaks end-to-end TLS the visor can't add a header
   without terminating TLS. Put the backend on plain-HTTP loopback.
-- **Whitelist still applies.** `inject_pk` is orthogonal to the per-port PK
-  whitelist: the whitelist gates *whether* a peer may connect at all; the header
-  tells your app *who* connected so it can decide what to show. Use either or
-  both.
+- **Whitelist still applies.** The whitelist of a port decides *whether* a peer
+  may connect at all. The header tells your app *who* connected, so it can
+  decide what to show. Use either or both. Taking a key off the whitelist
+  closes its open connections.

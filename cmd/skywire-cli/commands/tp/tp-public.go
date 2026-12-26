@@ -20,7 +20,7 @@ var publicCmd = &cobra.Command{
 	Long: `Get or set the visor's is_public config (advertise the visor's transports
 in service discovery). This is the CLI equivalent of the hypervisor UI's
 public toggle; both call the same SetIsPublic RPC, which writes and flushes
-the config. The new value takes effect on the next visor restart.
+the config. It takes effect at once.
 
 	skywire cli tp public        - show current setting
 	skywire cli tp public true   - make the visor public
@@ -53,6 +53,6 @@ the config. The new value takes effect on the next visor restart.
 		err = rpcClient.SetIsPublic(public)
 		internal.Catch(cmd.Flags(), err)
 		internal.PrintOutput(cmd.Flags(), map[string]bool{"is_public": public},
-			fmt.Sprintf("is_public set to %t (effective on next restart)\n", public))
+			fmt.Sprintf("is_public set to %t\n", public))
 	},
 }

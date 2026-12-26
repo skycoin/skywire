@@ -517,6 +517,9 @@ type autoconnectState struct {
 type publicVisorState struct {
 	updater *appdisc.PublicVisorUpdater
 	mu      sync.Mutex
+	// ready is set once the discovery and stcpr are up. applyMu orders the changes.
+	ready   atomic.Bool
+	applyMu sync.Mutex
 }
 
 // dtmState manages the DMSG tracker manager lifecycle.

@@ -8,6 +8,9 @@ Create a raw transaction that can be broadcast to the network later.
 
     The [to address] and [amount] arguments can be replaced with the --many/-m or the --csv option.
 
+    A send that needs more outputs than fit in one transaction is split into several,
+    printed one per line. They spend different outputs and can be broadcast together.
+
     Use caution when using the "-p" command. If you have command history enabled
     your wallet encryption password can be recovered from the history log. If you
     do not include the "-p" option you will be prompted to enter your password
@@ -23,7 +26,7 @@ skywire skycoin cli createRawTransaction [wallet] [to address] [amount] [flags]
 
 ```
   -c, --change-address string   Specify the change address.
-                                Defaults to one of the spending addresses (deterministic wallets) or to a new change address (bip44 wallets).
+                                Defaults to a new address added to the wallet: the next unused change address for bip44 wallets, which needs the node, and an input address for collection wallets.
       --csv string              CSV file containing addresses and amounts to send
   -a, --from-address string     From address in wallet
   -j, --json                    Returns the results in JSON format.

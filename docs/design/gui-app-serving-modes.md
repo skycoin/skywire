@@ -1,5 +1,8 @@
 # GUI visor-app serving modes (skychat, skycoin-web)
 
+Status: built, except the injectable listener under "Endgame" for apps that run
+as separate processes. The wallet UI is served by the hypervisor.
+
 How a visor's GUI apps (skychat, skycoin-web/wallet) are **served to the
 operator** and **connect to their backends**, across the wasm visor and the
 host-native visor. Written because the config space *looks* like a large

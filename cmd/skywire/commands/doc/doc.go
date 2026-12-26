@@ -372,6 +372,32 @@ func truncateLines(s string, n int) string {
 // The docs are a reference, not a CLI session, and must show
 // everything; this helper flips the Hidden bit while we render, then
 // restores it so the rest of the command still behaves correctly.
+var flagUsageColumn = regexp.MustCompile(`^ +-.*? {3,}`)
+
+// flagUsagesPlainBool takes the "[=true|false]" that pflag adds to each switch
+// out of the usages, and keeps the descriptions in one column.
+func flagUsagesPlainBool(usages string) string {
+	const suffix = "[=true|false]"
+	lines := strings.Split(usages, "\n")
+	column := len(flagUsageColumn.FindString(lines[0]))
+	spare := column
+	for i, line := range lines {
+		lines[i] = strings.Replace(line, suffix, strings.Repeat(" ", len(suffix)), 1)
+		if len(line) >= column {
+			spare = min(spare, column-len(strings.TrimRight(lines[i][:column], " "))-3)
+		}
+	}
+	if spare <= 0 {
+		return strings.Join(lines, "\n")
+	}
+	for i, line := range lines {
+		if len(line) >= column {
+			lines[i] = line[:column-spare] + line[column:]
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
 func flagUsagesIncludingHidden(fs *pflag.FlagSet) string {
 	if fs == nil {
 		return ""
@@ -383,7 +409,7 @@ func flagUsagesIncludingHidden(fs *pflag.FlagSet) string {
 			f.Hidden = false
 		}
 	})
-	out := fs.FlagUsages()
+	out := flagUsagesPlainBool(fs.FlagUsages())
 	for _, f := range hidden {
 		f.Hidden = true
 	}

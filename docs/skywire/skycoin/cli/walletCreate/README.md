@@ -31,7 +31,7 @@ skywire skycoin cli walletCreate [label] [flags]
       --scan uint                Number of addresses to scan ahead for balances. (default 1)
   -s, --seed string              Your seed
       --seed-passphrase string   Seed passphrase (bip44 wallets only)
-  -t, --type string              Wallet type. Types are "collection", "deterministic", "bip44" or "xpub" (default "deterministic")
+  -t, --type string              Wallet type. Types are "collection", "deterministic", "bip44", "xpub" or "pq" (default "deterministic")
   -w, --wordcount uint           Number of seed words to use for mnemonic. Must be 12, 15, 18, 21 or 24 (default 12)
       --xpub string              xpub key for "xpub" type wallets
 ```

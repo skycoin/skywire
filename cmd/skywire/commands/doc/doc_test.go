@@ -125,6 +125,16 @@ func TestFlagUsagesIncludingHidden(t *testing.T) {
 	require.True(t, fs.Lookup("secret").Hidden)
 }
 
+func TestFlagUsagesPlainBool(t *testing.T) {
+	fs := pflag.NewFlagSet("x", pflag.ContinueOnError)
+	fs.Bool("local", false, "only the local build")
+	fs.StringP("out", "o", "", "first line\nsecond line")
+	require.Equal(t, ""+
+		"      --local        only the local build\n"+
+		"  -o, --out string   first line\n"+
+		"                     second line\n", flagUsagesIncludingHidden(fs))
+}
+
 // ---- visibleChildren -------------------------------------------------------
 
 func TestVisibleChildren(t *testing.T) {

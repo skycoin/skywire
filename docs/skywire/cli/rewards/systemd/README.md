@@ -14,10 +14,12 @@ skywire cli rewards systemd
 ## Flags
 
 ```
-  -o, --out string      path to output systemd services (default "/etc/systemd/system")
-  -p, --path string     reward system data dir path (default "<working-dir>")
-  -s, --skyenv string   env config file path (default "fr.conf")
-  -u, --user string     user to set - should have write permission on path (default "<user>")
+      --env-file string   with --serve, optional EnvironmentFile (TG_BOT_TOKEN, TG_CHAT_ID for the bot) (default "/etc/rewardbot.env")
+  -o, --out string        path to output systemd services (default "/etc/systemd/system")
+  -p, --path string       reward system data dir path (default: the current directory)
+      --serve             write one skywire-reward-serve.service running 'rewards serve' instead of the timer, oneshot and ui units
+  -s, --skyenv string     env config file path (default "fr.conf")
+  -u, --user string       user to set - should have write permission on path (default "<user>")
 ```
 
 ## Global Flags

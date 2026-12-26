@@ -2,7 +2,8 @@
 
 ## Status
 
-Draft. Extends the existing `skywire cli visor doctor` (currently a rollup
+Not built. `skywire cli visor doctor` still has only the rollup, and none of the
+probes below. The proposal extends the existing `skywire cli visor doctor` (currently a rollup
 of Summary RPC + skychat /status). This RFC proposes a second mode that
 actively probes transport-type reachability, AR registration freshness,
 stale-TPD detection, dmsg-server reachability, RSN reachability, and

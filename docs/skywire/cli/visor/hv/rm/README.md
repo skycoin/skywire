@@ -2,16 +2,13 @@
 
 [← skywire cli visor hv](../README.md)
 
-Tear down a hypervisor connection at runtime AND remove its PK
-from the config's hypervisors list, so it stays removed across a
-restart. Works for both runtime-added (hv add) and config-loaded
-hypervisors. (On a non-file-backed config — wasm tab / STDIN — the
-disconnect happens but nothing is written.)
+Disconnect from a hypervisor and remove its key from the config, whether
+it was added with 'hv add' or was in the config already.
 
-The removal does NOT survive a config regen. If the PK is listed in
-HYPERVISORPKS in /etc/skywire.conf, the next 'skywire autoconfig' run
-— which a package install or update performs — writes it back. Remove
-it from HYPERVISORPKS to make the removal durable.
+The visor saves the change to its config, so it survives a restart.
+When that config was made from skywire.conf, the visor saves it there
+too, so a later 'skywire autoconfig' run keeps it.
+In the browser and with a config from stdin there is no file to save to.
 
 Pass --all to disconnect every hypervisor and clear the configured
 list in one call. Without --all, exactly one <public-key> argument

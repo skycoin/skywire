@@ -89,7 +89,7 @@ func init() {
 	RootCmd.Flags().StringVarP(&addr, "addr", "a", ":9082", "address to bind to\n\r")
 	RootCmd.Flags().StringVar(&pprofAddr, "pprof", "", "address to bind pprof debug server (e.g. localhost:6060)")
 	RootCmd.Flags().StringVar(&tag, "tag", "config_bootstrapper", "logging tag\n\r")
-	RootCmd.Flags().StringVarP(&stunPath, "config", "c", "./config.json", "stun server list file location\n\r")
+	RootCmd.Flags().StringVarP(&stunPath, "config", "c", "./config.json", "config file of this service\n\r")
 	RootCmd.Flags().StringVarP(&domain, "domain", "d", "skywire.skycoin.com", "the domain of the endpoints\n\r")
 	RootCmd.Flags().StringVarP(&dmsgDisc, "dmsg-disc", "D", "", "plain-HTTP url of dmsg-discovery (deprecated; leave empty for dmsg-only)\n\r")
 	RootCmd.Flags().StringVar(&dmsgDiscDmsg, "dmsg-disc-dmsg", dmsg.DiscAddr(), "dmsg-PK url of dmsg-discovery (default: embedded prod)\n\r")

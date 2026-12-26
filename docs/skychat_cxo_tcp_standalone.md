@@ -1,6 +1,10 @@
 # CXO-backed standalone skychat over native TCP — design
 
-Status: design / Phase 1 in progress. Owner: Alpha (operator-host agent).
+Status: built, kept as the design record. Use
+[skychat/standalone-skychat.md](skychat/standalone-skychat.md) for the commands
+that exist today. Paths and ports below are those of the design: the group code
+is in `pkg/skychat/group` now and the CXO listener is `--cxo-listen`, by
+convention `:8802`.
 
 ## Goal
 

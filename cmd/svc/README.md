@@ -1,22 +1,23 @@
 # skywire svc
 
-The `skywire svc` umbrella exposes the deployment-service binaries
-(address-resolver, route-finder, service-discovery, transport-discovery,
-setup-node, etc.) under one cobra tree.
+`skywire svc` runs the services of a Skywire deployment. A visor does not need
+them, because it uses the services of the network it is configured for. To run
+your own network, start with the
+[custom deployment guide](../../docs/guides/custom-deployment.md).
 
-Command-line documentation lives at
-[/docs/skywire/svc/README.md](../../docs/skywire/svc/README.md) and is
-generated from the live cobra tree — run `skywire doc` from the repo
-root to regenerate.
+| Command | Service |
+|---|---|
+| `ar` | [address resolver](address-resolver/README.md) |
+| `confbs` | [config bootstrapper](config-bootstrapper/README.md) |
+| `ip` | [GeoIP lookup](geoip/README.md) |
+| `rf` | [route finder](route-finder/README.md) |
+| `sd` | service discovery |
+| `sn` | route setup node |
+| `stun` | STUN server |
+| `tpd` | [transport discovery](transport-discovery/README.md) |
+| `tps` | transport setup node |
+| `se` | [environment generator for tests](sw-env/README.md) |
 
-Per-service deep documentation (HTTP endpoints, deployment notes, etc.)
-remains under each service's own directory:
-
-- [address-resolver/](address-resolver/README.md)
-- [config-bootstrapper/](config-bootstrapper/README.md)
-- [geoip/](geoip/README.md)
-- [route-finder/](route-finder/README.md)
-- [service-discovery/](service-discovery/README.md)
-- [setup-node/](setup-node/README.md)
-- [stun-server/](stun-server/README.md)
-- [transport-discovery/](transport-discovery/README.md)
+The [command reference](../../docs/skywire/svc/README.md) has the flags of
+each command, and lists `conf` and `run` too. It is generated with
+`skywire doc`.

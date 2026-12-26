@@ -85,7 +85,7 @@ var (
 	standalone bool
 
 	// Optional HTTP password gate. When --password-file points at a
-	// file containing a bcrypt hash, every HTTP endpoint requires
+	// file with a password hash, every HTTP endpoint requires
 	// matching basic auth (or the hypervisor's internal-proxy
 	// bypass token, see auth.go). Empty file or missing flag →
 	// no auth, current behavior.
@@ -747,7 +747,7 @@ func init() {
 	RootCmd.Flags().BoolVar(&useSkynet, "skynet", true, "listen on skynet network")
 	RootCmd.Flags().BoolVar(&useDmsg, "dmsg", true, "listen on dmsg network")
 	RootCmd.Flags().BoolVar(&osNotify, "os-notify", true, "post host-OS desktop notifications for inbound messages when no browser UI is showing them (no-ops on a headless host)")
-	RootCmd.Flags().StringVar(&passwordFile, "password-file", "", "path to a file containing a bcrypt hash; when set, gates HTTP endpoints with basic auth")
+	RootCmd.Flags().StringVar(&passwordFile, "password-file", "", "file with a line <hex salt>:<hex SHA-256 of password and salt>; when set, the HTTP endpoints need that password (basic auth)")
 	RootCmd.Flags().StringVar(&internalToken, "internal-token", "", "shared secret used by the hypervisor's reverse proxy to bypass the password gate; managed automatically by the visor")
 
 	// Persistence flags (Phase 1). All default off; when --persist is set,
@@ -823,7 +823,7 @@ func RunSkychat(ctx context.Context, args []string) error {
 		fs.BoolVar(&useSkynet, "skynet", true, "listen on skynet")
 		fs.BoolVar(&useDmsg, "dmsg", true, "listen on dmsg")
 		fs.BoolVar(&osNotify, "os-notify", true, "host-OS desktop notifications when no UI is attached")
-		fs.StringVar(&passwordFile, "password-file", "", "path to bcrypt hash for HTTP basic auth")
+		fs.StringVar(&passwordFile, "password-file", "", "password hash file for HTTP basic auth")
 		fs.StringVar(&internalToken, "internal-token", "", "hypervisor proxy bypass token")
 		fs.BoolVar(&persistEnabled, "persist", false, "persist chat history to BoltDB")
 		fs.StringVar(&persistDBPath, "persist-db", "", "path to BoltDB file")

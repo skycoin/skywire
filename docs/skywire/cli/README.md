@@ -16,6 +16,8 @@ skywire cli
 
 ## Subcommands
 
+- [async](async/README.md) — Store and forward for offline keys (dmsg-async)
+- [cat](cat/README.md) — Splice stdio with a remote peer over skynet or dmsg
 - [config](config/README.md) — Generate or update a skywire config
 - [contacts](contacts/README.md) — The visor's address book
 - [dmsg](dmsg/README.md) — Dmsg utilities
@@ -30,11 +32,14 @@ skywire cli
 - [proxy](proxy/README.md) — Skysocks client
 - [pty](pty/README.md) — Remote shell & filesystem over the skywire pty subsystem (key-addressed, noise-XK)
 - [pv](pv/README.md) — Public Visors
+- [release](release/README.md) — Sign and verify release checksum files
 - [resolver](resolver/README.md) — Embedded .dmsg / .skynet resolving SOCKS5 proxies
 - [reward](reward/README.md) — set or read this visor's skycoin reward address
 - [rewards](rewards/README.md) — reward-system operator toolchain (calculate & distribute rewards)
 - [rg](rg/README.md) — Route group management
 - [route](route/README.md) — View and set this visor's local routing rules
+- [rsync](rsync/README.md) — Copy only what changed, to or from a visor or any rsync
+- [scp](scp/README.md) — Copy files and folders between this host and a remote visor
 - [sd](sd/README.md) — Service discovery network statistics
 - [serve](serve/README.md) — Expose localhost ports over .skynet / .dmsg
 - [skychat](skychat/README.md) — Skychat messaging

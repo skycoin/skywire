@@ -49,6 +49,11 @@ errors out):
     JSON's native string encoding handles multi-line bodies; this
     mode is also one-line-per-event.
 
+A mention in a body is @ and a member's whole key. The text modes print
+it as @NAME when the contact book or the member's skychat profile names
+it. --json keeps the body as sent and adds "mentions" (pk and name) and
+"mentions_you" when the message mentions this visor.
+
 ## Usage
 
 ```

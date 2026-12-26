@@ -1,7 +1,17 @@
-# HTTP server over skynet via `skyfwd`
+# HTTP server over skynet
 
-This server runs on the local port `9080` which is registered via `skyfwd` so that it can be accessed via other visors.
+This server listens on local port 9080 and registers the port with the visor,
+so other visors can open it.
 
-To run the server start the `skywire-visor` first and then run `go run ./example/http-server/server.go`
+Start a visor first, then run the server on the same machine:
 
-After this you will be able to connect to this server from another visor over skynet via the subcommand `skyfwd connect`
+```sh
+go run ./example/http-server/server.go
+```
+
+On another visor:
+
+```sh
+skywire cli skynet start --pk <server-pk> --remote 9080 --local 9080
+curl http://localhost:9080
+```

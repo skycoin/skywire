@@ -6,7 +6,7 @@
 #                  can reach it; the PK injected there is authentic.
 #
 # Forward the loopback listener over skynet (NOT :80):
-#   skywire cli serve 80 --inject-pk --preserve-host --proxy-addr 127.0.0.1:8080
+#   skywire cli serve add 80 --to 127.0.0.1:8080 --inject-pk --preserve-host
 #
 # See docs/guides/skynet-website-auth.md for the trust model.
 

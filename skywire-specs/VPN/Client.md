@@ -1,5 +1,10 @@
 # VPN Client
 
-Client is mostly the same as a [server](./Server.md). What really differs server from the client is overall routing. Only outbound traffic should be going through the interface. Not sure if the inbound traffic matters. So, client reads all the outbound from the adapter and passes it to the remote VPN server through the open connection.
+| Status   | Implemented |
+|----------|------|
+| Revision | 2026-12-26, skywire 39326defb |
+| Code     | `pkg/vpn/client.go`, `pkg/vpn/env.go`, `cmd/apps/vpn-client` |
 
-Since internal Skywire traffic actually provides the tunnel functionality, we pass all the outbound traffic through the interface except for packets targeting Skywire services. To exclude, we pass IPs of our services to the client on startup via ENVs. During its work we add or remove such direct IPs via network hooks between visor and app. 
+The client sends the traffic of its machine to a [VPN server](./Server.md) over a Skywire connection. It creates a TUN interface, routes outgoing traffic into it, and passes the packets it reads from it to the server.
+
+Traffic to the Skywire services must stay outside the tunnel, because it carries the tunnel. The visor passes those addresses to the client in environment variables at startup (`pkg/vpn/env.go`): the dmsg servers, the dmsg discovery, the transport discovery, the address resolver, the route finder, the STCP table and the remote addresses of the transports. The client adds a direct route for each. The routes are described in [Specs](./Specs.md).

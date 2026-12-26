@@ -48,8 +48,8 @@ double-encrypted carriers with `transport_preference` (below).
 
 ## The levers
 
-All of these live in the visor config. Set one with its skywire.conf variable
-and `skywire autoconfig`, or with `skywire cli config set <path>=<value>` on a
+All of these live in the visor config. Set one with `sudo skywire autoconfig` and
+its flag, or edit `/etc/skywire.conf` and run `sudo skywire autoconfig`, or with `skywire cli config set <path>=<value>` on a
 running visor, which also saves it to skywire.conf where it has a variable. Do
 not edit the generated json by hand: the next autoconfig rebuilds it.
 
@@ -58,7 +58,7 @@ not edit the generated json by hand: the next autoconfig rebuilds it.
 - **`--public`** registers the visor in the public-visor service discovery so
   others autoconnect *to* it. A public visor advertises reachability.
 - **`public_autoconnect`** (default `true`) runs the periodic loop that builds
-  transports to public visors — the mesh backbone. Disabling it (`config gen
+  transports to public visors — the mesh backbone. Disabling it (`autoconfig
   --disable-public-autoconn`) makes the visor connect only to peers *you* set up.
 - **`ar_transport_limit`** controls the **address-resolver (AR) entry** — the
   record that lets an arbitrary visor resolve your PK to an address and dial you:
@@ -106,9 +106,12 @@ built-in deployment settings and fetches nothing. In the json this is
 
 ### How routes are built — `min_hops`, multiplexing, rotation
 
-- **`min_hops`** (visor-wide): `0` disables routing; `1` allows a direct 1-hop
-  route when a transport exists; `≥ 2` **forces every route through at least N
-  intermediate visors**, so no single hop sees both ends.
+- **`min_hops`** (visor-wide): `0` turns routing off. Apps then connect only
+  over a direct transport, or over dmsg where they can use it, so it is not a
+  privacy setting. `1` allows a direct 1-hop
+  route when a transport exists. `2` or more **forces every route through at
+  least N-1 visors in between**, so with `2` no route is direct and with `3` no
+  visor in between touches both ends.
 - **Multiplexed routes** (`--tunnels N` on `proxy start`, `--routes N` on `skynet start`): split a flow across
   N disjoint routes. No single route carries the whole conversation, which is
   both a **throughput** win and a **metadata** win. This is the single best
@@ -122,22 +125,24 @@ built-in deployment settings and fetches nothing. In the json this is
   for a bulk download. Supported per-dial; not applied automatically (see
   [notes](#a-note-on-asymmetric-routing)).
 
-### Which carriers to prefer — `transport_preference`
+### Which carriers to prefer: `transport_preference`
 
 Order the transport types the route-finder and dialer prefer, e.g. to favor
-double-encrypted `squicr`/`swtr`, or to avoid a family your network blocks.
+double-encrypted `squicr`/`swtr`, or to avoid a family your network blocks. The
+default is `stcpr`, `squicr`, `sudph`, `stcp`, `swtr`, `swsr`, `webrtc`, `dmsg`.
 
 ## Recipes
 
 ### Maximum performance (default)
 
-Nothing to do. Public autoconnect on, `min_hops` 1 (direct where possible),
-single routes, all carrier families available. For heavy flows, add
-multiplexing per app:
+Nothing to do. Public autoconnect is on, `min_hops` is 1 (direct where
+possible), all carrier families are available, and the proxy client opens 2
+tunnels. For heavy flows, use more:
 
 ```
 skywire cli proxy start --pk <server-pk> --tunnels 4   # 4 independent tunnels
-skywire cli vpn start   --pk <server-pk>              # then: proxy mux auto balanced
+skywire cli vpn start   --pk <server-pk>
+skywire cli proxy mux auto balanced -n vpn-client      # more routes for the VPN
 ```
 
 Multiplexing gives you more throughput *and* better metadata privacy at once —
@@ -152,8 +157,9 @@ rotating routes for sensitive apps:
 skywire cli proxy start --pk <exit-pk> --tunnels 4 --min-hops 2
 ```
 
-Add a routing policy with rotation for periodic leg turnover (see the
-[routing-policy RFC](../routing_policy_rfc.md)).
+Add a routing policy with rotation for periodic leg turnover, for example
+`--routing-policy preset:rotating-bw`. [multipath.md](multipath.md#routing-policies)
+shows how to choose one.
 
 ### Maximum privacy
 
@@ -181,7 +187,7 @@ Combine the levers:
 !!! danger "This is deliberately off the beaten path"
     A max-privacy visor is not public, not rewards-eligible, and slower. It only
     works if the trusted peers you pin are actually up and reachable. Verify your
-    connectivity (`skywire cli tp ls`, `skywire cli route ls`) after locking it
+    connectivity (`skywire cli tp`, `skywire cli route`) after locking it
     down.
 
 ### Hosting a hidden service
@@ -247,7 +253,7 @@ visor's skysocks-client* — so the dmsg server sees the skysocks exit's IP, not
 the client's. The exit can also be rotated intermittently. This is the logical
 end state of the recipe above and is an active area of work.
 
-With a deep (4–5 hops), multiplexed, rotating route over transports that many
+With a deep (4 to 5 hops), multiplexed, rotating route over transports that many
 users share, correlating traffic back to the origin is very hard for anyone who
 sees only part of the network. The route setup node builds the route, so the
 visors in the middle do not learn who asked for it. That makes the setup node a
@@ -270,9 +276,9 @@ for now it is a manual/policy tuning lever.
 Most levers here are established and shipping:
 
 - ✅ `public_autoconnect` / `--public`, `ar_transport_limit`, `min_hops`,
-  `persistent_transports`, `transport_preference`, per-app `--mux`/`--routes`/
-  `--min-hops`, `no_direct_transports` / `transport_create_deny`, routing policy
-  with rotation.
+  `persistent_transports`, `transport_preference`, `proxy start --tunnels` and
+  `skynet start --routes`, `--min-hops`, `no_direct_transports` /
+  `transport_create_deny`, routing policy with rotation.
 - 🧪 **Hiding the address** (`DMSGSERVERS` with the settings above) has been tested with a
   public dmsg server, not with an unlisted one. **dmsg-client-over-skysocks**
   egress is partially implemented. Treat both as advanced and verify
@@ -284,7 +290,7 @@ Most levers here are established and shipping:
     `NODIRECTTRANSPORTS` and `DMSGSERVERS`. `transport_preference` and `persistent_transports` are
     set on a running visor (`cli config set routing.transport_preference=...` and
     `persistent_transports=...`, or the dashboard) and kept when the config is regenerated.
-    `transport_create_deny` has no variable yet. `cli config set
+    `transport_create_deny` has no variable. `cli config set
     transport.transport_create_deny=...` sets it, but the next regenerate drops it.
 
 ## See also

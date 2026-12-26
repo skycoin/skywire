@@ -1,19 +1,22 @@
 # Skywire for Android: user guide
 
 The Skywire app runs a full Skywire node (a visor) on your phone, together
-with the apps that use it: SkyVPN, SkyDNS, SkyChat, SkySOCKS, SkyDEX and a
-multi-coin wallet. This guide walks through each screen. For building the app
+with the apps that use it: SkyVPN, SkyDNS, SkyChat, SkyMail, SkySOCKS, SkyDEX
+and a multi-coin wallet. This guide walks through
+the main screens. For building the app
 yourself, see [android/README.md](https://github.com/skycoin/skywire/blob/develop/android/README.md).
 
 The screenshots are from the Android 16 emulator.
 
 ## Install
 
-Download `skywire-<version>-android.apk` from the
-[latest release](https://github.com/skycoin/skywire/releases/latest) and open
-it on the phone. Android asks once to allow installs from the browser or file
-manager you opened it with. The release also has a `.sha256` file to check the
-download against.
+Download `skywire-<version>-arm64-v8a.apk` from the newest "Skywire Mobile"
+release on the [releases page](https://github.com/skycoin/skywire/releases) and
+open it on the phone. The app's releases have tags that start with `mobile-v`.
+The release marked "Latest" is the desktop one. For a 32-bit ARM device such as
+some TV boxes, take the `armeabi-v7a` file instead. Android asks once to allow
+installs from the browser or file manager you opened it with. The release also
+has a `.sha256` file to check the download against.
 
 ## Connect
 
@@ -187,9 +190,10 @@ Both open from the Apps hub.
 key from another device; **New identity** makes a fresh one. Both end the
 current identity.
 
-**Export config** saves the whole visor configuration as a file. It is the
-only way to move this identity to another phone or bring it back, so keep it
-somewhere safe: it holds the secret key.
+**Export config** saves the whole visor configuration as a file. Use it to move
+this identity to another phone or bring it back. Keep it somewhere safe: it
+holds the secret key. **Back up with groups** saves the same plus the groups and
+channels you created or joined, and **Restore a backup** brings them back.
 
 **Encrypt the config at rest** seals that file while Skywire is disconnected,
 under a key the phone does not hand out.

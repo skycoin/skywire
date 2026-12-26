@@ -29,7 +29,7 @@ for an operator, but not for someone who just opens a hosted page.
 
 ### 2. The in-app iframe browser — zero configuration
 
-The visor's built-in browser (the WinBox "browser" window) is for users who have
+The built-in browser (the **browser** window of the desk) is for users who have
 **not** configured a proxy — most importantly, a visitor who just opens a hosted
 wasm visor like `theskywirenetwork.net`. That browser cannot point an iframe at
 `http://<pk>.dmsg`, because the visitor's browser has no way to resolve `.dmsg`.
@@ -74,11 +74,11 @@ visor. `B` never touches the key.
 The target network is explicit in the address you type, and the visor fetches
 accordingly:
 
-| You type | Network | How it's fetched |
+| You type | Network | How it is fetched |
 |---|---|---|
-| `<pk>.dmsg`, `home.dmsg`, `<vhost>.<pk>.dmsg` | dmsg | `fetchDmsg` (resolving proxy) |
-| `<pk>.skynet` | skynet | `fetchDmsg` (skynet route) |
-| `https://skycoin.com` | clearnet | `fetchClearnet` via skysocks-lite (anonymous exit) |
+| `<pk>.dmsg`, `home.dmsg`, `<vhost>.<pk>.dmsg` | dmsg | over dmsg |
+| `<pk>.skynet` | skynet | over a skynet route |
+| `https://skycoin.com` | clearnet | through a skysocks exit |
 
 A public key may be given in the 66-char **hex** or the 53-char **base32** form;
 both resolve to the same site.
@@ -135,7 +135,7 @@ id = base32( sha256(canonical-target) )[:20]      # 20 chars, 80 bits
 B  = https://<id>.<browse-domain>
 ```
 
-- The visor keeps `id → target` (`globalThis.__meshOrigins`), populated when the
+- The visor keeps `id → target` (`pkg/wasmhv/deskhost/browseorigin.go`), filled in when the
   browser navigates. `B`'s bootstrap sends its `id` at handshake; `V`'s responder
   looks up the target and **binds it to the port** — an untrusted `B` cannot ask
   for a different site's content.
@@ -207,6 +207,7 @@ own empty partition rather than the one the visor filled. What it can do is
 serve its own content from a subdomain of your browse domain, which makes the
 domain's reputation everyone's to spend. Open a browse domain you are willing
 to share; list origins on one you are not.
+
 The `*.<browse-domain>` wildcard needs a wildcard TLS cert, which requires the
 **DNS-01** ACME challenge (HTTP-01 cannot issue wildcards). With Caddy and the
 `caddy-dns/cloudflare` provider that is a few lines; one wildcard covers every
@@ -220,5 +221,7 @@ visitor's own in-tab visor.
 
 - `pkg/wasmhv/browseui/RFC-real-origin-browser.md` — the design RFC.
 - `pkg/visor/meshproxy.go` — the native reverse-proxy origin.
-- `pkg/wasmhv/browse-{bootstrap.html,sw.js,responder.js}` — the hosted bridge.
+- `pkg/wasmhv/browse-bootstrap.html` and `pkg/wasmhv/browse-transport.js` — the
+  hosted bridge. The service worker and the responder come from
+  `github.com/0magnet/realorigin`.
 - `docs/deploy/standalone-wasm-visor/` — deploy recipe.

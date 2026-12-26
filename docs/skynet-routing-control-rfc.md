@@ -1,6 +1,6 @@
 # RFC: Skynet routing control & multihop route reuse
 
-Status: draft · Author: operator + Claude · Relates to: skysocks-client-lite, the
+Status: partly built. The held route pool of phase 1 is `pkg/skyroute`. The shared policy type and the control panel (phases 2 and 3) are not built as described. Relates to: skysocks-client-lite, the
 resolving SOCKS5 proxy, skychat, and the wasm-visor iframe browser.
 
 ## 1. Problem

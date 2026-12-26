@@ -7,7 +7,8 @@ appended verbatim — e.g. `cli log stats <pk> uptime/breakdown`
 fetches /stats/uptime/breakdown. Response (JSON or 503 when the
 visor hasn't wired its stats reader) prints to stdout.
 
-Gated by the remote visor's survey_whitelist.
+Allowed for the remote visor's own key, its hypervisors and the keys on
+its pty whitelist.
 
 ## Usage
 

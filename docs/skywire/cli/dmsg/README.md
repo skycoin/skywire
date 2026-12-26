@@ -19,8 +19,8 @@ These commands fall into three families:
   ride a local visor's sessions while keeping that identity)
     attach        inspect the local visor's dmsg relay acceptor
     curl          fetch data over dmsg (HTTP-over-dmsg)
-    cat           splice stdio with a peer over dmsg or skynet
-    scp           copy a file to/from a remote visor's dmsgscp host
+    cat           older name of 'skywire cli cat'
+    scp           older name of 'skywire cli scp'
     iperf         bulk throughput / RTT measurement over a stream
     chat          interactive 1:1 chat over dmsg
     probe         test a remote port's reachability
@@ -39,7 +39,7 @@ skywire cli dmsg
 ## Subcommands
 
 - [attach](attach/README.md) — Inspect a local visor's dmsg relay acceptor
-- [cat](cat/README.md) — Splice stdio with a remote peer over dmsg or skynet
+- [cat](cat/README.md) — Splice stdio with a peer (same as `cli cat`)
 - [chat](chat/README.md) — Interactive chat over dmsg (standalone, no visor required)
 - [connect-all](connect-all/README.md) — Open a dmsg session to every known server
 - [converge](converge/README.md) — Converge each dmsg-server session onto its most-preferred carrier
@@ -48,7 +48,7 @@ skywire cli dmsg
 - [iperf](iperf/README.md) — Bulk throughput measurement over a dmsg stream
 - [port-hits](port-hits/README.md) — Inbound dmsg requests to ports with no listener (would-be connectors)
 - [probe](probe/README.md) — Probe a remote port's reachability over dmsg, skynet, or a direct TCP connection
-- [scp](scp/README.md) — Copy a file between this host and a remote visor over dmsg
+- [scp](scp/README.md) — Copy files to or from a visor (same as `cli scp`)
 - [sessions](sessions/README.md) — List dmsg servers each visor dmsg client is connected to
 - [set-sessions](set-sessions/README.md) — Write dmsg.sessions_count to config and connect-all immediately
 - [smb](smb/README.md) — Standalone SMTP→dmsg bridge — relays *.skynet envelopes via own dmsg client

@@ -15,6 +15,7 @@ import (
 	"github.com/skycoin/skywire/pkg/skywireconfig/autoconfigcmd"
 	"github.com/skycoin/skywire/pkg/skywireconfig/skyenvfile"
 	tptypes "github.com/skycoin/skywire/pkg/transport/types"
+	"github.com/skycoin/skywire/pkg/visor/visorapi"
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
 
@@ -102,6 +103,13 @@ var mirrorGetters = map[string]func(c *visorconfig.V1) (flag, value string, ok b
 			return "", "", false
 		}
 		return "minsess", strconv.Itoa(c.Dmsg.Primary().SessionsCount), true
+	},
+	"routing.policy_per_dial": func(c *visorconfig.V1) (string, string, bool) {
+		// An inline script has several lines, which a skywire.conf variable cannot hold.
+		if c.Routing == nil || strings.Contains(c.Routing.PolicyPerDial, "\n") {
+			return "", "", false
+		}
+		return "policy", c.Routing.PolicyPerDial, true
 	},
 	"resolvers": func(c *visorconfig.V1) (string, string, bool) {
 		if len(c.Resolvers) == 0 {
@@ -278,6 +286,30 @@ func (v *Visor) mirrorChanges() {
 		return cmp.Compare(a[0], b[0])
 	})
 	v.mirrorToSkyenv(flags)
+}
+
+// markSkyenvSaved notes for each change which skywire.conf variable holds it, or
+// that none does, so the caller knows what the next autoconfig run keeps.
+func (v *Visor) markSkyenvSaved(changes []visorapi.ConfigFieldChange) {
+	if v.skyenvManaged() == "" {
+		return
+	}
+	values := v.mirroredValues()
+	for i, c := range changes {
+		fv, ok := values[c.Path]
+		if !ok {
+			if at := strings.LastIndexAny(c.Path, ".["); at > 0 {
+				fv, ok = values[c.Path[:at]]
+			}
+		}
+		if !ok {
+			changes[i].SkyenvMissing = true
+			continue
+		}
+		if e, err := autoconfigcmd.EditFor(fv[0], fv[1]); err == nil {
+			changes[i].SkyenvKey = e.Key
+		}
+	}
 }
 
 // mirroredValues returns every mirrored flag and value. An absent block counts as zero, so

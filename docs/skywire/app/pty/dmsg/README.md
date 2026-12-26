@@ -2,7 +2,7 @@
 
 [← skywire app pty](../README.md)
 
-Run a standalone pty server (dmsg listener; +TCP via --tcp-listen)
+Run a standalone pty server (dmsg listener; +TCP via --tcplisten)
 
 ## Usage
 

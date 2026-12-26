@@ -133,7 +133,7 @@ func fetchSurveyEndpoint(ctx context.Context, hc *http.Client, pk cipher.PubKey,
 	}
 	defer resp.Body.Close() //nolint:errcheck
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("dmsg://%s%s returned status %d (401 = not in survey_whitelist; 404 = endpoint missing on this visor)", pk, path, resp.StatusCode)
+		return fmt.Errorf("dmsg://%s%s returned status %d (401 = this key is not allowed there; 404 = endpoint missing on this visor)", pk, path, resp.StatusCode)
 	}
 	if _, err := io.Copy(w, resp.Body); err != nil {
 		return fmt.Errorf("copy body: %w", err)

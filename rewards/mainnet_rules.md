@@ -99,7 +99,7 @@ To receive Skycoin rewards for running skywire, the following requirements must 
 
 The dmsghttp-config is the default — and currently the only supported — visor config. It is generated automatically via:
 ```
-skywire cli config gen -b --bestproto
+skywire cli config gen
 ```
 
 In order to bootstrap the visor's connection to the dmsg network (via TCP connection to an individual dmsg server), the dmsghttp-config.json is provided with the skywire binary release. All production deployment services are then reached by the visor over the dmsg network.
@@ -123,8 +123,7 @@ As a consequence: visors in regions where http requests are blocked (e.g. China)
 
 View the version of skywire you are running with:
 ```
-skywire cli -v
-skywire visor -v
+skywire cli version --local
 ```
 
 NOTE: the uptime tracker and other services consider the visor's config version - not the actual binary version.
@@ -211,9 +210,9 @@ The rewards system reads from the **transport-discovery integrated uptime tracke
 **Querying these endpoints directly over plain HTTP is discouraged and will be deprecated.** Use the `skywire cli ut` subcommands, which fetch over the deployment's DMSG path and cache the response locally:
 
 ```
-skywire-cli ut tpd     # transport-discovery (rewards source)
-skywire-cli ut mdisc   # dmsg-discovery
-skywire-cli ut sd      # service-discovery
+skywire cli ut tpd     # transport-discovery (rewards source)
+skywire cli ut mdisc   # dmsg-discovery
+skywire cli ut sd      # service-discovery
 ```
 
 Check uptime for a specific visor (any subcommand works the same way):
@@ -228,7 +227,7 @@ For your locally-running visor:
 skywire cli ut tpd -k $(skywire cli visor pk)
 ```
 
-The default response is v2 (`{ pk, on, version, daily: {YYYY-MM-DD: "pct"} }`). Pass `-T` / `--timeline` for v3, which adds a per-5-minute bitmap rendered as 24 hourly blocks.
+Pass `--v v2` for the short response (`{ pk, on, version, daily: {YYYY-MM-DD: "pct"} }`). The default is v3, which adds a per-5-minute bitmap. `skywire cli ut tpd graph` renders it as 24 hourly blocks.
 
 Additional useful flags (run `skywire cli ut tpd --help` for the full list):
 
@@ -358,17 +357,13 @@ or in the hypervisor UI.
 
 On a linux package install, setting it this way on a running visor also saves it as `REWARDSKYADDR` in `/etc/skywire.conf`, so a config regeneration on restart or update keeps it. There is no need to edit that file by hand.
 
-Edit `/etc/skywire.conf` yourself only when the visor is not running. Set the line to
+When the visor is not running, set it with
 
 ```
-REWARDSKYADDR='<account-xpub>'
+sudo skywire autoconfig --rewardaddr <account-xpub>
 ```
 
-for instance with `sudo nano /etc/skywire.conf`, then run `skywire-autoconfig`. If the file does not exist, create it first with
-
-```
-skywire cli config gen -pq | sudo tee /etc/skywire.conf
-```
+This writes `REWARDSKYADDR` to `/etc/skywire.conf`, creating the file if it does not exist, and starts the visor. You can also edit that line yourself and then run `sudo skywire autoconfig`.
 
 ### Connection To DMSG Network
 
@@ -474,7 +469,7 @@ The skycoin reward address may be set for each visor.
 
 The skycoin reward address is in a text file contained in the "local" folder (local_path in the skywire config file) i.e `local/reward.txt`.
 
-The skycoin reward address is also included with the [system hardware survey](https://github.com/skycoin/skywire/tree/develop/cmd/skywire/README.md#survey) and served via dmsghttp.
+The skycoin reward address is also included with the [system hardware survey](#survey) and served via dmsghttp.
 
 The system survey ('local/node-info.json') is fetched hourly by the reward system via
 ```

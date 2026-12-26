@@ -76,12 +76,6 @@ services:
       - REDIS_PASSWORD=${REDIS_PASSWORD}
     depends_on:
       - redis
-  # dmsg-server stanzas below run with `enable_dht: true` and
-  # `redis_addr: "redis:6379"` set in their config.json. With those, the
-  # process also runs a DHT full node on dmsg port 100 and rehydrates its
-  # store from Redis on every restart. REDIS_PASSWORD must be in the
-  # environment so the DHT backend can authenticate. See DOCKER_DEPLOYMENT.md "DMSG Server DHT" for
-  # rationale and the trade-offs of disabling DHT.
   dmsg-server-1:
     container_name: dmsg-server-1
     image: "skycoin/skywire:test"

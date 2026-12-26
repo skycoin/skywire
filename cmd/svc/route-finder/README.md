@@ -1,5 +1,14 @@
 # Route finder
 
+The route finder answers which way packets can go between two visors. It reads
+the transports from the store of the transport discovery.
+
+```bash
+skywire svc rf --redis redis://localhost:6379
+```
+
+It listens on `:9092`.
+
 ## Definitions of `hop` term
 In general graph theory, a **hop** refers to the traversal from one vertex to another via an edge. But here, we consider hop as visors between source and destination. For example, for A -> B -> C -> D -> E, number of hops from visor A to E is 3.
 
@@ -18,16 +27,16 @@ Gets the health info of the service. e.g.
 }
 ```
 
-### POST `/routes`<br>  
+### POST `/routes`
 Gets the available routes for a specific source and destination public key and the available reverse routes from destination to source.
 Optionally with custom min and max hop parameters.
 Body:
 ```
-    {
-    "edges": ["<src-pk>", "<dst-pk>"],
-        "opts": {
-            "min_hops": 0,
-            "max_hops": 0
-        }
+{
+    "Edges": [["<src-pk>", "<dst-pk>"]],
+    "Opts": {
+        "MinHops": 0,
+        "MaxHops": 0
     }
+}
 ```

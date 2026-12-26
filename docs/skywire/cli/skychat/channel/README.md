@@ -30,10 +30,10 @@ skywire cli skychat channel
 ## Flags
 
 ```
-      --dms[=true|false]       deliver direct messages too (default true)
+      --dms                    deliver direct messages too (default true)
       --groups strings         group ids to deliver (default every group this visor is an active member of)
       --ignore-prefix string   drop inbound messages starting with this (default "[claude bot]")
-      --prefix[=true|false]    start every reply with "[claude bot]"; turn off when the channel has a visor key of its own (default true)
+      --prefix                 start every reply with "[claude bot]"; turn off when the channel has a visor key of its own (default true)
       --rpc string             visor RPC address (with --via, the local visor that bridges to the remote one) (default "localhost:3435")
       --senders strings        only deliver messages from these public keys (default every sender)
       --state string           resume state file (default <user config dir>/skywire/skychat-channel/<local|pk>.json)
@@ -42,14 +42,14 @@ skywire cli skychat channel
 ## Global Flags
 
 ```
-      --addr string          skychat HTTP address (default "127.0.0.1:8001")
-  -h, --help[=true|false]    show help menu
-      --jq string            filter JSON output through a jq/gojq expression (implies --json)
-      --json[=true|false]    print output as JSON
-      --shape[=true|false]   print the output schema skeleton (zero values, all fields) instead of data
-      --timeout int          RPC timeout in seconds (0 = unlimited) (default 30)
-      --tui[=true|false]     browse commands and help interactively
-      --via auto://<pk>      remote visor target — auto://<pk> (skynet, then dmsg after 5s), `dmsg://<pk>`, `skynet://<pk>` or `hv://<pk>` (a visor attached to the local hypervisor)
+      --addr string       skychat HTTP address (default "127.0.0.1:8001")
+  -h, --help              show help menu
+      --jq string         filter JSON output through a jq/gojq expression (implies --json)
+      --json              print output as JSON
+      --shape             print the output schema skeleton (zero values, all fields) instead of data
+      --timeout int       RPC timeout in seconds (0 = unlimited) (default 30)
+      --tui               browse commands and help interactively
+      --via auto://<pk>   remote visor target — auto://<pk> (skynet, then dmsg after 5s), `dmsg://<pk>`, `skynet://<pk>` or `hv://<pk>` (a visor attached to the local hypervisor)
 ```
 
 ---

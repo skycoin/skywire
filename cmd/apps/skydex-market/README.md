@@ -1,62 +1,57 @@
-# SkyDEX - Market
+# SkyDEX market
 
-SkyDEX - Market application - Order processing and blockchain integration
+`skydex-market` runs a market where visors trade SKY and other Skycoin fiber
+coins for BTC, LTC and other coins. The market holds the coins of the seller in
+escrow until the payment of the buyer is confirmed. Traders connect over dmsg
+with [skydex-client](../skydex-client/README.md).
 
-## Features
+This directory only holds the wrapper that runs it as a Skywire app. The program
+is in the
+[skycoin](https://github.com/skycoin/skycoin/tree/develop/cmd/skydex-market)
+repository.
 
-- 🔐 **Escrow Management** - Secure token custody for SKY
-- 📊 **Order Processing** - Handle buy and sell orders
-- 🔗 **Blockchain Integration** - Connect to SKY, BTC, BCH, LTC, USDT blockchains
-- 🗄️ **SQLite Storage** - Lightweight database with automatic cleanup after 3 days
-- 🚫 **Ban System** - Track and ban violating users
-- 💰 **Commission Calculation** - 1 hour SCH fee calculation
+## Use
 
-## Architecture
-
-### Background Jobs
-
-1. **Escrow Checker** - Check payment confirmations (every 30 seconds)
-2. **Listing Checker** - Verify seller token transfers (every 30 seconds)
-3. **Expiry Handler** - Manage listing and order expirations (every 10 seconds)
-4. **Return Scheduler** - Return tokens after 1 hour of cancellation/failure (every 1 minute)
-5. **Cleanup Job** - Delete completed transaction data after 3 days (every 1 hour)
-6. **Ban Manager** - Manage user bans and violations (every 1 minute)
-
-### API
-
-Communication with clients via dmsg using JSON-based protocol
-
-### Database
-
-SQLite database with 7 tables:
-- `users` - User wallet addresses
-- `pending_listings` - Pending seller token transfers
-- `products` - Active sell orders
-- `orders` - Active buy orders
-- `freeze_violations` - Track freeze violations
-- `bans` - Banned users
-- `market_config` - Market configuration
-
-## TODO
-
-- [ ] Implement main.go with visor integration
-- [ ] Connect to dmsg for client communication
-- [ ] Implement SQLite database schema and migrations
-- [ ] Build background jobs system
-- [ ] Blockchain integration (SKY, BTC, BCH, LTC, USDT)
-- [ ] Implement escrow management logic
-- [ ] Calculate and collect commissions
-- [ ] Session management with single-session enforcement
-- [ ] Non-round number generation for payment validation
-
-## Development
-
-This application runs as a Skywire app integrated with the visor. It communicates with skydex-client applications via dmsg and manages the entire exchange process.
+A generated visor config has the app, but it does not start by itself:
 
 ```bash
-go build -o skydex-market
-./skydex-market
+skywire cli visor app start skydex-market
 ```
+
+Then open `http://127.0.0.1:8050`, log in as described below, and set the escrow
+wallets, the coins and the commission. SKY is not on sale until the operator
+turns it on. BTC and LTC work as payment coins from the start, and BCH, DOGE and
+DASH need an explorer to be set first.
+
+| Flag | Meaning |
+|---|---|
+| `--addr` | address of the operator page, default `:8050` |
+| `--db` | SQLite database file, default `skydex-market.db` in the app's work directory |
+| `--port` | dmsg port for the clients |
+
+## Rules
+
+These are defaults. The operator can change them.
+
+- The commission is 0.5% of the coins sold and at least 0.001. The seller pays
+  it on top of the amount.
+- A payment needs 2 confirmations.
+- A listing that is not funded, or an order that is not paid, expires after 15
+  minutes.
+- Three violations ban a user for 7 days.
+- Finished trades are deleted after 3 days.
+
+## Background jobs
+
+| Job | Runs every | Does |
+|---|---|---|
+| expiry | 10 seconds | ends listings and orders that ran out of time |
+| listing check | 30 seconds | looks for the coins of the seller |
+| escrow check | 30 seconds | counts the confirmations of payments |
+| return | 1 minute | sends coins back after a trade failed or was cancelled |
+| ban | 1 minute | sets and ends bans |
+| escrow audit | 5 minutes | compares the escrow wallets with the trades |
+| cleanup | 1 hour | deletes old trades |
 
 ## Operator UI authentication
 
@@ -82,36 +77,21 @@ ability to work through that space in order. Login attempts are additionally
 rate limited per source IP and globally.
 
 > **Operator note.** Because a five-digit space is small, the global rate limiter
-> is the control that actually bounds an attacker. It is set to one attempt per
-> six minutes across all source addresses (240/day), so covering the whole
-> 100,000-code space costs roughly 417 days of uninterrupted guessing. A single
-> operator never notices: a login spends one token, and a burst of ten absorbs
-> typos before the sustained rate applies. If this market holds substantially
-> more value, raise `otpLen` — each extra digit multiplies the attacker's work
-> by ten. A side effect of rotate-on-failure is that anyone able to
-> reach the login endpoint can keep the code churning, which is a nuisance-level
-> denial of service against operator login.
+> is the control that actually bounds an attacker. It allows one attempt per
+> six minutes across all source addresses, with a burst of ten for typos, so
+> covering the whole 100,000-code space costs roughly 417 days of uninterrupted
+> guessing. Anyone able to reach the login endpoint can keep the code changing,
+> so do not expose it.
 
 ### Why a one-time code rather than a password
 
-skychat and the hypervisor authenticate with a long-lived password stored as an
-unstretched salted SHA-256 hash, with no rate limiting on login. That is a
-reasonable trade for those surfaces; it is a poor one here, because this panel
-can write the escrow hot-wallet seed. The one-time code avoids three properties
-that made a password the wrong fit:
+This panel can write the seed of the escrow hot wallet. With a one-time code:
 
-- **Nothing reusable crosses the wire.** A captured password grants permanent,
-  silent access. A captured code is almost always already dead.
-- **There is no credential at rest to crack.** No password hash exists to leak,
-  so hash strength is moot. The code lives in memory and rotates on use and on
-  repeated failure, so a brute-force search cannot converge.
-- **No stored secret means no ambient credential.** The browser holds its session
-  token in memory only, so a hostile page cannot make the browser replay it —
-  CSRF is structurally impossible rather than something to defend against.
-
-It also reuses a trust boundary that already exists. The hypervisor app list is
-behind hypervisor auth, so the market gets an out-of-band channel for free
-instead of introducing a second credential store to manage, rotate, and back up.
+- **Nothing reusable crosses the wire.** A captured code is almost always
+  already dead.
+- **There is no credential at rest to crack.** The code lives in memory only.
+- **The browser stores no secret.** It holds its session token in memory, so
+  another page cannot make the browser replay it.
 
 ### Secrets are write-only
 
@@ -134,10 +114,3 @@ submitting a blank value keeps the stored one rather than clearing it.
   ssh -L 8050:127.0.0.1:8050 user@server   # then browse http://localhost:8050
   ```
 
-## Security
-
-- All data automatically deleted after 3 days for privacy
-- Single session per public key
-- Escrow protects both buyers and sellers
-- Automatic token return after 1 hour on cancellation/failure
-- Operator UI gated by a single-use OTP (see above); escrow seeds are write-only

@@ -1,83 +1,68 @@
 # DMSG Client Types
 
-Skywire components connect to the DMSG network using different client types depending on their role. This document explains the two main approaches and which components use each.
+Skywire components connect to the DMSG network in two ways. This document
+explains both and says which component uses which.
 
-## Direct Client (`direct.NewClient`)
+## Services: a direct client
 
-**Used by:** All Skywire services (transport-discovery, route-finder, service-discovery, address-resolver, config-bootstrapper)
+**Used by:** the deployment services (transport discovery, route finder, service
+discovery, address resolver, config service).
 
-The direct client is an in-memory implementation of `disc.APIClient` that does **not** communicate with the DMSG discovery service. Instead, it is pre-populated with DMSG server entries and uses them directly to establish connections.
-
-```go
-// Service bootstrap pattern:
-servers := dmsghttp.GetServers(ctx, dmsgDisc, dmsgServerType, logger)
-keys := cipher.PubKeys{pk}
-dClient := direct.NewClient(direct.GetAllEntries(keys, servers), logger)
-dmsgDC, closeDmsgDC, err := direct.StartDmsg(ctx, logger, pk, sk, dClient, config)
-```
-
-Key characteristics:
-- **No discovery registration**: `PostEntry()` stores entries in memory only — the service does not appear in DMSG discovery as a client
-- **Pre-populated server list**: DMSG servers are provided at initialization, fetched via HTTP from discovery beforehand
-- **Serves dmsghttp**: Services call `dmsghttp.ListenAndServe()` to accept HTTP-over-DMSG requests on port 80 (default)
-- **One-way connectivity**: The service connects to DMSG servers and listens, but is not discoverable via the discovery service
-
-This means services are reachable at `dmsg://{service-pk}:80` by any DMSG client that knows their public key, but they don't advertise their presence in discovery.
-
-### Source
-
-- Implementation: `pkg/dmsg/direct/client.go`
-- Entry helpers: `pkg/dmsg/direct/entries.go`
-- Startup: `pkg/dmsg/direct/direct.go` (`StartDmsg()`)
-
-## Regular DMSG Client (`dmsgc.New` via `disc.NewHTTP`)
-
-**Used by:** Visors
-
-The regular DMSG client uses an HTTP-based discovery client that actively registers the visor in DMSG discovery and periodically updates its entry.
+The direct client (`direct.NewClient`) is an in-memory implementation of
+`disc.APIClient`. It holds a list of DMSG server entries and connects with them,
+without asking the discovery service first. `dmsgboot.BootstrapDmsg` sets it up:
 
 ```go
-// Visor DMSG initialization:
-httpC, err := getHTTPClient(ctx, v, v.conf.Dmsg.Discovery)
-dmsgC := dmsgc.New(pk, sk, ebc, conf.Dmsg, httpC, masterLogger)
+directDClient := direct.NewClient(direct.GetAllEntries(keys, servers), log)
+dClient := dmsgclient.NewFallbackDiscClient(directDClient, httpDiscClient, log)
+dmsgDC := dmsg.NewClient(pk, sk, dClient, config)
 ```
 
-Key characteristics:
-- **Registers in discovery**: The visor's client entry (with delegated servers) is posted to DMSG discovery via HTTP
-- **Periodic updates**: Entry is refreshed periodically so other nodes can find the visor
-- **Two-way connectivity**: Visor is both discoverable (via discovery entry) and can discover other nodes
-- **Supports sessions**: Manages multiple concurrent sessions to DMSG servers
+- **Server list up front**: the servers come from the service's config or from
+  the embedded deployment set. The list is refreshed from discovery every 10
+  minutes.
+- **Lookups fall back to discovery**: an entry that is not in memory is asked
+  from DMSG discovery.
+- **No registration**: the service does not post an entry of its own, so it does
+  not appear in discovery as a client.
+- **Serves HTTP over DMSG**: a service answers at `dmsg://<service-pk>:80` to
+  any DMSG client that knows its public key.
 
-### Source
+Source: `pkg/dmsg/direct/client.go`, `pkg/dmsg/direct/entries.go`,
+`pkg/dmsg/dmsgboot/bootstrap.go`.
 
-- Implementation: `pkg/dmsg/dmsgc/dmsgc.go`
-- Discovery client: `pkg/dmsg/disc/client.go` (`NewHTTP()`)
+## Visors: a registered client
 
-## DMSG HTTP Client (Visor subsystem)
+**Used by:** visors.
 
-**Used by:** Visor's internal `dmsg_http` module
-
-A third pattern exists for the visor's own HTTP-over-DMSG client, which uses a direct client to bootstrap a separate DMSG connection for making HTTP requests to services over DMSG.
+The visor's client registers in DMSG discovery and keeps its entry up to date,
+so that other nodes can find it:
 
 ```go
-// Visor dmsghttp initialization (init_dmsg.go):
-entries := direct.GetAllEntries(keys, servers)
-dClient := direct.NewClient(entries, logger)
-dmsgDC, closeDmsgDC, err := direct.StartDmsg(ctx, logger, pk, sk, dClient, config)
-dmsgHTTP := http.Client{Transport: dmsghttp.MakeHTTPTransport(ctx, dmsgDC)}
+// pkg/visor/init_dmsg.go, initDmsg
+httpC := &http.Client{}
+dmsgC := dmsgc.New(pk, sk, ebc, &dmsgConf, httpC, dClient, directOnly, masterLogger)
 ```
 
-This gives the visor an `http.Client` that routes requests through DMSG, used to reach services at `dmsg://` URLs. The DMSG servers to use for this are taken from the visor's configuration (`conf.Dmsg.Servers`).
+- **Registers in discovery**: the entry names the servers that the visor is
+  connected to.
+- **Two ways**: other nodes can look the visor up, and the visor can look them
+  up.
+- **Seeded from the config**: `initDmsgHTTP` fills a direct client with the
+  servers from the config and the cache and with the keys of the services. The
+  visor can therefore reach them before the first discovery lookup.
+- **One client per key**: requests to `dmsg://` addresses use the same DMSG
+  client. A DMSG server keeps one session for each public key, so a second
+  client with the visor's key would push the first one out.
+- **Serves HTTP over DMSG**: the visor's own web server answers on port 80, see
+  [visor logs](visor-logging-access.md).
 
-### Source
-
-- Initialization: `pkg/visor/init_dmsg.go` (`initDmsgHTTP()`)
-- HTTP transport: `pkg/dmsg/dmsghttp/http_transport.go`
+Source: `pkg/dmsg/dmsgc/dmsgc.go`, `pkg/dmsg/disc/client.go` (`NewHTTP()`),
+`pkg/visor/init_dmsg.go`, `pkg/dmsg/dmsghttp/http_transport.go`.
 
 ## Summary
 
-| Component | Client Type | Registers in Discovery | Discoverable | Serves dmsghttp |
-|-----------|------------|----------------------|-------------|----------------|
-| Services (tpd, rf, sd, ut, ar) | Direct | No | By PK only | Yes (port 80) |
-| Visor (main DMSG) | Regular | Yes | Yes | No |
-| Visor (dmsg_http subsystem) | Direct | No | No | No (client only) |
+| Component | Client | Registers in discovery | Found by | Serves HTTP over DMSG |
+|---|---|---|---|---|
+| Services | Direct, with fallback to discovery | No | Its known public key | Yes (port 80) |
+| Visor | Registered | Yes | Discovery lookup | Yes (port 80) |

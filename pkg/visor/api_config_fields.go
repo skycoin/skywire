@@ -221,7 +221,7 @@ var liveConfigFieldTable = []liveConfigField{
 		},
 	}, {
 		Path: "routing.min_hops",
-		Desc: "minimum intermediate hops per route",
+		Desc: "minimum hops per route (1 allows a direct route, 2 puts one visor in between, 0 turns routing off)",
 		apply: func(v *Visor, _ string, nv reflect.Value) error {
 			return v.SetMinHops(uint16(nv.Uint())) //nolint:gosec
 		},
@@ -496,6 +496,7 @@ func (v *Visor) SetConfigFields(fields map[string]json.RawMessage) ([]visorapi.C
 	// Most setters flush, which saves the change to skywire.conf. This catches
 	// one that does not.
 	v.mirrorChanges()
+	v.markSkyenvSaved(out)
 	return out, nil
 }
 

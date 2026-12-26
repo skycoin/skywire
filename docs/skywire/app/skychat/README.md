@@ -17,10 +17,11 @@ skywire app skychat
 ## Flags
 
 ```
-      --addr string                   address to bind (default: localhost-only); use "*:PORT" to bind on all interfaces (default ":8001")
+      --addr string                   address to bind. ":PORT" binds localhost only; use "*:PORT" or "0.0.0.0:PORT" for all interfaces (default "127.0.0.1:8001")
   -c, --config string                 path to skywire.json — only the sk field is read, for TCP-direct / CXO identity
       --cxo                           enable CXO-backed messaging over native TCP (no dmsg): publish outbound to your CXO feed, subscribe to --cxo-peer feeds. Works in --standalone.
       --cxo-group string              enable federated CXO GROUP chat with this group id (over native TCP, roster/signing/gossip); members from --cxo-peer, owner from --cxo-group-owner
+      --cxo-group-name string         name the web page shows for the --cxo-group (default: the group id)
       --cxo-group-owner string        group owner PK (your role is owner if it equals your identity, else member)
       --cxo-listen string             CXO-TCP listen address for your feed (peers dial this) (default ":8802")
       --cxo-peer strings              subscribe to a peer's CXO feed: tcp://<feedpk>@host:port (repeat for many)
@@ -32,7 +33,7 @@ skywire app skychat
       --pair-enable                   enable per-partner CXO pair feeds (HTTP /pair endpoints + handshake)
       --pair-poll-interval duration   how often skychat drains the visor's pair-message inbox onto the SSE stream (default 1s)
       --pair-rpc string               visor RPC address used by the pair manager (default "localhost:3435")
-      --password-file string          path to a file containing a bcrypt hash; when set, gates HTTP endpoints with basic auth
+      --password-file string          file with a line <hex salt>:<hex SHA-256 of password and salt>; when set, the HTTP endpoints need that password (basic auth)
       --persist                       persist chat history to a local BoltDB (off by default)
       --persist-db string             path to the BoltDB file (default: <work-dir>/skychat-history.db)
       --persist-max-size int          maximum persisted message size in bytes (default 4096)

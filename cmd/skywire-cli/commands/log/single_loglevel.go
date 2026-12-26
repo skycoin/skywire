@@ -52,7 +52,8 @@ level. The temporary level is never saved, so a restart ends it as well.
   skywire cli log file <pk> -f --min-level debug
   skywire cli log level <pk> --clear
 
-Gated by the remote visor's survey_whitelist.`,
+Allowed for the remote visor's own key, its hypervisors and the keys on
+its pty whitelist.`,
 	Args: cobra.RangeArgs(1, 2),
 	Run: func(cmd *cobra.Command, args []string) {
 		log := logging.MustGetLogger("log-cli")

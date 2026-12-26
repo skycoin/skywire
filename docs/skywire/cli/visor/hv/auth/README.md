@@ -18,10 +18,9 @@ is unauthenticated while this is off, so bind it to loopback (or
 use 'hv ui disable') on anything reachable from a network you do
 not control.
 
-Use -w to also write hypervisor.enable_auth to skywire-config.json,
-so it survives a restart. That json is a derived artifact: a later
-'skywire autoconfig' run (which a package install or update
-performs) rebuilds it from /etc/skywire.conf and resets the change.
+Use -w to save the change to the config, so it survives a restart. When
+that config was made from skywire.conf, the visor saves it there too, so
+a later 'skywire autoconfig' run keeps it.
 
 ## Usage
 

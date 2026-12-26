@@ -17,6 +17,7 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/pty"
 	"github.com/skycoin/skywire/pkg/skywireconfig/autoconfigcmd"
+	"github.com/skycoin/skywire/pkg/visor/visorapi"
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
 
@@ -81,6 +82,31 @@ func TestSetPtyWhitelistLiveAndMirrored(t *testing.T) {
 
 // A config that records no skywire.conf was not generated from one, so a live
 // change leaves every skywire.conf alone.
+func TestConfigSetNamesTheSkyenvVariable(t *testing.T) {
+	conf, _ := newTestConfig(t)
+	conf.Skyenv = filepath.Join(t.TempDir(), "skywire.conf")
+	require.NoError(t, os.WriteFile(conf.Skyenv, nil, 0o600))
+	v := &Visor{conf: conf, log: logging.MustGetLogger("test")}
+	v.watchSkyenv()
+
+	changes, err := v.SetConfigFields(map[string]json.RawMessage{
+		"is_public":                        json.RawMessage("true"),
+		"routing.policy_per_dial":          json.RawMessage("\"preset:adaptive\""),
+		"transport.hypervisor_autoconnect": json.RawMessage("false"),
+	})
+	require.NoError(t, err)
+	got := map[string]visorapi.ConfigFieldChange{}
+	for _, c := range changes {
+		got[c.Path] = c
+	}
+	require.Equal(t, "VISORISPUBLIC", got["is_public"].SkyenvKey)
+	require.Equal(t, "POLICYPERDIAL", got["routing.policy_per_dial"].SkyenvKey)
+	require.True(t, got["transport.hypervisor_autoconnect"].SkyenvMissing)
+	b, err := os.ReadFile(conf.Skyenv)
+	require.NoError(t, err)
+	require.Contains(t, string(b), "POLICYPERDIAL='preset:adaptive'")
+}
+
 func TestNoSkyenvRecordedWritesNothing(t *testing.T) {
 	conf, _ := newTestConfig(t)
 	envFile := filepath.Join(t.TempDir(), "skywire.conf")

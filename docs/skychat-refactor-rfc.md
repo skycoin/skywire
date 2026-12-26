@@ -1,6 +1,6 @@
 # Skychat Refactor RFC
 
-status: draft
+status: partly built. The shared core is in pkg/skychat (message, dm, group, pairing, history) and the browser visor runs the same app. Group discovery works through each visor's catalog. Not built: public rooms in service discovery.
 date: 2026-07-02
 supersedes-in-part: docs/skychat_group_gossip_rfc.md (federation), docs/skychat_cxo_tcp_standalone.md (standalone)
 related: pkg/cxo/treestore, pkg/servicedisc, pkg/visor/visorcore (convergence pattern)

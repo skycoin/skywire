@@ -17,9 +17,8 @@ The removal ran in five stages:
 5. The Angular source, the embedded bundle, its Makefile targets, CI job and
    scripts are deleted (#6538 and the change that added this note).
 
-`/angular/` still answers for one release. It forwards `/angular/#/<route>`
-to the same ui2 page (`pkg/visor/hypervisor_handlers_angular.go`). Remove that
-file after the v1.3.118 release.
+`/angular/` still answers for old links. It forwards `/angular/#/<route>`
+to the same ui2 page (`pkg/visor/hypervisor_handlers_angular.go`).
 
 Two things outlive the Angular UI on purpose:
 

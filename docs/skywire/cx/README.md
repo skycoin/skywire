@@ -6,7 +6,7 @@
 ┌─┐─┐ ┬
 │  ┌┴┬┘
 └─┘┴ └─
-v0.9.0-alpha2.0.20261202225547-5db326366f2b built with go1.27.4
+v0.9.0-alpha2.0.20261223011448-e56fb3542f10 built with go1.27.5
 ```
 
 ## Usage
@@ -18,10 +18,8 @@ skywire cx [flags] [source-files] [++program-arguments]
 ## Subcommands
 
 - [build](build/README.md) — Build an executable of a CX program
-- [chain](chain/README.md) — Run a CX program as the state of a chain
 - [cores](cores/README.md) — Build the cx build cores into the user cache, for a cx from go install
 - [env](env/README.md) — Print the CX environment (GOROOT, GOPATH, CX version, binary location)
-- [record](record/README.md) — Check and print a host command record
 - [shell](shell/README.md) — Run a shell script with the in-process builtins of cxshell
 - [version](version/README.md) — Print the CX version
 
@@ -44,7 +42,7 @@ cx hello.cx                        run a program
       --debug-go-stack        Print the Go stack of a CX runtime error, to debug cx itself
       --debug-profile int     Print the time of each compile and run phase, and write CPU and heap profiles of parsing to <cx binary>_parse_cpu.pprof and _parse_mem.pprof at this many CPU samples per second. View them with go tool pprof. Also -Dp.
       --disable string        System libraries and library operations the program may not call, in the form of --enable, applied after it, such as terminal or terminal.InputLineRead. See System libraries in LanguageGuide.md.
-      --enable string         System libraries and library operations the program may call, a comma separated list of the libraries file, net, osproc, cipher and terminal and of single operations such as cipher.HashStateNew. terminal is enabled by default. A program that uses a cipher, file, net or terminal operation that is not enabled is refused before it runs, and a call into osproc that is not enabled is the runtime error CX_RUNTIME_LIBRARY_DISABLED. See System libraries in LanguageGuide.md.
+      --enable string         System libraries and library operations the program may call, a comma separated list of the libraries file, net, osproc, cipher, terminal, clock (sys/time), random (the rand functions) and graphics (sys/gl, sys/glfw, sys/gltext, sys/al) and of single operations such as cipher.HashStateNew. terminal is enabled by default. A program that uses an operation that is not enabled is refused before it runs, and a call into osproc that is not enabled is the runtime error CX_RUNTIME_LIBRARY_DISABLED. See System libraries in LanguageGuide.md.
       --env                   Print the CX environment (GOROOT, GOPATH, CX version, binary location) and exit
       --executor string       Loop that runs the program: auto runs it on the flat vm when every function lowers and on the old loop otherwise, old and vm force one loop. vm fails on a program that does not lower. (default "auto")
       --file-system string    Backing of the file opcodes: os, the host directory --sandbox names, or memory, a ram disk that starts empty. Defaults to os, and to memory under js/wasm. A program gives the same results on both.
@@ -68,10 +66,10 @@ cx hello.cx                        run a program
 ## Global Flags
 
 ```
-      --jq string            filter JSON output through a jq/gojq expression (implies --json)
-      --json[=true|false]    print output as JSON
-      --shape[=true|false]   print the output schema skeleton (zero values, all fields) instead of data
-      --tui[=true|false]     browse commands and help interactively
+      --jq string   filter JSON output through a jq/gojq expression (implies --json)
+      --json        print output as JSON
+      --shape       print the output schema skeleton (zero values, all fields) instead of data
+      --tui         browse commands and help interactively
 ```
 
 ---

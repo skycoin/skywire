@@ -57,7 +57,7 @@ Fields applied LIVE today — everything else is restart-required:
   pty_fs_mounts                      peer filesystems the visor keeps mounted, [{pk,dir,remote_root,read_only,transport,local_user,remote_user}] (`cli pty fs mounts`)
   reward_address                     skycoin address rewards are paid to (durable store is <local_path>/reward.txt, not this json)
   routing.calculate_routes           calculate routes locally instead of asking the route finder
-  routing.min_hops                   minimum intermediate hops per route
+  routing.min_hops                   minimum hops per route (1 allows a direct route, 2 puts one visor in between, 0 turns routing off)
   routing.mux_fec                    forward error correction on mux route groups
   routing.router_settings[*]         one router knob from the live catalog (see `cli route settings`)
   routing.transport_preference       transport-type priority order, most-preferred first
@@ -89,20 +89,20 @@ skywire cli config set <dotted.path>=<value> [<dotted.path>=<value>…]
 ## Flags
 
 ```
-      --restart[=true|false]   halt the visor after a restart-required change (the service manager restarts it)
-      --rpc string             RPC server address (env: SKYWIRE_RPC) (default "localhost:3435")
+      --restart      halt the visor after a restart-required change (the service manager restarts it)
+      --rpc string   RPC server address (env: SKYWIRE_RPC) (default "localhost:3435")
 ```
 
 ## Global Flags
 
 ```
-  -h, --help[=true|false]    show help menu
-      --jq string            filter JSON output through a jq/gojq expression (implies --json)
-      --json[=true|false]    print output as JSON
-      --shape[=true|false]   print the output schema skeleton (zero values, all fields) instead of data
-      --timeout int          RPC timeout in seconds (0 = unlimited) (default 30)
-      --tui[=true|false]     browse commands and help interactively
-      --via auto://<pk>      remote visor target — auto://<pk> (skynet, then dmsg after 5s), `dmsg://<pk>`, `skynet://<pk>` or `hv://<pk>` (a visor attached to the local hypervisor)
+  -h, --help              show help menu
+      --jq string         filter JSON output through a jq/gojq expression (implies --json)
+      --json              print output as JSON
+      --shape             print the output schema skeleton (zero values, all fields) instead of data
+      --timeout int       RPC timeout in seconds (0 = unlimited) (default 30)
+      --tui               browse commands and help interactively
+      --via auto://<pk>   remote visor target — auto://<pk> (skynet, then dmsg after 5s), `dmsg://<pk>`, `skynet://<pk>` or `hv://<pk>` (a visor attached to the local hypervisor)
 ```
 
 ---

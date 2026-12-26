@@ -283,7 +283,7 @@ func configFromJSON(conf pty.Config) (pty.Config, error) {
 		}
 	}
 
-	if confPath != "" {
+	if confPath != "" && !confStdin {
 		f, err := os.Open(confPath)
 		if err != nil {
 			return pty.Config{}, fmt.Errorf("failed to open config file: %w", err)
@@ -293,7 +293,7 @@ func configFromJSON(conf pty.Config) (pty.Config, error) {
 		}
 	}
 
-	if jsonConf.SK != "" {
+	if jsonConf.SK != "" && sk.Null() {
 		if err := sk.Set(jsonConf.SK); err != nil {
 			return pty.Config{}, fmt.Errorf("provided SK is invalid: %w", err)
 		}
@@ -328,24 +328,28 @@ func configFromJSON(conf pty.Config) (pty.Config, error) {
 		conf.DmsgDisc = jsonConf.DmsgDisc
 	}
 
-	if conf.DmsgSessions != 0 {
+	if jsonConf.DmsgSessions != 0 {
 		conf.DmsgSessions = jsonConf.DmsgSessions
 	}
 
-	if conf.DmsgPort != 0 {
+	if jsonConf.DmsgPort != 0 {
 		conf.DmsgPort = jsonConf.DmsgPort
 	}
 
-	if conf.CLINet != "" {
+	if jsonConf.CLINet != "" {
 		conf.CLINet = jsonConf.CLINet
 	}
 
-	if conf.CLIAddr != "" {
+	if jsonConf.CLIAddr != "" {
 		conf.CLIAddr = pty.ParseWindowsEnv(jsonConf.CLIAddr)
 	}
 
 	if conf.CLIAddr == "" {
 		conf.CLIAddr = pty.DefaultCLIAddr()
+	}
+
+	if jsonConf.SshListen != "" {
+		conf.SshListen = jsonConf.SshListen
 	}
 
 	return conf, nil
@@ -446,8 +450,10 @@ func getConfig(cmd *cobra.Command, skGen bool) (pty.Config, error) {
 	conf := pty.DefaultConfig()
 
 	var err error
-	// Prepare how config file is sourced (if root command).
-	if cmd.Name() == cmdutil.RootCmdName() {
+	// confgen writes the file, the server reads it. A missing default file is fine
+	// when the key comes from --sk-from-visor.
+	_, statErr := os.Stat(confPath)
+	if !skGen && (confStdin || statErr == nil || cmd.Flags().Changed("confpath")) {
 		conf, err = configFromJSON(conf)
 		if err != nil {
 			return pty.Config{}, fmt.Errorf("failed to read config from JSON: %w", err)
@@ -469,7 +475,7 @@ func getConfig(cmd *cobra.Command, skGen bool) (pty.Config, error) {
 	conf = fillConfigFromFlags(conf)
 
 	if sk.Null() {
-		return conf, fmt.Errorf("value 'seckey' is invalid")
+		return conf, fmt.Errorf("no secret key: write a config with 'confgen', then pass it with -c")
 	}
 
 	// Print values.

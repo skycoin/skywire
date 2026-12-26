@@ -18,7 +18,8 @@ skywire skycoin explorer
 
 ```
   -a, --api-only              Only run the API, don't serve static content
-  -f, --files-folder string   Path for the folder with the precompiled front-end files
+  -f, --files-folder string   Folder of files that override the explorer's own, for branding (see docs/clients/explorer.md)
+                              
   -n, --node-addr string      The skycoin node's address
                                (default "http://127.0.0.1:6420")
   -r, --pprofaddr string      pprof http port (default "localhost:6060")

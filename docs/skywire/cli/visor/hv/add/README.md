@@ -2,27 +2,15 @@
 
 [← skywire cli visor hv](../README.md)
 
-Add a remote hypervisor connection at runtime without editing
-the config file by hand. The visor connects to the hypervisor
-immediately via DMSG AND writes the PK to the config's hypervisors
-list, so the connection survives a restart. (On a non-file-backed
-config — wasm tab / STDIN — the connection is made but nothing is
-written.)
+Connect to a remote hypervisor over dmsg right away, without editing the
+config by hand. The hypervisor can then manage this visor, also with
+'skywire cli --via dmsg://<this-visor>' from its own machine.
 
-It does NOT survive a config regen. skywire-config.json is a derived
-artifact: on a packaged install every 'skywire autoconfig' run — which
-a package install or update performs — rebuilds it from
-/etc/skywire.conf, and a PK that is only in the json is dropped. To
-make a hypervisor durable, add it to HYPERVISORPKS in
-/etc/skywire.conf and re-run autoconfig. A source-run visor that has
-no skywire.conf and never runs autoconfig keeps the runtime-added PK
-indefinitely.
+The visor saves the change to its config, so it survives a restart.
+When that config was made from skywire.conf, the visor saves it there
+too, so a later 'skywire autoconfig' run keeps it.
+In the browser and with a config from stdin there is no file to save to.
 
-The outbound connection (hv ls / hv tui / web UI on the hypervisor)
-works right away. The INBOUND access the PK grants — driving this
-visor with 'skywire cli --via dmsg://<this-visor>' from the
-hypervisor's machine — starts on this visor's next restart, when the
-dmsg RPC listeners and the peer whitelist are rebuilt from config.
 See docs/guides/remote-visor-cli.md.
 
 ## Usage

@@ -26,7 +26,8 @@ var singleUptimeCmd = &cobra.Command{
 appended verbatim. Response (JSON or 503 when the visor hasn't
 wired its uptime recorder) prints to stdout.
 
-Gated by the remote visor's survey_whitelist.`,
+Allowed for the remote visor's own key, its hypervisors and the keys on
+its pty whitelist.`,
 	Args: cobra.RangeArgs(1, 2),
 	Run: func(cmd *cobra.Command, args []string) {
 		log := logging.MustGetLogger("log-cli")

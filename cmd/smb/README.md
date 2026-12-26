@@ -10,7 +10,7 @@ Reachable two ways:
 
   - As a standalone binary built from `cmd/smb/` — invoke `smb …`.
   - As a subcommand of the unified skywire binary — invoke
-    `skywire dmsg smb …`. Both share the same `cobra.Command`.
+    `skywire cli dmsg smb`. Both share the same `cobra.Command`.
 
 For hosts that already run a visor, use the **in-process bridge**
 embedded in the visor (`pkg/visor/embedded_skymail_bridge.go`). It
@@ -18,7 +18,7 @@ runs in the visor process, reuses the visor's dmsg session, and is
 managed via the resolver-style CLI:
 
 ```sh
-skywire cli mail            # status
+skywire cli mail            # status of the bridge and of the mailbox
 skywire cli mail up         # enable
 skywire cli mail down       # disable
 ```
@@ -35,7 +35,7 @@ Two recipient address shapes are recognized, independent of mode:
 
   - **host-prefixed:** `user@<host>.<base32-pk>.skynet` — the host
     label tells the receiver's Postfix which of its domains the
-    delivery should land under (e.g. `magnetosphere.net`).
+    delivery should land under (e.g. `example.org`).
   - **bare:** `user@<base32-pk>.skynet` — no host label; delivery
     is governed entirely by the receiver's Postfix configuration
     for the bare-PK domain.
@@ -73,11 +73,7 @@ live in `pkg/cipher` as `PubKey.DNSLabel()` / `ParseDNSLabel`.
 # launch (PK won't match any receiver's allowlist across restarts).
 export SKYMAIL_SK="<hex-secret-key>"
 
-skymail-bridge \
-  --addr        127.0.0.1:1025 \
-  --mode        b \
-  --suffix      .skynet \
-  --remote-port 25
+skywire cli dmsg smb --addr 127.0.0.1:1025 --mode b --suffix .skynet --remote-port 25
 ```
 
 Then add to Postfix `main.cf`:
@@ -97,9 +93,11 @@ routes through the standalone bridge over dmsg to the peer.
 
 ## Receiver side
 
-Identical regardless of which sender flavor (standalone or
-in-process) is used: the receiver exposes its local Postfix smtpd
-on the visor's dmsg face:
+A visor without Postfix receives this mail in its built-in mailbox, see
+`skywire cli mail --help`. Nothing has to be set up for that.
+
+A host that runs Postfix exposes its local smtpd on the visor instead. This is
+the same for both sender flavors:
 
 ```sh
 skywire cli serve add 25 --to 127.0.0.1:25 --label skymail-bridge
@@ -109,7 +107,7 @@ skywire cli serve whitelist 25 <allowed-sender-pk>,<other-pk>
 **Host-prefixed form (`user@<host>.<pk>.skynet`):** zero Postfix-side
 changes — the bridge strips `.<pk>.skynet` and the envelope hits
 your existing virtual_alias chain as `user@<host>` (e.g.
-`user@magnetosphere.net`).
+`user@example.org`).
 
 **Bare form (`user@<pk>.skynet`):** the bridge forwards verbatim, so
 the receiver's Postfix has to know the bare-PK domain. Two ways:
@@ -126,8 +124,8 @@ sudo systemctl reload postfix
 # Or, to route to non-system users / different mailboxes, add the
 # bare-PK domain as a virtual_alias_domain and write alias rows
 # in /etc/postfix/virtual.
-sudo postconf -e 'virtual_alias_domains = magnetosphere.net, <pk-base32>.skynet'
-echo 'foo@<pk-base32>.skynet  d0mo' | sudo tee -a /etc/postfix/virtual
+sudo postconf -e 'virtual_alias_domains = example.org, <pk-base32>.skynet'
+echo 'foo@<pk-base32>.skynet  localuser' | sudo tee -a /etc/postfix/virtual
 sudo postmap /etc/postfix/virtual && sudo systemctl reload postfix
 ```
 

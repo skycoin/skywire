@@ -1323,6 +1323,11 @@ type ConfigFieldChange struct {
 	// Live is true when a running subsystem took the value; false
 	// means it is on disk and applies at the next visor start.
 	Live bool `json:"live"`
+	// SkyenvKey is the skywire.conf variable the value was saved in.
+	SkyenvKey string `json:"skyenv_key,omitempty"`
+	// SkyenvMissing is true when the visor has a skywire.conf but no variable in
+	// it holds this field.
+	SkyenvMissing bool `json:"skyenv_missing,omitempty"`
 }
 
 // String renders one change the way `config set` prints it.
@@ -1330,6 +1335,9 @@ func (c ConfigFieldChange) String() string {
 	state := "restart-required"
 	if c.Live {
 		state = "live"
+	}
+	if c.SkyenvKey != "" {
+		state += ", saved as " + c.SkyenvKey + " in skywire.conf"
 	}
 	return fmt.Sprintf("%s: %s -> %s (%s)", c.Path, string(c.Old), string(c.New), state)
 }

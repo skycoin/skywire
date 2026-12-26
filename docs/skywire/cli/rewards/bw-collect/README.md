@@ -11,8 +11,8 @@ still earns the eligible side credit for what it sent.
 
 This command:
 1. Fetches all transport metrics from TPD /metrics?days=1&bandwidth=true&edges=true
-2. Builds a PK→IP map from hardware surveys to detect same-LAN transports
-3. Excludes transports where both edges share the same external IP (same-LAN sybil)
+2. Reads each visor's dmsg-attested IP and machine keys from the hardware surveys
+3. Excludes transports whose edges share an IP or a machine (same-host sybil)
 4. For each remaining transport, records (a, b, sent_a, sent_b) where
    sent_a = min(A.Sent, B.Recv) and sent_b = min(B.Sent, A.Recv)
    — sender-pays, capped by the receiver's confirmation so a one-sided
@@ -38,7 +38,7 @@ skywire cli rewards bw-collect
   -n, --no-cache           bypass cache and fetch fresh data
   -p, --hist string        path to history directory for daily files (default "hist")
   -b, --min-bw uint        minimum bandwidth in bytes to qualify (default 64)
-  -l, --lpath string       path to hardware surveys (for same-LAN detection) (default "log_collecting")
+  -l, --lpath string       path to hardware surveys (for same-LAN detection) (default "log_backups")
       --days int           TPD ?days= window to fetch (max 35); only the entries whose Date matches --date are counted (default 1)
       --date string        UTC date the output file is named for and the only Daily entry counted (default: today)
       --rpc string         RPC server address (env: SKYWIRE_RPC) (default "localhost:3435")

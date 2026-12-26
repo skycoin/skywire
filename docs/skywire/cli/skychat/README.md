@@ -13,16 +13,20 @@ skywire cli skychat
 ## Subcommands
 
 - [alias](alias/README.md) — Manage local PK aliases
+- [bridge](bridge/README.md) — Relay a skychat group to another chat network
 - [channel](channel/README.md) — Serve skychat to Claude Code as a channel (MCP on stdio)
 - [chat](chat/README.md) — Interactive chat TUI (split pane)
 - [events](events/README.md) — Stream structured chat events (NDJSON) from the chat app
-- [group](group/README.md) — D1 owner-centric group chat over CXO feeds
+- [group](group/README.md) — Group chat over CXO feeds
 - [history](history/README.md) — Print persisted message history
 - [listen](listen/README.md) — Listen for incoming messages
 - [pair](pair/README.md) — CXO-backed 1:1 chat (paired contacts)
+- [pin](pin/README.md) — Pin a chat to the top of the chat list, or list the pinned chats
+- [profile](profile/README.md) — Show, set or fetch a skychat profile: display name and picture
 - [send](send/README.md) — Send a message
 - [send-file](send-file/README.md) — Send a file to a peer (--to) or the active group (--group)
 - [status](status/README.md) — Probe the skychat app's health
+- [unpin](unpin/README.md) — Unpin a chat from the top of the chat list
 - [voice](voice/README.md) — 1:1 voice calls (dmsg/skynet signaling, RTP media on the mesh)
 
 ## Flags

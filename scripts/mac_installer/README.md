@@ -1,34 +1,37 @@
-## Mac Installer
+# macOS package
 
-The release workflow no longer uses this installer. It builds a plain
-`pkgbuild` package in `.github/workflows/release.yml` that installs only
-`/usr/local/bin/skywire` (see [docs/guides/install.md](../../docs/guides/install.md#macos)).
-The rest of this page describes the older Skywire.app installer.
+`package/` holds what the release workflow (`.github/workflows/release.yml`)
+needs to build the macOS `.pkg`. How to install and use the package is in the
+[install guide](../../docs/guides/install.md#macos).
 
-### Sort of Questions
-- Q: *What is the equivalent of the systemd service used for controlling the running process?*  
-  A:  No systemd service there. User just should run app from menu or desktop shortcut.
+On a Mac:
 
-- Q: *How do you manually start and stop skywire via this framework?*  
-  A:  Running by shortcut on desktop or menu.
+```sh
+scripts/mac_installer/package/build.sh <skywire binary> <version> <output.pkg>
+```
 
-- Q: *How do you enable or disable skywire starting at boot?*  
-  A:  Not available by UI or other things. Should add it manually by user to startup items.
+| File | Purpose |
+|---|---|
+| `build.sh` | builds the package with `pkgbuild` |
+| `postinstall` | runs after each install and update |
+| `com.skycoin.skywire.plist` | the launchd service that runs the visor |
+| `com.skycoin.skywire.logtrim.plist` | empties the visor log every hour when it is over 50 MB |
+| `test.sh` | installs the package and checks the result, for CI only |
 
-- Q: *What is the default **config file** path?*    
-  A:  `/Users/{user}/Library/Application Support/Skywire/skywire-config.json`
+The package installs `/usr/local/bin/skywire` and the two plist files. The
+`postinstall` script creates `/etc/skywire.conf` if it is missing and runs
+`skywire autoconfig`, which updates the config and keeps its key. The service
+stays off until the user turns it on. After an update a running service is
+restarted.
 
-- Q: *What is the default **local** and **dmsghttp-server** path?*    
-  A: `/Library/Applicaton Support/Skywire`
+| What | Where |
+|---|---|
+| settings | `/etc/skywire.conf` |
+| visor config | `/Library/Application Support/Skywire/skywire-config.json` |
+| install log | `/Library/Logs/Skywire/install.log` |
+| visor log | `/Library/Logs/Skywire/visor.log` |
 
-- Q: *What is the default **logs** path?*    
-  A:  `/Users/{user}/Library/Logs/Skywire/visor.log`
+## The other files
 
-- Q: *What is included in the packaging besides skywire? (i.e. scripts, services, batch files, etc.)*    
-  A:  - a bash script called **Skywire** that include a command to run skywire-visor on config. (Line 82 of create_installer.sh)
-
-- Q: *Where are the sources for the build of the installer or package?*    
-  A:  `scripts\mac_installer`
-
-- Q: *What are the dependencies required to build either of these? mac package*    
-  A:  nothing
+`create_installer.sh` and the files beside it build the older `Skywire.app`
+installer. Releases do not use it. Only `make mac-installer` still calls it.

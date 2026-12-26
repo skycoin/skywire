@@ -44,7 +44,7 @@ skywire cli config gen
       --stcpr int                            tcp transport listening port (0 = random / shared master port)
       --sudph int                            udp transport listening port (0 = random / shared master port)
       --transport-port int                   shared master transport port for all transport types (0 = per-type ports)
-      --min-hops int                         minimum route hops (1 = allow direct 1-hop routes, >=2 = force multihop through intermediaries for sender privacy) (default 1)
+      --min-hops int                         minimum hops per route (1 allows a direct route, 2 puts one visor in between, 0 turns routing off) (default 1)
       --ar-transport-limit int               address-resolver registration: >=0 = register (default), <0 = never register (no inbound direct transports); only the sign matters
       --no-direct-transports                 never create direct p2p transports; dmsg (relay) is still allowed
       --no-dmsg-server-transports            do not keep a transport to each dmsg server the visor holds a session with
@@ -108,7 +108,7 @@ skywire cli config gen
       --addvpn string                        set vpn server public key for vpn client
       --vpnwl string                         vpn server whitelist (comma separated; empty allows all)
       --secure string                        change secure mode status of vpn server
-      --netifc string                        VPN Server network interface (detected: eno1, skydns0)
+      --netifc string                        VPN Server network interface (detected: eno1)
       --proxyclientpk string                 set server public key for proxy client
       --startproxyclient                     autostart proxy client
       --serveproxy                           autostart proxy server (default true)
@@ -147,6 +147,7 @@ skywire cli config gen
       --skycoinwebelectrum string            skycoin web electrum servers (comma separated), default, or none
       --skycoinwebuser string                skycoin web UID (empty inherits visor UID)
       --rewardaddr string                    reward account xpub (BIP44, account level)
+      --alert-email string                   email address(es), comma separated, to alert when a watched visor goes offline
   -k, --os string                            (linux / mac / win) paths (default "linux")
   -p, --pkg                                  use path for package: /opt/skywire
   -u, --user                                 use paths for user space: <home>
@@ -156,6 +157,7 @@ skywire cli config gen
       --version string                       custom version testing override
       --hvaddr string                        hypervisor HTTP address
       --stun string                          comma-separated list of STUN servers
+      --dmsg-servers string                  use only these dmsg servers, comma-separated <pk>@<ip:port>; the visor connects to no other
       --timeout string                       graceful shutdown timeout (e.g. 10s)
       --regtimeout string                    public visor registration timeout (e.g. 10m)
       --maxtransports int                    public visor: stop advertising in service discovery above N distinct peers (soft limit, closes nothing)

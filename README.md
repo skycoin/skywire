@@ -34,11 +34,25 @@ Contents:
 
 ## Quick start
 
-Install as a package, release binary, Docker image, Nix flake or from
-source. See [docs/guides/install.md](docs/guides/install.md), or the
-[install command generator](docs/guides/install-generator.md).
+| System | How |
+|---|---|
+| Debian, Ubuntu, Raspberry Pi OS | the [apt repository](https://deb.skywire.skycoin.com/) |
+| Arch Linux | `yay -S skywire-bin` |
+| macOS | the `.pkg` from the [releases](https://github.com/skycoin/skywire/releases/latest) |
+| Windows | the `.msi` from the [releases](https://github.com/skycoin/skywire/releases/latest) |
+| Android | the `.apk` from the [releases](https://github.com/skycoin/skywire/releases/latest) |
+| Any browser, nothing to install | [skywire.dev](https://skywire.dev) |
 
-With go installed, a visor runs straight from source. The bundled apps
+[install.md](docs/guides/install.md) has the details, and also covers
+Docker, Nix, plain binaries and source builds. The
+[install command generator](docs/guides/install-generator.md) writes the
+command for your system and settings.
+
+The packages for Linux, macOS and Windows run `skywire autoconfig`, which
+writes the config from the settings in `skywire.conf`. An update keeps the
+visor's key and those settings.
+
+With Go installed, a visor also runs straight from source. The bundled apps
 (vpn, skysocks, skychat and others) run inside the visor process.
 
 ```
@@ -59,7 +73,7 @@ Next steps are [visor.md](docs/guides/visor.md) and
 ## Which Skywire to run
 
 The same visor runs as a native program, [in a browser tab](https://skywire.dev)
-with nothing to install, and in the [Android app](android/README.md). They share
+with nothing to install, and in [Skywire Mobile](android/README.md) on Android. They share
 one network but not every capability. A browser visor can borrow its
 computer's sockets through the [host bridge](docs/guides/host-bridge.md), a small
 program it hands out itself. The bridge is only for the browser (wasm) visor.
@@ -100,6 +114,10 @@ Native and Android visors already have their computer's sockets.
 ⁸ The reward calculation leaves out the `wasm` architecture.
 
 ⁹ The app does not generate the survey or set a reward address yet.
+
+The Android column is Skywire Mobile, the app in the releases. A second app
+puts the whole `skywire` command, with its terminal and visor, in one window
+on Android. It is built from source with `make android-sh-apk`.
 
 ### Try it
 
@@ -172,6 +190,9 @@ or [skywire.dev/?dmsg=rewards.dmsg](https://skywire.dev/?dmsg=rewards.dmsg). `&k
   key-authenticated transport.**
   - `skywire cli pty` opens an interactive shell (`shell`, `start`)
     or runs one command (`exec`) on a remote visor, like SSH.
+  - `skywire cli scp` and `skywire cli rsync` copy files and folders
+    to and from a remote visor, and `skywire cli pty fs mount` mounts its
+    files.
   - `skywire cli gotop --remote <pk>` shows a remote visor's CPU,
     memory and temperature in the terminal over DMSG.
   - The hypervisor browser UI manages a group of visors from a
@@ -423,7 +444,7 @@ These come from multipath TCP, QUIC and TCP congestion control research
 
 ### Skywire Control and Data Planes
 
-[dmsg](https://github.com/skycoin/dmsg) (read "D-message") is the
+[dmsg](cmd/dmsg/README.md) (read "D-message") is the
 **control plane**. It is the always-on relay layer that visors use to
 reach the discovery services of the public
 [Skywire Network](https://conf.skywire.skycoin.com), or a self-hosted
@@ -556,6 +577,7 @@ Operator how-to guides ([index](docs/guides/README.md)):
 * [docs/guides/browser-visor.md](docs/guides/browser-visor.md) — The browser visor: how a visor runs in a tab
 * [docs/guides/configuration.md](docs/guides/configuration.md) — `autoconfig` vs `config gen`; see also [hypervisor.md](docs/guides/hypervisor.md) and [config-gen.md](docs/guides/config-gen.md)
 * [docs/guides/custom-deployment.md](docs/guides/custom-deployment.md) — Running your own deployment
+* [docs/guides/cx-host.md](docs/guides/cx-host.md) — Host CX programs on a visor
 * [docs/guides/deployment-health.md](docs/guides/deployment-health.md) — Deployment Services: Health, pprof, and Logs over DMSG
 * [docs/guides/dmsg-lan-gateway.md](docs/guides/dmsg-lan-gateway.md) — A `.dmsg` / `.skynet` gateway for your LAN (OpenWRT / DD-WRT)
 * [docs/guides/dmsg-tools.md](docs/guides/dmsg-tools.md) — DMSG Tools and Carriers
@@ -568,24 +590,29 @@ Operator how-to guides ([index](docs/guides/README.md)):
 * [docs/guides/manual-routing.md](docs/guides/manual-routing.md) — manual route creation, multi-hop, route-finder
 * [docs/guides/mesh-addresses.md](docs/guides/mesh-addresses.md) — Mesh addresses: hex and base32 keys, ports, site names, short names
 * [docs/guides/multipath.md](docs/guides/multipath.md) — Multipath Routes and Routing Policies
-* [docs/guides/network-visualizer.md](docs/guides/network-visualizer.md) — Network visualization UI
-* [docs/guides/permissions.md](docs/guides/permissions.md) — VPN capabilities, sudoers, system survey
+* [docs/guides/network-visualizer.md](docs/guides/network-visualizer.md) — Network map
+* [docs/guides/permissions.md](docs/guides/permissions.md) — Permissions: VPN capabilities, sudoers, system survey
 * [docs/guides/privacy-and-performance.md](docs/guides/privacy-and-performance.md) — Tuning Skywire for privacy or performance
 * [docs/guides/publish-a-site.md](docs/guides/publish-a-site.md) — Publish a site or a port over skynet and dmsg
 * [docs/guides/public-visor.md](docs/guides/public-visor.md) — Running a Public (Reachable) Visor
 * [docs/guides/release.md](docs/guides/release.md) — creating a GitHub release
 * [docs/guides/remote-visor-cli.md](docs/guides/remote-visor-cli.md) — Controlling a Remote Visor from the CLI
 * [docs/guides/resolving-proxy.md](docs/guides/resolving-proxy.md) — The `.dmsg` / `.skynet` resolving proxy
+* [docs/guides/reward-xpub.md](docs/guides/reward-xpub.md) — Set an account xpub as the reward address
+* [docs/guides/reward-xpub-gui.md](docs/guides/reward-xpub-gui.md) — Get a reward xpub from the wallet page
+* [docs/guides/skychat-claude-channel.md](docs/guides/skychat-claude-channel.md) — Skychat channel for Claude Code
+* [docs/guides/skycoin-wallet.md](docs/guides/skycoin-wallet.md) — Skycoin node and wallet
 * [docs/guides/skymail-bridge.md](docs/guides/skymail-bridge.md) — Email over skywire — operator setup
-* [docs/guides/skynet.md](docs/guides/skynet.md) — SkyNet port forwarding
+* [docs/guides/skynet.md](docs/guides/skynet.md) — Using SkyNet port forwarding
 * [docs/guides/skynet-website-auth.md](docs/guides/skynet-website-auth.md) — PK-aware websites over skynet / dmsg
-* [docs/guides/socks5.md](docs/guides/socks5.md) — Skywire SOCKS5 proxy
-* [docs/guides/standalone-dmsgpty-host.md](docs/guides/standalone-dmsgpty-host.md) — Standalone dmsgpty-host with TCP listening
+* [docs/guides/socks5.md](docs/guides/socks5.md) — Using the Skywire SOCKS5 proxy client
+* [docs/guides/standalone-dmsgpty-host.md](docs/guides/standalone-dmsgpty-host.md) — Remote shell without a visor: the standalone pty host
 * [docs/guides/standalone-skychat.md](docs/guides/standalone-skychat.md) — Standalone skychat
 * [docs/guides/testing.md](docs/guides/testing.md) — pre-PR `make format check`
 * [docs/guides/transports.md](docs/guides/transports.md) — Transports: Querying and Creating
+* [docs/guides/visor-alerts.md](docs/guides/visor-alerts.md) — Offline alerts
 * [docs/guides/visor.md](docs/guides/visor.md) — run / supervise `skywire visor`, transports, runtime files
-* [docs/guides/vpn.md](docs/guides/vpn.md) — Skywire VPN
+* [docs/guides/vpn.md](docs/guides/vpn.md) — Using the Skywire VPN
 
 Topics:
 
@@ -609,10 +636,10 @@ Topics:
 * [docs/real-origin-browser.md](docs/real-origin-browser.md) — The real-origin mesh browser
 * [docs/reward-system.md](docs/reward-system.md) — Skycoin Reward System
 * [docs/routing_policy_rfc.md](docs/routing_policy_rfc.md) — RFC: Operator-Programmable Routing Policy (skylark)
-* [docs/rsn-oracle-2hop-routes.md](docs/rsn-oracle-2hop-routes.md) — RSN oracle two-hop routes: single-intermediate route calculation
+* [docs/rsn-oracle-2hop-routes.md](docs/rsn-oracle-2hop-routes.md) — RSN-oracle 2-hop route calculation (phase 1)
 * [docs/skychat_cxo_tcp_standalone.md](docs/skychat_cxo_tcp_standalone.md) — CXO-backed standalone skychat over native TCP — design
 * [docs/skychat_group_gossip_rfc.md](docs/skychat_group_gossip_rfc.md) — RFC: Cross-Visor Admin/Roster Gossip for Skychat Groups
-* [docs/skychat_pairing.md](docs/skychat_pairing.md) — Skychat Pairing — CXO-backed end-to-end private messaging
+* [docs/skychat_pairing.md](docs/skychat_pairing.md) — Skychat pairing: private messaging over CXO
 * [docs/skychat/README.md](docs/skychat/README.md) — Skywire Skychat
 * [docs/skychat-refactor-rfc.md](docs/skychat-refactor-rfc.md) — Skychat Refactor RFC
 * [docs/skychat/skychat-visor.md](docs/skychat/skychat-visor.md) — Visor-hosted skychat (`skywire cli skychat`)
@@ -627,12 +654,14 @@ Topics:
 * [docs/skysocks/client.md](docs/skysocks/client.md) — SOCKS5 proxy — client (skysocks-client)
 * [docs/skysocks/README.md](docs/skysocks/README.md) — SOCKS5 proxy — server (skysocks)
 * [docs/skywire_forwarding.md](docs/skywire_forwarding.md) — Serving Localhost Ports Over Skywire
+* [docs/sss3/README.md](docs/sss3/README.md) — SSS3 standard for Go
 * [docs/tours.md](docs/tours.md) — The two tours
 * [docs/tpviz-cxo-subscriber.md](docs/tpviz-cxo-subscriber.md) — Reward server (tpviz) → CXO subscriber for all deployment feeds
+* [docs/ui2-parity.md](docs/ui2-parity.md) — Removing the Angular hypervisor UI (done)
 * [docs/unified_service_contract_rfc.md](docs/unified_service_contract_rfc.md) — RFC: Unified Service Contract — Folding Visor Subsystems Into the App Framework
 * [docs/visor-core-convergence.md](docs/visor-core-convergence.md) — Visor-core convergence: one assembly, two shells
 * [docs/visor-doctor-rfc.md](docs/visor-doctor-rfc.md) — `cli visor doctor` — proactive health checks (RFC)
-* [docs/visor-logging-access.md](docs/visor-logging-access.md) — Visor logging — access paths and authentication
+* [docs/visor-logging-access.md](docs/visor-logging-access.md) — Visor logs: how to read them and who may
 * [docs/vpn/client.md](docs/vpn/client.md) — VPN client (vpn-client)
 * [docs/vpn/README.md](docs/vpn/README.md) — VPN — server (vpn-server)
 * [docs/vpn/router.md](docs/vpn/router.md) — VPN router (vpn-router)
@@ -645,6 +674,7 @@ Deployment and packaging:
 * [android/icon-brief.md](android/icon-brief.md) — Brief: a custom icon set for Skywire Mobile
 * [android/implementation-report.md](android/implementation-report.md) — Implementation report — Skywire Android
 * [android/README.md](android/README.md) — Skywire Android
+* [docs/android/user-guide.md](docs/android/user-guide.md) — Skywire for Android: user guide
 * [docs/deployment/DEPLOYMENT_SYSTEMD.md](docs/deployment/DEPLOYMENT_SYSTEMD.md) — Skywire Systemd Deployment
 * [docs/deployment/DOCKER_DEPLOYMENT.md](docs/deployment/DOCKER_DEPLOYMENT.md) — Skywire Docker Deployment
 * [docs/deployment/KUBERNETES_DEPLOYMENT.md](docs/deployment/KUBERNETES_DEPLOYMENT.md) — Skywire Kubernetes Deployment
@@ -652,34 +682,37 @@ Deployment and packaging:
 * [docs/packaging/aur-packages.md](docs/packaging/aur-packages.md) — AUR Packages (Arch Linux)
 * [docs/packaging/auto-update.md](docs/packaging/auto-update.md) — Auto-Update Mechanisms
 * [docs/packaging/README.md](docs/packaging/README.md) — Packaging & Updates
+* [docs/packaging/release-signing.md](docs/packaging/release-signing.md) — Release signatures
 * [nix/README.md](nix/README.md) — Skywire — Nix packaging
 * [scripts/load-test/README.md](scripts/load-test/README.md) — Skywire Load Test Script
-* [scripts/mac_installer/README.md](scripts/mac_installer/README.md) — macOS installer
+* [scripts/mac_installer/README.md](scripts/mac_installer/README.md) — macOS package
 * [scripts/win_installer/README.md](scripts/win_installer/README.md) — Windows installer
 
 Visor native applications and other commands:
 
 * [cmd/apps/skychat/README.md](cmd/apps/skychat/README.md) — Skywire Chat (skychat)
-* [cmd/apps/skydex-client/README.md](cmd/apps/skydex-client/README.md) — SkyDEX - Client UI
-* [cmd/apps/skydex-market/README.md](cmd/apps/skydex-market/README.md) — SkyDEX - Market
-* [cmd/apps/skynet-client/README.md](cmd/apps/skynet-client/README.md) — SkyNet Client
-* [cmd/apps/skynet/README.md](cmd/apps/skynet/README.md) — SkyNet Server
-* [cmd/apps/skysocks-client/README.md](cmd/apps/skysocks-client/README.md) — Skywire SOCKS5 proxy client app
-* [cmd/apps/skysocks/README.md](cmd/apps/skysocks/README.md) — Skywire SOCKS5 proxy app
-* [cmd/apps/vpn-client/README.md](cmd/apps/vpn-client/README.md) — Skywire VPN client app
-* [cmd/apps/vpn-server/README.md](cmd/apps/vpn-server/README.md) — Skywire VPN server app
+* [cmd/apps/skydex-client/README.md](cmd/apps/skydex-client/README.md) — SkyDEX client
+* [cmd/apps/skydex-market/README.md](cmd/apps/skydex-market/README.md) — SkyDEX market
+* [cmd/apps/skymail/README.md](cmd/apps/skymail/README.md) — Mail app
+* [cmd/apps/skynet-client/README.md](cmd/apps/skynet-client/README.md) — SkyNet client
+* [cmd/apps/skynet/README.md](cmd/apps/skynet/README.md) — SkyNet server
+* [cmd/apps/skysocks-client/README.md](cmd/apps/skysocks-client/README.md) — SOCKS5 proxy client app
+* [cmd/apps/skysocks/README.md](cmd/apps/skysocks/README.md) — SOCKS5 proxy server app
+* [cmd/apps/vpn-client/README.md](cmd/apps/vpn-client/README.md) — VPN client app
+* [cmd/apps/vpn-server/README.md](cmd/apps/vpn-server/README.md) — VPN server app
 * [cmd/cx-skycoin-skywire/README.md](cmd/cx-skycoin-skywire/README.md) — cx-skycoin-skywire
 * [cmd/cx-skywire/README.md](cmd/cx-skywire/README.md) — cx-skywire
-* [cmd/dmsg/dmsgcurl/README.md](cmd/dmsg/dmsgcurl/README.md) — dmsgcurl: curl over dmsg
-* [cmd/dmsg/dmsg-discovery/README.md](cmd/dmsg/dmsg-discovery/README.md) — `dmsg.Discovery`
-* [cmd/dmsg/dmsgip/README.md](cmd/dmsg/dmsgip/README.md) — dmsgip: the DMSG IP utility
-* [cmd/dmsg/dmsg-server/README.md](cmd/dmsg/dmsg-server/README.md) — `dmsg.Server`
-* [cmd/dmsg/dmsg-socks5/README.md](cmd/dmsg/dmsg-socks5/README.md) — Dmsg socks5 proxy
-* [cmd/dmsg/dmsgweb/README.md](cmd/dmsg/dmsgweb/README.md) — dmsgweb: resolving SOCKS5 proxy for .dmsg
+* [cmd/dmsg/dmsgcurl/README.md](cmd/dmsg/dmsgcurl/README.md) — dmsg curl: curl over dmsg
+* [cmd/dmsg/dmsg-discovery/README.md](cmd/dmsg/dmsg-discovery/README.md) — The dmsg discovery service
+* [cmd/dmsg/dmsgip/README.md](cmd/dmsg/dmsgip/README.md) — dmsg ip: this host's public IP, asked over dmsg
+* [cmd/dmsg/dmsg-server/README.md](cmd/dmsg/dmsg-server/README.md) — The dmsg server
+* [cmd/dmsg/dmsg-socks5/README.md](cmd/dmsg/dmsg-socks5/README.md) — dmsg socks: SOCKS5 proxy over dmsg
+* [cmd/dmsg/dmsgweb/README.md](cmd/dmsg/dmsgweb/README.md) — dmsg web: resolving SOCKS5 proxy for .dmsg
 * [cmd/dmsg/README.md](cmd/dmsg/README.md) — skywire dmsg
+* [cmd/geopatch/README.md](cmd/geopatch/README.md) — geopatch: GeoIP database patches
 * [cmd/hvinspect/README.md](cmd/hvinspect/README.md) — hvinspect
 * [cmd/skycoin-skywire/README.md](cmd/skycoin-skywire/README.md) — skycoin-skywire
-* [cmd/skywire-cli/commands/skynet/README.md](cmd/skywire-cli/commands/skynet/README.md) — Skynet Port Forwarding
+* [cmd/skywire-cli/commands/skynet/README.md](cmd/skywire-cli/commands/skynet/README.md) — skywire cli skynet
 * [cmd/skywire-cli/README.md](cmd/skywire-cli/README.md) — skywire cli
 * [cmd/skywire/README.md](cmd/skywire/README.md) — skywire
 * [cmd/smb/README.md](cmd/smb/README.md) — smb — standalone SMTP→dmsg bridge
@@ -689,9 +722,9 @@ Visor native applications and other commands:
 * [cmd/svc/geoip/README.md](cmd/svc/geoip/README.md) — GeoIP Service
 * [cmd/svc/README.md](cmd/svc/README.md) — skywire svc
 * [cmd/svc/route-finder/README.md](cmd/svc/route-finder/README.md) — Route finder
-* [cmd/svc/sw-env/README.md](cmd/svc/sw-env/README.md) — sw-env. Skywire environment generator
-* [cmd/svc/transport-discovery/README.md](cmd/svc/transport-discovery/README.md) — skywire-services
-* [cmd/version/README.md](cmd/version/README.md) — Skywire Version
+* [cmd/svc/sw-env/README.md](cmd/svc/sw-env/README.md) — sw-env: environment generator
+* [cmd/svc/transport-discovery/README.md](cmd/svc/transport-discovery/README.md) — Transport Discovery
+* [cmd/version/README.md](cmd/version/README.md) — Version command
 
 Examples:
 
@@ -699,15 +732,18 @@ Examples:
 * [docs/examples/routing-policies/README.md](docs/examples/routing-policies/README.md) — Routing-policy examples
 * [docs/examples/routing-policies/telemetry/README.md](docs/examples/routing-policies/telemetry/README.md) — Per-leg mux telemetry harness
 * [docs/examples/routing-policies/wasm/README.md](docs/examples/routing-policies/wasm/README.md) — WASM routing policies
-* [example/example-client-app/README.md](example/example-client-app/README.md) — Skywire Example client app (External app)
-* [example/example-server-app/README.md](example/example-server-app/README.md) — Skywire Example server app (Skywire visor app)
-* [example/http-server/README.md](example/http-server/README.md) — HTTP server over skynet via `skyfwd`
+* [example/example-client-app/README.md](example/example-client-app/README.md) — Example client app
+* [example/example-server-app/README.md](example/example-server-app/README.md) — Example server app
+* [example/http-server/README.md](example/http-server/README.md) — HTTP server over skynet
 
 <details>
 <summary>Design notes</summary>
 
 * [docs/design/batched-route-setup.md](docs/design/batched-route-setup.md) — Batched route setup
 * [docs/design/chunked-upload.md](docs/design/chunked-upload.md) — Chunked, resumable, striped uploads — design (read-only study at 6745065a5)
+* [docs/design/cxo-one-feed-per-visor.md](docs/design/cxo-one-feed-per-visor.md) — One CXO feed per visor
+* [docs/design/cxo-shared-connections.md](docs/design/cxo-shared-connections.md) — Shared CXO connections for co-hosted services
+* [docs/design/dmsg-async.md](docs/design/dmsg-async.md) — dmsg-async: store and forward for offline keys
 * [docs/design/dmsg-bootstrap-floor.md](docs/design/dmsg-bootstrap-floor.md) — RFC: dmsg as a bootstrap-only floor — visor-relayed dmsg + deployment services off dmsg-server dependence
 * [docs/design/dmsg-forward-proxy.md](docs/design/dmsg-forward-proxy.md) — Clearnet HTTP forward-proxy over dmsg
 * [docs/design/dmsg-server-protocol-unification.md](docs/design/dmsg-server-protocol-unification.md) — dmsg server: all protocols on the one advertised ip:port
@@ -715,8 +751,10 @@ Examples:
 * [docs/design/gui-app-serving-modes.md](docs/design/gui-app-serving-modes.md) — GUI visor-app serving modes (skychat, skycoin-web)
 * [docs/design/gui-embedding-standardization.md](docs/design/gui-embedding-standardization.md) — GUI embedding standardization — mount vs iframe
 * [docs/design/leg-rehome.md](docs/design/leg-rehome.md) — Leg re-home: adopting a standby tunnel's chain as a mux leg
+* [docs/design/mux-leg-model.md](docs/design/mux-leg-model.md) — Mux leg model
 * [docs/design/mux-shape-axis.md](docs/design/mux-shape-axis.md) — The mux shape axis: moving a session between stream level and packet level
 * [docs/design/pq-hybrid-noise-handshake.md](docs/design/pq-hybrid-noise-handshake.md) — Post-Quantum Hybrid Noise Handshake (design sketch)
+* [docs/design/pq-identity.md](docs/design/pq-identity.md) — Post-Quantum Identity
 * [docs/design/pq-signatures-mldsa.md](docs/design/pq-signatures-mldsa.md) — Post-Quantum Signatures (ML-DSA) — capability negotiation and rollout
 * [docs/design/route-multiplexing-test-plan.md](docs/design/route-multiplexing-test-plan.md) — Route multiplexing: the live campaign to finish it
 * [docs/design/route-spread-policy.md](docs/design/route-spread-policy.md) — The spread policy
@@ -739,12 +777,13 @@ Examples:
 <summary>Specifications (skywire-specs)</summary>
 
 * [skywire-specs/Drafts.md](skywire-specs/Drafts.md) — Drafts
+* [skywire-specs/CONVENTIONS.md](skywire-specs/CONVENTIONS.md) — Specification Conventions
 * [skywire-specs/README.md](skywire-specs/README.md) — Skywire Specifications
 * [skywire-specs/specifications/01-Overview.md](skywire-specs/specifications/01-Overview.md) — Overview
 * [skywire-specs/specifications/02-HTTP_Authorization_Middleware.md](skywire-specs/specifications/02-HTTP_Authorization_Middleware.md) — HTTP Authorization Middleware
 * [skywire-specs/specifications/03-Transport.md](skywire-specs/specifications/03-Transport.md) — Transport
 * [skywire-specs/specifications/04-Transport_Discovery.md](skywire-specs/specifications/04-Transport_Discovery.md) — Transport Discovery
-* [skywire-specs/specifications/05-Messaging_System.md](skywire-specs/specifications/05-Messaging_System.md) — Messaging System
+* [skywire-specs/specifications/05-Messaging_System.md](skywire-specs/specifications/05-Messaging_System.md) — Dmsg
 * [skywire-specs/specifications/06-Packets.md](skywire-specs/specifications/06-Packets.md) — Packets
 * [skywire-specs/specifications/07-Transport_Management.md](skywire-specs/specifications/07-Transport_Management.md) — Transport Management
 * [skywire-specs/specifications/08-Route_Finder.md](skywire-specs/specifications/08-Route_Finder.md) — Route Finder
@@ -765,8 +804,13 @@ Examples:
 * [skywire-specs/specifications/25-Public_Autoconnect.md](skywire-specs/specifications/25-Public_Autoconnect.md) — Public Autoconnect
 * [skywire-specs/specifications/27-Transport_Level_Ping.md](skywire-specs/specifications/27-Transport_Level_Ping.md) — Transport-Level Ping
 * [skywire-specs/specifications/28-Cascading_Route_Setup.md](skywire-specs/specifications/28-Cascading_Route_Setup.md) — Cascading Route Setup
-* [skywire-specs/specifications/29-Address_Resolver_Privacy.md](skywire-specs/specifications/29-Address_Resolver_Privacy.md) — Address Resolver Privacy Controls
+* [skywire-specs/specifications/29-Address_Resolver_Privacy.md](skywire-specs/specifications/29-Address_Resolver_Privacy.md) — Address Resolver Privacy
+* [skywire-specs/specifications/30-Transport_Setup_Node.md](skywire-specs/specifications/30-Transport_Setup_Node.md) — Transport Setup Node
+* [skywire-specs/specifications/31-CXO_Feeds.md](skywire-specs/specifications/31-CXO_Feeds.md) — CXO Feeds
+* [skywire-specs/specifications/32-STUN.md](skywire-specs/specifications/32-STUN.md) — STUN Server
+* [skywire-specs/specifications/33-Network_Graph.md](skywire-specs/specifications/33-Network_Graph.md) — Network Graph
 * [skywire-specs/specifications/34-Skymail.md](skywire-specs/specifications/34-Skymail.md) — Skymail
+* [skywire-specs/specifications/35-Dmsg_Async.md](skywire-specs/specifications/35-Dmsg_Async.md) — Dmsg Async
 * [skywire-specs/transports/DMSG.md](skywire-specs/transports/DMSG.md) — DMSG Transport
 * [skywire-specs/transports/STCP.md](skywire-specs/transports/STCP.md) — STCP - Skywire TCP (Direct)
 * [skywire-specs/transports/STCPR.md](skywire-specs/transports/STCPR.md) — STCPR - Skywire TCP with Address Resolver
@@ -781,15 +825,16 @@ Examples:
 <details>
 <summary>Package and internal notes</summary>
 
-* [internal/dmsg-e2e/README.md](internal/dmsg-e2e/README.md) — DMSG E2E Tests
+* [internal/dmsg-e2e/README.md](internal/dmsg-e2e/README.md) — DMSG end-to-end tests
 * [internal/integration/README.md](internal/integration/README.md) — E2E Tests
 * [internal/integration/TESTING.md](internal/integration/TESTING.md) — Integration Test Architecture
-* [pkg/cipher/README.md](pkg/cipher/README.md) — Cipher Package - Signature Verification
+* [pkg/cipher/README.md](pkg/cipher/README.md) — cipher: keys, hashes and signatures
 * [pkg/cxo/data/cxds/README.md](pkg/cxo/data/cxds/README.md) — CXDS: CXO content-addressed data store
 * [pkg/cxo/data/idxdb/README.md](pkg/cxo/data/idxdb/README.md) — IdxDB: CXO index database
 * [pkg/cxo/skyobject/CHANGELOG.md](pkg/cxo/skyobject/CHANGELOG.md) — skyobject changelog
 * [pkg/cxo/skyobject/README.md](pkg/cxo/skyobject/README.md) — skyobject: CXO object tree
 * [pkg/visor/ui2/static/hv-tour.md](pkg/visor/ui2/static/hv-tour.md) — Hypervisor dashboard tour
+* [pkg/visor/ui2/static/hv-tour.zh.md](pkg/visor/ui2/static/hv-tour.zh.md) — Hypervisor dashboard tour, Chinese
 * [pkg/wasmhv/browseui/RFC-real-origin-browser.md](pkg/wasmhv/browseui/RFC-real-origin-browser.md) — RFC: Align the skynet iframe browser with a real browser (real-origin transparent proxy)
 * [pkg/wasmhv/deskhost/desk-tour.md](pkg/wasmhv/deskhost/desk-tour.md) — Desk tour
 
@@ -801,25 +846,23 @@ Project:
 * [CHANGELOG.md](CHANGELOG.md) — Changelog
 * [COMMERCIAL-LICENSE.md](COMMERCIAL-LICENSE.md) — Commercial License
 * [rewards/mainnet_rules.md](rewards/mainnet_rules.md) — Skywire Reward Eligibility Rules
-* [rewards/operations.md](rewards/operations.md) — Skywire reward system — operations & deployment
+* [rewards/operations.md](rewards/operations.md) — Skywire reward system, operations
 * [SECURITY.md](SECURITY.md) — Security Policy
 
 Further docs: [skywire wiki](https://github.com/skycoin/skywire/wiki).
 
 ## Resource usage
 
-These are approximate memory figures. The visor figures are the in-use
-heap, read from live fleet visors over dmsg with pprof. The dmsg server
-figure is the process's peak RSS. The measurements were taken on
-2026-10-04 on visors running v1.3.97 and v1.3.98, and on a dmsg server
-running v1.3.98-103-g960cf0872.
+These are approximate memory figures. The visor figures are the live heap,
+read over dmsg with pprof on 2026-12-26 from two visors running v1.3.143.
+The dmsg server figure is the peak RSS of a server running
+v1.3.98-103-g960cf0872, measured on 2026-10-04.
 
-- **Visor.** A visor holds about **215 to 240 MB of live heap**, almost
-  regardless of its number of transports. Three healthy visors with 28, 29
-  and 232 transports held 232, 237 and 216 MB. Most of it is a fixed base. Its two largest fixed parts
-  are the embedded GeoIP database behind the hypervisor's transport map
-  (~59 MB) and the gzipped wasm visor the hypervisor serves (~38 MB). In June
-  2026 (v1.3.66) a visor was ~110 MB plus ~90 KB per transport.
+- **Visor.** The two visors held **121 MB with 1501 transports** and
+  **143 MB with 1491 transports**. The process takes more than its live
+  heap, because Go collects garbage only when the heap has grown. The
+  network view and the metrics tab of the dashboard load the network's
+  metrics history while they are open, which takes several hundred MB more.
 - **dmsg server.** A server uses about **0.5 MB of RSS per connected
   client**, for that client's noise session, yamux mux and relay stream
   buffers. A server with
@@ -848,12 +891,11 @@ running v1.3.98-103-g960cf0872.
 ### Testing Deps
 
 * `golangci-lint`
-* `goimports-reviser` from github.com/incu6us/goimports-reviser/v2
 * `goimports` from golang.org/x/tools/cmd/goimports
 
 ## Dependency Graph
 
-This reflects skywire v1.3.138-11-g788bc5138 (commit `788bc5138`) on 2026-12-25.
+This reflects the develop branch after v1.3.143, on 2026-12-26.
 
 [goda](https://github.com/loov/goda) drew the graph with this command.
 
@@ -865,7 +907,7 @@ go run github.com/loov/goda@latest graph github.com/skycoin/skywire/... | dot -T
 
 ## Lines of Code
 
-This reflects skywire v1.3.138-11-g788bc5138 (commit `788bc5138`) on 2026-12-25.
+This reflects the develop branch after v1.3.143, on 2026-12-26.
 
 [gocloc](https://github.com/hhatto/gocloc) counted the lines with this command, which leaves out `vendor/`, `node_modules/` and `.git/`.
 
@@ -877,29 +919,29 @@ gocloc --not-match-d='(vendor|node_modules|\.git)' .
 -------------------------------------------------------------------------------
 Language                     files          blank        comment           code
 -------------------------------------------------------------------------------
-Go                            4359          87518         160555         663662
-JSON                           753              0              0         420131
-Markdown                       938          15934             42          60325
+Go                            4425          88054         127299         670205
+JSON                           753              0              0         420226
+Markdown                      1001          16319              3          61643
 Kotlin                         288           4574           8938          45397
-JavaScript                      24            724           2421          15473
+JavaScript                      24            724           2426          15516
 XML                             25            315            617           7658
-TypeScript                      28           1125           1019           7261
-HTML                            11            657            742           5710
-Bourne Shell                    39            295           2676           5286
-Plain Text                      42            198              0           3963
+TypeScript                      28           1125           1020           7261
+Plain Text                      43            198              0           5851
+HTML                            11            657            743           5711
+Bourne Shell                    42            299           2684           5342
 BASH                            46            446           1051           2151
-YAML                            10             38            292           1100
-CSS                              2             55             62            974
-Makefile                         4            189            177            846
+YAML                            10             38            263           1100
+CSS                              2             55             62            976
+Makefile                         4            190            177            848
 Protocol Buffers                 1             76            506            402
 Starlark                        28             73            546            376
 Nix                              3             38            160            245
-Batch                            4             32              2            189
+Batch                            4             32              2            190
 WiX                              2             36             51            156
-PowerShell                       1             11              0             91
+PowerShell                       2             11              2            114
 TOML                             1              2             17             57
 -------------------------------------------------------------------------------
-TOTAL                         6609         112336         179874        1241453
+TOTAL                         6743         113262         146567        1251425
 -------------------------------------------------------------------------------
 ```
 

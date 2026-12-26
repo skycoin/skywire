@@ -12,6 +12,7 @@ skywire cli util
 
 ## Subcommands
 
+- [cloud](cloud/README.md) — Play the Skycoin cloud in the code rain full screen
 - [edit](edit/README.md) — Terminal text editor
 - [foreach](foreach/README.md) — Run a templated shell command against each target in parallel
 - [jq](jq/README.md) — jq-like JSON processor (gojq)

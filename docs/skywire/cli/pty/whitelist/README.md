@@ -4,8 +4,8 @@
 
 Show or change pty.whitelist, the PKs allowed to use this visor's pty,
 sftp and RPC besides its hypervisors. A change applies to the running pty
-host at once (an added key can connect, a removed key is refused on its next
-connection) and is written to the config and skywire.conf.
+host at once (an added key can connect, a removed key loses its open sessions
+too) and is written to the config and skywire.conf.
 
 The visor's own key and its configured hypervisors are allowed implicitly.
 They are listed as implicit, and rm and clear leave them alone. To take a

@@ -1,5 +1,8 @@
 # Chunked, resumable, striped uploads — design (read-only study at 6745065a5)
 
+Status: built, see `pkg/skysocks/upload_stripe.go` and the `upload.*` settings.
+Line numbers below are those of the studied commit.
+
 ## A. Map
 
 ### A1. How a request is classified today (client, pkg/skysocks)

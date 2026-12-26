@@ -2,13 +2,16 @@
 
 [← skywire cli dmsg](../README.md)
 
-DMSG cat — open a stream to a remote peer and splice the
+cat — open a stream to a remote peer and splice the
 local process's stdio with it. stdin flows to the peer, the peer's
 output flows to stdout. Exits when either side EOFs.
 
 Examples:
-  echo hello | skywire cli dmsg cat <pk>:1234
-  skywire cli dmsg cat <pk>:1234 < payload.bin > response.bin
+  echo hello | skywire cli cat <pk>:1234
+  skywire cli cat <pk>:1234 < payload.bin > response.bin
+
+The visor may also be given by name: a contact (skywire cli contacts) or the
+hostname of a visor attached to your hypervisor.
 
 Transport selection (--transport):
   - auto    (default) the local visor's VisorCat RPC tries skynet

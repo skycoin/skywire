@@ -13,7 +13,7 @@ skywire cli proxy start [pk]
 ## Flags
 
 ```
-  -a, --addr string                         address of proxy for use (default ":1080")
+  -a, --addr string                         address of proxy for use (default "127.0.0.1:1080")
       --direct                              force a DIRECT-transport-only route to the exit: create the transport on demand if none exists, dial 1-hop (bypassing the route-finder + setup node), and self-heal when the transport drops. Bypasses the routing policy and the adaptive mux entirely — the point is a single, stable, policy-free direct leg. Mutually exclusive with --routing-policy, --route, --min-hops>1 and --tunnels>1 (all of which ask for the multi-hop/overlay path --direct exists to avoid); any per-app policy is cleared.
       --existing-tp                         only use existing transports, don't create new ones
       --external                            force external launcher

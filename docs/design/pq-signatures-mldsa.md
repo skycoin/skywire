@@ -1,5 +1,8 @@
 # Post-Quantum Signatures (ML-DSA) — capability negotiation and rollout
 
+Status: not built for the network. Only release signing uses ML-DSA
+(`pkg/releasesig`).
+
 Companion to [pq-hybrid-noise-handshake.md](pq-hybrid-noise-handshake.md), which
 covers key *agreement*. This one covers *signatures*, and reaches a different
 conclusion about urgency and scope.

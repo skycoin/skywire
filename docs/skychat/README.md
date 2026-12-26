@@ -26,7 +26,7 @@ Modes are flag-selected on `app skychat`; several combine.
 | **visor-hosted** (default) | the **visor's** key | dmsg + skynet (`--dmsg`/`--skynet`, both on) | launched by the visor; driven by `cli skychat` | the node runs a visor — the default, fleet case |
 | **standalone** | `-c`/`--sk`/env (no visor key handover) | **TCP-direct only** | `app skychat --standalone …` | you want a chat process **independent of the visor lifecycle** — survives restarts; reachable via TCP-direct |
 | **TCP-direct** (transport) | `-c`/`--sk`/env | direct noise-XK TCP | `--tcp-listen :8800` / `--tcp-peer tcp://pk@host:port`; client `send --via tcp://…` | NAT-pierce, deterministic latency, survives dmsg outages — works **embedded or standalone** |
-| **CXO-backed** | `-c`/`--sk`/env | native TCP CXO feeds (no dmsg) | `--cxo` (DM) / `--cxo-group …` (groups), `--cxo-listen :8802`, `--cxo-peer …` | restart-stable DM/group chat; backs `cli skychat group`. Works in `--standalone`. |
+| **CXO-backed** | `-c`/`--sk`/env | native TCP CXO feeds (no dmsg) | `--cxo` (DM) / `--cxo-group …` (groups), `--cxo-listen :8802`, `--cxo-peer …` | DM and group chat that does not depend on the visor. Works in `--standalone`. (The groups of `cli skychat group` live in the visor.) |
 
 Detailed docs:
 
@@ -63,10 +63,11 @@ testing, useless for durable whitelists.
   `pin`/`unpin`, and set what members may post with `permissions` and
   `slowmode`; see
   [skychat-visor.md](skychat-visor.md#moderation).
-- **`pair` — per-partner pairing**: `--pair-enable` brings up per-partner
-  CXO pair feeds (HTTP `/pair` + handshake). `pair add` (request),
-  `accept`/`decline`, `send`, `list`, `remove`. **Note:** `pair poll` has
-  no SSE — you **poll** for replies (`--since`/`--limit`).
+- **`pair` — per-partner pairing**: `--pair-enable`, which a generated config
+  sets, gives each partner a private CXO feed with short-lived keys. `pair add`
+  (request), `accept`/`decline`, `send`, `poll`, `list`, `remove`. Replies
+  arrive on `cli skychat listen` and `cli skychat events --channel pair`. See
+  [skychat_pairing.md](../skychat_pairing.md).
 - **`events` — agent-friendly stream**: structured **NDJSON** chat events —
   the scripting/automation surface (skychat's analog of `pty exec`).
 - **`history` — persisted store**: optional BoltDB (`--persist…`) with
@@ -139,7 +140,9 @@ the values a running app uses with `skywire cli skychat status`.
 | `cli skychat status` | app counters / health |
 | `cli skychat alias add\|ls\|rm` | local PK aliases |
 | `cli skychat group create\|invite\|join\|send\|listen\|history\|list\|info\|add\|promote\|demote\|leave\|delete` | group chat |
-| `cli skychat pair add\|accept\|decline\|send\|poll\|list\|remove` | pairing (poll, no SSE) |
+| `cli skychat pair add\|accept\|decline\|send\|poll\|list\|remove` | pairing |
+| `cli skychat send-file [--to <pk> \| --group] <path>` | send a file to a peer or to the active `--cxo-group` |
+| `cli skychat profile`, `voice`, `pin`, `unpin` | profile, 1:1 calls, pins in the chat list |
 | `cli skychat bridge telegram --chat <id> --group <id> [--systemd]` | relay a group to a Telegram chat, token from `TG_BRIDGE_TOKEN` |
 
 ### `skywire app skychat` — the server

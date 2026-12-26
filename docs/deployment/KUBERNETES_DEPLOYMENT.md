@@ -9,6 +9,8 @@ For systemd / direct-on-host deployment see [DEPLOYMENT_SYSTEMD.md](DEPLOYMENT_S
 
 The reference production deployment runs on Docker Compose; there is no Kubernetes deployment in production today, and the manifests in this guide are illustrative — they describe the shape of a working deployment, not a packaged one. Treat this as a starting point for a custom Helm chart or kustomize tree, and expect to iterate. Snippets here are intentionally minimal so the structure stays readable; production manifests will need resource limits, security contexts, NetworkPolicies, monitoring sidecars, and so on.
 
+A service that has a secret key serves over dmsg only. Dmsg discovery is the exception and also serves HTTP. The Ingress and ClusterIP parts below are therefore needed for `dmsg-discovery`. For another service they apply only when it runs with `--mode dual`, as the example Deployment does.
+
 ## When K8s is and isn't a good fit
 
 K8s fits the parts of the deployment that look like ordinary stateless web services — `dmsg-discovery`, `transport-discovery`, `address-resolver` (HTTP side), `service-discovery`, `route-finder`, `setup-node`, `config-bootstrapper`. These are clean Deployments behind ClusterIP Services with an Ingress for external traffic.
@@ -19,7 +21,7 @@ K8s gets awkward for two pieces:
 
 - **`dmsg-server` public address.** Each dmsg-server advertises a `public_address` (e.g. `192.0.2.10:30086`) in `dmsg-discovery`. Visors dial that address directly over TCP — there is no service-mesh hop. In K8s this means each `dmsg-server` replica needs a stable, externally-reachable IP/port pair that matches its `config.json`. A `Service` of type `LoadBalancer` per replica works but is expensive and provider-specific; `NodePort` works if your nodes have public IPs and you pin replicas with `nodeSelector`. Either way, **`public_address` in each replica's `config.json` must match its actual external address** — there is no auto-detection.
 
-- **Address-resolver UDP port (SUDPH).** AR listens on TCP 9093 (HTTP) and UDP 30178 (KCP/SUDPH). Until K8s 1.24+ you needed two separate Services for mixed-protocol; from 1.24+ a single LoadBalancer Service with `protocol: TCP` and `protocol: UDP` ports works on most cloud providers. Either way the AR's `--public-udp-address` flag (added recently) must be set to the externally-reachable host:port that visors will UDP-dial.
+- **Address-resolver UDP port (SUDPH).** AR listens on TCP 9093 (HTTP) and UDP 30178 (KCP/SUDPH). Until K8s 1.24+ you needed two separate Services for mixed-protocol; from 1.24+ a single LoadBalancer Service with `protocol: TCP` and `protocol: UDP` ports works on most cloud providers. Either way the AR's `--public-udp-address` flag must be set to the externally-reachable host:port that visors will UDP-dial.
 
 If those three constraints don't match your cluster (e.g. no public-IP LoadBalancer, single-NIC nodes), running the data-plane components on a small VM cluster with Docker Compose alongside a K8s control plane for the HTTP services is a reasonable hybrid.
 
@@ -82,7 +84,7 @@ volumes:
       name: skywire-services-config
 ```
 
-The format follows `deployment/services-config.json` in the repo — `prod` and `test` keys, each with `dmsg_servers`, `dmsg_discovery`, `transport_discovery`, etc. **Every component in the cluster (services and visors)** must use the same `services-config.json`; mismatched lists mean dmsg-servers will not peer with each other and visors bootstrap against servers the rest of the deployment does not know.
+The format follows `deployment/services-config.json` in the repo: a `prod` key with `dmsg_servers`, `dmsg_discovery_dmsg`, `transport_discovery_dmsg` and so on. **Every component in the cluster (services and visors)** must use the same `services-config.json`; mismatched lists mean dmsg-servers will not peer with each other and visors bootstrap against servers the rest of the deployment does not know.
 
 ## Redis
 
@@ -123,7 +125,7 @@ The same Redis instance can back every service that needs it (`address-resolver`
 
 ## A representative service Deployment
 
-Address-resolver, illustrating the env / args pattern shared by every HTTP service:
+Address-resolver, illustrating the env / args pattern shared by every service:
 
 ```yaml
 apiVersion: apps/v1
@@ -149,6 +151,8 @@ spec:
             - http://dmsg-discovery:9090
             - --sk
             - $(AR_SK)
+            - --mode
+            - dual
             - --public-udp-address
             - "ar.example.com:30178"
             - --whitelist-keys
@@ -196,7 +200,7 @@ spec:
 
 Two services on purpose: HTTP behind the cluster Ingress (TLS-terminated by Ingress controller); SUDPH on a `LoadBalancer` Service so the externally-reachable UDP host:port matches `--public-udp-address`. `externalTrafficPolicy: Local` preserves the source IP so AR's `hasAddress` check passes; without it, AR sees the kube-proxy SNAT'd address and rejects the bind.
 
-The other HTTP-only services (TPD, SD, RF, UT, DMSGD, conf-service) follow the same shape, minus the UDP Service.
+The other services (TPD, SD, RF, DMSGD, conf-service) follow the same shape, minus the UDP Service.
 
 ## DMSG Server StatefulSet
 
@@ -222,12 +226,6 @@ spec:
             - start
             - /etc/skywire/dmsg-server/config.json
           env:
-            - name: REDIS_PASSWORD
-              valueFrom: { secretKeyRef: { name: skywire-keys, key: redis-password } }
-            - name: TPD_URL
-              value: http://transport-discovery:9091
-            - name: SD_URL
-              value: http://service-discovery:9098
             - name: SKYDEPLOY
               value: /etc/skywire/services-config.json
           ports:
@@ -270,12 +268,7 @@ The dmsg-server's `config.json` (stored in `dmsg-server-1-config` Secret) must i
 
 `public_address` must match the LoadBalancer's external IP/port. There's no in-cluster way to discover this before the LB is provisioned; bring up the Service first, note its external IP, then write that into the config Secret. Custom controllers exist that automate this (e.g. CrossPlane, external-dns), but the manual two-step is the simplest path.
 
-Earlier revisions of this document also set `enable_dht`, `redis_addr` and
-`persist_path` here. The DHT full node those configured no longer exists — see
-[DOCKER_DEPLOYMENT.md "DMSG server DHT — removed"](DOCKER_DEPLOYMENT.md#dmsg-server-dht--removed).
-Drop all three from any dmsg-server config you are carrying forward; it needs
-neither Redis nor a volume of its own, so a dmsg-server StatefulSet needs
-no PVC.
+The dmsg server needs neither Redis nor a volume of its own, so its StatefulSet needs no PVC. Remove the fields `enable_dht`, `redis_addr` and `persist_path` from an old config. Nothing reads them.
 
 ## Ingress / TLS
 
@@ -296,7 +289,6 @@ spec:
         - tpd.example.com
         - sd.example.com
         - rf.example.com
-        - ut.example.com
         - conf.example.com
       secretName: skywire-tls
   rules:
@@ -304,25 +296,28 @@ spec:
       http: { paths: [{ path: /, pathType: Prefix, backend: { service: { name: dmsg-discovery, port: { number: 9090 } } } }] }
     - host: ar.example.com
       http: { paths: [{ path: /, pathType: Prefix, backend: { service: { name: address-resolver, port: { number: 9093 } } } }] }
-    # ... and so on for tpd, sd, rf, ut, conf
+    # ... and so on for tpd, sd, rf, conf
 ```
 
 The Ingress only carries HTTP — the AR's UDP service stays separate (LoadBalancer above). Don't proxy UDP through an HTTP Ingress controller.
 
 ## Visor configuration
 
-Visors that should use this cluster get a config generated against your conf-service:
+Generate the visor's config from the same `services-config.json`:
 
 ```
-skywire cli config gen -ip -a conf.example.com -o skywire-config.json
+export SKYDEPLOY=/path/to/services-config.json
+skywire cli config gen -o skywire-config.json
 ```
 
-Or, for a hand-rolled config, swap the service URLs to your cluster's hostnames. Make sure the visor's binary was built with (or has `SKYDEPLOY` pointing at) the same `services-config.json` the cluster uses, otherwise the dmsg-server PK list will be wrong and the visor will bootstrap against servers the deployment does not run.
+Run the visor with `SKYDEPLOY` set as well.
+
+Every visor and service must use the same file. A visor with another list of dmsg servers starts against servers that the deployment does not run.
 
 ## Pprof / debug access
 
 Each service in the cluster serves pprof over dmsg on its main `:80` handler,
-alongside /health and /metrics, gated by the `survey_whitelist` baked into the binary or supplied via `SKYDEPLOY`. There is no cluster-side ingress for pprof — it's only reachable over dmsg, by callers whose PK is in the whitelist. This is by design (see PR #2390 series); don't expose `/debug/pprof/` over HTTP Ingress, and don't add Service entries for the dmsg-side pprof port.
+alongside /health and /metrics, gated by the `survey_whitelist` baked into the binary or supplied via `SKYDEPLOY`. There is no cluster-side ingress for pprof — it's only reachable over dmsg, by callers whose PK is in the whitelist. Do not expose `/debug/pprof/` over HTTP Ingress, and don't add Service entries for the dmsg-side pprof port.
 
 For in-cluster Go pprof on individual pods, services accept `--pprof :PORT` to bind a plaintext HTTP pprof handler on a private port. Bind it to localhost or to a ClusterIP-only Service, never to the Ingress.
 
@@ -334,6 +329,6 @@ For in-cluster Go pprof on individual pods, services accept `--pprof :PORT` to b
 
 **STCPR works but SUDPH doesn't.** Same as above, plus check that the cluster's egress doesn't NAT outgoing UDP differently from inbound. SUDPH hole-punching needs symmetric NAT behavior; with strict-symmetric-NAT egress, only STCPR will work.
 
-**Services start but discovery returns empty.** Confirm Redis is reachable from the service pods (try `redis-cli -h redis -a $REDIS_PASSWORD ping` from a debug pod). There is no `dht:*` mirror to inspect — the DHT is gone, and `storeconfig.Config` carries no DB-index field.
+**Services start but discovery returns empty.** Confirm Redis is reachable from the service pods (try `redis-cli -h redis -a $REDIS_PASSWORD ping` from a debug pod).
 
 **STUN unavailable.** Run STUN outside the cluster (a dedicated VM with two public IPs and `network_mode: host`). Reference its address from the cluster's `services-config.json` `stun_servers` list. There is no portable way to run STUN inside K8s.

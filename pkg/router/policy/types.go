@@ -73,7 +73,7 @@ type RouteSpec struct {
 	ForwardMux int
 	ReverseMux int
 
-	// MinHops is the minimum intermediate count, a hint to the router.
+	// MinHops is the minimum number of hops, a hint to the router.
 	MinHops int
 
 	// ForwardMinHops and ReverseMinHops override MinHops per direction. Zero falls back to it.

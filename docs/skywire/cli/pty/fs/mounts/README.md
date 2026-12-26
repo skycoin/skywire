@@ -4,17 +4,29 @@
 
 mounts lists pty_fs_mounts, the peer filesystems the visor mounts at
 start and keeps mounted. 'pty fs mount --persist' adds one. rm removes the
-one at <dir> and the visor unmounts it.
+one at <dir> and the visor unmounts it. edit changes the one at <dir> in place,
+only the fields given as flags, and the visor remounts it.
 
 Examples:
   skywire cli pty fs mount --persist <pk> ~/mnt/peer --remote-root /srv
   skywire cli pty fs mounts
+  skywire cli pty fs mounts edit ~/mnt/peer --remote-root /data --ro
+  skywire cli pty fs mounts edit ~/mnt/peer --local ~/mnt/other
   skywire cli pty fs mounts rm ~/mnt/peer
 
 ## Usage
 
 ```
-skywire cli pty fs mounts [ls|rm <dir>]
+skywire cli pty fs mounts [ls|rm <dir>|edit <dir>]
+```
+
+## Flags
+
+```
+      --local string         edit: new local directory
+      --owner string         edit: new local owner user, empty clears it
+      --remote-root string   edit: new remote root
+      --ro                   edit: mount read only; --ro=false makes it writable
 ```
 
 ## Global Flags

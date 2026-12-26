@@ -1,36 +1,23 @@
-# Dmsg socks5 proxy
+# dmsg socks
 
-A server and client are provided, which operate p2p over dmsg.
+A SOCKS5 proxy server and client that talk directly over dmsg, without skywire
+routes. It is mainly a fallback to reach a remote machine, for example with ssh,
+when routing does not work.
 
-```
-socks5 proxy to connect to socks5 server over dmsg
+On the remote machine, allow only your own key:
 
-Usage:
-  proxy client [flags]
-
-Flags:
-  -D, --dmsg-disc string   dmsg discovery url (default "http://dmsgd.skywire.skycoin.com")
-  -q, --dport uint16       dmsg port to connect to socks5 server (default 1081)
-  -k, --pk string          dmsg socks5 proxy server public key to connect to
-  -p, --port int           TCP port to serve SOCKS5 proxy locally (default 1081)
-  -s, --sk cipher.SecKey   a random key is generated if unspecified
- (default 0000000000000000000000000000000000000000000000000000000000000000)
+```bash
+skywire dmsg socks server --wl <client-pk>
 ```
 
-```
-dmsg proxy server
+On your machine:
 
-Usage:
-  proxy server
-
-Flags:
-  -D, --dmsg-disc string   dmsg discovery url (default "http://dmsgd.skywire.skycoin.com")
-  -q, --dport uint16       dmsg port to serve socks5 (default 1081)
-  -s, --sk cipher.SecKey   a random key is generated if unspecified
- (default 0000000000000000000000000000000000000000000000000000000000000000)
-  -w, --wl string          whitelist keys, comma separated
-
-
+```bash
+skywire dmsg socks client --pk <server-pk> --sk <client-secret-key>
+curl -x socks5h://127.0.0.1:1081 https://api.ipify.org
 ```
 
-This utility is included primarily as a fallback mechanism to enable ssh connectivity for remote visors in the instance of routing failure for skywire.
+Both use dmsg port 1081 unless `--dport` says otherwise. Without `--sk` each
+command makes a random key. Without `--wl` the server accepts everyone.
+
+All flags are in the [command reference](../../../docs/skywire/dmsg/socks/README.md).

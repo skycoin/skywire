@@ -7,7 +7,7 @@ Send a domain and its subdomains to an upstream
 ## Usage
 
 ```
-skywire cli resolver route add <domain> <socks5-addr|direct>
+skywire cli resolver route add <domain> <socks5-addr|direct|none>
 ```
 
 ## Global Flags

@@ -2,13 +2,28 @@
 
 [← skywire cli dmsg](../README.md)
 
-DMSG scp — copy a single file between this machine and a remote
-visor's dmsgscp Host. Exactly one of <src>/<dst> must carry a
-`PK:path` prefix (66-char hex public key + colon + path).
+scp — copy files and folders between this machine and a remote
+visor. Either the sources or <dst> must start with the visor, as
+`<pk>:path` or `<name>:path`. A name is a contact (skywire cli contacts)
+or the hostname of a visor attached to your hypervisor. Write ./ before a
+local file name that has a colon.
 
 Examples:
-  skywire cli dmsg scp ./local.bin <pk>:remote.bin       (upload)
-  skywire cli dmsg scp <pk>:remote.bin ./local.bin       (download)
+  skywire cli scp ./local.bin <pk>:remote.bin       (upload)
+  skywire cli scp <pk>:remote.bin ./local.bin       (download)
+  skywire cli scp ./local.bin prod02:remote.bin     (by name)
+  skywire cli scp a.txt b.txt prod02:notes          (several files)
+  skywire cli scp 'prod02:logs/*.log' .             (wildcard)
+  skywire cli scp -r ./photos prod02:               (folder)
+
+<dst> is the name of the copy. It is a folder to copy into when it exists as
+one, ends with a slash, or there is more than one thing to copy, and is made
+when it is missing. A source that ends with /. means what is in the folder.
+
+Put quotes around a remote wildcard, so your own shell leaves it alone. As in a
+shell, * does not match names that start with a dot. -r leaves out links to
+folders and names them. Remote wildcards and remote folders need 1.3.139 or
+newer on the other visor.
 
 The remote path is interpreted relative to the host's configured
 rootDir — absolute paths and `..` are rejected by the wire
@@ -34,8 +49,8 @@ Transport selection (--transport):
 
 Target grammar — the PK-bearing arg may also carry a scheme, which
 selects the transport (and must agree with an explicit --transport):
-  skywire cli dmsg scp ./f skynet://<pk>:remote.bin   (upload over skynet)
-  skywire cli dmsg scp dmsg://<pk>:remote.bin ./f     (download over dmsg)
+  skywire cli scp ./f skynet://<pk>:remote.bin   (upload over skynet)
+  skywire cli scp dmsg://<pk>:remote.bin ./f     (download over dmsg)
 A bare <pk>:path keeps using --transport.
 
 Identity: --sk gives the standalone dmsg client a stable PK so the
@@ -44,13 +59,18 @@ random PK each invocation and the host will reject you unless its
 whitelist has been wide-opened. Identity only matters for the
 standalone dmsg path; the VisorSCP RPC uses the visor's own PK.
 
+In a terminal, the percent, speed and time left show while it copies.
+
+A copy replaces a file of the same name. With -i the download of a single file
+asks first.
+
 Ctrl-C stops the copy, also when the visor does the copying. An
 interrupted download leaves no partial file.
 
 ## Usage
 
 ```
-skywire cli dmsg scp <src> <dst>
+skywire cli dmsg scp <src>... <dst>
 ```
 
 ## Flags
@@ -60,6 +80,8 @@ skywire cli dmsg scp <src> <dst>
   -p, --port uint16        remote dmsg port for the dmsgscp host (default 23)
   -t, --timeout duration   no-progress (idle) timeout: the transfer aborts only after this long with ZERO bytes moving — a progressing transfer of any size never times out (the payload is not capped by total duration) (default 1m0s)
       --transport string   transport: auto (the local visor tries skynet for 5s, then dmsg; standalone dmsg without a visor) | dmsg | skynet | tcp (not supported yet) (default "auto")
+  -r, --recursive          copy folders with all that is in them
+  -i, --interactive        ask before a download replaces a file
       --standalone         force the standalone-dmsg client path (skip the visor RPC); needs --sk for a stable identity
       --visor-key          via-visor transports run under the visor's own identity; standalone uses --sk (see help) (default true)
       --rpc string         local visor RPC server address (env: SKYWIRE_RPC). Used for skynet / auto transports. (default "localhost:3435")

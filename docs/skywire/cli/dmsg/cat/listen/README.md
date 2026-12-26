@@ -2,7 +2,7 @@
 
 [← skywire cli dmsg cat](../README.md)
 
-DMSG cat listen — bind both a dmsg and a skynet listener on
+cat listen — bind both a dmsg and a skynet listener on
 <port>, authorize the first inbound peer against the dmsgscp
 whitelist, then splice the local process's stdio with the accepted
 stream. The first stream to arrive on either transport wins; the
@@ -17,8 +17,8 @@ persistent listener feeding multiple peers into the same stdout
 would interleave bytes meaninglessly.
 
 Examples:
-  skywire cli dmsg cat listen 1234 > captured.bin
-  cat payload.bin | skywire cli dmsg cat listen 1234
+  skywire cli cat listen 1234 > captured.bin
+  cat payload.bin | skywire cli cat listen 1234
 
 This command requires a local visor on --rpc; there is no standalone
 fallback because listening requires the dmsgscp whitelist.

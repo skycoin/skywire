@@ -13,12 +13,13 @@ skywire cli skynet srv start
 ## Flags
 
 ```
+      --dmsg               also serve the ports over dmsg with the same whitelist, so a client with --transport auto or dmsg reaches them (default true)
       --external           force external launcher
       --internal           force internal launcher
   -n, --name string        custom name for this server instance (default: skynet-<first-port>)
       --port uint16        routing port for communication between app and visor
   -p, --ports string       comma-separated list of local ports to expose (e.g., '8080,9000')
-  -w, --whitelist string   comma-separated list of public keys allowed to connect (empty = allow all)
+  -w, --whitelist string   comma-separated list of public keys allowed to connect, over skynet and dmsg alike (empty = allow all)
 ```
 
 ## Global Flags

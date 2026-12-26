@@ -1,12 +1,16 @@
-# `dmsg.Server`
+# dmsg-server
+
+`skywire dmsg server start --config <file>` runs a dmsg server and
+`skywire dmsg server config gen` makes its config. The
+[command reference](../../../docs/skywire/dmsg/server/README.md) has the flags.
 
 ## Endpoints
 
-There is only one endpoint on port `:8082`. `:8082` is the default port for the httpserver and can be changed with the flag `-p`.
+The health server listens on port `:8082`. `health_endpoint_address` in the config changes that.
 
-### GET Entry
+### GET health
 
-Obtains the dmsg servers health data.
+Returns the build and the start time of the server.
 
 > `GET /health`
 
@@ -14,7 +18,7 @@ Obtains the dmsg servers health data.
 
 Possible Status Codes:
 
-- Success (200) - Successfully updated record.
+- Success (200)
 
   - Header:
 
@@ -24,7 +28,7 @@ Possible Status Codes:
 
   - Body:
 
-    > JSON-encoded entry.
+    > JSON.
     ```json
     {
       "build_info":{

@@ -28,12 +28,14 @@ skywire skycoin cli
 - [addressBalance](addressBalance/README.md) — Check the balance of specific addresses
 - [addressGen](addressGen/README.md) — Generate skycoin or bitcoin addresses
 - [addressOutputs](addressOutputs/README.md) — Display outputs of specific addresses
+- [addressSpent](addressSpent/README.md) — Check whether addresses have ever sent coins
 - [addressTransactions](addressTransactions/README.md) — Show detail for transaction associated with one or more specified addresses
 - [addresscount](addresscount/README.md) — Get the count of addresses with unspent outputs (coins)
 - [blocks](blocks/README.md) — Lists the content of a single block or a range of blocks
 - [broadcastTransaction](broadcastTransaction/README.md) — Broadcast a raw transaction to the network
 - [checkDBDecoding](checkDBDecoding/README.md) — Verify the database data encoding
 - [checkdb](checkdb/README.md) — Verify the database
+- [createJointTransaction](createJointTransaction/README.md) — Create an unsigned transaction that spends outputs of several owners
 - [createRawTransaction](createRawTransaction/README.md) — Create a raw transaction that can be broadcast to the network later
 - [createRawTransactionV2](createRawTransactionV2/README.md) — Create a raw transaction that can be broadcast to the network later
 - [decodeRawTransaction](decodeRawTransaction/README.md) — Decode raw transaction
@@ -48,12 +50,19 @@ skywire skycoin cli
 - [listWallets](listWallets/README.md) — Lists all wallets stored in the wallet directory
 - [nextAddress](nextAddress/README.md) — Derive the next unused address from an xpub key
 - [pendingTransactions](pendingTransactions/README.md) — Get all unconfirmed transactions
+- [pqAddressGen](pqAddressGen/README.md) — Generate post-quantum (ML-DSA-44) addresses from a seed
+- [pqKeyGen](pqKeyGen/README.md) — Generate a post-quantum (ML-DSA-44) block publisher key pair
+- [pqSend](pqSend/README.md) — Send coins from a post-quantum address
 - [richlist](richlist/README.md) — Get skycoin richlist
 - [send](send/README.md) — Send skycoin from a wallet or an address to a recipient address
 - [showConfig](showConfig/README.md) — Show cli configuration
 - [showSeed](showSeed/README.md) — Show wallet seed and seed passphrase
 - [signTransaction](signTransaction/README.md) — Sign an unsigned transaction with specific wallet
 - [status](status/README.md) — Check the status of current Skycoin node
+- [sweep](sweep/README.md) — Move every coin in a wallet to one new address
+- [sweepLock](sweepLock/README.md) — Make the node forget the sweep password of a wallet
+- [sweepRule](sweepRule/README.md) — Show or set how the node moves coins off exposed addresses of a wallet
+- [sweepUnlock](sweepUnlock/README.md) — Let the node sign sweeps of an encrypted wallet
 - [transaction](transaction/README.md) — Show detail info of specific transaction
 - [unusedAddresses](unusedAddresses/README.md) — Find unused addresses in a wallet (zero balance, no transaction history)
 - [verifyAddress](verifyAddress/README.md) — Verify a skycoin address
@@ -67,6 +76,7 @@ skywire skycoin cli
 - [walletHistory](walletHistory/README.md) — Display the transaction history of specific wallet. Requires skycoin node rpc.
 - [walletKeyExport](walletKeyExport/README.md) — Export a specific key from an HD wallet
 - [walletOutputs](walletOutputs/README.md) — Display outputs of specific wallet
+- [walletRename](walletRename/README.md) — Change the label of a wallet
 - [walletScanAddresses](walletScanAddresses/README.md) — Scan addresses ahead for deterministic, bip44 or xpub wallet
 
 ## Flags

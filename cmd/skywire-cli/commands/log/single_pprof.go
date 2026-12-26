@@ -85,7 +85,8 @@ the sample duration; the visor caps this at its pprof default (30s).
   skywire cli log pprof <pk> heap --debug 1
 
 --gc runs a garbage collection before a heap or allocs profile.
-Whitelisted via the remote visor's survey_whitelist.`,
+Allowed for the remote visor's own key, its hypervisors and the keys on
+its pty whitelist.`,
 	Args: cobra.ExactArgs(2),
 	Run: func(cmd *cobra.Command, args []string) {
 		log := logging.MustGetLogger("log-cli")

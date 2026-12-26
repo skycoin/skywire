@@ -21,6 +21,10 @@ transport type, or --json to dump raw JSON for piping.
 skywire cli tp uptime
 ```
 
+## Subcommands
+
+- [archive](archive/README.md) — read an archived day of per-transport uptime timelines
+
 ## Flags
 
 ```

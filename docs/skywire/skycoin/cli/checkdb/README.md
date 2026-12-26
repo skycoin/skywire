@@ -4,11 +4,19 @@
 
 Checks if the given database file contains valid skycoin blockchain data.
     If no argument is specificed, the default data.db in $HOME/.$COIN/ will be checked.
+    With FIBER_TOML set, the block publisher keys come from that coin's config.
 
 ## Usage
 
 ```
 skywire skycoin cli checkdb [db path]
+```
+
+## Flags
+
+```
+      --pq-fork-seq uint   first block that needs a post-quantum signature
+      --pq-pubkey string   post-quantum (ML-DSA-44) block publisher public key, in hex
 ```
 
 ## Global Flags

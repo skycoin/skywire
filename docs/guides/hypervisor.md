@@ -16,6 +16,10 @@ In order to expose the hypervisor UI, generate a config file with the `-i` / `--
 skywire cli config gen -i
 ```
 
+On a packaged install the UI is on by default. `skywire autoconfig --no-ishv`
+turns it off and keeps it off: it writes `ISHYPERVISOR=false` to
+`/etc/skywire.conf`. `skywire autoconfig --ishv` turns it on again.
+
 After starting up the visor, the dashboard is on `http://127.0.0.1:8000` and
 the desk (the wasm-visor hypervisor UI, with the dashboard as a tab inside it)
 on `http://127.0.0.1:8010`. See [the two ports](#the-two-ports) below.
@@ -65,6 +69,21 @@ the visor config:
 
 [Offline alerts](visor-alerts.md) can email you when a visor this hypervisor
 manages goes offline.
+
+### Reaching the UI over the mesh
+
+To open the UI from another visor without a public port, serve it to that
+visor's key only:
+
+```
+skywire cli serve add <port> --to 8000 --whitelist <pk>
+```
+
+The visor with the key `<pk>` then opens `http://<this-visor-pk>.skynet:<port>/`
+through its [resolving proxy](resolving-proxy.md). Set the admin password first.
+Pick another port than 80, which the visor uses for its own page. Taking a key
+off the whitelist with `skywire cli serve whitelist`, or removing the port with
+`skywire cli serve rm`, also closes the connections that key has open.
 
 ### The admin account
 
@@ -118,8 +137,7 @@ changes nothing.
 
 Discarding it gives the tab a new public key, which the machine then sees as
 a new pending peer to pair. The previous approval stays behind, against a key
-nothing holds any more; `skywire cli visor hv rm <old-pk>` removes it. (That
-command is not in `hv --help`'s list but it is there.)
+nothing holds any more; `skywire cli visor hv rm <old-pk>` removes it.
 
 The exec worker holds the database open while the visor runs, so a delete
 attempted from the running page is refused as blocked. Navigate the tab away
@@ -173,26 +191,31 @@ write actions are routed through the child automatically.
 
 ## Add remote hypervisor
 
-Every visor can be controlled by one or more hypervisors. To allow a hypervisor
-to access a visor, the PubKey of the hypervisor needs to be specified in the
-configuration file. You can add a remote hypervisor to the config with:
+A visor lets a hypervisor control it when it has that hypervisor's public key.
+With a package, add it on the visor with autoconfig. The list replaces the one in
+`/etc/skywire.conf`, so name every hypervisor:
 
 ```
-skywire cli config update hv --add-pks <public-key>
+sudo skywire autoconfig --hvpks <public-key>[,<public-key>...]
 ```
-OR:
-```
-skywire cli config gen --hvpks <public-key>
-```
-OR, on a running visor:
+
+Or add one key on the running visor, without a restart:
+
 ```
 skywire cli visor hv add <public-key>
 ```
+
 This connects out at once and admits the key for RPC and pty at once. It is
 written to skywire-config.json and, on a package install, mirrored into
 `HYPERVISORPKS` in `/etc/skywire.conf`, so it survives the `skywire
 autoconfig` run every package update performs. `hv rm <public-key>` undoes
 all of it. A desk tab pairs the same way through `hv pair` (see above).
+
+Without a package and with the visor stopped, change the JSON:
+
+```
+skywire cli config update hv --add-pks <public-key>
+```
 
 A paired hypervisor that is offline is not dialed aggressively: once its
 dmsg entry is gone the visor doubles its wait up to one minute between

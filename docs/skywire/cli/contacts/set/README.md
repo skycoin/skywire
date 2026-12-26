@@ -13,13 +13,13 @@ skywire cli contacts set <name|uid>
 ## Flags
 
 ```
-      --group strings   a group (repeatable)
-      --key strings     a skywire public key (repeatable)
-      --mail strings    a mail address (repeatable)
-      --name string     a new name
-      --note string     notes
-      --pay strings     a payment address as coin:address, e.g. skycoin:2jBbGx (repeatable)
-      --service strings a service on the contact's visor as name=port, e.g. jellyfin=8096, reached at http://<service>.<contact>.dmsg (repeatable)
+      --group strings     a group (repeatable)
+      --key strings       a skywire public key (repeatable)
+      --mail strings      a mail address (repeatable)
+      --name string       a new name
+      --note string       notes
+      --pay strings       a payment address as coin:address, e.g. skycoin:2jBbGx (repeatable)
+      --service strings   a service on the contact's visor as name=port, e.g. jellyfin=8096, reached at http://<service>.<contact>.dmsg (repeatable)
 ```
 
 ## Global Flags

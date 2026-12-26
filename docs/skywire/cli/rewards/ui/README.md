@@ -4,7 +4,7 @@
 
 ```
 skycoin reward system user interface server and skywire network metrics:
- https://theskywirenetwork.net
+ https://reward.skywire.dev
 ┌─┐┬┌┐ ┌─┐┬─┐
 ├┤ │├┴┐├┤ ├┬┘
 └  ┴└─┘└─┘┴└─run the web application
@@ -24,7 +24,7 @@ skywire cli rewards ui
 ```
       --bind string                 listen address host:port to serve on
                                     (empty host = all interfaces; 127.0.0.1:80 = localhost only) (default ":80")
-      --canonical string            canonical domain for SEO (e.g. https://theskywirenetwork.net) (default "https://theskywirenetwork.net")
+      --canonical string            canonical domain for SEO, a host that serves these pages directly (e.g. https://haltingstate.net) (default "https://haltingstate.net")
   -D, --dmsg-disc string            dmsg discovery url (default "dmsg://022e607e0914d6e7ccda7587f95790c09e126bbd506cc476a1eda852325aadd1aa:80")
   -d, --dport uint16                dmsg port to serve (default 80)
   -e, --dsess int                   dmsg sessions (default 1)
@@ -34,6 +34,8 @@ skywire cli rewards ui
                                     --disable-default-peers --disable-csrf --host-whitelist=fiber.skywire.dev)
       --login-node string           login chain node: empty=disabled, 'auto'=auto-setup on localhost:6421,
                                     or URL of external node (e.g. http://localhost:6421)
+      --metrics-interval duration   how often the stats pages rebuild their digest of TPD's metrics feed
+                                    (each rebuild is a full fill of the feed) (default 3h0m0s)
   -p, --port uint                   port to serve (deprecated: use --bind) (default 80)
   -s, --sk cipher.SecKey            a random key is generated if unspecified
                                      (default 0000000000000000000000000000000000000000000000000000000000000000)

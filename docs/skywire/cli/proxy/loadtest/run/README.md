@@ -18,7 +18,7 @@ skywire cli proxy loadtest run
   -o, --output string        NDJSON sink ('-' = stdout) (default "-")
       --read-kb int          read buffer size in KB (default 128)
       --slice duration       per-sample accounting slice (a zero-byte slice is a gap) (default 500ms)
-      --socks string         SOCKS5 address of the proxy session to drive load through (default ":1080")
+      --socks string         SOCKS5 address of the proxy session to drive load through (default "127.0.0.1:1080")
   -u, --url loadtest serve   URL of a loadtest serve endless source, reachable from the proxy exit (required)
 ```
 

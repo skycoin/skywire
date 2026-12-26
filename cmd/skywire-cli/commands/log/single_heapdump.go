@@ -34,7 +34,8 @@ The dump is 1 to 2 GB and stops the visor for about 10 seconds while it is
 written, so it is never streamed over dmsg. Fetch it with the pty file
 commands if needed, then read it with a heap dump viewer.
 
-Gated by the remote visor's survey_whitelist.`,
+Allowed for the remote visor's own key, its hypervisors and the keys on
+its pty whitelist.`,
 	Args: cobra.ExactArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
 		log := logging.MustGetLogger("log-cli")

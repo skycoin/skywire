@@ -2,12 +2,18 @@
 
 [← skywire cli skychat group](../README.md)
 
-Publish a message to a group (owner-only in v1)
+Publish a message to a group
 
 ## Usage
 
 ```
 skywire cli skychat group send <group-id> <text>
+```
+
+## Flags
+
+```
+      --mention stringArray   mention a member by PK, alias or contact name; @NAME in the text becomes the mention, else it goes first. Repeat for many
 ```
 
 ## Global Flags

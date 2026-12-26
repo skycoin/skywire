@@ -96,14 +96,11 @@ For a request that does not arrive over dmsg, `WithAuth` runs these steps.
 The middleware has no key whitelist. Handlers that need one check
 `PKFromCtx` themselves.
 
-`MakeLoadTestingMiddleware` skips the nonce and signature checks and still
-requires `SW-Public` and `SW-Nonce`.
-
 ### Dmsg callers
 
 A request whose `RemoteAddr` parses as a public key arrived over dmsg HTTP.
 The dmsg handshake authenticated that key. `WithAuth` takes the identity from
-`RemoteAddr` (`dmsgRemotePK`), ignores any `SW-*` header, performs no nonce or
+`RemoteAddr` (`httpauth.RemotePK`), ignores any `SW-*` header, performs no nonce or
 signature check, never increments a nonce, and calls the handler.
 
 ### Client

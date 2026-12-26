@@ -2,12 +2,24 @@
 
 [← skywire skycoin cli](../README.md)
 
-Decode raw transaction
+Decode a raw transaction to JSON.
+
+    With --review it prints each input with its owner, coins, hours and whether it
+    is signed, each output, the fee, and whether the transaction is fully signed.
+    The inputs are looked up on the node. Add --wallet to mark the wallet's own
+    inputs and outputs.
 
 ## Usage
 
 ```
-skywire skycoin cli decodeRawTransaction [raw transaction]
+skywire skycoin cli decodeRawTransaction [raw transaction] [flags]
+```
+
+## Flags
+
+```
+      --review          Print a readable review, looking up the inputs on the node
+  -w, --wallet string   Wallet whose inputs and outputs to mark in the review. Implies --review
 ```
 
 ## Global Flags

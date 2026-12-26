@@ -27,9 +27,9 @@ var singleInfoCmd = &cobra.Command{
 	Short: "Fetch a single visor's /node-info survey",
 	Long: `Fetch /node-info from one visor over dmsghttp. JSON written to stdout.
 
-Gated by the remote visor's survey_whitelist — the CLI's local PK
-(derived from --sk / DMSGCURL_SK / survey_client_sk / ephemeral)
-must be allowlisted. Single-target counterpart of bulk ` + "`cli log`" + `
+Allowed for the remote visor's own key, its hypervisors and the keys on
+its pty whitelist or survey_whitelist. The CLI's key comes from --sk,
+DMSGCURL_SK or survey_client_sk, else it is a random one. Single-target counterpart of bulk ` + "`cli log`" + `
 collection.`,
 	Args: cobra.ExactArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {

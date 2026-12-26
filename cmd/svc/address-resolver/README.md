@@ -1,15 +1,25 @@
 # Address Resolver
 
+The address resolver tells a visor how to reach another one directly. Visors
+register their STCPR, SUDPH, QUIC and WebTransport addresses here.
+
+```bash
+skywire svc ar --redis redis://localhost:6379
+```
+
+It needs redis. HTTP listens on `:9093`, and UDP on `:30178`. The UDP port must
+be reachable from the internet, or SUDPH does not work.
+
 ## API endpoints
 
 ### POST `/bind/stcpr`
-Binds the visor with `STCPR` and saves the connection data.
+Binds the visor with `STCPR` and saves the connection data. `/bind/quic` and `/bind/wt` do the same for QUIC and WebTransport.
 
-### DELETE `bind/stcpr`
-Deletes the bind of a visor(only a visor can delete it's own bind).
+### DELETE `/bind/stcpr`
+Deletes the bind of a visor. Only the visor itself can delete its bind.
 
 ###  GET `/resolve/{type}/{pk}`
-Gets the bind info of a PK and it's binded transport type either `STCPR` or `SUDPH` if available.
+Gets the address of a public key for one transport type, if it has one.
 
 ###  GET `/health`
 Gets the health info of the service. e.g.
@@ -25,7 +35,7 @@ Gets the health info of the service. e.g.
 ```
 
 ### GET `/transports`
-Gets the list of PK's binded as `STCPR` and `SUDPH`. e.g.
+Gets the public keys that are bound, by transport type. e.g.
 ```
 {
     "sudph": [
@@ -39,7 +49,7 @@ Gets the list of PK's binded as `STCPR` and `SUDPH`. e.g.
 ```
 
 ### DELETE `/deregister/{network}`
-Deletes the binding of the PK's mentioned in the request. Can only be used by services that are whitelisted to use it.
+Deletes the bindings of the public keys in the request. Only whitelisted keys may do this.
 
 ### GET `/security/nonces/{pk}`
 Gets the nonce for a particular PK. Used by the nonce store.

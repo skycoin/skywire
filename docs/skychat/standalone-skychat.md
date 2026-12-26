@@ -130,8 +130,10 @@ skywire app skychat \
   gossip) over native TCP.
 - `--cxo-group-owner <pk>` — the owner PK. **Your role is owner** if it
   equals your identity, else **member**.
-- Members come from `--cxo-peer`. Drive the group from the client with
-  `cli skychat group …` ([skychat-visor.md](skychat-visor.md)).
+- Members come from `--cxo-peer`. Use this group from the web page on
+  `--addr`, and send files to it with `skywire cli skychat send-file --group`.
+  The groups of `skywire cli skychat group …` are separate. They live in the
+  visor, see [skychat-visor.md](skychat-visor.md).
 
 ## Verified walkthrough: two instances on one host
 
@@ -151,12 +153,12 @@ Start A listening, pinned to B, and B dialing A. Neither needs a visor. The
 HTTP control surfaces sit on 8801 and 8802; the TCP-direct listener on 8800:
 
 ```bash
-skywire app skychat --standalone --sk 1000 3 10 983 1000sed -n 2p keysA.txt) --addr 127.0.0.1:8801 --tcp-listen 127.0.0.1:8800 --tcp-whitelist 1000 3 10 983 1000sed -n 1p keysB.txt)
-skywire app skychat --standalone --sk 1000 3 10 983 1000sed -n 2p keysB.txt) --addr 127.0.0.1:8802 --tcp-peer tcp://1000 3 10 983 1000sed -n 1p keysA.txt).0.0.1:8800
+skywire app skychat --standalone --sk $(sed -n 2p keysA.txt) --addr 127.0.0.1:8801 --tcp-listen 127.0.0.1:8800 --tcp-whitelist $(sed -n 1p keysB.txt)
+skywire app skychat --standalone --sk $(sed -n 2p keysB.txt) --addr 127.0.0.1:8802 --tcp-peer tcp://$(sed -n 1p keysA.txt)@127.0.0.1:8800
 ```
 
 A logs `tcp-direct conn accepted from <pkB>` and B logs `tcp-peer connected
-to <pkA>.0.0.1` within a second. Both `/status` endpoints then report
+to <pkA>@127.0.0.1:8800` within a second. Both `/status` endpoints then report
 `"active_peer_conns":1`.
 
 Send a message from each side. `wait_ms` makes the call block until the
@@ -185,8 +187,8 @@ with `outbound_fail_count` still zero.
 
 Two things people get wrong:
 
-- The peer address is `tcp://<pk>:port`. The scheme is mandatory; a
-  bare `<pk>:port` is rejected with `tcp-peer: must start with
+- The peer address is `tcp://<pk>@host:port`. The scheme is mandatory; a
+  bare `<pk>@host:port` is rejected with `tcp-peer: must start with
   "tcp://"`.
 - `/history` answers `persistence not enabled` unless `--persist` is on.
   Without it, the SSE stream is the only place inbound messages appear.

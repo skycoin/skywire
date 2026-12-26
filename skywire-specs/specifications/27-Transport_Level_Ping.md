@@ -1,12 +1,11 @@
 # Transport-Level Ping
 
-Transport-level ping measures latency directly on the transport without requiring a route to be established. It uses dedicated packet types (`TransportPingPacket` type 8, `TransportPongPacket` type 9) with route ID 0 that are intercepted at the transport layer before reaching the router.
+| Status   | Implemented |
+|----------|------|
+| Revision | 2026-12-26, skywire 39326defb |
+| Code     | `pkg/transport/managed_transport.go`, `pkg/transport/manager.go`, `pkg/routing/packet.go` |
 
-## Purpose
-
-Prior to transport-level ping, latency measurement required the Route Setup Node to establish a temporary route, send route-level pings, and tear down the route. This consumed ~90% of RSN traffic — every transport creation triggered an RSN route setup just for latency measurement.
-
-Transport-level ping eliminates RSN involvement entirely. The transport measures its own latency using frames that flow directly over the existing connection.
+Transport-level ping measures latency directly on a transport, without a route and without the Route Setup Node. It uses two packet types (`TransportPingPacket` type 8, `TransportPongPacket` type 9) with route ID 0, which the transport handles before they reach the router.
 
 ## Packet Format
 
@@ -23,22 +22,14 @@ Total frame size: 15 bytes (7 header + 8 payload).
 
 ## Flow
 
-1. `ManagedTransport.pingLoop()` starts when the transport is served
-2. Waits for the underlying connection to be ready (`transportCh`)
-3. Sends the first ping immediately
-4. Sends subsequent pings every 30 seconds (`transportPingInterval`)
-5. `readLoop()` intercepts packets with route ID 0 and type 8/9 before forwarding to the router:
-   - **TransportPingPacket:** immediately responds with a TransportPongPacket echoing the timestamp
-   - **TransportPongPacket:** computes RTT as `(now - sentAt) / 1e6` milliseconds, calls `SetLatency(rttMs)`
+1. The transport manager's maintenance loop sends a ping on each transport every 60 seconds (`transportPingInterval`).
+2. The transport's read loop handles packets of type 8 and 9:
+   - **TransportPingPacket:** answered at once with a TransportPongPacket that echoes the timestamp
+   - **TransportPongPacket:** gives the RTT as `(now - sentAt)` in milliseconds and calls `SetLatency(rttMs)`
 
-## Backward Compatibility
+## Dead Transports
 
-Old visors that don't recognize types 8/9 will forward them to the router, which hits the default case and logs a warning. The packet is dropped harmlessly.
-
-To handle this during transition, a 90-second grace period applies:
-1. The `pingLoop` sends pings normally
-2. After 90 seconds, if `GetLatency() == 0` (no pong received), the visor falls back to RSN-based `MeasureTransportLatency` via the `LatencyFallbackCallback`
-3. Once a pong is received (latency > 0), the fallback is never triggered
+A transport that has answered a ping before is closed after three unanswered pings in a row (`pongMissThreshold`). A transport that never answered one is closed after five minutes without any received packet (`unarmedSilenceThreshold`).
 
 ## Latency Storage
 
@@ -46,23 +37,19 @@ Latency measurements are stored on the `ManagedTransport`:
 
 ```go
 type LatencyStats struct {
-    Min float64  // Minimum observed latency (ms)
-    Max float64  // Maximum observed latency (ms)
-    Avg float64  // Average latency (ms)
+    Min float64 `json:"min_ms"` // Minimum observed latency (ms)
+    Max float64 `json:"max_ms"` // Maximum observed latency (ms)
+    Avg float64 `json:"avg_ms"` // Average latency (ms)
 }
 ```
 
-`SetLatency(rttMs)` updates the average and maintains min/max. The transport manager no longer pushes latency to the Transport Discovery on re-registration; instead, the visor's local telemetry store samples latency every minute and publishes rollups on the visor's CXO feed (see §07 Transport Management — *Visor-Local Telemetry Store*).
+`SetLatency(rttMs)` updates the average and maintains min/max. The visor's telemetry store samples latency every minute and publishes it on the visor's CXO feed. It is not part of the transport registration. See [07](07-Transport_Management.md).
 
 ## Bandwidth Tracking
 
-Bandwidth is tracked separately from latency, at the transport layer:
-- `logSent(bytes)` on every `WritePacket`
-- `logRecv(bytes)` on every `readPacket`
-- Only payload bytes are counted (7-byte header excluded)
-- Persisted to CSV files every 3 seconds via `logLoop`
-- Sampled into the visor's local telemetry store every minute as cumulative `sent_bytes` / `recv_bytes`; daily deltas are computed from a per-transport day-start baseline
+Bandwidth is tracked at the transport layer, separately from latency:
+- Every packet written or read adds its payload bytes to the counters. The 7-byte header is not counted.
+- The counters are written to the in-memory log store every 15 seconds.
+- The telemetry store samples them every minute as cumulative `sent_bytes` / `recv_bytes` and computes daily totals.
 
-The Transport Discovery acquires bandwidth and latency history by subscribing to each visor's CXO feed; it no longer receives this data via push.
-
-Transport-level ping/pong frames contribute minimally to bandwidth (~30 bytes/minute per transport).
+The Transport Discovery reads bandwidth and latency history from each visor's CXO feed.

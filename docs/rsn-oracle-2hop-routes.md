@@ -1,4 +1,6 @@
-gated on a wired oracle and a| Visor wiring | `pkg/visor/init_router.go` (oracle + listener wiring) || Dial-path plug-in |# RSN-oracle 2-hop route calculation (phase-1)
+# RSN-oracle 2-hop route calculation (phase 1)
+
+Status: phase 1 is built and always on. See "What is deferred" for the rest.
 
 ## Summary
 
@@ -23,8 +25,7 @@ intermediates(S,D) = { I : S has a live transport S–I } ∩ { I : D has a tran
 
 So a 2-hop route can be computed **entirely locally** once D's transport list is
 in hand — **TPD is only needed for routes with ≥ 2 intermediates**. This makes
-the most common route type independent of TPD's global view (currently ~9%
-complete, being fixed separately).
+the most common route type independent of TPD's global view.
 
 ### Reused mechanism
 
@@ -87,7 +88,7 @@ requester)` pair, so it cannot be replayed against another visor or claimed by
 another requester. `cipher.Sign/Verify` + the trusted-RSN allow-list are reused
 verbatim (`TransportQuery.Sign/Verify` mirror `CascadeSetup.Sign/Verify`).
 
-## Implementation (this branch)
+## Implementation
 
 | Piece | Location |
 |---|---|
