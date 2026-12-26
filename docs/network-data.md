@@ -145,7 +145,7 @@ public_key                                                           transports 
 
 Per-transport for a specific visor:
 ```
-skywire cli tp metrics --by-transport --pk 03d1d78e... --top 3
+skywire cli tp metrics --by-transport --pk 03d1d78e7323e1dc63a6cbbf79e52974791e3cd7b5aaab77f045d72a21b066ee8c --top 3
 
 transport_id                           type    sent       recv       bandwidth   latency
 5c18d06a-1959-0a12-a6b7-4f6d5ec39ed1   stcpr   275.01KB   275.01KB   550.03KB    -
@@ -155,7 +155,7 @@ transport_id                           type    sent       recv       bandwidth  
 **Data source:** `/metrics?days=<n>&bandwidth=true&latency=true&edges=true`
 - `dmsg://02b307aee5c8ce1666c63891f8af25ad2f0a47a243914c963942b3ba35b9d095ae:80/metrics?days=1&bandwidth=true&latency=true&edges=true`
 - 7-day: `/metrics?days=7&bandwidth=true&latency=true&edges=true`
-- Per-visor: `?pk=03d1d78e...`
+- Per-visor: `?pk=<visor-pk>`
 
 ### `skywire cli svc tpd bandwidth`
 
@@ -235,16 +235,16 @@ Transport-level uptime with daily percentages.
 
 ### `skywire cli mdisc servers`
 
-List all DMSG servers with address and available session count.
+List every DMSG server, the most loaded first. `connected~` is an estimate: 2048
+minus the free sessions that the server reports.
 
 ```
-version     registered              public-key                           address                   avail-sess
-0.0.1       1776634424622687823     0281a102c82820e8...                  139.162.160.227:30086     1738
-0.0.1       1776634424773073516     0371ab4bcff7b121...                  139.162.160.227:30087     1713
+public-key                                                          connected~  avail-sess  address             version  registered
+0281a102c82820e811368c8d028cf11b1a985043b726b1bcdb8fce89b27384b2cb  310         1738        203.0.113.10:30086  0.0.1    …
 ```
 
-**Data source:** `/dmsg-discovery/available_servers`
-- `dmsg://022e607e0914d6e7ccda7587f95790c09e126bbd506cc476a1eda852325aadd1aa:80/dmsg-discovery/available_servers`
+**Data source:** `/dmsg-discovery/all_servers`
+- `dmsg://022e607e0914d6e7ccda7587f95790c09e126bbd506cc476a1eda852325aadd1aa:80/dmsg-discovery/all_servers`
 
 
 ### `skywire cli mdisc entry <pk>`
@@ -263,15 +263,15 @@ Same data as `mdisc servers`.
 
 List clients connected to a specific DMSG server.
 
-**Data source:** `/dmsg-discovery/visor_entries/<server-pk>`
-- `dmsg://022e607e0914d6e7ccda7587f95790c09e126bbd506cc476a1eda852325aadd1aa:80/dmsg-discovery/visor_entries/<server-pk>`
+**Data source:** `/dmsg-discovery/server/<server-pk>/clients`
+- `dmsg://022e607e0914d6e7ccda7587f95790c09e126bbd506cc476a1eda852325aadd1aa:80/dmsg-discovery/server/<server-pk>/clients`
 
 ### `skywire cli svc dmsgd server-clients`
 
 All clients grouped by server.
 
-**Data source:** `/dmsg-discovery/all_servers_clients`
-- `dmsg://022e607e0914d6e7ccda7587f95790c09e126bbd506cc476a1eda852325aadd1aa:80/dmsg-discovery/all_servers_clients`
+**Data source:** `/dmsg-discovery/servers/clients`
+- `dmsg://022e607e0914d6e7ccda7587f95790c09e126bbd506cc476a1eda852325aadd1aa:80/dmsg-discovery/servers/clients`
 
 ---
 
@@ -293,8 +293,8 @@ List public visors from service discovery.
 
 Visor uptime as transport discovery records it.
 
-**Data source:** `/uptimes?v=v2`
-- `dmsg://02b307aee5c8ce1666c63891f8af25ad2f0a47a243914c963942b3ba35b9d095ae:80/uptimes?v=v2`
+**Data source:** `/uptimes?v=v3`
+- `dmsg://02b307aee5c8ce1666c63891f8af25ad2f0a47a243914c963942b3ba35b9d095ae:80/uptimes?v=v3`
 
 ### `skywire cli ut tpd`
 
@@ -389,10 +389,12 @@ skywire cli tp --remote 03d1d78e7323e1dc63a6cbbf79e52974791e3cd7b5aaab77f045d72a
 Manage transports via the Transport Setup Node.
 
 ```bash
-skywire cli tps list --pk <visor-pk>   # list remote visor's transports
-skywire cli tps add --pk <visor-pk> --remote <remote-pk> --type stcpr
-skywire cli tps rm --pk <visor-pk> --id <transport-id>
+skywire cli tps list -t <visor-pk>     # list a remote visor's transports
+skywire cli tps add -t <visor-pk> -r <remote-pk> -T stcpr
+skywire cli tps rm -t <visor-pk> <transport-id>
 ```
+
+The target visor must trust this visor's transport setup key.
 
 ---
 

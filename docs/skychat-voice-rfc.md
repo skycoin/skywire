@@ -1,6 +1,6 @@
 # Skychat Voice RFC — real-time voice, all media on the encrypted mesh
 
-status: draft
+status: partly built. 1:1 calls work (pkg/skychat/call, `skywire cli skychat voice`). Group voice (section 6) is not built.
 date: 2026-07-07
 related: docs/skychat-refactor-rfc.md, docs/skynet-routing-control-rfc.md
          (voice=WebRTC-first), pkg/transport/network/webrtc.go (dmsg-signaled

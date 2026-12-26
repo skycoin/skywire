@@ -1,6 +1,8 @@
 # RFC: dmsg as a bootstrap-only floor — visor-relayed dmsg + deployment services off dmsg-server dependence
 
-Status: draft / design. Tracks the multi-part transition that lets a visor stop
+Status: partly built. Server to server relay, the visor relay on dmsg port 70
+(`pkg/visor/init_dmsg_relay.go`) and the idle session reaper are built. Moving
+the deployment services off dmsg servers is not finished. Tracks the multi-part transition that lets a visor stop
 depending on persistent connections to public dmsg **servers** once it has its
 own transports, using the transport graph itself as the relay fabric.
 

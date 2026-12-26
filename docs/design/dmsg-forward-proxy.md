@@ -1,5 +1,9 @@
 # Clearnet HTTP forward-proxy over dmsg
 
+Status: partly built, then replaced. The server side exists
+(`pkg/visor/forward_proxy.go`, off by default). The client side was not built,
+because a browser visor reaches the clearnet through a skysocks exit.
+
 ## Problem
 
 The browser **wasm-visor** can already browse skynet/dmsg sites: it fetches HTTP

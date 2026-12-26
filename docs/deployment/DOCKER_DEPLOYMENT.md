@@ -19,7 +19,7 @@ All services use the `skycoin/skywire:test` Docker image, which contains the uni
 - **Storage**: 40 GB SSD
 - **Network**: Public IPv4 address with unrestricted UDP (for STUN and SUDPH)
 - **Ports**: The following ports must be accessible:
-  - TCP: service ports (9090-9098, configurable via `.env`)
+  - TCP: 9090 (dmsg discovery, configurable via `.env`)
   - UDP: 30178 (address resolver SUDPH), 3478-3479 (STUN)
   - TCP: 30081+ (dmsg servers)
 
@@ -29,19 +29,24 @@ The compose file defines the following services:
 
 | Service | Command | Default Port | Dependencies | Description |
 |---------|---------|-------------|--------------|-------------|
-| address-resolver | `svc ar` | 9093 (TCP), 30178 (UDP) | redis, dmsg-discovery | Resolves visor addresses for STCPR/SUDPH transports |
-| conf-service | `svc confbs` | configurable | none | Config bootstrap server for visor configuration |
-| dmsg-discovery | `dmsg disc` | 9090 | redis | DMSG discovery server |
+| address-resolver | `svc ar` | 30178 (UDP) | redis, dmsg-discovery | Resolves visor addresses for STCPR/SUDPH transports |
+| conf-service | `svc confbs` | none | none | Config bootstrap server for visor configuration |
+| dmsg-discovery | `dmsg disc` | 9090 (TCP) | redis | DMSG discovery server |
 | dmsg-server | `dmsg server start` | 8080 (internal) | none | DMSG relay server |
-| route-finder | `svc rf` | 9092 | redis, dmsg-discovery, transport-discovery | Finds routes between visors |
-| service-discovery | `svc sd` | 9098 | redis, dmsg-discovery | Service discovery (VPN servers, etc.) |
+| route-finder | `svc rf` | none | redis, dmsg-discovery, transport-discovery | Finds routes between visors |
+| service-discovery | `svc sd` | none | redis, dmsg-discovery | Service discovery (VPN servers, etc.) |
 | setup-node | `svc sn` | none | dmsg-discovery | Route setup node |
-| transport-discovery | `svc tpd` | 9091 | redis, dmsg-discovery | Transport discovery and registration |
+| transport-discovery | `svc tpd` | none | redis, dmsg-discovery | Transport discovery and registration |
 | transport-setup | `svc tps` | none | none | Transport setup service |
 | stun | `svc stun` | 3478, 3479 | none | STUN server for NAT detection |
 | geoip | `svc ip` | configurable | none | GeoIP service (embedded database) |
 | redis | redis image | 6379 | none | Key-value store for service state |
 | skywire-visor | `visor` | none | most services | Optional deployment visor |
+
+A service that has a secret key serves over dmsg, at `dmsg://<service-pk>:80`,
+and opens no HTTP port. Only dmsg discovery also publishes HTTP, because dmsg
+servers and clients need it before they have dmsg. Add `--mode dual` to a
+service and map its port if it must answer plain HTTP too.
 
 ## Configuration
 
@@ -54,12 +59,11 @@ cp env.template .env
 ```
 
 The `.env` file contains:
-- Service ports
+- Service and pprof ports
 - Secret keys for each service (generate with `skywire cli config gen-keys`)
 - Redis credentials
 - Public keys allowed to deregister entries
 - DMSG server configuration
-- Pprof debug ports
 
 ### Key Generation
 
@@ -85,17 +89,8 @@ skywire dmsg server config gen -o dmsg-server-config.json
 
 Update the `public_address` and `discovery` fields to match your deployment. Mount the config directory as a volume in the compose file.
 
-#### DMSG server DHT — removed
-
-Earlier revisions of this document described `enable_dht: true` and
-`redis_addr` turning a dmsg-server into a Kademlia DHT full node on dmsg port
-100, and recommended it for production. **That feature no longer exists.**
-There is no `pkg/dht`, no `dht` CLI subcommand, no `dht:*` Redis mirror, and
-nothing reads `enable_dht` — setting it does nothing.
-
-Discovery is served by CXO and by the HTTP discovery services. If you are
-copying an old `config.json`, drop `enable_dht` and `redis_addr` from the
-dmsg-server stanza; the dmsg-server needs no Redis of its own.
+The dmsg server needs no Redis. If an old config has the fields `enable_dht`,
+`redis_addr` or `persist_path`, remove them. Nothing reads them.
 
 ### Setup Node Configuration
 
@@ -152,8 +147,6 @@ After starting the STUN server, verify it is working:
 # Check that the process is listening
 ss -ulnp | grep 3478
 
-# Test from a remote machine
-skywire cli config gen -r   # Should show NAT type in output
 ```
 
 ## GeoIP Service
@@ -174,15 +167,16 @@ geoip:
 
 ## Address Resolver UDP Port
 
-The address resolver listens on both TCP (HTTP API) and UDP (SUDPH hole-punching). The UDP port (default 30178) must be mapped correctly:
+The address resolver uses UDP port 30178 for hole punching (SUDPH). The port
+must be mapped as it is:
 
 ```yaml
 ports:
-  - ${AR_PORT}:${AR_PORT}       # TCP: HTTP API
-  - 30178:30178/udp             # UDP: SUDPH (must match internal port)
+  - 30178:30178/udp
 ```
 
-**Important**: The UDP port mapping must be `30178:30178/udp` (not `30178:${AR_PORT}/udp`), because the AR's internal KCP/UDP listener binds to port 30178 regardless of the HTTP port.
+Visors that reach the address resolver over dmsg learn its UDP address from
+`--public-udp-address <public-host>:30178`.
 
 ## Deployment
 
@@ -209,33 +203,22 @@ docker compose logs -f --tail 20
 
 ```bash
 curl http://localhost:9090/health    # dmsg-discovery
-curl http://localhost:9093/health    # address-resolver
-curl http://localhost:9098/health    # service-discovery
+skywire dmsg curl dmsg://<service-pk>:80/health    # any other service
 ```
 
 ## Reverse Proxy
 
-For production deployments, place services behind a reverse proxy (e.g. Caddy, nginx) with TLS. Example Caddy configuration:
+Put dmsg discovery behind a reverse proxy with TLS. Example for Caddy:
 
 ```
 dmsgd.skywire.example.com {
   reverse_proxy http://127.0.0.1:9090
 }
-ar.skywire.example.com {
-  reverse_proxy http://127.0.0.1:9093
-}
-rf.skywire.example.com {
-  reverse_proxy http://127.0.0.1:9092
-}
-tpd.skywire.example.com {
-  reverse_proxy http://127.0.0.1:9091
-}
-sd.skywire.example.com {
-  reverse_proxy http://127.0.0.1:9098
-}
 ```
 
-Note: The STUN server and AR UDP port (30178) are not HTTP services and should not be proxied.
+The other services need one only when they run with `--mode dual`. The STUN
+server and the address resolver's UDP port are not HTTP services and cannot be
+proxied.
 
 ## Troubleshooting
 

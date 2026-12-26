@@ -34,7 +34,7 @@ On startup the daemon prints its public key and reachability lines:
 
 ```
 CXO node identity (pk): 039dfe4d2fe1190d2504337f1a73d54db53c191423ae313b57bbdbef3c640c1c9d
-CXO reachable (tcp): 039dfe4d...640c1c9d@<host>:8870
+CXO reachable (tcp): <pk>@<host>:8870
 ```
 
 Substitute `<host>` with the node's reachable address (a forwarded public IP, a
@@ -65,7 +65,7 @@ Key flags:
 | `--mem-db` | `false` | In-memory object store (nothing persisted to disk). |
 | `--data-dir <path>` | `~/.skycoin/cxo` | On-disk data directory (when not `--mem-db`). |
 | `--max-connections <n>` | `1000000` | Connection cap (in + out, tcp + udp). |
-| `--max-filling-time <dur>` | `10m` | Max time to fill a root. |
+| `--max-filling-time <dur>` | `2m` | Max time to fill a root. |
 | `--max-heads <n>` | `10` | Max heads per feed. |
 | `--debug` | `false` | Verbose logs. |
 
@@ -120,19 +120,19 @@ skywire cxo daemon --sk <SK_A> --tcp 127.0.0.1:8870 --rpc 127.0.0.1:8871 --mem-d
 skywire cxo daemon --sk <SK_B> --tcp 127.0.0.1:8872 --rpc 127.0.0.1:8873 --mem-db
 ```
 
-Note A's printed identity, e.g. `PK_A = 031ff650…18ad4b`.
+Set `PK_A` in both shells to the identity that A prints.
 
 On **A**, start serving the feed:
 
 ```
-skywire cxo cli -a 127.0.0.1:8871 -e "feed share 031ff650…18ad4b"
+skywire cxo cli -a 127.0.0.1:8871 -e "feed share $PK_A"
 ```
 
 On **B**, connect to A and subscribe to the feed using `<pk>@host:port`:
 
 ```
 skywire cxo cli -a 127.0.0.1:8873 -e "tcp connect 127.0.0.1:8870"
-skywire cxo cli -a 127.0.0.1:8873 -e "tcp subscribe 031ff650…18ad4b@127.0.0.1:8870"
+skywire cxo cli -a 127.0.0.1:8873 -e "tcp subscribe $PK_A@127.0.0.1:8870"
 ```
 
 Verify on **B**:
@@ -141,11 +141,11 @@ Verify on **B**:
 skywire cxo cli -a 127.0.0.1:8873 -e "connection list"
 #   ↑ tcp://127.0.0.1:8870(✓)
 skywire cxo cli -a 127.0.0.1:8873 -e "feed list"
-#   031ff650…18ad4b
+#   <the key of A>
 ```
 
 B is now replicating feed `PK_A` from A. As A's feed advances (new roots), B
-follows. Inspect with `root last 031ff650…18ad4b` on either node.
+follows. Inspect with `root last $PK_A` on either node.
 
 ---
 
@@ -164,5 +164,5 @@ follows. Inspect with `root last 031ff650…18ad4b` on either node.
 - **Stable identity is opt-in.** Without `--sk` the node's pk — and therefore its
   `<pk>@host:port` address — changes on every restart.
 
-See also: `docs/skychat_cxo_tcp_standalone.md` for the treestore-backed,
-single-feed app pattern.
+See also: [standalone skychat](skychat/standalone-skychat.md) for the
+treestore-backed, single-feed app pattern.

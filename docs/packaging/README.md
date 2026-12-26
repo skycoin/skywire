@@ -18,8 +18,8 @@ themselves up to date.
 
 `skywire autoconfig i` opens a form over `/etc/skywire.conf` (or `$SKYENV`)
 with every autoconfig setting, its current value and its help text. Changed
-fields are marked. Saving runs the same `skywire autoconfig --flag=value`
-command you would type, so the file, config generation and service restart
+fields are marked. Saving runs `skywire autoconfig` with a flag for each change,
+the command you would type, so the file, config generation and service restart
 behave exactly as they do from the command line. "Print command" shows that
 command instead of running it.
 

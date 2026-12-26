@@ -1,5 +1,8 @@
 # RFC: Bandwidth aggregation over the mesh — connection-striped independent flows
 
+Status: built. The proxy stripes connections across `--tunnels` independent
+route groups with disjoint first hops. The numbers below are from before that.
+
 **Goal:** *Saturate the card, not the mesh.* The skysocks proxy should fill the
 machine's true endpoint bottleneck (NIC / router / ISP) in both directions by
 aggregating bandwidth across many diverse disjoint routes, with the mesh routing

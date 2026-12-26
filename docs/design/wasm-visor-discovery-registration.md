@@ -1,5 +1,8 @@
 # wasm-visor route setup blocker: the tab isn't registered in dmsg discovery
 
+Status: solved, kept as history. The tab runs the same visor as a native host
+now and registers in dmsg discovery.
+
 ## Symptom
 
 A browser wasm-visor can now ORIGINATE routes (route-finder + setup-node dialer

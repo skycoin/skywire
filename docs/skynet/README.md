@@ -1,9 +1,14 @@
 # SkyNet — port forwarding
 
 SkyNet exposes a local TCP port on one visor and forwards it to localhost
-on another, peer-to-peer over the Skywire network. Unlike a DMSG tunnel it
-rides whatever transport the router selected — STCPR, SUDPH, or DMSG — so
-traffic does not have to transit a DMSG relay.
+on another, over the Skywire network. It uses a skynet route and any transport
+the router selected. When no route comes up, a connection can go over dmsg
+instead.
+
+To put a web site or a port on the visor's own `.skynet` and `.dmsg` address,
+use [`skywire cli serve`](../skywire_forwarding.md). SkyNet is for a separate
+server process with its own name, and its client gives you a local port on the
+other machine.
 
 SkyNet has two halves:
 
@@ -17,8 +22,9 @@ The SkyNet server is a visor-native application that:
 
 - Exposes a local TCP port to other Skywire visors.
 - Supports whitelist-based access control by public key.
-- Works over STCPR, SUDPH, or DMSG transports.
-- Registers with the visor's built-in forwarding service (port `57`).
+- Serves the ports over skynet and over dmsg with the same whitelist. Start it
+  with `--dmsg=false` to serve skynet only.
+- Registers with the visor's built-in forwarding service.
 
 ## Usage
 
@@ -46,13 +52,13 @@ skywire cli skynet srv status
 ### Stop a server
 
 ```bash
-# By instance name (defaults to skynet-<first-port>)
+# By instance name (defaults to skynet-<first-port>). Without a name, all stop.
 skywire cli skynet srv stop --name skynet-8080
 ```
 
 ## Configuration
 
-A SkyNet server can also be declared in `skywire-config.json` under `apps`
+A SkyNet server can also be declared in `skywire-config.json` under `launcher.apps`
 so it starts with the visor:
 
 ```json

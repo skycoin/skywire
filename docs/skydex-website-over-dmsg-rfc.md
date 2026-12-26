@@ -1,6 +1,7 @@
 # RFC: SkyDEX as a website over dmsg
 
-**Status:** Draft / discussion. Not a committed direction.
+**Status:** not built, discussion only. SkyDEX runs as the `skydex-client` and
+`skydex-market` apps.
 
 **Question this answers:** is there anything about SkyDEX that requires the
 dedicated `skydex-client` app + custom market protocol, or could the exchange

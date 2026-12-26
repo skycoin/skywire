@@ -1,7 +1,9 @@
 # dmsg-async: store and forward for offline keys
 
-Status: proposed. Nothing here is implemented yet. Once it is, the behaviour
-moves into a `skywire-specs` document and this note records the reasoning.
+Status: built. Clients park messages in a mailbox that dmsg discovery keeps, and
+skychat and skymail use it. The protocol is specified in
+[35-Dmsg_Async.md](../../skywire-specs/specifications/35-Dmsg_Async.md). This
+note records the reasoning.
 
 ## Problem
 

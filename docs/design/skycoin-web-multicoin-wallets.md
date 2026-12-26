@@ -1,5 +1,8 @@
 # skycoin-web multicoin over the visor — the `/coin/<index>` server-proxy model
 
+Status: built, see `pkg/wallet/coins` and `walletCoinProxy` in
+`pkg/visor/hypervisor_handlers_wallet.go`.
+
 ## The correct model (as skycoin-web already implements it)
 
 skycoin-web is **already multicoin**. It does NOT need per-coin URLs baked into the

@@ -7,9 +7,9 @@ process via `skywire app pty …`. Two server modes, plus the `http` and
 
 | | Mode 2 — **standalone dmsg** | Mode 3 — **standalone TCP** |
 |--|------------------------------|-----------------------------|
-| Command | `app pty dmsg` (≡ `dmsg pty host`) | `app pty tcp` (≡ `dmsg pty host --no-dmsg --tcp-listen`); or `cli pty host` |
+| Command | `app pty dmsg` (≡ `dmsg pty host`) | `app pty tcp` (≡ `dmsg pty host --no-dmsg --tcplisten`); or `cli pty host` |
 | Identity | its **own** keypair — **cannot** borrow the visor's | **can use the visor's PK** (`--sk-from-visor`) |
-| Transport | dmsg (+ optional TCP via `--tcp-listen`) | direct TCP only, noise-XK |
+| Transport | dmsg (+ optional TCP via `--tcplisten`) | direct TCP only, noise-XK |
 | Best for | a box with no visor, or one that mustn't contend with the visor's dmsg-disc entry | a process **independent of the visor lifecycle** — survives restarts, so it's how you **update skywire itself**; plain ssh-equivalent |
 
 Both serve the identical protocol and the same noise-XK + whitelist trust
@@ -33,7 +33,7 @@ skywire app pty dmsg confgen > ./pty-host-config.json     # ≡ dmsg pty host co
 {
   "sk": "<32-byte hex>",
   "pk": "<derived>",
-  "dmsgdisc": "dmsg://022e607e...:80",
+  "dmsgdisc": "dmsg://022e607e0914d6e7ccda7587f95790c09e126bbd506cc476a1eda852325aadd1aa:80",
   "dmsgsessions": 1,
   "dmsgport": 22,
   "wl": ["<peer-pk-1>", "<peer-pk-2>"],
@@ -89,7 +89,7 @@ skywire cli pty host --listen :2022 --allow <client-pk>,<client-pk> \
   --sk-from-visor /opt/skywire/skywire.json
 
 # app-framework form
-skywire app pty tcp --addr :2022          # ≡ app pty dmsg --no-dmsg --tcp-listen :2022
+skywire app pty tcp --addr :2022          # ≡ app pty dmsg --no-dmsg --tcplisten :2022
 ```
 
 `cli pty host` flags (the `sshd`-equivalent surface):
@@ -112,7 +112,7 @@ skywire cli pty fs mount <host-pk>@<host-ip>:2022 ~/mnt/peer    # sshfs equivale
 ```
 
 The client borrows the local visor's SK by default (`--sk` to pin,
-`--no-visor-key` for random).
+`--visor-key=false` for random).
 
 ## Exposing a TCP entry point outside the LAN
 

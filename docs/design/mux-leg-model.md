@@ -1,5 +1,7 @@
 # Mux leg model
 
+Status: built. This describes the code as it is.
+
 A route group sends and receives over one or more legs. A leg is one route to
 the peer. In `pkg/router/route_group.go` it is a `groupLeg` value: `tp` is the
 first hop transport, `fwd` the forward rule for packets sent on the leg, and

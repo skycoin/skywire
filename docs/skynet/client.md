@@ -8,7 +8,7 @@ hosted on another Skywire visor as if it were running locally.
 
 The SkyNet client is a visor-native application that:
 
-- Connects to a remote SkyNet server over a Skywire transport.
+- Connects to a remote SkyNet server over a skynet route, or over dmsg.
 - Forwards a remote TCP port to a local address — protocol-agnostic, so it
   works for web servers, SSH, databases, and any other TCP service.
 - Can run multiple instances at once.
@@ -30,9 +30,14 @@ skywire cli skynet start --pk <server-pk> --remote 3306 --local 3306
 skywire cli skynet start --pk <server-pk> --remote 8080 --local 9000 --name my-connection
 ```
 
-Multi-hop and multiplexed-route options (`--min-hops`, `--routes`,
-`--forward-mux` / `--reverse-mux`, …) are available too — see the
-[command reference](../skywire/README.md).
+`--transport` picks the path. The default `auto` tries a skynet route and sends
+a connection over dmsg when no route comes up within 5 seconds. `skynet` and
+`dmsg` use only that network. With a route flag such as `--direct`, `--routes`
+or `--min-hops` the default is `skynet`.
+
+See the [command reference](../skywire/README.md) for the route flags
+(`--min-hops`, `--routes`, `--forward-mux`, `--reverse-mux`, `--spares`,
+`--routing-policy`).
 
 ### Check status
 
@@ -43,17 +48,18 @@ skywire cli skynet status
 ### Stop a client
 
 ```bash
-skywire cli skynet stop --name skynet-client-9000
+skywire cli skynet stop --name skynet-client-9000   # without a name, all stop
 ```
 
 ## Configuration
 
-A SkyNet client can be declared in `skywire-config.json` under `apps`:
+A SkyNet client can be declared in `skywire-config.json` under `launcher.apps`.
+The app argument for the server key is `--srv`, while the CLI flag is `--pk`:
 
 ```json
 {
   "name": "skynet-client",
-  "args": ["--pk", "02abc...", "--remote", "8080", "--local", "9000"],
+  "args": ["--srv", "02abc...", "--remote", "8080", "--local", "9000"],
   "auto_start": false,
   "port": 57
 }
@@ -63,7 +69,7 @@ A SkyNet client can be declared in `skywire-config.json` under `apps`:
 
 ```bash
 # Server side (remote visor) — expose a local web server
-python -m http.server 8080
+skywire cli util serve . -a 127.0.0.1:8080
 skywire cli skynet srv start --ports 8080
 
 # Client side (your visor) — forward it to localhost:9000

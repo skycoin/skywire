@@ -1,6 +1,6 @@
 # Shared CXO connections for co-hosted services
 
-Status: proposal. It builds on [One CXO feed per visor](cxo-one-feed-per-visor.md)
+Status: proposal, not built. It builds on [One CXO feed per visor](cxo-one-feed-per-visor.md)
 (#5718), which moved every visor's registrations onto its system feed.
 
 ## Problem

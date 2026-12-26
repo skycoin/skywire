@@ -1,5 +1,9 @@
 # dmsg server: all protocols on the one advertised ip:port
 
+Status: built. A dmsg server serves raw dmsg and WebSocket on its TCP port, and
+QUIC and WebTransport on the same UDP port. The text below was written before the
+wiring was finished.
+
 ## Problem
 
 dmsg servers gained extra carriers (WebSocket, WebTransport, QUIC) but each was

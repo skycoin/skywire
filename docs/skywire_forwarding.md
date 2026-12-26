@@ -17,9 +17,7 @@ public IP, no DNS, no CA. Two halves:
 As long as the far end has forwarded the port, the near end just needs the
 resolving proxy and the hostname.
 
-The CLI tree lives under `skywire cli serve`. The legacy
-`skywire cli skynet port {add,ls,rm}` commands still work but are
-deprecated.
+The commands live under `skywire cli serve`.
 
 ## Managing Served Ports
 
@@ -30,14 +28,19 @@ skywire cli serve add <port> [flags]
 ```
 
 Flags:
-- `--to <host:port|port>` — local target (`127.0.0.1:9883`, or just
-  `9883` → `localhost:9883`). Required for non-default forwarding.
-- `-l, --label` — label shown on the visor landing page
-- `-d, --desc` — description on the landing page
-- `--skynet` / `--dmsg` — expose over each network face (default: both)
-- `--landing` — show a link on the visor landing page (default: true)
-- `--whitelist` — comma-separated PKs allowed to access the port
+- `--to <host:port|port>`: the local target. `9883` means `localhost:9883`.
+  A `host:port` may also name another machine on the LAN.
+- `-l, --label`: label shown on the visor landing page
+- `-d, --desc`: description on the landing page
+- `--skynet` / `--dmsg`: expose over each network face (default: both)
+- `--landing`: show a link on the visor landing page (default: true)
+- `--whitelist`: comma-separated PKs allowed to access the port
   (empty = allow all peers)
+- `--preserve-host`: for port 80, pass the original `Host` header to the
+  backend
+- `--inject-pk`: for HTTP, add the caller's public key as a header, see
+  [PK-aware websites](guides/skynet-website-auth.md)
+- `--visor-pages`: serve the visor's own landing page on this port
 
 Examples:
 
@@ -56,15 +59,16 @@ skywire cli serve add 3000 --to 3000 --dmsg=false
 skywire cli serve add 80 --to 127.0.0.1:3000 --label "My Website"
 ```
 
-`--to` accepts either `host:port` (only `127.0.0.1` / `localhost` for raw
-TCP forwarding) or a bare port. Port 80 wires up an HTTP reverse-proxy
-through the dmsghttp logserver; every other port is raw TCP.
+Port 80 is an HTTP reverse proxy through the visor's web server. Every other
+port is raw TCP.
 
 ### Remove a port
 
 ```bash
 skywire cli serve rm <port>
 ```
+
+This stops the forward and closes its open connections.
 
 ### List served ports
 
@@ -92,11 +96,8 @@ skywire cli serve add 80 --to 127.0.0.1:43210 --label "My Site"
 The visor's system endpoints (`/health`, `/node-info`, `/services`) are
 always reachable — the website only replaces unmatched routes.
 
-> **Note (WebSockets):** the port-80 reverse-proxy serves plain HTTP
-> requests via the dmsghttp logserver. WebSocket upgrades are not
-> currently fully supported on port 80; if your app needs WebSockets,
-> serve it on its native port (e.g. `serve add 8085 --to 8085`) and let
-> clients connect over `.skynet:8085` / `.dmsg:8085` directly.
+WebSocket upgrades on port 80 are passed to the site. The proxy sets the
+`Origin` header of an upgrade to the local target.
 
 ### Without a reverse proxy — one app, no extra software
 
@@ -177,14 +178,25 @@ vhost** and those two guides.
 
 ## Access Control
 
-Served ports support a PK whitelist. When set, only visors with listed
-public keys can access the port. Empty whitelist = open to all
-authenticated peers.
+A served port can have a list of public keys that may connect. An empty list
+means that every authenticated peer may connect.
 
-Port 80 has three tiers of access control:
-- `/health`, `/services` — open to everyone
-- `/node-info`, `/visor.log`, `/debug/pprof` — survey whitelist
-- Website (everything else) — the served port's `--whitelist`
+```bash
+skywire cli serve whitelist 8080 <pk>,<pk>       # replace the list
+skywire cli serve whitelist 8080 clear --force   # open the port to all peers
+```
+
+A change applies at once. Connections from keys that are no longer allowed are
+closed.
+
+Port 80 has these levels of access:
+
+- `/health`, `/services` and `/feeds` are open to everyone.
+- `/node-info` is open to the survey whitelist, to the visor's hypervisors and
+  to the keys on its pty whitelist.
+- `/skywire.log` and `/debug/pprof` are open to the hypervisors and the pty
+  whitelist only. See [visor logging](visor-logging-access.md).
+- The website follows the `--whitelist` of the served port.
 
 ## Reaching a Served App
 
@@ -208,19 +220,25 @@ skywire cli got dl skynet://<public-key>/large-file -o output.file
 
 ### From a browser (or any app) — the resolving proxy
 
-Run the resolving proxy and point the browser (or any SOCKS-aware app) at
-it; then use a **readable mesh hostname** and browse `.dmsg` / `.skynet`
-domains directly — no IP, no DNS, no CA:
+The visor has a resolving proxy for `.dmsg` and `.skynet` names. Turn it on and
+point the browser, or any program that speaks SOCKS5, at it. No DNS and no
+public certificate authority is involved:
 
 ```bash
-# A resolving SOCKS5 proxy that dials <pk>.dmsg / <pk>.skynet over the mesh.
-skywire dmsg web
-
-# Point the browser at it, e.g. socks5h://127.0.0.1:<port>  (socks5h so the
-# PROXY resolves the hostname — the browser must not try to). Then visit:
-#   http://<base32-pk>.dmsg/            (a bare visor)
-#   http://<name>.<base32-pk>.dmsg/     (a vhost behind a reverse proxy)
+skywire cli resolver up
 ```
+
+Set the browser's proxy to `socks5h://127.0.0.1:4445`. With `socks5h` the proxy
+resolves the name and not the browser. Then visit:
+
+```
+http://<base32-pk>.skynet/           a visor
+http://<base32-pk>.dmsg/             the same visor over dmsg
+http://<name>.<base32-pk>.dmsg/      a named site on it
+```
+
+[The resolving proxy guide](guides/resolving-proxy.md) has the details. A host
+without a visor can run `skywire dmsg web`, which resolves `.dmsg` names only.
 
 The `<base32-pk>` label is the DNS-safe form of a visor's public key:
 
@@ -231,14 +249,13 @@ skywire cli visor pk dnslabel <hex-pk>
 #   node.skycoin.com.aong2hr4en7v6bnxr3az5hzruad7qsbv27xr5ajioyicfaor3n2mc.dmsg
 ```
 
-The wasm-visor's built-in iframe browser does this in-tab (see
-[the skynet browser](skynet-browser.md)); a native desktop browser uses the
-standalone resolving proxy above. For HTTPS over the mesh, see
-[Resolver TLS mode](skynet-tls.md).
+The browser window of the desk opens the same names without any proxy setting,
+see [the real-origin browser](real-origin-browser.md). For HTTPS over the mesh,
+see [Resolver TLS mode](skynet-tls.md).
 
 ## Persistence
 
-Served-port configuration lives in `local/forwarded_ports.json` and
+Served-port configuration lives in `<local_path>/forwarded_ports.json` and
 persists across visor restarts. It is separate from the visor config
 file.
 
@@ -247,7 +264,7 @@ file.
 Applications can manage served ports programmatically:
 
 ```go
-rpcClient.RegisterForwardedPort(visor.ForwardedPort{
+rpcClient.RegisterForwardedPort(visorapi.ForwardedPort{
     Port:          8080,
     LocalPort:     8080,
     Label:         "My App",

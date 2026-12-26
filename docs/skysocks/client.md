@@ -43,14 +43,14 @@ Key flags (`skywire cli proxy start --help` for the full list):
 |---|---|
 | `-k, --pk` | server public key (required) |
 | `-n, --name` | name this client instance (lets you run several at once) |
-| `-a, --addr` | local SOCKS5 listen address (default `:1080`) |
+| `-a, --addr` | local SOCKS5 listen address (default `127.0.0.1:1080`) |
 | `--http` | also expose an **HTTP** proxy at this address (in addition to SOCKS5) |
-| `--mux` | parallel mux routes: `1`=single (default), `2+`=N routes, `0`=every distinct path (see [Multiplexed routes](#multiplexed-routes)) |
+| `--tunnels` | parallel route groups to the server (default `2`), see [Multiplexed routes](#multiplexed-routes) |
 | `--mux-mode` | mux scheduler weighting: `auto` (latency-based, default) or `equal` (round-robin) |
 | `--min-hops` | minimum routing hops for this session (`1`=no minimum; `>=2` forces traffic through intermediates) |
 | `--reconnect` | keep re-dialing with backoff on route-group collapse instead of dropping the listener (default `true`) |
 | `--existing-tp` | only use existing transports, don't create new ones |
-| `--routing-policy` | per-app routing policy (`@/path/to/policy.star`) |
+| `--routing-policy` | per-app routing policy: `@/path/to/policy.star`, `preset:<name>` or `none` |
 | `-t, --timeout` | start timeout (seconds) |
 | `-v, --verbose` | stream the visor's logs scoped to this session (router/mux/setup events) until ctrl-c |
 
@@ -82,7 +82,8 @@ A single proxy session can spread its traffic across **several parallel Skywire
 routes** ("mux legs") for throughput and resilience, and adapt them at runtime as
 network conditions change.
 
-- Start with N tunnels: `--tunnels 2` (or more).
+- The default is two tunnels. A tunnel is a route group of its own. Use
+  `--tunnels 4` for more and `--tunnels 1` for one.
 - Weighting: `--mux-mode auto` favors lower-latency legs; `equal` is round-robin.
 - Force legs through intermediates (e.g. for bandwidth-spreading): add
   `--min-hops 2`.
@@ -98,9 +99,10 @@ Manage the legs of a **running** session with the `proxy mux` subcommands
 | `proxy mux add` / `mux rm` | add / remove one leg |
 | `proxy mux mode auto\|equal` | change weighting at runtime |
 
-`proxy mux auto` runs an adaptive **prune-and-grow** loop toward a preset, both
-shedding slow legs and re-growing fresh disjoint ones (honoring `--min-hops`)
-when live legs drop — failover in both directions:
+`proxy mux auto <preset>` sheds slow legs and grows fresh disjoint ones toward a
+preset. By default it decides once. Add `--watch 5s` to keep it running, so
+that it also replaces legs that drop. With more than one tunnel, name the route
+group with `--rg <port>` from `proxy mux info`.
 
 - `fastest` — primary + 1 lowest-latency leg
 - `balanced` — primary + 3 lowest-latency legs
@@ -119,13 +121,13 @@ route comes back. `--reconnect=false` restores exit-on-failure.
 
 `skysocks-client` ships in a generated config (visor routing `port: 13`,
 `auto_start: false`). To start it automatically against a fixed server, set the
-server key and flip `auto_start` (note: the **app arg is `-srv`**, while the CLI
+server key and flip `auto_start` (note: the **app arg is `--srv`**, while the CLI
 flag is `--pk`):
 
 ```json
 {
   "name": "skysocks-client",
-  "args": ["-srv", "<server-public-key>", "--mux", "2"],
+  "args": ["--srv", "<server-public-key>", "--tunnels", "2"],
   "auto_start": true,
   "port": 13
 }
@@ -151,7 +153,7 @@ sends everything else out through the skysocks exit.
   transport and no route won't connect.
 - **Works then drops** — that's what `--reconnect` covers; check `proxy status`
   and `proxy mux info` for leg health, and `--verbose` to watch the session live.
-- **Slow** — add tunnels (`--tunnels 2+`) and/or `proxy mux auto balanced`.
+- **Slow** — add tunnels (`--tunnels 4`) and/or `proxy mux auto balanced`.
 
 ## See also
 

@@ -50,7 +50,7 @@ skywire cli log -s <secret-key-of-survey-whitelisted-public-key>
 
 The surveys are only permitted to be collected by `survey_whitelist` keys which are specified in the visor's config.
 
-These `survey_whitelist` keys are specified by the [conf service](https://conf.skywwire.skycoin.com) and are fetched / included in the visor's config when the config is generated.
+These `survey_whitelist` keys are specified by the [conf service](https://conf.skywire.skycoin.com) and are fetched / included in the visor's config when the config is generated.
 
 The collected surveys are then checked and backed up.
 
@@ -58,12 +58,17 @@ The following scripts are used by the reward system:
 
 [`getlogs.sh`](https://github.com/skycoin/skywire/blob/develop/scripts/rewards/getlogs.sh) - a wrapper script for survey and transport bandwidth log collection via `skywire cli log`
 [`reward.sh`](https://github.com/skycoin/skywire/blob/develop/scripts/rewards/reward.sh) - a wrapper script for reward calculation via `skywire cli rewards`
-[`gettps.sh`](https://github.com/skycoin/skywire/blob/develop/scripts/rewards/gettps.sh) - a wrapper script for collecting responses to transport setup-node requests via `skywire svc tps ls`
+[`gettps.sh`](https://github.com/skycoin/skywire/blob/develop/scripts/rewards/gettps.sh) - a wrapper script for collecting the transport lists that visors return to the transport setup node
 [`testproxies.sh`](https://github.com/skycoin/skywire/blob/develop/scripts/rewards/testproxies.sh) - WIP - a wrapper script for testing curl response time over the skywire socks5 proxy (not used for reward calculation)
 
 ### Reward Processing
 
-The rewards are calculated by `skywire cli rewards calc` with the aid of [`reward.sh`](https://github.com/skycoin/skywire/blob/develop/scripts/rewards/reward.sh) to produce the reward distribution data for the previous day's uptime.
+The rewards are calculated by `skywire cli rewards` with the aid of [`reward.sh`](https://github.com/skycoin/skywire/blob/develop/scripts/rewards/reward.sh) to produce the reward distribution data for the previous day's uptime.
+
+`skywire cli rewards run` does the hourly cycle in one command, and
+`skywire cli rewards serve` runs the web interface, the hourly cycle and an
+optional Telegram bot in one process. `skywire cli rewards systemd` writes the
+systemd units.
 
 ### Per-IP and per-machine limits
 
@@ -87,7 +92,7 @@ This service is called by a timer which triggers it to run hourly
 
 ## theskywirenetwork.net
 
-The 'frontend' of the reward system, is currently running at [theskywirenetwork.net](https://theskywirenetwork.net) and is reliant upon on the output of certain cli commands ~~and some scripts~~
+The 'frontend' of the reward system, is currently running at [theskywirenetwork.net](https://theskywirenetwork.net) and relies on the output of certain cli commands
 
 [`skywire cli rewards ui`](https://github.com/skycoin/skywire/blob/develop/pkg/deployment/rewards/server/cmd.go) serves the reward system frontend or user interface - via http and dmsghttp.
 
