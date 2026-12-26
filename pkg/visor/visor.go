@@ -80,8 +80,8 @@ const (
 	moduleShutdownTimeout = time.Second * 4
 
 	// shutdownLimit ends a shutdown that a stuck part would hold up for good.
-	shutdownLimit = 2 * time.Minute
-	runtimeLogMaxEntries  = 300
+	shutdownLimit        = 2 * time.Minute
+	runtimeLogMaxEntries = 300
 )
 
 var mLog = initLogger()
