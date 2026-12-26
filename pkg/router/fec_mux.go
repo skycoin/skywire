@@ -494,11 +494,16 @@ func (m *routeMux) fecOnRecvData(seq uint32, wire []byte) {
 // reorder frontier can now deliver in order (reconstructed + opened). Called from
 // the RepairPacket handler.
 func (m *routeMux) fecOnRecvRepair(blockID uint32, idx uint8, symLen int, symbol []byte) [][]byte {
-	if !m.fecEnabled || m.fecReassembler == nil {
+	if !m.fecEnabled || m.fecReassembler == nil || m.reorderBuf == nil {
 		return nil
 	}
 	m.fecReassembler.RecordRepair(blockID, idx, symLen, symbol)
-	return m.fecTryAdvance()
+	startSeq := m.reorderBuf.NextSeq()
+	delivered := m.fecTryAdvance()
+	if m.deliveryCRC && len(delivered) > 0 {
+		delivered = m.verifyDelivered(startSeq, delivered)
+	}
+	return delivered
 }
 
 // fecTryAdvance reconstructs consecutive gap-blocked frontier frames from the

@@ -390,7 +390,10 @@ func (r *router) forwardPacket(ctx context.Context, packet routing.Packet, rule 
 			return err
 		}
 	case routing.SACKPacket:
-		p = routing.MakeSACKPacket(rule.NextRouteID(), packet.SACKLastContiguousSeq(), packet.SACKWords())
+		// Unchanged, or the duplicate report behind the bitmap would be lost.
+		p = packet.WithRouteID(rule.NextRouteID())
+	case routing.DirectionPacket:
+		p = packet.WithRouteID(rule.NextRouteID())
 	case routing.DatagramPacket:
 		// Faithful-UDP relay (#2607): re-stamp the next-hop route ID and pass
 		// the opaque (AEAD-sealed) payload through unchanged — intermediaries

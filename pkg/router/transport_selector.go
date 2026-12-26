@@ -484,11 +484,11 @@ func (ts *transportSelector) Rebuild(legs []groupLeg) {
 			if tp == nil || tp.Closed() {
 				continue
 			}
-			w := 1.0
+			w := minW // a leg without a weight gets the smallest share
 			if i < len(ts.explicitWeights) && ts.explicitWeights[i] > 0 {
 				w = ts.explicitWeights[i]
 			}
-			count := max(int(w/minW+0.5), 1)
+			count := max(int(min(w/minW, explicitWeightRatioMax)+0.5), 1)
 			for range count {
 				schedule = append(schedule, i)
 			}
@@ -1179,3 +1179,7 @@ func (ts *transportSelector) ExplicitWeights() []float64 {
 	}
 	return append([]float64(nil), ts.explicitWeights...)
 }
+
+// explicitWeightRatioMax bounds the slots of the heaviest leg for each slot of
+// the lightest one.
+const explicitWeightRatioMax = 1000
