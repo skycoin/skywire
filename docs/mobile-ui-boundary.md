@@ -1,6 +1,6 @@
 # The mobile UI boundary
 
-Status: partly followed. The native rows below describe the Android app in
+Status: proposal, partly followed. The native rows below describe the Android app in
 `android/`. The app does not show the hypervisor UI: its chat, SkyDEX and wallet
 screens are native, and its build serves only the API and not the ui2 pages.
 The rule and the advanced mode below are the proposal.
