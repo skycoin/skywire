@@ -155,8 +155,7 @@ type Store interface {
 	DeletePeer(peer string) (int, error)
 
 	// MarkSeen notes that message id of peer arrived and reports whether it
-	// was noted before. Deleting messages keeps the notes, so a feed that
-	// delivers them again does not bring them back.
+	// was noted before. The notes outlive the messages.
 	MarkSeen(peer, id string) (bool, error)
 
 	// Peers returns the set of peer PKs that have any stored messages.

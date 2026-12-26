@@ -146,9 +146,8 @@ func (s *Server) pairsLive(visorPK string) map[string]ui2.ChatPair {
 	return live
 }
 
-// contactPaired adds a peer the operator paired with to the contact book,
-// under its profile name, or its key when it has none. Fetching the profile
-// may take a while, so that runs in the background.
+// contactPaired adds a paired peer to the contacts, named by its profile or
+// else its key. A profile may take a while, so it runs in the background.
 func (s *Server) contactPaired(api Visor, peer string) {
 	var pk cipher.PubKey
 	if pk.Set(peer) != nil || s.contactsAll(api, nil, nil)[peer] {
