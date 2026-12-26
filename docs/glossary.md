@@ -205,14 +205,11 @@ codebase evolved; this is the reference for "what we mean when we say X."
 
 ## Code navigation
 
-- **component tag** — the `c<layer>-<domain>-<area>` marker in the header
+- **component tag** — the `c<layer>-<domain>-<system>` marker in the header
   comment of nearly every Go file (`c0-com-util`, `c1-net-dmsg`,
-  `c3-vis-core`, `c5-cli-visor`…). One tag per package — files within a
-  package are expected to agree, which #4276 went through and enforced by
-  hand. The layer runs 0–5, ascending roughly from shared primitives
-  (`c0-com-*`) to the CLI surface (`c5-cli-*`); the domain and area say which
-  part of the tree a file belongs to. Nothing enforces it automatically, so it
-  is a reading aid rather than a guarantee.
+  `c3-vis-core`, `c4-vis-cli`…). The layer runs from 0, the shared primitives,
+  to 4, the CLI. `make check-descriptors` enforces it.
+  → `docs/code-descriptors.md`
 
 ## Component libraries
 

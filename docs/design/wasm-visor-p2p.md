@@ -1,8 +1,9 @@
 # Browser p2p transports and the wasm visor
 
-Status: design + foundation landed (browser WebSocket/WebTransport dmsg carriers
-and a WebRTC DataChannel `net.Conn` over dmsg signaling — all compile under
-TinyGo wasm). The mesh-routing integration described in §4–6 is not built yet.
+Status: built. The browser visor is the root binary compiled to wasm, with
+WebSocket, WebTransport and WebRTC as skywire transports
+(`pkg/transport/network/*_browser.go`), and it routes over the mesh. Sections 4
+to 8 were written before that.
 
 ## 0. The reframing: reachability ≠ listening
 

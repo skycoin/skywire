@@ -1,5 +1,10 @@
 # The skynet browser (wasm-visor iframe browser)
 
+> **Status: replaced.** The desk's browser window gives every mesh site its own
+> origin now, see [the real-origin browser](real-origin-browser.md) and
+> [the desk tour](wasm-visor-ui-tour.md). This page describes the first browser
+> and is kept for its notes on sandboxed frames.
+
 The wasm-visor ships an in-tab **skynet browser** — a WinBox window whose address
 bar accepts a visor **PK**, **`pk.dmsg`**, an **`alias.dmsg`** (e.g.
 **`home.dmsg`**), or an **`https://`** clearnet URL. Pages are fetched over dmsg

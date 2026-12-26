@@ -1,5 +1,8 @@
 # The spread policy
 
+Status: built, as the preset `spread-bw` (`pkg/router/policy/presets`). The end
+of this document lists what is not done.
+
 ## What this is for, in the operator's terms
 
 A bittorrent-like connection: stable enough for any traffic shaping, from one

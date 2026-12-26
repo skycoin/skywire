@@ -1,6 +1,7 @@
 # The mux shape axis: moving a session between stream level and packet level
 
-Status: design, 2026-09-23, against develop `1b0d46a4d`.
+Status: built, see `pkg/router/mux_shape_converge.go` and the `mux.shape`
+setting. Designed 2026-09-23 against develop `1b0d46a4d`.
 
 The operator's requirement: *"the shape of the routes being multiplexed needs
 to be able to change dynamically. routes need to be able to change from stream

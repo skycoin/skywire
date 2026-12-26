@@ -18,7 +18,7 @@ fork the working tree is checked out from.
 | The stable release, fastest install (no compiler) | `skywire-bin` |
 | A locally-compiled build (musl-static, release tag) | `skywire` |
 | A build tracking the `develop` branch | `skywire` via `git.PKGBUILD` |
-| Automatic daily source rebuilds | `skywire-autoupdate` (see [Auto-Update](auto-update.md)) |
+| Automatic daily updates | `skywire-autoupdate` (see [Auto-Update](auto-update.md)) |
 | The Skycoin apt repo + provisioning helpers | `skyrepo` |
 
 ---

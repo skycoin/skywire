@@ -4,8 +4,9 @@ Tracking issues:
 [#2636](https://github.com/skycoin/skywire/issues/2636) (this RFC's home),
 [#2639](https://github.com/skycoin/skywire/issues/2639) (owner-SPOF design discussion the gossip layer unblocks).
 
-Status: **Draft.** Captures the design space; implementation lives behind
-a separate set of PRs.
+Status: **built.** The code is in `pkg/skychat/group` (`gossip.go`,
+`gossip_seal.go`, `roster_reconcile.go`). The text below is the design as it was
+proposed.
 
 ## Background
 

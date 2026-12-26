@@ -14,15 +14,10 @@ on it:
   discovery and carries real transports. Served by
   `skywire cli hv serve`, or from a visor's own `hypervisor.wasm_serve.addr`.
 - **Beside a native visor** — the same desk, served by a native hypervisor at
-  the root of `hypervisor.desk_addr` (`:8010`) next to the Angular dashboard on
+  the root of `hypervisor.desk_addr` (`:8010`) next to the dashboard on
   `hypervisor.addr` (`:8000`). The tab still runs its own visor, but the
   interesting relationship is that it asks to drive the host as a hypervisor —
   see [pairing a desk tab](guides/hypervisor.md#pairing-a-desk-tab).
-
-> This page used to tour `cmd/wasm-visor`, a separate in-tab hypervisor with
-> its own chat, content-hosting, console and log windows. That command was
-> removed in #4761 and the desk replaced it; the windows below are the ones
-> that exist now.
 
 ---
 
@@ -43,12 +38,15 @@ it — and each entry carries its own one-line help. On a standalone desk:
 |---|---|
 | **browser** | netscrape — browse the mesh and the clearnet |
 | **files** | the shared filesystem (jsfs) |
+| **host bridge** | give this visor the ports of its computer, see [the guide](guides/host-bridge.md) |
 | **identity** | export or import this tab's key |
 | **Install Skywire** | install the desk as an app, so it opens on its own and keeps working when this address is out of reach |
+| **linux** | LinuxOnTab, a Linux system online through this visor, on pages that serve it, see [the guide](guides/linuxontab.md) |
 | **mail** | e-mail over Skywire: this tab's mailbox |
 | **pair** | ask the visor that served this page to accept this tab as a hypervisor |
 | **settings** | this tab's `skywire.conf`: what every reload generates the visor's config from |
 | **terminal** | websh — the Skywire shell |
+| **tour** | a guided walk through the desk |
 
 Two of them change with where the desk is served. **terminal** is websh on a
 standalone desk and the *host's* pty page — xterm over a websocket to the
@@ -62,23 +60,20 @@ desk there is no host to pair with.
 
 ![the dashboard as a netscrape tab](https://github.com/skycoin/skywire/raw/develop/docs/img/desk/02-dashboard-tab.png)
 
-The Angular dashboard is not the desk's frame — it is a page, so the desk opens
-it as the first tab of a browser window, addressed as `vnet:8001`: the
-hypervisor UI of this tab's own visor, on the in-page virtual loopback.
+The dashboard is not the desk's frame. It is a page, so the desk opens it as the
+first tab of a browser window, addressed as `vnet:8001`: the hypervisor UI of
+this tab's own visor, on the in-page virtual loopback.
 
 It renders **natively**, not through the browser's transcoder. netscrape
-normally rewrites a page into a sandboxed `srcdoc`, which strips the
-same-origin an Angular app needs; `DirectLoader` claims same-origin URLs and
-hands back the service-worker path that really serves them, so the tab keeps
-the canonical `vnet:8001` in the address bar while the iframe renders out of
-`<origin>/vnet/8001/` with no `sandbox` attribute at all.
+normally rewrites a page into a sandboxed `srcdoc`, which has no origin of its
+own. `DirectLoader` claims same-origin URLs and hands back the service-worker
+path that really serves them, so the tab keeps `vnet:8001` in the address bar
+while the iframe renders out of `<origin>/vnet/8001/` without a sandbox.
 
-Its tabs are the ones the native hypervisor serves — Visor list, Local Visor,
-Rewards, Resources, Transports, Network, Network Visualizer, Deployment,
-Uptime, Settings — driven here by the in-wasm visor core rather than a remote
-RPC. The footer names the build, and on a wasm visor it reads
-**`wasm hypervisor`**: the tell-tale that the API answering the page is in the
-tab, not on a host.
+Its pages are the ones a native hypervisor serves: the visors, the network,
+transports, the visualizer and services, and for each visor its transports,
+routing, bandwidth, apps, mail, terminal, logs and settings. Pages that need the
+host, such as rewards and resources, exist on a native visor only.
 
 That is the whole of the dashboard's surface. Everything else on this
 page — the shell, the file manager, the mailbox, the config editor, the key

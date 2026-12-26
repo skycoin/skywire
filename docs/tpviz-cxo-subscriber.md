@@ -1,5 +1,9 @@
 # Reward server (tpviz) → CXO subscriber for all deployment feeds
 
+> **Status: built.** The subscriber is `pkg/cxo/cxosub`, and the reward server
+> sets it up in `pkg/tpviz/cxo_standalone.go`. The text below is the original
+> plan and its wording is that of the time before the change.
+
 ## Problem
 
 The standalone reward server (`skywire cli rewards server`, serving

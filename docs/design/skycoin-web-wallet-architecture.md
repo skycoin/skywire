@@ -1,5 +1,9 @@
 # skycoin-web wallet architecture — serving, custody, multicoin
 
+Status: partly built. The `wallet` config block exists
+(`pkg/visor/visorconfig/walletconfig.go`) and multicoin goes through
+`/coin/<index>`. Nothing uses disk custody yet, so keys stay in the browser.
+
 Extends `gui-app-serving-modes.md` (the wallet-is-a-feature vs backend-is-an-app
 distinction) with the **custody model** and the **seed-centric multicoin** model.
 One mental model that reads identically on a native HV, a served standalone PWA

@@ -1,8 +1,9 @@
 # The mobile UI boundary
 
-Status: proposal. Documents which surfaces on Android are native and why, so
-that every divergence from the hypervisor UI has a stated reason rather than an
-implicit one.
+Status: partly followed. The native rows below describe the Android app in
+`android/`. The app does not show the hypervisor UI: its chat, SkyDEX and wallet
+screens are native, and its build serves only the API and not the ui2 pages.
+The rule and the advanced mode below are the proposal.
 
 ## The rule
 
@@ -54,17 +55,11 @@ ui2 pages and is served to the phone from the visor's own HTTP server on
 - network visualizer
 - the WinBox iframe browser and the GUIs reachable through it
 
-This is not aspirational. The mobile build already serves the **complete**
-`/api/*` surface — [`hypervisor_handlers_browse_mobile.go`](https://github.com/skycoin/skywire/blob/develop/pkg/visor/hypervisor_handlers_browse_mobile.go)
-states it in a comment: *"The `/api/*` surface is untouched."* The ui2 pages
-are rendered by the hypervisor from Go templates, so there is no asset bundle
-to ship, and the `mobile` build compiles them in. Only the visor list at `/`
-is a stub there. Serving it and pointing a WebView at the hypervisor yields the
-whole UI with no re-engineering.
-
-The pattern is already in use for the GUIs that had web sources first:
-`ChatWebView.kt` (skychat) and `DexWebView.kt` (skydex) are WebViews today, not
-Compose reimplementations.
+The mobile build serves the `/api/*` surface, see
+[`hypervisor_handlers_browse_mobile.go`](https://github.com/skycoin/skywire/blob/develop/pkg/visor/hypervisor_handlers_browse_mobile.go).
+Its root page is one line of text and the other pages answer 404. The ui2 pages
+are rendered from Go templates, so there is no asset bundle to ship if a WebView
+client is added.
 
 ## Progressive disclosure, not reduced capability
 
@@ -102,7 +97,6 @@ decisions:
 | [`geoip_embedded_mobile.go`](https://github.com/skycoin/skywire/blob/develop/pkg/geoip/geoip_embedded_mobile.go) | Drops the ~30 MB embedded GeoLite2-City database. Size. |
 | [`hypervisor_handlers_wallet_mobile.go`](https://github.com/skycoin/skywire/blob/develop/pkg/visor/hypervisor_handlers_wallet_mobile.go) | Drops the ~11 MB vendored skycoin-web bundle; the phone wallet is native app-side code. Size. |
 | [`hypervisor_dmsg_ingest_mobile.go`](https://github.com/skycoin/skywire/blob/develop/pkg/visor/hypervisor_dmsg_ingest_mobile.go) | Remote-visor dmsg ingest is off unless the user opts in via Fleet. Battery. |
-| [`survey_whitelist_mobile.go`](https://github.com/skycoin/skywire/blob/develop/pkg/visor/visorconfig/survey_whitelist_mobile.go) | The deployment survey whitelist is not applied. Those keys let holders pull logs, system survey and pprof over dmsg; an operator's machine is that machine, a handset is not. Threat model. |
 
 Two entries change if the hypervisor UI ships to the phone, because both were
 disabled on the grounds that no client could exist:
@@ -120,14 +114,6 @@ disabled on the grounds that no client could exist:
 Tracked here rather than hidden, since they are capability gaps and not
 interface choices:
 
-- **`.dmsg` / `.skynet` name resolution under the VPN.** Not working on Android.
-  [`mesh_client_other.go`](https://github.com/skycoin/skywire/blob/develop/pkg/vpn/mesh_client_other.go) is a stub and the
-  real implementation is Linux-only — it needs an iptables OUTPUT-chain REDIRECT
-  and a loopback resolver on `:53`, both requiring root. The Android path is
-  cleaner than Linux: `VpnService.Builder` declares the DNS server directly and
-  the TUN is already read in userspace, so no netfilter step is needed. Running
-  the `.dmsg`/`.skynet` zones, synthetic-IP pool and proxy in-process and handing
-  `Builder.addDnsServer()` the in-app resolver gets there without root.
 - **Skynet port forwarding / reverse proxy** on the phone.
 - **Survey generation** for reward eligibility — including whether it can attest
   single-instance-per-device and non-containerised execution.

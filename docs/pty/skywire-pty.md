@@ -25,8 +25,8 @@ On start the visor's `pty` Internal app opens, per its config:
   web UI;
 - a **direct-TCP listener** on `pty.ssh_listen` **only if that field is
   set** (e.g. `:2022`) — see the note below;
-- a **web terminal** at `/pty` on the visor's local HTTP (logserver)
-  endpoint, gated by the same whitelist.
+- a **web terminal** at `/pty` on the visor's dmsg and skynet web server,
+  gated by the same whitelist.
 
 Teardown is automatic on `skywire cli visor halt`.
 
@@ -62,6 +62,8 @@ The legacy key `dmsgpty` is still accepted on load.
 | `whitelist` | client PKs allowed to connect (in addition to the implicit ones below). |
 | `ssh_listen` | optional direct-TCP entry point (`:2022`, `0.0.0.0:2022`, …). **Empty (default) = dmsg/skynet only.** |
 | `persistent_sessions` | keep an interactive shell running across a dropped stream instead of killing it, so a reconnecting client reattaches to the **same** shell and replays the output produced while disconnected. Default `false`. See below. |
+| `allow_rpc_exec` | let programs that reach the visor RPC run commands on other visors with this visor's key. Default `false`. |
+| `key_access` | limits for single whitelisted keys: a root folder for file access, or an account to run as. |
 
 Set these in skywire.conf and run `skywire autoconfig`: `DMSGPTYPKS` for
 `whitelist`, `PTYSSHLISTEN` for `ssh_listen` and `PTYPERSIST` for
@@ -112,6 +114,10 @@ skywire app pty exec whitelist                      --cliaddr /tmp/pty.sock   # 
 ```
 
 To persist across restarts, use `skywire cli pty whitelist` instead.
+
+Removing a key with `skywire cli pty whitelist rm` also ends what the key has
+open on the visor: its shells, commands, file mounts and remote control
+sessions.
 
 #### Limiting a key to one folder
 
@@ -210,15 +216,20 @@ skywire cli pty list
 ```
 
 `cli pty exec` mirrors the remote exit code locally (`0` ok, remote code
-on failure, `124` on timeout, `1` on RPC-layer failure). Host-side
-command cap is **5m**; favor bounded commands and use `start` for
-streaming. Up to 16 MiB each of stdout/stderr is captured.
+on failure, `124` on timeout, `1` on RPC-layer failure). Up to 16 MiB each of
+stdout/stderr is captured.
 
-**Pin the transport** (default tries skynet, then dmsg):
+A command has 30 seconds by default. Set `--timeout` for more, up to **5m**.
+When the time is up the remote stops the command. On Linux and macOS it also
+stops the processes that the command started. On Windows it stops the command
+only. Use `start` for anything long.
+
+**Pick the transport.** The default `auto` tries skynet for up to 5 seconds and
+then dmsg:
 
 ```bash
-skywire cli pty exec <remote-pk> --scheme dmsg   -- uname -a
-skywire cli pty exec <remote-pk> --scheme skynet -- uname -a
+skywire cli pty exec <remote-pk> --transport dmsg   -- uname -a
+skywire cli pty exec <remote-pk> --transport skynet -- uname -a
 ```
 
 ### Direct TCP (ssh-shaped) — needs `ssh_listen` (or a mode-3 host)
@@ -230,14 +241,16 @@ skywire cli pty exec  <remote-pk> --via tcp://<remote-pk>@<host-ip>:2022 -- host
 ```
 
 The client borrows the **local visor's SK** as its identity by default
-(`--sk <hex>` to pin, `--no-visor-key` for a random one). Default port
+(`--sk <hex>` to pin, `--visor-key=false` for a random one). Default port
 `2022` (`--port`).
 
 ### Remote filesystem — `fs` (the `sshfs` equivalent)
 
-Linux + FUSE only:
+Linux + FUSE only. A bare key goes through your visor. A `<pk>@host:port` dials
+a TCP host directly:
 
 ```bash
+skywire cli pty fs mount <remote-pk> ~/mnt/peer
 skywire cli pty fs mount <remote-pk>@<host-ip>:2022 ~/mnt/peer
 skywire cli pty fs umount ~/mnt/peer
 ```
@@ -270,8 +283,9 @@ skywire cli pty ui  --visor <pk>    # a specific remote visor, via your hypervis
 ```
 
 `-p/--pkg` reads identity from `/opt/skywire/skywire.json`; `-i/--input`
-from a named config. (Unlike the standalone `app pty http`, the visor UI
-is whitelist-gated and can reach *remote* visors per-PK.)
+from a named config. The page belongs to the hypervisor UI, so it needs the UI
+login when authentication is on. The terminal closes when you log out or change
+the password.
 
 ## Operational notes
 

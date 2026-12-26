@@ -17,12 +17,19 @@ Launched as part of the visor's app set, `app skychat` defaults to:
   network using the **visor's key** (so the chat PK == the visor PK);
 - the HTTP control surface on `--addr :8001` (localhost) — history, send,
   status, and the **SSE** stream the `cli` client consumes;
-- pair-RPC wired to the visor (`--pair-rpc localhost:3435`) so pairing
-  works (in standalone these endpoints return 503).
+- the connection to the visor (`--pair-rpc localhost:3435`) that pairs and
+  groups use. In standalone mode these endpoints return 503.
 
-Operators who want it in the visor's managed app set wire it into
-`skywire-config.json`'s `launcher.apps[]` (flags in the `args` array);
-`skywire-autoconfig` can scaffold this.
+A generated config starts skychat with the visor (`SKYCHAT` in
+`/etc/skywire.conf`) and with `--pair-enable` (`SKYCHATPAIR`). To change its
+flags on a running visor, first list them, then give the whole new list:
+
+```bash
+skywire cli visor app flags skychat
+skywire cli visor app args skychat "--pair-enable --persist"
+```
+
+`history` below needs `--persist`.
 
 ## Sending and receiving
 
@@ -61,16 +68,21 @@ receive, and other members follow the admins plus a few peers:
 
 ```bash
 skywire cli skychat group create --name "ops" --member <pk> --member <pk>   # --kind, see below
-skywire cli skychat group invite <group>           # produces an invite link
-skywire cli skychat group join   <invite-link>
-skywire cli skychat group send   <group> -m "hello team"
-skywire cli skychat group listen <group>           # poll-based; --interval, --since, --raw
+skywire cli skychat group invite <group>           # print the invite link
+skywire cli skychat group join   <invite-link>     # or a skychat:// address
+skywire cli skychat group send   <group> "hello team"
+skywire cli skychat group listen                   # messages of every joined group
 skywire cli skychat group history <group>
-skywire cli skychat group list | info <group>
-skywire cli skychat group promote|demote|leave|add|delete …
+skywire cli skychat group requests <group>         # admin: pending join requests
+skywire cli skychat group approve|deny <group> <pk>
+skywire cli skychat group list
+skywire cli skychat group info <group>
+skywire cli skychat group --help                   # promote, demote, leave, rename, …
 ```
 
-The owner holds the roster; `promote`/`demote` manage admins.
+Admins manage the roster. `promote` and `demote` manage the admins, and the
+founder cannot be demoted. The visor keeps group messages in
+`group-history.db`; set `skychat.group_history_db` to `off` to turn that off.
 
 ### Group kinds
 
@@ -248,24 +260,28 @@ systemctl daemon-reload && systemctl enable --now skychat-telegram-bridge
 
 ## Pairing (`cli skychat pair`)
 
-A two-key handshake with per-partner CXO pair feeds (needs the app started
-with `--pair-enable`):
+A pair is a private conversation that both sides agree to, on its own CXO feed
+and with short-lived keys. It needs the app started with `--pair-enable`, which
+is the default in a generated config. [skychat_pairing.md](../skychat_pairing.md)
+describes how it works.
 
 ```bash
-skywire cli skychat pair add <peer-pk>          # request
-skywire cli skychat pair accept|decline <peer-pk>
+skywire cli skychat pair add -t <peer-pk>            # invite
+skywire cli skychat pair accept --from <peer-pk>     # or: pair decline --from
 skywire cli skychat pair send -t <peer-pk> -m "hi"
-skywire cli skychat pair poll --since <RFC3339> --limit 100   # NO SSE — poll for replies
-skywire cli skychat pair list | remove <peer-pk>
+skywire cli skychat pair list
+skywire cli skychat pair remove -t <peer-pk>
 ```
 
-> **`pair poll` has no SSE.** Unlike `listen`, pair replies are not pushed —
-> you must `pair poll` (or run it on an interval) to drain them.
+Replies are pushed. Read them with `skywire cli skychat listen` or
+`skywire cli skychat events --channel pair`. For a script that runs now and
+then, `pair poll --since <RFC3339> --limit 100` reads the messages that the
+visor still holds.
 
 ## Aliases
 
 ```bash
-skywire cli skychat alias add <pk> <name>
+skywire cli skychat alias add <name> <pk>
 skywire cli skychat alias ls
 skywire cli skychat alias rm <name>
 ```

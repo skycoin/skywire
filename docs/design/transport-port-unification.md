@@ -1,6 +1,8 @@
 # Transport port unification + AR-integrated discovery
 
-Status: design (incremental implementation in progress)
+Status: mostly built. `transport.transport_port` puts every type on one TCP and one
+UDP port, WebRTC included, and WebTransport is in the address resolver. The static
+tables for other types than STCP are not finished.
 
 ## Problem
 

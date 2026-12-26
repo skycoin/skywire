@@ -1,23 +1,33 @@
-# Skychat Pairing — CXO-backed end-to-end private messaging
+# Skychat pairing: private messaging over CXO
 
-The legacy skychat path opens a direct skynet/dmsg connection between
-two visors and exchanges plaintext bytes. It works for the simple
-case but has two structural limits: (1) message content is in the
-clear over the wire, and (2) there's no offline delivery — if the
-peer isn't reachable when you press send, the message never arrives.
+A pair is a private conversation between two visors. Each side publishes its
+messages on a CXO feed that only the other side may read, and seals every
+message with a key that the two visors share. Keys are short-lived and are
+replaced about once a day.
 
-The pairing layer fixes both by mounting each conversation on a
-dedicated CXO TreeStore feed: every visor publishes its own outbox
-to a per-pair DMSG port; the peer subscribes; messages are AEAD-
-encrypted with a key derived from ECDH(my_sk, peer_pk). CXO handles
-content-addressed replication, so an offline peer catches up
-automatically when it comes back online.
+Compared with a plain direct message:
 
-This document covers the design, threat model, HTTP/SSE schema,
-configuration, and operational notes. The implementation lives in
-`pkg/skychat/pairing/` (transport-agnostic primitives),
-`pkg/visor/pairing.go` (visor RPC surface), and
-`cmd/apps/skychat/commands/pairing.go` (HTTP layer + handshake).
+- A direct message opens a stream to the peer. The stream is encrypted between
+  the two visors, and a message that cannot be delivered is parked in the
+  peer's dmsg inbox. A pair message stays on the sender's feed instead, so an
+  offline peer reads everything it missed when it comes back.
+- A pair message is also sealed on the feed itself, not only while it travels.
+- A pair needs the consent of both sides.
+
+This document covers the design, the security model, the HTTP and SSE
+interface, the configuration and the failure modes. The code lives in
+`pkg/skychat/pairing/` (feeds, keys and storage), `pkg/visor/pairing.go` and
+`pkg/visor/init_pairing.go` (visor RPC) and
+`cmd/apps/skychat/commands/pairing.go` (HTTP and the handshake).
+
+## Quick start
+
+```bash
+skywire cli skychat pair add -t <peer-pk>        # invite
+skywire cli skychat pair accept --from <peer-pk> # on the other side
+skywire cli skychat pair send -t <peer-pk> -m "hello"
+skywire cli skychat pair list
+```
 
 ## Architecture at a glance
 
@@ -76,16 +86,51 @@ For pair feeds, the allowlist is exactly `[peer_pk]`. Even if a
 random crawler discovers the visor's pair port, they can't
 subscribe and read.
 
-### Layer 2: ECDH + ChaCha20-Poly1305 body encryption
+### Layer 2: message encryption with short-lived keys
 
-Each pair derives a 32-byte symmetric key from `ECDH(my_sk,
-peer_pk)` at Open time. Both sides compute the same key (ECDH
-symmetry). Every message body is sealed with ChaCha20-Poly1305
-AEAD, with a fresh random 12-byte nonce prepended to the ciphertext.
+Every message body is sealed with ChaCha20-Poly1305 and a fresh random 12-byte
+nonce, which is prepended to the ciphertext. A changed leaf fails the
+authentication tag and is dropped.
 
-Even if Layer 1 is bypassed, the leaf bytes are ciphertext.
-Tampering is detected via the AEAD tag, so a successful subscriber
-can't quietly inject forged messages.
+The key comes from a ratchet of short-lived key pairs:
+
+1. Each side makes a ratchet key pair and publishes the public half at
+   `ratchet/<generation>` on its pair feed. The announcement is signed with
+   the visor's identity key. The peer checks that signature against the public
+   key it paired with.
+2. The two current ratchet keys give an epoch secret by ECDH. An epoch is one
+   combination of the two ratchet keys. The epoch key is
+   HKDF-SHA256 of that secret, with the epoch ID as salt.
+3. The sender replaces its ratchet key when the key is 24 hours old or has
+   covered 512 messages, once the peer has announced a key of its own. The old
+   ratchet secret is then deleted.
+
+What this gives:
+
+- Someone who learns a visor's identity key later cannot open the epochs that
+  came before, because the ratchet secrets are gone.
+- Someone who learns one epoch key can read that epoch and no other. There is
+  no separate key for each message inside an epoch.
+
+Limits to know:
+
+- An announcement is published when a side sends, not on a timer. Epoch keys
+  therefore start after each side has sent at least one message. Messages
+  before that use one fixed key from the ECDH of the two identity keys. A peer
+  whose build has no ratchet also stays on the fixed key. Once a pair has an
+  epoch, it does not go back to the fixed key.
+- Each side keeps up to 256 past epoch keys, so that it can still read the
+  history on the feeds. At one rotation a day this is about eight months.
+  Older messages on the feed can no longer be opened.
+- The pair secrets are stored in `<local_path>/pairing/pairs.db`, sealed with a
+  key from the visor's secret key. This does not replace disk encryption. The
+  visor config holds the secret key.
+
+A message for an epoch that cannot be derived yet waits until the peer's
+announcement arrives.
+
+`skywire cli skychat pair list` and `GET /pair` show the state of each pair in
+the fields `epoch`, `forward_secret` and `key_generation`.
 
 ### Layer 3: Transport-level metadata privacy (transport-dependent)
 
@@ -115,7 +160,8 @@ hiding the transport gives it.
 
 Even with all three layers:
 
-- **Path metadata** in the CXO leaf path: `msgs/<unix-nanos>/<seq>`.
+- **Path metadata** in the CXO leaf paths `msgs/<unix-nanos>/<seq>` and
+  `ratchet/<generation>`.
   An observer who somehow gets read access still sees timing and
   ordering, just not content.
 - **Pair-port confirmation**: anyone who already knows two PKs of
@@ -126,165 +172,136 @@ Even with all three layers:
   ciphertexts. Defending against this requires constant-rate cover
   traffic, which is out of scope for chat alone.
 
-## Pairing handshake (consent-based)
+## Pairing handshake
 
 ```
 Alice                                 Bob
 ─────                                 ───
 POST /pair {bob_pk}
   visor.PairAdd(bob)  [pending]
-  send pair-invite ──────────────►   handleConn pair-invite:
-                                       pendingPut(alice)
-                                       SSE channel=pair-invite (received)
-                                       UI shows accept/decline
+  send pair-invite ──────────────►   pending list
+                                     SSE channel=pair-invite (received)
+                                     the UI shows accept and decline
 
-                                     User clicks Accept:
-                                       POST /pair/invites/alice/accept
+                                     Bob accepts:
                                        visor.PairAdd(alice) [pending]
                                        visor.PairMarkActive(alice) [active]
-                                       pendingDelete(alice)
                                      ◄───── send pair-ack
-handleConn pair-ack:
   visor.PairMarkActive(bob) [active]
   SSE channel=pair-invite (accepted)
 
-(Or, on Decline:
+                                     Or Bob declines:
                                      ◄───── send pair-decline
-handleConn pair-decline:
   visor.PairRemove(bob)
-  SSE channel=pair-invite (declined))
+  SSE channel=pair-invite (declined)
 ```
 
-The handshake messages (`pair-invite` / `pair-ack` / `pair-decline`)
-ride over the **legacy skychat direct path** as small JSON envelopes
-(`{"type":"pair-invite"}`). This means the existing CI tests that
-exercise legacy plaintext DMs continue to work — the handshake is
-identified by the leading `{` byte and dispatched accordingly;
-plain-text messages bypass the JSON parser entirely.
+The frames `pair-invite`, `pair-ack` and `pair-decline` are small JSON objects
+such as `{"type":"pair-invite","id":"…"}`. They travel on the direct message
+path, over skynet first and then over dmsg. The peer acknowledges each frame. A
+frame with no acknowledgement within 10 seconds is parked in the peer's dmsg
+inbox and arrives when the peer is back online. A frame that arrives twice is
+recognised by its ID and ignored.
 
-The handshake is **consent-based**: a pair-invite no longer auto-
-attaches the peer. The invite is held in a pending list and
-surfaced via SSE; the user must click Accept or Decline.
+An invite never attaches the peer by itself. It waits in a pending list until
+the user accepts or declines it. An accepted pair also marks the peer as
+accepted for ordinary messages.
 
 ## HTTP API
 
-All endpoints require `--pair-enable` (off by default in PR-3
-through PR-8; will likely flip after a soak window). When pairing
-is disabled, every endpoint returns `503 Service Unavailable`.
+The endpoints exist only when the app runs with `--pair-enable`. Without it
+they return `404`. They return `503 Service Unavailable` while the visor RPC is
+not reachable.
 
-### Pair management
+### Pairs
 
-| Method | Path                         | Body                  | Effect                                                  |
-|--------|------------------------------|-----------------------|---------------------------------------------------------|
-| GET    | `/pair`                      | -                     | List pairs (`[]PairInfo` JSON)                          |
-| POST   | `/pair`                      | `{"peer_pk":"…"}`     | `visor.PairAdd` + send `pair-invite` over legacy path   |
-| DELETE | `/pair/<peer_pk>`            | -                     | `visor.PairRemove` (pair status → revoked)              |
-| POST   | `/pair/<peer_pk>/message`    | `{"text":"…"}`        | `visor.PairSend` (publishes one CXO leaf)               |
+| Method | Path                              | Body              | Effect |
+|--------|-----------------------------------|-------------------|--------|
+| GET    | `/pair`                           | -                 | List pairs (`[]PairInfo` JSON) |
+| POST   | `/pair`                           | `{"peer_pk":"…"}` | Add the pair and send `pair-invite` |
+| DELETE | `/pair/<peer_pk>`                 | -                 | Remove the pair (its status becomes revoked) |
+| GET    | `/pair/inbox?since=…&limit=…`     | -                 | Read received messages. `limit` is 1 to 1000, default 100 |
+| POST   | `/pair/<peer_pk>/message`         | `{"text":"…"}`    | Publish one message. Returns `{"ok":true,"id":"…"}` |
+| DELETE | `/pair/<peer_pk>/message?id=<id>` | -                 | Delete your own message for both sides |
 
-### Invite management
+### Invites
 
-| Method | Path                                  | Body | Effect                                                          |
-|--------|---------------------------------------|------|-----------------------------------------------------------------|
-| GET    | `/pair/invites`                       | -    | List pending invites (`[]pendingInvite` JSON)                   |
-| POST   | `/pair/invites/<peer_pk>/accept`      | -    | `visor.PairAdd` + `PairMarkActive` + send `pair-ack` to peer    |
-| POST   | `/pair/invites/<peer_pk>/decline`     | -    | Drop pending + send `pair-decline` to peer                      |
+| Method | Path                               | Effect |
+|--------|------------------------------------|--------|
+| GET    | `/pair/invites`                    | List pending invites |
+| POST   | `/pair/invites/<peer_pk>/accept`   | Accept: add the pair, mark it active, send `pair-ack` |
+| POST   | `/pair/invites/<peer_pk>/decline`  | Drop the invite and send `pair-decline` |
 
-## SSE schema
+## Events
 
-Messages on the `/sse` stream are JSON objects with a `channel` field
-disambiguating their type:
+Events on `/sse` are JSON objects. The `channel` field tells them apart:
 
-| `channel`        | Other fields                                         | Meaning                                              |
-|------------------|------------------------------------------------------|------------------------------------------------------|
-| (absent)         | `sender`, `message`                                  | Legacy plain-text DM (existing behavior)             |
-| `"pair"`         | `sender`, `message`, `peer`, `ts`                    | Inbound CXO pair message (drained from `PairPoll`)   |
-| `"pair-invite"`  | `event ∈ {received,accepted,declined}`, `peer`, `ts` | Pair handshake state change                          |
+| `channel`       | Other fields                                         | Meaning |
+|-----------------|------------------------------------------------------|---------|
+| (absent)        | `sender`, `message`, `id`                            | Direct message |
+| `"pair"`        | `sender`, `message`, `peer`, `ts`, `id`              | Pair message received |
+| `"pair-invite"` | `event ∈ {received,accepted,declined}`, `peer`, `ts` | The state of a handshake changed |
+
+A deletion arrives as a `dm-status` event with the status `deleted`.
+`skywire cli skychat events --channel pair` prints the pair messages as NDJSON.
 
 ## Configuration
 
-Skychat flags (all default off / sensible):
+A generated config starts skychat with `--pair-enable`. Set `SKYCHATPAIR=false`
+in `/etc/skywire.conf` and run `skywire autoconfig` to turn it off. The bare
+`skywire app skychat` command has it off by default. Groups, voice calls,
+profiles and presence need the same connection to the visor.
 
 ```
---pair-enable           bool       opt-in master switch (default: false)
+--pair-enable           bool       connect to the visor for pairs and groups (default: false)
 --pair-rpc              string     visor RPC address (default: localhost:3435)
---pair-poll-interval    duration   inbox drain cadence (default: 1s)
+--pair-poll-interval    duration   how often the app reads the visor's inbox (default: 1s)
 ```
 
-Visor side: pairing is auto-initialised by the `pairing` init
-module when `dmsgC` is up. State lives at
-`<conf.LocalPath>/pairing/`:
+The visor keeps the state in `<local_path>/pairing/`:
 
 ```
 pairing/
-├── pairs.db          bbolt — Records (peer_pk, port, status, …)
+├── pairs.db          pairs, their status and their sealed keys
 └── cxo/
     └── pair/
-        └── <peer-pk-hex>/
-            ├── cxds.db       CXO content-addressed store
-            └── idx.db        CXO index
+        └── <peer-pk-hex>/    the CXO store of one pair
 ```
 
-Each pair has its own CXO data directory. Removing a pair (via
-`PairRemove`) marks the record revoked but leaves the data dir for
-audit; future tooling could expose hard-purge.
+A browser visor keeps the feeds in memory. Removing a pair marks its record as
+revoked and leaves the data on disk.
 
-## Reserved DMSG port range
+The visor holds the last 1024 received pair messages for the app to read. With
+`--persist` the app also stores them in its history.
 
-Pair feeds use deterministic ports in `[10000, 60000)`. The visor's
-CXO user-feed registry rejects ports inside this range so a manually
-registered user feed can't shadow a pair publisher.
+## Ports
 
-System DMSG ports (`<300`, plus reserved ranges around 80, 100, 136)
-are listed in `pairing.ReservedPorts()`; if the deterministic hash
-lands on one, the allocator walks forward to the next free slot —
-both sides do the same walk, so the result stays symmetric.
+A pair port is computed from the two public keys and lies in `[10000, 60000)`.
+The visor refuses to register another CXO feed on a port in this range. The
+ports in `pairing.ReservedPorts()` are never used. When the hash lands on one,
+both sides walk forward to the same next free port.
 
-## CLI
+## CLI without the skychat app
 
-`skywire cli visor pair` exposes the visor RPC surface for
-scripted setups + diagnostics:
+`skywire cli visor pair` calls the visor RPC directly. It registers a pair on
+this visor only and sends no invite, so run it on both sides.
 
 ```
-skywire cli visor pair                    # list pairs
-skywire cli visor pair add <peer-pk>      # register a pair
-skywire cli visor pair rm <peer-pk>       # tear down
+skywire cli visor pair                         # list pairs
+skywire cli visor pair add <peer-pk>           # register a pair
+skywire cli visor pair rm <peer-pk>            # remove it
 skywire cli visor pair send <peer-pk> "hello"
 skywire cli visor pair poll [--since RFC3339]
 ```
 
-Useful for testing the pipeline without skychat HTTP, and for
-seed-pair lists in integration setups.
-
 ## Failure modes
 
-- **Visor RPC unreachable from skychat**: `connectPairRPC` logs and
-  disables pairing for the run. All `/pair*` endpoints return 503;
-  the UI's `/pair` probe falls back to legacy mode.
-- **Peer offline at invite time**: the pair-invite send is best-effort.
-  If the legacy direct dial fails, the pair record is kept locally;
-  both sides converge later when each calls `PairAdd` (or the peer
-  comes online and the invite is re-sent — currently manual; an
-  auto-retry sweep is a possible follow-up).
-- **Wrong-key decrypt**: AEAD failure. The leaf is silently dropped
-  with a debug log; the user sees nothing. This protects against
-  mixing up keys after a key-rotation event (currently impossible
-  but plausible in the future).
-- **Skychat restart during a pending invite**: pending invites live
-  in skychat memory only, so a restart loses them. The peer can
-  re-invite to recover. Persisting them (e.g. a small file under
-  the skychat work dir) is a possible follow-up.
-
-## Roadmap
-
-- **Default-on flag flip** after a soak window confirms stability.
-- **Persistent pending invites** so a skychat restart doesn't lose
-  outstanding invitations.
-- **Auto-retry sweep**: periodically re-try pair-invite sends to
-  peers in pending state whose initial dial failed.
-- **Group rooms**: a room creator publishes a "members" feed each
-  member subscribes to, plus pair-style DMs for the room owner who
-  relays into a shared room outbox. The pairing primitives are
-  designed to extend cleanly to this.
-- **Read receipts / typing indicators**: separate prefix in the
-  feed (e.g. `acks/<msg-id>`) so the existing message subscriber
-  doesn't surface them as chat content. Optional, low-priority.
+- **The visor RPC is not reachable.** The app keeps trying to connect. The
+  `/pair` endpoints return 503 meanwhile.
+- **The peer is offline.** An invite is parked in the peer's dmsg inbox.
+  Messages stay on your feed. The visor retries the connection to the peer's
+  feed in the background, with a pause that grows from 5 seconds to 5 minutes.
+- **A message cannot be decrypted.** It is skipped and a debug line is logged.
+- **Skychat restarts while an invite is pending.** Pending invites are kept in
+  memory only, so the list is empty after a restart. Ask the peer to invite
+  again.

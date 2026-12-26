@@ -24,7 +24,7 @@ The `main` package should only handle CLI formatting and execution. All business
 package main
 
 import (
-    "github.com/ivanpirog/coloredcobra"
+    cc "github.com/ivanpirog/coloredcobra"
     "github.com/skycoin/skywire/cmd/apps/myapp/commands"
 )
 
@@ -219,7 +219,7 @@ This division is the whole design, and getting it wrong is the main way apps mis
 |---|---|---|
 | a | An attached UI holding a capability lease | that UI will surface it itself |
 | b | A subscribed host app (`skywire cli hv notify`) | one is connected |
-| c | The host OS notification centre (`pkg/osnotify`) | there is a desktop session |
+| c | The host OS notification centre (`github.com/0magnet/osnotify`) | there is a desktop session |
 | d | Dropped | headless — the normal case for most of the fleet |
 
 First match wins, so an event surfaces **exactly once**. You never think about this — but knowing it exists explains why you must not double up at your end.
@@ -278,20 +278,20 @@ Notifications are invisible on a headless box and in CI, so don't test through t
 
 ```
 $ skywire cli hv notify --print
-20:17:49  [skychat] 024ec474…58c7 — hello there
+20:17:49  [skychat] <peer-pk> — hello there
 ```
 
 Keep a global disable flag (skychat's `--os-notify`) that your `TestMain` can switch off, so a test suite never posts real notifications on a developer's desktop.
 
 ### 5.4 Advanced Dialing Options
-For high-bandwidth or high-latency scenarios, you can use `DialWithOptions` to request multi-path routing (`muxRoutes`) or enforce a minimum number of hops for privacy (`minHops`).
+For high-bandwidth or high-latency scenarios, you can use `DialWithOptions` to ask for several parallel routes (`MuxRoutes`) or for a minimum number of hops (`MinHops`).
 
 ```go
-// DialWithOptions(remote, muxRoutes, minHops, fwdMinHops, revMinHops,
-//                 fwdMux, revMux int, direct, diversify bool)
-//
-// Force traffic through at least 2 intermediate nodes for extra privacy:
-conn, err := appCl.DialWithOptions(remoteAddr, 1, 2, 0, 0, 0, 0, false, false)
+// Two parallel routes, each through at least 2 intermediate nodes.
+conn, err := appCl.DialWithOptions(remoteAddr, appserver.DialOptionsReq{
+    MuxRoutes: 2,
+    MinHops:   2,
+})
 ```
 
 ---
@@ -324,7 +324,7 @@ func init() {
 4. [ ] **Networking:** Use `appCl.Listen()` to accept secure connections and `appCl.Dial()` to initiate them.
 5. [ ] **Status:** Call `SetStatusOrLog(Running)` on startup and `Stopped` on shutdown.
 6. [ ] **Notifications:** Use `NotifyOrLog` for events the user should see when they aren't watching your app (see 5.3).
-6. [ ] **Graceful Exit:** Listen for `os.Interrupt` to cancel your context and close listeners cleanly.
-7. [ ] **Registration:** Call `launcher.RegisterApp()` in `init()`.
+7. [ ] **Graceful Exit:** Listen for `os.Interrupt` to cancel your context and close listeners cleanly.
+8. [ ] **Registration:** Call `launcher.RegisterApp()` in `init()`.
 
 By following these patterns, your application will seamlessly integrate into the Skywire mesh, inheriting the robust encryption, routing, and process management provided by the Visor.
