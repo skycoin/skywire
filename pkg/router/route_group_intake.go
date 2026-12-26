@@ -492,8 +492,8 @@ func (rg *RouteGroup) handleDataPacket(packet routing.Packet) (err error) {
 	return rg.deliver(packet.Payload())
 }
 
-// deliver hands d to the reader, dropping it if readCh stays full for 30s.
-// The timer starts only when readCh is full, not once per packet.
+// deliver hands d to the reader and waits while the reader is paused. d is
+// already acknowledged, so dropping it would leave a hole in the stream.
 func (rg *RouteGroup) deliver(d []byte) error {
 	select {
 	case <-rg.closed:
@@ -502,18 +502,7 @@ func (rg *RouteGroup) deliver(d []byte) error {
 		return io.ErrClosedPipe
 	case rg.readCh <- d:
 		return nil
-	default:
 	}
-	select {
-	case <-rg.closed:
-		return io.ErrClosedPipe
-	case <-rg.remoteClosed:
-		return io.ErrClosedPipe
-	case rg.readCh <- d:
-	case <-time.After(30 * time.Second):
-		rg.logger.Warn("Dropping packet: readCh full for 30s (application not reading)")
-	}
-	return nil
 }
 
 // handleRepairPacket records an incoming FEC repair symbol and delivers any
@@ -540,14 +529,8 @@ func (rg *RouteGroup) handleRepairPacket(packet routing.Packet) error {
 		if len(d) == 0 { // FEC padding frame — advances the frontier, not app data
 			continue
 		}
-		select {
-		case <-rg.closed:
-			return io.ErrClosedPipe
-		case <-rg.remoteClosed:
-			return io.ErrClosedPipe
-		case rg.readCh <- d:
-		case <-time.After(30 * time.Second):
-			rg.logger.Warn("Dropping FEC-reconstructed packet: readCh full for 30s (application not reading)")
+		if err := rg.deliver(d); err != nil {
+			return err
 		}
 	}
 	return nil

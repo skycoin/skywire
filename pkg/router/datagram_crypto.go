@@ -376,9 +376,7 @@ func (dc *DatagramCipher) replayPrecheck(counter uint64) bool {
 	}
 	if counter <= dc.inTop {
 		// Inside the window — check the bit.
-		offset := dc.inTop - counter
-		word := (replayWindowSize - 1 - offset) / 64
-		bit := uint64(1) << ((replayWindowSize - 1 - offset) % 64)
+		word, bit := replayWindowPosition(dc.inTop - counter)
 		return dc.inWindow[word]&bit == 0
 	}
 	return true // ahead of inTop — always fresh
@@ -403,19 +401,12 @@ func (dc *DatagramCipher) replayCommit(counter uint64) bool {
 			shiftLeft(&dc.inWindow, uint(shift))
 		}
 		dc.inTop = counter
-		// Mark the newly-arrived top bit.
-		bit := uint64(1) << ((replayWindowSize - 1) % 64)
-		dc.inWindow[(replayWindowSize-1)/64] &^= bit // clear any stale
-		// Actually we want to set the bit at the position of the
-		// new top, which after shift is at the most-significant
-		// edge.
-		dc.inWindow[replayWindowWords-1] |= 1
+		word, bit := replayWindowPosition(0)
+		dc.inWindow[word] |= bit
 		return true
 	}
 	// counter <= dc.inTop and within window per precheck.
-	offset := dc.inTop - counter
-	word := (replayWindowSize - 1 - offset) / 64
-	bit := uint64(1) << ((replayWindowSize - 1 - offset) % 64)
+	word, bit := replayWindowPosition(dc.inTop - counter)
 	if dc.inWindow[word]&bit != 0 {
 		return false // raced
 	}
@@ -423,10 +414,14 @@ func (dc *DatagramCipher) replayCommit(counter uint64) bool {
 	return true
 }
 
+// replayWindowPosition locates the counter that is offset behind the top. The
+// top is bit 0 of the last word, and shiftLeft moves older ones up from there.
+func replayWindowPosition(offset uint64) (word int, bit uint64) {
+	return replayWindowWords - 1 - int(offset/64), uint64(1) << (offset % 64) //nolint:gosec
+}
+
 // shiftLeft shifts the bitmap left by n bits (n < replayWindowSize).
-// "Left" here means toward the most-significant bit, which is the
-// most-recent end of the window — older counters fall off the
-// least-significant end.
+// Older counters move toward the top bit of word 0 and fall off there.
 func shiftLeft(w *[replayWindowWords]uint64, n uint) {
 	wordShift := n / 64
 	bitShift := n % 64

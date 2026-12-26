@@ -113,6 +113,8 @@ func (m *routeMux) onSACKReceived(lastContig uint32, words []uint64, dsackSeq ui
 	if prev := m.lastAckedContig.Load(); lastContig > prev {
 		m.lastAckedContig.Store(lastContig)
 		m.tlpProbeCount.Store(0)
+	} else if m.retxBuf.Get(0) != nil { // the first SACK, possibly of sequence 0 alone
+		m.tlpProbeCount.Store(0)
 	}
 	if dsack {
 		// The duplicate proves the ORIGINAL arrived after we had already
@@ -161,6 +163,9 @@ func (m *routeMux) ptoInterval() time.Duration {
 	return pto
 }
 
+// tlpStartBackoffShiftMax caps the wait between probes of sequence 0 at 32 PTOs.
+const tlpStartBackoffShiftMax = 5
+
 // tlpProbeSeq reports the tail sequence to probe now, or (0,false) if no probe is
 // due. A probe is due when SACK is on, unacked data is outstanding, the sender has
 // been idle at least a PTO, and the per-stall probe budget isn't exhausted. It
@@ -174,14 +179,20 @@ func (m *routeMux) tlpProbeSeq(now time.Time) (uint32, bool) {
 	if !ok {
 		return 0, false // nothing outstanding — no tail to probe
 	}
-	if int(m.tlpProbeCount.Load()) >= m.knInt(routersettings.TLPMaxProbes) {
+	wait, probes := m.ptoInterval(), m.tlpProbeCount.Load()
+	if m.retxBuf.Get(0) != nil {
+		// The peer sends no SACK before it has sequence 0, so only this probe
+		// can repair its loss. It repeats without a budget, more slowly each time.
+		tail = 0
+		wait <<= min(probes, tlpStartBackoffShiftMax)
+	} else if int(probes) >= m.knInt(routersettings.TLPMaxProbes) {
 		return 0, false // budget spent; defer to reactive SACK / retx aging
 	}
 	last := m.lastSendNano.Load()
 	if last == 0 {
 		return 0, false // nothing sent yet
 	}
-	if now.Sub(time.Unix(0, last)) < m.ptoInterval() {
+	if now.Sub(time.Unix(0, last)) < wait {
 		return 0, false // not idle long enough
 	}
 	m.tlpProbeCount.Add(1)

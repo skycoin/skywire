@@ -39,7 +39,8 @@ const sackMaxWords = 32
 // frontier gap can no longer fill that buffer and wedge the stream (#86).
 type sackTracker struct {
 	mu             sync.Mutex
-	lastContiguous uint32
+	begun          bool   // sequence 0 has arrived
+	lastContiguous uint32 // means nothing before begun
 	highest        uint32 // highest sequence ever recorded (0 = none yet)
 	received       map[uint32]bool
 	// maxReceived caps the out-of-order set at the reorder window, mirroring
@@ -89,7 +90,7 @@ func (st *sackTracker) RecordReceived(seq uint32) (gapDetected bool) {
 		st.highest = seq
 	}
 
-	if seq <= st.lastContiguous {
+	if st.begun && seq <= st.lastContiguous {
 		// Already delivered in order, now arriving again → a duplicate. Report it
 		// as a DSACK so the sender learns its retransmit of this seq was spurious.
 		st.dsackSeq = seq
@@ -105,8 +106,9 @@ func (st *sackTracker) RecordReceived(seq uint32) (gapDetected bool) {
 		return false
 	}
 
-	if seq == st.lastContiguous+1 {
+	if (st.begun && seq == st.lastContiguous+1) || (!st.begun && seq == 0) {
 		// In-order: advance contiguous pointer
+		st.begun = true
 		st.lastContiguous = seq
 		// Drain any consecutive buffered seqs
 		for st.received[st.lastContiguous+1] {
@@ -133,7 +135,8 @@ func (st *sackTracker) RecordReceived(seq uint32) (gapDetected bool) {
 func (st *sackTracker) AdvanceContiguous(nextSeq uint32) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	if nextSeq > 0 && nextSeq-1 > st.lastContiguous {
+	if nextSeq > 0 && (!st.begun || nextSeq-1 > st.lastContiguous) {
+		st.begun = true
 		st.lastContiguous = nextSeq - 1
 		// Clean up any received entries that are now contiguous
 		for seq := range st.received {
@@ -142,6 +145,14 @@ func (st *sackTracker) AdvanceContiguous(nextSeq uint32) {
 			}
 		}
 	}
+}
+
+// Ready reports whether a SACK can be sent. Its wire form always acknowledges
+// sequence 0, so one sent before that arrived makes the sender forget it.
+func (st *sackTracker) Ready() bool {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.begun
 }
 
 // GenerateSACK returns the current SACK state: the last contiguous sequence
