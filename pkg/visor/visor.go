@@ -78,6 +78,9 @@ const (
 	// moduleShutdownTimeout is the timeout given to a module to shutdown cleanly.
 	// Otherwise the shutdown logic will continue and report a timeout error.
 	moduleShutdownTimeout = time.Second * 4
+
+	// shutdownLimit ends a shutdown that a stuck part would hold up for good.
+	shutdownLimit = 2 * time.Minute
 	runtimeLogMaxEntries  = 300
 )
 

@@ -589,6 +589,11 @@ func (v *Visor) Reload() error {
 // Shutdown implements API.
 func (v *Visor) Shutdown() error {
 	defer os.Exit(0)
+	// A part that never closes must not keep a halted visor running.
+	time.AfterFunc(shutdownLimit, func() {
+		v.log.Errorf("Shutdown did not finish within %s, exiting", shutdownLimit)
+		os.Exit(0)
+	})
 	return v.Close()
 }
 
