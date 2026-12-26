@@ -27,7 +27,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/google/uuid"
 
@@ -158,24 +157,25 @@ func (rg *RouteGroup) splitLeg(id uuid.UUID, reason string) (*RouteGroup, error)
 		rg.setLegStandbyByID(id, false)
 		return nil, err
 	}
-	ackCh := make(chan byte, 1)
-	rehomeWaiters.Store(nonce, ackCh)
-	defer rehomeWaiters.Delete(nonce)
+	wait := legAckExpect(nonce)
 
 	// IN-BAND, like the re-home request: a mux control frame inside a
 	// DataPacket, so a relay that never learned the LegRehomePacket type still
 	// forwards it.
 	chain := &rehomeLeg{fwd: fwd, tp: tp}
 	if err := rg.writeLegControl(chain, nonce, port, rg.desc.DstPort(), routing.LegRehomeSplit, legControlInBand); err != nil {
+		wait.cancel()
 		rg.setLegStandbyByID(id, false)
 		return nil, fmt.Errorf("send split request: %w", err)
 	}
 	globalMuxCounters.legSplitsSent.Add(1)
 
-	var flags byte
-	select {
-	case flags = <-ackCh:
-	case <-time.After(legRehomeAckTimeout()):
+	flags, answered := wait.await(func() {
+		if _, err := rg.splitFinish(host, id, port, reason); err != nil {
+			rg.logger.WithError(err).Debug("Split: a late ack could not be followed")
+		}
+	})
+	if !answered {
 		rg.setLegStandbyByID(id, false)
 		globalMuxCounters.legSplitsFailed.Add(1)
 		// Same as the re-home timeout: name the FAR end the request was
@@ -194,12 +194,18 @@ func (rg *RouteGroup) splitLeg(id uuid.UUID, reason string) (*RouteGroup, error)
 		return nil, fmt.Errorf("%w: no split ack from %s (first hop %s) within %s; the leg is left where it was",
 			ErrRehomeNoAck, far, tp.Remote(), legRehomeAckTimeout())
 	}
-	if flags&routing.LegRehomeRefused != 0 || flags&routing.LegRehomeAck == 0 {
+	if !legAckPositive(flags) {
 		rg.setLegStandbyByID(id, false)
 		globalMuxCounters.legSplitsFailed.Add(1)
 		return nil, fmt.Errorf("%w: peer %s refused the split; the leg is left where it was",
 			ErrRehomeNoAck, rg.farEndPK())
 	}
+	return rg.splitFinish(host, id, port, reason)
+}
+
+// splitFinish moves the initiator's end of the leg on transport id into its own
+// standby group, once the peer has acked the split.
+func (rg *RouteGroup) splitFinish(host legSplitHost, id uuid.UUID, port routing.Port, reason string) (*RouteGroup, error) {
 	globalMuxCounters.legSplitsAcked.Add(1)
 
 	// The wait was long enough for a prune to have removed the leg.
@@ -272,9 +278,11 @@ func (rg *RouteGroup) newSplitGroup(srcPort, dstPort routing.Port) *RouteGroup {
 	ns.mux.knobHolder = ns.knobHolder
 	ns.mux.legRehomeEnabled = rg.mux.legRehomeEnabled
 	ns.mux.deliveryCRC = rg.mux.deliveryCRC
+	ns.mux.onDeliveryCorrupt = ns.closeCorrupt
 	ns.mux.groupPort = desc.SrcPort()
 	ns.mux.SetLegLatencyFn(ns.legEndToEndLatencyMs)
 	ns.mux.SetForwardRehomeFn(ns.noteForwardRehome)
+	ns.handshakeProcessedOnce.Do(func() { close(ns.handshakeProcessed) })
 	ns.noteMuxEvent(MuxEvent{Event: MuxEventGroupCreated, By: MuxByLocal, LegIndex: -1,
 		Reason: fmt.Sprintf("standby group split out of :%d, holding that group's chain", rg.desc.DstPort())})
 	ns.startOffServiceLoops()

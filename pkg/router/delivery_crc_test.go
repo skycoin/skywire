@@ -7,14 +7,14 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestDeliveryCRCDropsCorruptedFrame is the unit gate for the delivery check: a
-// frame whose bytes no longer match what the sender stamped is DROPPED at
-// delivery (never handed to the app), the router-wide counter moves, and the
-// stream carries on with the next good frame.
-func TestDeliveryCRCDropsCorruptedFrame(t *testing.T) {
+// TestDeliveryCRCEndsTheStream checks that a corrupted frame is not delivered,
+// that nothing after it is either, and that the group is told to close once.
+func TestDeliveryCRCEndsTheStream(t *testing.T) {
 	m := newRouteMux(nil, false)
 	m.deliveryCRC = true
 	m.groupPort = 4242
+	closes := 0
+	m.onDeliveryCorrupt = func() { closes++ }
 
 	// A correctly stamped frame is delivered with its trailer stripped.
 	delivered, _ := m.deliverData(nil, 0, stampDeliveryCRC(0, []byte("hello")))
@@ -31,9 +31,10 @@ func TestDeliveryCRCDropsCorruptedFrame(t *testing.T) {
 	require.Empty(t, delivered, "a CRC mismatch must not be delivered to the app")
 	require.Equal(t, before+1, MuxCountersSnapshot().DeliveryCRCFailures)
 
-	// The group is not wedged: the next frame still delivers.
+	// Delivering the next frame would hide the missing bytes from the app.
 	delivered, _ = m.deliverData(nil, 2, stampDeliveryCRC(2, []byte("again")))
-	require.Equal(t, [][]byte{[]byte("again")}, delivered)
+	require.Empty(t, delivered)
+	require.Equal(t, 1, closes)
 }
 
 // TestDeliveryCRCBindsTheSequence checks the other half of the framing: the CRC

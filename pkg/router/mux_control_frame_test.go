@@ -114,6 +114,7 @@ func TestMuxControlFrameDoesNotEnterTheReorderSpace(t *testing.T) {
 	log := logging.NewMasterLogger().PackageLogger("ctrl-frame-rg")
 	rg.mux = newRouteMux(log, true)
 	rg.mux.legRehomeEnabled = true
+	handshakeSkip(rg)
 
 	// The waiter the in-band ack must reach — the same map the raw packet
 	// feeds, so the state machine is untouched by the change of dialect.

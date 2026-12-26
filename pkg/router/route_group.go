@@ -270,7 +270,9 @@ type RouteGroup struct {
 	// is registered and never changed.
 	legReserve bool
 
-	handshakeProcessed     chan struct{}
+	handshakeProcessed chan struct{}
+	// earlyData is the data held until the handshake. Intake worker only.
+	earlyData              []routing.Packet
 	handshakeProcessedOnce sync.Once
 	encrypt                bool
 

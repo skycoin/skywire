@@ -434,7 +434,7 @@ func (r *emuRig) wireEnd(e *emuEnd, fwd, rvs []routing.Rule, opts emuOpts, initi
 	// The loops a mux group runs that matter to the data plane. Keep-alive
 	// is left out (it only ages rules), and the liveness/prune loops are
 	// opt-in because they rule in tens of seconds.
-	rg.handshakeProcessedOnce.Do(func() { close(rg.handshakeProcessed) })
+	handshakeSkip(rg)
 	go rg.servicePacketLoop("sack", rg.cfg.KeepAliveInterval/2, rg.sackServiceFn, nil)
 	go rg.serviceKnobLoop("tlp", routersettings.TLPCheckInterval, rg.tlpServiceFn)
 	go rg.serviceKnobLoop("send-window", routersettings.SendWindowRefreshInterval, rg.windowServiceFn)

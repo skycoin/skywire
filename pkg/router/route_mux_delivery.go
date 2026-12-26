@@ -191,26 +191,26 @@ func (m *routeMux) deliverData(leg *muxLeg, seq uint32, data []byte) (delivered 
 }
 
 // verifyDelivered checks and strips the delivery CRC of an in-order run whose
-// first frame carries startSeq, returning only the frames that matched. A
-// mismatched frame is DROPPED — corrupted or misordered bytes are never handed
-// to the app — counted router-wide, and logged once per group at warn.
-//
-// The run is filtered in place: out only ever trails the read index.
+// first frame carries startSeq. A mismatch ends the stream: nothing from that
+// frame on is delivered, and onDeliveryCorrupt closes the group.
 func (m *routeMux) verifyDelivered(startSeq uint32, delivered [][]byte) [][]byte {
+	if m.deliveryCorrupt.Load() {
+		return nil
+	}
 	out := delivered[:0]
 	for i, frame := range delivered {
 		seq := startSeq + uint32(i)
 		payload, ok := checkDeliveryCRC(seq, frame)
 		if !ok {
 			noteDeliveryCRCFailure()
-			port := m.groupPort
-			m.crcWarnOnce.Do(func() {
-				if m.logger != nil {
-					m.logger.Warnf("delivery CRC mismatch on group port %d at seq %d: dropping the frame "+
-						"(further mismatches on this group are counted, not logged)", port, seq)
-				}
-			})
-			continue
+			m.deliveryCorrupt.Store(true)
+			if m.logger != nil {
+				m.logger.Warnf("delivery CRC mismatch on group port %d at seq %d: closing the group", m.groupPort, seq)
+			}
+			if m.onDeliveryCorrupt != nil {
+				m.onDeliveryCorrupt()
+			}
+			return out
 		}
 		out = append(out, payload)
 	}

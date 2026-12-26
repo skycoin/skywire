@@ -138,6 +138,7 @@ func (c *oraclePlanCache) legsFor(ctx context.Context, src, dst cipher.PubKey, f
 		c.mu.Lock()
 		delete(c.inflight, key)
 		if err == nil {
+			c.forgetExpiredLocked(ttl)
 			c.sets[key] = &oraclePlanSet{
 				legs:   legs,
 				filled: c.now(),
@@ -149,6 +150,25 @@ func (c *oraclePlanCache) legsFor(ctx context.Context, src, dst cipher.PubKey, f
 		c.mu.Unlock()
 		close(done)
 		return legs, err
+	}
+}
+
+// forgetExpiredLocked drops the sets that are too old to serve and hold no
+// live claim. The counts per destination stay.
+func (c *oraclePlanCache) forgetExpiredLocked(ttl time.Duration) {
+	now := c.now()
+	keep := max(ttl, SetupPlanClaimTTL())
+	for key, s := range c.sets {
+		if now.Sub(s.filled) <= keep {
+			continue
+		}
+		claimed := false
+		for _, at := range s.claims {
+			claimed = claimed || now.Sub(at) <= keep
+		}
+		if !claimed {
+			delete(c.sets, key)
+		}
 	}
 }
 
