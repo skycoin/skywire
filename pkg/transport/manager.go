@@ -119,11 +119,12 @@ type Manager struct {
 	// stored and forwarded, never method-called here.
 	ebc any
 
-	readCh  chan routing.Packet
-	closing atomic.Bool // Close has started, see done
-	mx      sync.RWMutex
-	wg      sync.WaitGroup
-	done    chan struct{}
+	readCh    chan routing.Packet
+	closing   atomic.Bool // Close has started, see done
+	mx        sync.RWMutex
+	wg        sync.WaitGroup
+	pingSlots chan struct{} // held by pings on their way
+	done      chan struct{}
 
 	readyOnce sync.Once // ensure we only ready once.
 	ready     chan struct{}
@@ -224,6 +225,7 @@ func NewManager(log *logging.Logger, arClient any, ebc any, config *ManagerConfi
 		Logger:     log,
 		Conf:       config,
 		tps:        make(map[uuid.UUID]*ManagedTransport),
+		pingSlots:  make(chan struct{}, pingFanoutWorkers),
 		readCh:     make(chan routing.Packet, 20),
 		done:       make(chan struct{}),
 		ready:      make(chan struct{}),
@@ -426,20 +428,23 @@ func (tm *Manager) pingDueTransports(tick int) {
 	}
 	tm.mx.RUnlock()
 
-	const pingFanoutWorkers = 32
-	sem := make(chan struct{}, pingFanoutWorkers)
-	var wg sync.WaitGroup
+	// The caller does the upkeep of all transports, so it must not wait for a
+	// stuck one. That one is skipped until its last ping is through.
 	for _, mt := range snapshot {
-		sem <- struct{}{}
-		wg.Add(1)
-		go func(mt *ManagedTransport) {
-			defer wg.Done()
-			defer func() { <-sem }()
+		if !mt.pinging.CompareAndSwap(false, true) {
+			continue
+		}
+		go func() {
+			defer mt.pinging.Store(false)
+			tm.pingSlots <- struct{}{}
+			defer func() { <-tm.pingSlots }()
 			mt.tickPing()
-		}(mt)
+		}()
 	}
-	wg.Wait()
 }
+
+// pingFanoutWorkers is how many pings are sent at the same time.
+const pingFanoutWorkers = 32
 
 func (tm *Manager) runReconnectPersistent(ctx context.Context) {
 	ticker := time.NewTicker(reconnectPhaseDelay)

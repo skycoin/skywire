@@ -20,6 +20,7 @@ package network
 
 import (
 	"encoding/binary"
+	"maps"
 	"net"
 	"sync"
 	"time"
@@ -97,6 +98,21 @@ func classifyUDP(p []byte) udpProto {
 	return protoUnknown
 }
 
+// pinnedSource is what the demux knows about one remote address.
+type pinnedSource struct {
+	proto    udpProto
+	lastSeen time.Time
+}
+
+// Anyone can send from any address, so the sources are cleared of silent ones and
+// their number is limited. All protocols here send more often than sourceIdleMax.
+const (
+	sourceIdleMax       = 5 * time.Minute
+	sourceSweepInterval = 10 * time.Second
+	sourcesSweepAt      = 4096
+	sourcesMax          = 65536
+)
+
 // udpDemux wraps one underlying net.PacketConn and fans inbound datagrams out to
 // a per-protocol virtual net.PacketConn. Writes from any virtual conn go to the
 // shared socket. Close on the demux closes the socket and all virtual conns.
@@ -104,7 +120,8 @@ type udpDemux struct {
 	conn net.PacketConn
 
 	mu    sync.RWMutex
-	srcs  map[string]udpProto // remote addr → pinned protocol
+	srcs  map[string]*pinnedSource // by remote address
+	swept time.Time
 	conns map[udpProto]*demuxConn
 	done  chan struct{}
 	once  sync.Once
@@ -115,7 +132,7 @@ type udpDemux struct {
 func newUDPDemux(conn net.PacketConn) *udpDemux {
 	d := &udpDemux{
 		conn:  conn,
-		srcs:  make(map[string]udpProto),
+		srcs:  make(map[string]*pinnedSource),
 		conns: make(map[udpProto]*demuxConn),
 		done:  make(chan struct{}),
 	}
@@ -133,20 +150,28 @@ func (d *udpDemux) Conn(proto udpProto) net.PacketConn { return d.conns[proto] }
 // protocol on its first classifiable packet so later (unclassifiable) packets
 // from the same source follow the same route.
 func (d *udpDemux) route(src net.Addr, p []byte) (udpProto, bool) {
-	key := src.String()
-	d.mu.RLock()
-	proto, pinned := d.srcs[key]
-	d.mu.RUnlock()
-	if pinned {
-		return proto, true
-	}
-	proto = classifyUDP(p)
-	if proto == protoUnknown {
-		return protoUnknown, false
-	}
+	key, now := src.String(), time.Now()
 	d.mu.Lock()
-	d.srcs[key] = proto
-	d.mu.Unlock()
+	defer d.mu.Unlock()
+	pinned, ok := d.srcs[key]
+	if ok && now.Sub(pinned.lastSeen) < sourceIdleMax {
+		pinned.lastSeen = now
+		return pinned.proto, true
+	}
+	proto := classifyUDP(p)
+	if proto == protoUnknown {
+		if !ok {
+			return protoUnknown, false
+		}
+		proto = pinned.proto
+	}
+	if len(d.srcs) >= sourcesSweepAt && now.Sub(d.swept) > sourceSweepInterval {
+		d.swept = now
+		maps.DeleteFunc(d.srcs, func(_ string, s *pinnedSource) bool { return now.Sub(s.lastSeen) >= sourceIdleMax })
+	}
+	if ok || len(d.srcs) < sourcesMax {
+		d.srcs[key] = &pinnedSource{proto: proto, lastSeen: now}
+	}
 	return proto, true
 }
 
