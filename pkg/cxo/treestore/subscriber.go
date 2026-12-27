@@ -60,6 +60,13 @@ const reconnectQuietMax = 15 * time.Minute
 // watchdog goroutine.
 const reconnectConnectTimeout = 15 * time.Second
 
+// A kicked re-Connect that fails is tried again after 1, 2 and 4 seconds,
+// since the next tick acts only after the quiet threshold.
+const (
+	reconnectKickRetries   = 3
+	reconnectKickRetryBase = time.Second
+)
+
 // fill-break kick backoff (see fillBreakStreak): the Nth consecutive
 // fill-break kicks a reconnect only once fillBreakKickBase<<(N-1) has
 // elapsed since the last kick, capped at fillBreakKickMax. So the first
@@ -553,6 +560,8 @@ func (s *Subscriber) runReconnectWatchdog() {
 func (s *Subscriber) runReconnectWatchdogWith(tickEvery, quietThreshold time.Duration) {
 	tick := time.NewTicker(tickEvery)
 	defer tick.Stop()
+	kickRetries := 0
+	var kickRetry <-chan time.Time
 	for {
 		kicked := false
 		select {
@@ -567,7 +576,9 @@ func (s *Subscriber) runReconnectWatchdogWith(tickEvery, quietThreshold time.Dur
 			// but couldn't fetch its objects (often "no connections to fill
 			// from" when the source conn flapped, common for a browser wasm
 			// subscriber over dmsg-WS), so lastUpdateNs may be zero.
-			kicked = true
+			kicked, kickRetries, kickRetry = true, 0, nil
+		case <-kickRetry:
+			kicked, kickRetry = true, nil
 		}
 		// Snapshot last activity; if zero (no Root ever seen) we
 		// skip the reconnect — the initial subscription may still
@@ -629,10 +640,15 @@ func (s *Subscriber) runReconnectWatchdogWith(tickEvery, quietThreshold time.Dur
 			if s.log != nil {
 				s.log.WithError(err).WithField("publisher", target).
 					WithField("quiet_seconds", quiet.Seconds()).
-					Debug("treestore: reconnect-watchdog re-Connect failed; will retry next tick")
+					Debug("treestore: reconnect-watchdog re-Connect failed; will retry")
+			}
+			if kicked && kickRetries < reconnectKickRetries {
+				kickRetry = time.After(reconnectKickRetryBase << kickRetries)
+				kickRetries++
 			}
 			continue
 		}
+		kickRetry = nil
 		if s.log != nil {
 			s.log.WithField("publisher", target).
 				WithField("quiet_seconds", quiet.Seconds()).
