@@ -77,8 +77,8 @@ github.com/0magnet/calvin v0.0.1-0.20261209190639-8ddf7a030c9a h1:PQqmLJhqdNtUoP
 github.com/0magnet/calvin v0.0.1-0.20261209190639-8ddf7a030c9a/go.mod h1:14giSX+Gl0QaGAFGuYXOP4OUufbXkW9CDmZdhKei4rI=
 github.com/0magnet/cosmos-go v0.0.1-0.20261209190748-608139653c42 h1:8DIC6k853/vys751iTolBbp3AwWXHGoPRF6rxF0Cu1g=
 github.com/0magnet/cosmos-go v0.0.1-0.20261209190748-608139653c42/go.mod h1:IVL6Tw22k72agCzGEMr7hLGGK/wKwK1GdyQiSWUgppI=
-github.com/0magnet/desk v0.0.3-0.20261223123826-3f026e486151 h1:Y4GSZD1OuuxIeBOq2ovMiSB3b6HFmyi3aeDVPjerUQo=
-github.com/0magnet/desk v0.0.3-0.20261223123826-3f026e486151/go.mod h1:79D7AG6U8xqPBB0xgvP2FfuYUzsFp9nKlQ9Zn1V0zMQ=
+github.com/0magnet/desk v0.0.3-0.20261227115428-e4200d723af9 h1:9KQ/3ta4zBBX2qTNKvfyYBxyEmhgDGupCMa3QkVdSL8=
+github.com/0magnet/desk v0.0.3-0.20261227115428-e4200d723af9/go.mod h1:79D7AG6U8xqPBB0xgvP2FfuYUzsFp9nKlQ9Zn1V0zMQ=
 github.com/0magnet/desk/panes v0.0.1-0.20261223123826-3f026e486151 h1:Vt8z0pBkN1WqMIAV29ESZvK1FaPCLzkbxdb9jgfSwpw=
 github.com/0magnet/desk/panes v0.0.1-0.20261223123826-3f026e486151/go.mod h1:9+Lo1Oo1y2K5Bs4nQ8ado3t3AhqElTaVTOfXjvlPtVM=
 github.com/0magnet/dtls/v3 v3.1.17 h1:4Nt8TtnO1FCY1/m8Jk1lwTsDUUtlpXGflgpld4jG+KY=

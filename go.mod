@@ -12,7 +12,7 @@ require (
 	github.com/0magnet/bottle v0.0.1-0.20261215212404-2f365bc61770
 	github.com/0magnet/calvin v0.0.1-0.20261209190639-8ddf7a030c9a
 	github.com/0magnet/cosmos-go v0.0.1-0.20261209190748-608139653c42
-	github.com/0magnet/desk v0.0.3-0.20261223123826-3f026e486151
+	github.com/0magnet/desk v0.0.3-0.20261227115428-e4200d723af9
 	github.com/0magnet/desk/panes v0.0.1-0.20261223123826-3f026e486151
 	github.com/0magnet/gio v0.10.4-0.20261217162117-bc442ee43a8e
 	github.com/0magnet/gobrpc v0.0.1-0.20261226011236-2e894ab499a2
