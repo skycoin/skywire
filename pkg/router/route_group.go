@@ -243,6 +243,9 @@ type RouteGroup struct {
 	remoteClosedOnce sync.Once
 	remoteClosed     chan struct{}
 	closed           chan struct{}
+	closeHold        closeHold
+	// intakeDone closes when the intake worker has delivered what came before the close.
+	intakeDone chan struct{}
 	// rotateNow runs on_tick at once after a leg death. It is buffered and sent non-blocking,
 	// so repeats coalesce.
 	rotateNow chan struct{}
@@ -409,6 +412,7 @@ func NewRouteGroup(cfg *RouteGroupConfig, rt routing.Table, desc routing.RouteDe
 		readBuf:            bytes.Buffer{},
 		remoteClosed:       make(chan struct{}),
 		closed:             make(chan struct{}),
+		intakeDone:         make(chan struct{}),
 		rotateNow:          make(chan struct{}, 1),
 		readDeadline:       deadline.MakePipeDeadline(),
 		writeDeadline:      deadline.MakePipeDeadline(),
@@ -582,6 +586,8 @@ func (rg *RouteGroup) Close() error {
 		return io.ErrClosedPipe
 	}
 
+	rg.closeHoldEnd()
+
 	if rg.isRemoteClosed() {
 		// Remote is closed, so only signal. closedOnce stops concurrent Close() calls from closing
 		// the channel twice.
@@ -699,7 +705,7 @@ func (rg *RouteGroup) read(p []byte) (int, error) {
 		return 0, timeoutError{}
 	case <-rg.closed:
 		return 0, io.ErrClosedPipe
-	case <-rg.remoteClosed:
+	case <-rg.intakeDone:
 		// readCh is never closed, so check once more for data that lost the race with the close.
 		select {
 		case data, ok := <-rg.readCh:

@@ -110,6 +110,16 @@ func (h *emuHost) rehomeGroupFor(desc routing.RouteDescriptor) *RouteGroup {
 	return h.groups[desc]
 }
 
+// emuGroupPacket hands pkt to rg and holds a close as router.handleClosePacket does.
+func emuGroupPacket(rg *RouteGroup, pkt routing.Packet) error {
+	if pkt.Type() == routing.ClosePacket && rg.closeHoldStart(pkt.RouteID(), func() {
+		_ = rg.handlePacket(pkt) //nolint:errcheck // as below
+	}) {
+		return nil
+	}
+	return rg.handlePacket(pkt)
+}
+
 // dispatch routes one frame the way the router does: rule by route ID,
 // descriptor from the rule, group from the descriptor.
 func (h *emuHost) dispatch(pkt routing.Packet) {
@@ -121,7 +131,7 @@ func (h *emuHost) dispatch(pkt routing.Packet) {
 		return
 	}
 	if rg := h.rehomeGroupFor(rule.RouteDescriptor()); rg != nil {
-		_ = rg.handlePacket(pkt) //nolint:errcheck // a dropped packet is the SACK layer's problem
+		_ = emuGroupPacket(rg, pkt) //nolint:errcheck // a dropped packet is the SACK layer's problem
 	}
 }
 
@@ -435,7 +445,7 @@ func (r *emuRig) serveLeg(e *emuEnd, i int) {
 			e.host.dispatch(pkt)
 			continue
 		}
-		_ = e.rg.handlePacket(pkt) //nolint:errcheck // a dropped packet is the SACK layer's problem
+		_ = emuGroupPacket(e.rg, pkt) //nolint:errcheck // a dropped packet is the SACK layer's problem
 	}
 }
 

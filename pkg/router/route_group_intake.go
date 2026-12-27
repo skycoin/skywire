@@ -49,18 +49,37 @@ func (rg *RouteGroup) handlePacket(packet routing.Packet) error {
 // serveIntake handles this group's queued packets in order, one worker per group, so a
 // blocked handler (full readCh, rg.mu) only stalls this group.
 func (rg *RouteGroup) serveIntake() {
+	defer close(rg.intakeDone)
 	for {
 		select {
 		case <-rg.closed:
 			return
 		case <-rg.remoteClosed:
+			rg.intakeDrain()
 			return
 		case packet := <-rg.inCh:
-			if err := rg.handlePacketNow(packet); err != nil {
-				rg.logger.WithError(err).
-					Debugf("Intake worker failed to handle %s packet", packet.Type())
-			}
+			rg.intakeHandle(packet)
 		}
+	}
+}
+
+// intakeDrain handles the packets that arrived before the peer's close, which
+// skips the queue. Without it the reader sees an end with data missing.
+func (rg *RouteGroup) intakeDrain() {
+	for !rg.isClosed() {
+		select {
+		case packet := <-rg.inCh:
+			rg.intakeHandle(packet)
+		default:
+			return
+		}
+	}
+}
+
+func (rg *RouteGroup) intakeHandle(packet routing.Packet) {
+	if err := rg.handlePacketNow(packet); err != nil {
+		rg.logger.WithError(err).
+			Debugf("Intake worker failed to handle %s packet", packet.Type())
 	}
 }
 
@@ -349,8 +368,8 @@ func (rg *RouteGroup) handlePacketNow(packet routing.Packet) error {
 }
 
 func (rg *RouteGroup) handleDataPacket(packet routing.Packet) (err error) {
-	// The remote is closed, so drop late packets rather than panic writing to readCh.
-	if rg.isRemoteClosed() {
+	// The reader has been told the end, so drop late packets.
+	if chanClosed(rg.intakeDone) {
 		return nil
 	}
 
@@ -414,7 +433,6 @@ func (rg *RouteGroup) handleDataPacket(packet routing.Packet) (err error) {
 			if len(d) == 0 {
 				continue
 			}
-			// Watch both rg.closed (local close) and rg.remoteClosed (remote close) here.
 			if err := rg.deliver(d); err != nil {
 				return err
 			}
@@ -432,7 +450,7 @@ func (rg *RouteGroup) deliver(d []byte) error {
 	select {
 	case <-rg.closed:
 		return io.ErrClosedPipe
-	case <-rg.remoteClosed:
+	case <-rg.intakeDone:
 		return io.ErrClosedPipe
 	case rg.readCh <- d:
 		return nil
