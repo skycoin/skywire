@@ -182,7 +182,7 @@ func (ts *tabset) add(pane Pane, title string) error {
 		if len(a) > 0 {
 			a[0].Call("stopPropagation")
 		}
-		ts.closeTab(ts.indexOf(t))
+		go func() { ts.closeTab(ts.indexOf(t)) }()
 		return nil
 	}))
 	// Before the "+"-less strip's end; the strip holds only tab buttons.
@@ -346,9 +346,13 @@ func (ts *tabset) setApp(app App) {
 		if len(a) > 0 {
 			a[0].Call("stopPropagation")
 		}
-		// Open with no args: a fresh instance, not a replay of whatever the
-		// first tab was started with.
-		_ = AddTabOpts(ts.win, ts.app.Name, Options{}) //nolint:errcheck // a failed open leaves the strip as it was
+		// Not in the event itself: a shell waits for the page while it opens, and
+		// the page waits for this handler. No args, so the new tab is a fresh one.
+		go func() {
+			if err := AddTabOpts(ts.win, ts.app.Name, Options{}); err != nil {
+				js.Global().Get("console").Call("error", err.Error())
+			}
+		}()
 		return nil
 	}))
 	ts.strip.Call("appendChild", plus)

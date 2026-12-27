@@ -38,7 +38,7 @@ github.com/0magnet/calvin
 # github.com/0magnet/cosmos-go v0.0.1-0.20261209190748-608139653c42
 ## explicit; go 1.26.0
 github.com/0magnet/cosmos-go
-# github.com/0magnet/desk v0.0.3-0.20261223123826-3f026e486151
+# github.com/0magnet/desk v0.0.3-0.20261227115428-e4200d723af9
 ## explicit; go 1.26.6
 github.com/0magnet/desk
 github.com/0magnet/desk/dom
