@@ -55,7 +55,7 @@ func TestServeSetupConnsIsBounded(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		serveSetupConns(ctx, lis, nil, testLog())
+		serveSetupConns(ctx, lis, nil, setupFirstRequestWithin, testLog())
 	}()
 
 	time.Sleep(300 * time.Millisecond)
@@ -75,4 +75,25 @@ func TestServeSetupConnsIsBounded(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("serveSetupConns did not return")
 	}
+}
+
+// Peers that ask for nothing lose their slots, so that others get one.
+func TestSilentSetupPeersLoseTheirSlots(t *testing.T) {
+	lis := &floodListener{done: make(chan struct{})}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		serveSetupConns(ctx, lis, nil, 50*time.Millisecond, testLog())
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for lis.accepted.Load() <= 2*maxConcurrentSetups {
+		if time.Now().After(deadline) {
+			t.Fatalf("only %d peers were accepted", lis.accepted.Load())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	cancel()
+	close(lis.done)
+	<-done
 }

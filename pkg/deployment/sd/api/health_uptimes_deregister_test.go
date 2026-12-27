@@ -100,6 +100,12 @@ func TestAPI_GetUptimes(t *testing.T) {
 		got := decodeSummaries(t, serve(api, httptest.NewRequest(http.MethodGet, "/uptimes?v=v3&visors="+pk1.Hex(), nil)))
 		require.Len(t, got, 1)
 		require.Equal(t, tl, got[0].Timeline)
+
+		api.db.(*store.MockStore).On("GetDailyTimeline", mock.Anything, mock.Anything, mock.Anything).Return(tl)
+		decodeSummaries(t, serve(api, httptest.NewRequest(http.MethodGet, "/uptimes?v=v3", nil)))
+		for _, s := range api.getUptimesV2FromCache() {
+			require.Nil(t, s.Timeline, "the cache is left alone")
+		}
 	})
 }
 

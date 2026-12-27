@@ -70,7 +70,7 @@ func (a *API) collectCharts(ctx context.Context) (map[string]float64, error) {
 			if ver == "" {
 				ver = "unknown"
 			}
-			v[chartVersionPrefix+ver]++
+			v[chartVersionPrefix+charts.VersionLabel(ver)]++
 			cc := "unknown"
 			if s.Geo != nil && s.Geo.Country != "" {
 				cc = s.Geo.Country

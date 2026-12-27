@@ -55,7 +55,7 @@ type API struct {
 	startedAt                   time.Time
 	enableLoadTesting           bool
 	dmsgAddr                    string
-	DmsgServers                 []string
+	DmsgServers                 httputil.DmsgServerList
 	authPassphrase              string
 	OfficialServers             map[string]bool
 
@@ -130,7 +130,6 @@ func New(log logging.FieldLogger, db store.Storer, m metrics.Metrics, testMode, 
 		enableLoadTesting:           enableLoadTesting,
 		reqsInFlightCountMiddleware: metricsutil.NewRequestsInFlightCountMiddleware(),
 		dmsgAddr:                    dmsgAddr,
-		DmsgServers:                 []string{},
 		authPassphrase:              authPassphrase,
 		OfficialServers:             make(map[string]bool),
 		clientEntryTTL:              clientEntryTTL,
@@ -853,7 +852,7 @@ func (a *API) serviceHealth(w http.ResponseWriter, r *http.Request) {
 		BuildInfo:   info,
 		StartedAt:   a.startedAt,
 		DmsgAddr:    a.dmsgAddr,
-		DmsgServers: a.DmsgServers,
+		DmsgServers: a.DmsgServers.Load(),
 	})
 }
 

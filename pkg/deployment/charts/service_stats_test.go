@@ -35,7 +35,7 @@ func TestServiceStatsCountsByRoute(t *testing.T) {
 	s.Collect(v)
 	require.Equal(t, 2.0, v[prefixReq+"GET /entries/{pk}"])
 	require.Equal(t, 1.0, v[prefixReq+"GET /missing"])
-	require.Equal(t, 1.0, v[prefixReq+"GET /nowhere"], "an unrouted path counts by its first segment")
+	require.Equal(t, 1.0, v[prefixReq+"unknown path"], "a caller cannot add names")
 	require.Equal(t, 2.0, v[prefixCode+"2xx"])
 	require.Equal(t, 2.0, v[prefixCode+"4xx"])
 	require.Equal(t, 10.0, v[prefixHTTPOut+"GET /entries/{pk}"])

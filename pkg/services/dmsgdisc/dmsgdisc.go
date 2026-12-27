@@ -260,7 +260,7 @@ func (s *service) runDMSG(
 			case <-ctx.Done():
 				return
 			case <-t.C:
-				a.DmsgServers = dmsgDC.ConnectedServersPK()
+				a.DmsgServers.Store(dmsgDC.ConnectedServersPK())
 			}
 		}
 	}()

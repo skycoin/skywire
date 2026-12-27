@@ -62,7 +62,13 @@ func (c *arCounters) snapshot() map[string]uint64 {
 
 func typeName(t string) string { return string(types.NormalizeType(types.Type(t))) }
 
-func (a *API) countResolve(t, outcome string) { a.counters.add(outcome + "." + typeName(t)) }
+// countResolve counts a type nobody binds as one, as the caller chooses its name.
+func (a *API) countResolve(t, outcome string) {
+	if _, ok := bookTypeName[types.NormalizeType(types.Type(t))]; !ok {
+		t = "other"
+	}
+	a.counters.add(outcome + "." + typeName(t))
+}
 
 func (a *API) countBind(t types.Type) { a.counters.add(chartBinds + typeName(string(t))) }
 

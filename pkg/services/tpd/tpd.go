@@ -271,7 +271,7 @@ func (s *service) Run(ctx context.Context) error {
 		Dmsg:        cfg.Dmsg,
 		Stats:       s.stats,
 		OnDmsgServersUpdated: func(s []string) {
-			tpdAPI.DmsgServers = s
+			tpdAPI.DmsgServers.Store(s)
 		},
 	}, logger)
 	if err != nil {

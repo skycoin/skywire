@@ -44,7 +44,7 @@ import (
 //
 // See the package doc for the dual-write / no-clobber semantics.
 func (a *API) IngestServiceFromCXO(ctx context.Context, reporter cipher.PubKey, se servicedisc.Service) {
-	if reporter == (cipher.PubKey{}) || se.Type == "" {
+	if reporter == (cipher.PubKey{}) || !servicedisc.ServiceTypeKnown(se.Type) {
 		return
 	}
 	if se.Addr.PubKey() != reporter {
@@ -64,7 +64,7 @@ func (a *API) IngestServiceFromCXO(ctx context.Context, reporter cipher.PubKey, 
 			return
 		}
 		a.mirrorVisorServices(ctx, reporter)
-		a.cxoPublisher.PutEntry(stored)
+		a.cxoPublisher.Load().PutEntry(stored)
 		return
 	}
 
@@ -93,7 +93,7 @@ func (a *API) IngestServiceFromCXO(ctx context.Context, reporter cipher.PubKey, 
 		return
 	}
 	a.mirrorVisorServices(ctx, reporter)
-	a.cxoPublisher.PutEntry(&entry)
+	a.cxoPublisher.Load().PutEntry(&entry)
 	a.log.WithField("reporter", reporter).WithField("type", entry.Type).
 		Debug("sd-reg-cxo: fresh registration ingested")
 }

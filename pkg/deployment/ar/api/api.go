@@ -65,7 +65,7 @@ type API struct {
 	closeC    chan struct{}
 
 	dmsgAddr    string
-	DmsgServers []string
+	DmsgServers httputil.DmsgServerList
 
 	// publicUDPAddr is the externally-reachable host:port of the AR's
 	// SUDPH UDP listener. Empty when the operator hasn't configured one.
@@ -255,7 +255,6 @@ func New(log *logging.Logger, s store.Store, nonceStore httpauth.NonceStore,
 		startedAt:                   time.Now(),
 		closeC:                      make(chan struct{}),
 		dmsgAddr:                    dmsgAddr,
-		DmsgServers:                 []string{},
 		publicUDPAddr:               publicUDPAddr,
 		dialAssistFails:             newDialAssistFailures(dialAssistSummaryInterval),
 		reach:                       newReachBook(log),
@@ -439,11 +438,14 @@ func (a *API) bindForType(w http.ResponseWriter, r *http.Request, tpType types.T
 	rawBody, err := io.ReadAll(r.Body)
 	if err != nil {
 		a.logger(r).WithError(err).Errorf("Failed to read /bind/%s request body", tpType)
+		w.WriteHeader(http.StatusBadRequest)
+		return
 	}
 
 	var localAddresses addrresolver.LocalAddresses
 	if err := json.Unmarshal(rawBody, &localAddresses); err != nil {
 		a.logger(r).WithError(err).Errorf("Failed to unmarshal data: %v", string(rawBody))
+		httputil.WriteJSON(w, r, http.StatusBadRequest, &Error{Error: "cannot read the addresses"})
 		return
 	}
 
@@ -672,7 +674,7 @@ func (a *API) health(w http.ResponseWriter, r *http.Request) {
 		BuildInfo:   info,
 		StartedAt:   a.startedAt,
 		DmsgAddr:    a.dmsgAddr,
-		DmsgServers: a.DmsgServers,
+		DmsgServers: a.DmsgServers.Load(),
 		UDPAddr:     a.publicUDPAddr,
 	})
 }
@@ -826,6 +828,13 @@ const sudphHandshakeTimeout = 5 * time.Second
 // usage.
 const sudphMaxInFlightHandshakes = 256
 
+// sudphMaxRegistering caps the peers that finished the handshake but have not sent their
+// addresses. They hold no handshake slot, so silent ones do not keep others out.
+const sudphMaxRegistering = 4096
+
+// sudphAcceptRetry is the pause after a failed accept.
+const sudphAcceptRetry = time.Second
+
 // ListenUDP listens for UDP connections for SUDPH.
 func (a *API) ListenUDP(listener net.Listener) {
 	if kl, ok := listener.(*kcp.Listener); ok {
@@ -835,6 +844,7 @@ func (a *API) ListenUDP(listener net.Listener) {
 
 	// Semaphore bounding in-flight handshake goroutines.
 	sem := make(chan struct{}, sudphMaxInFlightHandshakes)
+	registering := make(chan struct{}, sudphMaxRegistering)
 
 	for {
 		conn, err := listener.Accept()
@@ -848,7 +858,7 @@ func (a *API) ListenUDP(listener net.Listener) {
 			select {
 			case <-a.closeC:
 				return
-			default:
+			case <-time.After(sudphAcceptRetry): // a broken socket fails at once each time
 			}
 			continue
 		}
@@ -876,13 +886,25 @@ func (a *API) ListenUDP(listener net.Listener) {
 		}
 
 		go func(c net.Conn) {
-			defer func() { <-sem }()
-			a.sudphConnHandshake(c)
+			bind := a.sudphConnHandshake(c)
+			<-sem
+			if bind == nil {
+				return
+			}
+			select {
+			case registering <- struct{}{}:
+				defer func() { <-registering }()
+				bind()
+			default:
+				a.log.Warnf("%d SUDPH peers have not sent their addresses yet, dropping %s", sudphMaxRegistering, c.RemoteAddr())
+				c.Close() //nolint:errcheck,gosec
+			}
 		}(conn)
 	}
 }
 
-func (a *API) sudphConnHandshake(conn net.Conn) {
+// sudphConnHandshake returns the registration that follows, nil when the handshake failed.
+func (a *API) sudphConnHandshake(conn net.Conn) (bind func()) {
 	remoteAddr := conn.RemoteAddr().String()
 
 	hs := handshake.ResponderHandshake(func(_ handshake.Frame2) error { return nil })
@@ -893,14 +915,14 @@ func (a *API) sudphConnHandshake(conn net.Conn) {
 		if closeErr := conn.Close(); closeErr != nil {
 			a.log.WithError(closeErr).Debug("Failed to close connection after handshake failure")
 		}
-		return
+		return nil
 	}
 
 	remote := wrapped.RemoteAddr().(dmsg.Addr)
 
 	a.log.Infof("Performed handshake via UDP with %v@%v", remote, conn.RemoteAddr())
 
-	a.bindSUDPH(wrapped, remoteAddr, remote.PK.String())
+	return func() { a.bindSUDPH(wrapped, remoteAddr, remote.PK.String()) }
 }
 
 // sudphReadTimeout is the maximum time to wait for data from a SUDPH connection.

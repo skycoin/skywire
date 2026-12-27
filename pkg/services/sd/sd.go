@@ -210,7 +210,7 @@ func (s *service) Run(ctx context.Context) error {
 		Dmsg:        cfg.Dmsg,
 		Stats:       s.stats,
 		OnDmsgServersUpdated: func(svrs []string) {
-			sdAPI.DmsgServers = svrs
+			sdAPI.DmsgServers.Store(svrs)
 		},
 	}, log)
 	if err != nil {

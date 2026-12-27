@@ -201,6 +201,10 @@ func (api *API) ServeDmsg(ctx context.Context) error {
 			continue
 		}
 
+		if err := conn.SetDeadline(time.Now().Add(2 * visorCallTimeout)); err != nil {
+			conn.Close() //nolint:errcheck,gosec
+			continue
+		}
 		go rpcS.ServeConn(conn)
 	}
 }

@@ -68,7 +68,7 @@ type API struct {
 	reconcile                   *reconcileThrottle
 	startedAt                   time.Time
 	dmsgAddr                    string
-	DmsgServers                 []string
+	DmsgServers                 httputil.DmsgServerList
 	backupPath                  string
 
 	// charts is set once StartCharts runs; until then / answers 404.
@@ -141,7 +141,6 @@ func New(log logging.FieldLogger, s store.Store, nonceStore httpauth.NonceStore,
 		reconcile:                   newReconcileThrottle(defaultReconcileRefreshGap, reconcileHeartbeatGap),
 		startedAt:                   time.Now(),
 		dmsgAddr:                    dmsgAddr,
-		DmsgServers:                 []string{},
 		backupPath:                  backupPath,
 		edgeRespCache:               newEdgeRespCache(edgeRespCacheTTL),
 		wholeNetwork:                make(chan struct{}, 1),

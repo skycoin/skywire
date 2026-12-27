@@ -175,6 +175,7 @@ func (s *service) Run(ctx context.Context) error {
 		return err
 	}
 	defer closeStore()
+	rfAPI.Stats = s.stats
 
 	h, err := cfg.Listen(runCtx, id, services.Listener{
 		Name:        "route-finder",
@@ -183,7 +184,7 @@ func (s *service) Run(ctx context.Context) error {
 		Dmsg:        cfg.Dmsg,
 		Stats:       s.stats,
 		OnDmsgServersUpdated: func(svrs []string) {
-			rfAPI.DmsgServers = svrs
+			rfAPI.DmsgServers.Store(svrs)
 		},
 	}, logger)
 	if err != nil {
@@ -196,7 +197,6 @@ func (s *service) Run(ctx context.Context) error {
 		sn = &api.SetupNodes{PKs: cfg.setupNodes(), Port: dmsg.DefaultDmsgHTTPPort,
 			Client: &http.Client{Transport: dmsghttp.MakeHTTPTransport(runCtx, h.DmsgClient)}}
 	}
-	rfAPI.Stats = s.stats
 	rfAPI.StartCharts(runCtx, services.OpenChartsStore(runCtx, cfg.StoreConfig(), "route-finder", logger), sn, logger)
 	services.ServeCharts(runCtx, cfg.ChartsAddr, rfAPI.ChartsPage, logger)
 

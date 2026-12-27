@@ -107,7 +107,7 @@ func (s *redisStore) removeExpiredFromSets(ctx context.Context) {
 			}
 			if exists == 0 {
 				// Key expired, remove from set
-				s.client.SRem(ctx, setKey, pk)
+				s.setRemoveExpired(ctx, setKey, key, pk)
 				s.log.Debugf("Removed expired service %s from set %s", pk, setKey)
 			}
 		}
@@ -119,6 +119,18 @@ func (s *redisStore) removeExpiredFromSets(ctx context.Context) {
 		}
 	}
 }
+
+// setRemoveExpired takes member out of a set if key is still gone. A visor may have
+// registered again since the caller looked.
+func (s *redisStore) setRemoveExpired(ctx context.Context, setKey, key, member string) {
+	if err := setRemoveExpiredScript.Run(ctx, s.client, []string{setKey, key}, member).Err(); err != nil {
+		s.log.WithError(err).Debug("could not remove an expired service from its set")
+	}
+}
+
+var setRemoveExpiredScript = redis.NewScript(`
+if redis.call('EXISTS', KEYS[2]) == 1 then return 0 end
+return redis.call('SREM', KEYS[1], ARGV[1])`)
 
 func (s *redisStore) serviceKey(sType string, addr servicedisc.SWAddr) string {
 	return fmt.Sprintf("%s%s:%s", serviceKeyPrefix, sType, addr.PubKey().String())
@@ -221,7 +233,7 @@ func (s *redisStore) Services(ctx context.Context, sType, version, country strin
 		if val == nil {
 			// Key expired, clean up set (async)
 			if i < len(pubKeys) {
-				go s.client.SRem(context.Background(), setKey, pubKeys[i]) //nolint:gosec
+				go s.setRemoveExpired(context.WithoutCancel(ctx), setKey, keys[i], pubKeys[i])
 			}
 			continue
 		}

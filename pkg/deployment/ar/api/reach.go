@@ -49,6 +49,8 @@ const (
 	// probeTargetGap is the least time between two probes of one address,
 	// whichever peers bind it — the AR must not be usable to hammer a host.
 	probeTargetGap = probeRetry
+	// probeMoveGap is the wait before probing a peer that changed its address again.
+	probeMoveGap = time.Minute
 	// probeWorkers and probeQueue bound the probing. A probe is almost all
 	// waiting: most bindings belong to NAT'd visors that never answer, so each
 	// costs the full probeTimeout. The fleet binds ~900 visors for each of three
@@ -88,6 +90,7 @@ var bookTypeName = map[types.Type]string{
 type probeState struct {
 	target  string
 	next    time.Time // when it may be probed again
+	moved   time.Time // when the peer changed to this target
 	queued  bool
 	fails   int
 	open    bool
@@ -216,10 +219,18 @@ func (b *reachBook) noteBind(t types.Type, pk cipher.PubKey, data addrresolver.V
 	ps := p.probes[name]
 	if ps == nil || ps.target != target {
 		// New or moved: whatever was known about the old address is void.
-		if ps != nil && ps.settled {
-			b.markDirty(pk)
+		moved := &probeState{target: target}
+		if ps != nil {
+			if ps.settled {
+				b.markDirty(pk)
+			}
+			// A visor that keeps moving must not make the resolver try many ports.
+			moved.moved = now
+			if now.Sub(ps.moved) < probeMoveGap {
+				moved.next = now.Add(probeMoveGap)
+			}
 		}
-		ps = &probeState{target: target}
+		ps = moved
 		p.probes[name] = ps
 	}
 	if target == "" || ps.queued || now.Before(ps.next) {
