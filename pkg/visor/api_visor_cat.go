@@ -4,6 +4,7 @@
 package visor
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsg"
 	"github.com/skycoin/skywire/pkg/logging"
+	"github.com/skycoin/skywire/pkg/netutil"
 	"github.com/skycoin/skywire/pkg/pty"
 	"github.com/skycoin/skywire/pkg/router"
 	"github.com/skycoin/skywire/pkg/routing"
@@ -95,7 +97,7 @@ func (v *Visor) visorCatDial(req visorapi.VisorCatRequest, transport string) (*v
 			v.log.WithError(accErr).Debug("VisorCat: loopback accept failed")
 			return
 		}
-		_ = splice(local, remote) //nolint:errcheck // best-effort splice; conn lifecycle owned by caller
+		_, _ = netutil.Join(local, remote, req.ReplyWait) //nolint:errcheck // a broken stream just ends
 	}()
 
 	return &visorapi.VisorCatResponse{LocalAddr: lis.Addr().String(), Transport: used}, nil
@@ -158,46 +160,10 @@ func (v *Visor) visorCatListen(req visorapi.VisorCatRequest, transport string) (
 			return
 		}
 
-		// Read from the CLI while waiting. Keep early bytes for the splice, treat EOF as half-close
-		// and cancel only on a hard error.
-		type sniffResult struct {
-			b   byte
-			has bool
-			err error
-		}
-		sniffCh := make(chan sniffResult, 1)
-		stopSniff := make(chan struct{})
-		go func() {
-			var buf [1]byte
-			for {
-				_ = local.SetReadDeadline(time.Now().Add(500 * time.Millisecond)) //nolint:errcheck
-				n, rerr := local.Read(buf[:])
-				if n > 0 {
-					sniffCh <- sniffResult{b: buf[0], has: true}
-					return
-				}
-				if rerr != nil {
-					if ne, ok := rerr.(net.Error); ok && ne.Timeout() {
-						select {
-						case <-stopSniff:
-							sniffCh <- sniffResult{}
-							return
-						default:
-							continue
-						}
-					}
-					// EOF may be a CloseWrite from a live CLI, so keep waiting for the remote.
-					if errors.Is(rerr, io.EOF) {
-						<-stopSniff
-						sniffCh <- sniffResult{}
-						return
-					}
-					// Hard error (RST, EPIPE, ErrClosed): CLI gone.
-					sniffCh <- sniffResult{err: rerr}
-					return
-				}
-			}
-		}()
+		// Read from the CLI while waiting, which also shows when it is gone.
+		stopEarly := make(chan struct{})
+		earlyCh := make(chan catEarly, 1)
+		go func() { earlyCh <- catEarlyRead(local, stopEarly) }()
 
 		// Race remote-accept against sniffer-signals-close.
 		type remoteResult struct {
@@ -210,98 +176,39 @@ func (v *Visor) visorCatListen(req visorapi.VisorCatRequest, transport string) (
 			remoteCh <- remoteResult{conn: c, err: e}
 		}()
 
-		var (
-			remote  net.Conn
-			pending []byte
-		)
-	awaitRemote:
-		for {
-			select {
-			case r := <-remoteCh:
-				if r.err != nil {
-					_ = local.Close() //nolint:errcheck
-					close(stopSniff)
-					<-sniffCh
-					v.log.WithError(r.err).Debug("VisorCat: remote accept failed")
-					return
-				}
-				remote = r.conn
-				close(stopSniff)
-				s := <-sniffCh
-				if s.err != nil {
-					// CLI gave up between remote-arrival and sniff-stop;
-					// rare race. Tear down remote too.
-					_ = remote.Close() //nolint:errcheck
-					_ = local.Close()  //nolint:errcheck
-					return
-				}
-				if s.has {
-					pending = []byte{s.b}
-				}
-				break awaitRemote
-			case s := <-sniffCh:
-				if s.err != nil {
-					// CLI closed local before remote arrived; cancel
-					// remote-wait so the listeners get torn down now.
-					acceptCancel()
-					_ = local.Close() //nolint:errcheck
-					r := <-remoteCh
-					if r.conn != nil {
-						// Race: remote arrived between our cancel
-						// and acceptCatRemote noticing. Don't leak it.
-						_ = r.conn.Close() //nolint:errcheck
-					}
-					return
-				}
-				if s.has {
-					// CLI sent a byte while we were sniffing. Hold it
-					// and keep waiting for remote — restart sniffer.
-					pending = []byte{s.b}
-					go func() {
-						var buf [1]byte
-						for {
-							_ = local.SetReadDeadline(time.Now().Add(500 * time.Millisecond)) //nolint:errcheck
-							n, rerr := local.Read(buf[:])
-							if n > 0 {
-								sniffCh <- sniffResult{b: buf[0], has: true}
-								return
-							}
-							if rerr != nil {
-								if ne, ok := rerr.(net.Error); ok && ne.Timeout() {
-									select {
-									case <-stopSniff:
-										sniffCh <- sniffResult{}
-										return
-									default:
-										continue
-									}
-								}
-								sniffCh <- sniffResult{err: rerr}
-								return
-							}
-						}
-					}()
-					// Loop for more bytes, which accumulate in pending.
-					continue
-				}
-			}
-		}
-
-		// Clear deadline so splice reads block normally.
-		_ = local.SetReadDeadline(time.Time{}) //nolint:errcheck
-
-		// Drain pending sniff bytes into remote first, then splice.
-		if len(pending) > 0 {
-			if _, werr := remote.Write(pending); werr != nil {
-				_ = local.Close()  //nolint:errcheck
-				_ = remote.Close() //nolint:errcheck
-				v.log.WithError(werr).Debug("VisorCat: drain sniff to remote failed")
+		var remote net.Conn
+		var early catEarly
+		select {
+		case r := <-remoteCh:
+			close(stopEarly)
+			early = <-earlyCh
+			if r.err != nil {
+				_ = local.Close() //nolint:errcheck
+				v.log.WithError(r.err).Debug("VisorCat: remote accept failed")
 				return
 			}
+			remote = r.conn
+		case early = <-earlyCh:
+			// The CLI is gone, so stop waiting for the peer.
+			acceptCancel()
+			if r := <-remoteCh; r.conn != nil {
+				_ = r.conn.Close() //nolint:errcheck
+			}
 		}
-		// The CLI's stdin is often empty, so half-close or the early EOF tears down the pair before
-		// inbound data arrives.
-		_ = spliceHalfClose(local, remote) //nolint:errcheck // best-effort splice; conn lifecycle owned by caller
+		if early.err != nil {
+			_ = local.Close() //nolint:errcheck
+			if remote != nil {
+				_ = remote.Close() //nolint:errcheck
+			}
+			return
+		}
+
+		_ = local.SetReadDeadline(time.Time{}) //nolint:errcheck
+		replyWait := req.ReplyWait
+		if early.ended && len(early.input) == 0 && replyWait == 0 {
+			replyWait = -1 // no input means that this side only receives, for as long as the peer sends
+		}
+		_, _ = netutil.Join(catLocalConn{local, io.MultiReader(bytes.NewReader(early.input), local)}, remote, replyWait) //nolint:errcheck // a broken stream just ends
 	}()
 
 	return &visorapi.VisorCatResponse{LocalAddr: loopLis.Addr().String()}, nil
@@ -497,70 +404,59 @@ func acceptOne(ctx context.Context, lis net.Listener) (net.Conn, error) {
 	}
 }
 
-// splice copies both ways and closes both on the first EOF, for the dial side. It returns
-// the first non-EOF error.
-func splice(a, b net.Conn) error {
-	var (
-		once    sync.Once
-		closeFn = func() {
-			_ = a.Close() //nolint:errcheck
-			_ = b.Close() //nolint:errcheck
-		}
-	)
-	type copyResult struct{ err error }
-	done := make(chan copyResult, 2)
-	go func() {
-		_, err := io.Copy(a, b)
-		once.Do(closeFn)
-		done <- copyResult{err: err}
-	}()
-	go func() {
-		_, err := io.Copy(b, a)
-		once.Do(closeFn)
-		done <- copyResult{err: err}
-	}()
-	first := <-done
-	<-done
-	if first.err == nil || errors.Is(first.err, io.EOF) || errors.Is(first.err, net.ErrClosed) {
-		return nil
-	}
-	return first.err
+// catEarlyMax bounds the input kept while cat listen waits for its peer. The rest stays
+// with the CLI.
+const catEarlyMax = 256 * 1024
+
+// catEarly is what the CLI sent before the peer came.
+type catEarly struct {
+	input []byte
+	ended bool  // the input is complete
+	err   error // the CLI is gone
 }
 
-// closeWriter is the half-close interface of TCP and Unix conns, which dmsg and appnet conns
-// lack.
-type closeWriter interface {
-	CloseWrite() error
-}
-
-// spliceHalfClose is splice for listen mode, using CloseWrite or waiting for both EOFs. Two
-// dmsg conns with empty stdin would hang.
-func spliceHalfClose(a, b net.Conn) error {
-	type copyResult struct{ err error }
-	done := make(chan copyResult, 2)
-	go func() {
-		_, err := io.Copy(a, b)
-		// Half-close a, so the reverse direction can still drain.
-		if cw, ok := a.(closeWriter); ok {
-			_ = cw.CloseWrite() //nolint:errcheck
+// catEarlyRead keeps the CLI's input until stop closes. It returns before that only when
+// the CLI is gone.
+func catEarlyRead(local net.Conn, stop <-chan struct{}) catEarly {
+	var early catEarly
+	buf := make([]byte, 32*1024)
+	for {
+		select {
+		case <-stop:
+			return early
+		default:
 		}
-		done <- copyResult{err: err}
-	}()
-	go func() {
-		_, err := io.Copy(b, a)
-		if cw, ok := b.(closeWriter); ok {
-			_ = cw.CloseWrite() //nolint:errcheck
+		if early.ended || len(early.input) >= catEarlyMax {
+			<-stop
+			return early
 		}
-		done <- copyResult{err: err}
-	}()
-	r1 := <-done
-	r2 := <-done
-	_ = a.Close() //nolint:errcheck
-	_ = b.Close() //nolint:errcheck
-	for _, r := range []copyResult{r1, r2} {
-		if r.err != nil && !errors.Is(r.err, io.EOF) && !errors.Is(r.err, net.ErrClosed) {
-			return r.err
+		_ = local.SetReadDeadline(time.Now().Add(500 * time.Millisecond)) //nolint:errcheck
+		n, err := local.Read(buf)
+		early.input = append(early.input, buf[:n]...)
+		var netErr net.Error
+		switch {
+		case err == nil, errors.As(err, &netErr) && netErr.Timeout():
+		case errors.Is(err, io.EOF):
+			early.ended = true
+		default:
+			early.err = err
+			return early
 		}
 	}
-	return nil
+}
+
+// catLocalConn is the CLI's conn with the early input in front.
+type catLocalConn struct {
+	net.Conn
+	read io.Reader
+}
+
+func (c catLocalConn) Read(p []byte) (int, error) { return c.read.Read(p) }
+
+// CloseWrite tells the CLI that the peer has finished.
+func (c catLocalConn) CloseWrite() error {
+	if cw, ok := c.Conn.(interface{ CloseWrite() error }); ok {
+		return cw.CloseWrite()
+	}
+	return errors.ErrUnsupported
 }

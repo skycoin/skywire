@@ -4,7 +4,6 @@ package appnet
 import (
 	"errors"
 	"fmt"
-	"io"
 	"maps"
 	"net"
 	"sync"
@@ -13,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/skycoin/skywire/pkg/logging"
+	"github.com/skycoin/skywire/pkg/netutil"
 )
 
 // nolint: gochecknoglobals
@@ -175,29 +175,13 @@ func (f *RawTCPForwardConn) handleLocalConn(localConn net.Conn) {
 	}
 	defer f.remoteConnClose(remoteConn)
 
-	done := make(chan net.Conn, 2)
-	pipe := func(dst, src net.Conn, name string) {
-		_, err := io.Copy(dst, src)
-		if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, net.ErrClosed) {
+	sendErr, replyErr := netutil.Join(localConn, remoteConn, 0)
+	for name, err := range map[string]error{"local->remote": sendErr, "remote->local": replyErr} {
+		if err != nil && !errors.Is(err, net.ErrClosed) {
 			f.log.WithError(err).Debug(name + " copy ended")
 		}
-		done <- dst
 	}
-	go pipe(remoteConn, localConn, "local->remote")
-	go pipe(localConn, remoteConn, "remote->local")
-
-	// Half-close the side that got EOF so its buffered bytes still drain, then
-	// wait for the other direction before both conns close.
-	rawTCPForwardCloseWrite(<-done)
-	<-done
 	f.log.Debug("Local connection forwarding completed")
-}
-
-func rawTCPForwardCloseWrite(c net.Conn) {
-	if cw, ok := c.(interface{ CloseWrite() error }); ok && cw.CloseWrite() == nil {
-		return
-	}
-	_ = c.Close() //nolint:errcheck
 }
 
 // Close closes the listener, the unused first conn and every open remote conn.

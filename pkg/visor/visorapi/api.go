@@ -1066,6 +1066,9 @@ type VisorCatRequest struct {
 	// Routes opens N parallel skynet mux routes in dial mode, keeping byte order. Ignored for
 	// dmsg and listen mode. 0 or 1 is a single route.
 	Routes int `json:"routes,omitempty"`
+	// ReplyWait is how long to wait for more of the reply after the input ended. Zero is the
+	// default of netutil.Join and a negative value has no limit.
+	ReplyWait time.Duration `json:"reply_wait,omitempty"`
 }
 
 // VisorCatResponse carries the 127.0.0.1 address the CLI dials to complete the splice.

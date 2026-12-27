@@ -131,6 +131,23 @@ func TestCatSplice(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, "HELLO", catTestRun(t, conn, strings.NewReader("hello")))
 	})
+	t.Run("late reply on a stream", func(t *testing.T) {
+		here, there := net.Pipe() // has no CloseWrite, like a dmsg stream
+		go func() {
+			_, _ = there.Read(make([]byte, 5)) //nolint:errcheck
+			time.Sleep(200 * time.Millisecond)
+			_, _ = there.Write([]byte("late")) //nolint:errcheck
+			_ = there.Close()                  //nolint:errcheck
+		}()
+		require.Equal(t, "late", catTestRun(t, here, strings.NewReader("hello")))
+	})
+	t.Run("silent peer on a stream", func(t *testing.T) {
+		defer func(wait time.Duration) { catReplyWait = wait }(catReplyWait)
+		catReplyWait = 100 * time.Millisecond
+		here, there := net.Pipe()
+		go func() { _, _ = io.Copy(io.Discard, there) }() //nolint:errcheck
+		require.Empty(t, catTestRun(t, here, strings.NewReader("hello")))
+	})
 	t.Run("peer closes while stdin waits", func(t *testing.T) {
 		stdin, w := io.Pipe()
 		defer w.Close() //nolint:errcheck

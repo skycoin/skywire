@@ -4,7 +4,10 @@
 
 cat — open a stream to a remote peer and splice the
 local process's stdio with it. stdin flows to the peer, the peer's
-output flows to stdout. Exits when either side EOFs.
+output flows to stdout. Exits when the peer closes, or when stdin has ended
+and no more output came for --reply-wait. The peer is not told that stdin
+ended, so a program that answers only after the end of its input cannot be
+used this way.
 
 Examples:
   echo hello | skywire cli cat <pk>:1234
@@ -44,13 +47,14 @@ skywire cli dmsg cat <pk>:<port>
 ## Flags
 
 ```
-      --transport string   transport: auto (the local visor tries skynet for 5s, then dmsg; standalone dmsg without a visor) | dmsg | skynet (default "auto")
-  -t, --timeout duration   dial / accept timeout (default 1m0s)
-      --routes int         number of parallel skynet mux routes (skynet transport only; 0 or 1 = single route) (default 1)
-  -v, --verbose            print connection info to stderr
-  -s, --sk cipher.SecKey   secret key for the standalone dmsg client fallback (random if unset) (default 0000000000000000000000000000000000000000000000000000000000000000)
-      --rpc string         local visor RPC server address (env: SKYWIRE_RPC) (default "localhost:3435")
-  -l, --loglvl string      [ debug | warn | error | fatal | panic | trace | info ] (default "fatal")
+      --transport string      transport: auto (the local visor tries skynet for 5s, then dmsg; standalone dmsg without a visor) | dmsg | skynet (default "auto")
+  -t, --timeout duration      dial / accept timeout (default 1m0s)
+      --routes int            number of parallel skynet mux routes (skynet transport only; 0 or 1 = single route) (default 1)
+      --reply-wait duration   after stdin ended, wait this long for more output of the peer (0 = until it closes) (default 5s)
+  -v, --verbose               print connection info to stderr
+  -s, --sk cipher.SecKey      secret key for the standalone dmsg client fallback (random if unset) (default 0000000000000000000000000000000000000000000000000000000000000000)
+      --rpc string            local visor RPC server address (env: SKYWIRE_RPC) (default "localhost:3435")
+  -l, --loglvl string         [ debug | warn | error | fatal | panic | trace | info ] (default "fatal")
 ```
 
 ## Global Flags

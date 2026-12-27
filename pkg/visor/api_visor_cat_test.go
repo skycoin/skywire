@@ -1,109 +1,69 @@
-// Unit tests for VisorCat's splice helper over net.Pipe.
+// Unit tests for the input that cat listen gets before its peer.
 package visor
 
 import (
 	"bytes"
 	"io"
 	"net"
-	"sync"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
 )
 
-// TestSpliceBidirectional verifies bytes flow in both directions and
-// the call returns cleanly when both ends close.
-func TestSpliceBidirectional(t *testing.T) {
-	// Two pipes — splice connects a1↔b1.
-	a1, a2 := net.Pipe()
-	b1, b2 := net.Pipe()
+func TestCatEarlyReadKeepsInput(t *testing.T) {
+	cli, local := net.Pipe()
+	defer cli.Close() //nolint:errcheck
+	want := bytes.Repeat([]byte("0123456789"), 20_000)
+	stop := make(chan struct{})
+	got := make(chan catEarly, 1)
+	go func() { got <- catEarlyRead(local, stop) }()
 
-	wantAtoB := []byte("a-to-b")
-	wantBtoA := []byte("b-to-a")
-
-	var wg sync.WaitGroup
-	wg.Go(func() {
-		_ = splice(a1, b1) //nolint:errcheck
-	})
-
-	// Driver: write to a2 → splice copies to b1 → readable from b2.
-	gotB := make([]byte, len(wantAtoB))
-	done := make(chan struct{}, 2)
-	go func() {
-		if _, err := io.ReadFull(b2, gotB); err != nil {
-			t.Errorf("read b2: %v", err)
-		}
-		done <- struct{}{}
-	}()
-	gotA := make([]byte, len(wantBtoA))
-	go func() {
-		if _, err := io.ReadFull(a2, gotA); err != nil {
-			t.Errorf("read a2: %v", err)
-		}
-		done <- struct{}{}
-	}()
-
-	if _, err := a2.Write(wantAtoB); err != nil {
-		t.Fatalf("write a2: %v", err)
-	}
-	if _, err := b2.Write(wantBtoA); err != nil {
-		t.Fatalf("write b2: %v", err)
-	}
-
-	for i := range 2 {
-		select {
-		case <-done:
-		case <-time.After(2 * time.Second):
-			t.Fatalf("timeout waiting for splice direction %d", i)
-		}
-	}
-
-	if !bytes.Equal(gotB, wantAtoB) {
-		t.Fatalf("a→b: got %q want %q", gotB, wantAtoB)
-	}
-	if !bytes.Equal(gotA, wantBtoA) {
-		t.Fatalf("b→a: got %q want %q", gotA, wantBtoA)
-	}
-
-	// Closing one driver-side closes the splice; verify it returns.
-	_ = a2.Close() //nolint:errcheck
-	_ = b2.Close() //nolint:errcheck
-	finished := make(chan struct{})
-	go func() {
-		wg.Wait()
-		close(finished)
-	}()
-	select {
-	case <-finished:
-	case <-time.After(2 * time.Second):
-		t.Fatalf("splice did not return after both ends closed")
-	}
+	_, err := cli.Write(want[:7])
+	require.NoError(t, err)
+	_, err = cli.Write(want[7:])
+	require.NoError(t, err)
+	close(stop)
+	early := <-got
+	require.NoError(t, early.err)
+	require.False(t, early.ended)
+	require.True(t, bytes.Equal(want, early.input))
 }
 
-// TestSpliceEOFClosesPeer checks that EOF on one side tears down the other.
-func TestSpliceEOFClosesPeer(t *testing.T) {
-	a1, a2 := net.Pipe()
-	b1, b2 := net.Pipe()
-
-	done := make(chan error, 1)
+func TestCatEarlyReadStopsAtLimit(t *testing.T) {
+	cli, local := net.Pipe()
+	defer cli.Close() //nolint:errcheck
+	want := bytes.Repeat([]byte("x"), 2*catEarlyMax)
 	go func() {
-		done <- splice(a1, b1)
+		_, _ = cli.Write(want) //nolint:errcheck
+		_ = cli.Close()        //nolint:errcheck
 	}()
+	stop := make(chan struct{})
+	got := make(chan catEarly, 1)
+	go func() { got <- catEarlyRead(local, stop) }()
+	time.Sleep(100 * time.Millisecond)
+	close(stop)
+	early := <-got
+	require.NoError(t, early.err)
+	require.GreaterOrEqual(t, len(early.input), catEarlyMax)
 
-	// Close one driver — peer should see EOF and splice should
-	// return.
-	_ = a2.Close() //nolint:errcheck
+	require.NoError(t, local.SetReadDeadline(time.Time{}))
+	rest, err := io.ReadAll(local)
+	require.NoError(t, err)
+	require.Len(t, rest, len(want)-len(early.input))
+}
 
-	select {
-	case <-done: //nolint:errcheck
-	case <-time.After(2 * time.Second):
-		t.Fatalf("splice did not return after one side closed")
-	}
+func TestCatEarlyReadEndedInput(t *testing.T) {
+	cli, local := net.Pipe()
+	require.NoError(t, cli.Close())
+	stop := make(chan struct{})
+	close(stop)
+	early := catEarlyRead(local, stop)
+	require.NoError(t, early.err)
 
-	// b2 read should return EOF or ErrClosed (splice closed b1).
-	_ = b2.SetReadDeadline(time.Now().Add(500 * time.Millisecond)) //nolint:errcheck
-	buf := make([]byte, 1)
-	if _, err := b2.Read(buf); err == nil {
-		t.Fatalf("expected error reading b2 after splice tore down")
-	}
-	_ = b2.Close() //nolint:errcheck
+	stop = make(chan struct{})
+	time.AfterFunc(100*time.Millisecond, func() { close(stop) })
+	early = catEarlyRead(local, stop)
+	require.True(t, early.ended)
+	require.Empty(t, early.input)
 }
