@@ -206,7 +206,10 @@ type fillHead struct {
 	pre   map[cipher.SHA256][]byte // objects of the delta not yet wanted
 
 	rqo *list.List // request objects (cipher.SHA256)
-	fc  *list.List // connections to fill from (*Conn)
+	fc  *list.List // connections to fill from (*Conn), each listed once
+
+	busy  map[*Conn]int // running requests of this fill per connection
+	limit map[*Conn]int // lowered request limit of a connection, see handleRequestFailure
 
 	requesting int  // number of running requests
 	inflight   int  // request goroutines not yet heard from, across fills
@@ -330,8 +333,8 @@ func (f *fillHead) handleSuccess(dr doneRequest) {
 		return
 	}
 	f.requesting--
-	f.rearmStall()      // progress: an object arrived, re-arm the stall timer
-	f.fc.PushBack(dr.c) // push
+	f.busy[dr.c]--
+	f.rearmStall() // progress: an object arrived, re-arm the stall timer
 	f.triggerRequest()
 }
 
@@ -383,6 +386,13 @@ func (f *fillHead) handleRequestFailure(fr failedRequest) {
 		return // closeFiller race; see handleRequest
 	}
 	f.requesting--
+	f.busy[fr.c]--
+	if fr.err == errServesBusy {
+		// The peer serves too many requests at once, so send it fewer.
+		f.limit[fr.c] = max(1, f.busy[fr.c]/2)
+	} else {
+		f.sourceRemove(fr.c)
+	}
 	f.rqo.PushFront(fr.key) // shift
 	f.triggerRequest()
 
@@ -406,7 +416,7 @@ func (f *fillHead) handleReceivedRoot(cr connRoot) {
 			if f.fc == nil {
 				return // closeFiller race
 			}
-			f.fc.PushBack(cr.c) // add to filling connections
+			f.sourceAdd(cr.c)
 			f.triggerRequest()
 			return
 		}
@@ -457,6 +467,55 @@ func (f *fillHead) maxParallel() (mp int) {
 		mp = skyobject.MaxFillingParallel // documented default = 10
 	}
 	return
+}
+
+// maxRequestsPerConn is how many objects are requested from one connection at once.
+// Half of what a peer serves leaves room for other feeds on the same connection.
+func (f *fillHead) maxRequestsPerConn() int {
+	return min(f.maxParallel(), maxObjectServes/2)
+}
+
+// sourceAdd adds c to the connections of the running fill, unless it is listed.
+func (f *fillHead) sourceAdd(c *Conn) {
+	for e := f.fc.Front(); e != nil; e = e.Next() {
+		if e.Value.(*Conn) == c {
+			return
+		}
+	}
+	f.fc.PushBack(c)
+}
+
+// sourceRemove stops the running fill from requesting more from c.
+func (f *fillHead) sourceRemove(c *Conn) {
+	for e := f.fc.Front(); e != nil; e = e.Next() {
+		if e.Value.(*Conn) == c {
+			f.fc.Remove(e)
+			return
+		}
+	}
+}
+
+// sourceNext returns the next connection with room for a request and moves it to the
+// back, so requests spread over all of them. It is nil when none has room.
+func (f *fillHead) sourceNext() *Conn {
+	var next *list.Element
+	for e := f.fc.Front(); e != nil; e = next {
+		next = e.Next()
+		c := e.Value.(*Conn)
+		if _, ok := f.cs[c]; !ok {
+			f.fc.Remove(e) // the head dropped it, see handleDelConn
+			continue
+		}
+		limit := f.maxRequestsPerConn()
+		if lowered, ok := f.limit[c]; ok {
+			limit = min(limit, lowered)
+		}
+		if f.busy[c] < limit {
+			f.fc.MoveToBack(e)
+			return c
+		}
+	}
+	return nil
 }
 
 // sourceOf finds another connection that announced the Root when the one that sent
@@ -517,6 +576,7 @@ func (f *fillHead) createFiller(cr connRoot) {
 
 	f.rqo = list.New()                   // create list of keys
 	f.fc = f.cs.buildConnsList(cr.r.Seq) // create list of connections
+	f.busy, f.limit = make(map[*Conn]int), make(map[*Conn]int)
 	f.startDelta(cr)
 
 	f.await.Add(1)
@@ -550,7 +610,7 @@ func (f *fillHead) closeFiller() {
 	f.f.Close() //nolint:errcheck,gosec
 	f.f = nil
 
-	f.rqo, f.fc, f.rq = nil, nil, nil
+	f.rqo, f.fc, f.rq, f.busy, f.limit = nil, nil, nil, nil, nil
 	f.delta, f.pre = false, nil
 	f.tc, f.hardTc = nil, nil
 
@@ -588,55 +648,27 @@ func (f *fillHead) handleFillingResult(err error) {
 
 }
 
+// triggerRequest requests queued objects while a connection has room, and fails the
+// fill when no connection is left, neither busy nor idle.
 func (f *fillHead) triggerRequest() {
-
-	if fatal := f.tryRequest(); fatal == true { //nolint:staticcheck
-		if f.f != nil {
-			f.f.Fail(ErrNoConnectionsToFillFrom)
+	if f.delta {
+		return // waiting for the delta
+	}
+	for f.rqo.Len() > 0 {
+		c := f.sourceNext()
+		if c == nil {
+			if f.requesting == 0 && f.f != nil {
+				f.f.Fail(ErrNoConnectionsToFillFrom)
+			}
+			return
 		}
+		key := f.rqo.Remove(f.rqo.Front()).(cipher.SHA256)
+		f.requesting++
+		f.busy[c]++
+		f.inflight++
+		f.await.Add(1) // nodeHead.await
+		go f.request(c, f.fill, f.r.r.Seq, key)
 	}
-
-}
-
-// the fatal means that we haven't connections to
-// request objects from anymore, neither busy nor idle
-func (f *fillHead) tryRequest() (fatal bool) {
-
-	if f.rqo.Len() == 0 || f.delta {
-		return fatal // no objects to request, or waiting for the delta
-	}
-
-	if f.fc.Len() == 0 {
-		fatal = (f.requesting == 0)
-		return fatal // no connections to request from
-	}
-
-	var c = f.fc.Remove(f.fc.Front()).(*Conn) // unshift
-
-	// the c can be removed from the head, let's check it out
-
-	for _, ok := f.cs[c]; ok == false; _, ok = f.cs[c] { //nolint:staticcheck
-
-		if f.fc.Len() == 0 {
-			fatal = (f.requesting == 0)
-			return fatal // no connections
-		}
-
-		c = f.fc.Remove(f.fc.Front()).(*Conn) // unshift next
-
-	}
-
-	var key = f.rqo.Remove(f.rqo.Front()).(cipher.SHA256) // unshift
-
-	// do the request
-
-	f.requesting++
-	f.inflight++
-
-	f.await.Add(1) // nodeHead.await
-	go f.request(c, f.fill, f.r.r.Seq, key)
-
-	return fatal
 }
 
 // code readability
@@ -694,8 +726,12 @@ func (f *fillHead) request(c *Conn, fill, seq uint64, key cipher.SHA256) {
 	case *msg.Err:
 		// handleRqObject's answer when it cannot serve the object: the peer is
 		// no source for this Root, but its connection is fine.
+		err = ErrNotHeld
+		if x.Err == errServesBusy.Error() {
+			err = errServesBusy
+		}
 		select {
-		case f.failureq <- failedRequest{c, fill, seq, key, ErrNotHeld}:
+		case f.failureq <- failedRequest{c, fill, seq, key, err}:
 		case <-f.closeq:
 		}
 

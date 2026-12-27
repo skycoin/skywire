@@ -351,6 +351,10 @@ type RelayAck struct {
 // relayAckReadTimeout caps the member's wait for a RelayAck, long enough for a slow commit.
 const relayAckReadTimeout = 5 * time.Second
 
+// feedFillParallel is how many objects of a member's feed are fetched at once. A feed
+// holds thousands of small ones, and each takes a round trip.
+const feedFillParallel = 32
+
 // newPublisher builds the session's CXO publisher over dmsg if cfg.DmsgC is set, else over
 // native TCP on cfg.TCPListenAddr.
 func (cfg *Config) newPublisher(pc treestore.PubConfig) (*treestore.Publisher, error) {
@@ -363,6 +367,7 @@ func (cfg *Config) newPublisher(pc treestore.PubConfig) (*treestore.Publisher, e
 	}
 	// Chat is interactive: publish a lone message at once, coalesce bursts.
 	pc.LeadingEdge = true
+	pc.FillParallel = feedFillParallel
 	if cfg.DmsgC != nil {
 		return treestore.NewWithDMSG(cfg.DmsgC, cfg.MySK, pc)
 	}

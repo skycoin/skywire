@@ -239,13 +239,6 @@ func (s *Store) SetStatus(id string, status Status) error {
 	})
 }
 
-// MarkMessage updates LastMessageAt to the given timestamp.
-func (s *Store) MarkMessage(id string, ts time.Time) error {
-	return s.update(id, func(r *Record) {
-		r.LastMessageAt = ts
-	})
-}
-
 // SetMembers replaces the Members slice. On the owner the next push sets the allowlist.
 func (s *Store) SetMembers(id string, members []cipher.PubKey) error {
 	return s.update(id, func(r *Record) {

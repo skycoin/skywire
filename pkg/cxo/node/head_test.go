@@ -100,7 +100,7 @@ func TestFillHead_notHeldKeepsConnection(t *testing.T) {
 	f.cs = knownRoots{}
 	f.cs.addKnown(c, 4)
 	f.cs.addKnown(c, 5)
-	f.fill, f.requesting = 1, 1
+	f.fill, f.requesting, f.busy = 1, 1, map[*Conn]int{c: 1}
 	f.rqo, f.fc = list.New(), list.New()
 
 	f.handleRequestFailure(failedRequest{c, 1, 5, cipher.SHA256{1}, ErrNotHeld})
