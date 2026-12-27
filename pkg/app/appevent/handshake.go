@@ -13,10 +13,8 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// DoReqHandshake performs a request handshake which is initiated from an app.
-// First, it determines whether we need an egress connection (from the app server which sends events) by seeing if
-// there are any subscriptions within 'subs'. If so, a listener is started.
-// Then we send a hello object to the app server which contains the proc key and egress connection info (if needed).
+// DoReqHandshake runs the app's request handshake. It starts an egress listener if subs
+// has subscriptions, then sends the app server a hello with the proc key.
 func DoReqHandshake(conf appcommon.ProcConfig, subs *Subscriber) (net.Conn, []io.Closer, error) {
 	var closers []io.Closer
 	hello := appcommon.Hello{ProcKey: conf.ProcKey}

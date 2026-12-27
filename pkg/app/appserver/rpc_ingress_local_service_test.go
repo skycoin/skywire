@@ -15,9 +15,8 @@ import (
 	"github.com/skycoin/skywire/pkg/routing"
 )
 
-// A dial to a local service on this visor's own PK is served in-process, so it
-// reaches the handler with no networker registered at all — the resolving
-// proxies' path, and proof the short-circuit happens before any carrier.
+// A dial to a local service on this visor's own PK reaches the handler with no networker
+// registered, so it short-circuits before any carrier.
 func TestRPCIngressGatewayDialLocalService(t *testing.T) {
 	t.Cleanup(appnet.ClearLocalServices)
 

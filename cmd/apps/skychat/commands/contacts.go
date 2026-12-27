@@ -1,7 +1,7 @@
 // Package commands cmd/apps/skychat/commands/contacts.go c4-app-chat
 //
-// HTTP surface of the nicknames (/contacts) and of the visor contact book (/contacts/book).
-// Names are served from Go so notifications and native call screens can use them too.
+// HTTP surface of nicknames (/contacts) and the visor contact book (/contacts/book). Go
+// serves the names so notifications and native call screens can use them too.
 package commands
 
 import (

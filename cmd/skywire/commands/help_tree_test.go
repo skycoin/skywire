@@ -9,15 +9,8 @@ import (
 	"github.com/skycoin/skywire/pkg/flags"
 )
 
-// TestHelpIsACommandEverywhere asserts the property `--help` has had all
-// along and `help` did not: that it reaches every command with a subcommand
-// tree of its own, with its mode flags parsed.
-//
-// Before InstallHelpTree, `help` resolved only on the handful of roots it had
-// been installed on. Deeper down, cobra's unrecognized-argument path printed
-// help for `help` exactly as it did for any other typo, so the word appeared
-// to work while `skywire cli visor help -t` failed with "unknown shorthand
-// flag: 't'".
+// TestHelpIsACommandEverywhere checks that `help`, like --help, reaches every command
+// with a subtree and parses its mode flags.
 func TestHelpIsACommandEverywhere(t *testing.T) {
 	flags.InstallHelpTree(RootCmd)
 
@@ -46,21 +39,8 @@ func TestHelpIsACommandEverywhere(t *testing.T) {
 	}
 }
 
-// TestHelpDoesNotCaptureAnArgument guards the one way installing `help`
-// tree-wide could take something away: a command that has subcommands and
-// also runs with positional arguments of its own resolves the word "help" to
-// the new child rather than passing it through.
-//
-// InstallHelpTree skips leaves for this reason, which leaves the commands
-// that are both a parent and runnable. Each of the six below takes a public
-// key, a `<pk>:<port>`, a URL or a `key=value`, so the word used to produce a
-// parse error and now produces help, which is the better of the two — and
-// `cmd -- help` still reaches the command for anyone who wants it, which is
-// why this is a list to check rather than a rule to enforce. See
-// TestDoubleDashPassesHelpThroughAsAnArgument in pkg/flags.
-//
-// The list is here so that a seventh has to be looked at rather than
-// discovered.
+// TestHelpDoesNotCaptureAnArgument lists parent commands that also take args, where
+// "help" now shows help, so a new one gets reviewed.
 func TestHelpDoesNotCaptureAnArgument(t *testing.T) {
 	flags.InstallHelpTree(RootCmd)
 

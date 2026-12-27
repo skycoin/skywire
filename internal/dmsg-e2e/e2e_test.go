@@ -197,9 +197,8 @@ func TestDmsgCurl_HTTPDiscovery(t *testing.T) {
 	env := NewEnv()
 	env.waitForDiscoveryServer(t)
 
-	// Use the dmsg server's PK — the server itself listens on dmsg, so we can
-	// try reaching the discovery's HTTP API via dmsg curl with -Z flag.
-	// But first, verify the server is reachable via HTTP discovery.
+	// The dmsg server listens on dmsg, so its PK can be curled with -Z. First check that the
+	// server is reachable through HTTP discovery.
 	t.Log("Testing dmsg curl with -Z (HTTP discovery)...")
 
 	// Query discovery for the server entry via dmsg curl -Z
@@ -269,9 +268,8 @@ func TestDmsgCurl_DiscoveryOverDmsg(t *testing.T) {
 	// Get the discovery's PK from its SK.
 	discSK := "b3f6706cb72215d3873ef92cc0c6037a47fe651112b1685017d6347eed0fb714"
 
-	// Query the discovery's /health endpoint over dmsg (not HTTP).
-	// Use -B (direct client) to connect through the dmsg server, then
-	// reach the discovery's dmsghttp listener.
+	// Query the discovery's /health over dmsg, using -B (direct client) to connect through
+	// the dmsg server to its dmsghttp listener.
 	t.Log("Testing dmsg curl to discovery over dmsg (dmsghttp)...")
 	output, err := env.ExecInContainer(containerClient, []string{
 		"sh", "-c", fmt.Sprintf(

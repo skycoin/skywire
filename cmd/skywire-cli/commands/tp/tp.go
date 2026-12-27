@@ -83,12 +83,8 @@ func init() {
 	tpCmd.Flags().StringVar(&cacheFileSDProxy, "cfsp", os.TempDir()+"/proxysd.json", "SD cache file location")
 	tpCmd.Flags().StringVar(&cacheFileSDVPN, "cfsv", os.TempDir()+"/vpnsd.json", "SD cache file location")
 	tpCmd.Flags().StringVar(&cacheFileSDVisor, "cfsvisor", os.TempDir()+"/visorsd.json", "SD cache file location")
-	// --cfa was previously only registered on `tp tree`, so `tp -m`
-	// ran with cacheFilesAge=0. clicache.Fresh treats that as
-	// "always stale" (time.Since(...) > 0 is always true), which
-	// meant every `tp -m` invocation refetched UT/SD from scratch
-	// and got whatever the online-state filter flipped to on that
-	// call. Default of 5m matches `tp tree`.
+	// Default cache age to 5m like `tp tree`. With 0, clicache treats everything as stale and
+	// refetches UT/SD on every call.
 	tpCmd.Flags().IntVarP(&cacheFilesAge, "cfa", "c", 5, "use cached service-discovery/UT data if younger than N minutes")
 	tpCmd.Flags().StringVarP(&sdURL, "sdurl", "a", deployment.Prod.ServiceDiscovery, "service discovery url")
 	tpCmd.Flags().StringVarP(&utURL, "uturl", "w", deployment.Prod.TransportDiscovery, "uptime tracker url (TPD integrated)")
@@ -126,11 +122,8 @@ var tpCmd = &cobra.Command{
 	--live/-L is an interactive TUI and requires a TTY.
 `,
 	Run: func(cmd *cobra.Command, _ []string) {
-		// --live: watch view of the default transport
-		// listing. Slim renderer — no --more service-disc fetches per
-		// tick (too expensive) and bandwidth comes straight from each
-		// tick's Transports() RPC (the tp.Log fields). Branch early so
-		// we don't waste work on incompatible flags.
+		// --live is a slim watch view without --more fetches. Branch early to skip incompatible
+		// work.
 		if tpLive {
 			if len(listRemoteVisors) > 0 || len(listSkynetVisors) > 0 || tpTypes || showStats || tpID != "" {
 				internal.PrintFatalError(cmd.Flags(), fmt.Errorf("--live cannot be combined with --remote/--skynet/--tptypes/--stats/--id"))
@@ -288,10 +281,8 @@ var tpCmd = &cobra.Command{
 			transports, err := rpcClient.Transports(filterTypes, nil, false)
 			internal.Catch(cmd.Flags(), err)
 
-			// Direction is from the local visor's perspective: a transport is
-			// "outgoing" when this visor dialed it (Initiator) and "incoming"
-			// when it accepted the remote's dial. Both edges are counted per
-			// type plus grand totals, and unique remote visors.
+			// Direction is from the local visor, "outgoing" if it dialed (Initiator) and "incoming"
+			// if it accepted.
 			byType := make(map[string]*typeStat)
 			uniqueVisors := make(map[cipher.PubKey]struct{})
 			var totalIn, totalOut int
@@ -320,9 +311,7 @@ var tpCmd = &cobra.Command{
 				ByType:       byType,
 			}
 
-			// in=green (inbound), out=cyan (outbound); fixed-width padding is
-			// applied INSIDE the color call so the SGR escapes stay zero-width
-			// and the columns line up.
+			// Pad inside the color call so the SGR escapes do not break column alignment.
 			inC := func(n int) string { return pterm.Green(fmt.Sprintf("%-7d", n)) }
 			outC := func(n int) string { return pterm.Cyan(fmt.Sprintf("%-7d", n)) }
 
@@ -362,14 +351,8 @@ var tpCmd = &cobra.Command{
 		transports, err := rpcClient.Transports(filterTypes, pks, showLogs)
 		internal.Catch(cmd.Flags(), err)
 
-		// --more enrichment: version (from TPD-integrated uptimes) and
-		// country/service tags (from service-discovery). Only bother when
-		// there are transports to annotate — a filtered query (`-p`/`-i`)
-		// that matches nothing must not pay for four network fetches. The
-		// four are independent, so run them concurrently instead of
-		// serially (they dominate the command's wall time), and pull the
-		// uptimes with days=1: only the .version/.on fields are read here,
-		// so the 30-day daily bitmap for every visor was pure over-fetch.
+		// --more adds version and country/service tags. Skip if no transports, fetch the four
+		// sources concurrently, and use days=1 uptimes.
 		if showMore && len(transports) > 0 {
 			var wg sync.WaitGroup
 			wg.Add(4)
@@ -462,19 +445,16 @@ type statsOutput struct {
 	ByType       map[string]*typeStat `json:"by_type"`
 }
 
-// netStatsOutput is the JSON/text payload for `tp disc -s` (the network-wide
-// summary from Transport Discovery). Direction (in/out) is a per-visor
-// concept with no network-wide meaning, so only totals are reported.
+// netStatsOutput is the payload of `tp disc -s`. Direction has no network-wide meaning,
+// so only totals are reported.
 type netStatsOutput struct {
 	Total        int            `json:"total_transports"`
 	ByType       map[string]int `json:"by_type"`
 	UniqueVisors int            `json:"unique_visors"`
 }
 
-// printNetworkTransportSummary fetches the network-wide transport summary from
-// the Transport Discovery at baseURL and writes it via the standard CLI output
-// path (honoring --json/--jq). It is the shared implementation behind
-// `tp disc -s`.
+// printNetworkTransportSummary prints TPD's network-wide summary for `tp disc -s`,
+// honoring --json and --jq.
 func printNetworkTransportSummary(cmd *cobra.Command, baseURL string) {
 	ns := fetchNetworkTransportStats(cmd, baseURL)
 
@@ -495,12 +475,8 @@ func printNetworkTransportSummary(cmd *cobra.Command, baseURL string) {
 	internal.PrintOutput(cmd.Flags(), ns, b.String())
 }
 
-// fetchNetworkTransportStats returns the network-wide transport summary from
-// the Transport Discovery at baseURL. It prefers the server-side aggregate
-// endpoint (GET /all-transports/stats), so it fetches a small JSON summary
-// rather than the whole transport list. If that endpoint is unavailable
-// (older TPD), it falls back to fetching /all-transports and counting
-// client-side.
+// fetchNetworkTransportStats uses GET /all-transports/stats, falling back to counting
+// /all-transports on older TPDs.
 func fetchNetworkTransportStats(cmd *cobra.Command, baseURL string) netStatsOutput {
 	base := strings.TrimRight(baseURL, "/")
 	if body, err := clirpc.FetchServiceURL(cmd.Flags(), base+"/all-transports/stats"); err == nil {
@@ -522,9 +498,8 @@ func fetchNetworkTransportStats(cmd *cobra.Command, baseURL string) netStatsOutp
 	return ns
 }
 
-// countTransportList aggregates an /all-transports JSON array into the same
-// summary shape the server-side /all-transports/stats endpoint returns. It is
-// the client-side fallback used against TPDs that predate the stats endpoint.
+// countTransportList turns an /all-transports array into the /all-transports/stats shape,
+// for TPDs without that endpoint.
 func countTransportList(body []byte) (netStatsOutput, error) {
 	var entries []struct {
 		Edges []string `json:"edges"`
@@ -649,9 +624,8 @@ func PrintTransports(cmdFlags *pflag.FlagSet, tps ...*visorapi.TransportSummary)
 		if tp == nil {
 			continue
 		}
-		// The mode column doubles as the direction indicator: "out" when
-		// this visor dialed the transport, "in" when it accepted an
-		// inbound dial. Setup transports override to "setup".
+		// The mode column also shows direction, "out" if this visor dialed, "in" if accepted.
+		// Setup transports show "setup".
 		tpMode := "out"
 		if !tp.Initiator {
 			tpMode = "in"
@@ -758,9 +732,7 @@ func PrintTransports(cmdFlags *pflag.FlagSet, tps ...*visorapi.TransportSummary)
 	internal.PrintOutput(cmdFlags, outputTPS, b.String())
 }
 
-// formatLatencyMS renders a transport-level latency value in ms;
-// "-" when unmeasured. Sister to formatLatency in tp-metrics.go,
-// which works on the store.TransportLatency aggregate type.
+// formatLatencyMS renders a latency in ms, "-" if unmeasured.
 func formatLatencyMS(ms float64) string {
 	if ms <= 0 {
 		return "-"
@@ -887,9 +859,8 @@ func PrintTransportsWithBandwidth(cmdFlags *pflag.FlagSet, bwByTpID map[string]s
 		if tp == nil {
 			continue
 		}
-		// The mode column doubles as the direction indicator: "out" when
-		// this visor dialed the transport, "in" when it accepted an
-		// inbound dial. Setup transports override to "setup".
+		// The mode column also shows direction, "out" if this visor dialed, "in" if accepted.
+		// Setup transports show "setup".
 		tpMode := "out"
 		if !tp.Initiator {
 			tpMode = "in"
@@ -1050,14 +1021,8 @@ func PrintTransportsWithBandwidth(cmdFlags *pflag.FlagSet, bwByTpID map[string]s
 	internal.PrintOutput(cmdFlags, outputTPS, tableOutput.String())
 }
 
-// renderTransportListLive builds a slim transport-listing snapshot for
-// the --live view. It honors --types/--pks/--logs and
-// --bw so the live view matches whatever filter the user typed, but
-// deliberately skips --more (per-tick UT/SD/visor SD fetches would
-// blow the refresh budget) and inactive transports (their state
-// doesn't change live). Bandwidth is read from each tick's
-// Transports() RPC — tp.Log already aggregates send/recv counters —
-// so the numbers tick up in place.
+// renderTransportListLive builds the --live listing, honoring --types, --pks, --logs and
+// --bw but skipping --more (too slow per tick) and inactive transports.
 func renderTransportListLive(rpcClient visorapi.API) (string, error) {
 	var pks cipher.PubKeys
 	if filterPubKeys != nil {
@@ -1097,9 +1062,8 @@ func renderTransportListLive(rpcClient visorapi.API) (string, error) {
 		if tp == nil {
 			continue
 		}
-		// The mode column doubles as the direction indicator: "out" when
-		// this visor dialed the transport, "in" when it accepted an
-		// inbound dial. Setup transports override to "setup".
+		// The mode column also shows direction, "out" if this visor dialed, "in" if accepted.
+		// Setup transports show "setup".
 		tpMode := "out"
 		if !tp.Initiator {
 			tpMode = "in"

@@ -1,13 +1,7 @@
 // Package cliut cmd/skywire-cli/commands/ut/tpd.go c4-vis-cli
 //
-// `skywire cli ut tpd` — visor uptime from the transport-discovery
-// integrated endpoint. Earlier this command used a hand-rolled JQ
-// expression that silently returned nothing when the server response
-// shape changed (it fetched v1 but then tried to filter by the v2
-// `daily` field, which doesn't exist at v1). Replaced with the shared
-// cliuptime factory so it behaves identically to the sd / mdisc
-// equivalents and fetches v3 by default (the version the deployment
-// mirrors over CXO).
+// `cli ut tpd` shows uptime from transport-discovery via the shared cliuptime factory,
+// fetching v3 by default, the version mirrored over CXO.
 package cliut
 
 import (

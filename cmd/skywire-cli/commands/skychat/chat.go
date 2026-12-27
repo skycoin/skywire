@@ -1,7 +1,7 @@
 // Package cliskychat cmd/skywire-cli/commands/skychat/chat.go c4-vis-cli
 //
-// Interactive split-pane chat with the local skychat app over HTTP and /sse. --to fixes the
-// recipient, while messages from others still show.
+// Interactive split-pane chat with the local skychat app over HTTP and /sse. --to fixes
+// the recipient, while messages from others still show.
 package cliskychat
 
 import (

@@ -27,11 +27,8 @@ func init() {
 	RootCmd.AddCommand(muxCmd)
 }
 
-// addMuxSub nests sub under the `mux` parent (with its short verb as Use) and
-// preserves the old flat `proxy mux-<verb>` invocation as a hidden alias so
-// existing scripts / muscle-memory keep working. The alias shares sub's Run and
-// flag set (all bound to the same package-level vars), so there is no behavioral
-// drift between the two forms. Call AFTER sub's flags are registered.
+// addMuxSub nests sub under `mux` and keeps `proxy mux-<verb>` as a hidden alias sharing its
+// Run and flags. Call it after sub's flags are registered.
 func addMuxSub(sub *cobra.Command, oldName string) {
 	muxCmd.AddCommand(sub)
 

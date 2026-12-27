@@ -13,9 +13,8 @@ import (
 // (docs/design/dmsg-async.md, Consumers).
 const ChatAsyncPort uint16 = 1
 
-// ChatHost is what a visor does for its skychat app: it parks 1:1 messages
-// for offline contacts on their dmsg-async inbox, sealed and signed with the
-// visor's key, and opens the ones parked for it.
+// ChatHost parks a visor's 1:1 skychat messages for offline contacts in their dmsg-async
+// inbox, sealed and signed, and opens those parked for it.
 type ChatHost interface {
 	// ChatPark seals msg for rcpt, leaves it on rcpt's inbox hosts and
 	// returns the host that took it. ref names the message across retries.

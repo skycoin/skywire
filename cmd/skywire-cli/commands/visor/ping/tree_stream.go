@@ -1,22 +1,7 @@
 // Package ping cmd/skywire-cli/commands/visor/ping/tree_stream.go c4-vis-cli
-// thin gRPC client for the StreamPingTree RPC. The visor does the
-// BFS server-side and pushes PingTreeEvents over the stream; this
-// command renders each event either as a human-readable row
-// (default) or as one NDJSON object per stdout line (--json).
 //
-// Default output is built for direct human consumption — including
-// a final aggregation table (avg/p50/p99/jitter grouped by hop
-// count) so the latency-vs-hops measurement Synth asked about
-// doesn't need a follow-up jq pipeline.
-//
-// --json switches to the NDJSON wire format consumed by external
-// harnesses + coding agents:
-//
-//	{"ts":"<RFC3339Nano>","type":"<event>","data":{...}}
-//
-// `data` is the marshaled oneof payload with proto's snake_case
-// field names preserved. NDJSON consumers can `jq -c .` to filter
-// or stream-decode into the wire types via protojson.
+// Thin client of the StreamPingTree RPC, where the visor does the BFS. It prints human
+// rows with a per-hop summary, or NDJSON with --json.
 package ping
 
 import (
@@ -149,11 +134,8 @@ The TUI variant is 'cli visor ping tree' for interactive use.`,
 	Run: runPingTreeStream,
 }
 
-// runPingTreeStream connects to the local visor's gRPC server,
-// invokes StreamPingTree with the flag-derived request, and dispatches
-// each event to (a) human rows on stdout, (b) NDJSON on stdout, and
-// (c) NDJSON to --output FILE — modes (a)/(b) are mutually exclusive
-// via --json; (c) is always-on when --output is set.
+// runPingTreeStream sends each event to stdout as human rows or NDJSON (--json), and also
+// to --output when set.
 func runPingTreeStream(cmd *cobra.Command, _ []string) {
 	// The persistent --json, not a second flag of our own.
 	streamJSON = cliout.JSONMode(cmd)
@@ -167,10 +149,7 @@ func runPingTreeStream(cmd *cobra.Command, _ []string) {
 	}
 	defer client.Close() //nolint:errcheck
 
-	// CLI flag inputs are int; proto fields are int32. None of these
-	// values realistically exceed int32 max (max-level ~10, hops ~10,
-	// tries ~100, packet size in KB ~64, concurrency ~256) — nolint
-	// is the right call rather than runtime clamping.
+	// These int flags never realistically exceed int32, so nolint beats clamping.
 	req := &rpcgrpc.PingTreeRequest{
 		MaxLevel:            int32(streamMaxLevel), //nolint:gosec
 		Hops:                int32(streamHops),     //nolint:gosec
@@ -269,13 +248,10 @@ func runPingTreeStream(cmd *cobra.Command, _ []string) {
 	}
 }
 
-// ---------------------------------------------------------------------------
 // Human output
-// ---------------------------------------------------------------------------
 
-// treeStreamHumanHeader is the one-line banner printed to stderr at
-// the start of a human-mode run. Goes to stderr so it doesn't leak
-// into the summary table when stdout is redirected to a file.
+// treeStreamHumanHeader is the run banner, printed to stderr so redirected stdout stays
+// clean.
 func treeStreamHumanHeader(req *rpcgrpc.PingTreeRequest) string {
 	var parts []string
 	if req.Hops > 0 {
@@ -293,11 +269,8 @@ func treeStreamHumanHeader(req *rpcgrpc.PingTreeRequest) string {
 	return fmt.Sprintf("ping tree-stream → %s", strings.Join(parts, " "))
 }
 
-// emitHumanRow prints one event as a single line on the given writer.
-// Discovered events are intentionally skipped — they fire in bulk at
-// BFS-expansion time and would drown out the ping_result rows the
-// operator actually wants to see. They're still in the --output file
-// for offline analysis.
+// emitHumanRow prints one event per line. Discovered events are skipped as they flood the
+// output, but --output still has them.
 func emitHumanRow(w io.Writer, ev *rpcgrpc.PingTreeEvent, start time.Time) {
 	elapsed := time.Since(start).Seconds()
 	switch p := ev.Payload.(type) {
@@ -356,21 +329,16 @@ func emitHumanRow(w io.Writer, ev *rpcgrpc.PingTreeEvent, start time.Time) {
 	}
 }
 
-// hopsFromLevel converts a BFS level (1-indexed) into a hop count.
-// BFS level 1 is "direct neighbor" — one transport edge between
-// local and remote, which is 1 hop.
+// hopsFromLevel converts a 1-indexed BFS level to hops. Level 1, a direct neighbor, is
+// 1 hop.
 func hopsFromLevel(level int32) int32 {
 	return level
 }
 
-// ---------------------------------------------------------------------------
-// Aggregation (per-hops summary)
-// ---------------------------------------------------------------------------
+// Aggregation (per-hop summary)
 
-// hopAgg accumulates the per-hop-count stats the run-end summary
-// table reports. Only successful pings (not failed / not canceled /
-// not skipped) contribute to the latency-distribution averages —
-// failures only count toward attempted / failed.
+// hopAgg holds per-hop-count stats. Only successful pings enter latency averages, while
+// failures count in attempted and failed.
 type hopAgg struct {
 	attempted     int
 	succeeded     int
@@ -428,9 +396,7 @@ func (s *pingTreeStats) bucket(level int32) *hopAgg {
 	return h
 }
 
-// printSummary writes the per-hop-count aggregation table — the
-// data Synth's directive asked for. Columns are right-aligned via
-// text/tabwriter for clean alignment across viewport widths.
+// printSummary writes the per-hop-count table with tabwriter.
 func (s *pingTreeStats) printSummary(w io.Writer) {
 	if len(s.perHops) == 0 {
 		fmt.Fprintln(w, "\n(no ping results)") //nolint:errcheck
@@ -473,9 +439,7 @@ func (s *pingTreeStats) printSummary(w io.Writer) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// NDJSON wire (--json + --output)
-// ---------------------------------------------------------------------------
+// NDJSON wire (--json and --output)
 
 // emitOne writes one NDJSON line: envelope with type+ts+data.
 func emitOne(enc *json.Encoder, m protojson.MarshalOptions, ev *rpcgrpc.PingTreeEvent) error {
@@ -496,10 +460,8 @@ func emitOne(enc *json.Encoder, m protojson.MarshalOptions, ev *rpcgrpc.PingTree
 	return enc.Encode(envelope)
 }
 
-// classifyPayload returns the event-type discriminator string and
-// the proto-Message contents for the marshaler. Centralized here so
-// the wire format stays consistent — adding a new oneof variant
-// means updating exactly this function.
+// classifyPayload returns the event type and proto message. A new oneof variant only
+// needs an update here.
 func classifyPayload(ev *rpcgrpc.PingTreeEvent) (string, proto.Message) {
 	switch p := ev.Payload.(type) {
 	case *rpcgrpc.PingTreeEvent_Discovered:
@@ -521,10 +483,7 @@ func classifyPayload(ev *rpcgrpc.PingTreeEvent) (string, proto.Message) {
 	}
 }
 
-// signalContext returns a context that cancels on SIGINT/SIGTERM.
-// Mirrors the helper from other CLI commands in this directory
-// (kept inline rather than reaching into another file's private
-// helper).
+// signalContext returns a context canceled on SIGINT or SIGTERM.
 func signalContext() (context.Context, context.CancelFunc) {
 	ctx, cancel := context.WithCancel(context.Background())
 	sigCh := make(chan os.Signal, 1)

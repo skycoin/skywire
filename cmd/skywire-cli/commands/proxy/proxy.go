@@ -51,12 +51,8 @@ func init() {
 	startCmd.MarkFlagsMutuallyExclusive("internal", "external")
 	startCmd.Flags().BoolVar(&existingTpOnly, "existing-tp", false, "only use existing transports, don't create new ones")
 	startCmd.Flags().BoolVar(&forceLocalRoutes, "local-route", false, "calculate routes locally instead of using route finder")
-	// No --mux / --routes here, deliberately: the per-leg count is not settable
-	// at start on this command. It was, and the flags were removed without the
-	// MarkHidden("routes") that hid one of them — which then ran against a flag
-	// that does not exist, returning an error the nolint discarded. Legs are
-	// shaped after start with `proxy mux set` / `mux auto`; `skynet start` still
-	// takes --routes (and --mux as a hidden alias) for its own route count.
+	// No --mux or --routes on purpose. Legs are shaped after start with `proxy mux set` or `mux
+	// auto`.
 	startCmd.Flags().StringVar(&muxMode, "mux-mode", "auto", "mux weight distribution mode: auto (latency-based) or equal (round-robin)")
 	startCmd.Flags().Uint16Var(&minHops, "min-hops", 1, "minimum routing hops for this session (1=no minimum). Set on the visor before app start; rolled back is not automatic — restart visor or re-run with --min-hops=1 to revert.")
 	startCmd.Flags().IntVar(&startRangePort, "range-port", 80, "destination port the transparent range-splitter treats as plaintext HTTP (default 80; set to a bench origin's port to split it across --tunnels)")
@@ -70,11 +66,8 @@ func init() {
 	startCmd.Flags().BoolVar(&reconnect, "reconnect", true, "in-process reconnect on route-group collapse: proxy keeps re-dialing with backoff instead of dropping the SOCKS5 listener; --reconnect=false restores exit-on-failure")
 	startCmd.Flags().StringVar(&startRoutingPolicy, "routing-policy", "", "per-app routing policy: @/path/to/policy.star, @/path/to/policy.wasm, or preset:<name> (\"\" or \"none\" clears any previously-installed override)")
 	startCmd.Flags().BoolVar(&startDirect, "direct", false, "force a DIRECT-transport-only route to the exit: create the transport on demand if none exists, dial 1-hop (bypassing the route-finder + setup node), and self-heal when the transport drops. Bypasses the routing policy and the adaptive mux entirely — the point is a single, stable, policy-free direct leg. Mutually exclusive with --routing-policy, --route, --min-hops>1 and --tunnels>1 (all of which ask for the multi-hop/overlay path --direct exists to avoid); any per-app policy is cleared.")
-	// --direct is a policy-free single-direct-leg dial: it contradicts every flag
-	// that asks for the overlay / multi-hop / multi-leg path. Cobra enforces the
-	// clean pairwise contradictions; the value-dependent ones (--tunnels>1,
-	// --min-hops>1) are
-	// checked in Run since a default of 1 is compatible.
+	// --direct excludes overlay and multi-leg flags. Cobra checks the pairs, and Run checks
+	// --tunnels and --min-hops above 1.
 	startCmd.MarkFlagsMutuallyExclusive("direct", "routing-policy")
 	startCmd.MarkFlagsMutuallyExclusive("direct", "route")
 	stopCmd.Flags().BoolVar(&allClients, "all", false, "stop all skysocks clients")
@@ -102,18 +95,10 @@ func init() {
 	testCmd.Flags().IntVar(&testDelay, "delay", 0, "delay in ms between dispatching tests (0=auto: 500ms for batch>1, 0 for batch=1)")
 }
 
-// applyRoutingPolicy installs (or clears) the per-app routing policy
-// for the given client before the app starts, but only when the
-// operator actually passed --routing-policy. Mirrors the behavior of
-// `cli visor app start --routing-policy`: install happens pre-start so
-// the very first dial the proxy makes already runs through the policy.
-// Passing "" / "none" clears a previously-installed override.
+// applyRoutingPolicy sets the per-app policy before start so the first dial uses it, only if
+// --routing-policy was passed. "" or "none" clears it.
 func applyRoutingPolicy(cmd *cobra.Command, rpcClient visorapi.API, clientName string) {
-	// --direct is policy-free by definition (a 1-hop control route the policy
-	// engine must not re-home onto the overlay). Actively clear any per-app
-	// policy so a previously-installed override can't linger and fight the
-	// direct dial. This is the flag WINNING over the policy — the operator asked
-	// for a direct route explicitly.
+	// --direct wins over policy, so clear any installed policy that would fight the direct dial.
 	if startDirect {
 		internal.Catch(cmd.Flags(), rpcClient.SetAppRoutingPolicy(clientName, "none"))
 		return
@@ -124,12 +109,8 @@ func applyRoutingPolicy(cmd *cobra.Command, rpcClient visorapi.API, clientName s
 	internal.Catch(cmd.Flags(), rpcClient.SetAppRoutingPolicy(clientName, startRoutingPolicy))
 }
 
-// effectiveTunnels resolves the aggregation width for one `proxy start`.
-// --tunnels defaults to skyenv.SkysocksClientTunnels (2) so an ordinary proxy
-// session aggregates, but --direct and --route are single-route-group modes:
-// for them an UNSET --tunnels narrows itself to 1 rather than making the
-// command contradict its own default. An EXPLICIT --tunnels >1 with either flag
-// is still a real contradiction and is rejected by the caller.
+// effectiveTunnels narrows an unset --tunnels (default 2) to 1 for --direct and --route. The
+// caller rejects an explicit value above 1.
 func effectiveTunnels(tunnels int, explicit, direct bool, route string) int {
 	if !explicit && (direct || route != "") {
 		return 1
@@ -171,34 +152,12 @@ var startCmd = &cobra.Command{
 			cmdutil.Eprintf("warning: no server key given, so the stored settings are used and %s has no effect\n", strings.Join(ignored, ", "))
 		}
 
-		// Both --existing-tp and --local-route map onto persistent
-		// visor state via RPC: a previous `proxy start --local-route`
-		// leaves the router permanently in forceLocal mode until the
-		// visor restarts. The flags were never "auto-rolled-back" on
-		// the next invocation, which means a subsequent
-		// `proxy start <pk>` (no flags) silently inherits the old
-		// state and fails when the new target isn't reachable under
-		// that constraint. Always SetExistingTPOnly / SetForceLocalRoutes
-		// to exactly the current flag value so the visor mirrors what
-		// the operator just typed.
-		// Apply the routing-session options via the shared helper (clirpc),
-		// the SAME sequence + quirks the generic `cli visor app start` and
-		// `cli vpn start` use, so the surfaces can't drift. existing-tp /
-		// local-route are always applied to the current flag value (so a later
-		// `proxy start <pk>` with no flags mirrors exactly what was typed and
-		// doesn't silently inherit stale state); mux/mux-mode carry their
-		// sentinel/skip semantics inside the helper; --min-hops only fires when
-		// explicitly set (0 is rejected there).
-		// Resolve the aggregation width first: the default 2 narrows itself to 1
-		// for the single-route-group flags (see effectiveTunnels), so the two
-		// checks below still only fire on a real, explicit contradiction.
+		// Always set existing-tp and local-route to the flag values, since they persist in the visor
+		// and a later start would inherit them. Resolve tunnels first.
 		startTunnels = effectiveTunnels(startTunnels, cmd.Flags().Changed("tunnels"), startDirect, startRoute)
 
-		// --direct is a single, stable, policy-free direct leg. Reject the
-		// value-dependent contradictions cobra can't (defaults of 1 are fine; only
-		// a request for MORE than one hop/leg/tunnel contradicts direct), then
-		// normalize the session to a single route so the visor-global adaptive mux
-		// can't grow a warm-standby set over the 1-hop control route.
+		// Cobra cannot reject --direct with more than one hop, leg or tunnel, so do it here. Then
+		// pin one route so the adaptive mux cannot grow standbys.
 		if startDirect {
 			if cmd.Flags().Changed("min-hops") && minHops > 1 {
 				internal.PrintFatalError(cmd.Flags(), fmt.Errorf("--direct is a 1-hop route; it cannot be combined with --min-hops %d", minHops))
@@ -209,10 +168,7 @@ var startCmd = &cobra.Command{
 			minHops = 1
 		}
 
-		// --route pins the legs of ONE route group (reconcileLegs with rgPort 0,
-		// which requires exactly one group). With --tunnels N>1 the app comes up
-		// with N groups and the reconcile fails deep in startup with an ambiguity
-		// error; say so up front, and name the two-step that does work.
+		// --route pins the legs of one route group, so reject --tunnels >1 up front.
 		if startRoute != "" && startTunnels > 1 {
 			internal.PrintFatalError(cmd.Flags(), fmt.Errorf(
 				"--route pins one route group's legs; it cannot be combined with --tunnels %d. "+
@@ -233,9 +189,7 @@ var startCmd = &cobra.Command{
 			LocalRoute: &forceLocalRoutes,
 			MuxMode:    &muxMode,
 		}
-		// For --direct pin the session to a single route (mux=1) so the adaptive
-		// engine does not fight it; the actual direct dial is driven per-connection
-		// by the app's --direct arg (EnsureDirectTransport) below.
+		// For --direct pin mux=1 so the adaptive engine does not fight it.
 		if cmd.Flags().Changed("min-hops") || startDirect {
 			routeOpts.MinHops = &minHops
 		}
@@ -243,11 +197,8 @@ var startCmd = &cobra.Command{
 			internal.PrintFatalError(cmd.Flags(), err)
 		}
 
-		// In --verbose mode the SignalContext-driven cleanup path needs
-		// to print after the streamer has flushed its last entries, so
-		// the cmdutil.Exit(1) is gated on a non-verbose run. Verbose mode
-		// instead returns from the Run func — letting the deferred
-		// rpcClient.Close + grpc.Close run cleanly.
+		// In --verbose mode Run returns instead of calling cmdutil.Exit(1), so the streamer flushes
+		// and the deferred closes run.
 		tCtx, tCtxCancel, started := clirpc.StartingContext(startingTimeout)
 		ctx, cancel := cmdutil.SignalContext(tCtx, logging.Discard())
 		killed := make(chan struct{})
@@ -264,9 +215,7 @@ var startCmd = &cobra.Command{
 			cmdutil.Exit(1)
 		}()
 
-		// --verbose: open a gRPC log stream BEFORE StartAppWithMode so
-		// startup entries (route setup, transport probe, app spawn) are
-		// captured. Stream tears down when ctx cancels (SIGINT).
+		// Open the log stream before StartAppWithMode to capture startup entries.
 		var verboseStream *clirpc.VerboseStream
 		if startVerbose {
 			if clientName == "" {
@@ -280,9 +229,7 @@ var startCmd = &cobra.Command{
 				internal.PrintFatalError(cmd.Flags(), err)
 			}
 			verboseStream = vs
-			// Block until the server confirms the subscription is live.
-			// Otherwise StartAppWithMode below races with the handshake
-			// and we lose the first ~50ms of setup logs.
+			// Wait for the subscription, or StartAppWithMode races it and early logs are lost.
 			if err := vs.WaitSubscribed(ctx, 2*time.Second); err != nil && ctx.Err() != nil {
 				vs.Close()
 				cmdutil.Exit(1)
@@ -297,19 +244,10 @@ var startCmd = &cobra.Command{
 
 			arguments["--addr"] = addr
 
-			// --tunnels N: the skysocks-client app opens N independent tunnels
-			// (route group + noise + yamux each) and stripes browser connections
-			// across them; the visor steers each extra tunnel onto the best-ranked
-			// route whose first-hop transport no earlier tunnel holds, so their
-			// bandwidth sums (the aggregation path, docs/mux_aggregation_rfc.md).
-			// ALWAYS passed, including the default and --tunnels 1: the app's own
-			// default is 2 as well, so omitting the arg would silently upgrade an
-			// explicit `--tunnels 1` (the AppDirect shortcut) back to two tunnels.
+			// Always pass --tunnels, since the app's default is 2 and omitting it would undo an explicit
+			// 1 (docs/mux_aggregation_rfc.md).
 			arguments["--tunnels"] = fmt.Sprintf("%d", startTunnels)
-			// --standby-pool N: the ceiling on tunnels held, active ones
-			// included. Always passed for the same reason --tunnels is — the
-			// app's own default matches this one, so omitting the arg would
-			// silently restore the default over an explicit `--standby-pool 0`.
+			// Always pass --standby-pool, or the app's default would replace an explicit 0.
 			arguments["--standby-pool"] = fmt.Sprintf("%d", startStandbyPool)
 			if startRangePort > 0 && startRangePort != 80 {
 				arguments["--range-port"] = fmt.Sprintf("%d", startRangePort)
@@ -325,28 +263,16 @@ var startCmd = &cobra.Command{
 				arguments["--http"] = httpAddr
 			}
 
-			// --reconnect is a flag-style (valueless) arg on the
-			// skysocks-client binary; passing it as a bool in the
-			// custom-setting map adds (true) or removes (false) the
-			// bare "--reconnect" token from the app's Args. With it
-			// set, the proxy proc retries in-process on stream
-			// failure instead of exiting, so a flaky route doesn't
-			// drop the SOCKS5 listener.
+			// The valueless --reconnect arg makes the app retry in process and keep the SOCKS5 listener.
 			arguments["--reconnect"] = reconnect
 
-			// --direct: force the skysocks-client to dial the exit over a DIRECT
-			// transport only (1-hop, route-finder + setup-node bypassed, transport
-			// created on demand, self-healing on drop — the app-level --direct
-			// flag, wired to router.EnsureDirectTransport). Like --reconnect it is a
-			// valueless flag-style arg: passing true adds the bare "--direct" token.
+			// --direct dials the exit over a direct transport only, via EnsureDirectTransport. It is a
+			// valueless arg, like --reconnect.
 			if startDirect {
 				arguments["--direct"] = true
 			}
 
-			// --route: the pinned legs are reconciled onto the app's route group,
-			// so the app must form one. With a direct transport to the exit the
-			// default dial takes the AppDirect shortcut (no route group at all) and
-			// the reconcile has nothing to act on; --routed skips that shortcut.
+			// --route needs a route group, so --routed skips the AppDirect shortcut that builds none.
 			if startRoute != "" {
 				arguments["--routed"] = true
 			}
@@ -400,24 +326,12 @@ var startCmd = &cobra.Command{
 		startProcess := true
 		appReachedRunning := false
 		for startProcess {
-			// Sleep with ctx awareness — without this, a ctrl+c during
-			// app startup (skysocks-client's dial-retry loop, route
-			// setup, etc.) was ignored by the polling loop in
-			// --verbose mode. The SignalContext goroutine above honors
-			// SIGINT by canceling ctx, but in --verbose mode it just
-			// `return`s; the cleanup is supposed to happen here. If
-			// this loop never observes ctx.Done() it spins forever
-			// until the visor-side app concludes one way or another,
-			// stranding the operator with an unresponsive terminal.
+			// Watch ctx while sleeping, or ctrl+c in --verbose mode leaves the loop spinning.
 			select {
 			case <-time.After(time.Second * 1):
 			case <-ctx.Done():
 				startProcess = false
-				// Fall through to one last status snapshot before
-				// exiting the loop so the post-loop --verbose teardown
-				// path (StopApp etc.) has a sane appReachedRunning
-				// reading instead of racing on a half-initialized
-				// state.
+				// Fall through to one last status check so the --verbose teardown sees appReachedRunning.
 			}
 			if !startVerbose {
 				internal.PrintOutput(cmd.Flags(), nil, ".")
@@ -430,25 +344,10 @@ var startCmd = &cobra.Command{
 			}
 
 			for _, state := range states {
-				// clientName, not a package-level "skysocks-client": this
-				// loop reports on the app that was just started. It used to
-				// match a `stateName` var that was declared as the default
-				// name and never assigned from -n, so `proxy start -n <name>`
-				// watched — and printed the errors of — the DEFAULT client
-				// instead, attributing another app's failed dial to the one
-				// the operator had just launched.
+				// Match clientName, or `proxy start -n <name>` would watch the default client.
 				if state.Name == clientName {
-					// Bare Status flips to Running as soon as the OS
-					// process is alive — well before the app has
-					// dialed its remote. Skysocks-client (and friends)
-					// set DetailedStatus = "Starting" while inside
-					// their dial-retry loop, then flip to "Running"
-					// once the conn is established. To make
-					// `proxy start --verbose`'s "app running" banner
-					// honest, treat "Starting" as not-yet-ready and
-					// keep polling. Apps that never emit a detailed
-					// status leave it empty, so we still graduate on
-					// bare Status for those.
+					// Status is Running once the process lives, so treat a "Starting" DetailedStatus as not yet
+					// ready. Apps with no detailed status graduate on Status.
 					if proxyDialed(state) {
 						startProcess = false
 						appReachedRunning = true
@@ -496,25 +395,14 @@ var startCmd = &cobra.Command{
 			cmdutil.Exit(1)
 		}
 
-		// --route: pin the session to EXACTLY the supplied route(s). The app
-		// dialed an auto primary route to come up (above); now reconcile its mux
-		// legs to be exactly the caller's — add each pinned leg, then prune the
-		// auto route and any extras. Full manual override of intermediate
-		// selection (the route finder is bypassed for the working set), sharing
-		// the engine behind `proxy mux set --prune`.
+		// --route reconciles the app's legs to exactly the given routes, pruning the auto route.
 		if appReachedRunning && startRoute != "" {
 			targets, rErr := readRoutePairs(startRoute)
 			if rErr != nil {
 				internal.PrintFatalError(cmd.Flags(), fmt.Errorf("--route: %w", rErr))
 			}
-			// The route group is up once the app reached Running, but the pin
-			// still has to be INSTALLED on it — a leg install is a route setup
-			// through the setup node, and on a cold start that is the slowest
-			// thing this command does. pinRoutes bounds the whole install,
-			// says it is waiting, and fails when the pinned leg is not on the
-			// group afterwards: a pin the operator gave is not advisory, and a
-			// session quietly running on the auto route instead is the failure
-			// this used to print as success.
+			// pinRoutes waits for the slow leg setup within a bound and fails if the pinned leg is not
+			// on the group, since a pin is not advisory.
 			res, pErr := pinRoutes(rpcClient, clientName, targets, routePinBudget, cmdutil.Stderr())
 			if pErr != nil {
 				internal.PrintFatalError(cmd.Flags(), fmt.Errorf("--route: %w", pErr))
@@ -525,14 +413,8 @@ var startCmd = &cobra.Command{
 			}
 		}
 
-		// SIGINT during the startup polling loop (above) exits the
-		// loop with appReachedRunning=false. In --verbose mode the
-		// SignalContext goroutine intentionally doesn't call KillApp
-		// (it leaves cleanup to the main goroutine so deferred
-		// rpcClient.Close + verboseStream.Close run cleanly). Without
-		// this explicit Stop, the visor-side app keeps running while
-		// the CLI exits — operator pressed ctrl+c expecting to STOP
-		// the proxy, not just detach from it.
+		// ctrl+c in --verbose mode leaves cleanup to this goroutine, so stop the app explicitly
+		// here.
 		if startVerbose && !appReachedRunning && ctx.Err() != nil {
 			cmdutil.Eprintln("canceled during startup; stopping app...")
 			if err := rpcClient.StopApp(clientName); err != nil {
@@ -546,12 +428,7 @@ var startCmd = &cobra.Command{
 			cmdutil.Exit(1)
 		}
 
-		// --verbose: stay in the foreground, streaming logs until
-		// either the user hits ctrl+c or the visor-side app exits.
-		// Without the app-status watcher the CLI parks forever on
-		// ctx.Done() even after the proc on the visor died — and
-		// the operator has to ctrl+c just to get their terminal
-		// back, with no idea why nothing is flowing.
+		// --verbose streams logs until ctrl+c or the app exits, so watch the app status too.
 		if startVerbose {
 			cmdutil.Eprintln("--- app running; streaming logs (ctrl+c to stop) ---")
 			if ended := clirpc.AppEnded(ctx, rpcClient, clientName, 2*time.Second); ended != nil {
@@ -598,15 +475,12 @@ var stopCmd = &cobra.Command{
 	},
 }
 
-// stopRouteGroupWait bounds how long `proxy stop` waits for the visor to
-// report zero route groups for the stopped app. The visor closes them
-// synchronously on stop; this only covers the close handshake with the peer.
+// stopRouteGroupWait bounds how long `proxy stop` waits for zero route groups, covering the
+// close handshake with the peer.
 const stopRouteGroupWait = 5 * time.Second
 
-// awaitNoRouteGroups polls the visor until it reports no route group for app,
-// and returns how many are still registered when the budget runs out (0 on a
-// clean stop). A group outliving its app is what made the next
-// `proxy start --route <pins>` abort with "app=… has N active route groups".
+// awaitNoRouteGroups waits for app's route groups to go and returns how many remain. A
+// leftover one makes the next `proxy start --route` abort.
 func awaitNoRouteGroups(rpcClient visorapi.API, app string) int {
 	deadline := time.Now().Add(stopRouteGroupWait)
 	left := 0
@@ -647,9 +521,7 @@ var statusCmd = &cobra.Command{
 			AppPort   routing.Port        `json:"app_port"`
 			Route     []muxRouteGroupInfo `json:"route,omitempty"`
 			Direct    []directStreamInfo  `json:"direct,omitempty"`
-			// PinnedExit is reported only when the app is running on an exit
-			// other than the one the config pinned at boot, so the operator
-			// can see that something re-pointed it.
+			// PinnedExit is set only when the running exit differs from the one the config pinned.
 			PinnedExit string `json:"pinned_exit,omitempty"`
 		}
 		var jsonAppStatus []appState
@@ -678,11 +550,7 @@ var statusCmd = &cobra.Command{
 					tmpSrv = state.Args[idx+1]
 				}
 				if arg == "--addr" {
-					// --addr may be a bare port (":1080") or a full
-					// host:port ("127.0.0.1:1095"). Only prepend the
-					// loopback host for the bare-port short form —
-					// otherwise the display doubled up as
-					// "127.0.0.1127.0.0.1:1095".
+					// Prepend the loopback host only to a bare ":port" --addr, not to host:port.
 					if strings.HasPrefix(state.Args[idx+1], ":") {
 						tmpAddr = "127.0.0.1" + state.Args[idx+1]
 					} else {
@@ -690,27 +558,17 @@ var statusCmd = &cobra.Command{
 					}
 				}
 			}
-			// For a running client, surface the active route group(s) so
-			// the operator can tell which client owns which route (the
-			// server PK + first-hop transport per leg) without a separate
-			// `proxy mux info` call — and can spot a fragile single-leg
-			// route at a glance.
+			// Show a running client's route groups, so one can tell whose route is whose.
 			var route []muxRouteGroupInfo
 			var direct []directStreamInfo
 			if status == "running" {
 				route = fetchProxyRoute(rpcClient, state.Name)
-				// A shortcut-eligible dial (min_hops <= 1, one tunnel)
-				// builds NO route group — so a perfectly healthy
-				// proxy reported "(no active route group)" and nothing
-				// else. Ask the direct path what it is carrying.
+				// A shortcut dial builds no route group, so ask the direct path what it carries.
 				if len(route) == 0 {
 					direct = fetchProxyDirect(rpcClient, state.Name)
 				}
 			}
-			// The visor reports the exit the CONFIG pinned at boot.
-			// Showing it only when it differs from the active --srv
-			// answers "why is my proxy on some other exit?" at a
-			// glance, and stays silent in the ordinary case.
+			// Show the config's pinned exit only when it differs from the active --srv.
 			pinned := ""
 			srvDisplay := tmpSrv
 			if state.PinnedExit != "" && state.PinnedExit != tmpSrv {
@@ -741,10 +599,8 @@ var statusCmd = &cobra.Command{
 	},
 }
 
-// fetchProxyRoute returns this visor's view of the active route group(s) for a
-// proxy app (same data as `proxy mux info`), decoded via the local mirror
-// struct so the JSON contract stays the boundary. Returns nil on any error — a
-// running proxy that hasn't finished dialing simply has no route yet.
+// fetchProxyRoute returns the app's route groups as in `proxy mux info`. It returns nil on
+// error, as a proxy still dialing has none.
 func fetchProxyRoute(rpcClient visorapi.API, appName string) []muxRouteGroupInfo {
 	infos, err := rpcClient.RouteGroupMuxInfo(appName)
 	if err != nil {
@@ -773,10 +629,8 @@ type directStreamInfo struct {
 	UptimeMS  int64  `json:"uptime_ms"`
 }
 
-// fetchProxyDirect returns the live DIRECT (0-hop) streams the app holds.
-// Consulted when there is no route group: a dial that took the AppDirectMux
-// shortcut has a real path — a vstream over a named transport to the server —
-// and reporting nothing about it reads as a broken proxy when it is working.
+// fetchProxyDirect returns the app's live 0-hop streams, used when there is no route group,
+// as after an AppDirectMux dial.
 func fetchProxyDirect(rpcClient visorapi.API, appName string) []directStreamInfo {
 	infos, err := rpcClient.AppDirectStreams(appName)
 	if err != nil || len(infos) == 0 {
@@ -797,13 +651,8 @@ func fetchProxyDirect(rpcClient visorapi.API, appName string) []directStreamInfo
 	return out
 }
 
-// renderProxyRoute formats the active route group(s) for `proxy status`: the
-// far end (the exit for a dialing client) + each leg's first-hop transport
-// (type, remote, latency). A single-leg route is flagged since it has no
-// failover — a first-hop flap drops the whole session (the common cause of
-// intermittent proxy drops).
-// With no route group it falls through to the DIRECT path instead of
-// reporting nothing, which is what a shortcut-eligible dial produces.
+// renderProxyRoute formats route groups for `proxy status`, flagging single-leg ones with no
+// failover. With no group it shows the direct path.
 func renderProxyRoute(rgs []muxRouteGroupInfo, direct []directStreamInfo) string {
 	if len(rgs) == 0 {
 		return renderProxyDirect(direct)
@@ -1288,10 +1137,7 @@ func extractGeoInfo(response string) (ip, country, city string) {
 		return response, "", ""
 	}
 
-	// Try to extract from JSON - support various formats
-	// ip.skycoin.com format: {"ip_address":"...", "country_code":"...", "city_name":"..."}
-	// httpbin format: {"origin":"..."}
-	// ipinfo.io format: {"ip":"...", "country":"...", "city":"..."}
+	// Accept the JSON formats of ip.skycoin.com, httpbin and ipinfo.io.
 	type geoResponse struct {
 		// ip.skycoin.com format
 		IPAddress   string `json:"ip_address"`
@@ -1337,11 +1183,8 @@ func extractGeoInfo(response string) (ip, country, city string) {
 	return ip, country, city
 }
 
-// renderProxyDirect formats the DIRECT (0-hop) streams a proxy holds when it
-// has no route group. "(no active route group)" was the whole answer before,
-// which reads as a broken proxy on a session that is working: the dial simply
-// took the AppDirectMux shortcut, which builds no route group by design. Name
-// the peer and the transport actually carrying it.
+// renderProxyDirect shows the peer and transport of a proxy's 0-hop streams, so a working
+// shortcut session does not look broken.
 func renderProxyDirect(direct []directStreamInfo) string {
 	if len(direct) == 0 {
 		return "Route: (no active route group)"
@@ -1357,10 +1200,8 @@ func renderProxyDirect(direct []directStreamInfo) string {
 	return sb.String()
 }
 
-// proxyStatusListed reports whether an app is a proxy client for `proxy
-// status`: the skysocks-client entry itself, or a client added under another
-// name whose args run the skysocks-client binary. A browser visor's entry has
-// no binary token in its args.
+// proxyStatusListed reports whether an app is a proxy client, by name or by args running the
+// skysocks-client binary. A browser visor's args have no binary token.
 func proxyStatusListed(name string, args []string) bool {
 	return name == binaryName || slices.Contains(args, binaryName)
 }

@@ -1,22 +1,7 @@
 //go:build client_e2e
 
-// Package nativee2e — internal/nativee2e/env_test.go: a NATIVE (no-Docker)
-// client-side e2e harness that runs a small skywire deployment + two visors as
-// host processes on 127.0.0.1, so client behavior (visor, hypervisor,
-// skysocks-client, vpn-client) can be tested on macOS and Windows — where the
-// Docker-based internal/integration suite can't run.
-//
-// It is gated behind the `client_e2e` build tag (like the Docker suite's
-// `!no_ci`) so it never runs in the normal unit lanes. TestMain builds the
-// skywire binary + the app binaries, writes the embedded testdata configs into a
-// temp workdir, starts `skywire svc run` (dmsg-disc/server, tpd, ar, rf, sn, tps
-// — all in-memory stores, no redis) and two visors, waits for both to connect to
-// dmsg, then runs the tests and tears everything down.
-//
-// Nothing here needs Docker or redis: the dmsg-discovery uses its in-memory mock
-// store (test_mode + no redis URL) and the visors are private (is_public=false)
-// so they boot with no STUN/public-IP. See docs in the config files under
-// testdata/.
+// Package nativee2e runs a deployment and two visors as host processes, to test clients
+// where Docker e2e cannot run. It needs the client_e2e build tag.
 package nativee2e
 
 import (
@@ -46,9 +31,8 @@ const (
 	dmsgDiscURL = "http://127.0.0.1:9090"
 	socksAddr   = "127.0.0.1:1080" // skysocks-client SOCKS5 listener (default)
 	stcpAddrB   = "127.0.0.1:7778" // visor-B skywire-tcp listening_address
-	// egressTarget is an in-network HTTP service reachable from the SERVER visor's
-	// egress (localhost) — the transport-discovery health endpoint. A proxied GET
-	// that returns this proves traffic crossed the skywire route and egressed at B.
+	// egressTarget is an HTTP service on the server visor's localhost, so a proxied GET that
+	// reaches it proves traffic left from B.
 	egressTarget = "http://127.0.0.1:9094/health"
 )
 
@@ -88,10 +72,8 @@ func setup() error {
 		return fmt.Errorf("write configs: %w", err)
 	}
 
-	// 2. Provide the skywire binary + the app binaries the visor launcher spawns.
-	// SKYWIRE_NATIVEE2E_BIN, when set, is a dir of already-built binaries — used
-	// as-is (fast local iteration / a prior CI build step). Otherwise build them
-	// into <workdir>/bin.
+	// SKYWIRE_NATIVEE2E_BIN, when set, is a dir of prebuilt binaries used as they are.
+	// Otherwise build them into <workdir>/bin.
 	binDir := filepath.Join(env.work, "bin")
 	if pre := os.Getenv("SKYWIRE_NATIVEE2E_BIN"); pre != "" {
 		binDir = pre
@@ -115,13 +97,8 @@ func setup() error {
 	}
 	env.bin = filepath.Join(binDir, exe("skywire"))
 
-	// 3. Start the deployment, then the two visors — STAGGERED, one fully up
-	// before the next. Starting both at once makes them race for the cold
-	// single dmsg server; the loser (usually visorB) times out a boot module
-	// and the whole visor aborts ("failed to start visor"), which then takes
-	// down every test that needs it. Bringing visorA fully up first warms the
-	// server so visorB connects cleanly, and launchVisor retries a visor whose
-	// boot aborts.
+	// Start the visors one at a time, because started together they race for the cold dmsg
+	// server and one fails to boot.
 	if err := startProc("svc", env.bin, "svc", "run", "--config", "services.json"); err != nil {
 		return err
 	}
@@ -142,10 +119,8 @@ func setup() error {
 	return nil
 }
 
-// dumpLogCausePatterns are the log substrings that identify a process's real
-// failure — a fatal visor-module init OR a deployment listener/serve failure
-// (the dmsg-server data-plane binding :8080, QUIC/WS/health listeners, panics,
-// port clashes). These otherwise get pushed off the tail by retry churn.
+// dumpLogCausePatterns are substrings that mark a process's real failure, which retry
+// churn would otherwise push off the log tail.
 var dumpLogCausePatterns = []string{
 	"Module init failed", "initializing module", "failed to start",
 	"a fatal error occurred", "data-plane server stopped", "http health server stopped",
@@ -156,13 +131,8 @@ var dumpLogCausePatterns = []string{
 	"allocating TUN", "SetupTUN", "failed to connect to the server", "New-NetNat", "route setup",
 }
 
-// dumpLog prints, for post-mortem on failure: (1) the lines matching a known
-// failure pattern (root cause), (2) the log HEAD (startup — where a service binds
-// its listeners, e.g. the dmsg-server on :8080), and (3) the log tail.
-// dumpLogChunk bounds how much of a log we ever pull into memory from each end.
-// A failing app (e.g. a vpn-client stuck on "Starting......") can emit a log
-// that grows to many GB; os.ReadFile of that OOMs the whole test binary and
-// masks the real failure. 256 KiB from each end is plenty for head/tail/causes.
+// dumpLogChunk bounds the bytes read from each end of a log, because a stuck app's log
+// can grow to many GB and OOM the test binary.
 const dumpLogChunk = 256 << 10
 
 func dumpLog(name string) {
@@ -259,9 +229,8 @@ func teardown() {
 
 // --- process + build helpers -------------------------------------------------
 
-// startProc launches a skywire subprocess with cwd=workdir (so the relative
-// paths in the configs resolve) and SKYDEPLOY pointing at the native deployment.
-// stdout/stderr go to <name>.log in the workdir for post-mortem.
+// startProc launches a skywire subprocess in workdir with SKYDEPLOY set, so relative
+// config paths resolve. Output goes to <name>.log.
 func startProc(name, bin string, args ...string) error {
 	logf, err := os.Create(filepath.Join(env.work, name+".log"))
 	if err != nil {
@@ -283,9 +252,8 @@ func startProc(name, bin string, args ...string) error {
 	return nil
 }
 
-// killProc terminates (and reaps) the process last started under name — used to
-// clear a visor whose boot aborted or hung before relaunching it, so the new
-// process can rebind the RPC port cleanly. No-op if it already exited.
+// killProc kills and reaps the process last started under name, so a relaunch can rebind
+// the RPC port. It is a no-op if the process exited.
 func killProc(name string) {
 	cmd := env.procByName[name]
 	if cmd == nil || cmd.Process == nil {
@@ -295,11 +263,8 @@ func killProc(name string) {
 	_, _ = cmd.Process.Wait()
 }
 
-// launchVisor starts a visor and waits until it is FULLY ready (RPC + dmsg
-// session + launcher initialized), retrying the whole launch if the boot
-// aborts. On a cold single-server deployment the second visor can lose the
-// dmsg-session race, time out a boot module, and exit ("failed to start
-// visor"); a relaunch after the deployment has warmed usually succeeds.
+// launchVisor starts a visor and waits until it is fully ready, relaunching if the boot
+// aborts, as a cold dmsg server can cause.
 func launchVisor(name, configFile, rpc string) error {
 	const attempts = 3
 	var lastErr error
@@ -323,12 +288,8 @@ func launchVisor(name, configFile, rpc string) error {
 	return fmt.Errorf("%s never became ready after %d attempts: %w", name, attempts, lastErr)
 }
 
-// rewriteBinPath points both visor configs' launcher.bin_path at an absolute
-// prebuilt-binary dir (default configs use the relative "./bin"). The path is
-// forward-slashed: a Windows absolute path (e.g. `D:\a\skywire\skywire/_nbin`)
-// contains backslashes that are invalid JSON string escapes (`\a`, `\s`) and
-// would make the visor fail to parse its config; Go on Windows accepts
-// forward-slash paths, so this is safe on every OS.
+// rewriteBinPath sets launcher.bin_path in both visor configs. The path uses forward
+// slashes, because Windows backslashes are invalid JSON escapes.
 func rewriteBinPath(binDir string) error {
 	binDir = filepath.ToSlash(binDir)
 	for _, name := range []string{"visorA.json", "visorB.json"} {
@@ -381,12 +342,8 @@ func waitDmsgDisc(timeout time.Duration) error {
 	return fmt.Errorf("dmsg-discovery not reachable on %s", dmsgDiscURL)
 }
 
-// waitVisor polls the visor RPC for its PK, then for at least one dmsg session,
-// then for the app launcher to be initialized. The launcher check matters: a
-// visor that aborts boot on a launcher.proc_manager module timeout (the
-// cold-start dmsg race) answers `pk` for a moment but never finishes the
-// launcher — so requiring `app ls` to succeed keeps us from treating a
-// soon-to-exit visor as ready and running the whole suite against a dead visor.
+// waitVisor waits for the PK, a dmsg session and the app launcher. A visor that aborts
+// boot can answer `pk` briefly, so the launcher check is required.
 func waitVisor(rpc string, timeout time.Duration) error {
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
@@ -395,9 +352,8 @@ func waitVisor(rpc string, timeout time.Duration) error {
 			// RPC up; now wait for a dmsg session.
 			s, _ := cli("dmsg", "--rpc", rpc, "sessions")
 			if strings.Contains(s, "Connected sessions:") && !strings.Contains(s, "Connected sessions: 0") {
-				// Finally require the launcher: `app ls` only succeeds once the
-				// proc_manager module has initialized (so this visor won't
-				// abort on that module's timeout).
+				// `app ls` only succeeds once proc_manager has initialized, so the visor will not abort
+				// on that module's timeout.
 				if _, lerr := cli("visor", "--rpc", rpc, "app", "ls"); lerr == nil {
 					return nil
 				}
@@ -472,9 +428,8 @@ func has66Hex(s string) bool {
 	return false
 }
 
-// dumpMatching prints up to max lines of a process log that contain needle,
-// scanning the whole file. dumpLog shows only the two ends, and a failing app
-// often logs its reason in the middle.
+// dumpMatching prints up to max log lines containing needle from the whole file, because
+// dumpLog shows only the two ends.
 func dumpMatching(name, needle string, max int) {
 	f, err := os.Open(filepath.Join(env.work, name+".log"))
 	if err != nil {

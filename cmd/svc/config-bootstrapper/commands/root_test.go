@@ -1,10 +1,5 @@
-// Package commands cmd/svc/config-bootstrapper/commands/root_test.go unit
-// tests for the testable surface of the config-bootstrapper root command — the
-// JSON example helpers, readConfig (missing / valid / malformed file), the
-// command metadata and registered flags, and Execute's --help path. The
-// RootCmd.Run closure boots svcmode listeners and ends in logger.Fatal on
-// error, so its setup is exercised in a subprocess that fails fast at
-// ResolveMode with an invalid --mode.
+// Package commands tests the config-bootstrapper root command. The Run closure is run
+// in a subprocess that fails fast at ResolveMode with an invalid --mode.
 package commands
 
 import (
@@ -95,11 +90,8 @@ func TestExecute_Help(t *testing.T) {
 
 // ---- RootCmd.Run via subprocess --------------------------------------------
 
-// TestRun_Subprocess executes the Run closure in a child process with an
-// invalid --mode so svcmode.ResolveMode fails and the closure calls
-// logger.Fatal, exiting non-zero. This drives the closure's setup (buildinfo,
-// logger, pprof, readConfig, keyfile skip, pubkey, api.New, SignalContext)
-// without binding listeners.
+// TestRun_Subprocess runs the Run closure in a child process with an invalid --mode, so
+// logger.Fatal exits non-zero and the setup is covered without binding listeners.
 func TestRun_Subprocess(t *testing.T) {
 	if os.Getenv("CB_RUN_SUBPROCESS") == "1" {
 		RootCmd.SetArgs([]string{"--mode", "not-a-real-mode"})

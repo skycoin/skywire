@@ -1,40 +1,7 @@
 // Package clihv cmd/skywire-cli/commands/hv/bidi.go c4-vis-cli
-// WebDriver BiDi support for the `hv` browser rigs, so `hv eval` and `hv probe`
-// drive Waterfox/Firefox as well as Chromium/Brave.
 //
-// Waterfox 6.6 (Firefox ESR 128+) dropped the CDP Remote Agent, so
-// --remote-debugging-port there speaks BiDi and nothing else. Until now the only
-// way to drive it was a clone out of tree — exactly the failure mode `hv shell`
-// warns about, and it matters precisely when it is needed: a Brave tab wedged
-// badly enough that CDP never answered `1+1` left the second browser as the only
-// way to take a measurement.
-//
-// Which protocol a port speaks is not a guess. GET /json/version answers on
-// Chromium and 404s on Firefox, where /session answers 400 instead, so the
-// detection below probes once and says which it picked.
-//
-// # The single-session rule
-//
-// Firefox permits ONE active BiDi session and does not release it when the
-// owning socket drops. That makes the naive one-shot — dial, evaluate, exit —
-// a trap: interrupt it once and the session is stranded until the browser
-// restarts, which on a browser holding hours of state is an expensive mistake
-// to make from a CLI. Two paths are offered instead, and both are honest about
-// the cost:
-//
-//   - `hv drive` holds one long-lived session and tab and exposes them over a
-//     local control port; `hv eval --driver` and `hv probe --driver` then spend
-//     no session at all. This is the right answer when a browser is going to be
-//     driven more than once, which is every real session.
-//   - Without --driver, the one-shot path releases the session on every exit
-//     path — a deferred End, plus a signal handler for SIGINT/SIGTERM — and
-//     waits out a lagging prior teardown rather than failing on the first
-//     "Maximum number of active sessions".
-//
-// The driver, its recovery layer and the control port are github.com/0magnet/
-// wfdrive/bidi, imported rather than copied. It adds no transitive dependency:
-// its only requirement is github.com/coder/websocket, the same client the CDP
-// commands here already use.
+// WebDriver BiDi support so `hv eval` and `hv probe` drive Waterfox and Firefox. Firefox
+// allows one session and keeps it after a dropped socket, so prefer `hv drive` (--driver).
 package clihv
 
 import (
@@ -64,9 +31,8 @@ const (
 	protoAuto = "auto"
 )
 
-// detectProto asks the debug port which protocol it speaks. Chromium answers
-// /json/version; Firefox 404s it and answers /session with 400 (a GET where it
-// wants a websocket upgrade). Anything that answers neither is not a debug port.
+// detectProto asks which protocol the debug port speaks. Chromium answers /json/version, and
+// Firefox 404s it and answers /session with 400.
 func detectProto(port string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -96,10 +62,8 @@ func detectProto(port string) (string, error) {
 	return protoBiDi, nil
 }
 
-// resolveProto turns the --browser flag into a protocol, detecting when asked
-// to and reporting what it chose. Saying which one it picked is the point: an
-// automatic choice that goes unannounced is indistinguishable from a wrong one
-// when the command then fails.
+// resolveProto turns --browser into a protocol, detecting if asked, and reports the choice
+// so a wrong one is visible.
 func resolveProto(flag, port string) (string, error) {
 	switch flag {
 	case protoCDP, protoBiDi:
@@ -129,16 +93,11 @@ const (
 	tabFresh = true
 )
 
-// withBiDi runs fn against a one-shot BiDi session, releasing the session on
-// every exit path. Skipping the release is not a leak that clears itself: the
-// next client waits for a browser restart. A tab this opened is closed again;
-// one it attached to is left exactly as it was found.
+// withBiDi runs fn in a one-shot session and releases it on every exit, or the next client
+// needs a browser restart. It closes only a tab it opened.
 func withBiDi(port string, fresh bool, timeout time.Duration, fn func(*bidi.Driver) error) error {
-	// The driver's own clock has to outlast the caller's: establishing the
-	// session can spend half a minute waiting out a prior teardown, and a
-	// deadline that expires inside that wait reports a timeout where the real
-	// answer — the session is held, here is what to do about it — was about to
-	// arrive.
+	// The driver's deadline must outlast the wait for a prior teardown, or the "session held"
+	// error is reported as a timeout.
 	ctx, cancel := context.WithTimeout(context.Background(), timeout+sessionWait+10*time.Second)
 	defer cancel()
 	connect := bidi.Attach
@@ -180,14 +139,12 @@ func withBiDi(port string, fresh bool, timeout time.Duration, fn func(*bidi.Driv
 	return fn(d)
 }
 
-// bidiTab is the --tab selector: a substring of the URL of the already-open tab
-// to attach to. Empty takes the first, which is right often enough to be the
-// default and wrong often enough that the chosen URL is always printed.
+// bidiTab is --tab, a URL substring of the open tab to attach to. Empty takes the first, so
+// the chosen URL is always printed.
 var bidiTab string
 
-// attachTab points the driver at a tab that is already open and says which one,
-// because "the first tab" is the default selector and a browser with several
-// open would otherwise answer about the wrong one without either side noticing.
+// attachTab points the driver at an open tab and says which, since the default first tab may
+// be the wrong one.
 func attachTab(d *bidi.Driver, want string) error {
 	tabURL, err := d.AttachTab(want)
 	if err != nil {
@@ -278,11 +235,8 @@ Needs a browser started with --remote-debugging-port=9223 --remote-allow-origins
 	},
 }
 
-// probeBiDi is `hv probe` against Waterfox/Firefox. It streams the same shape
-// as the CDP path — timestamps, console, exceptions, load progress — from the
-// events BiDi does emit. There is no renderer-crash event to report, so a dead
-// content process shows up as the stream going quiet rather than as a fault,
-// which is worth knowing before reading a clean run as a healthy one.
+// probeBiDi is `hv probe` for Firefox. BiDi has no renderer crash event, so a dead content
+// process only shows as a quiet stream.
 func probeBiDi() error {
 	start := time.Now()
 	at := func() string { return fmt.Sprintf("[%6dms]", time.Since(start).Milliseconds()) }
@@ -316,10 +270,7 @@ func probeBiDi() error {
 				cmdutil.Printf("%s result %s\n", at(), result)
 			}
 		}
-		// A fault gate has to outlive the result: an exception thrown from a
-		// timer or a promise lands after the expression that scheduled it has
-		// returned, so with --fail-on-fault the watch runs its full --seconds
-		// and that window is the observation period.
+		// An exception from a timer or promise lands late, so --fail-on-fault watches all --seconds.
 		if probeFailOnFault {
 			if rest := time.Until(start.Add(time.Duration(probeSeconds) * time.Second)); rest > 0 {
 				time.Sleep(rest)
@@ -332,17 +283,8 @@ func probeBiDi() error {
 	})
 }
 
-// printBiDiEvent renders one BiDi event from the tab named by want, and names it
-// as a fault if it is one. Only an uncaught script error counts: pages log
-// errors they have already handled, so gating on console noise would make the
-// check useless — the same line the CDP path draws.
-//
-// The context filter is not cosmetic. CDP attaches to one target and hears only
-// that target; a BiDi subscription is session-wide, so every other tab in the
-// browser reports into the same stream. Left unfiltered, a --fail-on-fault run
-// fails on an exception thrown in a tab the caller never asked about, which was
-// observed the first time this ran: a WebTransport error from an unrelated page
-// landed in the middle of a clean probe.
+// printBiDiEvent renders an event from tab want, naming only uncaught script errors as
+// faults. Filter by context, since a BiDi subscription hears every tab.
 func printBiDiEvent(at string, m bidi.Msg, want string) string {
 	clip := func(s string, n int) string {
 		if len(s) > n {
@@ -393,12 +335,8 @@ func printBiDiEvent(at string, m bidi.Msg, want string) string {
 	return ""
 }
 
-// probeViaDriver probes through a running `hv drive` rather than taking the
-// single BiDi session for itself. The control port answers with the console it
-// collected instead of streaming it, so the timing detail the direct path gives
-// is lost — and with it the ability to tell an uncaught exception from a logged
-// one, which is why --fail-on-fault is refused here rather than answered
-// dishonestly.
+// probeViaDriver probes through `hv drive`, which returns collected console only. It cannot
+// tell uncaught from logged errors, so --fail-on-fault is refused.
 func probeViaDriver() error {
 	if probeFailOnFault {
 		return fmt.Errorf("--fail-on-fault needs the event stream; drop --driver, or gate on --expect")

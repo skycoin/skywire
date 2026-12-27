@@ -1,7 +1,7 @@
 // Package clilog cmd/skywire-cli/commands/log/single_visor_log.go c4-vis-cli
 //
-// `cli log file <pk>` streams /visor.log, which needs the visor run with -s/--storelog.
-// Filter flags are applied by the remote visor, so the whole file is not downloaded.
+// `cli log file <pk>` streams /visor.log, which needs the visor run with -s/--storelog. The
+// remote visor applies the filters, so the whole file is not downloaded.
 package clilog
 
 import (

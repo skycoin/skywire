@@ -1,6 +1,6 @@
 // Package commands cmd/apps/skychat/commands/transfer_test.go c4-app-chat
 //
-// Tests for export and import. They swap the history and contact globals under t.TempDir() and
+// Tests export and import. They swap the history and contact globals under t.TempDir() and
 // restore them.
 package commands
 

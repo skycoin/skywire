@@ -48,27 +48,21 @@ func init() {
 	findCmd.Flags().Uint16VarP(&frMinHops, "min", "n", 1, "minimum hops")
 	findCmd.Flags().Uint16VarP(&frMaxHops, "max", "x", 1000, "maximum hops")
 	findCmd.Flags().DurationVarP(&clirpc.RequestTimeout, "timeout", "t", 0, "request timeout, 0 for 30s")
-	// --rf is the canonical name for the route-finder address (matches
-	// `route trace --rf`). --addr is kept as a hidden backward-compatible
-	// alias — both write frAddr, and the -a shorthand now belongs to --rf.
+	// --rf is the canonical route-finder address flag and owns -a. --addr stays as a hidden
+	// backward-compatible alias writing the same frAddr.
 	findCmd.Flags().StringVarP(&frAddr, "rf", "a", rfURL, "route finder service address")
 	findCmd.Flags().StringVar(&frAddr, "addr", rfURL, "route finder service address (deprecated alias for --rf)")
 	findCmd.Flags().MarkHidden("addr") //nolint:errcheck,gosec
-	// --min-hops / --max-hops are hidden long-form aliases for --min /
-	// --max, giving the whole group one greppable hop-bound vocabulary
-	// without breaking the short spellings.
+	// --min-hops and --max-hops are hidden aliases for --min and --max, for one greppable
+	// hop-bound vocabulary.
 	findCmd.Flags().Uint16Var(&frMinHops, "min-hops", 1, "minimum hops (alias for --min)")
 	findCmd.Flags().Uint16Var(&frMaxHops, "max-hops", 1000, "maximum hops (alias for --max)")
 	findCmd.Flags().MarkHidden("min-hops") //nolint:errcheck,gosec
 	findCmd.Flags().MarkHidden("max-hops") //nolint:errcheck,gosec
 }
 
-// findCmd queries the Route Finder service for the hop path(s) between two
-// visors. This is a REMOTE query against the route-finder graph — it does
-// NOT read or install any local routing rules (bare `skywire cli route`
-// does that). A "route" here is the ordered list of hops (transport IDs +
-// visor PKs) the route-finder would stitch into a rule chain; each hop
-// rides exactly one transport between two visors.
+// findCmd queries the remote Route Finder for hop paths between two visors. It does not
+// read or install local routing rules.
 var findCmd = &cobra.Command{
 	Use:   "find <public-key> | <public-key-visor-1> <public-key-visor-2>",
 	Short: "Query the Route Finder for a hop path between two visors",
@@ -102,11 +96,8 @@ is assumed as the source.`,
 		if frAddr == "" {
 			internal.PrintFatalError(cmd.Flags(), fmt.Errorf("Route Finder URL not specified"))
 		}
-		// Prefer to route the RF query through a running visor's dmsg
-		// client (the DmsgHTTP RPC): the CLI's own http.Client can't speak
-		// the dmsg:// scheme the route finder is addressed by, and having
-		// the visor make the request is the natural design — it already
-		// holds a dmsg-capable client. Without one the CLI asks it directly.
+		// Prefer a running visor's dmsg client, since the CLI's http.Client cannot speak dmsg://.
+		// Without one the CLI asks directly.
 		rpcClient, rpcErr := clirpc.Client(cmd.Flags())
 
 		//assume the local public key as the first argument if only 1 argument is given ; resize args array to 2 and move the first argument to the second one
@@ -196,11 +187,8 @@ func findRoutesWithoutVisor(cmdFlags *pflag.FlagSet, rfAddr string, edges []rout
 	return rfclient.NewHTTP(rfAddr, limit, client, nil).FindRoutes(ctx, edges, opts)
 }
 
-// findRoutesViaVisor queries the route finder through a running visor's
-// dmsg client (the DmsgHTTP RPC) instead of dialing dmsg from the CLI.
-// rfAddr may be a dmsg:// or http(s):// route-finder address; the visor
-// resolves and dials it. The response is decoded exactly as rfclient's
-// direct HTTP path does (PathEdges keys unmarshal from their "pk:pk" text).
+// findRoutesViaVisor queries the route finder through the visor's DmsgHTTP RPC and
+// decodes the reply as rfclient's HTTP path does. rfAddr may be dmsg:// or http(s)://.
 func findRoutesViaVisor(rpcClient visorapi.API, rfAddr string, edges []routing.PathEdges, opts *rfclient.RouteOptions) (map[routing.PathEdges][][]routing.Hop, error) {
 	body, err := json.Marshal(&rfclient.FindRoutesRequest{Edges: edges, Opts: opts})
 	if err != nil {
@@ -319,9 +307,7 @@ computes paths but installs nothing).
   route groups     list active route groups (also: ` + "`skywire cli rg ls`" + `)
   route add / rm   install / remove individual rules`,
 	Run: func(cmd *cobra.Command, _ []string) {
-		// --live: watch view of the rules table. Each tick
-		// re-runs RoutingRules() and re-renders. Single-rule lookup
-		// (--rid) and --nrid stay one-shot; nothing to watch there.
+		// --live re-renders the rules table each tick. --rid and --nrid stay one-shot.
 		if routeLive {
 			if rID != "" || showNextRid {
 				internal.PrintFatalError(cmd.Flags(), fmt.Errorf("--live cannot be combined with --rid/--nrid"))
@@ -361,10 +347,8 @@ computes paths but installs nothing).
 	},
 }
 
-// lsRuleCmd is an explicit alias for the bare `route` listing, so the
-// local-rules query has the same `ls` verb operators reach for elsewhere
-// (`rg ls`, `tp ls`, ...). It lists every installed routing rule; the
-// bare command's --rid/--nrid/--live selectors stay on `route` itself.
+// lsRuleCmd is an explicit `ls` alias for the bare `route` listing of routing rules. The
+// --rid, --nrid and --live selectors stay on `route`.
 var lsRuleCmd = &cobra.Command{
 	Use:   "ls",
 	Short: "List this visor's installed routing rules (alias for bare `route`)",
@@ -798,11 +782,8 @@ we accepted). Use --hops to also print the full forward path.`,
 	},
 }
 
-// renderRoutingRulesLive builds a snapshot of the local routing-rules
-// table for the --live view. Mirrors printRoutingRules'
-// columns but writes to a string (no PrintOutput / no JSON branch);
-// the watcher re-invokes this every tick so the operator sees rules
-// being installed and expiring without re-running the command.
+// renderRoutingRulesLive renders the rules table to a string for --live, mirroring the
+// columns of printRoutingRules.
 func renderRoutingRulesLive(rpcClient visorapi.API) (string, error) {
 	rules, err := rpcClient.RoutingRules()
 	if err != nil {
@@ -846,10 +827,8 @@ func renderRoutingRulesLive(rpcClient visorapi.API) (string, error) {
 	return out, nil
 }
 
-// renderRouteGroupsLive mirrors groupsCmd's text branch but returns a
-// string instead of printing. Used by --live to re-render the table
-// each tick. Re-applies --filter and --hops just like the one-shot
-// path so the watch view tracks the operator's chosen scope.
+// renderRouteGroupsLive is groupsCmd's text output as a string for --live, applying
+// --filter and --hops the same way.
 func renderRouteGroupsLive(rpcClient visorapi.API) (string, error) {
 	rgs, err := rpcClient.RouteGroups()
 	if err != nil {

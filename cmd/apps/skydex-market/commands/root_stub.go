@@ -2,11 +2,8 @@
 
 // Package commands cmd/apps/skydex-market/commands/root_stub.go c4-app-wallet
 //
-// Browser (js/wasm) stand-in for the skydex-market wrapper. The market engine
-// stores its book in SQLite (modernc.org/sqlite → a userland libc that does
-// not build for GOOS=js), so the wasm build carries only the command SKELETON:
-// identical Use/Short/Long/flags — the help text stays a faithful mirror of
-// the native binary — with a Run that explains the app cannot run here.
+// js/wasm stand-in for skydex-market, whose SQLite store does not build for js. It keeps the
+// same Use, Short, Long and flags, and its Run says the app cannot run here.
 package commands
 
 import (

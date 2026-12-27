@@ -1,12 +1,5 @@
-// Package commands cmd/svc/address-resolver/commands/root_test.go unit tests
-// for the testable surface of the address-resolver root command — the JSON
-// example helpers, commaSplit, buildConfig (flags + --config overlay),
-// mergeFile, the command metadata/flags, and Execute's help path. The tiny
-// RootCmd.Run closure boots a redis/dmsg-serving node and is not unit-testable.
-//
-// The standard "testing" package is imported as gotesting because the command
-// declares a package-level `testing bool` flag var that would otherwise shadow
-// the import.
+// Package commands tests the address-resolver root command, without its Run closure.
+// "testing" is imported as gotesting because a package flag var is named `testing`.
 package commands
 
 import (

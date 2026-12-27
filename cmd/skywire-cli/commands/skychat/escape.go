@@ -1,7 +1,7 @@
 // Package cliskychat cmd/skywire-cli/commands/skychat/escape.go c4-vis-cli
 //
-// Helpers that keep `skychat listen` and `skychat group listen` at one line per message,
-// since monitor harnesses and log aggregators treat each stdout line as a separate event.
+// Keeps `skychat listen` and `group listen` at one line per message, since monitors treat
+// each stdout line as a separate event.
 package cliskychat
 
 import (

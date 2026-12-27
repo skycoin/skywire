@@ -1,10 +1,7 @@
 // Package appserver pkg/app/appserver/notify_test.go c2-vis-appsvc
 //
-// Coverage for the app→visor notification seam. The security-relevant property
-// is app attribution: the App field is taken from the calling proc's own
-// identity and OVERWRITES whatever arrived on the wire. Without that, any app
-// could publish under another's name — which downstream maps to a per-app
-// notification channel the user may have deliberately muted.
+// Tests that App is overwritten with the calling proc's identity, so no app can publish
+// under another's name and muted notification channel.
 package appserver
 
 import (

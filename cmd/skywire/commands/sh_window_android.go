@@ -38,9 +38,8 @@ func init() {
 	pty.ShellInProcess = ptyShellRun
 }
 
-// ptyShellRun is the shell of a remote pty session that asks for the default
-// one: websh in this process, as in the app's tabs, since there is no skywire
-// binary for /system/bin/sh to run.
+// ptyShellRun is the default shell of a remote pty session, websh in process, as there is
+// no skywire binary for /system/bin/sh to run.
 func ptyShellRun(tty *os.File, sig <-chan os.Signal, env []string) int {
 	opt := shConsoleOptions()
 	opt.In, opt.Out, opt.Signals = tty, tty, sig
@@ -53,9 +52,8 @@ func ptyShellRun(tty *os.File, sig <-chan os.Signal, env []string) int {
 // a visor that is not up yet.
 const networkRetry = 10 * time.Second
 
-// followNetwork hands the system's network reports to the visor in this
-// process: a move, which the visor cannot see from its sockets, and the
-// metered flag, which puts it in its metered mode on mobile data.
+// followNetwork passes system network reports to the visor, covering network moves it
+// cannot see and the metered flag for mobile data.
 func followNetwork() {
 	reports := make(chan app.NetworkInfo, 1)
 	if _, err := app.WatchNetwork(func(i app.NetworkInfo) {
@@ -111,11 +109,8 @@ const (
 	launcherShortcutVisorStop    = "visor-stop"
 )
 
-// launcherShortcutRun acts on a long-press shortcut of the app icon. Restart
-// reloads the visor's config and starts it again in this process. Stop halts
-// the visor and closes the window, which ends the app and its foreground
-// service. Closing the window, not exiting, keeps Android from relaunching the
-// activity with the same shortcut.
+// launcherShortcutRun handles Restart and Stop shortcuts. Stop closes the window, not
+// exits, or Android relaunches the activity with the same shortcut.
 func launcherShortcutRun(u *url.URL) (windowClose bool) {
 	if u.Scheme != "gio-shortcut" {
 		return false
@@ -142,14 +137,12 @@ func visorRPCCall(call func(rc visorapi.API) error) error {
 	return call(visorapi.NewRPCClient(logging.MustGetLogger("launcher_shortcut"), conn, visorapi.RPCPrefix, 30*time.Second))
 }
 
-// launcherShortcutExitWait is how long Stop leaves the window to close before
-// the process ends. Ending it while the activity is still on top makes Android
-// start it again with the same shortcut, which stops it again, in a loop.
+// launcherShortcutExitWait is how long Stop waits for the window to close. Exiting with
+// the activity on top makes Android restart it in a loop.
 const launcherShortcutExitWait = 3 * time.Second
 
-// launcherShortcutExitAfterClose ends the foreground service and the process
-// once the window has closed. When Stop starts the app, the window closes but
-// the service would hold the process open with nothing in it.
+// launcherShortcutExitAfterClose ends the foreground service and process after the window
+// closes, or the service would hold an empty process open.
 func launcherShortcutExitAfterClose() {
 	time.Sleep(launcherShortcutExitWait)
 	if foregroundStop != nil {

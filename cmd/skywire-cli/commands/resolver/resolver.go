@@ -1,21 +1,7 @@
 // Package cliresolver cmd/skywire-cli/commands/resolver/resolver.go c4-vis-cli
 //
-// `skywire cli resolver` — surface for the embedded `.dmsg` and
-// `.skynet` resolving SOCKS5 proxies that live inside the visor.
-// Replaces the older `skywire cli visor proxies` tree:
-//
-//	visor proxies set dmsg on        →  resolver up      (or: resolver up --dmsg-only)
-//	visor proxies set skynet off     →  resolver down --skynet-only
-//	visor proxies upstream <k> <a>   →  resolver up --upstream <a>
-//	visor proxies                    →  resolver
-//
-// Behavior conventions:
-//   - bare `resolver` prints status (same table as before).
-//   - `up` and `down` are subcommands, not "on/off" arguments.
-//   - by default both .dmsg and .skynet are toggled together; the
-//     auto-chain (dmsgweb → skynetweb → upstream) is wired up
-//     client-side from the single `--upstream` flag.
-//   - --dmsg-only / --skynet-only narrow the scope when needed.
+// `skywire cli resolver` controls the visor's .dmsg and .skynet SOCKS5 proxies. up and down
+// toggle both unless --dmsg-only or --skynet-only is given.
 package cliresolver
 
 import (
@@ -144,9 +130,7 @@ different flags update the upstream.`,
 			}
 		}
 
-		// Bind host (written to the config). Empty leaves the resolver on
-		// loopback. A LAN IP or 0.0.0.0 makes the resolver reachable from the
-		// LAN. See (*Visor).SetEmbeddedProxyBind.
+		// An empty bind host stays on loopback, and a LAN IP or 0.0.0.0 exposes it to the LAN.
 		if resolverBind != "" {
 			if wantDmsg {
 				if err := rpcClient.SetEmbeddedProxyBind("dmsg", resolverBind); err != nil {
@@ -242,9 +226,7 @@ turn off just one.`,
 	},
 }
 
-// renderResolverStatus formats the status table for human display.
-// Returns the rendered string so PrintOutput can decide to print it
-// (text mode) or skip it in favor of raw JSON (--json mode).
+// renderResolverStatus returns the status table, so PrintOutput can skip it under --json.
 func renderResolverStatus(s *visorapi.EmbeddedProxiesStatus) string {
 	if s == nil || (s.DmsgWeb == nil && s.SkynetWeb == nil) {
 		return "(no embedded resolvers configured)\n"

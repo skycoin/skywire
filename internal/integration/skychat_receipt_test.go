@@ -11,20 +11,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestEnv_SkychatSendReceipt asserts that a skychat DM is actually RECEIVED
-// on the far visor — closing the gap the existing SendSkyMessage tests leave
-// open (they only POST to the sender's /message and assert the sender's HTTP
-// 200; nothing confirms visor-B ever saw the frame).
-//
-// It uses the CLI's built-in receipt confirmation: `skychat send --wait`
-// wraps the message in a chat-msg envelope with a unique id and blocks for
-// visor-B's chat-app to send a chat-ack back. An "Acked by <pk>" print means
-// visor-B RECEIVED and processed the message end to end — a genuine
-// send→receive assertion, not a sender-side status code.
-//
-// Single-hop A→B over the default skynet route (the same transport
-// AddDefaultTransports sets up, and the same path the passing SendSkyMessage
-// tests exercise); the ack returns over that same framed conn.
+// TestEnv_SkychatSendReceipt checks that visor-b really receives a DM, using
+// `skychat send --wait` and its "Acked by" print, not just the sender's HTTP 200.
 func TestEnv_SkychatSendReceipt(t *testing.T) {
 	env := NewEnv().
 		GatherContainersInfo().
@@ -40,9 +28,8 @@ func TestEnv_SkychatSendReceipt(t *testing.T) {
 	// Unique, space-free marker (env.Exec splits the command on spaces).
 	marker := fmt.Sprintf("e2e-receipt-%d", time.Now().UnixNano())
 
-	// The CLI runs in the e2e-test container and targets visor-a's chat-app
-	// over the docker network; that chat-app delivers to visor-B and relays
-	// visor-B's chat-ack back to us.
+	// The CLI targets visor-a's chat-app, which delivers to visor-b and relays the chat-ack
+	// back.
 	sendCmd := fmt.Sprintf(
 		"/release/skywire cli skychat send --addr %s:8001 --to %s --net skynet -m %s --wait 10s",
 		visorA, pkB, marker)

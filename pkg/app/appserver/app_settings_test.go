@@ -7,10 +7,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The store's contract in one test: a set bumps the version, a pull below that
-// version hands the values over and records what the app says it applied, a
-// pull at that version hands back nothing, and a reset is an empty set at a
-// NEW version rather than a hole in the counter.
+// A set bumps the version, a pull below it gets the values, a pull at it gets nothing,
+// and a reset is an empty set at a new version.
 func TestAppSettingsSetPullVersionReset(t *testing.T) {
 	s := newAppSettings()
 

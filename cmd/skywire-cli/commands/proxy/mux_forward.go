@@ -1,16 +1,7 @@
 // Package skysocksc cmd/skywire-cli/commands/proxy/mux_forward.go c4-vis-cli
 //
-// `proxy mux add --forward-only` — pin an added leg to the FORWARD (upload)
-// direction, and `proxy mux negotiated` — what the two ends agreed on.
-//
-// A forward-only leg (the router's appendRouteAsymmetric with addRev=false)
-// adds upstream send capacity without enlarging the reverse/download set. It
-// existed only as something the adaptive preset's rotation hook could emit
-// under sustained upload saturation; this makes it an operator decision too.
-//
-// The --forward-only flag is added to the existing `mux add` command and its
-// Run is wrapped here rather than edited in place, so the default full-duplex
-// path is byte-for-byte the one that was already there.
+// `proxy mux add --forward-only` adds an upload-only leg, and `proxy mux negotiated` shows
+// what both ends agreed. The Run is wrapped so the default path is unchanged.
 package skysocksc
 
 import (

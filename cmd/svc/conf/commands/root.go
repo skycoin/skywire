@@ -45,10 +45,8 @@ var ServicesConfCmd = &cobra.Command{
 	},
 }
 
-// DmsghttpConfCmd prints the DMSG-only subset of the deployment config.
-// HTTP-scheme endpoints are stripped; dmsg:// endpoints and the dmsg
-// server list are kept. Intended for use with SKYDEPLOY when forcing
-// a visor to reach services only over DMSG.
+// DmsghttpConfCmd prints the DMSG-only subset of the deployment config, for use with
+// SKYDEPLOY to force a visor to reach services only over DMSG.
 var DmsghttpConfCmd = &cobra.Command{
 	Use:                   "dmsgconf",
 	Short:                 `print DMSG-only deployment config`,
@@ -62,10 +60,8 @@ var DmsghttpConfCmd = &cobra.Command{
 	},
 }
 
-// HTTPConfCmd prints the HTTP-only subset of the deployment config.
-// DMSG endpoints are stripped. Useful when running on an environment
-// without DMSG connectivity, or to diagnose HTTP-only fallback
-// behavior.
+// HTTPConfCmd prints the HTTP-only subset of the deployment config, for environments
+// without DMSG or to diagnose HTTP-only fallback.
 var HTTPConfCmd = &cobra.Command{
 	Use:                   "httpconf",
 	Short:                 `print HTTP-only deployment config`,
@@ -79,11 +75,8 @@ var HTTPConfCmd = &cobra.Command{
 	},
 }
 
-// printFilteredJSON marshals the deployment Services filtered to
-// HTTP-only, DMSG-only, or both. Identity-only fields (PubKey slices
-// like route_setup_nodes, transport_setup, survey_whitelist and the
-// dns/stun server lists) are kept in both views since they are not
-// scheme-specific. The outer {"prod": ...} wrapper is preserved so the output matches the shape of services-config.json.
+// printFilteredJSON prints the deployment Services filtered by scheme. It keeps the
+// {"prod": ...} wrapper so the output matches the shape of services-config.json.
 func printFilteredJSON(keepHTTP, keepDmsg bool) {
 	prodFiltered := filterServices(deployment.Prod, keepHTTP, keepDmsg)
 
@@ -99,10 +92,8 @@ func printFilteredJSON(keepHTTP, keepDmsg bool) {
 	cmdutil.Printf("%s\n", string(out))
 }
 
-// filterServices returns a copy of svc with either the http-scheme
-// fields or the dmsg-scheme fields (or both) zeroed out. Identity /
-// PubKey slices and stun/dns lists are always kept — they are not
-// scheme-specific.
+// filterServices returns a copy of svc with the http fields, dmsg fields or both zeroed.
+// PubKey slices and stun/dns lists are always kept, as they are not scheme-specific.
 func filterServices(svc deployment.Services, keepHTTP, keepDmsg bool) deployment.Services {
 	out := svc
 	if !keepHTTP {

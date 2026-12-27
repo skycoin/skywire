@@ -1,26 +1,7 @@
 // Package cliutil cmd/skywire-cli/commands/util/nc.go c4-vis-cli
-// util nc` — a pure-Go netcat clone. Plain TCP / UDP over the
-// kernel's stack, or the tab's own loopback in a browser; nothing in here
-// touches a skywire transport. Lives
-// under `util` for the same reason `serve` does: it's a developer
-// convenience, not part of the visor RPC surface.
 //
-// Supported flags follow the classic OpenBSD-nc letter set so muscle
-// memory transfers:
-//
-//	-l   listen mode (default is dial)
-//	-u   UDP (default TCP)
-//	-w   timeout for dial and for a connection with no data
-//	-k   keep listening after the first conn EOFs (TCP listen only)
-//	-z   zero-IO probe — TCP dial, exit 0/1 by success
-//	-v   verbose status to stderr
-//
-// --raw is ours: it turns nc into the terminal of a program that serves its
-// screen on a TCP port, as the visor app cx-tetris does.
-//
-// Intentionally absent: `-e/--exec`. Cross-host command execution is
-// dmsgpty's job; nc's `-e` is a well-known footgun and we'd rather
-// users compose with shell pipes.
+// `util nc` is a pure-Go netcat over the kernel stack or browser loopback, using no
+// skywire transport. There is no -e on purpose, since remote exec is dmsgpty's job.
 package cliutil
 
 import (
@@ -124,9 +105,8 @@ involved. For dmsg / skynet streams use ` + "`skywire cli cat`" + `.`,
 	},
 }
 
-// parseNCArgs returns (host, port). For listen mode a single arg is
-// treated as the port (bind on all addresses); two args are
-// host+port. Dial mode always needs host+port.
+// parseNCArgs returns (host, port). Listen mode takes a port or host and port, dial mode
+// needs both.
 func parseNCArgs(args []string, listen bool) (string, string, error) {
 	switch len(args) {
 	case 1:
@@ -164,9 +144,8 @@ func ncDialTCP(host, port string) error {
 	return ncSpliceStdio(conn, ncStdinRead())
 }
 
-// ncDialUDP "connects" a UDP socket (sets default destination) and
-// splices stdio. UDP has no connect handshake, so the verbose line
-// is best-effort — a wrong port silently drops.
+// ncDialUDP connects a UDP socket and splices stdio. There is no handshake, so a wrong
+// port drops silently.
 func ncDialUDP(host, port string) error {
 	addr := net.JoinHostPort(host, port)
 	d := net.Dialer{Timeout: ncTimeout}
@@ -219,9 +198,8 @@ func ncListenTCP(host, port string) error {
 	}
 }
 
-// ncListenUDP binds a UDP socket and forwards datagrams to stdout.
-// stdin is sent back to whoever last sent us a datagram — same
-// behavior as OpenBSD nc.
+// ncListenUDP writes datagrams to stdout and sends stdin to the last sender, like OpenBSD
+// nc.
 func ncListenUDP(host, port string) error {
 	addr := net.JoinHostPort(host, port)
 	pc, err := net.ListenPacket("udp", addr)
@@ -291,11 +269,7 @@ func ncListenUDP(host, port string) error {
 			return err
 		}
 		if !ncKeepListening {
-			// Drain stdin → peer in the goroutine; give it a moment
-			// to flush, then return. Without -k, single-datagram is
-			// the simple expected behavior.
-			//
-			// For interactive use callers want -k anyway.
+			// Without -k, one datagram is expected. Interactive users want -k.
 			return nil
 		}
 	}

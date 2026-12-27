@@ -1,6 +1,6 @@
 // Package commands cmd/apps/skychat/commands/pair_inbox_handler_test.go c4-app-chat
 //
-// Tests for the /pair/inbox handler. Without that route the path fell into /pair/{pk} and was
+// Tests the /pair/inbox handler. Without that route the path fell into /pair/{pk} and was
 // rejected as an invalid peer-pk (#2699).
 
 package commands

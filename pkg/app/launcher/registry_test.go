@@ -11,10 +11,8 @@ import (
 	"github.com/spf13/pflag"
 )
 
-// TestHTTPHandlerRegistry covers the in-process HTTP-handler registry that
-// backs portless-internal apps (skychat): register → get → serve in-process →
-// clear. This is the seam the visor's control surface uses instead of a
-// loopback dial when an app runs with no TCP port of its own.
+// TestHTTPHandlerRegistry covers registering, serving and clearing in-process HTTP
+// handlers for apps with no TCP port.
 func TestHTTPHandlerRegistry(t *testing.T) {
 	const name = "test-portless-app"
 

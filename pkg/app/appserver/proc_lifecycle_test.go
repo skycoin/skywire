@@ -1,6 +1,5 @@
-// Package appserver pkg/app/appserver/proc_lifecycle_test.go tests that drive
-// the external-process Start/Stop lifecycle and the RPC gateway setter
-// handlers.
+// Package appserver tests the external-process Start/Stop lifecycle and the RPC gateway
+// setters.
 package appserver
 
 import (
@@ -15,11 +14,8 @@ import (
 )
 
 func TestProcManager_StartExternalThenStop(t *testing.T) {
-	// The external-app stop path on Windows is IPC-based: signalStop blocks on
-	// ipcServerWg.Wait until the app dials back over the named-pipe IPC server,
-	// which a generic binary like /bin/sleep never does — so Stop would hang.
-	// On POSIX, /bin/sleep is killed via SIGINT. This test only exercises the
-	// POSIX lifecycle; skip it on Windows (also, /bin/sleep doesn't exist there).
+	// Skip on Windows, where Stop waits for an IPC dial-back that a generic binary never
+	// makes, and /bin/sleep does not exist.
 	if runtime.GOOS == "windows" {
 		t.Skip("external-process SIGINT lifecycle is POSIX-only; Windows uses IPC shutdown")
 	}

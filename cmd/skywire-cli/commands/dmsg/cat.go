@@ -1,22 +1,7 @@
 // Package clidmsg cmd/skywire-cli/commands/dmsg/cat.go c4-vis-cli
-// `skywire cli cat` and `skywire cli cat listen`
-// subcommands. Splice stdio with a remote peer over either dmsg or
-// the skywire router.
 //
-// Client form  : `cli cat <pk>:<port>` — opens a stream, copies
-//
-//	stdin → stream and stream → stdout, exits when
-//	either side EOFs.
-//
-// Listen form  : `cli cat listen <port>` — accepts one inbound
-//
-//	stream (after a whitelist check), then splices
-//	stdio. One-shot by design; multi-conn into the
-//	same stdout would interleave bytes meaninglessly.
-//
-// The client form has a standalone-dmsg fallback so it works without
-// a local visor; the listen form does not — listening requires the
-// dmsgscp whitelist, which the visor owns.
+// `skywire cli cat` and `skywire cli cat listen` subcommands splice stdio with a peer over
+// dmsg or the router. Only the dialing form works without a local visor.
 package clidmsg
 
 import (
@@ -162,9 +147,7 @@ dmsg path; the VisorCat RPC uses the visor's own PK.`,
 				return spliceStdio(conn)
 			}
 
-			// Auto path: try the visor's RPC first. The visor's own PK is
-			// stable + already on the peer's whitelist, so we save the
-			// operator from threading --sk.
+			// Try the visor's RPC first, since its PK is stable and already on the peer's whitelist.
 			if catTransport == catTransportAuto {
 				conn, err := visorCatDial(visorapi.VisorCatTransportAuto, peerPK, port, cmd)
 				if visorLacksAuto(err) {
@@ -245,11 +228,7 @@ fallback because listening requires the dmsgscp whitelist.`,
 // visorCatDial has the visor open the stream and returns the loopback
 // conn to splice stdio with.
 func visorCatDial(transport string, peerPK cipher.PubKey, port uint16, cmd *cobra.Command) (net.Conn, error) {
-	// Drop the default 30s RPC call timeout — VisorCat splices stdio
-	// to a remote stream and the RPC handler doesn't return until the
-	// caller's connection EOFs. Any cat session past 30s would hit the
-	// global cap. catTimeout (the --timeout flag) bounds the visor-side
-	// work. Same pattern as runVisorSCP (#2543).
+	// Drop the 30s RPC timeout, since VisorCat returns only at EOF. --timeout bounds the visor.
 	prevTimeout := clirpc.Timeout
 	clirpc.Timeout = 0
 	defer func() { clirpc.Timeout = prevTimeout }()
@@ -282,14 +261,10 @@ func visorCatDial(transport string, peerPK cipher.PubKey, port uint16, cmd *cobr
 	return conn, nil
 }
 
-// runVisorCatListen delegates the listen to the visor and dials the
-// returned loopback once the visor has accepted an inbound stream.
-// The visor always binds BOTH dmsg and skynet listeners — there is no
-// transport choice at this layer.
+// runVisorCatListen has the visor listen on both dmsg and skynet, then dials the loopback it
+// returns once a stream is accepted.
 func runVisorCatListen(port uint16, cmd *cobra.Command) error {
-	// Drop the default 30s RPC call timeout — same reasoning as
-	// visorCatDial. Listen sessions trivially outlast 30s while
-	// waiting for an inbound peer.
+	// Drop the 30s RPC timeout, since a listen easily waits longer for a peer.
 	prevTimeout := clirpc.Timeout
 	clirpc.Timeout = 0
 	defer func() { clirpc.Timeout = prevTimeout }()
@@ -320,13 +295,9 @@ func runVisorCatListen(port uint16, cmd *cobra.Command) error {
 	return spliceStdio(conn)
 }
 
-// splitPKPort parses a `pkhex:port` argument used by `cli cat`.
-// Distinct from splitPKPath in scp.go because cat's RHS is a numeric
-// port (uint16), not a filesystem path.
+// splitPKPort parses cat's `pkhex:port` argument, unlike splitPKPath, which takes a path.
 func splitPKPort(s string) (cipher.PubKey, uint16, error) {
-	// Find the first colon that separates the 66-char hex PK from
-	// the port. We can't just SplitN because a stray colon early in
-	// the string would mis-classify — anchor on the 66-char PK shape.
+	// Require the colon right after the 66 char PK, so a stray earlier colon is not used.
 	if len(s) < 67 || s[66] != ':' {
 		return cipher.PubKey{}, 0, fmt.Errorf("cat: expected <pk>:<port>, got %q", s)
 	}

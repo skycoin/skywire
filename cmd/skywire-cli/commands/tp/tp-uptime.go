@@ -1,8 +1,7 @@
 // Package clitp cmd/skywire-cli/commands/tp/tp-uptime.go c4-vis-cli
 //
-// `skywire cli tp uptime` — queries the transport-level uptime endpoints
-// exposed by transport-discovery. Caching mirrors the pattern used by
-// `ut sd` / `ut mdisc` / `ut tpd` via clirpc.FetchCachedServiceURL.
+// `skywire cli tp uptime` queries TPD's transport uptime endpoints, cached via
+// clirpc.FetchCachedServiceURL.
 package clitp
 
 import (
@@ -143,13 +142,8 @@ transport type, or --json to dump raw JSON for piping.`,
 			if tpUptimeVersion != "" && tpUptimeVersion != "v1" {
 				q = "?v=" + tpUptimeVersion
 			}
-			// The full per-transport list is a large payload (tens of
-			// thousands of rows) and can exceed the visor RPC DmsgHTTP
-			// timeout when the CXO snapshot is cold, returning empty.
-			// Rather than dying with a bare "empty response", degrade to
-			// the small /metrics/uptime aggregate (the same source `-m`
-			// uses) so the user still gets real network numbers, with a
-			// clear note on how to pull the full list.
+			// The full list can exceed the RPC DmsgHTTP timeout on a cold CXO snapshot, so on empty
+			// fall back to the small /metrics/uptime aggregate.
 			raw := cachedFetchAllowEmpty(cmd, "/uptimes/transports"+q, "uptimes-transports-"+tpUptimeVersion, nil)
 			if raw == "" {
 				fmt.Fprintf(cmd.ErrOrStderr(), "warning: full per-transport list from /uptimes/transports was unavailable (large payload timed out over the visor RPC); showing the /metrics/uptime aggregate instead. For per-transport rows use --no-rpc (direct DMSG has a longer timeout), scope with --ids/--visors, or try a lighter --v v1.\n") //nolint:errcheck,gosec
@@ -170,10 +164,8 @@ transport type, or --json to dump raw JSON for piping.`,
 	},
 }
 
-// cachedFetch builds the full URL and hands it to FetchCachedServiceURL
-// so we share the RPC → DMSG → HTTP fallback chain + disk cache with
-// every other CLI command. The cacheKey is hashed when filterArgs is
-// non-nil so different filter selections get separate cache files.
+// cachedFetch fetches via FetchCachedServiceURL (cache plus fallback chain), hashing the
+// cacheKey when filterArgs is non-nil.
 func cachedFetch(cmd *cobra.Command, path, cacheKey string, filterArgs any) string {
 	raw := cachedFetchAllowEmpty(cmd, path, cacheKey, filterArgs)
 	if raw == "" {
@@ -183,9 +175,8 @@ func cachedFetch(cmd *cobra.Command, path, cacheKey string, filterArgs any) stri
 	return raw
 }
 
-// cachedFetchAllowEmpty is cachedFetch without the fatal-on-empty: it
-// returns "" so the caller can degrade gracefully (e.g. fall back to a
-// lighter endpoint) instead of exiting.
+// cachedFetchAllowEmpty is cachedFetch but returns "" instead of exiting, so the caller
+// can fall back.
 func cachedFetchAllowEmpty(cmd *cobra.Command, path, cacheKey string, filterArgs any) string {
 	fullURL := strings.TrimRight(tpUptimeBaseURL, "/") + path
 	cf := tpUptimeCacheFile(cacheKey, filterArgs)

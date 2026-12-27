@@ -22,9 +22,8 @@ func ptyRemoteUserCheck(name string) error {
 	return nil
 }
 
-// ptyBridgeDial opens a stream to rPK's pty port through the local visor, so
-// the CLI does the pty handshake itself and can ask for a remote user. Auto
-// tries skynet, then dmsg.
+// ptyBridgeDial opens a pty stream to rPK through the local visor, so the CLI can ask for a
+// remote user in its own handshake. Auto tries skynet, then dmsg.
 func ptyBridgeDial(transport string, rPK cipher.PubKey, port uint16) (net.Conn, error) {
 	switch transport {
 	case internal.TransportDmsg:

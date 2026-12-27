@@ -52,10 +52,8 @@ func cacheDirPath(serviceURL string) string {
 	return filepath.Join(os.TempDir(), u.Host)
 }
 
-// cacheFile returns the full cache file path for a given URL.
-// If cacheDir is empty, returns "" (disables caching).
-// Creates the cache directory if it doesn't exist.
-// Generates simple, descriptive filenames (e.g., "visor.json", "uptimes.json").
+// cacheFile returns the cache file path for a URL and creates the directory. An empty
+// cacheDir disables caching and returns "".
 func cacheFile(cacheDir, fullURL string) string {
 	if cacheDir == "" {
 		return ""
@@ -142,11 +140,8 @@ Set cache dir to "" to disable caching for that service.`, getDeployment().Servi
 		if showVersion {
 			showTransports = true
 		}
-		// Build full URLs with endpoints. Uptime and transports both come
-		// from the transport-discovery base: the uptime tracker is
-		// TPD-integrated (CXO-backed v3), so there is no separate uptime
-		// endpoint or cache — never the deprecated standalone tracker.
-		// pk -> version, filled from the uptime rows pv already fetches.
+		// Uptime and transports both come from the TPD base, never the deprecated standalone
+		// tracker.
 		verByPK := map[string]string{}
 		sdFullURL := sdURL + "/api/services?type=" + serviceType
 		// pv only filters by the online flag, so request the 1-day uptime
@@ -295,9 +290,7 @@ Set cache dir to "" to disable caching for that service.`, getDeployment().Servi
 		}
 
 		if showByType {
-			// Stable columns in preference order (stcpr squicr sudph stcp
-			// webrtc swsr swtr dmsg), each printed even when zero, so the
-			// output is a fixed-width table friendly to awk/graphing.
+			// Print every column in preference order, even when zero, so the width stays fixed.
 			order := types.PreferenceOrder()
 			for _, r := range results {
 				line := fmt.Sprintf("%s total=%d", r.pk, r.count)
@@ -349,9 +342,8 @@ func versionsByPK(uts string) (map[string]string, error) {
 	return versions, nil
 }
 
-// versionOrDash renders a missing version as "-" so the column stays aligned
-// and a gap is visibly a gap: TPD has no uptime row for a visor it has not
-// heard from, which is not the same as that visor reporting no version.
+// versionOrDash shows a missing version as "-" to keep the column aligned. TPD has no row
+// for a visor it has not heard from.
 func versionOrDash(v string) string {
 	if v == "" {
 		return "-"

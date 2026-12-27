@@ -9,9 +9,8 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 )
 
-// regenKey mirrors the generator's choice on a regen: an explicitly supplied
-// key wins, and only an unset one falls back to the identity already in the
-// config.
+// regenKey mirrors the generator on regen, where a supplied key wins and an unset one falls
+// back to the config's identity.
 func regenKey(supplied, old cipher.SecKey) cipher.SecKey {
 	if supplied.Null() {
 		return old
@@ -19,9 +18,8 @@ func regenKey(supplied, old cipher.SecKey) cipher.SecKey {
 	return supplied
 }
 
-// SK in skywire.conf, and --sk, must actually pin the visor's identity. Taking
-// the old config's key unconditionally made both look like they did while
-// silently doing nothing, because autoconfig regenerates on every run.
+// TestRegenHonoursSuppliedKey checks that SK in skywire.conf or --sk pins the visor
+// identity, since autoconfig regenerates on every run.
 func TestRegenHonoursSuppliedKey(t *testing.T) {
 	_, oldSK := cipher.GenerateKeyPair()
 	_, newSK := cipher.GenerateKeyPair()
@@ -32,9 +30,8 @@ func TestRegenHonoursSuppliedKey(t *testing.T) {
 	require.True(t, unset.Null())
 	require.Equal(t, oldSK, regenKey(unset, oldSK), "unset keeps the existing identity")
 
-	// The flag default is the all-zero key. Set rejects it outright, so a
-	// missed env lookup leaves sk at its zero value, which is what the
-	// fallback must key on.
+	// Set rejects the all-zero default, so a missed env lookup leaves sk zero, which the
+	// fallback keys on.
 	var zero cipher.SecKey
 	require.Error(t, zero.Set("0000000000000000000000000000000000000000000000000000000000000000"),
 		"the all-zero key is not a usable key")

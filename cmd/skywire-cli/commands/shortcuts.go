@@ -1,19 +1,7 @@
 // Package commands cmd/skywire-cli/commands/shortcuts.go c4-vis-cli
 //
-// Top-level convenience commands. The verbs typed most often
-// (pk / status / halt) live at the root so they don't need the
-// `visor` middle word. The longer forms (cli visor pk, etc.)
-// keep working unchanged.
-//
-// Each shortcut is a thin wrapper that delegates Run to the
-// existing visor subcommand. The two commands share Run logic
-// without sharing the *cobra.Command instance — that lets each
-// have its own GroupID for the parent's help template, since
-// root and `cli visor` use different group taxonomies.
-//
-// `hv` is intentionally not surfaced here: it has a subcommand
-// tree that doesn't lift cleanly with this wrapper pattern.
-// Promoting it is tracked as a follow-up.
+// Top-level shortcuts (pk, status, halt) wrap the visor subcommands, each as its own
+// *cobra.Command for its own GroupID. `hv` is omitted as its subtree does not fit.
 package commands
 
 import (
@@ -26,10 +14,8 @@ func init() {
 	statusCmd.GroupID = groupVisor
 	pkCmd.GroupID = groupVisor
 	haltCmd.GroupID = groupVisor
-	// Re-mount the dnslabel subcommand under the shortcut so
-	// `cli pk dnslabel` works as well as `cli visor pk dnslabel`.
-	// The shortcut's pkCmd is a separate *cobra.Command — its
-	// children aren't inherited from the underlying visor pkCmd.
+	// Add dnslabel to the shortcut too, since its separate *cobra.Command does not inherit
+	// the visor pkCmd's children.
 	pkCmd.AddCommand(clivisor.PKDNSLabelCmd)
 }
 

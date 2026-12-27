@@ -1,7 +1,7 @@
 // Package commands cmd/apps/skychat/commands/identity.go c4-app-chat
 //
-// Files for state that belongs to the identity are named for it, so a change of visor key does
-// not inherit the old contacts, blocks or history.
+// Files for state that belongs to the identity are named for it, so a new visor key does not
+// inherit the old contacts, blocks or history.
 package commands
 
 import (

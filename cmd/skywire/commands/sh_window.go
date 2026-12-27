@@ -20,8 +20,8 @@ import (
 	"github.com/skycoin/skywire/pkg/cmdutil"
 )
 
-// windowIconPNG is the icon the Linux packages install as skywire.png, so the
-// window's own icon matches the panel's.
+// windowIconPNG is the Linux packages' skywire.png, so the window icon matches the
+// panel's.
 //
 //go:embed sh_window_icon.png
 var windowIconPNG []byte
@@ -39,14 +39,12 @@ func windowIcon() image.Image {
 // front: on Android, a foreground service.
 var keepRunning func()
 
-// launcherShortcutOpen, where set, acts on a URL the system asks the app to
-// open: on Android, the launcher shortcuts the Makefile declares. Returning
-// true closes the window.
+// launcherShortcutOpen, if set, handles URLs the system asks the app to open (Android
+// launcher shortcuts). Returning true closes the window.
 var launcherShortcutOpen func(u *url.URL) (windowClose bool)
 
-// runWindow opens a window whose tabs each run websh with opt, and returns
-// when it closes. The first tab, and one more for each after the first, starts
-// by running a command line of tabs; a tab opened later is a plain shell.
+// runWindow opens a window of websh tabs and returns when it closes. Tabs from the
+// command lines in tabs run them, later ones are plain shells.
 func runWindow(opt console.Options, font string, tabs []string) error {
 	if keepRunning != nil {
 		keepRunning()

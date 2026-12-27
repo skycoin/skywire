@@ -25,10 +25,8 @@ var (
 // one accepted local connection.
 type RawTCPForwardDialFunc func() (net.Conn, error)
 
-// RawTCPForwardConn handles raw TCP port forwarding over skywire.
-// Network identifies the underlying transport ("skynet" or "dmsg")
-// so the listing surfaces it back to clients; empty is treated as
-// skynet for back-compat with older entries.
+// RawTCPForwardConn forwards a raw TCP port over skywire. Network is "skynet" or "dmsg",
+// and empty means skynet for older entries.
 type RawTCPForwardConn struct {
 	ID         uuid.UUID `json:"id"`
 	Network    string    `json:"network"`
@@ -72,12 +70,8 @@ func RemoveRawTCPForwardConn(id uuid.UUID) {
 	delete(rawTCPForwardConns, id)
 }
 
-// NewRawTCPForwardConn creates a new raw TCP forwarding connection.
-// network labels the underlying transport ("skynet" or "dmsg") so
-// the listing surfaces it; empty defaults to "skynet" for callers
-// that don't pass it. Each accepted local connection gets its own remote
-// conn: firstConn (optional, already dialed) serves the first one and dial
-// serves the rest, since one remote stream carries one TCP session.
+// NewRawTCPForwardConn creates a raw TCP forwarding conn. Each local connection gets its
+// own remote conn, firstConn (optional) for the first and dial for the rest.
 func NewRawTCPForwardConn(log *logging.Logger, network string, firstConn net.Conn, dial RawTCPForwardDialFunc, remotePort, localPort int) (*RawTCPForwardConn, error) {
 	listener, err := net.Listen("tcp", fmt.Sprintf(":%v", localPort))
 	if err != nil {

@@ -1,6 +1,6 @@
 // Package commands cmd/apps/skychat/commands/voice.go c4-app-chat
 //
-// HTTP proxy for 1:1 voice calls to the visor's Voice* RPC. Audio and calls live in the visor.
+// HTTP proxy for 1:1 voice calls to the visor's Voice* RPC, where audio and calls live.
 // Calls must be answered explicitly, and it needs --pair-enable.
 package commands
 

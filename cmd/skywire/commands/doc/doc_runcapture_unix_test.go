@@ -1,10 +1,7 @@
 //go:build !windows
 
-// Package doc cmd/skywire/commands/doc/doc_runcapture_unix_test.go tests for
-// the runCapture exec wrapper. These are Unix-only: the stub "skywire" binary
-// is a /bin/sh script (shebang + mode 0755), which Windows cannot exec — it has
-// no portable shell-script equivalent, so the runCapture path is exercised on
-// Unix only.
+// Package doc tests for runCapture, Unix only since the stub "skywire" is a /bin/sh
+// script.
 package doc
 
 import (
@@ -16,9 +13,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// stubSkywire writes an executable shell script named "skywire" so runCapture
-// (which uses os.Args[0] when it ends in "skywire") invokes it instead of a
-// real binary. body is the script after the shebang.
+// stubSkywire writes an executable script named "skywire", which runCapture runs via
+// os.Args[0].
 func stubSkywire(t *testing.T, body string) string {
 	t.Helper()
 	dir := t.TempDir()

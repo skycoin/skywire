@@ -40,12 +40,8 @@ var (
 	dmsgServerPK   string
 )
 
-// parseRouteSpec parses an explicit route to pin, accepting the JSON emitted by
-// `skywire cli route find` / `route calc` — {"forward":[...],"reverse":[...]}
-// with routing.Hop entries — either inline or as @<file>. When reverse is empty
-// it is mirrored from forward (reverse order, From/To swapped, same transport
-// ID, since transports are bidirectional). Pinning a fixed route is what makes a
-// cascade-vs-legacy A/B valid: the same intermediates carry both arms.
+// parseRouteSpec parses a pinned route from `route find` JSON, inline or @file. An empty
+// reverse is mirrored from forward, keeping transport IDs.
 func parseRouteSpec(spec string) (fwd, rev []rpcgrpc.RouteHopDetail, err error) {
 	data := []byte(spec)
 	if after, ok := strings.CutPrefix(spec, "@"); ok {

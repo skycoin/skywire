@@ -56,9 +56,8 @@ type lookupDayReward struct {
 	Txid   string  `json:"txid,omitempty"`
 }
 
-// lookupVisorReward is the per-PK result (the server response plus a
-// client-side Error for PKs whose request failed, so one bad key doesn't
-// abort the batch).
+// lookupVisorReward is the result for one PK, with a client-side Error so one bad key does
+// not abort the batch.
 type lookupVisorReward struct {
 	PK      string            `json:"pk"`
 	Days    int               `json:"days"`
@@ -251,10 +250,8 @@ func renderLookupTable(results []lookupVisorReward, days int, rewardedOnly bool)
 	return buf.String()
 }
 
-// lookupDmsgClient brings up an ephemeral dmsg client for the request.
-// Uses dmsgboot.BootstrapDmsg with the embedded prod server set + dmsg-only
-// Entry() fallback, so no plain-HTTP egress to dmsg-discovery occurs even
-// during bootstrap.
+// lookupDmsgClient starts an ephemeral dmsg client from embedded prod servers, with no plain
+// HTTP to dmsg discovery even during bootstrap.
 func lookupDmsgClient(ctx context.Context, log *logging.Logger, pk cipher.PubKey, sk cipher.SecKey) (*dmsg.Client, func(), error) {
 	bootstrap, err := dmsgboot.BootstrapDmsg(ctx, log, pk, sk, dmsg.Prod.DmsgServers,
 		"", deployment.Prod.DmsgDiscoveryDmsg, "")

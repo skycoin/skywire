@@ -1,13 +1,7 @@
 // Package livetui cmd/skywire-cli/cliutil/livetui/livetui.go c4-vis-cli
-// helper. Wraps any function that produces a string in a scrollable
-// view that re-renders on a configurable tick, watch(1)-style, without
-// rewriting the whole screen each tick.
 //
-// Build a Refresh callback that returns the snapshot to show now and pass
-// it to Run with an interval. Run blocks until q, Esc or Ctrl+C. The view
-// scrolls independently of new frames, and stays at the end when it was
-// there. It is drawn with progkit, so in websh the snapshot is also laid
-// over the cells as selectable text.
+// helper. It shows a function's string in a scrolling view redrawn each tick, like watch(1).
+// Run blocks until q, Esc or Ctrl+C. A view at the end stays at the end.
 package livetui
 
 import (
@@ -21,9 +15,8 @@ import (
 	"github.com/gdamore/tcell/v3/color"
 )
 
-// Refresh produces the snapshot to display on each tick. ctx is canceled
-// when the user quits. Errors are shown in the header, and the loop goes
-// on, so a transient error can be watched recovering.
+// Refresh produces each tick's snapshot, and ctx is canceled on quit. Errors show in the
+// header and the loop goes on.
 type Refresh func(ctx context.Context) (string, error)
 
 // Options tunes a Run invocation. All fields are optional.

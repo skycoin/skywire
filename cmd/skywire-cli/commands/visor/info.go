@@ -79,10 +79,8 @@ var pkCmd = &cobra.Command{
 	},
 }
 
-// pkDNSLabelCmd converts a PK between its hex (66 chars) and base32
-// DNS-label (53 chars) forms. The base32 form is what skynet URLs
-// must use — hex overflows DNS-label and X.509 CN limits and breaks
-// HTTPS via the resolver's TLS-MITM mode.
+// pkDNSLabelCmd converts a PK between hex and the base32 DNS label that skynet URLs need,
+// since hex exceeds DNS label and X.509 CN limits.
 var pkDNSLabelCmd = &cobra.Command{
 	Use:   "dnslabel [hex-or-base32-pk]",
 	Short: "Convert a PK to/from its skynet-URL DNS-label form (base32)",
@@ -137,10 +135,7 @@ var summaryCmd = &cobra.Command{
 	Short: "Summary of visor info",
 	Long:  "Summary of visor info",
 	Run: func(cmd *cobra.Command, _ []string) {
-		// --live: hand off to the livetui watcher and stay in a
-		// TUI loop until the user quits. Refresh callback
-		// re-fetches the summary on each tick, so "Time Online"
-		// increments and the 24h rolling-uptime graphs update.
+		// --live stays in a livetui loop, re-fetching the summary each tick.
 		if summaryLive {
 			refresh, err := clirpc.LiveRender(cmd.Flags(), buildSummaryMessage)
 			if err != nil {
@@ -440,9 +435,8 @@ the raw per-entry JSON; otherwise entries are pretty-printed as
 			})
 			return delta, err
 		}
-		// the current tail (since=0 → full buffer) so the operator
-		// sees recent context, then advance the cursor. Cancel on
-		// SIGINT/SIGTERM for a clean exit.
+		// Show the whole buffer (since=0) first for recent context, then follow until SIGINT or
+		// SIGTERM.
 		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer cancel()
 		var cursor int64
@@ -467,9 +461,8 @@ the raw per-entry JSON; otherwise entries are pretty-printed as
 				continue
 			}
 			if delta.Latest < cursor {
-				// The entry counter went backwards → the visor restarted.
-				// Re-bootstrap from the fresh buffer instead of waiting
-				// forever for a line number that will never come again.
+				// The entry counter went backwards, so the visor restarted. Start over from the new
+				// buffer.
 				cursor = 0
 				continue
 			}
@@ -490,9 +483,8 @@ type logFilter struct {
 	moduleRe    *regexp.Regexp
 }
 
-// severityRank returns a comparable rank for the log levels skywire
-// emits. Unknown levels rank above panic so they're never filtered out
-// by --min-level.
+// severityRank ranks log levels. Unknown levels rank above panic so --min-level never
+// filters them.
 func severityRank(level string) int {
 	switch strings.ToLower(strings.TrimSpace(level)) {
 	case "trace":
@@ -637,12 +629,8 @@ var runtimeStatsCmd = &cobra.Command{
 	},
 }
 
-// localUptime24h fetches the visor's local tier bitmaps and folds
-// the trailing 24 wall-clock hours into one row of 24 hourly density
-// blocks per tier. Returns (bars, pcts, true) on success or (nil,
-// nil, false) when the stats store isn't available — same shape and
-// shading as `cli ut tpd graph` so an operator can eyeball the local
-// view next to TPD's network-wide one without doing mental conversion.
+// localUptime24h folds the local tier bitmaps into 24 hourly blocks per tier, like `ut
+// tpd graph`. ok is false without a stats store.
 func localUptime24h(rpc visorapi.API) (map[string]string, map[string]float64, bool) {
 	until := time.Now().UTC()
 	since := until.Add(-24 * time.Hour)
@@ -656,12 +644,8 @@ func localUptime24h(rpc visorapi.API) (map[string]string, map[string]float64, bo
 	bars := make(map[string]string, len(resp.Tiers))
 	pcts := make(map[string]float64, len(resp.Tiers))
 
-	// Build a flat slice of 288 slot characters covering the rolling
-	// window: yesterday's slots from `now`-onwards onward through
-	// today's slots up to `now`. Crossing the UTC midnight boundary
-	// is the only fiddly part — same composition logic the CLI's
-	// rolling-window mode uses, just inlined since pkg-level helpers
-	// aren't exported.
+	// Build 288 slots for the rolling 24h window, from yesterday's `now` to today's `now`,
+	// across UTC midnight.
 	for tier, days := range resp.Tiers {
 		// Pull yesterday + today (if present) — those are the only
 		// dates a 24h window can touch.
@@ -714,37 +698,19 @@ func localUptime24h(rpc visorapi.API) (map[string]string, map[string]float64, bo
 	return bars, pcts, true
 }
 
-// shadeForCount maps an online-slot count (0–12) per hour to one of five
-// density characters. Delegates to uptimestats.ShadeForCount so the
-// visor-info bar reads identically next to `cli ut tpd graph` output —
-// this used to be a verbatim copy, which is the drift the hoist removed.
+// shadeForCount maps online slots per hour (0 to 12) to a density char, like `ut tpd
+// graph`.
 func shadeForCount(count int) string { return uptimestats.ShadeForCount(count) }
 
-// formatARAddr renders one AR self-registration entry.
-//
-// SUDPH and STCPR populate the two address fields differently:
-//   - STCPR: RemoteAddr is just the IP, Port is the listen port —
-//     join them with ':' to get a dialable host:port.
-//   - SUDPH: RemoteAddr is the NAT-mapped public ip:port observed
-//     by STUN, Port is the local listen port. They typically agree
-//     when the NAT preserves the port; they diverge under symmetric
-//     or port-rewriting NAT and that divergence is worth seeing.
-//
-// The previous formatter just appended ":port" unconditionally and
-// produced "ip:port:port" for SUDPH whenever RemoteAddr already
-// carried a port.
-// buildSummaryMessage is the livetui Refresh callback wrapper: returns
-// only the human-readable text. The one-shot Run path uses the richer
-// buildSummaryMessageWithData below so it can also emit JSON.
+// buildSummaryMessage is the livetui refresh callback and returns only the text. The
+// one-shot path uses buildSummaryMessageWithData to also emit JSON.
 func buildSummaryMessage(rpcClient visorapi.API) (string, error) {
 	msg, _, _, err := buildSummaryMessageWithData(rpcClient)
 	return msg, err
 }
 
-// buildSummaryMessageWithData fetches the visor's summary + AR
-// registration and returns the rendered human-readable string plus
-// the raw structs so the caller can build a JSON payload. Extracted
-// from summaryCmd.Run so it can be re-invoked on every livetui tick.
+// buildSummaryMessageWithData returns the rendered summary and the raw structs for JSON,
+// and is called on each livetui tick.
 func buildSummaryMessageWithData(rpcClient visorapi.API) (string, *visorapi.Summary, *visorapi.ARSelfRegistration, error) {
 	summary, err := rpcClient.Summary()
 	if err != nil {
@@ -798,20 +764,14 @@ func buildSummaryMessageWithData(rpcClient visorapi.API) (string, *visorapi.Summ
 	if len(summary.DmsgRelays) > 0 {
 		msg += fmt.Sprintf("DMSG relay sessions: %d\n", len(summary.DmsgRelays))
 	}
-	// Only when it was actually measured. The tracker keys on the visor's own
-	// PK and usually holds no entry for it, leaving the zero value — which
-	// printed as a confident "DMSG Latency: 0s" directly under a list of
-	// servers whose real round-trips were hundreds of milliseconds. Say
-	// nothing rather than something false; the per-server figures above are
-	// the measured ones.
+	// Print DMSG latency only if measured. The tracker usually has no entry for the own PK,
+	// so zero would show as a false "0s".
 	if summary.DmsgStats != nil && summary.DmsgStats.RoundTrip > 0 {
 		msg += fmt.Sprintf("DMSG Latency: %s\n", summary.DmsgStats.RoundTrip)
 	}
 
-	// Transport summary by type, and by how many DISTINCT peers those
-	// transports reach. The totals alone cannot tell ten links to ten visors
-	// from ten links to three, which is the question being asked of this line
-	// most of the time.
+	// Count transports by type and by distinct peers, since totals alone do not show how many
+	// visors are reached.
 	tpCounts := make(map[string]int)
 	peers := make(map[cipher.PubKey]struct{})
 	for _, tp := range summary.Overview.Transports {
@@ -837,20 +797,15 @@ func buildSummaryMessageWithData(rpcClient visorapi.API) (string, *visorapi.Summ
 	}
 	msg += fmt.Sprintf("Transports: %s\n", tpStr)
 
-	// AR registration: best-effort. A failure here means we'll skip the
-	// AR section in human output and emit nothing for it in JSON; the
-	// rest of the summary is still useful.
+	// AR registration is best-effort. On failure its section is skipped.
 	var arSelf *visorapi.ARSelfRegistration
 	if reg, regErr := rpcClient.ARSelfInfo(); regErr == nil {
 		arSelf = reg
 		msg += renderARSection(reg)
 	}
 
-	// Hypervisor section: (a) whether this visor serves the
-	// hypervisor UI and at what bind address, (b) configured remote
-	// hypervisors from the static config, (c) the runtime-connected
-	// subset. Renders all three so the operator can see both the
-	// declared intent and the live state in one place.
+	// Hypervisor section shows the local UI bind address, the configured remote hypervisors
+	// and those actually connected.
 	if summary.Hypervisor {
 		if summary.HypervisorAddr != "" {
 			msg += fmt.Sprintf("Hypervisor UI: enabled at %s\n", summary.HypervisorAddr)
@@ -876,12 +831,8 @@ func buildSummaryMessageWithData(rpcClient visorapi.API) (string, *visorapi.Summ
 	msg += fmt.Sprintf("Visor Version: %s\nConfig Version: %s\nUptime Tracker: %s\nTime Online: %f seconds\nBuild Tag: %s\n",
 		summary.Overview.BuildInfo.Version, summary.ConfigVersion, summary.Health.ServicesHealth, summary.Uptime, summary.BuildTag)
 
-	// Last-24h rolling uptime per local-tier bitmap. Same source as
-	// the hvui's per-visor Uptime tab and `/stats/uptime` on the
-	// logserver — all read pkg/visor/stats — so the bar here is
-	// what the integrated tracker recorded for THIS visor, not the
-	// network-wide TPD aggregate. Best-effort: if the store isn't
-	// initialized (rare; e.g. partial startup) we skip the section.
+	// 24h uptime from this visor's local bitmaps (pkg/visor/stats), not TPD's aggregate.
+	// Skipped if the store is not initialized.
 	if uptimeBars, uptimePcts, ok := localUptime24h(rpcClient); ok && len(uptimeBars) > 0 {
 		msg += "Local uptime (last 24h, hour blocks):\n"
 		for _, name := range []string{"process", "dmsg", "skynet"} {
@@ -897,14 +848,8 @@ func buildSummaryMessageWithData(rpcClient visorapi.API) (string, *visorapi.Summ
 	return msg, summary, arSelf, nil
 }
 
-// dmsgLatency renders the visor's dmsg round-trip, or empty when there is no
-// measurement. The tracker keys on the visor's own public key and usually has
-// no entry for it, so the summary carries a zero value that is not a latency of
-// zero — it is the absence of one. Reporting it as "0s" beside per-server
-// round-trips in the hundreds of milliseconds is worse than reporting nothing.
-//
-// Nil-safe because it must be: the hypervisor path deliberately leaves this nil
-// when stats are missing, and this call site used to dereference it blind.
+// dmsgLatency returns the dmsg round-trip, or "" when unmeasured (zero means no data).
+// Nil-safe because the hypervisor path leaves stats nil.
 func dmsgLatency(summary *visorapi.Summary) string {
 	if summary.DmsgStats == nil || summary.DmsgStats.RoundTrip <= 0 {
 		return ""
@@ -912,14 +857,8 @@ func dmsgLatency(summary *visorapi.Summary) string {
 	return summary.DmsgStats.RoundTrip.String()
 }
 
-// renderARSection renders the visor's own AR registration.
-//
-// Split out from the summary so the distinction it exists to draw can be
-// tested: a transport type the visor CHECKED and is not registered for is
-// reported as such, while a type it never mentioned produces no line at all.
-// Only the visor knows which of those it means, and an older one — reached
-// over --via or --rpc, since locally the CLI and the visor are one binary —
-// reports no Queried list, so its silence must stay silent here.
+// renderARSection renders AR registration, reporting a checked but unregistered type and
+// omitting unmentioned ones, as older visors send no Queried list.
 func renderARSection(reg *visorapi.ARSelfRegistration) string {
 	if reg == nil || len(reg.Entries) == 0 {
 		return "AR Registration: (none)\n"
@@ -929,9 +868,8 @@ func renderARSection(reg *visorapi.ARSelfRegistration) string {
 	for _, e := range reg.Entries {
 		have[e.Type] = true
 		addr := formatARAddr(e)
-		// The WT certificate hash is what a browser has to pin to dial this
-		// visor, so it belongs beside the endpoint it applies to. Abbreviated:
-		// it is 64 hex characters, and --json carries the full value.
+		// The WT cert hash is what a browser must pin to dial. It is abbreviated here and full in
+		// --json.
 		if e.CertHash != "" {
 			addr += fmt.Sprintf(" (cert %s)", abbrevHash(e.CertHash))
 		}
@@ -968,17 +906,13 @@ func formatARAddr(e visorapi.ARSelfEntry) string {
 	if e.RemoteAddrV6 == "" {
 		return v4
 	}
-	// Dual-stack — surface both addresses with explicit family
-	// labels. The v6 side is rendered verbatim from RemoteAddrV6
-	// (already host:port from splitFamilyAddr in #2715) so the
-	// bracketed form is preserved.
+	// Dual-stack shows both addresses with family labels. RemoteAddrV6 is already host:port,
+	// so print it verbatim.
 	return fmt.Sprintf("%s [v4] / %s [v6]", v4, e.RemoteAddrV6)
 }
 
-// formatARAddrV4 renders just the IPv4 portion. Split out from
-// formatARAddr so dual-stack rendering can reuse the existing logic
-// without duplicating it. Pre-#1525 callers see no behavior change
-// (formatARAddr falls through to this when no v6 is set).
+// formatARAddrV4 renders only the IPv4 part, used by formatARAddr for single and dual
+// stack.
 func formatARAddrV4(e visorapi.ARSelfEntry) string {
 	if e.RemoteAddr == "" && e.Port == "" {
 		return "(unknown)"

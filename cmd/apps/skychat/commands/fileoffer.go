@@ -1,7 +1,7 @@
 // Package commands cmd/apps/skychat/commands/fileoffer.go c4-app-chat
 //
-// A file for an unreachable peer is offered on its dmsg-async inbox, and the peer later asks
-// for the bytes by transfer id as a backfill does (filebackfill.go).
+// A file for an unreachable peer is offered on its dmsg-async inbox. The peer later asks for
+// the bytes by transfer id, as a backfill does (filebackfill.go).
 package commands
 
 import (

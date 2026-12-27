@@ -18,9 +18,8 @@ func mdToHTML(src []byte) []byte {
 	var buf bytes.Buffer
 	md := goldmark.New(
 		goldmark.WithExtensions(extension.Strikethrough, extension.Table),
-		// Heading anchors: without them nothing can link to a SECTION, only to
-		// a file, and the desk needs to open this prose at the pairing procedure
-		// rather than at the top of a long page.
+		// Heading anchors let links reach a section, which the desk needs to open the pairing
+		// procedure.
 		goldmark.WithParserOptions(parser.WithAutoHeadingID()),
 		goldmark.WithRendererOptions(ghtml.WithUnsafe()),
 	)

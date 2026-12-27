@@ -308,9 +308,8 @@ func prepClient(l *logging.Logger, visorPK cipher.PubKey, rpc appserver.RPCIngre
 	}
 }
 
-// An explicit per-call option of 1 (MuxRoutes=1 = "form a single-route group")
-// must reach the visor as DialWithOptions; the gateway treats any non-zero
-// value as an explicit override, so the client must not fold 1 into plain Dial.
+// An explicit MuxRoutes=1 means "form a route group", so the client must not fold it into
+// plain Dial.
 func TestClient_DialWithOptions_ExplicitOneReachesGateway(t *testing.T) {
 	l := logging.MustGetLogger("app2_client")
 	visorPK, _ := cipher.GenerateKeyPair()

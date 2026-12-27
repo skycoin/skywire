@@ -1,17 +1,7 @@
 // Package cliresolver cmd/skywire-cli/commands/resolver/ca.go c4-vis-cli
 //
-// `skywire cli resolver ca {gen|install|uninstall|path|fingerprint}`
-// — local certificate authority lifecycle for the resolver's
-// optional TLS MITM mode.
-//
-// The CA is a one-per-visitor on-disk keypair, name-constrained to
-// .skynet and .dmsg, used to sign per-host leaf certs the resolver
-// presents to the browser. See pkg/skynetca for the trust model and
-// docs/skynet-tls.md for the install procedure.
-//
-// `gen`, `path`, and `fingerprint` are pure filesystem operations
-// the visitor can run without root. `install` and `uninstall` touch
-// the system trust store and typically require sudo.
+// `cli resolver ca` manages the local CA, limited to .skynet and .dmsg, for TLS MITM
+// (docs/skynet-tls.md). install and uninstall typically need sudo.
 package cliresolver
 
 import (

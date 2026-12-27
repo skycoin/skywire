@@ -39,9 +39,8 @@ var (
 	healthHoldCarrier string
 )
 
-// CarrierProbe is the result of a DIRECT per-carrier reachability probe of one
-// dmsg server: a standalone dmsg client forced onto a single carrier, dialing
-// the server directly (not relayed through another server).
+// CarrierProbe is the result of a direct per-carrier probe of one dmsg server by a
+// standalone client, not relayed.
 type CarrierProbe struct {
 	Carrier   string `json:"carrier"`
 	Addr      string `json:"addr,omitempty"`
@@ -97,28 +96,22 @@ var healthCmd = &cobra.Command{
 	Run: func(cmd *cobra.Command, _ []string) {
 		var results []visorapi.ServiceHealthEntry
 
-		// Per-carrier DIRECT server-reachability mode: probe ONE dmsg server
-		// over each named carrier with a clean standalone client. Answers
-		// "which protocols actually reach server X" — the direct analog of the
-		// carrier convergence the visor does.
+		// Probe one dmsg server over each named carrier with a clean standalone client, to show
+		// which protocols reach it.
 		if healthViaServer != "" && healthCarriers != "" {
 			probeServerCarriers(cmd)
 			return
 		}
 
-		// Per-server mode: pin a standalone direct dmsg client to ONE
-		// server and fetch the target service's /health through it. This
-		// is the only path that can test "is service X reachable VIA
-		// server Y", including direct-client services (the dmsg-discovery
-		// itself) that have no discovery entry.
+		// Fetch /health through one pinned server with a direct client. Only this tests reaching
+		// service X via server Y, even for services with no discovery entry.
 		if healthViaServer != "" {
 			printHealthResults(cmd, []visorapi.ServiceHealthEntry{queryServiceViaServer(cmd)})
 			return
 		}
 
-		// --service only narrows the --dmsg-server / --direct paths. In the default
-		// (all-services RPC) path it has no effect, so say so instead of silently
-		// printing the full table — that mismatch is surprising.
+		// --service only affects the --dmsg-server and --direct paths, so warn instead of
+		// silently printing the full table.
 		if healthService != "" && !directQuery {
 			fmt.Fprintln(cmd.ErrOrStderr(), "(note: --service is ignored without --dmsg-server or --direct; showing all deployment services. For one visor use: skywire cli dmsg curl dmsg://<pk>:80/health)") //nolint:errcheck
 		}
@@ -157,9 +150,7 @@ var healthCmd = &cobra.Command{
 	},
 }
 
-// extractPK pulls the public key from a dmsg:// or http:// URL.
-// For dmsg:// URLs the host is the PK (optionally with :port).
-// For http:// URLs there's no PK to extract, so returns "".
+// extractPK returns the public key from a dmsg:// URL, or "" for http:// URLs.
 func extractPK(rawURL string) string {
 	if after, ok := strings.CutPrefix(rawURL, "dmsg://"); ok {
 		host := after
@@ -306,12 +297,8 @@ func queryServicesDirect(cmdFlags *pflag.FlagSet, services map[string]string) []
 	return results
 }
 
-// queryServiceViaServer fetches a single service's /health over dmsg
-// through ONE pinned dmsg server, using a standalone direct client.
-// This is how you test whether service X is reachable VIA server Y —
-// it works even for direct-client services (the dmsg-discovery itself)
-// that publish no discovery entry, because the direct client carries a
-// synthetic entry delegating only the pinned server.
+// queryServiceViaServer fetches a service's /health through one pinned dmsg server using
+// a direct client, which works even for services with no discovery entry.
 func queryServiceViaServer(cmd *cobra.Command) visorapi.ServiceHealthEntry {
 	logging.SetLevel(logging.ErrorLevel)
 	log := logging.MustGetLogger("svc-health")
@@ -401,10 +388,8 @@ func carrierAddr(e *disc.Entry, carrier string) string {
 	return ""
 }
 
-// resolveServerEntryLive returns the target server's CURRENT discovery entry
-// (fresh AddressWT/CertHashWT/AddressUDP/AddressWS). It prefers the running
-// visor — already connected to the dmsg-discovery — and falls back to a
-// standalone bootstrap client when no visor is reachable.
+// resolveServerEntryLive returns the server's current discovery entry, from the running
+// visor or else a standalone bootstrap client.
 func resolveServerEntryLive(flags *pflag.FlagSet, srvPK cipher.PubKey, log *logging.Logger) (*disc.Entry, error) {
 	url := strings.TrimSuffix(deployment.Prod.DmsgDiscoveryDmsg, "/") + "/dmsg-discovery/all_servers"
 	if body, err := clirpc.FetchServiceURL(flags, url); err == nil {
@@ -421,9 +406,8 @@ func resolveServerEntryLive(flags *pflag.FlagSet, srvPK cipher.PubKey, log *logg
 	return fetchLiveServerEntry(context.Background(), srvPK, log)
 }
 
-// fetchLiveServerEntry bootstraps a standalone dmsg client through the embedded
-// seed servers and fetches the target server's CURRENT discovery entry (fresh
-// AddressWT/CertHashWT/AddressUDP/AddressWS), which a per-carrier probe needs.
+// fetchLiveServerEntry bootstraps through the embedded seed servers to get the server's
+// current discovery entry, which a per-carrier probe needs.
 func fetchLiveServerEntry(ctx context.Context, srvPK cipher.PubKey, log *logging.Logger) (*disc.Entry, error) {
 	seeds := deployment.DmsgServerEntriesToDisc(deployment.Prod.DmsgServers)
 	if len(seeds) == 0 {
@@ -469,19 +453,11 @@ func fetchLiveServerEntry(ctx context.Context, srvPK cipher.PubKey, log *logging
 	return nil, fmt.Errorf("%s not found in dmsg-discovery all_servers", srvPK)
 }
 
-// probeOneCarrier dials the server over ONE carrier with a clean standalone
-// client (no fallback, so a failure isolates that carrier) and reports whether
-// a direct session established.
+// probeOneCarrier dials the server over one carrier with no fallback, so a failure
+// isolates that carrier.
 func probeOneCarrier(ctx context.Context, srvPK cipher.PubKey, entry *disc.Entry, carrier string, log *logging.Logger) CarrierProbe {
-	// skynet is the fifth carrier and the one this probe cannot run. The other
-	// four are dialed natively by a standalone client from an address the
-	// server advertises in discovery. skynet is neither: its "entry" is
-	// synthesized locally (dmsg.SkynetAddr, client_relay.go) for a visor acting
-	// as a relay, and dialing it needs a Config.SessionDialer backed by a
-	// router — which a standalone CLI client has not got.
-	//
-	// Saying so beats reporting "not-advertised", which is true of the
-	// discovery entry and utterly misleading about the carrier.
+	// skynet cannot be probed here because it needs a router-backed Config.SessionDialer. Say
+	// so instead of "not-advertised", which would mislead.
 	if carrier == dmsg.CarrierSkynet {
 		return CarrierProbe{
 			Carrier: carrier,
@@ -548,9 +524,8 @@ func probeServerCarriers(cmd *cobra.Command) {
 	if err != nil {
 		internal.PrintFatalError(cmd.Flags(), err)
 	}
-	// Diagnostic: hold a session on --hold-carrier to the same server in THIS
-	// process for the duration of the probes. If probing wt fails only while a
-	// quic session is held, that isolates in-process (quic-go) interference.
+	// Diagnostic that holds a --hold-carrier session in this process during probes, to
+	// isolate in-process (quic-go) interference with wt.
 	if healthHoldCarrier != "" {
 		if addr := carrierAddr(entry, healthHoldCarrier); addr == "" {
 			cmdutil.Eprintf("(hold-carrier %s not advertised by %s; skipping hold)\n", healthHoldCarrier, srvPK.Hex())
@@ -602,9 +577,8 @@ func probeServerCarriers(cmd *cobra.Command) {
 	tw.Flush() //nolint:errcheck,gosec
 }
 
-// resolveServerEntry turns a "--dmsg-server" spec into a dmsg server
-// entry. Accepts "<pk>" (address resolved from the discovery's
-// all_servers) or "<pk>@<host:port>" (no discovery dependency).
+// resolveServerEntry turns a --dmsg-server spec, "<pk>" (address from discovery) or
+// "<pk>@<host:port>", into a dmsg server entry.
 func resolveServerEntry(flags *pflag.FlagSet, spec string, log *logging.Logger) (*disc.Entry, error) {
 	pkHex, addr := spec, ""
 	if at := strings.IndexByte(spec, '@'); at > 0 {

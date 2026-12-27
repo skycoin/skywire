@@ -1,16 +1,7 @@
 // Package run cmd/svc/skywire-services/commands/run/run.go c4-net-discovery
 //
-// Implements `skywire svc run --config services.json` — the
-// multi-service-in-one-process supervisor. Each service block in the
-// JSON file maps to a Factory previously installed by per-service
-// package init() (see pkg/services/dmsgdisc, pkg/services/tpd, ...).
-//
-// This subcommand is the ONLY entry point that runs more than one
-// service in a single process. The existing per-service subcommands
-// (`skywire svc tpd`, `skywire dmsg dmsg-discovery start`, ...)
-// continue to work unchanged for production deployments — they each
-// build their own pkg/services.Service and run it directly without
-// going through the registry.
+// `skywire svc run --config services.json` runs services from per-service Factories.
+// It is the only entry point that runs more than one service in a single process.
 package run
 
 import (
@@ -96,9 +87,8 @@ Use --list to see which service types are registered.`,
 			WithField("config", configPath).
 			Info("loaded services config")
 
-		// Sanity-check every block's type up front so the error
-		// message points at the bad block rather than going silent
-		// until the supervisor tries to build it.
+		// Check every block's type up front so the error points at the bad block, instead of
+		// staying silent until the supervisor builds it.
 		for i, b := range file.Services {
 			if _, ok := services.Lookup(b.Type); !ok {
 				return fmt.Errorf("services.json[%d]: unknown type %q (registered: %v)",

@@ -1,20 +1,7 @@
 // Package main internal/rpcgen/main.go c4-vis-cli
 //
-// Command rpcgen writes reflection-free gobrpc handlers for a net/rpc
-// receiver. TinyGo's reflect has no Value.Call or Type.Method, so the same
-// generated handlers serve both the Go and the TinyGo build.
-//
-// Usage:
-//
-//	go run ./internal/rpcgen -type T=registerT[,U=registerU:skip=M1;M2] -o x_rpc.go
-//
-// It reads the package in -dir (default ".") as each build in targets sees it,
-// fails unless they all agree on the methods of *T that net/rpc would
-// register, and writes func registerT(s *rpc.Server, name string, r *T) error,
-// which calls s.HandleCall(name+".Method", ...) for each method. The argument
-// is decoded on the read loop and the method runs in its own goroutine, as
-// with net/rpc. A skip attribute omits the named methods, for a restricted
-// registration served to limited callers.
+// Command rpcgen writes reflection-free gobrpc handlers for a net/rpc receiver, because
+// TinyGo's reflect has no Value.Call or Type.Method.
 package main
 
 import (
@@ -60,10 +47,8 @@ var targets = []target{
 	{"linux", "amd64", false}, {"js", "wasm", false}, {"darwin", "arm64", false}, {"windows", "amd64", false},
 }
 
-// spec pairs a receiver type with the function name to generate for it.
-// fn may carry one attribute after a colon: Name:skip=A;B;C omits the
-// named methods from the generated function, producing a restricted
-// registration over the same receiver.
+// spec pairs a receiver type with the function to generate. Name:skip=A;B;C omits those
+// methods, giving a restricted registration.
 type spec struct {
 	typ  string
 	fn   string

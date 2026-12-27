@@ -31,9 +31,7 @@ completions:
   skywire-cli completion powershell | Out-String | Invoke-Expression`,
 	DisableFlagsInUseLine: true,
 	ValidArgs:             []string{"bash", "zsh", "fish", "powershell"},
-	// OnlyValidArgs rejects an unknown shell name (e.g. `completion foo`)
-	// instead of silently doing nothing — ExactArgs alone doesn't validate
-	// the value against ValidArgs.
+	// ExactArgs alone does not check the shell name against ValidArgs.
 	Args: cobra.MatchAll(cobra.ExactArgs(1), cobra.OnlyValidArgs),
 	Run: func(cmd *cobra.Command, args []string) {
 		switch args[0] {

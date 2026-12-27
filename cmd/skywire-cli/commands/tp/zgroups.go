@@ -1,8 +1,7 @@
 // Package clitp cmd/skywire-cli/commands/tp/zgroups.go c4-vis-cli
 //
-// Groups the 13 subcommands of `skywire cli tp` so the help output
-// renders as discoverable sections. See clivisor/zgroups.go for why
-// this file is named with a leading `z` (init ordering).
+// Groups the `cli tp` subcommands into help sections. See clivisor/zgroups.go for why the
+// file name starts with z (init order).
 package clitp
 
 import (

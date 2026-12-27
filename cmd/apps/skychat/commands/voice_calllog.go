@@ -1,7 +1,7 @@
 // Package commands cmd/apps/skychat/commands/voice_calllog.go c4-app-chat
 //
-// GET /calls for the Calls tab. There is no call-log store, only the call messages in history,
-// filtered by their handset prefix.
+// GET /calls for the Calls tab. There is no call log store, only the call messages in
+// history, filtered by their handset prefix.
 package commands
 
 import (

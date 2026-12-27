@@ -1,10 +1,7 @@
 // Package cliut cmd/skywire-cli/commands/ut/sd.go c4-vis-cli
 //
-// `skywire cli ut sd` — visor uptime as reported by the
-// service-discovery integrated endpoint. Populated by the heartbeats
-// visors already send to SD when registering services, so it's the
-// "cheapest" uptime source: no dedicated heartbeat path, shares the
-// SD registration flow.
+// `cli ut sd` shows uptime from service-discovery heartbeats that visors already send
+// when registering, so it is the cheapest source.
 package cliut
 
 import (

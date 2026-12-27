@@ -1,6 +1,6 @@
 // Package commands cmd/apps/skychat/commands/group_delivery.go c4-app-chat
 //
-// Records which group messages reached the UI, surviving visor outages and app restarts, so
+// Records which group messages reached the UI, across visor outages and app restarts, so
 // missed ones are fetched from history and only new ones notify.
 package commands
 

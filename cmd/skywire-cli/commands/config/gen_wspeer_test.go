@@ -9,11 +9,8 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
 
-// TestConfigureWSPeers pins --ws-peer: each <pk>@<ws(s)://…> lands in
-// transport.ws_table (so the WS dialer never asks the address resolver for it)
-// AND in persistent_transports as a WS transport (so the visor opens it at
-// boot and re-dials it). This is the attached desk's one transport back to the
-// hypervisor that served it.
+// TestConfigureWSPeers checks each --ws-peer lands in transport.ws_table and as a persistent
+// WS transport, the attached desk's one way back to its hypervisor.
 func TestConfigureWSPeers(t *testing.T) {
 	pk1, _ := cipher.GenerateKeyPair()
 	pk2, _ := cipher.GenerateKeyPair()

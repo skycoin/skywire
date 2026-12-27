@@ -1,30 +1,7 @@
 // Package clihv cmd/skywire-cli/commands/hv/shell.go c4-vis-cli
-// `hv shell` drives the visor shell in a Chromium/Brave tab over CDP: it opens
-// the hypervisor UI, opens the console window, types commands into the
-// terminal and captures what came back.
 //
-// It exists because the other browser rigs cannot type. cmd/hvinspect and
-// `hv eval` evaluate JS, and `hv drive` drives Waterfox over BiDi — but the
-// visor shell is an xterm canvas fed by keyboard events, so verifying that a
-// shell applet works means synthesizing real key events and reading the result
-// back. Doing that by hand, or from a throwaway script, is how a regression in
-// an applet goes unnoticed.
-//
-// This is the one `hv` browser verb that is CDP-only. Typing needs BiDi's
-// input.* module, which the driver behind `hv drive` does not implement, and a
-// half-implemented typist that silently drops keys into a canvas would be worse
-// than none: the screenshot looks the same either way. Drive the shell in
-// Chromium/Brave; use `hv eval --port <bidi>` to read state out of Waterfox.
-//
-// Attach to a browser started with --remote-debugging-port=9222:
-//
-//	skywire cli hv shell --url http://127.0.0.1:7998/ pk aliases
-//	skywire cli hv shell --url http://127.0.0.1:8123/ --no-console 'echo hi'
-//
-// Each argument is one command line typed into the shell. The screenshot and
-// the page console go to --out, and every console error and uncaught exception
-// is printed, because a hung applet looks exactly like a working one in a
-// screenshot until you read the log.
+// `hv shell` types commands into the visor shell in a Chromium tab over CDP and captures the
+// output. It is CDP only, since the BiDi driver cannot send keys.
 package clihv
 
 import (
@@ -70,12 +47,8 @@ func init() {
 	RootCmd.AddCommand(shellCmd)
 }
 
-// waitFor polls expr until it evaluates to "true" or the deadline passes, and
-// reports whether the condition was met. Polling beats sleeping: the things
-// being waited for here take milliseconds when they work, so a fixed sleep is
-// either far too long (every run costs minutes) or too short (a working
-// command is misread as broken) — and both mistakes were made before this
-// existed.
+// waitFor polls expr until "true" or timeout and reports whether it was met. A fixed sleep
+// is either too slow or misreads a working command.
 func (d *cdp) waitFor(expr string, timeout time.Duration) bool {
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
@@ -87,10 +60,8 @@ func (d *cdp) waitFor(expr string, timeout time.Duration) bool {
 	return false
 }
 
-// doneMarker is appended to each typed command so the tool can tell when the
-// shell has finished it, instead of guessing with a sleep. The shell runs it
-// after the command whatever the command did, so a failing command is still
-// detected as finished.
+// doneMarker is appended to each command so the tool knows when the shell finished it, even
+// if it failed.
 const doneMarker = `; js "window.__hvshellDone=(window.__hvshellDone||0)+1" >/dev/null`
 
 var shellCmd = &cobra.Command{
@@ -214,11 +185,7 @@ func (d *cdp) record(s string) {
 	d.logs = append(d.logs, s)
 }
 
-// jsonQuote renders s as a JSON string literal, for building a JS expression
-// around caller text. Named for what it does: it was called strconv, which
-// shadowed the standard package of that name for this whole package — the
-// next file to need strconv.ParseFloat failed to compile with a message
-// pointing at the import rather than at this.
+// jsonQuote renders s as a JSON string literal for use in a JS expression.
 func jsonQuote(s string) string {
 	b, _ := json.Marshal(s) //nolint:errcheck
 	return string(b)
@@ -270,9 +237,8 @@ func (d *cdp) eval(expr string) string {
 	return strings.Trim(string(r.Result.Value), `"`)
 }
 
-// key sends one key press. Letters and digits carry a virtual key code, which
-// is what the terminal's key handling keys off; punctuation and space need a
-// char event as well or they never reach the line editor.
+// key sends one key press. Punctuation and space also need a char event to reach the line
+// editor.
 func (d *cdp) key(name string, code int, text string) {
 	down := map[string]any{"type": "keyDown", "key": name, "windowsVirtualKeyCode": code}
 	if text != "" {
@@ -312,9 +278,8 @@ func (d *cdp) typeLine(s string) {
 	d.key("Enter", 13, "\r")
 }
 
-// clickText clicks the last leaf element whose trimmed text matches, which is
-// how the tour's "skip", the hamburger and the console item are reached
-// without depending on the Angular UI's class names.
+// clickText clicks the last leaf element with that trimmed text, so it does not depend on
+// Angular class names.
 func (d *cdp) clickText(text string) string {
 	return d.eval(fmt.Sprintf(`(() => {
       const want = %s.toLowerCase();
@@ -458,11 +423,8 @@ func driveShell(port, pageURL, out string, load, boot, settle int, noConsole, ke
 	return nil
 }
 
-// closeOrigin closes existing pages on the same origin as pageURL and reports
-// how many. The visor is one SharedWorker per origin, but every tab opens its
-// own shell instance against it — so leftover tabs are extra wasm instances
-// competing for the same visor, which is a good way to mistake test wreckage
-// for a bug in the code under test.
+// closeOrigin closes pages on pageURL's origin and counts them, since each leftover tab is
+// an extra wasm instance competing for the same visor.
 func closeOrigin(port, pageURL string) (int, error) {
 	u, err := url.Parse(pageURL)
 	if err != nil {

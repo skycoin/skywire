@@ -16,22 +16,8 @@ import (
 	types "github.com/skycoin/skywire/pkg/transport/types"
 )
 
-// TestSkysocks exercises the skysocks SOCKS5 proxy data plane end to end:
-// visor-c runs skysocks-client, visor-a runs the skysocks server, and an HTTP
-// request issued through the client's local SOCKS5 listener must be proxied out
-// of visor-a to an internal service and return a real response.
-//
-// The route is a single direct STCPR hop with mux disabled (mux=1). STCPR is
-// the reliable transport type in Docker E2E: SUDPH is unavailable and DMSG
-// route setup for the proxy does not hold here (the skysocks-client flaps in a
-// reconnect loop and never reaches a stable Running) — which is why TestMux
-// also uses STCPR exclusively. With mux disabled this is a plain single-route
-// proxy and avoids the mux-keepalive bug that forces TestMux's traffic checks
-// to be soft, so here the proxied request is asserted strictly.
-//
-// Topology:
-//
-//	visor-c (skysocks-client) ── STCPR ──► visor-a (skysocks server) ──► transport-discovery
+// TestSkysocks proxies HTTP from visor-c through visor-a over one direct STCPR hop with
+// mux off, so the request is asserted strictly.
 func TestSkysocks(t *testing.T) {
 	tt := []IntegrationTestCase{
 		{
@@ -43,10 +29,8 @@ func TestSkysocks(t *testing.T) {
 					AppName:       skyenv.SkysocksName,
 					LauncherMode:  "internal",
 				},
-				// skysocks-client is started inside the test body via
-				// `proxy start --pk` so the server public key can be
-				// passed explicitly; the framework's generic StartApp
-				// path does not set a server key for skysocks-client.
+				// skysocks-client is started in the test body with `proxy start --pk`, because StartApp
+				// does not set a server key for it.
 			},
 			AppArgsToSet: []AppArg{},
 			TransportsToAdd: []Transport{
@@ -63,9 +47,8 @@ func TestSkysocks(t *testing.T) {
 	RunIntegrationTestCase(t, tt)
 }
 
-// skysocksClientStartTimeoutSec bounds how long `proxy start` waits for
-// skysocks-client to reach Running. The CLI polls every 1s; 60s is generous
-// enough to absorb route setup on a 2-core CI runner.
+// skysocksClientStartTimeoutSec bounds the `proxy start` wait for Running, enough for
+// route setup on a 2-core CI runner.
 const skysocksClientStartTimeoutSec = 60
 
 func testSkysocksOverStcpr(t *testing.T, env *TestEnv) {
@@ -84,11 +67,8 @@ func testSkysocksOverStcpr(t *testing.T, env *TestEnv) {
 	require.NotEmpty(t, stcprTP, "visor-c → visor-a STCPR transport not found")
 	t.Logf("c↔a STCPR transport: %s", stcprTP)
 
-	// Start skysocks-client pointed at the server PK. `proxy start` sets the
-	// app's server key, launches it under --internal, and polls until it
-	// reaches Running (or errors out), so a successful return means the
-	// proxy's route group is up. mux defaults to 1 (disabled) — a plain
-	// single-route proxy.
+	// `proxy start` polls until Running, so success means the route group is up. mux
+	// defaults to 1, which disables it.
 	startCmd := fmt.Sprintf(
 		"/release/skywire cli proxy start --rpc %s:3435 --pk %s --addr %s --internal --timeout %d",
 		visorC, serverPK, proxyListenAddr, skysocksClientStartTimeoutSec,
@@ -97,17 +77,11 @@ func testSkysocksOverStcpr(t *testing.T, env *TestEnv) {
 	require.NoErrorf(t, startErr, "proxy start failed: %s", startOut)
 	t.Logf("proxy start output: %s", startOut)
 
-	// `proxy start --timeout` already polled until the client reached Running,
-	// so the route group is freshest right now. Verify and drive traffic
-	// immediately: this proxy route is known to collapse via the
-	// keepalive/scheduler bug after ~80s (see TestMux), so a long pre-flight
-	// poll would race the route into a stopped state before any request lands.
+	// Drive traffic at once, because this route can collapse after about 80s through the
+	// keepalive bug (see TestMux).
 	env.VerifyAppRunning(t, visorC, skyenv.SkysocksClientName)
 
-	// Issue HTTP requests through the SOCKS5 proxy. Each must egress from
-	// visor-a and reach the internal transport-discovery service. The first
-	// request can race route-group readiness, so retry briefly with tight
-	// pacing to stay inside the route's healthy window.
+	// The first request can race route-group readiness, so retry briefly with tight pacing.
 	proxyClient, err := env.NewProxyClient(visorC, "", "")
 	require.NoError(t, err, "Failed to create SOCKS5 proxy client")
 

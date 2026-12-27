@@ -17,12 +17,8 @@ import (
 	"github.com/skycoin/skywire/pkg/uptimestats"
 )
 
-// visorOnlineJQFilter builds the jq expression that keeps only the SD
-// visors whose public key appears in the uptime "online" set, optionally
-// narrowing by country/version. The SD visor address is "pk:port" while
-// the uptime .pk is the bare public key, so the address MUST have its
-// port stripped before matching — otherwise the join never hits and
-// every visor is filtered out (the historical "tp v returns 0" bug).
+// visorOnlineJQFilter builds the jq filter keeping online SD visors. It must strip the
+// ":port" from the SD address or nothing matches the uptime .pk.
 func visorOnlineJQFilter(country, version string) string {
 	countryCond := ""
 	if country != "" {
@@ -40,12 +36,8 @@ func visorOnlineJQFilter(country, version string) string {
 	`
 }
 
-// onlineDataUsable reports whether an /uptimes payload can drive the
-// online filter: it must be non-empty JSON AND contain at least one
-// visor flagged on. An all-offline (or empty-array) payload means the
-// online-status source is not reporting live state — filtering against
-// it would zero out every visor, which reads as "no public visors
-// exist". Callers treat a false return as "fail open, list unfiltered".
+// onlineDataUsable reports whether /uptimes is valid with at least one visor on. If
+// false, callers list unfiltered rather than drop every visor.
 func onlineDataUsable(uts string) bool {
 	if uts == "" {
 		return false
@@ -143,14 +135,8 @@ Set cache file location to "" to avoid using cache files`,
 			return
 		}
 
-		// --- Online-status data (days=1: we only read .on) ---
-		// Fetch the uptime data up-front so we can detect the "online
-		// source unavailable" case and fail OPEN rather than silently
-		// filtering every visor out. The full visor-uptime list can time
-		// out over the visor RPC (large payload, CXO miss); when that
-		// happens uts is "" and joining against it would zero the result,
-		// which reads as "no public visors exist" — a lie. Fall through to
-		// the unfiltered (--noton) path with a warning instead.
+		// Fetch uptimes (days=1) first. The full list can time out over RPC, so fall back to
+		// unfiltered with a warning instead of showing zero visors.
 		online := ""
 		if !vNoFilterOnline {
 			online = clirpc.FetchIntegratedUptimesDays(cmd.Flags(), vUTURL, vCacheFileUT, vCacheFilesAge, 1)
@@ -186,9 +172,7 @@ Set cache file location to "" to avoid using cache files`,
 			return
 		}
 
-		// --- Filtering by online status via jq join ---
-		// online is non-empty here: the fail-open branch above already
-		// diverted the empty case to the unfiltered path.
+		// online is non-empty here, because the fail-open branch above took the empty case.
 		joinedJSON := fmt.Sprintf(`{"sd": %s, "ut": %s}`, sds, online)
 
 		jqFilter := visorOnlineJQFilter(vCountry, vVersion)

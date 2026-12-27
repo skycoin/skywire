@@ -1,9 +1,7 @@
 // Package cliconfig cmd/skywire-cli/commands/config/deployment.go c4-vis-cli
 //
-// A whole deployment in one visor. `config gen --deployment <host>` writes
-// the embedded service blocks and points the visor at them instead of at
-// prod. `config deployment` prints the services-config other visors join
-// that deployment with.
+// A whole deployment in one visor. `config gen --deployment <host>` points the visor at its
+// own services, and `config deployment` prints the services-config for other visors.
 package cliconfig
 
 import (
@@ -25,10 +23,8 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
 
-// Ports of a generated deployment, from the dmsg server's TCP port. Only
-// that port and the address resolver's UDP port must be reachable from
-// outside. The dmsg server runs on the visor key and shares its transport
-// port, which is pinned to the dmsg port.
+// Ports of a generated deployment, counted from the dmsg server's TCP port, which the
+// transport port is pinned to. Only it and the address resolver's UDP port must be public.
 const (
 	deployDmsgPort   = 8080
 	deployDiscOffset = 10
@@ -86,9 +82,8 @@ Another visor joins the deployment with it:
 	},
 }
 
-// configureDeployment writes the deployment blocks into conf and sets the
-// services the rest of config gen reads to that deployment. A block the old
-// config already has is kept as it is, with its key and any edits.
+// configureDeployment writes the deployment blocks into conf and points config gen at that
+// deployment. A block the old config has is kept as is, with its key and edits.
 func configureDeployment(pk cipher.PubKey) error {
 	var old []svcblock.Block
 	if oldConfCache != nil {
@@ -127,11 +122,8 @@ func configureDeployment(pk cipher.PubKey) error {
 	return nil
 }
 
-// deploymentBlocks returns old with a block added for each deployment service
-// it lacks. Transport and service discovery, the route finder and the address
-// resolver run under the visor's key, pk, behind path prefixes. The dmsg server
-// runs on that key too, folded into the visor, unless old already has a
-// dmsg-server block of its own. The others need keys of their own.
+// deploymentBlocks adds the services old lacks. TPD, SD, route finder and address resolver
+// use the visor key pk, as does dmsg server unless old has one. Others need their own keys.
 func deploymentBlocks(host, redis string, pk cipher.PubKey, old []svcblock.Block) ([]svcblock.Block, error) {
 	host, port, err := deploymentAddr(host)
 	if err != nil {
@@ -253,9 +245,8 @@ func deploymentDmsgServer(host, wssSuffix string, blocks []svcblock.Block) (*dms
 	}, port, nil
 }
 
-// deploymentServices is the services-config of the deployment in blocks,
-// which a visor with key pk runs. srv is the visor's own dmsg server, used
-// when blocks have no dmsg-server.
+// deploymentServices is the services-config for blocks run by a visor with key pk. srv is
+// the visor's own dmsg server, used when blocks have no dmsg-server.
 func deploymentServices(pk cipher.PubKey, blocks []svcblock.Block, srv *dmsgc.DmsgServerConfig) (visorconfig.Services, error) {
 	var svc visorconfig.Services
 	find := func(t string) (svcblock.Block, bool) {

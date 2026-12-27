@@ -58,10 +58,8 @@ func generateExamples() string {
 		"dmsg_address": exPK1 + ":80",
 	}
 
-	// GET / - visorconfig.Services (partial, key fields shown). Deployment
-	// services are dmsg-only; the example pulls the real dmsg:// URLs from the
-	// embedded services-config.json (deployment.Prod) — the single source of
-	// truth — rather than hardcoding any URL.
+	// GET / returns visorconfig.Services (partial). The example takes its dmsg:// URLs from
+	// deployment.Prod, the single source of truth, so none are hardcoded.
 	servicesExample := map[string]any{
 		"dmsg_discovery":      deployment.Prod.DmsgDiscoveryDmsg,
 		"transport_discovery": deployment.Prod.TransportDiscoveryDmsg,

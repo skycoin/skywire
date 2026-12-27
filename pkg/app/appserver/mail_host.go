@@ -25,9 +25,8 @@ type MailHost interface {
 
 // MailHostInfo is the visor state a mailbox app follows.
 type MailHostInfo struct {
-	// Managed are the visors connected to this visor's hypervisor, the
-	// default helpers. Hypervisors are this visor's own, whose sealed
-	// mail it carries by default.
+	// Managed are the visors on this visor's hypervisor, the default helpers. Hypervisors are
+	// this visor's own, whose sealed mail it carries by default.
 	Managed     []cipher.PubKey
 	Hypervisors []cipher.PubKey
 	// PortServed is set when `serve add 25` gives port 25 to the host's

@@ -23,10 +23,8 @@ func cacheDirPath(serviceURL string) string {
 	return filepath.Join(os.TempDir(), u.Host)
 }
 
-// cacheFile returns the full cache file path for a given URL.
-// If cacheDir is empty, returns "" (disables caching).
-// Creates the cache directory if it doesn't exist.
-// Generates simple, descriptive filenames (e.g., "proxy.json", "uptimes.json").
+// cacheFile returns the cache file path for a URL and creates the directory. An empty
+// cacheDir disables caching and returns "".
 func cacheFile(cacheDir, fullURL string) string {
 	if cacheDir == "" {
 		return ""
@@ -72,9 +70,8 @@ func getDeployment() deployment.Services {
 
 var (
 	binaryName = "skysocks-client"
-	// defaultClientName is the app the proxy subcommands act on when -n/--name
-	// is not given. It is also what the poll loops and `proxy test` must name
-	// explicitly rather than assume.
+	// defaultClientName is the app proxy subcommands act on without -n. Poll loops and `proxy
+	// test` must name their app explicitly.
 	defaultClientName = "skysocks-client"
 	serviceType       = servicedisc.ServiceTypeProxy
 	rawData           bool

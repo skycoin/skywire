@@ -30,51 +30,32 @@ var (
 	ErrProcConfigEnvNotDefined = fmt.Errorf("env '%s' is not defined", EnvProcConfig)
 )
 
-// AppFunc is a function that runs an app in-process.
-//
-// Contract:
-//   - Run until the supplied context is canceled, then return.
-//   - On clean shutdown, return nil. On unrecoverable error, return a
-//     non-nil error and log via the per-app logger obtained through
-//     app.NewClient().
-//   - args mirrors os.Args[1:] for the equivalent external binary, so
-//     internal and external invocations of the same logical app share
-//     CLI semantics.
-//   - The app is responsible for creating its own app.Client via
-//     app.NewClient(); the visor-side conn is wired in by ProcManager
-//     before the function is called.
+// AppFunc runs an app in-process until ctx is canceled, returning nil on clean shutdown.
+// args mirrors os.Args[1:], and the app creates its own client with app.NewClient().
 type AppFunc func(ctx context.Context, args []string) error
 
-// RunMode declares whether a Proc runs as a separate OS process
-// (External) or as a goroutine inside the visor (Internal). It is
-// the explicit form of what was previously implied by RunFunc != nil.
+// RunMode declares whether a Proc runs as a separate OS process (External) or as a
+// goroutine inside the visor (Internal).
 type RunMode string
 
 const (
-	// RunModeUnspecified means the dispatch path will be derived from
-	// the presence of ProcConfig.RunFunc. Kept for backward
-	// compatibility with code paths that build ProcConfig directly.
+	// RunModeUnspecified derives the mode from whether ProcConfig.RunFunc is set, for code
+	// that builds ProcConfig directly.
 	RunModeUnspecified RunMode = ""
-	// RunModeExternal launches the proc as a separate OS process via
-	// ProcConfig.BinaryLoc. POSIX credentials (ProcUser/ProcGroup) and
-	// stderr capture are honored.
+	// RunModeExternal launches the proc as an OS process via ProcConfig.BinaryLoc, honoring
+	// ProcUser, ProcGroup and stderr capture.
 	RunModeExternal RunMode = "external"
-	// RunModeInternal runs the proc in-process by invoking the AppFunc
-	// stored in ProcConfig.RunFunc. POSIX credential drops are ignored
-	// since setuid is process-wide.
+	// RunModeInternal runs ProcConfig.RunFunc in-process. Credential drops are ignored
+	// because setuid is process-wide.
 	RunModeInternal RunMode = "internal"
 )
 
-// RestartPolicy declares how the supervisor should react when a Proc
-// exits. Currently only Never is enforced — OnFailure and Always are
-// declared up-front so the contract is stable while supervision is
-// wired in a later phase.
+// RestartPolicy declares how the supervisor reacts when a Proc exits. Only Never is
+// enforced so far.
 type RestartPolicy string
 
 const (
-	// RestartNever leaves the proc stopped when it exits. Operators
-	// must call StartApp again. This matches today's behavior across
-	// all apps.
+	// RestartNever leaves an exited proc stopped until StartApp is called again.
 	RestartNever RestartPolicy = ""
 	// RestartOnFailure relaunches the proc only when it returned a
 	// non-nil error (or exited non-zero for external procs).
@@ -139,27 +120,21 @@ type ProcConfig struct {
 	BinaryLoc    string        `json:"binary_loc"`
 	LogDBLoc     string        `json:"log_db_loc"`
 	LogStorePath string        `json:"log_store_path"`
-	// ProcUser / ProcGroup drop the spawned process to a different
-	// UID/GID before exec (POSIX, external launcher only). Ignored
-	// silently when RunFunc != nil (internal launcher) since
-	// credentials are process-wide.
+	// ProcUser and ProcGroup drop the process to another UID and GID (POSIX, external only).
+	// They are silently ignored when RunFunc is set.
 	ProcUser  string  `json:"proc_user,omitempty"`
 	ProcGroup string  `json:"proc_group,omitempty"`
 	RunFunc   AppFunc `json:"-"`
-	// RunMode is the explicit dispatch hint. When unset, EffectiveRunMode
-	// derives the mode from RunFunc presence — preserving legacy callers
-	// that construct ProcConfig directly without setting RunMode.
+	// RunMode is the explicit dispatch hint. When unset, EffectiveRunMode derives it from
+	// RunFunc.
 	RunMode RunMode `json:"run_mode,omitempty"`
-	// Restart declares the supervisor's reaction when the proc exits.
-	// Declared now for contract stability; enforcement lands with the
-	// supervisor pass (#2775 phase 4).
+	// Restart declares the supervisor's reaction on exit. It is not enforced yet (#2775
+	// phase 4).
 	Restart RestartPolicy `json:"restart,omitempty"`
 }
 
-// EffectiveRunMode returns the RunMode the proc manager should
-// dispatch on. When RunMode is explicitly set, it wins. Otherwise we
-// fall back to the legacy heuristic — RunFunc != nil → Internal — so
-// existing callers continue to work unchanged.
+// EffectiveRunMode returns the explicit RunMode if set, and otherwise Internal when
+// RunFunc is non-nil.
 func (c *ProcConfig) EffectiveRunMode() RunMode {
 	if c.RunMode != RunModeUnspecified {
 		return c.RunMode
@@ -193,10 +168,8 @@ func (c *ProcConfig) EnsureKey() {
 	}
 }
 
-// Envs returns the env variables that are passed to the associated proc.
-//
-// PROC_CONFIG leaves ProcEnvs out, since each is a var already: one var over
-// 128 KiB (MAX_ARG_STRLEN, execve(2)) made every exec fail with E2BIG.
+// Envs returns the env vars passed to the proc. PROC_CONFIG omits ProcEnvs, because one
+// var over 128 KiB (MAX_ARG_STRLEN, execve(2)) makes exec fail with E2BIG.
 func (c *ProcConfig) Envs() []string {
 	const format = "%s=%s"
 	conf := *c
@@ -298,26 +271,16 @@ func UnregisterInProcessConn(key ProcKey) {
 	delete(inProcessConns, key)
 }
 
-// RegisterInProcessLogger registers the visor-side per-app logger of an
-// in-process app by its ProcKey, exactly as RegisterInProcessConn registers its
-// conn.
-//
-// An EXTERNAL app's stderr is read by the proc manager and re-logged through
-// that same logger (appserver.attachCmdLogs → printStdErr), so its lines reach
-// the app's bbolt log store and local/log/skywire.log. An in-process app has no
-// stderr pipe: its app.Client built a private logrus straight onto the visor's
-// os.Stderr, so everything it logged — including the warning naming why an
-// upload failed — existed only in the visor's console. This registry is how
-// app.NewClient finds the collected logger instead.
+// RegisterInProcessLogger registers an in-process app's visor-side logger by ProcKey.
+// Without it the app logs only to the console, as it has no stderr pipe.
 func RegisterInProcessLogger(key ProcKey, log logging.FieldLogger) {
 	inProcessLogsMu.Lock()
 	defer inProcessLogsMu.Unlock()
 	inProcessLogs[key] = log
 }
 
-// GetInProcessLogger retrieves the logger for an in-process app by its ProcKey,
-// or nil when the app is not in-process (the external case, where stderr is the
-// channel).
+// GetInProcessLogger returns the in-process app's logger, or nil when the app is
+// external.
 func GetInProcessLogger(key ProcKey) logging.FieldLogger {
 	inProcessLogsMu.RLock()
 	defer inProcessLogsMu.RUnlock()
@@ -331,9 +294,8 @@ func UnregisterInProcessLogger(key ProcKey) {
 	delete(inProcessLogs, key)
 }
 
-// AcquireInternalAppStart acquires the lock for starting an internal app.
-// This must be called before setting env vars for internal apps.
-// Returns a channel that should be waited on after starting the app goroutine.
+// AcquireInternalAppStart must be called before setting an internal app's env vars. Wait
+// on the returned channel after starting the app goroutine.
 func AcquireInternalAppStart(key ProcKey) chan struct{} {
 	internalAppStartMu.Lock()
 
@@ -403,10 +365,8 @@ func EnvironWithoutInternalApps() []string {
 	})
 }
 
-// UnsetInternalAppEnv removes an exiting internal app's env vars under the
-// start lock. Unlocked, a restart's new instance could lose its PROC_CONFIG
-// between being given it and reading it, and NewClient then exits the visor.
-// A var a newer instance has set since is its own and is left alone.
+// UnsetInternalAppEnv removes an exiting app's env vars under the start lock, or a
+// restart can lose PROC_CONFIG. Vars a newer instance set are left alone.
 func UnsetInternalAppEnv(key ProcKey, envs []string) {
 	internalAppStartMu.Lock()
 	defer internalAppStartMu.Unlock()

@@ -27,20 +27,16 @@ const allFilesAskedFile = "skywire-all-files-asked"
 // https://developer.android.com/reference/android/provider/Settings#ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION
 const allFilesAccessPageAPILevel = 30
 
-// storagePermission is the runtime permission that gives Android 10 and
-// earlier the shared storage, with the manifest's requestLegacyExternalStorage
-// on Android 10. Asking for it grants its group, READ_EXTERNAL_STORAGE too.
+// storagePermission gives Android 10 and earlier shared storage (10 needs
+// requestLegacyExternalStorage). It also grants READ_EXTERNAL_STORAGE.
 const storagePermission = "android.permission.WRITE_EXTERNAL_STORAGE"
 
 // storagePermissionWait is how long allFilesAskOnce waits for the window to
 // come to the front before it asks for storagePermission.
 const storagePermissionWait = 3 * time.Second
 
-// allFilesAskOnce asks for this app's access to the shared storage at a
-// start without it. Android 11 and later grant it on the "All files access"
-// page, opened once. Earlier versions grant it in a dialog, asked at each
-// start until the user grants it or picks "Don't ask again". Without it a pty
-// fs mount of the phone shows only the app's own files.
+// allFilesAskOnce asks for shared storage access at start. Without it a pty fs mount of
+// the phone shows only the app's own files.
 func allFilesAskOnce() {
 	if app.AllFilesAccess() {
 		return

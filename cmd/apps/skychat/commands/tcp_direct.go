@@ -1,7 +1,7 @@
 // Package commands cmd/apps/skychat/commands/tcp_direct.go c4-app-chat
 //
-// Noise-XK TCP transport for chat frames (#2706), working when dmsg, skynet or the visor fail.
-// --tcp-listen accepts, --tcp-peer dials out from behind NAT, and --tcp-whitelist gates.
+// Noise-XK TCP transport for chat frames, usable if dmsg, skynet or the visor fail (#2706).
+// --tcp-listen accepts, --tcp-peer dials out from behind NAT, --tcp-whitelist gates.
 package commands
 
 import (

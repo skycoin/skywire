@@ -1,6 +1,6 @@
 // Package commands cmd/apps/skychat/commands/profile.go c4-app-chat
 //
-// HTTP access to skychat profiles, our own and a peer's, over the visor RPC. Without
+// HTTP access to our own and a peer's skychat profile over the visor RPC. Without
 // --pair-enable the routes are absent and the UI reads 404 as no profiles.
 package commands
 

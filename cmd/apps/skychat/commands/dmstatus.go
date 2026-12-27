@@ -1,6 +1,6 @@
 // Package commands cmd/apps/skychat/commands/dmstatus.go c4-app-chat
 //
-// DM status. The browser owns pending, sent and failed, while received and read come from peer
+// DM status. The browser owns pending, sent and failed. Received and read come from peer
 // receipts as "dm-status" /sse events keyed by the sender's message id.
 package commands
 

@@ -68,9 +68,8 @@ Requires the visor to have an embedded route setup-node configured
 	},
 }
 
-// formatRSNStats renders the snapshot as a human-readable multi-section
-// text block. Kept as a pure string builder so it can be unit-tested
-// without hitting the RPC layer.
+// formatRSNStats renders the snapshot as text. It is a pure string builder so tests need
+// no RPC.
 func formatRSNStats(s *setupmetrics.StatsSnapshot) string {
 	if s == nil {
 		return "no stats returned\n"
@@ -210,10 +209,8 @@ func formatRSNStats(s *setupmetrics.StatsSnapshot) string {
 	return b.String()
 }
 
-// circuitOrDash renders the per-destination circuit state for the
-// top-destinations tables. "closed" is the healthy default so render
-// it as a dash to keep the column visually quiet; only abnormal
-// states (open / half_open) print the actual word.
+// circuitOrDash shows "closed", the healthy default, as a dash and prints open or
+// half_open as is.
 func circuitOrDash(state string) string {
 	if state == "" || state == "closed" {
 		return "-"

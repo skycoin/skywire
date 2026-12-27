@@ -64,9 +64,7 @@ the tree companion to 'proxy log' (which streams the events/log).
 			internal.PrintFatalError(cmd.Flags(), fmt.Errorf("RouteGroupMuxInfo: %w", err))
 		}
 
-		// JSON contract is the stable boundary: re-marshal the wire response and
-		// decode it into a local mirror (so this command doesn't import the visor
-		// type), which also feeds --json.
+		// Re-marshal the response into a local mirror, which also feeds --json.
 		raw, _ := json.Marshal(infos) //nolint:errcheck
 		var rgs []treeRouteGroup
 		_ = json.Unmarshal(raw, &rgs) //nolint:errcheck
@@ -77,9 +75,7 @@ the tree companion to 'proxy log' (which streams the events/log).
 		}
 
 		if len(rgs) == 0 {
-			// A shortcut-eligible dial builds no route group, so the tree
-			// would be empty for a working proxy. Say what the direct path
-			// is carrying instead of implying the proxy is down.
+			// A shortcut dial builds no route group, so show the direct path instead of an empty tree.
 			if direct := fetchProxyDirect(rpcClient, treeClientName); len(direct) > 0 {
 				cmdutil.Printf("%s\n", renderProxyDirect(direct))
 				return
@@ -120,11 +116,8 @@ const (
 	ansiMagenta = "\x1b[35m"
 )
 
-// ansiStyleCell colorizes the route tree for a terminal without changing any
-// cell's display width (ANSI escapes are zero-width; bitree lays out from the
-// plain text). PKs/labels cyan, transport columns dim, and the left summary
-// tinted by state (green active / yellow standby) — the state dot the adapter
-// chose selects the hue, so no state word is needed.
+// ansiStyleCell colors a tree cell without changing its width. The summary hue follows the
+// state, green active and yellow standby.
 func ansiStyleCell(text string, kind bitree.CellKind) string {
 	switch kind {
 	case bitree.CellRoot:
@@ -151,9 +144,8 @@ func ansiStyleCell(text string, kind bitree.CellKind) string {
 	}
 }
 
-// treeRouteGroup mirrors visor.MuxRouteGroupInfo by its JSON contract (the same
-// approach mux_info.go uses) so this command needs no visor import. It carries
-// the per-leg hop chain + route/transport rtt the bilateral tree needs.
+// treeRouteGroup mirrors visor.MuxRouteGroupInfo by its JSON, with the per-leg hops and RTT
+// the tree needs.
 type treeRouteGroup struct {
 	Desc struct {
 		DstPK string `json:"dst_pk"`
@@ -231,10 +223,8 @@ func (rg treeRouteGroup) toLegs() []proxystatus.Leg {
 	return legs
 }
 
-// snapshotFromGroups projects EVERY wire route group into the shared
-// proxystatus.Snapshot, one Tunnel (stream-level) per group with its own
-// packet-level Legs — the exact structure the visor builds for the status page,
-// so the CLI and the page render the identical two-level tree.
+// snapshotFromGroups builds the proxystatus.Snapshot the status page uses, one Tunnel per
+// group with its Legs, so CLI and page match.
 func snapshotFromGroups(rgs []treeRouteGroup) proxystatus.Snapshot {
 	snap := proxystatus.Snapshot{Surface: proxystatus.SurfaceSkysocks, App: treeClientName}
 	for i, rg := range rgs {
@@ -252,9 +242,8 @@ func snapshotFromGroups(rgs []treeRouteGroup) proxystatus.Snapshot {
 	return snap
 }
 
-// farEnd is the route group's peer — the exit for a dialing client — as the
-// visor named it, falling back to the dialed orientation (the descriptor's Src,
-// since its Dst is the local visor) for a visor that sends no far_end_pk.
+// farEnd is the group's peer as the visor named it, else the descriptor's Src for a visor
+// that sends no far_end_pk.
 func (rg treeRouteGroup) farEnd() string {
 	if pk := rg.FarEndPK; pk != "" && strings.Trim(pk, "0") != "" {
 		return pk

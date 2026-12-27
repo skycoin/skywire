@@ -2,10 +2,8 @@
 
 // Package cliwisp cmd/skywire-cli/commands/wisp/serve_http.go c4-vis-cli
 //
-// Serving Wisp the way the protocol defines it: an HTTP listener that upgrades
-// to a WebSocket. Its js twin serves the same sessions over the page's virtual
-// loopback instead, because in a tab neither half of this file can exist —
-// there is no HTTP listener and websocket.Accept is //go:build !js.
+// Serves Wisp over an HTTP WebSocket listener. The js twin uses virtual loopback, since
+// websocket.Accept is //go:build !js.
 package cliwisp
 
 import (
@@ -29,10 +27,8 @@ func serveWisp(cmd *cobra.Command, srv *wisp.Server, egress wisp.Egress) {
 	}
 
 	mux := http.NewServeMux()
-	// Both spellings: LinuxOnTab points at /wisp, while wisp-js refuses any
-	// endpoint URL without a trailing slash. Serving only one of them turns
-	// the other client's connect into a 404 that looks like the server is
-	// down.
+	// Serve both spellings, since LinuxOnTab uses /wisp and wisp-js requires a trailing
+	// slash.
 	mux.Handle(path, srv)
 	mux.Handle(path+"/", srv)
 	mux.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) {

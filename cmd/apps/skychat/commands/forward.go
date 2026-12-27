@@ -1,6 +1,6 @@
 // Package commands cmd/apps/skychat/commands/forward.go c4-app-chat
 //
-// Forwarded messages, a JSON envelope in the message body, so older builds still show the text.
+// Forwarded messages are a JSON envelope in the body, so older builds still show the text.
 // It may name a source channel but never an author, and the unsigned label is only a claim.
 package commands
 

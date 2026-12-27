@@ -7,10 +7,8 @@ import (
 	skydocs "github.com/skycoin/skywire/docs"
 )
 
-// TestProseSectionReadsTheDocument. The filename rule was wrong for a quarter
-// of the top-level prose, and wrong in both directions — proposals filed as
-// reference, and shipped subsystems still filed as proposals. Each case here
-// is one the old rule got wrong, so a regression to filename-only fails.
+// TestProseSectionReadsTheDocument uses cases the filename rule got wrong, so a
+// filename-only regression fails.
 func TestProseSectionReadsTheDocument(t *testing.T) {
 	for _, c := range []struct{ file, want string }{
 		// Proposals the filename rule called reference, because they carry no

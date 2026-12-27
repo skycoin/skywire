@@ -1,9 +1,5 @@
-// Package route — coverage_test.go: exercises the non-RPC helpers of the
-// route subcommands — the in-memory route-finder store, hop/latency
-// helpers, policy preview helpers, routing-rule + route-group renderers
-// (driven via the visor mock RPC client), the RSN stats formatter, and
-// the trace helpers. The cobra RunE bodies that dial a live visor are
-// not covered here.
+// Tests the non-RPC helpers of the route subcommands. Cobra RunE bodies that dial a live
+// visor are not covered.
 package cliroute
 
 import (
@@ -228,9 +224,8 @@ func TestRenderRoutingRulesLive(t *testing.T) {
 	require.Contains(t, out, "rule(s)")
 }
 
-// rgStub embeds the mock visor.API but overrides RouteGroups so the
-// renderer gets controlled data — the mock's own RouteGroups() panics
-// ("invalid rule: Consume"), so it can't be used directly here.
+// rgStub embeds the mock visor.API and overrides RouteGroups, because the mock's own
+// RouteGroups panics ("invalid rule: Consume").
 type rgStub struct {
 	visorapi.API
 	rgs []visorapi.RouteGroupInfo
@@ -334,11 +329,8 @@ func TestValidCalcSource(t *testing.T) {
 	}
 }
 
-// tpsStub embeds the mock visor.API and overrides only the three
-// methods fetchTPSTransports consults: Overview (to learn the local
-// PK), Transports (the local visor's own transports) and
-// TPSGetTransports (a REMOTE visor's own transports, served via the
-// setup node). Everything else defers to the mock.
+// tpsStub embeds the mock visor.API and overrides only the three methods
+// fetchTPSTransports uses (Overview, Transports, TPSGetTransports).
 type tpsStub struct {
 	visorapi.API
 	localPK cipher.PubKey
@@ -359,12 +351,8 @@ func (s tpsStub) TPSGetTransports(pk cipher.PubKey) ([]visorapi.TPSTransportResp
 	return nil, fmt.Errorf("no TPS entry for %s", pk)
 }
 
-// TestFetchTPSTransports proves the authoritative graph is assembled
-// from the src visor's OWN transports (read locally) unioned with the
-// dst visor's OWN transports (fetched via the setup node), that a
-// setup-labeled local transport is dropped, and that the resulting
-// entries share the intermediate — so a single-intermediate
-// src->inter->dst route is computable without ever touching TPD.
+// TestFetchTPSTransports checks the graph unions src and dst's own transports and drops
+// setup-labeled ones, so S->I->D is computable without TPD.
 func TestFetchTPSTransports(t *testing.T) {
 	src := mustPK(t) // local visor
 	inter := mustPK(t)

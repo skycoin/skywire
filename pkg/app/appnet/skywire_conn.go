@@ -11,13 +11,8 @@ import (
 	"github.com/skycoin/skywire/pkg/routing"
 )
 
-// SkywireConn is a connection wrapper for skynet.
-//
-// nrg is nil for connections established via the direct-transport
-// app-dial path (no route group, no setup-node). Direct conns expose
-// the same net.Conn surface but the metric / status accessors return
-// zero values since the route-group bookkeeping that backs them
-// doesn't exist for raw vstreams.
+// SkywireConn wraps a skynet connection. nrg is nil for direct-transport dials, whose
+// metric and status accessors return zero values.
 type SkywireConn struct {
 	net.Conn
 	nrg        *router.NoiseRouteGroup

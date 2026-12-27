@@ -7,18 +7,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The `output` variable is shared between `config gen` (-o/--out,
-// default ${OUTPUT}) and `config update` (-o/--output, default ""), and
-// update.go's registration runs later in the package's init order — so
-// it silently overwrites the skyenv default gen registered. The -o help
-// text still prints the skyenv value, which is what made this invisible:
-// `SKYENV=<file> cli config gen -r` wrote a cwd-relative
-// skywire-config.json instead of ${OUTPUT}, and an operator inspecting
-// ${OUTPUT} saw an untouched file (is_public false, no hypervisors) and
-// concluded the env file was not being sourced at all.
-//
-// This pins the aliasing itself, so a future reader sees why gen
-// re-resolves ${OUTPUT} in PreRun rather than trusting the flag default.
+// TestGenAndUpdateShareTheOutputVariable pins that `config update` overwrites gen's
+// ${OUTPUT} default in the shared `output`, which is why gen resolves it again in PreRun.
 func TestGenAndUpdateShareTheOutputVariable(t *testing.T) {
 	genOut := genConfigCmd.Flags().Lookup("out")
 	require.NotNil(t, genOut, "config gen must have an -o/--out flag")

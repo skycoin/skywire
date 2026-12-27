@@ -10,24 +10,8 @@ import (
 	"github.com/skycoin/skywire/pkg/skywireconfig/autoconfigcmd"
 )
 
-// TestResolveConfig_ImplicitPkgEnvFallbackUnderRoot is the regression
-// for the v1.3.51 dpkg-100 failure. Sequence that reproduces it:
-//
-//  1. /etc/skywire.conf exists but has PKGENV and USRENV both
-//     commented out (the historical out-of-the-box shape).
-//  2. autoconfig runs as root (via .deb postinst).
-//  3. resolveConfig's implicit "euid==0 → pkg" fallback fires and
-//     sets r.pkgEnv=true with r.configPath=/opt/skywire/skywire.json.
-//  4. Before this fix, generateConfig invoked `cli config gen` with
-//     no -p flag; the subprocess re-read $PKGENV from the env file,
-//     got "false", and wrote the config to its own default path
-//     (./skywire-config.json) instead of /opt/skywire/skywire.json.
-//  5. autoconfig's post-Stat check fired FATAL → postinst exit 100.
-//
-// This test pins down step 3 — confirming resolveConfig still
-// resolves to pkgEnv under root with a silent conf — so the fix in
-// generateConfig (propagating -p explicitly) has a stable contract
-// to lean on.
+// TestResolveConfig_ImplicitPkgEnvFallbackUnderRoot pins that root with a silent conf
+// resolves to pkgEnv, which generateConfig's -p relies on (dpkg-100 failure).
 func TestResolveConfig_ImplicitPkgEnvFallbackUnderRoot(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("requires root to exercise the euid==0 fallback")
@@ -53,9 +37,8 @@ func TestResolveConfig_ImplicitPkgEnvFallbackUnderRoot(t *testing.T) {
 	}
 }
 
-// TestResolveConfig_ExplicitUsrEnvHonored verifies the env file
-// still wins when set, so we don't accidentally regress operators
-// who run autoconfig as root but want USRENV behavior.
+// TestResolveConfig_ExplicitUsrEnvHonored checks the env file still wins for root
+// operators who want USRENV.
 func TestResolveConfig_ExplicitUsrEnvHonored(t *testing.T) {
 	dir := t.TempDir()
 	conf := filepath.Join(dir, "skywire.conf")
@@ -73,16 +56,8 @@ func TestResolveConfig_ExplicitUsrEnvHonored(t *testing.T) {
 	}
 }
 
-// TestCollectSkyenvEdits_InVisorDmsgServer walks the whole generator
-// path for the knobs that shipped with the in-visor dmsg server
-// (#4792) and the hypervisor desk address: flags in, skywire.conf
-// lines out. The install-page form emits exactly this command line,
-// so a knob that renders in the form but produces no .conf line is
-// indistinguishable from the form not offering it at all.
-//
-// TRANSPORTPORT is asserted alongside DMSGSERVER on purpose — the
-// in-visor server shares the visor's transport port, so the pair is
-// what an operator actually has to get right.
+// TestCollectSkyenvEdits_InVisorDmsgServer checks flags produce conf lines for the dmsg
+// server (#4792) and desk address, plus TRANSPORTPORT which the server shares.
 func TestCollectSkyenvEdits_InVisorDmsgServer(t *testing.T) {
 	restore := autoconfigVals
 	t.Cleanup(func() { autoconfigVals = restore })
@@ -142,12 +117,8 @@ func TestCollectSkyenvEdits_InVisorDmsgServer(t *testing.T) {
 	}
 }
 
-// TestCollectSkyenvEdits_DmsgServerModesAreDistinct pins the two
-// in-visor dmsg-server modes apart. DMSGSERVERCONF runs a standalone
-// server config on its OWN key; DMSGSERVER runs one on the visor's
-// key. Passing the config path must not imply the boolean — config
-// gen gives the path precedence, so emitting both would hide which
-// identity the operator actually asked for.
+// TestCollectSkyenvEdits_DmsgServerModesAreDistinct checks that DMSGSERVERCONF (own key)
+// does not imply DMSGSERVER (visor key).
 func TestCollectSkyenvEdits_DmsgServerModesAreDistinct(t *testing.T) {
 	restore := autoconfigVals
 	t.Cleanup(func() { autoconfigVals = restore })
@@ -189,14 +160,8 @@ func TestCollectSkyenvEdits_NoDmsgServerWritesFalse(t *testing.T) {
 	}
 }
 
-// TestResolveConfig_OutputOverridesModePath pins the OUTPUT rule: when
-// the skyenv file sets OUTPUT, that path — not the PKGENV/USRENV
-// default — is the config autoconfig generates, stat-checks and
-// reports. Before this, a checkout-local skywire.conf with
-// OUTPUT='./skywire-config.json' had `cli config gen` (which reads
-// OUTPUT as its -o default) write the repo file while autoconfig
-// looked at $HOME/skywire-config.json, so a conf edit never reached
-// the visor that was actually running.
+// TestResolveConfig_OutputOverridesModePath checks that OUTPUT in the skyenv file, not
+// the mode default, is the config autoconfig generates and checks.
 func TestResolveConfig_OutputOverridesModePath(t *testing.T) {
 	dir := t.TempDir()
 	conf := filepath.Join(dir, "skywire.conf")
@@ -220,12 +185,8 @@ func TestResolveConfig_OutputOverridesModePath(t *testing.T) {
 	}
 }
 
-// TestResolveConfig_RelativeOutputResolvesAgainstCwd documents the
-// half of the OUTPUT rule that had to be picked: a relative OUTPUT
-// resolves against the process working directory, NOT the directory
-// holding the skyenv file. That is what `config gen -o` does with the
-// same string, and autoconfig has to agree with the generator it
-// delegates to.
+// TestResolveConfig_RelativeOutputResolvesAgainstCwd checks a relative OUTPUT resolves
+// against the cwd, as `config gen -o` does.
 func TestResolveConfig_RelativeOutputResolvesAgainstCwd(t *testing.T) {
 	dir := t.TempDir()
 	conf := filepath.Join(dir, "skywire.conf")
@@ -249,11 +210,8 @@ func TestResolveConfig_RelativeOutputResolvesAgainstCwd(t *testing.T) {
 	}
 }
 
-// TestResolveConfig_MissingSkyenvIsFlagged is the regression for the
-// silent-default trap: the skyenv parser reports a file that isn't
-// there as "no variables set", so a typo'd or cwd-relative SKYENV
-// produced a config with no SK, no hypervisors and is_public=false
-// with no diagnostic at all. resolveConfig now records the miss.
+// TestResolveConfig_MissingSkyenvIsFlagged checks a missing SKYENV file is recorded, as
+// the parser would silently use all defaults.
 func TestResolveConfig_MissingSkyenvIsFlagged(t *testing.T) {
 	t.Setenv("SKYENV", filepath.Join(t.TempDir(), "does-not-exist.conf"))
 	if r := resolveConfig(); !r.skyenvMissing {
@@ -261,11 +219,8 @@ func TestResolveConfig_MissingSkyenvIsFlagged(t *testing.T) {
 	}
 }
 
-// TestBuildGenArgs_OutputPinsDashO asserts the write target autoconfig
-// hands the generator. With OUTPUT set it must be `-o <abs path>` and
-// must NOT carry -u/-p: gen only consults those when -o is unset, and
-// -u additionally forces the local hypervisor on, which would override
-// ISHYPERVISOR=false from the same conf file.
+// TestBuildGenArgs_OutputPinsDashO checks OUTPUT gives -o without -u or -p, since -u
+// forces the local hypervisor on.
 func TestBuildGenArgs_OutputPinsDashO(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "visor.json")
 	r := resolvedConfig{usrEnv: true, useUserUnit: true, outputSet: true, configPath: out}
@@ -287,9 +242,8 @@ func TestBuildGenArgs_OutputPinsDashO(t *testing.T) {
 	}
 }
 
-// TestBuildGenArgs_NoOutputKeepsModeFlag keeps the pre-existing
-// contract intact: with no OUTPUT in the conf file, -u/-p is still
-// what pins the write target (the dpkg-100 fix).
+// TestBuildGenArgs_NoOutputKeepsModeFlag checks that without OUTPUT, -u or -p still pins
+// the write target.
 func TestBuildGenArgs_NoOutputKeepsModeFlag(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -317,9 +271,8 @@ func TestBuildGenArgs_NoOutputKeepsModeFlag(t *testing.T) {
 	}
 }
 
-// TestCollectSkyenvEdits_ClearsAttachFlags pins what an unattached desk boot
-// passes to undo an attached one: autoconn back to false and no WebSocket
-// peers, written in the template's own empty-array form.
+// TestCollectSkyenvEdits_ClearsAttachFlags checks an unattached desk boot undoes an
+// attached one, with autoconn false and no WebSocket peers.
 func TestCollectSkyenvEdits_ClearsAttachFlags(t *testing.T) {
 	restore := autoconfigVals
 	t.Cleanup(func() { autoconfigVals = restore })

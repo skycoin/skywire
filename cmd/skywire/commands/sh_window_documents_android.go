@@ -13,9 +13,8 @@ import (
 	"github.com/skycoin/skywire/pkg/ptyfsdocuments"
 )
 
-// documentsProviderStart shows every pty fs mount of this process, saved or
-// started with pty fs mount, in the Files app through Gio's documents
-// provider.
+// documentsProviderStart shows every pty fs mount of this process in the Files app
+// through Gio's documents provider.
 func documentsProviderStart() {
 	d := cliptyfs.Documents
 	d.RootsChangedNotify(app.DocumentsRootsChanged)

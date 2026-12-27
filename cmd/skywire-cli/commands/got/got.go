@@ -267,11 +267,8 @@ var headCmd = &cobra.Command{
 	},
 }
 
-// newGot builds the client for rawURL. -x names the proxy; without it the proxy
-// environment decides, as it does for curl: ALL_PROXY, https_proxy, http_proxy
-// and NO_PROXY (see pkg/proxyenv). A browser visor's desk shell exports
-// ALL_PROXY=socks5h://127.0.0.1:4445, its resolving proxy. -x "" asks for no
-// proxy at all.
+// newGot builds the client for rawURL. -x names the proxy, else ALL_PROXY, https_proxy,
+// http_proxy and NO_PROXY decide as for curl (pkg/proxyenv), and -x "" means no proxy.
 func newGot(cmd *cobra.Command, rawURL string) (*got.Got, error) {
 	if userAgent != "" {
 		got.UserAgent = userAgent

@@ -1,15 +1,7 @@
 // Package clivisor cmd/skywire-cli/commands/visor/cxo.go c4-vis-cli
-// introspection for the visor's lazy-on-demand CXO subscription
-// manager. Three subcommands:
 //
-//   - cxo status                         per-feed snapshot/refcount/last-sync/last-err
-//   - cxo refresh <feed>                 force a synchronous subscribe + first-Root + walk
-//   - cxo fetch <feed> <path> [opts]     hit FetchCXO directly, dump body or miss reason
-//
-// Useful when a higher-level command (`tp -m`, `proxy list`, …) shows
-// missing data and you want to know whether the CXO snapshot has it
-// (so the gap is in the higher-level rendering) or doesn't (so the
-// snapshot is genuinely empty / the publisher is unreachable).
+// Introspection of the lazy CXO subscription manager (status, refresh, fetch), to tell a
+// rendering gap from an empty or unreachable feed.
 package clivisor
 
 import (
@@ -53,9 +45,7 @@ func init() {
 	cxoFetchCmd.Flags().BoolVar(&cxoFetchHeadOnly, "head", false,
 		"don't print the body — just the hit/miss + size + last-root metadata")
 
-	// cxoCmd is declared in cxo_feeds.go alongside `cxo feeds`. Attach
-	// the operator-introspection subcommands here so the whole group
-	// lives under `skywire cli visor cxo`.
+	// cxoCmd is declared in cxo_feeds.go. Attach the introspection subcommands here.
 	cxoCmd.AddCommand(cxoStatusCmd, cxoRefreshCmd, cxoFetchCmd)
 }
 

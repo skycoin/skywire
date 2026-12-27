@@ -1,7 +1,7 @@
 // Package cliskychat cmd/skywire-cli/commands/skychat/alias.go c4-vis-cli
 //
-// Local PK alias book for skychat, a JSON file under os.UserConfigDir with atomic writes and
-// no locking. Names are case-sensitive, and a PK is never looked up as an alias.
+// Local skychat PK alias book, a JSON file with atomic writes and no locking. Names are
+// case-sensitive and a PK is never looked up as an alias.
 
 package cliskychat
 

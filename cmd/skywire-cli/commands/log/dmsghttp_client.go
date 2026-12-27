@@ -1,7 +1,7 @@
 // Package clilog cmd/skywire-cli/commands/log/dmsghttp_client.go c4-vis-cli
 //
-// Shared dmsg bootstrap and HTTP client for the per-visor survey-whitelist endpoints.
-// The CLI's PK is what gets allowlisted, so the SK only selects which PK we authenticate as.
+// Shared dmsg bootstrap and HTTP client for survey-whitelist endpoints. The CLI's PK is what
+// is allowlisted, so the SK only picks the PK to authenticate as.
 package clilog
 
 import (

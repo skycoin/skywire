@@ -1,7 +1,7 @@
 // Package commands cmd/apps/skychat/commands/filecrypt_test.go c4-app-chat
 //
-// Tests that the attachment container round-trips, hides the plaintext, rejects tampering and
-// truncation, and still seeks for HTTP Range.
+// Tests that the attachment container round-trips, hides the plaintext, rejects tampering
+// and truncation, and still seeks for HTTP Range.
 package commands
 
 import (

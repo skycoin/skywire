@@ -144,20 +144,14 @@ Examples:
 			return infos, err
 		}
 
-		// --tui stays on the unary-poll path: livetui drives its own
-		// interval Refresh loop (poll-shaped), so the blocking-Recv stream
-		// doesn't fit it. The smooth-stream win is for the default ANSI
-		// redraw below.
+		// --tui stays on unary polling, since livetui's refresh loop does not fit a blocking stream.
 		if muxPlotTUI {
 			runMuxPlot(poll)
 			return
 		}
 
-		// Default: consume the StreamRouteGroupMuxInfo server-stream so the
-		// plot updates smoothly/continuously (like --pk's StreamMuxBandwidth)
-		// instead of the choppy per-tick unary gob poll. If the stream RPC is
-		// unavailable (older visor / no gRPC surface) it returns false and we
-		// transparently fall back to the unary poll — same output, just choppy.
+		// Use the StreamRouteGroupMuxInfo stream for a smooth plot, falling back to the unary poll
+		// if it is unavailable.
 		if !runMuxPlotInfoStream(cmd, poll) {
 			runMuxPlot(poll)
 		}
@@ -169,11 +163,8 @@ type legTrack struct {
 	label string
 	bw    []float64 // Mbps, len == window (ring, oldest first)
 	rtt   []float64 // ms
-	// bwPipe processes this leg's bandwidth series (0magnet/plot-go): it turns
-	// the raw cumulative byte counter into a rate (roc) and optionally smooths it
-	// (sma/avg), the same job the hand-rolled byte-delta+EWMA used to do — but
-	// via the shared plot pipeline so the -p spec controls it. One Pipeline per
-	// leg (the processors are stateful per stream).
+	// bwPipe turns this leg's byte counter into a rate with 0magnet/plot-go. It is one per leg,
+	// since processors are stateful.
 	bwPipe     *plot.Pipeline
 	lastBw     float64 // held while the pipeline primes/fills its window
 	color      asciigraph.AnsiColor
@@ -182,9 +173,8 @@ type legTrack struct {
 	absent     int // samples since the leg was last seen
 }
 
-// effectivePipelineSpec is the plot-go pipeline for the bandwidth series: the
-// user's -p verbatim, else a default that converts the cumulative byte counter
-// to a per-interval rate (roc), with --smooth appended as sma if given.
+// effectivePipelineSpec is -p as given, else the byte counter's rate (roc), plus sma with
+// --smooth.
 func effectivePipelineSpec() string {
 	if muxPlotPipeline != "" {
 		return muxPlotPipeline
@@ -211,10 +201,8 @@ func newLegTrack(label string, color asciigraph.AnsiColor) *legTrack {
 	}
 }
 
-// pushBW feeds a cumulative byte counter through the leg's pipeline and returns
-// the value for the ring: the pipeline's latest output (Mbps), or the previous
-// value while the pipeline is still priming/filling a window (roc yields nothing
-// on its first sample; sma yields nothing until its window fills).
+// pushBW feeds a byte counter through the pipeline and returns Mbps, or the previous value
+// while the pipeline is priming.
 func (t *legTrack) pushBW(cumBytes float64) float64 {
 	outs := t.bwPipe.Process([]float64{cumBytes * 8 / 1e6}) // bytes -> megabits
 	if n := len(outs); n > 0 {
@@ -228,11 +216,8 @@ var plotPalette = []asciigraph.AnsiColor{
 	asciigraph.Blue, asciigraph.Red, asciigraph.LightGreen, asciigraph.White,
 }
 
-// runMuxPlot drives the poll → pipeline → redraw loop until ctrl+c.
-// Two renderers share one data path: the default plotnet-style ANSI redraw,
-// and (--tui) an alt-screen via livetui — flicker-free, resize-aware,
-// scrollback-preserving. The tracks map persists across livetui's interval
-// Refresh calls via the closure; per-leg plot pipelines carry the rate state.
+// runMuxPlot polls and redraws until ctrl+c, as an ANSI redraw or with --tui a livetui
+// screen. The tracks map holds rate state across refreshes.
 func runMuxPlot(poll func() (any, error)) {
 	if muxPlotTUI {
 		tracks := map[string]*legTrack{}
@@ -275,10 +260,8 @@ func runMuxPlot(poll func() (any, error)) {
 	}
 }
 
-// runMuxPlotStream drives the --pk mode: it opens the StreamMuxBandwidth RPC
-// (the same controlled far-end pump the NDJSON harness uses), and renders each
-// per-leg sample live. With --policy set, the identical {bps,rtt} stream is what
-// the policy's on_tick decides on, so the chart shows the preset adapting.
+// runMuxPlotStream is --pk mode, plotting StreamMuxBandwidth samples. With --policy it is
+// the same stream the policy's on_tick sees.
 func runMuxPlotStream(cmd *cobra.Command) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -355,12 +338,8 @@ func runMuxPlotStream(cmd *cobra.Command) {
 	}
 }
 
-// parseMuxPlotOverrides turns the repeatable `--override key=value` flag into
-// the CLIOverrides map the routing-policy engine reads (the conditional presets
-// key off avoid_geo / trusted_pks / business_hours). Returns nil for no flags so
-// an absent --override leaves every preset on its built-in defaults. The value
-// may itself contain '=' (only the first splits key from value); an empty key
-// is rejected.
+// parseMuxPlotOverrides makes the CLIOverrides map from --override key=value, or nil if
+// none. It splits on the first '=' and rejects an empty key.
 func parseMuxPlotOverrides(pairs []string) (map[string]string, error) {
 	if len(pairs) == 0 {
 		return nil, nil
@@ -377,18 +356,8 @@ func parseMuxPlotOverrides(pairs []string) (map[string]string, error) {
 	return out, nil
 }
 
-// runMuxPlotInfoStream drives the default (watch-a-running-app) mode over
-// the StreamRouteGroupMuxInfo server-stream — the smooth continuous
-// counterpart of runMuxPlot's per-tick unary poll. It blocks on
-// stream.Recv() and repaints each sample as it lands, so the chart tracks
-// the app's route group the way --pk mode tracks its ad-hoc route.
-//
-// Returns true once it has driven the stream (to EOF / ctrl+c / a mid-run
-// error). Returns FALSE without rendering when the stream is unavailable —
-// the gRPC endpoint won't connect, the RPC is unimplemented on an older
-// visor (first Recv errors before any sample), etc. — so the caller can
-// fall back to the unary poll. --interval sets the server-side sample
-// cadence (sample_interval_ns).
+// runMuxPlotInfoStream plots the StreamRouteGroupMuxInfo stream and returns false without
+// rendering if it is unavailable, so the caller can poll. --interval sets the cadence.
 func runMuxPlotInfoStream(_ *cobra.Command, _ func() (any, error)) bool {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -417,10 +386,7 @@ func runMuxPlotInfoStream(_ *cobra.Command, _ func() (any, error)) bool {
 				cmdutil.Print("\n")
 				return true
 			}
-			// A failure before the FIRST sample most likely means the RPC
-			// is unimplemented on an older visor (gRPC resolves the method
-			// lazily, so an absent handler surfaces here, not at open) —
-			// fall back to the unary poll rather than erroring out.
+			// An error before the first sample likely means an older visor, so fall back to polling.
 			if !gotSample {
 				return false
 			}
@@ -466,9 +432,7 @@ func muxRouteGroupsOf(sample *rpcgrpc.RouteGroupMuxInfoSample) []muxRouteGroupIn
 	return rgs
 }
 
-// updateTracksFromLegs feeds one StreamMuxBandwidth sample's per-leg breakdown
-// into the render tracks. Unlike the poll path it needs no byte-delta math —
-// InstSendBps / LatencyMs / Standby come straight off the wire.
+// updateTracksFromLegs feeds a sample's legs into the tracks, with no delta math needed.
 func updateTracksFromLegs(tracks map[string]*legTrack, legs []*rpcgrpc.MuxLegSample) {
 	seen := map[string]bool{}
 	for _, leg := range legs {
@@ -607,11 +571,8 @@ func render(tracks map[string]*legTrack) {
 	cmdutil.Print("\x1b[H\x1b[2J" + f) // clear + home, then the frame
 }
 
-// frame assembles one chart frame (bandwidth panel over RTT panel, legend,
-// aggregate, event markers) as a string, without any screen-clear escapes — so
-// it can be piped either through render's ANSI redraw or into livetui's
-// alt-screen view in --tui mode. Empty string when there are no
-// legs to draw yet.
+// frame builds one chart frame without screen clear escapes, for render or livetui. It is
+// empty when there are no legs.
 func frame(tracks map[string]*legTrack) string {
 	shown := slices.SortedFunc(maps.Values(tracks), func(a, b *legTrack) int { return cmp.Compare(a.order, b.order) })
 	if len(shown) == 0 {

@@ -1,6 +1,6 @@
 // Package commands cmd/apps/skychat/commands/presence.go c4-app-chat
 //
-// Peer presence by dmsg ping of the peer's visor over the visor RPC. A background loop probes,
+// Peer presence by dmsg ping of the peer's visor over the visor RPC, in a background loop
 // since offline peers are slow to dial. Without --pair-enable it answers 503.
 package commands
 

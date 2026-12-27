@@ -38,18 +38,8 @@ func (s AppStatus) String() string {
 	}
 }
 
-// AppConfig defines app startup parameters.
-//
-// User/Group/WorkDir/Env are POSIX-only knobs that only take effect
-// when the app runs as an external process (Binary set, no internal
-// RunFunc registered). In-process apps share the visor's UID/GID by
-// definition — credentials can't be dropped per-goroutine without
-// breaking the runtime's thread-pinning assumptions, and the visor
-// logs a warning if any of these fields are set on an internal app.
-// AppConfig is the wire-format type for an app's launcher entry.
-// Aliased from pkg/app/appserver/spec so existing callers writing
-// `appserver.AppConfig{...}` keep compiling, while the canonical
-// (WASM-clean) definition lives in the spec leaf package.
+// AppConfig is the wire format of an app's launcher entry, defined in the WASM-clean
+// spec package. User, Group, WorkDir and Env only apply to external processes.
 type AppConfig = spec.AppConfig
 
 // AppState defines state parameters for a registered App.
@@ -57,16 +47,11 @@ type AppState struct {
 	AppConfig
 	Status         AppStatus `json:"status"`
 	DetailedStatus string    `json:"detailed_status"`
-	// OTP is an app-published one-time code an operator reads out-of-band to
-	// authenticate to that app's own UI (skydex-market's operator panel is
-	// the first user). It is runtime-only — deliberately on AppState rather
-	// than AppConfig so it is never persisted to the visor config — and
-	// reaches the hypervisor app list, which is behind hypervisor auth.
+	// OTP is an app-published one-time code for the app's own UI. It is on AppState so it is
+	// never persisted, and only shows behind hypervisor auth.
 	OTP string `json:"otp,omitempty"`
-	// PinnedExit is the exit key the CONFIG carried at boot for a proxy
-	// client that autostarted on a pinned --srv. Runtime-only, like OTP, and
-	// set only for skysocks-client: it lets a reader tell the operator's
-	// configured exit from whatever key the app is running on now.
+	// PinnedExit is the --srv key the config had at boot for skysocks-client. Runtime only,
+	// it tells the configured exit from the current one.
 	PinnedExit string `json:"pinned_exit,omitempty"`
 	// PinnedExitError says why the pinned exit is not relaying. Runtime-only.
 	PinnedExitError string `json:"pinned_exit_error,omitempty"`

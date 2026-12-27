@@ -2,15 +2,8 @@
 
 // Package cliwisp cmd/skywire-cli/commands/wisp/serve_js.go c4-vis-cli
 //
-// Serving Wisp from inside a tab, where the WebSocket half of this command
-// cannot exist: websocket.Accept is //go:build !js, and a service worker
-// cannot intercept ws:// even if it did. So the session is framed over a
-// virtual-loopback conn instead, which page JS reaches with vnet.dial(port).
-//
-// --path, --tls-cert and --tls-key have no meaning here and are ignored
-// rather than made errors: the same command line should work in both places,
-// and refusing a flag that is merely irrelevant would break the websh session
-// that pasted it from a native example.
+// Serves Wisp in a tab over virtual loopback (vnet.dial). --path and --tls-* are ignored,
+// not rejected, so native command lines still work.
 package cliwisp
 
 import (

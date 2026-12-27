@@ -6,13 +6,8 @@ import (
 	"time"
 )
 
-// TestSparkline pins the sparkline rendering contract:
-//   - empty input → fixed-width blank string
-//   - all-zero input → low-glyph filled (so the operator sees the
-//     sparkline exists even before data flows)
-//   - mixed values scale to the max in the window
-//   - shorter-than-width input pads with trailing spaces
-//   - longer-than-width input uses the trailing `width` values
+// TestSparkline checks fixed width, blank for empty input, low glyphs for all zero,
+// scaling to the max, and keeping the last width values.
 func TestSparkline(t *testing.T) {
 	width := 10
 
@@ -63,9 +58,8 @@ func runeCount(s string) int {
 	return n
 }
 
-// TestFormatBps pins the unit selection. fixed-width output is a
-// hard contract — the dashboard layout relies on the column staying
-// the same width across orders of magnitude.
+// TestFormatBps checks unit selection and fixed width, which the dashboard columns rely
+// on.
 func TestFormatBps(t *testing.T) {
 	cases := []struct {
 		in   float64
@@ -126,9 +120,7 @@ func TestFormatDuration(t *testing.T) {
 	}
 }
 
-// TestTruncate pins the ellipsis-on-overflow behavior used in tight
-// route-tile rendering. Inputs shorter than maxLen pass through
-// unchanged.
+// TestTruncate checks the ellipsis on overflow. Short inputs pass through.
 func TestTruncate(t *testing.T) {
 	if got := truncate("short", 10); got != "short" {
 		t.Errorf("short: got %q, want %q", got, "short")

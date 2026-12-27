@@ -1,27 +1,7 @@
 // Package clihv cmd/skywire-cli/commands/hv/notify.go c4-vis-cli
 //
-// The desktop host-app sink for the visor-global notification hub: subscribes
-// to a visor's notification stream and posts each event to THIS machine's
-// notification center.
-//
-// It exists because "the visor" and "the user" are often not the same machine:
-//
-//   - The visor runs in a container (the docker e2e env) or on a headless box.
-//     pkg/osnotify finds no desktop session there and the hub's host-OS tier is
-//     dead, so notifications silently drop no matter what the apps publish.
-//   - You browse a visor's app UI over the LAN. Plain http on a non-loopback
-//     address is not a secure context, so the browser's Notification API is
-//     unavailable and the UI can't alert you either — and the visor's own
-//     host-OS notification would pop on the visor's machine, where nobody is
-//     sitting.
-//
-// Run this where the user actually is and both gaps close. It is the desktop
-// counterpart of the Android foreground service, speaking the same SSE contract
-// (see pkg/visor/hypervisor_handlers_notify.go), which is exactly what the
-// hub's host-app tier was designed for.
-//
-// While it is connected the visor stops posting its own host-OS notifications
-// (subscriber presence outranks the OS sink), so events are never doubled.
+// Posts a visor's notifications on this machine, for a headless or remote visor. While it is
+// connected the visor posts no OS notifications (hypervisor_handlers_notify.go).
 package clihv
 
 import (
@@ -87,9 +67,7 @@ Examples:
 		if err != nil {
 			return fmt.Errorf("cookie jar: %w", err)
 		}
-		// No client Timeout: this is an endless stream, and a timeout here
-		// would sever it exactly like the server-side one the endpoint had to
-		// opt out of.
+		// No client Timeout, since it would cut the endless stream.
 		client := &http.Client{Jar: jar}
 
 		if notifyUser != "" {
@@ -106,9 +84,7 @@ Examples:
 
 		cmd.Printf("Listening for notifications from %s (Ctrl-C to stop)\n", base)
 
-		// Reconnect forever: a visor restart, a laptop sleeping, or a dropped
-		// link should not end the session. Backoff keeps a down visor from
-		// becoming a busy loop.
+		// Reconnect forever with backoff, so a down visor does not become a busy loop.
 		backoff := time.Second
 		for ctx.Err() == nil {
 			connected, err := notifyStream(ctx, client, base, cmd)
@@ -138,9 +114,7 @@ Examples:
 	},
 }
 
-// notifyLogin exchanges credentials for the session cookie the stream endpoint
-// requires when the hypervisor runs with auth enabled. The cookie lands in the
-// client's jar, so the subsequent GET carries it automatically.
+// notifyLogin gets the session cookie the stream needs when auth is on.
 func notifyLogin(ctx context.Context, client *http.Client, base string) error {
 	body, err := json.Marshal(map[string]string{"username": notifyUser, "password": notifyPass})
 	if err != nil {
@@ -174,9 +148,8 @@ type notifyEvent struct {
 
 var errNotifyUnauthorized = errors.New("unauthorized — the hypervisor has auth enabled; pass --user/--pass")
 
-// notifyStream holds one connection open, posting every event it receives. It
-// returns when the stream ends, the context is canceled, or the connection
-// fails — the caller reconnects. connected tells whether the stream was open.
+// notifyStream posts events from one connection until it ends, and the caller reconnects.
+// connected reports whether the stream was open.
 func notifyStream(ctx context.Context, client *http.Client, base string, cmd *cobra.Command) (connected bool, err error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/notifications/stream", nil)
 	if err != nil {
@@ -220,9 +193,8 @@ func notifyStream(ctx context.Context, client *http.Client, base string, cmd *co
 	return true, fmt.Errorf("closed by server")
 }
 
-// deliverNotifyEvent posts one event to this machine, or prints it in --print
-// mode. The title carries the app name so a user can tell at a glance which app
-// spoke — the OS sink's own app label is not always visible.
+// deliverNotifyEvent posts or with --print prints one event. The title carries the app name,
+// as the OS sink's label is not always shown.
 func deliverNotifyEvent(ev notifyEvent, cmd *cobra.Command) {
 	title := ev.Title
 	if title == "" {

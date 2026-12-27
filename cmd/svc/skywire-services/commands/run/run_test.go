@@ -1,8 +1,5 @@
-// Package run cmd/svc/skywire-services/commands/run/run_test.go unit tests for
-// the `skywire svc run` supervisor command — the RunE branches (--list,
-// missing --config, LoadFile failure, unknown service type), the command
-// metadata/flags, and Execute-style invocation via cobra. The happy path
-// (services.Run) boots long-lived listeners and is not unit-tested.
+// Package run tests the `skywire svc run` command. The services.Run path boots long-lived
+// listeners and is not unit-tested.
 package run
 
 import (

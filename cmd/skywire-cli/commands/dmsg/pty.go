@@ -40,52 +40,30 @@ var (
 	ptyExecEnv         []string
 	ptyExecRemoteUser  string
 	ptyStartRemoteUser string
-	// ptyVia, when set, bypasses the local dmsgpty-host RPC path and
-	// dials the remote dmsgpty-host's direct-TCP listener instead.
-	// Format: `tcp://<pk>@<host>:<port>`. The remote PK is pinned in
-	// the noise XK handshake (host-key-check equivalent).
+	// ptyVia, as `tcp://<pk>@<host>:<port>`, dials the remote dmsgpty host's TCP listener
+	// directly, with the PK pinned in the noise XK handshake.
 	ptyVia string
-	// ptySK is the local identity used for the direct-TCP path's
-	// noise handshake. The remote's whitelist gates on the resulting
-	// PK, so callers wanting stable authorization should pin --sk
-	// (or set DMSGPTY_SK in the environment). Unset = ephemeral.
+	// ptySK is the identity for the direct TCP handshake, which the remote whitelist checks. Set
+	// --sk or DMSGPTY_SK for stable access, else it is ephemeral.
 	ptySK cipher.SecKey
-	// ptyViaVisor, when true, borrows the local visor's secret key
-	// from its config file for the --via tcp path's noise handshake.
-	// Convenience for the common case of running the CLI on a host
-	// that also runs a visor: the visor's PK is typically already
-	// on the remote's whitelist, so the operator skips having to
-	// pin --sk or seed DMSGPTY_SK. An explicit --sk / DMSGPTY_SK
-	// always wins.
+	// ptyViaVisor borrows the local visor's key from its config for --via tcp, since remotes
+	// likely whitelist it. --sk and DMSGPTY_SK win.
 	ptyViaVisor bool
-	// ptyScheme pins the visor-side dialer choice for the exec
-	// (forwarded to the visor RPC as DmsgPtyExecArgs.Scheme).
-	// Empty (default) uses the visor's MultiDialer chain (skynet
-	// first, dmsg fallback). "dmsg" forces dmsg-only; "skynet"
-	// forces skynet-only. Useful for unblocking debug when one
-	// strategy in the chain hangs without honoring ctx.
+	// ptyScheme forces the visor's exec dialer to "dmsg" or "skynet". Empty tries skynet then
+	// dmsg, and forcing one helps when the other hangs.
 	ptyScheme string
-	// ptyTransport is the canonical unified transport selector shared
-	// with the other remote-access commands: auto|dmsg|skynet|tcp.
-	// It is the visible spelling of the legacy --scheme (exec) and the
-	// --via direct-TCP path. Default "auto" preserves the historical
-	// behavior (exec: the visor's MultiDialer chain; start: the local
-	// dmsgpty-host proxy).
+	// ptyTransport is the --transport selector, auto|dmsg|skynet|tcp. auto means the visor's
+	// MultiDialer for exec and the local dmsgpty-host proxy for start.
 	ptyTransport string
-	// ptyStandalone accepts the unified --standalone flag for vocabulary
-	// parity. exec/start have no standalone-dmsg path today, so setting
-	// it returns a clear error rather than silently doing nothing.
+	// ptyStandalone is --standalone. exec and start have no standalone path, so it is an error.
 	ptyStandalone bool
-	// ptyVisorKey is the canonical spelling of "borrow the local visor
-	// SK for the noise handshake". The legacy opt-in --via-visor is a
-	// hidden alias; --visor-key wins when both are set. Default false
-	// matches exec/start's historical opt-in behavior.
+	// ptyVisorKey is --visor-key, borrowing the visor SK. It wins over the hidden --via-visor
+	// alias and is off by default.
 	ptyVisorKey bool
 )
 
-// ptyTCPViaRE matches `tcp://<pk>@<host:port>` for the --via
-// flag. Anchored so a typo doesn't silently fall through to a
-// different scheme.
+// ptyTCPViaRE matches --via's `tcp://<pk>@<host:port>`, anchored so a typo does not fall
+// through to another scheme.
 var ptyTCPViaRE = regexp.MustCompile(`^tcp://([a-f0-9]{66}|[a-z2-7]{53})@(.+)$`)
 
 func init() {
@@ -195,9 +173,7 @@ attached to your hypervisor.`,
 		clirpc.Addr = ptyRpcAddr
 		useVisorKey := resolveVisorKeyBorrow(cmd, ptyVisorKey, ptyViaVisor)
 
-		// Normalize the target. A tcp://<pk>@host:port positional or the
-		// --via flag both select direct-TCP; dmsg://<pk> selects the
-		// via-visor path. A bare <pk> uses --transport.
+		// tcp://<pk>@host:port or --via mean direct TCP, and dmsg://<pk> means via the visor.
 		via := ptyVia
 		transportChanged := cmd.Flags().Changed("transport")
 		targetScheme := ""
@@ -278,9 +254,8 @@ attached to your hypervisor.`,
 		if err != nil {
 			return err
 		}
-		// The default rides the visor RPC port, which needs no access to the
-		// root-owned dmsgpty socket. --standalone keeps the socket path, for
-		// a dmsgpty host that runs without a visor.
+		// The default uses the visor RPC, which needs no access to the root-owned dmsgpty socket.
+		// --standalone keeps the socket, for a host with no visor.
 		if ptyStandalone {
 			return cli.StartRemotePty(ctx, addr, port, pty.DefaultCmd)
 		}
@@ -365,9 +340,7 @@ A target scheme that disagrees with an explicit --transport errors.`,
 		}
 		useVisorKey := resolveVisorKeyBorrow(cmd, ptyVisorKey, ptyViaVisor)
 
-		// The legacy --scheme is the hidden alias of --transport. When
-		// only --scheme is set, fold it into --transport so the rest of
-		// the resolution has a single source of truth.
+		// --scheme is a hidden alias, folded into --transport when set alone.
 		transportChanged := cmd.Flags().Changed("transport")
 		if !transportChanged && cmd.Flags().Changed("scheme") {
 			switch ptyScheme {
@@ -383,9 +356,7 @@ A target scheme that disagrees with an explicit --transport errors.`,
 			transportChanged = true
 		}
 
-		// Normalize the target. A tcp://<pk>@host:port positional or the
-		// --via flag both select direct-TCP; dmsg://<pk> / skynet://<pk>
-		// select the via-visor scheme. A bare <pk> uses --transport.
+		// tcp://<pk>@host:port or --via mean direct TCP, and dmsg:// or skynet:// pick the scheme.
 		via := ptyVia
 		targetScheme := ""
 		if via == "" && len(args) >= 1 {
@@ -427,9 +398,7 @@ A target scheme that disagrees with an explicit --transport errors.`,
 			if err != nil {
 				return err
 			}
-			// With no identity given, the local visor dials as itself, so
-			// a remote whitelist holding the visor's key lets this in
-			// without reading the visor's config.
+			// With no identity given, the local visor dials as itself, so its config need not be read.
 			if !tcpIdentityGiven(cmd) {
 				tcpAddr = addr
 				args = append([]string{rPK.Hex()}, args...)
@@ -457,9 +426,7 @@ A target scheme that disagrees with an explicit --transport errors.`,
 			return nil
 		}
 
-		// via-visor path (visor RPC DmsgPtyExec). eff maps onto the RPC
-		// Scheme: auto -> "" (MultiDialer), dmsg -> "dmsg", skynet ->
-		// "skynet".
+		// Via the visor, auto maps to Scheme "" (MultiDialer), else to "dmsg" or "skynet".
 		scheme := ""
 		switch eff {
 		case internal.TransportAuto:
@@ -479,28 +446,8 @@ A target scheme that disagrees with an explicit --transport errors.`,
 		if len(args) < 2 {
 			return fmt.Errorf("pty exec: <pk> <command> required (or use --via tcp://<pk>@<host:port>)")
 		}
-		// net/rpc's synchronous Call doesn't honor ctx, so wire SIGINT
-		// to a hard exit. The visor side bounds its own dial budget
-		// (api_services.go DmsgPtyExec) so a leaked goroutine there
-		// drains within ~15s + the user's --timeout; without this
-		// goroutine, an unresponsive dial would leave the CLI process
-		// hung past Ctrl-C with no way for the user to recover except
-		// SIGKILL — combined with `timeout(1)` wrappers that send only
-		// SIGTERM, the process would leak indefinitely.
-		// finished distinguishes "this command returned" from "a signal
-		// arrived". ctx here is a SignalContext, so ctx.Done() closes for
-		// BOTH — including the `defer cancel()` above on a perfectly normal
-		// return. Without this flag the watcher woke on every successful run
-		// and raced the process's own exit: measured 2 of 5 trivial `echo ok`
-		// execs reporting "exec: interrupted" and exiting 130 at ~0.6s, after
-		// reportExecResult had already written the real output. Scripted
-		// callers then read that line as the result and saw healthy hosts as
-		// unreachable.
-		//
-		// Registered AFTER `defer cancel()`, so defer LIFO runs it BEFORE
-		// cancel: by the time cancel() closes Done, finished is already true,
-		// and the store happens-before the close which happens-before the
-		// watcher's receive. A real signal still finds finished false.
+		// net/rpc ignores ctx, so a signal hard exits. finished stops the watcher firing on the
+		// normal deferred cancel, so register its store after `defer cancel()`.
 		var finished atomic.Bool
 		defer finished.Store(true)
 		go execInterruptWatch(ctx, &finished, cmd.ErrOrStderr(), os.Exit)
@@ -515,13 +462,7 @@ A target scheme that disagrees with an explicit --transport errors.`,
 			cmdArgs = args[2:]
 		}
 
-		// Route through the visor RPC instead of the dmsgpty-host's
-		// own CLI listener. The visor exposes DmsgPtyExec as a
-		// first-class RPC method (see pkg/visor/rpc_visor.go), which
-		// drives Host.ExecRemote directly. This makes the integrated
-		// CLI follow whatever the visor RPC is configured at and
-		// removes the unix-socket-permission gate that the standalone
-		// dmsgpty-cli still hits.
+		// Go through the visor's DmsgPtyExec RPC, which needs no unix socket permission.
 		if ptyExecRemoteUser != "" {
 			if tcpAddr != "" {
 				return fmt.Errorf("pty exec: --remote-user does not work with a tcp transport dialed by the visor; use --via tcp://<pk>@<host:port> --visor-key")
@@ -563,13 +504,8 @@ A target scheme that disagrees with an explicit --transport errors.`,
 	},
 }
 
-// reportExecResult renders a CommandExecResult to the caller's
-// stdout/stderr and exits with the matching code. Mirrors the
-// inline rendering the dmsg-overlay path used pre-refactor; lifted
-// here so the --via tcp path can share the same surface. Returns
-// only on a clean (exit 0, not truncated, not timed out) completion
-// — other shapes call os.Exit directly to surface the right exit
-// code to the caller's shell.
+// reportExecResult writes the result out and calls os.Exit with its code. It returns only
+// for exit 0 with no truncation or timeout.
 func reportExecResult(cmd *cobra.Command, resp *pty.CommandExecResult) {
 	if len(resp.Stdout) > 0 {
 		_, _ = cmd.OutOrStdout().Write(resp.Stdout) //nolint:errcheck
@@ -592,13 +528,8 @@ func reportExecResult(cmd *cobra.Command, resp *pty.CommandExecResult) {
 	}
 }
 
-// resolveVisorKeyBorrow decides whether to borrow the local visor's SK
-// for the direct-TCP noise handshake. The canonical --visor-key wins
-// when explicitly set; the legacy opt-in --via-visor is honored only
-// when --visor-key was not set. When neither is set the historical
-// default holds: exec/start do NOT borrow (they were opt-in).
-// tcpIdentityGiven reports whether the caller chose the identity for a direct
-// TCP dial. Without one, the local visor dials as itself.
+// tcpIdentityGiven reports whether the caller chose the identity for a direct TCP dial.
+// Without one, the local visor dials as itself.
 func tcpIdentityGiven(cmd *cobra.Command) bool {
 	f := cmd.Flags()
 	return f.Changed("sk") || f.Changed("visor-key") || f.Changed("via-visor") || cmdutil.Getenv("DMSGPTY_SK") != ""
@@ -614,11 +545,8 @@ func resolveVisorKeyBorrow(cmd *cobra.Command, visorKey, viaVisor bool) bool {
 	return false
 }
 
-// parseTCPVia splits a `tcp://<pk>@<host:port>` URL into the pinned
-// remote PK and the dial-target address. The PK is hex or the base32
-// label; the address is passed through to
-// net.Dial verbatim so any net.Dial-acceptable form (host:port,
-// [v6]:port, etc.) works.
+// parseTCPVia splits `tcp://<pk>@<host:port>` into the pinned PK, hex or base32, and an
+// address passed verbatim to net.Dial.
 func parseTCPVia(via string) (cipher.PubKey, string, error) {
 	m := ptyTCPViaRE.FindStringSubmatch(via)
 	if m == nil {
@@ -631,26 +559,8 @@ func parseTCPVia(via string) (cipher.PubKey, string, error) {
 	return pk, m[2], nil
 }
 
-// resolveTCPIdentity returns the (PK, SK) used as the local
-// identity in the --via tcp noise handshake. Resolution order:
-//
-//  1. skFlag (--sk) if non-zero, OR DMSGPTY_SK env if non-empty.
-//     Explicit identity always wins.
-//  2. --via-visor: read skywire.json and use the visor's SK. The
-//     visor's PK is typically already on remote whitelists, so
-//     this is the zero-config convenience path for operators
-//     running CLI alongside a visor.
-//  3. Fresh ephemeral keypair. Whitelist-pinned remotes will
-//     reject it; useful for testing against open-whitelist hosts
-//     or proving connectivity.
-//
-// Fatal-exits with a helpful message on a malformed identity
-// source — the caller can't proceed without a valid keypair.
-//
-// useVisorKey is the resolved decision (see resolveVisorKeyBorrow)
-// about whether to borrow the local visor's SK; it replaces the direct
-// read of the legacy --via-visor flag so the canonical --visor-key can
-// drive it.
+// resolveTCPIdentity picks --sk or DMSGPTY_SK, else the visor's key if useVisorKey, else an
+// ephemeral one that whitelisted remotes reject. It exits on a malformed source.
 func resolveTCPIdentity(skFlag cipher.SecKey, useVisorKey bool) (cipher.PubKey, cipher.SecKey) {
 	var zero cipher.SecKey
 	sk := skFlag
@@ -678,9 +588,7 @@ func resolveTCPIdentity(skFlag cipher.SecKey, useVisorKey bool) (cipher.PubKey, 
 	}
 	pk, err := sk.PubKey()
 	if err != nil {
-		// SecKey.Set already validated the SK shape; PubKey derivation
-		// is deterministic. Treat unexpected failure as fatal — the
-		// caller can't proceed without a valid identity.
+		// The SK shape was validated, so a failed PK derivation is fatal.
 		cmdutil.Eprintf("pty --via: failed to derive PK from --sk: %v\n", err) //nolint:errcheck
 		cmdutil.Exit(1)
 	}
@@ -763,14 +671,8 @@ func ptyRPCClient(cmdFlags *pflag.FlagSet) visorapi.API {
 	return visorapi.NewRPCClient(ptyLogger, conn, visorapi.RPCPrefix, 0)
 }
 
-// execInterruptWatch reports an interrupted `pty exec` and exits 130 — but ONLY
-// when the cancellation came from a signal. It is split out of the command so
-// both outcomes are testable without running the command or exiting the test
-// binary; exit is os.Exit in production.
-//
-// The distinction matters because ctx is a cmdutil.SignalContext: its Done
-// channel closes on the command's own deferred cancel just as readily as on
-// SIGINT, and the success path reaches that cancel on every clean run.
+// execInterruptWatch exits 130 only when a signal canceled ctx, since the command's own
+// deferred cancel closes Done too. exit is os.Exit outside tests.
 func execInterruptWatch(ctx context.Context, finished *atomic.Bool, w io.Writer, exit func(int)) {
 	<-ctx.Done()
 	if finished.Load() {

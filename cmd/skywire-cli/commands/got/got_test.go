@@ -1,7 +1,5 @@
-// Package cligot cmd/skywire-cli/commands/got/got_test.go unit tests for the got CLI's URL parsing,
-// header/body helpers, byte formatting, the got client factory, and command
-// wiring. The request/download/head paths require a running visor RPC or
-// network and are not exercised here.
+// Package cligot tests URL parsing, header and body helpers, byte formatting, the client
+// factory and wiring. Request paths need a visor or network and are not run.
 package cligot
 
 import (
@@ -199,9 +197,8 @@ func TestCommandWiring(t *testing.T) {
 	require.NotNil(t, headCmd.Flags().Lookup("header"))
 }
 
-// TestNewGotReadsProxyEnv: with no -x, ALL_PROXY picks the proxy, as curl's
-// environment does; a malformed one is an error rather than a silent direct
-// fetch.
+// TestNewGotReadsProxyEnv checks that with no -x, ALL_PROXY picks the proxy, and a malformed
+// one is an error, not a direct fetch.
 func TestNewGotReadsProxyEnv(t *testing.T) {
 	origProxy := proxyAddr
 	defer func() { proxyAddr = origProxy }()

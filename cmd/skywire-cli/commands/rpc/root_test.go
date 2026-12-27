@@ -5,10 +5,8 @@ import (
 	"testing"
 )
 
-// TestIsUnderBase locks in the boundary behavior that distinguishes
-// base+suffix from sub-paths beneath it. The pre-fix prefix match
-// caused /all-transports/per-key-stats to alias onto /all-transports
-// and poisoned the CXO subscriber-cache for the 2026-05-31 reward day.
+// TestIsUnderBase checks that sub-paths do not match base+suffix, which would alias
+// /all-transports/per-key-stats onto /all-transports and poison the CXO cache.
 func TestIsUnderBase(t *testing.T) {
 	const (
 		base   = "https://tpd.skywire.skycoin.com"

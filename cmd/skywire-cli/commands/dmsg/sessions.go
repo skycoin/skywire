@@ -107,10 +107,8 @@ func printDmsgSessions(result *visorapi.DmsgClientSessions) {
 	}
 }
 
-// formatStreams renders a session's open mux stream count. "idle" is the state
-// the idle-session reaper looks for, so it is spelled out rather than printed
-// as a bare 0; "?" is an unmeasurable count (quic), which the reaper treats as
-// busy and never closes.
+// formatStreams shows open mux streams. "idle" is what the reaper looks for, and "?" is an
+// unmeasurable count (quic), which it treats as busy.
 func formatStreams(n int) string {
 	switch {
 	case n < 0:

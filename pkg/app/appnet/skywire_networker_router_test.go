@@ -1,7 +1,5 @@
-// Package appnet pkg/app/appnet/skywire_networker_router_test.go tests that
-// drive the SkywireNetworker dial/ping/packet/serve paths through a stub
-// router.Router whose dial methods return errors — exercising the routed
-// fallback paths (and the nil-mux direct-dial shortcuts) without a live stack.
+// Package appnet tests SkywireNetworker's routed fallback paths with a stub router whose
+// dials fail.
 package appnet
 
 import (
@@ -18,9 +16,8 @@ import (
 	"github.com/skycoin/skywire/pkg/routing"
 )
 
-// stubRouter embeds router.Router (nil) so it satisfies the whole interface;
-// only the dial/accept methods the networker calls are overridden. Any
-// unexpected call panics, which is the desired loud failure.
+// stubRouter embeds a nil router.Router and overrides only what the networker calls, so
+// any other call panics.
 type stubRouter struct {
 	router.Router
 	err error
@@ -30,11 +27,8 @@ func (s stubRouter) DialRoutes(context.Context, cipher.PubKey, routing.Port, rou
 	return nil, s.err
 }
 
-// The dial path asks this before deciding whether a direct 0-hop conn is
-// acceptable. 1 = "one hop is fine", which is what these tests assume: they
-// exercise the fallback to DialRoutes when no direct transport exists, not
-// the min-hops constraint. Embedding router.Router alone would leave it nil
-// and panic here rather than fail a comparison.
+// Returns 1 so these tests exercise the DialRoutes fallback, not min-hops. Without it
+// the embedded nil router would panic here.
 func (s stubRouter) EffectiveMinHops(*router.DialOptions) uint16 {
 	return 1
 }
@@ -99,11 +93,8 @@ func TestSkywireNetworker_ServeRouteGroupStops(t *testing.T) {
 	require.Error(t, err)
 }
 
-// TestSkywireNetworker_DirectShortcutEligible locks the mux_routes=1 fix: the
-// 0-hop direct shortcut is taken ONLY for an unset mux (MuxRoutes==0), so an
-// explicit single route (MuxRoutes==1) forms a route group instead of silently
-// collapsing to a bare direct conn. mux>=2 also skips the shortcut (unchanged).
-// stubRouter.EffectiveMinHops returns 1, so min-hops never gates here.
+// TestSkywireNetworker_DirectShortcutEligible checks that only MuxRoutes==0 takes the
+// direct shortcut, and that 1 or more forms a route group.
 func TestSkywireNetworker_DirectShortcutEligible(t *testing.T) {
 	r := stubNetworker(nil)
 	cases := []struct {

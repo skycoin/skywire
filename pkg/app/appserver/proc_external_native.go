@@ -2,13 +2,8 @@
 
 // Package appserver pkg/app/appserver/proc_external_native.go c2-vis-appsvc
 //
-// External (OS-subprocess) launch path for a Proc. It uses os/exec and the
-// james-barrow/golang-ipc Windows IPC server, neither of which compiles on the
-// TinyGo js/wasm target. proc.go therefore types Proc.cmd / Proc.ipcServer as
-// `any` and routes every os/exec- and ipc-touching operation through the
-// helpers below; proc_external_tinygo.go provides fail-closed stubs so an
-// edge-only browser visor (which runs apps in-process, RunModeInternal) still
-// compiles. See appcommon.RunModeExternal vs RunModeInternal.
+// The external subprocess launch path. os/exec and golang-ipc do not compile for TinyGo
+// js/wasm, so proc.go types cmd and ipcServer as `any`.
 package appserver
 
 import (
@@ -39,12 +34,8 @@ func newExternalCmd(conf appcommon.ProcConfig, mLog *logging.MasterLogger, modul
 	cmd.Dir = conf.ProcWorkDir
 	// A child of the app that keeps its output open must not hold up the wait for its exit.
 	cmd.WaitDelay = 5 * time.Second
-	// Drop privileges before exec when AppConfig set User/Group.
-	// applyProcCredentials is POSIX-only (the windows build returns
-	// a hard error so a misconfiguration surfaces loudly). When
-	// the lookup fails or the visor lacks CAP_SETUID, we leave the
-	// cmd ready-to-run and let exec.Start surface the kernel's
-	// EPERM at startup; the resulting log line points at proc.go.
+	// Drop privileges before exec when User/Group is set. If that fails, exec.Start surfaces
+	// the EPERM at startup.
 	if conf.ProcUser != "" {
 		if cerr := applyProcCredentials(cmd, conf.ProcUser, conf.ProcGroup); cerr != nil {
 			mLog.PackageLogger(moduleName).WithError(cerr).
@@ -86,9 +77,8 @@ func (p *Proc) pid() int {
 	return cmd.Process.Pid
 }
 
-// isExitError reports whether err is an *exec.ExitError (a non-zero process
-// exit), which the proc manager treats as a normal app exit rather than a
-// launch failure.
+// isExitError reports whether err is a non-zero process exit, which counts as a normal
+// app exit and not a launch failure.
 func isExitError(err error) bool {
 	var ee *exec.ExitError
 	return errors.As(err, &ee)
@@ -151,10 +141,8 @@ func (p *Proc) closeIPCServer() {
 func (p *Proc) startExternal() error {
 	cmd, _ := p.cmd.(*exec.Cmd)
 
-	// Lifecycle context, canceled on teardown (Stop -> appCancelCtx, and the
-	// deferred m.Stop in the goroutine below). Mirrors startInProcess so the
-	// readyCh waiter can wake on teardown instead of leaking when an external
-	// app dies before it ever reports Running.
+	// This lifecycle context is canceled on teardown, so the readyCh waiter does not leak if
+	// the app dies before reporting Running.
 	p.appCtx, p.appCancelCtx = context.WithCancel(context.Background()) //nolint:gosec
 
 	if err := cmd.Start(); err != nil {

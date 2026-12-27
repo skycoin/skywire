@@ -1,7 +1,7 @@
 // Package cliskychat cmd/skywire-cli/commands/skychat/tcp_via.go c4-vis-cli
 //
 // `skychat send --via tcp://<pk>@host:port` dials the remote chat-app over noise XK from
-// the CLI itself, so it works when the local visor, dmsg-disc or chat-app are broken.
+// the CLI, so it works when the local visor, dmsg-disc or chat-app are broken.
 package cliskychat
 
 import (

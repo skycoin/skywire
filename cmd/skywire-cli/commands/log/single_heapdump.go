@@ -1,7 +1,7 @@
 // Package clilog cmd/skywire-cli/commands/log/single_heapdump.go c4-vis-cli
 //
-// `cli log heapdump <pk>` makes a remote visor write a heap dump to its own disk.
-// The dump is never sent over dmsg.
+// `cli log heapdump <pk>` makes a remote visor write a heap dump to its own disk. The dump
+// is never sent over dmsg.
 package clilog
 
 import (

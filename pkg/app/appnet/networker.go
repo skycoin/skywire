@@ -28,11 +28,8 @@ var (
 	networkersMx sync.RWMutex
 )
 
-// appNameCtxKey is the context key used to thread the calling app's
-// name from RPCIngressGateway.Dial through appnet.DialContext into
-// SkywireNetworker.DialContextWithOptions, where it lands on
-// router.DialOptions.AppName so router-side log entries get tagged
-// for 'cli proxy start --verbose'.
+// appNameCtxKey carries the calling app's name to router.DialOptions.AppName, so router
+// logs are tagged for 'cli proxy start --verbose'.
 type appNameCtxKey struct{}
 
 // WithAppName returns a derived context that carries the given app
@@ -54,35 +51,12 @@ func AppNameFromContext(ctx context.Context) string {
 	return v
 }
 
-// carrierDialCtxKey marks a dial as a SESSION-CARRIER dial: this visor
-// reaching a peer it chose to carry its own dmsg session (the skynet carrier
-// — see pkg/visor/init_dmsg_relay.go). SkywireNetworker reads it via
-// IsCarrierDial.
+// carrierDialCtxKey marks a dial that reaches a peer to carry this visor's own dmsg
+// session. SkywireNetworker reads it with IsCarrierDial.
 type carrierDialCtxKey struct{}
 
-// WithCarrierDial marks ctx as a session-carrier dial, which exempts it from
-// the visor-global min_hops.
-//
-// min_hops exists so an intermediate cannot learn the true source and
-// destination of this visor's TRAFFIC — with enough hops it only ever sees
-// its neighbors. A carrier dial is not traffic. Its destination IS the peer
-// that will carry the session, chosen by this visor, and that peer terminates
-// the session and therefore knows exactly whose it is. Extra hops hide
-// nothing from the only party in a position to learn anything, so min_hops
-// buys no privacy on this dial.
-//
-// What it costs is the bootstrap. min_hops >= 2 makes the carrier dial
-// ineligible for the 0-hop AppDirectMux shortcut, so it falls through to
-// route setup — which reaches the route finder and the setup node over dmsg,
-// the very thing the carrier is replacing. hasDirectTransportTo deliberately
-// refuses a multi-hop route for exactly this reason, but it cannot see that
-// min_hops has already forced one: holding a direct transport does not make a
-// dial one hop when the config forbids one hop. So on a visor configured for
-// privacy, dmsg-over-skynet silently could not converge — and failed into the
-// circular path rather than cleanly.
-//
-// Traffic dials are untouched: this marks only the carrier, and only the
-// visor sets it.
+// WithCarrierDial exempts ctx's dial from the global min_hops, which hides nothing here
+// and would force route setup over the dmsg being replaced. Only the visor sets it.
 func WithCarrierDial(ctx context.Context) context.Context {
 	return context.WithValue(ctx, carrierDialCtxKey{}, true)
 }
@@ -166,11 +140,8 @@ func PingContext(ctx context.Context, pk cipher.PubKey, addr Addr) (net.Conn, er
 	return n.PingContext(ctx, pk, addr)
 }
 
-// PingContextWithMinHops dials the remote `addr` constrained to
-// paths of at least `minHops` hops. Used by mux-bw's --min-hops
-// flag to force non-direct routing even when a direct transport
-// exists. Falls back to plain PingContext when the resolved
-// networker isn't a SkywireNetworker (DMSG, etc).
+// PingContextWithMinHops dials addr over paths of at least minHops hops. It falls back
+// to PingContext when the networker is not a SkywireNetworker.
 func PingContextWithMinHops(ctx context.Context, pk cipher.PubKey, addr Addr, minHops int) (net.Conn, error) {
 	n, err := ResolveNetworker(addr.Net)
 	if err != nil {
@@ -185,9 +156,8 @@ func PingContextWithMinHops(ctx context.Context, pk cipher.PubKey, addr Addr, mi
 	return sn.PingContextWithOpts(ctx, pk, addr, opts)
 }
 
-// PingContextWithTransport dials the remote `addr` using a specific transport.
-// This skips route calculation and uses the provided transport directly.
-// Only works with TypeSkynet networker.
+// PingContextWithTransport dials addr over the given transport without route
+// calculation. Only TypeSkynet works.
 func PingContextWithTransport(ctx context.Context, pk cipher.PubKey, addr Addr, transportID string) (net.Conn, error) {
 	n, err := ResolveNetworker(addr.Net)
 	if err != nil {
@@ -217,9 +187,8 @@ type RouteHopInfo struct {
 	TpType string
 }
 
-// PingContextWithRoute dials the remote `addr` using a specific route.
-// This skips route calculation and uses the provided forward/reverse hops.
-// Only works with TypeSkynet networker.
+// PingContextWithRoute dials addr over the given forward and reverse hops without route
+// calculation. Only TypeSkynet works.
 func PingContextWithRoute(ctx context.Context, pk cipher.PubKey, addr Addr, forwardHops, reverseHops []RouteHopInfo) (net.Conn, error) {
 	n, err := ResolveNetworker(addr.Net)
 	if err != nil {

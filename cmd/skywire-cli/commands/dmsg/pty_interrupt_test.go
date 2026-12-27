@@ -11,14 +11,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestExecInterruptWatch_NormalReturnIsNotAnInterrupt is the regression for
-// `pty exec` reporting "exec: interrupted" (exit 130) on runs that SUCCEEDED.
-//
-// ctx is a cmdutil.SignalContext, so its Done channel closes on the command's
-// own deferred cancel exactly as it does on SIGINT. The watcher woke on every
-// clean run and raced the process's own exit — measured 2 of 5 trivial
-// `echo ok` execs failing this way at ~0.6s, after the real output had already
-// been written. Scripted callers read that line as the result.
+// TestExecInterruptWatch_NormalReturnIsNotAnInterrupt checks a successful `pty exec` is not
+// reported as interrupted, since its deferred cancel closes ctx.Done.
 func TestExecInterruptWatch_NormalReturnIsNotAnInterrupt(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 

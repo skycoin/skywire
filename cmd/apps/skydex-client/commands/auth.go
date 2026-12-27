@@ -1,37 +1,7 @@
 // Package commands cmd/apps/skydex-client/commands/auth.go c4-app-wallet
 //
-// HTTP basic-auth gate for the SkyDEX trading UI. Off by default; on when a
-// password file is configured and non-empty. The file format is the one
-// skychat already uses — a single line of "<hex-salt>:<hex-hash>", SHA256 over
-// password||salt, the same scheme as the hypervisor's user store
-// (pkg/visor/usermanager/user.go) — so one password-writing flow serves both
-// surfaces.
-//
-// # Why this app needs a gate at all
-//
-// The trading UI has no authentication of its own, and everything behind it is
-// live: the connected market session, the registered wallet addresses, placing
-// and canceling orders. On a desktop, a loopback listener is reachable only by
-// the user's own login session and that is usually the end of it. On Android it
-// is not: there is no per-app network namespace, so a listener on 127.0.0.1 is
-// reachable by EVERY installed app holding INTERNET, with no prompt. Without a
-// gate, "an app on the phone can trade your coins" is the accurate description.
-//
-// # What the gate can and cannot close
-//
-// The UI itself is served by the engine in the skycoin repo, whose Run() takes
-// an address and builds its own listener — it accepts neither a net.Listener nor
-// a handler this wrapper could wrap. So the gate is a reverse proxy in front:
-// the configured --addr carries the gate, and the engine is moved to a loopback
-// port drawn fresh at every start (see gatedServer).
-//
-// That fully closes the documented address, which is what an unprivileged
-// caller actually has. It does NOT make the engine's own port unreachable — a
-// process determined to scan loopback can still find it, and the operating
-// system offers no way to bind a socket only this UID may connect to. Closing
-// that last gap needs one change upstream: Run() accepting a net.Listener (or
-// exposing its handler), at which point the proxy here collapses into wrapping
-// a handler and no second port exists at all.
+// Basic auth for the SkyDEX trading UI, needed on Android where any app can reach 127.0.0.1.
+// It is a reverse proxy, so the engine's own loopback port stays reachable by a port scan.
 package commands
 
 import (
@@ -60,10 +30,8 @@ var (
 	authPasswordSet  bool
 )
 
-// loadUIPassword reads "<hex-salt>:<hex-hash>" from path. An empty path, a
-// missing file or an empty file all mean "no auth" — the desktop default.
-// Errors other than ENOENT are returned; the caller logs and continues with the
-// gate disabled rather than blocking startup on a transient FS hiccup.
+// loadUIPassword reads "<hex-salt>:<hex-hash>" from path. No path, no file or an empty one
+// means no auth. On other errors the caller logs them and leaves the gate off.
 func loadUIPassword(path string) error {
 	authMu.Lock()
 	defer authMu.Unlock()
@@ -111,12 +79,8 @@ func uiPasswordSet() bool {
 	return authPasswordSet
 }
 
-// requireAuth wraps a handler with HTTP basic auth. With no password
-// configured the wrapped handler runs unchanged, so this is safe to install
-// unconditionally.
-//
-// The username is ignored, as it is in skychat: there is one credential, and a
-// browser challenge has to send some name anyway.
+// requireAuth wraps a handler with HTTP basic auth and ignores the username. With no
+// password configured the handler runs unchanged, so it is safe to install unconditionally.
 func requireAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		authMu.RLock()
@@ -148,12 +112,8 @@ func unauthorized(w http.ResponseWriter, reason string) {
 	http.Error(w, "skydex-client: "+reason, http.StatusUnauthorized)
 }
 
-// gatedServer puts the password gate on uiAddr and returns the address the
-// engine should serve on instead: a loopback port drawn fresh at every start,
-// so the only address anyone can name is the gated one.
-//
-// With no password configured it returns uiAddr unchanged and starts nothing —
-// the desktop default stays exactly what it was, one server on one port.
+// gatedServer puts the password gate on uiAddr and returns the fresh loopback port the
+// engine should serve on. With no password it returns uiAddr unchanged and starts nothing.
 func gatedServer(ctx context.Context, uiAddr string, log logging.FieldLogger) (string, error) {
 	if !uiPasswordSet() {
 		return uiAddr, nil
@@ -177,9 +137,7 @@ func gatedServer(ctx context.Context, uiAddr string, log logging.FieldLogger) (s
 			r.Out.Header.Del("Authorization")
 		},
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
-			// Nearly always the engine not having bound yet — the gate's
-			// listener is up first. A caller polling for readiness wants the
-			// honest answer.
+			// This is nearly always the engine not having bound yet, since the gate listens first.
 			log.Debugf("skydex-client: trading UI not reachable yet: %v", err)
 			http.Error(w, "skydex-client: trading UI not ready", http.StatusBadGateway)
 		},
@@ -202,14 +160,8 @@ func gatedServer(ctx context.Context, uiAddr string, log logging.FieldLogger) (s
 	return engineAddr, nil
 }
 
-// reserveLoopbackAddr picks a free loopback port by binding one and letting it
-// go again.
-//
-// The window between the close here and the engine's own bind is a race in
-// principle. It is a tolerable one: the kernel does not hand the same ephemeral
-// port straight back, and losing the race is loud — the engine fails to bind,
-// its Run returns, and the app reports stopping — rather than quietly serving
-// somewhere unexpected.
+// reserveLoopbackAddr picks a free loopback port by binding and closing it. Another process
+// could take it first, but then the engine fails to bind and the app reports stopping.
 func reserveLoopbackAddr() (string, error) {
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

@@ -380,11 +380,8 @@ var addPvCmd = &cobra.Command{
 					continue
 				}
 			} else {
-				// No transport type specified - try p2p types only (stcpr, sudph).
-				// DMSG transports are relay-based and should not be used for
-				// public visor autoconnect — they transit the DMSG server which
-				// adds latency and load. Use `tp add <pk> -t dmsg` explicitly
-				// if a DMSG transport is specifically needed.
+				// With no type given, try only the p2p types (stcpr, sudph). DMSG is relayed and adds
+				// load, so use `tp add <pk> -t dmsg` explicitly if needed.
 				transportTypes := []types.Type{
 					types.STCPR,
 					types.SUDPH,

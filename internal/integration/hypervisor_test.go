@@ -1,27 +1,7 @@
 //go:build !no_ci
 
-// Package integration_test — pkg/../internal/integration/hypervisor_test.go:
-// end-to-end coverage for the Hypervisor HTTP API (pkg/visor/hypervisor.go), the
-// control plane that manages a fleet of visors over dmsg.
-//
-// This closes the "Hypervisor web UI / API — no e2e at all" gap from the coverage
-// report. In the integration deployment visor-b runs the hypervisor (started with
-// `-q http`, http_addr :8000, enable_auth=false, enable_tls=false — see
-// docker/integration/visorB.json), and visor-a + visor-c are configured to be
-// MANAGED by it (their `hypervisors` list carries visor-b's PK). So the hypervisor
-// reaches its managed visors over dmsg and proxies operator actions to them via
-// their visor RPC.
-//
-// The test drives the real HTTP API from the test-runner container (no auth, no
-// TLS) and asserts control-plane behavior end to end:
-//   - liveness (/api/ping) and hypervisor self-info (/api/about, dmsg connected);
-//   - fleet discovery (/api/visors lists visor-a, visor-b AND visor-c — proving the
-//     managed visors connected to the hypervisor over dmsg);
-//   - per-visor RPC-over-dmsg reads (/api/visors/{pk}/health);
-//   - a full remote transport lifecycle driven THROUGH the hypervisor: create an
-//     stcpr transport visor-a→visor-c via POST, see it in the GET listing, then
-//     DELETE it — proving the hypervisor actually commands a remote visor's RPC
-//     over dmsg, which is the whole point of the control plane.
+// End-to-end test of the Hypervisor HTTP API. visor-b is the hypervisor, with auth and
+// TLS off, and it manages visor-a and visor-c over dmsg (visorB.json).
 package integration_test
 
 import (
@@ -81,9 +61,8 @@ func TestEnv_HypervisorAPI(t *testing.T) {
 	require.NotEmpty(t, pkB)
 	require.NotEmpty(t, pkC)
 
-	// httpGet runs a bounded curl inside the test-runner and returns (body, exit).
-	// The runner shares the `visors` docker network with visor-b, so `visor-b:8000`
-	// resolves and is reachable (same path the RPC-over-network tests use).
+	// httpGet runs a bounded curl in the test runner, which shares the `visors` docker
+	// network with visor-b.
 	httpGet := func(path string) (string, int, error) {
 		res, err := env.execResult("curl -s -S -m 15 " + hypervisorAPI + path)
 		if err != nil {
@@ -92,15 +71,8 @@ func TestEnv_HypervisorAPI(t *testing.T) {
 		return res.Stdout(), res.ExitCode, nil
 	}
 
-	// --- Readiness gate + liveness: /api/ping (public, unauthenticated) --------
-	// The hypervisor binds :8000 only AFTER visor-b's FULL init (transport-
-	// discovery reachable over dmsg), which lags the Docker healthcheck — that
-	// only checks a dmsg session exists, not that the hypervisor HTTP is up. On a
-	// healthy deployment (e.g. Linux CI) it comes up within moments; on a churny
-	// local Docker (macOS) it can lag far behind the "healthy" gate. Poll
-	// /api/ping and SKIP (not fail) if it never comes up in the window, so a slow
-	// env doesn't red the suite — mirroring the DMSG-connectivity skips used
-	// across the other e2e tests. A PONG also serves as the liveness assertion.
+	// The API binds only after visor-b's full init, which lags the healthcheck. Skip rather
+	// than fail if /api/ping never answers, as a churny local Docker can be slow.
 	const hvReadyTimeout = 4 * time.Minute
 	var pingBody string
 	pingUp := false
@@ -116,9 +88,8 @@ func TestEnv_HypervisorAPI(t *testing.T) {
 	}
 	t.Logf("hypervisor /api/ping OK: %s", strings.TrimSpace(pingBody))
 
-	// --- 2. Hypervisor self-info: /api/about -----------------------------------
-	// Proves the hypervisor identifies itself (its own PK) and reports a live dmsg
-	// client — the prerequisite for reaching managed visors.
+	// The hypervisor must report its own PK and a live dmsg client, which it needs to reach
+	// managed visors.
 	t.Run("about", func(t *testing.T) {
 		var about struct {
 			PubKey        string `json:"public_key"`
@@ -139,11 +110,8 @@ func TestEnv_HypervisorAPI(t *testing.T) {
 		require.Positive(t, about.DmsgSessions, "hypervisor should hold at least one dmsg session")
 	})
 
-	// --- 3. Fleet discovery: /api/visors ---------------------------------------
-	// The listing must include the hypervisor's own visor (visor-b) AND both
-	// managed remotes (visor-a, visor-c) — proving they connected to the
-	// hypervisor over dmsg. Retry: the managed visors register with the hypervisor
-	// asynchronously after startup.
+	// The listing must include visor-a, visor-b and visor-c. Retry, as managed visors
+	// register with the hypervisor asynchronously.
 	t.Run("visors_list", func(t *testing.T) {
 		var last string
 		require.Eventually(t, func() bool {
@@ -165,9 +133,7 @@ func TestEnv_HypervisorAPI(t *testing.T) {
 			"hypervisor /api/visors did not list all three managed visors (a=%s b=%s c=%s) last=%.300q", pkA, pkB, pkC, last)
 	})
 
-	// --- 4. Per-visor RPC over dmsg: /api/visors/{pk}/health -------------------
-	// The hypervisor fetches visor-a's Health via its RPC over dmsg; a 200 status
-	// in the body proves the hypervisor→visor-a RPC round-tripped.
+	// A 200 status from visor-a's health proves the RPC over dmsg round-tripped.
 	t.Run("visor_health", func(t *testing.T) {
 		var health struct {
 			Status         int    `json:"status"`
@@ -188,17 +154,11 @@ func TestEnv_HypervisorAPI(t *testing.T) {
 			"hypervisor /api/visors/%s/health never reported status 200 (RPC over dmsg) last=%.200q", pkA, last)
 	})
 
-	// --- 5. Remote transport lifecycle THROUGH the hypervisor ------------------
-	// Create an stcpr transport visor-a→visor-c by POSTing to the hypervisor, which
-	// commands visor-a's RPC over dmsg. stcpr is the reliable transport type on the
-	// directly-reachable Docker network. Then confirm it's listed and delete it.
-	// AddTransport is idempotent (returns the existing managed transport if one is
-	// already present), so this is robust to a transport left by another test.
+	// Create, list and delete an stcpr transport through the hypervisor. AddTransport is
+	// idempotent, so a transport left by another test is fine.
 	t.Run("transport_lifecycle", func(t *testing.T) {
-		// The hypervisor enforces CSRF on POST/PUT/DELETE (the --csrf flag defaults
-		// ON), independent of enable_auth. Fetch a fresh stateless token from
-		// /api/csrf and send it as the X-CSRF-Token header. Header uses the
-		// no-space "Name:value" form because the exec helper splits argv on spaces.
+		// CSRF is on by default for POST, PUT and DELETE even without auth. The header has no
+		// space after the colon because the exec helper splits argv on spaces.
 		csrf := func() string {
 			b, code, err := httpGet("/api/csrf")
 			if err != nil || code != 0 {
@@ -213,10 +173,8 @@ func TestEnv_HypervisorAPI(t *testing.T) {
 			return c.Token
 		}
 
-		// curl argv is space-split by the exec helper (no shell), so the JSON body
-		// MUST contain no spaces; httputil.ReadJSON decodes it regardless of the
-		// missing Content-Type header (but disallows unknown fields — send only the
-		// known ones).
+		// The JSON body must have no spaces because the exec helper splits argv, and it must
+		// have no unknown fields.
 		body := fmt.Sprintf(`{"transport_type":"stcpr","remote_pk":"%s","label":"user"}`, pkC)
 
 		var created hvTransportSummary

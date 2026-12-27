@@ -1,6 +1,6 @@
 // Package commands cmd/apps/skychat/commands/osnotify_test.go c4-app-chat
 //
-// Tests for the notification lease, the /notify-capable handler and the text helpers. The real
+// Tests the notification lease, the /notify-capable handler and the text helpers. The real
 // osnotify backend is never called (see TestMain).
 package commands
 

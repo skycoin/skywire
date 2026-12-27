@@ -48,9 +48,8 @@ func init() {
 	vizCmd.Flags().StringVar(&vizCacheDirDMSG, "cdd", tpviz.CacheDirFromURL(deployment.Prod.DmsgDiscovery), "DMSG cache dir (\"\" to disable)")
 	vizCmd.Flags().IntVarP(&vizCacheMaxAge, "cfa", "m", 5, "update cache files if older than n minutes")
 	vizCmd.Flags().StringVar(&vizTPDURL, "tpd-url", deployment.Prod.TransportDiscovery, "transport discovery URL")
-	// The standalone uptime tracker is decommissioned; default empty so tp-viz
-	// does not fetch a dead clearnet endpoint. Pass --ut-url explicitly only for
-	// a custom standalone uptime source.
+	// The standalone uptime tracker is decommissioned, so default empty. Pass --ut-url only
+	// for a custom source.
 	vizCmd.Flags().StringVar(&vizSDURL, "sd-url", deployment.Prod.ServiceDiscovery, "service discovery URL")
 	vizCmd.Flags().StringVar(&vizDMSGURL, "dmsg-url", deployment.Prod.DmsgDiscovery, "DMSG discovery URL")
 	vizCmd.Flags().BoolVar(&vizNoCache, "no-cache", false, "disable caching, always fetch fresh data")
@@ -126,13 +125,8 @@ Auto-refresh keeps the cache updated at the specified interval.`,
 			}
 		}
 
-		// Standalone mode - run local HTTP server. Start from DefaultConfig so the
-		// *URLDmsg fields (TPDURLDmsg/SDURLDmsg/DMSGURLDmsg) — the CXO feed publisher
-		// PKs — are set; SetCXOSubMgrFromDmsg reads them, so without this the CXO
-		// subscriber has no publisher and silently falls back to the HTTP-over-dmsg
-		// client. Then override with the CLI flags. When a discovery URL is a dmsg://
-		// form (the default), use it as the CXO feed source too so a custom
-		// --tpd/sd/dmsg-url dmsg deployment is CXO-sourced as well.
+		// Start from DefaultConfig so the *URLDmsg CXO publisher PKs are set, otherwise the
+		// subscriber silently falls back to HTTP-over-dmsg. CLI flags override.
 		cfg := tpviz.DefaultConfig()
 		cfg.Addr = vizAddr
 		cfg.Port = vizPort
@@ -162,21 +156,8 @@ Auto-refresh keeps the cache updated at the specified interval.`,
 
 		server := tpviz.NewServer(cfg)
 
-		// Wire an HTTP-over-dmsg client (+ CXO subscriber) so the standalone server
-		// can reach the dmsg-only deployment discovery services (TPD/SD/DMSG-D).
-		// Without it /api/transports etc. fail with "dmsg URL requested but no dmsg
-		// HTTP client set" — standalone `tp viz` was unusable against the current
-		// dmsg-only deployment (only --visor and the reward server wired dmsg).
-		// Best-effort and async, so the UI serves immediately and the graph
-		// populates once dmsg connects.
-		//
-		// The keypair is per-run, so the client must NOT publish an entry to the
-		// dmsg-discovery: a long-running server that registers a fresh identity on
-		// every restart leaves abandoned entries behind, which is the litter #4501
-		// removed from `hv serve`. This process is a pure consumer — nothing dials
-		// it — and every PK it will ever reach is a deployment service known here,
-		// so seeding those directly and skipping the registering fallback gives it
-		// what it needs without an entry.
+		// Wire an HTTP-over-dmsg client for the dmsg-only services. It must not publish a
+		// discovery entry, as each run's new key would leave abandoned entries.
 		go func() {
 			dlog := logging.MustGetLogger("tpviz-dmsg")
 			pk, sk := cipher.GenerateKeyPair()
@@ -197,13 +178,8 @@ Auto-refresh keeps the cache updated at the specified interval.`,
 	},
 }
 
-// vizServicePKs returns the deployment-service public keys the standalone
-// server will dial, taken from the dmsg:// URLs already resolved into cfg.
-//
-// These are seeded directly into the dmsg client so it can reach them without
-// the registering fallback discovery — which would publish an entry for a
-// process nothing ever dials. Entries that are not dmsg:// (or are empty) are
-// skipped: they are reached over clearnet HTTP and need no seed.
+// vizServicePKs returns the deployment service keys from cfg's dmsg:// URLs, seeded into
+// the client so no registering fallback discovery is needed.
 func vizServicePKs(cfg tpviz.Config) []cipher.PubKey {
 	var out []cipher.PubKey
 	seen := make(map[cipher.PubKey]struct{})

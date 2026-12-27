@@ -1,7 +1,7 @@
 // Package cliskychat cmd/skywire-cli/commands/skychat/chat_tui.go c4-vis-cli
 //
-// The 1:1 chat screen drawn with progkit, with the command spec in chat.go. In websh the input
-// is a real text field and the chat is selectable.
+// The 1:1 chat screen drawn with progkit, command spec in chat.go. In websh the input is
+// a real text field and the chat is selectable.
 package cliskychat
 
 import (

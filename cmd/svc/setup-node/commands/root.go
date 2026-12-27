@@ -156,12 +156,8 @@ var checkHealthCmd = &cobra.Command{
 		// Create logger
 		log := logging.MustGetLogger("health-check")
 
-		// Start DMSG client. Use dmsgboot.BootstrapDmsg in dmsg-only
-		// mode (dmsgDisc empty, dmsgDiscoveryDmsg set) so the
-		// ephemeral client routes all discovery via dmsg-HTTP — no
-		// plain-HTTP egress to dmsg-discovery (Caddy fronting was
-		// retired in #3174's wake; HTTP is 404 in prod). Embedded
-		// dmsg-server set seeds the initial bootstrap.
+		// With no dmsgDisc set, the client does all discovery over dmsg-HTTP, seeded by the
+		// embedded dmsg servers. Plain HTTP to dmsg-discovery returns 404 in prod.
 		ctx, cancelAll := context.WithTimeout(context.Background(), time.Minute)
 		defer cancelAll()
 		bootstrap, err := dmsgboot.BootstrapDmsg(ctx, log, pk, sk,

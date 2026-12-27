@@ -1,33 +1,7 @@
 // Package ping cmd/skywire-cli/commands/visor/ping/mux_bandwidth.go c4-vis-cli
-// CLI consumer for the StreamMuxBandwidth gRPC RPC.
 //
-// Operator-visible: `cli visor ping mux-bw <pk>` runs the
-// multiplexed-route bandwidth test against a single peer.
-//
-// Default stdout: human-readable rows + a final summary with avg /
-// peak throughput, RTT distribution stats (when --probe-rtt is
-// set), and the termination reason — the queueing-delay
-// measurement reads off the summary table directly, no jq needed.
-//
-// --json: emit NDJSON instead. Same envelope shape as ping
-// tree-stream, so treeprobe-style harnesses can consume either.
-//
-// --output FILE: NDJSON tee independent of stdout mode.
-//
-// Run shapes (the operator's hypothesis matrix):
-//
-//	# Baseline — single route, no min_hops (picks direct if available)
-//	cli visor ping mux-bw <pk> --duration 30s
-//
-//	# Single non-direct path — forces at least one intermediate
-//	cli visor ping mux-bw <pk> --duration 30s --min-hops 2
-//
-//	# N parallel routes excluding direct — the operator's hypothesis
-//	# call: should sum to MORE bandwidth than direct
-//	cli visor ping mux-bw <pk> --duration 30s --routes 4 --min-hops 2
-//
-//	# Queueing-delay measurement: bandwidth + concurrent RTT probe
-//	cli visor ping mux-bw <pk> --duration 30s --probe-rtt
+// CLI consumer of the StreamMuxBandwidth RPC for `visor ping mux-bw`, with human output
+// or NDJSON (--json, --output).
 package ping
 
 import (
@@ -157,13 +131,8 @@ Examples:
 	Run:  runMuxBandwidth,
 }
 
-// policyBandwidthCmd is the policy-driven sibling of mux-bw. It runs the SAME
-// in-process bandwidth rig but hands the leg set to a routing-policy engine:
-// decide_route picks the mux width + min-hops, and on_tick adapts the live leg
-// set (add/drop/promote/demote warm standbys) on the preset's cadence. It is a
-// separate command so the pure-measurement `mux-bw` baseline keeps a clean,
-// policy-free surface; the wire request + stream handler are shared (the server
-// only takes the policy path when routing_policy is set).
+// policyBandwidthCmd is mux-bw with a routing policy choosing and adapting the legs. It
+// is separate so mux-bw stays a policy-free baseline.
 var policyBandwidthCmd = &cobra.Command{
 	Use:   "policy-bw <pk>",
 	Short: "Policy-driven multiplexed-route bandwidth rig — proves a routing-policy preset is adaptive over a live mux",
@@ -200,9 +169,8 @@ Examples:
 }
 
 func runMuxBandwidth(cmd *cobra.Command, args []string) {
-	// The persistent --json, not a second flag of our own. NDJSON is what
-	// this command means by machine output: one event per line, as they
-	// happen, because the run is long and a caller wants it live.
+	// Use the persistent --json. NDJSON is this command's machine output because the run is
+	// long and callers want it live.
 	muxBwJSON = cliout.JSONMode(cmd)
 	targetPK := args[0]
 
@@ -302,9 +270,7 @@ func runMuxBandwidth(cmd *cobra.Command, args []string) {
 	}
 }
 
-// ---------------------------------------------------------------------------
 // Human output
-// ---------------------------------------------------------------------------
 
 func muxBwHumanHeader(targetPK string, req *rpcgrpc.MuxBandwidthRequest) string {
 	parts := []string{
@@ -354,10 +320,7 @@ func muxBwEmitHumanRow(w io.Writer, ev *rpcgrpc.MuxBandwidthEvent, start time.Ti
 		if r.LatencyNs == 0 && r.Error != "" {
 			fmt.Fprintf(w, "[+%6.2fs] probe   seq=%d FAILED %s\n", elapsed, r.Sequence, r.Error) //nolint:errcheck
 		}
-		// Successful probes are quiet on stdout to avoid drowning out
-		// sample rows; they still show up in the final RTT
-		// distribution + NDJSON file. Use --json or --output to see
-		// every probe.
+		// Successful probes are quiet on stdout. Use --json or --output to see every probe.
 	case *rpcgrpc.MuxBandwidthEvent_Done:
 		d := p.Done
 		//nolint:errcheck // human-mode log write; errors here aren't actionable
@@ -399,10 +362,7 @@ func leadIf(prefix, s string) string {
 	return prefix + s
 }
 
-// muxBwRenderHopPath returns "A→B→C" given a Hops slice. The hop's
-// `From` is the previous node, `To` is the next — chaining them
-// produces the full path. Used in the streaming row + the summary
-// table so the operator sees which intermediates were chosen.
+// muxBwRenderHopPath chains each hop's From and To into "A→B→C".
 func muxBwRenderHopPath(hops []*rpcgrpc.RouteHop) string {
 	if len(hops) == 0 {
 		return ""
@@ -415,19 +375,15 @@ func muxBwRenderHopPath(hops []*rpcgrpc.RouteHop) string {
 	return strings.Join(pieces, "→")
 }
 
-// ---------------------------------------------------------------------------
 // Aggregation
-// ---------------------------------------------------------------------------
 
 type muxBwTracker struct {
 	routeSet     []*rpcgrpc.MuxRouteEstablished
 	routeFailure []*rpcgrpc.MuxRouteFailure
 	done         *rpcgrpc.MuxBandwidthDone
 	srvErr       string
-	// lastSample retains the most recent per-second sample so the
-	// final summary can print a one-line-per-leg breakdown (cumulative
-	// bytes + last-interval rates + the leg's intermediate/transport
-	// identity). The aggregate totals still come from the Done event.
+	// lastSample keeps the latest sample for the per-leg lines of the final summary. Totals
+	// come from the Done event.
 	lastSample *rpcgrpc.MuxBandwidthSample
 }
 
@@ -488,10 +444,8 @@ func (t *muxBwTracker) printSummary(w io.Writer) {
 		tw.Flush() //nolint:errcheck,gosec
 	}
 
-	// Per-leg bandwidth breakdown, read off the final sample. Cheap
-	// (one line per leg, once) and gives the policy-measurement
-	// operator each leg's cumulative bytes + last-interval rates +
-	// distinguishing intermediate/transport at a glance.
+	// Per-leg breakdown from the final sample, with bytes, last rates and
+	// intermediate/transport.
 	if t.lastSample != nil && len(t.lastSample.Legs) > 0 {
 		fmt.Fprintln(w, "\nper-leg (final sample):") //nolint:errcheck
 		lw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
@@ -560,10 +514,8 @@ func (t *muxBwTracker) printSummary(w io.Writer) {
 			fmtNs(d.ProbeAvgNs), fmtNs(d.ProbeP50Ns),
 			fmtNs(d.ProbeP99Ns), fmtNs(d.ProbeJitterNs))
 	}
-	// Queueing-delay summary: only valid when BOTH distributions are
-	// non-empty. The headline is the p99 delta (worst-case under
-	// load) but all four percentile deltas are surfaced so the
-	// operator can read whichever matches their SLO.
+	// Queueing-delay summary needs both distributions non-empty. p99 delta is the headline,
+	// with all percentile deltas shown.
 	if d.IdleProbeCount > 0 && d.ProbeCount > 0 {
 		//nolint:errcheck // human-mode summary; errors here aren't actionable
 		fmt.Fprintf(w, "queueing:  Δavg=%s  Δp50=%s  Δp99=%s  Δjitter=%s\n",
@@ -575,15 +527,10 @@ func (t *muxBwTracker) printSummary(w io.Writer) {
 	fmt.Fprintf(w, "reason:    %s\n", d.TerminationReason) //nolint:errcheck
 }
 
-// ---------------------------------------------------------------------------
 // Formatting helpers
-// ---------------------------------------------------------------------------
 
-// fmtBps / fmtBytes / fmtNs are non-conflicting with the formatBps /
-// formatBytes / formatDuration helpers in mux_bandwidth_tui.go;
-// distinct names prevent confusion since the TUI version emits
-// fixed-width strings for column alignment, while these emit
-// compact natural-width strings for line-flowing log output.
+// fmtBps, fmtBytes and fmtNs are compact natural-width. The TUI's formatBps and friends
+// in mux_bandwidth_tui.go are fixed-width.
 
 func fmtBps(v float64) string {
 	switch {
@@ -625,9 +572,7 @@ func fmtNs(ns int64) string {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// NDJSON wire (--json + --output)
-// ---------------------------------------------------------------------------
+// NDJSON wire (--json and --output)
 
 func emitMuxBwOne(enc *json.Encoder, m protojson.MarshalOptions, ev *rpcgrpc.MuxBandwidthEvent) error {
 	typ, payload := classifyMuxBwEvent(ev)
@@ -662,10 +607,8 @@ func classifyMuxBwEvent(ev *rpcgrpc.MuxBandwidthEvent) (string, proto.Message) {
 	case *rpcgrpc.MuxBandwidthEvent_RouteFailure:
 		return "route_failure", p.RouteFailure
 	case *rpcgrpc.MuxBandwidthEvent_LegLifecycle:
-		// policy-bw leg-set mutations (added/dropped/promoted/demoted +
-		// gate_state). Without this case the NDJSON emitted them as
-		// {"type":"unknown","data":{}} — invisible to the gate-2 chart, which
-		// renders policy events as markers over the per-leg time series.
+		// policy-bw leg-set changes need this case, or they emit as "unknown" and the gate-2
+		// chart cannot show policy events.
 		return "leg_lifecycle", p.LegLifecycle
 	}
 	return "unknown", &rpcgrpc.MuxBandwidthError{}

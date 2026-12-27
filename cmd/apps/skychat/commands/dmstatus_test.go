@@ -1,7 +1,7 @@
 // Package commands cmd/apps/skychat/commands/dmstatus_test.go c4-app-chat
 //
-// Tests for the dm-status /sse event and the /read-receipt handler's validation. Stale-conn
-// recovery is tested by TestController_RequestAck* in pkg/skychat/dm.
+// Tests the dm-status /sse event and /read-receipt validation. Stale conn recovery is tested
+// by TestController_RequestAck* in pkg/skychat/dm.
 package commands
 
 import (

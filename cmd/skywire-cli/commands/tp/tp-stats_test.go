@@ -7,10 +7,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestCountTransportList covers the client-side fallback path of
-// `tp disc -s`: when TPD lacks the /all-transports/stats aggregate endpoint,
-// the CLI fetches the full /all-transports list and counts it into the same
-// summary shape the endpoint would have returned.
+// TestCountTransportList covers the `tp disc -s` fallback that counts /all-transports
+// when TPD lacks /all-transports/stats.
 func TestCountTransportList(t *testing.T) {
 	// Two stcpr sharing edge "a", one sudph between "c"/"d" — 3 transports,
 	// two types, 5 unique visors (a,b1,b2,c,d).

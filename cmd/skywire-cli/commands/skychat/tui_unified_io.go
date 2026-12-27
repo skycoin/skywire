@@ -1,7 +1,7 @@
 // Package cliskychat cmd/skywire-cli/commands/skychat/tui_unified_io.go c4-vis-cli
 //
-// IO helpers for the unified TUI over the chat-app's /history/peers and the group RPCs.
-// Group polling reconnects quietly, so a visor restart does not spam the history.
+// IO helpers for the unified TUI. Group polling reconnects quietly, so a visor restart
+// does not spam the history.
 
 package cliskychat
 

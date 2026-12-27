@@ -1,9 +1,7 @@
 // Package commands cmd/apps/pty/commands/pty_test.go c3-vis-pty
 //
-// Covers the two command constructors: newDelegateCmd (which forwards args to a
-// target command) and newTCPCmd's required-flag validation. The happy path of
-// newTCPCmd executes the dmsg-host server (network) and is not unit-testable
-// as-is; Execute is the entrypoint.
+// Tests newDelegateCmd and newTCPCmd's required flag. The success path of newTCPCmd runs a
+// dmsg-host server on the network, so it is not unit tested.
 package commands
 
 import (

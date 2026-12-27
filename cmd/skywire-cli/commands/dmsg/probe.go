@@ -181,9 +181,7 @@ Examples:
 	},
 }
 
-// emitProbeResult prints one single-port probe result, honoring the
-// global --json flag (the multi-port sweep already does). Keeps the
-// human line identical to what the command has always printed.
+// emitProbeResult prints one single-port probe result and honors --json.
 func emitProbeResult(cmd *cobra.Command, pk cipher.PubKey, port uint16, reachable bool, reason string, latency time.Duration) {
 	scheme, suffix := probeSchemeSuffix()
 	if jsonMode, _ := cmd.Flags().GetBool(internal.JSONString); jsonMode { //nolint:errcheck
@@ -210,10 +208,8 @@ func emitProbeResult(cmd *cobra.Command, pk cipher.PubKey, port uint16, reachabl
 	cmdutil.Printf("%s://%s:%d%s — %s (%s)\n", scheme, pk, port, suffix, state, latency.Round(time.Millisecond))
 }
 
-// rpcProbeOne dispatches a single RPC-mode probe by the selected transport.
-// The reason is "" for the transports that have no reason-carrying RPC, and
-// for a visor too old to serve DmsgProbeReason — in both cases the result is
-// still the plain reachable/unreachable answer, as before.
+// rpcProbeOne runs one RPC probe over the chosen transport. The reason is "" for transports
+// without one and for visors too old to serve DmsgProbeReason.
 func rpcProbeOne(rpcClient interface {
 	DmsgProbe(cipher.PubKey, uint16) (bool, error)
 	DmsgProbeReason(cipher.PubKey, uint16) (bool, string, error)

@@ -1,7 +1,7 @@
 // Package commands cmd/apps/skychat/commands/link.go c4-app-chat
 //
 // The peer link endpoint. The UI asks for a link before sending, since route setup is slow,
-// and it is the same cached conn Send would make.
+// and gets the same cached conn Send would make.
 package commands
 
 import (

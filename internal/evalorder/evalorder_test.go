@@ -12,10 +12,8 @@ import (
 	"testing"
 )
 
-// TestReturnEvalOrder rejects `return x, f(&x)` and `return x, f(func() { x = ... })`.
-// The order between reading x and calling f is unspecified
-// (https://go.dev/ref/spec#Order_of_evaluation). gc reads x after the call
-// and TinyGo before it, so under TinyGo such a function returns the zero x.
+// TestReturnEvalOrder rejects `return x, f(&x)`, whose order is unspecified
+// (https://go.dev/ref/spec#Order_of_evaluation). TinyGo reads x first and returns zero.
 func TestReturnEvalOrder(t *testing.T) {
 	fset := token.NewFileSet()
 	for _, dir := range []string{"pkg", "cmd", "internal"} {

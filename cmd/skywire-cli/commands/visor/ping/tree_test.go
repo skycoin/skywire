@@ -6,10 +6,7 @@ import (
 	"time"
 )
 
-// TestEntryCategory pins the sort-key the renderer uses to group
-// rows within a level: successes float to the top, pending in the
-// middle, failures at the bottom. If this ordering changes the TUI
-// behavior shifts visibly, so the contract is locked here.
+// TestEntryCategory locks the row order within a level: success, pending, then failure.
 func TestEntryCategory(t *testing.T) {
 	cases := []struct {
 		name string
@@ -30,11 +27,8 @@ func TestEntryCategory(t *testing.T) {
 	}
 }
 
-// TestFormatEntryLine spot-checks the per-row formatter for the
-// three visible states. Format is consumer-visible TUI output so
-// changes here change what operators see; the test pins the broad
-// shape (prefix glyph, presence of source-tag/latency fields)
-// without being so strict that minor styling tweaks fail it.
+// TestFormatEntryLine checks the broad row shape for the three states without being
+// strict about styling.
 func TestFormatEntryLine(t *testing.T) {
 	now := time.Now()
 	pk := "0323272a60895f56aad82cb767fb5c413807adcf7c9fb0578b1b1c5807c7f29d4c"
@@ -151,9 +145,7 @@ func TestFormatEntryLine(t *testing.T) {
 			ts:       now,
 		})
 		if len(line) > 200 {
-			// The truncation isn't byte-exact (SGR styling and
-			// prefix add overhead), but a 200-char error string in
-			// the source should produce a line well under 200 chars.
+			// SGR and prefix add overhead, but a 200-char error must give a line well under 200.
 			t.Errorf("long error should be truncated; line length = %d", len(line))
 		}
 		if !strings.Contains(line, "...") {

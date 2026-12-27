@@ -1,11 +1,7 @@
 // Package clivisor cmd/skywire-cli/commands/visor/exports.go c4-vis-cli
 //
-// Exposes visor subcommand handlers so the top-level shortcuts
-// (cli pk, cli status, cli halt) can delegate Run without sharing
-// the *cobra.Command instance. Each shortcut wraps one of these so
-// the help template renders correctly under both parents — root and
-// `cli visor` use different group taxonomies, and a single Command
-// can only carry one GroupID.
+// Exposes visor handlers so the top-level shortcuts reuse Run without sharing the
+// *cobra.Command, which can carry only one GroupID.
 package clivisor
 
 // PKCmd is the `cli visor pk` command. Top-level `cli pk` reuses its Run.

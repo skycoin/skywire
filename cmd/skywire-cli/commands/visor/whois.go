@@ -1,20 +1,7 @@
 // Package clivisor cmd/skywire-cli/commands/visor/whois.go c4-vis-cli
-// visor whois <pk>` — single-PK rollup combining transport-discovery
-// and service-discovery state into one report.
 //
-// Today an operator answering "what do we know about this visor PK"
-// has to hit two separate services:
-//
-//	cli tp ls --remote <pk>      — transports the visor is on
-//	cli sd | grep <pk>           — services the visor advertises
-//
-// whois collapses those into one report. Useful when triaging a peer
-// from a log entry, a chat message, or a transport-id: paste the PK,
-// see everything the discovery layer knows about it.
-//
-// Best-effort: each lookup runs independently and timeouts are
-// per-request. A service being down shows its error in its block
-// in the report and doesn't fail the whole command.
+// `visor whois <pk>` combines TPD and SD information about a PK into one report. Each
+// lookup is best-effort and a down service does not fail the command.
 package clivisor
 
 import (
@@ -55,18 +42,16 @@ func init() {
 	RootCmd.AddCommand(whoisCmd)
 }
 
-// whoisReport is the JSON output. Each block is best-effort —
-// services that respond with "not found" return empty, services
-// that don't respond at all return an Error.
+// whoisReport is the JSON output. "Not found" gives an empty block, no response gives an
+// Error.
 type whoisReport struct {
 	PK         string     `json:"pk"`
 	Transports whoisBlock `json:"transports"`
 	Services   whoisBlock `json:"services"`
 }
 
-// whoisBlock is the per-service result shape. Raw is the
-// service's JSON response payload (truncated in human output);
-// scripts get the full body via --json.
+// whoisBlock is one service's result. Raw is truncated in human output and full in
+// --json.
 type whoisBlock struct {
 	URL     string          `json:"url"`
 	Status  int             `json:"http_status"`
@@ -98,9 +83,7 @@ shows its error in its block rather than failing the whole command.`,
 		if err := pk.Set(args[0]); err != nil {
 			internal.PrintFatalError(cmd.Flags(), fmt.Errorf("invalid pk: %w", err))
 		}
-		// Local visor PK lookup is technically supported (we'd just
-		// be querying the discovery layer about ourselves) but flag
-		// it on stderr in case the operator meant `visor info`.
+		// Looking up the local PK works, but warn on stderr in case `visor info` was meant.
 		if rc, rerr := clirpc.Client(cmd.Flags()); rerr == nil {
 			if ov, ovErr := rc.Overview(); ovErr == nil && ov.PubKey == pk {
 				cmdutil.Eprintf("note: %s is the local visor; consider `cli visor info` for richer detail\n", pk)
@@ -132,11 +115,8 @@ shows its error in its block rather than failing the whole command.`,
 	},
 }
 
-// transportsFromVisor uses the local visor's DiscoverTransportsByPK
-// RPC. The visor itself talks to TPD with its trust credentials,
-// so we don't have to plumb authentication into the CLI for this
-// path. Returns a block with the raw entries marshaled to JSON for
-// --json consumers.
+// transportsFromVisor uses the visor's DiscoverTransportsByPK RPC, so the CLI needs no
+// TPD authentication.
 func transportsFromVisor(rc interface {
 	DiscoverTransportsByPK(pk cipher.PubKey) ([]*transport.Entry, error)
 }, pk cipher.PubKey) whoisBlock {
@@ -235,9 +215,8 @@ func (block *whoisBlock) addTransports(entries []*transport.Entry) {
 	block.Summary = fmt.Sprintf("%d total (%s)", len(entries), strings.Join(parts, " "))
 }
 
-// httpCell renders the status as "200", "404", "rpc" (for visor-
-// RPC backed blocks where Status is unset), "n/a" (informational
-// "no per-PK lookup available" blocks), "err", or "timeout".
+// httpCell renders the status as a code, "rpc" (RPC-backed, no status), "n/a" (no per-PK
+// lookup), "err" or "timeout".
 func httpCell(b whoisBlock) string {
 	if b.Status > 0 {
 		return fmt.Sprintf("%d", b.Status)

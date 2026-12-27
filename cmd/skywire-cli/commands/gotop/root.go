@@ -211,17 +211,8 @@ func runDirectGotop() error {
 	lstream := getLayout(conf)
 	ly := layout.ParseLayout(lstream)
 
-	// Silence the default logger BEFORE ui.Init: upstream gotop emits
-	// log.Println on transient gopsutil glitches (e.g. the "negative
-	// value for recently received network data" line in
-	// vendor/.../widgets/net.go:118 when an interface counter rolls
-	// back across an interface reset / quick sample window). Those go
-	// to stderr by default — on a termui-backed TUI that writes straight
-	// onto the live screen, garbling the CPU graph + process list
-	// permanently (no render cycle repairs it). Capture to an in-memory
-	// buffer here so the messages aren't lost; flush them to stderr
-	// after ui.Close in the deferred restore, where the terminal is
-	// back in line-mode and a plain text dump is fine.
+	// Capture the default logger before ui.Init, since gotop's log.Println would garble the TUI.
+	// The output is flushed to stderr after ui.Close.
 	var logBuf logCapture
 	prevLogOut := log.Default().Writer()
 	log.SetOutput(&logBuf)
@@ -419,10 +410,7 @@ func runGotopWithConfig(updateInterval time.Duration, remoteMode bool) error {
 	lstream := getLayout(conf)
 	ly := layout.ParseLayout(lstream)
 
-	// Same log-capture treatment as runDirectGotop — keep upstream
-	// log.Println output from the gopsutil-counter-rollback handlers
-	// off the live TUI screen. See the comment on the direct path
-	// for the full rationale.
+	// Capture log output as in runDirectGotop so it does not garble the TUI.
 	var logBuf logCapture
 	prevLogOut := log.Default().Writer()
 	log.SetOutput(&logBuf)
@@ -510,10 +498,8 @@ func getLayout(conf gotop.Config) io.Reader {
 	}
 }
 
-// skywireBuildVersion returns the full build version string that `skywire -b`
-// prints — runtime/debug BuildInfo.Main.Version, i.e. version-date-commit for
-// untagged builds (buildinfo.Version() strips that down to the bare tag).
-// Falls back to the short tag if the raw value is unavailable.
+// skywireBuildVersion returns the full `skywire -b` version with date and commit, unlike
+// buildinfo.Version(), or the short tag if that is unavailable.
 func skywireBuildVersion() string {
 	if v := buildinfo.DBIVersion(); v != "" {
 		return v
@@ -521,12 +507,8 @@ func skywireBuildVersion() string {
 	return buildinfo.Version()
 }
 
-// gotopLabel is what the top-right overlay reads: the host this gotop is
-// showing, then the build. The hostname comes first because it is the part
-// that differs when several machines are being watched side by side — the
-// version is usually the same across them and answers a different question.
-// An unavailable hostname just leaves the version, rather than printing a
-// placeholder that looks like a machine name.
+// gotopLabel is the top-right overlay, hostname then build, as the hostname tells machines
+// apart. An unavailable hostname leaves just the version.
 func gotopLabel() string {
 	v := skywireBuildVersion()
 	h, err := os.Hostname()
@@ -536,15 +518,8 @@ func gotopLabel() string {
 	return h + " " + v
 }
 
-// renderGrid draws the grid and the top-right overlay in ONE pass.
-//
-// They used to be two ui.Render calls — the grid, then the label over it —
-// which is a second flush to the terminal and reads as the label flickering in
-// after the display is already up. ui.Render takes several drawables and
-// composes them into one buffer, so ordering within the frame still puts the
-// label on top without a visible second pass. Some paths also rendered the
-// grid alone, which erased the label until the next tick; going through here
-// means that cannot happen.
+// renderGrid draws the grid and overlay in one ui.Render, since a second render flickers and
+// a grid-only render erases the label.
 func renderGrid(grid *layout.MyGrid) {
 	if text := globalGRPCDevice.staleText(); versionLabel != nil && text != versionLabelStale {
 		versionLabelStale = text
@@ -855,16 +830,8 @@ func truncate(s string, maxLen int) string {
 	return s[:maxLen-1] + "."
 }
 
-// logCapture is an io.Writer the runDirectGotop / runVisorGotop
-// paths swap in as log.Default()'s Writer for the duration of the
-// TUI. Captures upstream gotop's transient log output (gopsutil
-// counter rollbacks, etc.) in memory rather than letting them
-// write straight onto the live termui screen. Flushed to stderr
-// on TUI exit so the messages aren't lost.
-//
-// Bounded to avoid runaway memory on a long-running session
-// with a misbehaving gopsutil source: writes past
-// logCaptureMaxBytes drop and set truncated=true.
+// logCapture holds log output in memory during the TUI and is flushed to stderr on exit. It
+// drops writes past logCaptureMaxBytes and sets truncated.
 type logCapture struct {
 	mu        sync.Mutex
 	buf       []byte

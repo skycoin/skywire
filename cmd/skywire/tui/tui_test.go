@@ -1,7 +1,5 @@
-// Package tui cmd/skywire/tui/tui_test.go the console's pure helpers — the
-// quote-aware argument splitter and the tree walk install builds on — exercised
-// directly. The draw loop is left to run against a real
-// terminal; there is nothing to assert about it without one.
+// Package tui tests of the pure helpers, the argument splitter and tree walk. The draw
+// loop needs a real terminal.
 package tui
 
 import (
@@ -44,9 +42,8 @@ func TestSplitArgsUnterminatedQuote(t *testing.T) {
 	}
 }
 
-// eachDeepestFirst (install.go) must visit children before parents: install
-// wraps each command's help function, and one with none of its own reports its
-// parent's, so parent-first would wrap the parent's new wrapper a second time.
+// TestEachDeepestFirstVisitsChildrenFirst checks the order, as parent-first would wrap a
+// parent's help wrapper twice.
 func TestEachDeepestFirstVisitsChildrenFirst(t *testing.T) {
 	root := &cobra.Command{Use: "root"}
 	cli := &cobra.Command{Use: "cli"}

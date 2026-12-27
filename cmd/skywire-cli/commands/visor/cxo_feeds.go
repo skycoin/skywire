@@ -1,13 +1,7 @@
 // Package clivisor cmd/skywire-cli/commands/visor/cxo_feeds.go c4-vis-cli
 //
-// `skywire cli visor cxo` — surface for the user-publishable CXO
-// TreeStore feeds. Each feed is its own DMSG listener under the
-// visor's PK; subscribers connect to (visor PK, feed.dmsg_port) and
-// receive the published path tree.
-//
-// Discovery happens out-of-band via the dmsghttp logserver's /feeds
-// endpoint (and via this CLI which calls the same data source over
-// RPC).
+// `cli visor cxo` shows the user-publishable CXO TreeStore feeds, each its own DMSG
+// listener, also listed by the dmsghttp logserver's /feeds.
 package clivisor
 
 import (

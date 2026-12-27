@@ -13,9 +13,8 @@ const (
 	dmsgdPK = "022e607e0914d6e7ccda7587f95790c09e126bbd506cc476a1eda852325aadd1aa"
 )
 
-// The seeded set is what lets the standalone server reach the deployment
-// without a registering discovery — every dmsg:// service it will dial has to
-// be in it, or that service becomes unreachable rather than merely unregistered.
+// TestVizServicePKsSeedsEveryDmsgService checks every dmsg:// service is seeded, since a
+// missing one would be unreachable.
 func TestVizServicePKsSeedsEveryDmsgService(t *testing.T) {
 	pks := vizServicePKs(tpviz.Config{
 		TPDURLDmsg:  "dmsg://" + tpdPK + ":80",
@@ -60,9 +59,8 @@ func TestVizServicePKsSkipsNonDmsgAndEmpty(t *testing.T) {
 	}
 }
 
-// Deployments can point two services at one host. Seeding the same key twice
-// is harmless but pointless, and a duplicate would misreport how many distinct
-// peers the client is being told about.
+// TestVizServicePKsDeduplicates checks that two services on one host seed one key, so the
+// peer count is not misreported.
 func TestVizServicePKsDeduplicates(t *testing.T) {
 	pks := vizServicePKs(tpviz.Config{
 		TPDURLDmsg:  "dmsg://" + tpdPK + ":80",

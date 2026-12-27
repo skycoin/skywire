@@ -10,9 +10,8 @@ import (
 	"github.com/skycoin/skywire/pkg/flags"
 )
 
-// renderHelp must keep coloredcobra's color even when writing to an off-screen
-// buffer (not a TTY). Before the fatih-vs-gookit fix, subcommand help rendered
-// white because the TUI forced the wrong color library.
+// TestRenderHelpKeepsColor checks renderHelp keeps coloredcobra's color when writing to
+// a buffer, not a TTY.
 func TestRenderHelpKeepsColor(t *testing.T) {
 	color.NoColor = true // simulate a non-tty process (what broke it)
 	root := &cobra.Command{Use: "skywire", Long: "root"}

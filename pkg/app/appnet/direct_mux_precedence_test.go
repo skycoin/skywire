@@ -9,9 +9,8 @@ import (
 	"github.com/skycoin/skywire/pkg/router"
 )
 
-// applyGlobalMuxDefault mirrors the precedence rule in DialContext: the
-// visor-global mux_routes seeds an unset per-dial value, EXCEPT on a --direct
-// dial, which asked for the direct leg explicitly.
+// applyGlobalMuxDefault mirrors DialContext's rule that the global mux_routes seeds an
+// unset per-dial value, except on a --direct dial.
 func applyGlobalMuxDefault(globalMuxRoutes int, opts *router.DialOptions) {
 	directDial := opts.EnsureDirectTransport || opts.UseExistingTpOnly
 	if globalMuxRoutes >= 1 && opts.MuxRoutes == 0 && !directDial {
@@ -19,10 +18,8 @@ func applyGlobalMuxDefault(globalMuxRoutes int, opts *router.DialOptions) {
 	}
 }
 
-// With mux_routes=1 in the visor config, every --direct dial was pushed into
-// route-group setup — which reserves route IDs on the destination through the
-// setup node. The setup node is only needed to route THROUGH a third party;
-// routing TO a peer we already hold a transport to needs no route at all.
+// A global mux_routes must not push a --direct dial into route-group setup, since a peer
+// we hold a transport to needs no route or setup node.
 func TestGlobalMuxRoutesDoesNotOverrideDirectDial(t *testing.T) {
 	const globalMux = 1
 

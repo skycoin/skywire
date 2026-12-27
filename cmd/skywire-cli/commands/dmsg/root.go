@@ -47,9 +47,8 @@ visor terminals live under 'skywire cli pty' (formerly 'dmsg pty').`,
 }
 
 func init() {
-	// PtyCmd's subcommands are re-parented onto `cli pty` (see the pty
-	// package); they are no longer registered under `cli dmsg`.
-	// Both names of a command share their flag variables.
+	// PtyCmd's subcommands are moved to `cli pty`, not registered under `cli dmsg`. Both names
+	// of a command share their flag variables.
 	for _, c := range []*cobra.Command{ScpCmd, scpDmsgCmd} {
 		scpFlagsAdd(c)
 	}

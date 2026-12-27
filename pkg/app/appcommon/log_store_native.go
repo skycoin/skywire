@@ -2,9 +2,8 @@
 
 // Package appcommon pkg/app/appcommon/log_store_native.go c2-vis-appsvc
 //
-// The bbolt-backed LogStore. bbolt does not compile on the TinyGo js/wasm
-// target, so this file is native-only; the in-memory TinyGo store lives in
-// log_store_js.go. The shared interface + NewProcLogger are in log_store.go.
+// The bbolt-backed LogStore, native only because bbolt does not compile for TinyGo
+// js/wasm. The TinyGo store is in log_store_js.go.
 package appcommon
 
 import (
@@ -63,10 +62,8 @@ func NewBBoltLogStore(path, appName string) (LogStore, error) {
 	mx.Lock()
 	defer mx.Unlock()
 
-	// Repair-on-corrupt: bbolt panics from inside its batch goroutine
-	// on a corrupt freelist page, which propagates up and crash-loops
-	// the visor during InitConcurrent. Per-app log history is local
-	// telemetry — recreate fresh on corruption instead of crashing.
+	// bbolt panics on a corrupt freelist page and crash-loops the visor, so recreate the
+	// store instead. Per-app logs are only local telemetry.
 	if err := bbolthealth.RepairIfCorrupt(path); err != nil {
 		return nil, fmt.Errorf("appcommon: integrity-check %s: %w", path, err)
 	}

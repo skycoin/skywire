@@ -60,10 +60,7 @@ var listCmd = &cobra.Command{
 		}
 		defer link.Close() //nolint:errcheck
 
-		// --live: watch view. Honors --filter and --hops;
-		// not compatible with the machine-output flags (their structured
-		// snapshot is its own thing). Re-fetches ActiveRoutes() every tick
-		// so bandwidth counters tick up in place.
+		// --live honors --filter and --hops, and does not work with the machine output flags.
 		if statusLive {
 			if cliout.MachineMode(cmd) {
 				internal.PrintFatalError(cmd.Flags(), fmt.Errorf("--live cannot be combined with --json/--jq/--shape"))
@@ -88,11 +85,7 @@ var listCmd = &cobra.Command{
 			internal.PrintFatalError(cmd.Flags(), err)
 		}
 
-		// --json / --jq / --shape all route through the shared output
-		// layer so they behave identically to the rest of the CLI:
-		// --json marshals the route-group slice, --jq filters it, --shape
-		// prints its skeleton. The default (no flag) still renders the
-		// human table below, unchanged.
+		// --json, --jq and --shape go through the shared output layer. The default is the table.
 		if cliout.MachineMode(cmd) {
 			internal.Catch(cmd.Flags(), cliout.Print(cmd, routes))
 			return
@@ -109,9 +102,8 @@ var listCmd = &cobra.Command{
 	},
 }
 
-// filterActiveRoutes applies --filter (initiator/responder/all) to the
-// route-group list. Returns the filtered slice or an error if the
-// filter value is unknown.
+// filterActiveRoutes applies --filter (initiator, responder or all) and errors on an unknown
+// value.
 func filterActiveRoutes(routes []visorapi.AppRouteStatus) ([]visorapi.AppRouteStatus, error) {
 	switch strings.ToLower(statusFilter) {
 	case "", "all":
@@ -137,9 +129,7 @@ func filterActiveRoutes(routes []visorapi.AppRouteStatus) ([]visorapi.AppRouteSt
 	}
 }
 
-// writeRouteGroupTable renders the active-route-groups table to w.
-// Pulled out of listCmd so both the one-shot and --live paths share a
-// single formatting implementation.
+// writeRouteGroupTable renders the route group table to w, for both one-shot and --live.
 func writeRouteGroupTable(w *tabwriter.Writer, routes []visorapi.AppRouteStatus) {
 	fmt.Fprintln(w, "APP\tROLE\tREMOTE\tPORTS\tLATENCY\tTX\tRX\tUP\tDOWN\tROUTES\tMUX") //nolint:errcheck,gosec
 	for _, r := range routes {
@@ -195,9 +185,7 @@ func writeRouteGroupTable(w *tabwriter.Writer, routes []visorapi.AppRouteStatus)
 	}
 }
 
-// renderRouteGroupListLive returns a fresh snapshot of the route-group
-// table as a string for the livetui watcher. Same columns as the
-// one-shot path; bandwidth/latency from the latest ActiveRoutes() RPC.
+// renderRouteGroupListLive returns the route group table as a string for livetui.
 func renderRouteGroupListLive(link *clirpc.Reconnector) (string, error) {
 	var routes []visorapi.AppRouteStatus
 	err := link.Call(func(c visorapi.API) (err error) {

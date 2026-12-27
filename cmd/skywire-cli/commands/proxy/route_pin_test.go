@@ -14,9 +14,8 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
-// pinStub is a visor whose route group appears only after `coldTicks` reads —
-// the cold start, where `proxy start --route` returns from its poll loop the
-// moment the app stamps Running and the group is not queryable yet.
+// pinStub is a visor whose route group appears only after `coldTicks` reads, as on a cold
+// start.
 type pinStub struct {
 	coldTicks int
 	reads     int
@@ -64,10 +63,8 @@ func pinTarget(t *testing.T, tp uuid.UUID) routePair {
 	return routePair{Forward: []routing.Hop{hop}, Reverse: []routing.Hop{hop}}
 }
 
-// The cold path: the group is not queryable for the first few reads, then it
-// is. The pin must land, and the wait must SAY it is waiting — a start killed
-// from outside (the bench's own `timeout`) printed "Running!" and nothing else,
-// which read as a finished start on a session that had no legs at all.
+// TestPinRoutesWaitsForAColdRouteGroupAndSaysSo checks the pin lands on a late group and the
+// wait is announced, so a killed start does not look finished.
 func TestPinRoutesWaitsForAColdRouteGroupAndSaysSo(t *testing.T) {
 	want := uuid.New()
 	s := &pinStub{coldTicks: 3, legs: []string{uuid.New().String()}}
@@ -94,11 +91,8 @@ func TestPinRoutesFailsLoudlyWhenNoGroupEverAppears(t *testing.T) {
 	require.Contains(t, out.String(), "waiting for")
 }
 
-// The regression the bench caught: reconcileLegs logs a failed AddMuxRoute to
-// stderr and returns no error, so a start whose pinned leg never installed used
-// to print "route pinned: 0 leg(s) added" and exit 0 — on a session running the
-// auto route the operator had explicitly replaced. A pin that is not on the
-// group is now an error.
+// TestPinRoutesFailsWhenThePinnedLegDidNotInstall checks that a pin missing from the group
+// is an error, not "0 leg(s) added".
 func TestPinRoutesFailsWhenThePinnedLegDidNotInstall(t *testing.T) {
 	s := &pinStub{legs: []string{uuid.New().String()}, addErr: errors.New("route setup timed out")}
 	var out bytes.Buffer

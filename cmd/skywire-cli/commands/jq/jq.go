@@ -28,11 +28,8 @@ func init() {
 	RootCmd.Flags().BoolVarP(&compactOutput, "compact-output", "c", false, "compact output (no pretty printing)")
 }
 
-// RootCmd is the jq command. It is exposed to users as `skywire cli util jq`
-// (the util parent unhides it); it stays Hidden as a bare top-level command so
-// it doesn't clutter the root help. To filter the JSON output of ANY skywire
-// command, prefer the built-in `--jq` global flag (e.g. `cli visor info --jq
-// .overview`) — this standalone processor is for piping arbitrary JSON.
+// RootCmd is `skywire cli util jq`, hidden at top level. For skywire command output prefer
+// the global --jq flag, and use this for other JSON.
 var RootCmd = &cobra.Command{
 	Use:   "jq <filter> [file...]",
 	Short: "jq-like JSON processor (gojq)",

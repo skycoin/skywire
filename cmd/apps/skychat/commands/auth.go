@@ -1,7 +1,7 @@
 // Package commands cmd/apps/skychat/commands/auth.go c4-app-chat
 //
-// Optional HTTP basic-auth gate for skychat, hashed like the hypervisor's user store. The visor
-// proxy bypasses it with X-Skychat-Internal-Token, while the :8001 surface stays gated.
+// Optional HTTP basic auth for skychat on :8001, hashed like the hypervisor's user store.
+// The visor proxy bypasses it with X-Skychat-Internal-Token.
 package commands
 
 import (

@@ -1,6 +1,6 @@
 // Package commands cmd/apps/skychat/commands/ipcsignal_test.go c4-app-chat
 //
-// Tests for the IPC shutdown handler. A read error must break the loop, since golang-ipc then
+// Tests the IPC shutdown handler. A read error must break the loop, since golang-ipc then
 // returns at once forever, so the test asserts exactly one read.
 package commands
 

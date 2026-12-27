@@ -5,9 +5,8 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// RootCmd is the ping command that subcommands attach to
-// Subcommands register themselves in their own init() functions
-// When called with a PK argument directly, it delegates to pingCmd
+// RootCmd is the ping command that subcommands attach to in their init(). With a PK
+// argument it delegates to pingCmd.
 var RootCmd = &cobra.Command{
 	Use:   "ping [pk]",
 	Short: "Ping commands for testing visor connectivity",

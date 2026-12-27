@@ -1,20 +1,7 @@
 // Package clisshd cmd/skywire-cli/commands/sshd/sshd.go c4-vis-cli
-// sshd`, the OpenSSH-equivalent server over skywire identity. Thin
-// wrapper around pty.Host's direct-TCP entry point (PR #2559)
-// with sensible defaults for the standalone-daemon shape:
 //
-//   - TCP-only: no dmsg.Client, no dmsg listener (the visor or the
-//     standalone dmsgpty-host already handle the overlay path; sshd
-//     is for the direct-TCP case operators reach for ssh-style).
-//   - Identity defaulted to the local visor's SK so operators don't
-//     manage a separate keypair; --sk-from-visor accepts an explicit
-//     path, otherwise the default skywire-config.json is read.
-//   - Whitelist read from the dmsgpty config or supplied inline with
-//     --allow <pk>,<pk>; same data shape as authorized_keys.
-//
-// For dual-mode (dmsg + TCP) operators, use the visor's embedded
-// Dmsgpty.SshListen or the lower-level `dmsgpty-host` binary directly.
-// This command is intentionally narrow.
+// `sshd`, an OpenSSH-like server over skywire identity wrapping pty.Host's TCP entry. It
+// is TCP only, uses the visor SK by default and needs a whitelist.
 package clisshd
 
 import (
@@ -64,15 +51,8 @@ func init() {
 		"log level: trace|debug|info|warn|error")
 }
 
-// RootCmd is `skywire cli pty host` — OpenSSH-equivalent server.
-//
-// Registered under skywire-cli's root alongside `cli pty shell` (client).
-// Compared to OpenSSH's sshd:
-//
-//	sshd_config Port      ↔ --listen
-//	authorized_keys       ↔ --allow / --conf's whitelist
-//	host key              ↔ --sk-from-visor (or the default visor SK)
-//	HostbasedAuthentication ↔ noise XK pins both sides via PK
+// RootCmd is `skywire cli pty host`, the OpenSSH-like server. --listen is Port and
+// --allow is authorized_keys.
 var RootCmd = &cobra.Command{
 	Use:   "sshd",
 	Short: "Run a direct-TCP pty-subsystem server (peers connect by PK)",
@@ -122,9 +102,8 @@ Examples:
 		}
 		logging.SetLevel(lvl)
 
-		// Resolve server identity (the "host key"). Precedence:
-		// 1. --sk-from-visor <path>'s .sk if set.
-		// 2. --conf <path>'s .sk if present, else the default visor config's .sk.
+		// Resolve the server identity (host key) from --sk-from-visor, else --conf's .sk, else
+		// the default visor config's .sk.
 		sk, err := resolveServerSK(sshdConfPath, sshdSKFromConf)
 		if err != nil {
 			return err
@@ -141,9 +120,8 @@ Examples:
 			return err
 		}
 
-		// Standalone-TCP host: nil dmsg.Client. The TCP entry point
-		// in pkg/dmsg/dmsgpty/host_tcp.go nil-guards the dmsgC
-		// access at #2569, so this is supported.
+		// A standalone TCP host passes a nil dmsg.Client, which pkg/dmsg/dmsgpty/host_tcp.go
+		// guards against (#2569).
 		host := pty.NewHost(nil, wl)
 
 		ctx, cancel := cmdutil.SignalContext(context.Background(), log)
@@ -175,14 +153,8 @@ Examples:
 	},
 }
 
-// resolveServerSK loads the server's SK with this precedence:
-//  1. If skFromConfPath is set, read .sk from that path (a
-//     skywire-config.json).
-//  2. Otherwise, if confPath is set and its .sk is non-empty, use that (a
-//     standalone dmsgpty config.json).
-//  3. Otherwise, fall back to the default skywire-config.json
-//     (visorconfig.SkywireConfig()). This is the friendly default —
-//     operators with a visor installed don't need extra flags.
+// resolveServerSK reads .sk from skFromConfPath if set, else from confPath if non-empty,
+// else from the default skywire-config.json.
 func resolveServerSK(confPath, skFromConfPath string) (cipher.SecKey, error) {
 	var zero cipher.SecKey
 	if skFromConfPath == "" && confPath != "" {
@@ -209,15 +181,8 @@ func resolveServerSK(confPath, skFromConfPath string) (cipher.SecKey, error) {
 	return conf.SK, nil
 }
 
-// buildSshdWhitelist merges --allow (inline) and --conf's WL (file).
-// Returns an in-memory whitelist (pty.NewMemoryWhitelist) so
-// the host doesn't write back to the conf file on the
-// allow/disallow RPCs the CLI exposes for the dmsg-overlay path.
-//
-// Returns an error rather than an empty whitelist when nothing is
-// specified — refusing to start an open server is the safer default
-// (anyone with the server's address + a fresh keypair could otherwise
-// connect, since noise alone doesn't authorize, only the wl does).
+// buildSshdWhitelist merges --allow and --conf into an in-memory whitelist that is never
+// written back. It errors if empty, so an open server is never started.
 func buildSshdWhitelist(confPath string, inline []string) (pty.Whitelist, int, error) {
 	keys := make(map[cipher.PubKey]struct{})
 

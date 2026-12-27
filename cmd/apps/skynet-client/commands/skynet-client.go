@@ -185,29 +185,15 @@ func RunSkynetClient(ctx context.Context, args []string) error {
 		return err
 	}
 
-	// A skynet-client is a port-forward — a control/tunnel channel (pprof,
-	// debug, dmsgweb, :4443…), not bulk data. So when the operator has set NO
-	// routing flags at all, default to a direct 1-hop route instead of
-	// inheriting the visor-global routing policy: the adaptive default would
-	// otherwise spread this forward across a churning multi-hop warm-standby mux
-	// (observed: a 3ms same-LAN forward muxed across a 11.5s leg, which broke
-	// :4443). Any explicit flag (--direct, --routes, --min-hops, per-direction
-	// mux/min-hops) opts back into the global/explicit shape and wins.
+	// With no routing flags, use a direct 1-hop route, since the global adaptive policy spread a
+	// forward over slow mux legs and broke it. Any explicit routing flag wins.
 	if !o.routed() {
 		o.direct = true
 		appCl.Log().Info("skynet-client forward: no routing flags set — defaulting to --direct (1-hop, no mux). Pass --routes/--min-hops to opt into the mux.")
 	}
 
-	// dialWithShape performs the actual app-level dial to a given
-	// forwarding port, applying the mux/min-hops shape. Any EXPLICIT
-	// per-call value (>=1), including 1, is a per-app override of the
-	// visor-global min_hops/mux_routes — so `--routes 1` / `--min-hops 1`
-	// force a single / direct route out from under a global
-	// mux_routes/min_hops>1 (which otherwise forces this forward into
-	// multi-hop mux and breaks it). Unset (0) inherits the global default
-	// via the plain Dial path.
-	// Spare routes: a multi-route forward keeps a few standby route groups to
-	// the same peer, so the router replaces a dead leg from a measured chain.
+	// A per-call mux or min-hops value of 1 or more overrides the visor global, and 0 inherits
+	// it. Spare routes keep standby groups so the router can replace a dead leg.
 	spareCount := o.spares
 	if spareCount < 0 {
 		spareCount = 0
@@ -241,9 +227,7 @@ func RunSkynetClient(ctx context.Context, args []string) error {
 		return appCl.Dial(addr)
 	}
 
-	// Build a single log line describing the dial shape (mux + min-hops
-	// + per-direction). Suppress unset fields so the common case stays
-	// short.
+	// Unset fields are left out of the dial shape log line.
 	dialShape := fmt.Sprintf("%s via mux port %d (fallback %d)", remotePK.Hex(),
 		skyenv.SkyForwardingMuxPort, skyenv.SkyForwardingServerPort)
 	if o.routes > 1 {
@@ -270,36 +254,19 @@ func RunSkynetClient(ctx context.Context, args []string) error {
 	dialShape += ", transport " + network
 	appCl.Log().Infof("Per-accept dial shape: %s", dialShape)
 
-	// rawDial57 is the 1:1 legacy path: a fresh route group to
-	// SkyForwardingServerPort per accept. Kept as the fallback for
-	// older far-ends that don't serve the yamux mux port. The mux
-	// shape (routes/min-hops) never SUSTAINS on this path — each accept
-	// tore down its route group immediately — so it's only a
-	// compatibility fallback, not the mux carrier.
+	// rawDial57 dials a new route group per accept, only as a fallback for far ends without the
+	// yamux mux port. A mux never sustains on this path.
 	rawDial57 := func() (net.Conn, error) {
 		return dialWithShape(skyenv.SkyForwardingServerPort)
 	}
 
-	// skyroute.Pool holds ONE route group open to SkyForwardingMuxPort
-	// (59) and yamux-muxes every local accept over it. This is the fix
-	// that makes the forward ACTUALLY carry the mux: the N parallel mux
-	// routes are established ONCE at the route-group level (the port-59
-	// dial), the group's keepalive keeps those hops warm, and each local
-	// TCP accept becomes a yamux STREAM over that single warm group.
-	// Per-stream yamux framing is what lets many local conns share one
-	// route group without interleaving their bytes — the exact reason
-	// the old code dialed a fresh 1:1 conn per accept (and so never
-	// sustained a mux). The far-end serves this via acceptSkyForwardingMux
-	// → serveSkyForwardingMuxSession, running the same ready-byte +
-	// port-request handshake on each accepted stream, so Client.Connect
-	// works unchanged per stream.
+	// The pool holds one route group to SkyForwardingMuxPort (59) and yamux-muxes each accept
+	// over it, so the mux routes are set up once and stay warm.
 	pool := skyroute.New(skyroute.DefaultIdleTTL, appCl.Log())
 	defer func() { _ = pool.Close() }() //nolint:errcheck
 
-	// The DialRoute signature carries a ctx for route-setup cancellation,
-	// but appCl's dial helpers take no ctx, so it's intentionally ignored.
-	// The first group that comes up starts the spares. A spare dialed before
-	// it would have no sibling to route around.
+	// ctx is ignored because appCl's dial helpers take none. Spares start after the first group,
+	// since a spare dialed earlier has no sibling to route around.
 	var mainOnce sync.Once
 	mainUp := make(chan struct{})
 	dialToMux := func(_ context.Context, muxPort uint16) (net.Conn, error) {

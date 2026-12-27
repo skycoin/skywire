@@ -23,9 +23,7 @@ import (
 )
 
 func init() {
-	// Only the root check. A host with no resolvable user — a js/wasm
-	// instance with no $USER/$HOME, a container without a passwd entry — is
-	// not root; panicking here took the whole binary down in init.
+	// A host with no resolvable user is not root. Panicking here would kill the binary in init.
 	if usrLvl, err := user.Current(); err == nil && usrLvl.Username == "root" {
 		root = true
 	}
@@ -120,11 +118,7 @@ min-hops (--set-minhop). Passing -b/--url a value implies --endpoints.`,
 		}
 		conf = initUpdate()
 		if updateEndpoints {
-			// Reuse the same fetch chain `config gen` uses: DMSG first (the
-			// deployment is dmsg-only, so a plain http.Client can never reach
-			// the conf service), then plain HTTP, then the embedded
-			// services-config.json. Every branch leaves `services` populated,
-			// so there is no nil to dereference below.
+			// Use config gen's fetch chain (DMSG, HTTP, embedded), which always fills `services`.
 			fetchServiceConfig(logging.MustGetLogger("config-update"))
 			applyServiceEndpoints(conf)
 		}
@@ -150,21 +144,8 @@ min-hops (--set-minhop). Passing -b/--url a value implies --endpoints.`,
 	},
 }
 
-// applyServiceEndpoints writes the service endpoints held in the package-level
-// `services` (filled by fetchServiceConfig) into an EXISTING config.
-//
-// It mutates only the endpoint fields. It deliberately does NOT replace
-// conf.Dmsg / conf.Transport / conf.Routing / conf.Launcher with fresh structs
-// the way this code used to: those carry unrelated operator state — launcher
-// apps and binary paths, the transport log store and stcpr/sudph/quic ports,
-// the dmsg session count, carriers and protocol, min-hops — and `config update
-// -a` (documented as "update server endpoints") must not silently discard it.
-//
-// Empty values are skipped rather than written, so a services payload that
-// omits a field leaves the config's existing value alone instead of blanking
-// it. The deployment is dmsg-only, so the plain-HTTP endpoint fields in
-// services-config.json are all null today; the *_dmsg URLs are applied to the
-// primary config fields exactly as `config gen` does.
+// applyServiceEndpoints writes only the non-empty endpoints of `services` into conf.
+// Replacing whole blocks would discard operator state such as apps, ports and min-hops.
 func applyServiceEndpoints(conf *visorconfig.V1) {
 	if conf.Dmsg == nil {
 		conf.Dmsg = &dmsgc.DmsgConfig{}

@@ -106,8 +106,6 @@ func saveFile(filename, text string) error {
 	if filename == "untitled" {
 		return fmt.Errorf("no filename specified, use: edit <filename>")
 	}
-	// 0640, matching visorconfig's own write path: this editor is pointed at the
-	// visor config, which holds the SECRET KEY. Writing it back world-readable
-	// silently undid that protection.
+	// 0640 like visorconfig's writes, since this edits the visor config, which holds the sk.
 	return pathutil.FileReplace(filename, []byte(text), 0640)
 }

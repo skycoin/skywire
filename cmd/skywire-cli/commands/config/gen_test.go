@@ -111,9 +111,8 @@ func runConfigGen(t *testing.T, extraFlags ...string) *visorconfig.V1 {
 	}
 	root := repoRoot(t)
 	flags := strings.Join(extraFlags, " ")
-	// Same runner hardening as runConfigGenWithEnv: on CI hosts with small
-	// UDP-buffer sysctls, quic-go's std-log warning lands in the captured
-	// output around the JSON and breaks the parse.
+	// CI hosts with small UDP buffers make quic-go log a warning into the output around the
+	// JSON.
 	cmd := `cd ` + root + ` && SKYENV= CGO_ENABLED=0 QUIC_GO_DISABLE_RECEIVE_BUFFER_WARNING=true go run -tags "withoutsystray withoutgotop" . cli config gen -n ` + flags
 	out, err := script.Exec(shell + ` -c '` + cmd + `'`).String()
 	if err != nil {
@@ -126,9 +125,8 @@ func runConfigGen(t *testing.T, extraFlags ...string) *visorconfig.V1 {
 	return conf
 }
 
-// parseConfigJSON extracts the config from config gen's stdout, tolerating a
-// stray log line BEFORE the JSON (trim to the first '{') and AFTER it (the
-// decoder stops at the end of the first JSON value).
+// parseConfigJSON reads config gen's stdout, tolerating stray log lines before the first '{'
+// and after the first JSON value.
 func parseConfigJSON(out string) (*visorconfig.V1, error) {
 	jsonOut := out
 	if i := strings.Index(jsonOut, "{"); i > 0 {
@@ -154,10 +152,7 @@ func runConfigGenWithEnv(t *testing.T, envContent string, extraFlags ...string) 
 		t.Fatal(err)
 	}
 	flags := strings.Join(extraFlags, " ")
-	// QUIC_GO_DISABLE_RECEIVE_BUFFER_WARNING: on runners with small UDP buffer
-	// sysctls (CI), quic-go's std-log warning lands in the captured output
-	// ahead of the JSON and breaks the parse. The trim below is the belt for
-	// any other stray one-off log line.
+	// Disable quic-go's buffer warning, which on small-buffer CI runners breaks the JSON parse.
 	cmd := `cd ` + root + ` && SKYENV=` + envPath + ` CGO_ENABLED=0 QUIC_GO_DISABLE_RECEIVE_BUFFER_WARNING=true go run -tags "withoutsystray withoutgotop" . cli config gen -n ` + flags
 	out, err := script.Exec(shell + ` -c '` + cmd + `'`).String()
 	if err != nil {

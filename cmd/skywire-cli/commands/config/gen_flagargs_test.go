@@ -5,9 +5,8 @@ import (
 	"testing"
 )
 
-// TestFlagArgsForSkyenv pins the SKYENV-variable → gen-flag direction the
-// in-process autoconfig re-entry depends on: each kind of variable maps to
-// the flag form gen accepts for it, and an unknown variable maps to nothing.
+// TestFlagArgsForSkyenv checks each kind of SKYENV variable maps to the flag form gen
+// accepts, and an unknown variable maps to nothing.
 func TestFlagArgsForSkyenv(t *testing.T) {
 	for _, tc := range []struct {
 		key, value string
@@ -30,12 +29,8 @@ func TestFlagArgsForSkyenv(t *testing.T) {
 	}
 }
 
-// TestFlagArgsForSkyenvResolvers. The resolving-proxy knobs were absent from
-// the flag↔SKYENV maps, so they could not round-trip: `config gen --dmsgweb`
-// emitted a conf with DMSGWEB still commented, and generating from that conf
-// produced a config with no dmsg_web block. The proxy chain came back up
-// silently disabled — nothing listening on 4445 or 4446 — which is invisible
-// until someone tries to use it.
+// TestFlagArgsForSkyenvResolvers checks that resolver knobs round-trip through SKYENV, or a
+// regen from the conf silently disables the proxy chain.
 func TestFlagArgsForSkyenvResolvers(t *testing.T) {
 	for _, tc := range []struct {
 		key, value string
@@ -58,10 +53,8 @@ func TestFlagArgsForSkyenvResolvers(t *testing.T) {
 	}
 }
 
-// TestEveryResolverFlagRoundTrips is the guard against the NEXT one going
-// missing: every gen flag whose name starts with dmsgweb/skynetweb has to be
-// reachable from some SKYENV variable, or it silently stops surviving a
-// regenerate.
+// TestEveryResolverFlagRoundTrips checks every dmsgweb and skynetweb flag is reachable from
+// some SKYENV variable, or it stops surviving a regen.
 func TestEveryResolverFlagRoundTrips(t *testing.T) {
 	mapped := map[string]bool{}
 	for flag := range flagToEnv {
@@ -108,9 +101,8 @@ func TestFlagArgsForSkyenvVisorSettings(t *testing.T) {
 	}
 }
 
-// Every flag the SKYENV maps name must be a gen flag. A wrong name made
-// autoconfig pass --reward, which gen rejects, so setting a reward address
-// failed the whole run.
+// TestSkyenvMapsNameGenFlags checks every flag the SKYENV maps name is a gen flag, since gen
+// rejects an unknown one and the whole autoconfig run fails.
 func TestSkyenvMapsNameGenFlags(t *testing.T) {
 	for _, m := range []map[string]string{flagToEnv, valueFlagToEnv, intFlagToEnv, arrayFlagToEnv} {
 		for flag := range m {

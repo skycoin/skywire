@@ -1,6 +1,6 @@
 // Package commands cmd/apps/skychat/commands/lifecycle_test.go c4-app-chat
 //
-// Lifecycle tests of streams, pollers and RPC dial. Cancel before reading a recorder, as
+// Lifecycle tests of streams, pollers and RPC dial. Cancel before reading a recorder, since
 // reading while its handler writes is a data race.
 package commands
 

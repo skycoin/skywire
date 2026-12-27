@@ -100,9 +100,7 @@ func buildPingTreeRequest() *rpcgrpc.PingTreeRequest {
 	}
 }
 
-// ---------------------------------------------------------------------------
 // Stream consumer
-// ---------------------------------------------------------------------------
 
 // consumeStream folds events off the gRPC stream into m until it closes.
 // The screen stays up after the run so results can be scrolled.
@@ -125,19 +123,16 @@ func consumeStream(stream rpcgrpc.PingService_StreamPingTreeClient, m *pingTreeM
 	}
 }
 
-// writeNDJSONLine emits one NDJSON line per event when --output is
-// set. Mirrors the envelope shape tree-stream uses so consumers can
-// share parsers (treeprobe accepts either source).
+// writeNDJSONLine writes one event to --output in tree-stream's envelope, so consumers
+// share parsers.
 func writeNDJSONLine(f *os.File, ev *rpcgrpc.PingTreeEvent) {
 	typ, _ := classifyEvent(ev)
 	envelope := map[string]any{
 		"ts":   time.Unix(0, ev.TimestampNs).UTC().Format(time.RFC3339Nano),
 		"type": typ,
 	}
-	// Reuse the proto JSON wire shape via encoding/json's
-	// general-purpose encoder — fine for the file tee path because
-	// the consumer is treeprobe, which already handles both
-	// protojson-style and stdlib-style int64 encodings.
+	// encoding/json is fine here because treeprobe accepts both protojson and stdlib int64
+	// encodings.
 	switch p := ev.Payload.(type) {
 	case *rpcgrpc.PingTreeEvent_Discovered:
 		envelope["data"] = p.Discovered
@@ -175,15 +170,10 @@ func classifyEvent(ev *rpcgrpc.PingTreeEvent) (string, any) { //nolint
 	return "unknown", nil
 }
 
-// ---------------------------------------------------------------------------
 // Model
-// ---------------------------------------------------------------------------
 
-// treeEntry is one (transport, peer) pair as the TUI sees it. The
-// model maintains one per tp_id keyed by Discovered events; ping
-// results update the same struct in place so the renderer can show
-// "pending" → "success/fail" transitions without losing the
-// discovery order.
+// treeEntry is one (transport, peer) pair, keyed by tp_id. Ping results update it in
+// place to keep discovery order.
 type treeEntry struct {
 	tpID, tpType   string
 	remotePK       string
@@ -279,10 +269,8 @@ func (m *pingTreeModel) hint() string {
 	return "↑/↓ scroll | PgUp/PgDn page | a toggle auto-scroll | q quit"
 }
 
-// applyEvent folds one PingTreeEvent into the model state. Called
-// from the stream consumer; takes the model's write lock so
-// the renderer (which holds the read lock) doesn't see partial
-// updates.
+// applyEvent folds one event into the model under the write lock, so the renderer sees no
+// partial updates.
 func (m *pingTreeModel) applyEvent(ev *rpcgrpc.PingTreeEvent) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -306,10 +294,8 @@ func (m *pingTreeModel) applyEvent(ev *rpcgrpc.PingTreeEvent) {
 		r := p.PingResult
 		e, ok := m.entries[r.TpId]
 		if !ok {
-			// PingResult arrived without a prior Discovered.
-			// Shouldn't happen for the server-side BFS, but be
-			// defensive: synthesize an entry so the renderer
-			// still surfaces the result.
+			// A PingResult without a Discovered should not happen, but add an entry so it still
+			// shows.
 			e = &treeEntry{
 				tpID:     r.TpId,
 				tpType:   r.TpType,
@@ -403,17 +389,8 @@ func (m *pingTreeModel) statsLine(spin string) string {
 	return stats
 }
 
-// renderTree builds the scrolling body. Per level we
-// group entries by parentPK so each subtree is rendered as
-//
-//	<parent-PK>
-//	├─ <child entry>
-//	├─ <child entry>
-//	└─ <child entry>
-//
-// Within each subtree entries are sorted: succeeded by ascending
-// avg ms, then pending (discovery order), then failed. Final
-// RunDone summary at the bottom.
+// renderTree builds the body by level and parent PK, sorting succeeded by average ms,
+// then pending, then failed, with the RunDone summary last.
 func (m *pingTreeModel) renderTree() string {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -536,9 +513,7 @@ func (m *pingTreeModel) renderTree() string {
 	return sb.String()
 }
 
-// entryCategory returns 0 for successful pings, 1 for pending
-// (discovered but not yet pinged), 2 for failed. The renderer sorts
-// by this category so successes float to the top of each level.
+// entryCategory returns 0 for success, 1 for pending and 2 for failed, the sort order.
 func entryCategory(e *treeEntry) int {
 	if !e.pinged {
 		return 1
@@ -549,15 +524,8 @@ func entryCategory(e *treeEntry) int {
 	return 0
 }
 
-// formatEntryLine renders a single entry as one row. Full 66-char
-// remotePK and full UUID tpID are emitted unredacted — PK truncation
-// in operator-facing output is a hard no, and the tpID is the only
-// stable handle for the (local, remote, transport-type) edge so we
-// surface it alongside the PK.
-//
-// Layout (the renderer prepends ├─/└─ branch characters):
-//
-//	<glyph> <remotePK 66> <tpID 36> <tpType 6> [tag] <latency block | error>
+// formatEntryLine renders one row with the full 66-char PK and full tpID. Never truncate
+// PKs, and tpID is the only stable handle for the edge.
 func formatEntryLine(e *treeEntry) string {
 	// glyph + status block
 	var glyph, block string
@@ -578,13 +546,8 @@ func formatEntryLine(e *treeEntry) string {
 		if errMsg == "" {
 			errMsg = e.calcErr
 		}
-		// Cap the error message so a verbose setup-error doesn't
-		// blow the row past its single-line budget. Visor-side
-		// errors can be arbitrarily long (wrapped error chains,
-		// raw remote responses); the row's fixed-width prefix is
-		// ~113 chars, leaving ~85 chars for the payload before we
-		// start needing horizontal scroll. The regression test in
-		// tree_test.go pins total line width < 200 chars.
+		// Cap error messages to keep rows on one line. tree_test.go requires total width under
+		// 200 chars.
 		const maxErrBlock = 80
 		if len(errMsg) > maxErrBlock {
 			errMsg = errMsg[:maxErrBlock-3] + "..."
@@ -609,9 +572,8 @@ func formatEntryLine(e *treeEntry) string {
 		}
 	}
 
-	// %-66s remotePK, %-36s tpID, %-6s tpType — fixed widths so the
-	// columns line up across rows. SGR color escapes are added
-	// downstream around the whole row, so width math stays correct.
+	// Fixed widths align columns. SGR color is added around the whole row, so widths stay
+	// correct.
 	return fmt.Sprintf("%s %-66s %-36s %-6s %s",
 		glyph, e.remotePK, e.tpID, e.tpType, block)
 }

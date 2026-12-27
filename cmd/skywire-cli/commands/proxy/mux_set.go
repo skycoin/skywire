@@ -1,27 +1,7 @@
 // Package skysocksc cmd/skywire-cli/commands/proxy/mux_set.go c4-vis-cli
 //
-// mux set reconciles an active proxy session's mux legs to a target
-// leg-set in one shot, instead of hand-driving mux add / mux rm. It's
-// the static-mux primitive — "make the legs be exactly these" — and the
-// actuation primitive the adaptive routing presets will drive (compute a
-// target leg-set from the live mux info signals, then reconcile to it).
-//
-// A leg's identity is its FIRST-HOP transport id (Forward[0].TpID, which
-// is what mux info reports as a leg's transport_id and what mux rm takes).
-// mux set diffs the target set against the current legs by that id:
-//   - target legs not currently present -> AddMuxRoute
-//   - with --prune: current legs not in the target -> RemoveMuxRoute
-//
-// Add-only by default (safe + idempotent); --prune makes it an exact
-// reconcile. NOTE: the proxy's PRIMARY route is itself a leg, so under
-// --prune you must include it in the target or it will be removed.
-//
-// The leg-set file is a JSON array of {forward, reverse} hop pairs — the
-// same shape 'cli route calc --json' emits, concatenated:
-//
-//	skywire cli route calc <peer-pk> --count 3 --json > legs.json
-//	skywire cli proxy mux set --legs legs.json            # ensure those 3 legs
-//	skywire cli proxy mux set --legs legs.json --prune    # exactly those 3
+// mux set matches a session's legs to a target file by first-hop transport id. It only adds,
+// and with --prune removes the rest, the primary route too if the target omits it.
 package skysocksc
 
 import (
@@ -51,13 +31,8 @@ type legReconcile struct {
 	failed         int
 }
 
-// reconcileLegs makes app's mux legs be AT LEAST (prune=false) or EXACTLY
-// (prune=true) the target set, keyed by each leg's first-hop transport id.
-// It is the shared engine behind `proxy mux set` and `proxy start --route`.
-// The route group must already exist (start the proxy first). Per-leg RPC
-// muxLegAPI is the slice of visor.API that reconciling legs needs: read the
-// app's route groups, add a leg, remove a leg. Narrow so the reconcile can be
-// driven by a stub in a test.
+// muxLegAPI is the slice of visor.API that reconcileLegs needs, narrow so a test can stub
+// it.
 type muxLegAPI interface {
 	RouteGroupMuxInfo(appName string) ([]visorapi.MuxRouteGroupInfo, error)
 	AddMuxRoute(appName string, fwd, rev []routing.Hop, srcPort uint16) error
@@ -165,9 +140,8 @@ func readRoutePairs(src string) ([]routePair, error) {
 	return []routePair{single}, nil
 }
 
-// currentLegTpIDs returns the first-hop transport ids of the legs in the
-// target rg. rgPort selects the rg exactly as selectAutoRG does (the group's
-// own dst_port, then src_port); 0 requires exactly one active rg.
+// currentLegTpIDs returns the first-hop transport ids of the legs in the rg picked as by
+// selectAutoRG. rgPort 0 requires exactly one active rg.
 func currentLegTpIDs(infos any, app string, rgPort uint16) (map[uuid.UUID]struct{}, error) {
 	raw, _ := json.Marshal(infos) //nolint:errcheck
 	var rgs []muxRouteGroupInfo

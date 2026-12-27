@@ -1,7 +1,7 @@
 // Package commands cmd/apps/skychat/commands/status_handler_test.go c4-app-chat
 //
-// Tests that /status always returns 200 with its health fields, degrading to groups_error with
-// no pair RPC and never panicking on nil appCl or pairRPC.
+// Tests that /status always returns 200 with its health fields, degrading to groups_error
+// with no pair RPC and never panicking on nil appCl or pairRPC.
 package commands
 
 import (

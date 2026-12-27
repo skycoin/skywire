@@ -1,20 +1,7 @@
 // Package climdisc cmd/skywire-cli/commands/mdisc/check.go c4-vis-cli
 //
-// `skywire cli mdisc check` — deployment health probe for the dmsg-server wss
-// fronts. A browser/wasm visor can ONLY bootstrap over wss (the seed entry
-// carries just AddressWS; WebTransport is a phase-2 trade-up whose ~2-week
-// self-signed cert can't be pinned in advance), so every server that
-// advertises an AddressWS must actually terminate it: correct DNS, valid TLS
-// certificate, and the WebSocket endpoint answering 426 Upgrade Required to a
-// plain HTTP/1.1 GET.
-//
-// This is the check that would have auto-caught the 2026-07-30 breakage where
-// three servers advertised wss fronts that didn't serve: two with stale DNS
-// pointing at a decommissioned shared proxy (dead :443) and one with a failed
-// cert issuance — all masked, before the carrier-capability fix, as futile
-// `dial tcp` errors on the client. Runs anywhere with clearnet https (CI
-// included): the server list comes from the discovery's /all_servers endpoint
-// and each probe is a plain HTTPS request.
+// `skywire cli mdisc check` probes that each dmsg server advertising AddressWS serves wss,
+// since browser visors can only bootstrap that way. It needs only clearnet https.
 package climdisc
 
 import (
@@ -115,11 +102,8 @@ scheduled CI job.`,
 	},
 }
 
-// fetchAllServersAny fetches the server list over whichever transport the
-// discovery URL calls for: a dmsg:// URL (the dmsg-only deployment default)
-// goes through the CLI's resolving fetch — same path the entries listing uses,
-// needs a reachable visor; an http(s):// URL is fetched directly, which is
-// what a CI box without a visor passes (e.g. --url https://dmsgd.skywire.dev).
+// fetchAllServersAny gets the server list by URL scheme. dmsg:// needs a reachable visor,
+// and http(s):// works on a CI box without one.
 func fetchAllServersAny(cmd *cobra.Command, base string) ([]*disc.Entry, error) {
 	if strings.HasPrefix(base, "dmsg://") {
 		full := strings.TrimRight(base, "/") + "/dmsg-discovery/all_servers"
@@ -162,9 +146,8 @@ func fetchAllServers(base string) ([]*disc.Entry, error) {
 	return entries, nil
 }
 
-// probeWS GETs the ws/wss endpoint as https/http over HTTP/1.1 (h2 rejects the
-// WS Upgrade header a unified server emits, and real browser WebSocket dials
-// are HTTP/1.1) with default TLS verification, expecting 426 Upgrade Required.
+// probeWS expects 426 Upgrade Required from a GET over HTTP/1.1 with TLS verification, since
+// h2 rejects the WS Upgrade header.
 func probeWS(wsURL string, timeout time.Duration) error {
 	httpURL := wsURL
 	switch {
@@ -192,10 +175,8 @@ func probeWS(wsURL string, timeout time.Duration) error {
 	return nil
 }
 
-// dnsMismatch resolves the wss host and reports (as a warning string, "" for
-// ok) when none of its addresses is the server's own advertised IP. A shared
-// TLS front legitimately triggers this; a stale record pointing at a
-// decommissioned host is the failure mode it exists to surface.
+// dnsMismatch warns when the wss host does not resolve to the server's IP, or returns "". A
+// shared TLS front also triggers it.
 func dnsMismatch(wsURL, serverAddr string) string {
 	u, err := url.Parse(strings.Replace(strings.Replace(wsURL, "wss://", "https://", 1), "ws://", "http://", 1))
 	if err != nil || u.Hostname() == "" {

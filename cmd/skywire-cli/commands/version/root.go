@@ -1,16 +1,7 @@
 // Package cliversion cmd/skywire-cli/commands/version/root.go c4-vis-cli
 //
-// `skywire cli version` reports the local build (version/commit/date) and,
-// unless --local is given, resolves the latest available version and the
-// rolling-release branch tip the SAME way the Go toolchain does when you run
-// `go install github.com/skycoin/skywire/...@latest` from outside the source:
-// via the Go module proxy protocol.
-//
-// Resolution is authoritative through `go list -m -json <module>@<query>` (which
-// honors GOPROXY + direct fallback, branch refs, tags, case-escaping — exactly
-// Go's own logic) when the `go` toolchain is on PATH. With no `go` binary it
-// falls back to a direct GOPROXY `@latest` HTTP query for the latest release
-// (proxy.golang.org serves released tags but not arbitrary branch refs).
+// `cli version` shows the local build and, unless --local, the latest version via `go
+// list -m` (or the GOPROXY @latest API without `go`).
 package cliversion
 
 import (
@@ -106,9 +97,8 @@ func (r *report) resolve(ctx context.Context, module, br string) {
 	r.Status = r.compareStatus(buildinfo.Commit(), buildinfo.Date(), br)
 }
 
-// resolveVersion resolves module@query the canonical way: prefer the `go`
-// toolchain (authoritative, honors GOPROXY+direct, handles branch refs); fall
-// back to a direct GOPROXY HTTP query when `go` is unavailable.
+// resolveVersion resolves module@query with the `go` toolchain, falling back to a GOPROXY
+// HTTP query without it.
 func resolveVersion(ctx context.Context, module, query string) (*modVersion, error) {
 	if _, err := exec.LookPath("go"); err == nil {
 		if mv, err := resolveViaGoList(ctx, module, query); err == nil {

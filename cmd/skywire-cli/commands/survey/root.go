@@ -79,9 +79,7 @@ the given dmsg discovery. Output honors --json / --jq like every other command.`
 				log.WithError(err).Fatal("Failed to unmarshal old config json")
 			}
 		}
-		//		if conf != nil {
-		//			dmsgDisc = conf.Dmsg.Discovery
-		//		}
+
 		survey, err := visorconfig.SystemSurvey()
 		if err != nil {
 			internal.Catch(cmd.Flags(), fmt.Errorf("Failed to generate system survey: %v", err))
@@ -122,10 +120,8 @@ the given dmsg discovery. Output honors --json / --jq like every other command.`
 			}
 		}
 
-		// The survey IS the output, so its human rendering is just the pretty
-		// JSON. Route through the flag-aware printer so --json/--jq/--shape all
-		// work like every other command: default prints the JSON document,
-		// --jq filters it, --shape prints the skeleton.
+		// The survey is the output, so print the JSON through the flag-aware printer for --json,
+		// --jq and --shape to work.
 		human, merr := json.MarshalIndent(survey, "", "  ")
 		if merr != nil {
 			internal.Catch(cmd.Flags(), merr)

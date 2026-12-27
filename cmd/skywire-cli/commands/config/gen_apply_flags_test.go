@@ -1,16 +1,5 @@
-// Package cliconfig — applyFlagsToConf unit tests
-//
-// Covers the three flag categories applyFlagsToConf handles:
-//
-//  1. Boolean flags — uncomment lines like `#FLAG=true`.
-//  2. Single-value string flags — uncomment + substitute lines like
-//     `#KEY='oldval'` → `KEY='newval'`.
-//  3. Bash-array flags (the regression this test guards against) —
-//     uncomment + substitute lines of the empty-array template form
-//     into KEY=('a' 'b' 'c'). Pre-fix, only categories 1 and 2 were
-//     handled; an operator running `skywire cli config gen -qpij PK`
-//     got the still-commented HYPERVISORPKS line even though -j was
-//     set, defeating the point of -j.
+// Package cliconfig tests that applyFlagsToConf uncomments the template lines for boolean,
+// single string and bash array flags.
 package cliconfig
 
 import (
@@ -20,10 +9,8 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// makeApplyFlagsCmd builds a minimal *cobra.Command with the same
-// flag bindings applyFlagsToConf inspects. We don't reuse the real
-// genConfigCmd because its PreRun has side effects (filepath resolution,
-// log setup, etc.) we don't want in a unit test.
+// makeApplyFlagsCmd builds a command with the flags applyFlagsToConf inspects, avoiding the
+// side effects of genConfigCmd's PreRun.
 func makeApplyFlagsCmd() *cobra.Command {
 	c := &cobra.Command{Use: "fake"}
 	// Booleans
@@ -90,9 +77,7 @@ func TestApplyFlagsToConf_ArrayFlag_TrimsAndDropsEmptyEntries(t *testing.T) {
 }
 
 func TestApplyFlagsToConf_ArrayFlag_EmptyValueIsNoOp(t *testing.T) {
-	// Setting to an empty string (or all-whitespace) shouldn't touch
-	// the template — the operator explicitly asked for "no keys".
-	// Leaving the line commented preserves the canonical default.
+	// An empty or blank value means no keys, so the line must stay commented.
 	cmd := makeApplyFlagsCmd()
 	if err := cmd.Flags().Set("dmsgpty", ""); err != nil {
 		t.Fatalf("flag set: %v", err)
@@ -105,10 +90,7 @@ func TestApplyFlagsToConf_ArrayFlag_EmptyValueIsNoOp(t *testing.T) {
 }
 
 func TestApplyFlagsToConf_ArrayFlag_UnsetFlagIsNoOp(t *testing.T) {
-	// Not calling Flags().Set at all = flag wasn't explicitly set →
-	// must NOT modify the template line. Guards against the
-	// `if val != ""` short-circuit being the only check (which would
-	// trip on flags carrying a default value from scriptExecArray).
+	// An unset flag must not change the line, even if it carries a default value.
 	cmd := makeApplyFlagsCmd()
 	in := "#HYPERVISORPKS=('')\n#DMSGPTYPKS=('')\n"
 	got := applyFlagsToConf(in, cmd)
@@ -118,12 +100,8 @@ func TestApplyFlagsToConf_ArrayFlag_UnsetFlagIsNoOp(t *testing.T) {
 }
 
 func TestApplyFlagsToConf_ArrayFlag_AllTenFlagsCovered(t *testing.T) {
-	// Sanity check that every array env var present in the canonical
-	// template responds to its flag. If someone adds a new
-	// `#FOO=('')` to envfiles.go but forgets the matching entry in
-	// arrayFlagToEnv, this test won't catch it — but it WILL catch
-	// the inverse (entry added to the map but no template line),
-	// which is the more common refactor mistake.
+	// Every array variable must answer to its flag. This catches a map entry with no template
+	// line, but not a new template line with no map entry.
 	cases := []struct {
 		flag, envKey string
 	}{
@@ -155,9 +133,7 @@ func TestApplyFlagsToConf_ArrayFlag_AllTenFlagsCovered(t *testing.T) {
 }
 
 func TestApplyFlagsToConf_BooleanFlag_StillWorks(t *testing.T) {
-	// Regression guard: the array-flag handler runs alongside the
-	// existing boolean handler in the same line loop. Confirm the
-	// boolean path still uncomments correctly.
+	// The array handler shares the line loop with the boolean one, so check booleans still work.
 	cmd := makeApplyFlagsCmd()
 	if err := cmd.Flags().Set("pkg", "true"); err != nil {
 		t.Fatalf("flag set: %v", err)

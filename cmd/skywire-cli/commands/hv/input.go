@@ -1,30 +1,7 @@
 // Package clihv cmd/skywire-cli/commands/hv/input.go c4-vis-cli
-// `hv input` dispatches TRUSTED pointer input into a browser over CDP.
 //
-// This exists because `hv eval` cannot test what it looks like it can. A
-// synthetic event built in the page — new MouseEvent(...) then dispatchEvent —
-// invokes the listener directly, so it fires no matter where a real pointer
-// is. That is fine for checking a handler runs, and useless for anything about
-// how the browser ROUTES pointer input: notably, that an <iframe> is its own
-// browsing context and swallows the mousemove and mouseup of a drag that
-// crosses it. A synthetic drag passes whether or not that bug is present.
-//
-// Input.dispatchMouseEvent goes in at the browser level instead, so the events
-// traverse — and are swallowed by — exactly what a hand at the mouse would.
-// That makes the whole "a frame ate it" class testable without a person:
-//
-//	# raise a framed window by clicking the page inside it
-//	skywire cli hv input ws://localhost:9222/devtools/page/ABC --click 400,300
-//
-//	# drag a title bar along a path that crosses another window's frame
-//	skywire cli hv input ws://localhost:9222/devtools/page/ABC --drag 120,40:900,500
-//
-// Coordinates are viewport CSS pixels, the same space getBoundingClientRect
-// reports, so a test can read a target's box with `hv eval` and aim at it.
-//
-// CDP only: WebDriver BiDi has input.performActions for the same job, but the
-// BiDi path here addresses Firefox, where this class of bug is chased through
-// `hv drive`.
+// `hv input` sends trusted pointer input over CDP. Unlike synthetic page events it is routed
+// like a real mouse, so iframes swallow it too. Coordinates are viewport CSS pixels.
 package clihv
 
 import (
@@ -154,10 +131,8 @@ func inputRun(cmd *cobra.Command, args []string) error {
 	c.SetReadLimit(8 << 20)
 
 	id := 0
-	// callResult sends one CDP method and waits for its acknowledgement,
-	// decoding the reply into out when out is given. Waiting is the point:
-	// the browser applies input in order, and a drag whose moves are all in
-	// flight at once is not a drag the page ever sees.
+	// callResult sends a CDP method and waits for the reply, since a drag sent all at once is
+	// not a drag the page sees.
 	callResult := func(method string, params map[string]any, out any) error {
 		id++
 		want := id
@@ -196,15 +171,8 @@ func inputRun(cmd *cobra.Command, args []string) error {
 		return callResult("Input.dispatchMouseEvent", params, nil)
 	}
 
-	// The real pointer stays live while a scripted gesture runs, and a hand
-	// resting on the mouse between a press and its release turns the click
-	// into a drag of whatever the press armed — the window under a tab, say,
-	// which then leaves with the pointer and takes the tab out from under the
-	// release. Input.setIgnoreInputEvents is no answer: it drops the
-	// dispatched events too (tried; the page saw nothing). What can be done
-	// is to notice. A capture-phase listener records every trusted pointer
-	// move the page sees, and after the gesture any move that was not one of
-	// ours is reported, so a contaminated run is never read as a result.
+	// A real mouse stays live and can spoil a gesture, and setIgnoreInputEvents drops ours too.
+	// So record trusted moves and report any that were not ours.
 	evaluate := func(expr string) (string, error) {
 		var out struct {
 			Result struct {
@@ -291,9 +259,7 @@ func inputRun(cmd *cobra.Command, args []string) error {
 		if err != nil {
 			return err
 		}
-		// Move first: a click with no preceding move lands on a page that
-		// never saw the pointer arrive, and hover-driven UI behaves
-		// differently than it would under a hand.
+		// Move first, or a click lands on a page that never saw the pointer arrive.
 		if err := move(p, 0); err != nil {
 			return err
 		}

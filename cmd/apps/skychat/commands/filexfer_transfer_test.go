@@ -1,7 +1,7 @@
 // Package commands cmd/apps/skychat/commands/filexfer_transfer_test.go c4-app-chat
 //
-// Tests for the auto-accept policy, onXferDone and the send path, with a real transfer between
-// two managers. downloadsDir cannot be redirected, so added files are removed afterwards.
+// Tests auto-accept, onXferDone and send with a real transfer between two managers.
+// downloadsDir cannot be redirected, so added files are removed afterwards.
 package commands
 
 import (

@@ -1,16 +1,7 @@
 // Package clipty cmd/skywire-cli/commands/pty/root.go c4-vis-cli
-// the unified namespace for the skywire pty subsystem: a remote shell and a
-// remote-filesystem mount, plus the host (server) side, all keyed by public
-// key over a noise-XK connection (no SSH involved).
 //
-//	pty host          — serve the pty subsystem on a TCP port (was `cli sshd`)
-//	pty shell         — open a remote shell to a peer          (was `cli ssh`)
-//	pty fs            — mount a peer's filesystem               (was `cli sshfs`)
-//	pty exec/start    — one-shot / interactive shell over the dmsg overlay
-//	pty list/ui/url   — list peers, open the dmsgpty UI         (was `cli dmsg pty …`)
-//
-// The exec/start/list/ui/url commands were re-parented here from `cli dmsg pty`
-// (their RunE closures still live in the dmsg package; only the parent moved).
+// the unified namespace for the skywire pty subsystem, with host, remote shell and
+// filesystem mount over noise-XK, not SSH. The RunE closures stay in the dmsg package.
 package clipty
 
 import (
@@ -71,9 +62,7 @@ func init() {
 		clirsync.ServerCmd,
 	)
 
-	// Fold the dmsg-overlay pty commands (exec/start/list/ui/url) in too:
-	// re-parent PtyCmd's children from `cli dmsg pty` onto `cli pty`. Copy
-	// the slice first since AddCommand mutates the source's child list.
+	// Move PtyCmd's children to `cli pty`. Copy the slice, since AddCommand mutates the source.
 	for _, sub := range append([]*cobra.Command{}, clidmsg.PtyCmd.Commands()...) {
 		RootCmd.AddCommand(sub)
 	}

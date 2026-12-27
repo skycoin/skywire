@@ -1,9 +1,7 @@
 // Package commands cmd/svc/transport-discovery/commands/root.go c4-net-discovery
 //
-// Cobra entry point for the standalone `skywire svc tpd` binary.
-// All run logic lives in pkg/services/tpd — this file is just the
-// flag set, the optional --config file overlay, and the
-// signal-context wiring.
+// Cobra entry point for `skywire svc tpd`, holding only flags, the --config overlay and
+// signal wiring. The run logic is in pkg/services/tpd.
 package commands
 
 import (

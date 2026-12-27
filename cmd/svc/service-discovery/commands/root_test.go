@@ -1,8 +1,4 @@
-// Package commands cmd/svc/service-discovery/commands/root_test.go unit tests
-// for the testable surface of the service-discovery root command — the JSON
-// example helpers, commaSplit, buildConfig (flags + --config overlay),
-// mergeFile, the command metadata/flags, and Execute's help path. The tiny
-// RootCmd.Run closure boots a redis/dmsg-serving node and is not unit-testable.
+// Package commands tests the service-discovery root command, without its Run closure.
 package commands
 
 import (

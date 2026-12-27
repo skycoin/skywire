@@ -52,10 +52,8 @@ func cacheDirChosen(flags *pflag.FlagSet, flag, dir, serviceURL string) string {
 	return cacheDirPath(serviceURL)
 }
 
-// cacheFile returns the full cache file path for a given URL.
-// If cacheDir is empty, returns "" (disables caching).
-// Creates the cache directory if it doesn't exist.
-// Generates simple, descriptive filenames (e.g., "visor.json", "uptimes.json").
+// cacheFile returns the cache file path for a URL and creates the directory. An empty
+// cacheDir returns "", which disables caching.
 func cacheFile(cacheDir, fullURL string) string {
 	if cacheDir == "" {
 		return ""
@@ -94,13 +92,8 @@ func cacheFile(cacheDir, fullURL string) string {
 	return filepath.Join(cacheDir, name+".json")
 }
 
-// writeCacheJSON mirrors a fetched response body to the on-disk JSON path
-// resolved by cacheFile. The bbolt singleton cache used by
-// FetchCachedServiceURL is opaque to outside tools, so without this mirror
-// the --cdu / --cdt flags only flip caching on; the literal "<dir>/<name>.json"
-// the flag's documentation describes never gets written. Best-effort: write
-// errors are silently ignored so a non-writable cache dir never breaks the
-// query itself.
+// writeCacheJSON mirrors a response body to the cacheFile JSON path, since the bbolt
+// cache is opaque to outside tools. Write errors are ignored.
 func writeCacheJSON(path, body string) {
 	if path == "" || body == "" {
 		return
@@ -196,9 +189,7 @@ func init() {
 	}
 	utCmd.Flags().IntVarP(&cacheFilesAge, "cfa", "m", 5, "update cache files if older than n minutes\n\r")
 	utCmd.Flags().StringVarP(&utURL, "url", "u", dep.TransportDiscovery, "specify alternative (TPD-integrated) uptime tracker url\n\r")
-	// --uturl is a hidden alias for --url, matching the flag name `skywire cli
-	// sd` uses for the same discovery. Lets the two discovery commands' URL
-	// flags be spelled the same way without breaking the older --url / -u form.
+	// --uturl is a hidden alias for --url, matching `cli sd`.
 	utCmd.Flags().StringVar(&utURL, "uturl", dep.TransportDiscovery, "(alias for --url) TPD-integrated uptime tracker url")
 	utCmd.Flags().MarkHidden("uturl") //nolint:errcheck,gosec
 	utCmd.Flags().StringVar(&tpdURL, "tpdurl", dep.TransportDiscovery, "transport discovery url")
@@ -232,12 +223,8 @@ Check the local visor's daily uptime percent with:
 
 Set the cache dir to "" to avoid using cache files.`, getDeployment().TransportDiscovery),
 	Run: func(cmd *cobra.Command, _ []string) {
-		// Build full URLs. Online-status callers (-o / -os / -ot) read only
-		// the .on / .version fields, so fetch the days=1 window instead of the
-		// 30-day daily bitmap for every visor — the .on flag is present in
-		// every window, so pulling 30 days of per-visor daily data is pure
-		// over-fetch. The wide window is only needed for the daily-percentage
-		// table (the default output) and its reward.sh disk mirror.
+		// Online-status flags read only .on and .version, so fetch days=1. The 30-day window is
+		// only for the daily table and its reward.sh disk mirror.
 		utDays := 30
 		if online {
 			utDays = 1
@@ -245,22 +232,13 @@ Set the cache dir to "" to avoid using cache files.`, getDeployment().TransportD
 		utFullURL := clirpc.IntegratedUptimeURLDays(utURL, utDays)
 		tpdFullURL := clirpc.TransportCountsURL(tpdURL)
 
-		// Resolve cache file paths up-front so we can mirror response bodies
-		// to them after fetch. FetchCachedServiceURL only treats the path as
-		// a "caching enabled" flag; the actual cache lives in a separate
-		// bbolt DB at clicache.DefaultPath. Without this mirror, --cdu /dir
-		// never produces /dir/uptimes.json, silently breaking legacy
-		// consumers (e.g. the embedded reward.sh that jq-slices a per-day
-		// view from hist/uptimes.json — without the file, ${date}_ut.json
-		// comes out empty and ParseHistoricUptimeData freezes the
-		// version-history chart on the last good day).
+		// Resolve cache paths early to mirror bodies there, since the real cache is bbolt and
+		// reward.sh reads <dir>/uptimes.json.
 		utCacheFile := cacheFile(cacheDirChosen(cmd.Flags(), "cdu", cacheDirUT, utURL), utFullURL)
 		uts, err := clirpc.FetchCachedService(cmd.Flags(), utCacheFile, utFullURL, cacheFilesAge)
 		internal.Catch(cmd.Flags(), err)
-		// Only mirror the full days=30 payload to disk. The disk-cache name is
-		// keyed on the URL path alone (/uptimes -> uptimes.json), so a days=1
-		// online fetch would otherwise overwrite the daily table that reward.sh
-		// reads from the same file.
+		// Mirror only the days=30 payload, as a days=1 fetch would overwrite the uptimes.json
+		// daily table that reward.sh reads.
 		if !online {
 			writeCacheJSON(utCacheFile, uts)
 		}
@@ -293,11 +271,8 @@ Set the cache dir to "" to avoid using cache files.`, getDeployment().TransportD
 			if v == "" {
 				return 0, 0, 0, false
 			}
-			// Remove "v" prefix and any build/commit suffix. Cut at the
-			// first space OR hyphen so the trailing "-<n>-g<commit>" of a
-			// git-describe version doesn't make the patch segment
-			// unparseable (which previously dropped every -suffixed build
-			// from --min-version results).
+			// Strip the "v" prefix and cut at the first space or hyphen, so git-describe suffixes do
+			// not break parsing.
 			v = strings.TrimPrefix(v, "v")
 			if idx := strings.IndexAny(v, " -"); idx != -1 {
 				v = v[:idx]

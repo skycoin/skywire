@@ -29,11 +29,8 @@ const (
 var (
 	// ErrAppAlreadyStarted is returned when trying to run the already running app.
 	ErrAppAlreadyStarted = errors.New("app already started")
-	// ErrNoSuchApp is returned by ProcManager getters (ProcByName,
-	// Wait, Stop, etc.) when no app is registered under the given
-	// name. Exported so callers like the launcher's auto-restart
-	// watcher can distinguish "proc exited" from "proc was
-	// de-registered" without string-matching.
+	// ErrNoSuchApp is returned when no app is registered under the name. Callers use it to
+	// tell de-registration from a proc exit.
 	ErrNoSuchApp = errors.New("no such app")
 
 	// ErrClosed occurs when an action is called after proc manager is closed.
@@ -56,33 +53,24 @@ type ProcManager interface {
 	SetDetailedStatus(appName, status string) error
 	DetailedStatus(appName string) (string, error)
 	GetAppPort(appName string) (routing.Port, error)
-	// AppByPort is the inverse of GetAppPort: given a routing port,
-	// returns the app name registered for that port. Used by the
-	// router/setup-node layers to tag rg-scoped log entries with the
-	// originating app, so 'cli proxy start --verbose' can scope to a
-	// session.
+	// AppByPort returns the app registered for a routing port, used to tag route-group logs
+	// for 'cli proxy start --verbose'.
 	AppByPort(p routing.Port) (string, bool)
 	ConnectionsSummary(appName string) ([]ConnectionSummary, error)
 	Addr() net.Addr
-	// SetProxyStatusFn wires the builder that turns an app name into the
-	// visor's rich read-only status snapshot (per-leg mux telemetry, recent
-	// logs, route/transport events). An app that serves its own reserved
-	// status host (skysocks-client's status.skysocks) reaches it via the
-	// ProxyStatus app RPC. Nil-safe: unset means ProxyStatus reports "no
-	// snapshot" and the app renders its own local view.
+	// SetProxyStatusFn sets the builder of an app's read-only status snapshot, served by the
+	// ProxyStatus RPC. Unset means no snapshot.
 	SetProxyStatusFn(fn func(appName string) (proxystatus.Snapshot, bool))
 	// ProxyStatus returns the visor-built status snapshot for appName. ok is
 	// false when no builder is wired (wasm/tests) or it has no data for the app.
 	ProxyStatus(appName string) (proxystatus.Snapshot, bool)
-	// SetContactNamesFn wires the read-only view of the visor's contact book
-	// (key hex to name) that the ContactNames app RPC answers from. The fn
-	// decides which apps may read it. Nil-safe: unset means no names.
+	// SetContactNamesFn sets the contact book view (key hex to name) for the ContactNames
+	// RPC. The fn decides which apps may read it.
 	SetContactNamesFn(fn func(appName string) map[string]string)
 	// ContactNames returns the contact book names appName may see, or nil.
 	ContactNames(appName string) map[string]string
-	// SetContactResolverNamesFn wires the contacts as resolver names (label to
-	// visor and services) that the ContactResolverNames app RPC answers from.
-	// The fn decides which apps may read them. Nil-safe: unset means no names.
+	// SetContactResolverNamesFn sets the resolver names for the ContactResolverNames RPC. The
+	// fn decides which apps may read them.
 	SetContactResolverNamesFn(fn func(appName string) map[string]contacts.NamedVisor)
 	// ContactResolverNames returns the resolver names appName may see, or nil.
 	ContactResolverNames(appName string) map[string]contacts.NamedVisor
@@ -96,13 +84,11 @@ type ProcManager interface {
 	SetChatHostFn(fn func(appName string) ChatHost)
 	// ChatHost returns the ChatHost appName may use, or nil.
 	ChatHost(appName string) ChatHost
-	// SetAppSettings replaces the live tuning knobs held for an app — the
-	// numeric map and the list map together — and returns the new version. The
-	// set OUTLIVES the app process (the visor persists it); see app_settings.go.
+	// SetAppSettings replaces an app's live knobs and returns the new version. The set
+	// outlives the app process (see app_settings.go).
 	SetAppSettings(appName string, vals map[string]int64, text map[string]string) uint64
-	// AppSettings answers the app POLLING for its knobs, recording the version
-	// and the op sequence it reports having applied. Values are nil when applied
-	// is already current; pending ops are returned on every poll until acked.
+	// AppSettings answers an app's poll. Values are nil when applied is current, and pending
+	// ops are returned on every poll until acked.
 	AppSettings(appName string, applied, opsApplied uint64) (map[string]int64, map[string]string, []AppOp, uint64)
 	// AppSettingsState reports the intended values, their version, and the
 	// version the app last acknowledged — the CLI's pending/applied column.
@@ -132,9 +118,8 @@ type procManager struct {
 	// event broadcaster: broadcasts events to apps
 	eb *appevent.Broadcaster
 
-	// notifyHub receives user-facing notifications published by apps and
-	// routes them to whatever sink can reach the user. Nil is valid and
-	// means "drop them" — the browser wasm-visor and unit tests run that way.
+	// notifyHub routes app notifications to the user. Nil drops them, as on the wasm visor
+	// and in unit tests.
 	notifyHub NotificationHub
 
 	mx   sync.RWMutex
@@ -142,9 +127,8 @@ type procManager struct {
 
 	logStorePath string
 
-	// proxyStatusFn builds the visor's rich read-only status snapshot for an
-	// app that serves its own reserved status host. Set once via
-	// SetProxyStatusFn right after construction; nil is valid (wasm/tests).
+	// proxyStatusFn builds an app's status snapshot. It is set once by SetProxyStatusFn and
+	// nil is valid.
 	proxyStatusFn func(appName string) (proxystatus.Snapshot, bool)
 
 	// contactNamesFn answers ContactNames. Set once via SetContactNamesFn; nil
@@ -179,9 +163,7 @@ func NewProcManager(mLog *logging.MasterLogger, discF *appdisc.Factory, eb *appe
 		eb = appevent.NewBroadcaster(mLog.PackageLogger("event_broadcaster"), time.Second)
 	}
 
-	// listenIngress is the TCP app-ingress listener on native builds, and nil on
-	// TinyGo (a browser can't net.Listen; in-process apps use net.Pipe). serve(),
-	// Addr() and Close() guard a nil listener.
+	// The ingress listener is nil on TinyGo, so serve(), Addr() and Close() guard it.
 	lis, err := listenIngress(addr)
 	if err != nil {
 		return nil, err
@@ -249,9 +231,8 @@ func (m *procManager) serve() {
 		m.connsWG.Add(1)
 		go func(conn net.Conn, key string) {
 			defer m.connsWG.Done()
-			// Drop the map entry when this conn's handler returns. Without
-			// this, m.conns accumulates one dead entry per app (re)connect
-			// for the visor's lifetime — a slow leak under app-restart churn.
+			// Drop the map entry when the handler returns, or m.conns leaks one dead entry per app
+			// reconnect.
 			defer func() {
 				m.connsMx.Lock()
 				delete(m.conns, key)
@@ -415,9 +396,8 @@ func (m *procManager) Deregister(key appcommon.ProcKey) error {
 	proc := m.procsByKey[key]
 	m.mx.Unlock()
 
-	// A duplicate or stale Deregister (e.g. a double DeregisterApp during
-	// churn) yields a nil proc; dereferencing proc.appName would nil-panic
-	// and crash the whole visor. Return ErrNoSuchApp instead.
+	// A duplicate or stale Deregister gives a nil proc, so return ErrNoSuchApp instead of
+	// panicking the visor.
 	if proc == nil {
 		return ErrNoSuchApp
 	}
@@ -511,12 +491,8 @@ func (m *procManager) Stop(name string) error {
 	if err != nil {
 		return err
 	}
-	// The live tuning knobs deliberately SURVIVE the stop. They used to be
-	// cleared here, which made every `proxy stop` (and every app restart the
-	// launcher does on its own) a silent reset: a sweep the operator set was
-	// gone the moment the app bounced, and the bench grew a post-warm hook
-	// whose whole job was re-applying it. A knob is set on the app, not on one
-	// run of its process — `proxy settings --reset` forgets one.
+	// Live knobs deliberately survive a stop, because they are set on the app, not one run.
+	// `proxy settings --reset` forgets one.
 
 	p.stopRequested.Store(true)
 	return p.Stop()
@@ -621,10 +597,8 @@ func (m *procManager) GetAppPort(appName string) (routing.Port, error) {
 	return p.GetAppPort(), nil
 }
 
-// AppByPort returns the app name registered for routing.Port p, if any.
-// Linear scan over the proc map: small N (typically <10) and only
-// called on rg setup, so a reverse index isn't worth the extra
-// invariants.
+// AppByPort returns the app registered for port p. A linear scan is enough for the few
+// apps, and it only runs on route-group setup.
 func (m *procManager) AppByPort(p routing.Port) (string, bool) {
 	m.mx.RLock()
 	defer m.mx.RUnlock()

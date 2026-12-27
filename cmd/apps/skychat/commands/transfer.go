@@ -1,7 +1,7 @@
 // Package commands cmd/apps/skychat/commands/transfer.go c4-app-chat
 //
-// Manual export and import of history and address book, as skychat does not sync. Identities
-// and keys never travel, so importing a group's messages does not make you a member.
+// Manual export and import of history and address book, as skychat does not sync. Keys never
+// travel, so importing a group's messages does not make you a member.
 package commands
 
 import (

@@ -1,7 +1,6 @@
 // Package rpctest internal/rpctest/rpctest.go c0-com-http
 //
-// Package rpctest checks gobrpc service registrations, in particular the
-// reflection-free handlers rpcgen writes for TinyGo builds. Run the tests with
+// Package rpctest checks gobrpc registrations, mainly rpcgen's handlers. Run with
 // -tags tinygo under standard Go to exercise the gobimpl HandleFunc path.
 package rpctest
 
@@ -63,9 +62,8 @@ func Serve(t testing.TB, register RegisterFunc) *rpc.Client {
 	return c
 }
 
-// CheckHandlers fails t unless register serves every method net/rpc would
-// register for rcvr. Each method is called with an undecodable argument, so a
-// served method answers with a gob error and an unserved one with a lookup error.
+// CheckHandlers fails t unless register serves every method net/rpc would register for
+// rcvr.
 func CheckHandlers(t testing.TB, rcvr any, register RegisterFunc) {
 	t.Helper()
 	names := Methods(rcvr)
@@ -96,9 +94,8 @@ func CheckHandlers(t testing.TB, rcvr any, register RegisterFunc) {
 	t.Logf("%T: %d methods checked", rcvr, len(names))
 }
 
-// CompareCall calls method through register and through reflection based
-// RegisterName on rcvr, and fails t unless both give the same reply and error.
-// It returns the reply from register.
+// CompareCall calls method through register and through RegisterName, and fails t unless
+// both give the same reply and error. It returns register's reply.
 func CompareCall(t testing.TB, rcvr any, register RegisterFunc, method string, args any, newReply func() any) any {
 	t.Helper()
 	call := func(reg RegisterFunc) (any, string) {
@@ -120,9 +117,8 @@ func CompareCall(t testing.TB, rcvr any, register RegisterFunc, method string, a
 	return gotReply
 }
 
-// CheckNotBlocked starts blocked, a call that does not return until unblock
-// does its work, then runs unblock on the same connection. It fails t if
-// unblock does not finish within timeout, which is what serial dispatch causes.
+// CheckNotBlocked fails t if unblock cannot finish on the same connection while blocked
+// waits, which is what serial dispatch causes.
 func CheckNotBlocked(t testing.TB, c *rpc.Client, blocked *rpc.Call, unblock func() error, timeout time.Duration) {
 	t.Helper()
 	done := make(chan error, 1)

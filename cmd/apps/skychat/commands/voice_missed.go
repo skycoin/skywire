@@ -1,7 +1,7 @@
 // Package commands cmd/apps/skychat/commands/voice_missed.go c4-app-chat
 //
-// Records every call as a message in its conversation. The visor has no call events, so watch
-// the ringing and active lists, and a call never active was not answered.
+// Records every call as a message in its conversation. The visor has no call events, so this
+// watches the ringing and active lists. A call never active was not answered.
 package commands
 
 import (

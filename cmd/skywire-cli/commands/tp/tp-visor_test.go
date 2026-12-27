@@ -7,15 +7,11 @@ import (
 	"github.com/bitfield/script"
 )
 
-// TestVisorOnlineJQFilter_PortStrip is the regression guard for the
-// "tp v returns 0" bug: the service-discovery visor address carries a
-// ":port" suffix while the uptime .pk is the bare public key, so the
-// join must strip the port before matching. Without the strip the online
-// set never intersects the SD addresses and every visor is dropped.
+// TestVisorOnlineJQFilter_PortStrip checks that the join strips ":port" from SD addresses
+// so they match the uptime .pk.
 func TestVisorOnlineJQFilter_PortStrip(t *testing.T) {
-	// pkOnline is registered in SD as pk:port and is online in UT.
-	// pkOffline is registered but not online. pkPortless exercises an
-	// address with no port (defensive: split(":")[0] is a no-op).
+	// pkOnline is in SD as pk:port and online. pkOffline is not online. pkPortless has no
+	// port.
 	const (
 		pkOnline   = "027eac7508598d959e17d4d474d001f0e795e1758f68759eeb74fdb4131c9f9039"
 		pkOffline  = "03160010f0b606918129708b9727a11b10282d99b5475f41c0568b49ade3feda9e"

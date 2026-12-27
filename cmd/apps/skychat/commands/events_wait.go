@@ -1,7 +1,7 @@
 // Package commands cmd/apps/skychat/commands/events_wait.go c4-app-chat
 //
-// GET /events?wait=<duration> waits for the next batch and returns it as one JSON object. The
-// visor's skychat RPC proxy buffers responses, so --via and portless clients need this form.
+// GET /events?wait=<duration> returns the next batch as one JSON object. The visor's skychat
+// RPC proxy buffers responses, so --via and portless clients need this form.
 package commands
 
 import (

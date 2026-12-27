@@ -99,10 +99,7 @@ Examples:
 			return
 		}
 
-		// Watch mode: clear screen between refreshes for a top-style view.
-		// First emit fires immediately, then every muxInfoWatch. One tracker
-		// lives across ticks so it can derive per-leg throughput from the byte
-		// deltas between polls.
+		// Watch mode redraws like top. One tracker lives across ticks to derive per-leg rates.
 		ticker := time.NewTicker(muxInfoWatch)
 		defer ticker.Stop()
 		tracker := newMuxRateTracker()
@@ -127,10 +124,8 @@ Examples:
 	},
 }
 
-// muxCountersInfo mirrors router.MuxCounters' JSON shape — the whole-router
-// tunnel-promotion / leg-re-home / forward-fan-out counters `visor state
-// --select mux` also carries as mux_counters. Printed next to the per-leg
-// table above rather than fetched via a second RPC surface for the same data.
+// muxCountersInfo mirrors router.MuxCounters' JSON, the mux_counters of `visor state
+// --select mux`.
 type muxCountersInfo struct {
 	TunnelPromotions      uint64 `json:"tunnel_promotions"`
 	LegRehomesSent        uint64 `json:"leg_rehomes_sent"`
@@ -147,10 +142,8 @@ type muxCountersInfo struct {
 	DeliveryCRCFailures   uint64 `json:"delivery_crc_failures"`
 }
 
-// muxCountersFrom decodes the mux_counters field out of a *visor.StateSnapshot
-// (passed as any to avoid importing the visor package here, matching render's
-// round-trip below). Best-effort: an older visor, a nil snapshot, or a nil
-// mux_counters all just yield nil rather than failing the command.
+// muxCountersFrom decodes mux_counters from a *visor.StateSnapshot, taken as any to avoid
+// the import. It returns nil if absent.
 func muxCountersFrom(snap any) *muxCountersInfo {
 	if snap == nil {
 		return nil
@@ -168,12 +161,8 @@ func muxCountersFrom(snap any) *muxCountersInfo {
 	return wrapper.MuxCounters
 }
 
-// printMuxCounters prints the whole-router counters as a one-line human
-// summary. In --json mode it prints NOTHING: the command's JSON output is the
-// per-group array and must stay ONE document (bench/*.sh pipe it straight
-// into jq; a second value after the array broke every leg assertion on
-// 2026-09-22). The counters are already in `visor state --select mux`.
-// A nil mc (older visor / RPC error) prints nothing.
+// printMuxCounters prints the router counters on one line. It prints nothing in --json mode,
+// which must stay one document for bench/*.sh, or when mc is nil.
 func printMuxCounters(cmd *cobra.Command, mc *muxCountersInfo) {
 	if mc == nil || cliout.JSONMode(cmd) {
 		return
@@ -184,10 +173,7 @@ func printMuxCounters(cmd *cobra.Command, mc *muxCountersInfo) {
 		mc.ForwardFanoutEngaged, mc.ForwardFanoutReleased, mc.AEADFailures, mc.DeliveryCRCFailures)
 }
 
-// muxRouteGroupInfo is a CLI-side mirror of visor.MuxRouteGroupInfo.
-// We unmarshal the visor JSON into this rather than importing the
-// visor package's struct because the json struct tags are the
-// stable contract.
+// muxRouteGroupInfo mirrors visor.MuxRouteGroupInfo, with the JSON tags as the contract.
 type muxRouteGroupInfo struct {
 	Desc struct {
 		DstPK   string `json:"dst_pk"`
@@ -195,24 +181,18 @@ type muxRouteGroupInfo struct {
 		DstPort int    `json:"dst_port"`
 		SrcPort int    `json:"src_port"`
 	} `json:"desc"`
-	// FarEndPK is the PEER this route group reaches — the exit for a dialing
-	// client. Desc.DstPK is the LOCAL visor on both sides (the setup node hands
-	// each edge the descriptor pointing AT that edge), so rendering it as the
-	// destination named this visor as its own exit. Empty from a visor older
-	// than this field; farEnd() falls back to the dialed orientation.
+	// FarEndPK is the peer this group reaches. Desc.DstPK is the local visor on both sides, and
+	// farEnd() covers older visors that send no FarEndPK.
 	FarEndPK      string `json:"far_end_pk,omitempty"`
 	MuxEnabled    bool   `json:"mux_enabled"`
 	SACKEnabled   bool   `json:"sack_enabled"`
 	PerFrameNoise bool   `json:"per_frame_noise"`
-	// Directional/Flipped describe the unidirectional-mux state (CapUniDir): each
-	// direction rides a disjoint leg CLASS, and Flipped tells which class carries
-	// which direction. Absent before now, so "is this group directional" was
-	// invisible from the CLI.
+	// Directional and Flipped describe unidirectional mux (CapUniDir), where each direction has
+	// its own leg class and Flipped says which.
 	Directional bool `json:"directional,omitempty"`
 	Flipped     bool `json:"flipped,omitempty"`
-	// FlipPinned is the operator's manual direction pin: "auto" (flip controller
-	// in charge), "default" or "flipped" (mapping held by 'proxy mux direction',
-	// controller dormant). Empty on a non-directional mux.
+	// FlipPinned is "auto", "default" or "flipped" from `proxy mux direction`, empty if the mux
+	// is not directional.
 	FlipPinned      string       `json:"flip_pinned,omitempty"`
 	Distribution    string       `json:"distribution,omitempty"`
 	ReorderPending  int          `json:"reorder_pending,omitempty"`
@@ -221,39 +201,28 @@ type muxRouteGroupInfo struct {
 	FECEnabled      bool         `json:"fec_enabled,omitempty"`
 	FECReconstructs uint64       `json:"fec_reconstructs,omitempty"`
 	Legs            []muxLegInfo `json:"legs"`
-	// Recovery is the loss-recovery view — the sender's retransmit machinery
-	// next to the receiver's reorder frontier. Mirrored here (and rendered as
-	// one text line) because BOTH output paths round-trip through this struct,
-	// so a field the visor sends but this mirror lacks is silently dropped.
+	// Recovery is the loss recovery view. A field missing from this mirror is silently dropped
+	// from both outputs.
 	Recovery *muxRecoveryInfo `json:"recovery,omitempty"`
-	// TunnelRole is the local end's label for this route group: "active" (it
-	// carries streams) or "standby" (held open and measured, ready to take
-	// over). Empty for a group that is not one of a multi-tunnel app's
-	// tunnels, and empty when read from the EXIT — the accepting end does not
-	// know which of a peer's tunnels are in standby.
+	// TunnelRole is "active" or "standby" for a multi-tunnel app's group. It is empty otherwise
+	// and when read from the exit.
 	TunnelRole string `json:"tunnel_role,omitempty"`
 	// LegReserve marks a standby group a leg split built: a leg the pool can
 	// re-take, never a tunnel.
 	LegReserve bool `json:"leg_reserve,omitempty"`
-	// Shape / ShapeTarget / ShapeSource are the SESSION's multiplexing shape:
-	// what this app holds to this exit right now ("2x2" = two tunnels of two
-	// legs), the shape it is being held at, and whether that target came from
-	// the auto rule or from the mux.shape knob. Empty on a standby tunnel and
-	// on an accept-side group.
+	// Shape, ShapeTarget and ShapeSource are the session's mux shape ("2x2"), its target and
+	// whether auto or mux.shape set it. Empty on standby and accept groups.
 	Shape       string `json:"shape,omitempty"`
 	ShapeTarget string `json:"shape_target,omitempty"`
 	ShapeSource string `json:"shape_source,omitempty"`
-	// ShapeTunnels is the k the target asks for (0 under auto). LastMove is the
-	// session's most recent shape move and MoveCounts the tally per move name,
-	// so `mux info` shows WHY the shape is what it is without the event ring.
+	// ShapeTunnels is the target's k, 0 under auto. LastMove and MoveCounts explain the shape.
 	ShapeTunnels int               `json:"shape_tunnels,omitempty"`
 	LastMove     *muxShapeMoveInfo `json:"last_move,omitempty"`
 	MoveCounts   map[string]uint64 `json:"move_counts,omitempty"`
 }
 
-// muxShapeMoveInfo is the CLI-side mirror of router.MuxShapeMove (json tags are
-// the stable contract): one of the four shape primitives, the shapes either
-// side of it, and the sentence that explains it.
+// muxShapeMoveInfo mirrors router.MuxShapeMove, one shape primitive with the shapes before
+// and after and a reason.
 type muxShapeMoveInfo struct {
 	Move   string    `json:"move"`
 	From   string    `json:"from"`
@@ -262,11 +231,8 @@ type muxShapeMoveInfo struct {
 	At     time.Time `json:"at"`
 }
 
-// muxRecoveryInfo is the CLI-side mirror of router.MuxRecovery (json tags are
-// the stable contract). A reorder wedge is diagnosed by reading the sender half
-// against the receiver half: SACKsRecv flat with LastSACKRecvMsAgo growing means
-// the peer's feedback is not arriving; RetxSkippedMissing climbing means it IS
-// arriving but names sequences the retx buffer no longer holds.
+// muxRecoveryInfo mirrors router.MuxRecovery. Flat SACKsRecv means feedback is lost, and
+// rising RetxSkippedMissing means it names sequences no longer buffered.
 type muxRecoveryInfo struct {
 	WriteSeq           uint32  `json:"write_seq"`
 	RetxHeld           int     `json:"retx_held"`
@@ -303,22 +269,17 @@ type muxLegInfo struct {
 	RemotePK       string  `json:"remote_pk"`
 	LatencyMS      float64 `json:"latency_ms,omitempty"`
 	RouteLatencyMS float64 `json:"route_latency_ms,omitempty"`
-	// Direct is true for a 1-hop leg straight to the far endpoint, false for a
-	// relayed (multihop) leg. The router computes it, but the CLI mirror struct
-	// dropped it — so it read as null in `proxy mux-info --json` even though the
-	// unidirectional split keys on exactly this.
+	// Direct is true for a 1-hop leg and false for a relayed one. The unidirectional split uses
+	// it.
 	Direct      bool   `json:"direct"`
 	SentBytes   uint64 `json:"sent_bytes"`
 	SentPackets uint64 `json:"sent_packets"`
 	RecvBytes   uint64 `json:"recv_bytes"`
 	RecvPackets uint64 `json:"recv_packets"`
-	// PayloadBytes is the unique in-order payload this leg delivered (retransmits
-	// excluded), so per-leg values sum to the transfer size — the clean signal for
-	// which legs carried a direction's data.
+	// PayloadBytes is unique in-order payload this leg delivered, without retransmits, so legs
+	// sum to the transfer size.
 	PayloadBytes uint64 `json:"payload_bytes"`
-	// DupBytes / RepairBytes decompose RecvBytes further: inbound duplicates
-	// (the peer's spurious retransmits, concentrated on the fastest leg) and
-	// FEC repair frames (deliberate overhead).
+	// DupBytes and RepairBytes split RecvBytes into inbound duplicates and FEC repair frames.
 	DupBytes       uint64  `json:"dup_bytes"`
 	RepairBytes    uint64  `json:"repair_bytes"`
 	Retransmits    uint64  `json:"retransmits"`
@@ -327,20 +288,11 @@ type muxLegInfo struct {
 	GoodputDownBps float64 `json:"goodput_down_bps,omitempty"`
 	Alive          bool    `json:"alive"`
 	Standby        bool    `json:"standby"`
-	// Hops is the leg's full forward route (every hop to the destination,
-	// full PKs, per-hop transport type + latency) — the visor has sent it
-	// since the per-leg route telemetry landed, but this mirror struct
-	// lacked the field, so BOTH output paths (which round-trip the RPC
-	// response through this struct — see render) silently dropped it:
-	// `--json`/`--jq` showed every leg with an empty hop list while
-	// `proxy tree` (whose own treeLegInfo mirror carries the field)
-	// rendered the full chains from the very same RPC.
+	// Hops is the leg's full forward route. It must be in this mirror or both outputs drop it.
 	Hops []muxHopInfo `json:"hops,omitempty"`
 }
 
-// muxHopInfo is one hop of a leg's forward route — the CLI-side mirror of
-// visor.MuxHopInfo (json tags are the stable contract). From/To are FULL
-// public keys, never truncated.
+// muxHopInfo mirrors visor.MuxHopInfo, one hop of a leg. From and To are full public keys.
 type muxHopInfo struct {
 	TpID      string  `json:"tp_id"`
 	From      string  `json:"from"`
@@ -349,11 +301,8 @@ type muxHopInfo struct {
 	LatencyMS float64 `json:"latency_ms,omitempty"`
 }
 
-// muxRateTracker remembers the previous poll's per-leg byte counters so
-// --watch can render throughput (rate), each leg's share of the total, and an
-// aggregate — the live "what am I getting" view — instead of just cumulative
-// counters. Keyed by route-group descriptor + leg index (both stable across
-// polls). A one-shot render uses a fresh tracker, so rates show "-".
+// muxRateTracker keeps the last poll's per-leg counters, keyed by descriptor and leg index,
+// so --watch can show rates. A one-shot render shows "-".
 type muxRateTracker struct {
 	prev map[string]muxLegBytes
 	at   time.Time
@@ -383,18 +332,11 @@ func humanRate(bytesPerSec float64) string {
 	return humanBytes(uint64(bytesPerSec)) + "/s"
 }
 
-// renderMuxInfo prints the visor's mux info response. We re-marshal/
-// unmarshal through the local muxRouteGroupInfo struct so the CLI's
-// render logic doesn't reach into the visor package's internal type
-// — the JSON contract is the stable boundary.
-//
-// infos is the value returned by rpcClient.RouteGroupMuxInfo; we
-// take it as 'any' so the CLI doesn't import the visor type
-// directly.
+// renderMuxInfo prints the mux info. infos is any and is re-marshaled through the local
+// mirror, so the CLI does not import the visor type.
 func (t *muxRateTracker) render(cmd *cobra.Command, infos any) {
-	// JSON path: marshal the wire response directly. Re-encoding via
-	// our local mirror struct preserves field naming and avoids
-	// importing the visor type for json contract reasons.
+	// Marshal through the local mirror, which keeps field names without importing the visor
+	// type.
 	if cliout.JSONMode(cmd) {
 		raw, _ := json.Marshal(infos) //nolint:errcheck
 		var roundTripped []muxRouteGroupInfo
@@ -403,9 +345,7 @@ func (t *muxRateTracker) render(cmd *cobra.Command, infos any) {
 		return
 	}
 
-	// Re-marshal for the text path's data shape too — same JSON
-	// contract end-to-end so add-fields-on-server-only never silently
-	// drops out of the CLI render.
+	// The text path also goes through the JSON contract.
 	raw, _ := json.Marshal(infos) //nolint:errcheck
 	var rgs []muxRouteGroupInfo
 	_ = json.Unmarshal(raw, &rgs) //nolint:errcheck
@@ -415,18 +355,14 @@ func (t *muxRateTracker) render(cmd *cobra.Command, infos any) {
 		return
 	}
 
-	// Throughput is a rate, so it needs two samples. On the first render (or a
-	// one-shot) t.at is zero — rates / share / aggregate show "-"; --watch
-	// fills them in from the second tick onward.
+	// Rates need two samples, so the first render shows "-".
 	now := time.Now()
 	elapsed := now.Sub(t.at).Seconds()
 	haveRates := !t.at.IsZero() && elapsed > 0
 	next := make(map[string]muxLegBytes)
 
 	for ri, rg := range rgs {
-		// role=standby marks a tunnel held open, measured and ready to take
-		// over but carrying no streams. Printed only when the local end
-		// labeled the group; an exit never does.
+		// role=standby marks a ready tunnel with no streams. An exit never labels one.
 		role := ""
 		if rg.TunnelRole != "" {
 			role = "  role=" + rg.TunnelRole
@@ -480,10 +416,8 @@ func (t *muxRateTracker) render(cmd *cobra.Command, infos any) {
 				cmdutil.Printf("       directional=true  flipped=%v  flip_pinned=%s\n",
 					rg.Flipped, rg.FlipPinned)
 			}
-			// Loss recovery, one line: the sender's retransmit window and the
-			// inbound SACK feedback, then the receive frontier's wedge history.
-			// A stalled group with sack_recv going stale is a dead feedback path;
-			// one with retx_skip climbing is a retx window that aged out.
+			// One recovery line. Stale sack_recv means a dead feedback path, and rising retx_skip means
+			// an aged-out retx window.
 			if r := rg.Recovery; r != nil {
 				cmdutil.Printf("       recovery: retx_held=%d[%d..%d] sent=%d skip_missing=%d req[sack=%d hol=%d flush=%d] err=%d window_waits=%d/%d tlp=%d | sack_recv=%d %s contig=%d | sack_sent=%d %s | reorder_drops=%d wedge_ticks=%d wedges=%d longest=%dms\n",
 					r.RetxHeld, r.RetxMinSeq, r.RetxMaxSeq, r.RetxSent, r.RetxSkippedMissing, r.RetxReqSACK, r.RetxReqHOL, r.RetxReqFlush, r.RetxSendErrors, r.SendWindowWaits, r.SendWindowTimeouts, r.TLPProbes,
@@ -523,9 +457,7 @@ func (t *muxRateTracker) render(cmd *cobra.Command, infos any) {
 			totSent += sentRate[li]
 		}
 
-		// Pass 2: render. recv/s, sent/s, share, health are the live signals;
-		// recv/sent are the cumulative totals. share surfaces the self-healing
-		// story — one leg at ~100% means the others are degraded/dropped.
+		// Pass 2 renders. A share of about 100% on one leg means the others are degraded or dropped.
 		var b bytes.Buffer
 		w := tabwriter.NewWriter(&b, 0, 0, 3, ' ', 0)
 		fmt.Fprintln(w, "  leg\ttp_id\ttype\tremote\tlatency\trecv/s\tsent/s\tshare\thealth\trecv\tsent") //nolint:errcheck
@@ -596,12 +528,8 @@ func humanBytes(n uint64) string {
 	}
 }
 
-// farEnd is this route group's PEER — the exit for a dialing client. The visor
-// names it outright (far_end_pk) because the setup node hands EACH edge the
-// descriptor that points AT that edge: Desc.DstPK is the LOCAL visor on both
-// sides, so rendering it as the route's destination printed this visor's own
-// key as its exit. A visor older than the field sends nothing (or a null key),
-// and the dialed orientation — the descriptor's Src — is the answer then.
+// farEnd is this group's peer, from far_end_pk, since Desc.DstPK is the local visor on both
+// sides. Older visors lack it, so it falls back to Desc's Src.
 func (rg muxRouteGroupInfo) farEnd() string {
 	if pk := rg.FarEndPK; pk != "" && strings.Trim(pk, "0") != "" {
 		return pk

@@ -1,13 +1,7 @@
 // Package climail cmd/skywire-cli/commands/mail/mail.go c4-vis-cli
 //
-// `skywire cli mail` — the visor's mailbox (mailbox.go) and the runtime
-// control surface for its in-process SMTP→skywire bridge
-// (pkg/visor/embedded_skymail_bridge.go).
-//
-// SMTP-side analog of `skywire cli resolver`. Bare `mail` prints
-// status; `up`/`down` toggle the bridge via the same
-// SetEmbeddedProxyEnabled RPC the resolver tree uses, with kind
-// "bridge".
+// `skywire cli mail` covers the visor's mailbox (mailbox.go) and control of its in-process
+// SMTP to skywire bridge. `up` and `down` toggle the bridge.
 package climail
 
 import (
@@ -112,9 +106,8 @@ var downCmd = &cobra.Command{
 	},
 }
 
-// renderMailStatus is the human-readable status table. Returns "(no
-// skymail_bridge configured)" rather than an empty table so the
-// operator can distinguish absent from disabled.
+// renderMailStatus is the status table. It says "(no skymail_bridge configured)" so absent
+// differs from disabled.
 func renderMailStatus(s *visorapi.EmbeddedProxiesStatus) string {
 	if s == nil || s.SkymailBridge == nil {
 		return "(no skymail_bridge configured)\n"

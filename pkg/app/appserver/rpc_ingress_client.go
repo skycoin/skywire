@@ -21,21 +21,17 @@ import (
 type RPCIngressClient interface {
 	SetDetailedStatus(status string) error
 	SetOTP(otp string) error
-	// Notify publishes a user-facing notification to the visor's
-	// notification hub. The visor overwrites the App field from the calling
-	// proc's identity, so it may be left empty.
+	// Notify publishes a notification to the visor's hub. The visor overwrites App, so it may
+	// be empty.
 	Notify(n NotifyReq) error
 	SetConnectionDuration(dur int64) error
 	SetError(appErr string) error
 	SetAppPort(appPort routing.Port) error
-	// ProxyStatus fetches the visor-built rich read-only status snapshot for
-	// this app (per-leg mux telemetry, recent logs, route/transport events).
-	// An empty snapshot (no error) means the visor has no data; the caller
-	// then renders its own local view.
+	// ProxyStatus fetches the visor's status snapshot for this app. An empty one with no
+	// error means the app renders its own view.
 	ProxyStatus() (proxystatus.Snapshot, error)
-	// LocalServices lists the in-process services on this app's own visor that
-	// it can dial over this same data plane — the resolving proxies, each with
-	// the hostname suffixes it answers for.
+	// LocalServices lists the in-process services on the app's own visor that it can dial,
+	// with the hostname suffixes each answers for.
 	LocalServices() ([]appnet.LocalService, error)
 	// ContactNames fetches the visor contact book as key hex to name. Empty
 	// when this app may not read it.
@@ -59,25 +55,14 @@ type RPCIngressClient interface {
 	ChatContactSave(pk cipher.PubKey, name string) (bool, error)
 	ChatContactForget(pk cipher.PubKey) error
 	Dial(remote appnet.Addr) (connID uint16, localPort routing.Port, err error)
-	// DialWithOptions asks the server to dial req.Addr with the per-call
-	// options req carries — mux route counts, min-hops (symmetric and
-	// per-direction), the direct-transport shortcut, multi-tunnel
-	// diversification and its disjoint requirement, and the tunnel's role
-	// label. See DialOptionsReq for each field. A req with nothing explicit
-	// set (DialOptionsReq.Explicit) is equivalent to plain Dial.
-	//
-	// It takes the request struct rather than a positional list because the
-	// option set grows: every new dial option used to mean a new parameter on
-	// this method, its mock and every call site.
+	// DialWithOptions dials req.Addr with per-call options (see DialOptionsReq). With nothing
+	// explicit set it is equivalent to Dial.
 	DialWithOptions(req DialOptionsReq) (connID uint16, localPort routing.Port, err error)
-	// NoteMuxEvent records a TUNNEL event the app decided — a standby tunnel
-	// promoted, an active one parked, a dead one retired — on the route group
-	// the app dialed from req.LocalPort, and re-labels that group's tunnel
-	// role. See NoteMuxEventReq.
+	// NoteMuxEvent records an app-decided tunnel event on the route group dialed from
+	// req.LocalPort and re-labels its tunnel role.
 	NoteMuxEvent(req NoteMuxEventReq) error
-	// GrowMux asks the visor to widen the tunnel the app dialed from
-	// req.LocalPort by req.Legs mux legs, built on the routes of the app's own
-	// STANDBY tunnels to the same exit. Returns how many legs were added.
+	// GrowMux widens the tunnel dialed from req.LocalPort by req.Legs legs from the app's
+	// standby tunnels, and returns how many were added.
 	GrowMux(req GrowMuxReq) (int, error)
 	// AppSettings polls the visor for this app's live tuning knobs, reporting
 	// the version the app currently has installed. See AppSettingsResp.
@@ -193,9 +178,8 @@ func (c *rpcIngressClient) Dial(remote appnet.Addr) (connID uint16, localPort ro
 	return resp.ConnID, resp.LocalPort, nil
 }
 
-// DialWithOptions sends `DialWithOptions` command to the server.
-// A request with nothing explicit set falls through to plain Dial semantics on
-// the server side (no extra round-trip cost beyond the slightly larger request).
+// DialWithOptions sends `DialWithOptions` to the server, which treats a request with
+// nothing explicit set like plain Dial.
 func (c *rpcIngressClient) DialWithOptions(req DialOptionsReq) (connID uint16, localPort routing.Port, err error) {
 	var resp DialResp
 	if err := c.rpc.Call(c.formatMethod("DialWithOptions"), &req, &resp); err != nil {

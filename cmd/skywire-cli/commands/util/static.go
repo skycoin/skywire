@@ -1,13 +1,7 @@
 // Package cliutil cmd/skywire-cli/commands/util/static.go c4-vis-cli
 //
-// `skywire cli util serve` — a small static-file HTTP server for
-// pairing with `cli serve add 80 --to <addr>`. Lives under `util`
-// because it isn't part of the core visor RPC surface; the visor
-// itself doesn't host static files.
-//
-// Was top-level `cli serve <dir>` historically; the top-level name
-// was reclaimed for port registration. Old invocations should use
-// `cli util serve <dir>`.
+// `skywire cli util serve` is a static file server to pair with `cli serve add`, since
+// the visor does not host static files.
 package cliutil
 
 import (

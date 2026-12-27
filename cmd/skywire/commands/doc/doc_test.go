@@ -1,8 +1,5 @@
-// Package doc cmd/skywire/commands/doc/doc_test.go unit tests for the markdown doc generator —
-// the pure page/render/sanitize helpers, the cobra-tree walker (collect /
-// visibleChildren / flagUsagesIncludingHidden), the runCapture exec wrapper
-// (success / failure / timeout against a stub script), and the RootCmd Run
-// callback in both dry-run and write modes.
+// Package doc unit tests for the markdown generator, tree walker, runCapture and the Run
+// callback.
 package doc
 
 import (
@@ -17,9 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// saveGlobals snapshots the mutable package-level flag vars + os.Args and
-// restores them after the test, so tests that poke the generator's globals
-// don't bleed into one another.
+// saveGlobals snapshots the flag vars and os.Args and restores them after the test.
 func saveGlobals(t *testing.T) {
 	t.Helper()
 	o, d, ml := outDir, dryRun, maxLines
@@ -269,9 +264,8 @@ func TestRender_CaptureErrorNoteSuppressed(t *testing.T) {
 
 // ---- RootCmd.Run -----------------------------------------------------------
 
-// mountRoot builds a small umbrella tree with RootCmd (the `doc` command)
-// and a couple of documentable subcommands mounted under it, returning the
-// umbrella root.
+// mountRoot builds a small tree with `doc` and a couple of subcommands and returns the
+// root.
 func mountRoot() *cobra.Command { //nolint
 	root := runnable("skywire", "umbrella")
 	root.AddCommand(RootCmd)

@@ -1,22 +1,7 @@
 // Package appnet pkg/app/appnet/local_service.go c2-vis-appsvc
 //
-// Local services: in-process handlers that an app on THIS visor reaches over
-// the data plane it already holds, with no localhost port and no network hop. A
-// dial to the visor's own PK on a registered port is served over net.Pipe.
-//
-// The resolving proxies are the motivating case. An app wanting to hand a
-// `<pk>.skynet` name to the resolver had only one way in: the resolver's SOCKS5
-// listener on 127.0.0.1, which means a second proxy hop and a port the operator
-// has to configure on both sides.
-//
-// This is deliberately NOT pkg/visor's ServiceRegistry. That map is the one
-// handleServerConn dispatches INCOMING peer connections from, on the sky
-// forwarding ports, where the CALLER names the port it wants — so membership
-// there is mesh reachability, and the registry path returns before the
-// per-port PK whitelist below it. A resolving proxy must never be reachable
-// that way: a peer would be resolving this visor's alias table through its
-// MITM CA and leaving through its exit. A local service has no port on the
-// forwarding server, so a peer has nothing to name.
+// Local services are in-process handlers that apps on this visor dial over net.Pipe.
+// They are kept out of ServiceRegistry so that peers can never reach them.
 package appnet
 
 import (
@@ -39,26 +24,21 @@ type LocalHandler func(conn net.Conn)
 // handler registered on it.
 var ErrNoLocalService = errors.New("no local service registered on that address")
 
-// LocalService describes one in-process service that apps on this visor may
-// dial. It is what an app asking the visor what it can reach gets back, so an
-// app matches on what a service answers for instead of hard-coding a port.
+// LocalService describes an in-process service that apps on this visor may dial. Apps
+// match on what it answers for instead of hard-coding a port.
 type LocalService struct {
-	// Port is the routing port an app dials on its own visor's PK. The
-	// resolving proxies use their own SOCKS5 port number, which
-	// ValidateResolvers already keeps unique across resolvers.
+	// Port is the routing port an app dials on its own visor's PK. Resolving proxies use
+	// their SOCKS5 port, which ValidateResolvers keeps unique.
 	Port routing.Port
 	// Label names the service in logs ("skynet_web", "dmsg_web").
 	Label string
-	// Suffixes are the hostname suffixes this service answers for, where it
-	// answers for names at all: ".skynet", ".dmsg". Empty means the app has to
-	// know what the service is for by its label.
+	// Suffixes are the hostname suffixes this service answers for, such as ".skynet" or
+	// ".dmsg". Empty means the app must know the service by its label.
 	Suffixes []string
 }
 
-// localKey identifies a local service. The address family is deliberately not
-// part of the key: an app reaches its own visor the same way whichever of
-// skynet / dmsg it happens to address it by, and a local service is served
-// before either carrier is involved.
+// localKey identifies a local service. It leaves out the address family, because a local
+// service is served before either skynet or dmsg is involved.
 type localKey struct {
 	pk   cipher.PubKey
 	port routing.Port
@@ -75,10 +55,8 @@ var (
 	localServicesMx sync.RWMutex
 )
 
-// RegisterLocalService makes handler reachable to apps on this visor that dial
-// pk:svc.Port, where pk is this visor's own public key. Overwrites any handler
-// on the same address — matching AddNetworker's last-writer-wins semantics,
-// which a restarted resolver relies on.
+// RegisterLocalService makes handler reachable to local apps at this visor's pk:svc.Port.
+// It overwrites any handler there, which a restarted resolver relies on.
 func RegisterLocalService(pk cipher.PubKey, svc LocalService, handler LocalHandler) {
 	localServicesMx.Lock()
 	localServices[localKey{pk: pk, port: svc.Port}] = localService{svc: svc, handler: handler}
@@ -132,9 +110,8 @@ func LocalServices(pk cipher.PubKey) []LocalService {
 	return out
 }
 
-// DialLocalService serves addr in-process over net.Pipe: the handler runs on
-// its own goroutine with the server end, and the client end is returned. No
-// transport, no route, no listener.
+// DialLocalService runs the handler on its own goroutine over net.Pipe and returns the
+// client end, with no transport, route or listener.
 func DialLocalService(addr Addr) (net.Conn, error) {
 	localServicesMx.RLock()
 	svc, ok := localServices[localKey{pk: addr.PubKey, port: addr.Port}]
@@ -145,16 +122,11 @@ func DialLocalService(addr Addr) (net.Conn, error) {
 
 	clientEnd, serverEnd := net.Pipe()
 
-	// The handler's conn reports the service's own address as its peer. A
-	// handler that reads a caller identity off RemoteAddr — the dmsghttp
-	// landing page takes its PK whitelist decision that way — then sees this
-	// visor's own PK, which is the truth: the caller is an app on this visor,
-	// and local access through one's own service is inherently authorized.
+	// RemoteAddr is this visor's own PK, so PK whitelists such as the dmsghttp landing page
+	// treat a local app as authorized.
 	go svc.handler(&localConn{Conn: serverEnd, local: addr, remote: addr})
 
-	// The client end has no routing port of its own because no route group
-	// exists to name. Port 0 lands in the dial response's LocalPort, which is
-	// only ever used to name a route group back to the visor.
+	// The client end uses port 0 because there is no route group to name.
 	return &localConn{
 		Conn:   clientEnd,
 		local:  Addr{Net: addr.Net, PubKey: addr.PubKey, Port: 0},

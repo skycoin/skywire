@@ -46,11 +46,8 @@ func (l *Listener) Accept() (net.Conn, error) {
 		remote: remote,
 	}
 
-	// lock is needed, since the conn is already added to the manager,
-	// but has no `freeConn`. It shouldn't really happen under usual
-	// circumstances, but the data race is possible. If we try to close
-	// the conn without `freeConn` while the next few lines are running,
-	// the panic may raise without this lock
+	// The lock is needed because the conn is in the manager with no freeConn yet, and closing
+	// it during the next lines could panic.
 	conn.freeConnMx.Lock()
 
 	free, err := l.cm.Add(connID, conn)
