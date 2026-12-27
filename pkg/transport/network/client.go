@@ -168,7 +168,7 @@ func (f *ClientFactory) MakeClient(netType types.Type, port int) (Client, error)
 	case types.DMSG:
 		return newDmsgClient(f.DmsgC), nil
 	}
-	// STCPR, SUDPH and QUIC need AR and raw UDP/TCP, so makeResolvedClient is a stub on TinyGo.
+	// STCPR, SUDPH and QUIC need AR and raw UDP/TCP.
 	return f.makeResolvedClient(netType, generic, port)
 }
 
