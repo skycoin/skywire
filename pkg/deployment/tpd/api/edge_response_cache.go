@@ -26,36 +26,72 @@ type edgeRespCache struct {
 	now   func() time.Time
 	mu    sync.Mutex
 	slots map[cipher.PubKey]*respCacheSlot
+	// computing holds the locks of the edges being read.
+	computing map[cipher.PubKey]*edgeComputing
 }
 
 func newEdgeRespCache(ttl time.Duration) *edgeRespCache {
 	if ttl <= 0 {
 		ttl = edgeRespCacheTTL
 	}
-	return &edgeRespCache{ttl: ttl, now: time.Now, slots: map[cipher.PubKey]*respCacheSlot{}}
+	return &edgeRespCache{ttl: ttl, now: time.Now, slots: map[cipher.PubKey]*respCacheSlot{}, computing: map[cipher.PubKey]*edgeComputing{}}
+}
+
+// edgeComputing is the lock of one edge while requests for it wait.
+type edgeComputing struct {
+	sync.Mutex
+	waiting int
+}
+
+// edgeLock locks one edge, so a slow read of it holds up no other.
+func (c *edgeRespCache) edgeLock(edge cipher.PubKey) (unlock func()) {
+	c.mu.Lock()
+	e := c.computing[edge]
+	if e == nil {
+		e = &edgeComputing{}
+		c.computing[edge] = e
+	}
+	e.waiting++
+	c.mu.Unlock()
+	e.Lock()
+	return func() {
+		e.Unlock()
+		c.mu.Lock()
+		if e.waiting--; e.waiting == 0 {
+			delete(c.computing, edge)
+		}
+		c.mu.Unlock()
+	}
 }
 
 // body returns the marshaled JSON and its gzip-compressed form for the edge,
-// recomputing via compute() at most once per TTL. The lock is held across
+// recomputing via compute() at most once per TTL. The edge's lock is held across
 // compute so concurrent misses for the same edge share a single recompute
 // (single-flight). On compute error a still-cached (stale) body is returned
 // when present; otherwise the error is propagated and nothing is cached.
 func (c *edgeRespCache) body(edge cipher.PubKey, compute func() ([]byte, error)) (raw, gz []byte, err error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
+	unlock := c.edgeLock(edge)
+	defer unlock()
 
 	now := c.now()
-	if slot := c.slots[edge]; slot != nil && now.Before(slot.expiresAt) {
+	c.mu.Lock()
+	slot := c.slots[edge]
+	c.mu.Unlock()
+	if slot != nil && now.Before(slot.expiresAt) {
 		return slot.raw, slot.gz, nil
 	}
 
 	body, cerr := compute()
 	if cerr != nil {
-		if slot := c.slots[edge]; slot != nil { // stale-on-error
+		if slot != nil { // stale-on-error
 			return slot.raw, slot.gz, nil
 		}
 		return nil, nil, cerr
 	}
+	gzBody := gzipBytes(body)
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
 
 	// Sweep expired slots on miss: bounds memory at the active-edge set
 	// rather than the all-time-queried set, at O(N) per miss where N is
@@ -66,7 +102,6 @@ func (c *edgeRespCache) body(edge cipher.PubKey, compute func() ([]byte, error))
 		}
 	}
 
-	gzBody := gzipBytes(body)
 	c.slots[edge] = &respCacheSlot{
 		raw:       body,
 		gz:        gzBody,

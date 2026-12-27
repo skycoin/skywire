@@ -3,6 +3,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -502,7 +503,7 @@ func (s *redisStore) GetAllVisorSummaries(ctx context.Context, v2 bool, timeline
 	// shows the days it was up. The reward run reads yesterday after midnight.
 	pkHexes, err := s.client.SUnion(ctx, sdUptimeOnlineKeysHistory(now)...).Result()
 	if err != nil {
-		pkHexes = nil
+		return nil, fmt.Errorf("visors seen: %w", err)
 	}
 
 	if len(pkHexes) == 0 {
@@ -532,7 +533,9 @@ func (s *redisStore) GetAllVisorSummaries(ctx context.Context, v2 bool, timeline
 		}
 
 		if v2 || timeline {
-			summary.Daily = s.getDailyUptime(ctx, pkHex, now)
+			if summary.Daily, err = s.getDailyUptime(ctx, pkHex, now); err != nil {
+				return nil, fmt.Errorf("uptime of %s: %w", pkHex, err)
+			}
 		}
 
 		if timeline {
@@ -601,7 +604,7 @@ func (s *redisStore) isServiceOnline(ctx context.Context, pkHex string) bool {
 }
 
 // getDailyUptime returns the last 7 days of uptime percentages for a visor.
-func (s *redisStore) getDailyUptime(ctx context.Context, pkHex string, now time.Time) map[string]string {
+func (s *redisStore) getDailyUptime(ctx context.Context, pkHex string, now time.Time) (map[string]string, error) {
 	daily := make(map[string]string)
 
 	// Pipeline all history days' HGet into ONE round-trip instead of
@@ -618,8 +621,11 @@ func (s *redisStore) getDailyUptime(ctx context.Context, pkHex string, now time.
 
 	for i, cmd := range cmds {
 		countStr, err := cmd.Result()
-		if err != nil {
+		if errors.Is(err, redis.Nil) {
 			continue
+		}
+		if err != nil {
+			return nil, err
 		}
 		count, err := strconv.ParseFloat(countStr, 64)
 		if err != nil {
@@ -633,7 +639,7 @@ func (s *redisStore) getDailyUptime(ctx context.Context, pkHex string, now time.
 		daily[dates[i]] = fmt.Sprintf("%.2f", pct)
 	}
 
-	return daily
+	return daily, nil
 }
 
 // GetDailyTimeline reads the 288-bit timeline bitmap for each of the last 7 days.

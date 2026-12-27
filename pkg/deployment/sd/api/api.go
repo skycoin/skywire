@@ -328,7 +328,7 @@ func (a *API) refreshUptimesCache(ctx context.Context, logger logging.FieldLogge
 	uptimesV2, err := a.db.GetAllVisorSummaries(ctx, true, false)
 	if err != nil {
 		logger.WithError(err).Error("failed to refresh uptimes v2 cache")
-		uptimesV2 = uptimes
+		return // the last copy stays, since one without days would cost visors their reward
 	}
 	a.uptimesMu.Lock()
 	a.uptimesCache = uptimes

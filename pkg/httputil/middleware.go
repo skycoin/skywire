@@ -18,9 +18,13 @@ import (
 )
 
 // RealIP sets r.RemoteAddr from True-Client-IP, X-Real-IP or the first
-// X-Forwarded-For address, when one holds a valid IP.
+// X-Forwarded-For address, when one holds a valid IP. A caller known by its key keeps it.
 func RealIP(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil && len(host) == 66 {
+			next.ServeHTTP(w, r)
+			return
+		}
 		var ip string
 		switch {
 		case r.Header.Get("True-Client-IP") != "":

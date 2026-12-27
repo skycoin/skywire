@@ -56,7 +56,7 @@ func testMetricsStartup(t *testing.T, now time.Time) {
 	require.NoError(t, err)
 	defer pub.Close() //nolint:errcheck
 	m := &MetricsCXOPublisher{api: &API{store: fake}, pub: pub, log: logging.MustGetLogger("t"),
-		parts: map[string]int{}, unsaved: map[string][][]byte{}, now: func() time.Time { return now }}
+		parts: map[string]int{}, unsaved: map[string][][]byte{}, final: map[string]bool{}, now: func() time.Time { return now }}
 	m.publish(context.Background(), true)
 	require.NoError(t, pub.Flush())
 

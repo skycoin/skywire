@@ -107,6 +107,12 @@ func settledDates(now time.Time) []string {
 	return out
 }
 
+// visorBWDayStore is a store that keeps the published days.
+type visorBWDayStore interface {
+	SaveVisorBWDay(date string, body []byte) error
+	LoadVisorBWDay(date string) []byte
+}
+
 func (p *VisorBWCXOPublisher) publishOnce(ctx context.Context, now time.Time) {
 	ls, ok := p.api.store.(leafStore)
 	if !ok {
@@ -127,6 +133,16 @@ func (p *VisorBWCXOPublisher) publishOnce(ctx context.Context, now time.Time) {
 		if !inWindow[d] {
 			ops = append(ops, treestore.PutOp{Path: store.VisorBWDayPath(d)})
 		}
+	}
+	days, keepsDays := p.api.store.(visorBWDayStore)
+	if keepsDays {
+		missing = slices.DeleteFunc(missing, func(d string) bool {
+			body := days.LoadVisorBWDay(d)
+			if len(body) > 0 {
+				ops = append(ops, treestore.PutOp{Path: store.VisorBWDayPath(d), Value: body})
+			}
+			return len(body) > 0
+		})
 	}
 	samePublicIP, ready := p.api.samePublicIP()
 	if len(missing) > 0 && !ready {
@@ -161,7 +177,13 @@ func (p *VisorBWCXOPublisher) publishOnce(ctx context.Context, now time.Time) {
 			if err != nil {
 				continue
 			}
-			ops = append(ops, treestore.PutOp{Path: store.VisorBWDayPath(d), Value: cxoutils.Gzip(body)})
+			body = cxoutils.Gzip(body)
+			if keepsDays {
+				if err := days.SaveVisorBWDay(d, body); err != nil {
+					p.log.WithError(err).WithField("date", d).Warn("could not save the day of per-visor bandwidth")
+				}
+			}
+			ops = append(ops, treestore.PutOp{Path: store.VisorBWDayPath(d), Value: body})
 			p.log.WithField("date", d).WithField("visors", len(day.Visors)).
 				WithField("transports", day.Transports).WithField("same_network_excluded", day.SameNetworkExcluded).
 				Info("Published a settled day of per-visor bandwidth")

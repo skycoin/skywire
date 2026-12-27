@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/go-redis/redis/v8"
@@ -248,6 +249,9 @@ func (s *redisStore) GetTransportBandwidth(ctx context.Context, tpID uuid.UUID,
 	switch period {
 	case "daily":
 		for i := range limit {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
 			t := now.AddDate(0, 0, -i)
 			if !s.liveBandwidthDay(i) {
 				date := t.Format(MetricsDateFormat)
@@ -340,6 +344,9 @@ func (s *redisStore) GetVisorBandwidth(ctx context.Context, pk cipher.PubKey,
 	}
 
 	for d := bandwidthDailyLiveDays; s.leafArchive != "" && d < limit; d++ {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		date := now.AddDate(0, 0, -d).Format(MetricsDateFormat)
 		day := s.archivedDay(ctx, date)
 		for _, entry := range entries {
@@ -416,6 +423,10 @@ func (s *redisStore) BackupAndCleanOldBandwidth(ctx context.Context, backupPath 
 
 		// Append to per-visor .txt file
 		filePath := filepath.Join(backupPath, pkHex+".txt")
+		if had, err := os.ReadFile(filePath); err == nil && strings.Contains("\n"+string(had), "\n"+day8Str+" ") { //nolint:gosec
+			delPipe.Del(ctx, s.visorBandwidthDailyKey(pkHex, day8))
+			continue
+		}
 		f, err := os.OpenFile(filePath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644) //nolint:gosec
 		if err != nil {
 			s.log.WithError(err).WithField("pk", pkHex).Warn("Failed to open backup file")
@@ -432,11 +443,11 @@ func (s *redisStore) BackupAndCleanOldBandwidth(ctx context.Context, backupPath 
 		delPipe.Del(ctx, s.visorBandwidthDailyKey(pkHex, day8))
 	}
 
-	if err := s.cleanOldBandwidthDaily(ctx, now); err != nil {
+	if _, err := delPipe.Exec(ctx); err != nil && !errors.Is(err, redis.Nil) {
 		return err
 	}
 
-	if _, err := delPipe.Exec(ctx); err != nil && !errors.Is(err, redis.Nil) {
+	if err := s.cleanOldBandwidthDaily(ctx, now); err != nil {
 		return err
 	}
 

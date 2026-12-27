@@ -4,6 +4,7 @@ package store
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -486,7 +487,7 @@ func (r *redisStore) GetAllVisorSummaries(ctx context.Context, v2 bool, timeline
 	// shows the days it was up. The reward run reads yesterday after midnight.
 	heartbeatVisors, err := r.client.SUnion(ctx, uptimeOnlineKeysHistory(now)...).Result()
 	if err != nil {
-		heartbeatVisors = nil
+		return nil, fmt.Errorf("visors seen: %w", err)
 	}
 
 	if len(heartbeatVisors) == 0 {
@@ -517,7 +518,9 @@ func (r *redisStore) GetAllVisorSummaries(ctx context.Context, v2 bool, timeline
 		}
 
 		if v2 || timeline {
-			summary.Daily = r.getDailyUptime(ctx, pkHex, now)
+			if summary.Daily, err = r.getDailyUptime(ctx, pkHex, now); err != nil {
+				return nil, fmt.Errorf("uptime of %s: %w", pkHex, err)
+			}
 		}
 		if timeline {
 			summary.Timeline = r.GetDailyTimeline(ctx, pkHex, now)
@@ -529,7 +532,7 @@ func (r *redisStore) GetAllVisorSummaries(ctx context.Context, v2 bool, timeline
 	return result, nil
 }
 
-func (r *redisStore) getDailyUptime(ctx context.Context, pkHex string, now time.Time) map[string]string {
+func (r *redisStore) getDailyUptime(ctx context.Context, pkHex string, now time.Time) (map[string]string, error) {
 	daily := make(map[string]string)
 
 	// Pipeline all history days' HGet into ONE round-trip instead of
@@ -547,8 +550,11 @@ func (r *redisStore) getDailyUptime(ctx context.Context, pkHex string, now time.
 
 	for i, cmd := range cmds {
 		countStr, err := cmd.Result()
-		if err != nil {
+		if errors.Is(err, redis.Nil) {
 			continue
+		}
+		if err != nil {
+			return nil, err
 		}
 		count, err := strconv.ParseFloat(countStr, 64)
 		if err != nil {
@@ -560,7 +566,7 @@ func (r *redisStore) getDailyUptime(ctx context.Context, pkHex string, now time.
 		}
 		daily[dates[i]] = fmt.Sprintf("%.2f", pct)
 	}
-	return daily
+	return daily, nil
 }
 
 func (r *redisStore) GetDailyTimeline(ctx context.Context, pkHex string, now time.Time) map[string]string {

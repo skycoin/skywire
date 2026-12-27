@@ -36,7 +36,7 @@ func (f *leafFake) LoadMetricsLeaves(_ context.Context, dates []string) (map[str
 // and the body saved is the last one published for it.
 func TestMetricsSettleSavesDaysOnceSettled(t *testing.T) {
 	fake := &leafFake{saved: map[string][][]byte{}}
-	m := &MetricsCXOPublisher{api: &API{store: fake}, log: logging.MustGetLogger("t"), unsaved: map[string][][]byte{}}
+	m := &MetricsCXOPublisher{api: &API{store: fake}, log: logging.MustGetLogger("t"), unsaved: map[string][][]byte{}, final: map[string]bool{}}
 	ctx := context.Background()
 	body := func(id string) [][]byte { return savedDay(t, []store.TransportMetric{{ID: id, Type: "stcpr"}}) }
 
@@ -46,7 +46,12 @@ func TestMetricsSettleSavesDaysOnceSettled(t *testing.T) {
 	m.settle(ctx, map[string][][]byte{"d2": body("today-2"), "d1": body("yday-2")}, []string{"d2", "d1"})
 	require.Empty(t, fake.saved)
 
+	// Yesterday is not saved from a body built while it was open.
+	m.settle(ctx, map[string][][]byte{}, []string{"d2"})
+	require.Empty(t, fake.saved)
+
 	// Yesterday settles: its last body is saved, today stays unsaved.
+	m.final["d1"] = true
 	m.settle(ctx, map[string][][]byte{"d2": body("today-3")}, []string{"d2"})
 	require.Equal(t, map[string][][]byte{"d1": body("yday-2")}, fake.saved)
 	require.Contains(t, m.unsaved, "d2")
@@ -62,11 +67,12 @@ func TestMetricsSettleNeverKeepsAnEmptyDay(t *testing.T) {
 	empty := savedDay(t, []store.TransportMetric{})
 	full := savedDay(t, []store.TransportMetric{{ID: "x", Type: "stcpr"}})
 	fake := &leafFake{saved: map[string][][]byte{"d0": empty, "d1": full}}
-	m := &MetricsCXOPublisher{api: &API{store: fake}, log: logging.MustGetLogger("t"), unsaved: map[string][][]byte{}}
+	m := &MetricsCXOPublisher{api: &API{store: fake}, log: logging.MustGetLogger("t"), unsaved: map[string][][]byte{}, final: map[string]bool{}}
 	ctx := context.Background()
 
 	require.Equal(t, map[string][][]byte{"d1": full}, m.loadSettled(ctx, []string{"d0", "d1"}))
 
+	m.final["d2"] = true
 	m.settle(ctx, map[string][][]byte{"d2": empty}, nil)
 	require.NotContains(t, fake.saved, "d2")
 	require.Empty(t, m.unsaved)

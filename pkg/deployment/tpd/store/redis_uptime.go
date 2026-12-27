@@ -3,6 +3,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math/bits"
 	"strconv"
@@ -45,7 +46,7 @@ func (s *redisStore) GetAllVisorSummaries(ctx context.Context, v2 bool, timeline
 	// shows the days it was up. The reward run reads yesterday after midnight.
 	heartbeatVisors, err := s.client.SUnion(ctx, uptimeOnlineKeysHistory(now)...).Result()
 	if err != nil {
-		heartbeatVisors = nil
+		return nil, fmt.Errorf("visors seen: %w", err)
 	}
 
 	// Count p2p transports per visor for online determination.
@@ -96,7 +97,9 @@ func (s *redisStore) GetAllVisorSummaries(ctx context.Context, v2 bool, timeline
 
 		// Add daily history for v2+
 		if v2 || timeline {
-			summary.Daily = s.getDailyUptime(ctx, pkHex, now)
+			if summary.Daily, err = s.getDailyUptime(ctx, pkHex, now); err != nil {
+				return nil, fmt.Errorf("uptime of %s: %w", pkHex, err)
+			}
 		}
 
 		// Add timeline bitmaps for v3
@@ -133,16 +136,23 @@ func (s *redisStore) versionLatest(ctx context.Context, pkHex string, now time.T
 }
 
 // getDailyUptime computes the last 7 days of uptime percentages for a visor.
-func (s *redisStore) getDailyUptime(ctx context.Context, pkHex string, now time.Time) map[string]string {
+func (s *redisStore) getDailyUptime(ctx context.Context, pkHex string, now time.Time) (map[string]string, error) {
 	daily := make(map[string]string)
+	cmds := make([]*redis.StringCmd, uptimeHistoryDays)
+	pipe := s.client.Pipeline()
+	for i := range cmds {
+		cmds[i] = pipe.HGet(ctx, uptimeKey(pkHex, now.AddDate(0, 0, -i).Format("2006-01-02")), "count")
+	}
+	_, _ = pipe.Exec(ctx) //nolint:errcheck // per-command results below
 
-	for i := range uptimeHistoryDays {
+	for i, cmd := range cmds {
 		date := now.AddDate(0, 0, -i).Format("2006-01-02")
-		key := uptimeKey(pkHex, date)
-
-		countStr, err := s.client.HGet(ctx, key, "count").Result()
-		if err != nil {
+		countStr, err := cmd.Result()
+		if errors.Is(err, redis.Nil) {
 			continue
+		}
+		if err != nil {
+			return nil, err
 		}
 		count, err := strconv.ParseFloat(countStr, 64)
 		if err != nil {
@@ -156,7 +166,7 @@ func (s *redisStore) getDailyUptime(ctx context.Context, pkHex string, now time.
 		daily[date] = fmt.Sprintf("%.2f", pct)
 	}
 
-	return daily
+	return daily, nil
 }
 
 // getDailyTimeline reads the timeline bitmap for each of the last 7 days and
@@ -164,11 +174,17 @@ func (s *redisStore) getDailyUptime(ctx context.Context, pkHex string, now time.
 // 5-minute slot, ' ' = missed.
 func (s *redisStore) GetDailyTimeline(ctx context.Context, pkHex string, now time.Time) map[string]string {
 	timelines := make(map[string]string)
-	for i := range uptimeHistoryDays {
-		date := now.AddDate(0, 0, -i).Format("2006-01-02")
-		tlKey := uptimeTimelineKey(pkHex, date)
-		if line, ok := readTimelineLine(ctx, s.client, tlKey); ok {
-			timelines[date] = line
+	cmds := make([]*redis.StringCmd, uptimeHistoryDays)
+	pipe := s.client.Pipeline()
+	for i := range cmds {
+		cmds[i] = pipe.Get(ctx, uptimeTimelineKey(pkHex, now.AddDate(0, 0, -i).Format("2006-01-02")))
+	}
+	_, _ = pipe.Exec(ctx) //nolint:errcheck // per-command results below
+	for i, cmd := range cmds {
+		if raw, err := cmd.Bytes(); err == nil && len(raw) > 0 {
+			if line, ok := renderTimeline(raw); ok {
+				timelines[now.AddDate(0, 0, -i).Format("2006-01-02")] = line
+			}
 		}
 	}
 	return timelines
@@ -334,7 +350,7 @@ func (s *redisStore) GetTransportUptimeSummaries(ctx context.Context, tpIDs []uu
 	if len(tpIDs) == 0 {
 		members, err := s.client.SMembers(ctx, tpUptimeOnlineKey(today)).Result()
 		if err != nil {
-			return []TransportUptimeSummary{}, nil
+			return nil, err
 		}
 		for _, m := range members {
 			if id, perr := uuid.Parse(m); perr == nil {
@@ -349,14 +365,25 @@ func (s *redisStore) GetTransportUptimeSummaries(ctx context.Context, tpIDs []uu
 		arch = s.archivedTimelines(tpIDs, now)
 	}
 	result := make([]TransportUptimeSummary, 0, len(tpIDs))
-	for _, id := range tpIDs {
+	var seen []*redis.SliceCmd // of the current batch
+	for n, id := range tpIDs {
 		idStr := id.String()
-		key := tpUptimeKey(idStr, today)
+		if n%scanBatch == 0 {
+			batch := tpIDs[n:min(n+scanBatch, len(tpIDs))]
+			pipe := s.client.Pipeline()
+			seen = make([]*redis.SliceCmd, len(batch))
+			for i, b := range batch {
+				seen[i] = pipe.HMGet(ctx, tpUptimeKey(b.String(), today), "last_seen", "type")
+			}
+			if _, err := pipe.Exec(ctx); err != nil {
+				return nil, err
+			}
+		}
 
 		// Check online: has a heartbeat today and the transport entry still exists.
 		online := false
 		tpType := ""
-		vals, err := s.client.HMGet(ctx, key, "last_seen", "type").Result()
+		vals, err := seen[n%scanBatch].Result()
 		if err == nil && len(vals) >= 2 {
 			if lastStr, ok := vals[0].(string); ok {
 				if lastSeen, perr := strconv.ParseInt(lastStr, 10, 64); perr == nil {
@@ -462,26 +489,6 @@ func (s *redisStore) GetTransportDailyTimeline(ctx context.Context, tpID string,
 	}
 	_, timelines := s.transportDays(ctx, tpID, now, arch, false, true)
 	return timelines
-}
-
-// readTimelineLine fetches a 288-bit / 36-byte daily uptime bitmap
-// from redis with a single GET and renders it to the conventional
-// "." / " " text form. Returns (line, false) when the key doesn't
-// exist OR when no bits are set — matching the prior "skip empty
-// days" behavior of the per-bit pipeline this replaces.
-//
-// Was: Pipeline + 288 GETBIT calls per day, each allocating an
-// *IntCmd. With uptimeHistoryDays=7 that's 2,016 commands per
-// summary call; in production /uptimes?v=v3 served at p2p churn
-// rates this dominated TPD's GC (>70% CPU in runtime.scanObject /
-// spanClass.sizeclass per pprof). One GET per day reads the same
-// bytes server-side; same wire format the SETBIT writers use.
-func readTimelineLine(ctx context.Context, client redis.UniversalClient, tlKey string) (string, bool) {
-	raw, err := client.Get(ctx, tlKey).Bytes()
-	if err != nil || len(raw) == 0 {
-		return "", false
-	}
-	return renderTimeline(raw)
 }
 
 // renderTimeline renders a day's bitmap as "." for up and " " for down,

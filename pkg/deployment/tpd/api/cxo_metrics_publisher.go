@@ -111,6 +111,10 @@ type MetricsCXOPublisher struct {
 	// it.
 	unsaved map[string][][]byte
 
+	// final holds the days whose unsaved body was built after they closed. A day is
+	// saved only then, as reports for it arrive until it closes.
+	final map[string]bool
+
 	// now is the clock, time.Now when nil.
 	now func() time.Time
 
@@ -153,6 +157,7 @@ func StartMetricsCXOPublisher(ctx context.Context, api *API, dmsgC *dmsg.Client,
 		parts:  make(map[string]int),
 
 		unsaved: make(map[string][][]byte),
+		final:   make(map[string]bool),
 	}
 	if logger != nil {
 		logger.WithField("feed_pk", pub.Feed()).WithField("dmsg_port", skyenv.DmsgTPDMetricsCXOPort).
@@ -245,6 +250,11 @@ func (m *MetricsCXOPublisher) publish(ctx context.Context, full bool) {
 			days = metricsWindowDays
 		}
 	}
+	for i, date := range window {
+		if _, ok := m.unsaved[date]; ok && i >= open && !m.final[date] {
+			days = max(days, i+1)
+		}
+	}
 	metrics, err := m.fetch(ctx, days)
 	if err != nil {
 		// WARN, not DEBUG. A cycle that fails every tick makes the whole feed
@@ -288,6 +298,11 @@ func (m *MetricsCXOPublisher) publish(ctx context.Context, full bool) {
 	}
 	m.setParts(next)
 	// Only the days built here are settled; the saved ones are saved already.
+	for _, date := range window[open:days] {
+		if _, built := bodies[date]; built {
+			m.final[date] = true
+		}
+	}
 	m.settle(ctx, bodies, window[:open])
 }
 
@@ -625,13 +640,14 @@ func (m *MetricsCXOPublisher) settle(ctx context.Context, bodies map[string][][]
 	maps.Copy(m.unsaved, bodies)
 	ls, ok := m.api.store.(leafStore)
 	for date, parts := range m.unsaved {
-		if isOpen[date] {
+		if isOpen[date] || !m.final[date] {
 			continue
 		}
 		if emptyLeaf(parts) {
 			// Not saved, so the next start rebuilds the day from its rows.
 			m.log.WithField("date", date).Warn("settled metrics day holds no transports; not saving it")
 			delete(m.unsaved, date)
+			delete(m.final, date)
 			continue
 		}
 		if ok {
@@ -641,6 +657,7 @@ func (m *MetricsCXOPublisher) settle(ctx context.Context, bodies map[string][][]
 			}
 		}
 		delete(m.unsaved, date)
+		delete(m.final, date)
 	}
 }
 

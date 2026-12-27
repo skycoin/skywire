@@ -232,7 +232,7 @@ func (api *API) getTransportsByEdges(w http.ResponseWriter, r *http.Request) {
 
 	seen := make(map[uuid.UUID]bool)
 	var result []*transport.Entry
-	for _, pkStr := range pks {
+	for _, pkStr := range listUnique(pks) {
 		pk := cipher.PubKey{}
 		if err := pk.UnmarshalText([]byte(strings.TrimSpace(pkStr))); err != nil {
 			continue
@@ -607,12 +607,7 @@ func (api *API) getTransportBandwidth(w http.ResponseWriter, r *http.Request) {
 		period = "daily"
 	}
 
-	limit := 7
-	if l := r.URL.Query().Get("limit"); l != "" {
-		if parsed, err := strconv.Atoi(l); err == nil && parsed > 0 {
-			limit = parsed
-		}
-	}
+	limit := bandwidthDaysAsked(r)
 
 	history, err := api.store.GetTransportBandwidth(r.Context(), id, period, limit)
 	if err != nil {
@@ -621,6 +616,17 @@ func (api *API) getTransportBandwidth(w http.ResponseWriter, r *http.Request) {
 	}
 
 	httputil.WriteJSON(w, r, http.StatusOK, history)
+}
+
+// bandwidthDaysMax is how far back the bandwidth endpoints answer.
+const bandwidthDaysMax = 35
+
+// bandwidthDaysAsked reads the limit parameter, 7 days when it is not given.
+func bandwidthDaysAsked(r *http.Request) int {
+	if days, err := strconv.Atoi(r.URL.Query().Get("limit")); err == nil && days > 0 {
+		return min(days, bandwidthDaysMax)
+	}
+	return 7
 }
 
 // GET /bandwidth/visor/{pk}?period=daily&limit=7
@@ -639,12 +645,7 @@ func (api *API) getVisorBandwidth(w http.ResponseWriter, r *http.Request) {
 		period = "daily"
 	}
 
-	limit := 7
-	if l := r.URL.Query().Get("limit"); l != "" {
-		if parsed, err := strconv.Atoi(l); err == nil && parsed > 0 {
-			limit = parsed
-		}
-	}
+	limit := bandwidthDaysAsked(r)
 
 	history, err := api.store.GetVisorBandwidth(r.Context(), pk, period, limit)
 	if err != nil {
@@ -692,6 +693,48 @@ func (api *API) getUptimes(w http.ResponseWriter, r *http.Request) {
 	httputil.WriteJSON(w, r, http.StatusOK, uptimes)
 }
 
+// wholeNetworkRead waits until no other request reads every visor or transport. It
+// answers and returns false when the client gave up first.
+func (api *API) wholeNetworkRead(w http.ResponseWriter, r *http.Request) (done func(), ok bool) {
+	select {
+	case api.wholeNetwork <- struct{}{}:
+		return func() { <-api.wholeNetwork }, true
+	case <-r.Context().Done():
+		api.writeError(w, r, r.Context().Err())
+		return nil, false
+	}
+}
+
+// transportUptimesAll returns the summary of every transport seen today.
+func (api *API) transportUptimesAll(w http.ResponseWriter, r *http.Request, v2, timeline bool) ([]store.TransportUptimeSummary, bool) {
+	done, ok := api.wholeNetworkRead(w, r)
+	if !ok {
+		return nil, false
+	}
+	defer done()
+	summaries, err := api.store.GetTransportUptimeSummaries(r.Context(), nil, v2, timeline)
+	if err != nil {
+		api.writeError(w, r, err)
+		return nil, false
+	}
+	return summaries, true
+}
+
+// listUnique drops repeats and empty items from a list a client sent.
+func listUnique(items []string) []string {
+	seen := make(map[string]struct{}, len(items))
+	out := items[:0:0]
+	for _, item := range items {
+		item = strings.TrimSpace(item)
+		if _, dup := seen[item]; dup || item == "" {
+			continue
+		}
+		seen[item] = struct{}{}
+		out = append(out, item)
+	}
+	return out
+}
+
 // getUptimesV3 computes v3 responses on-demand for specific PKs.
 func (api *API) getUptimesV3(w http.ResponseWriter, r *http.Request, visorsParam string) {
 	// Get the full v2 cache to start from (has daily + version + online).
@@ -700,15 +743,25 @@ func (api *API) getUptimesV3(w http.ResponseWriter, r *http.Request, visorsParam
 		all = []store.VisorSummary{}
 	}
 
-	// Filter to requested PKs.
-	filtered := all
+	// The cached list is shared, so the timelines go into a copy.
+	filtered := slices.Clone(all)
 	if visorsParam != "" {
 		filtered = filterByPKs(all, visorsParam)
 	}
 
 	// Enrich with timeline data.
+	if visorsParam == "" {
+		done, ok := api.wholeNetworkRead(w, r)
+		if !ok {
+			return
+		}
+		defer done()
+	}
 	now := time.Now().UTC()
 	for i := range filtered {
+		if r.Context().Err() != nil {
+			return
+		}
 		pkHex := filtered[i].PK.Hex()
 		filtered[i].Timeline = api.store.GetDailyTimeline(r.Context(), pkHex, now)
 	}
@@ -789,7 +842,7 @@ func (api *API) postTransportUptimes(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case len(req.IDs) > 0:
 		ids := make([]uuid.UUID, 0, len(req.IDs))
-		for _, s := range req.IDs {
+		for _, s := range listUnique(req.IDs) {
 			id, perr := uuid.Parse(strings.TrimSpace(s))
 			if perr != nil {
 				continue
@@ -798,7 +851,7 @@ func (api *API) postTransportUptimes(w http.ResponseWriter, r *http.Request) {
 		}
 		summaries, err = api.store.GetTransportUptimeSummaries(r.Context(), ids, v2, timeline)
 	case len(req.PKs) > 0:
-		for _, pkHex := range req.PKs {
+		for _, pkHex := range listUnique(req.PKs) {
 			pkHex = strings.TrimSpace(pkHex)
 			if pkHex == "" {
 				continue
@@ -813,7 +866,10 @@ func (api *API) postTransportUptimes(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	default:
-		summaries, err = api.store.GetTransportUptimeSummaries(r.Context(), nil, v2, timeline)
+		var ok bool
+		if summaries, ok = api.transportUptimesAll(w, r, v2, timeline); !ok {
+			return
+		}
 	}
 
 	if err != nil {
@@ -1102,7 +1158,7 @@ func (api *API) getTransportUptimes(w http.ResponseWriter, r *http.Request) {
 		summaries, err = api.store.GetTransportUptimeSummaries(r.Context(), ids, v2, timeline)
 	} else if visorsParam != "" {
 		// Filter by visor PKs — get all transports for those visors.
-		for pkHex := range strings.SplitSeq(visorsParam, ";") {
+		for _, pkHex := range listUnique(strings.Split(visorsParam, ";")) {
 			pkHex = strings.TrimSpace(pkHex)
 			if pkHex == "" {
 				continue
@@ -1118,7 +1174,10 @@ func (api *API) getTransportUptimes(w http.ResponseWriter, r *http.Request) {
 		}
 	} else {
 		// All transports seen today — use the online set.
-		summaries, err = api.store.GetTransportUptimeSummaries(r.Context(), nil, v2, timeline)
+		var ok bool
+		if summaries, ok = api.transportUptimesAll(w, r, v2, timeline); !ok {
+			return
+		}
 	}
 
 	if err != nil {
@@ -1155,9 +1214,8 @@ func (api *API) getTransportUptimes(w http.ResponseWriter, r *http.Request) {
 // Network-wide transport uptime aggregate.
 func (api *API) getNetworkTransportUptime(w http.ResponseWriter, r *http.Request) {
 	// Get all transport summaries (no filter = all seen today).
-	summaries, err := api.store.GetTransportUptimeSummaries(r.Context(), nil, false, false)
-	if err != nil {
-		api.writeError(w, r, err)
+	summaries, ok := api.transportUptimesAll(w, r, false, false)
+	if !ok {
 		return
 	}
 
