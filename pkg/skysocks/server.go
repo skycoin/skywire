@@ -79,7 +79,11 @@ func NewServer(whitelist []cipher.PubKey, appCl *app.Client, opts ...ServerOptio
 func (s *Server) Serve(l net.Listener) error {
 	s.sMu.Lock()
 	s.listener = l
+	closed := s.isClosed()
 	s.sMu.Unlock()
+	if closed {
+		return l.Close()
+	}
 
 	if s.appCl != nil {
 		s.setAppStatus(appserver.AppDetailedStatusRunning)
@@ -278,10 +282,12 @@ func (s *Server) Close() error {
 		return nil
 	}
 
-	s.close()
-
 	defer s.sMu.Unlock()
 	s.sMu.Lock()
+	s.close()
+	if s.listener == nil {
+		return nil // Serve closes it
+	}
 	return s.listener.Close()
 }
 

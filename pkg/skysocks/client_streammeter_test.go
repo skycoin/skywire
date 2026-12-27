@@ -48,7 +48,7 @@ func TestCountingConnMetersBothDirections(t *testing.T) {
 // cumulative bytes and derives a smoothed rate from them.
 func TestStreamSnapshotBytesAndRate(t *testing.T) {
 	c := &Client{}
-	up, down := c.addStream(9, "example.com:443")
+	up, down := c.addStream(streamKey{id: 9}, "example.com:443")
 
 	// Simulate 100 KiB up and 400 KiB down having flowed through the stream.
 	up.Add(100 * 1024)

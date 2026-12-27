@@ -117,6 +117,7 @@ const (
 	ChunkTunnelConcurrency = "chunk.tunnel_concurrency"
 	ChunkRetryBudget       = "chunk.retry_budget"
 	ChunkIdleTimeout       = "chunk.idle_timeout"
+	RelayQuietTimeout      = "relay.quiet_timeout"
 	ChunkFreeRetries       = "chunk.free_retries"
 	ChunkOutstandingFactor = "chunk.outstanding_factor"
 	ChunkDepthDynamic      = "chunk.depth_dynamic"
@@ -377,6 +378,8 @@ func init() {
 		"how long a failed chunk keeps being refetched before it gives up")
 	register(ChunkIdleTimeout, KindDuration, int64(15*time.Second),
 		"rolling no-progress deadline on a chunk body read")
+	register(RelayQuietTimeout, KindDuration, int64(5*time.Minute),
+		"how long an origin may stay silent on a request that is not split")
 	register(ChunkFreeRetries, KindCount, 8,
 		"refetches a tunnel death may buy a chunk without charging its budget")
 	register(ChunkOutstandingFactor, KindCount, 2,

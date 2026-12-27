@@ -129,9 +129,16 @@ func RunSkysocks(ctx context.Context, args []string) error {
 	} else {
 		termCh := make(chan os.Signal, 1)
 		signal.Notify(termCh, os.Interrupt)
+		defer signal.Stop(termCh)
+		served := make(chan struct{})
+		defer close(served)
 
 		go func() {
-			<-termCh
+			select {
+			case <-termCh:
+			case <-served:
+				return
+			}
 
 			if err := srv.Close(); err != nil {
 				appCl.Log().Errorf("Error closing server: %v", err)

@@ -272,9 +272,9 @@ func (c *Client) rangeSplitInner(conn, stream net.Conn) (host string, clientPref
 		return host, reqHead, false // let caller splice, replaying what we read
 	}
 
-	// The response head is read under chunk.idle_timeout: an exit that goes
-	// silent after its CONNECT reply must not hold this pair open forever.
-	_ = stream.SetReadDeadline(time.Now().Add(setChunkIdleTimeout())) //nolint:errcheck
+	// An exit that goes silent after its CONNECT reply must not hold this pair
+	// open forever, and an origin may need long for its first byte.
+	_ = stream.SetReadDeadline(time.Now().Add(setRelayQuietTimeout())) //nolint:errcheck
 	br := bufio.NewReader(stream)
 	statusLine, err := br.ReadString('\n')
 	if err != nil {
@@ -286,7 +286,7 @@ func (c *Client) rangeSplitInner(conn, stream net.Conn) (host string, clientPref
 		// Origin ignored the Range (200) or returned a redirect/error. Relay it
 		// verbatim: the added Range header does not appear in such responses, so the
 		// browser sees exactly what its unmodified GET would have produced.
-		if err := relayResponse(conn, stream, br, statusLine, req, setChunkIdleTimeout()); err != nil && c.appCl != nil {
+		if err := relayResponse(conn, stream, br, statusLine, req, setRelayQuietTimeout()); err != nil && c.appCl != nil {
 			c.appCl.Log().Debugf("range-split: %s relay: %v", host, err)
 		}
 		conn.Close()   //nolint:errcheck,gosec
@@ -303,10 +303,10 @@ func (c *Client) rangeSplitInner(conn, stream net.Conn) (host string, clientPref
 		return host, nil, true
 	}
 	clearDeadlines(stream)
-	total, okTotal := parseContentRangeTotal(hdr.Get("Content-Range"))
-	if !okTotal || total <= 0 {
-		conn.Close()   //nolint:errcheck,gosec
+	total, usable := c.probeReplyTotal(hdr)
+	if !usable {
 		stream.Close() //nolint:errcheck,gosec
+		c.spliceWhole(conn, host, c.rangePlainPort(), reqHead)
 		return host, nil, true
 	}
 	validator := ifRangeValidator(hdr)
@@ -359,7 +359,9 @@ func (c *Client) rangeSplitInner(conn, stream net.Conn) (host string, clientPref
 	}
 
 	// 7. chunk0 body (bytes 0..chunk0Len-1) straight from stream0.
-	if _, err := io.CopyN(conn, br, chunk0Len); err != nil {
+	if err := firstChunkRelay(conn, br, stream, chunk0Len, func(start, end int64) ([]byte, error) {
+		return c.fetchChunkRetry(req, host, validator, start, end, nil, chunkPlacement{})
+	}); err != nil {
 		if pending != nil {
 			pending.abort()
 			c.rsActive.Add(-1)
@@ -903,12 +905,9 @@ func retryCounted(fetch func() ([]byte, error), budget, backoff, backoffMax time
 // the open — yields errSessionClosed rather than a generic error, so the caller
 // refetches at once on another tunnel instead of backing off.
 //
-// kind says whether this stream is one of SEVERAL parallel chunk streams
-// (pickSibling) or the only stream its transfer has (pickLone) — a rescue tail,
-// an upload probe, an upload's completion fetch. Only a sibling may audition a
-// standby tunnel; see pickKind.
-func (c *Client) openChunkStream(kind pickKind) (*yamux.Session, net.Conn, error) {
-	return c.openChunkStreamFor(chunkPlacement{}, 0, kind)
+// The stream is the only one its transfer has. See pickKind.
+func (c *Client) openChunkStream() (*yamux.Session, net.Conn, error) {
+	return c.openChunkStreamFor(chunkPlacement{}, 0, pickLone)
 }
 
 // chunkPlacement is where ONE chunk attempt goes and how its bytes are
@@ -1346,6 +1345,9 @@ func (c *Client) streamTailOnce(w net.Conn, req *http.Request, host, validator s
 	if resp.StatusCode != http.StatusPartialContent {
 		return 0, fmt.Errorf("tail %d-%d: status %d (validator changed?)", start, total-1, resp.StatusCode)
 	}
+	if !contentRangeMatches(textproto.MIMEHeader(resp.Header), start, total-1) {
+		return 0, fmt.Errorf("tail %d-%d: the origin sent %q", start, total-1, resp.Header.Get("Content-Range"))
+	}
 	return copyWithIdleTimeout(w, resp.Body, st, total-start, rsRescueIdleTimeout)
 }
 
@@ -1478,6 +1480,9 @@ func (c *Client) fetchChunk(req *http.Request, host, validator string, start, en
 	defer resp.Body.Close() //nolint:errcheck
 	if resp.StatusCode != http.StatusPartialContent {
 		return 0, fmt.Errorf("chunk %d-%d: status %d (validator changed?)", start, end, resp.StatusCode)
+	}
+	if !contentRangeMatches(textproto.MIMEHeader(resp.Header), start, end) {
+		return 0, fmt.Errorf("chunk %d-%d: the origin sent %q", start, end, resp.Header.Get("Content-Range"))
 	}
 	// Body read under a ROLLING deadline: the single rsProbeTimeout set above
 	// (right for failing a dead stream's handshake fast) also covered the whole
@@ -1642,12 +1647,17 @@ func (c *Client) exitWriteConnect(st net.Conn, host string, port int, payload []
 // splicePrefixed is the original two-way splice, optionally replaying bytes already
 // read from the browser to the exit first (so the exit sees an identical stream).
 func (c *Client) splicePrefixed(conn, stream net.Conn, clientPrefix []byte) {
+	var src io.Reader = conn
+	if len(clientPrefix) > 0 {
+		src = io.MultiReader(bytes.NewReader(clientPrefix), conn)
+	}
+	c.spliceFrom(src, conn, stream)
+}
+
+// spliceFrom is splicePrefixed with src as the client's side of the upload.
+func (c *Client) spliceFrom(src io.Reader, conn, stream net.Conn) {
 	var browserDone atomic.Bool
 	go func() {
-		var src io.Reader = conn
-		if len(clientPrefix) > 0 {
-			src = io.MultiReader(bytes.NewReader(clientPrefix), conn)
-		}
 		_, err := io.Copy(stream, src)
 		if err != nil {
 			// The client's side broke rather than finished. Nothing is left to

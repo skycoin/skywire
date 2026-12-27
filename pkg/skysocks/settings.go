@@ -136,7 +136,11 @@ func setChunkTunnelConcurrency() int {
 }
 func setChunkRetryBudget() time.Duration { return skysettings.Dur(skysettings.ChunkRetryBudget) }
 func setChunkIdleTimeout() time.Duration { return skysettings.Dur(skysettings.ChunkIdleTimeout) }
-func setChunkFreeRetries() int           { return skysettings.Count(skysettings.ChunkFreeRetries) }
+
+// setRelayQuietTimeout is long because long polls and slow origins are quiet for
+// minutes. It is there because an old exit never says that the origin is done.
+func setRelayQuietTimeout() time.Duration { return skysettings.Dur(skysettings.RelayQuietTimeout) }
+func setChunkFreeRetries() int            { return skysettings.Count(skysettings.ChunkFreeRetries) }
 func setChunkOutstandingFactor() int {
 	return skysettings.Count(skysettings.ChunkOutstandingFactor)
 }
