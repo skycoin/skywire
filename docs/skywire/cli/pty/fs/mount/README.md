@@ -51,13 +51,13 @@ skywire cli pty fs mount <pk>[@<host>:<port>] <mountpoint>
 
 ```
       --standalone           dmsg-standalone: dial over an ephemeral dmsg client instead of bridging through the local visor (peer must whitelist --sk; default uses the visor)
-      --ro                   mount read-only (writes return EROFS)
+      --ro                   mount read-only
+      --remote-root string   absolute path on the remote to expose as the mount root (default "/")
+      --remote-user string   ask the remote to serve the files as this user; the remote allows it only if its pty.key_access lists that user for your key
       --debug                verbose FUSE debug logging to stderr
       --attr-ttl duration    how long the kernel may cache stat results (longer = faster ls/stat, staler attrs) (default 1s)
       --entry-ttl duration   how long the kernel may cache directory-entry lookups (default 1s)
-      --remote-root string   absolute path on the remote to expose as the mount root (default "/")
       --local-user string    local user that owns the mounted files instead of the user running the mount; other users may then open them as their mode allows (a non-root mount needs user_allow_other in /etc/fuse.conf)
-      --remote-user string   ask the remote to serve the files as this user; the remote allows it only if its pty.key_access lists that user for your key
       --persist              save the mount in the visor config; the visor mounts it now and at every start
 ```
 

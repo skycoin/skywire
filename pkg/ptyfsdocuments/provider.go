@@ -64,6 +64,8 @@ type Provider struct {
 	// rootsGeneration counts root additions and removals, for callers that
 	// poll instead of taking the single RootsChangedNotify callback.
 	rootsGeneration uint64
+	// unbounded makes calls wait for as long as the peer's session answers.
+	unbounded bool
 }
 
 // RootsGeneration returns a number that changes whenever a root is added or
@@ -77,6 +79,14 @@ func (p *Provider) RootsGeneration() uint64 {
 // NewProvider returns a Provider with no roots.
 func NewProvider() *Provider {
 	return &Provider{roots: map[string]*root{}}
+}
+
+// NewProviderUnbounded returns a Provider whose calls wait for as long as the
+// peer's session answers, for callers without Android's limit.
+func NewProviderUnbounded() *Provider {
+	p := NewProvider()
+	p.unbounded = true
+	return p
 }
 
 // RootsChangedNotify sets f to be called after a root is added or removed.
@@ -206,7 +216,9 @@ type root struct {
 	mount visorconfig.PtyFsMount
 	dial  func() (io.ReadWriteCloser, error)
 	// auto is set when the mount's transport is auto.
-	auto            bool
+	auto bool
+	// unbounded is Provider.unbounded.
+	unbounded       bool
 	changed         func()
 	childrenChanged func(id string)
 	// transportShown is the transport of the last session, for Roots.
@@ -221,8 +233,8 @@ type root struct {
 	client            *sftp.Client
 	// dialing is the dial in progress while client is nil.
 	dialing *sessionDial
-	// stallChecking is set while a stall check runs on client.
-	stallChecking bool
+	// stallChecking holds the clients a stall check runs on.
+	stallChecking map[*sftp.Client]bool
 	// listings holds the Children listings in progress, by path.
 	listings map[string]*listing
 	// path is the one client went over.
@@ -232,7 +244,7 @@ type root struct {
 	files   map[*sftp.Client]int
 	retired map[*sftp.Client]bool
 	// streams holds the stream under each client not yet closed.
-	streams map[*sftp.Client]io.Closer
+	streams map[*sftp.Client]*streamCounted
 	// upgradeAt is when a dmsg or routed session of an auto mount dials again.
 	upgradeAt   time.Time
 	upgradeWait time.Duration
@@ -249,11 +261,11 @@ func (p *Provider) RootRun(ctx context.Context, m visorconfig.PtyFsMount, dial f
 		remoteRoot = "/"
 	}
 	r := &root{
-		id: RootID(m.Dir), mount: m, remoteRoot: remoteRoot, dial: dial,
+		id: RootID(m.Dir), unbounded: p.unbounded, mount: m, remoteRoot: remoteRoot, dial: dial,
 		auto:    m.Transport == "" || m.Transport == visorconfig.PtyFsMountTransportAuto,
 		changed: p.rootsChangedCall, childrenChanged: p.childrenChangedCall,
 		files: map[*sftp.Client]int{}, retired: map[*sftp.Client]bool{},
-		streams: map[*sftp.Client]io.Closer{}, listings: map[string]*listing{},
+		streams: map[*sftp.Client]*streamCounted{}, stallChecking: map[*sftp.Client]bool{}, listings: map[string]*listing{},
 	}
 	p.mu.Lock()
 	if _, ok := p.roots[r.id]; ok {
@@ -424,7 +436,7 @@ func (r *root) document(rel string, fi os.FileInfo) Document {
 
 // sessionOpen dials the peer and opens an sftp session, and returns the
 // stream under it and the path the dial names.
-func (r *root) sessionOpen() (*sftp.Client, io.Closer, sessionPath, error) {
+func (r *root) sessionOpen() (*sftp.Client, *streamCounted, sessionPath, error) {
 	rwc, err := r.dial()
 	if err != nil {
 		return nil, nil, sessionPath{}, fmt.Errorf("ptyfs documents: dial %s: %w", r.mount.PK, err)
@@ -433,13 +445,14 @@ func (r *root) sessionOpen() (*sftp.Client, io.Closer, sessionPath, error) {
 	initTimer := time.AfterFunc(sessionInitWait, func() { _ = rwc.Close() }) //nolint:errcheck
 	// Concurrent writes pipeline a buffered File write instead of paying a
 	// round trip per 32 KB packet.
-	c, err := sftp.NewClientPipe(rwc, rwc, sftp.UseConcurrentWrites(true))
+	stream := &streamCounted{ReadWriteCloser: rwc}
+	c, err := sftp.NewClientPipe(stream, stream, sftp.UseConcurrentWrites(true))
 	if err == nil {
 		r.remoteRootFallback(c)
 	}
 	if !initTimer.Stop() {
 		if err == nil {
-			clientClose(c, rwc)
+			clientClose(c, stream)
 		}
 		return nil, nil, sessionPath{}, fmt.Errorf("ptyfs documents: %s did not finish the sftp handshake in %s", r.mount.PK, sessionInitWait)
 	}
@@ -447,13 +460,28 @@ func (r *root) sessionOpen() (*sftp.Client, io.Closer, sessionPath, error) {
 		_ = rwc.Close() //nolint:errcheck
 		return nil, nil, sessionPath{}, fmt.Errorf("ptyfs documents: sftp handshake with %s: %w", r.mount.PK, err)
 	}
-	return c, rwc, sessionPathOf(rwc), nil
+	return c, stream, sessionPathOf(rwc), nil
+}
+
+// streamCounted counts the reads that returned data, so a stall check can tell
+// a slow peer from a silent one.
+type streamCounted struct {
+	io.ReadWriteCloser
+	reads atomic.Uint64
+}
+
+func (s *streamCounted) Read(b []byte) (int, error) {
+	n, err := s.ReadWriteCloser.Read(b)
+	if n > 0 {
+		s.reads.Add(1)
+	}
+	return n, err
 }
 
 // clientClose closes c and its stream without waiting. sftp's Close takes
 // the lock that a write stuck on a stalled stream holds, so the stream is
 // closed first to fail that write.
-func clientClose(c *sftp.Client, stream io.Closer) {
+func clientClose(c *sftp.Client, stream *streamCounted) {
 	go func() {
 		if stream != nil {
 			_ = stream.Close() //nolint:errcheck
@@ -500,10 +528,16 @@ func callBounded[T any](r *root, op func() (T, error), drop func(T)) (T, error) 
 	}()
 	t := time.NewTimer(providerCallWait)
 	defer t.Stop()
-	select {
-	case res := <-done:
-		return res.v, res.err
-	case <-t.C:
+	for waiting := true; waiting; {
+		select {
+		case res := <-done:
+			return res.v, res.err
+		case <-t.C:
+		}
+		if waiting = r.unbounded; waiting {
+			r.sessionStallCheck(nil)
+			t.Reset(providerCallWait)
+		}
 	}
 	mu.Lock()
 	select {
@@ -514,21 +548,24 @@ func callBounded[T any](r *root, op func() (T, error), drop func(T)) (T, error) 
 	}
 	abandoned = true
 	mu.Unlock()
-	r.sessionStallCheck()
+	r.sessionStallCheck(nil)
 	var zero T
 	return zero, fmt.Errorf("ptyfs documents: %s did not answer in %s", r.mount.PK, providerCallWait)
 }
 
-// sessionStallCheck sends one request on the session and drops the session
-// when it gets no answer in sessionStallWait.
-func (r *root) sessionStallCheck() {
+// sessionStallCheck sends one request on c, or on the session when c is nil,
+// and drops c when nothing at all arrives on it for sessionStallWait.
+func (r *root) sessionStallCheck(c *sftp.Client) {
 	r.mu.Lock()
-	c := r.client
-	if c == nil || r.stallChecking {
+	if c == nil {
+		c = r.client
+	}
+	stream := r.streams[c]
+	if stream == nil || r.stallChecking[c] {
 		r.mu.Unlock()
 		return
 	}
-	r.stallChecking = true
+	r.stallChecking[c] = true
 	r.mu.Unlock()
 	go func() {
 		answered := make(chan error, 1)
@@ -536,22 +573,35 @@ func (r *root) sessionStallCheck() {
 			_, err := c.Getwd()
 			answered <- err
 		}()
-		select {
-		case err := <-answered:
-			if sessionLost(err) {
+		t := time.NewTicker(sessionStallWait)
+		defer t.Stop()
+		reads := stream.reads.Load()
+		for waiting := true; waiting; {
+			select {
+			case err := <-answered:
+				waiting = false
+				if sessionLost(err) {
+					r.sessionDrop(c)
+				}
+			case <-t.C:
+				// The answer queues behind the data of a transfer, which a slow
+				// link may need long for.
+				if n := stream.reads.Load(); n != reads {
+					reads = n
+					continue
+				}
+				waiting = false
 				r.sessionDrop(c)
 			}
-		case <-time.After(sessionStallWait):
-			r.sessionDrop(c)
 		}
 		r.mu.Lock()
-		r.stallChecking = false
+		delete(r.stallChecking, c)
 		r.mu.Unlock()
 	}()
 }
 
 // sessionSet makes c, over stream, the session. r.mu is held.
-func (r *root) sessionSet(c *sftp.Client, stream io.Closer, sp sessionPath) {
+func (r *root) sessionSet(c *sftp.Client, stream *streamCounted, sp sessionPath) {
 	if old := r.client; old != nil {
 		if r.files[old] == 0 {
 			r.sessionClose(old)
@@ -635,11 +685,15 @@ func (r *root) sessionUpgrade() {
 	r.changed()
 }
 
-// sessionDrop closes the session if it is still c, or whatever it is when c
-// is nil.
+// sessionDrop closes c, the session or a retired one, or the session when c is nil.
 func (r *root) sessionDrop(c *sftp.Client) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.retired[c] {
+		delete(r.retired, c)
+		r.sessionClose(c)
+		return
+	}
 	if r.client != nil && (c == nil || r.client == c) {
 		r.sessionClose(r.client)
 		r.client = nil
@@ -775,7 +829,7 @@ func (p *Provider) Children(id string) ([]Document, error) {
 	}
 	l.late = true
 	r.mu.Unlock()
-	r.sessionStallCheck()
+	r.sessionStallCheck(nil)
 	return nil, ErrLoading
 }
 
@@ -807,6 +861,10 @@ func (r *root) parentChanged(rel string) {
 	r.childrenChanged(r.documentID(parent))
 }
 
+// linkStatsAtOnce is how many links of a listing are looked up at the same
+// time, since each costs a round trip and /usr/lib holds thousands.
+const linkStatsAtOnce = 64
+
 func (r *root) children(rel string) ([]Document, error) {
 	var out []Document
 	err := r.do(func(c *sftp.Client) error {
@@ -814,16 +872,25 @@ func (r *root) children(rel string) ([]Document, error) {
 		if err != nil {
 			return err
 		}
-		out = make([]Document, 0, len(fis))
-		for _, fi := range fis {
-			if fi.Mode()&fs.ModeSymlink != 0 {
-				// Show what the link points at, as a file manager expects.
-				if st, err := c.Stat(r.remote(path.Join(rel, fi.Name()))); err == nil {
-					fi = st
-				}
+		out = make([]Document, len(fis))
+		var links sync.WaitGroup
+		slots := make(chan struct{}, linkStatsAtOnce)
+		for i, fi := range fis {
+			name := path.Join(rel, fi.Name())
+			out[i] = r.document(name, fi)
+			if fi.Mode()&fs.ModeSymlink == 0 {
+				continue
 			}
-			out = append(out, r.document(path.Join(rel, fi.Name()), fi))
+			// Show what the link points at, as a file manager expects.
+			slots <- struct{}{}
+			links.Go(func() {
+				defer func() { <-slots }()
+				if st, err := c.Stat(r.remote(name)); err == nil {
+					out[i] = r.document(name, st)
+				}
+			})
 		}
+		links.Wait()
 		return nil
 	})
 	return out, err
@@ -847,14 +914,43 @@ type File struct {
 	mu sync.Mutex
 }
 
-// Size returns the file's current size.
-func (f *File) Size() (int64, error) {
+// stallWatch checks the file's session for a stall until stop is called, so an
+// operation on a silent peer fails instead of waiting forever.
+func (f *File) stallWatch() (stop func()) {
+	r, c := f.root, f.client
+	if r == nil {
+		return func() {}
+	}
+	done, wait := make(chan struct{}), providerCallWait
+	go func() {
+		t := time.NewTicker(wait)
+		defer t.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-t.C:
+				r.sessionStallCheck(c)
+			}
+		}
+	}()
+	return func() { close(done) }
+}
+
+// Stat returns the file's current size and modification time.
+func (f *File) Stat() (os.FileInfo, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	defer f.stallWatch()()
 	if err := f.wb.Flush(); err != nil {
-		return 0, err
+		return nil, err
 	}
-	fi, err := f.f.Stat()
+	return f.f.Stat()
+}
+
+// Size returns the file's current size.
+func (f *File) Size() (int64, error) {
+	fi, err := f.Stat()
 	if err != nil {
 		return 0, err
 	}
@@ -865,6 +961,7 @@ func (f *File) Size() (int64, error) {
 func (f *File) ReadAt(b []byte, off int64) (int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	defer f.stallWatch()()
 	if err := f.wb.Flush(); err != nil {
 		return 0, err
 	}
@@ -878,6 +975,7 @@ func (f *File) WriteAt(b []byte, off int64) (int, error) {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	defer f.stallWatch()()
 	f.ra.Drop()
 	return f.wb.WriteAt(b, off)
 }
@@ -890,6 +988,7 @@ func (f *File) Writable() bool { return f.writable }
 func (f *File) Sync() error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	defer f.stallWatch()()
 	if err := f.wb.Flush(); err != nil {
 		return err
 	}
@@ -907,6 +1006,7 @@ func (f *File) Sync() error {
 func (f *File) Close() error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	defer f.stallWatch()()
 	f.ra.Drop()
 	err := f.wb.Flush()
 	if cerr := f.f.Close(); err == nil {
@@ -924,7 +1024,7 @@ func (f *File) Close() error {
 
 // openFlags maps an Android open mode ("r", "w", "wt", "wa", "rw", "rwt") to
 // os flags. "w" alone truncates, as the platform's own providers do.
-func openFlags(mode string) (int, bool, error) {
+func openFlags(mode string) (int, error) {
 	read := strings.Contains(mode, "r")
 	write := strings.Contains(mode, "w")
 	var flags int
@@ -936,7 +1036,7 @@ func openFlags(mode string) (int, bool, error) {
 	case read:
 		flags = os.O_RDONLY
 	default:
-		return 0, false, fmt.Errorf("ptyfs documents: bad open mode %q", mode)
+		return 0, fmt.Errorf("ptyfs documents: bad open mode %q", mode)
 	}
 	if strings.Contains(mode, "t") || mode == "w" {
 		flags |= os.O_TRUNC
@@ -944,19 +1044,26 @@ func openFlags(mode string) (int, bool, error) {
 	if strings.Contains(mode, "a") {
 		flags |= os.O_APPEND
 	}
-	return flags, write, nil
+	return flags, nil
 }
 
 // Open opens the document id with an Android open mode.
 func (p *Provider) Open(id, mode string) (*File, error) {
+	flags, err := openFlags(mode)
+	if err != nil {
+		return nil, err
+	}
+	return p.OpenFlags(id, flags)
+}
+
+// OpenFlags opens the document id with the flags of os.OpenFile. O_CREATE
+// makes a file that does not exist.
+func (p *Provider) OpenFlags(id string, flags int) (*File, error) {
 	r, rel, err := p.resolve(id)
 	if err != nil {
 		return nil, err
 	}
-	flags, write, err := openFlags(mode)
-	if err != nil {
-		return nil, err
-	}
+	write := flags&(os.O_WRONLY|os.O_RDWR) != 0
 	if write && r.mount.ReadOnly {
 		return nil, fmt.Errorf("ptyfs documents: %s is read only: %w", r.mount.Dir, fs.ErrPermission)
 	}
@@ -1059,24 +1166,57 @@ func (p *Provider) Rename(id, name string) (string, error) {
 	if err := nameCheck(name); err != nil {
 		return "", err
 	}
-	if rel == "/" {
-		return "", errors.New("ptyfs documents: the root itself cannot be renamed")
+	to := r.documentID(path.Join(path.Dir(rel), name))
+	if err := p.Move(id, to); err != nil {
+		return "", err
 	}
-	if r.mount.ReadOnly {
-		return "", fmt.Errorf("ptyfs documents: %s is read only: %w", r.mount.Dir, fs.ErrPermission)
+	return to, nil
+}
+
+// Move gives the document id the ID to, in any directory of the same root.
+func (p *Provider) Move(id, to string) error {
+	r, rel, err := p.resolve(id)
+	if err != nil {
+		return err
 	}
-	to := path.Join(path.Dir(rel), name)
+	toRoot, toRel, err := p.resolve(to)
+	if err != nil {
+		return err
+	}
+	switch {
+	case toRoot != r:
+		return errors.New("ptyfs documents: cannot move to another root")
+	case rel == "/" || toRel == "/":
+		return errors.New("ptyfs documents: the root itself cannot be renamed")
+	case r.mount.ReadOnly:
+		return fmt.Errorf("ptyfs documents: %s is read only: %w", r.mount.Dir, fs.ErrPermission)
+	}
 	_, err = callBounded(r, func() (struct{}, error) {
-		err := r.do(func(c *sftp.Client) error { return c.Rename(r.remote(rel), r.remote(to)) })
+		err := r.do(func(c *sftp.Client) error { return c.Rename(r.remote(rel), r.remote(toRel)) })
 		if err == nil {
-			r.parentChanged(to)
+			r.parentChanged(toRel)
+			if path.Dir(rel) != path.Dir(toRel) {
+				r.parentChanged(rel)
+			}
 		}
 		return struct{}{}, err
 	}, nil)
+	return err
+}
+
+// ModTimeSet sets the modification time of the document id.
+func (p *Provider) ModTimeSet(id string, t time.Time) error {
+	r, rel, err := p.resolve(id)
 	if err != nil {
-		return "", err
+		return err
 	}
-	return r.documentID(to), nil
+	if r.mount.ReadOnly {
+		return fmt.Errorf("ptyfs documents: %s is read only: %w", r.mount.Dir, fs.ErrPermission)
+	}
+	_, err = callBounded(r, func() (struct{}, error) {
+		return struct{}{}, r.do(func(c *sftp.Client) error { return c.Chtimes(r.remote(rel), t, t) })
+	}, nil)
+	return err
 }
 
 // IsChild reports whether id is inside the directory parentID, at any depth.

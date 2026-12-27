@@ -1,5 +1,3 @@
-//go:build linux || (js && wasm)
-
 // Package cliptyfs cmd/skywire-cli/commands/ptyfs/bridge.go c4-vis-cli
 //
 // The local visor opens the stream to the peer's pty port as itself, over dmsg or skynet,

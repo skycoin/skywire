@@ -32,7 +32,7 @@ skywire cli pty
 ## Subcommands
 
 - [exec](exec/README.md) — Run a one-shot command on a remote visor (no TTY)
-- [fs](fs/README.md) — Mount a peer visor's filesystem over the pty subsystem (sftp + FUSE)
+- [fs](fs/README.md) — Mount a peer visor's filesystem over the pty subsystem (sftp)
 - [host](host/README.md) — Run a direct-TCP pty-subsystem server (peers connect by PK)
 - [list](list/README.md) — List connected visors
 - [shell](shell/README.md) — Open a remote shell or exec a command on a peer visor

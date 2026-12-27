@@ -528,7 +528,7 @@ func TestProviderStalledSessionDropped(t *testing.T) {
 	require.Eventually(t, func() bool {
 		r.mu.Lock()
 		defer r.mu.Unlock()
-		return !r.stallChecking && r.client != stalledClient
+		return len(r.stallChecking) == 0 && r.client != stalledClient
 	}, 5*time.Second, 10*time.Millisecond, "the stalled session is dropped")
 
 	// The listing left on the stalled session retries on a new session.
