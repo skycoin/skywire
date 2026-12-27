@@ -6,6 +6,22 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
+## 1.3.145
+
+Fixes the visor in a browser tab, which has not started since 1.3.140.
+
+### Added
+
+- Files: `skywire cli pty fs mount <pk> X:` shows a visor's files as a drive on Windows,
+  and mounts them in a folder on macOS. The macOS mount has not been tried on a Mac.
+  `skywire cli pty fs webdav <pk>` serves them to any WebDAV program. (#6878)
+
+### Fixed
+
+- Browser visor: it starts again. It had shut down a few seconds after its start. (#6881)
+- Skychat: stopping the app no longer causes a panic. (#6879)
+- Desk: the + button of a terminal window opens a tab and no longer freezes the page. (#6880)
+
 ## 1.3.144
 
 **Important security fixes. Please update now.** Details follow in a later release.
