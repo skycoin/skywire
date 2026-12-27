@@ -175,8 +175,8 @@ func init() {
 	// SvcConfName integration not wired in.
 	skyenvStringVarP(genConfigCmd.Flags(), &configServicePath, "svcconf", "S", "${SVCCONF}", "fallback service configuration file")
 	gHiddenFlags = append(gHiddenFlags, "svcconf")
-	genConfigCmd.Flags().BoolVar(&noDefaults, "nodefaults", false, "do not use hardcoded defaults for services")
-	gHiddenFlags = append(gHiddenFlags, "nodefaults")
+	genConfigCmd.Flags().Bool("nodefaults", false, "has no effect")
+	genConfigCmd.Flags().MarkDeprecated("nodefaults", "it has no effect") //nolint:errcheck,gosec
 
 	// DMSG flags
 	skyenvIntVar(genConfigCmd.Flags(), &minDmsgSess, "minsess", "${MINDMSGSESS:-2}", "number of dmsg servers to connect to (0 = unlimited)")
@@ -279,7 +279,6 @@ func init() {
 	gHiddenFlags = append(gHiddenFlags, "noauth")
 	genConfigCmd.Flags().BoolVarP(&enableAuth, "auth", "e", false, "enable auth on hypervisor UI")
 	gHiddenFlags = append(gHiddenFlags, "auth")
-	hvAuthEnv = scriptExecString("${HVAUTH}")
 	skyenvBoolVar(genConfigCmd.Flags(), &enablePKEndpoint, "pk-endpoint", "${ENABLEPKENDPOINT:-false}", "expose unauthenticated GET /api/pk on the hypervisor (skybian / Arch-ARM image builds set this)")
 	gHiddenFlags = append(gHiddenFlags, "pk-endpoint")
 
@@ -479,7 +478,7 @@ func init() {
 	gHiddenFlags = append(gHiddenFlags, "version")
 
 	// Advanced tuning flags (visible with --all)
-	skyenvStringVar(genConfigCmd.Flags(), &hvHTTPAddr, "hvaddr", "${HVHTTPADDR}", "hypervisor HTTP address")
+	skyenvStringVar(genConfigCmd.Flags(), &hvHTTPAddr, "hvaddr", "${HVHTTPADDR}", "hypervisor HTTP address (empty = "+skyenv.DefaultHypervisorHTTPAddr+")")
 	gHiddenFlags = append(gHiddenFlags, "hvaddr")
 	skyenvArrayVar(genConfigCmd.Flags(), &stunServers, "stun", "${STUNSERVERS[@]}", "comma-separated list of STUN servers")
 	skyenvArrayVar(genConfigCmd.Flags(), &onlyDmsgServers, "dmsg-servers", "${DMSGSERVERS[@]}", "use only these dmsg servers, comma-separated <pk>@<ip:port>; the visor connects to no other")
@@ -1165,13 +1164,7 @@ func daemonFlagsRename(args []string) []string {
 // appArgsForCommand puts the command words that built starts with, such as "app skychat", in
 // front of kept args. They differ between an app inside the visor and an external one.
 func appArgsForCommand(kept, built []string) []string {
-	words := func(args []string) int {
-		if n := slices.IndexFunc(args, func(a string) bool { return strings.HasPrefix(a, "-") }); n >= 0 {
-			return n
-		}
-		return len(args)
-	}
-	return slices.Concat(built[:words(built)], kept[words(kept):])
+	return slices.Concat(appCommandWords(built), kept[len(appCommandWords(kept)):])
 }
 
 // keepUnflaggedSettings carries over the settings of an old config that config gen has no
@@ -1328,7 +1321,7 @@ func mergeExistingApps(log *logging.Logger) {
 			if name == skyenv.SkycoinDaemonName || strings.HasPrefix(name, skyenv.SkycoinDaemonName+"-") {
 				kept = daemonFlagsRename(kept)
 			}
-			conf.Launcher.Apps[i].Args = kept
+			conf.Launcher.Apps[i].Args = declaredAppArgs(name, kept, built)
 		}
 		// The same for skydns: its CA and autostart come from skywire.conf when set.
 		if name == skyenv.SkyDNSName {
@@ -2813,12 +2806,11 @@ func configureApps(log *logging.Logger) {
 		// file. Explicit --auth/--noauth on the command line still wins, and
 		// an unset HVAUTH changes nothing.
 		if !disableAuth && !enableAuth {
-			if v, ok := hvAuthFromEnv(hvAuthEnv); ok {
-				conf.Hypervisor.EnableAuth = v
-			} else if strings.TrimSpace(hvAuthEnv) != "" {
-				log.Warnf("ignoring HVAUTH=%q in skywire.conf: want true or false", hvAuthEnv)
-			}
+			applyHVAuthEnv(log)
 		}
+	} else {
+		// The section is written either way, for a hypervisor that is enabled later.
+		applyHVAuthEnv(log)
 	}
 	// Enable hypervisor UI authentication on windows & macos
 	if (selectedOS == "win") || (selectedOS == "mac") {
@@ -3216,12 +3208,10 @@ func applyFlagsToConf(conf string, cmd *cobra.Command) string {
 		trimmed := strings.TrimSpace(line)
 		// Check boolean flags
 		for flagName, envSetting := range flagToEnv {
-			if cmd.Flags().Changed(flagName) && strings.HasPrefix(trimmed, "#"+envSetting) {
-				setting := envSetting
-				if on, err := cmd.Flags().GetBool(flagName); err == nil && !on {
-					setting = strings.TrimSuffix(envSetting, "true") + "false"
-				}
-				lines[i] = strings.Replace(line, "#"+envSetting, setting, 1)
+			// The template shows some of these as false, so only the key is matched.
+			key := strings.TrimSuffix(envSetting, "true")
+			if cmd.Flags().Changed(flagName) && strings.HasPrefix(trimmed, "#"+key) {
+				lines[i] = key + cmd.Flags().Lookup(flagName).Value.String()
 			}
 		}
 		// Check value flags
@@ -3278,6 +3268,16 @@ func applyFlagsToConf(conf string, cmd *cobra.Command) string {
 		}
 	}
 	return strings.Join(lines, "\n")
+}
+
+// applyHVAuthEnv puts a declared HVAUTH into the hypervisor section.
+func applyHVAuthEnv(log *logging.Logger) {
+	hvAuthEnv := scriptExecString("${HVAUTH}")
+	if v, ok := hvAuthFromEnv(hvAuthEnv); ok {
+		conf.Hypervisor.EnableAuth = v
+	} else if strings.TrimSpace(hvAuthEnv) != "" {
+		log.Warnf("ignoring HVAUTH=%q in skywire.conf: want true or false", hvAuthEnv)
+	}
 }
 
 // hvAuthFromEnv interprets the HVAUTH value from skywire.conf. ok is

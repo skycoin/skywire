@@ -23,7 +23,6 @@ var (
 	}
 	path                       string
 	noFetch                    bool
-	noDefaults                 bool
 	stcprPort                  int
 	sudphPort                  int
 	transportPort              int
@@ -68,7 +67,6 @@ var (
 	vpnRouterMeshTLS           bool
 	disableAuth                bool
 	enableAuth                 bool
-	hvAuthEnv                  string
 	enablePKEndpoint           bool
 	selectedOS                 string
 	disableApps                string

@@ -39,7 +39,7 @@ const envfileTemplate = `#
 #DMSGHTTP=true
 
 #--	Number of dmsg serverts to connect to (0 unlimits)
-#MINDMSGSESS=8
+#MINDMSGSESS=2
 
 #--	Use only these dmsg servers, each as <public key>@<ip:port>. The visor
 #	then connects to no other dmsg server, not even to reach a visor on one

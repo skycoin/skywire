@@ -4,6 +4,7 @@ package cliconfig
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -100,12 +101,18 @@ services-config.json from the bootstrap service.
 Top-level flags update service endpoints (-a/--endpoints), the log level
 (--log-level), public autoconnect (--public-autoconn true|false) and the routing
 min-hops (--set-minhop). Passing -b/--url a value implies --endpoints.`,
-	PreRun: func(_ *cobra.Command, _ []string) {
+	PreRunE: func(cmd *cobra.Command, _ []string) error {
+		if cmd.Flags().Changed("log-level") {
+			if _, err := logging.LevelFromString(logLevel); err != nil {
+				return fmt.Errorf("--log-level: %w", err)
+			}
+		}
 		if updateEndpoints && (serviceConfURL == "") {
 			serviceConfURL = deployment.ProdConf.Conf
 		}
 		setDefaults()
 		checkConfig()
+		return nil
 	},
 	Run: func(cmd *cobra.Command, _ []string) {
 		if cmd.Flags().Changed("url") {
@@ -122,10 +129,8 @@ min-hops (--set-minhop). Passing -b/--url a value implies --endpoints.`,
 			applyServiceEndpoints(conf)
 		}
 
-		if conf.LogLevel != logLevel {
-			if logLevel == "trace" || logLevel == "debug" || logLevel == "info" {
-				conf.LogLevel = logLevel
-			}
+		if cmd.Flags().Changed("log-level") {
+			conf.LogLevel = logLevel
 		}
 
 		switch setPublicAutoconnect {
@@ -229,11 +234,13 @@ func changeAppsConfig(conf *visorconfig.V1, appName string, argName string, argV
 	}
 }
 
+// resetAppsConfig drops the args of an app, but not the "app <name>" words that
+// start an external one.
 func resetAppsConfig(conf *visorconfig.V1, appName string) {
 	apps := conf.Launcher.Apps
 	for index := range apps {
 		if apps[index].Name == appName {
-			apps[index].Args = []string{}
+			apps[index].Args = append([]string{}, appCommandWords(apps[index].Args)...)
 		}
 	}
 }
@@ -341,6 +348,9 @@ var hyperVisorUpdateCmd = &cobra.Command{
 	},
 	Run: func(_ *cobra.Command, _ []string) {
 		conf = initUpdate()
+		if resetHypervisor {
+			conf.Hypervisors = []cipher.PubKey{}
+		}
 		if addHypervisorPKs != "" {
 			keys := strings.SplitSeq(addHypervisorPKs, ",")
 			for key := range keys {
@@ -350,9 +360,6 @@ var hyperVisorUpdateCmd = &cobra.Command{
 				}
 				conf.Hypervisors = append(conf.Hypervisors, cipher.PubKey(keyParsed))
 			}
-		}
-		if resetHypervisor {
-			conf.Hypervisors = []cipher.PubKey{}
 		}
 		saveConfig(conf)
 	},
@@ -367,15 +374,15 @@ var skySocksClientUpdateCmd = &cobra.Command{
 	},
 	Run: func(_ *cobra.Command, _ []string) {
 		conf = initUpdate()
+		if resetSkysocksClient {
+			resetAppsConfig(conf, "skysocks-client")
+		}
 		if addSkysocksClientSrv != "" {
 			keyParsed, err := coinCipher.PubKeyFromHex(strings.TrimSpace(addSkysocksClientSrv))
 			if err != nil {
 				logger.WithError(err).Fatalf("Failed to parse public key: %s.", addSkysocksClientSrv)
 			}
 			changeAppsConfig(conf, "skysocks-client", "--srv", keyParsed.Hex())
-		}
-		if resetSkysocksClient {
-			resetAppsConfig(conf, "skysocks-client")
 		}
 		saveConfig(conf)
 	},
@@ -391,11 +398,11 @@ var skySocksServerUpdateCmd = &cobra.Command{
 	Run: func(_ *cobra.Command, _ []string) {
 
 		conf = initUpdate()
-		if skysocksWhitelist != "" {
-			changeAppsConfig(conf, "skysocks", "--whitelist", skysocksWhitelist)
-		}
 		if resetSkysocks {
 			resetAppsConfig(conf, "skysocks")
+		}
+		if skysocksWhitelist != "" {
+			changeAppsConfig(conf, "skysocks", "--whitelist", skysocksWhitelist)
 		}
 		saveConfig(conf)
 	},
@@ -410,6 +417,9 @@ var vpnClientUpdateCmd = &cobra.Command{
 	},
 	Run: func(_ *cobra.Command, _ []string) {
 		conf = initUpdate()
+		if resetVPNclient {
+			resetAppsConfig(conf, "vpn-client")
+		}
 		switch setVPNClientKillswitch {
 		case "true":
 			changeAppsConfig(conf, "vpn-client", "--killswitch", setVPNClientKillswitch)
@@ -427,9 +437,6 @@ var vpnClientUpdateCmd = &cobra.Command{
 			}
 			changeAppsConfig(conf, "vpn-client", "--srv", keyParsed.Hex())
 		}
-		if resetVPNclient {
-			resetAppsConfig(conf, "vpn-client")
-		}
 		saveConfig(conf)
 	},
 }
@@ -443,6 +450,9 @@ var vpnServerUpdateCmd = &cobra.Command{
 	},
 	Run: func(_ *cobra.Command, _ []string) {
 		conf = initUpdate()
+		if resetVPNServer {
+			resetAppsConfig(conf, "vpn-server")
+		}
 		if addVPNServerWhitelist != "" {
 			changeAppsConfig(conf, "vpn-server", "--whitelist", addVPNServerWhitelist)
 		}
@@ -476,9 +486,6 @@ var vpnServerUpdateCmd = &cobra.Command{
 			break
 		default:
 			logger.Fatal("Unrecognized vpn server autostart value: ", setVPNServerAutostart)
-		}
-		if resetVPNServer {
-			resetAppsConfig(conf, "vpn-server")
 		}
 		saveConfig(conf)
 	},

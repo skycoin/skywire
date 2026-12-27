@@ -112,6 +112,8 @@ func TestServicesConfigKeptWhenFetchFails(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "services-config.json")
 	require.NoError(t, os.WriteFile(file, []byte("{}"), 0o600))
 	require.NoError(t, servicesCmd.Flags().Set("no-rpc", "true"))
+	saveEndpointFetchState(t)
+	serviceConfURL = "http://127.0.0.1:1/" // nothing answers, also on a host with a network
 	t.Cleanup(func() { require.NoError(t, servicesCmd.Flags().Set("no-rpc", "false")) })
 	_, err := fetchServicesConf(servicesCmd.Flags())
 	require.Error(t, err)
