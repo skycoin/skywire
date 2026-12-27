@@ -14,6 +14,7 @@
 package tui
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -61,12 +62,15 @@ type model struct {
 	app   *progkit.App
 	input *progkit.Input
 
-	mu   sync.Mutex
-	body string // the scrollback, as the commands printed it
+	mu       sync.Mutex
+	body     string // the scrollback, as the commands printed it
+	atBottom bool   // follow new output, guarded by mu
 
-	top      int  // first scrollback line in view
-	atBottom bool // follow new output
-	quit     bool
+	top  int // first scrollback line in view
+	quit bool
+
+	// ctx ends with the console, and with it the commands that still run.
+	ctx context.Context
 
 	painter *backdrop.Painter
 	width   int
@@ -87,6 +91,9 @@ func Run(root, focus *cobra.Command) error {
 
 	m := newModel(root, focus)
 	m.app = app
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	m.ctx = ctx
 	done := make(chan struct{})
 	defer close(done)
 	go func() {
@@ -142,10 +149,11 @@ func (m *model) draw(f *progkit.Frame) {
 
 	m.mu.Lock()
 	lines := wrapANSI(m.body, max(f.W, 20))
+	atBottom := m.atBottom
 	m.mu.Unlock()
 	view := max(f.H-chromeRows, 1)
 	maxTop := max(len(lines)-view, 0)
-	if m.atBottom || m.top > maxTop {
+	if atBottom || m.top > maxTop {
 		m.top = maxTop
 	}
 
@@ -209,15 +217,12 @@ func (m *model) handle(ev tcell.Event) bool {
 
 // scroll moves the view by n lines; reaching the end follows new output again.
 func (m *model) scroll(n int) {
-	m.atBottom = false
+	_, h := m.app.Screen.Size()
 	m.top = max(m.top+n, 0)
 	m.mu.Lock()
+	defer m.mu.Unlock()
 	lines := len(wrapANSI(m.body, max(m.width, 20)))
-	m.mu.Unlock()
-	_, h := m.app.Screen.Size()
-	if m.top >= lines-max(h-chromeRows, 1) {
-		m.atBottom = true
-	}
+	m.atBottom = m.top >= lines-max(h-chromeRows, 1)
 }
 
 // run acts on a submitted line: quit, no-op, interactive (`!`) or captured.
@@ -258,10 +263,8 @@ func (m *model) run(line string) {
 		m.append(promptText + line + "\n" + renderHelp(c))
 		return
 	}
-	go func() {
-		m.append(promptText + line + "\n" + capture(m.self, args))
-		m.app.Redraw()
-	}()
+	m.append(promptText + line)
+	go m.capture(args)
 }
 
 // interactive hands the terminal to a child and takes it back when it exits.
@@ -281,17 +284,55 @@ func (m *model) interactive(args []string) string {
 	return "ran in the real terminal (live output was not captured)"
 }
 
-// capture runs self with args and returns its combined output.
-func capture(self string, args []string) string {
-	out, err := exec.Command(self, args...).CombinedOutput() //nolint:gosec // self is our own os.Executable()
-	body := string(out)
-	if err != nil && strings.TrimSpace(body) == "" {
-		body = err.Error()
+// capture runs self with args and adds its output to the scrollback as it comes.
+func (m *model) capture(args []string) {
+	out := &outputWriter{m: m}
+	cmd := exec.CommandContext(m.ctx, m.self, args...) //nolint:gosec // self is our own os.Executable()
+	cmd.Stdout, cmd.Stderr = out, out
+	err := cmd.Run()
+	switch {
+	case out.printed:
+	case err != nil:
+		m.append(err.Error())
+	default:
+		m.append("(no output)")
 	}
-	if strings.TrimSpace(body) == "" {
-		body = "(no output)"
+}
+
+// bodyMax bounds the scrollback, as a command may print without end.
+const bodyMax = 4 << 20
+
+// outputWriter adds the output of one command to the scrollback.
+type outputWriter struct {
+	m       *model
+	printed bool
+	newline string // held back until more follows, so a block ends without a blank line
+}
+
+// Write implements io.Writer.
+func (w *outputWriter) Write(p []byte) (int, error) {
+	text := w.newline + string(p)
+	if !w.printed {
+		text = "\n" + strings.TrimLeft(text, "\n")
 	}
-	return body
+	body := strings.TrimRight(text, "\n")
+	if body == "" {
+		if w.printed {
+			w.newline = text
+		}
+		return len(p), nil
+	}
+	w.newline, w.printed = text[len(body):], true
+
+	w.m.mu.Lock()
+	defer w.m.mu.Unlock()
+	w.m.body += body
+	if over := len(w.m.body) - bodyMax; over > 0 {
+		if i := strings.IndexByte(w.m.body[over:], '\n'); i >= 0 {
+			w.m.body = w.m.body[over+i+1:]
+		}
+	}
+	return len(p), nil
 }
 
 // append adds a block to the scrollback and follows it.
@@ -303,8 +344,8 @@ func (m *model) append(block string) {
 	} else {
 		m.body += "\n" + block
 	}
-	m.mu.Unlock()
 	m.atBottom = true
+	m.mu.Unlock()
 }
 
 // wrapANSI splits s into lines no wider than w cells. Escape sequences are

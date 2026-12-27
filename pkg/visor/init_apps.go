@@ -216,20 +216,16 @@ func initLauncher(_ context.Context, v *Visor, _ *logging.Logger) error {
 		return nil
 	})
 
-	err = launch.AutoStart(launcher.EnvMap{
-		skyenv.VPNClientName: vpnEnvMaker(v.conf, v.dmsgC, v.dmsgDC, v.tpM.TransportRemoteAddrs(), v.arUDPAddress),
-		skyenv.VPNServerName: vpnEnvMaker(v.conf, v.dmsgC, v.dmsgDC, nil, nil),
-	})
-
-	if err != nil {
-		err := fmt.Errorf("failed to autostart apps: %w", err)
-		return err
-	}
-
+	// Set before the start of the apps, so the API works while one of them waits for the network.
 	v.initLock.Lock()
 	v.procM = procM
 	v.appL = launch
 	v.initLock.Unlock()
+
+	launch.AutoStart(launcher.EnvMap{
+		skyenv.VPNClientName: vpnEnvMaker(v.ctx, v.conf, v.dmsgC, v.dmsgDC, v.tpM.TransportRemoteAddrs, v.arUDPAddress),
+		skyenv.VPNServerName: vpnEnvMaker(v.ctx, v.conf, v.dmsgC, v.dmsgDC, nil, nil),
+	})
 
 	if autoProxyClient {
 		go v.autoStartProxyClient(v.MasterLogger().PackageLogger("proxy_client_auto"), pinnedProxy) //nolint:gosec // G118: uses v.ctx, outlives the init ctx by design
@@ -425,9 +421,9 @@ func (v *Visor) arUDPAddress() string {
 	return ""
 }
 
-// vpnEnvMaker makes the env for the vpn apps: the addresses the tunnel must
-// route around. arUDPAddress, when set, gives the resolver's sudph UDP address.
-func vpnEnvMaker(conf *visorconfig.V1, dmsgC, dmsgDC *dmsg.Client, tpRemoteAddrs []string, arUDPAddress func() string) launcher.EnvMaker {
+// vpnEnvMaker makes the env for the vpn apps, the addresses the tunnel must route around. It
+// waits for a dmsg server until ctx ends. arUDPAddress gives the resolver's sudph UDP address.
+func vpnEnvMaker(ctx context.Context, conf *visorconfig.V1, dmsgC, dmsgDC *dmsg.Client, tpRemoteAddrs func() []string, arUDPAddress func() string) launcher.EnvMaker {
 	return func() ([]string, error) {
 		var envCfg vpn.DirectRoutesEnvConfig
 
@@ -436,7 +432,7 @@ func vpnEnvMaker(conf *visorconfig.V1, dmsgC, dmsgDC *dmsg.Client, tpRemoteAddrs
 
 			log := conf.MasterLogger().PackageLogger("vpn_env_maker")
 			r := netutil.NewRetrier(log, 1*time.Second, 10*time.Second, 0, 1)
-			err := r.Do(context.Background(), func() error {
+			err := r.Do(ctx, func() error {
 				sessions := dmsgC.AllSessions()
 				if len(sessions) == 0 {
 					return errors.New("no dmsg servers found")
@@ -476,7 +472,9 @@ func vpnEnvMaker(conf *visorconfig.V1, dmsgC, dmsgDC *dmsg.Client, tpRemoteAddrs
 			envCfg.STCPTable = conf.STCP.PKTable
 		}
 
-		envCfg.TPRemoteIPs = tpRemoteAddrs
+		if tpRemoteAddrs != nil {
+			envCfg.TPRemoteIPs = tpRemoteAddrs()
+		}
 
 		envMap := vpn.AppEnvArgs(envCfg)
 		// The vpn-client refuses to start on an absent count, so send one even when every session

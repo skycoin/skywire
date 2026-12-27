@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/skycoin/skywire/pkg/app/appserver"
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
@@ -18,7 +19,7 @@ import (
 func TestTextLogHook_LevelsShareOneWriter(t *testing.T) {
 	path := filepath.Join(logTestDir(t), "skywire.log")
 
-	hook := newTextLogHook(path)
+	hook := appserver.LogFileHook(path)
 
 	log := logging.New()
 	log.SetOutput(io.Discard) // the hook is what is under test

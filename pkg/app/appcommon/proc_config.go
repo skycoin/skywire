@@ -124,7 +124,7 @@ func (k *ProcKey) UnmarshalText(data []byte) error {
 
 // ProcID identifies the current instance of an app (an app process).
 // The visor is responsible for starting apps, and the started process should be provided with a ProcID.
-type ProcID uint16
+type ProcID int
 
 // ProcConfig defines configuration parameters for `Proc`.
 type ProcConfig struct {
@@ -217,7 +217,13 @@ func (c *ProcConfig) ContainsFlag(flag string) bool {
 // ArgVal returns the value associated in ProcConfig with a given flag.
 func (c *ProcConfig) ArgVal(flag string) string {
 	for idx, arg := range c.ProcArgs {
-		if argEqualsFlag(arg, flag) && idx+1 < len(c.ProcArgs) {
+		if !argEqualsFlag(arg, flag) {
+			continue
+		}
+		if _, value, ok := strings.Cut(arg, "="); ok {
+			return value
+		}
+		if idx+1 < len(c.ProcArgs) {
 			return c.ProcArgs[idx+1]
 		}
 	}

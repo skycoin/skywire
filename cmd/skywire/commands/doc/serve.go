@@ -26,6 +26,8 @@ import (
 	"bufio"
 	"bytes"
 	"cmp"
+	"context"
+	"errors"
 	"fmt"
 	"html"
 	"io"
@@ -35,6 +37,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -80,7 +84,14 @@ natively, with no visor and no transport needed.
 			return fmt.Errorf("doc serve: listen %s: %w", serveAddr, err)
 		}
 		cmd.Printf("serving docs on http://%s\n", ln.Addr())
-		return http.Serve(ln, docHandler(cmd.Root())) //nolint:gosec // long-lived docs server; no timeouts wanted on a loopback reader
+		srv := &http.Server{Handler: docHandler(cmd.Root()), ReadHeaderTimeout: 10 * time.Second}
+		if ctx := cmd.Context(); ctx != nil {
+			defer context.AfterFunc(ctx, func() { _ = srv.Close() })() //nolint:errcheck
+		}
+		if err := srv.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
+			return err
+		}
+		return nil
 	},
 }
 
@@ -89,6 +100,21 @@ natively, with no visor and no transport needed.
 // binary would defeat the point of generating it.
 func docHandler(root *cobra.Command) http.Handler {
 	mux := http.NewServeMux()
+
+	// Cobra adds the help flag and command to the tree while it is read.
+	var treeMx sync.Mutex
+	pagesCollect := func() []page {
+		treeMx.Lock()
+		defer treeMx.Unlock()
+		var pages []page
+		collect(root, nil, &pages)
+		return pages
+	}
+	pageRender := func(w io.Writer, p page) error {
+		treeMx.Lock()
+		defer treeMx.Unlock()
+		return render(w, p)
+	}
 
 	mux.HandleFunc("/prose/", func(w http.ResponseWriter, r *http.Request) {
 		name := strings.TrimPrefix(r.URL.Path, "/prose/")
@@ -110,8 +136,7 @@ func docHandler(root *cobra.Command) http.Handler {
 			// redirect into one — and the Location header is built from the
 			// cobra tree, so nothing off the request reaches it.
 			want := strings.Trim(strings.TrimSuffix(strings.Trim(rest, "/"), "README.md"), "/")
-			var pages []page
-			collect(root, nil, &pages)
+			pages := pagesCollect()
 			for i := range pages {
 				if strings.Join(pages[i].segs, "/") == want {
 					// nolint G710: neither half of this Location can leave the site.
@@ -149,8 +174,7 @@ func docHandler(root *cobra.Command) http.Handler {
 	})
 
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		var pages []page
-		collect(root, nil, &pages)
+		pages := pagesCollect()
 
 		// URL path -> page. page.path() is the FILE layout ("cli/dmsg/cat/
 		// README.md") and the links render() emits use it verbatim, so the URL
@@ -165,7 +189,7 @@ func docHandler(root *cobra.Command) http.Handler {
 		for i := range pages {
 			if strings.Join(pages[i].segs, "/") == want {
 				var md bytes.Buffer
-				if err := render(&md, pages[i]); err != nil {
+				if err := pageRender(&md, pages[i]); err != nil {
 					http.Error(w, err.Error(), http.StatusInternalServerError)
 					return
 				}

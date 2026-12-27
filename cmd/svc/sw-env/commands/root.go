@@ -2,6 +2,7 @@
 package commands
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -28,7 +29,7 @@ var RootCmd = &cobra.Command{
 	DisableSuggestions:    true,
 	DisableFlagsInUseLine: true,
 	Version:               buildinfo.Version(),
-	Run: func(_ *cobra.Command, _ []string) {
+	RunE: func(cmd *cobra.Command, _ []string) error {
 		switch {
 		case publicFlag:
 			cmdutil.Println(cfg.PrintJSON(cfg.DefaultPublicEnv()))
@@ -36,7 +37,13 @@ var RootCmd = &cobra.Command{
 			cmdutil.Println(cfg.PrintJSON(cfg.DefaultLocalEnv()))
 		case dockerFlag:
 			cmdutil.Println(cfg.PrintJSON(cfg.DefaultDockerizedEnv(dockerNetwork)))
+		default:
+			if err := cmd.Help(); err != nil {
+				return err
+			}
+			return errors.New("choose an environment with --public, --local or --docker")
 		}
+		return nil
 	},
 }
 

@@ -210,6 +210,9 @@ func NewProcManager(mLog *logging.MasterLogger, discF *appdisc.Factory, eb *appe
 	return procM, nil
 }
 
+// acceptRetryPause keeps a lasting accept error, such as too many open files, from spinning.
+const acceptRetryPause = 200 * time.Millisecond
+
 func (m *procManager) serve() {
 	// No TCP ingress listener (TinyGo/browser): in-process apps connect over
 	// net.Pipe via InjectConn, not this accept loop.
@@ -232,6 +235,10 @@ func (m *procManager) serve() {
 				return
 			}
 			m.log.WithError(err).Debug("Failed to accept app conn, continuing")
+			select {
+			case <-m.done:
+			case <-time.After(acceptRetryPause):
+			}
 			continue
 		}
 		key := conn.RemoteAddr().String()
@@ -290,6 +297,16 @@ func (m *procManager) handleConn(conn net.Conn) bool {
 	return true
 }
 
+// appLogger is a logger for an app with the visor's hooks, so that the app's lines reach the
+// visor's log readers too.
+func (m *procManager) appLogger() *logging.MasterLogger {
+	appLog := logging.NewMasterLogger()
+	for _, hook := range m.mLog.HookList() {
+		appLog.AddHook(hook)
+	}
+	return appLog
+}
+
 // Start starts the application according to its config and additional args.
 func (m *procManager) Start(conf appcommon.ProcConfig) (appcommon.ProcID, error) {
 	m.mx.Lock()
@@ -322,10 +339,11 @@ func (m *procManager) Start(conf appcommon.ProcConfig) (appcommon.ProcID, error)
 			Debug("No app discovery associated with app.")
 	}
 
-	proc := NewProc(nil, conf, disc, m, conf.AppName, m.logStorePath)
+	proc := NewProc(m.appLogger(), conf, disc, m, conf.AppName, m.logStorePath)
 	proc.notifyHub = m.notifyHub
 	m.procs[conf.AppName] = proc
 	m.procsByKey[conf.ProcKey] = proc
+	m.settings.opsClear(conf.AppName)
 
 	// Clear any previous error for this app before starting
 	delete(m.errors, conf.AppName)
@@ -355,21 +373,12 @@ func (m *procManager) Register(conf appcommon.ProcConfig) (appcommon.ProcKey, er
 	}
 
 	if existingProc, ok := m.procs[conf.AppName]; ok {
-		// Check if the existing proc is actually alive.
-		// Internal apps can exit without cleaning up the proc map.
-		if existingProc.Running() {
+		if existingProc.Running() || existingProc.connected() {
 			return appcommon.ProcKey{}, ErrAppAlreadyStarted
 		}
-		// Dead proc — clean it up so we can restart. Close its connCh first so
-		// any AwaitConn goroutine spawned for it at Register time unblocks
-		// instead of leaking forever. Stop() can't be used here: it early-returns
-		// (errProcNotStarted) on a not-running proc without closing connCh.
-		log.WithField("app", conf.AppName).Warn("Found dead proc in registry, cleaning up for restart")
-		existingProc.connOnce.Do(func() { close(existingProc.connCh) })
-		delete(m.procs, conf.AppName)
-		if existingProc.conf.ProcKey != (appcommon.ProcKey{}) {
-			delete(m.procsByKey, existingProc.conf.ProcKey)
-		}
+		log.WithField("app", conf.AppName).Warn("Replacing a registered app that never connected")
+		m.procRemove(existingProc)
+		go existingProc.Stop() //nolint:errcheck // it takes the lock held here
 	}
 
 	// Ensure proc key is unique (just in case - this is probably not necessary).
@@ -387,7 +396,7 @@ func (m *procManager) Register(conf appcommon.ProcConfig) (appcommon.ProcKey, er
 			Debug("No app discovery associated with app.")
 	}
 
-	proc := NewProc(nil, conf, disc, m, conf.AppName, m.logStorePath)
+	proc := NewProc(m.appLogger(), conf, disc, m, conf.AppName, m.logStorePath)
 	proc.notifyHub = m.notifyHub
 	m.procs[conf.AppName] = proc
 	m.procsByKey[conf.ProcKey] = proc
@@ -395,12 +404,8 @@ func (m *procManager) Register(conf appcommon.ProcConfig) (appcommon.ProcKey, er
 	// Clear any previous error for this app
 	delete(m.errors, conf.AppName)
 
-	go func() {
-		if ok := proc.AwaitConn(); !ok {
-			log.WithField("appName", conf.AppName).
-				Warn("AwaitConn.")
-		}
-	}()
+	proc.registered = true
+	go proc.serveRegistered()
 	return proc.conf.ProcKey, nil
 }
 
@@ -417,9 +422,11 @@ func (m *procManager) Deregister(key appcommon.ProcKey) error {
 		return ErrNoSuchApp
 	}
 
-	_, err := m.pop(proc.appName) //nolint:errcheck
-
-	return err
+	m.mx.Lock()
+	m.procRemove(proc)
+	m.mx.Unlock()
+	proc.stopRequested.Store(true)
+	return proc.Stop()
 }
 
 // SetProxyStatusFn wires the visor's status-snapshot builder. See the
@@ -511,6 +518,7 @@ func (m *procManager) Stop(name string) error {
 	// whose whole job was re-applying it. A knob is set on the app, not on one
 	// run of its process — `proxy settings --reset` forgets one.
 
+	p.stopRequested.Store(true)
 	return p.Stop()
 }
 
@@ -638,18 +646,22 @@ func (m *procManager) ConnectionsSummary(appName string) ([]ConnectionSummary, e
 	return p.ConnectionsSummary(), nil
 }
 
-// stopAll stops all the apps run with this manager instance.
-func (m *procManager) stopAll() {
-	for name, proc := range m.procs {
-		log := m.log.WithField("app_name", name)
-		if err := proc.Stop(); err != nil && !errors.Is(err, os.ErrProcessDone) {
-			log.WithError(err).Error("App stopped with unexpected error.")
-			continue
-		}
-		log.Debug("App stopped successfully.")
+// stopAll stops the given apps at the same time, so one slow app does not add its wait to
+// that of the others.
+func (m *procManager) stopAll(procs map[string]*Proc) {
+	var wg sync.WaitGroup
+	for name, proc := range procs {
+		wg.Go(func() {
+			log := m.log.WithField("app_name", name)
+			proc.stopRequested.Store(true)
+			if err := proc.Stop(); err != nil && !errors.Is(err, os.ErrProcessDone) {
+				log.WithError(err).Error("App stopped with unexpected error.")
+				return
+			}
+			log.Debug("App stopped successfully.")
+		})
 	}
-
-	m.procs = make(map[string]*Proc)
+	wg.Wait()
 }
 
 // Addr returns the underlying listener's listening address (nil on TinyGo,
@@ -664,20 +676,37 @@ func (m *procManager) Addr() net.Addr {
 // Close implements io.Closer
 func (m *procManager) Close() error {
 	m.mx.Lock()
-	defer m.mx.Unlock()
-
 	if isDone(m.done) {
+		m.mx.Unlock()
 		return ErrClosed
 	}
 	close(m.done)
+	procs := m.procs
+	m.procs = make(map[string]*Proc)
+	m.procsByKey = make(map[appcommon.ProcKey]*Proc)
+	// An app that ends or connects now needs the lock.
+	m.mx.Unlock()
 
-	m.stopAll()
+	m.stopAll(procs)
 	var err error
 	if m.lis != nil {
 		err = m.lis.Close()
 	}
 	m.connsWG.Wait()
 	return err
+}
+
+// procRemove takes p out of the manager. It reports false when a later run holds its name.
+// Call it with the lock held.
+func (m *procManager) procRemove(p *Proc) bool {
+	if m.procsByKey[p.conf.ProcKey] == p {
+		delete(m.procsByKey, p.conf.ProcKey)
+	}
+	if m.procs[p.appName] != p {
+		return false
+	}
+	delete(m.procs, p.appName)
+	return true
 }
 
 // pop removes application from the manager instance and returns it.
@@ -691,6 +720,7 @@ func (m *procManager) pop(name string) (*Proc, error) {
 	}
 
 	delete(m.procs, name)
+	m.procRemove(p)
 
 	return p, nil
 }
@@ -699,15 +729,13 @@ func (m *procManager) pop(name string) (*Proc, error) {
 // holds its name by now. The end of an old run must not reach the new one.
 func (m *procManager) procEnded(p *Proc) {
 	m.mx.Lock()
-	current, ok := m.procs[p.appName]
-	if ok && current != p {
-		m.mx.Unlock()
-		return
+	_, running := m.procs[p.appName]
+	removed := m.procRemove(p)
+	if removed || !running {
+		m.errors[p.appName] = p.Error()
 	}
-	m.errors[p.appName] = p.Error()
-	delete(m.procs, p.appName)
 	m.mx.Unlock()
-	if ok {
+	if removed {
 		_ = p.Stop() //nolint:errcheck
 	}
 }
@@ -721,6 +749,7 @@ func (m *procManager) popProc(name string, p *Proc) error {
 		return ErrNoSuchApp
 	}
 	delete(m.procs, name)
+	m.procRemove(p)
 	return nil
 }
 

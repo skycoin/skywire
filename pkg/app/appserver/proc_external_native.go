@@ -15,10 +15,10 @@ import (
 	"context"
 	"errors"
 	"io"
-	"net"
 	"os"
 	"os/exec"
 	"runtime"
+	"time"
 
 	ipc "github.com/0magnet/golang-ipc"
 
@@ -37,6 +37,8 @@ func newExternalCmd(conf appcommon.ProcConfig, mLog *logging.MasterLogger, modul
 	cmd := exec.Command(conf.BinaryLoc, conf.ProcArgs...) //nolint:gosec
 	cmd.Env = append(os.Environ(), envs...)
 	cmd.Dir = conf.ProcWorkDir
+	// A child of the app that keeps its output open must not hold up the wait for its exit.
+	cmd.WaitDelay = 5 * time.Second
 	// Drop privileges before exec when AppConfig set User/Group.
 	// applyProcCredentials is POSIX-only (the windows build returns
 	// a hard error so a misconfiguration surfaces loudly). When
@@ -62,7 +64,9 @@ func attachCmdLogs(cmdAny any, appLog *logging.MasterLogger, moduleName string) 
 	cmd.Stdout = appLog.WithField("_module", moduleName).WithField("func", "(STDOUT)").WriterLevel(logging.DebugLevel)
 
 	errorLog := appLog.WithField("_module", moduleName).WithField("func", "(STDERR)")
-	stderr, _ := cmd.StderrPipe() //nolint:errcheck
+	// With a writer, Wait returns after the last line of a crash was read.
+	stderr, w := io.Pipe()
+	cmd.Stderr = w
 	printStdErr(stderr, errorLog)
 	return stderr
 }
@@ -101,8 +105,19 @@ func (p *Proc) startWindowsIPCServer() error {
 		return err
 	}
 	p.ipcServer = ipcServer
-	p.ipcServerWg.Done()
+	p.ipcServerDone()
 	return nil
+}
+
+// kill ends an external app that did not stop when asked to.
+func (p *Proc) kill() {
+	cmd, _ := p.cmd.(*exec.Cmd)
+	if cmd == nil || cmd.Process == nil {
+		return
+	}
+	if err := cmd.Process.Kill(); err == nil {
+		p.log.Warnf("App %s did not stop in time and was killed", p.appName)
+	}
 }
 
 // signalStop delivers the stop signal to an external app: SIGINT on POSIX, an
@@ -113,7 +128,10 @@ func (p *Proc) signalStop() error {
 		return nil
 	}
 	if runtime.GOOS != "windows" {
-		return cmd.Process.Signal(os.Interrupt)
+		if err := cmd.Process.Signal(os.Interrupt); !errors.Is(err, os.ErrProcessDone) {
+			return err
+		}
+		return nil
 	}
 	p.ipcServerWg.Wait()
 	if srv, ok := p.ipcServer.(*ipc.Server); ok && srv != nil {
@@ -140,75 +158,51 @@ func (p *Proc) startExternal() error {
 	p.appCtx, p.appCancelCtx = context.WithCancel(context.Background()) //nolint:gosec
 
 	if err := cmd.Start(); err != nil {
+		if p.cmdStderr != nil {
+			_ = p.cmdStderr.Close() //nolint:errcheck
+		}
 		p.waitMx.Unlock()
 		return err
 	}
 
+	waitErrCh := make(chan error, 1)
 	go func() {
-		waitErrCh := make(chan error)
-		go func() {
-			waitErrCh <- cmd.Wait()
-			close(waitErrCh)
-		}()
+		err := cmd.Wait()
+		if errors.Is(err, exec.ErrWaitDelay) {
+			err = nil // the app itself ended well
+		}
+		waitErrCh <- err
+	}()
 
+	go func() {
 		defer p.ended()
+		defer p.waitMx.Unlock()
+		defer p.appCancelCtx()
+		defer p.ipcServerDone()
 
 		select {
-		case _, ok := <-p.connCh:
-			if !ok {
-				_ = cmd.Process.Kill() //nolint:errcheck
-				p.waitMx.Unlock()
-
-				return
-			}
-		case waitErr := <-waitErrCh:
-			p.waitErr = waitErr
-			p.waitMx.Unlock()
-
+		case <-p.connCh:
+		case p.waitErr = <-waitErrCh:
 			p.connOnce.Do(func() { close(p.connCh) })
-
 			return
 		}
 
-		if ok := p.AwaitConn(); !ok {
+		if !p.AwaitConn() {
 			_ = cmd.Process.Kill() //nolint:errcheck
-			p.waitMx.Unlock()
 			return
 		}
 
-		go func() {
-			select {
-			case <-p.readyCh:
-				p.disc.Start()
-			case <-p.appCtx.Done():
-				// Torn down before the app reported Running — don't start
-				// discovery for a now-dead app; just exit instead of leaking
-				// this goroutine blocked on readyCh forever.
-			}
-		}()
-		defer p.disc.Stop()
+		go p.discStartWhenReady()
+		defer p.discStop()
 
-		if runtime.GOOS == "windows" {
-			ipcServer, err := ipc.StartServer(p.appName, nil)
-			if err != nil {
-				_ = cmd.Process.Kill() //nolint:errcheck
-				p.waitMx.Unlock()
-				p.ipcServerWg.Done()
-				return
-			}
-			p.ipcServer = ipcServer
-			p.ipcServerWg.Done()
+		if err := p.startWindowsIPCServer(); err != nil {
+			p.log.WithError(err).Error("Failed to start the IPC server.")
+			_ = cmd.Process.Kill() //nolint:errcheck
+			return
 		}
 
 		p.waitErr = <-waitErrCh
-
-		if err := p.conn.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
-			p.log.WithError(err).Warn("Closing proc conn returned unexpected error.")
-		}
-		p.rpcGW.cm.CloseAll()
-		p.rpcGW.lm.CloseAll()
-
-		p.waitMx.Unlock()
+		p.connsClose()
 	}()
 
 	return nil

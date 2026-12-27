@@ -675,6 +675,7 @@ func (r *RPCIngressGateway) dialInternal(remote appnet.Addr, req *DialOptionsReq
 
 	wrappedConn, err := appnet.WrapConn(conn)
 	if err != nil {
+		_ = conn.Close() //nolint:errcheck
 		free()
 		return err
 	}
@@ -860,6 +861,7 @@ func (r *RPCIngressGateway) Accept(lisID *uint16, resp *AcceptResp) (err error) 
 	log.Debug("Wrapping conn...")
 	wrappedConn, err := appnet.WrapConn(conn)
 	if err != nil {
+		_ = conn.Close() //nolint:errcheck
 		free()
 		return err
 	}

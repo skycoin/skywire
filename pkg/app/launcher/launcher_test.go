@@ -494,36 +494,54 @@ func TestAutoStart(t *testing.T) {
 			appserver.AppConfig{Name: "auto", Binary: "auto-bin", AutoStart: true},
 			appserver.AppConfig{Name: "manual", Binary: "manual-bin", AutoStart: false})
 
-		require.NoError(t, l.AutoStart(nil))
+		l.AutoStart(nil)
 		pm.AssertExpectations(t)
 	})
 
-	t.Run("env maker error aborts", func(t *testing.T) {
+	t.Run("env maker error skips only that app", func(t *testing.T) {
 		pm := &appserver.MockProcManager{}
+		started := make(chan struct{})
+		pm.On("Start", mock.MatchedBy(func(c appcommon.ProcConfig) bool {
+			return c.AppName == "plain"
+		})).Return(appcommon.ProcID(7), nil).Run(func(mock.Arguments) { close(started) })
+		l := newTestLauncher(t, pm,
+			appserver.AppConfig{Name: "auto", Binary: "auto-bin", AutoStart: true},
+			appserver.AppConfig{Name: "plain", Binary: "plain-bin", AutoStart: true})
+
+		failed := make(chan struct{})
+		l.AutoStart(EnvMap{
+			"auto": func() ([]string, error) { defer close(failed); return nil, errors.New("env boom") },
+		})
+		<-started
+		<-failed
+	})
+
+	t.Run("a waiting env maker holds up nothing", func(t *testing.T) {
+		pm := &appserver.MockProcManager{}
+		pm.On("ErrorByName", mock.Anything).Return("", false)
+		pm.On("ProcByName", mock.Anything).Return((*appserver.Proc)(nil), false)
 		l := newTestLauncher(t, pm,
 			appserver.AppConfig{Name: "auto", Binary: "auto-bin", AutoStart: true})
-
-		envErr := errors.New("env boom")
-		err := l.AutoStart(EnvMap{
-			"auto": func() ([]string, error) { return nil, envErr },
+		release := make(chan struct{})
+		defer close(release)
+		l.AutoStart(EnvMap{
+			"auto": func() ([]string, error) { <-release; return nil, errors.New("released") },
 		})
-		require.ErrorIs(t, err, envErr)
+		_, ok := l.AppState("auto")
+		require.True(t, ok)
 	})
 }
 
 func TestKillApp(t *testing.T) {
 	pm := &appserver.MockProcManager{}
+	pm.On("ProcByName", "myapp").Return((*appserver.Proc)(nil), false)
+	pm.On("ProcByName", "hangs").Return(&appserver.Proc{}, true)
+	pm.On("Stop", "hangs").Return(nil)
 	l := newTestLauncher(t, pm)
-	require.NoError(t, ensureDir(&l.conf.LocalPath))
 
-	// Seed the pid file with an entry for our app and an unrelated app.
-	pidPath := filepath.Join(l.conf.LocalPath, appsPIDFileName)
-	require.NoError(t, os.WriteFile(pidPath, []byte("myapp 999999\nother 888888\n"), 0o600))
-
-	// killApp scans the file and signals the matching pid. pid 999999 is
-	// almost certainly not a live process, so Signal fails silently and
-	// the call returns without error.
-	require.NoError(t, l.KillApp("myapp"))
+	require.NoError(t, l.KillApp("myapp"), "an app that does not run")
+	require.NoError(t, l.KillApp("hangs"))
+	pm.AssertExpectations(t)
 }
 
 func TestKillHangingProcesses(t *testing.T) {

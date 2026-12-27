@@ -1322,9 +1322,13 @@ func storeLog(conf *visorconfig.V1, logJSON bool) {
 		_ = os.Chmod(logFile, 0644) //nolint:gosec,errcheck
 	}
 
-	hook := newTextLogHook(logFile)
-	mLog.Hooks.Add(hook)
-	conf.MasterLogger().Hooks.Add(hook)
+	hook := appserver.LogFileHook(logFile)
+	for _, logger := range []*logging.MasterLogger{mLog, conf.MasterLogger()} {
+		// After a reload mLog has it already.
+		if !slices.Contains(logger.HookList(), hook) {
+			logger.AddHook(hook)
+		}
+	}
 
 	if logJSON {
 		addJSONLogHook(conf)
@@ -1427,19 +1431,4 @@ func (v *Visor) GetNetworkTypes() []string {
 		return nil
 	}
 	return types
-}
-
-// newTextLogHook builds the text log file hook with ONE writer for all levels. A writer per
-// level rotates separately, and lines of other levels are lost.
-func newTextLogHook(path string) logging.Hook {
-	return logging.NewFormatterHook(&lumberjack.Logger{
-		Filename:   path,
-		MaxSize:    1,
-		MaxBackups: 1,
-		MaxAge:     1,
-	}, logging.TraceLevel, &logging.TextFormatter{
-		DisableColors:   true,
-		FullTimestamp:   true,
-		ForceFormatting: true,
-	})
 }

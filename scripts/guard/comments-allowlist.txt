@@ -107,7 +107,7 @@ cmd/dmsg/dmsgweb/commands/dmsgweb.go 3
 cmd/dmsg/dmsgweb/commands/dmsgwebsrv.go 2
 cmd/dmsg/dmsgweb/commands/peerpk_test.go 3
 cmd/dmsg/dmsgweb/commands/root.go 4
-cmd/dmsg/pty-cli/commands/root.go 13
+cmd/dmsg/pty-cli/commands/root.go 6
 cmd/dmsg/pty-cli/commands/whitelist_test.go 2
 cmd/dmsg/pty-host/commands/config_test.go 2
 cmd/dmsg/pty-host/commands/root.go 39
@@ -217,7 +217,7 @@ cmd/skywire-cli/commands/proxy/mux_set.go 27
 cmd/skywire-cli/commands/proxy/mux_telemetry.go 25
 cmd/skywire-cli/commands/proxy/mux_telemetry_test.go 1
 cmd/skywire-cli/commands/proxy/mux_weights.go 7
-cmd/skywire-cli/commands/proxy/proxy.go 154
+cmd/skywire-cli/commands/proxy/proxy.go 146
 cmd/skywire-cli/commands/proxy/root.go 3
 cmd/skywire-cli/commands/proxy/route_far_end_test.go 5
 cmd/skywire-cli/commands/proxy/route_pin.go 24
@@ -243,7 +243,7 @@ cmd/skywire-cli/commands/ptyfs/writebehind_linux.go 1
 cmd/skywire-cli/commands/pv/pv.go 8
 cmd/skywire-cli/commands/release/root.go 1
 cmd/skywire-cli/commands/resolver/ca.go 11
-cmd/skywire-cli/commands/resolver/resolver.go 21
+cmd/skywire-cli/commands/resolver/resolver.go 17
 cmd/skywire-cli/commands/resolver/route.go 2
 cmd/skywire-cli/commands/reward/lookup.go 3
 cmd/skywire-cli/commands/reward/root.go 8
@@ -359,7 +359,7 @@ cmd/skywire-cli/jsoncontract_test.go 33
 cmd/skywire-mobile/skywire-mobile.go 15
 cmd/skywire-visor/commands/root.go 16
 cmd/skywire/commands/app_delegate.go 14
-cmd/skywire/commands/autoconfig.go 175
+cmd/skywire/commands/autoconfig.go 173
 cmd/skywire/commands/autoconfig_exec.go 29
 cmd/skywire/commands/autoconfig_exec_inproc.go 29
 cmd/skywire/commands/autoconfig_skyenv.go 9
@@ -489,7 +489,6 @@ pkg/androidenv/process_android.go 3
 pkg/app/appcommon/appcommon_more_test.go 3
 pkg/app/appcommon/log_store.go 13
 pkg/app/appcommon/log_store_native.go 4
-pkg/app/appcommon/log_store_tinygo.go 3
 pkg/app/appcommon/mocks_exercise_test.go 1
 pkg/app/appcommon/proc_config.go 39
 pkg/app/appcommon/unset_env_test.go 2
@@ -499,7 +498,7 @@ pkg/app/appdisc/egress_js.go 5
 pkg/app/appdisc/egress_native.go 1
 pkg/app/appdisc/factory.go 11
 pkg/app/appdisc/factory_native.go 8
-pkg/app/appevent/appevent_more_test.go 3
+pkg/app/appevent/appevent_more_test.go 2
 pkg/app/appevent/broadcaster_test.go 13
 pkg/app/appevent/handshake.go 2
 pkg/app/appnet/addr.go 17
@@ -514,7 +513,7 @@ pkg/app/appnet/networker_more_test.go 2
 pkg/app/appnet/packet.go 51
 pkg/app/appnet/packet_test.go 9
 pkg/app/appnet/skywire_conn.go 5
-pkg/app/appnet/skywire_networker.go 138
+pkg/app/appnet/skywire_networker.go 137
 pkg/app/appnet/skywire_networker_more_test.go 2
 pkg/app/appnet/skywire_networker_router_test.go 9
 pkg/app/appnet/type.go 3
@@ -529,15 +528,15 @@ pkg/app/appserver/mail_host.go 1
 pkg/app/appserver/mocks_exercise_test.go 2
 pkg/app/appserver/notify.go 22
 pkg/app/appserver/notify_test.go 4
-pkg/app/appserver/proc.go 46
-pkg/app/appserver/proc_credential_unix.go 15
+pkg/app/appserver/proc.go 39
+pkg/app/appserver/proc_credential_unix.go 11
 pkg/app/appserver/proc_credential_windows.go 5
-pkg/app/appserver/proc_external_native.go 14
+pkg/app/appserver/proc_external_native.go 13
 pkg/app/appserver/proc_external_tinygo.go 4
 pkg/app/appserver/proc_ingress_listen_native.go 2
 pkg/app/appserver/proc_ingress_listen_tinygo.go 3
 pkg/app/appserver/proc_lifecycle_test.go 4
-pkg/app/appserver/proc_manager.go 27
+pkg/app/appserver/proc_manager.go 25
 pkg/app/appserver/proc_manager_deregister_test.go 3
 pkg/app/appserver/proc_test.go 2
 pkg/app/appserver/proclog_test.go 4
@@ -556,9 +555,8 @@ pkg/app/dial_errors.go 12
 pkg/app/idmanager/manager.go 6
 pkg/app/idmanager/manager_test.go 5
 pkg/app/launcher/binary_name.go 7
-pkg/app/launcher/launcher.go 97
-pkg/app/launcher/launcher_test.go 5
-pkg/app/launcher/proc_env_native.go 7
+pkg/app/launcher/launcher.go 66
+pkg/app/launcher/launcher_test.go 4
 pkg/app/launcher/registry.go 27
 pkg/app/launcher/registry_test.go 2
 pkg/app/listener.go 3

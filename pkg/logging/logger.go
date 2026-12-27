@@ -192,6 +192,21 @@ func (logger *MasterLogger) RemoveHook(hook Hook) {
 	}
 }
 
+// HookList returns each added hook once. A hook is stored once for each of its levels.
+func (logger *MasterLogger) HookList() []Hook {
+	logger.mu.Lock()
+	defer logger.mu.Unlock()
+	var out []Hook
+	for _, hooks := range logger.Hooks {
+		for _, hook := range hooks {
+			if !slices.Contains(out, hook) {
+				out = append(out, hook)
+			}
+		}
+	}
+	return out
+}
+
 // ReplaceHooks installs hooks and returns the previous set.
 func (logger *MasterLogger) ReplaceHooks(hooks LevelHooks) LevelHooks {
 	logger.mu.Lock()

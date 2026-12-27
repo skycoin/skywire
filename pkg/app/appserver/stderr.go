@@ -24,6 +24,8 @@ func printStdErr(stderr io.ReadCloser, errorLog *logging.Entry) {
 				}
 			}
 		}
+		// The scanner gives up on a very long line. The app must still be able to write.
+		_, _ = io.Copy(io.Discard, stderr) //nolint:errcheck
 	}()
 }
 

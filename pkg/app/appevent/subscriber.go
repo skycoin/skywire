@@ -79,13 +79,16 @@ func (s *Subscriber) OnNetworkMoved(action func(data NetworkMovedData)) {
 
 func (s *Subscriber) ensureEventChan(eventType string) chan *Event {
 	s.mx.Lock()
+	defer s.mx.Unlock()
 	ch, ok := s.m[eventType]
 	if !ok {
 		ch = make(chan *Event, s.chanSize)
+		if s.closed {
+			close(ch)
+			return ch
+		}
 		s.m[eventType] = ch
 	}
-	s.mx.Unlock()
-
 	return ch
 }
 
@@ -118,6 +121,7 @@ func (s *Subscriber) Close() error {
 		return ErrSubscriptionsClosed
 	}
 
+	s.closed = true
 	for _, ch := range s.m {
 		close(ch)
 	}
