@@ -253,15 +253,20 @@ func (s *redisStore) scanBandwidthIndex(ctx context.Context) (*bwDayIndex, error
 	return ix, nil
 }
 
-// recoverBandwidthTypes fills the type of each transport whose bw:edges value
-// predates the type, from its uptime hash for the newest day it has data.
+// recoverBandwidthTypes fills the type of each transport whose bw:edges value is gone or
+// predates the type, from its ID, or else from its uptime hash for the newest day it has data.
 // That hash lives 36 hours, so older transports stay without a type.
 func (s *redisStore) recoverBandwidthTypes(ctx context.Context, ix *bwDayIndex, now time.Time) {
 	var missing []uuid.UUID
-	for id := range ix.edges {
-		if ix.types[id] == "" {
-			missing = append(missing, id)
+	for id, e := range ix.edges {
+		if ix.types[id] != "" {
+			continue
 		}
+		if t := transport.TypeFromTransportID(id, e[0], e[1]); t != "" {
+			ix.types[id] = string(t)
+			continue
+		}
+		missing = append(missing, id)
 	}
 	for start := 0; start < len(missing); start += scanBatch {
 		batch := missing[start:min(start+scanBatch, len(missing))]

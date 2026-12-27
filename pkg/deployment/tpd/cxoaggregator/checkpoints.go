@@ -69,6 +69,8 @@ type checkpointPacer struct {
 	mu     sync.Mutex
 	held   map[telKey]heldCheckpoint
 	shards map[shardKey]ckShardSeen
+	// lastSweep is when shards was last cleared of old entries.
+	lastSweep time.Time
 }
 
 // seen reports whether reporter's shard repeats the bytes last taken within
@@ -84,6 +86,10 @@ func (p *checkpointPacer) seen(reporter cipher.PubKey, shard uint8, sum [32]byte
 		return true
 	}
 	p.shards[k] = ckShardSeen{sum: sum, at: now}
+	if now.Sub(p.lastSweep) < checkpointRefresh {
+		return false
+	}
+	p.lastSweep = now
 	for sk, s := range p.shards {
 		if now.Sub(s.at) > 2*checkpointRefresh {
 			delete(p.shards, sk)
@@ -142,8 +148,13 @@ func (a *Aggregator) dispatchCheckpoints(path string, leaf []byte, reporter ciph
 	open := checkpointPhaseOpen(now)
 	ctx, cancel := context.WithTimeout(context.Background(), telemetryShardTimeout)
 	defer cancel()
+	ids := make([]uuid.UUID, len(entries))
+	for i := range entries {
+		ids[i] = entries[i].ID
+	}
+	foreign := a.foreign(ctx, reporter, ids...)
 	for _, e := range entries {
-		if telemetrywire.ShardOf(e.ID) != shard {
+		if telemetrywire.ShardOf(e.ID) != shard || foreign[e.ID] {
 			continue
 		}
 		k := telKey{id: e.ID, reporter: reporter}

@@ -179,7 +179,7 @@ func TestDispatchTelemetryShard(t *testing.T) {
 		id[15] = low
 		return id
 	}
-	sampledUnix := uint32(1_800_000_000)
+	sampledUnix := uint32(time.Now().Add(-time.Minute).Unix()) //nolint:gosec
 	entries := []telemetrywire.Entry{
 		{ID: mk(1), SentBytes: 100, RecvBytes: 50, ThroughputBps: 4242,
 			LatMin: 10, LatMax: 30, LatAvg: 18, SampledAtUnix: sampledUnix, Type: telemetrywire.TypeSTCPR},

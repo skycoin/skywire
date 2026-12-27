@@ -123,6 +123,16 @@ func (e *Entry) EdgeIndex(pk cipher.PubKey) int {
 	return -1
 }
 
+// IDValid reports whether the ID belongs to the entry's edges and type. Ones made
+// under an old type name count.
+func (e *Entry) IDValid() bool {
+	if MakeTransportID(e.Edges[0], e.Edges[1], e.Type) == e.ID {
+		return true
+	}
+	t := TypeFromTransportID(e.ID, e.Edges[0], e.Edges[1])
+	return t != "" && t == types.NormalizeType(e.Type)
+}
+
 // LeastSignificantEdge returns true if given pk is least significant edge
 // of this entry
 func (e *Entry) LeastSignificantEdge(pk cipher.PubKey) bool {

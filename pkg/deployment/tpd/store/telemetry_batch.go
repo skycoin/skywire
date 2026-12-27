@@ -166,7 +166,7 @@ func (s *redisStore) applyTelemetry(ctx context.Context, updates []TelemetryUpda
 			u := updates[i]
 			idStr := u.ID.String()
 			keys = append(keys, s.bandwidthPrevKey(idStr, g.reporter), s.bandwidthDailyKey(idStr, g.day))
-			args = append(args, u.Sent, u.Recv, typeOrUnknown(u.Type))
+			args = append(args, u.Sent, u.Recv, typeOrUnknown(u.Type), u.dayOf(now).UnixMilli())
 		}
 		bw[gi] = bandwidthBatchScript.EvalSha(ctx, pipe, keys, args...)
 	}

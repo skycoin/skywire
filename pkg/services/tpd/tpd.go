@@ -377,6 +377,17 @@ func (s *aggregatorSink) ApplyTelemetry(ctx context.Context, updates []store.Tel
 	return s.Store.(store.TelemetryBatchStore).ApplyTelemetry(ctx, updates)
 }
 
+// TransportEdges returns the edges the store knows of the given transports.
+func (s *aggregatorSink) TransportEdges(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID][2]cipher.PubKey, error) {
+	src, ok := s.Store.(interface {
+		TransportEdges(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID][2]cipher.PubKey, error)
+	})
+	if !ok {
+		return nil, nil
+	}
+	return src.TransportEdges(ctx, ids)
+}
+
 // RecordTransportHeartbeats forwards a heartbeat batch to the store
 // (store.BatchStore).
 func (s *aggregatorSink) RecordTransportHeartbeats(ctx context.Context, entries []*transport.Entry, at time.Time) error {

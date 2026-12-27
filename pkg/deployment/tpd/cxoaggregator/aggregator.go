@@ -341,6 +341,8 @@ type Aggregator struct {
 	hub cxoaggregate.Hub
 	// stopRunning ends this aggregator's count in cxoaggregate.AggregatorRunning.
 	stopRunning atomic.Pointer[func()]
+	// stopFlushing ends flushPaced and waits for its last write.
+	stopFlushing atomic.Pointer[func()]
 }
 
 // maxConcurrentIngest caps concurrent leaf dispatches and list reconciles.
@@ -562,16 +564,26 @@ func (a *Aggregator) Run(ctx context.Context) {
 	a.runOnce.Do(func() {
 		stopped := cxoaggregate.AggregatorRunning()
 		a.stopRunning.Store(&stopped)
-		go a.flushPaced(ctx)
+		ctx, cancel := context.WithCancel(ctx)
+		flushed := make(chan struct{})
+		stop := func() { cancel(); <-flushed }
+		a.stopFlushing.Store(&stop)
+		go func() {
+			defer close(flushed)
+			a.flushPaced(ctx)
+		}()
 		go a.runCheckpointFlush(ctx)
 	})
 	a.core.Run(ctx)
 }
 
-// Close stops the loops and tears down the CXO node. Idempotent.
+// Close writes the held reports, stops the loops and tears down the CXO node. Idempotent.
 func (a *Aggregator) Close() error {
 	if f := a.stopRunning.Load(); f != nil {
 		(*f)()
+	}
+	if stop := a.stopFlushing.Load(); stop != nil {
+		(*stop)()
 	}
 	return a.core.Close()
 }
@@ -1056,6 +1068,9 @@ func (a *Aggregator) dispatchLeaf(path string, leaf []byte, reporter cipher.PubK
 	if tpID, date, ok := parseTransportTimelinePath(path); ok {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
+		if a.foreign(ctx, reporter, tpID)[tpID] {
+			return
+		}
 		if err := a.sink.IngestTransportTimeline(ctx, tpID, date, leaf); err != nil {
 			a.log.WithError(err).WithField("transport", tpID).WithField("date", date).
 				Debug("CXO aggregator: IngestTransportTimeline failed")
@@ -1108,6 +1123,9 @@ func (a *Aggregator) dispatchLeaf(path string, leaf []byte, reporter cipher.PubK
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+	if a.foreign(ctx, reporter, id)[id] {
+		return
+	}
 	a.applyTelemetry(ctx, id, reporter, snap.SentBytes, snap.RecvBytes, snap.ThroughputBps,
 		snap.LatencyMinMS, snap.LatencyMaxMS, snap.LatencyAvgMS, snap.Type, snap.SampledAt)
 }
@@ -1132,6 +1150,11 @@ func (a *Aggregator) dispatchTelemetryShard(path string, leaf []byte, reporter c
 		due   []heldSnap
 		beats []beatItem
 	)
+	ids := make([]uuid.UUID, len(entries))
+	for i := range entries {
+		ids[i] = entries[i].ID
+	}
+	foreign := a.foreign(ctx, reporter, ids...)
 	for i := range entries {
 		if ctx.Err() != nil {
 			// Every remaining write would fail at once; say so once.
@@ -1142,7 +1165,7 @@ func (a *Aggregator) dispatchTelemetryShard(path string, leaf []byte, reporter c
 		e := &entries[i]
 		// Belt-and-suspenders: a row whose ID doesn't belong to this shard
 		// signals a malformed/spoofed blob — skip it rather than mis-apply.
-		if telemetrywire.ShardOf(e.ID) != shard {
+		if telemetrywire.ShardOf(e.ID) != shard || foreign[e.ID] {
 			continue
 		}
 		tpType := telemetrywire.CodeToType(e.Type)
@@ -1151,7 +1174,7 @@ func (a *Aggregator) dispatchTelemetryShard(path string, leaf []byte, reporter c
 			// now, since the Root only proves the transport is up now.
 			at := now
 			if !unchanged && e.SampledAtUnix > 0 {
-				at = time.Unix(int64(e.SampledAtUnix), 0).UTC()
+				at = sampleTime(time.Unix(int64(e.SampledAtUnix), 0), now)
 			}
 			beats = append(beats, beatItem{id: e.ID, tpType: tpType, at: at})
 		}
@@ -1212,6 +1235,48 @@ func (a *Aggregator) applySnap(ctx context.Context, k telKey, s telSnap) {
 	}
 }
 
+// sampleTime is when a visor says it took a sample, or now when its clock cannot be
+// right: over one timeline slot ahead, or over a day behind.
+func sampleTime(at, now time.Time) time.Time {
+	if at.After(now.Add(5*time.Minute)) || now.Sub(at) > 24*time.Hour {
+		return now
+	}
+	return at.UTC()
+}
+
+// edgeSource is a sink that knows the edges of transports.
+type edgeSource interface {
+	TransportEdges(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID][2]cipher.PubKey, error)
+}
+
+// foreign returns which of ids are transports of other visors, whose reports about
+// them do not count. A transport nobody registered yet is not one.
+func (a *Aggregator) foreign(ctx context.Context, reporter cipher.PubKey, ids ...uuid.UUID) map[uuid.UUID]bool {
+	src, ok := a.sink.(edgeSource)
+	if !ok || len(ids) == 0 {
+		return nil
+	}
+	pairs, err := src.TransportEdges(ctx, ids)
+	if err != nil {
+		a.log.WithError(err).Debug("CXO aggregator: some transport edges could not be read")
+	}
+	var out map[uuid.UUID]bool
+	for id, e := range pairs {
+		if e[0] == reporter || e[1] == reporter {
+			continue
+		}
+		if out == nil {
+			out = make(map[uuid.UUID]bool)
+		}
+		out[id] = true
+	}
+	if len(out) > 0 {
+		a.log.WithField("reporter", reporter).WithField("transports", len(out)).
+			Debug("CXO aggregator: left out reports about transports of other visors")
+	}
+	return out
+}
+
 // heartbeat records a transport's uptime heartbeat, at most once per
 // heartbeatEvery whichever edge reports it (see telemetry_dedup.go). at is
 // when the transport was seen up; zero means now.
@@ -1220,9 +1285,7 @@ func (a *Aggregator) heartbeat(ctx context.Context, id uuid.UUID, tpType string,
 		return
 	}
 	now := time.Now().UTC()
-	if at.IsZero() {
-		at = now
-	}
+	at = sampleTime(at, now)
 	if !a.tel.beatDue(id, now) {
 		return
 	}
