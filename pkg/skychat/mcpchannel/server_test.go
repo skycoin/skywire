@@ -32,6 +32,9 @@ type fakeVisor struct {
 	sent   []visorapi.GroupSendArgs
 	posted []map[string]any
 	failN  int
+	// groupWaits and dmWaits count the long polls that began.
+	groupWaits int
+	dmWaits    int
 }
 
 func newFakeVisor() *fakeVisor {
@@ -74,6 +77,21 @@ func (f *fakeVisor) waitFor(ready func() bool, wait time.Duration) {
 	}
 }
 
+// followed waits until the server polls for new messages. What is posted
+// before that counts as already seen.
+func (f *fakeVisor) followed(t *testing.T) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		f.mu.Lock()
+		ready := f.groupWaits > 0 && f.dmWaits > 0
+		f.mu.Unlock()
+		if ready {
+			return
+		}
+	}
+	t.Fatal("the server does not poll for messages")
+}
+
 func (f *fakeVisor) GroupPoll(since time.Time) ([]visorapi.GroupMessage, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -83,6 +101,7 @@ func (f *fakeVisor) GroupPoll(since time.Time) ([]visorapi.GroupMessage, error) 
 func (f *fakeVisor) GroupWait(since time.Time, wait time.Duration) ([]visorapi.GroupMessage, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.groupWaits++
 	if f.failN > 0 {
 		f.failN--
 		return nil, errors.New("connection is shut down")
@@ -127,6 +146,7 @@ func (f *fakeVisor) SkychatHTTP(in visorapi.SkychatHTTPIn) (visorapi.SkychatHTTP
 			return out
 		}
 		if wait > 0 {
+			f.dmWaits++
 			f.waitFor(func() bool { return len(newer()) > 0 }, min(wait, 200*time.Millisecond))
 		}
 		b, _ := json.Marshal(map[string]any{"head": f.dmSeq, "events": newer()}) //nolint:errcheck
@@ -282,7 +302,7 @@ func TestChannel_FiltersGroupsAndPrefix(t *testing.T) {
 	conf := testConfig(f, "")
 	conf.Groups = []string{"00000000-0000-0000-0000-000000000000"}
 	c := mcpClientStart(t, conf)
-	time.Sleep(50 * time.Millisecond)
+	f.followed(t)
 	f.groupPost(testPK(1), "not my group", time.Now())
 	if n, ok := c.notification(400 * time.Millisecond); ok {
 		t.Fatalf("message from a group outside --groups delivered: %v", n)
@@ -290,7 +310,7 @@ func TestChannel_FiltersGroupsAndPrefix(t *testing.T) {
 
 	f2 := newFakeVisor()
 	c2 := mcpClientStart(t, testConfig(f2, ""))
-	time.Sleep(50 * time.Millisecond)
+	f2.followed(t)
 	f2.groupPost(testPK(1), "[claude bot] another bot", time.Now())
 	f2.groupPost(testPK(1), `{"skychat_delete":{"to_ts_nano":1}}`, time.Now())
 	f2.groupPost(testPK(1), "real", time.Now())
@@ -303,7 +323,7 @@ func TestChannel_FiltersGroupsAndPrefix(t *testing.T) {
 func TestChannel_ReplyPrefixAndNoEcho(t *testing.T) {
 	f := newFakeVisor()
 	c := mcpClientStart(t, testConfig(f, ""))
-	time.Sleep(50 * time.Millisecond)
+	f.followed(t)
 	f.groupPost(testPK(1), "question", time.Now())
 	n, ok := c.notification(3 * time.Second)
 	if !ok {
@@ -348,7 +368,7 @@ func TestChannel_NoEchoWithoutPrefix(t *testing.T) {
 	conf.ReplyPrefix = false
 	conf.IgnorePrefix = ""
 	c := mcpClientStart(t, conf)
-	time.Sleep(50 * time.Millisecond)
+	f.followed(t)
 	if got := c.toolText("reply", map[string]any{"chat_id": testGroupID, "text": "plain"}); got != "sent" {
 		t.Fatalf("reply = %q", got)
 	}
@@ -361,7 +381,7 @@ func TestChannel_DMNotification(t *testing.T) {
 	f := newFakeVisor()
 	f.dmPost(testPK(4), "old", "before start")
 	c := mcpClientStart(t, testConfig(f, ""))
-	time.Sleep(100 * time.Millisecond)
+	f.followed(t)
 	f.dmPost(testPK(4), "id-1", "dm hello")
 	n, ok := c.notification(3 * time.Second)
 	if !ok {
@@ -377,7 +397,7 @@ func TestChannel_ResumeWithoutReplay(t *testing.T) {
 	f := newFakeVisor()
 	state := filepath.Join(t.TempDir(), "state.json")
 	c := mcpClientStart(t, testConfig(f, state))
-	time.Sleep(50 * time.Millisecond)
+	f.followed(t)
 	f.groupPost(testPK(1), "first", time.Now())
 	f.dmPost(testPK(4), "d1", "dm first")
 	for range 2 {
@@ -422,7 +442,7 @@ func TestChannel_ReconnectsAfterDroppedSession(t *testing.T) {
 		return f, nil
 	}
 	c := mcpClientStart(t, conf)
-	time.Sleep(50 * time.Millisecond)
+	f.followed(t)
 	f.mu.Lock()
 	f.failN = 1
 	f.mu.Unlock()
@@ -461,7 +481,7 @@ func TestChannel_SendersAllowlist(t *testing.T) {
 	conf := testConfig(f, "")
 	conf.Senders = []string{testPK(2).Hex()}
 	c := mcpClientStart(t, conf)
-	time.Sleep(50 * time.Millisecond)
+	f.followed(t)
 	f.groupPost(testPK(1), "stranger", time.Now())
 	f.groupPost(testPK(2), "allowed", time.Now())
 	n, ok := c.notification(3 * time.Second)
@@ -473,7 +493,7 @@ func TestChannel_SendersAllowlist(t *testing.T) {
 func TestChannel_FastClockDoesNotSilenceOthers(t *testing.T) {
 	f := newFakeVisor()
 	c := mcpClientStart(t, testConfig(f, ""))
-	time.Sleep(50 * time.Millisecond)
+	f.followed(t)
 	f.groupPost(testPK(1), "from the future", time.Now().Add(time.Hour))
 	if _, ok := c.notification(3 * time.Second); !ok {
 		t.Fatal("the message with a clock ahead was dropped")
