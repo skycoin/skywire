@@ -444,8 +444,14 @@ func (v *Visor) StartVPNClientWithMode(pk cipher.PubKey, launcherMode string) er
 
 	for index, app := range v.conf.Launcher.Apps {
 		if app.Name == skyenv.VPNClientName {
-			// The args are set in the config and in memory, then passed to StartAppWithMode.
-			v.conf.Launcher.Apps[index].Args = []string{"app", "vpn-client", "--srv", pk.Hex()}
+			// Only the server key changes. New args would drop the killswitch, and the next config
+			// write would save that.
+			if len(app.Args) == 0 {
+				v.conf.Launcher.Apps[index].Args = []string{"app", skyenv.VPNClientName}
+			}
+			if err := v.SetAppPK(skyenv.VPNClientName, pk); err != nil {
+				return err
+			}
 			ctx, cancel := context.WithTimeout(v.ctx, vpnEnvWait)
 			defer cancel()
 			maker := vpnEnvMaker(ctx, v.conf, v.dmsgC, v.dmsgDC, v.tpM.TransportRemoteAddrs, v.arUDPAddress)

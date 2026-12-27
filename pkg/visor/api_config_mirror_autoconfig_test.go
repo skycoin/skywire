@@ -141,6 +141,15 @@ var skyenvUnprobed = map[string]string{
 	"SKYCOIND_FLAGS":      "applies only to SKYCOIND_INSTANCES apps",
 }
 
+// skyenvRemovalUnprobed are variables whose value is not taken back from skywire.conf in the
+// same form when it is removed at runtime, and why.
+var skyenvRemovalUnprobed = map[string]string{
+	"RESOLVERS":           "an empty list is not written to skywire.conf",
+	"SKYCOIND_FIBER_TOML": "the environment of an app is not written to skywire.conf",
+	"VPNROUTERPASSPHRASE": "a secret, which is not written to skywire.conf",
+	"VPNSEVERSECURE":      "comes back as --secure, which is the default without the flag",
+}
+
 // configNoise are paths that differ between two runs of config gen with the
 // same input: fresh keys and cookie secrets.
 func configNoise(path string) bool {
@@ -176,12 +185,13 @@ var configDeploymentLists = map[string]bool{
 // configOnlyProbes are settings with no skywire.conf variable that config
 // gen keeps from the old config, with a value to set.
 var configOnlyProbes = map[string]string{
-	"user_survey_whitelist":            `["` + probePK + `"]`,
-	"routing.user_route_setup_nodes":   `["` + probePK + `"]`,
-	"transport.user_transport_setup":   `["` + probePK + `"]`,
-	"transport.tcp_notsent_lowat":      `16384`,
-	"transport.network_watch_interval": `"30s"`,
-	"persistent_transports":            `[{"pk":"` + probePK + `","type":"stcpr"}]`,
+	"user_survey_whitelist":                    `["` + probePK + `"]`,
+	"routing.user_route_setup_nodes":           `["` + probePK + `"]`,
+	"transport.user_transport_setup":           `["` + probePK + `"]`,
+	"transport.tcp_notsent_lowat":              `16384`,
+	"transport.network_watch_interval":         `"30s"`,
+	"launcher.apps[vpn-client].routing_policy": `"preset:adaptive"`,
+	"persistent_transports":                    `[{"pk":"` + probePK + `","type":"stcpr"}]`,
 }
 
 // TestRuntimeChangesSurviveAutoconfig checks that every skywire.conf-fed path set at runtime
@@ -201,14 +211,15 @@ func TestRuntimeChangesSurviveAutoconfig(t *testing.T) {
 	}
 	slices.Sort(keys)
 	for _, key := range keys {
-		t.Run(key, func(t *testing.T) {
-			probe := skyenvProbes[key]
+		probe := skyenvProbes[key]
+		unset := strings.Join(probe.needs, "\n") + "\n"
+		set := unset + key + "=" + probe.value + "\n"
+		roundTrip := func(t *testing.T, baseEnv, probeEnv string) {
 			dir := t.TempDir()
-			baseEnv := strings.Join(probe.needs, "\n") + "\n"
 			envPath := filepath.Join(dir, "skywire.conf")
 			require.NoError(t, os.WriteFile(envPath, []byte(baseEnv), 0o600))
 			probeEnvPath := filepath.Join(dir, "probe.conf")
-			require.NoError(t, os.WriteFile(probeEnvPath, []byte(baseEnv+key+"="+probe.value+"\n"), 0o600))
+			require.NoError(t, os.WriteFile(probeEnvPath, []byte(probeEnv), 0o600))
 
 			confPath := filepath.Join(dir, "skywire.json")
 			base := generatedConfig(t, bin, envPath, confPath)
@@ -241,7 +252,11 @@ func TestRuntimeChangesSurviveAutoconfig(t *testing.T) {
 					t.Errorf("%s (from %s) set at runtime is lost on the next autoconfig: got %s, want %s", p, key, got, wantVal)
 				}
 			}
-		})
+		}
+		t.Run(key, func(t *testing.T) { roundTrip(t, unset, set) })
+		if _, skipped := skyenvRemovalUnprobed[key]; !skipped {
+			t.Run(key+"/removed", func(t *testing.T) { roundTrip(t, set, unset) })
+		}
 	}
 
 	for path, raw := range configOnlyProbes {

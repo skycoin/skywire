@@ -178,7 +178,9 @@ func EditFor(flag, value string) (skyenvfile.Edit, error) {
 		}
 		e.Value = skyenvfile.FormatBashArray(value)
 	default:
-		if err := checkValue(envChecks[m.Key], value); err != nil {
+		// The wallet without a port of its own is not a host:port.
+		noPort := m.Key == "SKYCOINWEBADDR" && value == "none"
+		if err := checkValue(envChecks[m.Key], value); err != nil && !noPort {
 			return skyenvfile.Edit{}, fmt.Errorf("--%s: %w", flag, err)
 		}
 		e.Value = skyenvfile.FormatString(value)

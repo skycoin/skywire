@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -582,6 +583,16 @@ func (v *Visor) TestVisor(conf visorapi.PingConfig) ([]visorapi.TestResult, erro
 // TestProxy tests proxy servers by connecting through them and fetching a test URL
 func (v *Visor) TestProxy(conf visorapi.ProxyTestConfig) ([]visorapi.ProxyTestResult, error) {
 	results := make([]visorapi.ProxyTestResult, 0, len(conf.Servers))
+
+	// A test does not change the server the user chose.
+	if app, ok := launcherApp(v.conf, skyenv.SkysocksClientName); ok && v.appL != nil {
+		args := slices.Clone(app.Args)
+		defer func() {
+			if err := v.SetAppArgs(skyenv.SkysocksClientName, args); err != nil {
+				v.log.WithError(err).Warn("Failed to restore the proxy client after a test")
+			}
+		}()
+	}
 
 	// Set defaults
 	if conf.TestURL == "" {
