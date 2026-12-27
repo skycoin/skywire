@@ -253,7 +253,14 @@ func (hv *Hypervisor) ui2Skynet(op string) http.HandlerFunc {
 				fail(hv.ui2T(r, "ui2.skynet.bad-port"))
 				return
 			}
-			ok = ui2CallAPI(w, r, hv.postSkynetConnect(), map[string]any{"network": r.FormValue("network"), "remote_pk": rpk, "remote_port": rp, "local_port": lp})
+			shared := r.FormValue("shared") != ""
+			ok = ui2CallAPI(w, r, hv.postSkynetConnect(), map[string]any{"network": r.FormValue("network"), "remote_pk": rpk, "remote_port": rp, "local_port": lp, "shared": shared})
+			if ok && !shared {
+				if s := load(); s.ForwardShared(lp) {
+					hv.render(w, r, ui2.SkynetBody(s), ui2.Toast(hv.ui2T(r, "ui2.skynet.shared-old-visor"), true))
+					return
+				}
+			}
 		case "disconnect":
 			ok = ui2CallAPI(w, r, hv.postSkynetDisconnect(), map[string]string{"id": r.FormValue("id")})
 		}

@@ -1294,13 +1294,14 @@ func (rc *rpcClient) DMSGServers() ([]DMSGServerInfo, error) {
 
 // ConnectRawTCP calls ConnectRawTCP. network is "skynet" (default;
 // empty string treated as skynet) or "dmsg".
-func (rc *rpcClient) ConnectRawTCP(network string, remotePK cipher.PubKey, remotePort, localPort int) (uuid.UUID, error) {
+func (rc *rpcClient) ConnectRawTCP(network string, remotePK cipher.PubKey, remotePort, localPort int, shared bool) (uuid.UUID, error) {
 	var out uuid.UUID
 	err := rc.Call("ConnectRawTCP", &ConnectIn{
 		Network:    network,
 		RemotePK:   remotePK,
 		RemotePort: remotePort,
 		LocalPort:  localPort,
+		Shared:     shared,
 	}, &out)
 	return out, err
 }

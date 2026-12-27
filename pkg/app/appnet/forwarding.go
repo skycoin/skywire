@@ -7,6 +7,7 @@ import (
 	"io"
 	"maps"
 	"net"
+	"strconv"
 	"sync"
 	"time"
 
@@ -32,14 +33,16 @@ type RawTCPForwardConn struct {
 	Network    string    `json:"network"`
 	LocalPort  int       `json:"local_port"`
 	RemotePort int       `json:"remote_port"`
-	dial       RawTCPForwardDialFunc
-	listener   net.Listener
-	mu         sync.Mutex
-	firstConn  net.Conn
-	openConns  map[net.Conn]struct{}
-	closeOnce  sync.Once
-	closeChan  chan struct{}
-	log        *logging.Logger
+	// LocalOnly is false on an older visor, which always listens on every interface.
+	LocalOnly bool `json:"local_only"`
+	dial      RawTCPForwardDialFunc
+	listener  net.Listener
+	mu        sync.Mutex
+	firstConn net.Conn
+	openConns map[net.Conn]struct{}
+	closeOnce sync.Once
+	closeChan chan struct{}
+	log       *logging.Logger
 }
 
 // AddRawTCPForwarding adds RawTCPForwardConn with its ID
@@ -70,10 +73,14 @@ func RemoveRawTCPForwardConn(id uuid.UUID) {
 	delete(rawTCPForwardConns, id)
 }
 
-// NewRawTCPForwardConn creates a raw TCP forwarding conn. Each local connection gets its
-// own remote conn, firstConn (optional) for the first and dial for the rest.
-func NewRawTCPForwardConn(log *logging.Logger, network string, firstConn net.Conn, dial RawTCPForwardDialFunc, remotePort, localPort int) (*RawTCPForwardConn, error) {
-	listener, err := net.Listen("tcp", fmt.Sprintf(":%v", localPort))
+// NewRawTCPForwardConn listens on every interface when shared, else on 127.0.0.1. Each local
+// connection gets its own remote conn, firstConn (optional) for the first and dial for the rest.
+func NewRawTCPForwardConn(log *logging.Logger, network string, firstConn net.Conn, dial RawTCPForwardDialFunc, remotePort, localPort int, shared bool) (*RawTCPForwardConn, error) {
+	host := "127.0.0.1"
+	if shared {
+		host = ""
+	}
+	listener, err := net.Listen("tcp", net.JoinHostPort(host, strconv.Itoa(localPort)))
 	if err != nil {
 		return nil, fmt.Errorf("failed to listen on port %v: %w", localPort, err)
 	}
@@ -86,6 +93,7 @@ func NewRawTCPForwardConn(log *logging.Logger, network string, firstConn net.Con
 		Network:    network,
 		LocalPort:  localPort,
 		RemotePort: remotePort,
+		LocalOnly:  !shared,
 		dial:       dial,
 		listener:   listener,
 		firstConn:  firstConn,

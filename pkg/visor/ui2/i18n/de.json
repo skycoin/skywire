@@ -735,7 +735,12 @@
     },
     "skynet": {
       "model-key-file": "Modellschlüssel-Datei statt eines Ziels (braucht eine Whitelist)",
-      "model-key-service": "Modellschlüssel-Dienst"
+      "model-key-service": "Modellschlüssel-Dienst",
+      "share-lan": "Im lokalen Netzwerk freigeben",
+      "open-to": "Offen für",
+      "open-to-lan": "Lokales Netzwerk",
+      "open-to-machine": "Nur den Rechner des Visors",
+      "shared-old-visor": "Verbunden, aber dieser Visor ist zu alt, um den Port privat zu halten. Das lokale Netzwerk kann ihn erreichen. Aktualisiere den Visor oder trenne die Verbindung."
     }
   }
 }

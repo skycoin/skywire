@@ -682,7 +682,7 @@ func (proxyDefaultAPI) ListForwardedPorts() ([]visorapi.ForwardedPort, error) {
 	return nil, ErrProxyNotSupported
 }
 
-func (proxyDefaultAPI) ConnectRawTCP(_ string, _ cipher.PubKey, _ int, _ int) (uuid.UUID, error) {
+func (proxyDefaultAPI) ConnectRawTCP(_ string, _ cipher.PubKey, _ int, _ int, _ bool) (uuid.UUID, error) {
 	return uuid.UUID{}, ErrProxyNotSupported
 }
 

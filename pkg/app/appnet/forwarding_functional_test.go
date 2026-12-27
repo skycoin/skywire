@@ -56,7 +56,7 @@ func TestFunctionalRawTCPForwardSequentialConns(t *testing.T) {
 	require.NoError(t, err)
 
 	dial := func() (net.Conn, error) { return net.Dial("tcp", target) }
-	fwd, err := NewRawTCPForwardConn(logging.MustGetLogger("fwd-seq"), "skynet", first, dial, 22, 0)
+	fwd, err := NewRawTCPForwardConn(logging.MustGetLogger("fwd-seq"), "skynet", first, dial, 22, 0, false)
 	require.NoError(t, err)
 	defer fwd.Close() //nolint:errcheck
 	fwd.Serve()
@@ -64,5 +64,19 @@ func TestFunctionalRawTCPForwardSequentialConns(t *testing.T) {
 	local := fwd.listener.Addr().String()
 	for i := 0; i < 3; i++ {
 		readBanner(t, local)
+	}
+}
+
+// TestRawTCPForwardListenAddress checks that only a shared forward listens beyond 127.0.0.1.
+func TestRawTCPForwardListenAddress(t *testing.T) {
+	for _, shared := range []bool{false, true} {
+		fwd, err := NewRawTCPForwardConn(logging.MustGetLogger("fwd-listen"), "skynet", nil, nil, 22, 0, shared)
+		require.NoError(t, err)
+		addr, ok := fwd.listener.Addr().(*net.TCPAddr)
+		require.True(t, ok)
+		require.Equal(t, shared, addr.IP.IsUnspecified(), addr.String())
+		require.Equal(t, !shared, addr.IP.IsLoopback(), addr.String())
+		require.Equal(t, !shared, fwd.LocalOnly)
+		require.NoError(t, fwd.Close())
 	}
 }

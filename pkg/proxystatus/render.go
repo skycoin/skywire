@@ -558,10 +558,14 @@ func writeConnsSection(b *bytes.Buffer, snap Snapshot) {
 	}
 	fmt.Fprintf(b, `<section><h2>active forwarded conns <small>%d</small></h2>`, len(snap.Conns))
 	b.WriteString(`<table class="strm"><thead><tr><th>id</th><th>network</th>` +
-		`<th class="num">local port</th><th class="num">remote port</th></tr></thead><tbody>`)
+		`<th class="num">local port</th><th class="num">remote port</th><th>open to</th></tr></thead><tbody>`)
 	for _, c := range snap.Conns {
-		fmt.Fprintf(b, `<tr><td>%s</td><td>%s</td><td class="num">%d</td><td class="num">%d</td></tr>`,
-			copyableID(c.ID, "conn id"), html.EscapeString(orDash(c.Network)), c.LocalPort, c.RemotePort)
+		openTo := "local network"
+		if c.LocalOnly {
+			openTo = "this machine"
+		}
+		fmt.Fprintf(b, `<tr><td>%s</td><td>%s</td><td class="num">%d</td><td class="num">%d</td><td>%s</td></tr>`,
+			copyableID(c.ID, "conn id"), html.EscapeString(orDash(c.Network)), c.LocalPort, c.RemotePort, openTo)
 	}
 	b.WriteString(`</tbody></table></section>`)
 }

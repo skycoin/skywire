@@ -1103,7 +1103,7 @@ func (mc *mockRPCClient) DMSGServers() ([]DMSGServerInfo, error) {
 }
 
 // ConnectRawTCP implements API.
-func (mc *mockRPCClient) ConnectRawTCP(_ string, _ cipher.PubKey, _, _ int) (uuid.UUID, error) {
+func (mc *mockRPCClient) ConnectRawTCP(_ string, _ cipher.PubKey, _, _ int, _ bool) (uuid.UUID, error) {
 	return uuid.UUID{}, nil
 }
 

@@ -25,6 +25,8 @@ type rawTCPForward struct {
 	RemotePK   cipher.PubKey `json:"remote_pk"`
 	RemotePort int           `json:"remote_port"`
 	LocalPort  int           `json:"local_port"`
+	// LocalOnly is false in an entry of an older version, which was shared with the network.
+	LocalOnly bool `json:"local_only,omitempty"`
 }
 
 // rawTCPForwardsSaved is the forwards of the file at path, by local port. A
@@ -130,7 +132,7 @@ func (v *Visor) rawTCPForwardOpen(f rawTCPForward) error {
 	if err != nil {
 		return err
 	}
-	forwardConn, err := appnet.NewRawTCPForwardConn(v.log, f.Network, nil, dial, f.RemotePort, f.LocalPort)
+	forwardConn, err := appnet.NewRawTCPForwardConn(v.log, f.Network, nil, dial, f.RemotePort, f.LocalPort, !f.LocalOnly)
 	if err != nil {
 		return err
 	}

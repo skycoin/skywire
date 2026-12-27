@@ -72,6 +72,12 @@ type SkynetForward struct {
 	RemotePK   string `json:"remote_pk"`
 	RemotePort int    `json:"remote_port"`
 	LocalPort  int    `json:"local_port"`
+	LocalOnly  bool   `json:"local_only"`
+}
+
+// ForwardShared reports whether the forward on a local port is open to the local network.
+func (s Skynet) ForwardShared(port int) bool {
+	return slices.ContainsFunc(s.Forwards, func(f SkynetForward) bool { return f.LocalPort == port && !f.LocalOnly })
 }
 
 func (s Skynet) url(rest string) string { return VisorURL(s.PK, "skynet") + rest }
@@ -189,6 +195,7 @@ templ SkynetBody(s Skynet) {
 							<th>{ T(ctx, "ui2.skynet.remote-pk") }</th>
 							<th class="num">{ T(ctx, "ui2.skynet.remote-port") }</th>
 							<th class="num">{ T(ctx, "ui2.skynet.local-port") }</th>
+							<th>{ T(ctx, "ui2.skynet.open-to") }</th>
 							<th></th>
 						</tr>
 					</thead>
@@ -199,6 +206,13 @@ templ SkynetBody(s Skynet) {
 								<td class="mono small" data-label={ T(ctx, "ui2.skynet.remote-pk") }>{ f.RemotePK }</td>
 								<td class="num" data-label={ T(ctx, "ui2.skynet.remote-port") }>{ itoa(f.RemotePort) }</td>
 								<td class="num" data-label={ T(ctx, "ui2.skynet.local-port") }>localhost:{ itoa(f.LocalPort) }</td>
+								<td data-label={ T(ctx, "ui2.skynet.open-to") }>
+									if f.LocalOnly {
+										{ T(ctx, "ui2.skynet.open-to-machine") }
+									} else {
+										{ T(ctx, "ui2.skynet.open-to-lan") }
+									}
+								</td>
 								<td class="actions"><button class="btn sm" type="button" hx-post={ s.url("/disconnect") } hx-vals={ jsonVals(map[string]string{"id": f.ID}) } hx-target="#skynet" hx-swap="outerHTML">{ T(ctx, "ui2.skynet.disconnect") }</button></td>
 							</tr>
 						}
@@ -214,6 +228,7 @@ templ SkynetBody(s Skynet) {
 			<input class="pk-input" name="remote_pk" required autocomplete="off" spellcheck="false" placeholder={ T(ctx, "ui2.skynet.remote-pk") } aria-label={ T(ctx, "ui2.skynet.remote-pk") }/>
 			<input type="number" name="remote_port" min="1" max="65535" required placeholder={ T(ctx, "ui2.skynet.remote-port") } aria-label={ T(ctx, "ui2.skynet.remote-port") }/>
 			<input type="number" name="local_port" min="1" max="65535" required placeholder={ T(ctx, "ui2.skynet.local-port") } aria-label={ T(ctx, "ui2.skynet.local-port") }/>
+			<label class="check"><input type="checkbox" name="shared" value="1"/> { T(ctx, "ui2.skynet.share-lan") }</label>
 			<button class="btn primary" type="submit">{ T(ctx, "ui2.skynet.connect") }</button>
 		</form>
 	</div>

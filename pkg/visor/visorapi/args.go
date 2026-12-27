@@ -447,6 +447,9 @@ type ConnectIn struct {
 	RemotePK   cipher.PubKey
 	RemotePort int
 	LocalPort  int
+	// Shared opens the local port to the local network. An older visor ignores it and
+	// always does.
+	Shared bool
 }
 
 // UDPForwardIn is the argument for DialUDPForward (#2607): dial a remote

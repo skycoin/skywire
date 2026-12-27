@@ -158,3 +158,39 @@ func TestUI2PagesZH(t *testing.T) {
 		require.Empty(t, ui2EnglishWords(body, "Debug", "Info", "Warn", "Error", "Fatal", "Panic", "vpn", "client", "server"), tab)
 	}
 }
+
+// ui2ForwardAPI connects ports as a visor of this version does, or as an old one.
+type ui2ForwardAPI struct {
+	ui2SkynetAPI
+	old bool
+}
+
+func (a *ui2ForwardAPI) ConnectRawTCP(network string, _ cipher.PubKey, remotePort, localPort int, shared bool) (uuid.UUID, error) {
+	id := uuid.New()
+	a.fwds = map[uuid.UUID]*appnet.RawTCPForwardConn{id: {ID: id, Network: network, LocalPort: localPort,
+		RemotePort: remotePort, LocalOnly: !shared && !a.old}}
+	return id, nil
+}
+
+func TestUI2SkynetConnectSharing(t *testing.T) {
+	api := &ui2ForwardAPI{}
+	base := newUI2FakeServer(t, api)
+	peer, _ := cipher.GenerateKeyPair()
+	connect := func(shared string) string {
+		_, body := ui2HX(t, http.MethodPost, base+"/skynet/connect", "application/x-www-form-urlencoded", url.Values{"network": {"skynet"},
+			"remote_pk": {peer.Hex()}, "remote_port": {"80"}, "local_port": {"8080"}, "shared": {shared}}.Encode())
+		return body
+	}
+	const private, lan, tooOld = "Only the visor&#39;s machine", "Local network", "too old to keep the port private"
+	body := connect("")
+	require.Contains(t, body, private)
+	require.NotContains(t, body, tooOld)
+	body = connect("1")
+	require.Contains(t, body, lan)
+	require.NotContains(t, body, private)
+	require.NotContains(t, body, tooOld)
+	api.old = true
+	body = connect("")
+	require.Contains(t, body, tooOld)
+	require.NotContains(t, body, private)
+}
