@@ -388,14 +388,14 @@
 		truncate(path, length) {
 			const r = resolve(path, true);
 			if (!r.node || r.node.data === null) throw mkerr('ENOENT', path);
-			r.node.data = resized(r.node.data, length);
+			resize(r.node, length);
 			r.node.mtimeMs = now();
 			return undefined;
 		},
 		ftruncate(fd, length) {
 			const e = fdEntry(fd);
 			if (e.node.data === null) throw mkerr('EINVAL', 'not a file');
-			e.node.data = resized(e.node.data, length);
+			resize(e.node, length);
 			e.node.mtimeMs = now();
 			return undefined;
 		},
@@ -813,11 +813,22 @@
 			try { m.provider.unmounted(); } catch (e) { /* the provider's own affair */ }
 		}
 	}
-	function resized(data, length) {
-		if (length === data.length) return data;
-		const nd = new Uint8Array(length);
-		nd.set(data.subarray(0, Math.min(length, data.length)));
-		return nd;
+	// resize sets the length of a file's data. A file that grows gets spare room
+	// behind it, so a program that appends does not copy the file on each write.
+	// node.room is the buffer resize made itself. Any other may be shared.
+	function resize(node, length) {
+		const data = node.data, old = data.length;
+		if (length === old) return;
+		if (node.room && node.room === data.buffer && length <= node.room.byteLength) {
+			node.data = new Uint8Array(node.room, 0, length);
+			if (length > old) node.data.fill(0, old);
+			return;
+		}
+		// The first growth is exact, since most files are written once.
+		const nd = new Uint8Array(length > old && old > 0 ? length + Math.min(length >> 1, 16 << 20) : length);
+		nd.set(data.subarray(0, Math.min(length, old)));
+		node.room = nd.buffer;
+		node.data = nd.subarray(0, length);
 	}
 
 	function writeAt(e, sub, position) {
@@ -825,7 +836,7 @@
 		if (e.node.data === null) throw mkerr('EISDIR', 'write dir');
 		let pos = (position === null) ? ((e.flags & constants.O_APPEND) ? e.node.data.length : e.pos) : position;
 		const end = pos + sub.length;
-		if (end > e.node.data.length) e.node.data = resized(e.node.data, end);
+		if (end > e.node.data.length) resize(e.node, end);
 		e.node.data.set(sub, pos);
 		if (position === null) e.pos = pos + sub.length;
 		e.node.mtimeMs = now();
@@ -1113,7 +1124,7 @@
 		mkdirp,          // host-side seeding helpers
 		writeFile: writeFileSeed,
 		writeLazy,       // seed a file fetched from a url on first read
-		readFile(path) { if (mountOf(path)) return null; const r = resolve(path, true); if (!r.node || r.node.data === null) return null; return r.node.data; },
+		readFile(path) { if (mountOf(path)) return null; const r = resolve(path, true); if (!r.node || r.node.data === null) return null; const d = r.node.data; return d.buffer === r.node.room ? d.slice() : d; }, // a copy, so .buffer has no spare room
 		setCwd(d) { processImpl.chdir(d); },
 		pipe() { return makePipe(); },        // [readFd, writeFd]
 		isPipe(fd) { return isPipe(fd); },
