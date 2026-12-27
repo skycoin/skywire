@@ -802,7 +802,7 @@
         "port": "--port",
         "data-dir": "--data-dir",
         "data-dir-hint": "Daemon data directory. Empty leaves the launcher's default in place.",
-        "api-sets": "--enable-gui-api-sets"
+        "api-sets": "--enable-api-sets"
       }
     },
     "node": "Node",

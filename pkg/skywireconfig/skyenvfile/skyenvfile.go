@@ -64,6 +64,10 @@ type Edit struct {
 	Unset bool
 }
 
+// secretKeys are the settings other users of the machine must not read. Writing one takes
+// the file's rights for them away.
+var secretKeys = map[string]bool{"SK": true, "DMSGWEBSK": true, "VPNROUTERPASSPHRASE": true}
+
 // Update applies the edits to the file at path. The file
 // must already exist — `skywire autoconfig` always installs the
 // template via the package, so this is a safe assumption for the
@@ -190,6 +194,11 @@ func Update(path string, edits []Edit) error {
 	mode := os.FileMode(0644)
 	if st, err := os.Stat(path); err == nil {
 		mode = st.Mode().Perm()
+	}
+	for _, e := range edits {
+		if secretKeys[e.Key] && !e.Unset && e.Raw != "" {
+			mode &^= 0o007
+		}
 	}
 	if err := tmp.Chmod(mode); err != nil {
 		_ = tmp.Close() //nolint:errcheck,gosec

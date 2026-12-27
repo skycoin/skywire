@@ -30,9 +30,9 @@ func init() {
 		daemonStopCmd,
 	)
 	daemonAddCmd.Flags().StringVar(&daemonAddFiberToml, "fiber-toml", "", "FIBER_TOML path (run a fibercoin chain instead of vanilla skycoin)")
-	daemonAddCmd.Flags().IntVar(&daemonAddPort, "port", 0, "daemon HTTP port (0 = auto-allocate base 6420 + 2*N where N is the existing instance count)")
-	daemonAddCmd.Flags().StringVar(&daemonAddDataDir, "data-dir", "", "daemon --data-dir override (empty = let the visor's launcher pick a per-instance default)")
-	daemonAddCmd.Flags().StringVar(&daemonAddAPISets, "api-sets", "", "comma-separated --enable-gui-api-sets value (empty = daemon defaults)")
+	daemonAddCmd.Flags().IntVar(&daemonAddPort, "port", 0, "daemon HTTP port (0 = the first of 6420, 6422, ... that no other instance uses)")
+	daemonAddCmd.Flags().StringVar(&daemonAddDataDir, "data-dir", "", "daemon data directory (empty = the coin's own default, which two instances of one coin cannot share)")
+	daemonAddCmd.Flags().StringVar(&daemonAddAPISets, "api-sets", "", "comma-separated API sets to enable (empty = all)")
 	daemonAddCmd.Flags().BoolVar(&daemonAddAutoStart, "autostart", false, "set auto_start on the new entry so it starts on visor boot")
 	daemonAddCmd.Flags().BoolVar(&daemonAddStart, "start", false, "start the daemon immediately after configuring")
 }

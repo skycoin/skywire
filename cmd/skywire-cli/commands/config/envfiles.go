@@ -458,8 +458,8 @@ const envfileTemplate = `#
 #	to make the daemon serve a fibercoin chain instead.
 #SKYCOIND_FIBER_TOML='/path/to/fiber.toml'
 
-#--	GUI API sets to enable on the daemon (comma-separated list).
-#	Empty = the daemon's compiled-in defaults. See:
+#--	API sets to enable on the daemon (comma-separated list).
+#	Empty = all of them. See:
 #		'skywire skycoin daemon --help' for the full list.
 #	Common values: STATUS,WALLET,READ,TXN,BACKGROUND_SCANNER
 #SKYCOIND_API_SETS='STATUS,WALLET,READ'

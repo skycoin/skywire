@@ -114,7 +114,13 @@ func newDelegateCmd(use, short string, target *cobra.Command) *cobra.Command {
 		DisableFlagsInUseLine: true,
 		RunE: func(_ *cobra.Command, args []string) error {
 			for _, a := range args {
+				if a == "--" {
+					break
+				}
 				if a == "--help" || a == "-h" {
+					if sub, _, err := target.Find(args); err == nil {
+						return sub.Help()
+					}
 					return target.Help()
 				}
 			}
@@ -123,13 +129,27 @@ func newDelegateCmd(use, short string, target *cobra.Command) *cobra.Command {
 	}
 }
 
-// delegateRun parses args onto target and runs it. target.Execute would start
-// again at the root command and never end.
+// delegateRun runs target, or the subcommand args name, with its PreRun. target.Execute
+// would start again at the root command and never end.
 func delegateRun(target *cobra.Command, args []string) error {
+	if sub, rest, err := target.Find(args); err == nil && sub != target {
+		target, args = sub, rest
+	}
 	if err := target.ParseFlags(args); err != nil {
 		return err
 	}
 	remaining := target.Flags().Args()
+	if err := target.ValidateArgs(remaining); err != nil {
+		return err
+	}
+	switch {
+	case target.PreRunE != nil:
+		if err := target.PreRunE(target, remaining); err != nil {
+			return err
+		}
+	case target.PreRun != nil:
+		target.PreRun(target, remaining)
+	}
 	if target.RunE != nil {
 		return target.RunE(target, remaining)
 	}

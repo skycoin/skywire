@@ -68,16 +68,11 @@ var srvStartCmd = &cobra.Command{
 
 		// Configure the app with custom settings if provided
 		if srvWhitelist != "" || srvAppPort != 0 {
-			arguments := map[string]any{
-				"app": "skysocks",
-			}
+			given := map[string]any{}
 			if srvWhitelist != "" {
-				arguments["--whitelist"] = srvWhitelist
+				given["--whitelist"] = srvWhitelist
 			}
-			if srvAppPort != 0 {
-				arguments["appPort"] = srvAppPort
-			}
-			err = rpcClient.DoCustomSetting(serverAppName, arguments)
+			err = clirpc.AppArgsMerge(rpcClient, serverAppName, given, srvAppPort)
 			if err != nil {
 				internal.PrintFatalError(cmd.Flags(), fmt.Errorf("failed to configure skysocks: %w", err))
 			}

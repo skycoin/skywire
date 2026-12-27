@@ -31,12 +31,6 @@ func EnsureDir(path string) error {
 func AtomicWriteFile(filename string, data []byte) error {
 	tempFilePath := filename + tmpSuffix
 
-	if _, err := os.Stat(filename); err == nil {
-		if err := os.Remove(filename); err != nil {
-			return fmt.Errorf("remove %s: %w", filename, err)
-		}
-	}
-
 	if _, err := os.Stat(tempFilePath); err == nil {
 		if err := os.Remove(tempFilePath); err != nil {
 			return fmt.Errorf("remove %s: %w", tempFilePath, err)

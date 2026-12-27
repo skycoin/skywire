@@ -183,19 +183,17 @@ func (v1 *V1) UpdateAppPort(launch *launcher.AppLauncher, appName string, port u
 	defer v1.mu.Unlock()
 	requestPort := routing.Port(port)
 	conf := v1.Launcher
-	busyPorts := map[routing.Port]bool{}
 	appExist := false
-	for ind, app := range conf.Apps {
-		busyPorts[app.Port] = true
+	for _, app := range conf.Apps {
 		if app.Name == appName {
 			appExist = true
-			if requestPort == app.Port {
-				break
-			}
-			if _, ok := busyPorts[requestPort]; ok && requestPort != app.Port {
-				return fmt.Errorf("requested port is busy")
-			}
-			conf.Apps[ind].Port = requestPort
+		} else if app.Port == requestPort {
+			return fmt.Errorf("requested port is busy")
+		}
+	}
+	for i := range conf.Apps {
+		if conf.Apps[i].Name == appName {
+			conf.Apps[i].Port = requestPort
 		}
 	}
 	if !appExist {
@@ -446,45 +444,55 @@ func AppArgValue(args []string, name string) string {
 	return value
 }
 
-// updateBoolArg sets a bare "--flag" or removes it when false, because pflag errors on the
-// single-dash "-flag=value" form and the app exits.
-func updateBoolArg(conf *Launcher, appName, argName string, value bool) bool {
-	name := strings.TrimLeft(argName, "-") // e.g. "reconnect"
-	flag := "--" + name
+// AppArgsSet returns args with the flag name set to value, a string or a bool, in place of
+// every form it had. An empty string removes the flag.
+func AppArgsSet(args []string, name string, value any) ([]string, error) {
+	switch val := value.(type) {
+	case string:
+		return appArgsSet(args, name, val), nil
+	case bool:
+		return appArgsBoolSet(args, name, val), nil
+	default:
+		return nil, fmt.Errorf("invalid arg type %T", value)
+	}
+}
 
-	configChanged := false
+// updateBoolArg sets a boolean flag of an app, see appArgsBoolSet.
+func updateBoolArg(conf *Launcher, appName, argName string, value bool) bool {
 	for i := range conf.Apps {
-		if conf.Apps[i].Name != appName {
+		if conf.Apps[i].Name == appName {
+			conf.Apps[i].Args = appArgsBoolSet(conf.Apps[i].Args, argName, value)
+			return true
+		}
+	}
+	return false
+}
+
+// appArgDefaultTrue names the flags an app reads as true when they are absent, so false has
+// to be written out.
+var appArgDefaultTrue = map[string]bool{"secure": true}
+
+// appArgsBoolSet sets a bare "--flag", or removes it when false. A boolean flag never takes
+// the next argument as its value, so "--flag false" would mean true.
+func appArgsBoolSet(args []string, argName string, value bool) []string {
+	name := strings.TrimLeft(argName, "-") // e.g. "reconnect"
+	out := make([]string, 0, len(args)+1)
+	for i := 0; i < len(args); i++ {
+		if n, _, flag := appArgFlagName(args[i]); !flag || n != name {
+			out = append(out, args[i])
 			continue
 		}
-		configChanged = true
-
-		// Strip every prior form, bare, value-suffixed or a "<flag> true/false" pair from old
-		// configs.
-		out := conf.Apps[i].Args[:0]
-		for j := 0; j < len(conf.Apps[i].Args); j++ {
-			a := conf.Apps[i].Args[j]
-			bare := strings.TrimLeft(a, "-")
-			if bare == name || strings.HasPrefix(bare, name+"=") {
-				if j+1 < len(conf.Apps[i].Args) {
-					if n := conf.Apps[i].Args[j+1]; n == "true" || n == "false" {
-						j++ // also drop the stray bool literal
-					}
-				}
-				continue
-			}
-			out = append(out, a)
+		if i+1 < len(args) && (args[i+1] == "true" || args[i+1] == "false") {
+			i++ // the stray word of an old config
 		}
-		conf.Apps[i].Args = out
-
-		// Re-add as a bare double-dash flag only when true.
-		if value {
-			conf.Apps[i].Args = append(conf.Apps[i].Args, flag)
-		}
-		break
 	}
-
-	return configChanged
+	switch {
+	case value:
+		out = append(out, "--"+name)
+	case appArgDefaultTrue[name]:
+		out = append(out, "--"+name+"=false")
+	}
+	return out
 }
 
 // deleteAppArg delete all args of an app by its name

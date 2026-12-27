@@ -19,11 +19,11 @@ import (
 	"github.com/skycoin/skywire/pkg/proxystatus"
 )
 
-var treeColor string
+var treeColor, treeClientName string
 
 func init() {
 	RootCmd.AddCommand(treeCmd)
-	treeCmd.Flags().StringVarP(&clientName, "name", "n", "skysocks-client", "name of the running proxy client to inspect")
+	treeCmd.Flags().StringVarP(&treeClientName, "name", "n", "skysocks-client", "name of the running proxy client to inspect")
 	treeCmd.Flags().StringVar(&treeColor, "color", "auto", "colorize the tree: auto|always|never")
 }
 
@@ -50,8 +50,8 @@ the tree companion to 'proxy log' (which streams the events/log).
   proxy tree --color never    plain (no ANSI), e.g. for piping`,
 	DisableFlagsInUseLine: true,
 	Run: func(cmd *cobra.Command, _ []string) {
-		if clientName == "" {
-			clientName = "skysocks-client"
+		if treeClientName == "" {
+			treeClientName = "skysocks-client"
 		}
 		rpcClient, err := clirpc.Client(cmd.Flags())
 		if err != nil {
@@ -59,7 +59,7 @@ the tree companion to 'proxy log' (which streams the events/log).
 		}
 		defer rpcClient.Close() //nolint:errcheck,gosec
 
-		infos, err := rpcClient.RouteGroupMuxInfo(clientName)
+		infos, err := rpcClient.RouteGroupMuxInfo(treeClientName)
 		if err != nil {
 			internal.PrintFatalError(cmd.Flags(), fmt.Errorf("RouteGroupMuxInfo: %w", err))
 		}
@@ -80,11 +80,11 @@ the tree companion to 'proxy log' (which streams the events/log).
 			// A shortcut-eligible dial builds no route group, so the tree
 			// would be empty for a working proxy. Say what the direct path
 			// is carrying instead of implying the proxy is down.
-			if direct := fetchProxyDirect(rpcClient, clientName); len(direct) > 0 {
+			if direct := fetchProxyDirect(rpcClient, treeClientName); len(direct) > 0 {
 				cmdutil.Printf("%s\n", renderProxyDirect(direct))
 				return
 			}
-			cmdutil.Printf("no active route group for app=%s (is the proxy running?)\n", clientName)
+			cmdutil.Printf("no active route group for app=%s (is the proxy running?)\n", treeClientName)
 			return
 		}
 
@@ -236,7 +236,7 @@ func (rg treeRouteGroup) toLegs() []proxystatus.Leg {
 // packet-level Legs — the exact structure the visor builds for the status page,
 // so the CLI and the page render the identical two-level tree.
 func snapshotFromGroups(rgs []treeRouteGroup) proxystatus.Snapshot {
-	snap := proxystatus.Snapshot{Surface: proxystatus.SurfaceSkysocks, App: clientName}
+	snap := proxystatus.Snapshot{Surface: proxystatus.SurfaceSkysocks, App: treeClientName}
 	for i, rg := range rgs {
 		snap.Tunnels = append(snap.Tunnels, proxystatus.Tunnel{
 			Index:      i,

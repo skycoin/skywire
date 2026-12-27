@@ -20,6 +20,7 @@ package cliresolver
 
 import (
 	"fmt"
+	"net"
 	"strings"
 	"text/tabwriter"
 
@@ -92,6 +93,22 @@ Examples:
 	},
 }
 
+// resolverDialAddr is where this host reaches a resolver, by default on its loopback port.
+func resolverDialAddr(info *visorapi.EmbeddedProxyInfo, defaultPort int) string {
+	fallback := fmt.Sprintf("127.0.0.1:%d", defaultPort)
+	if info == nil {
+		return fallback
+	}
+	host, port, err := net.SplitHostPort(info.SocksAddr)
+	if err != nil {
+		return fallback
+	}
+	if ip := net.ParseIP(host); host == "" || (ip != nil && ip.IsUnspecified()) {
+		host = "127.0.0.1"
+	}
+	return net.JoinHostPort(host, port)
+}
+
 var upCmd = &cobra.Command{
 	Use:   "up",
 	Short: "Enable the embedded resolving proxies",
@@ -143,28 +160,34 @@ different flags update the upstream.`,
 			}
 		}
 
-		// Wire upstream and the auto-chain. If both resolvers are up
-		// and the user didn't explicitly opt out, chain dmsgweb to
-		// skynetweb (so .skynet still resolves through the same
-		// browser proxy entry) and skynetweb to --upstream. With
-		// --no-chain or only-one, point that resolver directly at
-		// --upstream (or clear it if the flag's empty).
+		// With both resolvers up, .dmsg hands what it does not serve to .skynet, so one proxy
+		// entry covers both. A default upstream already set stays unless --upstream is given.
+		upstreamGiven := cmd.Flags().Changed("upstream")
+		chain := wantDmsg && wantSkynet && !resolverNoChain
+		status, err := rpcClient.EmbeddedProxies()
+		if err != nil {
+			internal.PrintFatalError(cmd.Flags(), fmt.Errorf("read resolver settings: %w", err))
+		}
+		skynetAddr := resolverDialAddr(status.SkynetWeb, skynetwebSOCKSPort)
+		upstreamSet := func(kind, upstream string) {
+			if err := rpcClient.SetEmbeddedProxyUpstream(kind, upstream); err != nil {
+				internal.PrintFatalError(cmd.Flags(), fmt.Errorf("set %s upstream: %w", kind, err))
+			}
+		}
 		switch {
-		case wantDmsg && wantSkynet && !resolverNoChain:
-			if err := rpcClient.SetEmbeddedProxyUpstream("dmsg", fmt.Sprintf("127.0.0.1:%d", skynetwebSOCKSPort)); err != nil {
-				internal.PrintFatalError(cmd.Flags(), fmt.Errorf("chain dmsg → skynet: %w", err))
-			}
-			if err := rpcClient.SetEmbeddedProxyUpstream("skynet", resolverUpstream); err != nil {
-				internal.PrintFatalError(cmd.Flags(), fmt.Errorf("set skynet upstream: %w", err))
-			}
-		case wantDmsg:
-			if err := rpcClient.SetEmbeddedProxyUpstream("dmsg", resolverUpstream); err != nil {
-				internal.PrintFatalError(cmd.Flags(), fmt.Errorf("set dmsg upstream: %w", err))
-			}
-		case wantSkynet:
-			if err := rpcClient.SetEmbeddedProxyUpstream("skynet", resolverUpstream); err != nil {
-				internal.PrintFatalError(cmd.Flags(), fmt.Errorf("set skynet upstream: %w", err))
-			}
+		case chain:
+			upstreamSet("dmsg", skynetAddr)
+		case wantDmsg && upstreamGiven:
+			upstreamSet("dmsg", resolverUpstream)
+		case wantDmsg && resolverNoChain && status.DmsgWeb != nil && status.DmsgWeb.UpstreamSOCKS == skynetAddr:
+			upstreamSet("dmsg", "")
+		}
+		if wantSkynet && upstreamGiven {
+			upstreamSet("skynet", resolverUpstream)
+		}
+		shownUpstream := resolverUpstream
+		if chain && !upstreamGiven && status.SkynetWeb != nil {
+			shownUpstream = status.SkynetWeb.UpstreamSOCKS
 		}
 
 		var msg strings.Builder
@@ -175,9 +198,9 @@ different flags update the upstream.`,
 		if resolverUpstream != "" {
 			fmt.Fprintf(&msg, "  upstream: %s\n", resolverUpstream)
 		}
-		if wantDmsg && wantSkynet && !resolverNoChain {
-			fmt.Fprintf(&msg, "  chain:    127.0.0.1:%d (dmsg) → 127.0.0.1:%d (skynet) → %s\n",
-				dmsgwebSOCKSPort, skynetwebSOCKSPort, dashIfEmpty(resolverUpstream))
+		if chain {
+			fmt.Fprintf(&msg, "  chain:    %s (dmsg) → %s (skynet) → %s\n",
+				resolverDialAddr(status.DmsgWeb, dmsgwebSOCKSPort), skynetAddr, dashIfEmpty(shownUpstream))
 		}
 		internal.PrintOutput(cmd.Flags(), map[string]any{
 			"up":       true,

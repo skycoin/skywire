@@ -4,8 +4,8 @@
 
 Save attachment n of a message, numbered as "mail read" lists them.
 
-It is written to a file named after the attachment in the current
-directory unless -o names another; "-o -" writes it to stdout. With
+It is written to a new file named after the attachment in the current
+directory unless -o names another, which may exist already; "-o -" writes it to stdout. With
 --json the attachment is printed with its data base64-encoded.
 
 ## Usage

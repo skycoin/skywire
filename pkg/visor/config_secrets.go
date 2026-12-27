@@ -7,14 +7,16 @@ import (
 	"errors"
 	"reflect"
 	"regexp"
+
+	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
 
 // configSecretRe matches the line of a secret field in an indented config, at
-// any depth. configSecretFields lists the same names.
+// any depth. visorconfig.SecretFields lists the same names.
 var (
 	configSecretRe      = regexp.MustCompile(`(?m)^ +"(?:sk|tps_sk|route_setup_sk|survey_client_sk|secret|secret_key|password|hash_key|block_key)": "(?:[^"\\]|\\.)*",?\n`)
 	configCommaBeforeRe = regexp.MustCompile(`,(\n *[}\]])`)
-	configSecretFields  = []string{"sk", "tps_sk", "route_setup_sk", "survey_client_sk", "secret", "secret_key", "password", "hash_key", "block_key"}
+	configSecretFields  = visorconfig.SecretFields
 )
 
 var errConfigSecretUnmatched = errors.New("a list entry with a hidden secret was changed while entries were added or removed; make the two changes in separate saves")
