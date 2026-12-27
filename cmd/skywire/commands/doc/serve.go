@@ -33,9 +33,7 @@ var serveAddr string
 
 func init() {
 	RootCmd.AddCommand(serveCmd)
-	// --addr, matching the 144 other commands that spell it that way (only
-	// four use --bind). The wording is the address-resolver's.
-	serveCmd.Flags().StringVarP(&serveAddr, "addr", "a", ":8085", "address to bind to")
+	serveCmd.Flags().StringVarP(&serveAddr, "addr", "a", "127.0.0.1:8085", "address to bind to (:8085 serves the whole network)")
 }
 
 var serveCmd = &cobra.Command{
@@ -51,8 +49,10 @@ In the browser visor this binds the virtual loopback, so the nested
 browser reaches it at /vnet/<port>/ — a same-origin URL it renders
 natively, with no visor and no transport needed.
 
-  skywire doc serve                    # :8085
-  skywire doc serve --addr 127.0.0.1:9000`,
+Only this machine can open it. --addr :8085 serves the whole network.
+
+  skywire doc serve                    # 127.0.0.1:8085
+  skywire doc serve --addr :8085       # every interface`,
 	SilenceErrors:         true,
 	SilenceUsage:          true,
 	DisableFlagsInUseLine: true,
