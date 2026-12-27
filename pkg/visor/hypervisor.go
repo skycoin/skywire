@@ -125,6 +125,7 @@ type Hypervisor struct {
 	// Runtime state for enable/disable toggle
 	httpSrv        *http.Server // nil when the web UI isn't serving
 	deskSrv        *http.Server // the desk's own listener (DeskAddr); nil when not serving
+	uiListeners    []net.Listener
 	srvCancel      context.CancelFunc
 	enabled        bool      // DMSG RPC + managed-visor tracking active
 	uiServing      bool      // web UI (HTTP) server active — independent of `enabled`
@@ -283,6 +284,7 @@ func (hv *Hypervisor) startUI() error {
 		hv.httpSrv = nil
 		return fmt.Errorf("hypervisor HTTP listen %s: %w", hv.c.HTTPAddr, err)
 	}
+	hv.uiListeners = append(hv.uiListeners, lis)
 	// srv is passed in because stopUI clears hv.httpSrv, possibly before this
 	// goroutine runs.
 	go func(srv *http.Server) {
@@ -306,6 +308,7 @@ func (hv *Hypervisor) startUI() error {
 		if derr != nil {
 			hv.logger.WithError(derr).Warnf("Hypervisor desk listen %s failed; the desk is not served", deskAddr)
 		} else {
+			hv.uiListeners = append(hv.uiListeners, deskLis)
 			hv.deskSrv = &http.Server{
 				ErrorLog:          logging.NewStdLogger(hv.logger),
 				Handler:           deskRootHandler(h),
@@ -366,6 +369,12 @@ func (hv *Hypervisor) stopUI() {
 		shutdownCancel()
 		hv.deskSrv = nil
 	}
+	// Shutdown misses a listener whose serve goroutine has not run yet, and the
+	// next hypervisor then finds the address in use. Closing twice is harmless.
+	for _, lis := range hv.uiListeners {
+		lis.Close() //nolint:errcheck,gosec
+	}
+	hv.uiListeners = nil
 	hv.uiServing = false
 }
 
