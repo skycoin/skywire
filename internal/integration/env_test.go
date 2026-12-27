@@ -1096,7 +1096,8 @@ func (env *TestEnv) RemoveAllTransports(visors ...string) error {
 		}
 
 		for _, tp := range tps {
-			if _, err := env.VisorTpRm(visor, tp.ID); err != nil {
+			// A transport may close by itself between the list and the removal.
+			if _, err := env.VisorTpRm(visor, tp.ID); err != nil && !strings.Contains(err.Error(), "not found") {
 				return fmt.Errorf("failed to remove transport %s from %s: %w", tp.ID, visor, err)
 			}
 		}
