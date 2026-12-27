@@ -867,7 +867,8 @@ func initDmsgpty(ctx context.Context, v *Visor, log *logging.Logger) error {
 			return err
 		}
 		// Whoever can connect gets a shell without limits, whatever the umask is.
-		if conf.CLINet == "unix" {
+		// In a browser tab the socket is not a file, and only the tab can connect to it.
+		if conf.CLINet == "unix" && runtime.GOOS != "js" {
 			if err := os.Chmod(conf.CLIAddr, 0o600); err != nil {
 				cliL.Close() //nolint:errcheck,gosec
 				return fmt.Errorf("failed to restrict the dmsgpty cli socket: %w", err)

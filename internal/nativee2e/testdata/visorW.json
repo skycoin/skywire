@@ -59,6 +59,11 @@
   },
   "survey_whitelist": [],
   "hypervisors": [],
+  "pty": {
+    "dmsg_port": 22,
+    "cli_network": "unix",
+    "cli_address": "/tmp/nativee2e-visorW-pty.sock"
+  },
   "cli_addr": "localhost:3437",
   "log_level": "",
   "local_path": "./localW",
