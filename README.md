@@ -861,8 +861,8 @@ v1.3.98-103-g960cf0872, measured on 2026-10-04.
 - **Visor.** The two visors held **121 MB with 1501 transports** and
   **143 MB with 1491 transports**. The process takes more than its live
   heap, because Go collects garbage only when the heap has grown. The
-  network view and the metrics tab of the dashboard load the network's
-  metrics history while they are open, which takes several hundred MB more.
+  metrics tab of the dashboard and the latency view load the network's
+  metrics while they are in use, about 20 MB for each day shown.
 - **dmsg server.** A server uses about **0.5 MB of RSS per connected
   client**, for that client's noise session, yamux mux and relay stream
   buffers. A server with

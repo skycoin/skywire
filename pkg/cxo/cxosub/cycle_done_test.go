@@ -22,7 +22,7 @@ func TestCycleLoopStopDoesNotPanicOnNilDone(t *testing.T) {
 	m := NewManager(Deps{Log: logging.MustGetLogger("cxosub-test")}, time.Millisecond)
 	m.grace = 10 * time.Millisecond
 
-	const fk = FeedTPDMetrics
+	const fk = FeedTPDUptime
 
 	m.mu.Lock()
 	m.acquireFeedLocked(fk)

@@ -151,7 +151,7 @@ type Tab int
 
 const (
 	// TabNetworkVisualizer is the network visualizer tab — needs SD
-	// services + DMSG-D clients-by-server + TPD metrics.
+	// services + DMSG-D clients-by-server.
 	TabNetworkVisualizer Tab = iota
 	// TabMetrics is the metrics tab — TPD metrics + TPD uptime.
 	TabMetrics
@@ -202,7 +202,7 @@ const (
 // Acquire / Release walks this list; a feed shared between tabs has
 // its refcount summed across them.
 var tabFeedDeps = map[Tab][]Feed{
-	TabNetworkVisualizer: {FeedSDServices, FeedDMSGDClientsByServer, FeedTPDMetrics},
+	TabNetworkVisualizer: {FeedSDServices, FeedDMSGDClientsByServer},
 	TabMetrics:           {FeedTPDMetrics, FeedTPDUptime},
 	TabUptime:            {FeedTPDUptime},
 	TabAutoconnect:       {FeedSDServices, FeedARReach},
@@ -264,6 +264,11 @@ type managedFeed struct {
 	snapMu     sync.RWMutex
 	snapshot   map[string][]byte
 	lastSyncAt time.Time
+	// metricsDays is how many days of FeedTPDMetrics are fetched, 0 for one.
+	// Guarded by snapMu.
+	metricsDays int
+	// restart asks the running session to start over, for a wider window.
+	restart chan struct{}
 	// filled is set once a sync came from a whole Root rather than from a
 	// partial-fill salvage. WaitForFirstSync waits for it.
 	filled  bool
@@ -280,6 +285,10 @@ type managedFeed struct {
 	cancel    context.CancelFunc // stops the cycle goroutine
 	done      chan struct{}      // closed when the cycle goroutine exits
 	stopTimer *time.Timer        // pending grace-expiry stop
+}
+
+func newManagedFeed() *managedFeed {
+	return &managedFeed{restart: make(chan struct{}, 1)}
 }
 
 // DefaultSubscribeInterval is the cycle period when the operator
@@ -464,12 +473,15 @@ func (m *Manager) Walk(feed Feed, prefix string, fn func(path string, body []byt
 	if !ok || f == nil {
 		return false
 	}
+	// A snapshot is replaced, never changed, so fn runs without the lock. It
+	// may then call SyncedAt, which deadlocked with a sync waiting to write.
 	f.snapMu.RLock()
-	defer f.snapMu.RUnlock()
-	if len(f.snapshot) == 0 {
+	snapshot := f.snapshot
+	f.snapMu.RUnlock()
+	if len(snapshot) == 0 {
 		return false
 	}
-	for path, body := range f.snapshot {
+	for path, body := range snapshot {
 		if prefix != "" && !hasPathPrefix(path, prefix) {
 			continue
 		}
@@ -617,7 +629,7 @@ func (m *Manager) RefreshNow(ctx context.Context, feed Feed) (FeedStatus, error)
 	m.mu.Lock()
 	f, ok := m.feeds[feed]
 	if !ok {
-		f = &managedFeed{}
+		f = newManagedFeed()
 		m.feeds[feed] = f
 	}
 	// f.cancel != nil means a cycle goroutine is running (set in
@@ -895,7 +907,7 @@ func (m *Manager) Pin(fk Feed) {
 func (m *Manager) acquireFeedLocked(fk Feed) {
 	f, ok := m.feeds[fk]
 	if !ok {
-		f = &managedFeed{}
+		f = newManagedFeed()
 		m.feeds[fk] = f
 	}
 	f.refcount++
@@ -936,7 +948,7 @@ func (m *Manager) releaseFeedLocked(fk Feed) {
 		return
 	}
 	feed := fk
-	f.stopTimer = time.AfterFunc(m.grace, func() {
+	f.stopTimer = time.AfterFunc(m.graceFor(fk), func() {
 		m.mu.Lock()
 		ff, ok := m.feeds[feed]
 		if !ok || ff.refcount > 0 {
@@ -951,10 +963,13 @@ func (m *Manager) releaseFeedLocked(fk Feed) {
 		ff.cancel = nil
 		ff.done = nil
 		ff.stopTimer = nil
-		m.mu.Unlock()
 		if cancel != nil {
 			cancel()
 		}
+		if feed == FeedTPDMetrics {
+			ff.snapshotDrop()
+		}
+		m.mu.Unlock()
 		if done != nil {
 			<-done
 		}
@@ -988,6 +1003,10 @@ func (m *Manager) cycleLoop(ctx context.Context, fk Feed, f *managedFeed, done c
 			return
 		}
 		if err := m.liveServe(ctx, fk, f); err != nil && ctx.Err() == nil {
+			if errors.Is(err, errSessionRestart) {
+				backoff = initialLiveRetry
+				continue
+			}
 			f.recordErr(err)
 		}
 		if ctx.Err() != nil {
@@ -1031,10 +1050,13 @@ func (m *Manager) liveServe(ctx context.Context, fk Feed, f *managedFeed) error 
 	if err != nil {
 		return err
 	}
+	window := f.metricsWindowOpen(fk, time.Now())
+	defer window.close()
 	sub, err := treestore.NewSubscriber(dmsgC, peerPK, treestore.SubConfig{
-		InMemoryDB: true,
-		DmsgPort:   port,
-		Dial:       m.deps.Dial,
+		InMemoryDB:  true,
+		DmsgPort:    port,
+		Dial:        m.deps.Dial,
+		SubtreeSkip: window.skip,
 	})
 	if err != nil {
 		return fmt.Errorf("create subscriber: %w", err)
@@ -1084,7 +1106,7 @@ firstRoot:
 	for {
 		select {
 		case <-updateCh:
-			m.walkIntoSnapshot(sub, prefix, f)
+			m.walkIntoSnapshot(ctx, sub, prefix, f, window.days)
 			break firstRoot
 		case <-slow.C:
 			f.recordErr(fmt.Errorf("still waiting for the first Root after %s", syncTimeout))
@@ -1092,6 +1114,10 @@ firstRoot:
 			return fmt.Errorf("no Root after %s", node.MaxTotalFillTime+syncTimeout)
 		case err := <-incomplete:
 			return err
+		case <-f.restart:
+			return errSessionRestart
+		case <-window.passed:
+			return errSessionRestart
 		case <-ctx.Done():
 			return nil
 		}
@@ -1102,9 +1128,13 @@ firstRoot:
 		case <-ctx.Done():
 			return nil
 		case <-updateCh:
-			m.walkIntoSnapshot(sub, prefix, f)
+			m.walkIntoSnapshot(ctx, sub, prefix, f, window.days)
 		case err := <-incomplete:
 			return err
+		case <-f.restart:
+			return errSessionRestart
+		case <-window.passed:
+			return errSessionRestart
 		}
 	}
 }
@@ -1112,7 +1142,7 @@ firstRoot:
 // walkIntoSnapshot re-walks the subscriber's cache under prefix and
 // replaces the feed snapshot. Cache stats are captured while the
 // subscriber is still open (live mode never closes it between walks).
-func (m *Manager) walkIntoSnapshot(sub *treestore.Subscriber, prefix string, f *managedFeed) {
+func (m *Manager) walkIntoSnapshot(ctx context.Context, sub *treestore.Subscriber, prefix string, f *managedFeed, days int) {
 	snapshot := make(map[string][]byte)
 	sub.WalkShared(prefix, func(path string, body []byte) bool {
 		// The snapshot shares the subscriber cache values, which are never
@@ -1123,13 +1153,16 @@ func (m *Manager) walkIntoSnapshot(sub *treestore.Subscriber, prefix string, f *
 	cacheSize, cacheKeys := sub.CacheSizeAndSampleKeys(5)
 	filled, fillErr := sub.FillState()
 	f.snapMu.Lock()
+	defer f.snapMu.Unlock()
+	if ctx.Err() != nil {
+		return // released, and the snapshot may be dropped already
+	}
 	f.snapshot = snapshot
 	f.lastSyncAt = time.Now()
 	f.lastSyncCachePaths = cacheSize
 	f.lastSyncCacheKeys = cacheKeys
 	f.lastErr = fillErr
-	f.filled = filled
-	f.snapMu.Unlock()
+	f.filled = filled && days >= f.metricsDays
 }
 
 // syncOnce performs a single subscribe → wait-for-first-Root →
@@ -1155,10 +1188,13 @@ func (m *Manager) syncOnce(ctx context.Context, fk Feed, f *managedFeed) {
 		return
 	}
 
+	window := f.metricsWindowOpen(fk, time.Now())
+	defer window.close()
 	sub, err := treestore.NewSubscriber(dmsgC, peerPK, treestore.SubConfig{
-		InMemoryDB: true,
-		DmsgPort:   port,
-		Dial:       m.deps.Dial,
+		InMemoryDB:  true,
+		DmsgPort:    port,
+		Dial:        m.deps.Dial,
+		SubtreeSkip: window.skip,
 	})
 	if err != nil {
 		f.recordErr(fmt.Errorf("create subscriber: %w", err))
@@ -1216,7 +1252,7 @@ func (m *Manager) syncOnce(ctx context.Context, fk Feed, f *managedFeed) {
 	f.lastSyncCachePaths = cacheSize
 	f.lastSyncCacheKeys = cacheKeys
 	f.lastErr = fillErr
-	f.filled = filled
+	f.filled = filled && window.days >= f.metricsDays
 	f.snapMu.Unlock()
 }
 

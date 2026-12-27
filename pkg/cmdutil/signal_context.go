@@ -32,6 +32,8 @@ func SignalContext(ctx context.Context, log logging.FieldLogger) (context.Contex
 		case sig := <-ch:
 			log.WithField("signal", sig).
 				Info("Closing with received signal.")
+			// A second signal ends a process whose shutdown is stuck.
+			signal.Stop(ch)
 		case <-ctx.Done():
 		}
 		cancel()

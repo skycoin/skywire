@@ -27,6 +27,8 @@ type Filler struct {
 
 	fetched []cipher.SHA256 // got from peers, recorded as the delta of r
 
+	skip FillSkip // what not to fetch, see FillSkipSet
+
 	verify bool    // walk held subtrees too, see FillVerifyMark
 	held   *Filler // the Splitter for held subtrees when verify is set
 	heldOf *Filler // set on held: the Filler it reads and fetches for
@@ -258,6 +260,7 @@ func (c *Container) Fill(
 	f.rq = rq
 	f.incs = make(map[cipher.SHA256]int)
 	f.pre = make(map[cipher.SHA256]struct{})
+	f.skip = c.fillSkipOf(r.Pub)
 	if f.verify = c.fillVerifyMarked(r.Pub); f.verify {
 		f.held = &Filler{heldOf: f}
 	}
@@ -442,6 +445,14 @@ func (f *Filler) getRegistry() (err error) {
 	return
 }
 
+// StructSkipped reports whether the fill leaves out what this struct refers to.
+func (f *Filler) StructSkipped(sch registry.Schema, val []byte) bool {
+	if f.heldOf != nil {
+		f = f.heldOf
+	}
+	return f.skip != nil && f.skip(sch.Name(), val)
+}
+
 // SplitterHeld returns the Splitter for the subtree of an object the store
 // already holds, or nil unless the feed is marked by FillVerifyMark.
 func (f *Filler) SplitterHeld() registry.Splitter {
@@ -464,6 +475,27 @@ func (f *Filler) getHeld(key cipher.SHA256) (val []byte, rc int, err error) {
 		rc = 1
 	}
 	return val, rc, err
+}
+
+// FillSkip reports whether a fill leaves out what an encoded struct of the
+// named schema refers to. The struct itself is still fetched.
+type FillSkip func(schemaName string, val []byte) bool
+
+// FillSkipSet makes fills of feed pk leave out the subtrees skip names. A Root
+// filled so counts as full, and a reader of its tree has to skip the same.
+func (c *Container) FillSkipSet(pk cipher.PubKey, skip FillSkip) {
+	c.fillSkipMx.Lock()
+	defer c.fillSkipMx.Unlock()
+	if c.fillSkip == nil {
+		c.fillSkip = make(map[cipher.PubKey]FillSkip)
+	}
+	c.fillSkip[pk] = skip
+}
+
+func (c *Container) fillSkipOf(pk cipher.PubKey) FillSkip {
+	c.fillSkipMx.Lock()
+	defer c.fillSkipMx.Unlock()
+	return c.fillSkip[pk]
 }
 
 // FillVerifyMark makes fills of feed pk walk every object of the tree, held

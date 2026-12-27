@@ -15,8 +15,7 @@
 //
 // Subscribers connect by feed PK (which is the publisher node's PK —
 // no separate keypair) and walk the tree via the Subscriber API.
-// Prefix-filter at the subscriber API level today; Filler-level
-// subtree skipping is a follow-up CXO core change tracked separately.
+// SubConfig.SubtreeSkip keeps chosen subtrees from being fetched.
 package treestore
 
 import (
@@ -51,10 +50,13 @@ type TreeEntry struct {
 	Leaf []byte
 }
 
+// treeEntrySchema is the registered name of TreeEntry.
+const treeEntrySchema = "cxo.treestore.TreeEntry"
+
 // Registry registers the TreeStore schema types. Constructed once at
 // package init since the schema is fixed; callers reuse this single
 // instance for both publisher Unpack and subscriber Pack.
 var Registry = registry.NewRegistry(func(r *registry.Reg) {
 	r.Register("cxo.treestore.TreeNode", TreeNode{})
-	r.Register("cxo.treestore.TreeEntry", TreeEntry{})
+	r.Register(treeEntrySchema, TreeEntry{})
 })
