@@ -29,7 +29,7 @@ skywire cli vpn list
       --no-cxo             skip CXO subscriber-cache step
       --no-dmsg            skip direct DMSG HTTP step
       --no-rpc             skip visor RPC (DmsgHTTP) step
-  -o, --noton              do not filter by online status in UT
+  -o, --noton              list the offline servers too
       --offline            show only offline servers (red)
   -k, --pk string          check vpn service discovery for public key
   -r, --raw                pretty print json data

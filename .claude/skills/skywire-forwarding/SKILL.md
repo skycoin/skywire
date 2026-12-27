@@ -13,7 +13,7 @@ Flags change often. Run `<cmd> --help` for the current list and `skywire doc` fo
 - `--direct` forces one direct transport leg and bypasses the routing policy and mux. It cannot combine with `--routing-policy`, `--route`, `--min-hops` above 1 or `--tunnels` above 1.
 - `--route <file>` pins explicit routes (the shape `route calc --count N --json` prints). `--routing-policy preset:<x>|@file.star|@file.wasm|none` sets the per app policy. `--min-hops N` forces intermediates. `--mux-mode auto|equal` sets the weighting. `--reconnect` (default true) keeps the listener and re-dials after a route group collapse.
 - `proxy stop --name/-n <n>` or `--all`. One of them is required. `proxy status` shows each client and its route legs. A single leg is flagged because it has no failover.
-- `proxy list` reads service discovery. `proxy test` probes servers and has its own short flags (`-s` is `--pk`, `-k` is `--country`).
+- `proxy list` reads service discovery and shows the online servers, with `--json` too. `--noton` adds the offline ones. `proxy test` probes servers and has its own short flags (`-s` is `--pk`, `-k` is `--country`).
 - `proxy server start|status|stop` controls the local skysocks exit app. It is public when advertised in service discovery and private when `--whitelist/-w` is set.
 - A skysocks exit refuses to dial its own public IP, so a loopback test needs the exit and the target on different hosts.
 - `proxy settings` shows or sets live tuning knobs. `proxy log` streams route events.

@@ -36,7 +36,7 @@ skywire cli vpn stop
 
 | Command | Purpose |
 |---|---|
-| `vpn list` | list visors running a VPN server (from service discovery) |
+| `vpn list` | list online visors running a VPN server (`--noton` adds the offline ones, `--json` prints the same list as JSON) |
 | `vpn start --pk <pk>` | connect to a server and bring the tunnel up |
 | `vpn status` | show the current client session |
 | `vpn stop` | tear the tunnel down |
