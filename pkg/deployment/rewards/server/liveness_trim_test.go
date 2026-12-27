@@ -30,10 +30,8 @@ func rawGraph(t *testing.T, date string, onlineCounts []int) []byte {
 	return b
 }
 
-// The final slot is normally still being written, so it holds a partial count.
-// Charting it plots a cliff that did not happen: observed live, the last slot
-// read 808 in one sample and 114 in another while the preceding hour sat near
-// 880 and the network had not moved.
+// The final slot holds a partial count while being written, and charting it plots a drop
+// that did not happen.
 func TestParseLivenessTrimsThePartialFinalSlot(t *testing.T) {
 	// 880 visors online for 47 slots; 114 of them also cover slot 48, so slot
 	// 48 sums to 114 against a steady 880 before it.
@@ -57,9 +55,7 @@ func TestParseLivenessTrimsThePartialFinalSlot(t *testing.T) {
 	}
 }
 
-// A real sustained drop must survive: the guard is bounded to 30 minutes, so an
-// outage longer than that still charts. Silently eating a genuine decline would
-// be worse than the artifact it removes.
+// A real drop must survive. The guard is bounded to 30 minutes so longer outages chart.
 func TestParseLivenessKeepsASustainedDrop(t *testing.T) {
 	// 880 visors online for 40 slots; 100 of them continue through slot 60.
 	// Slots 40..59 therefore sit at 100 — a real, hours-long decline.

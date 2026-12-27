@@ -93,9 +93,8 @@ func TestPerVisorPanelWithholdsARefillingSample(t *testing.T) {
 	}
 }
 
-// Self-consistency: every transport contributes exactly two edges, so a
-// per-key body must sum to twice the total of the snapshot it was reduced
-// from. Disagreeing with its OWN snapshot means edges are genuinely lost.
+// Every transport has two edges, so a per-key body that does not sum to twice its own
+// snapshot total has really lost edges.
 func TestPerVisorPanelWithholdsWhenEdgesDisagreeWithTheirOwnSnapshot(t *testing.T) {
 	s := bucketTransportCounts(evenCounts(1000, 4)) // 4,000 edges
 	// The snapshot that produced this body held 3,000 transports = 6,000
@@ -118,20 +117,13 @@ func TestPerVisorPanelWithholdsWhenEdgesDisagreeWithTheirOwnSnapshot(t *testing.
 	}
 }
 
-// The regression this check was rewritten for. TPD's network total moves by
-// tens of percent in under a minute, and the feed's aggregate is
-// deliberately held at the trailing peak for up to five minutes, so the
-// per-key body and that aggregate routinely describe different moments.
-// Paired live fetches were exactly 2:1 every time (17,982/8,991,
-// 17,754/8,877, 21,644/10,822) while the total itself swung 8,089–10,825
-// across four minutes — so a body that agrees with its own snapshot must
-// draw, however far the feed's number has since moved.
+// The network total moves fast and the feed's aggregate is held at its peak, so a body
+// that agrees with its own snapshot must draw however far the feed differs.
 func TestPerVisorPanelDrawsWhenOnlyTheFeedsAggregateHasMovedOn(t *testing.T) {
 	s := bucketTransportCounts(evenCounts(1000, 4)) // 4,000 edges
 	gated, why := tpSampleGate(s.Edges, tpSampleVerdict{
-		// The body's own snapshot held 2,000 transports and accounts for
-		// every one of its edges. The feed, held at an older peak, says
-		// 3,000 — 33% away, the shape of the false accusation.
+		// The body accounts for every edge of its own snapshot, while the feed's older peak is
+		// 33% higher.
 		Total: 3000, SnapshotTotal: 2000,
 		Complete: true, Confidence: "settled", Known: true,
 	})
@@ -140,9 +132,8 @@ func TestPerVisorPanelDrawsWhenOnlyTheFeedsAggregateHasMovedOn(t *testing.T) {
 	}
 }
 
-// An unstamped response cannot be checked for self-consistency, and a
-// comparison against some other moment is worth less than none: it produces
-// a confident accusation against an index that is not at fault.
+// An unstamped response cannot be checked, and comparing it with another moment would
+// falsely accuse the index.
 func TestPerVisorPanelDoesNotAccuseAnUnstampedBody(t *testing.T) {
 	gated, why := tpSampleGate(4000, tpSampleVerdict{
 		Total: 3000, SnapshotTotal: 0, Complete: true, Confidence: "settled", Known: true,

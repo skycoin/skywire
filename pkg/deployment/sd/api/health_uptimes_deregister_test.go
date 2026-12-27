@@ -42,9 +42,8 @@ func TestAPI_Health(t *testing.T) {
 	require.False(t, resp.StartedAt.IsZero())
 }
 
-// primeUptimesCache builds an API whose in-memory uptimes caches are populated
-// via the real refresh path: v1 summaries for the default cache, v2 for the
-// v2/v3 cache. Returns the API plus the two PKs seeded.
+// primeUptimesCache builds an API with uptime caches filled by the real refresh path, v1 and
+// v2. It returns the API and the two seeded PKs.
 func primeUptimesCache(t *testing.T) (*API, cipher.PubKey, cipher.PubKey) { //nolint
 	t.Helper()
 	pk1, _ := cipher.GenerateKeyPair()

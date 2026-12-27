@@ -76,9 +76,8 @@ func TestPerKeyStatsMatchesHTTPHandler(t *testing.T) {
 	}
 }
 
-// After a TPD restart the registry refills from near zero; a per-key table
-// read then is mostly visors with too few transports. It must not replace
-// the complete one on the feed until the holdover runs out.
+// A per-key table read while the registry refills must not replace the complete one until
+// the holdover runs out.
 func TestPerKeyPublisherHoldsLastCompleteSample(t *testing.T) {
 	api := &API{transportsCache: testEntries(1000)}
 	now := time.Date(2026, 10, 7, 12, 0, 0, 0, time.UTC)

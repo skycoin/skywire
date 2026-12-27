@@ -49,9 +49,8 @@ func TestGzipPartsFromPreviousCount(t *testing.T) {
 	}
 }
 
-// BenchmarkGzipPartsSplitDay encodes a day that does not fit in one part, as
-// the first tick of a day does and as every later tick does from the count
-// the day had before.
+// BenchmarkGzipPartsSplitDay encodes a day too big for one part, both as the first tick does
+// and as later ticks do from the previous count.
 func BenchmarkGzipPartsSplitDay(b *testing.B) {
 	const max = 1 << 20
 	day := metricsFixture(40000, 1)

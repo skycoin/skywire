@@ -58,9 +58,8 @@ func digestFixture(t *testing.T) (map[string][][]byte, []string) {
 	return byDate, dates
 }
 
-// TestMetricsDigestMatchesMergedRecords checks the digest, built one day at a
-// time, against the figures computed from MergeDailyMetrics over the same
-// leaves, which is what the pages computed before the digest.
+// TestMetricsDigestMatchesMergedRecords checks the digest against figures computed from
+// MergeDailyMetrics over the same leaves.
 func TestMetricsDigestMatchesMergedRecords(t *testing.T) {
 	byDate, dates := digestFixture(t)
 
@@ -169,10 +168,8 @@ func (l *metricsFeedLocal) MetricsDayPartsRead(date string) ([][]byte, bool) {
 	return r, ok && len(p) > 0
 }
 
-// TestMetricsDigestLocalMatchesFeed checks that the digest built from
-// transport discovery in this process equals the one built from a fill of
-// the feed over the same day leaves, and that only the open days are held
-// between the two passes.
+// TestMetricsDigestLocalMatchesFeed checks the local digest equals one from a feed fill,
+// and that only open days are held between passes.
 func TestMetricsDigestLocalMatchesFeed(t *testing.T) {
 	byDate, dates := digestFixture(t)
 	local := &metricsFeedLocal{byDate: byDate, dates: dates, reads: map[string]int{}}

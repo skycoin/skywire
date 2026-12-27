@@ -1,7 +1,6 @@
 // Package confbs pkg/services/confbs/confbs.go c3-vis-appsvc
 //
-// config-bootstrapper as a pkg/services.Service, so a visor can run it
-// under its own key.
+// config-bootstrapper as a pkg/services.Service, so a visor can run it under its own key.
 package confbs
 
 import (

@@ -144,10 +144,8 @@ func undistributed(histDir, day string) bool {
 	return noTxid(histDir, day) && !payoutPending(histDir, day)
 }
 
-// nextPayout is the oldest day not yet distributed, with its reward
-// transaction CSV less the payouts to single addresses that have sent coins.
-// Those are written to <day>_skipped.txt in histDir and logged. Nothing is
-// returned when the node cannot be asked.
+// nextPayout returns the oldest unpaid day's CSV without payouts to spent single
+// addresses, logged to <day>_skipped.txt. It returns nothing if the node is unreachable.
 func nextPayout(histDir string) (day string, csv []byte, err error) {
 	dates, err := histRewardDates(histDir)
 	if err != nil {
@@ -200,9 +198,8 @@ func checkPayoutTxn(histDir, day, rawTxn string) error {
 	return rewards.CheckTransactionPayouts(day, rawTxn, shares, payoutAddressSpent)
 }
 
-// payoutExclusive runs fn with no reward calculation running: under the
-// scheduler's run lock, or, with the systemd timer, only while its unit is not
-// active.
+// payoutExclusive runs fn with no calculation running, under the scheduler's run lock or
+// only while the systemd unit is inactive.
 func payoutExclusive(fn func() error) error {
 	if s := currentScheduler(); s != nil {
 		return s.Exclusive(fn)
@@ -223,9 +220,8 @@ type payoutError struct {
 func (e *payoutError) Error() string { return e.msg }
 func (e *payoutError) Unwrap() error { return e.err }
 
-// sendPayout pays the oldest undistributed day with rawTxn. From reading the
-// day's payout csv to recording the transaction id, no calculation runs, and
-// the transaction must pay that csv exactly.
+// sendPayout pays the oldest unpaid day with rawTxn, which must pay its csv exactly.
+// No calculation runs from reading the csv to recording the txid.
 func sendPayout(histDir, rawTxn, csvHash string, broadcast func() (string, error)) (day, txid string, err error) {
 	err = payoutExclusive(func() error {
 		var csv []byte
@@ -285,9 +281,8 @@ func sendPayout(histDir, rawTxn, csvHash string, broadcast func() (string, error
 	return day, txid, err
 }
 
-// PayoutCSVHeader carries PayoutCSVHash of the csv GET /skycoin-rewards/payout
-// served. POST /reward must send it back, so a csv recalculated in between is
-// refused.
+// PayoutCSVHeader carries the served csv's PayoutCSVHash. POST /reward must send it back,
+// so a csv recalculated in between is refused.
 const PayoutCSVHeader = "X-Reward-CSV"
 
 // errPayoutStale refuses a transaction built from another payout csv.

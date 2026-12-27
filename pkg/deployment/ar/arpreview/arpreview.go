@@ -1,40 +1,7 @@
 // Package arpreview pkg/deployment/ar/arpreview/arpreview.go c3-net-discovery
 //
-// Preview-backed reads of the address resolver's CXO bindings feed: resolve
-// one peer's transport addresses over an already-open CXO connection, holding
-// nothing afterwards.
-//
-// This is the consumer half of #4584. The AR's own feed
-// (pkg/deployment/ar/api/cxo_publisher.go) publishes a dense 256-bucket level
-// keyed by peer public key, which lets a lookup here be a FIXED walk — root
-// TreeNode, then one indexed child fetch — regardless of how many peers the
-// network holds. The reader never subscribes, so it costs no resident copy and
-// no cold first sync.
-//
-// It lives outside pkg/transport/network/addrresolver on purpose. The AR
-// client is imported by pkg/cxo (through arfeed's VisorData), so it can never
-// import CXO itself; the visor imports both and wires this in. Same dependency
-// inversion as dmsg's EntryResolver seam.
-//
-// Positioning: this is a FAST PATH, never an authority. Any miss, any error,
-// any budget exhaustion returns "I don't know" and the caller falls through to
-// the authenticated HTTP GET /resolve, which remains the source of truth. The
-// feed lags the store by the publisher's flush plus batch window, so a binding
-// created seconds ago may not be here yet — which is exactly why a miss must
-// be cheap and must fall through rather than being cached as a negative.
-//
-// # Who should use this, measured
-//
-// Over the live dmsg network against a 1711-peer feed, 40 lookups: this path
-// runs at a p50 of 16.4 ms holding nothing, where the authenticated HTTP
-// /resolve it fronts runs at 140.3 ms, and a warm subscription to the same
-// feed answers in 119 us for 100 KB resident and a 0.8 s cold sync.
-//
-// So it is the right tool for a caller that cannot hold the feed — a browser
-// tab, a microcontroller, a short-lived CLI run, anything resolving a handful
-// of peers — and the WRONG tool for a long-running visor that dials constantly
-// and can spare 100 KB, which should subscribe instead. It is deliberately not
-// wired into the visor dial path for that reason.
+// Preview-backed lookups in the AR's CXO feed (#4584), a fast path that falls back to
+// HTTP /resolve. Long-running visors should subscribe instead.
 package arpreview
 
 import (
@@ -57,10 +24,8 @@ import (
 	types "github.com/skycoin/skywire/pkg/transport/types"
 )
 
-// ErrNoEntry means the feed carried no binding of the requested type for that
-// peer. It is deliberately the same shape of answer as a 404 from GET
-// /resolve, but callers should treat it as "not here" and fall through rather
-// than as a definitive absence: the feed lags the store.
+// ErrNoEntry means the feed has no binding of that type. The feed lags the store, so
+// callers should fall through rather than treat it as absent.
 var ErrNoEntry = errors.New("arpreview: no binding in the AR feed")
 
 // Resolver reads one peer's bindings out of the AR's CXO feed.
@@ -86,12 +51,8 @@ type Config struct {
 	MaxObjects int
 }
 
-// New builds a Resolver against the address resolver at arPK. sk is the
-// identity the reader's CXO node presents; pass the visor's own so the AR sees
-// a known peer rather than a fresh key on every restart.
-//
-// It does NOT dial. Call Connect once at setup — a lookup that has to dial
-// first has given up the property that makes this worth doing.
+// New builds a Resolver for the AR at arPK, with the visor's own sk. It does not dial, so
+// call Connect at setup, as dialing during a lookup defeats the fast path.
 func New(dmsgC *dmsg.Client, sk cipher.SecKey, arPK cipher.PubKey, conf Config) (*Resolver, error) {
 	if arPK == (cipher.PubKey{}) {
 		return nil, errors.New("arpreview: zero address-resolver public key")
@@ -113,10 +74,8 @@ func New(dmsgC *dmsg.Client, sk cipher.SecKey, arPK cipher.PubKey, conf Config) 
 	return NewWithReader(reader, arPK, conf.Logger), nil
 }
 
-// NewWithReader builds a Resolver over an already-constructed preview reader.
-// New is the normal entry point; this one exists so a caller that already owns
-// a reader (or one running over the CXO node's native TCP transport, as the
-// end-to-end test does) can reuse it.
+// NewWithReader builds a Resolver over an existing preview reader, for callers that
+// already own one or use native TCP.
 func NewWithReader(reader *cxopreview.Reader, arPK cipher.PubKey, log *logging.Logger) *Resolver {
 	if log == nil {
 		log = logging.MustGetLogger("ar-preview")
@@ -139,10 +98,8 @@ func (r *Resolver) Connected() bool { return r.reader.Connected(r.arPK) }
 // Close releases the reader's CXO node.
 func (r *Resolver) Close() error { return r.reader.Close() }
 
-// Bindings returns every binding the feed holds for pk, plus what the lookup
-// cost. The walk is: preview the Root, read the root TreeNode, fetch the one
-// bucket child at the index pk's own key names. Nothing else is touched and
-// nothing is retained.
+// Bindings returns every binding the feed holds for pk and the lookup cost. It fetches
+// only pk's bucket and retains nothing.
 func (r *Resolver) Bindings(ctx context.Context, pk cipher.PubKey) (*arfeed.PeerBindings, cxopreview.Stats, error) {
 	var rec *arfeed.PeerBindings
 	stats, err := r.reader.Lookup(ctx, r.arPK, r.arPK, func(pack registry.Pack, root *treestore.TreeNode) error {
@@ -151,10 +108,8 @@ func (r *Resolver) Bindings(ctx context.Context, pk cipher.PubKey) (*arfeed.Peer
 		for lvl, seg := range segs {
 			leaf, sub, ok := cxoaggregate.ChildByIndex(pack, node, indices[lvl], seg)
 			if !ok {
-				// The level was not the dense shape we assumed — an older
-				// publisher, or a Root whose objects we could not read. Binary
-				// search still works on any sorted level, at O(log N) fetches
-				// instead of one.
+				// The level is not dense, from an older publisher or unreadable objects. Binary search
+				// works on any sorted level at O(log N) fetches.
 				leaf, sub, ok = cxoaggregate.ChildByNameSorted(pack, node, seg)
 				if !ok {
 					return ErrNoEntry
@@ -213,7 +168,6 @@ func (r *Resolver) LastStats() cxopreview.Stats {
 	return r.lastStats
 }
 
-// LookupTimeout is the budget a dial-path caller should give a lookup. It
-// matches dmsg's resolverTimeout: a resolver that is cold, wedged or simply
-// slower than the fallback must lose the race, not delay it.
+// LookupTimeout is the dial-path lookup budget, matching dmsg's resolverTimeout. A slow
+// resolver must lose to the fallback, not delay it.
 const LookupTimeout = 500 * time.Millisecond

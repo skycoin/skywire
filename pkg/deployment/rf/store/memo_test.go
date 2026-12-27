@@ -1,7 +1,5 @@
-// pkg/deployment/rf/store/memo_test.go — verifies GetRouteWeighted's
-// per-graph result memo: a successful search is computed once and reused,
-// concurrent identical searches collapse to one, and failures are not
-// cached so a later request can retry.
+// Tests GetRouteWeighted's per-graph memo. Successes are computed once, concurrent identical
+// searches collapse, and failures are not cached.
 
 package store
 

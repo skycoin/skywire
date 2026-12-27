@@ -1,10 +1,7 @@
 // Package api pkg/deployment/tpd/api/cxo_stats_daily_test.go c3-net-discovery
 //
-// Tests for the stats/daily leaf. The claim under test is that a
-// consumer can unmarshal the published body into
-// store.NetworkMetricResponse and get exactly what GET /metric returns
-// — the whole point of adding the path is that the charts stop making
-// that request, and they can only stop if the two agree.
+// Tests that the stats/daily body unmarshals into store.NetworkMetricResponse exactly as
+// GET /metric returns it, so charts can stop requesting that.
 package api
 
 import (
@@ -18,10 +15,8 @@ import (
 	"github.com/skycoin/skywire/pkg/deployment/tpd/store"
 )
 
-// dailyOnlyStore satisfies store.Store by embedding the interface and
-// overriding the one method under test. Any other call panics on the
-// nil embedded value, which is the assertion that nothing else is
-// reached.
+// dailyOnlyStore embeds a nil store.Store and overrides one method, so any other call
+// panics.
 type dailyOnlyStore struct {
 	store.Store
 	resp  *store.NetworkMetricResponse
@@ -67,10 +62,8 @@ func testDailyResponse() *store.NetworkMetricResponse {
 	}
 }
 
-// TestDailyStatsIsTheMetricEndpointBody pins the published body to the
-// GET /metric response shape: unmarshaling the leaf into
-// store.NetworkMetricResponse must reproduce the store's answer
-// field-for-field.
+// TestDailyStatsIsTheMetricEndpointBody checks that the leaf reproduces the store's
+// GET /metric answer field for field.
 func TestDailyStatsIsTheMetricEndpointBody(t *testing.T) {
 	want := testDailyResponse()
 	api := &API{store: &dailyOnlyStore{resp: want}}
@@ -128,9 +121,8 @@ func TestDailyStatsIsTheMetricEndpointBody(t *testing.T) {
 	}
 }
 
-// TestDailyStatsCarriesTheTransportVerdict checks the stamp is the
-// transport-set judgment rather than one invented from the bandwidth
-// figures — a quiet day is not a partial read.
+// TestDailyStatsCarriesTheTransportVerdict checks the stamp comes from the transport set,
+// not the bandwidth figures, as a quiet day is not a partial read.
 func TestDailyStatsCarriesTheTransportVerdict(t *testing.T) {
 	api := &API{store: &dailyOnlyStore{resp: testDailyResponse()}}
 	now := time.Date(2026, 9, 4, 12, 0, 0, 0, time.UTC)
@@ -152,9 +144,8 @@ func TestDailyStatsCarriesTheTransportVerdict(t *testing.T) {
 	}
 }
 
-// TestDailyStatsSkipsNothingness checks an empty or failed store answer
-// never overwrites a good body with an empty one. A store that has not
-// answered is not news about the network.
+// TestDailyStatsSkipsNothingness checks that an empty or failed store answer never
+// overwrites a good body.
 func TestDailyStatsSkipsNothingness(t *testing.T) {
 	now := time.Date(2026, 9, 4, 12, 0, 0, 0, time.UTC)
 
@@ -172,9 +163,8 @@ func TestDailyStatsSkipsNothingness(t *testing.T) {
 	}
 }
 
-// TestPublishOnceRunsDailyOnItsOwnCadence checks the 30-day store query
-// does not run on the 12-second tick. The body is small; the recompute
-// is not, and that is the whole reason statsDailyInterval exists.
+// TestPublishOnceRunsDailyOnItsOwnCadence checks the 30-day query does not run on every
+// 12-second tick (statsDailyInterval).
 func TestPublishOnceRunsDailyOnItsOwnCadence(t *testing.T) {
 	st := &dailyOnlyStore{resp: testDailyResponse()}
 	api := &API{transportsCache: testEntries(20), uptimesCache: testUptimes(), store: st}

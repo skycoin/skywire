@@ -77,10 +77,8 @@ type built struct {
 	close func()
 }
 
-// build creates the store, the nonce store, the API and the SUDPH UDP
-// listener. dmsgAddr is what the API reports on /health; plainHTTP says
-// whether a plain-HTTP surface will be served, the only path that needs
-// a durable nonce store.
+// build creates the stores, API and SUDPH listener. dmsgAddr goes on /health, and plainHTTP
+// is the only case that needs a durable nonce store.
 func (s *service) build(ctx context.Context, logger *logging.Logger, dmsgAddr string, plainHTTP bool) (*built, error) {
 	cfg := s.cfg
 
@@ -140,11 +138,8 @@ func (s *service) build(ctx context.Context, logger *logging.Logger, dmsgAddr st
 	}}, nil
 }
 
-// startCXO brings up the AR-bind aggregator (visors publish their
-// bindings as a CXO feed instead of re-registering over a fresh dmsg
-// stream on a timer) and the bindings publisher (peers look a key up with
-// a CXO Preview), on dmsgC under sk, until ctx ends. When embedded, host
-// lends the visor's node for the bind port. Each piece is best-effort.
+// startCXO starts the AR-bind aggregator and bindings publisher on dmsgC under sk until ctx
+// ends. An embedding host lends its node. Each piece is best effort.
 func (s *service) startCXO(ctx context.Context, dmsgC *dmsg.Client, host services.CXOHost, sk cipher.SecKey, b *built, logger *logging.Logger) {
 	s.cxo.StartAggregator(ctx, host, logger, "ar-bind", skyenv.DmsgVisorARBindCXOPort, func(n *node.Node) (services.Aggregator, error) {
 		return regcxo.New(dmsgC, sk, b.api, regcxo.Config{Node: n, Logger: logger})
@@ -163,11 +158,8 @@ func (s *service) startCXO(ctx context.Context, dmsgC *dmsg.Client, host service
 	s.cxo.AddPublisher(ctx, logger, "reach", skyenv.DmsgARReachCXOPort, reachPub, err)
 }
 
-// Embed runs address-resolver inside a host process: the API is
-// returned for the host to mount under a path prefix on its own dmsg
-// HTTP port, the SUDPH UDP listener opens as configured, and the CXO
-// aggregator and publisher run on the host's dmsg client under the
-// host's key.
+// Embed runs address-resolver in a host, which mounts the returned API on its dmsg HTTP port.
+// CXO runs on the host's dmsg client and key.
 func (s *service) Embed(ctx context.Context, host services.Host) (http.Handler, error) {
 	logger := host.Log
 	if logger == nil {

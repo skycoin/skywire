@@ -106,9 +106,7 @@ func TestSetupNodePanelSaysDestinationKeysAreStripped(t *testing.T) {
 	}
 }
 
-// An idle node has a 0% success rate over zero attempts. That is not a failing
-// node, and a full-width red bar reporting it as one is the misleading-empty-
-// chart failure this panel is supposed to avoid.
+// An idle node has 0% over zero attempts and must not be drawn as a red failing bar.
 func TestSetupNodePanelDoesNotDrawARateForZeroRequests(t *testing.T) {
 	out := renderSetupNodePanelANSI(snStats{Nodes: []snNode{{PK: snPKa}}})
 	if !strings.Contains(out, "no route-setup requests recorded") {
@@ -128,9 +126,7 @@ func TestSetupNodePanelDoesNotDrawARateForZeroRequests(t *testing.T) {
 	}
 }
 
-// Below ten samples p95 and p99 land on the same ring element, so the
-// percentile plot draws a step that is an artifact of the ring size. The
-// ladder still renders; only the curve is withheld.
+// Below ten samples the percentile curve is withheld, while the ladder still renders.
 func TestSetupNodePanelWithholdsThePercentileCurveOnATinySample(t *testing.T) {
 	out := renderSetupNodePanelANSI(snSample()) // Count == 4
 	if strings.Contains(out, "percentile curve") {
@@ -191,9 +187,7 @@ func TestSetupNodePanelStaysWithinTheRule(t *testing.T) {
 	}
 }
 
-// The node list comes from route_setup_nodes, NOT transport_setup — a
-// different set of keys for a different job. Confusing the two would render
-// the transport setup nodes under a route-setup heading.
+// The node list comes from route_setup_nodes, not transport_setup.
 func TestGatherSetupNodeStatsEnumeratesTheConfiguredRouteSetupNodes(t *testing.T) {
 	// No dmsg client in the test binary, so every fetch fails; what is under
 	// test is the enumeration and that failures become rows.

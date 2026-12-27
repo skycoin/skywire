@@ -11,12 +11,8 @@ import (
 	types "github.com/skycoin/skywire/pkg/transport/types"
 )
 
-// TestResolveLegacyTypeAlias guards the AR /resolve 500 regression: the WT/QUIC
-// renames made types.WT/types.QUIC "swtr"/"squicr", but clients (and the
-// resolve URL) still send the legacy "wt"/"quic". Without normalization the
-// store's type switch missed every case → ErrUnknownTransportType → HTTP 500.
-// A bind under the canonical type must be resolvable by the legacy name (and
-// vice-versa), and an unknown type must still be ErrUnknownTransportType.
+// TestResolveLegacyTypeAlias checks legacy "wt"/"quic" resolve as "swtr"/"squicr" and
+// unknown types still give ErrUnknownTransportType, not a 500.
 func TestResolveLegacyTypeAlias(t *testing.T) {
 	ctx := context.Background()
 	s := newMemoryStore()

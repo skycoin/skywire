@@ -1,20 +1,7 @@
 // Package api pkg/deployment/tpd/api/cxo_routing_publisher.go c3-net-discovery
 //
-// CXO routing feed: what visors route on. It carries the transports that
-// exist now (see routingEntries) with the latency and throughput routes are
-// weighed by, as a snapshot sharded one leaf per visor plus the deltas since
-// it (see package routingfeed for the layout):
-//
-//	routing/<pk>          // gzipped JSON []allTransportsWireEntry
-//	routing/delta/<seq>   // gzipped JSON routingfeed.Delta
-//
-// A transport lives in the shard of its lower-keyed edge (entries keep their
-// edges sorted), so each appears once. The all-transports feed republished
-// its whole ~19 MB snapshot every minute and, the transport set churning,
-// every subscriber fetched all of it every time. Here an unchanged shard
-// re-encodes to the object subscribers already hold, so a tick ships only
-// the shards that changed. Figures are rounded to two significant digits so
-// probe jitter does not rewrite a shard.
+// Routing feed: per-visor shards routing/<pk> plus routing/delta/<seq> (see routingfeed).
+// A transport is in its lower-keyed edge's shard, and rounding keeps jitter out.
 package api
 
 import (
@@ -43,9 +30,8 @@ import (
 // RoutingPathPrefix + <pk hex>.
 const RoutingPathPrefix = routingfeed.Prefix
 
-// DefaultRoutingPublishEvery is how often the routing shards are recomputed
-// when the config leaves it empty. Telemetry is applied every 15 minutes, so
-// publishing faster resends whole shards for noise to every subscriber.
+// DefaultRoutingPublishEvery is the default shard recompute interval. Telemetry applies
+// every 15 minutes, so faster publishing resends shards for noise.
 const DefaultRoutingPublishEvery = 10 * time.Minute
 
 // routingKeepRoots keeps the last few Roots, so a subscriber whose fill of
@@ -79,10 +65,8 @@ type RoutingCXOPublisher struct {
 	cancel context.CancelFunc
 	done   chan struct{}
 
-	// lists are the shards of the last snapshot, by path, so the next one puts
-	// only what changed; published is the state the last publish carried,
-	// which the next delta starts from; deltaSeq counts the deltas since the
-	// snapshot. Only the publish loop touches them.
+	// lists holds the last snapshot's shards, published the last published state and deltaSeq
+	// the deltas since the snapshot. Only the publish loop touches them.
 	lists     map[string][]allTransportsWireEntry
 	published map[string][]allTransportsWireEntry
 	deltaSeq  int
@@ -254,9 +238,8 @@ type routingKey struct {
 	typ   types.Type
 }
 
-// changedShards returns the puts that bring the published tree from r.lists
-// to lists: only a shard whose list changed is encoded again, and a shard
-// whose visor has no transports left is deleted.
+// changedShards returns puts from r.lists to lists, encoding only changed shards and
+// deleting those whose visor has no transports left.
 func (r *RoutingCXOPublisher) changedShards(lists map[string][]allTransportsWireEntry) ([]treestore.PutOp, error) {
 	var ops []treestore.PutOp
 	for path := range r.lists {

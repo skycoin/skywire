@@ -1,14 +1,7 @@
 // Package rewardsserver pkg/deployment/rewards/server/visorbw.go c3-app-rewards
 //
-// Writes each settled day of TPD's per-visor bandwidth feed to
-// hist/<date>_bandwidth.json, the file the reward calculation pays pool 2
-// from. TPD reduces the day once it has settled, with transports between
-// visors on one network left out (pkg/deployment/tpd/store/visorbw.go), so the
-// file is final.
-//
-// A day already rewarded is not rewritten: its numbers must not change after
-// the fact. The one exception is yesterday, which the reward run recalculates
-// hourly until it is distributed.
+// Writes TPD's settled per-visor day to hist/<date>_bandwidth.json for pool 2. A rewarded
+// day is not rewritten, except yesterday until it is distributed.
 package rewardsserver
 
 import (
@@ -96,9 +89,7 @@ func writeSettledVisorBW(src visorBWSource, histDir string, now time.Time, log *
 	})
 }
 
-// decodeVisorBWDay decodes a leaf and refuses one that could not be a real
-// day: an empty day means an upstream with nothing to serve, not a day on
-// which no visor moved a byte.
+// decodeVisorBWDay rejects an empty day, which means the upstream had nothing to serve.
 func decodeVisorBWDay(path string, body []byte) (*tpdstore.VisorBWDay, error) {
 	var day tpdstore.VisorBWDay
 	if err := json.Unmarshal(cxoutils.Gunzip(body), &day); err != nil {

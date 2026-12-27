@@ -1,8 +1,6 @@
 // Package clirewards cmd/skywire-cli/commands/rewards/runday.go c4-vis-cli
 //
-// runday.go runs the hourly reward cycle in-process, the steps of the
-// skywire-reward.service pipeline (`cli log --no-fetch`, `bw-collect`,
-// `script reward | bash`), with the calculation done once by calcRewards.
+// runday.go runs the hourly reward cycle in-process, the steps of skywire-reward.service.
 package clirewards
 
 import (
@@ -112,11 +110,8 @@ type cycleConfig struct {
 // cycleMu keeps two cycles in one process from sharing the package state.
 var cycleMu sync.Mutex
 
-// runCycle is one whole cycle for o.date, as `rewards run` does it: the
-// collection, then the calculation unless the date was paid or its inputs
-// did not change since d last wrote its outputs. A step that fails returns
-// an error. Deeper code may still log.Fatal, which a caller that must
-// outlive the cycle contains with cmdutil.Contain.
+// runCycle collects, then calculates unless the date was paid or inputs are unchanged.
+// Deeper code may log.Fatal, so long-lived callers must use cmdutil.Contain.
 func runCycle(d *dayCycle, o rewardOpts) (cycleResult, error) {
 	cycleMu.Lock()
 	defer cycleMu.Unlock()

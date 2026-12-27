@@ -1,12 +1,5 @@
-// Package rf — pkg/services/rf/rf_test.go: covers the config plumbing
-// (LoadFile / ParseBlock), the registration init,
-// factory / New, and the Run loop. Run is driven in its in-memory,
-// http-only configuration (cfg.Testing=true, no SecKey) so the transport
-// store stays in-process and svcmode.Start brings up only the HTTP
-// listener — no redis and no dmsg networking — letting the full
-// happy-path execute and return cleanly on context cancel. The redis
-// store path and the mode-validation error are covered by dedicated
-// error-branch tests.
+// Package rf tests config loading, registration, New and Run. Run uses the in-memory
+// http-only setup, so it needs no redis or dmsg.
 package rf
 
 import (
@@ -184,11 +177,8 @@ func TestRunInvalidMode(t *testing.T) {
 }
 
 func TestRunRedisStoreFails(t *testing.T) {
-	// Non-Testing config uses the redis store; pointing at a closed port
-	// makes store.New fail, exercising the redis path (incl. the
-	// scheme-prefix branch, since the value has no redis:// prefix) and
-	// the init-store error branch. The redis store retries until the
-	// context deadline, so bound it tightly.
+	// A closed port makes store.New fail on the redis path, adding the redis:// prefix. The store
+	// retries until the deadline, so keep it short.
 	cfg := &Config{
 		Redis: closedHostPort(t),
 	}

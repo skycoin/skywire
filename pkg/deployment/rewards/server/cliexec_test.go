@@ -14,9 +14,8 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 )
 
-// TestSurveyPageUsesTheWorkDir runs the per-visor survey page from another
-// working directory, as in a visor whose unit sets none: the tree command
-// must get the work dir's log_backups, not a path relative to the process.
+// TestSurveyPageUsesTheWorkDir checks tree gets the work dir's log_backups even when the
+// process runs from another directory.
 func TestSurveyPageUsesTheWorkDir(t *testing.T) {
 	wd = t.TempDir()
 	disableTpVizAPI = true

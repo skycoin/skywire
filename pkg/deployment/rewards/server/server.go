@@ -84,10 +84,8 @@ func buildRouter() http.Handler {
 
 	r1 := http.NewServeMux()
 
-	// When hosted by the visor, the visor's /health takes priority
-	// (it is an explicit route on the visor router). Register
-	// at both paths so standalone mode gets /health and visor mode
-	// gets /health/health.
+	// The visor's own /health takes priority when it hosts this, so register both paths.
+	// Standalone gets /health and visor mode gets /health/health.
 	healthHandler := func(w http.ResponseWriter, r *http.Request) {
 		// Standard health response matching other skywire services
 		resp := httputil.HealthCheckResponse{
@@ -120,15 +118,11 @@ func buildRouter() http.Handler {
 	r1.HandleFunc("GET /health", healthHandler)
 	r1.HandleFunc("GET /health/health", healthHandler) // accessible when visor's /health takes priority
 	if !healthOnly {
-		// Visor survey PUSH ingest (POST /node-info + GET /node-info/stored-checksum),
-		// served over the same dmsg listener a visor already reaches. A visor stores
-		// its own survey here instead of the reward system pulling it. See
-		// survey_ingest.go.
+		// Visors push their surveys here over dmsg instead of being pulled (survey_ingest.go).
 		registerSurveyIngestRoutes(r1, wd)
 
-		// endpoint for testing minimum response time of curl via socks5 proxy / stand-in for latency test
+		// A minimal endpoint to measure curl latency through a socks5 proxy.
 		// https://dev.to/tigt/making-the-worlds-fastest-website-and-other-mistakes-56na
-		// This is the fastest web page. You may not like it, but this is what peak performance looks like.
 		r1.HandleFunc("GET /204", func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Server", "")
 			w.WriteHeader(http.StatusNoContent)
@@ -244,21 +238,12 @@ func buildRouter() http.Handler {
 		tpvizServer := tpviz.NewServer(tpvizCfg)
 		tpvizServer.Start() // Initialize cache and start auto-refresh
 
-		// tp-viz sources deployment discovery (TPD/SD/DMSG) over dmsg, the
-		// clearnet HTTP frontends being gone. It does NOT get a dmsg client of
-		// its own: this process already runs one under its CONFIGURED key
-		// (serveStandalone), and a second client is a second identity in the
-		// discovery for no gain — the old code minted a throwaway keypair here,
-		// shadowing the very `pk, sk` this function derives from the configured
-		// secret key a few lines up. serveStandalone hands the real client over
-		// once it exists; until then tp-viz gates its fetches (no 404 spam).
-		// Hosted by a visor, disableTpVizAPI is set and the visor's CXO feeds
-		// tp-viz instead.
+		// tp-viz must not make its own dmsg client, which would be a second identity.
+		// serveStandalone hands it this one, or the visor's CXO feeds it when hosted.
 		tpvizSrv = tpvizServer
 
-		// Delegate /api/* to tpviz server (uses file caching to avoid rate limits)
-		// When hosted by the visor, /api/* routes are disabled to prevent
-		// tp-viz from shadowing the hypervisor API.
+		// /api/* goes to tpviz, which caches to avoid rate limits. It is disabled in a visor so
+		// it does not shadow the hypervisor API.
 		if !disableTpVizAPI {
 			tpvizHandler := tpvizServer.Handler()
 			r1.HandleFunc("GET /api/transports", tpvizHandler.ServeHTTP)
@@ -385,14 +370,8 @@ func buildRouter() http.Handler {
 			flush(w)
 		})
 
-		// Detail tree view — restores the pre-2026-03-28 format that
-		// showed per-PK health.json contents and node-info.json version
-		// inline, so operators can spot version distribution at a glance
-		// without clicking into individual visor pages. Output is the
-		// ANSI tree rendered by `skywire cli log st -d log_backups -r`
-		// (Index header, ├/└ branches, color-coded file types, age +
-		// JSON body for health.json, version field for node-info.json),
-		// converted to HTML. The flat list lives at /log-collection/tree.
+		// Detail tree with inline health.json and node-info versions, so version spread is
+		// visible at a glance. The flat list is at /log-collection/tree.
 		r1.HandleFunc("GET /log-collection/tree-detail", func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Server", "")
 			w.Header().Set("Transfer-Encoding", "chunked")
@@ -543,18 +522,12 @@ func buildRouter() http.Handler {
 
 			l += "<p><a href='/stats/charts'>Network time series (bandwidth, latency, version adoption, visors online)</a></p>"
 
-			// The terminal-rendered panel: counts, bandwidth and latency over
-			// time, and version adoption, drawn as ANSI and exported to HTML by
-			// ansifilter. Same renderer a TUI build would print directly. This
-			// is the default view; /stats/charts is the SVG rendering of the
-			// same material for anyone who wants hover detail.
+			// The default view is the ANSI panel exported to HTML by ansifilter. /stats/charts is
+			// the SVG version with hover detail.
 			l += RenderStatsHTMLFragment(gatherStatsTUI())
 
-			// The existing summary stays beneath it. Its bandwidth figure is the
-			// min()-verified one mirroring the reward calculation, which the
-			// panel above does NOT show — the panel charts TPD's own cumulative
-			// aggregate, which is the right thing for a trend and the wrong
-			// thing to quote at someone asking what they earned.
+			// This summary's bandwidth is the min()-verified figure used for rewards. The panel above
+			// charts TPD's cumulative aggregate, which must not be quoted as earnings.
 			l += renderTPDNetworkSummaryHTML()
 
 			// Uptime Tracker Version Stats
@@ -841,11 +814,7 @@ func buildRouter() http.Handler {
 				calendar = cal()
 			}
 			l += "\n" + string(ansihtml.ConvertToHTML([]byte(calendar)))
-			// Caption above the daily history table to explain the two
-			// pool columns. Detailed eligibility rules live further
-			// down the page (#Pool-1-Presence, #Pool-2-Bandwidth); this
-			// keeps the meaning of Pool 1 / Pool 2 inline without
-			// requiring readers to scroll.
+			// This caption explains the two pool columns without making readers scroll to the rules.
 			l += "\n\n<p style='margin:8px 0 4px 0;font-size:12px;color:#aaa;'>" +
 				"<b>Pool 1</b> = presence (Skycoin per visor-share). " +
 				"<b>Pool 2</b> = bandwidth (Skycoin per share or per GB, depending on mode). " +
@@ -1046,9 +1015,8 @@ func buildRouter() http.Handler {
 			w.Write([]byte(txid)) //nolint:errcheck,gosec
 		})
 
-		// The oldest undistributed day's reward transaction CSV, without the
-		// payouts to single addresses that have sent coins. sendrewards.sh
-		// builds the transaction from it.
+		// The oldest unpaid day's reward CSV without payouts to spent single addresses.
+		// sendrewards.sh builds the transaction from it.
 		handleAuth("GET /skycoin-rewards/payout", func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Server", "")
 			active := cycleActive()
@@ -1155,13 +1123,7 @@ func buildRouter() http.Handler {
 				_, err3 := time.Parse("2006-01-02", strings.Replace(r.PathValue("date"), "_ineligible.csv", "", -1))
 				_, err4 := time.Parse("2006-01-02", strings.Replace(r.PathValue("date"), "_shares.csv", "", -1))
 				_, err5 := time.Parse("2006-01-02", strings.Replace(r.PathValue("date"), ".txt", "", -1))
-				// Per-pool detail CSVs from the bandwidth-mode reward calc
-				// (PR #2946). Served as raw text — they have non-standard
-				// column layouts (pool1_shares: presence-share+P1 SKY;
-				// pool2_shares: bytes+weight+P2 SKY; pool*_rewardtxn0:
-				// per-pool aggregation by address) so falling through to
-				// the same raw-bytes serving branch as _rewardtxn0.csv is
-				// the right move — no per-column rewrite needed for now.
+				// The per-pool CSVs have their own column layouts, so serve them as raw text.
 				_, err6 := time.Parse("2006-01-02", strings.Replace(r.PathValue("date"), "_pool1_shares.csv", "", -1))
 				_, err7 := time.Parse("2006-01-02", strings.Replace(r.PathValue("date"), "_pool2_shares.csv", "", -1))
 				_, err8 := time.Parse("2006-01-02", strings.Replace(r.PathValue("date"), "_pool1_rewardtxn0.csv", "", -1))
@@ -1184,15 +1146,7 @@ func buildRouter() http.Handler {
 					filetoserve, err := script.File(wd + `/hist/` + r.PathValue("date")).Bytes()
 					if err == nil {
 						w.Header().Set("Content-Type", "text/plain")
-						// Raw CSV / stats / txt downloads are bulk data
-						// artifacts the indexable per-date HTML page
-						// already summarizes. Tell crawlers not to
-						// index the raw-file URLs themselves so they
-						// don't dilute the indexable surface (we want
-						// /skycoin-rewards/hist/<date> to be THE result
-						// for "skycoin rewards <date>", not a dozen
-						// .csv siblings). `follow` keeps any links
-						// inside the file (typically none) crawlable.
+						// Do not index raw CSV/txt downloads, so the per-date HTML page is the search result.
 						w.Header().Set("X-Robots-Tag", "noindex, follow")
 						w.WriteHeader(http.StatusOK)
 						flush(w)
@@ -1315,11 +1269,8 @@ func buildRouter() http.Handler {
 			if err != nil {
 				l += "<div style='float: right;'>PK,Share,SKY Amount\nReward shares file not found\nerror: " + err.Error() + "\n\n"
 			} else {
-				// Bandwidth-mode shares.csv has 11 columns where col4 is
-				// "Bandwidth (bytes)" and col5 is "Total Reward SKY";
-				// legacy-mode has 10 columns where col4 is the SKY amount
-				// and col5 is the IP. Detect the layout from the header
-				// row so the wrong column doesn't get displayed as SKY.
+				// Bandwidth-mode shares.csv has bytes in col4 and SKY in col5, legacy has SKY in col4.
+				// Detect from the header so bytes are not shown as SKY.
 				bwMode := len(l2) > 0 && strings.Contains(l2[0], "Bandwidth (bytes)")
 				skyCol := 4
 				if bwMode {
@@ -1358,11 +1309,7 @@ func buildRouter() http.Handler {
 			if err == nil {
 				l += "\n\nIneligible:\n"
 				for _, line := range l2 {
-					// Split on ", " (comma+space) — ineligible.csv reason
-					// values can contain spaces ("No transports", "Invalid
-					// survey", etc), and the prior whitespace-tokenizing
-					// Column() call truncated multi-word reasons to their
-					// first word ("No" instead of "No transports").
+					// Split on ", " because reasons contain spaces, such as "No transports".
 					parts := strings.SplitN(line, ", ", 4)
 					thispk := ""
 					reason := ""
@@ -1385,14 +1332,8 @@ func buildRouter() http.Handler {
 				}
 			}
 
-			// Per-pool detail tables (from PR #2946 calc.go side outputs).
-			// Each section reads the corresponding hist/<date>_pool[12]_*.csv
-			// and renders PK + qualifier + per-pool SKY. Missing files are
-			// silently skipped — they may not exist on dates that
-			// pre-date the per-pool feature, or when running without
-			// bandwidth mode.
-			//   pool1_shares.csv columns: SkyAddr, PK, PresenceShare, Pool1SKY, IP, Arch, UUID, Interfaces, Country, XPub
-			//   pool2_shares.csv columns: SkyAddr, PK, Bandwidth(bytes), Pool2Weight, Pool2SKY, IP, ...
+			// Per-pool tables from hist/<date>_pool[12]_shares.csv. Missing files are skipped, as old
+			// dates and non-bandwidth runs have none.
 			l2, err = script.File(wd + `/hist/` + r.PathValue("date") + "_pool1_shares.csv").Slice()
 			if err == nil {
 				l += "\n\nPool 1 (Presence):\nPK,Presence Share,Pool 1 SKY\n"
@@ -1416,10 +1357,7 @@ func buildRouter() http.Handler {
 					thispk, _ := script.Echo(line).Column(2).String() //nolint:errcheck,gosec
 					bytes, _ := script.Echo(line).Column(3).String()  //nolint:errcheck,gosec
 					p2sky, _ := script.Echo(line).Column(5).String()  //nolint:errcheck,gosec
-					// Column(3) already brings the trailing comma so
-					// it serves as the separator before p2sky — no
-					// explicit "," needed (matches Pool 1 + main shares
-					// render pattern).
+					// Column(3) keeps its trailing comma, which separates it from p2sky.
 					l += "<a id='" + strings.TrimRight(thispk, ",\n") + "'>" + strings.TrimRight(thispk, ",\n") + "</a>," + strings.TrimRight(bytes, "\n") + strings.Replace(p2sky, ",\n", "\n", -1)
 				}
 			}
@@ -1495,12 +1433,8 @@ func buildRouter() http.Handler {
 				cmdutil.Println("Error parsing Front Page template:", err1)
 			}
 			tmpl := tmpl0
-			// Build SEO-rich Title + Description + JSON-LD from the
-			// freshly-rendered stats file. Crawlers index per-date
-			// pages much better when the description carries the
-			// actual reward totals + visor count + country count
-			// instead of a templated stub, and the JSON-LD Dataset
-			// block gives Google a clean rich-snippet target.
+			// Build the title, description and JSON-LD from the stats file so search engines see
+			// real totals.
 			stats := parseRewardStats(wd, r.PathValue("date"))
 			pageDescription := stats.description(r.PathValue("date"))
 			pageTitle := stats.title(r.PathValue("date"))
@@ -1676,11 +1610,8 @@ func buildRouter() http.Handler {
 				Share  float64 `json:"share"`
 				Amount float64 `json:"amount"`
 			}
-			// Bandwidth-mode shares.csv has 11 columns where col4 is
-			// "Bandwidth (bytes)" and col5 is "Total Reward SKY"; legacy-mode has
-			// 10 columns with the SKY amount in col4. Detect from the header so
-			// this doesn't return the byte count as the SKY amount (which showed
-			// comically-high rewards in the hypervisor UI). Mirrors the HTML page.
+			// Bandwidth-mode shares.csv has SKY in col5, legacy in col4. Detect from the header, or
+			// the byte count is returned as SKY, as on the HTML page.
 			skyCol := 4
 			if len(lines) > 0 && strings.Contains(lines[0], "Bandwidth (bytes)") {
 				skyCol = 5
@@ -1847,9 +1778,8 @@ func serveStandalone(h http.Handler, bindAddr string) {
 	}
 }
 
-// serve runs the dmsg listener under sk, and bindAddr when set, until ctx
-// ends. Everything it starts stops with ctx. tpd finds transport discovery in this
-// process, if it runs here.
+// serve runs the dmsg listener under sk, and bindAddr if set, until ctx ends. tpd finds
+// transport discovery if it runs in this process.
 func serve(ctx context.Context, h http.Handler, bindAddr string, tpd TransportDiscoveryLookup, log *logging.Logger) error {
 	if dmsgDisc == "" {
 		return errors.New("dmsg discovery URL not specified")
@@ -1860,47 +1790,30 @@ func serve(ctx context.Context, h http.Handler, bindAddr string, tpd TransportDi
 	if err != nil {
 		pk, sk = cipher.GenerateKeyPair()
 	}
-	// Bootstrap dmsg WITHOUT clearnet discovery: the deployment is dmsg-only and
-	// the clearnet dmsg-discovery HTTP frontend is gone (404). StartDmsgEmbedded
-	// seeds from the embedded dmsg-server set and registers/resolves over dmsg,
-	// so this reward-over-dmsg listener becomes reachable by PK.
-	// Seed the deployment-service PKs. They publish no dmsg-discovery entry of
-	// their own (deliberate — it avoids a lookup round-trip per caller), so
-	// without seeding, every stats fetch to TPD failed with "dmsg error 100 -
-	// entry is not found in discovery" and the panels that had no CXO feed to
-	// fall back on rendered "unavailable" in production.
+	// Bootstrap from embedded dmsg servers, as clearnet discovery is gone. Seed the service
+	// PKs, which publish no discovery entry, or stats fetches fail.
 	dmsgClient, stopDmsg, err := dmsgclient.StartDmsgEmbedded(ctx, log, pk, sk, false, rewardServicePKs()...)
 	if err != nil {
 		return fmt.Errorf("start dmsg client: %w", err)
 	}
 	defer stopDmsg()
 
-	// Give the stats handlers a dmsg-capable HTTP client so their TPD /metrics
-	// fetches resolve the deployment's dmsg://<pk>:80 URLs. Without this they used
-	// the default client and failed with `unsupported protocol scheme "dmsg"`.
+	// Stats handlers need a dmsg-capable client, since the default rejects dmsg:// URLs.
 	statsDmsgHTTPClient = &http.Client{
 		Transport: dmsghttp.MakeHTTPTransport(ctx, dmsgClient),
 		Timeout:   45 * time.Second,
 	}
 
-	// The statistics pages read TPD over CXO first and fall back to the
-	// dmsg-HTTP client above. Same client, same identity — a second dmsg
-	// client would mean a second discovery entry to read services this
-	// one already reaches (#4501/#4502). CXO is not an optimization
-	// here: an HTTP fetch fails outright whenever this client is between
-	// sessions (#4538), while a subscriber reads a snapshot it already
-	// holds.
+	// Stats read TPD over CXO first with this same client and identity (#4501, #4502). HTTP
+	// fails when the client is between sessions (#4538), while CXO holds a snapshot.
 	setStatsCXOSubMgrFromDmsg(dmsgClient)
 	defer closeStatsCXO()
 	startMetricsDigest(ctx, metricsInterval, tpd, log)
 	startVisorBWWriter(ctx, filepath.Join(wd, "hist"))
 	log.Info("stats pages: TPD aggregates sourced over CXO (HTTP-over-dmsg kept as fallback)")
 
-	// tp-viz reads the deployment over THIS client rather than one of its own.
-	// It is the same process and the same identity; a second dmsg client would
-	// mean a second entry in the discovery to read services this one already
-	// reaches. CXO-first: tp-viz sources TPD/SD/DMSG-D data from the deployment
-	// feeds and falls back to the HTTP-over-dmsg client only on a cache miss.
+	// tp-viz shares this client, as a second one would need its own discovery entry. It reads
+	// CXO feeds first and falls back to HTTP over dmsg.
 	if !disableTpVizAPI && tpvizSrv != nil {
 		tpvizSrv.SetDmsgHTTPClient(&http.Client{Transport: dmsghttp.MakeHTTPTransport(ctx, dmsgClient)})
 		tpvizSrv.SetCXOSubMgrFromDmsg(dmsgClient)
@@ -1912,9 +1825,8 @@ func serve(ctx context.Context, h http.Handler, bindAddr string, tpd TransportDi
 		return fmt.Errorf("listen on dmsg port %d: %w", dmsgPort, err)
 	}
 
-	// /debug/* (pprof) answers only the survey whitelist, as on the other services.
-	// Increased timeouts for dmsg latency characteristics
-	// DMSG has higher latency than direct TCP due to multi-hop routing
+	// /debug/* answers only the survey whitelist. Timeouts are long because dmsg is slower
+	// than direct TCP.
 	dmsgSrv := &http.Server{
 		Handler:           dmsghttp.WithDebug(h, deployment.Prod.SurveyWhitelist, nil),
 		ReadTimeout:       30 * time.Second, // Allow for dmsg multi-hop latency
@@ -2041,11 +1953,8 @@ _nextskywireclilogrun() {
 }
 `
 
-// rewardServicePKs are the deployment services the stats handlers dial over
-// dmsg. Seeding them keeps StartDmsgEmbedded's discovery upgrade (so the
-// reward-over-dmsg listener still publishes its own entry and stays dialable by
-// any visor) while removing the per-request discovery lookup for services that
-// never publish an entry.
+// rewardServicePKs are the services the stats handlers dial. Seeding them avoids lookups
+// for entries never published, while this listener still publishes its own.
 func rewardServicePKs() []cipher.PubKey {
 	var out []cipher.PubKey
 	seen := map[cipher.PubKey]bool{}

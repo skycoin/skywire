@@ -1,8 +1,5 @@
-// Package dmsgdisc pkg/services/dmsgdisc/run_test.go covers Run's http-mode startup path by
-// pointing openStore at a tiny in-process fake that speaks just enough of the
-// redis wire protocol (RESP2) for go-redis's connection PING to succeed. This
-// lets Run get past openStore without a real redis and exercise the
-// API-build / mode-resolve / listener-launch path before ctx cancels it.
+// Package dmsgdisc covers Run's http-mode startup against an in-process fake redis, which
+// speaks just enough RESP2 for the go-redis PING.
 package dmsgdisc
 
 import (
@@ -19,9 +16,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// fakeRedis accepts connections and answers each RESP command: PING -> +PONG,
-// HELLO -> error (forces the client to RESP2), everything else -> +OK. That's
-// all go-redis needs to consider the connection healthy.
+// fakeRedis answers PING with +PONG, HELLO with an error to force RESP2, and everything else
+// with +OK.
 func fakeRedis(t *testing.T) (addr string) {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")

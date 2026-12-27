@@ -1,15 +1,7 @@
 // Package dmsgsrv pkg/services/dmsgsrv/dmsgsrv.go c3-vis-appsvc
 //
-// dmsg-server as a pkg/services.Service. Wraps the existing
-// pkg/dmsg/dmsgserver primitives (Config, ServerAPI) so the
-// multi-service supervisor (`skywire svc run`) can host a dmsg-server
-// alongside dmsg-discovery and the rest of the deployment services
-// in one process.
-//
-// The standalone `skywire dmsg server start` cobra command keeps
-// working — it parses flags + JSON config into a dmsgsrv.Config and
-// hands off to Run. The low-level dmsg-server primitives stay in
-// pkg/dmsg/dmsgserver; this package is purely the run-loop wrapper.
+// dmsg-server as a pkg/services.Service, a run-loop wrapper over pkg/dmsg/dmsgserver used by
+// `skywire svc run` and `skywire dmsg server start`.
 package dmsgsrv
 
 import (
@@ -57,24 +49,17 @@ func init() {
 	services.Register(Type, factory)
 }
 
-// Config wraps the existing dmsgserver.Config and adds the runtime
-// knobs that previously came from cobra flags rather than the JSON
-// file (auth passphrase, pprof, metrics). When loaded from a JSON
-// services-block, all fields parse from the same flat object.
+// Config is dmsgserver.Config plus the auth, pprof and metrics knobs. A services.json block
+// parses all of them from one flat object.
 type Config struct {
 	dmsgserver.Config
 
-	// ConfigPath, when non-empty, is the path to an existing
-	// dmsg-server JSON config file. Read at Run() time; values
-	// from the file overwrite the inline dmsgserver.Config.
-	// Lets services.json blocks reuse the same operator-shipped
-	// config the standalone `skywire dmsg server start <path>`
-	// already uses.
+	// ConfigPath, if set, is a dmsg-server JSON file read at Run. Its values overwrite the inline
+	// dmsgserver.Config.
 	ConfigPath string `json:"config_path,omitempty"`
 
-	// AuthPassphrase, when non-empty, is the shared secret a
-	// dmsg-server presents to the discovery for "official" server
-	// registration. Previously a CLI-only flag.
+	// AuthPassphrase is the shared secret presented to the discovery for "official" server
+	// registration.
 	AuthPassphrase string `json:"auth_passphrase,omitempty"`
 	// PProfMode / PProfAddr — pass-through to dmsgcmdutil.InitPProf.
 	PProfMode string `json:"pprof_mode,omitempty"`
@@ -84,22 +69,8 @@ type Config struct {
 	MetricsAddr string `json:"metrics_addr,omitempty"`
 }
 
-// dmsgEntryVersion returns the build version to advertise in the dmsg server's
-// discovery entry, or "" when the binary carries no meaningful version (dev
-// builds) so the entity keeps the "0.0.1" default.
-//
-// buildinfo.Get() rather than buildinfo.Version(): Get appends the commit, so
-// the entry carries the same "v1.3.94-0-659adf35d256" string /health reports
-// and every visor shows. Version() alone stops at the release tag, which made
-// all nine production servers advertise an identical "v1.3.94-0" and left no
-// way to tell from discovery which commit any of them was running — so after a
-// dmsg-server fix ships there is no way to see which servers picked it up.
-// EntryVersion is dmsgEntryVersion for the server a VISOR folds in on its own
-// key, which reached discovery advertising the bare "0.0.1" default because it
-// builds its config from dmsg.DefaultServerConfig() and never set one. Six of
-// nine production servers read "0.0.1" in `cli mdisc servers` on 2026-09-13,
-// so a deployment audit could not tell which of them had picked up a fix —
-// the exact failure the comment above describes, from the other direction.
+// EntryVersion is the discovery entry version for a visor's folded-in server, including the
+// commit. It is "" for dev builds, which keeps the "0.0.1" default.
 func EntryVersion() string { return dmsgEntryVersion() }
 
 func dmsgEntryVersion() string {
@@ -109,10 +80,8 @@ func dmsgEntryVersion() string {
 	return ""
 }
 
-// LoadFile reads a standalone dmsg-server JSON config file (the
-// existing `skywire dmsg server start /path/to/file.json` shape).
-// Returned for callers (the multi-service factory) that want to
-// merge file-based config with their inline block fields.
+// LoadFile reads a standalone dmsg-server JSON config, for callers that merge it with inline
+// block fields.
 func LoadFile(path string) (*dmsgserver.Config, error) {
 	data, err := os.ReadFile(path) //nolint:gosec
 	if err != nil {
@@ -135,9 +104,8 @@ func factory(raw json.RawMessage, log *logging.Logger) (services.Service, error)
 	return New(cfg, log), nil
 }
 
-// ParseBlock decodes a services.json block into a Config. Tolerant
-// of unknown fields (the supervisor's framing keys "type" and "name"
-// arrive in the same object).
+// ParseBlock decodes a services.json block into a Config, ignoring unknown fields such as
+// "type" and "name".
 func ParseBlock(raw []byte) (*Config, error) {
 	var c Config
 	if err := json.Unmarshal(raw, &c); err != nil {
@@ -146,9 +114,7 @@ func ParseBlock(raw []byte) (*Config, error) {
 	return &c, nil
 }
 
-// New builds a Service from an already-parsed Config. The cobra
-// command in cmd/dmsg/dmsg-server/commands/start uses this path
-// after mapping flags + --config file into a Config.
+// New builds a Service from a parsed Config, as the dmsg-server start command does.
 func New(cfg *Config, log *logging.Logger) services.Service {
 	return &service{cfg: cfg, log: log}
 }
@@ -158,16 +124,11 @@ type service struct {
 	log *logging.Logger
 }
 
-// Run is the long-lived run loop. Mirrors the previous
-// `skywire dmsg server start` cobra Run callback verbatim — same
-// HTTP API listener, same dmsg client + dmsghttp + pprof + optional
-// route setup-node — but takes its config from the struct rather
-// than package-level variables.
+// Run is the long-lived loop with the HTTP API, dmsg client, dmsghttp, pprof and optional
+// route setup-node.
 func (s *service) Run(ctx context.Context) error {
-	// Resolve the underlying dmsgserver.Config: file path wins
-	// over inline embedded config when ConfigPath is set, so the
-	// services.json block can either embed the full config inline
-	// or point at the existing operator-shipped JSON file.
+	// The file at ConfigPath wins over the inline config, so a block can embed it or point to an
+	// existing file.
 	if s.cfg.ConfigPath != "" {
 		fileConf, err := LoadFile(s.cfg.ConfigPath)
 		if err != nil {
@@ -214,10 +175,7 @@ func (s *service) Run(ctx context.Context) error {
 	srvConf := dmsg.ServerConfig{
 		MaxSessions:    cfg.MaxSessions,
 		UpdateInterval: cfg.UpdateInterval,
-		// Advertise the real build version in the server's discovery entry
-		// (disc.Entry.Version) instead of the vestigial "0.0.1" protocol
-		// constant, so `mdisc servers` / discovery consumers see it. Empty
-		// (unknown build) preserves "0.0.1".
+		// Advertise the real build version in the discovery entry. An unknown build keeps "0.0.1".
 		Version:               dmsgEntryVersion(),
 		AuthPassphrase:        s.cfg.AuthPassphrase,
 		Peers:                 peers,
@@ -292,10 +250,8 @@ func (s *service) Run(ctx context.Context) error {
 		)
 	}
 
-	// Primary deployment's v6 endpoint goes through SetAdvertisedAddrV6
-	// since the existing ListenAndServe contract carries only the v4
-	// pAddr. Empty primaryAdvertisedV6 keeps the pre-#1525 behavior
-	// (server registers AddressV6="" → discovery omits the field).
+	// ListenAndServe carries only the v4 address, so set v6 here. Empty leaves AddressV6 out of
+	// discovery.
 	primaryAdvertisedV6 := deployments[0].AdvertisedAddressV6
 	if primaryAdvertisedV6 == "" {
 		primaryAdvertisedV6 = cfg.PublicAddressV6
@@ -319,27 +275,15 @@ func (s *service) Run(ctx context.Context) error {
 		primaryAdvertised = cfg.PublicAddress
 	}
 
-	// dmsg-over-WebSocket on the MAIN port (unified, the default): unless a
-	// SEPARATE ws_address is explicitly configured (e.g. for CDN/wss fronting),
-	// serve WS on the same TCP port as raw-dmsg and advertise ws://<advertised>/dmsg.
-	// One ip:port carries both, so every server becomes reachable by a browser
-	// wasm-visor with no extra port and no discovery topology change. See
-	// docs/design/dmsg-server-protocol-unification.md.
+	// Unless ws_address is set, serve WebSocket on the main TCP port so browsers need no extra
+	// port. See docs/design/dmsg-server-protocol-unification.md.
 	mainWSURL := ""
 	var wssHost string      // <DNSLabel>.<suffix> this server's wss advert + built-in TLS use
 	var wssAliases []string // the deployment's earlier names for this server, still answered
 	if cfg.WSAddress == "" && primaryAdvertised != "" && !strings.HasPrefix(primaryAdvertised, ":") {
 		mainWSURL = "ws://" + primaryAdvertised + "/dmsg"
-		// wss_domain_suffix: advertise a TLS-fronted wss:// URL self-derived from
-		// this server's PK instead of the bare ws://IP, so an HTTPS-served browser
-		// wasm-visor can reach it without mixed content. The listener stays plain
-		// ws on the main port; a front proxy (Caddy) terminates TLS. We log the
-		// exact Caddy line so the operator just pastes it (no label to compute).
-		// Suffix precedence: an explicit per-server wss_domain_suffix wins; else
-		// fall back to the deployment-wide suffix from the embedded services-config
-		// (deployment.Prod.WSSDomainSuffix) — but ONLY for a known fleet server, so a
-		// third party running this binary never advertises the deployment's domain
-		// for a PK that has no DNS record.
+		// Advertise wss:// from this PK so HTTPS browsers can connect through a TLS front (Caddy).
+		// The deployment-wide suffix applies only to fleet servers, which have DNS records.
 		suffix := strings.TrimPrefix(cfg.WSSDomainSuffix, ".")
 		if suffix == "" && deployment.Prod.KnownDmsgServer(cfg.PubKey) {
 			suffix = strings.TrimPrefix(deployment.Prod.WSSDomainSuffix, ".")
@@ -358,16 +302,8 @@ func (s *service) Run(ctx context.Context) error {
 		}
 	}
 
-	// dmsg-over-WebTransport advert (DEFAULT-ON). WT is HTTP/3-over-QUIC, so it
-	// rides the SAME UDP socket as dmsg-over-QUIC (ALPN-demuxed in
-	// ServeUnifiedQUIC) — like WS on the main TCP port, it needs no extra port and
-	// no discovery topology change. Advertise https://<public host:port>/dmsg (the
-	// same host:port as the QUIC/TCP endpoint). An explicit public_address_wt
-	// overrides; disable_wt opts out; a bare ":port"/empty advertised address
-	// (unknown public endpoint) skips it. A browser prefers this over wss and drops
-	// the redundant TLS-over-Noise once the WT session is up.
-	// Only default-on the SHARED-socket WT when no explicit WTAddress is set — a
-	// server configured with its own separate WT UDP socket keeps that path below.
+	// WebTransport is on by default on the QUIC UDP socket. public_address_wt overrides,
+	// disable_wt opts out, and an explicit WTAddress uses its own socket below.
 	mainWTURL := ""
 	if !cfg.DisableWT && cfg.WTAddress == "" && primaryAdvertised != "" && !strings.HasPrefix(primaryAdvertised, ":") {
 		mainWTURL = "https://" + primaryAdvertised + "/dmsg"
@@ -386,12 +322,8 @@ func (s *service) Run(ctx context.Context) error {
 		}
 	}()
 
-	// Built-in wss (opt-in via ws_tls_address): self-terminate TLS for this
-	// server's own <DNSLabel>.<suffix> host via Let's Encrypt autocert, so a dmsg
-	// host needs NO external reverse proxy (Caddy). See ServeWSTLS — best-effort,
-	// a bind failure leaves the external-front path standing. Requires :443
-	// (autocert's TLS-ALPN-01 challenge runs on the serving port); a host with
-	// >1 dmsg server, or that already serves :443, uses Caddy.
+	// Opt-in built-in wss with Let's Encrypt, so no proxy is needed. It requires :443 and is best
+	// effort, so hosts with several servers or a busy :443 use Caddy.
 	if cfg.WSTLSAddress != "" {
 		if wssHost == "" {
 			log.Warn("dmsg-ws-tls: ws_tls_address set but no wss host derivable (need wss_domain_suffix or a known fleet PK) — skipping built-in TLS")
@@ -407,10 +339,8 @@ func (s *service) Run(ctx context.Context) error {
 		}
 	}
 
-	// dmsg-over-WebSocket on a SEPARATE port (opt-in, for CDN/wss fronting):
-	// mutually exclusive with the main-port WS above (the entry carries one
-	// AddressWS) — only runs when ws_address is explicitly set. Requires both
-	// ws_address (bind) and public_address_ws (advertised URL).
+	// Opt-in WebSocket on a separate port, replacing the main-port one. It needs both ws_address
+	// and public_address_ws.
 	if cfg.WSAddress != "" && cfg.PublicAddressWS != "" {
 		wsLis, werr := net.Listen("tcp", cfg.WSAddress)
 		if werr != nil {
@@ -418,12 +348,8 @@ func (s *service) Run(ctx context.Context) error {
 		} else {
 			log.WithField("ws_addr", cfg.WSAddress).WithField("ws_url", cfg.PublicAddressWS).Info("Serving dmsg over WebSocket...")
 			go func() {
-				// Additive/best-effort, like the WebTransport listener below: a
-				// separate-port WS serve failure must NOT tear down the server.
-				// cancel() here would cancel runCtx and stop the WHOLE dmsg-server
-				// on any WS-listener error, dropping every client's dmsg session.
-				// Just log and let this WS endpoint go dark; TCP/QUIC (and the
-				// main-port unified WS) keep serving.
+				// Only log a WS serve failure. cancel() here would stop the whole server and drop every
+				// client session.
 				if err := srv.ServeWS(wsLis, cfg.PublicAddressWS); err != nil {
 					log.WithError(err).Warn("dmsg-ws: WebSocket serving stopped; continuing without it (TCP/QUIC unaffected)")
 				}
@@ -434,12 +360,8 @@ func (s *service) Run(ctx context.Context) error {
 		log.Warn("dmsg-ws: ws_address set without public_address_ws; WebSocket disabled (no URL to advertise)")
 	}
 
-	// dmsg-over-WebTransport (optional, off by default): bind a UDP socket for
-	// the HTTP/3 listener and advertise its public URL + cert hash so a browser
-	// can reach this server by bare IP with NO CA-issued certificate (it pins
-	// the advertised SHA-256 via serverCertificateHashes). Best-effort and
-	// additive: a bind/cert failure leaves TCP/QUIC/WS serving normally.
-	// Requires both wt_address (bind) and public_address_wt (advertised URL).
+	// Optional WebTransport on its own UDP socket, where browsers pin the cert hash and need no
+	// CA. It is best effort and needs wt_address and public_address_wt.
 	if cfg.WTAddress != "" && cfg.PublicAddressWT != "" {
 		wtConn, werr := net.ListenPacket("udp", cfg.WTAddress)
 		if werr != nil {
@@ -450,12 +372,8 @@ func (s *service) Run(ctx context.Context) error {
 		} else {
 			log.WithField("wt_addr", cfg.WTAddress).WithField("wt_url", cfg.PublicAddressWT).Info("Serving dmsg over WebTransport...")
 			go func() {
-				// Additive/best-effort (per the block comment): a WebTransport
-				// serve failure must NOT tear down the server — the TCP/QUIC/WS
-				// listeners that carry the clients' sessions keep running. Calling
-				// cancel() here would cancel runCtx and stop the WHOLE dmsg-server
-				// on any WT-listener error, dropping every visor's dmsg session
-				// (visor healthchecks then fail). Just log and let WT go dark.
+				// Only log a WebTransport serve failure. cancel() here would stop the whole server and drop
+				// every visor's session.
 				if err := srv.ServeWebTransport(wtConn, cfg.PublicAddressWT, cert); err != nil {
 					log.WithError(err).Warn("dmsg-wt: WebTransport serving stopped; continuing without it (TCP/QUIC/WS unaffected)")
 				}
@@ -473,10 +391,8 @@ func (s *service) Run(ctx context.Context) error {
 	return nil
 }
 
-// serveDmsgSurfaces stands up the DMSG-side health/pprof endpoints on the
-// already-built transit dmsg client and conditionally hosts the integrated
-// route setup-node. The discovery clients are already dmsg-only (built in Run
-// before the server starts), so there is no discovery upgrade here.
+// serveDmsgSurfaces serves health and pprof over the transit dmsg client, and the route
+// setup-node if configured.
 func (s *service) serveDmsgSurfaces(
 	ctx context.Context,
 	cancel context.CancelFunc,
@@ -540,9 +456,8 @@ func (s *service) serveDmsgSurfaces(
 	_ = cancel
 }
 
-// serveRouteSetup hosts the integrated route setup-node on the
-// dmsg setup port. Each accepted stream gets its own RPC server
-// dispatched to the router.SetupRPCGateway.
+// serveRouteSetup hosts the route setup-node on the dmsg setup port, one RPC server per
+// stream.
 func (s *service) serveRouteSetup(ctx context.Context, dmsgC *dmsg.Client) {
 	snLog := logging.MustGetLogger("dmsg-server:setup-node")
 	snLog.Info("Starting integrated route setup-node")
@@ -583,9 +498,8 @@ func (c *setupConn) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// serveSetupConns serves each accepted conn on its own goroutine, at most
-// maxConcurrentSetups at once. A full set of slots stops the accepting, so
-// the listener's backlog absorbs a burst instead of parked goroutines.
+// serveSetupConns serves at most maxConcurrentSetups conns at once. When full it stops
+// accepting, so the backlog absorbs bursts.
 func serveSetupConns(ctx context.Context, lis net.Listener, dialer network.Dialer, firstRequestWithin time.Duration, snLog *logging.Logger) {
 	sem := make(chan struct{}, maxConcurrentSetups)
 	setupMetrics := setupmetrics.NewEmpty()
@@ -641,43 +555,22 @@ func serveSetupConns(ctx context.Context, lis net.Listener, dialer network.Diale
 	}
 }
 
-// newDmsgOnly returns a disc.APIClient that registers + resolves the discovery
-// STRICTLY over dmsg, with NO plain-HTTP fallback. dmsgC must be able to
-// resolve discPK over dmsg (a direct.Client synthetic entry delegating to the
-// transit servers). Mirrors dmsgfirst's primary leg without the fallback
-// wrapper, so there is no plain-HTTP egress at all.
+// newDmsgOnly returns a discovery client that uses only dmsg, with no plain-HTTP fallback.
+// dmsgC must be able to resolve discPK.
 func newDmsgOnly(dmsgC *dmsg.Client, discPK cipher.PubKey, log *logging.Logger) disc.APIClient {
 	dmsgURL := fmt.Sprintf("http://%s:%d", discPK.Hex(), dmsg.DefaultDmsgHTTPPort)
 	tr := dmsghttp.MakeHTTPTransport(context.Background(), dmsgC)
 	return disc.NewHTTP(dmsgURL, &http.Client{Transport: tr}, log)
 }
 
-// buildTransitDmsg stands up the server's outbound/transit dmsg client before
-// the server itself, so the very first (seq-0) registration can ride dmsg. The
-// direct client resolves the transit servers (self + per-deployment +
-// embedded) AND every discovery PK locally — the discovery PKs as synthetic
-// client entries delegating to all transit servers — so the client connects to
-// the seed servers directly (no discovery lookup) and can dial each discovery
-// through a peer relay. No discovery HTTP is contacted. Returns the dmsg
-// client, the direct disc client (reused by the DMSG health/pprof listener),
-// and a close func.
+// buildTransitDmsg builds the transit client before the server so the first registration goes
+// over dmsg. Servers and discovery PKs resolve locally. It also returns a close func.
 func (s *service) buildTransitDmsg(ctx context.Context, deployments []dmsgserver.Deployment, discPKs []cipher.PubKey) (*dmsg.Client, disc.APIClient, func()) {
 	cfg := &s.cfg.Config
 	log := s.log
 
-	// The transit client (MinSessions:0) connects to ALL servers in this list,
-	// INCLUDING itself. Point its OWN entry at the LOOPBACK listener, not the
-	// public address: dialing the public address is a NAT hairpin (a container
-	// dialing its own external IP:port back into itself), which fails on typical
-	// Docker/NAT hosts — so the server held no session for its own co-located
-	// transit client, and a remote dial to <serverPK>:80 relayed through THIS
-	// server (the discovery-resolved path svc-health uses) found no local client
-	// session and timed out (blank version column). Loopback is in-kernel — no
-	// NAT, no external port, no hairpin — so the self-session forms and the
-	// server can relay its own dmsg-side surfaces (/health, pprof, route-setup)
-	// to the co-located transit client. Reachability via the 8 peer servers is
-	// unchanged; this only ADDS the local path. Falls back to the public address
-	// if LocalAddress has no parseable port.
+	// Point the server's own entry at loopback, as dialing its public address hairpins and fails
+	// behind Docker or NAT. Fall back to it if LocalAddress has no port.
 	selfAddr := cfg.PublicAddress
 	if _, port, perr := net.SplitHostPort(cfg.LocalAddress); perr == nil && port != "" {
 		selfAddr = net.JoinHostPort("127.0.0.1", port)
@@ -707,39 +600,22 @@ func (s *service) buildTransitDmsg(ctx context.Context, deployments []dmsgserver
 			addServer(e)
 		}
 	}
-	// Seed the binary's embedded server set, but ONLY for a discovery this server
-	// actually serves. This used to add deployment.Prod's entire fleet
-	// unconditionally, which meant a private or e2e deployment — whose discovery
-	// is its own — opened sessions to the public production servers on every
-	// start. Those dials sit on the cold-start path, so on a slow host they
-	// competed with the registration this function exists to enable, and they
-	// sent traffic outside the deployment besides.
+	// Seed the embedded servers only for a discovery this server serves, or private and e2e
+	// deployments dial public production servers.
 	for _, pk := range discPKs {
 		for _, e := range deployment.EmbeddedServersForDiscoveryPK(pk) {
 			addServer(e)
 		}
 	}
 
-	// Resolve self (transit identity) + every discovery PK locally. Giving
-	// GetAllEntries the discovery PKs creates a synthetic client entry per
-	// discovery delegating to all transit servers, so DialStream(discPK)
-	// resolves without a discovery lookup and rides a peer relay.
+	// Give self and each discovery PK a synthetic entry, so DialStream(discPK) goes by peer relay
+	// without a discovery lookup.
 	keys := append(cipher.PubKeys{cfg.PubKey}, discPKs...)
 	dClient := direct.NewClient(direct.GetAllEntries(keys, servers), log)
 
 	conf := &dmsg.Config{MinSessions: 0}
-	// Start the transit client WITHOUT blocking on Ready(). A dmsg-server's
-	// INBOUND accept loop (bound after this returns) must come up regardless
-	// of whether the server's own OUTBOUND transit client has reached a peer
-	// yet. In a fleet-wide cold-start every server's transit client dials
-	// every other server — all down — so Ready() never fires; blocking here
-	// (the old direct.StartDmsg path) gated the listener and produced a
-	// CIRCULAR BOOTSTRAP TRAP where no server can be the first to listen, so
-	// the whole fleet stays down even though each binary is healthy. Serving
-	// in the background lets THIS server accept inbound sessions immediately;
-	// its own discovery registration completes the moment any peer (or an
-	// inbound visor providing a relay path) appears, which cascades the fleet
-	// back up. Mirrors direct.StartDmsg minus the <-Ready() wait.
+	// Do not wait for Ready(). On a fleet-wide cold start every server would block before
+	// listening, and none could come up.
 	dmsgC := dmsg.NewClient(cfg.PubKey, cfg.SecKey, dClient, conf)
 	dmsgC.SetLogger(log)
 	go dmsgC.Serve(ctx)

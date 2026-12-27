@@ -9,9 +9,8 @@ import (
 	"io"
 )
 
-// EachMetricRecord decodes a day leaf's parts, gzipped or raw JSON arrays of
-// TransportMetric, one record at a time. A day is ~16 MB of JSON, and
-// decoding it whole held that and the full slice at once for each day read.
+// EachMetricRecord decodes a day leaf's parts, gzipped or raw JSON, one record at a time. A
+// day is ~16 MB of JSON, too big to decode whole.
 func EachMetricRecord(parts [][]byte, fn func(*TransportMetric) error) error {
 	return eachRecord(parts, fn)
 }

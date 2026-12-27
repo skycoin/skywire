@@ -43,9 +43,8 @@ func shard(t *testing.T, shards map[string][]byte, pk cipher.PubKey) []allTransp
 	return out
 }
 
-// Each transport lands once, in its lower-keyed edge's shard; self-loops
-// are not transports; figures are rounded; input order does not change the
-// bytes; and a change touches only the shard it belongs to.
+// Each transport is in its lower-keyed edge's shard, self-loops are skipped, figures are
+// rounded, order does not matter and a change touches one shard.
 func TestRoutingShards(t *testing.T) {
 	k := sortedKeys(3) // k[0] < k[1] < k[2]
 	entries := []*transport.Entry{tp(k[0], k[1], 12.34), tp(k[0], k[2], 5), tp(k[1], k[2], 7), {Edges: [2]cipher.PubKey{k[2], k[2]}}}

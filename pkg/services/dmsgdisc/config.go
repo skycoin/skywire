@@ -1,10 +1,7 @@
 // Package dmsgdisc pkg/services/dmsgdisc/config.go c3-vis-appsvc
 //
-// JSON schema for dmsg-discovery as both a standalone-service config
-// file (cmd/dmsg/dmsg-discovery -c path) AND a service block in a
-// multi-service services.json (skywire svc run --config services.json).
-// Both consumers parse the same struct so there's a single source of
-// truth for the field set.
+// The dmsg-discovery JSON schema, shared by the standalone config file and the services.json
+// block.
 package dmsgdisc
 
 import (
@@ -17,22 +14,13 @@ import (
 	"github.com/skycoin/skywire/pkg/services"
 )
 
-// Config is the JSON configuration for dmsg-discovery. Mirrors the
-// cobra-flag set on cmd/dmsg/dmsg-discovery so a config file or a
-// services.json block can drive the same Run() with no flag-only
-// surprises.
-//
-// In services.json the block also carries `type: "dmsg-discovery"`
-// and an optional `name`; those fields are consumed by the
-// supervisor and are accepted-but-ignored by this struct (json
-// "type" / "name" tags omitted — DisallowUnknownFields is OFF for
-// the block path so the supervisor's framing fields pass through).
+// Config is the dmsg-discovery configuration, mirroring the cobra flags. The block's "type"
+// and "name" keys are accepted and ignored.
 type Config struct {
 	Path string `json:"-"`
 
-	// Common: Mode is "http" or "dual" here (dmsg-only is rejected
-	// because dmsg-servers register over plain HTTP); a zero
-	// EntryTimeout disables expiry (stale entries accumulate).
+	// Common Mode is "http" or "dual", since dmsg-servers register over plain HTTP. A zero
+	// EntryTimeout disables expiry, so stale entries accumulate.
 	services.Common
 
 	// AuthPassphrase, when non-empty, gates official-server
@@ -51,22 +39,12 @@ type Config struct {
 	// stale entries. Hex-encoded PKs.
 	Whitelist []string `json:"whitelist_keys,omitempty"`
 
-	// DmsgServers is the static dmsg-server transit set the
-	// discovery preloads at startup. Replaces the runtime read of
-	// deployment.Prod.DmsgServers — operators ship a config file
-	// generated from the keyring and edit it as servers rotate, no
-	// rebuild required. Empty list falls back to the embedded
-	// keyring at runtime as a last-resort safety net.
+	// DmsgServers is the static transit set preloaded at startup. If empty, the embedded keyring
+	// is used.
 	DmsgServers []*disc.Entry `json:"dmsg_servers,omitempty"`
 }
 
-// LoadFile reads, parses, and returns a Config from the given path.
-// Returns an error if the file is missing, malformed, or has fields
-// the JSON decoder doesn't recognize (strict decoding catches typos).
-//
-// Used by the standalone cobra command (`skywire dmsg disc -c path`).
-// The multi-service supervisor goes through ParseBlock instead since
-// it has the bytes already.
+// LoadFile reads a Config from path. Unknown fields are an error, which catches typos.
 func LoadFile(path string) (*Config, error) {
 	data, err := os.ReadFile(path) //nolint:gosec
 	if err != nil {
@@ -82,11 +60,8 @@ func LoadFile(path string) (*Config, error) {
 	return &c, nil
 }
 
-// ParseBlock decodes a services.json block (the inline JSON object
-// the supervisor passes through Block.Raw) into a Config. Unlike
-// LoadFile, this path tolerates unknown fields — the supervisor's
-// framing keys ("type", "name") arrive in the same object, and any
-// future inline-block extension shouldn't break older binaries.
+// ParseBlock decodes a services.json block into a Config. Unknown fields are allowed, since
+// the supervisor's "type" and "name" keys are in the same object.
 func ParseBlock(raw []byte) (*Config, error) {
 	var c Config
 	if err := json.Unmarshal(raw, &c); err != nil {

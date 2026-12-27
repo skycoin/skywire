@@ -7,9 +7,8 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-// TestChunkKeys verifies the MGET batching math: every key appears exactly once,
-// in order, no batch exceeds the size, and edge cases (empty, <size, ==size,
-// exact multiple, off-by-one, non-positive size) behave.
+// TestChunkKeys checks that every key appears once and in order, and that no batch exceeds
+// the size, including edge cases.
 func TestChunkKeys(t *testing.T) {
 	mk := func(n int) []string {
 		ks := make([]string, n)
@@ -41,9 +40,7 @@ func TestChunkKeys(t *testing.T) {
 			chunks := chunkKeys(keys, c.size)
 			assert.Len(t, chunks, c.wantChunks)
 
-			// Reassembling the chunks must reproduce the input exactly (order
-			// preserved, nothing dropped or duplicated) — that's what keeps the
-			// concatenated MGET result positionally aligned with the keys.
+			// The chunks must rejoin to the input exactly, or MGET results would not align with keys.
 			var flat []string
 			for _, ch := range chunks {
 				assert.LessOrEqual(t, len(ch), maxBatch(c.size), "no chunk exceeds size")

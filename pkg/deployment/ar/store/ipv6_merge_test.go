@@ -1,14 +1,5 @@
-// Package store — pkg/deployment/ar/store/ipv6_merge_test.go
-//
-// Verifies the per-family merge semantics added in #1525 Phase 1:
-// a dual-stack visor binds twice (once over IPv4 HTTP, once over
-// IPv6 HTTP). Each Bind carries exactly one of RemoteAddr /
-// RemoteAddrV6 (the family the AR server captured from the
-// connecting socket). After the second Bind, Resolve must return
-// BOTH addrs — naive overwrite would clobber the first family.
-//
-// Backward-compat: a v4-only visor (RemoteAddrV6 stays empty)
-// continues to behave exactly as today.
+// Package store tests the per-family merge (#1525). A dual-stack visor binds once per
+// family, and Resolve must then return both addresses.
 package store
 
 import (
@@ -58,9 +49,7 @@ func TestMemoryStore_BindMergesFamilyAddrs(t *testing.T) {
 }
 
 func TestMemoryStore_BindV4OnlyBackwardCompat(t *testing.T) {
-	// Pre-#1525 callers populate only RemoteAddr and expect Resolve
-	// to round-trip unchanged. The merge logic must not introduce
-	// any v6 ghost into a never-v6 record.
+	// Callers that set only RemoteAddr must round-trip unchanged, with no v6 value added.
 	ctx := context.Background()
 	s := newMemoryStore()
 	pk, _ := cipher.GenerateKeyPair()

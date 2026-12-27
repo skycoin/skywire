@@ -48,16 +48,8 @@ func decodeStats(t *testing.T, rec *httptest.ResponseRecorder) setupmetrics.Stat
 	return s
 }
 
-// TestStatsHandlerPublicAggregateGatedDetail is the contract: the health half
-// is public, the topology half is not.
-//
-// Anyone on the network depends on this shared route-setup layer, so "is it
-// working, how fast, failing for what reason" must be answerable without
-// privilege — a setup node silently failing 100% of requests for a month is
-// exactly what an ungated health surface exists to catch. But the RSN
-// participates in EVERY route setup, so its record of which visors set up
-// routes to which is unusually complete, and publishing that is
-// traffic-analysis material.
+// TestStatsHandlerPublicAggregateGatedDetail checks that health is public and topology is
+// not, since the RSN sees every route setup, which invites traffic analysis.
 func TestStatsHandlerPublicAggregateGatedDetail(t *testing.T) {
 	c, _, dst := collectorWithFailure(t)
 	allowed, _ := cipher.GenerateKeyPair()
@@ -75,9 +67,8 @@ func TestStatsHandlerPublicAggregateGatedDetail(t *testing.T) {
 	require.Empty(t, ps.TopDestinations, "destination keys must not be public")
 	require.Empty(t, ps.TopFailedDestinations, "destination keys must not be public")
 
-	// The public body must not carry the destination key ANYWHERE — including
-	// inside a FailureEvent.Error string, which is how the previous
-	// field-blanking approach leaked it.
+	// The public body must not carry the destination key anywhere, including inside a
+	// FailureEvent.Error string.
 	require.NotContains(t, pub.Body.String(), dst.Hex(),
 		"public body must not contain a destination public key in any form")
 
@@ -87,9 +78,8 @@ func TestStatsHandlerPublicAggregateGatedDetail(t *testing.T) {
 	require.NotEmpty(t, decodeStats(t, priv).RecentFailures)
 }
 
-// TestStatsHandlerEmptyWhitelistServesPublicOnly — an unconfigured whitelist
-// must not fail OPEN into the privileged view. Nobody is whitelisted, so
-// everybody gets the public aggregate and nobody gets topology.
+// TestStatsHandlerEmptyWhitelistServesPublicOnly checks that an empty whitelist fails closed,
+// so nobody gets topology.
 func TestStatsHandlerEmptyWhitelistServesPublicOnly(t *testing.T) {
 	c, _, dst := collectorWithFailure(t)
 	caller, _ := cipher.GenerateKeyPair()
@@ -100,9 +90,8 @@ func TestStatsHandlerEmptyWhitelistServesPublicOnly(t *testing.T) {
 	require.NotContains(t, rec.Body.String(), dst.Hex())
 }
 
-// TestStatsHandlerServesStructuredPKs asserts the fields the old handler
-// blanked are present for an authorized caller — and shows why blanking them
-// achieved nothing: the same key is in the unsanitized error string.
+// TestStatsHandlerServesStructuredPKs checks that an authorized caller gets the key fields,
+// which the unsanitized error string carries anyway.
 func TestStatsHandlerServesStructuredPKs(t *testing.T) {
 	c, src, dst := collectorWithFailure(t)
 	allowed, _ := cipher.GenerateKeyPair()
@@ -127,12 +116,8 @@ func TestStatsHandlerServesStructuredPKs(t *testing.T) {
 		"error string is expected to embed the destination key")
 }
 
-// The fix for the empty structured keys: a caller that is NOT on the survey
-// whitelist — which is every ordinary visor, the whitelist holds seven
-// deployment keys — used to get `"top_destinations": null` and
-// `"recent_failures": null`, so pk / src_pk / dst_pk were empty for everyone
-// who could actually have used them. It now gets its OWN rows, which tell it
-// nothing it did not already know, and still nobody else's.
+// TestStatsHandlerServesTheCallersOwnRows checks that a caller off the whitelist gets its own
+// rows with keys, and nobody else's.
 func TestStatsHandlerServesTheCallersOwnRows(t *testing.T) {
 	c := setupmetrics.NewCollector(setupmetrics.CollectorConfig{})
 	caller, _ := cipher.GenerateKeyPair()

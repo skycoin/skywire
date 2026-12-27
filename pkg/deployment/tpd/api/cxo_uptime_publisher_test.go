@@ -9,9 +9,8 @@ import (
 	"github.com/skycoin/skywire/pkg/deployment/tpd/store"
 )
 
-// renderBitmap is the reference inverse of timelineStringToBitmap — the exact
-// logic the reader (pkg/visor) applies. Kept local so this test verifies the
-// publisher's packing against an independent renderer.
+// renderBitmap is the reader's (pkg/visor) inverse of timelineStringToBitmap, kept local so
+// the test checks packing against an independent renderer.
 func renderBitmap(bm []byte) string {
 	out := make([]byte, 288)
 	for i := range out {

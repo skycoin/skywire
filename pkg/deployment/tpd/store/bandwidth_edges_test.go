@@ -13,10 +13,8 @@ import (
 	"github.com/skycoin/skywire/pkg/transport"
 )
 
-// TestParseBandwidthEdgePair covers the round-trip of the value written by
-// bandwidthEdgesKey at registration and read back in recoverBandwidthEdges —
-// the mechanism that keeps an expired transport's counterparty identifiable
-// even when only one edge ever published bandwidth.
+// TestParseBandwidthEdgePair covers reading back the bandwidthEdgesKey value, which keeps an
+// expired transport's counterparty known when only one edge published bandwidth.
 func TestParseBandwidthEdgePair(t *testing.T) {
 	pk0, _ := cipher.GenerateKeyPair()
 	pk1, _ := cipher.GenerateKeyPair()
@@ -55,9 +53,8 @@ func TestParseBandwidthEdgePair(t *testing.T) {
 	})
 }
 
-// A transport that expires keeps its type in the rebuilt entry: from the
-// bw:edges value, or, for a value written before the type was kept, from the
-// day's uptime hash.
+// TestExpiredTransportKeepsType checks that the rebuilt entry keeps its type from bw:edges,
+// or from the day's uptime hash when the value has no type.
 func TestExpiredTransportKeepsType(t *testing.T) {
 	s := newTestRedisStore(t)
 	ctx := context.Background()

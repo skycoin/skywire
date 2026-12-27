@@ -16,9 +16,7 @@ func lineOpts(n int) chartOpts {
 	return chartOpts{Width: 900, Height: 300, Labels: labels}
 }
 
-// A flat run must keep BOTH of its ends. Dropping only the interior would leave
-// the path sloping across the whole run instead of running flat then stepping,
-// which redraws the data while looking like a size optimization.
+// A flat run must keep both ends, or the path slopes across it and redraws the data.
 func TestCumulativePathKeepsBothEndsOfAFlatRun(t *testing.T) {
 	o := lineOpts(6)
 	edge := []float64{10, 10, 10, 10, 50, 50}
@@ -160,9 +158,8 @@ func itoa(i int) string {
 	return string(b)
 }
 
-// The current day's timeline is pre-allocated to a full 24 hours, so its
-// not-yet-elapsed slots are zeroes. Charting them shows the network going dark
-// at a midnight that has not arrived.
+// Today's not-yet-elapsed slots are zeroes and must be trimmed, or the network appears
+// to go dark.
 func TestLivenessTrimsTheNotYetElapsedTail(t *testing.T) {
 	full := strings.Repeat(".", livenessSlotsPerDay)
 	half := strings.Repeat(".", 100) + strings.Repeat(" ", livenessSlotsPerDay-100)

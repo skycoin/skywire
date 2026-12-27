@@ -8,9 +8,8 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// TestServeWSTLS_SkipsWithoutAHostOrAddress: the built-in TLS front is
-// meaningless without a host to get a certificate for, so it must decline
-// rather than bind a listener that can never complete a handshake.
+// TestServeWSTLS_SkipsWithoutAHostOrAddress checks that no listener is bound without a host,
+// since it could never complete a handshake.
 func TestServeWSTLS_SkipsWithoutAHostOrAddress(t *testing.T) {
 	log := logging.MustGetLogger("wstls_test")
 	for _, tc := range []struct{ name, addr, cache, host string }{
@@ -27,10 +26,8 @@ func TestServeWSTLS_SkipsWithoutAHostOrAddress(t *testing.T) {
 	}
 }
 
-// TestServeWSTLS_UnbindableAddressIsNotFatal: a host whose :443 already
-// belongs to a reverse proxy must keep running with that external front,
-// not lose its dmsg server. The nil return is what tells the caller there
-// is nothing to close.
+// TestServeWSTLS_UnbindableAddressIsNotFatal checks that a taken :443 keeps the server
+// running and returns nil, so there is nothing to close.
 func TestServeWSTLS_UnbindableAddressIsNotFatal(t *testing.T) {
 	occupied, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

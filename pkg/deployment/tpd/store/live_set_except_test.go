@@ -19,9 +19,8 @@ func ids(es []*transport.Entry) map[uuid.UUID]bool {
 	return m
 }
 
-// GetTransportsByEdgeExcept lists what GetTransportsByEdgeNoLatency lists
-// minus the keep set, from redis and from the live set alike, and reports
-// not found only when the edge has nothing.
+// TestGetTransportsByEdgeExcept checks it against GetTransportsByEdgeNoLatency minus keep, on
+// redis and the live set, with not found only for an empty edge.
 func TestGetTransportsByEdgeExcept(t *testing.T) {
 	s := newTestRedisStore(t)
 	ctx := t.Context()

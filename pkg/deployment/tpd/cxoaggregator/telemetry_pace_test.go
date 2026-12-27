@@ -48,9 +48,8 @@ func TestTelemetryPacerHoldsWithinWindow(t *testing.T) {
 	require.EqualValues(t, 5, out[0].latAvg)
 }
 
-// A report held at 23:59 is applied dated 23:59 when the first report of the
-// next day arrives, and that report is applied at once behind it, so the
-// old day keeps its last bytes and the new day starts sharp.
+// TestTelemetryPacerMidnight checks that a report held at 23:59 keeps that date when the next
+// day's first report arrives, and that the new report is applied at once behind it.
 func TestTelemetryPacerMidnight(t *testing.T) {
 	var p telemetryPacer
 	k := newTelKey(t)

@@ -1,13 +1,7 @@
 // Package store pkg/deployment/tpd/store/bw_daily_fields.go c3-net-discovery
 //
-// A bw:daily hash keeps per-reporter fields "<reporter>:<suffix>". The
-// reporter was its 66-character hex key, which put every field past redis's
-// hash-max-listpack-value of 64 bytes, so each hash was a hashtable at about
-// 830 bytes. It is now the key's 53-character DNS label (cipher.DNSLabel),
-// which keeps the hash a listpack at about half that. The scripts move a
-// reporter's hex counters to the label form when they next write the hash,
-// and the readers accept both forms, so a hash written before the change
-// reads the same.
+// Fields of bw:daily use the 53-char cipher.DNSLabel, as hex keys pass redis's 64-byte
+// listpack limit. Scripts convert old hex counters on write and readers accept both forms.
 package store
 
 import (
@@ -63,9 +57,8 @@ func reporterFieldSplit(field string) (cipher.PubKey, string, bool) {
 	return pk, field[i+1:], true
 }
 
-// luaReporterLabel defines label(hex) in a script: the reporter's
-// cipher.DNSLabel, from the hex the script is given, and fold(key, hex, lab),
-// which moves the reporter's hex sent and recv counters to the label fields.
+// luaReporterLabel defines label(hex), the reporter's cipher.DNSLabel, and fold(key, hex,
+// lab), which moves the hex sent and recv counters to the label fields.
 const luaReporterLabel = `
 local function label(hex)
   local a = 'abcdefghijklmnopqrstuvwxyz234567'

@@ -88,10 +88,8 @@ func init() {
 	RootCmd.AddCommand(
 		systemdServicesCmd,
 	)
-	// Flag defaults only: the working directory and its owner. Neither may
-	// be resolvable — a js/wasm instance under Go's stock wasm_exec.js has no
-	// cwd and no filesystem, a container may lack the passwd entry — and this
-	// init runs in every instance of the root binary, so it must not be fatal.
+	// Flag defaults only, and failure must not be fatal. This init runs in every instance of
+	// the root binary, including wasm and containers with no cwd or passwd entry.
 	currentDir, err := os.Getwd()
 	if err != nil {
 		currentDir = "."

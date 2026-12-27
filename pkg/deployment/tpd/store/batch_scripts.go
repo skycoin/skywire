@@ -1,10 +1,7 @@
 // Package store pkg/deployment/tpd/store/batch_scripts.go c3-net-discovery
 //
-// The batched forms of bandwidthScript and latencyScript. A batch of rows
-// from one reporter on one day shares that reporter's visor totals and the
-// day's network hash, so those writes are made once per batch with the
-// summed deltas, not once per row. The per-transport writes are the same as
-// the single-row scripts'.
+// Batched forms of bandwidthScript and latencyScript. The reporter's visor totals and the
+// day's network hash are written once per batch with summed deltas.
 package store
 
 import "github.com/go-redis/redis/v8"
@@ -13,13 +10,8 @@ import "github.com/go-redis/redis/v8"
 // call does not hold redis for long.
 const maxScriptRows = 256
 
-// bandwidthBatchScript applies many transports' counters from one reporter
-// on one day (see bandwidthScript for one row). It returns, per row, 1 when
-// the row moved its transport's daily hash.
-//
-// KEYS: visorAll, visorDaily, netDaily, netSince, then prev and daily per row
-// ARGV: reporter, now, prevTTL, histTTL, visorAllTTL, date, dailyTTL, then per row sent,
-// recv, type and arrival time in ms. A row older than the last one applied is left out.
+// bandwidthBatchScript is bandwidthScript over many rows, returning 1 per row that moved its
+// daily hash. It skips rows older than the last applied. KEYS and ARGV order must match Go.
 var bandwidthBatchScript = redis.NewScript(luaReporterLabel + `
 local function int(v) return string.format('%d', v) end
 local n = (#KEYS - 4) / 2
@@ -84,11 +76,8 @@ end
 return moved
 `)
 
-// latencyBatchScript records many transports' latest average latency on
-// one day (see latencyScript for one row).
-//
-// KEYS: netLatency, netDaily
-// ARGV: histTTL, then id, average and type per row
+// latencyBatchScript is latencyScript over many rows. KEYS are netLatency and netDaily, and
+// ARGV is histTTL, then id, average and type per row.
 var latencyBatchScript = redis.NewScript(`
 local n = (#ARGV - 1) / 3
 local count, sum = 0, 0

@@ -22,14 +22,11 @@ import (
 	"github.com/skycoin/skywire/pkg/routing"
 )
 
-// maxNumberOfRoutes is the default per-edge route count when the
-// request doesn't specify RouteOptions.NumRoutes (back-compat with
-// pre-NumRoutes clients).
+// maxNumberOfRoutes is the default routes per edge when RouteOptions.NumRoutes is unset,
+// as with older clients.
 const maxNumberOfRoutes = 3
 
-// routesCeiling bounds RouteOptions.NumRoutes so a client can't make
-// the finder collect an unbounded number of routes (BFS work scales
-// with the count). Sized comfortably above any realistic mux degree.
+// routesCeiling bounds RouteOptions.NumRoutes, since BFS work grows with the count.
 const routesCeiling = 20
 
 // Limits of one request, which anybody may send.
@@ -79,10 +76,8 @@ func New(s store.Store, logger logging.FieldLogger, enableMetrics bool, dmsgAddr
 	r.Use(httputil.NewLogMiddleware(logger))
 	r.Use(httputil.Recoverer)
 	r.Use(httputil.LimitBody(maxBodyBytes))
-	// gzip route-finder JSON responses on the wire (skips small bodies,
-	// honors Vary; net/http clients get transparent gzip).
-	// gzip only bodies over CompressMinBytes: single entries and health lines are
-	// smaller than the flate state that would compress them (httputil.CompressMin).
+	// Gzip only bodies over CompressMinBytes, since small ones are smaller than the flate
+	// state (httputil.CompressMin).
 	r.Use(httputil.CompressMin(httputil.CompressMinBytes, 5))
 	if enableMetrics {
 		r.Use(api.reqsInFlightCountMiddleware.Handle)
@@ -104,34 +99,18 @@ func (a *API) log(r *http.Request) logging.FieldLogger {
 	return httputil.GetLogger(r)
 }
 
-// ShareTransportsFrom builds the route graph from the live transport set of a
-// TPD in this process writing to the redis at url, when there is one (see
-// GraphCache.ShareFrom). Call before StartGraphCache.
+// ShareTransportsFrom builds the graph from an in-process TPD's live set on the redis at
+// url (GraphCache.ShareFrom). Call before StartGraphCache.
 func (a *API) ShareTransportsFrom(url string) { a.graphCache.ShareFrom(url) }
 
-// StartGraphCache builds one shared full-network graph, which route requests
-// then rebuild when they find it stale, so they no longer each build a
-// per-source graph by walking the store.
-// Bound to ctx (the server lifecycle); until the first build lands, requests fall
-// back to the per-source build. Call once at server start.
+// StartGraphCache keeps one shared full graph bound to ctx. Until the first build,
+// requests build per source. Call once at server start.
 func (a *API) StartGraphCache(ctx context.Context) {
 	go a.graphCache.Run(ctx)
 }
 
-// getPairedRoutes Obtains the available routes for a specific source and destination public key and
-// the available reverse routes from destination to source.
-// Optionally with custom min and max hop parameters.
-// URI: /routes
-// Method: POST
-// Body:
-//
-//	{
-//	  "edges": ["<src-pk>", "<dst-pk>"],
-//	  "opts": {
-//	    "min_hops": 0,
-//	    "max_hops": 0
-//	  }
-//	}
+// getPairedRoutes handles POST /routes, returning forward and reverse routes for "edges"
+// [src, dst] with optional "opts" min_hops and max_hops.
 func (a *API) getPairedRoutes(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
@@ -175,11 +154,8 @@ func (a *API) getPairedRoutes(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Prefer the shared, background-refreshed full graph — every source reuses the
-	// one cached graph, so a request no longer builds a per-source graph by walking
-	// the store (the redis storm that pegged the route-finder). Until the cache's
-	// first build lands (fullGraph == nil) we fall back to the per-source
-	// depth-limited build, so behavior degrades to the pre-cache path, never breaks.
+	// Use the shared cached graph to avoid walking the store per request. Before its first
+	// build, fall back to the per-source build.
 	fullGraph := a.graphCache.Get()
 
 	graphs := make(map[cipher.PubKey]*routeFinder.Graph)
@@ -213,11 +189,7 @@ func (a *API) getPairedRoutes(w http.ResponseWriter, r *http.Request) {
 		dstPK := edge[1]
 		graph := graphs[srcPK]
 
-		// Latency-weighted by default: the graph is already built from
-		// GetTransportsByEdge, which overlays each edge's measured latency, so
-		// returning lowest-total-latency routes (with a per-hop penalty for
-		// unmeasured edges) costs nothing extra and replaces the old
-		// shortest-hop-but-arbitrary ordering.
+		// Weight by latency by default, since the graph already carries measured edge latency.
 		forwardRoutes, err := graph.GetRouteWeighted(ctx, srcPK, dstPK, minHops, maxHops, numRoutes, true)
 		if err != nil {
 			a.stats.miss()

@@ -42,9 +42,8 @@ func TestMustReadConfig(t *testing.T) {
 	assert.Equal(t, uint16(7070), got.Port)
 }
 
-// TestMustReadConfigMissingFile verifies a missing file flows through the
-// Fatalf guards (neutralized) and yields a zero-valued Config rather than
-// terminating the process.
+// TestMustReadConfigMissingFile checks that a missing file, with Fatalf neutralized, yields a
+// zero Config instead of exiting.
 func TestMustReadConfigMissingFile(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "does-not-exist.json")
 	got := MustReadConfig(missing, nonExitingLogger())

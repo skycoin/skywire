@@ -1,13 +1,5 @@
-// Package api — cxo_preview_e2e_test.go runs the whole read path in-process
-// over the CXO node's native TCP transport: this package's bindings publisher
-// on one side, the Preview-backed resolver on the other. It pins the three
-// claims the design rests on — the lookup finds the record, it costs a small
-// FIXED number of object fetches no matter how many peers the feed holds, and
-// the reader ends up subscribed to nothing.
-//
-// It lives here rather than under arpreview because it needs this package's
-// unexported publisher constructor; arpreview imports nothing from here, so
-// there is no cycle.
+// Package api tests the CXO publisher and Preview resolver end to end over native TCP.
+// It lives here, not in arpreview, to use the unexported publisher constructor.
 package api
 
 import (
@@ -30,11 +22,8 @@ import (
 	types "github.com/skycoin/skywire/pkg/transport/types"
 )
 
-// maxLookupObjects is the ceiling the walk must stay under. The walk itself is
-// the schema registry, the root TreeNode, the Refs nodes on the path to the
-// bucket, and the bucket entry. If the reader were scanning the bucket level
-// instead of indexing into it this would be in the hundreds, and if it were
-// subscribing it would be the whole feed.
+// maxLookupObjects caps the objects one lookup fetches. Scanning the bucket level would
+// take hundreds, and subscribing would take the whole feed.
 const maxLookupObjects = 12
 
 func TestPreviewLookupIsFixedCostAndHoldsNothing(t *testing.T) {
@@ -83,9 +72,8 @@ func TestPreviewLookupIsFixedCostAndHoldsNothing(t *testing.T) {
 
 	res := arpreview.NewWithReader(reader, arPK, log)
 
-	// Wait for the publisher's first Root to carry the seeded peers. Every
-	// attempt is a real preview, so this also proves a lookup against a feed
-	// that is not yet complete fails cheaply rather than hanging.
+	// Wait for the first Root with the seeded peers. This also shows that a lookup against
+	// an incomplete feed fails cheaply without hanging.
 	target := peers[nPeers/2]
 	var stats cxopreview.Stats
 	deadline := time.Now().Add(60 * time.Second)
@@ -137,12 +125,8 @@ func TestPreviewLookupIsFixedCostAndHoldsNothing(t *testing.T) {
 		"the preview callback returned false, so the feed must not be subscribed")
 }
 
-// TestPreviewFallsBackOnASparseTree covers the compatibility path: a publisher
-// that does NOT keep its levels dense — an older build, or one that dropped
-// empty buckets — breaks index addressing, because the child at the computed
-// position is then some other bucket. The reader must notice (the name check)
-// and fall back to a binary search over the sorted level rather than returning
-// a wrong record or a false miss.
+// TestPreviewFallsBackOnASparseTree checks that a publisher with non-dense levels makes
+// the reader binary search, not return a wrong record or a false miss.
 func TestPreviewFallsBackOnASparseTree(t *testing.T) {
 	ctx := context.Background()
 	log := logging.MustGetLogger("ar-preview-sparse")

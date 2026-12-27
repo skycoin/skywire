@@ -1,68 +1,7 @@
 // Package api pkg/deployment/sd/api/cxo_publisher.go c3-net-discovery
 //
-// CXO publisher for service-discovery's services tree.
-//
-// Subscribers (the hypervisor's network visualizer + tab-specific
-// consumers) read the live set of registered services from a single
-// TreeStore feed instead of polling /api/services?type=... over HTTP.
-//
-// # Wire shape: ONE batched leaf per service type
-//
-// Each service type gets exactly one leaf carrying that type's whole
-// live service set:
-//
-//	services/<type>/all        // FrameGzip(v1, JSON []servicedisc.Service)
-//
-// Older builds published one leaf PER service at
-// services/<type>/<pk>/entry (+ an optional /tombstone) — O(#services),
-// one tiny object per registered service. A large deployment's Root then
-// could not finish filling over a subscriber's short-lived delivering
-// dmsg conn. Sharding by type collapses the object count to O(#types)
-// (~10). The batch leaf lives UNDER the type dir (…/all, not a bare
-// services/<type>) so every existing consumer prefix — services/,
-// services/visor/, services/<type>/ — still walks straight onto it; a
-// service PK is 66 hex chars and never collides with the "all" segment.
-//
-// Encoding is JSON+gzip, not fixed-layout binary: servicedisc.Service
-// carries several optional, variable-length nested structs (Geo, VPNInfo,
-// CoinInfo, LocalIPs), so it is the "awkward for binary" case — unlike
-// telemetrywire's fixed rows. Services are sorted by PK so an unchanged
-// set re-encodes to identical bytes (a CXO content-addressed wire no-op),
-// then version-framed + gzipped (cxoutils.FrameGzip). The version byte
-// gates the format: a bumped version is rejected cleanly by an old reader
-// rather than misparsed.
-//
-// # Interop / deploy order
-//
-// Deploy is SERVICE-FIRST. A not-yet-upgraded reader walking a type
-// prefix looks for the OLD .../<pk>/entry leaves, finds only the batched
-// …/all leaf, reports an empty snapshot for that type, and falls back to
-// HTTP — safe degradation. Upgraded readers prefer the batched leaf and
-// still parse OLD per-service leaves, so either publisher shape resolves.
-//
-// A deregistration / expiry is the ABSENCE of a service from its type's
-// batched leaf — there is no tombstone leaf class anymore (the old
-// per-service tombstones were write-only across the codebase).
-//
-// # Heartbeat short-circuit
-//
-// SD's register/heartbeat rate is high. The worker holds the live
-// per-type service set and, on a re-register, compares the new marshaled
-// Service against the stored one; when the materially-visible content is
-// unchanged it skips the re-encode entirely, so a steady heartbeat stream
-// does not churn the tree.
-//
-// HTTP-path decoupling: PutEntry / DelEntry are non-blocking. The
-// HTTP register / deregister handlers call them inline, but the
-// underlying treestore.Publisher mutex is contended by subscriber
-// I/O — under load (many concurrent subscribers) a synchronous Put
-// can block the HTTP goroutine long enough to pile up thousands of
-// pending registrations and stall the entire visor refresh loop.
-// Instead we route every publish through a single buffered-channel
-// worker and drop on overflow. The per-type service state map is owned
-// by that single worker goroutine, so its mutations need no lock. CXO
-// data quality (last-write-wins, up to publishQueueDepth events in
-// flight) degrades gracefully; the HTTP path stays fast.
+// CXO publisher of the services tree: one gzipped, PK-sorted JSON leaf per service type,
+// services/<type>/all. Absence means deregistered. Puts never block HTTP and may be dropped.
 package api
 
 import (
@@ -85,21 +24,16 @@ import (
 	"github.com/skycoin/skywire/pkg/skyenv"
 )
 
-// servicesBatchVersion is the wire-format version byte of the batched
-// per-type leaf body (FrameGzip). Bump on any breaking change to the
-// leaf encoding; readers reject other values and fall back.
+// servicesBatchVersion is the wire version byte of the batched per-type leaf. Bump it on any
+// breaking encoding change, as readers reject other values and fall back.
 const servicesBatchVersion = 1
 
-// publishQueueDepth bounds in-flight publish operations. Sized for
-// SD's expected register rate (a few hundred entries refreshing
-// every 90s = a few hundred ops / 90s) with headroom for a restart
-// thundering herd. Overflow is dropped; HTTP path never blocks.
+// publishQueueDepth bounds in-flight publishes, with headroom for a restart herd. Overflow is
+// dropped and the HTTP path never blocks.
 const publishQueueDepth = 4096
 
-// ServicesCXOPublisher mirrors SD's services state into a CXO
-// TreeStore feed. Started automatically at SD startup whenever
-// DMSG is enabled; the API calls into it via
-// SetServicesCXOPublisher.
+// ServicesCXOPublisher mirrors SD's services into a CXO TreeStore feed. It starts with SD
+// whenever DMSG is enabled, and the API calls it via SetServicesCXOPublisher.
 type ServicesCXOPublisher struct {
 	pub *treestore.Publisher
 	log *logging.Logger
@@ -110,10 +44,8 @@ type ServicesCXOPublisher struct {
 
 	dropped atomic.Uint64 // atomic; incremented on queue overflow
 
-	// state is the live per-type service set: service type -> service PK ->
-	// that service's full JSON servicedisc.Service. Owned exclusively by
-	// the single worker goroutine (run), so it needs no lock; the encode of
-	// a type's batched leaf reads only from here.
+	// state maps service type to PK to the service's JSON. Only the worker goroutine (run) owns
+	// it, so it needs no lock.
 	state map[string]map[cipher.PubKey][]byte
 	// putAt is when each entry was last registered. Worker-only, like state.
 	putAt map[string]map[cipher.PubKey]time.Time
@@ -126,12 +58,8 @@ type ServicesCXOPublisher struct {
 // visor whose fill outlasts several publishes can still fetch the objects it needs.
 const servicesKeepRoots = 60
 
-// StartServicesCXOPublisher constructs a publisher backed by the
-// given DMSG client and SD secret key. The publisher's allowlist is
-// open — the underlying SD HTTP routes are public reads, so the CXO
-// mirror inherits that. Returns nil + error if the publisher can't be
-// created (no dmsg client, listener bind failure, etc.); callers log
-// and continue without it (the HTTP path remains the source of truth).
+// StartServicesCXOPublisher builds a publisher with an open allowlist, as the HTTP reads are
+// public. On error, callers log and continue on HTTP, which remains the source of truth.
 func StartServicesCXOPublisher(_ context.Context, dmsgC *dmsg.Client, sk cipher.SecKey, logger logging.FieldLogger) (*ServicesCXOPublisher, error) {
 	log := logging.MustGetLogger("sd-cxo-services-pub")
 
@@ -164,12 +92,8 @@ func StartServicesCXOPublisher(_ context.Context, dmsgC *dmsg.Client, sk cipher.
 	return p, nil
 }
 
-// run drains the publish queue serially. Single worker preserves
-// happens-before order between Puts and Deletes for the same path
-// (registers / heartbeats / tombstones for one service never race
-// each other). When the underlying treestore mutex is contended by
-// subscriber I/O, the worker slows down and callers see drops at
-// submit time — but the HTTP goroutine never blocks on the mutex.
+// run drains the publish queue with a single worker, which keeps Puts and Deletes of one
+// path in order. A slow treestore causes drops but never blocks HTTP.
 func (p *ServicesCXOPublisher) run() {
 	defer p.wg.Done()
 	for {
@@ -182,17 +106,13 @@ func (p *ServicesCXOPublisher) run() {
 	}
 }
 
-// submit enqueues a publish operation. Non-blocking: drops on
-// overflow and bumps the counter so the operator can spot a
-// sustained backlog via LastError + structured logs.
+// submit queues a publish operation without blocking. On overflow it drops and counts it.
 func (p *ServicesCXOPublisher) submit(fn func()) {
 	select {
 	case p.events <- fn:
 	default:
 		dropped := p.dropped.Add(1)
-		// Log on the first drop and every power-of-two thereafter
-		// (1, 2, 4, 8 …) so a runaway backlog is visible but a
-		// transient bump doesn't spam the log.
+		// Log the first drop and each power of two, so a backlog is visible without spam.
 		if dropped&(dropped-1) == 0 {
 			p.log.WithField("dropped_total", dropped).
 				Warn("CXO publish queue full; dropping mirror event")
@@ -200,15 +120,12 @@ func (p *ServicesCXOPublisher) submit(fn func()) {
 	}
 }
 
-// FeedPK returns the publisher's feed PK (SD's own PK, since the
-// publisher was constructed with SD's secret key). Subscribers
-// connect to this PK on skyenv.DmsgSDServicesCXOPort.
+// FeedPK returns the feed PK, which is SD's own. Subscribers connect to it on
+// skyenv.DmsgSDServicesCXOPort.
 func (p *ServicesCXOPublisher) FeedPK() cipher.PubKey { return p.pub.Feed() }
 
-// Dropped returns the cumulative count of publish operations that
-// were dropped because the queue was full at submit time. Exposed
-// for /health-style introspection and as a tripwire for
-// "subscribers are slow enough that the mirror is degrading".
+// Dropped returns how many publishes were dropped on a full queue. A rising count means slow
+// subscribers are degrading the mirror.
 func (p *ServicesCXOPublisher) Dropped() uint64 {
 	if p == nil {
 		return 0
@@ -216,11 +133,8 @@ func (p *ServicesCXOPublisher) Dropped() uint64 {
 	return p.dropped.Load()
 }
 
-// Close stops the worker goroutine and the underlying publisher.
-// Pending events at the moment of Close are discarded (the
-// underlying CXO state is best-effort — a fresh SD startup will
-// re-emit the live entries on the next register / heartbeat).
-// Safe to call multiple times.
+// Close stops the worker and publisher, discarding pending events. It is safe to call more
+// than once.
 func (p *ServicesCXOPublisher) Close() error {
 	if p == nil || p.pub == nil {
 		return nil
@@ -235,12 +149,8 @@ func (p *ServicesCXOPublisher) Close() error {
 	return p.pub.Close()
 }
 
-// PutEntry mirrors a service register/update. Updates the worker's
-// per-type service state and re-encodes that type's batched leaf — but
-// only when the service's materially-visible content changed (heartbeat
-// short-circuit), so a steady re-register stream does not churn the tree.
-// Best-effort and non-blocking: queued for the publish worker; dropped on
-// queue overflow.
+// PutEntry mirrors a register or update, re-encoding the type's leaf only if the content
+// changed. It does not block and drops on a full queue.
 func (p *ServicesCXOPublisher) PutEntry(svc *servicedisc.Service) {
 	if p == nil || p.pub == nil || svc == nil {
 		return
@@ -248,11 +158,8 @@ func (p *ServicesCXOPublisher) PutEntry(svc *servicedisc.Service) {
 	if svc.Type == "" {
 		return
 	}
-	// Marshal under the caller's goroutine so the worker doesn't
-	// serialize JSON encoding behind the publisher mutex. The
-	// caller's CPU pays for this either way; doing it pre-queue
-	// also means a bad entry is rejected synchronously instead of
-	// silently after a queue hop.
+	// Marshal in the caller, so the worker does not encode behind the publisher mutex and a bad
+	// entry is rejected synchronously.
 	body, err := json.Marshal(svc.Public())
 	if err != nil {
 		p.log.WithError(err).Debug("Failed to marshal service entry leaf")
@@ -266,9 +173,7 @@ func (p *ServicesCXOPublisher) PutEntry(svc *servicedisc.Service) {
 			p.putAt[svcType] = make(map[cipher.PubKey]time.Time)
 		}
 		p.putAt[svcType][pk] = now
-		// Heartbeat short-circuit: a re-register whose marshaled Service
-		// is byte-identical to what we already hold changes nothing a
-		// subscriber sees, so skip the re-encode entirely.
+		// A byte-identical re-register changes nothing for subscribers, so skip the re-encode.
 		if cur := p.state[svcType]; cur != nil && bytes.Equal(cur[pk], body) {
 			return
 		}
@@ -308,10 +213,8 @@ func (p *ServicesCXOPublisher) ReplaceType(svcType string, services []servicedis
 	})
 }
 
-// DelEntry mirrors a service deregister or expiry. Removes the service
-// from its type's set and re-encodes that type's batched leaf; the
-// service's absence from the leaf IS the deletion signal (no tombstone
-// leaf — see the package docstring). Best-effort and non-blocking.
+// DelEntry mirrors a deregister or expiry. The service's absence from the type's leaf is the
+// deletion signal. It does not block.
 func (p *ServicesCXOPublisher) DelEntry(svcType string, pk cipher.PubKey) {
 	if p == nil || p.pub == nil || svcType == "" {
 		return
@@ -342,10 +245,8 @@ func (p *ServicesCXOPublisher) stateDel(svcType string, pk cipher.PubKey) {
 	}
 }
 
-// flushType re-encodes and Puts the batched leaf for a type, or Deletes
-// it (and drops the type from state) when the type has no services left.
-// CXO is content-addressed, so a re-Put of an unchanged leaf is a wire
-// no-op. Worker-only.
+// flushType re-encodes and Puts a type's leaf, or deletes it and the type when no services
+// are left. Only the worker may call it.
 func (p *ServicesCXOPublisher) flushType(svcType string) {
 	svcs := p.state[svcType]
 	path := batchLeafPath(svcType)
@@ -363,11 +264,8 @@ func (p *ServicesCXOPublisher) flushType(svcType string) {
 	}
 }
 
-// encodeServicesBatch serializes a type's service set into one batched
-// leaf body: a JSON array of the services, sorted by PK so an unchanged
-// set re-encodes to identical bytes (a CXO wire no-op), then version-
-// framed + gzipped. The array is assembled by concatenating the already-
-// marshaled per-service bodies, so each service is encoded exactly once.
+// encodeServicesBatch builds a type's leaf as a framed, gzipped JSON array sorted by PK, so
+// an unchanged set gives identical bytes.
 func encodeServicesBatch(svcs map[cipher.PubKey][]byte) []byte {
 	pks := make([]cipher.PubKey, 0, len(svcs))
 	for pk := range svcs {

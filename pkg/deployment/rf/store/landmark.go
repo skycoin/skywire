@@ -1,25 +1,7 @@
 // Package store pkg/deployment/rf/store/landmark.go c3-net-routing
 //
-// Landmark (transit-node) routing for the route-finder. The base route-finder
-// answers each (src,dst) with a bounded but EXHAUSTIVE BFS over the whole dense
-// transport graph; on the live network a single far/hard pair has been measured
-// at ~8.4s of CPU and pegs the RF host. #4380 (cached graph) and #4385
-// (per-graph result memo) removed the per-request graph BUILD and the REPEAT
-// BFS, but the first search of any pair is still exhaustive.
-//
-// This exploits the mesh's structure: a handful of very-high-degree hubs
-// (magnetosphere/prod02/the production exit carry ~1200-1300 transports each vs
-// ~70-120 for a normal node) that most routes already transit, plus
-// deterministic tpids and durable topology (see rf-landmark-routing-rfc.md).
-// We precompute routes between every node and those hubs ONCE per graph, then
-// answer a far (src,dst) by COMPOSING src->hub + hub->dst — ~H*K*K cheap
-// concatenations instead of a graph-wide search.
-//
-// It is a strict addition: a pair the (budget-bounded) direct BFS resolves
-// cheaply keeps its optimal exhaustive answer; only the pairs that blow past the
-// budget — the multi-second cases that peg the RF — fall to composition, and a
-// composition miss still falls through to the full BFS. Coexists with #4380 and
-// #4385 (the memo caches composed results exactly as it caches BFS results).
+// Landmark routing composes src->hub->dst over high-degree hubs, precomputed once per graph,
+// for far pairs whose BFS exceeds a budget. A composition miss falls through to full BFS.
 package store
 
 import (
@@ -43,18 +25,11 @@ const (
 	defaultLandmarkK = 5
 	// defaultLandmarkMaxLen bounds each precomputed sub-route's hop length.
 	defaultLandmarkMaxLen = 6
-	// landmarkBFSBudget bounds the direct BFS attempted BEFORE composing. A pair
-	// the BFS resolves within this many queued frontier nodes keeps its optimal
-	// exhaustive answer; a pair that exceeds it (the pathological multi-second
-	// searches) falls to composition instead of pegging a core.
+	// landmarkBFSBudget bounds the queued frontier nodes of the direct BFS tried before
+	// composing. A pair that exceeds it falls to composition.
 	landmarkBFSBudget = 40000
-	// landmarkDirectDepth caps the direct BFS's hop depth on the first pass.
-	// Pairs with enough routes within this many hops keep their optimal
-	// exhaustive answer cheaply; a farther pair exhausts this shallow depth
-	// FAST (bounded frontier) and falls to composition — that fast-fail is what
-	// turns a multi-second exhaustive search into ~microseconds. Most real
-	// routes are ≤3 hops (with hubs, leaf→hub→leaf is 2), so this serves the
-	// common case directly and composes only the genuinely-far tail.
+	// landmarkDirectDepth caps the hops of the first direct BFS so far pairs fail fast to
+	// composition. Most real routes are at most 3 hops.
 	landmarkDirectDepth = 3
 )
 
@@ -67,12 +42,8 @@ func SetLandmarkRouting(on bool) { landmarkRoutingOff.Store(!on) }
 
 func landmarkRouting() bool { return !landmarkRoutingOff.Load() }
 
-// landmarkTables holds, for one immutable Graph, the precomputed routes between
-// every node and the selected hubs. Routes are full routing.Route values (not
-// just tpid sequences) so composition and latency-ranking reuse the existing
-// buildRoute/routeLatency machinery unchanged; a follow-up can compact these to
-// tpid-only if the footprint matters more (73 MB live on prod01, 2026-10-27).
-// Only hub->node routes are kept; a node->hub route is one reversed on use.
+// landmarkTables holds the precomputed hub routes of one immutable Graph, as full Routes.
+// Only hub->node routes are kept, and a node->hub route is one reversed on use.
 type landmarkTables struct {
 	hubs    []cipher.PubKey
 	fromHub map[cipher.PubKey]map[cipher.PubKey][]routing.Route // hub  -> node -> routes
@@ -83,10 +54,8 @@ type landmarkTables struct {
 // stable hub-selection tiebreaks so the same graph always picks the same hubs.
 func cipherLess(a, b cipher.PubKey) bool { return bytes.Compare(a[:], b[:]) < 0 }
 
-// selectHubs returns the n highest-degree nodes (degree = number of distinct
-// neighbors = len(vertex.connections)), deterministic on ties. The mega-hubs
-// and any future high-degree node are captured automatically; the set re-derives
-// each time the graph is (re)built, so it self-heals as topology changes.
+// selectHubs returns the n nodes with the most distinct neighbors, deterministic on ties.
+// The set is derived again on each graph build.
 func selectHubs(g *Graph, n int) []cipher.PubKey {
 	type deg struct {
 		pk  cipher.PubKey
@@ -112,13 +81,8 @@ func selectHubs(g *Graph, n int) []cipher.PubKey {
 	return out
 }
 
-// routesFromHub does ONE BFS from hub and records up to K shortest routes to
-// EVERY reachable node (the frontier reaches nodes shortest-first, exactly as
-// StreamRoutesWithCap emits). Reuses the parent-index bfsItem frontier from
-// #4378. dmsg transports are excluded entirely: dmsg is only valid as a route's
-// final hop, but a landmark sub-route's endpoint becomes an interior junction
-// after composition — so a dmsg hop there would sit mid-route. Direct
-// dmsg-terminated routes are still served by the full-BFS fallback.
+// routesFromHub records up to K shortest routes from hub to every node in one BFS. It skips
+// dmsg, valid only as a final hop, since composition would put it mid-route.
 func (g *Graph) routesFromHub(hub cipher.PubKey, k, maxLen, queueCap int) map[cipher.PubKey][]routing.Route {
 	out := make(map[cipher.PubKey][]routing.Route)
 	hubV, ok := g.graph[hub]
@@ -169,10 +133,8 @@ func (g *Graph) routesFromHub(hub cipher.PubKey, k, maxLen, queueCap int) map[ci
 	return out
 }
 
-// reverseRoute flips a route's direction. Transports are bidirectional and their
-// tpid is edge-symmetric (MakeTransportID sorts the edges), so the reverse of a
-// valid hub->node route is a valid node->hub route with the same tpids and
-// per-edge latencies.
+// reverseRoute flips a route's direction. Transports are bidirectional and the tpid is
+// edge-symmetric, so the reverse keeps the same tpids and latencies.
 func reverseRoute(r routing.Route) routing.Route {
 	n := len(r.Hops)
 	out := routing.Route{Hops: make([]routing.Hop, n)}
@@ -210,12 +172,8 @@ func (lt *landmarkTables) toHub(node, hub cipher.PubKey) []routing.Route {
 	return out
 }
 
-// landmarkMaxAge is how long a graph reuses the landmark tables of the graph
-// before it. Graphs are swapped every 15s but the mesh's hubs and its routes
-// to them change slowly, and a build costs ~1.3 CPU-s on prod01 (~9% of a
-// core when redone every 15s). A reused route whose transport has since gone
-// is dropped at compose time (routeIsLive), and hop latencies are read from
-// the current graph.
+// landmarkMaxAge is how long a new graph reuses the previous landmark tables, as a build
+// costs much CPU. Dead routes are dropped at compose time (routeIsLive).
 const landmarkMaxAge = 2 * time.Minute
 
 // ensureLandmarks sets the tables once per Graph: the inherited ones while
@@ -232,9 +190,8 @@ func (g *Graph) ensureLandmarks() *landmarkTables {
 	return g.landmarks
 }
 
-// joinReversed joins the reverse of l (hub->src) with r (hub->dst) into one
-// src->dst route without building the reversed l, rejecting a join that
-// revisits a node (a loop across the seam).
+// joinReversed joins the reverse of l (hub->src) with r (hub->dst) without building the
+// reversed l, and rejects a join that revisits a node.
 func joinReversed(l, r routing.Route) (routing.Route, bool) {
 	n := len(l.Hops)
 	if n == 0 || len(r.Hops) == 0 {
@@ -283,11 +240,8 @@ func routeTpidKey(r routing.Route) string {
 	return b.String()
 }
 
-// composeLandmark answers src->dst by joining src->hub with hub->dst over every
-// hub, loop-checking each seam, filtering to [minLen,maxLen] hops, then ranking
-// by the SAME latency weighting the base finder uses and returning up to `number`
-// distinct routes. Composing via DIFFERENT hubs yields structurally disjoint
-// legs (they share only src and dst) — what the mux wants.
+// composeLandmark joins src->hub with hub->dst over every hub, drops loops and lengths
+// outside [minLen,maxLen], and returns up to number routes ranked like the base finder.
 func (g *Graph) composeLandmark(lt *landmarkTables, src, dst cipher.PubKey, number, minLen, maxLen int) []routing.Route {
 	if lt == nil {
 		return nil
@@ -352,11 +306,8 @@ func (g *Graph) composeLandmark(lt *landmarkTables, src, dst cipher.PubKey, numb
 	return out
 }
 
-// routeIsLive reports whether every hop of r still exists in the current graph
-// (its tpid present on the from-vertex). A composed route built from an earlier
-// snapshot can reference a transport that a hub restart briefly dropped; the
-// tpid re-registers deterministically, but until it does we must not hand out a
-// route over a dead edge.
+// routeIsLive reports whether every hop's tpid is still in the current graph. A route from an
+// older snapshot can use a transport a hub restart briefly dropped.
 func (g *Graph) routeIsLive(r routing.Route) bool {
 	for i := range r.Hops {
 		v, ok := g.graph[r.Hops[i].From]
@@ -371,11 +322,8 @@ func (g *Graph) routeIsLive(r routing.Route) bool {
 	return true
 }
 
-// pooledBFS runs the base latency-ranked BFS with an explicit queue cap and
-// returns the routes ranked lowest-latency-first. This is the exact pool logic
-// from computeRouteWeighted, extracted so the landmark hybrid can run it with a
-// small budget (fast-fail on far pairs) and the fallback can run it with the
-// full cap.
+// pooledBFS runs the latency-ranked BFS with an explicit queue cap and returns routes
+// lowest latency first.
 func (g *Graph) pooledBFS(ctx context.Context, src, dst cipher.PubKey, minLen, maxLen, number, queueCap int) []routing.Route {
 	poolCap := min(max(number*32, 128), 2048)
 	type scored struct {
@@ -397,17 +345,8 @@ func (g *Graph) pooledBFS(ctx context.Context, src, dst cipher.PubKey, minLen, m
 	return out
 }
 
-// routesLandmarkHybrid is the landmark serve path. It returns (routes, true) when
-// it produced an answer, or (nil, false) to tell the caller to fall through to
-// the full exhaustive BFS (the ultimate correctness fallback).
-//
-//  1. Budget-bounded direct BFS first: a pair resolvable within landmarkBFSBudget
-//     keeps its optimal exhaustive answer — unchanged behavior for every pair the
-//     BFS can serve cheaply.
-//  2. Otherwise (the expensive/far pairs that peg the RF) compose src->hub->dst,
-//     drop any composition over a currently-dead tpid, and merge with whatever the
-//     budget BFS did find.
-//  3. If neither found anything, return false so the caller runs the full BFS.
+// routesLandmarkHybrid tries a budgeted direct BFS, then composes over hubs without dead
+// tpids. It returns false when neither finds a route, so the caller must run the full BFS.
 func (g *Graph) routesLandmarkHybrid(ctx context.Context, src, dst cipher.PubKey, minLen, maxLen, number int) ([]routing.Route, bool) {
 	directDepth := min(maxLen, landmarkDirectDepth)
 	pool := g.pooledBFS(ctx, src, dst, minLen, directDepth, number, landmarkBFSBudget)
@@ -439,9 +378,8 @@ func (g *Graph) routesLandmarkHybrid(ctx context.Context, src, dst cipher.PubKey
 	return merged, true
 }
 
-// withCurrentLatency returns a copy of r with each hop's latency, type and
-// throughput read from g, for a route taken from tables built on an earlier
-// graph.
+// withCurrentLatency returns a copy of r with each hop's latency, type and throughput read
+// from g, for a route from tables built on an earlier graph.
 func (g *Graph) withCurrentLatency(r routing.Route) routing.Route {
 	out := routing.Route{Hops: make([]routing.Hop, len(r.Hops))}
 	copy(out.Hops, r.Hops)

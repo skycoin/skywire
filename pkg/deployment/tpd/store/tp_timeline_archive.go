@@ -1,16 +1,7 @@
 // Package store pkg/deployment/tpd/store/tp_timeline_archive.go c3-net-discovery
 //
-// Settled per-transport uptime timelines on disk. The tp-uptime:<id>:<date>:
-// timeline bitmaps were kept in redis for eight days, 1.67M keys and 48% of
-// the keyspace (audit 2026-10-16), for a 7-day read window. They now leave
-// redis 36 h after their last write. Before that, each settled day is written
-// once to one file, and the uptime endpoints read days older than yesterday
-// from it, so their answers do not change.
-//
-// A file holds one UTC day: a header, a block index, and blocks of records
-// sorted by transport ID, each block deflated on its own so a lookup reads
-// only the blocks it needs. A record is the 16-byte ID and the 36-byte
-// bitmap exactly as redis held it.
+// Settled transport uptime timelines are archived one file per UTC day to save redis memory.
+// Records are sorted by ID in separately deflated blocks, so a lookup reads only a few.
 package store
 
 import (
@@ -42,9 +33,8 @@ const (
 	timelineHeaderSize = 4 + 1 + 10 + 4 + 4
 	// timelineIndexEntrySize is a block's first ID, offset and length.
 	timelineIndexEntrySize = 16 + 8 + 4
-	// timelineArchiveAfter is how long after a day ends it is archived:
-	// late enough that no more bits arrive for it, and well inside the
-	// 36 h its keys outlive their last write.
+	// timelineArchiveAfter is how long after a day ends it is archived, late enough for all bits
+	// to arrive and well inside the 36 h its keys live.
 	timelineArchiveAfter = 18 * time.Hour
 	// timelineArchiveLiveDays is how many recent days, today included, the
 	// readers take from redis rather than the archive.
@@ -274,9 +264,8 @@ func (a *TimelineArchive) Each(fn func(TimelineRecord) error) error {
 	return nil
 }
 
-// ArchiveTransportTimelines writes each settled day still in redis that the
-// archive lacks. A day is settled timelineArchiveAfter after it ends. Each
-// day is read once, with SCAN and batched GETs, off the hot path.
+// ArchiveTransportTimelines writes each settled day in redis that the archive lacks, reading
+// it once with SCAN and batched GETs.
 func (s *redisStore) ArchiveTransportTimelines(ctx context.Context, now time.Time) error {
 	if s.uptimeArchive == "" {
 		return nil
@@ -366,9 +355,8 @@ func (s *redisStore) scanTransportTimelines(ctx context.Context, date string) ([
 	return recs, nil
 }
 
-// archivedTimelines returns, per date, the archived bitmaps of ids for the
-// days of the read window older than timelineArchiveLiveDays. A day not
-// archived is absent, and its readers use redis.
+// archivedTimelines returns archived bitmaps of ids by date, for days older than
+// timelineArchiveLiveDays. Readers use redis for a day that is absent.
 func (s *redisStore) archivedTimelines(ids []uuid.UUID, now time.Time) map[string]map[uuid.UUID][]byte {
 	if s.uptimeArchive == "" || len(ids) == 0 {
 		return nil
@@ -394,9 +382,8 @@ func (s *redisStore) archivedTimelines(ids []uuid.UUID, now time.Time) map[strin
 	return out
 }
 
-// timelineDayArchived reports whether date is older than yesterday and on
-// disk. Visors republish a week of bitmaps on every Root; once a day is
-// archived those writes would only keep its keys in redis.
+// timelineDayArchived reports whether date is before yesterday and on disk. Visors republish
+// a week of bitmaps, which would otherwise keep those keys in redis.
 func (s *redisStore) timelineDayArchived(date string, now time.Time) bool {
 	if s.uptimeArchive == "" || date >= now.UTC().AddDate(0, 0, -1).Format(MetricsDateFormat) {
 		return false

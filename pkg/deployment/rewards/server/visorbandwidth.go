@@ -21,44 +21,13 @@ import (
 	tpdstore "github.com/skycoin/skywire/pkg/deployment/tpd/store"
 )
 
-// Per-visor bandwidth history.
-//
-// The network-wide daily aggregate (/metric) carries no per-visor breakdown, so
-// this page cannot be served from it.
-//
-// The bandwidth series now comes from the CXO per-transport metrics feed and
-// there is NO per-visor request at all. TPD's day leaves carry each
-// transport's `edges` and its per-day, per-edge sent/recv, and the store
-// increments the per-visor daily rollup from exactly those same deltas — the
-// reporter writes its own bytes into both places — so summing edge A's bytes
-// under Edges[0] and edge B's under Edges[1] reproduces what
-// /metric/visor/{pks} returns, computed locally.
-//
-// That deletes a request rather than shrinking one. The URL it replaces was
-// ~1,400 characters (twenty 66-character public keys, comma-separated) and was
-// failing with EOF over dmsg — not for its size, but because the reward
-// server's dmsg client periodically loses its sessions and every request in
-// that window dies (skycoin/skywire#4538). A subscriber reads a snapshot it
-// already holds and has no equivalent failure.
-//
-// One number does still come over HTTP: the RANKING. TPD publishes no
-// bandwidth-ranked visor index, and ranking the whole network by bandwidth
-// would have meant a per-visor query per registered key. The cheap index that
-// exists is /all-transports/per-key-stats (~100 KB) — transport COUNTS per
-// visor — and it has no CXO feed: it is two orders of magnitude larger than
-// the stats feed's other bodies and was deliberately left off that feed
-// (see cxo_stats_publisher.go). So the page selects the most-connected visors
-// by transport count and reports their real measured bandwidth, saying so
-// rather than implying these are the network's top bandwidth carriers. When
-// that one fetch fails, the ranking degrades to a count derived from the CXO
-// leaf's edges — a near-equivalent, labeled as such — so the page still
-// renders instead of collapsing to a single error line.
+// Per-visor bandwidth history, summed locally from the CXO metrics feed (#4538). Visors
+// are picked by transport count, not bandwidth, and the page says so.
 
 const (
 	visorBWCacheFile = "tpd_visor_bw.json"
-	// visorBWCacheMaxAge is longer than the summary cache: this costs two TPD
-	// round trips, one of them ~100 KB, and per-visor daily totals do not move
-	// within a quarter hour.
+	// visorBWCacheMaxAge is long because this costs two TPD round trips and daily totals
+	// barely move.
 	visorBWCacheMaxAge = 15 * time.Minute
 	// visorBWTopN is how many visors get their own band. Each adds ~1.6 KB to
 	// the TPD request and one path to the chart.
@@ -78,18 +47,13 @@ type visorBWEntry struct {
 	Transports int            `json:"transports"`
 	Daily      []visorBWPoint `json:"daily"`
 	Total      uint64         `json:"total"`
-	// Reported is false when TPD returned no bandwidth record for this visor on
-	// any day of the window. TPD omits the bandwidth object rather than sending
-	// a zero, so "not reported" and "moved no bytes" are indistinguishable in
-	// the total — and printing "0 B" for the former would read as a
-	// measurement. Unreported visors are listed but not charted.
+	// Reported is false when TPD had no record for any day. Such visors are listed but not
+	// charted, as "0 B" would read as measured.
 	Reported bool `json:"reported"`
 }
 
-// visorBandwidthData is the cached page payload. BandwidthOK/BandwidthErr
-// follow tpdNetworkSummary: the transport-count ranking is useful on its own,
-// so a failed bandwidth fetch degrades to "ranking shown, bandwidth
-// unavailable" rather than to a page of zeroes.
+// visorBandwidthData is the cached page payload. A failed bandwidth fetch still shows the
+// ranking, not zeroes.
 type visorBandwidthData struct {
 	Dates       []string       `json:"dates"`
 	Visors      []visorBWEntry `json:"visors"`
@@ -97,10 +61,7 @@ type visorBandwidthData struct {
 	BandwidthOK bool           `json:"bandwidth_ok"`
 	BandwidthE  string         `json:"bandwidth_err,omitempty"`
 	LastUpdated string         `json:"last_updated"`
-	// BandwidthSrc and RankSrc name where each half of the page came from.
-	// The two halves can legitimately disagree in freshness — a CXO
-	// snapshot minutes old alongside an HTTP fetch made just now — and the
-	// page must not present them as one measurement taken at one time.
+	// BandwidthSrc and RankSrc name each half's source, as their freshness can differ.
 	BandwidthSrc string `json:"bandwidth_src,omitempty"`
 	RankSrc      string `json:"rank_src,omitempty"`
 }
@@ -112,9 +73,7 @@ func fetchVisorBandwidth() (*visorBandwidthData, error) {
 		if data, rErr := os.ReadFile(cachePath); rErr == nil { //nolint:gosec
 			var d visorBandwidthData
 			if json.Unmarshal(data, &d) == nil && len(d.Visors) > 0 {
-				// The stored sources describe how the body was ORIGINALLY
-				// obtained; say the page is serving them from cache rather
-				// than letting them read as current.
+				// Label cached data as cached, so the stored sources do not read as current.
 				age := statsAgeString(time.Since(info.ModTime()))
 				d.RankSrc = cachedSourceLabel(age, d.RankSrc)
 				d.BandwidthSrc = cachedSourceLabel(age, d.BandwidthSrc)
@@ -166,9 +125,7 @@ func fetchVisorBandwidth() (*visorBandwidthData, error) {
 	} else {
 		out.BandwidthSrc = metricsSrc.String()
 	}
-	// Fall back to the per-visor HTTP query only when the local derivation
-	// produced nothing. It is the request this page exists to stop making,
-	// so it is the last resort rather than the first.
+	// The per-visor HTTP query is a last resort, when the local derivation gave nothing.
 	if !out.BandwidthOK {
 		if bwErr := fillVisorBandwidth(tpdURL, out); bwErr != nil {
 			out.BandwidthE = bwErr.Error()
@@ -183,17 +140,8 @@ func fetchVisorBandwidth() (*visorBandwidthData, error) {
 	return out, nil
 }
 
-// visorTransportCounts returns the per-visor transport counts the ranking
-// is built on.
-//
-// HTTP is tried FIRST here, against the CXO-first rule everywhere else in
-// this file, and deliberately: /all-transports/per-key-stats counts
-// REGISTERED transports and no CXO feed carries that number. The
-// derivation below counts transports that appear in the metrics window,
-// which is a near-equivalent but not the same set — a transport with no
-// metrics row is missing from it. Using it as the primary would silently
-// change what the column means; using it as a fallback keeps the page
-// rendering when the index fetch dies, with the substitution labeled.
+// visorTransportCounts tries HTTP first, as only per-key-stats counts registered
+// transports. The fallback from metrics edges misses some and is labeled.
 func visorTransportCounts(tpdURL string, edges map[string]int) (map[string]int, statsSource, error) {
 	counts, err := fetchPerKeyTransportCounts(tpdURL)
 	if err == nil && len(counts) > 0 {
@@ -216,20 +164,8 @@ func visorTransportCounts(tpdURL string, edges map[string]int) (map[string]int, 
 	}, nil
 }
 
-// fillVisorBandwidthFromMetrics sums the selected visors' daily bandwidth out
-// of the per-transport records, with no request of any kind.
-//
-// Edge A is Edges[0] and edge B is Edges[1] — the store keys the per-day hash
-// by reporter public key and reads it back in that order — and each reporter's
-// deltas are written to the per-transport hash and to its own per-visor daily
-// rollup in the same pipeline. So this sum and GET /metric/visor/{pks} are the
-// same arithmetic over the same bytes.
-//
-// The one divergence is pre-per-edge data. A day whose hash holds only the
-// combined `bandwidth` field is read back as an even A/B split, whereas the
-// per-visor rollup recorded the reporter's real sent/recv; on those rows this
-// derivation attributes half to each edge. Such rows expire at 35 days and the
-// window here is 30.
+// fillVisorBandwidthFromMetrics sums daily bytes per visor, edge A being Edges[0].
+// Rows with only combined `bandwidth` split evenly, and expire at 35 days.
 func fillVisorBandwidthFromMetrics(out *visorBandwidthData, metrics []tpdstore.TransportMetric) error {
 	return fillVisorBandwidthFromDaily(out, visorDailyFromMetrics(metrics))
 }
@@ -243,9 +179,7 @@ func fillVisorBandwidthFromDaily(out *visorBandwidthData, daily *visorDays) erro
 		}
 	}
 
-	// Report the days that actually carry a measurement, never a window
-	// padded out to the requested length: a zero on a day TPD has no record
-	// for asserts the network moved nothing, which is a different claim.
+	// Report only measured days, since a padded zero would claim the network moved nothing.
 	reported := make(map[string]struct{})
 	for _, days := range byPK {
 		for date := range days {
@@ -282,16 +216,8 @@ func fetchPerKeyTransportCounts(tpdURL string) (map[string]int, error) {
 	return counts, err
 }
 
-// fetchPerKeyTransportCountsSnapshot additionally returns the transport total
-// of the SNAPSHOT this body was reduced from, as TPD stamps it on the
-// response, or zero when the header is absent (an older TPD, or a body counted
-// straight out of the store on a cold cache).
-//
-// That total is the only aggregate the per-key sum can honestly be checked
-// against. TPD's network total moves fast — skycoin/skywire#4513, measured
-// again at 2.4x inside forty seconds — so the aggregate from any OTHER moment
-// disagrees with this body by whatever the network did in between, which is a
-// statement about the two fetch times and not about the index.
+// fetchPerKeyTransportCountsSnapshot also returns the body's own snapshot total (0 if
+// absent), the only fair check as the total moves fast (#4513).
 func fetchPerKeyTransportCountsSnapshot(tpdURL string) (map[string]int, int, error) {
 	resp, err := statsHTTPGet(tpdURL + "/all-transports/per-key-stats")
 	if err != nil {
@@ -324,9 +250,8 @@ func fetchPerKeyTransportCountsSnapshot(tpdURL string) (map[string]int, int, err
 	return counts, snapTotal, nil
 }
 
-// fillVisorBandwidth asks TPD for the daily series of the selected visors in
-// one request and fills in their points. Best effort: a failure here leaves the
-// ranking intact and is reported on the page.
+// fillVisorBandwidth fetches the selected visors' daily series in one request. It is best
+// effort, and failure keeps the ranking and is reported.
 func fillVisorBandwidth(tpdURL string, out *visorBandwidthData) error {
 	pks := make([]string, 0, len(out.Visors))
 	for _, v := range out.Visors {
@@ -359,11 +284,8 @@ func fillVisorBandwidth(tpdURL string, out *visorBandwidthData) error {
 		return fmt.Errorf("failed to parse TPD per-visor metrics: %w", err)
 	}
 
-	// TPD pads the response out to the requested window with date entries that
-	// carry no bandwidth object at all. Charting those as zero would assert
-	// that the network moved nothing on days TPD simply has no record for, so
-	// the window is trimmed to the span that actually reported. Same rule as
-	// the network aggregate: report what exists, do not pad.
+	// TPD pads the window with dates that have no bandwidth, so trim to reported days rather
+	// than chart zeroes.
 	reported := make(map[string]struct{})
 	for _, v := range raw {
 		for _, d := range v.Daily {
@@ -489,9 +411,8 @@ func renderVisorBandwidthBody(data *visorBandwidthData) string {
 	return sb.String()
 }
 
-// renderVisorBandwidthSources prints where each half of the page came from.
-// Two figures fetched over different transports at different times are two
-// measurements, and the page says so rather than letting the layout imply one.
+// renderVisorBandwidthSources prints each half's source, since they are separate
+// measurements.
 func renderVisorBandwidthSources(data *visorBandwidthData) string {
 	var sb strings.Builder
 	for _, line := range []struct{ label, src string }{
@@ -507,9 +428,8 @@ func renderVisorBandwidthSources(data *visorBandwidthData) string {
 	return sb.String()
 }
 
-// renderVisorRankTable lists the selected visors. withBandwidth is false when
-// the bandwidth fetch failed, so the column is omitted rather than filled with
-// zeroes that would read as measurements.
+// renderVisorRankTable lists the visors and omits the column when withBandwidth is false,
+// so no zeroes read as measurements.
 func renderVisorRankTable(data *visorBandwidthData, withBandwidth bool) string {
 	var sb strings.Builder
 	sb.WriteString("<pre>")

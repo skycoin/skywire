@@ -1,8 +1,7 @@
 // Package clirewards cmd/skywire-cli/commands/rewards/cycle.go c4-vis-cli
 //
-// cycle.go keeps what a reward cycle learns between runs: the uptimes and
-// bandwidth of a finished day are fetched once, and the outputs are written
-// again only when a hash of every input of the calculation changes.
+// cycle.go keeps state between reward cycles. A finished day is fetched once, and outputs
+// are rewritten only when the hash of the calculation inputs changes.
 package clirewards
 
 import (
@@ -195,9 +194,8 @@ func (d *dayCycle) calcDay(o rewardOpts) (cycleResult, error) {
 		}
 	}
 
-	// Without a watch, ask the chain afresh: what an address had not sent
-	// at the last look it may have sent since. With one, the watch keeps
-	// the cache current and only a calculation asks afresh.
+	// Without a watch, ask the chain afresh since an address may have sent coins since.
+	// With one, the watch keeps the cache current.
 	if !d.watching {
 		forgetUnspent()
 	}
@@ -254,9 +252,8 @@ var (
 	}
 )
 
-// watchSpent reports whether one of the watched addresses has sent coins
-// since the last look. It looks when the node has a new block, or every
-// watchFallback when the node does not say what its last block is.
+// watchSpent reports whether a watched address has sent coins. It looks on each new
+// block, or every watchFallback if the node does not report its last block.
 func (d *dayCycle) watchSpent(ctx context.Context, nodeURL string) (bool, error) {
 	d.mu.Lock()
 	addrs, last, checked := slices.Clone(d.watch.addrs), d.watch.head, d.watch.checked
@@ -326,9 +323,8 @@ func fetchChainHead(ctx context.Context, nodeURL string) (uint64, error) {
 	return m.Head.Seq, nil
 }
 
-// surveyChanged reports whether a survey replacing old can change a
-// calculation: a field calcRewards reads, the skywire version the survey
-// cleanup prunes by, or a survey appearing.
+// surveyChanged reports whether new can change a calculation compared to old.
+// That is a field calcRewards reads, the version the cleanup prunes by, or a new survey.
 func surveyChanged(old, new []byte) bool {
 	ko, okOld := surveyKey(old)
 	kn, okNew := surveyKey(new)
@@ -374,10 +370,8 @@ func surveyInputs(s *surveyData) ([]byte, error) {
 	return json.Marshal(s)
 }
 
-// inputsHash hashes everything calcRewards reads for o.date: the binary, the
-// options, the uptime, bandwidth and transport files, the surveys of the
-// visors that met the uptime, and whether each of their single addresses has
-// sent coins. singles are those addresses that had not.
+// inputsHash hashes everything calcRewards reads for o.date, including the binary.
+// singles are the single addresses of qualifying visors that have not sent coins.
 func inputsHash(o rewardOpts) (sum string, singles []string, err error) {
 	h := sha256.New()
 	fmt.Fprintf(h, "%s %s\n", buildinfo.Version(), buildinfo.Commit()) //nolint:errcheck,gosec // a hash never fails a write

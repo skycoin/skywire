@@ -28,27 +28,18 @@ func (s *redisStore) bandwidthDailyKey(tpID string, t time.Time) string {
 	return fmt.Sprintf("%s:bw:daily:%s:%s", serviceName, tpID, t.Format("2006-01-02"))
 }
 
-// bandwidthHistoryTTL is how long the live per-transport and per-visor
-// history stays in redis: two weeks. Older days live in the settled leaf
-// archive (leaf_archive.go). The persisted edge pair must outlive the ~5-min
-// registration TTL for as long as the bandwidth data it identifies, so an
-// expired transport's counterparty stays recoverable.
+// bandwidthHistoryTTL is how long live history stays in redis, older days being in the leaf
+// archive. The edge pair must outlive the bandwidth data it identifies.
 const bandwidthHistoryTTL = 14 * 24 * time.Hour
 
-// bandwidthPrevTTL keeps a reporter's last counters past any gap in applied
-// reports, such as a TPD restart or a stalled feed, so the bytes sent during
-// the gap still come out as one delta. A report with no snapshot credits 0.
-// Two days covers any outage someone would notice. At seven, 42% of the keys
-// belonged to transports gone for more than two days (prod01, 2026-11-25).
+// bandwidthPrevTTL keeps last counters across a TPD restart or stalled feed, so the gap comes
+// out as one delta. With no snapshot a report credits 0.
 const bandwidthPrevTTL = 48 * time.Hour
 
 var bandwidthPrevTTLSeconds = int64(bandwidthPrevTTL / time.Second)
 
-// bandwidthEdgesKey stores a transport's real edge pair ("<edge0hex>,<edge1hex>")
-// so recoverBandwidthEdges can identify BOTH edges of an expired transport even
-// when only one edge ever published bandwidth (the common case). Without it the
-// field-name reconstruction recovers only the reporting edge and the
-// counterparty collapses to the zero PK — uncreditable in the reward calc.
+// bandwidthEdgesKey stores a transport's "<edge0hex>,<edge1hex>". Without it an expired
+// transport's silent edge becomes the zero PK and cannot be rewarded.
 func (s *redisStore) bandwidthEdgesKey(tpID string) string {
 	return fmt.Sprintf("%s:bw:edges:%s", serviceName, tpID)
 }
@@ -62,24 +53,13 @@ func (s *redisStore) visorAllKey() string {
 	return fmt.Sprintf("%s:bw:visor:all", serviceName)
 }
 
-// UpdateBandwidth calculates the bandwidth delta and updates per-transport and
-// per-visor aggregation hashes in Redis. Sent and recv are tracked separately
-// per-reporter so the metrics API can reconstruct accurate per-edge bandwidth.
-// The prev snapshot is keyed per-reporter to avoid cross-contamination when both
-// edges of a transport register independently.
-//
-// Called by the CXO aggregator when a visor's TreeStore feed reports a fresh
-// transports/<id>/current snapshot. The visor passes its cumulative counters;
-// this method handles the per-reporter delta arithmetic.
+// UpdateBandwidth adds the delta of a reporter's cumulative counters to the transport and
+// visor hashes. Snapshots are per reporter so the two edges do not mix.
 func (s *redisStore) UpdateBandwidth(ctx context.Context, transportID string,
 	reporterPK cipher.PubKey, currentSent, currentRecv uint64, tpType string) error {
 
-	// Never attribute bandwidth to the zero PubKey. A zero reporter would
-	// write "0000…:sent"/"0000…:recv" fields into the per-transport daily hash
-	// (later read back by recoverBandwidthEdges as a null transport edge) and a
-	// zero-PK per-visor daily key — the source of the null-PK orphan transports
-	// and the ghost-attributed bandwidth seen in /metrics. Defense-in-depth
-	// alongside the aggregator's zero-publisher gate.
+	// Never credit the zero PubKey, which would create null edges and ghost bandwidth in
+	// /metrics.
 	if reporterPK == (cipher.PubKey{}) {
 		return nil
 	}
@@ -88,10 +68,8 @@ func (s *redisStore) UpdateBandwidth(ctx context.Context, transportID string,
 	reporterHex := reporterPK.Hex()
 	date := now.Format(MetricsDateFormat)
 
-	// One atomic round trip: the delta against the reporter's previous
-	// snapshot (a counter reset counts from zero), the per-transport and
-	// per-visor daily hashes, and the day's network total (see
-	// redis_daily_totals.go).
+	// One atomic round trip for the delta (a counter reset counts from zero), the daily hashes
+	// and the network total (see redis_daily_totals.go).
 	keys := []string{
 		s.bandwidthPrevKey(transportID, reporterHex),
 		s.bandwidthDailyKey(transportID, now),
@@ -115,30 +93,11 @@ func (s *redisStore) UpdateBandwidth(ctx context.Context, transportID string,
 	return nil
 }
 
-// UpdateLatency stores the most recent latency snapshot for a transport
-// in a dedicated key (transport-discovery:lat:<id>) with a 35-day TTL,
-// independent of the registration blob. Called by the CXO aggregator
-// when a visor's TreeStore feed reports a fresh transports/<id>/current
-// snapshot. Latency is round-trip — both edges converge on similar
-// values — so last-writer-wins keeps this lock-free.
-//
-// Previously latency was a field inside the tp:<id> blob and inherited
-// the 5-minute registration TTL: any visor that paused re-registering
-// (TPD restart, network blip, normal churn) silently dropped its
-// latency from /metrics until the next CXO push, while bandwidth
-// (stored at bw:daily:*) survived. Co-locating with bandwidth's
-// retention window restores symmetry.
+// UpdateLatency stores the latest latency in lat:<id>, apart from the registration blob whose
+// short TTL would drop it. Both edges see one RTT, so the last writer wins.
 func (s *redisStore) UpdateLatency(ctx context.Context, transportID string, minMS, maxMS, avgMS float64, tpType string) error {
-	// Defense-in-depth alongside the aggregator gate: any non-positive
-	// field means the snapshot is partial, so reject the whole update
-	// rather than persist a zero in a single field.
-	//
-	// Upper bound: visors running pre-#2421 binaries don't filter
-	// straggler-pong outliers (35s+ RTT from a delayed pong) and push
-	// them via CXO. TPD must reject those at ingest, otherwise the
-	// 35-day lat:<id> retention pins a bogus Max for weeks regardless
-	// of how many later good samples land. transport.MaxReasonableRTTMs
-	// is the same 30s threshold the visor side enforces post-#2421.
+	// A non-positive field means a partial snapshot, so reject it all. Old visors also push
+	// delayed-pong outliers, so reject RTTs above transport.MaxReasonableRTTMs.
 	if minMS <= 0 || maxMS <= 0 || avgMS <= 0 ||
 		minMS > transport.MaxReasonableRTTMs ||
 		maxMS > transport.MaxReasonableRTTMs ||
@@ -173,12 +132,8 @@ func (s *redisStore) UpdateLatency(ctx context.Context, transportID string, minM
 	).Err()
 }
 
-// UpdateThroughput persists a transport's passively-observed PEAK
-// goodput (bytes/sec) at transport-discovery:tput:<id>, carried on the
-// sharded telemetry feed. It keeps the MAX of the stored value and the
-// incoming one so the higher of the two edges' observations survives a
-// momentarily-idle edge's report (peak, not last-value). Independent of
-// the registration blob, with latency's retention window.
+// UpdateThroughput stores peak goodput in bytes/sec at tput:<id>. It keeps the max, so an
+// idle edge's report cannot lower the other edge's peak.
 func (s *redisStore) UpdateThroughput(ctx context.Context, transportID string, reporterPK cipher.PubKey, bps float64) error {
 	// Zero/negative is "no observation this window" — don't overwrite a
 	// good peak with it, and don't attribute to the zero reporter.
@@ -371,9 +326,8 @@ func (s *redisStore) GetVisorBandwidth(ctx context.Context, pk cipher.PubKey,
 	return results, nil
 }
 
-// BackupAndCleanOldBandwidth writes day-8 visor bandwidth to .txt files and deletes the Redis keys.
-// It also cleans up per-transport daily bandwidth keys older than 8 days.
-// The method is idempotent — it only processes data if day-8 keys exist.
+// BackupAndCleanOldBandwidth writes day-8 visor bandwidth to .txt files and deletes the keys,
+// plus older transport daily keys. It only acts if day-8 keys exist.
 func (s *redisStore) BackupAndCleanOldBandwidth(ctx context.Context, backupPath string) error {
 	if backupPath == "" {
 		return nil

@@ -1,8 +1,6 @@
 // Package services pkg/services/run.go c3-vis-appsvc
 //
-// errgroup-style supervisor for a parsed services.File. Brought into
-// its own file so the registry primitives in services.go stay small
-// and easy to read.
+// The errgroup-style supervisor for a parsed services.File.
 package services
 
 import (
@@ -18,9 +16,8 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// LoadFile reads a services.json from disk and returns the parsed
-// File. Validates only that every block has a "type" — type-specific
-// validation happens later when the Factory decodes the block.
+// LoadFile reads and parses services.json. It only checks that each block has a "type", and
+// the Factory validates the rest.
 func LoadFile(path string) (File, error) {
 	data, err := os.ReadFile(path) //nolint:gosec
 	if err != nil {
@@ -29,9 +26,7 @@ func LoadFile(path string) (File, error) {
 	return ParseFile(data)
 }
 
-// ParseFile parses the JSON bytes into a File. Exposed alongside
-// LoadFile so callers (tests, embedded configs) can pass bytes
-// directly without going through the filesystem.
+// ParseFile parses JSON bytes into a File, for callers that have no file, such as tests.
 func ParseFile(data []byte) (File, error) {
 	var f File
 	if err := json.Unmarshal(data, &f); err != nil {
@@ -43,24 +38,13 @@ func ParseFile(data []byte) (File, error) {
 	return f, nil
 }
 
-// Run dispatches every block in file to its registered Factory and
-// supervises the resulting Services. Returns when:
-//   - ctx is canceled (returns nil)
-//   - SIGINT/SIGTERM is received (returns nil; ctx is canceled
-//     internally so all services unwind cleanly)
-//   - any service's Run returns an error (returns the first error;
-//     other services are then canceled and joined)
-//
-// Each service runs in its own goroutine and shares the same ctx.
-// Services log under their Block.Label() so an operator looking at
-// merged stdout can tell two instances of the same service type
-// apart.
+// Run starts every block's Service and supervises them. It returns nil on cancel or
+// SIGINT/SIGTERM, or the first service error after canceling and joining the rest.
 func Run(ctx context.Context, file File, master *logging.MasterLogger) error {
 	log := master.PackageLogger("services-supervisor")
 
-	// Record the fan-out before building anything: NewLogger uses it to
-	// decide whether a block's log_level may touch the process-global
-	// level (single service) or must stay scoped to that service alone.
+	// Set this before building, since NewLogger uses it to decide whether a log_level may change
+	// the process-global level.
 	setHosted(len(file.Services))
 	if len(file.Services) > 1 {
 		if lvl, ok := sharedLogLevel(log, file); ok {
@@ -69,10 +53,8 @@ func Run(ctx context.Context, file File, master *logging.MasterLogger) error {
 				Info("several services share this process; shared library log level is the quietest any block asked for, each service's own level is independent")
 		}
 	}
-	// Build all services up front before starting any. A factory
-	// failure (bad config, bad PK, bad URL) is fatal — abort
-	// without partial startup. Cheaper than discovering it 30s in
-	// when the third service fails to bind.
+	// Build all services before starting any, so a bad config, PK or URL aborts without a partial
+	// startup.
 	type built struct {
 		block Block
 		svc   Service
@@ -107,10 +89,8 @@ func Run(ctx context.Context, file File, master *logging.MasterLogger) error {
 		NeighborsSetFor(s.svc, neighbors)
 	}
 
-	// Shared context: any service erroring cancels everyone, and
-	// SIGINT/SIGTERM also cancel everyone. The signal goroutine is
-	// joined via the wait group below so the process doesn't exit
-	// before signal handling unwinds.
+	// Any service error or SIGINT/SIGTERM cancels everyone. The signal goroutine is in the wait
+	// group so the process does not exit before it unwinds.
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
@@ -126,9 +106,7 @@ func Run(ctx context.Context, file File, master *logging.MasterLogger) error {
 		}
 	}()
 
-	// First-error wins. Subsequent errors are logged but don't
-	// overwrite — gives the operator the clearest signal of what
-	// actually broke first vs. cascading collateral damage.
+	// The first error wins, so the operator sees what broke first. Later ones are only logged.
 	var (
 		firstErrMu sync.Mutex
 		firstErr   error

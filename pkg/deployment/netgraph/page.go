@@ -28,9 +28,8 @@ type Page struct {
 	// Marks, when set, colors some visors by key, and Legend names the colors.
 	Marks  func(ctx context.Context) map[string]string
 	Legend []Mark
-	// Groups, when set, gives one key to visors that belong together. The
-	// page shows group numbers and sizes, never the keys, and GroupsAre says
-	// what a group shares, such as "one public IP".
+	// Groups gives related visors one key. The page shows only group numbers and sizes, never
+	// keys, and GroupsAre says what a group shares.
 	Groups    func(ctx context.Context) map[string]string
 	GroupsAre string
 

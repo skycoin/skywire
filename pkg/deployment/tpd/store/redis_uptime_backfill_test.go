@@ -6,11 +6,8 @@ import (
 	"time"
 )
 
-// TestBackfillStartSlot covers the bounded heartbeat-backfill decision that
-// makes recorded uptime robust to flaky heartbeat delivery (the v1.3.89
-// ~30%-uptime regression). A heartbeat at `now` should backfill the timeline
-// bitmap from just after the previous heartbeat's slot, but only within
-// maxHeartbeatBackfillSlots and the same day.
+// TestBackfillStartSlot checks that a heartbeat backfills from just after the previous slot,
+// only within maxHeartbeatBackfillSlots and the same day.
 func TestBackfillStartSlot(t *testing.T) {
 	// A fixed reference time well inside a day: 12:30 UTC → slot 12*12 + 30/5 = 150.
 	base := time.Date(2026, 7, 28, 12, 30, 0, 0, time.UTC)

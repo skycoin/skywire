@@ -1,10 +1,7 @@
 // Package tpd pkg/services/tpd/tpd.go c3-vis-appsvc
 //
-// transport-discovery as a pkg/services.Service. The standalone
-// `skywire svc tpd` cobra command and the multi-service supervisor
-// (`skywire svc run`) both end up calling Run(ctx) — the per-flag
-// CLI path lives in cmd/svc/transport-discovery and constructs the
-// Config from flags + optional --config file before handing off.
+// transport-discovery as a pkg/services.Service, run by `skywire svc tpd` and `skywire svc
+// run`.
 package tpd
 
 import (
@@ -98,10 +95,8 @@ type built struct {
 	close  func()
 }
 
-// build creates the store, the nonce store and the API and starts the
-// API's background tasks. dmsgAddr is what the API reports on /health;
-// plainHTTP says whether a plain-HTTP surface will be served, which is
-// the only path that needs a durable nonce store.
+// build creates the stores and API and starts its tasks. dmsgAddr goes on /health, and
+// plainHTTP is the only case that needs a durable nonce store.
 func (s *service) build(ctx context.Context, logger *logging.Logger, dmsgAddr string, plainHTTP bool) (*built, error) {
 	cfg := s.cfg
 	var closers []func()
@@ -113,10 +108,8 @@ func (s *service) build(ctx context.Context, logger *logging.Logger, dmsgAddr st
 
 	storeCfg := cfg.StoreConfig()
 
-	// Service-self uptime recorder. Opened before subsystem init so
-	// a panic in the redis or DMSG bring-up still leaves a session
-	// row with the running binary's version. Failure is non-fatal —
-	// TPD continues without the /uptime/* surface.
+	// Open the uptime recorder first, so a panic in redis or dmsg startup still leaves a session
+	// row. Failure only loses /uptime/*.
 	var uptimeRec *serviceuptime.Recorder
 	if cfg.UptimeDB != "" {
 		rec, rErr := serviceuptime.New(cfg.UptimeDB, serviceuptime.Config{
@@ -147,9 +140,8 @@ func (s *service) build(ctx context.Context, logger *logging.Logger, dmsgAddr st
 		return nil, fmt.Errorf("transport-discovery: create store: %w", err)
 	}
 	closers = append(closers, st.Close)
-	// TPD writes every transport, so it holds the whole set in memory and
-	// serves the whole-set reads from it — its own publishers, and a route
-	// finder in the same process (store.SharedLiveStore).
+	// TPD writes every transport, so it serves whole-set reads from memory, also for a route
+	// finder in this process (store.SharedLiveStore).
 	live := false
 	if ls, ok := st.(interface {
 		EnableLiveSet(ctx context.Context, url string) error
@@ -216,10 +208,8 @@ func (s *service) build(ctx context.Context, logger *logging.Logger, dmsgAddr st
 	return &built{api: tpdAPI, st: st, logger: logger, close: closeAll}, nil
 }
 
-// Embed runs transport-discovery inside a host process: the API is
-// returned for the host to mount under a path prefix on its own dmsg
-// HTTP port, and the CXO aggregators and publishers run on the host's
-// dmsg client under the host's key. Nothing listens.
+// Embed runs transport-discovery in a host, which mounts the returned API on its dmsg HTTP
+// port. CXO runs on the host's client and key, and nothing listens.
 func (s *service) Embed(ctx context.Context, host services.Host) (http.Handler, error) {
 	logger := host.Log
 	if logger == nil {
@@ -239,11 +229,8 @@ func (s *service) Embed(ctx context.Context, host services.Host) (http.Handler, 
 	return b.api, nil
 }
 
-// Run is the long-lived run loop. Mirrors the previous
-// `skywire svc tpd` cobra Run callback — same redis store init,
-// same nonce store, same API construction, same svcmode.Start, same
-// optional CXO aggregator + metrics/uptime publishers — but takes
-// its config from the Config struct rather than package vars.
+// Run is the long-lived loop with redis, the API, svcmode and optional CXO aggregator and
+// publishers, configured from Config.
 func (s *service) Run(ctx context.Context) error {
 	cfg := s.cfg
 
@@ -302,11 +289,8 @@ func (s *service) Run(ctx context.Context) error {
 	return services.Wait(runCtx, h, logger)
 }
 
-// startCXO brings up TPD's CXO aggregators (visor telemetry, and the
-// dedicated tp-list feed) and its publishers on dmsgC under sk. When
-// embedded, host lends the visor's nodes: the aggregators run on the
-// visor's publisher node for their port and take the visor's own feed
-// in-process. Each piece is best-effort.
+// startCXO starts TPD's CXO aggregators and publishers on dmsgC under sk. A host lends its
+// nodes and feeds its own feed in-process. Each piece is best effort.
 func (s *service) startCXO(
 	ctx context.Context,
 	dmsgC *dmsg.Client,
@@ -324,10 +308,8 @@ func (s *service) startCXO(
 			TelemetryApplyEvery: time.Duration(s.cfg.TelemetryApplyEvery),
 		})
 	})
-	// The visors' DEDICATED tp-list feed (opt-in on the visor side): its
-	// Root is just the transport-list snapshot leaf, so it fills in about one
-	// round-trip. Same sink; only the declarative reconcile path fires. A
-	// visor that publishes only the combined feed never dials this port.
+	// The visors' opt-in tp-list feed holds only the transport list, so it fills in about one
+	// round trip. Visors with only the combined feed never dial this port.
 	s.cxo.StartAggregator(ctx, host, logger, "tp-list", skyenv.DmsgVisorTPListCXOPort, func(n *node.Node) (services.Aggregator, error) {
 		return cxoaggregator.New(dmsgC, sk, sink, cxoaggregator.Config{
 			DmsgPort: skyenv.DmsgVisorTPListCXOPort,
@@ -357,15 +339,8 @@ func (s *service) startCXO(
 	s.cxo.AddPublisher(ctx, logger, "visorbw", skyenv.DmsgTPDVisorBWCXOPort, vp, err)
 }
 
-// aggregatorSink composes the cxoaggregator.Sink contract from the
-// two collaborators that own the relevant pieces:
-//
-//   - store.Store satisfies the telemetry half (UpdateBandwidth,
-//     UpdateLatency, RecordTransportHeartbeat, IngestTransportTimeline)
-//     directly via the embedded interface.
-//   - The API satisfies the metadata half (RegisterTransportFromCXO,
-//     DeregisterTransportFromCXO) because those need mirrorEdges in
-//     addition to a redis write, and mirrorEdges lives on the API.
+// aggregatorSink composes cxoaggregator.Sink, with telemetry from store.Store and metadata
+// from the API, which also needs mirrorEdges.
 type aggregatorSink struct {
 	store.Store
 	api *api.API
@@ -411,9 +386,8 @@ func (s *aggregatorSink) DeregisterTransportFromCXO(ctx context.Context, id uuid
 	return s.api.DeregisterTransportFromCXO(ctx, id, reporter)
 }
 
-// Default values for the cobra command's flag defaults that get
-// overridden by Config field zero-values. Exposed so the cmd
-// package can reference one source of truth.
+// Defaults applied when Config fields are zero, exposed so the cmd package uses the same
+// flag defaults.
 var (
 	DefaultEntryTimeout  = 5 * time.Minute
 	DefaultStoreDataPath = "/var/lib/skywire/tpd/bandwidth"

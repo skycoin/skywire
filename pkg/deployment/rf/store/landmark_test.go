@@ -23,11 +23,8 @@ func pkOf(i int) cipher.PubKey {
 	return pk
 }
 
-// buildHubGraph makes a hub-and-leaf mesh: `hubs` fully-interconnected hub nodes
-// (a clique — the combinatorial paths through it are what make an exhaustive BFS
-// expensive) plus `leaves` leaves, each attached to `linksPerLeaf` distinct hubs
-// (deterministic). A far leaf->leaf pair must transit the hub core, exactly the
-// shape landmark composition targets. All edges are STCPR with distinct tpids.
+// buildHubGraph makes a clique of hubs plus leaves, each linked to linksPerLeaf hubs, all
+// STCPR. A far leaf pair must cross the hub core, which composition targets.
 func buildHubGraph(tb testing.TB, hubs, leaves, linksPerLeaf int) (*Graph, []cipher.PubKey, []cipher.PubKey) {
 	tb.Helper()
 	m := newMockStore()
@@ -91,10 +88,8 @@ func validateRoute(t *testing.T, g *Graph, r routing.Route, src, dst cipher.PubK
 	}
 }
 
-// bfs/landmark route fetch through computeRouteWeighted (skips the memo, so the
-// flag toggle takes effect on each call; the lazily-built tables are
-// flag-independent). It flips the package gate around the call.
-// maxLen/number are fixed at the 8/3 every test here uses.
+// routesVia fetches routes through computeRouteWeighted, skipping the memo, with the package
+// gate set to on. maxLen and number are fixed at 8 and 3.
 func routesVia(t *testing.T, g *Graph, on bool, src, dst cipher.PubKey) ([]routing.Route, error) {
 	t.Helper()
 	prev := landmarkRouting()
@@ -179,10 +174,8 @@ func TestLandmarkClosePairParity(t *testing.T) {
 	}
 }
 
-// BenchmarkRouteFarPair_FullBFS vs _Landmark: a far (src,dst) on a dense layered
-// mesh — the shape where the exhaustive BFS is expensive. Landmark serves it via
-// shallow-BFS-fast-fail + hub composition. Tables are pre-built (amortized once
-// per graph in production) so the benchmark measures the SERVE cost.
+// BenchmarkRouteFarPair_FullBFS and _Landmark compare a far pair on a dense layered mesh.
+// Tables are built beforehand so only the serve cost is measured.
 func BenchmarkRouteFarPair_FullBFS(b *testing.B) {
 	g, src, dst := buildDenseGraph(b, 6)
 	SetLandmarkRouting(false)
@@ -204,9 +197,8 @@ func BenchmarkRouteFarPair_Landmark(b *testing.B) {
 	}
 }
 
-// A rebuilt graph reuses the previous graph's landmark tables while fresh:
-// composed routes skip a transport that has since gone and carry the
-// current latencies; stale tables are rebuilt.
+// A rebuilt graph reuses fresh landmark tables, skipping gone transports and using current
+// latencies. Stale tables are rebuilt.
 func TestLandmarkTablesCarryOver(t *testing.T) {
 	g0, _, leaves := buildHubGraph(t, 6, 40, 2)
 	m := g0.store.(*mockStore)

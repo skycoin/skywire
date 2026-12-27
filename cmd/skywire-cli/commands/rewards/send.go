@@ -108,10 +108,8 @@ func applySkyenv(cmd *cobra.Command, cfg *sendConfig, skyenv string) error {
 	if _, err := os.Stat(path); err != nil { //nolint:gosec
 		return fmt.Errorf("SKYENV: %w", err)
 	}
-	// The file may run skywire (WALLET_FILE=$(skywire skycoin cli ...)). Without
-	// SKYENV in its environment that skywire does not read the file again.
-	// Git Bash on Windows gives MSYS paths (/c/Users/...); cygpath turns them
-	// back into native ones. cygpath exists only there.
+	// The file may run skywire, which must not reread it without SKYENV. Git Bash returns
+	// MSYS paths, which cygpath (only present there) turns back into native ones.
 	c := exec.Command("bash", "-c", `source "$SENDREWARDS_CONF" >/dev/null 2>&1
 w=$WALLET_FILE
 case $w in /*) command -v cygpath >/dev/null 2>&1 && w=$(cygpath -w "$w") ;; esac
@@ -433,9 +431,8 @@ func (s *sender) run(ctx context.Context) error {
 	return nil
 }
 
-// verify checks the transaction pays exactly want, with at most one change
-// output, to an address that is no input, is newChange when set, and has no
-// history. It returns the change address, "" for none.
+// verify checks the tx pays exactly want, with at most one change output to a non-input,
+// unused address equal to newChange if set. It returns the change address or "".
 func (s *sender) verify(rsp *api.CreateTransactionResponse, want map[cipher.Address]uint64, payees map[cipher.Address]bool, newChange string) (string, error) {
 	txn, err := coin.DeserializeTransactionHex(rsp.EncodedTransaction)
 	if err != nil {

@@ -28,10 +28,8 @@ func quietAPI() *API {
 		sdmetrics.NewEmpty(), "bench-dmsg-addr", deployment.Prod.GeoIP)
 }
 
-// TestRouterRoutesResolve walks every route the router registers and asserts
-// it is reachable — i.e. the handler ran and produced its own status rather
-// than chi's 404/405. Guards the route table against regressions now that it
-// is built once in New instead of per request.
+// TestRouterRoutesResolve checks that every registered route runs its handler and does not
+// get the router's 404 or 405.
 func TestRouterRoutesResolve(t *testing.T) {
 	api := newTestAPI(t, &store.MockStore{})
 
@@ -85,10 +83,8 @@ func TestRouterNonceRouteIsConditional(t *testing.T) {
 	require.NotEqual(t, http.StatusNotFound, rr.Code)
 }
 
-// TestRouterBuiltOnce asserts the router is constructed at New time and that
-// serving requests neither replaces it nor builds another one: the handler
-// identity is stable across requests, and a request allocates far less than
-// building a fresh chi router with six middlewares and ten routes ever could.
+// TestRouterBuiltOnce checks that New builds the router and requests neither replace it nor
+// build another.
 func TestRouterBuiltOnce(t *testing.T) {
 	api := newTestAPI(t, &store.MockStore{})
 	require.NotNil(t, api.Handler, "router must be built in New")
@@ -101,10 +97,8 @@ func TestRouterBuiltOnce(t *testing.T) {
 		require.Same(t, before, api.Handler, "router was rebuilt while serving")
 	}
 
-	// Building the router costs thousands of allocations; serving a
-	// health check off a prebuilt one costs tens. The bound is
-	// deliberately loose — it only has to fail if construction moves
-	// back into the request path.
+	// The bound is loose on purpose. It only has to fail if router construction moves back into
+	// the request path.
 	quiet := quietAPI()
 	allocs := testing.AllocsPerRun(50, func() {
 		quiet.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/health", nil))

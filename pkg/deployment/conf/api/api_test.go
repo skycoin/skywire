@@ -112,9 +112,7 @@ func TestNew_Defaults(t *testing.T) {
 
 func TestNew_DomainIgnored(t *testing.T) {
 	setRT(networkDown)
-	// Deployment services are dmsg-only (addressed by public key, so
-	// domain-independent): the legacy per-domain HTTP-URL rewrite is gone, and a
-	// custom domain must leave the embedded prod service addresses untouched.
+	// Services are dmsg-only, so a custom domain must leave the embedded prod addresses alone.
 	api := New(testLogger(), Config{}, "example.com", "")
 	defer api.Close()
 
@@ -226,9 +224,8 @@ func dmsgServingHandler(dmsgAddr, serverStatic, serverAddr string) func(*http.Re
 }
 
 func TestDmsghttp_Generates(t *testing.T) {
-	// dmsghttpConfGen serves the dmsg:// service addresses straight from the
-	// embedded config's *_dmsg fields and the in-memory DmsgServers list, with
-	// no runtime health-probe, so seed both directly on the services config.
+	// dmsghttpConfGen serves the *_dmsg fields and DmsgServers with no health probe, so seed
+	// both on the services config.
 	var server deployment.DmsgServerEntry
 	server.Static = "0300000000000000000000000000000000000000000000000000000000000000"
 	server.Server.Address = "1.1.1.1:8080"

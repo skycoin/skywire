@@ -14,9 +14,8 @@ import (
 	"github.com/skycoin/skywire/pkg/httputil"
 )
 
-// Requests are counted under the route that matched, not the path asked for,
-// with their status class and the bytes sent, and a sample carries the
-// process figures and response time percentiles.
+// Requests are counted by matched route, not path, with status class and bytes, and a
+// sample carries process figures and response time percentiles.
 func TestServiceStatsCountsByRoute(t *testing.T) {
 	s := NewServiceStats("test")
 	r := httputil.NewRouter()

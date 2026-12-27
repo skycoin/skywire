@@ -80,9 +80,8 @@ func readFeed(leaves map[string][]byte) []*transport.Entry {
 	return r.Entries()
 }
 
-// A publish between snapshots adds one delta and leaves the snapshot shards
-// alone; a reader of snapshot plus deltas sees the current transports; the
-// next snapshot folds the deltas in and deletes them.
+// A publish between snapshots adds only a delta, readers see current transports, and the
+// next snapshot folds in and deletes the deltas.
 func TestRoutingSnapshotAndDeltas(t *testing.T) {
 	k := sortedKeys(4)
 	st := &entriesStore{entries: []*transport.Entry{tp(k[0], k[1], 10), tp(k[0], k[2], 20), tp(k[1], k[2], 30)}}

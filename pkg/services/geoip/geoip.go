@@ -1,15 +1,7 @@
 // Package geoip pkg/services/geoip/geoip.go c3-vis-appsvc
 //
-// The GeoIP lookup API as a pkg/services.Service, so a visor can embed it
-// instead of running `skywire svc ip --api` in a container of its own.
-//
-// Block shape:
-//
-//	{ "type": "geoip", "addr": "127.0.0.1:9081" }
-//
-// Embedded, it answers over the visor's dmsg HTTP under /geoip, and on
-// addr when one is given. Run standalone, it serves addr, by default :9081.
-// "db" names an mmdb file to use instead of the embedded database.
+// The GeoIP API as a pkg/services.Service. Embedded it serves /geoip, standalone :9081 by
+// default, and "db" names an mmdb file to use instead of the embedded one.
 package geoip
 
 import (

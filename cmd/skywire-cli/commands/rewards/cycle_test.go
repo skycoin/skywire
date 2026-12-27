@@ -228,9 +228,8 @@ func TestCalcDayPayoutPendingFreezes(t *testing.T) {
 	}
 }
 
-// A payout address that sends coins is seen by the watch on the next block,
-// and the recalculation that follows leaves it out. Until then the hash
-// reads the cache and asks the node nothing.
+// An address that sends coins is seen on the next block and left out by the recalculation.
+// Until then the hash reads the cache and asks the node nothing.
 func TestSpentAddressTriggersRecalc(t *testing.T) {
 	const otherPK = "02bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	date := deprewards.SingleAddressCutoff.Format("2006-01-02")
@@ -343,9 +342,8 @@ func TestSurveyChanged(t *testing.T) {
 	}
 }
 
-// A survey below the day's minimum version is not paid, even when it was
-// pushed after the collector last pruned old surveys, and the kept release
-// list holds the minimum when GitHub cannot be reached.
+// A survey below the day's minimum version is not paid even if pushed after pruning,
+// and the kept release list gives the minimum when GitHub is unreachable.
 func TestCalcDayRefusesAVersionBelowTheMinimum(t *testing.T) {
 	f := newCycleFixture(t)
 	d := newDayCycle(nil, cycleConfig{})
@@ -420,9 +418,8 @@ func TestCalcDayRefusesAVisorWithoutConfirmedTransports(t *testing.T) {
 	}
 }
 
-// A day is calculated again by hand from the surveys on disk, as `rewards
-// run --date <day> --skip-collect` does: nothing is fetched, no survey is
-// removed, and the day's own minimum version decides who is paid.
+// `rewards run --date <day> --skip-collect` recalculates from the surveys on disk. It
+// fetches and removes nothing, and uses that day's minimum version.
 func TestRunRecalculatesAPastDayFromTheSurveysOnDisk(t *testing.T) {
 	f := newCycleFixture(t)
 	const oldPK = "02bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"

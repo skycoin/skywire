@@ -1,11 +1,7 @@
 // Package dmsgsrv pkg/services/dmsgsrv/wstls.go c3-vis-appsvc
 //
-// Built-in wss: a dmsg server self-terminating TLS for its own
-// <DNSLabel>.<suffix> host via Let's Encrypt, so a dmsg host needs no
-// external reverse proxy. Shared by the standalone service (Run) and by
-// the server a visor folds in on its own key (pkg/visor) — the fold
-// moved the WS front onto the visor's transport port but left the TLS
-// listener behind with the process that used to own it.
+// Built-in wss, where a dmsg server terminates TLS for its own <DNSLabel>.<suffix> host via
+// Let's Encrypt. Shared by the standalone service and a visor's folded-in server.
 package dmsgsrv
 
 import (
@@ -18,18 +14,8 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// ServeWSTLS terminates TLS for wssHost on addr with an autocert-managed
-// certificate cached in cacheDir, and serves dmsg-over-WebSocket there,
-// advertising advertisedWSURL. aliasHosts get certificates and are answered
-// too, without being advertised. It only ADDS a listener: the plain-ws port and
-// the wss advert are untouched, so it coexists with an external front.
-//
-// Best-effort by design. If addr cannot be bound (a reverse proxy or another
-// dmsg server on the host already owns it) this logs and returns nil, leaving
-// the external-front path standing rather than failing startup. Requires the
-// address autocert's TLS-ALPN-01 challenge runs on, i.e. :443.
-//
-// The returned listener is the caller's to close; nil means nothing was bound.
+// ServeWSTLS adds a wss listener on addr, which needs :443 for TLS-ALPN-01. A bind failure
+// returns nil and does not fail startup. The caller closes the returned listener.
 func ServeWSTLS(log *logging.Logger, srv *dmsg.Server, addr, cacheDir, wssHost, advertisedWSURL string, aliasHosts ...string) net.Listener {
 	if addr == "" || wssHost == "" || cacheDir == "" {
 		return nil

@@ -1,14 +1,7 @@
 // Package api pkg/deployment/tpd/api/cxo_visorbw_publisher.go c3-net-discovery
 //
-// CXO per-visor bandwidth feed: what the reward system pays pool 2 from.
-//
-//	visorbw/day/<YYYY-MM-DD>   gzipped JSON store.VisorBWDay
-//
-// One leaf per SETTLED day, for the last visorBWWindowDays days. Each is
-// reduced once from the per-transport records the metrics publisher saved
-// when the day settled, so it is final: the bytes of a past day do not change.
-// Transports a visor marked as reaching a peer on its own network are left
-// out (see pkg/deployment/tpd/store/visorbw.go).
+// Per-visor bandwidth feed for reward pool 2: a final gzipped leaf per settled day,
+// visorbw/day/<date>, without same-network transports (see store/visorbw.go).
 package api
 
 import (

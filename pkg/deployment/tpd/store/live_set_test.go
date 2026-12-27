@@ -12,9 +12,8 @@ import (
 	"github.com/skycoin/skywire/pkg/transport"
 )
 
-// Once loaded, the whole-set reads come from memory and follow this
-// store's writes: register, latency, throughput peak, touch, deregister,
-// lapse — and the index sets are pruned of what lapsed.
+// TestLiveSetFollowsWrites checks that whole-set reads come from memory and follow every
+// write and lapse, and that lapsed IDs are pruned from the index sets.
 func TestLiveSetFollowsWrites(t *testing.T) {
 	s := newTestRedisStore(t)
 	ctx := t.Context()

@@ -1,9 +1,7 @@
 // Package api pkg/deployment/ar/api/sudph_session_ends.go c3-net-discovery
 //
-// Why sudph control sessions end and how long they lived, for the charts page.
-// A visor that keeps its session has no reason to reconnect, and every new
-// session can carry a new NAT-mapped address, so the end reasons and ages say
-// whether reconnects come from visors, from the network or from this side.
+// Records why sudph control sessions end and how long they lived, for the charts page, to
+// show where reconnects and new NAT addresses come from.
 package api
 
 import (
@@ -84,9 +82,8 @@ func sudphAgeBucket(age time.Duration) string {
 	}
 }
 
-// sudphSessionStart records a new session on conn. When pk already had one,
-// the old session is marked replaced, by the same IP or another, before it is
-// closed.
+// sudphSessionStart records a new session. An old one for pk is marked replaced, by the
+// same or another IP, before it is closed.
 func (a *API) sudphSessionStart(conn, old net.Conn, remoteAddr string) {
 	life := newSUDPHSessionLife(remoteAddr)
 	if old != nil {

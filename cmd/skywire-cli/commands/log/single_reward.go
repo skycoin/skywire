@@ -1,8 +1,6 @@
 // Package clilog cmd/skywire-cli/commands/log/single_reward.go c4-vis-cli
 //
-// `cli log reward <pk>` — fetch the remote visor's /reward.txt
-// file over dmsghttp. Only exists when the operator has set a
-// reward address on the visor.
+// `cli log reward <pk>` fetches /reward.txt, which exists only if a reward address is set.
 package clilog
 
 import (

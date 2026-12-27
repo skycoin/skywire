@@ -9,22 +9,8 @@ import (
 	"github.com/skycoin/skywire/pkg/transport"
 )
 
-// NewFullGraph builds the COMPLETE network graph from a single GetAllTransports
-// call, instead of walking the store per-vertex from a root (NewGraphWithDepth,
-// which issues a GetTransportsByEdge for every node it discovers). One bulk read
-// + O(edges) in-memory linking replaces thousands of round trips, so the result
-// is cheap enough to build once and share across every route request (see
-// GraphCache). The graph holds all reachable nodes (no per-source depth limit);
-// route length is still bounded per request by the BFS maxLen.
-//
-// The vertex/connection/neighbor shape is identical to the root-explored graph —
-// newVertex applies the same setup-label exclusion and per-neighbor dedup — so
-// StreamRoutes/GetRoute return the same routes they would on a NewGraph rooted at
-// the same source.
-// latencyBulkStore is the optional capability of a store that can return all
-// transports with durable per-edge latency overlaid in a single read. The redis
-// TPD store implements it; the in-memory store / mocks do not, so NewFullGraph
-// falls back to the latency-free GetAllTransports there.
+// latencyBulkStore is an optional store that returns all transports with latency in one read.
+// Only redis TPD has it, so NewFullGraph otherwise uses the latency-free GetAllTransports.
 type latencyBulkStore interface {
 	GetAllTransportsWithLatency(ctx context.Context, selfTransports bool) ([]*transport.Entry, error)
 }
@@ -52,9 +38,8 @@ func allTransportsForGraph(ctx context.Context, s store.Store) ([]*transport.Ent
 	return transport.Routable(entries), err
 }
 
-// graphFromEntries builds the complete graph from a transport-entry slice — the
-// in-memory linking step shared by NewFullGraph and the GraphCache (which reads
-// the entries once, signs them, and only rebuilds when the set changed).
+// graphFromEntries builds the complete graph from a slice of transport entries. NewFullGraph
+// and the GraphCache share it.
 func graphFromEntries(s store.Store, entries []*transport.Entry) *Graph {
 	// Group every transport under BOTH of its edge PKs — each node's connection
 	// list is exactly the transports it is an edge of.
@@ -73,9 +58,8 @@ func graphFromEntries(s store.Store, entries []*transport.Entry) *Graph {
 		graph:   make(map[cipher.PubKey]*vertex, len(byPK)),
 	}
 
-	// Create one canonical vertex per PK (newVertex builds its connections map,
-	// keyed by the OTHER edge, with setup transports excluded and duplicates
-	// collapsed to the preferred transport).
+	// One vertex per PK. newVertex keys connections by the other edge, excludes setup transports
+	// and keeps the preferred transport of duplicates.
 	for pk, tps := range byPK {
 		g.graph[pk] = newVertex(pk, tps)
 	}

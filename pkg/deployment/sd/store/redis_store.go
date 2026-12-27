@@ -24,14 +24,8 @@ const (
 	serviceKeyPrefix   = "service:"
 	serviceTypesSetKey = "service_types"
 
-	// mgetChunkSize bounds how many keys go into a single MGET. Redis is
-	// single-threaded, so one MGET over hundreds of keys (e.g. every
-	// service:skysocks:<pk>) blocks the server for the whole batch —
-	// ~40ms in production — starving every other client's command,
-	// including dmsg-discovery's tiny GET entry:<pk>. Issuing the fan-out
-	// in bounded batches lets redis interleave other clients between
-	// chunks. 256 keeps each MGET well under the starvation threshold
-	// while keeping round-trips low.
+	// mgetChunkSize bounds the keys per MGET, because redis is single-threaded and a large MGET
+	// starves other clients, including dmsg-discovery.
 	mgetChunkSize = 256
 )
 
@@ -140,10 +134,8 @@ func (s *redisStore) serviceTypeSetKey(sType string) string {
 	return fmt.Sprintf("%s%s", serviceKeyPrefix, sType)
 }
 
-// visorServicesKey is the per-visor index set of service types the
-// visor currently has registered. Members are plain type strings
-// (e.g. "vpn", "skysocks", "visor"); combined with the PK they rebuild
-// the full serviceKey for MGET.
+// visorServicesKey is the per-visor index set of registered service types, used with the PK
+// to rebuild the service keys for MGET.
 func (s *redisStore) visorServicesKey(pkHex string) string {
 	return "sd:visor-svc:" + pkHex
 }
@@ -170,11 +162,8 @@ func (s *redisStore) Service(ctx context.Context, sType string, addr servicedisc
 	return &service, nil
 }
 
-// mgetChunked issues MGET in bounded batches (mgetChunkSize) and concatenates
-// the results in key order, so a large fan-out does not block single-threaded
-// redis for the whole batch at once. The returned slice has exactly len(keys)
-// entries (nil for missing keys), preserving positional correspondence with
-// keys so callers can map results back by index.
+// mgetChunked runs MGET in batches of mgetChunkSize. The result has len(keys) entries in key
+// order, nil for missing keys.
 func (s *redisStore) mgetChunked(ctx context.Context, keys []string) ([]any, error) {
 	values := make([]any, 0, len(keys))
 	for _, batch := range chunkKeys(keys, mgetChunkSize) {
@@ -187,10 +176,8 @@ func (s *redisStore) mgetChunked(ctx context.Context, keys []string) ([]any, err
 	return values, nil
 }
 
-// chunkKeys splits keys into consecutive batches of at most size, in order and
-// with no key dropped or duplicated, so concatenating the per-batch MGET
-// results reproduces the single-MGET result positionally. A non-positive size
-// yields a single batch (no chunking).
+// chunkKeys splits keys into ordered batches of at most size, losing none. A non-positive
+// size gives a single batch.
 func chunkKeys(keys []string, size int) [][]string {
 	if len(keys) == 0 {
 		return nil
@@ -271,15 +258,8 @@ func (s *redisStore) UpdateService(ctx context.Context, se *servicedisc.Service)
 		return s.processErr(err, http.StatusInternalServerError)
 	}
 
-	// Always apply TTL so stale services expire when clients stop
-	// re-registering. The prior behavior skipped TTL on first-time
-	// registrations "for backward compatibility with old visors",
-	// which let crashed / offline clients accumulate in Redis
-	// forever — same anti-pattern as the dmsg-discovery bug fixed
-	// in #2305. Clients refresh their service entry every 90s (see
-	// skyenv.ServiceDiscUpdateInterval), so a TTL >= ~2× refresh
-	// (configured via --entry-timeout, default 5m) gives safe
-	// margin for dropped or slow refreshes.
+	// Always set a TTL, or offline clients stay forever. Clients refresh every 90s, so
+	// --entry-timeout should be at least about twice that.
 	pkHex := se.Addr.PubKey().Hex()
 	pipe := s.client.Pipeline()
 	pipe.Set(ctx, key, data, s.ttl)
@@ -294,9 +274,7 @@ func (s *redisStore) UpdateService(ctx context.Context, se *servicedisc.Service)
 	return nil
 }
 
-// UpdateServiceAndHeartbeat combines UpdateService + RecordHeartbeat into
-// a single Redis pipeline. This halves the Redis round-trips per service
-// registration (from 2 pipelines to 1).
+// UpdateServiceAndHeartbeat does UpdateService and RecordHeartbeat in one redis pipeline.
 func (s *redisStore) UpdateServiceAndHeartbeat(ctx context.Context, se *servicedisc.Service, version string) *servicedisc.HTTPError {
 	key := s.serviceKey(se.Type, se.Addr)
 	setKey := s.serviceTypeSetKey(se.Type)
@@ -357,12 +335,8 @@ func (s *redisStore) DeleteService(ctx context.Context, sType string, addr servi
 	return nil
 }
 
-// ServicesByPK returns every currently-registered service for the given
-// visor PK. Backed by the sd:visor-svc:<pkHex> index set maintained by
-// UpdateService / UpdateServiceAndHeartbeat / DeleteService. Types
-// whose primary service key has expired via TTL are silently skipped;
-// the caller can treat an empty result as "no active services" and
-// should not interpret it as an error.
+// ServicesByPK returns the visor's registered services from its sd:visor-svc index set.
+// Expired types are skipped, and an empty result is not an error.
 func (s *redisStore) ServicesByPK(ctx context.Context, pk cipher.PubKey) ([]servicedisc.Service, *servicedisc.HTTPError) {
 	pkHex := pk.Hex()
 	types, err := s.client.SMembers(ctx, s.visorServicesKey(pkHex)).Result()
@@ -475,10 +449,8 @@ func currentTimelineSlot(t time.Time) int64 {
 	return int64(t.Hour()*12 + t.Minute()/5)
 }
 
-// RecordHeartbeat records a visor heartbeat for uptime tracking.
-// Each call increments the daily counter, updates the version/last_seen hash
-// fields, adds the PK to today's online set, and sets the current 5-min
-// timeline slot.
+// RecordHeartbeat records a visor heartbeat for uptime tracking in the daily counter,
+// version and last_seen fields, today's online set and 5-minute timeline slot.
 func (s *redisStore) RecordHeartbeat(ctx context.Context, pk cipher.PubKey, version string) error {
 	now := time.Now().UTC()
 	date := now.Format("2006-01-02")
@@ -504,10 +476,8 @@ func (s *redisStore) RecordHeartbeat(ctx context.Context, pk cipher.PubKey, vers
 	return err
 }
 
-// GetAllVisorSummaries returns uptime summaries for all visors seen in the
-// history window via heartbeats.  Online status = UpdateService succeeded (service entry exists).
-// v2 adds version + daily uptime percentages; timeline (v3) is added by the
-// API layer on-demand via GetDailyTimeline.
+// GetAllVisorSummaries returns uptime summaries for visors with heartbeats in the history
+// window. v2 adds version and daily percentages, and the API layer adds the v3 timeline.
 func (s *redisStore) GetAllVisorSummaries(ctx context.Context, v2 bool, timeline bool) ([]VisorSummary, error) {
 	now := time.Now().UTC()
 
@@ -530,10 +500,8 @@ func (s *redisStore) GetAllVisorSummaries(ctx context.Context, v2 bool, timeline
 			continue
 		}
 
-		// Online = service entry currently exists in Redis (UpdateService sets it
-		// with a TTL; it expires when the visor stops sending heartbeats).
-		// We check for any service type that uses this PK by searching for any
-		// service key pattern.
+		// Online means a live service entry of any type exists for the PK. It expires by TTL when
+		// heartbeats stop.
 		online := s.isServiceOnline(ctx, pkHex)
 
 		version := s.versionLatest(ctx, pkHex, now)
@@ -582,23 +550,8 @@ func (s *redisStore) versionLatest(ctx context.Context, pkHex string, now time.T
 	return ""
 }
 
-// isServiceOnline checks whether any live service entry exists for the given PK hex.
-// A service entry exists when the visor has recently called UpdateService (within TTL).
-//
-// The previous implementation walked the entire keyspace via SCAN cursor=0
-// pattern="service:*:<pk>" COUNT=10. With ~150K keys in production, an
-// offline visor's check meant ~15K SCAN round-trips per call — and this is
-// invoked once per visor seen today inside refreshUptimesCache, which fires
-// every 5 minutes for both v1 and v2 caches. Production redis was spending
-// ~33% of its CPU on SCAN alone (~3316 calls/sec).
-//
-// Now: consult the per-visor service-type index that UpdateService /
-// UpdateServiceAndHeartbeat / DeleteService already maintain (see
-// visorServicesKey + ServicesByPK). Build the actual service keys and
-// resolve in a single multi-key EXISTS. The index can lag primary-key
-// TTLs; an existing index member with no live primary just returns false
-// here, and ServicesByPK's lazy SREM cleans it up on the next read.
-// O(1) Redis round-trips per call regardless of keyspace size.
+// isServiceOnline reports whether the PK has a live service entry. It uses the per-visor
+// index and one EXISTS, never SCAN, which burned redis CPU.
 func (s *redisStore) isServiceOnline(ctx context.Context, pkHex string) bool {
 	types, err := s.client.SMembers(ctx, s.visorServicesKey(pkHex)).Result()
 	if err != nil || len(types) == 0 {
@@ -654,18 +607,13 @@ func (s *redisStore) getDailyUptime(ctx context.Context, pkHex string, now time.
 	return daily, nil
 }
 
-// GetDailyTimeline reads the 288-bit timeline bitmap for each of the last 7 days.
-// '.' = heartbeat received in that 5-minute slot, ' ' = missed.
-// Only days with at least one heartbeat are included.
+// GetDailyTimeline reads the 288-bit timeline of each of the last 7 days that has a
+// heartbeat. '.' means a heartbeat in that 5-minute slot and ' ' none.
 func (s *redisStore) GetDailyTimeline(ctx context.Context, pkHex string, now time.Time) map[string]string {
 	timelines := make(map[string]string)
 
-	// Fetch every history day's timeline bitmap in ONE MGET and read the bits
-	// locally, instead of uptimeHistoryDays × timelineSlots (288) GETBIT
-	// commands. Each timeline is a Redis string bitmap (written with SETBIT);
-	// MGET returns the raw bytes and we extract the 288 bits in Go. The old
-	// per-bit path made GET /uptimes?v=v3 (timeline) hang for the full network
-	// (mirrors the dmsg-discovery fix).
+	// Fetch all days in one MGET and read the bits locally, as per-bit GETBIT calls hung the v3
+	// uptimes request.
 	keys := make([]string, uptimeHistoryDays)
 	dates := make([]string, uptimeHistoryDays)
 	for i := range uptimeHistoryDays {

@@ -8,17 +8,8 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 )
 
-// dmsgDiscArgs splits an operator-supplied --dmsg-disc value into the
-// (httpURL, dmsgURL) pair BootstrapDmsg expects. Defaults to the
-// embedded dmsg URL (deployment.Prod.DmsgDiscoveryDmsg) so the
-// per-PK Entry() fallback rides dmsg-HTTP instead of plain HTTP —
-// finishing the dmsg-only conversion #3163/#3174 started.
-//
-// Selection:
-//   - empty or the embedded Prod HTTP default → dmsg URL
-//   - "dmsg://…" → dmsg URL passthrough
-//   - any other "http(s)://…" → operator opted into a custom HTTP
-//     endpoint, route it the old way
+// dmsgDiscArgs splits --dmsg-disc into HTTP and dmsg URLs. Empty, the Prod HTTP default
+// and dmsg:// go over dmsg. Any other HTTP URL is a custom endpoint and uses HTTP.
 func dmsgDiscArgs(val string) (httpURL, dmsgURL string) {
 	if val == "" || val == deployment.Prod.DmsgDiscovery {
 		return "", deployment.Prod.DmsgDiscoveryDmsg
@@ -31,11 +22,8 @@ func dmsgDiscArgs(val string) (httpURL, dmsgURL string) {
 
 var (
 	dmsgDiscURL = deployment.Prod.DmsgDiscovery
-	// The standalone uptime tracker (deployment.Prod.UptimeTracker) is
-	// decommissioned; visor uptime now comes from the TPD-integrated
-	// /uptimes endpoint (same response shape), reachable via the local
-	// visor's CXO "tpd-uptime" feed / RPC→DMSG chain — the path
-	// `cli ut tpd` uses.
+	// The standalone uptime tracker is decommissioned. Uptime now comes from the
+	// TPD-integrated /uptimes endpoint, which has the same response shape.
 	utURL          = deployment.Prod.TransportDiscovery
 	pubKey         string
 	duration       int

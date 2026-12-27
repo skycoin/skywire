@@ -1,11 +1,7 @@
 // Package services pkg/services/embed.go c3-vis-appsvc
 //
-// Embedding: a service that can run inside a host process which already
-// owns a dmsg client and an identity. The host (the visor) mounts the
-// service's HTTP handler under a path prefix on its own dmsg HTTP port, so
-// the service is addressed as dmsg://<host pk>:80/<prefix>/... and needs no
-// key, no listener and no dmsg sessions of its own. Its CXO work runs on
-// the host's client under the host's key.
+// An embedded service runs in a host such as the visor, mounted under a path prefix on its
+// dmsg HTTP port, with its CXO work on the host's client and key.
 package services
 
 import (
@@ -23,9 +19,8 @@ import (
 
 // Host is what an embedding process provides to a service.
 type Host struct {
-	// DmsgClient is the host's dmsg client. Nil means the service runs
-	// its HTTP surface only and starts none of its CXO publishers or
-	// aggregators (tests, or a host without dmsg).
+	// DmsgClient is the host's dmsg client. If nil, only HTTP runs and no CXO publishers or
+	// aggregators start.
 	DmsgClient *dmsg.Client
 	// PK and SK are the host's identity. Services that bind a CXO node
 	// identity use SK; PK names the host on /health.
@@ -41,10 +36,8 @@ type Host struct {
 	CXO CXOHost
 }
 
-// Embeddable is a Service that can also run inside a host process.
-// Embed builds the service, starts its background work, and returns
-// the HTTP handler for the host to mount. It returns as soon as the
-// service is up; the service stops when ctx is canceled.
+// Embeddable is a Service that can run in a host. Embed starts it and returns the HTTP
+// handler once it is up, and the service stops when ctx is canceled.
 type Embeddable interface {
 	Service
 	Embed(ctx context.Context, host Host) (http.Handler, error)
@@ -61,8 +54,7 @@ var defaultPrefixes = map[string]string{
 	"geoip":               "/geoip",
 }
 
-// Prefix returns the path prefix the block is mounted under: its
-// "prefix" field, or the default for its type, or "/<type>". Always
+// Prefix returns the block's mount prefix from "prefix", the type default or "/<type>". It
 // starts with "/" and never ends with one.
 func (b *Block) Prefix() string {
 	var probe struct {
@@ -95,20 +87,15 @@ func (b Block) MarshalJSON() ([]byte, error) {
 	return b.Raw, nil
 }
 
-// Mount attaches handler under prefix on mux: a request for
-// prefix/health reaches handler as /health. A request for the bare
-// prefix is redirected to prefix/ by the mux.
+// Mount attaches handler under prefix, stripping it from requests. The mux redirects the bare
+// prefix to prefix/.
 func Mount(mux *http.ServeMux, prefix string, handler http.Handler) {
 	prefix = "/" + strings.Trim(prefix, "/")
 	mux.Handle(prefix+"/", http.StripPrefix(prefix, handler))
 }
 
-// CXOHost is the host's CXO publishing, lent to an embedded service. A
-// service aggregates a feed on the same DMSG port visors publish it on, and
-// its host is a visor publishing on that port too, under the same key. A
-// port takes one listener, so the service's aggregator runs on the host's
-// node for that port, and the host's own feed, which no peer delivers to
-// its own node, is handed over in-process.
+// CXOHost lends the host's CXO nodes to an embedded service, since a port takes one listener.
+// The host's own feed is handed over in-process, as no peer delivers it.
 type CXOHost interface {
 	// CXONode returns the host's node listening on port, or nil when the
 	// host publishes nothing there.

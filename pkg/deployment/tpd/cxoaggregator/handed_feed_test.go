@@ -20,9 +20,8 @@ import (
 	tptypes "github.com/skycoin/skywire/pkg/transport/types"
 )
 
-// TestFeedOverHandedStream: a visor's feed reaches TPD's aggregator over a
-// stream handed to TPD's dmsg listener in process, as a host visor does for
-// a feed that came in over skywire, with no dmsg stream between them.
+// TestFeedOverHandedStream checks a feed reaches the aggregator over a stream handed to
+// TPD's dmsg listener in process, as a host visor does.
 func TestFeedOverHandedStream(t *testing.T) {
 	const timeout = 2 * time.Minute
 	env := dmsgtest.NewEnv(t, timeout)

@@ -1,6 +1,5 @@
-// Package dmsgdisc pkg/services/dmsgdisc/reconcile_test.go unit tests for mergeServersByPK, the pure
-// static-config ∪ live-registry reconciliation that keeps the discovery's
-// dmsg-server session set current (registered address wins over drifted config).
+// Package dmsgdisc tests mergeServersByPK, where the registered address wins over a drifted
+// config.
 package dmsgdisc
 
 import (

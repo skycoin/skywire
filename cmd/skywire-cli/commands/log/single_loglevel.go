@@ -1,8 +1,6 @@
 // Package clilog cmd/skywire-cli/commands/log/single_loglevel.go c4-vis-cli
 //
-// `cli log level <pk> [level]` — read or set a remote visor's log level
-// for a while, over dmsghttp. Visors run at info; this turns on debug for
-// the one visor being looked at, while `cli log file <pk> -f` streams it.
+// `cli log level <pk> [level]` reads or temporarily sets a remote visor's log level.
 package clilog
 
 import (
@@ -100,9 +98,8 @@ its pty whitelist.`,
 	},
 }
 
-// localVisorLogLevel sends the request through the local visor when pk is
-// that visor, so it arrives from the visor's own key rather than an
-// ephemeral one its survey whitelist does not name. ok is false otherwise.
+// localVisorLogLevel uses the local visor when pk is that visor, so the request comes from
+// a key its survey whitelist names. ok is false otherwise.
 func localVisorLogLevel(cmd *cobra.Command, pk cipher.PubKey, method, path string, v any) (ok bool, err error) {
 	rc, err := clirpc.ClientQuiet(cmd.Flags())
 	if err != nil {

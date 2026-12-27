@@ -11,10 +11,8 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// Common is the configuration every discovery-type service shares
-// (transport-discovery, address-resolver, route-finder,
-// service-discovery, dmsg-discovery). Each service's Config embeds it, so
-// the same keys mean the same thing in every block.
+// Common is the configuration every discovery-type service shares. Each Config embeds it, so
+// a key means the same thing in every block.
 type Common struct {
 	// PubKey and SecKey are the service's dmsg identity. A service
 	// embedded in a visor uses the visor's instead.
@@ -44,15 +42,13 @@ type Common struct {
 	LogHookLevel string `json:"log_hook_level,omitempty"`
 	// MetricsAddr exposes Prometheus metrics; empty disables it.
 	MetricsAddr string `json:"metrics_addr,omitempty"`
-	// PprofMode is cpu, mem, mutex, block, trace or http (see StartPprof);
-	// PprofAddr is the address the http mode serves on. An address with
-	// no mode means http; neither disables profiling.
+	// PprofMode is cpu, mem, mutex, block, trace or http (see StartPprof), and PprofAddr the http
+	// address. An address with no mode means http, and neither disables it.
 	PprofMode string `json:"pprof_mode,omitempty"`
 	PprofAddr string `json:"pprof_addr,omitempty"`
 
-	// Testing runs the service for a test network: the store is in memory
-	// unless Redis is set, and checks that only make sense on the public
-	// network are relaxed. Requests are authenticated as always.
+	// Testing runs for a test network, with an in-memory store unless Redis is set and public
+	// network checks relaxed. Requests are still authenticated.
 	Testing bool `json:"testing,omitempty"`
 	// SurveyWhitelist are the keys allowed to read the service's debug and
 	// survey endpoints. Empty means the deployment's list (see SurveyKeys).
@@ -87,11 +83,8 @@ func (c *Common) LogTag(def string) string {
 	return def
 }
 
-// NonceStoreType is where auth nonces live. Requests over dmsg are
-// authenticated by the stream's key and never consult nonces, so only a
-// plain-HTTP surface needs them durable: redis when one is served and the
-// store is redis, memory otherwise. Every service keeps a nonce store: its
-// clients fetch a nonce before their first request.
+// NonceStoreType is redis only when plain HTTP is served and the store is redis, else memory,
+// since dmsg requests use no nonces. Every service keeps a nonce store.
 func NonceStoreType(store storeconfig.Type, plainHTTP bool) storeconfig.Type {
 	if plainHTTP && store == storeconfig.Redis {
 		return storeconfig.Redis
@@ -140,9 +133,8 @@ func (c *Common) NonceStoreConfig(plainHTTP bool) storeconfig.Config {
 // DefaultPprofAddr is where http profiling serves when no address is set.
 const DefaultPprofAddr = "localhost:6060"
 
-// StartPprof starts profiling as PprofMode and PprofAddr select, the same
-// way in every service and in the visor. The returned func finalizes a
-// file profile (cpu, mem, ...) on shutdown.
+// StartPprof starts profiling as PprofMode and PprofAddr select. The returned func finalizes
+// a file profile on shutdown.
 func (c *Common) StartPprof(log *logging.Logger) (stop func()) {
 	mode, addr := c.PprofMode, c.PprofAddr
 	if mode == "" && addr == "" {
@@ -157,9 +149,8 @@ func (c *Common) StartPprof(log *logging.Logger) (stop func()) {
 	return dmsgcmdutil.InitPProf(log, mode, addr)
 }
 
-// MergeCommon overlays every field src sets onto dst. A service's config
-// file overlays its command-line flags with it, so a key means the same
-// thing in every service's file.
+// MergeCommon overlays every field src sets onto dst, so a config file overrides the
+// command-line flags.
 func MergeCommon(dst *Common, src Common) {
 	if !src.PubKey.Null() {
 		dst.PubKey = src.PubKey

@@ -10,9 +10,8 @@ import (
 	"github.com/skycoin/skywire/pkg/deployment/charts"
 )
 
-// State is what a running service reports about itself: `skywire cli visor
-// state` lists it for every service the visor embeds. Every service fills
-// the same fields, so one query reads the whole deployment host.
+// State is what a running service reports, listed by `skywire cli visor state`. All services
+// fill the same fields, so one query reads the whole host.
 type State struct {
 	// Store is the service's data store: "redis" or "memory".
 	Store string `json:"store"`

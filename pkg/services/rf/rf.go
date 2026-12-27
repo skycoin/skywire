@@ -98,9 +98,8 @@ type service struct {
 	stats *charts.ServiceStats
 }
 
-// build creates the transport store and the API and warms the route
-// graph. dmsgAddr is what the API reports on /health. The returned
-// close releases the store.
+// build creates the store and API and warms the route graph. dmsgAddr goes on /health, and
+// the returned close releases the store.
 func (s *service) build(ctx context.Context, logger *logging.Logger, dmsgAddr string) (*api.API, func(), error) {
 	cfg := s.cfg
 	rfstore.SetLandmarkRouting(!cfg.DisableLandmarkRouting)
@@ -132,8 +131,7 @@ func (s *service) build(ctx context.Context, logger *logging.Logger, dmsgAddr st
 	return rfAPI, transportStore.Close, nil
 }
 
-// Embed runs route-finder inside a host process: the API is returned
-// for the host to mount under a path prefix on its own dmsg HTTP port.
+// Embed runs route-finder in a host, which mounts the returned API on its dmsg HTTP port.
 // Nothing listens.
 func (s *service) Embed(ctx context.Context, host services.Host) (http.Handler, error) {
 	logger := host.Log

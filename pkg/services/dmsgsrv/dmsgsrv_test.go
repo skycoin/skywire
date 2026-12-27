@@ -1,10 +1,5 @@
-// Package dmsgsrv — pkg/services/dmsgsrv/dmsgsrv_test.go: covers the
-// config plumbing (ParseBlock / LoadFile / factory / New), the
-// registration init, the validation branches of Run that return before
-// any networking starts, and direct exercises of the dmsg-side helpers
-// (buildTransitDmsg / newDmsgOnly / serveDmsgSurfaces / serveRouteSetup)
-// driven with short-lived contexts so the real dmsg primitives spin up
-// and tear down without reaching the network.
+// Package dmsgsrv tests config loading, Run's validation and the dmsg helpers with short
+// contexts, without reaching the network.
 package dmsgsrv
 
 import (
@@ -157,10 +152,8 @@ func TestRunLocalAddressPortError(t *testing.T) {
 }
 
 func TestRunNoDiscoveryDmsg(t *testing.T) {
-	// A legacy Discovery without a discovery_dmsg PK exercises the full
-	// early Run path (MaxSessions default, HTTPAddress derivation,
-	// metrics, router, ServerAPI, peer + deployment folding) and then
-	// fails the strict dmsg-only check — all without opening a socket.
+	// A legacy Discovery without discovery_dmsg runs the early Run path and fails the dmsg-only
+	// check without opening a socket.
 	svc := New(&Config{
 		Discovery:    "http://disc.example.com",
 		LocalAddress: "//127.0.0.1:8081"}, testLog()).(*service)
@@ -270,18 +263,8 @@ func TestServeRouteSetup(t *testing.T) {
 	_ = dmsg.DefaultDmsgHTTPPort
 }
 
-// NOTE: Run's full happy path (lines past the strict dmsg-only check —
-// dmsg server start, HTTP API listener, health/debug surfaces) is
-// intentionally NOT covered by a live test. Run blocks on
-// <-runCtx.Done() while serving, and its deferred shutdown calls
-// (*dmsg.Server).Close → delEntry(context.Background()) with NO timeout,
-// which deregisters from the discovery over dmsg. Offline (no real
-// discovery/peer) that DELETE never resolves and Close hangs forever, so
-// the server cannot tear down in a unit-test environment. Covering it
-// would require a full live dmsg harness (real discovery + reachable
-// peers) — high-cost and brittle. The validation branches above plus the
-// direct buildTransitDmsg / serveDmsgSurfaces / serveRouteSetup tests
-// exercise everything reachable without that infrastructure.
+// Run's happy path is not tested, since offline its shutdown calls Server.Close, whose
+// delEntry has no timeout and hangs forever.
 
 func writeFile(t *testing.T, path, content string) {
 	t.Helper()

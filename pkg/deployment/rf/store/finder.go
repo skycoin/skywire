@@ -24,12 +24,8 @@ var (
 	ErrRouteNotFound = errors.New("route not found")
 )
 
-// GetRoute returns routes from source to destination with hop counts within [minLen, maxLen],
-// prioritized by shortest hop count first, with no duplicate vertices in the route.
-//
-// Bounded variant: stops the BFS as soon as `number` valid routes have been
-// collected. Use StreamRoutes for the unbounded streaming form when memory
-// matters more than the convenience of a slice.
+// GetRoute returns up to number loop-free routes within [minLen, maxLen], fewest hops
+// first. StreamRoutes is the streaming form.
 func (g *Graph) GetRoute(ctx context.Context, source, destination cipher.PubKey, minLen, maxLen, number int) ([]routing.Route, error) {
 	if number <= 0 {
 		number = 1
@@ -48,17 +44,11 @@ func (g *Graph) GetRoute(ctx context.Context, source, destination cipher.PubKey,
 	return routes, nil
 }
 
-// HopLatencyPenaltyMS is the latency assumed for a transport that has no
-// measured latency. It keeps latency-weighted routing usable when data is
-// missing: an unmeasured edge is treated as worse than a typical measured one
-// (so measured low-latency edges win), and a route of all-unmeasured edges is
-// effectively ranked by hop count (number of hops × penalty) — degrading to the
-// legacy behavior rather than treating missing data as free.
+// HopLatencyPenaltyMS is assumed for unmeasured transports, so missing data is never
+// free and all-unmeasured routes rank by hop count.
 const HopLatencyPenaltyMS = 500.0
 
-// routeLatency returns a route's total latency in milliseconds: the sum of each
-// hop's measured transport latency from the graph, substituting
-// HopLatencyPenaltyMS for any edge without a measurement.
+// routeLatency sums each hop's latency in ms, using HopLatencyPenaltyMS if unmeasured.
 func (g *Graph) routeLatency(r routing.Route) float64 {
 	var total float64
 	for _, h := range r.Hops {
@@ -77,14 +67,8 @@ func (g *Graph) routeLatency(r routing.Route) float64 {
 	return total
 }
 
-// GetRouteWeighted returns up to `number` routes from source to destination
-// within [minLen, maxLen]. When byLatency is true it returns the
-// lowest-total-latency routes (a slightly longer path can win over a shorter
-// high-latency one); when false it returns the shortest-hop routes — identical
-// to GetRoute. Latency mode collects a bounded candidate pool from the same BFS
-// and sorts it, so it stays memory-safe on dense graphs.
-// routeKey identifies a memoized GetRouteWeighted result on a Graph. All
-// fields are comparable, so it is a usable map/sync.Map key directly.
+// routeKey identifies a memoized GetRouteWeighted result on a Graph. It is usable as a
+// map key.
 type routeKey struct {
 	source, destination cipher.PubKey
 	minLen, maxLen      int
@@ -92,9 +76,7 @@ type routeKey struct {
 	byLatency           bool
 }
 
-// routeEntry is a once-computed cache slot. once guards the single BFS; the
-// result is immutable afterwards and shared read-only by every caller that
-// hit the same key.
+// routeEntry is a once-computed cache slot. The result is immutable and shared read-only.
 type routeEntry struct {
 	once   sync.Once
 	routes []routing.Route
@@ -104,17 +86,8 @@ type routeEntry struct {
 // sharedSearchTimeout bounds a search that several callers may wait for.
 const sharedSearchTimeout = 30 * time.Second
 
-// GetRouteWeighted returns up to `number` routes source→destination, memoized
-// per Graph. The exhaustive BFS over the (dense) transport graph is expensive
-// — seconds per request for well-connected pairs — and the fleet re-asks for
-// the same pairs constantly (session churn), so without a cache the
-// route-finder re-runs an identical search on every repeat. The memo collapses
-// those to one BFS per unique request for the life of this graph, and its
-// sync.Once also deduplicates a concurrent thundering herd of identical
-// requests into a single search rather than N. Failures are not cached (the
-// entry is dropped) so a transient miss can be retried immediately; only
-// successful route sets persist, until the next graph rebuild swaps in a fresh
-// (empty) memo. Callers must treat the returned slice as read-only.
+// GetRouteWeighted returns routes by latency if byLatency, else hops, memoized per Graph.
+// Failures are not cached. Callers must not modify the returned slice.
 func (g *Graph) GetRouteWeighted(ctx context.Context, source, destination cipher.PubKey, minLen, maxLen, number int, byLatency bool) ([]routing.Route, error) {
 	if number <= 0 {
 		number = 1
@@ -131,9 +104,7 @@ func (g *Graph) GetRouteWeighted(ctx context.Context, source, destination cipher
 		defer cancel()
 		e.routes, e.err = g.computeRouteWeighted(ctx, source, destination, minLen, maxLen, number, byLatency)
 		if e.err != nil {
-			// Don't cache failures — a later request (or a warmer graph)
-			// may succeed. Concurrent waiters on this same once still see
-			// this error, which is correct: they were part of this attempt.
+			// Do not cache failures, as a later try may succeed. Waiters on this once get the error.
 			g.routeMemo.Delete(key)
 		}
 	})
@@ -146,22 +117,15 @@ func (g *Graph) computeRouteWeighted(ctx context.Context, source, destination ci
 		return g.GetRoute(ctx, source, destination, minLen, maxLen, number)
 	}
 
-	// Landmark (transit-node) routing: a budget-bounded direct BFS keeps the
-	// optimal answer for every pair it can resolve cheaply, and the expensive
-	// far pairs — the ones that peg the RF with a multi-second exhaustive
-	// search — are answered by composing src->hub->dst instead. Returns
-	// ok=false only when neither the budget BFS nor composition found anything,
-	// in which case we fall through to the full exhaustive BFS below. See
-	// landmark.go.
+	// Landmark routing composes expensive far pairs as src->hub->dst. ok=false falls through
+	// to the exhaustive BFS (see landmark.go).
 	if landmarkRouting() {
 		if routes, ok := g.routesLandmarkHybrid(ctx, source, destination, minLen, maxLen, number); ok {
 			return routes, nil
 		}
 	}
 
-	// Pool larger than `number` so a lower-latency path that BFS emits a little
-	// later (e.g. one more hop, but faster edges) can still win — bounded so
-	// dense graphs don't blow up the sort.
+	// Pool more than number so a later but faster path can win, bounded to limit the sort.
 	poolCap := min(max(number*32, 128), 2048)
 
 	type scored struct {
@@ -191,36 +155,18 @@ func (g *Graph) computeRouteWeighted(ctx context.Context, source, destination ci
 	return out, nil
 }
 
-// DefaultMaxBFSQueue is the default per-call BFS queue cap when the
-// caller of StreamRoutesWithCap passes 0 / negative. Conservative
-// enough to fit comfortably on a CLI/visor without OOMing dense
-// networks at high --max.
+// DefaultMaxBFSQueue is the queue cap when StreamRoutesWithCap gets none, small enough
+// not to OOM a CLI or visor on dense graphs.
 const DefaultMaxBFSQueue = 200000
 
-// StreamRoutes is the streaming form of GetRoute: it yields each valid path
-// as soon as the BFS finds it, by invoking onRoute. Returning false from
-// onRoute stops the search.
-//
-// Equivalent to StreamRoutesWithCap with the default queue cap.
+// StreamRoutes yields each valid path to onRoute as BFS finds it, until onRoute returns
+// false. It uses the default queue cap.
 func (g *Graph) StreamRoutes(ctx context.Context, source, destination cipher.PubKey, minLen, maxLen int, onRoute func(routing.Route) bool) error {
 	return g.StreamRoutesWithCap(ctx, source, destination, minLen, maxLen, DefaultMaxBFSQueue, onRoute)
 }
 
-// StreamRoutesWithCap is StreamRoutes with an explicit per-call queue
-// cap. queueCap <= 0 means unbounded (use with caution; dense graphs at
-// high maxLen can OOM).
-//
-// BFS naturally explores by increasing hop length, so paths are emitted in
-// shortest-first order — no post-search sort is needed, and the caller
-// can stop after collecting enough short paths without paying for deeper
-// exploration.
-//
-// Memory: the working set is the BFS queue + the path being emitted; we
-// never accumulate every valid path. The queue itself is capped by
-// queueCap, so even count=0 (unbounded) requests have a hard memory
-// ceiling. When the cap is hit, neighbor expansion is suppressed —
-// already-queued paths still drain and emit, but new branches are
-// dropped, so coverage degrades while the process stays alive.
+// StreamRoutesWithCap yields paths shortest first. queueCap <= 0 is unbounded and can
+// OOM. At the cap new branches are dropped while queued paths still drain.
 func (g *Graph) StreamRoutesWithCap(ctx context.Context, source, destination cipher.PubKey, minLen, maxLen, queueCap int, onRoute func(routing.Route) bool) error {
 	sourceVertex, ok := g.graph[source]
 	if !ok {
@@ -231,13 +177,8 @@ func (g *Graph) StreamRoutesWithCap(ctx context.Context, source, destination cip
 		return ErrNoRoute
 	}
 
-	// Parent-pointer BFS. Each item points to its PARENT instead of carrying a
-	// copied path slice, so a path's ancestors are SHARED across all sibling
-	// branches rather than duplicated into every descendant. That removes the
-	// per-neighbor make+copy that dominated this function's cost — a CPU profile
-	// of the live route-finder showed ~60% of its time in GC heap-scanning driven
-	// by those path-slice allocations, plus the memmove of the copy. The full
-	// path is materialized once, only when a route is actually emitted.
+	// Parent-pointer BFS shares ancestors, avoiding a path copy per neighbor that dominated
+	// GC time. The full path is built only when a route is emitted.
 	queue := []*bfsItem{{current: sourceVertex, hops: 0}}
 	emitted := 0
 	queueCapHit := false
@@ -275,19 +216,14 @@ func (g *Graph) StreamRoutesWithCap(ctx context.Context, source, destination cip
 				continue // avoid cycles
 			}
 
-			// DMSG transports can only appear as the last hop in a route.
-			// A dmsg transport is brokered by a dmsg server intermediary that
-			// is not visible to the route. Allowing two dmsg hops in one route
-			// risks looping traffic through the same dmsg server, and there
-			// is no way to detect or prevent that at route-build time.
+			// DMSG transports may only be the last hop. Two dmsg hops could loop through one dmsg
+			// server, which cannot be detected at build time.
 			if conn, ok := item.current.connections[neighbor.edge]; ok &&
 				conn.Type == tptypes.DMSG && neighbor != destinationVertex {
 				continue
 			}
 
-			// Memory safety: once the queue hits the cap, stop pushing
-			// new items but let the existing ones drain. The flag is
-			// sticky so we don't oscillate.
+			// At the cap stop pushing but drain the rest. The flag is sticky to avoid oscillating.
 			if queueCap > 0 && len(queue) >= queueCap {
 				queueCapHit = true
 				break
@@ -310,10 +246,8 @@ func (g *Graph) StreamRoutesWithCap(ctx context.Context, source, destination cip
 	return nil
 }
 
-// bfsItem is one frontier node of the parent-pointer route BFS: its vertex plus a
-// pointer to the frontier node it was reached FROM. Ancestors are shared across
-// sibling branches instead of being copied into every descendant's path slice,
-// which is what removes the per-neighbor allocation that dominated the search.
+// bfsItem is a BFS frontier node, a vertex plus a pointer to where it was reached from,
+// so ancestors are shared rather than copied.
 type bfsItem struct {
 	current *vertex
 	parent  *bfsItem
@@ -331,10 +265,8 @@ func itemPathContains(it *bfsItem, v *vertex) bool {
 	return false
 }
 
-// pathFromItem materializes the full source→it vertex path (root first) so
-// buildRoute can read consecutive hops. Called ONLY when a route is emitted — not
-// per neighbor expansion — so the one path allocation is paid per result, not per
-// frontier node. it.hops is the index of it.current in the returned slice.
+// pathFromItem builds the source-to-item path, root first, with it.hops the item's index.
+// Call it only when a route is emitted.
 func pathFromItem(it *bfsItem) []*vertex {
 	path := make([]*vertex, it.hops+1)
 	for p := it; p != nil; p = p.parent {

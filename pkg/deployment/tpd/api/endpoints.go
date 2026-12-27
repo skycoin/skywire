@@ -22,28 +22,12 @@ import (
 	"github.com/skycoin/skywire/pkg/transport"
 )
 
-// swVisorVersionHeader carries the registering visor's version in v3
-// requests (replacing the Version field inside SignedEntry which v3
-// drops along with the per-entry signatures).
+// swVisorVersionHeader carries the registering visor's version in v3 requests, which have no
+// SignedEntry.
 const swVisorVersionHeader = "SW-Visor-Version"
 
-// registerTransportV3 accepts a list of bare transport.Entry from the
-// authenticated visor. Matches the shape stored in the DHT under
-// SHA256(visorPK || "tp"), making HTTP registration wire-compatible
-// with the DHT dataset.
-//
-// Security model: the outer request is authenticated via SW-Sig (the
-// httpauth middleware), so the server knows which PK submitted the
-// list. Per-entry pairwise signatures are not carried — the existing
-// v2 path never stored them anyway (store.RegisterTransportsBatch
-// persists only ID/edges/type/label/timing, not Signatures), so this
-// change only eliminates wire bytes and JSON encoding on both sides.
-//
-// The registering visor must be an edge of every entry in the batch.
-// Entries where the auth PK is not an edge are silently skipped rather
-// than erroring the whole batch — lets a visor that accidentally
-// includes a peer's transport get a successful partial registration
-// rather than retrying the whole set.
+// registerTransportV3 takes bare entries authenticated by SW-Sig, with no per-entry
+// signatures. Entries the caller is not an edge of are silently skipped.
 func (api *API) registerTransportV3(w http.ResponseWriter, r *http.Request) {
 	authPK, ok := r.Context().Value(httpauth.ContextAuthKey).(cipher.PubKey)
 	if !ok {
@@ -65,9 +49,8 @@ func (api *API) registerTransportV3(w http.ResponseWriter, r *http.Request) {
 
 	version := r.Header.Get(swVisorVersionHeader)
 
-	// Filter to entries where the caller is an edge and wrap in
-	// SignedEntry so the existing store/mirror code paths work
-	// unchanged. Signatures are zero-valued; the store ignores them.
+	// Keep entries where the caller is an edge, wrapped in SignedEntry for the existing paths.
+	// The zero signatures are ignored.
 	signed := make([]*transport.SignedEntry, 0, len(entries))
 	touchedEdges := make(map[cipher.PubKey]struct{})
 	for _, e := range entries {
@@ -110,10 +93,8 @@ func (api *API) registerTransportV3(w http.ResponseWriter, r *http.Request) {
 	httputil.WriteJSON(w, r, http.StatusCreated, out)
 }
 
-// getTransportsByEdgeV3 returns []*transport.Entry — identical shape to
-// the DHT value written by the mirror. Internally delegates to the
-// same store.GetTransportsByEdge that v2 uses; it's already the bare
-// Entry list (SignedEntry is not persisted).
+// getTransportsByEdgeV3 returns []*transport.Entry, the same shape as the DHT value the
+// mirror writes.
 func (api *API) getTransportsByEdgeV3(w http.ResponseWriter, r *http.Request) {
 	edgeParam := r.PathValue("edge")
 	var edge cipher.PubKey
@@ -166,11 +147,8 @@ func (api *API) registerTransport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Post-registration: CXO publish, DHT mirror, heartbeats.
-	// For DHT mirror we collect the distinct edge PKs touched by the batch
-	// and remirror each edge's full transport list once below — a single
-	// Mirror per edge rather than per-entry-per-edge (which would just
-	// overwrite the same target repeatedly and lose all but the last).
+	// Collect the distinct edge PKs so each is mirrored to the DHT once below, with its full
+	// list, instead of overwriting per entry.
 	var entryVersion string
 	touchedEdges := make(map[cipher.PubKey]struct{})
 	for _, entry := range entries {
@@ -188,10 +166,7 @@ func (api *API) registerTransport(w http.ResponseWriter, r *http.Request) {
 	}
 	api.mirrorEdges(r.Context(), touchedEdges)
 
-	// Record a heartbeat for the registering visor. This piggybacks on
-	// the 90s transport re-registration cycle so the TPD's /uptimes
-	// endpoint has the same version + daily data as the uptime tracker
-	// without requiring a separate heartbeat call from the visor.
+	// Heartbeat here so /uptimes gets version and daily data without a separate visor call.
 	if pk, ok := r.Context().Value(httpauth.ContextAuthKey).(cipher.PubKey); ok {
 		if err := api.store.RecordHeartbeat(r.Context(), pk, entryVersion); err != nil {
 			api.log(r).WithError(err).Debug("Failed to record heartbeat from transport registration")
@@ -219,10 +194,8 @@ func (api *API) getTransportByID(w http.ResponseWriter, r *http.Request) {
 	httputil.WriteJSON(w, r, http.StatusOK, entry)
 }
 
-// POST /transports/edges
-// Accepts a JSON array of PK hex strings and returns all transports
-// involving any of those PKs. More efficient than calling
-// GET /transports/edge:{edge} multiple times or fetching /all-transports.
+// POST /transports/edges takes a JSON array of PKs and returns all transports involving any
+// of them.
 func (api *API) getTransportsByEdges(w http.ResponseWriter, r *http.Request) {
 	var pks []string
 	if err := json.NewDecoder(r.Body).Decode(&pks); err != nil {
@@ -265,9 +238,7 @@ func (api *API) getTransportByEdge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// /transports/edge:<PK> is polled by every visor on a short cadence to
-	// learn its own and peers' transports. Serve a memoized, gzipped response
-	// body so identical repeat polls don't hit Redis or re-marshal per call.
+	// Every visor polls /transports/edge often, so serve a memoized gzipped body.
 	raw, gz, err := api.edgeRespCache.body(pk, func() ([]byte, error) {
 		entries, e := api.store.GetTransportsByEdge(r.Context(), pk)
 		if e != nil {
@@ -344,10 +315,8 @@ func (api *API) getAllTransportsStats(w http.ResponseWriter, r *http.Request) {
 		selfTransports = false
 	}
 
-	// Warm path: the background-refreshed all-transports cache is already
-	// in RAM, so count off it (no redis round-trip). Cold path: count in
-	// the store via GetTransportSummary — a single index+MGET pass that
-	// never materializes []*transport.Entry.
+	// Count off the warm cache if present, else with GetTransportSummary, which never builds
+	// the entry slice.
 	var summary *store.TransportSummary
 	if entries, at := api.transportsSnapshot(selfTransports); entries != nil {
 		setSnapshotHeaders(w, at, len(entries))
@@ -398,21 +367,15 @@ func (api *API) getAllTransportsPerKeyStats(w http.ResponseWriter, r *http.Reque
 		api.writeError(w, r, store.ErrTransportNotFound)
 		return
 	}
-	// Same snapshot as /all-transports/stats when both are served warm, which
-	// is what makes "the per-key sum is twice the aggregate total" a checkable
-	// invariant rather than a race. See transportsSnapshot.
+	// The same snapshot as /all-transports/stats when warm, so the per-key sum is checkably
+	// twice the total (transportsSnapshot).
 	setSnapshotHeaders(w, at, len(entries))
 
 	httputil.WriteJSON(w, r, http.StatusOK, perKeyCounts(entries))
 }
 
-// perKeyCounts is the per-key-stats reduction: for every edge key, its
-// transports counted by type, plus "total".
-//
-//	{"pk1": {"total": 15, "stcpr": 1, "sudph": 14}, ...}
-//
-// Shared by the HTTP handler and the per-key CXO feed, so both serve one
-// shape computed one way.
+// perKeyCounts counts each edge key's transports by type, plus "total". The HTTP handler and
+// the per-key CXO feed share it.
 func perKeyCounts(entries []*transport.Entry) map[string]map[string]int {
 	// Count by key and hex-encode each distinct key once, not once per edge.
 	by := make(map[cipher.PubKey]map[string]int)
@@ -481,9 +444,8 @@ func (api *API) deleteTransport(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// deleteTransportsBatch deletes multiple transports in a single request.
-// The caller must be an edge on each transport. Only transports where the caller
-// is an edge will be deleted; others are silently skipped.
+// deleteTransportsBatch deletes several transports at once. Those the caller is not an edge
+// of are silently skipped.
 func (api *API) deleteTransportsBatch(w http.ResponseWriter, r *http.Request) {
 	pk, ok := r.Context().Value(httpauth.ContextAuthKey).(cipher.PubKey)
 	if !ok {
@@ -656,12 +618,8 @@ func (api *API) getVisorBandwidth(w http.ResponseWriter, r *http.Request) {
 	httputil.WriteJSON(w, r, http.StatusOK, history)
 }
 
-// GET /uptimes
-// Query params:
-//
-//	v=v2   — extended format with version and daily uptime percentages
-//	v=v3   — v2 + per-day timeline bitmaps (288 chars per day, '.'=up ' '=down)
-//	visors — semicolon-separated PK hex list to filter (required for v3, optional for v1/v2)
+// GET /uptimes. v=v2 adds version and daily percentages, v=v3 adds 288-char day timelines.
+// visors is a semicolon-separated PK list, required for v3.
 func (api *API) getUptimes(w http.ResponseWriter, r *http.Request) {
 	version := r.URL.Query().Get("v")
 	visorsParam := r.URL.Query().Get("visors")
@@ -769,18 +727,15 @@ func (api *API) getUptimesV3(w http.ResponseWriter, r *http.Request, visorsParam
 	httputil.WriteJSON(w, r, http.StatusOK, filtered)
 }
 
-// bulkUptimesRequest is the JSON body for POST /uptimes. Accepts a
-// list of visor PKs and an optional version ("v2"/"v3"). This avoids
-// URL-length limits that hit when filtering hundreds of PKs via the
-// query-string ?visors= parameter on the GET path.
+// bulkUptimesRequest is the JSON body of POST /uptimes (version "v2"/"v3"), which avoids URL
+// length limits with many PKs.
 type bulkUptimesRequest struct {
 	PKs     []string `json:"pks"`
 	Version string   `json:"v,omitempty"` // "v2" or "v3"; empty = v1
 }
 
-// POST /uptimes — bulk visor uptime query.
-// Body: {"pks": ["pk1","pk2",...], "v": "v2"}
-// Response: same shape as GET /uptimes?v=<v>&visors=<pks>.
+// POST /uptimes takes {"pks": [...], "v": "v2"} and answers like
+// GET /uptimes?v=<v>&visors=<pks>.
 func (api *API) postUptimes(w http.ResponseWriter, r *http.Request) {
 	var req bulkUptimesRequest
 	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
@@ -824,9 +779,8 @@ type bulkTransportUptimesRequest struct {
 	V     string   `json:"v,omitempty"`     // response version
 }
 
-// POST /uptimes/transports — bulk transport uptime query.
-// Body: {"pks": [...]} or {"ids": [...]} with optional "v", "type", "edges".
-// Response: same shape as GET /uptimes/transports with equivalent filters.
+// POST /uptimes/transports takes "pks" or "ids" with optional "v", "type", "edges" and
+// answers like the GET.
 func (api *API) postTransportUptimes(w http.ResponseWriter, r *http.Request) {
 	var req bulkTransportUptimesRequest
 	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
@@ -983,10 +937,8 @@ type VersionEntry struct {
 	Online  *bool  `json:"on,omitempty"` // Only included if status=true
 }
 
-// GET /versions - returns all PKs with their versions
-// Query params:
-//   - on=true|false|all|none (filter by online status)
-//   - status=true (include online status in response)
+// GET /versions returns all PKs with versions. on=true|false|all|none filters by online
+// status and status=true includes it.
 func (api *API) getVersions(w http.ResponseWriter, r *http.Request) {
 	uptimes := api.getUptimesFromCache()
 	if uptimes == nil {
@@ -1033,10 +985,8 @@ func (api *API) getVersions(w http.ResponseWriter, r *http.Request) {
 	httputil.WriteJSON(w, r, http.StatusOK, result)
 }
 
-// GET /versions/{pks} - returns versions for specific PKs (comma-separated)
-// Query params:
-//   - on=true|false|all|none (filter by online status)
-//   - status=true (include online status in response)
+// GET /versions/{pks} returns versions for comma-separated PKs, with the same on and status
+// params.
 func (api *API) getVersionsByPKs(w http.ResponseWriter, r *http.Request) {
 	pksParam := r.PathValue("pks")
 	if pksParam == "" {
@@ -1125,20 +1075,10 @@ func splitPKs(pks string) []string {
 	return result
 }
 
-/*
-	<<< TRANSPORT UPTIME ENDPOINTS >>>
-*/
+// Transport uptime endpoints.
 
-// GET /uptimes/transports
-// Lightweight transport uptime list.
-// Query params:
-//
-//	v=v2       — include type + daily percentages
-//	v=v3       — v2 + timeline bitmaps
-//	visors     — semicolon-separated PK hex list (transports involving these visors)
-//	tp         — semicolon-separated transport ID list
-//	type       — filter by transport type (stcpr, sudph)
-//	edges=true — include edge_a and edge_b in response
+// GET /uptimes/transports. v=v2|v3 (v3 adds timelines), visors and tp are semicolon lists,
+// type=stcpr|sudph, edges=true adds edge_a and edge_b.
 func (api *API) getTransportUptimes(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
 	version := query.Get("v")

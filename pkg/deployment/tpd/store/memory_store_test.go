@@ -1,7 +1,4 @@
-// Package store — memory_store_test.go: exhaustive coverage of the
-// in-memory TransportStore (the test double used across the tpd API
-// tests) and the New() factory. The redis-backed implementations need a
-// live redis / miniredis and are not covered here.
+// Package store tests the in-memory TransportStore and New. The redis stores are not covered.
 package store
 
 import (
@@ -218,9 +215,8 @@ func TestMemoryStore_VisorSummariesAndMetrics(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, vm, 2)
 
-	// Transport metrics: the memory store has no latency/bandwidth, so
-	// buildTransportMetrics filters everything out — but the type-filter,
-	// edges, and lookup paths still run.
+	// The memory store has no latency or bandwidth, so all metrics are filtered out, but the type
+	// filter, edge and lookup paths still run.
 	_, err = s.GetAllTransportMetrics(ctx, MetricsQuery{})
 	require.NoError(t, err)
 	_, err = s.GetAllTransportMetrics(ctx, MetricsQuery{Type: "stcpr", Edges: true})

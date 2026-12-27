@@ -17,10 +17,8 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// TestMetricsPublishedDaysMatchSubscriber checks that what a reader in this
-// process gets from the metrics publisher (PublishedDays, PublishedDayParts)
-// is what a subscriber to the feed holds, byte for byte, including days whose
-// leaves the publisher dropped from memory after publishing.
+// TestMetricsPublishedDaysMatchSubscriber checks that in-process reads match a feed
+// subscriber byte for byte, including days dropped from memory after publishing.
 func TestMetricsPublishedDaysMatchSubscriber(t *testing.T) {
 	pk, sk := cipher.GenerateKeyPair()
 	pub, err := treestore.NewWithTCP("127.0.0.1:0", sk, treestore.PubConfig{

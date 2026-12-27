@@ -1,18 +1,7 @@
 // Package store pkg/deployment/tpd/store/visorbw.go c3-net-discovery
 //
-// Per-visor daily bandwidth: what the reward system pays pool 2 from.
-//
-// Pool 2 pays each visor for the bytes it sent, but not for traffic between
-// visors on one IP: an operator could otherwise pay themselves for moving bytes
-// between their own visors. Each visor marks such transports itself — a peer
-// it reaches at a private address or at its own public IP is on its own
-// network (transport.ManagedTransport.SameNetwork) — and TPD keeps that mark
-// on the transport's day (DailyEdgeBandwidth.SameNetwork). A visor cannot mark
-// a peer whose address it does not see, such as over webrtc, so TPD also
-// leaves out a transport whose two edges the address resolver sees at one
-// public IP. When a day settles, TPD reduces it to per-visor totals without
-// those transports: a ~50 KB day, where shipping every transport to the reward
-// host to judge there cost ~9 MB.
+// Per-visor daily bandwidth for reward pool 2. Traffic on one network or public IP is left
+// out, so operators cannot pay themselves for moving bytes between their own visors.
 package store
 
 // VisorBWDayPrefix is the per-visor bandwidth feed's sub-tree; a settled day
@@ -26,9 +15,8 @@ func VisorBWDayPath(date string) string { return VisorBWDayPrefix + date }
 type VisorBWDay struct {
 	Version int    `json:"version"`
 	Date    string `json:"date"`
-	// Transports is how many transports moved bytes that day, and
-	// SameNetworkExcluded how many of them were left out because an edge
-	// marked the other as on its own network or both share a public IP.
+	// Transports is how many moved bytes that day, and SameNetworkExcluded how many were left out
+	// for being marked same-network or sharing a public IP.
 	Transports          int `json:"transports"`
 	SameNetworkExcluded int `json:"same_network_excluded"`
 	// Unverified is how many transports only one edge reported that day. Their
@@ -39,16 +27,12 @@ type VisorBWDay struct {
 	Visors map[string]map[string]uint64 `json:"visors"`
 }
 
-// VisorBWVersion is the current VisorBWDay version. It continues the reward
-// system's bandwidth-file versions (1: a {pk: bytes} map; 2: per-transport
-// sent bytes, from bw-collect), so a leaf body IS a hist/<date>_bandwidth.json.
+// VisorBWVersion is the VisorBWDay version. It continues the reward system's bandwidth-file
+// versions (1 and 2), so a leaf body is a hist/<date>_bandwidth.json.
 const VisorBWVersion = 3
 
-// SenderBytes is what each edge of a transport verifiably sent on one day: the
-// lesser of what it reports sending and what the other edge reports receiving.
-// A transport only one edge reported pays neither, since nothing confirms it.
-// Where both edges reported checkpoints of the same conn, it is also capped by
-// the bytes those checkpoints verify.
+// SenderBytes is the lesser of what an edge reports sending and the other receiving. One
+// reporter pays neither, and shared checkpoints cap it further.
 func SenderBytes(d DailyEdgeBandwidth) (sentA, sentB uint64) {
 	if !BothReported(d) {
 		return 0, 0
@@ -56,9 +40,8 @@ func SenderBytes(d DailyEdgeBandwidth) (sentA, sentB uint64) {
 	return checkpointCap(min(d.A.Sent, d.B.Recv), d.A), checkpointCap(min(d.B.Sent, d.A.Recv), d.B)
 }
 
-// checkpointSlack is what a sender may be paid past what its checkpoints verify:
-// the bytes since the last checkpoint both edges shared, and those that
-// crossed the day boundary before their checkpoint was matched.
+// checkpointSlack is what a sender may be paid beyond its verified bytes, for those since the
+// last shared checkpoint and those that crossed the day boundary.
 func checkpointSlack(n uint64) uint64 { return max(256<<20, n/20) }
 
 // checkpointCap caps n, the bytes an edge sent by the counters, by what its
@@ -77,9 +60,8 @@ func BothReported(d DailyEdgeBandwidth) bool { return Reported(d.A) && Reported(
 // record has not reported yet.
 func Reported(e *EdgeBandwidth) bool { return e != nil && (e.Sent > 0 || e.Recv > 0) }
 
-// ComputeVisorBW reduces one day's per-transport records to per-visor sent
-// bytes by type, leaving out transports marked same-network that day and,
-// where samePublicIP is not nil, those whose edges it reports share an IP.
+// ComputeVisorBW reduces a day to per-visor sent bytes by type, leaving out same-network
+// transports and, if samePublicIP is not nil, those sharing an IP.
 func ComputeVisorBW(records []TransportMetric, date string, samePublicIP func(a, b string) bool) VisorBWDay {
 	out := VisorBWDay{Version: VisorBWVersion, Date: date, Visors: map[string]map[string]uint64{}}
 	add := func(pk, typ string, n uint64) {

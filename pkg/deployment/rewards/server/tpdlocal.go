@@ -1,9 +1,7 @@
 // Package rewardsserver pkg/deployment/rewards/server/tpdlocal.go c3-app-rewards
 //
-// When transport discovery runs in the same process as the reward service,
-// as the transport-discovery and rewards blocks of one visor do, the reward
-// system reads TPD's records directly instead of over dmsg from its own
-// visor. Without it everything goes over dmsg and CXO as before.
+// When TPD runs in the reward service's process, its records are read directly, else over
+// dmsg and CXO.
 package rewardsserver
 
 import (
@@ -25,9 +23,8 @@ type TransportDiscoveryLocal interface {
 	MetricsDayPartsRead(date string) ([][]byte, bool)
 }
 
-// TransportDiscoveryLookup returns transport discovery in this process, or
-// nil when it does not run here. It is asked on each use, since a service
-// under its own key can be restarted.
+// TransportDiscoveryLookup returns this process's TPD or nil. It is asked on each use,
+// since the service can be restarted.
 type TransportDiscoveryLookup func() TransportDiscoveryLocal
 
 // local returns transport discovery in this process, or nil.

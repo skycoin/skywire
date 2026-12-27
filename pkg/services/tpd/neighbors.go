@@ -1,8 +1,7 @@
 // Package tpd pkg/services/tpd/neighbors.go c3-vis-appsvc
 //
-// What a service in the same process reads from transport discovery without
-// asking it over dmsg (services.Neighbors). The reward system is the reader:
-// its bandwidth collection and its metrics digest.
+// What services in this process read from transport discovery without dmsg
+// (services.Neighbors). The reward system is the reader.
 package tpd
 
 import (

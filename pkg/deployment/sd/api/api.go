@@ -58,10 +58,7 @@ type API struct {
 	// Stats, when set, adds the process and traffic charts to the status page.
 	Stats *charts.ServiceStats
 
-	// Handler is the chi router, built once in New. Every sibling
-	// service (tpd, ar, dmsg-discovery) does the same; SD used to
-	// rebuild the whole router — middleware stack and all routes —
-	// on every single request before serving it.
+	// Handler is the router, built once in New and not per request.
 	http.Handler
 
 	log                         logging.FieldLogger
@@ -80,21 +77,15 @@ type API struct {
 	uptimesV2Cache []store.VisorSummary
 	uptimesMu      sync.RWMutex
 
-	// dhtMirror mirrors the list of services registered by each visor PK
-	// to the DHT under SHA256(pk || "svc"). The value is the full list so
-	// visors with both vpn and skysocks don't overwrite each other's
-	// entry. Delete drops the target when a visor has no services left.
+	// dhtMirror mirrors each visor's full service list to the DHT under SHA256(pk || "svc"), so
+	// types do not overwrite each other. Delete runs when a visor has no services left.
 	dhtMirror interface {
 		Mirror(subjectPK cipher.PubKey, entry any, seq uint64)
 		Delete(subjectPK cipher.PubKey)
 	}
 
-	// cxoPublisher mirrors register / deregister events into a CXO
-	// TreeStore feed. Started automatically whenever SD runs with a
-	// configured SecKey + dmsg-capable mode. Nil if the publisher
-	// failed to bind or DMSG isn't enabled; the calling sites
-	// null-check via pub == nil so the HTTP path always works
-	// regardless.
+	// cxoPublisher mirrors register and deregister events into a CXO feed. It is nil if not
+	// started, so callers check for nil and the HTTP path always works.
 	cxoPublisher atomic.Pointer[ServicesCXOPublisher]
 
 	// chartsPage is set once StartCharts runs; until then / answers 404.
@@ -110,25 +101,14 @@ func (a *API) SetDHTMirror(m interface {
 	a.dhtMirror = m
 }
 
-// SetServicesCXOPublisher installs the CXO publisher that mirrors
-// register / deregister events into a TreeStore feed. Pass nil to
-// disable. Wired by cmd/svc/service-discovery/commands/root.go after
-// the publisher is built; no-op until then.
+// SetServicesCXOPublisher installs the publisher that mirrors register and deregister events
+// into a CXO feed. Pass nil to disable.
 func (a *API) SetServicesCXOPublisher(p *ServicesCXOPublisher) {
 	a.cxoPublisher.Store(p)
 }
 
-// WarmCXOFromStore pre-populates the CXO publisher's tree from the
-// current SD store. Without this, the publisher only Puts on
-// register/heartbeat events — so right after an SD restart the
-// publisher's tree is empty until the first event lands, and any
-// subscriber that connects in the gap times out at firstSyncTimeout
-// (10s) with "timeout waiting for Root".
-//
-// Best-effort: per-type listing failures are logged and skipped, but
-// the returned count is the actual number of entries pushed into the
-// publisher's queue. Caller should run this once after
-// SetServicesCXOPublisher and before declaring SD ready to serve.
+// WarmCXOFromStore fills the CXO tree from the store, else subscribers time out after a
+// restart. Call it after SetServicesCXOPublisher and before SD is ready. Returns the count.
 func (a *API) WarmCXOFromStore(ctx context.Context) int {
 	if a == nil || a.cxoPublisher.Load() == nil {
 		return 0
@@ -152,20 +132,14 @@ func (a *API) WarmCXOFromStore(ctx context.Context) int {
 		n += len(services)
 	}
 	if n > 0 {
-		// Debug, not Info: this now runs on a periodic republish ticker
-		// (see startServicesCXO), so an Info line per cycle would spam
-		// the log. Startup health is signaled by the one-shot
-		// "CXO services publisher running" Info line.
+		// Debug, not Info, because this runs on a periodic republish ticker.
 		a.log.WithField("entries", n).Debug("CXO warm: (re)populated publisher tree from store")
 	}
 	return n
 }
 
-// mirrorVisorServices re-publishes the current full list of services
-// for a visor PK. Called after any service registration or deletion
-// so the DHT target holds the same set as HTTP discovery. An empty
-// list triggers Delete so the DHT doesn't hold a stale record past
-// the visor's last active service.
+// mirrorVisorServices republishes a visor's full service list after any registration or
+// deletion. An empty list triggers Delete so no stale record stays.
 func (a *API) mirrorVisorServices(ctx context.Context, pk cipher.PubKey) {
 	if a.dhtMirror == nil {
 		return
@@ -178,11 +152,8 @@ func (a *API) mirrorVisorServices(ctx context.Context, pk cipher.PubKey) {
 	a.dhtMirror.Mirror(pk, services, uint64(time.Now().UnixNano())) //nolint:gosec
 }
 
-// BackfillDHTMirror mirrors the full per-visor service list for every
-// visor that currently has at least one service registered. Producing
-// one DHT item per visor (value = all that visor's services) matches
-// HTTP discovery and replaces the pre-#2333 per-service mirror which
-// overwrote the same target for visors offering multiple service types.
+// BackfillDHTMirror mirrors the full service list of every visor with a service, one DHT item
+// per visor, matching HTTP discovery.
 func (a *API) BackfillDHTMirror(ctx context.Context, log logging.FieldLogger) {
 	if a.dhtMirror == nil {
 		return
@@ -234,11 +205,8 @@ func New(log logging.FieldLogger, db store.Store, nonceDB httpauth.NonceStore,
 // 100 KiB, the largest a key list of all ~1150 visors (2026-10-05).
 const maxBodyBytes = 1 << 20
 
-// newRouter builds the service-discovery router. Called once from New,
-// after every field it closes over is set. Everything it reads
-// (log, enableMetrics, nonceDB, reqsInFlightCountMiddleware) is
-// assigned in New and never mutated afterwards, so the resulting
-// handler is safe to share across request goroutines.
+// newRouter builds the router. New calls it once after every field it reads is set, and those
+// never change, so the handler is safe for concurrent use.
 func (a *API) newRouter() *httputil.Router {
 	r := httputil.NewRouter()
 	r.Use(httputil.RequestID)
@@ -246,10 +214,8 @@ func (a *API) newRouter() *httputil.Router {
 	r.Use(httputil.NewLogMiddleware(a.log))
 	r.Use(httputil.Recoverer)
 	r.Use(httputil.LimitBody(maxBodyBytes))
-	// gzip service-discovery JSON responses on the wire (skips small bodies,
-	// honors Vary; net/http clients get transparent gzip).
-	// gzip only bodies over CompressMinBytes: single entries and health lines are
-	// smaller than the flate state that would compress them (httputil.CompressMin).
+	// gzip only bodies over CompressMinBytes, as small ones are smaller than the flate state
+	// that would compress them (httputil.CompressMin).
 	r.Use(httputil.CompressMin(httputil.CompressMinBytes, 5))
 	if a.enableMetrics {
 		r.Use(a.reqsInFlightCountMiddleware.Handle)
@@ -376,9 +342,7 @@ func (a *API) updateInternalState(ctx context.Context, logger logging.FieldLogge
 	a.metrics.SetServiceTypeSkysocksCount(proxyCount)
 }
 
-/*
-	<<< PUBLIC ENDPOINTS >>>
-*/
+// Public endpoints.
 
 func (a *API) getEntries(w http.ResponseWriter, r *http.Request) {
 
@@ -447,9 +411,7 @@ func (a *API) getEntry(w http.ResponseWriter, r *http.Request) {
 	httputil.WriteJSON(w, r, http.StatusOK, service.Public())
 }
 
-/*
-	<<< AUTH-PROTECTED ENDPOINTS >>>
-*/
+// Auth-protected endpoints.
 
 func (a *API) postEntry(w http.ResponseWriter, r *http.Request) {
 	var se servicedisc.Service
@@ -466,16 +428,8 @@ func (a *API) postEntry(w http.ResponseWriter, r *http.Request) {
 	if se.Geo == nil {
 		se.Geo, err = a.geoFromIP(net.ParseIP(host))
 		if err != nil {
-			// Geo data is best-effort enrichment. For non-visor service entries
-			// (VPN, skysocks) a failed geo lookup must not block registration —
-			// whether the IP is non-public or the geoip service is unreachable/
-			// unset, we simply register without location data. Visor entries
-			// still require resolvable geo. Previously only ErrIPIsNotPublic was
-			// tolerated, so any deployment without a reachable geoip service
-			// (e.g. the e2e env, whose 174/8 subnet IsPublicIP also treats as
-			// public, so it attempts a lookup that has no geoip backend) failed
-			// every VPN/skysocks registration with a 500 — they never appeared
-			// in service discovery.
+			// Geo is best-effort for non-visor entries, so a failed lookup must not block registration.
+			// Visor entries still require resolvable geo.
 			if se.Type == servicedisc.ServiceTypeVisor {
 				a.log.WithError(ErrFailedToGetGeoData).Errorf("Failed to get geo data for host %q", host)
 				a.writeError(w, r, http.StatusInternalServerError, ErrFailedToGetGeoData.Error())
@@ -511,18 +465,8 @@ func (a *API) postEntry(w http.ResponseWriter, r *http.Request) {
 			a.writeError(w, r, http.StatusForbidden, servicedisc.ErrVisorUnreachable.Error())
 			return
 		}
-		// The previous dmsg-port-136 probe gate has been removed: it
-		// rejected registrations whenever the noise handshake didn't
-		// complete inside the 15s budget, which made every transient
-		// flake (SD's own dmsg sessions warming up after restart, a
-		// slow delegated server, a visor briefly between sessions)
-		// look like an unreachable visor. Combined with the visor's
-		// retrier whitelist on ErrVisorUnreachable, that turned a
-		// momentary probe failure into "this visor never appears in
-		// SD again until it restarts." The IP-public check above
-		// already enforces the WAN-reachability invariant SD cares
-		// about; route-setup failures are caught by the route
-		// finder, where they belong.
+		// There is no dmsg probe gate, since a transient failure kept a visor out of SD. The public
+		// IP check enforces reachability, and the route finder catches setup failures.
 	}
 
 	// Combined service update + heartbeat in a single Redis pipeline.
@@ -624,16 +568,10 @@ func (a *API) writeError(w http.ResponseWriter, r *http.Request, status int, err
 	httputil.WriteJSON(w, r, status, tes)
 }
 
-/*
-	<<< UPTIMES ENDPOINT >>>
-*/
+// Uptimes endpoint.
 
-// GET /uptimes
-// Query params:
-//
-//	v=v2  — extended format with version and daily uptime percentages
-//	v=v3  — v2 + per-day timeline bitmaps (288 chars per day, '.'=up ' '=down)
-//	visors — semicolon-separated PK hex list to filter (required for v3, optional for v1/v2)
+// GET /uptimes. v=v2 adds version and daily percentages, v=v3 adds 288-char day timelines.
+// visors is a semicolon-separated PK list, required for v3.
 func (a *API) getUptimes(w http.ResponseWriter, r *http.Request) {
 	version := r.URL.Query().Get("v")
 	visorsParam := r.URL.Query().Get("visors")
@@ -687,9 +625,8 @@ func (a *API) getUptimesV3(w http.ResponseWriter, r *http.Request, visorsParam s
 	httputil.WriteJSON(w, r, http.StatusOK, filtered)
 }
 
-// bulkUptimesRequest is the JSON body for POST /uptimes. Accepts a
-// list of visor PKs and an optional version. Avoids URL-length limits
-// when querying hundreds of PKs.
+// bulkUptimesRequest is the JSON body of POST /uptimes, which avoids URL length limits when
+// querying many PKs.
 type bulkUptimesRequest struct {
 	PKs     []string `json:"pks"`
 	Version string   `json:"v,omitempty"`
@@ -746,9 +683,7 @@ func filterByPKs(summaries []store.VisorSummary, pksParam string) []store.VisorS
 	return result
 }
 
-/*
-	<<< HEALTH ENDPOINT >>>
-*/
+// Health endpoint.
 
 func (a *API) health(w http.ResponseWriter, r *http.Request) {
 	info := buildinfo.Get()
@@ -761,9 +696,7 @@ func (a *API) health(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-/*
-	<<< HELPERS >>>
-*/
+// Helpers.
 
 func ipIsPublic(se servicedisc.Service, remoteIP string) bool {
 	return slices.Contains(se.LocalIPs, remoteIP)

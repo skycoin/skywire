@@ -21,9 +21,7 @@ import (
 	types "github.com/skycoin/skywire/pkg/transport/types"
 )
 
-// newInMemNode builds a CXO Node with an in-memory container and no
-// network listeners — sufficient for building a Root (publisher side) or
-// hosting an empty container (aggregator side) in unit tests.
+// newInMemNode builds an in-memory CXO Node without listeners, for unit tests.
 func newInMemNode(t *testing.T) *node.Node {
 	t.Helper()
 	cfg := node.NewConfig()
@@ -43,12 +41,8 @@ func newInMemNode(t *testing.T) *node.Node {
 	return n
 }
 
-// buildBigRoot publishes a Root that mirrors a busy visor's shape: a
-// single top-level "tp-list" discovery leaf carrying nTransports compact
-// entries, PLUS a bulky per-transport telemetry subtree
-// (transports/<uuid>/current) whose whole-fill is exactly what can't
-// complete over a short-lived conn in production. Returns the publisher's
-// container (source of objects), the latest Root, and the reporter PK.
+// buildBigRoot publishes a busy visor's Root, a tp-list leaf plus a bulky telemetry subtree.
+// It returns the source container, the Root and the reporter PK.
 func buildBigRoot(t *testing.T, nTransports, nTelemetry int) (*skyobject.Container, *registry.Root, cipher.PubKey) {
 	t.Helper()
 	pk, sk := cipher.GenerateKeyPair()
@@ -109,10 +103,8 @@ func buildBigRoot(t *testing.T, nTransports, nTelemetry int) (*skyobject.Contain
 	return c, r, pk
 }
 
-// servingGetter serves objects out of a source container by hash and
-// records every key requested. It optionally restricts service to an
-// allow-set of keys (to simulate a fill that can only fetch the tp-list
-// path, not the bulky telemetry), returning errNotServed otherwise.
+// servingGetter serves objects from a container and records keys. An allow-set can limit it,
+// returning errNotServed, to simulate a partial fill.
 type servingGetter struct {
 	src       *skyobject.Container
 	allow     map[skycipher.SHA256]struct{} // nil => serve anything present
@@ -139,13 +131,8 @@ func (g *servingGetter) Get(key skycipher.SHA256) ([]byte, error) {
 	return nil, errNotServed
 }
 
-// TestTargetedFetchLandsFullListDespiteTelemetry is the core proof: a Root
-// whose whole-fill would time out (a large telemetry subtree) but whose
-// tp-list leaf is present reconciles ALL of its transports via the targeted
-// path — not the ~10% a truncated whole-Root fill lands. It further proves
-// the fetch is BOUNDED to the tp-list path: replaying it against a getter
-// that serves ONLY the path objects (telemetry withheld) still lands the
-// full list.
+// TestTargetedFetchLandsFullListDespiteTelemetry checks the targeted path lands all
+// transports even when only its own objects are served.
 func TestTargetedFetchLandsFullListDespiteTelemetry(t *testing.T) {
 	const nTransports = 200
 	const nTelemetry = 200
@@ -174,9 +161,7 @@ func TestTargetedFetchLandsFullListDespiteTelemetry(t *testing.T) {
 		t.Fatalf("phase 1: reconciled %d transports, want all %d", len(entries), nTransports)
 	}
 
-	// The path is a handful of objects — far fewer than the telemetry tree,
-	// and within the per-fetch budget. This is what lets it land over a
-	// conn that a whole-tree fill can't finish.
+	// The path is a handful of objects within budget, so it lands over a conn a full fill cannot.
 	if len(full.requested) >= maxTargetedFetchObjects {
 		t.Fatalf("phase 1: targeted fetch requested %d objects (>= budget %d) — not bounded to the path",
 			len(full.requested), maxTargetedFetchObjects)
@@ -186,9 +171,7 @@ func TestTargetedFetchLandsFullListDespiteTelemetry(t *testing.T) {
 			len(full.requested))
 	}
 
-	// Phase 2: restrict the getter to ONLY the objects the path touched;
-	// every telemetry object now errors (simulating the fill that can't
-	// complete). The full list must STILL land.
+	// Phase 2 serves only the path's objects, so all telemetry errors. The list must still land.
 	allow := make(map[skycipher.SHA256]struct{}, len(full.requested))
 	for _, k := range full.requested {
 		allow[k] = struct{}{}
@@ -222,9 +205,8 @@ func TestTargetedFetchLandsFullListDespiteTelemetry(t *testing.T) {
 	}
 }
 
-// TestTargetedFetchMissingLeafCleanMiss: a Root with NO tp-list leaf must
-// return ok=false cleanly (no panic, no partial), so the caller falls back
-// to the cached snapshot rather than reconciling an empty set.
+// TestTargetedFetchMissingLeafCleanMiss checks a Root without tp-list returns ok=false, so
+// the caller uses the cache, not an empty set.
 func TestTargetedFetchMissingLeafCleanMiss(t *testing.T) {
 	pk, sk := cipher.GenerateKeyPair()
 	_ = pk
@@ -268,9 +250,8 @@ func TestTargetedFetchMissingLeafCleanMiss(t *testing.T) {
 	}
 }
 
-// TestBoundedGetterBudget checks the object-count and deadline caps: once
-// exceeded every Get errors (so a hostile/oversized Root can't drive
-// unbounded requests or hang the walk).
+// TestBoundedGetterBudget checks that every Get errors once the object count or deadline cap
+// is exceeded.
 func TestBoundedGetterBudget(t *testing.T) {
 	// count cap
 	served := 0
@@ -296,11 +277,8 @@ type getterFunc func(skycipher.SHA256) ([]byte, error)
 
 func (f getterFunc) Get(key skycipher.SHA256) ([]byte, error) { return f(key) }
 
-// walkAllObjects recursively reads every TreeEntry in the Root's tree
-// through a Preview pack backed by g, forcing g to serve (and record)
-// every object the whole tree references — i.e. the full object footprint
-// a subscriber must fill to receive the feed. Returns the count of
-// DISTINCT object hashes requested.
+// walkAllObjects reads the whole Root tree through g, as a full fill would, and returns the
+// count of distinct objects requested.
 func walkAllObjects(t *testing.T, aggNode *node.Node, g *servingGetter, r *registry.Root) int {
 	t.Helper()
 	pack, err := aggNode.Container().Preview(r, g)
@@ -338,16 +316,8 @@ func walkAllObjects(t *testing.T, aggNode *node.Node, g *servingGetter, r *regis
 	return len(distinct)
 }
 
-// TestDedicatedTPListFeedFillsCompletely is the structural proof behind
-// moving the tp-list onto its OWN CXO feed (skyenv.DmsgVisorTPListCXOPort):
-// a feed that carries ONLY the compact transport-list snapshot leaf (no
-// telemetry) has a tiny object footprint that is INDEPENDENT of the
-// transport count, so its whole Root fills in ~1 round-trip — where the
-// combined telemetry Root's footprint scales with the transport count and
-// routinely can't finish its fill over the short announce conn on a busy
-// hub (the ~10% under-report this fixes). Both are built from the SAME
-// buildBigRoot helper; the only difference is whether the telemetry subtree
-// rides along.
+// TestDedicatedTPListFeedFillsCompletely checks a tp-list-only feed's object count does not
+// grow with transports (skyenv.DmsgVisorTPListCXOPort).
 func TestDedicatedTPListFeedFillsCompletely(t *testing.T) {
 	const nTransports = 500
 
@@ -364,10 +334,8 @@ func TestDedicatedTPListFeedFillsCompletely(t *testing.T) {
 	t.Logf("Root object footprint at %d transports: dedicated tp-list feed = %d objects, combined telemetry feed (3000 leaves) = %d objects",
 		nTransports, dedObjs, combObjs)
 
-	// The dedicated Root's footprint is a handful of objects and does not
-	// grow with the transport count (the tp-list is one inlined leaf), so it
-	// fits well inside a single fill. The combined Root drags in an object
-	// per telemetry leaf.
+	// The dedicated Root stays a handful of objects, while the combined one adds one per
+	// telemetry leaf.
 	if dedObjs > maxTargetedFetchObjects {
 		t.Fatalf("dedicated feed footprint = %d objects (> %d): not a one-round-trip fill",
 			dedObjs, maxTargetedFetchObjects)
@@ -377,9 +345,7 @@ func TestDedicatedTPListFeedFillsCompletely(t *testing.T) {
 			combObjs, dedObjs)
 	}
 
-	// The dedicated feed lands ALL transports: serving ONLY the objects its
-	// whole tree references (i.e. the entire dedicated feed, telemetry
-	// absent by construction) still reconciles the full list.
+	// Serving only the dedicated tree's own objects still reconciles the full list.
 	a := &Aggregator{
 		cxoNode:  newInMemNode(t),
 		sink:     &recordingSink{},
@@ -399,9 +365,8 @@ func TestDedicatedTPListFeedFillsCompletely(t *testing.T) {
 	}
 }
 
-// TestFailedFetchReappliesCachedListWithoutDeleting: after a failed fetch the
-// aggregator keeps the reporter's last good list alive — as a refresh, never
-// a reconcile, because that list's absences are transports created since.
+// TestFailedFetchReappliesCachedListWithoutDeleting checks a failed fetch refreshes the
+// cached list and never reconciles it, as its absences may be newer transports.
 func TestFailedFetchReappliesCachedListWithoutDeleting(t *testing.T) {
 	sink := &recordingSink{}
 	a := &Aggregator{

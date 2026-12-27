@@ -82,9 +82,8 @@ type rewardHistoryEntry struct {
 	Amount string
 }
 
-// findRewardHistory scans hist/*_rewardtxn0.csv files for reward payments
-// to the given address. For xpub keys, derives external chain addresses
-// (m/account'/0/0 through m/account'/0/19) to match against.
+// findRewardHistory finds payments to address in hist/*_rewardtxn0.csv. For xpubs it
+// matches external addresses m/account'/0/0 to 0/19.
 func findRewardHistory(histDir, address string) []rewardHistoryEntry {
 	// Build set of addresses to match against
 	matchAddrs := make(map[string]bool)
@@ -217,9 +216,8 @@ func checkBalanceOnLoginChain(nodeURL, address string) (coins uint64, err error)
 	return result.Confirmed.Coins, nil
 }
 
-// sendCoinsOnLoginChain sends coins from the genesis wallet to the target address
-// using the skycoin CLI (createRawTransaction + injectTransaction).
-// The CLI loads the genesis wallet file directly for signing.
+// sendCoinsOnLoginChain sends coins from the genesis wallet to destAddress with the
+// skycoin CLI, which loads the wallet file to sign.
 func sendCoinsOnLoginChain(nodeURL, destAddress string, coins string) (string, error) {
 	genesisPath := filepath.Join(wd, "login_genesis.json")
 	fiberTOMLPath := filepath.Join(wd, "login_fiber.toml")
@@ -345,9 +343,7 @@ func registerLoginRoutes(mux *http.ServeMux, wd string, loginEnabled bool) {
 			return
 		}
 
-		// Determine the login verification address.
-		// For xpub keys: derive change chain address (m/account'/1/0)
-		// For single addresses: use the address directly
+		// The verify address is the change address (m/account'/1/0) for xpubs, else the address.
 		_, xpub, vaErr := rewardconfig.ValidateRewardAddress(address)
 		if vaErr != nil {
 			http.Redirect(w, r, "/login?msg="+url.QueryEscape("Invalid address: "+vaErr.Error()), http.StatusFound)
@@ -416,9 +412,8 @@ func registerLoginRoutes(mux *http.ServeMux, wd string, loginEnabled bool) {
 			}
 		}
 
-		// Create pending login challenge with a unique verify address.
-		// Each challenge gets its own receive address so transactions from
-		// different challenges can't be confused or piggybacked.
+		// Each challenge gets its own verify address so transactions from different challenges
+		// cannot be confused or piggybacked.
 		challenge := generateChallenge()
 		verifyAddr := generateVerifyAddress()
 		pendingLoginsMu.Lock()
@@ -522,10 +517,7 @@ func registerLoginRoutes(mux *http.ServeMux, wd string, loginEnabled bool) {
 			return
 		}
 
-		// Check if user sent coins FROM their login address TO the genesis address
-		// Only accepts transactions created after this challenge was issued
-		// Check if the unique verify address received coins.
-		// Each challenge has a unique address, so any balance means this challenge was satisfied.
+		// The verify address is unique to this challenge, so any balance on it satisfies it.
 		verifyCoins, verifyErr := checkBalanceOnLoginChain(loginNodeAddr, pending.VerifyAddress)
 		verifyTxID := ""
 		if verifyErr == nil && verifyCoins > 0 {

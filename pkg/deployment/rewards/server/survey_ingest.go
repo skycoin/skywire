@@ -1,20 +1,7 @@
 // Package rewardsserver pkg/deployment/rewards/server/survey_ingest.go c3-app-rewards
 //
-// Visor survey PUSH ingest. A visor POSTs its node-info survey to the reward
-// system over dmsg instead of the reward system pulling it hourly. The survey is
-// stored under the visor's DMSG-AUTHENTICATED source PK (RemoteAddr), so a visor
-// can only ever write its own survey. The response tells the visor whether it is
-// reward-eligible so the visor can surface that in the hypervisor UI (a rejected
-// push becomes a red mark in the node-list reward column, distinct from the
-// hyphen shown when no reward address is set).
-//
-// Storage target is log_backups/<pk>/node-info.json — the calc's authoritative
-// source — so a pushed survey is available to the next calc run immediately,
-// independent of the pull cycle's rsync (which matters because the pull is being
-// reduced to a low-frequency fallback). The existing getlogs.sh age-out + the
-// authoritative version prune over log_backups still apply. A stored survey that
-// changes what the calculation reads asks the reward cycle to recalculate the
-// unpaid day (Scheduler.SurveyStored).
+// Visor survey push ingest over dmsg, stored under the authenticated PK so a visor writes
+// only its own, to log_backups/<pk>/node-info.json. The reply gives eligibility.
 package rewardsserver
 
 import (
@@ -41,22 +28,16 @@ const maxSurveyBytes = 256 * 1024
 // maxSurveys caps the visors with a stored survey, since a key costs nothing.
 var maxSurveys = 20000
 
-// surveyPushMinVersion, when non-empty, is the minimum skywire version a pushed
-// survey may report to be stored (reward version-eligibility gate). Empty = accept
-// any parseable version and let the authoritative getlogs.sh prune over log_backups
-// enforce the live floor. Set via --survey-min-version so the operator can track the
-// current reward floor and give the visor an accurate eligible/ineligible signal.
+// surveyPushMinVersion is the minimum version a pushed survey may report
+// (--survey-min-version). Empty accepts any, leaving getlogs.sh's prune to enforce it.
 var surveyPushMinVersion string
 
 // registerSurveyIngestRoutes wires the visor survey-PUSH endpoints onto r1.
 func registerSurveyIngestRoutes(r1 *http.ServeMux, wd string) {
 	surveyDir := filepath.Join(wd, "log_backups")
 
-	// POST /node-info — store the sender's own survey. Response contract:
-	//   200 {"stored":true,"eligible":true}
-	//   403 {"stored":false,"eligible":false,"reason":"..."}  (ineligible version)
-	//   403 {"error":"..."}   (sender pushed a survey whose PK isn't its own)
-	//   401/400/413 for auth / malformed / oversized.
+	// Replies 200 stored, 403 for an ineligible version (with reason) or a foreign PK, and
+	// 401/400/413 for auth, malformed or oversized.
 	r1.HandleFunc("POST /node-info", func(w http.ResponseWriter, r *http.Request) {
 		remotePK := rewards.RemotePK(r)
 		if remotePK.Null() {
@@ -73,11 +54,7 @@ func registerSurveyIngestRoutes(r1 *http.ServeMux, wd string) {
 			return
 		}
 		var meta struct {
-			// The survey serializes its public key as "public_key" (see
-			// visorconfig.Survey.PubKey json tag). Reading "pk" here left
-			// PubKey empty for every push, so EqualFold below never matched
-			// and every survey was rejected with "survey pk does not match
-			// sender" (the visor↔reward push always failing on the UI).
+			// The tag must be "public_key" (visorconfig.Survey.PubKey), or every push is rejected.
 			PubKey         string `json:"public_key"`
 			SkywireVersion string `json:"skywire_version"`
 		}
@@ -125,9 +102,8 @@ func registerSurveyIngestRoutes(r1 *http.ServeMux, wd string) {
 		httputil.WriteJSON(w, r, http.StatusOK, map[string]any{"stored": true, "eligible": true})
 	})
 
-	// GET /node-info/stored-checksum — the sha256 the reward system currently holds
-	// for the REQUESTER's own survey (keyed by the authenticated pk), so a visor can
-	// skip an unchanged push (conditional PUT). Empty sha256 = nothing stored yet.
+	// Returns the sha256 of the requester's stored survey, or empty, so it can skip an
+	// unchanged push.
 	r1.HandleFunc("GET /node-info/stored-checksum", func(w http.ResponseWriter, r *http.Request) {
 		remotePK := rewards.RemotePK(r)
 		if remotePK.Null() {
@@ -149,10 +125,8 @@ func registerSurveyIngestRoutes(r1 *http.ServeMux, wd string) {
 	})
 }
 
-// versionEligible reports whether reported (the survey's skywire_version) is at
-// least min. The build suffix (e.g. -abcdef1 or -dirty) is stripped, mirroring
-// getlogs.sh. A bad min is treated as no gate (eligible); an unparseable reported
-// version is ineligible.
+// versionEligible reports whether reported (build suffix stripped) is at least min.
+// A bad min means no gate, and an unparseable reported version is ineligible.
 func versionEligible(reported, min string) (bool, string) {
 	base, _, _ := strings.Cut(reported, "-")
 	rv, err := version.NewVersion(base)

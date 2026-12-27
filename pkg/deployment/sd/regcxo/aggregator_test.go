@@ -1,12 +1,5 @@
-// Package regcxo — aggregator_test.go: pins the SD-registration
-// aggregator's service-identity binding and its batched-leaf decoding.
-//
-// A visor gates this feed's subscriber allowlist on the CXO node's PeerID,
-// allowing the SD PK it holds in launcher.service_discovery(_dmsg). If the
-// aggregator's node is built without the SD's SecKey, node.NewNode mints a
-// random keypair and every gated visor rejects the subscribe — silently,
-// with the HTTP register still carrying registration so nothing looks
-// broken. That is #4168 on TPD and #4569 on dmsg-discovery.
+// Pins the aggregator's identity binding and leaf decoding. Without the SD's SecKey, visors
+// silently reject the subscribe while HTTP hides it (#4168, #4569).
 package regcxo
 
 import (
@@ -59,9 +52,8 @@ func TestAggregatorRejectsZeroKey(t *testing.T) {
 	require.ErrorIs(t, err, cxoaggregate.ErrNoServiceKey)
 }
 
-// TestDecodeServicesBatch round-trips the leaf shape the visor publisher
-// writes, and pins the version gate: a leaf framed with an unknown version
-// is skipped, not misparsed.
+// TestDecodeServicesBatch round-trips the visor publisher's leaf shape and checks that an
+// unknown version is skipped.
 func TestDecodeServicesBatch(t *testing.T) {
 	pk, _ := cipher.GenerateKeyPair()
 	in := []servicedisc.Service{

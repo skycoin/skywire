@@ -7,12 +7,8 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 )
 
-// pubKeyCache memoizes hex → cipher.PubKey parsing.
-// The dataToEntryCore hot path hex-parses two edge pubkeys per entry; each
-// parse runs a secp256k1 point decompression (Sqrt+Sqr, tens of %CPU under
-// load). The mapping is deterministic and the set of edges is small
-// (hundreds), so a bounded map gives near-100 % hit rate with negligible
-// memory.
+// pubKeyCache memoizes hex to cipher.PubKey parsing, which costs a secp256k1 point
+// decompression. The set of edges is small, so the map stays small.
 type pubKeyCache struct {
 	mu    sync.RWMutex
 	cap   int

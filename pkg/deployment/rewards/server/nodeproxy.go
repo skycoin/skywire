@@ -11,9 +11,8 @@ import (
 	"github.com/skycoin/skywire/pkg/cmdutil"
 )
 
-// registerNodeProxy sets up reverse proxy routes for a fiber/skycoin node API.
-// This allows skycoin-web to connect to the reward system URL as its node endpoint,
-// with /api/v1/* and /api/v2/* proxied to the local fiber node.
+// registerNodeProxy proxies /api/v1/* and /api/v2/* to the local fiber node, so
+// skycoin-web can use the reward system URL as its node.
 func registerNodeProxy(mux *http.ServeMux, targetURL string) error {
 	target, err := url.Parse(targetURL)
 	if err != nil {

@@ -1,58 +1,7 @@
 // Package rewardsserver pkg/deployment/rewards/server/statscxo.go c3-app-rewards
 //
-// CXO as the first source for the statistics pages, with HTTP-over-dmsg
-// kept behind it.
-//
-// WHY. The statistics pages fetched everything from TPD over
-// HTTP-over-dmsg, and those fetches fail intermittently with EOF —
-// observed live on /stats and /stats/charts for bodies as small as
-// 2.7 KB, and for a /metric/visor/{pks} URL ~1,400 characters long. It
-// is not size. The reward server's long-lived dmsg client periodically
-// loses its sessions ("no mux session available for ping",
-// "session closed"; skycoin/skywire#4538) and every request issued
-// inside that window dies outright, because an HTTP fetch is
-// all-or-nothing AT REQUEST TIME.
-//
-// A CXO subscriber has no such exposure. It holds a local snapshot that
-// was filled in the background, so a read is served from memory and is
-// whole-object-or-nothing: a leaf is either present and complete or
-// absent, never half a body under a 200.
-//
-// WHAT THIS FILE PROVIDES. One cxosub.Manager built over the dmsg
-// client the reward server ALREADY holds — never a fresh identity;
-// minting throwaway keys is the bug removed in #4501/#4502 — plus typed
-// readers for the leaves the pages need:
-//
-//	stats/network        replaces GET /all-transports/stats
-//	stats/versions       replaces GET /version
-//	stats/daily          replaces GET /metric?days=30
-//	metrics/day/<date>   replaces GET /metrics?days=N&bandwidth=true
-//	                     AND the per-visor GET /metric/visor/{pks}
-//
-// The last line is the largest win and the reason this file holds the
-// per-transport feed at all. The per-transport day leaves carry `edges`
-// and per-day, per-edge bandwidth, so per-visor bandwidth is a local
-// sum by edge public key — the 1,400-character URL is not shortened,
-// it is deleted. The same records are what the min()-verified network
-// total is computed from, so that figure keeps its three-branch trust
-// model (see fillTPDBandwidth) applied to identical inputs rather than
-// being quietly swapped for TPD's own cumulative aggregate, which is a
-// different number.
-//
-// THE COST, stated plainly: the per-transport feed is ~30 day leaves of
-// a few megabytes each. That is a large first fill. It is paid once per
-// process — a settled day's leaf is content-addressed and hashes the
-// same forever, so only the current day moves afterwards — and it
-// replaces three separate HTTP bodies, one of which (the 7-day
-// per-transport table) is tens of megabytes on every uncached request.
-//
-// FALLBACK AND HONESTY. Every reader here returns a miss rather than an
-// error the caller must interpret, and every caller falls back to its
-// existing HTTP path on a miss. But a stale CXO snapshot and a fresh
-// HTTP fetch are not the same number, so each reader also returns a
-// statsSource the page prints. Naming the source is the same rule as
-// naming an absence: the page must never present a figure without
-// saying where it came from.
+// CXO first for the statistics pages, HTTP over dmsg second (#4538). It uses the server's
+// own dmsg client, never a new identity, and every figure names its source.
 package rewardsserver
 
 import (
@@ -73,10 +22,8 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// statsCXO holds the process-wide subscription manager. Set once from
-// serveStandalone; nil in the embedded/test contexts where the reward
-// handler is mounted without a dmsg client of its own, in which case
-// every reader below misses and the pages use HTTP exactly as before.
+// statsCXO holds the subscription manager, set once by serveStandalone. It is nil when
+// embedded or in tests, and then every reader misses and HTTP is used.
 var statsCXO struct {
 	sync.RWMutex
 	mgr *cxosub.Manager
@@ -85,15 +32,8 @@ var statsCXO struct {
 	newMgr func() *cxosub.Manager
 }
 
-// setStatsCXOSubMgrFromDmsg wires the statistics pages' CXO subscriber
-// over dmsgC — the reward server's OWN client. A no-op when dmsgC is
-// nil.
-//
-// Modeled on pkg/tpviz.SetCXOSubMgrFromDmsg, which does the same job
-// for the embedded tp-viz server in this same process. The two hold
-// separate managers because they subscribe to different feed sets and
-// acquire/release on different schedules; they share the one dmsg
-// identity, which is what matters.
+// setStatsCXOSubMgrFromDmsg builds the CXO subscriber on the server's own dmsgC.
+// It does nothing if dmsgC is nil.
 func setStatsCXOSubMgrFromDmsg(dmsgC *dmsg.Client) {
 	if dmsgC == nil {
 		return
@@ -129,17 +69,10 @@ func setStatsCXOSubMgrFromDmsg(dmsgC *dmsg.Client) {
 	}
 	mgr := newMgr()
 
-	// Pin the small feeds for the process lifetime. Without a pin the ~10s
-	// grace teardown closes each subscription as soon as the page that
-	// read it finishes, and the NEXT page load pays a cold first sync.
-	// The per-transport metrics feed is NOT pinned: it is hundreds of
-	// megabytes, and the pages read a digest of it (metricsdigest.go).
+	// Pin the small feeds so later page loads skip a cold sync. The metrics feed is hundreds
+	// of MB and is not pinned, and pages read a digest (metricsdigest.go).
 	mgr.Pin(cxosub.FeedTPDStats)
-	// The uptime feed too: the visors-online plot and the per-visor
-	// timeline panel both read the tracker's v3 dump, which was being
-	// pulled by running `skywire cli ut tpd graph --json` as a subprocess
-	// every ten minutes. Pinning it makes that a memory read of a feed
-	// this process already keeps warm.
+	// Pin the uptime feed too, which both uptime panels read.
 	mgr.Pin(cxosub.FeedTPDUptime)
 
 	statsCXO.Lock()
@@ -180,10 +113,7 @@ func statsCXOPeer(raw string) cipher.PubKey {
 	return u.Addr.PK
 }
 
-// statsSource names where a rendered figure came from. A page that
-// prints a number without this is asserting a freshness it does not
-// know: a CXO snapshot can be minutes old while an HTTP fetch is by
-// definition current, and the two must not read identically.
+// statsSource names where a figure came from, since a CXO snapshot may be minutes old.
 type statsSource struct {
 	// Via is "CXO" or "HTTP over dmsg".
 	Via string
@@ -215,10 +145,7 @@ func (s statsSource) String() string {
 	return out
 }
 
-// statsAgeString formats a snapshot age at the resolution a reader
-// cares about. Sub-minute ages are the normal case for the stats feed
-// and rounding them to "0m" would hide the distinction the label exists
-// to draw.
+// statsAgeString formats a snapshot age, keeping seconds for sub-minute ages.
 func statsAgeString(d time.Duration) string {
 	switch {
 	case d < 0:
@@ -232,11 +159,8 @@ func statsAgeString(d time.Duration) string {
 	}
 }
 
-// cachedSourceLabel marks a figure the page is replaying from its own disk
-// cache. The stored label describes how the body was ORIGINALLY obtained and
-// would otherwise read as current — the cache is the third source, and it has
-// to name itself like the other two. A cache written before sources were
-// recorded carries none, and gets the age alone rather than a dangling dash.
+// cachedSourceLabel marks a figure replayed from disk cache, so the stored source does
+// not read as current. An old cache with no source gets the age only.
 func cachedSourceLabel(age, stored string) string {
 	if stored == "" {
 		return "page cache, " + age + " old"
@@ -254,9 +178,7 @@ func httpStatsSource(endpoint, whyCXOMissed string) statsSource {
 	return s
 }
 
-// completenessNote turns a published completeness stamp into the caveat
-// a panel prints. An incomplete sample is still shown — a feed that
-// froze on real news would be worse — but never without saying so.
+// completenessNote returns the caveat for an incomplete sample, which is still shown.
 func completenessNote(complete bool, confidence string) string {
 	if complete {
 		return ""
@@ -267,22 +189,13 @@ func completenessNote(complete bool, confidence string) string {
 	return "INCOMPLETE sample (" + confidence + "): treat counts as a lower bound"
 }
 
-// statsCXOLeaf reads one leaf off the tpd-stats feed, waiting out the
-// first sync on a cold cache.
-//
-// The wait is not optional. AcquireFor only STARTS the fill; returning
-// a miss immediately would also release the reference, and the grace
-// teardown then closes the subscriber mid-fill — so a feed whose first
-// sync outlasts one call would never become readable however often the
-// page is refreshed. Hence WaitForFirstSync while the reference is
-// still held (see #4525).
+// statsCXOLeaf reads a tpd-stats leaf, waiting out the first sync while holding the ref.
+// Releasing early closes the subscriber mid-fill (#4525).
 func statsCXOLeaf(path string) ([]byte, time.Time, error) {
 	return statsCXOFeedLeaf(cxosub.FeedTPDStats, cxosub.TabNetworkStats, path)
 }
 
-// statsCXOFeedLeaf is statsCXOLeaf over an arbitrary feed. The uptime
-// feed is read the same way and by the same rules; only the feed and the
-// acquiring tab differ.
+// statsCXOFeedLeaf is statsCXOLeaf for any feed and tab.
 func statsCXOFeedLeaf(feed cxosub.Feed, tab cxosub.Tab, path string) ([]byte, time.Time, error) {
 	mgr := statsCXOMgr()
 	if mgr == nil {
@@ -305,9 +218,7 @@ func statsCXOFeedLeaf(feed cxosub.Feed, tab cxosub.Tab, path string) ([]byte, ti
 	return nil, time.Time{}, fmt.Errorf("no %s leaf on the feed", path)
 }
 
-// statsCXOGet reads and decompresses one leaf. Gunzip passes a raw body
-// through unchanged, so this reads both the gzipped bodies the current
-// publisher writes and any uncompressed ones an older one left.
+// statsCXOGet reads and gunzips one leaf. Raw bodies from older publishers pass through.
 func statsCXOGet(mgr *cxosub.Manager, feed cxosub.Feed, path string) ([]byte, time.Time, bool) {
 	body, ts, ok := mgr.Get(feed, path)
 	if !ok || len(body) == 0 {
@@ -322,10 +233,8 @@ func statsCXOGet(mgr *cxosub.Manager, feed cxosub.Feed, path string) ([]byte, ti
 	return append([]byte(nil), decoded...), ts, true
 }
 
-// cxoNetworkStats reads stats/network — the GET /all-transports/stats
-// numbers. The body is validated by PARSING it, never by size: reads
-// through dmsg have repeatedly arrived truncated under a 200, and a
-// short body that unmarshals is a body that is whole.
+// cxoNetworkStats reads stats/network, the /all-transports/stats numbers. It validates by
+// parsing, not size, since dmsg reads can be truncated.
 func cxoNetworkStats() (*tpdapi.NetworkStats, statsSource, error) {
 	body, ts, err := statsCXOLeaf(tpdapi.StatsPathNetwork)
 	if err != nil {
@@ -360,10 +269,7 @@ func cxoVersionStats() (*tpdapi.VersionStats, statsSource, error) {
 	}, nil
 }
 
-// cxoDailyStats reads stats/daily — the GET /metric daily aggregate.
-// This is the leaf added alongside this change: the bandwidth- and
-// latency-over-time charts had no feed at all and were the pages that
-// failed most visibly.
+// cxoDailyStats reads stats/daily, the GET /metric daily aggregate.
 func cxoDailyStats() (*tpdapi.DailyStats, statsSource, error) {
 	body, ts, err := statsCXOLeaf(tpdapi.StatsPathDaily)
 	if err != nil {
@@ -382,16 +288,8 @@ func cxoDailyStats() (*tpdapi.DailyStats, statsSource, error) {
 	}, nil
 }
 
-// cxoTransportMetrics assembles the newest `days` calendar-day leaves of
-// TPD's per-transport metrics feed into the []TransportMetric shape the
-// HTTP /metrics endpoint serves.
-//
-// Same assembly as the visor-side reader in
-// pkg/visor/api_tpd_metrics_subscriber.go: a window is a JOIN, because
-// one transport has a row in every day it moved bytes and the caller's
-// record shape is one record per transport carrying N daily rows.
-// MergeDailyMetrics walks newest-first so the current day's Live and
-// Latency — the only leaf that carries them — win.
+// cxoTransportMetrics joins the newest days leaves into the /metrics shape, newest first
+// so the current day's Live and Latency win.
 func cxoTransportMetrics(days int) ([]tpdstore.TransportMetric, statsSource, error) {
 	if days < 1 {
 		days = 1
@@ -412,9 +310,8 @@ func cxoTransportMetrics(days int) ([]tpdstore.TransportMetric, statsSource, err
 // read during a digest build does not hold the feed a second time.
 var metricsFeedMu sync.Mutex
 
-// withMetricsFeed fills the newest days of the metrics feed on a manager of its own, runs fn on
-// it and closes the manager, which drops the whole snapshot. A closed feed's
-// snapshot would otherwise stay referenced after its grace teardown.
+// withMetricsFeed fills the metrics feed on its own manager, runs fn and closes it, so
+// the snapshot is not kept referenced.
 func withMetricsFeed(days int, wait time.Duration, fn func(*cxosub.Manager) error) error {
 	statsCXO.RLock()
 	newMgr := statsCXO.newMgr
@@ -437,9 +334,8 @@ func withMetricsFeed(days int, wait time.Duration, fn func(*cxosub.Manager) erro
 	return fn(mgr)
 }
 
-// readCXOTransportMetrics does the assembly against a synced snapshot. A day
-// too big for one CXO object arrives as several "<day>/part/<NNNN>" leaves,
-// disjoint slices of one array, and a day with a malformed part is left out.
+// readCXOTransportMetrics assembles a synced snapshot. Large days arrive as
+// "<day>/part/<NNNN>" leaves, and a day with a bad part is left out.
 func readCXOTransportMetrics(mgr *cxosub.Manager, days int) ([]tpdstore.TransportMetric, time.Time, error) {
 	byDate, dates, newest, err := metricsDayBodies(mgr)
 	if err != nil {

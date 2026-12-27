@@ -1,19 +1,7 @@
 // Package store pkg/deployment/tpd/store/today_metrics.go c3-net-discovery
 //
-// Today's per-transport metrics, kept current by what changed.
-//
-// The CXO metrics publisher rewrites today's leaf every minute. Reading it
-// whole meant one HGETALL (today's bandwidth hash) and one GET (latency) per
-// transport per minute — ~107k of each on the live deployment (2026-09-30),
-// nearly all for transports whose figures had not moved. Bandwidth and
-// latency are written through this store (UpdateBandwidth, UpdateLatency),
-// so it knows exactly which transports moved: those are re-read, and every
-// other row is carried over.
-//
-// Settled days are handled the other way round: a day that can no longer
-// change is saved, as the gzipped leaf bytes the publisher produced, next to
-// the data it summarizes. A restart then reads 29 small values instead of
-// re-aggregating 30 days (~4.9M HGETALLs per restart, measured).
+// Today's metrics re-read only the transports written since last time, as this store sees all
+// writes. Settled days are saved as leaf bytes so a restart need not rebuild them.
 package store
 
 import (
@@ -62,10 +50,8 @@ func todayQuery() MetricsQuery {
 	return MetricsQuery{Days: 1, Live: "all", Edges: true, Bandwidth: true, Latency: true}
 }
 
-// GetTodayTransportMetrics returns today's metrics for every transport, as
-// GetAllTransportMetrics would for one day, re-reading only the transports
-// whose bandwidth or latency was written since the last call. The first
-// call of a UTC day reads everything.
+// GetTodayTransportMetrics returns today's metrics for all transports, re-reading only those
+// written since the last call. The first call of a UTC day reads everything.
 func (s *redisStore) GetTodayTransportMetrics(ctx context.Context) ([]TransportMetric, error) {
 	date := time.Now().UTC().Format(MetricsDateFormat)
 	t := &s.today
@@ -161,9 +147,8 @@ func (s *redisStore) metricsLeafKey(date string) string {
 	return fmt.Sprintf("%s:metrics:leaf:%s", serviceName, date)
 }
 
-// SaveMetricsLeaf keeps a settled day's leaf parts (gzipped, as published)
-// so a restart does not have to rebuild them: in the archive when there is
-// one, and in redis for leafLiveDays (the history TTL without an archive).
+// SaveMetricsLeaf keeps a settled day's gzipped leaf parts, in the archive if any and in
+// redis for leafLiveDays (the history TTL without an archive).
 func (s *redisStore) SaveMetricsLeaf(ctx context.Context, date string, parts [][]byte) error {
 	ttl := time.Duration(historyTTLSeconds) * time.Second
 	if s.leafArchive != "" {

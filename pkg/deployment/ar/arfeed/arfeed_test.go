@@ -1,7 +1,5 @@
-// Package arfeed — arfeed_test.go pins the properties a Preview reader depends
-// on: every level is a dense, index-addressable run of names derived from the
-// public key alone, those names actually spread across the key space, and a
-// bucket body round-trips through the version-framed codec.
+// Package arfeed tests that levels are dense and index-addressable, names spread across
+// the key space, and buckets round-trip through the codec.
 package arfeed
 
 import (
@@ -16,14 +14,11 @@ import (
 	types "github.com/skycoin/skywire/pkg/transport/types"
 )
 
-// TestBucketIndicesMatchSortedPositions is the invariant the whole design
-// rests on: Indices(pk)[lvl] must equal the position of Segments(pk)[lvl] in
-// that level's sorted name list, because that is the index the reader hands to
-// registry.Refs.ValueByIndex instead of scanning the level.
+// TestBucketIndicesMatchSortedPositions checks that Indices(pk) equals each segment's
+// position in its sorted level, since readers fetch by that index.
 func TestBucketIndicesMatchSortedPositions(t *testing.T) {
-	// BucketPathAt enumerates the tree in the order treestore sorts it. Check
-	// that each LEVEL is a dense ascending run of Fanout names, then that a
-	// key's computed indices address its own bucket.
+	// Check each level is a dense ascending run of Fanout names, then that a key's indices
+	// address its own bucket.
 	seen := make(map[string]bool, BucketCount)
 	for i := range BucketCount {
 		path := BucketPathAt(i)
@@ -44,21 +39,15 @@ func TestBucketIndicesMatchSortedPositions(t *testing.T) {
 		for lvl := range segs {
 			require.GreaterOrEqual(t, indices[lvl], 0)
 			require.Less(t, indices[lvl], Fanout)
-			// The index must be the position of this segment among the Fanout
-			// names sorted ascending — that is the whole basis for addressing
-			// a child by index instead of scanning for it.
+			// The index must be the segment's position among the sorted names.
 			require.Equal(t, segs[lvl], fmt.Sprintf("%x", indices[lvl]))
 		}
 		require.True(t, seen[BucketPath(pk)], "%s addresses no published bucket", pk.Hex())
 	}
 }
 
-// TestBucketsSpreadAcrossKeySpace guards the offset. A skywire public key is a
-// compressed secp256k1 point, so its leading byte is always 0x02 or 0x03:
-// naming a bucket after hex[0:2] puts the entire network into two buckets and
-// silently turns every "one indexed fetch" into a whole-network download. This
-// is not hypothetical — it is what the first version of this file did, and the
-// 18 KB bucket leaf is what exposed it.
+// TestBucketsSpreadAcrossKeySpace guards KeyOffset. Naming buckets from hex[0:2] puts
+// every compressed key in two buckets, making each lookup download the network.
 func TestBucketsSpreadAcrossKeySpace(t *testing.T) {
 	const n = 4000
 	occupied := make(map[string]int)
@@ -101,9 +90,8 @@ func TestBucketRoundTrip(t *testing.T) {
 	require.Equal(t, "[2001:db8::1]:6000", got[pkB.Hex()].Get(types.SUDPH).RemoteAddrV6)
 }
 
-// TestEncodeBucketIsDeterministic matters because CXO is content-addressed: an
-// unchanged bucket must re-encode to identical bytes so a republish is a wire
-// no-op rather than a fresh object every 30 seconds.
+// TestEncodeBucketIsDeterministic checks an unchanged bucket re-encodes identically, so
+// republishing it is a wire no-op in CXO.
 func TestEncodeBucketIsDeterministic(t *testing.T) {
 	peers := map[cipher.PubKey]*PeerBindings{}
 	for range 32 {

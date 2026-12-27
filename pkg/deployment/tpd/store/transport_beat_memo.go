@@ -18,12 +18,8 @@ type beatSlot struct {
 	slot int64
 }
 
-// transportBeatMemo remembers the last timeline slot each transport's
-// heartbeat was written for. Transport uptime is the timeline — one bit per
-// 5-minute slot — so a second heartbeat in the same slot writes nothing new.
-// Three paths report transport heartbeats (the CXO reconcile, the HTTP
-// register and the telemetry ingest), together every ~20 s per transport;
-// the memo turns that into one write per slot. The zero value is ready.
+// transportBeatMemo remembers the last slot written per transport, so heartbeats from three
+// paths cost one write per 5-minute slot. The zero value is ready.
 type transportBeatMemo struct {
 	mu        sync.Mutex
 	last      map[uuid.UUID]beatSlot

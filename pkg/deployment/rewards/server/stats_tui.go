@@ -1,19 +1,7 @@
 // Package rewardsserver pkg/deployment/rewards/server/stats_tui.go c3-app-rewards
 //
-// Terminal rendering of the network statistics, exported to HTML.
-//
-// There is ONE renderer here and it emits ANSI. Printed to a terminal it is
-// the TUI; passed through ansifilter it is the HTML the reward server serves.
-// That is deliberate: the reward UI has always looked like a terminal, and for
-// a long time it literally was one — bash wrapped in a Go web server, whose
-// output was already terminal-formatted and simply passed through. This
-// restores that property on purpose instead of hand-writing HTML that
-// resembles it, and it means the eventual TUI build of this page is the same
-// code with a different sink.
-//
-// Libraries: asciigraph for the plots (already a dependency, and its
-// SeriesColors/AxisColor options emit the SGR sequences ansifilter reads),
-// ansifilter-go for the ANSI->HTML conversion, lolcat-go for the banner.
+// Terminal rendering of network statistics. The one renderer emits ANSI, which is the TUI
+// in a terminal and, through ansifilter, the served HTML.
 package rewardsserver
 
 import (
@@ -39,20 +27,11 @@ const (
 	aMag    = "\x1b[35m"
 )
 
-// tuiWidth is the column count the panels are drawn to. Fixed rather than
-// responsive because the output must also be readable in an 80-column
-// terminal, which is the narrower of the two targets.
+// tuiWidth is the fixed panel width, so output is also readable in 80 columns.
 const tuiWidth = 78
 
-// statsTUIData is everything the renderer draws. Every field is optional: the
-// page must render whatever was fetched successfully and say plainly what was
-// not, rather than failing whole. Each Err field carries why its section is
-// missing.
-// CountsSrc, DailySrc and VersionsSrc name which transport answered for
-// each section — a CXO snapshot with an age and a completeness verdict, or
-// a live HTTP-over-dmsg fetch. Rendered as a footer line on the panel. The
-// rule is the one that governs the Err fields: a figure whose provenance is
-// unstated is presented as more certain than it is.
+// statsTUIData is what the renderer draws. Every field is optional, with an Err saying why
+// it is missing, and each Src naming which transport answered.
 type statsTUIData struct {
 	Transports   int
 	UniqueVisors int
@@ -75,9 +54,8 @@ type statsTUIData struct {
 	Dmsg dmsgStats
 	// Coverage is each service measured against the registered dmsg server set.
 	Coverage coverageStats
-	// SetupNodes is the route-setup control plane: one snapshot per configured
-	// route setup node, with an unreachable node carrying its error rather
-	// than being dropped from the list.
+	// SetupNodes holds one snapshot per configured route setup node. An unreachable node
+	// carries its error rather than being dropped.
 	SetupNodes  snStats
 	LivenessErr string
 
@@ -117,10 +95,8 @@ func tuiClose(width int) string {
 	return aDim + "└" + strings.Repeat("─", width) + "┘" + aReset + "\n"
 }
 
-// tuiXAxis draws date ticks beneath a plot. asciigraph labels the Y axis and
-// leaves X bare, which makes a multi-day series unreadable — the shape is
-// visible but not when anything happened. leftPad is the width asciigraph
-// reserved for its own labels, so ticks align to the plot area.
+// tuiXAxis draws date ticks under a plot, since asciigraph leaves X bare. leftPad is the
+// width of asciigraph's Y labels.
 func tuiXAxis(labels []string, plotWidth, leftPad int) string {
 	if len(labels) == 0 || plotWidth <= 0 {
 		return ""
@@ -171,14 +147,8 @@ func tuiMissing(title, why string) string {
 		tuiClose(width)
 }
 
-// tuiSource renders the provenance footer of a panel. Empty when nothing
-// recorded a source, so an older caller that does not set one is unchanged
-// rather than printing a blank line.
-//
-// Wrapped: a source line carries a transport, a path, a snapshot age and
-// often a completeness caveat, which comfortably exceeds the panel width.
-// An unwrapped one runs past the rule and the caveat is the part that
-// falls off the edge.
+// tuiSource renders a panel's source footer, empty if no source. It is wrapped so the
+// completeness caveat does not fall off the edge.
 func tuiSource(src string) string {
 	if src == "" {
 		return ""
@@ -186,10 +156,7 @@ func tuiSource(src string) string {
 	return tuiWrap("  " + src)
 }
 
-// tuiWrap word-wraps a paragraph into the panel width, preserving the
-// leading indent on every line. The panels' explanatory lines are
-// sentences, not labels, and a sentence that runs past the rule is
-// unreadable in the 80-column target.
+// tuiWrap word-wraps a paragraph to the panel width, keeping the leading indent.
 func tuiWrap(s string) string {
 	indent := ""
 	for _, r := range s {
@@ -206,11 +173,8 @@ func tuiWrap(s string) string {
 	line := indent
 	room := max(tuiWidth-len([]rune(indent)), 8)
 	for _, w := range words {
-		// A token wider than the panel — a dmsg URL carrying a whole 66-rune
-		// public key is the usual one — has no space to break at, so word
-		// wrapping alone leaves it running past the rule. Break it across
-		// lines instead of dropping the overflow: the key stays complete,
-		// which truncating it would not.
+		// A token wider than the panel, such as a URL with a full public key, has no space to
+		// break at. Split it across lines so nothing is truncated.
 		for len([]rune(w)) > room {
 			if strings.TrimSpace(line) != "" {
 				out.WriteString(aDim + line + aReset + "\n")
@@ -259,9 +223,7 @@ func tuiPlot(title string, series []float64, labels []string, height int, precis
 		b.WriteString("  " + ln + "\n")
 	}
 	b.WriteString(tuiXAxis(labels, width-14, 8))
-	// Wrapped for the same reason tuiSource is: a footer carries a provenance
-	// line or a full public key, either of which exceeds the panel width, and
-	// an unwrapped one runs past the rule with the tail falling off the edge.
+	// Wrap footers, which may hold a source line or a full public key wider than the panel.
 	if footer != "" {
 		b.WriteString(tuiWrap("  " + footer))
 	}
@@ -330,19 +292,13 @@ func RenderStatsANSI(d statsTUIData) string {
 		b.WriteString(tuiPlot("LATENCY — ms/day", lat, labels, 7, 0, asciigraph.Yellow, width, d.DailySrc))
 	}
 
-	// ---- visors online -----------------------------------------------------
-	//
-	// Summed from the v3 per-5-minute timelines. Labeled "visors online"
-	// rather than uptime on purpose: that timeline disagrees with the same
-	// endpoint's daily percentage for intermittent visors (skycoin/skywire
-	// #4533), so it must not be presented as the uptime figure rewards use.
+	// Labeled "visors online", not uptime, because the timeline disagrees with the daily
+	// percentage rewards use (skycoin/skywire #4533).
 	if d.LivenessErr != "" {
 		b.WriteString(tuiMissing("VISORS ONLINE", d.LivenessErr) + "\n")
 	} else if len(d.Liveness) == 0 {
-		// Neither data nor an error means nothing even attempted to fetch it.
-		// Rendering nothing at all is the one outcome this design must not
-		// produce: an absent section is indistinguishable from a section that
-		// was never meant to be there. Say so instead.
+		// No data and no error means nothing tried to fetch. Say so, or the missing section
+		// looks like it was never meant to be there.
 		b.WriteString(tuiMissing("VISORS ONLINE", "no data returned") + "\n")
 	} else {
 		var series []float64
@@ -390,38 +346,22 @@ func RenderStatsANSI(d statsTUIData) string {
 		b.WriteString("\n")
 	}
 
-	// ---- transports per visor ----------------------------------------------
-	//
-	// The distribution the headline average hides. Gated: TPD's index
-	// oscillates (#4513) and a histogram of a refilling sample draws an
-	// artifact as a finding — see stats_tui_pervisor.go.
+	// Transports per visor is gated, because a sample taken while TPD's index refills (#4513)
+	// would draw a false shape. See stats_tui_pervisor.go.
 	b.WriteString(renderTPPerVisorPanelANSI(d.PerVisor))
 
-	// ---- architecture ------------------------------------------------------
-	//
-	// From the operator surveys, not TPD, which carries no arch field.
+	// Architecture comes from the operator surveys, as TPD carries no arch field.
 	b.WriteString(renderArchPanelANSI(d.Arch))
 
-	// ---- dmsg substrate ----------------------------------------------------
-	//
-	// The layer everything else runs over, and previously shown nowhere on the
-	// site. A dmsg server sitting at capacity is invisible in every transport
-	// and uptime view while it quietly pushes clients elsewhere.
+	// The dmsg layer is shown because a full dmsg server is invisible in transport and
+	// uptime views.
 	b.WriteString(renderDmsgPanelANSI(d.Dmsg))
 
-	// ---- service reachability ----------------------------------------------
-	//
-	// Services deliberately publish no discovery entry, so a service connected
-	// to only some dmsg servers is invisible: reachable for clients on those
-	// servers, silently unresolvable for the rest, with no error anywhere.
+	// Services publish no discovery entry, so one on only some dmsg servers is unresolvable
+	// for other clients with no error anywhere.
 	b.WriteString(renderCoveragePanelANSI(d.Coverage))
 
-	// ---- route setup nodes -------------------------------------------------
-	//
-	// Every route in the network is negotiated by one of these, and nothing on
-	// the site showed them. A setup node refusing setups leaves no mark on any
-	// transport or uptime chart: the transports stay registered and the visors
-	// stay online while routing across them quietly stops working.
+	// A setup node refusing setups shows on no transport or uptime chart, so show them here.
 	b.WriteString(renderSetupNodePanelANSI(d.SetupNodes))
 
 	// ---- version adoption --------------------------------------------------
@@ -465,12 +405,7 @@ func RenderStatsANSI(d statsTUIData) string {
 		b.WriteString("\n")
 	}
 
-	// ---- per-visor uptime timeline -----------------------------------------
-	//
-	// Last, because it is one row per visor and everything above it is a
-	// fixed-height summary. The VISORS ONLINE plot says how many were up;
-	// this says which, which is the difference between a steady fleet and
-	// a churning one holding the same count.
+	// Last, because it is one row per visor and shows which visors were up, not how many.
 	b.WriteString(renderUptimeGraphPanelANSI(d.UptimeGraph))
 
 	return b.String()
@@ -485,9 +420,8 @@ func tuiShortDate(d string) string {
 	return d
 }
 
-// RenderStatsHTMLFragment converts the ANSI rendering to an HTML fragment. The
-// caller supplies the <pre>: fragment mode emits only the colored spans, so
-// newlines collapse without one, and the page keeps ownership of its chrome.
+// RenderStatsHTMLFragment converts the ANSI rendering to colored spans. The caller must
+// supply the <pre>, or newlines collapse.
 func RenderStatsHTMLFragment(d statsTUIData) string {
 	g := ansifilter.New(ansifilter.HTML)
 	g.SetFragmentCode(true)

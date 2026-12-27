@@ -45,10 +45,7 @@ const (
 // maxTimings bounds the response times kept between samples for percentiles.
 const maxTimings = 4096
 
-// ServiceStats samples what a service's process does and what its listeners
-// carry, for the service's status page: CPU, memory, goroutines and open
-// files of the process, bytes and streams per dmsg listening port (its HTTP
-// API and each CXO feed), and HTTP requests by endpoint and status.
+// ServiceStats samples a service's process use and listener traffic for its status page.
 type ServiceStats struct {
 	name string
 	// view is set on a ServiceStats that only draws another process's samples.
@@ -123,9 +120,8 @@ func (s *ServiceStats) NamePort(port uint16, name string) {
 	s.mu.Unlock()
 }
 
-// Handler counts next's requests by route pattern, status class, bytes sent
-// and time taken. An httputil.Router reports its pattern; anything else
-// is counted by its first path segment.
+// Handler counts next's requests by route pattern (else first path segment), status
+// class, bytes and time.
 func (s *ServiceStats) Handler(next http.Handler) http.Handler {
 	if s == nil {
 		return next
@@ -219,9 +215,8 @@ func (w *countingWriter) Flush() {
 	}
 }
 
-// Collect adds this interval's figures to v: process use, the bytes and
-// streams each listening port took since the last call, and the HTTP
-// requests since then.
+// Collect adds process use, per-port bytes and streams, and HTTP requests since the last
+// call to v.
 func (s *ServiceStats) Collect(v map[string]float64) {
 	if s == nil {
 		return

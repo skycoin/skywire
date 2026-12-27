@@ -24,9 +24,8 @@ type capturedPut struct {
 	body []byte
 }
 
-// newTestStatsPublisher builds a publisher with no DMSG/CXO node behind
-// it: putFn captures leaves instead of writing them, which is the whole
-// publish path minus the network.
+// newTestStatsPublisher builds a publisher with no DMSG/CXO node, where putFn captures the
+// leaves.
 func newTestStatsPublisher(t *testing.T, api *API, started time.Time) (*StatsCXOPublisher, *[]capturedPut) {
 	t.Helper()
 	var puts []capturedPut
@@ -79,12 +78,8 @@ func testUptimes() []store.VisorSummary {
 	}
 }
 
-// decodePut gunzips one captured leaf into a generic JSON object. It
-// asserts the body really was gzipped, which is the failure #4509
-// caught the hard way: CXO stores bytes verbatim, so a publisher that
-// forgets Gzip silently ships an uncompressed body that every reader's
-// Gunzip then passes through — the feed "works" while costing several
-// times what it should.
+// decodePut gunzips a captured leaf into a JSON object, asserting it was gzipped, as an
+// uncompressed body still works but costs much more (#4509).
 func decodePut(t *testing.T, p capturedPut) map[string]any {
 	t.Helper()
 	if len(p.body) < 2 || p.body[0] != 0x1f || p.body[1] != 0x8b {
@@ -111,11 +106,8 @@ func lastPutTo(puts []capturedPut, path string) (capturedPut, bool) {
 	return capturedPut{}, false
 }
 
-// TestNetworkStatsMatchesHTTPHandler pins the published body to the
-// GET /all-transports/stats body. Every key the handler emits must be
-// present in the published object with an equal value — the feed is
-// only a drop-in for the endpoint if a consumer can unmarshal it into
-// the same struct and get the same numbers.
+// TestNetworkStatsMatchesHTTPHandler checks every GET /all-transports/stats key is in the
+// published body with an equal value.
 func TestNetworkStatsMatchesHTTPHandler(t *testing.T) {
 	api := &API{transportsCache: testEntries(30)}
 	now := time.Date(2026, 9, 4, 12, 0, 0, 0, time.UTC)
@@ -224,12 +216,8 @@ func jsonEqual(a, b any) bool {
 	return string(ab) == string(bb)
 }
 
-// TestStatsPublisherWritesOnlyFixedPaths guards the property that makes
-// stale-path retirement unnecessary here: the publisher writes exactly
-// two paths, overwriting them, no matter how the underlying data
-// changes. A leaf set that grew with the data (per-visor leaves, say)
-// would need a Delete pass to retire what fell out; a fixed pair does
-// not, and this fails the moment that stops being true.
+// TestStatsPublisherWritesOnlyFixedPaths guards that only fixed paths are written, so no
+// Delete pass is needed to retire stale ones.
 func TestStatsPublisherWritesOnlyFixedPaths(t *testing.T) {
 	api := &API{transportsCache: testEntries(20), uptimesCache: testUptimes()}
 	start := time.Date(2026, 9, 4, 12, 0, 0, 0, time.UTC)
@@ -268,10 +256,7 @@ func TestCompletenessTrackerVerdicts(t *testing.T) {
 	start := time.Date(2026, 9, 4, 12, 0, 0, 0, time.UTC)
 	c := newCompletenessTracker(start)
 
-	// Inside the warmup window nothing certifies itself, even at a value
-	// that would otherwise look like a plateau. This is the case that
-	// matters: the publisher starts WITH TPD, so its first samples are
-	// the refill.
+	// Nothing certifies itself in the warmup window, as the first samples are the refill.
 	v := c.observe(start.Add(30*time.Second), 5000)
 	if v.complete || v.confidence != ConfidenceWarmup {
 		t.Fatalf("in-warmup sample: got %+v, want incomplete/warmup", v)
@@ -321,10 +306,8 @@ func TestCompletenessTrackerVerdicts(t *testing.T) {
 	}
 }
 
-// TestCompletenessTrackerPeakDecays checks the tracker degrades
-// gracefully rather than jamming: once the old peak ages out of the
-// trailing window, a genuinely smaller network settles at its new size
-// instead of being called partial forever.
+// TestCompletenessTrackerPeakDecays checks that once the old peak ages out, a smaller
+// network is no longer called partial.
 func TestCompletenessTrackerPeakDecays(t *testing.T) {
 	start := time.Date(2026, 9, 4, 12, 0, 0, 0, time.UTC)
 	c := newCompletenessTracker(start)
@@ -346,10 +329,8 @@ func TestCompletenessTrackerPeakDecays(t *testing.T) {
 	}
 }
 
-// TestStatsPublisherHoldsLastCompleteSample is the #4513 guarantee at
-// the feed level: while a complete sample stands, a partial one does
-// not overwrite it — so a subscriber reads the last known-good numbers
-// through a TPD restart instead of a sawtooth.
+// TestStatsPublisherHoldsLastCompleteSample checks a partial sample does not overwrite a
+// complete one, so restarts show no sawtooth (#4513).
 func TestStatsPublisherHoldsLastCompleteSample(t *testing.T) {
 	api := &API{transportsCache: testEntries(1000)}
 	start := time.Date(2026, 9, 4, 12, 0, 0, 0, time.UTC)
@@ -374,9 +355,7 @@ func TestStatsPublisherHoldsLastCompleteSample(t *testing.T) {
 		t.Fatalf("partial samples must not overwrite the held complete one; got %d puts", len(*puts))
 	}
 
-	// Past the holdover bound the partial goes out — marked partial. A
-	// feed that froze forever on a real network change would be worse
-	// than one that publishes the change with its verdict attached.
+	// Past the holdover the partial sample goes out marked partial, so the feed never freezes.
 	now = now.Add(statsIncompleteHoldover)
 	sp.publishNetwork(context.Background(), now)
 	if len(*puts) != 2 {
@@ -409,9 +388,8 @@ func TestStatsPublisherHoldsLastCompleteSample(t *testing.T) {
 	}
 }
 
-// TestStatsBodiesAreSmall is the premise of the whole feed: these
-// republish every few seconds because they are tiny. If a body grows
-// past a kilobyte gzipped, the cadence needs revisiting.
+// TestStatsBodiesAreSmall guards that bodies stay under 1 KB gzipped, or the cadence needs
+// revisiting.
 func TestStatsBodiesAreSmall(t *testing.T) {
 	api := &API{transportsCache: testEntries(200), uptimesCache: testUptimes()}
 	now := time.Date(2026, 9, 4, 12, 0, 0, 0, time.UTC)

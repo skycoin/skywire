@@ -1,8 +1,7 @@
 // Package clirewards cmd/skywire-cli/commands/rewards/tpdlocal.go c4-vis-cli
 //
-// The bandwidth collection reads transport discovery's records directly when
-// transport discovery runs in the same process, as the transport-discovery
-// and rewards blocks of one visor do (rewardsserver.TransportDiscoveryLocal).
+// Bandwidth collection reads TPD records directly when TPD runs in the same process
+// (rewardsserver.TransportDiscoveryLocal).
 package clirewards
 
 import (
@@ -28,9 +27,8 @@ func (l tpdMetricsLookup) reader() tpdMetricsReader {
 	return l()
 }
 
-// eachLocalTPDTransport passes fn each transport of what GET
-// /metrics?days=<days>&bandwidth=true&latency=false&edges=true answers, read
-// from local without the JSON body, and returns how many it passed.
+// eachLocalTPDTransport passes fn each transport GET /metrics would return for days,
+// read from local without JSON, and returns the count.
 func eachLocalTPDTransport(ctx context.Context, local tpdMetricsReader, days int, fn func(*tpdTransport)) (int, error) {
 	// The query parseMetricsQuery (pkg/deployment/tpd/api) makes of that URL.
 	recs, err := local.TransportMetricsRead(ctx, tpdstore.MetricsQuery{

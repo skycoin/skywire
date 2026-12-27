@@ -67,9 +67,8 @@ func TestNewLoggerExplicitDebugUnchanged(t *testing.T) {
 		"a single-service binary still sets the process-global level, so library packages follow")
 }
 
-// Two services hosted in one process keep independent levels: neither the
-// order they are built in nor one block set to "debug" decides what the other
-// service emits.
+// TestNewLoggerTwoServicesKeepDifferentLevels checks that neither build order nor one "debug"
+// block changes what the other service emits.
 func TestNewLoggerTwoServicesKeepDifferentLevels(t *testing.T) {
 	buf := restoreLogging(t)
 	setHosted(2)

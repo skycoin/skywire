@@ -1,11 +1,7 @@
 // Package tps pkg/services/tps/tps.go c3-vis-appsvc
 //
-// transport-setup as a pkg/services.Service. Listens on dmsg RPC
-// for visors and exposes an HTTP API to manage transports remotely.
-//
-// Like setup-node, the block can either embed config.Config inline
-// or point at a file via ConfigPath. E2E uses the file path; small
-// all-in-one deployments can embed inline.
+// transport-setup as a pkg/services.Service, with a dmsg RPC and HTTP API. Its config is
+// inline or from a file at ConfigPath.
 package tps
 
 import (
@@ -134,10 +130,7 @@ func (s *service) Run(ctx context.Context) error {
 
 	go func() { //nolint:gosec
 		<-runCtx.Done()
-		// Shutdown uses a fresh ctx because the parent is already
-		// canceled — the timeout governs how long to wait for
-		// in-flight requests to drain before forcing the listener
-		// closed.
+		// Use a fresh ctx since the parent is canceled. The timeout bounds how long requests drain.
 		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer shutdownCancel()
 		if err := srv.Shutdown(shutdownCtx); err != nil {
@@ -145,12 +138,8 @@ func (s *service) Run(ctx context.Context) error {
 		}
 	}()
 
-	// Serve the HTTP admin API in the background. Its TCP bind must NOT be fatal
-	// to the service: the primary interface visors use is the dmsg RPC listener
-	// above, so a failed HTTP bind should leave that serving rather than take the
-	// service — and, via the supervisor's cancel-all, the WHOLE deployment — down.
-	// This bites on Windows, where http.sys reserves :80, so `svc run` as a
-	// non-admin user cannot bind the default transport-setup port.
+	// A failed HTTP bind must not be fatal, or supervisor cancel-all takes the deployment down.
+	// Visors use dmsg RPC. On Windows http.sys reserves :80 for non-admins.
 	go func() {
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			logger.WithError(err).Warn("HTTP admin API not served (bind failed); continuing with dmsg RPC only")

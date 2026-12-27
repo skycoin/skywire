@@ -1,7 +1,5 @@
-// Package sn pkg/services/sn/sn_test.go unit tests for config loading (ParseBlock /
-// LoadFile), the service factory + New, the getHTTPClient / plainHTTPClient
-// helpers, and the early error-return paths of Run (missing config_path
-// file, missing keys) that don't require a live dmsg network.
+// Package sn tests config loading, the factory, HTTP client helpers and Run's early errors,
+// with no live dmsg.
 package sn
 
 import (
@@ -156,11 +154,8 @@ func TestRun_MissingKeys(t *testing.T) {
 
 // ---- Run: full path over an in-memory dmsg network -------------------------
 
-// newDmsgDiscovery brings up an in-memory dmsg-discovery (served over HTTP via
-// httptest) plus a single dmsg server registered against it, so that
-// router.NewNode can establish a real session and become Ready without
-// reaching the public network. Returns the discovery URL and the server's
-// entry.
+// newDmsgDiscovery starts an in-memory dmsg-discovery and server, so router.NewNode becomes
+// Ready offline. It returns the URL and server entry.
 func newDmsgDiscovery(t *testing.T) (string, *disc.Entry) {
 	t.Helper()
 	log := testLog()
@@ -205,10 +200,8 @@ func TestRun_FullPathWithCascadeAndHealth(t *testing.T) {
 	// A TPD URL exercises the discovery-client branch of startCascade; the URL
 	// only needs to be constructible (no live TPD is contacted during Run).
 	cfg.SetupConfig.TransportDiscovery = discURL
-	// Enable both cascade (transport manager) and the DMSG health surface so
-	// startCascade and startDMSGHealth both execute. The (unreachable) AR URL
-	// keeps the STCPR client's resolver non-nil so it logs bind failures
-	// instead of panicking.
+	// Enable cascade and DMSG health so both run. The unreachable AR URL keeps the STCPR resolver
+	// non-nil, so it logs bind failures and does not panic.
 	cfg.SetupConfig.Transport = &router.SetupTransportConfig{
 		STCPRAddr:       "127.0.0.1:0",
 		AddressResolver: "http://127.0.0.1:1",

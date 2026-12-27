@@ -8,19 +8,12 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 )
 
-// edgeRespCacheTTL is how long a marshaled /transports/edge:<PK> body is
-// reused before recompute. /transports/edge is the second-busiest TPD read
-// endpoint after /all-transports — ~1300 calls/5min, called by every visor
-// on a frequent poll cadence to learn its own and peers' transports. The
-// short TTL keeps the per-edge list fresh enough for routing decisions
-// while collapsing identical repeat reads into a single Redis round-trip.
+// edgeRespCacheTTL is how long a /transports/edge:<PK> body is reused. It is short for
+// routing freshness but collapses repeated polls from visors.
 const edgeRespCacheTTL = 3 * time.Second
 
-// edgeRespCache memoizes the marshaled JSON body (and a gzip copy) of the
-// /transports/edge:<PK> response per edge PK, single-flighting the recompute
-// on miss and serving a stale body if the recompute errors. Expired slots
-// are swept opportunistically on every miss so the map size tracks the set
-// of edges actively being queried rather than all edges ever seen.
+// edgeRespCache memoizes the JSON and gzip body of /transports/edge:<PK>, single-flighted
+// and stale on error. Expired slots are swept on each miss.
 type edgeRespCache struct {
 	ttl   time.Duration
 	now   func() time.Time
@@ -64,11 +57,8 @@ func (c *edgeRespCache) edgeLock(edge cipher.PubKey) (unlock func()) {
 	}
 }
 
-// body returns the marshaled JSON and its gzip-compressed form for the edge,
-// recomputing via compute() at most once per TTL. The edge's lock is held across
-// compute so concurrent misses for the same edge share a single recompute
-// (single-flight). On compute error a still-cached (stale) body is returned
-// when present; otherwise the error is propagated and nothing is cached.
+// body returns the edge's JSON and gzip, computing at most once per TTL under the edge's
+// lock. On error it returns any stale body, else the error, caching nothing.
 func (c *edgeRespCache) body(edge cipher.PubKey, compute func() ([]byte, error)) (raw, gz []byte, err error) {
 	unlock := c.edgeLock(edge)
 	defer unlock()
@@ -93,9 +83,7 @@ func (c *edgeRespCache) body(edge cipher.PubKey, compute func() ([]byte, error))
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	// Sweep expired slots on miss: bounds memory at the active-edge set
-	// rather than the all-time-queried set, at O(N) per miss where N is
-	// small (one slot per recently-queried edge).
+	// Sweep expired slots on miss, so memory follows the active edges.
 	for k, s := range c.slots {
 		if now.After(s.expiresAt) {
 			delete(c.slots, k)

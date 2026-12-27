@@ -43,14 +43,12 @@ var (
 	metricsInterval     = DefaultMetricsDigestInterval
 	log                 = logging.MustGetLogger("rewards")
 
-	// disableTpVizAPI prevents tp-viz from mounting /api/* routes that
-	// could conflict with the visor's hypervisor API when the reward
-	// system is hosted by the visor.
+	// disableTpVizAPI stops tp-viz mounting /api/* routes that could conflict with the
+	// hypervisor API when the visor hosts rewards.
 	disableTpVizAPI bool
 
-	// tpvizSrv is the tp-viz server built by buildRouter, kept here so
-	// serveStandalone can hand it the ONE dmsg client this process owns once
-	// that client exists. buildRouter runs first and has no client to give.
+	// tpvizSrv is the tp-viz server from buildRouter, kept so serveStandalone can give it the
+	// process's one dmsg client once it exists.
 	tpvizSrv *tpviz.Server
 )
 
@@ -70,10 +68,8 @@ func init() {
 	ServerCmd.Flags().StringVarP(&wl, "wl", "w", scriptExecArray("${REWARDPKS[@]}"), msg)
 	wd, err = os.Getwd()
 	if err != nil {
-		// Only a flag default. A js/wasm instance started by Go's stock
-		// wasm_exec.js has no working directory (process.cwd throws ENOSYS),
-		// and this init runs in every such instance of the root binary — the
-		// wallet cipher, the tpviz view — so it must not be fatal there.
+		// This is only a flag default and must not be fatal. This init runs in every instance of
+		// the root binary, including js/wasm where there is no working directory.
 		wd = "."
 	}
 	ServerCmd.Flags().StringVarP(&wd, "wd", "W", wd, "location of dir containing 'log_collection' & reward 'hist' dirs")
@@ -116,11 +112,8 @@ SKYENV=/path/to/fiber.conf fiber run`
 	},
 }
 
-// resolveBindAddr computes the effective listen address for the server.
-// --bind wins if set. Otherwise, if the deprecated --port was set, its value
-// is mapped into the host part of the default --bind address (preserving the
-// all-interfaces-vs-localhost semantics of the default). If neither was
-// changed, the default --bind value is used.
+// resolveBindAddr returns the listen address. --bind wins, else deprecated --port is
+// combined with the default --bind host, else the default is used.
 func resolveBindAddr(cmd *cobra.Command, bind string, port uint) string {
 	if cmd.Flags().Changed("bind") {
 		return bind
@@ -135,9 +128,8 @@ func resolveBindAddr(cmd *cobra.Command, bind string, port uint) string {
 	return bind
 }
 
-// RewardConfig holds configuration for the reward system when hosted
-// by the visor. The visor constructs this from its config and calls
-// ConfigureAndBuild to get the HTTP handler.
+// RewardConfig configures the reward system when the visor hosts it, passed to
+// ConfigureAndBuild.
 type RewardConfig struct {
 	WorkDir         string
 	WhitelistPKs    []cipher.PubKey
@@ -157,10 +149,8 @@ type RewardConfig struct {
 	TransportDiscovery TransportDiscoveryLookup
 }
 
-// ConfigureAndBuild sets the reward system's internal state from the
-// given config and builds the HTTP handler. This is the entry point
-// for visor integration — the visor calls this instead of running
-// the CLI command.
+// ConfigureAndBuild applies cfg and returns the HTTP handler. The visor calls this
+// instead of running the CLI command.
 func ConfigureAndBuild(cfg RewardConfig) http.Handler {
 	if cfg.WorkDir != "" {
 		wd = cfg.WorkDir

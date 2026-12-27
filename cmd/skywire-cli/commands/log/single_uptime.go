@@ -1,8 +1,6 @@
 // Package clilog cmd/skywire-cli/commands/log/single_uptime.go c4-vis-cli
 //
-// `cli log uptime <pk> [path]` — fetch the remote visor's
-// /uptime[/path] endpoint over dmsghttp. Like /stats this is a
-// typed telemetry store; bare `uptime` returns the index.
+// `cli log uptime <pk> [path]` fetches /uptime[/path]. Bare `uptime` returns the index.
 package clilog
 
 import (

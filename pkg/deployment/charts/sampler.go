@@ -12,9 +12,8 @@ import (
 // Interval is how often a service samples its counts.
 const Interval = 5 * time.Minute
 
-// Collect reads the current value of every series. It returns an error when
-// the counts cannot be trusted yet, and that sample is skipped rather than
-// drawn as a dip.
+// Collect reads every series. It returns an error when the counts cannot be trusted yet,
+// so the sample is skipped rather than drawn as a dip.
 type Collect func(ctx context.Context) (map[string]float64, error)
 
 // Run records this start of the service, then samples on every Interval

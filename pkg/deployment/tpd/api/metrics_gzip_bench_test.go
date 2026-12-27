@@ -33,9 +33,8 @@ func benchRecords(n int) []store.TransportMetric {
 	return out
 }
 
-// gzipRecordsAtLevel is the pre-change encoder — stdlib json at the default
-// level — kept here so the benchmark compares before against after rather than
-// against a remembered number.
+// gzipRecordsAtLevel is the stdlib json encoder at the default level, kept as the benchmark's
+// baseline.
 func gzipRecordsAtLevel(metrics []store.TransportMetric, level int) ([]byte, error) {
 	var buf bytes.Buffer
 	zw, err := gzip.NewWriterLevel(&buf, level)

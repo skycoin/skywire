@@ -13,9 +13,8 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 )
 
-// A batch does what the single-item writes do: bandwidth totals, the
-// throughput peak kept, the latency record — and survives redis losing its
-// script cache.
+// TestApplyTelemetryBatch checks that a batch matches the single writes for bandwidth, peak
+// throughput and latency, and survives redis losing its script cache.
 func TestApplyTelemetryBatch(t *testing.T) {
 	s := newTestRedisStore(t)
 	ctx := context.Background()
@@ -47,9 +46,8 @@ func TestApplyTelemetryBatch(t *testing.T) {
 	require.Contains(t, raw, `"avg":10000`)
 }
 
-// A report marking the peer as on the reporter's own network marks that
-// transport's day, alongside its counters and expiring with them; an unmarked
-// transport's day is not marked.
+// TestApplyTelemetrySameNetwork checks that a same-network report marks only that transport's
+// day, with the mark expiring with its counters.
 func TestApplyTelemetrySameNetwork(t *testing.T) {
 	s := newTestRedisStore(t)
 	ctx := context.Background()

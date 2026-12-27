@@ -1,18 +1,7 @@
 // Package api pkg/deployment/conf/api/cxo_publisher.go c3-net-discovery
 //
-// CXO publisher for the deployment's services config: the same document
-// GET / serves, gzipped JSON at deployment.ServicesCXOPath on
-// DmsgConfCXOPort. The feed is signed by the conf service's own key, so a
-// visor checks the config against that key rather than trusting whichever
-// stream carried it, and the feed's sequence keeps an older config from
-// being replayed.
-//
-// Visors hold one subscription to this feed (see pkg/visor/conf_cxo.go). The
-// document changes rarely; the publisher's heartbeat keeps the connection
-// warm in between, so a changed key reaches every subscribed visor within
-// one publish interval and without a release.
-//
-// The feed is open: it carries exactly what GET / already serves to anyone.
+// CXO publisher of the open services config that GET / serves. The conf service signs it,
+// so visors can verify it, and the feed sequence stops replays of older ones.
 package api
 
 import (
@@ -31,10 +20,8 @@ import (
 	"github.com/skycoin/skywire/pkg/skyenv"
 )
 
-// servicesPublishInterval is how often the publisher re-reads the served
-// config. A publish happens only when the bytes changed, so this bounds how
-// long a change (a config-file edit, a refreshed dmsg_servers list) takes to
-// reach subscribers, not how often they are sent anything.
+// servicesPublishInterval is how often the config is re-read. It publishes only on
+// change, so this bounds how long a change takes to reach subscribers.
 const servicesPublishInterval = time.Minute
 
 // ServicesCXOPublisher publishes the API's services config as a CXO feed.

@@ -41,10 +41,7 @@ func (s *AddressSuite) TestRegister() {
 		require.Equal(t, visorData, got)
 	})
 
-	// QUIC must bind + resolve like STCPR. The redis store originally switched
-	// only on STCPR/SUDPH and returned ErrUnknownTransportType for QUIC, so the
-	// AR 500'd every /resolve/quic and visors could never register QUIC (0 QUIC
-	// transports fleet-wide). Guard the round-trip for both store backends.
+	// QUIC must bind and resolve like STCPR in both backends, or /resolve/quic returns 500.
 	t.Run(".BindQUIC", func(t *testing.T) {
 		require.NoError(t, s.Bind(ctx, types.QUIC, pk, visorData))
 	})
@@ -55,9 +52,7 @@ func (s *AddressSuite) TestRegister() {
 		require.Equal(t, visorData, got)
 	})
 
-	// WT carries a self-signed cert hash (no CA) that the dialing peer pins. It
-	// rides VisorData via the embedded LocalAddresses, so a bind→resolve must
-	// preserve it. Guards both store backends + the WT type in the switch.
+	// WT carries a self-signed cert hash the dialer pins, which bind and resolve must keep.
 	wtData := addrresolver.VisorData{
 		RemoteAddr: "[::1]:5678",
 		CertHash:   "deadbeefcafe",

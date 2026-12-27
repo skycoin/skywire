@@ -8,17 +8,8 @@ import (
 	"github.com/skycoin/skywire/pkg/transport"
 )
 
-// allTransportsCache memoizes the result of GetAllTransports and
-// getAllTransportsWithQoS for a short TTL. The WithQoS variant is hit
-// on every metrics scrape (Prometheus / Victoria Metrics pulling
-// /metrics/network, /metrics/visors, etc.); both do a Redis SCAN over
-// the full tp:* keyspace plus an MGET of every transport key.
-//
-// The cache holds four slots: {selfTransports} × {withQoS}. Within the
-// TTL window, all callers of a given variant share the same snapshot.
-// There is no explicit invalidation; the snapshot can be up to TTL
-// stale, which matches the consistency model these callers already
-// accept (metrics scrapers tolerate any sub-scrape-interval delay).
+// allTransportsCache memoizes the all-transport reads for a short TTL, one slot per variant.
+// It is never invalidated, so a snapshot can be up to TTL stale.
 type allTransportsCache struct {
 	mu  sync.RWMutex
 	ttl time.Duration
@@ -43,9 +34,8 @@ func newAllTransportsCache(ttl time.Duration) *allTransportsCache {
 	return &allTransportsCache{ttl: ttl}
 }
 
-// Get returns the cached entries for the given filters if the slot
-// holds an unexpired snapshot. The returned slice is the cache's own
-// backing array — callers must not modify it.
+// Get returns the unexpired snapshot for the given filters.
+// The slice is the cache's own backing array, so callers must not modify it.
 func (c *allTransportsCache) Get(selfTransports, withQoS bool) ([]*transport.Entry, bool) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()

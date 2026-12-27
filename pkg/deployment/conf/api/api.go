@@ -27,10 +27,8 @@ type API struct {
 	startedAt time.Time
 
 	services *deployment.Services
-	// servicesMu guards services.DmsgServers, which is refreshed in the
-	// background from dmsg-discovery so the served bootstrap list reflects
-	// the actual current addresses of each known dmsg-server PK rather
-	// than the addresses baked into services-config.json at build time.
+	// servicesMu guards services.DmsgServers, which is refreshed in the background from
+	// dmsg-discovery.
 	servicesMu sync.RWMutex
 
 	closeOnce sync.Once
@@ -67,14 +65,11 @@ type Config struct {
 	TransportSetupPKs []cipher.PubKey `json:"transport_setup"`
 }
 
-// New creates a new api. By default, serves the embedded deployment config
-// (deployment.Prod). The domain parameter applies HTTP URL replacements for
-// custom deployments; DMSG addresses are PK-based and don't change.
+// New creates an API serving deployment.Prod by default. domain rewrites HTTP URLs only,
+// since DMSG addresses are PK-based.
 func New(log *logging.Logger, conf Config, domain, dmsgAddr string) *API {
-	// Start from the full embedded deployment config (includes DMSG fields).
-	// Deployment services are dmsg-only and addressed by public key (dmsg://<pk>),
-	// which is domain-independent, so the legacy per-domain HTTP-URL rewrite is
-	// gone; a custom deployment supplies its own services-config.json (SKYDEPLOY).
+	// Services are addressed by PK over dmsg, so domain is unused. Custom deployments supply
+	// their own services-config.json (SKYDEPLOY).
 	_ = domain
 	svcs := deployment.Prod
 
@@ -109,10 +104,8 @@ func New(log *logging.Logger, conf Config, domain, dmsgAddr string) *API {
 	// Every route is a GET, so no handler reads a body. The cap only bounds what
 	// a misbehaving client can make the server drain.
 	r.Use(httputil.LimitBody(maxBodyBytes))
-	// gzip JSON responses on the wire. This router is also served over dmsg,
-	// where every byte is relayed.
-	// gzip only bodies over CompressMinBytes: single entries and health lines are
-	// smaller than the flate state that would compress them (httputil.CompressMin).
+	// Gzip only bodies over CompressMinBytes, since small ones are smaller than the flate
+	// state (httputil.CompressMin). Every byte is relayed over dmsg.
 	r.Use(httputil.CompressMin(httputil.CompressMinBytes, 5))
 	r.Use(httputil.SetLoggerMiddleware(log))
 	r.Get("/health", api.health)
@@ -133,12 +126,8 @@ func (a *API) Close() {
 	})
 }
 
-// refreshDmsgServersLoop refreshes services.DmsgServers from dmsg-discovery
-// at startup and then on a fixed interval. If dmsgd is unreachable or returns
-// no entries, the previous in-memory list is kept (which on first attempt is
-// the embedded list from services-config.json). This means the served
-// bootstrap list converges on the live state without ever falling back to a
-// stale-at-build-time response.
+// refreshDmsgServersLoop refreshes DmsgServers from dmsg-discovery at startup and then
+// periodically. On failure or no entries it keeps the previous list.
 func (a *API) refreshDmsgServersLoop() {
 	a.refreshDmsgServers()
 	t := time.NewTicker(dmsgServersRefreshInterval)
@@ -195,9 +184,8 @@ func (a *API) config(w http.ResponseWriter, r *http.Request) {
 	httputil.WriteJSON(w, r, http.StatusOK, &resp)
 }
 
-// Services returns a snapshot of the services config this API serves at
-// GET /. It is taken under the lock so a caller encoding it doesn't see a
-// torn state if refreshDmsgServers swaps the slice mid-encode.
+// Services returns a snapshot of the served config, taken under the lock so a concurrent
+// dmsg server refresh cannot tear it.
 func (a *API) Services() deployment.Services {
 	a.servicesMu.RLock()
 	defer a.servicesMu.RUnlock()

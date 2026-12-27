@@ -1,15 +1,7 @@
 // Package rewardsserver pkg/deployment/rewards/server/statscxo_test.go c3-app-rewards
 //
-// Tests for the two arithmetic claims the CXO move rests on:
-//
-//   - per-visor bandwidth summed by edge public key is what
-//     GET /metric/visor/{pks} returns, so deleting that request loses
-//     nothing; and
-//   - the min()-verified network total keeps its three-branch trust
-//     model when the records arrive over CXO instead of HTTP.
-//
-// Both are pinned here because the constraint on this change was that
-// the SOURCE moves and the NUMBER does not.
+// Tests that moving to CXO changes the source and not the number, for per-visor bandwidth
+// and the min()-verified network total.
 package rewardsserver
 
 import (
@@ -26,13 +18,8 @@ const (
 	pkC = "020000000000000000000000000000000000000000000000000000000000000003"
 )
 
-// TestFillVisorBandwidthFromMetricsAttributesEdgesByPosition pins the
-// mapping the derivation depends on: edge A is Edges[0] and edge B is
-// Edges[1]. The store keys the per-day hash by reporter public key and
-// reads it back in that order, and each reporter's deltas go into the
-// per-transport hash and its own per-visor rollup in one pipeline — so
-// getting this backwards would silently swap two visors' bandwidth
-// while still producing a plausible-looking chart.
+// TestFillVisorBandwidthFromMetricsAttributesEdgesByPosition checks edge A is Edges[0]
+// and B is Edges[1], as swapping them would silently swap visors' bandwidth.
 func TestFillVisorBandwidthFromMetricsAttributesEdgesByPosition(t *testing.T) {
 	metrics := []tpdstore.TransportMetric{
 		{
@@ -82,11 +69,8 @@ func TestFillVisorBandwidthFromMetricsAttributesEdgesByPosition(t *testing.T) {
 	}
 }
 
-// TestFillVisorBandwidthFromMetricsReportsOnlyMeasuredDays checks the
-// window is trimmed to the days that carry a measurement. Padding it out
-// with zeroes would assert the network moved nothing on days TPD simply
-// has no record for — the same rule the HTTP path applies, and the
-// reason the entry carries Reported at all.
+// TestFillVisorBandwidthFromMetricsReportsOnlyMeasuredDays checks days with no TPD record
+// are trimmed, not padded with zeroes.
 func TestFillVisorBandwidthFromMetricsReportsOnlyMeasuredDays(t *testing.T) {
 	metrics := []tpdstore.TransportMetric{
 		{
@@ -125,9 +109,8 @@ func TestFillVisorBandwidthFromMetricsReportsOnlyMeasuredDays(t *testing.T) {
 	}
 }
 
-// TestFillVisorBandwidthFromMetricsRefusesAnEmptyWindow checks a window
-// with nothing in it is an error the caller can fall back on, never a
-// page of zeroes.
+// TestFillVisorBandwidthFromMetricsRefusesAnEmptyWindow checks an empty window is an
+// error to fall back on, not zeroes.
 func TestFillVisorBandwidthFromMetricsRefusesAnEmptyWindow(t *testing.T) {
 	out := &visorBandwidthData{Visors: []visorBWEntry{{PK: pkA}}}
 	err := fillVisorBandwidthFromMetrics(out, []tpdstore.TransportMetric{
@@ -143,11 +126,8 @@ func TestFillVisorBandwidthFromMetricsRefusesAnEmptyWindow(t *testing.T) {
 	}
 }
 
-// TestAccumulateVerifiedBandwidthThreeBranchModel pins the trust model
-// the reward calculation mirrors. The branch that matters is the third:
-// an edge record present but {0,0} means "has not reported", NOT
-// "verified zero" — keying on record presence instead would take the
-// min() branch and zero the counterparty's real bandwidth.
+// TestAccumulateVerifiedBandwidthThreeBranchModel checks a {0,0} edge means not reported,
+// so it must not enter min() and zero the other edge's bytes.
 func TestAccumulateVerifiedBandwidthThreeBranchModel(t *testing.T) {
 	cases := []struct {
 		name string
@@ -206,10 +186,8 @@ func TestAccumulateVerifiedBandwidthThreeBranchModel(t *testing.T) {
 	}
 }
 
-// TestStatsSourceNamesTheTransport checks the provenance line actually
-// says which of the two answered. A page that printed the same string
-// for a stale snapshot and a live fetch would be the failure this label
-// exists to prevent.
+// TestStatsSourceNamesTheTransport checks the source line says whether CXO or HTTP
+// answered.
 func TestStatsSourceNamesTheTransport(t *testing.T) {
 	cxo := statsSource{Via: "CXO", Path: "stats/network", At: time.Now().Add(-30 * time.Second)}
 	line := cxo.String()
@@ -230,9 +208,8 @@ func TestStatsSourceNamesTheTransport(t *testing.T) {
 	}
 }
 
-// TestCompletenessNoteSurfacesAPartialSample checks an incomplete feed
-// body is shown WITH its caveat rather than suppressed. A feed that
-// froze on real news would be worse than one that publishes it marked.
+// TestCompletenessNoteSurfacesAPartialSample checks an incomplete body is shown with its
+// caveat, not suppressed.
 func TestCompletenessNoteSurfacesAPartialSample(t *testing.T) {
 	if note := completenessNote(true, "settled"); note != "" {
 		t.Fatalf("a complete sample should carry no caveat, got %q", note)

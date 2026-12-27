@@ -1,8 +1,5 @@
-// Package api — cxo_publisher_test.go drives the bindings publisher end to end
-// over the CXO node's native TCP transport (no dmsg, no discovery) and asserts
-// the two things a Preview reader depends on: the bucket level is DENSE (all
-// 256 buckets published, so a bucket is addressable by computed index) and a
-// bound peer's record lands in the bucket its public key names.
+// Package api tests the bindings publisher over native TCP, checking all 256 buckets are
+// published and a bound peer lands in the bucket its public key names.
 package api
 
 import (
@@ -31,9 +28,8 @@ func TestBindingsCXOPublisherTreeShape(t *testing.T) {
 	st, err := store.New(ctx, storeconfig.Config{Type: storeconfig.Memory}, time.Hour, logging.MustGetLogger("t"))
 	require.NoError(t, err)
 
-	// Seed before the publisher starts, so the startup resync is what puts
-	// these into the tree.
-	// Enough peers to spread across most buckets.
+	// Seed before the publisher starts so the startup resync adds these. There are enough
+	// peers to spread across most buckets.
 	const nPeers = 200
 	peers := make([]cipher.PubKey, 0, nPeers)
 	for range nPeers {
@@ -60,17 +56,12 @@ func TestBindingsCXOPublisherTreeShape(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = sub.Close() }) //nolint:errcheck
 
-	// Connect, then wait on the CONTENT rather than on the first Root: under a
-	// loaded machine (this package's other CXO test runs first) the initial
-	// Root can take longer than a fixed wait, and every assertion below is
-	// already a poll with its own budget.
+	// Wait on content, not the first Root, which can be slow on a loaded machine.
 	cctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	require.NoError(t, sub.ConnectTCP(cctx, pub.Node().TCP().Address()))
 
-	// The level must be dense: exactly BucketCount leaves, named by
-	// BucketNameAt(0..255). That density is what makes a bucket addressable by
-	// index rather than by a linear name scan.
+	// The level must have exactly BucketCount leaves so a bucket is addressable by index.
 	waitFor(t, func() bool {
 		seen := 0
 		sub.Walk("", func(_ string, _ []byte) bool { seen++; return true })
@@ -136,9 +127,7 @@ func TestBindingsCXOPublisherTreeShape(t *testing.T) {
 
 func waitFor(t *testing.T, cond func() bool, msg string, args ...any) {
 	t.Helper()
-	// Generous: this waits on a real CXO publish + fill, and the budget is a
-	// deadlock backstop, not an expected duration. Under -race on a loaded
-	// runner the first Root of a 256-leaf tree took over 30s.
+	// This budget is a deadlock backstop. Under -race the first Root has taken over 30s.
 	end := time.Now().Add(2 * time.Minute)
 	for {
 		if cond() {
@@ -151,9 +140,8 @@ func waitFor(t *testing.T, cond func() bool, msg string, args ...any) {
 	}
 }
 
-// toggleStore makes Resolve fail on demand with an error that is NOT
-// store.ErrNoEntry — a redis blip, a context that ran out — so the publisher's
-// handling of "cannot say" can be told apart from "not there".
+// toggleStore makes Resolve fail on demand with an error other than store.ErrNoEntry,
+// to tell "cannot say" from "not there".
 type toggleStore struct {
 	store.Store
 	failing atomic.Bool
@@ -166,11 +154,8 @@ func (s *toggleStore) Resolve(ctx context.Context, netType types.Type, pk cipher
 	return s.Store.Resolve(ctx, netType, pk)
 }
 
-// TestTransientStoreErrorDoesNotPublishAbsence is the correctness case the
-// publisher exists to get right: a reader cannot distinguish a peer the AR
-// genuinely has no binding for from one the publisher dropped because redis
-// blinked. So a Resolve failure that is not a definite "no entry" must leave
-// the published record alone.
+// TestTransientStoreErrorDoesNotPublishAbsence checks that a Resolve failure other than
+// "no entry" leaves the published record alone.
 func TestTransientStoreErrorDoesNotPublishAbsence(t *testing.T) {
 	ctx := context.Background()
 	log := logging.MustGetLogger("t-transient")

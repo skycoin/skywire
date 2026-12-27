@@ -1,10 +1,7 @@
 // Package api pkg/deployment/tps/api/api_test.go c2-net-transport — unit tests for the
-// transport-setup HTTP handlers, request validation, error helpers, the pure
-// dmsgServicePKs parser, and the dmsg RPC gateway's non-dial methods. The
-// happy-path handlers dial a visor over dmsg (callVisorRPC) and are exercised by
-// the e2e (internal/integration/transport_setup_test.go); here we cover
-// everything reachable WITHOUT a live dmsg client — the parse/validate/error
-// branches that must reject bad input before any dial.
+//
+// Tests for the transport-setup handlers, parsers and gateway paths that need no dmsg client.
+// The happy paths are in internal/integration/transport_setup_test.go.
 package api
 
 import (
@@ -62,9 +59,8 @@ func TestAddTransport_Rejects(t *testing.T) {
 		{"missing from", fmt.Sprintf(`{"to":"%s","type":"stcpr"}`, pkA.Hex()), "from, to and type are required"},
 		{"missing type", fmt.Sprintf(`{"from":"%s","to":"%s"}`, pkA.Hex(), pkB.Hex()), ""},
 		{"unknown field", fmt.Sprintf(`{"from":"%s","to":"%s","type":"stcpr","x":1}`, pkA.Hex(), pkB.Hex()), ""},
-		// from == to must be rejected BEFORE any dmsg dial (regression guard for
-		// the missing-return bug: without the return it fell through to a nil
-		// dmsgC dial and panicked / double-wrote the response).
+		// from == to must be rejected before any dmsg dial, or it falls through to a nil dmsgC and
+		// panics.
 		{"same from and to", fmt.Sprintf(`{"from":"%s","to":"%s","type":"stcpr"}`, pkA.Hex(), pkA.Hex()), "source and destination keys are the same"},
 	}
 	for _, tc := range cases {

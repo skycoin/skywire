@@ -1,8 +1,7 @@
 // Package cxoaggregator pkg/deployment/tpd/cxoaggregator/telemetry_batch.go c3-net-discovery
 //
-// A telemetry shard carries many transports; applying them one by one was a
-// store round trip per script per transport. A shard's due snapshots and due
-// heartbeats are now handed to the store together when it can batch them.
+// A shard's due snapshots and heartbeats go to the store together if it can batch them,
+// saving a round trip per transport.
 package cxoaggregator
 
 import (
@@ -61,9 +60,8 @@ func (a *Aggregator) applyDue(ctx context.Context, due []heldSnap) {
 	}
 }
 
-// beatItem is one due heartbeat. at is when the visor saw the transport up
-// (its sample time), so a heartbeat crossing a 5-minute slot boundary in
-// transit still credits the slot the transport was up in.
+// beatItem is one due heartbeat. at is the visor's sample time, so a late heartbeat still
+// credits the right 5-minute slot.
 type beatItem struct {
 	id     uuid.UUID
 	tpType string

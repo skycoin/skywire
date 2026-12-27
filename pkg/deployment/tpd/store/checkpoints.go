@@ -1,17 +1,7 @@
 // Package store pkg/deployment/tpd/store/checkpoints.go c3-net-discovery
 //
-// Stream checkpoints verify a transport's bandwidth by content. Each edge
-// publishes, for what it sent and what it received on its current conn, the
-// conn's epoch and recent digests of the byte stream at fixed offsets (see
-// pkg/transport/stream_digest.go). When the sender's sent side and the
-// receiver's received side name the same epoch, a digest both report at the
-// same offset proves every byte before it passed between them.
-//
-// Per transport, ck:<id> holds each edge's latest record and, per sender and
-// epoch, the largest offset verified so far. Growth of that offset is added to
-// the day's bw:daily hash as <sender>:vsent, and <sender>:vck marks that the
-// two edges reported the same conn that day, which is when the pay rule caps by
-// it. The same offset with different digests sets <sender>:vbad once per conn.
+// Stream checkpoints verify bandwidth by content (see pkg/transport/stream_digest.go). Equal
+// digests from both edges prove the bytes before that offset, and unequal ones mark it bad.
 package store
 
 import (
@@ -59,11 +49,8 @@ func encodeCheckpoints(d telemetrywire.DirCheckpoints) string {
 	return b.String()
 }
 
-// checkpointScript stores the reporter's record and matches it against the
-// other edge's, both directions.
-//
-// KEYS: ck hash, today's bw:daily hash of the transport
-// ARGV: reporter hex, sent record, recv record, ck TTL, daily TTL
+// checkpointScript stores the reporter's record and matches it with the other edge's, both
+// ways. KEYS are the ck and daily hashes, ARGV reporter, sent, recv, ck TTL and daily TTL.
 var checkpointScript = redis.NewScript(luaReporterLabel + `
 local function parse(enc)
   if not enc then return nil, nil end

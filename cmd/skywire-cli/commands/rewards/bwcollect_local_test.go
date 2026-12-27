@@ -43,10 +43,8 @@ func (s *metricsRecordStore) GetAllTransportMetrics(_ context.Context, q tpdstor
 	return append([]tpdstore.TransportMetric(nil), s.recs...), nil
 }
 
-// TestBandwidthCollectLocalMatchesDmsg checks that bw-collect writes the same
-// bytes when it reads transport discovery in this process as when it fetches
-// GET /metrics from the same TPD API, and that both reads ask the store the
-// same question.
+// TestBandwidthCollectLocalMatchesDmsg checks that local and GET /metrics reads ask the
+// store the same question and write the same bytes.
 func TestBandwidthCollectLocalMatchesDmsg(t *testing.T) {
 	const date = "2026-11-21"
 	pks := make([]string, 8)

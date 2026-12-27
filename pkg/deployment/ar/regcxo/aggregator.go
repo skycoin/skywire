@@ -1,24 +1,7 @@
 // Package regcxo pkg/deployment/ar/regcxo/aggregator.go c3-net-discovery
 //
-// AR-bind-over-CXO aggregator — the address-resolver side of the fan-in
-// path. Visors publish their AR bindings (the stcpr/sudph/quic/wt
-// reachable-address payloads they POST to /bind) as a CXO feed and
-// AnnounceTo this service; the aggregator owns one CXO Node listening on
-// DmsgVisorARBindCXOPort, subscribes to each visor's feed on connect, and
-// on every filled Root reads the per-type bind leaves and hands each to
-// the Sink (the AR API's IngestBindFromCXO).
-//
-// This moves address binding off the timer-driven re-registration — each a
-// fresh dmsg stream with a full Noise handshake (the secp256k1
-// handshakeResponder that dominates AR CPU) — onto a persistent CXO
-// connection kept warm by the treestore heartbeat. The HTTP/UDP bind path
-// remains authoritative, so ingest is idempotent (see IngestBindFromCXO).
-//
-// The node, the connect-driven subscribe loop, the grace-gated
-// orphan-feed reclaim and the service-identity binding all live in
-// pkg/cxo/cxoaggregate, shared with the dmsg-discovery and TPD
-// aggregators. What is left here is only what is specific to this feed:
-// the fixed set of per-transport-type bind leaves.
+// AR side of bind over CXO. It subscribes to each visor's bind feed and passes the leaves
+// to the Sink, sharing pkg/cxo/cxoaggregate. HTTP/UDP stays authoritative.
 package regcxo
 
 import (
@@ -43,9 +26,8 @@ import (
 // logTag prefixes this aggregator's log lines.
 const logTag = "ar-bind-cxo aggregator"
 
-// cxoBindLeaf maps a CXO leaf name to the transport type it carries. The leaf
-// name is the type's canonical wire string, matching what the visor's AR-bind
-// publisher Puts (see addrresolver bind hooks + pkg/visor/init_ar_bind_cxo.go).
+// cxoBindLeaf maps a CXO leaf name to its transport type. The name is the type's wire
+// string and matches what the visor publishes (init_ar_bind_cxo.go).
 type cxoBindLeaf struct {
 	name string
 	t    types.Type
@@ -72,12 +54,8 @@ type Sink interface {
 	IngestReachFromCXO(reporter cipher.PubKey, d arfeed.ReachDecl)
 }
 
-// Config tunes the aggregator loops. Zero values get sane defaults.
-//
-// The service SecKey is deliberately NOT here — it is a required
-// argument to New. As an optional field on the sibling dmsg-discovery
-// aggregator it was omitted, node.NewNode minted a random keypair, and
-// every gated visor refused the subscribe (#4569).
+// Config tunes the aggregator, with defaults for zero values. The SecKey is a required
+// argument of New, because omitting it gets every subscribe refused (#4569).
 type Config struct {
 	ReconcileInterval time.Duration
 	CleanupInterval   time.Duration
@@ -98,13 +76,8 @@ type Aggregator struct {
 	log  *logging.Logger
 }
 
-// New constructs an Aggregator: a CXO Node with DMSG enabled on
-// DmsgVisorARBindCXOPort so remote visors can dial in, wired to forward each
-// filled Root's bind leaves to sink.
-//
-// sk is the AR's service secret key. It binds the CXO node identity so the
-// aggregator's handshake PK is the AR PK gated visors allowlist (they hold it
-// in transport.address_resolver_dmsg).
+// New builds an Aggregator that forwards bind leaves to sink. sk must be the AR's secret
+// key, since visors allowlist that PK from transport.address_resolver_dmsg.
 func New(dmsgC *dmsg.Client, sk cipher.SecKey, sink Sink, conf Config) (*Aggregator, error) {
 	if conf.Logger == nil {
 		conf.Logger = logging.MustGetLogger("ar-bind-cxo")
@@ -143,10 +116,8 @@ func (a *Aggregator) Close() error { return a.core.Close() }
 // FeedPK returns the aggregator's own CXO node identity — the AR's service PK.
 func (a *Aggregator) FeedPK() cipher.PubKey { return a.core.FeedPK() }
 
-// handleRootFilled reads every per-type bind leaf from a filled Root and
-// forwards each decoded LocalAddresses to the Sink. r.Pub is the visor whose
-// feed produced this Root — the reporter PK the ingest stores the binding
-// under.
+// handleRootFilled forwards each bind leaf of a filled Root to the Sink, stored under
+// r.Pub, the publishing visor.
 func (a *Aggregator) handleRootFilled(r *registry.Root) {
 	if r == nil || len(r.Refs) == 0 {
 		return
@@ -170,9 +141,8 @@ func (a *Aggregator) handleRootFilled(r *registry.Root) {
 	consume(a.sink, a.log, reporter, cxoaggregate.PackLeaves(pack, &rootNode))
 }
 
-// NewFeedConsumer returns the consumer that ingests bindings a visor carries
-// on its system feed, for an address resolver in the same process as the
-// transport discovery (see cxoaggregate.RegisterFeedConsumer).
+// NewFeedConsumer ingests bindings from a visor's system feed, for an AR in the same
+// process as TPD (see cxoaggregate.RegisterFeedConsumer).
 func NewFeedConsumer(sink Sink, log *logging.Logger) cxoaggregate.FeedConsumer {
 	return cxoaggregate.FeedConsumer{
 		Service: sysfeed.AddressResolver,

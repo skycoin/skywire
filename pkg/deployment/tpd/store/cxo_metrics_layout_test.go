@@ -9,10 +9,8 @@ import (
 	"time"
 )
 
-// windowFixture builds what GetAllTransportMetrics returns for a
-// `days` window: one record per transport, each carrying a daily row
-// for a subset of the days so the pivot has to deal with sparse
-// coverage rather than a dense rectangle.
+// windowFixture builds a GetAllTransportMetrics result for a window, with daily rows on only
+// some days so the pivot handles sparse data.
 func windowFixture(transports int, dates []string) []TransportMetric {
 	out := make([]TransportMetric, 0, transports)
 	for i := range transports {
@@ -51,9 +49,8 @@ func windowFixture(transports int, dates []string) []TransportMetric {
 	return out
 }
 
-// pivotAndMerge is the whole wire path in miniature: split the window
-// into day leaves, then reassemble it the way the visor does, through
-// the JSON each leaf is actually published as.
+// pivotAndMerge splits the window into day leaves and reassembles it as the visor does,
+// through the published JSON.
 func pivotAndMerge(t *testing.T, window []TransportMetric, dates []string) []TransportMetric {
 	t.Helper()
 	byDate := PivotDailyMetrics(window, dates)
@@ -109,9 +106,8 @@ func TestPivotMergeRoundTripLosesNothing(t *testing.T) {
 		if !reflect.DeepEqual(have.Edges, want.Edges) {
 			t.Errorf("%s: edges = %v, want %v", want.ID, have.Edges, want.Edges)
 		}
-		// Live and Latency belong to the current day's leaf, so they
-		// survive for the transports that leaf holds — see
-		// TestCurrentStateFollowsTheCurrentDayLeaf for the rule.
+		// Live and Latency survive only for transports in the current day's leaf (see
+		// TestCurrentStateFollowsTheCurrentDayLeaf).
 		if inCurrentDay(want, dates[0]) {
 			if have.Live != want.Live {
 				t.Errorf("%s: live = %v, want %v", want.ID, have.Live, want.Live)
@@ -122,9 +118,8 @@ func TestPivotMergeRoundTripLosesNothing(t *testing.T) {
 		} else if have.Live || have.Latency != nil {
 			t.Errorf("%s: absent from the current day but reports live=%v latency=%+v", want.ID, have.Live, have.Latency)
 		}
-		// Daily rows are compared as a set: the assembly orders them by
-		// day, newest first, which the fixture's per-transport gaps do
-		// not necessarily match index-for-index.
+		// Compare daily rows as a set, since assembly orders them newest first and the fixture's gaps
+		// may not match index for index.
 		wantByDate := make(map[string]DailyEdgeBandwidth, len(want.Daily))
 		for _, row := range want.Daily {
 			wantByDate[row.Date] = row
@@ -148,9 +143,8 @@ func TestPivotMergeRoundTripLosesNothing(t *testing.T) {
 	}
 }
 
-// inCurrentDay reports whether the current day's leaf will hold a
-// record for m: it does so for anything with latency, or with a row
-// on that day.
+// inCurrentDay reports whether the current day's leaf holds a record for m, which needs
+// latency or a row on that day.
 func inCurrentDay(m *TransportMetric, current string) bool {
 	if m.Latency != nil {
 		return true
@@ -163,11 +157,8 @@ func inCurrentDay(m *TransportMetric, current string) bool {
 	return false
 }
 
-// The documented rule, pinned: current state rides on the current
-// day's leaf and nowhere else. A transport with no presence on that
-// day reads back not-live with no latency — the single behavioral
-// difference from the old per-window bodies, and the price of past
-// days being immutable.
+// TestCurrentStateFollowsTheCurrentDayLeaf pins that a transport absent from the current day
+// reads back not live with no latency, the price of immutable past days.
 func TestCurrentStateFollowsTheCurrentDayLeaf(t *testing.T) {
 	dates := MetricsWindowDates(time.Date(2026, 9, 4, 0, 0, 0, 0, time.UTC), 4)
 	window := []TransportMetric{
@@ -212,9 +203,8 @@ func TestCurrentStateFollowsTheCurrentDayLeaf(t *testing.T) {
 	}
 }
 
-// Daily rows come back newest-first, which is the order
-// buildTransportMetrics produces and therefore the order every caller
-// of the single-window body already saw.
+// TestMergeOrdersDailyRowsNewestFirst checks that daily rows come back newest first, the
+// order buildTransportMetrics produces and callers expect.
 func TestMergeOrdersDailyRowsNewestFirst(t *testing.T) {
 	dates := MetricsWindowDates(time.Date(2026, 9, 4, 0, 0, 0, 0, time.UTC), 7)
 	got := pivotAndMerge(t, windowFixture(40, dates), dates)
@@ -227,10 +217,8 @@ func TestMergeOrdersDailyRowsNewestFirst(t *testing.T) {
 	}
 }
 
-// Determinism is the whole economic argument: a leaf whose bytes move
-// because Redis handed the transports back in a different order is a
-// new CXO object, and content-addressing buys nothing. Both halves of
-// the round trip must be stable under input permutation.
+// TestPivotAndMergeAreDeterministic checks both halves ignore input order, since a leaf with
+// moved bytes is a new CXO object.
 func TestPivotAndMergeAreDeterministic(t *testing.T) {
 	dates := MetricsWindowDates(time.Date(2026, 9, 4, 0, 0, 0, 0, time.UTC), 12)
 	window := windowFixture(120, dates)
@@ -264,9 +252,8 @@ func TestPivotAndMergeAreDeterministic(t *testing.T) {
 	}
 }
 
-// Live and Latency are current state, not day-scoped. They belong to
-// the current day's leaf only — carrying them in every leaf would make
-// every past day mutable and defeat the layout.
+// TestOnlyTheCurrentDayLeafCarriesCurrentState checks that only that leaf has Live and
+// Latency, since carrying them everywhere would make every past day change.
 func TestOnlyTheCurrentDayLeafCarriesCurrentState(t *testing.T) {
 	dates := MetricsWindowDates(time.Date(2026, 9, 4, 0, 0, 0, 0, time.UTC), 5)
 	byDate := PivotDailyMetrics(windowFixture(60, dates), dates)
@@ -300,9 +287,8 @@ func TestOnlyTheCurrentDayLeafCarriesCurrentState(t *testing.T) {
 	}
 }
 
-// A transport with latency but no bandwidth on any day in the window
-// still has to appear — pkg/tpviz's latency graph reads exactly one
-// day's leaf and would otherwise lose it.
+// TestLatencyOnlyTransportLandsInTheCurrentDayLeaf keeps such transports visible to the
+// pkg/tpviz latency graph, which reads one day's leaf.
 func TestLatencyOnlyTransportLandsInTheCurrentDayLeaf(t *testing.T) {
 	dates := MetricsWindowDates(time.Date(2026, 9, 4, 0, 0, 0, 0, time.UTC), 7)
 	window := []TransportMetric{{
@@ -327,9 +313,8 @@ func TestLatencyOnlyTransportLandsInTheCurrentDayLeaf(t *testing.T) {
 	}
 }
 
-// Rows dated outside the window belong to no leaf. Publishing them
-// under a day that is not in the window would resurrect data the
-// window is supposed to have retired.
+// TestPivotDropsRowsOutsideTheWindow checks that out-of-window rows go in no leaf, so retired
+// data does not come back.
 func TestPivotDropsRowsOutsideTheWindow(t *testing.T) {
 	dates := MetricsWindowDates(time.Date(2026, 9, 4, 0, 0, 0, 0, time.UTC), 3)
 	window := []TransportMetric{{

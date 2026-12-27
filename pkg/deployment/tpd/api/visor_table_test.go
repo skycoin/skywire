@@ -14,9 +14,8 @@ import (
 	tptypes "github.com/skycoin/skywire/pkg/transport/types"
 )
 
-// Every visor gets a row with its transports by type, busiest first; an
-// online visor without transports is listed; a transport counts for both its
-// edges.
+// Every visor gets a row by transport type, busiest first, online ones without transports
+// included. A transport counts for both edges.
 func TestVisorTable(t *testing.T) {
 	a, _ := cipher.GenerateKeyPair()
 	b, _ := cipher.GenerateKeyPair()

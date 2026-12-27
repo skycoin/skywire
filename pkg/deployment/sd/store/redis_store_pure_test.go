@@ -1,7 +1,5 @@
-// Package store — redis_store_pure_test.go: unit tests for the redis
-// store's pure helpers (key builders, timeline-slot math, error mapping)
-// that don't touch the redis client. The redis-backed methods are
-// exercised by the gated integration test in redis_store_integration_test.go.
+// Unit tests for the redis store's pure helpers. The redis-backed methods are tested by the
+// gated redis_store_integration_test.go.
 package store
 
 import (

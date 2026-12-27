@@ -1,19 +1,7 @@
 // Package dmsgdisc pkg/services/dmsgdisc/dmsgdisc.go c3-vis-appsvc
 //
-// dmsg-discovery as a pkg/services.Service. Both the standalone
-// cobra command (`skywire dmsg disc`) and the multi-service
-// supervisor (`skywire svc run`) end up calling Run(ctx, cfg, log) —
-// the per-flag CLI path lives in cmd/dmsg/dmsg-discovery and
-// constructs the Config from flags + optional --config file before
-// handing off to Run.
-//
-// dmsg-discovery is a "register-by-HTTP, query-by-HTTP-or-DMSG"
-// service: dmsg-servers reach it over plain HTTP (so --mode=dmsg is
-// rejected), but visors and operators may query it over either
-// transport. The Run loop bootstraps an HTTP listener immediately
-// and, when SecKey is set and the resolved Mode includes DMSG,
-// brings up a dmsg.Client for the dmsghttp / pprof / CXO publisher
-// surfaces.
+// dmsg-discovery as a pkg/services.Service. Servers register over plain HTTP, so --mode=dmsg
+// is rejected, while visors may query over HTTP or dmsg.
 package dmsgdisc
 
 import (
@@ -49,9 +37,8 @@ import (
 // Type is the registry key used in services.json blocks.
 const Type = "dmsg-discovery"
 
-// RedisPasswordEnvName is the env var the redis store reads its
-// password from. Re-exported so the cobra command's help text and
-// the multi-service runner's docs can reference the same constant.
+// RedisPasswordEnvName is the env var holding the redis password, exported so help text and
+// docs can use it.
 const RedisPasswordEnvName = "REDIS_PASSWORD"
 
 func init() {
@@ -68,9 +55,7 @@ func factory(raw json.RawMessage, log *logging.Logger) (services.Service, error)
 	return New(cfg, log), nil
 }
 
-// New builds a Service from an already-parsed Config. Used by the
-// cobra command (which builds Config from flags) and by factory
-// (which builds Config from JSON).
+// New builds a Service from a parsed Config, for both the cobra command and the factory.
 func New(cfg *Config, log *logging.Logger) services.Service {
 	return &service{cfg: cfg, log: log}
 }
@@ -86,17 +71,8 @@ type service struct {
 	stats *charts.ServiceStats
 }
 
-// Run is the long-lived run loop. Returns when ctx cancels or a
-// fatal startup error occurs (bad config, invalid PK pairing,
-// unrecoverable redis init).
-//
-// Lifecycle:
-//  1. Resolve SecKey/PubKey, optional pprof, metrics endpoint
-//  2. Open redis store and build the dmsg-discovery API
-//  3. Resolve --mode (rejects pure DMSG mode for this service)
-//  4. Start HTTP listener; if dmsg-capable, start dmsg client +
-//     dmsghttp + debug/pprof + optional CXO publisher
-//  5. Block on ctx.Done()
+// Run is the long-lived loop. It returns when ctx is canceled or startup fails, and rejects
+// pure dmsg mode.
 func (s *service) Run(ctx context.Context) error {
 	cfg := s.cfg
 	log := services.NewLogger(cfg.LogTag("dmsg_disc"), cfg.LogLevel)
@@ -211,11 +187,8 @@ func (s *service) runDMSG(
 	sk cipher.SecKey,
 	log *logging.Logger,
 ) error {
-	// Source priority for the dmsg-server transit set:
-	//   1. config.dmsg_servers (explicit list)
-	//   2. embedded deployment keyring (Prod)
-	//   3. legacy API self-poll (last-resort: blocks until at least
-	//      one server registers over HTTP)
+	// The transit set comes from config.dmsg_servers, else the embedded keyring, else polling the
+	// API, which blocks until a server registers over HTTP.
 	var servers []*disc.Entry
 	switch {
 	case len(cfg.DmsgServers) > 0:
@@ -265,12 +238,8 @@ func (s *service) runDMSG(
 		}
 	}()
 
-	// Cold-start bootstrap: aggressively dial the CONFIGURED/embedded
-	// dmsg-server set immediately, so each server gets a path to register
-	// itself (directly over disc's inbound session, or relayed through any
-	// server disc is already connected to). Distinct from updateServers,
-	// which resolves from the redis store — empty at cold-start, so it can
-	// never bootstrap an empty deployment on its own.
+	// Dial the configured servers at once so each gets a path to register. updateServers reads
+	// redis, which is empty at cold start.
 	go connectConfiguredServers(ctx, servers, a, dClient, dmsgDC, cfg.DmsgServerType, log)
 
 	wl := cfg.SurveyKeys()
@@ -294,11 +263,8 @@ func (s *service) runDMSG(
 		log.WithError(perr).Error("Failed to start CXO clients-by-server publisher, continuing without it")
 	} else {
 		a.SetClientsByServerCXOPublisher(pub)
-		// Pre-warm the publisher's tree from existing redis entries so
-		// the first Root carries the live (server, client) map instead
-		// of being empty until the next set/del event — without this a
-		// subscriber connecting in the post-restart gap times out at
-		// firstSyncTimeout (10s).
+		// Pre-warm the publisher from redis, or a subscriber after a restart gets an empty Root and
+		// times out.
 		a.WarmCXOFromStore(ctx, log)
 		go a.RunServersCXO(ctx, log)
 		go func() {
@@ -307,12 +273,8 @@ func (s *service) runDMSG(
 		}()
 	}
 
-	// Registration-over-CXO aggregator: always-on fan-in path where visors
-	// publish their signed entry as a CXO feed instead of re-PUTting it over
-	// HTTP on a timer. Inert until visors subscribe (just a listener), and
-	// the same aggregator pattern runs at fleet scale in TPD, so it needs no
-	// gate. Needs the dmsg client; the API is the Sink (IngestEntryFromCXO).
-	// Best-effort — HTTP registration is unaffected if it fails to start.
+	// CXO registration lets visors publish signed entries instead of re-PUTting them. It is inert
+	// until they subscribe, and HTTP registration works if it fails.
 	services.ConsumeSystemFeed(ctx, log, pk, regcxo.NewFeedConsumer(a, log))
 	if dmsgDC != nil {
 		agg, aerr := regcxo.New(dmsgDC, sk, a, regcxo.Config{Logger: log})
@@ -334,11 +296,8 @@ func (s *service) runDMSG(
 }
 
 func openStore(ctx context.Context, cfg *Config, log *logging.Logger) (store.Storer, error) {
-	// testing WITHOUT a redis URL → in-memory mock store, so a small
-	// all-in-one / native e2e deployment needs no redis. Production and the
-	// docker e2e set `redis` explicitly and keep using it; this only triggers
-	// when the operator opted into testing AND left redis empty. Same rule as
-	// services.Common.StoreType in every service.
+	// Testing with no redis URL uses an in-memory store, as services.Common.StoreType does.
+	// Production and docker e2e set redis explicitly.
 	if cfg.Testing && cfg.Redis == "" {
 		log.Info("testing with no redis URL: using in-memory dmsg-discovery store")
 		return store.NewStore(ctx, "mock", &store.Config{}, log)
@@ -355,16 +314,8 @@ func openStore(ctx context.Context, cfg *Config, log *logging.Logger) (store.Sto
 	return store.NewStore(ctx, "redis", dbConf, log)
 }
 
-// officialServerPKs resolves the official-server allowlist. An explicitly
-// configured list (--official-servers, or official_servers in the config file)
-// wins outright; with none set the canonical deployment seed list is used, so a
-// server shipped in services-config.json is official by construction.
-//
-// Before this, the allowlist was maintained by hand alongside the seed list and
-// the two drifted: production had 7 of the 9 seeded servers listed plus 2 PKs
-// for servers that no longer exist, so two live deployment servers were served
-// to clients as "community" and were skipped by anyone running
-// connected_servers_type=official.
+// officialServerPKs returns the configured allowlist, else the deployment seed list. A list
+// kept by hand drifts from the seed list and marks real servers "community".
 func officialServerPKs(configured []string) []string {
 	if len(configured) > 0 {
 		return configured
@@ -393,10 +344,8 @@ func officialServersMap(list []string) map[string]bool {
 	return m
 }
 
-// pollServersUntilFound is the legacy bootstrap loop kept as a
-// last-resort safety net for binaries built with an empty embedded
-// keyring. Polls the API every minute until a non-empty server set
-// shows up, or ctx cancels (returns empty in that case).
+// pollServersUntilFound is the last-resort bootstrap for an empty embedded keyring. It polls
+// each minute until servers appear, or returns empty when ctx is canceled.
 func pollServersUntilFound(ctx context.Context, a *api.API, dmsgServerType string, log logging.FieldLogger) []*disc.Entry {
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
@@ -420,41 +369,14 @@ func pollServersUntilFound(ctx context.Context, a *api.API, dmsgServerType strin
 	}
 }
 
-// connectConfiguredServers is the cold-start bootstrap dialer. It keeps
-// sessions open from dmsg-disc to every CONFIGURED dmsg-server (the
-// preloaded cfg.DmsgServers / embedded-keyring set), NOT the redis-store
-// set — at cold-start the store is empty, so a store-driven loop can never
-// be the thing that brings the fleet up.
-//
-// Why disc dialing matters: in the dmsg-only deployment a server registers
-// itself over dmsg-HTTP, which needs a session, which needs a reachable
-// server — circular if every server cold-starts at once. disc breaks the
-// cycle: it dials servers directly from config (no discovery lookup, no
-// circular dependency), and the moment it is connected to even ONE server,
-// every server can reach disc — directly if disc dialed it, or relayed
-// through a disc-connected peer (or via self-loopback for the first one) —
-// and self-register with its own key (proper signature; disc never authors
-// entries it cannot sign).
-//
-// Cadence: tight retry (exponential 1s→30s) while any configured server is
-// still unreachable, then steady 30s maintenance so dropped sessions are
-// re-established promptly. EnsureSession is idempotent — already-connected
-// servers cost a cheap map check.
+// connectConfiguredServers keeps sessions to configured servers, not the empty redis set.
+// This breaks the cold-start cycle where servers need a session to register.
 func connectConfiguredServers(ctx context.Context, servers []*disc.Entry, a *api.API, dClient disc.APIClient, dmsgC *dmsg.Client, dmsgServerType string, log logging.FieldLogger) {
 	const minInterval, maxInterval = time.Second, 30 * time.Second
 	interval := minInterval
 	for {
-		// A direct-client service must hold a session to EVERY dmsg server to be
-		// equally reachable (a client relaying through a server the disc is NOT on
-		// gets "dmsg error 202 - cannot connect to delegated server"). So each tick
-		// reconcile the dial set against the LIVE registry, not just the static
-		// config: dial the UNION of the static/embedded seed set and every
-		// registered server, with the REGISTERED address winning per PK. This
-		// self-heals server address drift — a stale configured port would otherwise
-		// silently drop a server forever — and picks up servers that register after
-		// cold-start. The static set is the cold-start floor: the registry is empty
-		// until the first server registers, so it can't bring an empty deployment
-		// up on its own. (Folds in the old 10-minute updateServers loop.)
+		// Dial every configured and registered server, since a relay through one disc is not on gives
+		// dmsg error 202. The registered address wins, and static ones cover a cold start.
 		set := reconcileServerSet(ctx, servers, a, dmsgServerType, log)
 		connected := 0
 		for _, server := range set {
@@ -485,11 +407,8 @@ func connectConfiguredServers(ctx context.Context, servers []*disc.Entry, a *api
 	}
 }
 
-// reconcileServerSet merges the static/embedded seed servers with the live
-// registry (AllServers), deduped by PK, with the REGISTERED entry winning so
-// each server's CURRENT address is dialed even when the static config has
-// drifted. A registry-fetch error degrades to the static seed set for that tick
-// (cold-start, before anything has registered, or a transient registry blip).
+// reconcileServerSet merges seed servers with AllServers, the registered entry winning. A
+// fetch error falls back to the seed set for that tick.
 func reconcileServerSet(ctx context.Context, static []*disc.Entry, a *api.API, dmsgServerType string, log logging.FieldLogger) []*disc.Entry {
 	reg, err := a.AllServers(ctx, log)
 	if err != nil {
@@ -501,9 +420,8 @@ func reconcileServerSet(ctx context.Context, static []*disc.Entry, a *api.API, d
 	return mergeServersByPK(static, reg)
 }
 
-// mergeServersByPK unions the static seed set with the registered set, deduped
-// by PK, with a registered entry (current address) winning over a static one.
-// Pure — unit-tested.
+// mergeServersByPK unions static and registered servers by PK, the registered entry winning.
+// It is pure.
 func mergeServersByPK(static, registered []*disc.Entry) []*disc.Entry {
 	byPK := make(map[cipher.PubKey]*disc.Entry, len(static)+len(registered))
 	for _, s := range static {

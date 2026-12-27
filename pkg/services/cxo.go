@@ -14,9 +14,8 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// Aggregator is a CXO fan-in aggregator (the cxoaggregate-based ones in
-// dmsg-discovery, the address resolver, service discovery and transport
-// discovery all satisfy it).
+// Aggregator is a CXO fan-in aggregator, as used by dmsg-discovery, AR, service discovery and
+// transport discovery.
 type Aggregator interface {
 	Run(ctx context.Context)
 	Close() error
@@ -24,9 +23,8 @@ type Aggregator interface {
 	Ingest(r *cxoregistry.Root)
 }
 
-// CXOSet is one service's CXO aggregators and publishers. It starts them
-// the same way in every service, on the host's nodes where the host lends
-// them, closes them when the service stops, and reports them in State.
+// CXOSet is one service's CXO aggregators and publishers. It starts them on the host's lent
+// nodes, closes them with the service and reports them in State.
 type CXOSet struct {
 	// Stats, when set, names each feed's port on the status page.
 	Stats interface {
@@ -59,11 +57,8 @@ type cxoPub struct {
 	err  string
 }
 
-// StartAggregator builds the aggregator for port with build, which gets the
-// host's node for that port or nil (build its own). It runs until ctx ends.
-// On a lent node the host's own Roots on that port are fed to it, since a
-// node never receives its own feed from a peer. A failure is logged and
-// recorded; the service carries on without that aggregator.
+// StartAggregator runs build's aggregator on port until ctx ends, feeding it the host's own
+// Roots on a lent node. A failure is logged and the service goes on without it.
 func (s *CXOSet) StartAggregator(ctx context.Context, host CXOHost, log *logging.Logger,
 	name string, port uint16, build func(n *node.Node) (Aggregator, error)) {
 	if s.Stats != nil {
@@ -151,16 +146,14 @@ func (s *CXOSet) State(st *State) {
 	}
 }
 
-// CXOAggregating is implemented by services that aggregate CXO feeds. A
-// host that embeds one keeps its own publishers on these ports in memory
-// and lends them to the service (see CXOHost).
+// CXOAggregating is implemented by services that aggregate CXO feeds. A host keeps its own
+// publishers on these ports in memory and lends them (see CXOHost).
 type CXOAggregating interface {
 	AggregatorPorts() []uint16
 }
 
-// ConsumeSystemFeed registers c to take its registrations off the visors'
-// system feeds that a transport discovery in this process aggregates, until
-// ctx ends. Outside such a process it receives nothing.
+// ConsumeSystemFeed registers c for the visor system feeds that a transport discovery in this
+// process aggregates, until ctx ends. Elsewhere c receives nothing.
 func ConsumeSystemFeed(ctx context.Context, log *logging.Logger, pk cipher.PubKey, c cxoaggregate.FeedConsumer) {
 	c.PK = pk
 	unregister := cxoaggregate.RegisterFeedConsumer(c)

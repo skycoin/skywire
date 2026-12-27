@@ -1,26 +1,7 @@
 // Package cxoaggregator pkg/deployment/tpd/cxoaggregator/telemetry_pace.go c3-net-discovery
 //
-// Telemetry is applied to the store at most once per apply window for each
-// (transport, reporting edge).
-//
-// Every live transport's byte counters move between reports — keepalive
-// pings alone see to that — so the unchanged-shard dedup cannot skip them:
-// both edges of ~80k transports each reported every 45 s, ~3k bandwidth and
-// ~1.5k latency scripts a second, ~20 redis commands apiece (prod01,
-// 2026-09-30). Nothing needs that resolution. The counters are cumulative,
-// so applying fewer snapshots loses no bytes — the next delta spans the
-// skipped ones. Latency is kept as the latest, and throughput as the peak
-// over the skipped reports.
-//
-// A snapshot held back is flushed once its window passes even if no newer
-// report arrives, so a transport that goes away does not lose its last
-// delta. A snapshot is dated by when it arrived, so one held across UTC
-// midnight is still credited to the day its bytes were sent, and the first
-// report of the new day is applied at once so the day boundary stays sharp.
-//
-// A row identical to the last one applied is not applied again until
-// unchangedRefresh has passed, which keeps its bw:prev counters (7 day TTL)
-// and its latency record (latencyTTL) alive.
+// Telemetry applies once per window per (transport, edge). Held snapshots are flushed later,
+// dated by arrival, and identical rows reapply after unchangedRefresh.
 package cxoaggregator
 
 import (
@@ -38,11 +19,8 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 )
 
-// telemetryApplyEvery is the default least time between two applies of one
-// (transport, reporter) snapshot. At 5 min it was still ~1.16M redis
-// commands a minute, two thirds of prod01's (2026-10-16 audit), so 15 min.
-// Daily bandwidth and the day's latency mean lose nothing a reader could
-// see. Today's figures lag by up to one window.
+// telemetryApplyEvery is the default minimum gap between applies of a (transport, reporter)
+// snapshot, long to save redis load. Today's figures lag up to one window.
 const telemetryApplyEvery = 15 * time.Minute
 
 // maxTelemetryApplyEvery bounds the window so the store's 1 h latency and
@@ -273,9 +251,8 @@ type heldSnap struct {
 	s telSnap
 }
 
-// due takes the held snapshots whose window has passed, or whose UTC day
-// has ended, and forgets entries idle long enough that their transport is
-// gone.
+// due takes the held snapshots whose window has passed or UTC day has ended, and forgets
+// entries idle long enough that their transport is gone.
 func (p *telemetryPacer) due(now time.Time) []heldSnap {
 	p.mu.Lock()
 	defer p.mu.Unlock()

@@ -1,23 +1,7 @@
 // Package regcxo pkg/deployment/sd/regcxo/aggregator.go c3-net-discovery
 //
-// SD-registration-over-CXO aggregator — the service-discovery side of the
-// fan-in path. Visors publish their live service-entry set (the type=visor /
-// vpn / skysocks / coin registrations they POST to /api/services) as a CXO
-// feed and AnnounceTo this service; the aggregator owns one CXO Node
-// listening on DmsgVisorSDRegCXOPort, subscribes to each visor's feed on
-// connect, and on every filled Root decodes the batched services leaf and
-// hands each entry to the Sink (the SD API's IngestServiceFromCXO).
-//
-// This moves registration off the 90s HTTP re-POST — each a fresh dmsg
-// stream with a full Noise handshake (the secp256k1 handshakeResponder that
-// dominates discovery-service CPU) — onto a persistent CXO connection kept
-// warm by the treestore heartbeat. The HTTP path remains authoritative, so
-// ingest is idempotent and no-clobber (see IngestServiceFromCXO).
-//
-// The node, the connect-driven subscribe loop, the grace-gated orphan-feed
-// reclaim and the service-identity binding all live in pkg/cxo/cxoaggregate,
-// shared with the dmsg-discovery, AR and TPD aggregators. What is left here
-// is only what is specific to this feed: the single batched services leaf.
+// SD side of registration over CXO. It subscribes to each visor's feed and passes entries to
+// the Sink. HTTP stays authoritative, so ingest is idempotent and no-clobber.
 package regcxo
 
 import (
@@ -41,20 +25,16 @@ import (
 // logTag prefixes this aggregator's log lines.
 const logTag = "sd-reg-cxo aggregator"
 
-// servicesLeafPath is the single leaf a visor's SD-registration feed
-// carries: its WHOLE live service set, republished on every change. Must
-// match the visor publisher (pkg/visor/init_sd_reg_cxo.go).
+// servicesLeafPath is the single leaf holding a visor's whole live service set. It must match
+// the visor publisher (pkg/visor/init_sd_reg_cxo.go).
 const servicesLeafPath = "services"
 
-// servicesBatchVersion is the wire-format version byte of that leaf's body
-// (cxoutils.FrameGzip). A Root carrying any other version is from a newer
-// publisher and is skipped rather than misparsed; the visor's HTTP
-// registration keeps it discoverable meanwhile.
+// servicesBatchVersion is the wire version byte of the leaf body. A Root with another version
+// is skipped, and the visor's HTTP registration keeps it discoverable.
 const servicesBatchVersion = 1
 
-// ingestTimeout bounds one entry's store round-trip. Generous relative to a
-// redis pipeline, so a slow store degrades into skipped keepalives rather
-// than a wedged CXO event loop.
+// ingestTimeout bounds one entry's store round trip, so a slow store skips keepalives
+// instead of wedging the CXO event loop.
 const ingestTimeout = 10 * time.Second
 
 // Sink ingests service entries replicated from visor SD-registration feeds.
@@ -63,12 +43,8 @@ type Sink interface {
 	IngestServiceFromCXO(ctx context.Context, reporter cipher.PubKey, se servicedisc.Service)
 }
 
-// Config tunes the aggregator loops. Zero values get sane defaults.
-//
-// The service SecKey is deliberately NOT here — it is a required argument to
-// New. As an optional field on the sibling dmsg-discovery aggregator it was
-// omitted, node.NewNode minted a random keypair, and every gated visor
-// refused the subscribe (#4569).
+// Config tunes the aggregator, with defaults for zero values. The SecKey is a required
+// argument of New, as an optional field was once omitted and visors refused (#4569).
 type Config struct {
 	ReconcileInterval time.Duration
 	CleanupInterval   time.Duration
@@ -89,13 +65,8 @@ type Aggregator struct {
 	log  *logging.Logger
 }
 
-// New constructs an Aggregator: a CXO Node with DMSG enabled on
-// DmsgVisorSDRegCXOPort so remote visors can dial in, wired to forward each
-// filled Root's service entries to sink.
-//
-// sk is the SD's service secret key. It binds the CXO node identity so the
-// aggregator's handshake PK is the SD PK gated visors allowlist (they hold
-// it in launcher.service_discovery / service_discovery_dmsg).
+// New builds a CXO Node on DmsgVisorSDRegCXOPort that forwards entries to sink. sk must be
+// the SD's key, so the node PK is the one gated visors allowlist.
 func New(dmsgC *dmsg.Client, sk cipher.SecKey, sink Sink, conf Config) (*Aggregator, error) {
 	if conf.Logger == nil {
 		conf.Logger = logging.MustGetLogger("sd-reg-cxo")
@@ -134,9 +105,8 @@ func (a *Aggregator) Close() error { return a.core.Close() }
 // FeedPK returns the aggregator's own CXO node identity — the SD's service PK.
 func (a *Aggregator) FeedPK() cipher.PubKey { return a.core.FeedPK() }
 
-// handleRootFilled decodes the batched services leaf from a filled Root and
-// forwards every entry to the Sink. r.Pub is the visor whose feed produced
-// this Root — the reporter PK the ingest attributes the entries to.
+// handleRootFilled decodes a filled Root's services leaf and forwards each entry to the Sink,
+// with r.Pub, the visor, as reporter.
 func (a *Aggregator) handleRootFilled(r *registry.Root) {
 	if r == nil || len(r.Refs) == 0 {
 		return
@@ -160,9 +130,8 @@ func (a *Aggregator) handleRootFilled(r *registry.Root) {
 	consume(a.sink, a.log, reporter, cxoaggregate.PackLeaves(pack, &rootNode))
 }
 
-// NewFeedConsumer returns the consumer that ingests service entries a visor
-// carries on its system feed, for a service discovery in the same process as
-// the transport discovery (see cxoaggregate.RegisterFeedConsumer).
+// NewFeedConsumer ingests service entries from a visor's system feed, for an SD in the same
+// process as TPD (see cxoaggregate.RegisterFeedConsumer).
 func NewFeedConsumer(sink Sink, log *logging.Logger) cxoaggregate.FeedConsumer {
 	return cxoaggregate.FeedConsumer{
 		Service: sysfeed.ServiceDiscovery,
@@ -191,10 +160,8 @@ func consume(sink Sink, log *logging.Logger, reporter cipher.PubKey, get cxoaggr
 	}
 }
 
-// decodeServicesBatch unframes + gunzips the batched leaf body and decodes
-// the JSON service array. A version byte this build does not know yields
-// ok=false, so an older SD skips a newer publisher's leaf cleanly instead of
-// misparsing it.
+// decodeServicesBatch unframes, gunzips and decodes the leaf. An unknown version returns
+// ok=false, so an older SD skips it instead of misparsing.
 func decodeServicesBatch(body []byte) ([]servicedisc.Service, bool) {
 	version, payload, ok := cxoutils.UnframeGzip(body)
 	if !ok || version != servicesBatchVersion {

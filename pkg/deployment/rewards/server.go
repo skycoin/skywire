@@ -9,9 +9,8 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 )
 
-// WhitelistAuth returns a middleware that checks if the remote PK
-// (from DMSG/skynet RemoteAddr) is in the whitelist. Exported so the
-// visor can use the same auth pattern.
+// WhitelistAuth returns middleware that checks the remote dmsg/skynet PK against the
+// whitelist. It is exported so the visor can use it.
 func WhitelistAuth(wlkeys []cipher.PubKey) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -37,11 +36,8 @@ func Whitelisted(r *http.Request, wlkeys []cipher.PubKey) bool {
 	return slices.Contains(wlkeys, remotePK)
 }
 
-// RemotePK returns the DMSG-authenticated source public key of the current
-// request (from RemoteAddr), or a null key if it can't be parsed. Exported for
-// handlers that must attribute a request to its sender — e.g. the survey-push
-// endpoint stores a pushed survey under the sender's own PK so a visor can only
-// write its own.
+// RemotePK returns the dmsg-authenticated PK from RemoteAddr, or null. Handlers use it to
+// attribute requests, so a visor can only write its own survey.
 func RemotePK(r *http.Request) cipher.PubKey {
 	return extractPK(r)
 }

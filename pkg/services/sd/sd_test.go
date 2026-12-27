@@ -1,9 +1,5 @@
-// Package sd — pkg/services/sd/sd_test.go: covers the config plumbing
-// (LoadFile / ParseBlock), the registration init,
-// factory / New, and the validation branches of Run that return before
-// the service touches a live store. Run's redis-, store-, and dmsg-
-// dependent body (svcmode listeners, CXO publisher) needs a real redis +
-// dmsg deployment and is not unit-tested here.
+// Package sd tests config loading, registration, New and the early returns of Run. The rest
+// needs real redis and dmsg.
 package sd
 
 import (
@@ -134,9 +130,8 @@ func TestNew(t *testing.T) {
 // --- Run validation branches (no live store) -------------------------
 
 func TestRunInvalidRedisURL(t *testing.T) {
-	// A non-redis scheme makes redis.ParseURL fail, so Run returns before
-	// any connection attempt. PubKey set → the sk-derivation branch is
-	// skipped.
+	// A non-redis scheme makes redis.ParseURL fail before connecting. PubKey is set, so key
+	// derivation is skipped.
 	pk, _ := cipher.GenerateKeyPair()
 	svc := New(&Config{
 		PubKey: pk,
@@ -149,9 +144,8 @@ func TestRunInvalidRedisURL(t *testing.T) {
 }
 
 func TestRunRedisPingFails(t *testing.T) {
-	// Valid URL pointing at a closed port: ParseURL succeeds, the ping
-	// fails fast with connection-refused. SecKey-only config exercises
-	// the pk = sk.PubKey() derivation branch.
+	// A closed port makes the ping fail fast. A SecKey-only config covers deriving the public
+	// key.
 	_, sk := cipher.GenerateKeyPair()
 	addr := closedAddr(t)
 	svc := New(&Config{

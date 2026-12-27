@@ -10,9 +10,8 @@ import (
 	types "github.com/skycoin/skywire/pkg/transport/types"
 )
 
-// allTransportsWireEntry is the published shape of one transport. It is
-// transport.Entry without t_id, which the reader recomputes from the edges
-// and type (transport.MakeTransportID).
+// allTransportsWireEntry is the published transport, transport.Entry without t_id, which the
+// reader recomputes with transport.MakeTransportID.
 type allTransportsWireEntry struct {
 	Edges         [2]cipher.PubKey `json:"edges"`
 	Type          types.Type       `json:"type"`
