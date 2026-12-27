@@ -1,6 +1,7 @@
 package node
 
 import (
+	"context"
 	"runtime"
 	"sync"
 	"sync/atomic"
@@ -22,7 +23,7 @@ func floodRequests(t *testing.T, c *Conn, m msg.Msg, n int) int {
 	start := time.Now()
 	for range n {
 		wg.Go(func() {
-			reply, err := c.sendRequestTimeout(m, 2*time.Second)
+			reply, err := c.sendRequestTimeout(context.Background(), m, 2*time.Second)
 			if _, ok := reply.(*msg.Err); err == nil && ok && time.Since(start) < time.Second {
 				refused.Add(1)
 			}

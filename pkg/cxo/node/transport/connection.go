@@ -202,11 +202,24 @@ func (c *Connection) readFrame(timeout time.Duration) ([]byte, error) {
 	if length == 0 || length > maxFrameSize {
 		return nil, errors.New("cxo transport: invalid frame length")
 	}
-	payload := make([]byte, length)
-	if _, err := io.ReadFull(c.conn, payload); err != nil {
-		return nil, err
+	return readGrowing(c.conn, int(length))
+}
+
+// readGrowing reads size bytes. The buffer grows with what arrives, so that a
+// header alone does not make us allocate the whole frame.
+func readGrowing(r io.Reader, size int) ([]byte, error) {
+	payload := make([]byte, min(size, 1<<20))
+	for done := 0; ; {
+		if _, err := io.ReadFull(r, payload[done:]); err != nil {
+			return nil, err
+		}
+		if done = len(payload); done == size {
+			return payload, nil
+		}
+		grown := make([]byte, min(size, 4*done))
+		copy(grown, payload)
+		payload = grown
 	}
-	return payload, nil
 }
 
 // QueueFrame queues f unless sendQueueLen frames are already waiting, and

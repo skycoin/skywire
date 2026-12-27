@@ -196,7 +196,7 @@ func (d *DMSG) ConnectPK(ctx context.Context, remotePK cipher.PubKey) (*Conn, er
 	}
 
 	// Init connection (handshake, etc.)
-	c, err := d.n.initConn(fc, false)
+	c, err := d.n.initConn(ctx, fc, false)
 	if err != nil {
 		d.n.Errorf(err, "[dmsg:%s] failed to connect", remotePK.String())
 		if !fc.Closed() {
@@ -212,7 +212,7 @@ func (d *DMSG) ConnectPK(ctx context.Context, remotePK cipher.PubKey) (*Conn, er
 func (d *DMSG) acceptConn(fc *transport.Connection) {
 	d.n.Debugf(NewInConnPin, "[dmsg] accepting connection from %s", fc.GetRemoteAddr())
 
-	c, err := d.n.initConn(fc, true)
+	c, err := d.n.initConn(context.Background(), fc, true)
 	if err != nil {
 		d.n.Errorf(err, "[dmsg] failed to accept from %s", fc.GetRemoteAddr())
 		if !fc.Closed() {

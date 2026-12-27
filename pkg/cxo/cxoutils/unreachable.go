@@ -28,7 +28,11 @@ func RemoveUnreachable(c *skyobject.Container) (removed, volume int, err error) 
 			continue
 		}
 		for _, nonce := range heads {
-			for _, h := range storedRoots(c, pk, nonce) {
+			roots, serr := storedRoots(c, pk, nonce)
+			if serr != nil {
+				return 0, 0, fmt.Errorf("list the roots of %s: %w", pk.Hex(), serr)
+			}
+			for _, h := range roots {
 				r, rerr := c.RootByHash(h)
 				if errors.Is(rerr, data.ErrNotFound) {
 					continue // a Root without its object reaches nothing
@@ -96,7 +100,11 @@ func RefcountsRaise(c *skyobject.Container) (raised int, err error) {
 			continue
 		}
 		for _, nonce := range heads {
-			for _, h := range storedRoots(c, pk, nonce) {
+			roots, serr := storedRoots(c, pk, nonce)
+			if serr != nil && err == nil {
+				err = fmt.Errorf("list the roots of %s: %w", pk.Hex(), serr)
+			}
+			for _, h := range roots {
 				r, rerr := c.RootByHash(h)
 				if rerr != nil {
 					if !errors.Is(rerr, data.ErrNotFound) && err == nil {
@@ -150,8 +158,8 @@ func RefcountsRaise(c *skyobject.Container) (raised int, err error) {
 	return raised, err
 }
 
-func storedRoots(c *skyobject.Container, pk cipher.PubKey, nonce uint64) (out []cipher.SHA256) {
-	_ = c.DB().IdxDB().Tx(func(fs data.Feeds) error { //nolint:errcheck
+func storedRoots(c *skyobject.Container, pk cipher.PubKey, nonce uint64) (out []cipher.SHA256, err error) {
+	err = c.DB().IdxDB().Tx(func(fs data.Feeds) error {
 		hs, err := fs.Heads(pk)
 		if err != nil {
 			return err
@@ -165,5 +173,8 @@ func storedRoots(c *skyobject.Container, pk cipher.PubKey, nonce uint64) (out []
 			return nil
 		})
 	})
-	return out
+	if errors.Is(err, data.ErrNoSuchHead) || errors.Is(err, data.ErrNoSuchFeed) {
+		return nil, nil // gone since it was listed
+	}
+	return out, err
 }

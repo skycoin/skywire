@@ -410,15 +410,14 @@ func (i *Index) addRoot(r *registry.Root) (alreadyHave bool, err error) {
 		return alreadyHave, err
 	}
 
-	if ir != nil && r.Seq < ir.Seq {
-		// don't add to the Index the fucking, old,
-		// outdated, never need, nobody need Root
+	var hs = i.feeds[r.Pub]
+
+	// An older Root is stored, but the last one stays the last.
+	if last := hs.h[r.Nonce]; last != nil && r.Seq < last.Seq {
 		return alreadyHave, err
 	}
 
 	// add to the Index
-
-	var hs = i.feeds[r.Pub]
 
 	// replace the last
 

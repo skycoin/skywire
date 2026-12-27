@@ -24,6 +24,16 @@ type Unpack struct {
 	c     *Container                    // Set method
 	*Pack                               // other methods
 	sk    cipher.SecKey                 // owner
+	batch *data.CXDS                    // the batch that forgets m on rollback
+}
+
+// batchJoin empties m when the open batch is rolled back. Its counts are undone
+// then, and giving them back again would take away those of other Roots.
+func (u *Unpack) batchJoin() {
+	if tx := u.c.batchTx.Load(); tx != nil && tx != u.batch {
+		u.batch = tx
+		u.c.batchAfterRollback(func() { clear(u.m) })
+	}
 }
 
 func (u *Unpack) reset() {
@@ -35,6 +45,7 @@ func (u *Unpack) reset() {
 // Set value
 func (u *Unpack) Set(key cipher.SHA256, val []byte) (err error) {
 
+	u.batchJoin()
 	var rc int
 	if rc, err = u.c.Set(key, val, 1); err != nil {
 		return
@@ -135,6 +146,8 @@ func (c *Container) Save(up *Unpack, r *registry.Root) (err error) {
 		r.Reg = rr // set this if the Root is empty
 
 	}
+
+	up.batchJoin()
 
 	// walk the Root first
 
@@ -250,15 +263,21 @@ func (c *Container) Save(up *Unpack, r *registry.Root) (err error) {
 			if _, err = c.Inc(key, inc); err != nil {
 				return err // leave the CXDS broken if an error occurred
 			}
+			ui.inc = ui.dec // what Close gives back when the Root is not indexed
 		}
-
-		delete(up.m, key) // saved
 
 	}
 
 	// Index the Root only once the objects it names are stored. Inside a
 	// batch that is after its commit, so a kill never leaves a Root without them.
-	if err = c.Cache.batchAfterCommit(func() error { return c.Index.saveRootCommit(r) }); err != nil {
+	if err = c.Cache.batchAfterCommit(func() error {
+		if err := c.Index.saveRootCommit(r); err != nil {
+			up.reset()
+			return err
+		}
+		clear(up.m) // saved
+		return nil
+	}); err != nil {
 		return err
 	}
 

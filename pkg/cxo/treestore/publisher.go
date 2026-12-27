@@ -1234,7 +1234,6 @@ func (p *Publisher) runCleanup() {
 	c := p.cxoNode.Container()
 	if err := cxoutils.RemoveRootObjects(c, p.keepRoots); err != nil {
 		p.log.WithError(err).Debug("treestore: RemoveRootObjects failed; will retry next publish")
-		return
 	}
 	if err := cxoutils.RemoveObjects(c); err != nil {
 		p.log.WithError(err).Debug("treestore: RemoveObjects failed; will retry next publish")
@@ -1267,6 +1266,15 @@ func (p *Publisher) runLoop() {
 	// pay it; busy feeds publish via the dirty path and reset the clock.
 	hb := time.NewTicker(heartbeatInterval / 2)
 	defer hb.Stop()
+	var retry <-chan time.Time
+	pause := publishRetryMin
+	publish := func() {
+		if retry = nil; p.publishIfDirtyLogged() {
+			pause = publishRetryMin
+			return
+		}
+		retry, pause = time.After(pause), min(2*pause, publishRetryMax)
+	}
 	for {
 		select {
 		case <-p.done:
@@ -1298,11 +1306,25 @@ func (p *Publisher) runLoop() {
 				}
 				return
 			}
-			if err := p.publishIfDirty(); err != nil {
-				p.log.WithError(err).Warn("treestore: publish failed")
-			}
+			publish()
+		case <-retry:
+			publish()
 		}
 	}
+}
+
+// A publish that failed is tried again after a pause between these.
+const (
+	publishRetryMin = time.Second
+	publishRetryMax = time.Minute
+)
+
+func (p *Publisher) publishIfDirtyLogged() bool {
+	err := p.publishIfDirty()
+	if err != nil {
+		p.log.WithError(err).Warn("treestore: publish failed, will retry")
+	}
+	return err == nil
 }
 
 // coalesceWait is how long runLoop waits after a wakeup before publishing.

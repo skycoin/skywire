@@ -15,6 +15,8 @@
 package cxoutils
 
 import (
+	"errors"
+
 	"github.com/skycoin/skycoin/src/cipher"
 
 	"github.com/skycoin/skywire/pkg/cxo/data"
@@ -28,13 +30,14 @@ import (
 //
 // If a feed contains more then one head, then the method
 // keeps last n-th Root objects of every head.
-func RemoveRootObjects(c *skyobject.Container, keepLast int) error {
+func RemoveRootObjects(c *skyobject.Container, keepLast int) (failed error) {
 
 	for _, pk := range c.Feeds() {
 
 		heads, err := c.Heads(pk)
 		if err != nil {
-			return err
+			failed = errors.Join(failed, err)
+			continue
 		}
 
 		for _, nonce := range heads {
@@ -59,7 +62,8 @@ func RemoveRootObjects(c *skyobject.Container, keepLast int) error {
 			}
 			for _, seq := range seqs[:len(seqs)-keepLast] {
 				if err := c.DelRoot(pk, nonce, seq); err != nil && err != data.ErrNotFound {
-					return err // a real failure (CXDS not found error?)
+					failed = errors.Join(failed, err)
+					break // the other feeds are cleaned all the same
 				}
 			}
 
@@ -67,7 +71,7 @@ func RemoveRootObjects(c *skyobject.Container, keepLast int) error {
 
 	} // feed loop
 
-	return nil
+	return failed
 }
 
 // RemoveObjects deletes every CXDS object whose reference count has

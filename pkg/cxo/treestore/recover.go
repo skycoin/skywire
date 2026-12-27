@@ -14,11 +14,13 @@ import (
 // watchOwnFeed recovers what this publisher lost to a restore. A peer that
 // holds a newer Root of this feed serves it, and only then does one get filled.
 func (p *Publisher) watchOwnFeed() {
-	var prev func(*node.Node, *registry.Root)
-	prev = p.cxoNode.SwapOnRootFilled(func(n *node.Node, r *registry.Root) {
-		p.recoverRoot(r)
-		if prev != nil {
-			prev(n, r)
+	p.cxoNode.CallbacksChange(func(cfg *node.Config) {
+		prev := cfg.OnRootFilled
+		cfg.OnRootFilled = func(n *node.Node, r *registry.Root) {
+			p.recoverRoot(r)
+			if prev != nil {
+				prev(n, r)
+			}
 		}
 	})
 }

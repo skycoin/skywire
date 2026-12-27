@@ -502,14 +502,19 @@ func (f *fillHead) maxParallel() (mp int) {
 	return
 }
 
+// sourceOf finds another connection that announced the Root when the one that sent
+// it has closed, which handleDelConn marks with nil.
+func (f *fillHead) sourceOf(cr connRoot) connRoot {
+	if cr.c == nil {
+		if l := f.cs.buildConnsList(cr.r.Seq); l.Len() > 0 {
+			cr.c = l.Front().Value.(*Conn)
+		}
+	}
+	return cr
+}
+
 func (f *fillHead) createFiller(cr connRoot) {
-	// handleDelConn nils out connRoot.c when the source connection is
-	// removed (line 517 in handleDelConn). The connRoot may still
-	// have a non-zero r, so the f.p == (connRoot{}) check at
-	// handleFillingResult does NOT catch the nil-c case. Without
-	// this guard, cr.c.String() below nil-derefs and panics the
-	// process. The fill simply can't proceed without a source
-	// connection — drop it.
+	cr = f.sourceOf(cr)
 	if cr.c == nil {
 		f.node().Debugln(FillPin, "[fill] createFiller: source connection gone, skipping",
 			cr.r.Short())

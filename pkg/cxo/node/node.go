@@ -2,6 +2,7 @@
 package node
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"sync"
@@ -119,6 +120,7 @@ type Node struct {
 
 	await  sync.WaitGroup // wait for goroutines
 	closeo sync.Once      // close once
+	closed atomic.Bool    // set first by Close
 
 	// reaperStop signals the shared idle-conn reaper to exit. Closed
 	// once, in Close(). One reaper goroutine per Node replaces the
@@ -433,7 +435,10 @@ func (n *Node) EnableDMSG(factory *transport.DMSGFactory) error {
 }
 
 func (n *Node) onConnect(c *Conn) error {
-	if occ := n.config.OnConnect; occ != nil {
+	n.callbackMu.RLock()
+	occ := n.config.OnConnect
+	n.callbackMu.RUnlock()
+	if occ != nil {
 		if err := occ(c); err != nil {
 			return err
 		}
@@ -474,7 +479,14 @@ func (n *Node) pendingConnCap() int {
 
 // initConn initializes new connection.
 func (n *Node) initConn(
-	fc *transport.Connection, incoming bool) (*Conn, error) {
+	ctx context.Context, fc *transport.Connection, incoming bool) (_ *Conn, err error) {
+
+	stop := context.AfterFunc(ctx, func() { fc.Close() }) //nolint:errcheck,gosec // ends the handshake
+	defer func() {
+		if !stop() && err == nil && ctx.Err() != nil {
+			err = ctx.Err()
+		}
+	}()
 
 	var (
 		addr    = fc.GetRemoteAddr().String()
@@ -523,7 +535,7 @@ func (n *Node) initConn(
 		// onConnInitErr below makes this defense-in-depth, but the
 		// behavioral contract is: waiter propagates, handshaker
 		// publishes.
-		if err = c.waitForInit(); err != nil {
+		if err = c.waitForInit(ctx); err != nil {
 			return nil, err
 		}
 		// Same as the active-duplicate case above: `c` is the pre-existing in-flight
@@ -542,6 +554,10 @@ func (n *Node) initConn(
 
 		n.onConnInit(c)
 		go c.run()
+		if n.closed.Load() { // Close may have listed the connections before this one
+			c.Close() //nolint:errcheck,gosec
+			return nil, ErrClosed
+		}
 
 		return c, nil
 
@@ -715,7 +731,10 @@ func (n *Node) Sharing(feed cipher.PubKey) (ok bool) {
 
 func (n *Node) onRootReceived(c *Conn, r *registry.Root) (err error) {
 
-	if orr := n.config.OnRootReceived; orr != nil {
+	n.callbackMu.RLock()
+	orr := n.config.OnRootReceived
+	n.callbackMu.RUnlock()
+	if orr != nil {
 		err = orr(c, r)
 	}
 
@@ -731,6 +750,14 @@ func (n *Node) onRootFilled(r *registry.Root) {
 		orf(n, r)
 	}
 
+}
+
+// CallbacksChange lets change replace callbacks of a running node, each with one
+// that may call what it found there.
+func (n *Node) CallbacksChange(change func(cfg *Config)) {
+	n.callbackMu.Lock()
+	defer n.callbackMu.Unlock()
+	change(n.config)
 }
 
 // SwapOnRootFilled atomically replaces the OnRootFilled callback and
@@ -809,6 +836,7 @@ func (n *Node) Stat() (s *Stat) {
 // re-entry deadlocked against the Node.mx held here.
 func (n *Node) Close() (err error) {
 	n.closeo.Do(func() {
+		n.closed.Store(true)
 
 		// Shutdown peer exchange (under n.mx — guards n.ss).
 		n.mx.Lock()

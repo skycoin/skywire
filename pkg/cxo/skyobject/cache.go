@@ -3,6 +3,7 @@ package skyobject
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"log"
 	"slices"
@@ -154,6 +155,7 @@ type Cache struct {
 	// batchCommitted holds what batchAfterCommit deferred to the commit of
 	// the active WithBatch. Guarded by c.mx like batchRec.
 	batchCommitted []func() error
+	batchUndone    []func() // run, under mx, when the batch is rolled back
 
 	// batchMu lets one WithBatch run at a time. Two at once would each pin a
 	// tx and wait on the other: the second holds c.mx while it waits for the
@@ -306,7 +308,10 @@ func (c *Cache) withBatchTx(fn func() error) (committed []func() error, err erro
 	// live; cleared under c.mx in step (3).
 	c.batchRec = make(map[cipher.SHA256]struct{})
 
-	err = c.c.db.CXDS().RunBatch(func(scoped data.CXDS) (err error) {
+	store := c.c.db.CXDS()
+	kept := false // the in-memory store hands out itself and keeps its writes
+	err = store.RunBatch(func(scoped data.CXDS) (err error) {
+		kept = scoped == store
 		c.batchTx.Store(&scoped)
 		c.batchCommitted = nil
 		// (2) The pin is visible to everyone who takes c.mx from here
@@ -323,21 +328,26 @@ func (c *Cache) withBatchTx(fn func() error) (committed []func() error, err erro
 			// takes the miss path and re-persists rather than short-
 			// circuiting as a cache hit — the treestore publisher-freeze
 			// desync. On a clean commit the writes are durable; keep them.
-			if err != nil {
-				c.dropBatchWrites()
-			} else {
+			if err == nil {
 				committed = c.batchCommitted
 			}
 			c.batchCommitted = nil
-			c.batchRec = nil
 		}()
 		err = fn()
 		return err
 	})
+	// c.mx is held here. The commit itself can fail too.
 	if err != nil {
-		return nil, err
+		c.dropBatchWrites()
+		committed = nil
+		for _, undone := range c.batchUndone {
+			if !kept {
+				undone()
+			}
+		}
 	}
-	return committed, nil
+	c.batchRec, c.batchUndone = nil, nil
+	return committed, err
 }
 
 // batchAfterCommit runs fn once the open batch has committed, or now when no
@@ -351,6 +361,15 @@ func (c *Cache) batchAfterCommit(fn func() error) error {
 	}
 	c.mx.Unlock()
 	return fn()
+}
+
+// batchAfterRollback runs fn, under c.mx, when the open batch tx is rolled back.
+func (c *Cache) batchAfterRollback(fn func()) {
+	c.mx.Lock()
+	defer c.mx.Unlock()
+	if c.batchTx.Load() != nil {
+		c.batchUndone = append(c.batchUndone, fn)
+	}
 }
 
 // recordBatchWrite notes that key's object value was (re)written to the
@@ -405,7 +424,7 @@ func (c *Cache) addRegistryToCache(r *registry.Registry) {
 		)
 
 		for rr, ir := range c.rs {
-			if ir.cachePoints > tormp {
+			if tormr == (registry.RegistryRef{}) || ir.cachePoints < tormp {
 				tormr = rr
 				tormp = ir.cachePoints
 			}
@@ -497,17 +516,18 @@ func (c *Cache) Close() (err error) {
 		it.cc -= it.fc // remove all fincs
 		it.fc = 0
 
-		if err = c.delete(key, it); err != nil { //nolint:errcheck,gosec
-			return
+		// One count that cannot be written must not lose the others.
+		if derr := c.delete(key, it); derr != nil {
+			err = errors.Join(err, derr)
 		}
 
 	}
 
 	// close the CXDS
-	err = c.c.db.CXDS().Close() //nolint:errcheck,gosec
-	c.stat.Close()              // close goroutine
+	err = errors.Join(err, c.c.db.CXDS().Close())
+	c.stat.Close() // close goroutine
 
-	return
+	return err
 }
 
 // delete item from the Cache
@@ -1482,17 +1502,9 @@ func (c *Cache) want(
 	}
 	if len(it.val) != 0 { // putFillingItem cached the value
 		c.is[key] = it
-	} else if inc > 0 {
-		// putFillingItem declined the value (> CacheMaxItemSize, stale, or the
-		// cache is disabled): the item is NOT published into c.is, so the
-		// filler's later Finc finds no entry and never decrements. But the
-		// speculative c.db().Get(key, inc) above already bumped the CXDS rc by
-		// inc — left pinned, that DB object is never reclaimed by RemoveObjects
-		// (one leak per declined >1 MiB filled leaf). Undo the speculative ref.
-		// This is the rc-side completion of the #3047 phantom-cache fix (which
-		// stopped the c.is phantom but left this DB-rc residual).
-		_, _ = c.db().Inc(key, -inc) //nolint:errcheck // best-effort undo
 	}
+	// A value that is not cached keeps the reference just taken: Finc finds no item,
+	// so an apply leaves it to the Root and a reject gives it back.
 	return true, err
 }
 
@@ -1636,9 +1648,11 @@ func (c *Cache) Finc(
 		it.fc = 0
 	}
 
-	// and if it.fc turns to be zero, then the
-	// incItem removes it
-
 	_, err = c.incItem(key, inc, it) // in db
+	// incItem keeps an item whose value it could not cache. Left here it would
+	// hide the stored object from RemoveObjects.
+	if it.fc == 0 && it.isFilling() && !it.isWanted() && c.is[key] == it {
+		delete(c.is, key)
+	}
 	return err
 }

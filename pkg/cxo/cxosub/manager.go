@@ -244,6 +244,7 @@ type Manager struct {
 	grace    time.Duration // delay after last release before stopping the cycle
 
 	mu     sync.Mutex
+	closed bool
 	feeds  map[Feed]*managedFeed
 	pinned map[Feed]bool // feeds held continuously (never grace-stopped)
 }
@@ -508,6 +509,7 @@ func (m *Manager) Close() {
 		feeds = append(feeds, f)
 	}
 	m.feeds = make(map[Feed]*managedFeed)
+	m.closed = true
 	m.mu.Unlock()
 	for _, f := range feeds {
 		if f.cancel != nil {
@@ -649,10 +651,9 @@ func (m *Manager) RefreshNow(ctx context.Context, feed Feed) (FeedStatus, error)
 		m.syncOnce(ctx, feed, f)
 	}
 	st := m.statusFor(feed, f)
-	if f.lastErr != nil {
-		return st, f.lastErr
-	}
-	return st, nil
+	f.snapMu.RLock()
+	defer f.snapMu.RUnlock()
+	return st, f.lastErr
 }
 
 // waitForSnapshot blocks until the live cycle has populated a non-empty
@@ -905,6 +906,9 @@ func (m *Manager) Pin(fk Feed) {
 
 // acquireFeedLocked must be called under m.mu.
 func (m *Manager) acquireFeedLocked(fk Feed) {
+	if m.closed {
+		return
+	}
 	f, ok := m.feeds[fk]
 	if !ok {
 		f = newManagedFeed()
@@ -1002,7 +1006,12 @@ func (m *Manager) cycleLoop(ctx context.Context, fk Feed, f *managedFeed, done c
 		if ctx.Err() != nil {
 			return
 		}
-		if err := m.liveServe(ctx, fk, f); err != nil && ctx.Err() == nil {
+		start := time.Now()
+		err := m.liveServe(ctx, fk, f)
+		if time.Since(start) > m.interval {
+			backoff = initialLiveRetry // it ran well for a while
+		}
+		if err != nil && ctx.Err() == nil {
 			if errors.Is(err, errSessionRestart) {
 				backoff = initialLiveRetry
 				continue

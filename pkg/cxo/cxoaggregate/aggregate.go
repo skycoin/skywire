@@ -147,12 +147,11 @@ type Core struct {
 	owned bool
 	// localRoots counts Roots taken through Ingest.
 	localRoots atomic.Uint64
-	// prev holds the callbacks this Core replaced on a lent node, restored
-	// on Close.
-	prev nodeHooks
-	opts Options
-	log  *logging.Logger
-	tag  string
+	// closed makes the callbacks this Core added only pass the call on.
+	closed atomic.Bool
+	opts   Options
+	log    *logging.Logger
+	tag    string
 
 	mu     sync.Mutex
 	cancel context.CancelFunc
@@ -259,53 +258,59 @@ func New(dmsgC *dmsg.Client, sk cipher.SecKey, dmsgPort uint16, opts Options) (*
 	// it is subscribed and the node idles it out after 90 s, so a subscribe
 	// that waits behind the rest of the fleet lands on a dead conn. The
 	// handshake completes (peerID set) before OnConnect fires.
-	cfg := cxoNode.Config()
-	c.prev = nodeHooks{cfg.OnConnect, cfg.OnRootReceived, cfg.OnRootFilled, cfg.OnFillingBreaks}
-	prev := c.prev
+	cxoNode.CallbacksChange(func(cfg *node.Config) { c.callbacksAdd(cfg, opts) })
+	return c, nil
+}
+
+// callbacksAdd puts the aggregator's callbacks behind those of a lent node's host.
+// After Close they only pass the call on.
+func (c *Core) callbacksAdd(cfg *node.Config, opts Options) {
+	onConnect, onRootReceived := cfg.OnConnect, cfg.OnRootReceived
+	onRootFilled, onFillingBreaks := cfg.OnRootFilled, cfg.OnFillingBreaks
 	cfg.OnConnect = func(conn *node.Conn) error {
-		if prev.onConnect != nil {
-			if err := prev.onConnect(conn); err != nil {
+		if onConnect != nil {
+			if err := onConnect(conn); err != nil {
 				return err
 			}
 		}
-		c.subscribe(conn)
+		if !c.closed.Load() {
+			c.subscribe(conn)
+		}
 		return nil
 	}
 	if h := opts.OnRootReceived; h != nil {
 		cfg.OnRootReceived = func(conn *node.Conn, r *registry.Root) error {
-			if prev.onRootReceived != nil {
-				if err := prev.onRootReceived(conn, r); err != nil {
+			if onRootReceived != nil {
+				if err := onRootReceived(conn, r); err != nil {
 					return err
 				}
+			}
+			if c.closed.Load() {
+				return nil
 			}
 			return h(conn, r)
 		}
 	}
 	if h := opts.OnRootFilled; h != nil {
 		cfg.OnRootFilled = func(n *node.Node, r *registry.Root) {
-			if prev.onRootFilled != nil {
-				prev.onRootFilled(n, r)
+			if onRootFilled != nil {
+				onRootFilled(n, r)
 			}
-			c.queueFilled(r, h)
+			if !c.closed.Load() {
+				c.queueFilled(r, h)
+			}
 		}
 	}
 	if h := opts.OnFillingBreaks; h != nil {
 		cfg.OnFillingBreaks = func(n *node.Node, r *registry.Root, reason error) {
-			if prev.onFillingBreaks != nil {
-				prev.onFillingBreaks(n, r, reason)
+			if onFillingBreaks != nil {
+				onFillingBreaks(n, r, reason)
 			}
-			h(r, reason)
+			if !c.closed.Load() {
+				h(r, reason)
+			}
 		}
 	}
-	return c, nil
-}
-
-// nodeHooks are the node callbacks an aggregator installs.
-type nodeHooks struct {
-	onConnect       node.OnConnectFunc
-	onRootReceived  node.OnRootReceivedFunc
-	onRootFilled    node.OnRootFilledFunc
-	onFillingBreaks node.OnFillingBreaksFunc
 }
 
 // Ingest hands r to OnRootFilled as if it had been filled from a peer. A host
@@ -371,6 +376,7 @@ func (c *Core) Run(ctx context.Context) {
 // Close stops the loops and tears down the CXO node. Idempotent.
 func (c *Core) Close() error {
 	c.mu.Lock()
+	c.closed.Store(true)
 	cancel := c.cancel
 	c.cancel = nil
 	c.mu.Unlock()
@@ -379,11 +385,7 @@ func (c *Core) Close() error {
 		<-c.done
 	}
 	if !c.owned {
-		// A lent node belongs to the host: put its callbacks back and leave
-		// it running.
-		cfg := c.cxoNode.Config()
-		cfg.OnConnect, cfg.OnRootReceived = c.prev.onConnect, c.prev.onRootReceived
-		cfg.OnRootFilled, cfg.OnFillingBreaks = c.prev.onRootFilled, c.prev.onFillingBreaks
+		// A lent node belongs to the host and keeps running.
 		return nil
 	}
 	return c.cxoNode.Close()
@@ -499,7 +501,6 @@ func (c *Core) cleanup() {
 	cont := c.cxoNode.Container()
 	if err := cxoutils.RemoveRootObjects(cont, 1); err != nil {
 		c.log.WithError(err).Debug(c.tag + ": RemoveRootObjects failed; will retry next tick")
-		return
 	}
 	c.reclaimOrphanFeeds(cont)
 	if err := cxoutils.RemoveObjects(cont); err != nil {
