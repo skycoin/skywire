@@ -191,17 +191,6 @@ func TestClientHandleLocalConn_DialRemoteFails(t *testing.T) {
 	}
 }
 
-func TestHalfCloseWrite_FullCloseFallback(t *testing.T) {
-	// net.Pipe conns don't implement CloseWrite → halfCloseWrite falls back
-	// to a full Close.
-	a, b := net.Pipe()
-	defer b.Close() //nolint:errcheck
-	halfCloseWrite(testLog(), a, "test")
-	// After a full Close, a write must fail.
-	_, err := a.Write([]byte("x"))
-	require.Error(t, err)
-}
-
 func waitForListen(t *testing.T, addr string) {
 	t.Helper()
 	deadline := time.Now().Add(3 * time.Second)

@@ -32,10 +32,12 @@ skywire cli cat listen <port>
 ## Flags
 
 ```
-  -t, --timeout duration   accept timeout — how long to wait for an inbound stream (default 5m0s)
-  -v, --verbose            print connection info to stderr
-      --rpc string         local visor RPC server address (env: SKYWIRE_RPC) (default "localhost:3435")
-  -l, --loglvl string      [ debug | warn | error | fatal | panic | trace | info ] (default "fatal")
+  -t, --timeout duration      accept timeout — how long to wait for an inbound stream (default 5m0s)
+      --reply-wait duration   after stdin ended, wait this long for more output of the peer (0 = until it closes)
+                              (without any input there is no limit unless this is set) (default 5s)
+  -v, --verbose               print connection info to stderr
+      --rpc string            local visor RPC server address (env: SKYWIRE_RPC) (default "localhost:3435")
+  -l, --loglvl string         [ debug | warn | error | fatal | panic | trace | info ] (default "fatal")
 ```
 
 ## Global Flags

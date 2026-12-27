@@ -12,6 +12,7 @@ import (
 	"net"
 	"os"
 	"strconv"
+	"sync/atomic"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -21,6 +22,7 @@ import (
 	"github.com/skycoin/skywire/pkg/cmdutil"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsg"
 	"github.com/skycoin/skywire/pkg/logging"
+	"github.com/skycoin/skywire/pkg/netutil"
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
@@ -28,9 +30,11 @@ var (
 	catTransport string
 	catTimeout   time.Duration
 	// catListenTimeout is its own variable, or the later flag sets the default of both.
-	catListenTimeout time.Duration
-	catRoutes        int
-	catVerbose       bool
+	catListenTimeout   time.Duration
+	catListenReplyWait time.Duration
+	catRoutes          int
+	catReplyWait       time.Duration
+	catVerbose         bool
 )
 
 // catTransport* mirror scp's set so the same --transport flag value
@@ -50,6 +54,7 @@ func catFlagsAdd(catCmd *cobra.Command) {
 		"dial / accept timeout")
 	catCmd.Flags().IntVar(&catRoutes, "routes", 1,
 		"number of parallel skynet mux routes (skynet transport only; 0 or 1 = single route)")
+	catCmd.Flags().DurationVar(&catReplyWait, "reply-wait", netutil.JoinReplyWait, catReplyWaitUsage)
 	catCmd.Flags().BoolVarP(&catVerbose, "verbose", "v", false,
 		"print connection info to stderr")
 	catCmd.Flags().VarP(&sk, "sk", "s",
@@ -62,6 +67,8 @@ func catFlagsAdd(catCmd *cobra.Command) {
 	catListenCmd.Flags().SortFlags = false
 	catListenCmd.Flags().DurationVarP(&catListenTimeout, "timeout", "t", 5*time.Minute,
 		"accept timeout — how long to wait for an inbound stream")
+	catListenCmd.Flags().DurationVar(&catListenReplyWait, "reply-wait", netutil.JoinReplyWait,
+		catReplyWaitUsage+"\n(without any input there is no limit unless this is set)")
 	catListenCmd.Flags().BoolVarP(&catVerbose, "verbose", "v", false,
 		"print connection info to stderr")
 	catListenCmd.Flags().StringVar(&clirpc.Addr, "rpc", clirpc.DefaultRPCAddr,
@@ -84,7 +91,10 @@ func catCmdBuild(short string) *cobra.Command {
 		Short: short,
 		Long: `cat — open a stream to a remote peer and splice the
 local process's stdio with it. stdin flows to the peer, the peer's
-output flows to stdout. Exits when either side EOFs.
+output flows to stdout. Exits when the peer closes, or when stdin has ended
+and no more output came for --reply-wait. The peer is not told that stdin
+ended, so a program that answers only after the end of its input cannot be
+used this way.
 
 Examples:
   echo hello | skywire cli cat <pk>:1234
@@ -243,6 +253,7 @@ func visorCatDial(transport string, peerPK cipher.PubKey, port uint16, cmd *cobr
 		Transport: transport,
 		Timeout:   catTimeout,
 		Routes:    catRoutes,
+		ReplyWait: catReplyWaitRequest(catReplyWait),
 	}
 	resp, err := rc.VisorCat(req)
 	if err != nil {
@@ -276,6 +287,9 @@ func runVisorCatListen(port uint16, cmd *cobra.Command) error {
 		Mode:    visorapi.VisorCatModeListen,
 		Port:    port,
 		Timeout: catListenTimeout,
+	}
+	if cmd.Flags().Changed("reply-wait") {
+		req.ReplyWait = catReplyWaitRequest(catListenReplyWait)
 	}
 	if catVerbose {
 		cmdutil.Eprintf("listening on dmsg+skynet :%d (via visor)\n", port)
@@ -318,11 +332,35 @@ type closeWriter interface {
 	CloseWrite() error
 }
 
+const catReplyWaitUsage = "after stdin ended, wait this long for more output of the peer (0 = until it closes)"
+
+// catReplyWaitRequest turns the flag into the request's value, where zero is the default.
+func catReplyWaitRequest(wait time.Duration) time.Duration {
+	if wait <= 0 {
+		return -1
+	}
+	return wait
+}
+
+// catReplyReader gives up on a silent peer once the input has ended.
+type catReplyReader struct {
+	conn       net.Conn
+	inputEnded atomic.Bool
+}
+
+func (r *catReplyReader) Read(p []byte) (int, error) {
+	if r.inputEnded.Load() {
+		_ = r.conn.SetReadDeadline(time.Now().Add(catReplyWait)) //nolint:errcheck
+	}
+	return r.conn.Read(p)
+}
+
 // spliceStdio copies between conn and the process's stdio until the peer closes.
 // A waiting read of stdin cannot be stopped, so it is left behind.
 func spliceStdio(conn net.Conn) error {
 	defer conn.Close() //nolint:errcheck
 	stdin, stdout := cmdutil.Stdin(), cmdutil.Stdout()
+	reply := &catReplyReader{conn: conn}
 	sent := make(chan error, 1)
 	go func() {
 		_, err := io.Copy(conn, stdin)
@@ -331,10 +369,19 @@ func spliceStdio(conn net.Conn) error {
 			_ = cw.CloseWrite() //nolint:errcheck
 			return
 		}
-		// Only a full close tells the peer that stdin ended.
-		_ = conn.Close() //nolint:errcheck
+		if err != nil {
+			_ = conn.Close() //nolint:errcheck
+		} else if catReplyWait > 0 {
+			// A dmsg stream cannot say that stdin ended, so wait for the reply.
+			reply.inputEnded.Store(true)
+			_ = conn.SetReadDeadline(time.Now().Add(catReplyWait)) //nolint:errcheck
+		}
 	}()
-	_, err := io.Copy(stdout, conn)
+	_, err := io.Copy(stdout, reply)
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() && reply.inputEnded.Load() {
+		err = nil
+	}
 	select {
 	case sendErr := <-sent:
 		if _, ok := conn.(closeWriter); !ok || err == nil {

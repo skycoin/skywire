@@ -15,6 +15,7 @@ import (
 
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/logging"
+	"github.com/skycoin/skywire/pkg/netutil"
 )
 
 // DialRemoteFunc returns a fresh authenticated net.Conn to the remote
@@ -182,85 +183,44 @@ func (c *Client) handleLocalConn(localConn net.Conn) {
 	c.forwardOnce(localConn, local, remoteConn)
 }
 
-// forwardOnce wires bytes both ways between one local conn, read through local, and one
-// remote conn. Half-closes the destination on the side whose Copy
-// finishes first so buffered bytes drain to the peer before the
-// full Close. Pattern mirrors pkg/visor/init_services.go's #2735
-// fix: io.Copy returns when bytes are accepted by the send buffer,
-// not when delivered, so an immediate Close on the OTHER conn drops
-// the in-flight tail. Half-close lets the kernel send buffer drain
-// before the conn fully closes.
+// forwardOnce joins one local conn, read through local, with one remote conn. It ends
+// early when the client closes.
 func (c *Client) forwardOnce(localConn net.Conn, local io.Reader, remoteConn net.Conn) {
-	type direction int
-	const (
-		dirLocalToRemote direction = iota
-		dirRemoteToLocal
-	)
-	type doneEvent struct{ d direction }
-
-	done := make(chan doneEvent, 2)
-
-	// local -> remote
+	finished := make(chan struct{})
+	defer close(finished)
 	go func() {
-		_, err := io.Copy(remoteConn, local)
-		if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, net.ErrClosed) {
-			c.log.WithError(err).Debug("local->remote copy ended")
+		select {
+		case <-c.closeCh:
+			_ = localConn.Close()  //nolint:errcheck
+			_ = remoteConn.Close() //nolint:errcheck
+		case <-finished:
 		}
-		done <- doneEvent{d: dirLocalToRemote}
 	}()
 
-	// remote -> local
-	go func() {
-		_, err := io.Copy(localConn, remoteConn)
-		if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, net.ErrClosed) {
-			c.log.WithError(err).Debug("remote->local copy ended")
+	sendErr, replyErr := netutil.Join(localReadConn{localConn, local}, remoteConn, 0)
+	for name, err := range map[string]error{"local->remote": sendErr, "remote->local": replyErr} {
+		if err != nil && !errors.Is(err, net.ErrClosed) {
+			c.log.WithError(err).Debug(name + " copy ended")
 		}
-		done <- doneEvent{d: dirRemoteToLocal}
-	}()
-
-	// First-done — half-close the OTHER side's write so its send
-	// buffer drains to the peer before we tear down.
-	var first doneEvent
-	select {
-	case first = <-done:
-	case <-c.closeCh:
-		return
 	}
-
-	switch first.d {
-	case dirLocalToRemote:
-		halfCloseWrite(c.log, remoteConn, "remote")
-	case dirRemoteToLocal:
-		halfCloseWrite(c.log, localConn, "local")
-	}
-
-	// Wait for the second direction to drain (bounded by the OS-level
-	// keep-alive / TCP timeout — there's no per-forward drain ticker
-	// here because in practice both copies terminate quickly once one
-	// side half-closes).
-	select {
-	case <-done:
-	case <-c.closeCh:
-	}
-
 	c.log.Debug("Raw TCP forwarding completed")
 }
 
-// halfCloseWrite attempts CloseWrite (TCP half-close) on c so
-// buffered bytes drain to the peer before the conn is fully closed
-// by the surrounding defer. Falls back to full Close when the
-// underlying conn doesn't implement CloseWriter — preserves
-// pre-#2735-style behavior in that path.
-func halfCloseWrite(log logging.FieldLogger, c net.Conn, side string) {
-	type closeWriter interface{ CloseWrite() error }
-	if cw, ok := c.(closeWriter); ok {
-		if err := cw.CloseWrite(); err != nil {
-			log.WithError(err).WithField("side", side).Debug("CloseWrite failed; falling back to full Close")
-			_ = c.Close() //nolint:errcheck
-		}
-		return
+// localReadConn reads through read, which first repeats bytes already taken from Conn.
+type localReadConn struct {
+	net.Conn
+	read io.Reader
+}
+
+func (c localReadConn) Read(p []byte) (int, error) { return c.read.Read(p) }
+
+// CloseWrite ends the direction to the local program.
+func (c localReadConn) CloseWrite() error {
+	cw, ok := c.Conn.(interface{ CloseWrite() error })
+	if !ok {
+		return errors.ErrUnsupported
 	}
-	_ = c.Close() //nolint:errcheck
+	return cw.CloseWrite()
 }
 
 // Close stops the client. Subsequent Accept calls return ErrClosed.
