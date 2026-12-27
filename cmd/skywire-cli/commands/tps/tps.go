@@ -15,6 +15,7 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/cliout"
 	"github.com/skycoin/skywire/pkg/cliout/clitps"
+	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
 var (
@@ -112,11 +113,8 @@ The target visor must trust this visor's TPS public key.`,
 			internal.PrintFatalError(cmd.Flags(), fmt.Errorf("failed to add transport: %w", err))
 		}
 
-		cmdutil.Printf("Transport created successfully:\n")
-		cmdutil.Printf("  ID:     %s\n", resp.ID)
-		cmdutil.Printf("  Local:  %s\n", resp.Local)
-		cmdutil.Printf("  Remote: %s\n", resp.Remote)
-		cmdutil.Printf("  Type:   %s\n", resp.Type)
+		internal.PrintOutput(cmd.Flags(), resp, fmt.Sprintf("Transport created successfully:\n  ID:     %s\n  Local:  %s\n  Remote: %s\n  Type:   %s\n",
+			resp.ID, resp.Local, resp.Remote, resp.Type))
 	},
 }
 
@@ -157,7 +155,9 @@ The transport ID may be passed positionally (tps rm -t <pk> <id>) or with
 			internal.PrintFatalError(cmd.Flags(), fmt.Errorf("failed to remove transport: %w", err))
 		}
 
-		cmdutil.Printf("Transport %s removed successfully\n", id)
+		internal.PrintOutput(cmd.Flags(), struct {
+			Removed uuid.UUID `json:"removed"`
+		}{id}, fmt.Sprintf("Transport %s removed successfully\n", id))
 	},
 }
 
@@ -182,6 +182,13 @@ var listCmd = &cobra.Command{
 			internal.PrintFatalError(cmd.Flags(), fmt.Errorf("failed to get transports: %w", err))
 		}
 
+		if cliout.JSONMode(cmd) {
+			if transports == nil {
+				transports = []visorapi.TPSTransportResponse{}
+			}
+			internal.PrintOutput(cmd.Flags(), transports, "")
+			return
+		}
 		if len(transports) == 0 {
 			cmdutil.Printf("No transports found on %s\n", target)
 			return

@@ -2,40 +2,113 @@
 package skysocksc
 
 import (
+	"errors"
 	"testing"
+	"time"
 
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
+	"github.com/skycoin/skywire/pkg/app/appserver"
+	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
-type argsRecorder struct {
+// appsStub is a visor with the apps in state.
+type appsStub struct {
 	visorapi.API
-	app   string
-	args  []string
-	calls []string
+	state    map[string]*appserver.AppState
+	settings visorapi.RouterSettings
+	calls    []string
+	polls    int
 }
 
-func (a *argsRecorder) StopApp(string) error  { a.calls = append(a.calls, "stop"); return nil }
-func (a *argsRecorder) StartApp(string) error { a.calls = append(a.calls, "start"); return nil }
-
-func (a *argsRecorder) SetAppArgs(app string, args []string) error {
-	a.app, a.args = app, args
+func (a *appsStub) StopApp(app string) error {
+	a.calls = append(a.calls, "stop "+app)
 	return nil
 }
 
-// The restore writes the operator's args back exactly, in order. Rebuilding
-// them through a map lost the order, so the "app <name>" pair and a flag's
-// value could land anywhere and the client then refused to start.
-func TestRestoreKeepsArgsInOrder(t *testing.T) {
-	args := []string{
-		"--srv", "02a49bc0aa1b5b78f638e9189be4ed095bac5d6839c828465a8350f80ac07629c0",
-		"--standby-pool", "1", "--reconnect", "--tunnels", "2", "--addr", ":1080",
+func (a *appsStub) StartApp(app string) error { a.calls = append(a.calls, "start "+app); return nil }
+
+func (a *appsStub) App(app string) (*appserver.AppState, error) {
+	state, ok := a.state[app]
+	if !ok {
+		return nil, errors.New("no such app")
 	}
-	rec := &argsRecorder{}
-	r := &proxyArgsRestorer{rpc: rec, appName: "skysocks-client", args: args, running: true}
-	r.restore()
-	assert.Equal(t, "skysocks-client", rec.app)
-	assert.Equal(t, args, rec.args)
-	assert.Equal(t, []string{"stop", "start"}, rec.calls, "a client that ran before the test runs again on its own args")
+	if a.polls++; a.polls > 2 {
+		state.DetailedStatus = "Running"
+	}
+	return state, nil
+}
+
+func (a *appsStub) AddApp(app, _ string) error {
+	a.state[app] = &appserver.AppState{}
+	return nil
+}
+
+func (a *appsStub) DeleteApp(app string) error { delete(a.state, app); return nil }
+
+func (a *appsStub) SetAppArgs(app string, args []string) error {
+	a.state[app].Args = args
+	return nil
+}
+
+func (a *appsStub) DoCustomSetting(app string, set map[string]any) error {
+	a.state[app].Args = []string{"--srv", set["--srv"].(string)}
+	return nil
+}
+
+func (a *appsStub) GetRouterSettings() (visorapi.RouterSettings, error) { return a.settings, nil }
+func (a *appsStub) SetExistingTPOnly(on bool) error                     { a.settings.ExistingTPOnly = on; return nil }
+func (a *appsStub) SetForceLocalRoutes(on bool) error {
+	a.settings.ForceLocalRoutes = on
+	return nil
+}
+func (a *appsStub) Close() error { return nil }
+
+func appRunning(args ...string) *appserver.AppState {
+	state := &appserver.AppState{}
+	state.Args, state.Status = args, appserver.AppStatusRunning
+	return state
+}
+
+// The user's args come back exactly, in order, since rebuilding them through a
+// map once put a flag's value in the wrong place.
+func TestProxyTestSessionRestores(t *testing.T) {
+	args := []string{"--srv", "one", "--standby-pool", "1", "--reconnect", "--addr", ":1080"}
+	visor := &appsStub{state: map[string]*appserver.AppState{"skysocks-client": appRunning(args...)}}
+	visor.settings.ForceLocalRoutes = true
+	s := newProxyTestSession(&cobra.Command{}, visor)
+	require.NoError(t, s.limitRoutes(true, true))
+	require.True(t, visor.settings.ExistingTPOnly)
+	require.NoError(t, s.borrowApp("skysocks-client"))
+	require.NoError(t, s.addTestApp("proxy-test-0", "skysocks-client"))
+	visor.state["skysocks-client"].Args = []string{"--srv", "tested"}
+
+	s.end()
+	s.end()
+	assert.Equal(t, args, visor.state["skysocks-client"].Args)
+	assert.Equal(t, []string{"stop skysocks-client", "stop skysocks-client", "start skysocks-client"}, visor.calls)
+	assert.NotContains(t, visor.state, "proxy-test-0")
+	assert.False(t, visor.settings.ExistingTPOnly)
+	assert.True(t, visor.settings.ForceLocalRoutes, "it was on before the test")
+	assert.ErrorIs(t, s.call(func(visorapi.API) error { return nil }), errTestEnded)
+}
+
+// Running comes before the server is dialed, and a request then would fail.
+func TestProxyTestStartWaitsForDial(t *testing.T) {
+	state := appRunning()
+	state.DetailedStatus = appserver.AppDetailedStatusStarting
+	visor := &appsStub{state: map[string]*appserver.AppState{"proxy-test-0": state}}
+	s := newProxyTestSession(&cobra.Command{}, visor)
+	defer s.end()
+	require.NoError(t, proxyTestStart(s, proxyTestApp{name: "proxy-test-0", addr: ":1"}, cipher.PubKey{}))
+	assert.Equal(t, 3, visor.polls)
+}
+
+func TestProxyTestPause(t *testing.T) {
+	assert.Equal(t, 500*time.Millisecond, proxyTestPause(0, 2))
+	assert.Equal(t, time.Duration(0), proxyTestPause(0, 1))
+	assert.Equal(t, 20*time.Millisecond, proxyTestPause(20, 1))
 }

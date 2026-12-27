@@ -824,6 +824,16 @@ func DmsgDirectHTTPClient(ctx context.Context, flags *pflag.FlagSet, dmsgURL str
 // Returns the response body as a string, or "" if every path failed and
 // there was no cache to fall back on. Errors are logged at debug level.
 func FetchCachedServiceURL(cmdFlags *pflag.FlagSet, cachefile, thisurl string, cacheFilesAge int) string {
+	body, err := FetchCachedService(cmdFlags, cachefile, thisurl, cacheFilesAge)
+	if err != nil {
+		logger.Debugf("FetchCachedServiceURL: %v", err)
+	}
+	return body
+}
+
+// FetchCachedService is FetchCachedServiceURL with the error, for callers that
+// must not show a failed fetch as an empty network.
+func FetchCachedService(cmdFlags *pflag.FlagSet, cachefile, thisurl string, cacheFilesAge int) (string, error) {
 	// When the URL is mirrored over CXO, the visor's bbolt-backed CXO
 	// subscriber IS the cache: FetchServiceURL's step 0 reads it as a
 	// local snapshot with no round-trip and no rate-limit cost. Layering
@@ -838,10 +848,9 @@ func FetchCachedServiceURL(cmdFlags *pflag.FlagSet, cachefile, thisurl string, c
 	if _, _, cxoBacked := cxoFeedForURL(thisurl); cxoBacked {
 		body, err := FetchServiceURL(cmdFlags, thisurl)
 		if err != nil {
-			logger.Debugf("FetchCachedServiceURL: CXO-backed fetch failed for %s: %v", thisurl, err)
-			return ""
+			return "", fmt.Errorf("fetch %s: %w", thisurl, err)
 		}
-		return string(body)
+		return string(body), nil
 	}
 
 	cache := getCLICacheIfEnabled(cachefile)
@@ -850,14 +859,13 @@ func FetchCachedServiceURL(cmdFlags *pflag.FlagSet, cachefile, thisurl string, c
 	// Serve a fresh cache entry if we have one.
 	if cache != nil {
 		if e, ok := cache.Fresh(thisurl, maxAge); ok {
-			return string(e.Body)
+			return string(e.Body), nil
 		}
 	}
 
 	// Fetch via the RPC → DMSG → HTTP chain.
 	body, err := FetchServiceURL(cmdFlags, thisurl)
 	if err != nil {
-		logger.Debugf("FetchCachedServiceURL: all fetch paths failed for %s: %v", thisurl, err)
 		// Last-ditch: return stale cache if we have one, but only when
 		// the caller hasn't explicitly opted out of caching. cacheFilesAge
 		// == 0 means "fresh only, don't lie to me with yesterday's data";
@@ -866,10 +874,10 @@ func FetchCachedServiceURL(cmdFlags *pflag.FlagSet, cachefile, thisurl string, c
 		if cache != nil && cacheFilesAge > 0 {
 			if e, ok := cache.Get(thisurl); ok {
 				logger.Warnf("FetchCachedServiceURL: fresh fetch failed for %s; serving stale cache (data may be out of date)", thisurl)
-				return string(e.Body)
+				return string(e.Body), nil
 			}
 		}
-		return ""
+		return "", fmt.Errorf("fetch %s: %w", thisurl, err)
 	}
 
 	// Write-through to cache for next call. Non-fatal on error.
@@ -878,7 +886,7 @@ func FetchCachedServiceURL(cmdFlags *pflag.FlagSet, cachefile, thisurl string, c
 			logger.Debugf("FetchCachedServiceURL: cache put failed for %s: %v", thisurl, werr)
 		}
 	}
-	return string(body)
+	return string(body), nil
 }
 
 // IntegratedUptimeURL builds the URL for the TPD-integrated uptime

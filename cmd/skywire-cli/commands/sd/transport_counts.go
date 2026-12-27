@@ -46,14 +46,14 @@ func (c *transportCounts) field(t tptypes.Type) *int {
 	return nil
 }
 
-// add counts one transport of type t, reporting whether t was recognized.
-func (c *transportCounts) add(t tptypes.Type) bool {
-	c.Total++
+// add counts n transports of type t, reporting whether t was recognized.
+func (c *transportCounts) add(t tptypes.Type, n int) bool {
+	c.Total += n
 	if f := c.field(t); f != nil {
-		*f++
+		*f += n
 		return true
 	}
-	c.Other++
+	c.Other += n
 	return false
 }
 

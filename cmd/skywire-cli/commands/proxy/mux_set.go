@@ -48,6 +48,7 @@ import (
 type legReconcile struct {
 	added, removed []string
 	existing       int
+	failed         int
 }
 
 // reconcileLegs makes app's mux legs be AT LEAST (prune=false) or EXACTLY
@@ -66,6 +67,9 @@ type muxLegAPI interface {
 // errors are logged to stderr and skipped rather than aborting the batch.
 func reconcileLegs(rpcClient muxLegAPI, app string, rgPort uint16, targets []routePair, prune bool) (legReconcile, error) {
 	var res legReconcile
+	if prune && len(targets) == 0 {
+		return res, fmt.Errorf("the leg set is empty; --prune would remove the legs in use")
+	}
 	want := make(map[uuid.UUID]routePair, len(targets))
 	for _, t := range targets {
 		if len(t.Forward) == 0 || len(t.Reverse) == 0 {
@@ -91,19 +95,24 @@ func reconcileLegs(rpcClient muxLegAPI, app string, rgPort uint16, targets []rou
 		}
 		if err := rpcClient.AddMuxRoute(app, t.Forward, t.Reverse, rgPort); err != nil {
 			cmdutil.Eprintf("  add leg (first tp=%s): %v\n", tp, err)
+			res.failed++
 			continue
 		}
 		res.added = append(res.added, fmt.Sprint(tp))
 	}
 
-	// Prune current legs absent from the target set.
-	if prune {
+	// Prune current legs absent from the target set. After a failed add they
+	// may be all that carries the session.
+	if prune && res.failed > 0 {
+		cmdutil.Eprintf("  not pruning, as %d leg(s) could not be added\n", res.failed)
+	} else if prune {
 		for tp := range current {
 			if _, ok := want[tp]; ok {
 				continue
 			}
 			if err := rpcClient.RemoveMuxRoute(app, tp, rgPort); err != nil {
 				cmdutil.Eprintf("  remove leg (tp=%s): %v\n", tp, err)
+				res.failed++
 				continue
 			}
 			res.removed = append(res.removed, fmt.Sprint(tp))
@@ -231,6 +240,9 @@ Example:
 			Added: res.added, Removed: res.removed,
 			Existing: res.existing, Note: pruneNote(muxSetPrune),
 		}))
+		if res.failed > 0 {
+			internal.PrintFatalError(cmd.Flags(), fmt.Errorf("%d leg change(s) failed", res.failed))
+		}
 	},
 }
 

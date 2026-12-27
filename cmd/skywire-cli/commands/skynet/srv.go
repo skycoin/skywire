@@ -4,6 +4,7 @@ package skynet
 import (
 	"bytes"
 	"fmt"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 
@@ -88,8 +89,8 @@ var srvStartCmd = &cobra.Command{
 			if portStr == "" {
 				continue
 			}
-			var port int
-			if _, err := fmt.Sscanf(portStr, "%d", &port); err != nil {
+			port, err := strconv.Atoi(portStr)
+			if err != nil {
 				internal.PrintFatalError(cmd.Flags(), fmt.Errorf("invalid port: %s", portStr))
 			}
 			if port <= 0 || port > 65535 {
@@ -205,7 +206,7 @@ Examples:
 				internal.PrintFatalError(cmd.Flags(), fmt.Errorf("failed to get apps: %w", err))
 			}
 
-			stopped := 0
+			stopped, failed := 0, 0
 			for _, state := range states {
 				// Match by Binary so custom-named srv instances are
 				// included AND skynet-client apps (which also start
@@ -215,7 +216,8 @@ Examples:
 				// skynet-client apps under default naming.
 				if state.Binary == skynetBinaryName && state.Status == appserver.AppStatusRunning {
 					if err := rpcClient.StopApp(state.Name); err != nil {
-						cmdutil.Eprintf("Warning: failed to stop %s: %v\n", state.Name, err)
+						failed++
+						cmdutil.Eprintf("Error: failed to stop %s: %v\n", state.Name, err)
 					} else {
 						stopped++
 						cmdutil.Printf("Stopped %s\n", state.Name)
@@ -223,6 +225,9 @@ Examples:
 				}
 			}
 
+			if failed > 0 {
+				internal.PrintFatalError(cmd.Flags(), fmt.Errorf("failed to stop %d skynet server(s)", failed))
+			}
 			if stopped == 0 {
 				internal.PrintOutput(cmd.Flags(), "OK", "No running skynet servers found\n")
 			} else {

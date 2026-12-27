@@ -128,7 +128,8 @@ The bare command lists the dmsg clients registered in discovery (add
 		// Build full URL
 		dmsgFullURL := mdURL + "/dmsg-discovery/entries"
 
-		dmsgclientkeys := clirpc.FetchCachedServiceURL(cmd.Flags(), cacheFile(cacheDirDMSGD, dmsgFullURL), dmsgFullURL, cacheFilesAge)
+		dmsgclientkeys, err := clirpc.FetchCachedService(cmd.Flags(), cacheFile(cacheDirDMSGD, dmsgFullURL), dmsgFullURL, cacheFilesAge)
+		internal.Catch(cmd.Flags(), err)
 		if stats {
 			stats, _ := script.Echo(dmsgclientkeys).JQ(".[]").CountLines() //nolint:errcheck
 			internal.PrintOutput(cmd.Flags(), fmt.Sprintf("%d dmsg clients\n", stats), fmt.Sprintf("%d dmsg clients\n", stats))

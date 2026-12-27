@@ -36,6 +36,7 @@ import (
 	clirpc "github.com/skycoin/skywire/cmd/skywire-cli/commands/rpc"
 	"github.com/skycoin/skywire/pkg/cliout"
 	"github.com/skycoin/skywire/pkg/cliout/cliproxy"
+	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
 var (
@@ -107,7 +108,7 @@ Example:
 		// loop's client room to cover GrowMuxRoute's server-side budget;
 		// the fast prune/info calls return immediately regardless. Only
 		// override the untouched default so an explicit --timeout wins.
-		if clirpc.Timeout == 30 {
+		if !cmd.Flags().Changed("timeout") {
 			clirpc.Timeout = 120
 		}
 
@@ -115,10 +116,22 @@ Example:
 		if err != nil {
 			internal.PrintFatalError(cmd.Flags(), fmt.Errorf("unable to create RPC client: %w", err))
 		}
-		defer rpcClient.Close() //nolint:errcheck,gosec
+		link := clirpc.NewReconnector(cmd.Flags(), rpcClient)
+		defer link.Close() //nolint:errcheck
+
+		// The JSON output is one document for each pass.
+		progress := cmdutil.Stdout()
+		if cliout.MachineMode(cmd) {
+			progress = cmdutil.Stderr()
+		}
+		say := func(format string, args ...any) { fmt.Fprintf(progress, format, args...) } //nolint:errcheck,gosec
 
 		tick := func() error {
-			infos, err := rpcClient.RouteGroupMuxInfo(muxAutoApp)
+			var infos []visorapi.MuxRouteGroupInfo
+			err := link.Call(func(c visorapi.API) (err error) {
+				infos, err = c.RouteGroupMuxInfo(muxAutoApp)
+				return err
+			})
 			if err != nil {
 				return fmt.Errorf("RouteGroupMuxInfo: %w", err)
 			}
@@ -137,15 +150,16 @@ Example:
 			pruned := 0
 			for _, d := range drops {
 				if muxAutoDry {
-					cmdutil.Printf("  would prune leg %s (%.0fms)\n", shortTpID(d.tpID.String()), d.lat)
+					say("  would prune leg %s (%.0fms)\n", shortTpID(d.tpID.String()), d.lat)
 					continue
 				}
-				if err := rpcClient.RemoveMuxRoute(muxAutoApp, d.tpID, muxAutoSrcPort); err != nil {
+				err := link.Call(func(c visorapi.API) error { return c.RemoveMuxRoute(muxAutoApp, d.tpID, muxAutoSrcPort) })
+				if err != nil {
 					cmdutil.Eprintf("  prune leg %s: %v\n", shortTpID(d.tpID.String()), err)
 					continue
 				}
 				pruned++
-				cmdutil.Printf("  - pruned leg %s (%.0fms)\n", shortTpID(d.tpID.String()), d.lat)
+				say("  - pruned leg %s (%.0fms)\n", shortTpID(d.tpID.String()), d.lat)
 			}
 			// GROW: after pruning, restore redundancy. When live legs are
 			// below the preset target, add disjoint legs. Planning runs
@@ -156,14 +170,18 @@ Example:
 			grown := 0
 			switch {
 			case muxAutoDry && live < p.keep:
-				cmdutil.Printf("  would grow %d leg(s) toward keep=%d\n", p.keep-live, p.keep)
+				say("  would grow %d leg(s) toward keep=%d\n", p.keep-live, p.keep)
 			case !muxAutoDry && live < p.keep:
-				added, gerr := rpcClient.GrowMuxRoute(muxAutoApp, p.keep, muxAutoMinHops, muxAutoSrcPort)
+				added := 0
+				gerr := link.Call(func(c visorapi.API) (err error) {
+					added, err = c.GrowMuxRoute(muxAutoApp, p.keep, muxAutoMinHops, muxAutoSrcPort)
+					return err
+				})
 				if gerr != nil {
 					cmdutil.Eprintf("  grow: %v\n", gerr)
 				} else if added > 0 {
 					grown = added
-					cmdutil.Printf("  + grew %d leg(s) toward keep=%d\n", added, p.keep)
+					say("  + grew %d leg(s) toward keep=%d\n", added, p.keep)
 				}
 			}
 

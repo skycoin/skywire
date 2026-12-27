@@ -3,12 +3,12 @@ package clivpn
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"text/tabwriter"
 	"time"
 
@@ -73,18 +73,6 @@ var startCmd = &cobra.Command{
 			internal.PrintFatalError(cmd.Flags(), fmt.Errorf("unable to create RPC client: %w", err))
 		}
 
-		// Use the clirpc helper that `proxy start` and `visor app start` use, so they cannot
-		// drift. vpn offers only existing-tp and local-route.
-		routeOpts := clirpc.RoutingSessionOpts{}
-		if existingTpOnly {
-			routeOpts.ExistingTP = &existingTpOnly
-		}
-		if forceLocalRoutes {
-			routeOpts.LocalRoute = &forceLocalRoutes
-		}
-		if err := clirpc.ApplyRoutingSession(rpcClient, routeOpts); err != nil {
-			internal.PrintFatalError(cmd.Flags(), err)
-		}
 		if cmd.Flags().Changed("host") {
 			if err := setVPNHostArg(rpcClient, hostTunnel); err != nil {
 				internal.PrintFatalError(cmd.Flags(), err)
@@ -98,23 +86,30 @@ var startCmd = &cobra.Command{
 			launcherMode = "external"
 		}
 
-		var tCtxCancelFunc context.CancelFunc
-		tCtx := context.Background()
-		if startingTimeout != 0 {
-			tCtx, tCtxCancelFunc = context.WithTimeout(context.Background(), time.Duration(startingTimeout)*time.Second)
-		}
+		tCtx, tCtxCancel, started := clirpc.StartingContext(startingTimeout)
 		ctx, cancel := cmdutil.SignalContext(tCtx, logging.Discard())
+
+		// The route limits are for this dial, but the visor has only one setting for all.
+		restoreRoutes, err := limitRoutes(clirpc.NewReconnector(cmd.Flags(), rpcClient), existingTpOnly, forceLocalRoutes)
+		fail := func(err error) {
+			if err != nil {
+				restoreRoutes()
+				internal.PrintFatalError(cmd.Flags(), err)
+			}
+		}
+		fail(err)
+		killed := make(chan struct{})
 		go func() {
 			<-ctx.Done()
 			cancel()
-			if tCtxCancelFunc != nil {
-				tCtxCancelFunc()
-			}
+			tCtxCancel()
 			if startVerbose {
 				return // let the main goroutine exit gracefully
 			}
+			restoreRoutes()
 			rpcClient.KillApp("vpn-client") //nolint:errcheck,gosec
 			cmdutil.Print("\nStopped!")
+			close(killed)
 			cmdutil.Exit(1)
 		}()
 
@@ -125,21 +120,21 @@ var startCmd = &cobra.Command{
 				AppName: stateName,
 				Level:   startVerboseLevel,
 			})
-			if err != nil {
-				internal.PrintFatalError(cmd.Flags(), err)
-			}
+			fail(err)
 			verboseStream = vs
 			if err := vs.WaitSubscribed(ctx, 2*time.Second); err != nil && ctx.Err() != nil {
-				return
+				vs.Close()
+				restoreRoutes()
+				cmdutil.Exit(1)
 			}
 		}
 
 		// Install the routing policy before the app starts, so its first dial uses it.
 		// "" or "none" clears an earlier override.
 		if cmd.Flags().Changed("routing-policy") {
-			internal.Catch(cmd.Flags(), rpcClient.SetAppRoutingPolicy(stateName, startRoutingPolicy))
+			fail(rpcClient.SetAppRoutingPolicy(stateName, startRoutingPolicy))
 		}
-		internal.Catch(cmd.Flags(), rpcClient.StartVPNClientWithMode(pubkey, launcherMode))
+		fail(rpcClient.StartVPNClientWithMode(pubkey, launcherMode))
 		if !startVerbose {
 			internal.PrintOutput(cmd.Flags(), nil, "Starting.")
 		}
@@ -147,12 +142,17 @@ var startCmd = &cobra.Command{
 		startProcess := true
 		appReachedRunning := false
 		for startProcess {
-			time.Sleep(time.Second * 1)
+			select {
+			case <-time.After(time.Second * 1):
+			case <-ctx.Done():
+				startProcess = false
+				continue
+			}
 			if !startVerbose {
 				internal.PrintOutput(cmd.Flags(), nil, ".")
 			}
 			states, err := rpcClient.Apps()
-			internal.Catch(cmd.Flags(), err)
+			fail(err)
 
 			type output struct {
 				CurrentIP string `json:"current_ip,omitempty"`
@@ -161,9 +161,10 @@ var startCmd = &cobra.Command{
 
 			for _, state := range states {
 				if state.Name == stateName {
-					if state.Status == appserver.AppStatusRunning {
+					if vpnDialed(state) {
 						startProcess = false
 						appReachedRunning = true
+						started()
 						if !startVerbose {
 							internal.PrintOutput(cmd.Flags(), nil, fmt.Sprintln("\nRunning!"))
 						}
@@ -188,24 +189,83 @@ var startCmd = &cobra.Command{
 						}
 						internal.PrintOutput(cmd.Flags(), out, fmt.Sprintln(leader+"Error! > "+state.DetailedStatus))
 					}
+					if state.Status == appserver.AppStatusStopped {
+						startProcess = false
+						reason := clirpc.AppEndReason(state)
+						internal.PrintOutput(cmd.Flags(), output{AppError: reason}, fmt.Sprintln("Stopped! "+reason))
+					}
 				}
 			}
 		}
 
+		// The goroutine above stops the app, and the command must not end first.
+		if !startVerbose && ctx.Err() != nil {
+			<-killed
+			cmdutil.Exit(1)
+		}
+
 		// --verbose: stay in the foreground, streaming logs until the
-		// user hits ctrl+c. Then stop the app cleanly and exit.
-		if startVerbose && appReachedRunning {
-			cmdutil.Eprintln("--- vpn running; streaming logs (ctrl+c to stop) ---")
-			<-ctx.Done()
-			cmdutil.Eprintln("stopping app...")
-			if err := rpcClient.StopApp(stateName); err != nil {
-				cmdutil.Eprintf("stop app: %v\n", err)
+		// user hits ctrl+c or the app ends.
+		if startVerbose {
+			if appReachedRunning {
+				cmdutil.Eprintln("--- vpn running; streaming logs (ctrl+c to stop) ---")
+				if ended := clirpc.AppEnded(ctx, rpcClient, stateName, 2*time.Second); ended != nil {
+					cmdutil.Eprintln(ended)
+				}
+			}
+			if ctx.Err() != nil {
+				cmdutil.Eprintln("stopping app...")
+				if err := rpcClient.StopApp(stateName); err != nil {
+					cmdutil.Eprintf("stop app: %v\n", err)
+				}
 			}
 			if verboseStream != nil {
 				verboseStream.Close()
 			}
 		}
+		restoreRoutes()
+		if !appReachedRunning {
+			cmdutil.Exit(1)
+		}
 	},
+}
+
+// vpnDialed reports whether the client is past its first dial. The status
+// Running alone comes before it.
+func vpnDialed(state *appserver.AppState) bool {
+	return state.Status == appserver.AppStatusRunning &&
+		state.DetailedStatus != appserver.AppDetailedStatusStarting &&
+		state.DetailedStatus != appserver.AppDetailedStatusVPNConnecting
+}
+
+// limitRoutes sets the visor's route limits that were asked for. restore puts
+// the old values back, once, and is valid also with an error.
+func limitRoutes(link *clirpc.Reconnector, existingOnly, localRoutes bool) (restore func(), err error) {
+	if !existingOnly && !localRoutes {
+		return func() {}, nil
+	}
+	var before visorapi.RouterSettings
+	if err := link.Call(func(c visorapi.API) (err error) {
+		before, err = c.GetRouterSettings()
+		return err
+	}); err != nil {
+		return func() {}, fmt.Errorf("failed to read the route settings: %w", err)
+	}
+	routeOpts := clirpc.RoutingSessionOpts{}
+	old := clirpc.RoutingSessionOpts{}
+	if existingOnly {
+		routeOpts.ExistingTP, old.ExistingTP = &existingOnly, &before.ExistingTPOnly
+	}
+	if localRoutes {
+		routeOpts.LocalRoute, old.LocalRoute = &localRoutes, &before.ForceLocalRoutes
+	}
+	restore = sync.OnceFunc(func() {
+		err := link.Call(func(c visorapi.API) error { return clirpc.ApplyRoutingSession(c, old) })
+		if err != nil {
+			cmdutil.Eprintf("Warning: could not restore the route settings: %v\n", err)
+		}
+	})
+	return restore, link.Call(func(c visorapi.API) error { return clirpc.ApplyRoutingSession(c, routeOpts) })
 }
 
 var stopCmd = &cobra.Command{
@@ -297,7 +357,15 @@ var listCmd = &cobra.Command{
 		utFullURL := clirpc.IntegratedUptimeURLDays(utURL, 1)
 
 		// --- Fetch SD ---
-		sds := clirpc.FetchCachedServiceURL(cmd.Flags(), cacheFile(cacheDirSD, sdFullURL), sdFullURL, cacheFilesAge)
+		sds, err := clirpc.FetchCachedService(cmd.Flags(), cacheFile(cacheDirSD, sdFullURL), sdFullURL, cacheFilesAge)
+		internal.Catch(cmd.Flags(), err)
+		fetchUptimes := func() string {
+			uts, err := clirpc.FetchCachedService(cmd.Flags(), cacheFile(cacheDirUT, utFullURL), utFullURL, cacheFilesAge)
+			if err != nil {
+				internal.PrintFatalError(cmd.Flags(), fmt.Errorf("uptime tracker: %w (--noton lists without the online status)", err))
+			}
+			return uts
+		}
 		if rawData {
 			script.Echo(string(pretty.Color(pretty.Pretty([]byte(sds)), nil))).Stdout() //nolint:errcheck,gosec
 			return
@@ -305,10 +373,21 @@ var listCmd = &cobra.Command{
 
 		// --- If JSON output requested ---
 		if jsonOutput {
-			var list []services.Service
-			json.Unmarshal([]byte(sds), &list) //nolint:errcheck,gosec
-			var b bytes.Buffer
-			internal.PrintOutput(cmd.Flags(), list, b.String())
+			filter := internal.ServiceFilter{PK: pk, Country: country, Version: version, MinVersion: minVersion, MaxVersion: maxVersion}
+			list, err := filter.Matching(sds)
+			internal.Catch(cmd.Flags(), err)
+			// The plain list has always held the offline servers too.
+			if showOffline || (stats && !noFilterOnline) {
+				list, err = internal.ServicesByStatus(list, fetchUptimes(), !showOffline)
+				internal.Catch(cmd.Flags(), err)
+			}
+			if stats {
+				internal.PrintOutput(cmd.Flags(), struct {
+					Count int `json:"count"`
+				}{len(list)}, "")
+				return
+			}
+			internal.PrintOutput(cmd.Flags(), list, "")
 			return
 		}
 
@@ -369,10 +448,7 @@ var listCmd = &cobra.Command{
 
 		// --- Show only offline servers ---
 		if showOffline {
-			uts := clirpc.FetchCachedServiceURL(cmd.Flags(), cacheFile(cacheDirUT, utFullURL), utFullURL, cacheFilesAge)
-			if uts == "" {
-				uts = "[]"
-			}
+			uts := fetchUptimes()
 
 			// Parse SD and UT data
 			var sdEntries []services.Service
@@ -516,10 +592,7 @@ var listCmd = &cobra.Command{
 		}
 
 		// --- Filtering by online status ---
-		uts := clirpc.FetchCachedServiceURL(cmd.Flags(), cacheFile(cacheDirUT, utFullURL), utFullURL, cacheFilesAge)
-		if uts == "" {
-			uts = "[]"
-		}
+		uts := fetchUptimes()
 
 		// Use Go-based filtering when minVersion or maxVersion is specified (jq can't do semver comparison)
 		if minVersion != "" || maxVersion != "" {

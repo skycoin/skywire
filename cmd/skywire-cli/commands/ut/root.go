@@ -14,21 +14,42 @@ import (
 
 	"github.com/bitfield/script"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
 	"github.com/skycoin/skywire/cmd/skywire-cli/cliuptime"
 	internal "github.com/skycoin/skywire/cmd/skywire-cli/cliutil"
 	clirpc "github.com/skycoin/skywire/cmd/skywire-cli/commands/rpc"
 	"github.com/skycoin/skywire/deployment"
-	"github.com/skycoin/skywire/pkg/transport"
 )
 
-// cacheDirPath returns a cache directory path based on the service URL host
-func cacheDirPath(serviceURL string) string {
+// cacheDirHost names the cache directory of a service URL.
+func cacheDirHost(serviceURL string) string {
 	u, err := url.Parse(serviceURL)
 	if err != nil || u.Host == "" {
 		return ""
 	}
-	return filepath.Join(os.TempDir(), u.Host)
+	// "host:port" is no file name on Windows.
+	return strings.ReplaceAll(u.Host, ":", "_")
+}
+
+// cacheDirPath returns the user's cache directory for a service URL. The shared
+// temporary directory is not used, as another user could put a link there.
+func cacheDirPath(serviceURL string) string {
+	host := cacheDirHost(serviceURL)
+	base, err := os.UserCacheDir()
+	if err != nil || host == "" {
+		return ""
+	}
+	return filepath.Join(base, "skywire-cli", host)
+}
+
+// cacheDirChosen is the directory given with the flag, or the one of the
+// server that is asked.
+func cacheDirChosen(flags *pflag.FlagSet, flag, dir, serviceURL string) string {
+	if flags.Changed(flag) {
+		return dir
+	}
+	return cacheDirPath(serviceURL)
 }
 
 // cacheFile returns the full cache file path for a given URL.
@@ -57,7 +78,7 @@ func cacheFile(cacheDir, fullURL string) string {
 	if typeVal := u.Query().Get("type"); typeVal != "" {
 		name = typeVal
 	} else {
-		// Use the last path segment (e.g., /all-transports -> all-transports.json)
+		// Use the last path segment (e.g., /uptimes -> uptimes.json)
 		path := strings.TrimSuffix(u.Path, "/")
 		if idx := strings.LastIndex(path, "/"); idx >= 0 {
 			name = path[idx+1:]
@@ -84,7 +105,52 @@ func writeCacheJSON(path, body string) {
 	if path == "" || body == "" {
 		return
 	}
-	_ = os.WriteFile(path, []byte(body), 0o600) //nolint:errcheck,gosec
+	// The rename keeps a script from reading half a file.
+	f, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*.tmp")
+	if err != nil {
+		return
+	}
+	_, err = f.WriteString(body)
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err == nil {
+		err = os.Rename(f.Name(), path)
+	}
+	if err != nil {
+		_ = os.Remove(f.Name()) //nolint:errcheck
+	}
+}
+
+// keysWithin drops the uptime rows of visors with more than most transports.
+func keysWithin(uts string, tpCount map[string]int, most int) (string, error) {
+	var rows []json.RawMessage
+	if err := json.Unmarshal([]byte(uts), &rows); err != nil {
+		return "", fmt.Errorf("failed to parse UT data: %w", err)
+	}
+	kept := make([]json.RawMessage, 0, len(rows))
+	for _, row := range rows {
+		var visor struct {
+			PK string `json:"pk"`
+		}
+		if err := json.Unmarshal(row, &visor); err != nil {
+			return "", fmt.Errorf("failed to parse UT data: %w", err)
+		}
+		if tpCount[visor.PK] <= most {
+			kept = append(kept, row)
+		}
+	}
+	out, err := json.Marshal(kept)
+	return string(out), err
+}
+
+// dayReachedJQ is the test for a day that reaches minimum percent. Zero still leaves
+// out the days without any uptime.
+func dayReachedJQ(minimum int) string {
+	if minimum <= 0 {
+		return fmt.Sprintf("(.value | tonumber > %d)", minimum)
+	}
+	return fmt.Sprintf("(.value | tonumber >= %d)", minimum)
 }
 
 // getDeployment returns the production deployment config
@@ -124,6 +190,10 @@ func init() {
 	utCmd.Flags().IntVarP(&minUT, "min", "n", 75, "list visors meeting minimum uptime percentage\n\r")
 	utCmd.Flags().StringVar(&cacheDirUT, "cdu", cacheDirPath(dep.TransportDiscovery), "UT cache dir (\"\" to disable)\n\r")
 	utCmd.Flags().StringVar(&cacheDirTPD, "cdt", cacheDirPath(dep.TransportDiscovery), "TPD cache dir (\"\" to disable)\n\r")
+	for _, flag := range []string{"cdu", "cdt"} {
+		// The help must not show the home directory of whoever built the docs.
+		utCmd.Flags().Lookup(flag).DefValue = filepath.ToSlash(filepath.Join("<user cache dir>", "skywire-cli", cacheDirHost(dep.TransportDiscovery)))
+	}
 	utCmd.Flags().IntVarP(&cacheFilesAge, "cfa", "m", 5, "update cache files if older than n minutes\n\r")
 	utCmd.Flags().StringVarP(&utURL, "url", "u", dep.TransportDiscovery, "specify alternative (TPD-integrated) uptime tracker url\n\r")
 	// --uturl is a hidden alias for --url, matching the flag name `skywire cli
@@ -173,7 +243,7 @@ Set the cache dir to "" to avoid using cache files.`, getDeployment().TransportD
 			utDays = 1
 		}
 		utFullURL := clirpc.IntegratedUptimeURLDays(utURL, utDays)
-		tpdFullURL := tpdURL + "/all-transports"
+		tpdFullURL := clirpc.TransportCountsURL(tpdURL)
 
 		// Resolve cache file paths up-front so we can mirror response bodies
 		// to them after fetch. FetchCachedServiceURL only treats the path as
@@ -184,8 +254,9 @@ Set the cache dir to "" to avoid using cache files.`, getDeployment().TransportD
 		// view from hist/uptimes.json — without the file, ${date}_ut.json
 		// comes out empty and ParseHistoricUptimeData freezes the
 		// version-history chart on the last good day).
-		utCacheFile := cacheFile(cacheDirUT, utFullURL)
-		uts := clirpc.FetchCachedServiceURL(cmd.Flags(), utCacheFile, utFullURL, cacheFilesAge)
+		utCacheFile := cacheFile(cacheDirChosen(cmd.Flags(), "cdu", cacheDirUT, utURL), utFullURL)
+		uts, err := clirpc.FetchCachedService(cmd.Flags(), utCacheFile, utFullURL, cacheFilesAge)
+		internal.Catch(cmd.Flags(), err)
 		// Only mirror the full days=30 payload to disk. The disk-cache name is
 		// keyed on the URL path alone (/uptimes -> uptimes.json), so a days=1
 		// online fetch would otherwise overwrite the daily table that reward.sh
@@ -194,44 +265,26 @@ Set the cache dir to "" to avoid using cache files.`, getDeployment().TransportD
 			writeCacheJSON(utCacheFile, uts)
 		}
 
-		// Build transport count map if --max-tp is specified
-		var tpCount map[string]int
+		// Drop the visors above --max-tp before any output is chosen.
 		if maxTP >= 0 {
-			tpdCacheFile := cacheFile(cacheDirTPD, tpdFullURL)
-			tpd := clirpc.FetchCachedServiceURL(cmd.Flags(), tpdCacheFile, tpdFullURL, cacheFilesAge)
+			tpdCacheFile := cacheFile(cacheDirChosen(cmd.Flags(), "cdt", cacheDirTPD, tpdURL), tpdFullURL)
+			tpd, err := clirpc.FetchCachedService(cmd.Flags(), tpdCacheFile, tpdFullURL, cacheFilesAge)
+			internal.Catch(cmd.Flags(), err)
 			writeCacheJSON(tpdCacheFile, tpd)
-			var entries []*transport.Entry
-			if err := json.Unmarshal([]byte(tpd), &entries); err != nil {
-				internal.PrintFatalError(cmd.Flags(), fmt.Errorf("failed to parse TPD data: %w", err))
+			countsByPK, err := clirpc.TransportCountsByPK(tpd)
+			internal.Catch(cmd.Flags(), err)
+			tpCount := make(map[string]int)
+			for pk, byType := range countsByPK {
+				tpCount[pk] = byType["total"]
 			}
-			tpCount = make(map[string]int)
-			for _, entry := range entries {
-				if entry.Edges[0] == entry.Edges[1] {
-					continue
-				}
-				tpCount[entry.Edges[0].String()]++
-				tpCount[entry.Edges[1].String()]++
-			}
+			uts, err = keysWithin(uts, tpCount, maxTP)
+			internal.Catch(cmd.Flags(), err)
 		}
 
 		// Build the base selector based on online flag
 		baseSelector := ".[]"
 		if online {
 			baseSelector = ".[] | select(.on)"
-		}
-
-		// Helper to filter keys by transport count
-		filterByTP := func(keys []string) []string {
-			if maxTP < 0 {
-				return keys
-			}
-			var filtered []string
-			for _, k := range keys {
-				if tpCount[k] <= maxTP {
-					filtered = append(filtered, k)
-				}
-			}
-			return filtered
 		}
 
 		// Helper to parse version string like "v1.3.34", "v1.3.34 dirty",
@@ -311,8 +364,6 @@ Set the cache dir to "" to avoid using cache files.`, getDeployment().TransportD
 				}
 				keys = append(keys, e.PK)
 			}
-			keys = filterByTP(keys)
-
 			if stats {
 				label := "visors"
 				if online {
@@ -331,7 +382,6 @@ Set the cache dir to "" to avoid using cache files.`, getDeployment().TransportD
 		if versionFilter != "" {
 			versionSelector := baseSelector + " | select(.version == \"" + versionFilter + "\")"
 			keys, _ := script.Echo(uts).JQ(versionSelector+" | .pk").Match(pk).Replace("\"", "").Slice() //nolint:errcheck
-			keys = filterByTP(keys)
 			if stats {
 				label := "visors"
 				if online {
@@ -364,7 +414,7 @@ Set the cache dir to "" to avoid using cache files.`, getDeployment().TransportD
 
 		if online {
 			utKeysOnline, _ := script.Echo(uts).JQ(".[] | select(.on) | .pk").Match(pk).Replace("\"", "").Slice() //nolint:errcheck
-			utKeysOnline = filterByTP(utKeysOnline)
+
 			if stats {
 				internal.PrintOutput(cmd.Flags(), fmt.Sprintf("%d visors online\n", len(utKeysOnline)), fmt.Sprintf("%d visors online\n", len(utKeysOnline)))
 				return
@@ -379,8 +429,11 @@ Set the cache dir to "" to avoid using cache files.`, getDeployment().TransportD
 			return
 		}
 		if stats {
-			keys, _ := script.Echo(uts).JQ(".[] | .pk").Replace("\"", "").Slice() //nolint:errcheck
-			keys = filterByTP(keys)
+			reached := ""
+			if cmd.Flags().Changed("min") {
+				reached = " | select(any((.daily // {}) | to_entries[]; " + dayReachedJQ(minUT) + "))"
+			}
+			keys, _ := script.Echo(uts).JQ(".[]"+reached+" | .pk").Match(pk).Replace("\"", "").Slice() //nolint:errcheck
 			internal.PrintOutput(cmd.Flags(), fmt.Sprintf("%d visors\n", len(keys)), fmt.Sprintf("%d visors\n", len(keys)))
 			return
 		}
@@ -416,6 +469,6 @@ Set the cache dir to "" to avoid using cache files.`, getDeployment().TransportD
 		if dateFilter != "" {
 			dailyFilter = " | select(.key == \"" + dateFilter + "\")"
 		}
-		internal.PrintPipe(cmd.Flags(), script.Echo(uts).JQ(".[] | \"\\(.pk) \\((.daily // {}) | to_entries[]"+dailyFilter+" | select(.value | tonumber > "+fmt.Sprintf("%d", minUT)+") | \"\\(.key) \\(.value)\")\"").Match(pk).Replace("\"", ""))
+		internal.PrintPipe(cmd.Flags(), script.Echo(uts).JQ(".[] | \"\\(.pk) \\((.daily // {}) | to_entries[]"+dailyFilter+" | select("+dayReachedJQ(minUT)+") | \"\\(.key) \\(.value)\")\"").Match(pk).Replace("\"", ""))
 	},
 }
