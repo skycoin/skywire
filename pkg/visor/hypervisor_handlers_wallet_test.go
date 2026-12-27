@@ -170,8 +170,7 @@ func TestWalletHandlerUI2(t *testing.T) {
 	}
 
 	app := &recordingApp{}
-	launcher.RegisterHTTPHandler(skyenv.SkycoinWebName, app)
-	defer launcher.ClearHTTPHandler(skyenv.SkycoinWebName, app)
+	defer launcher.RegisterHTTPHandler(skyenv.SkycoinWebName, app)()
 
 	for _, rest := range paths {
 		w := httptest.NewRecorder()

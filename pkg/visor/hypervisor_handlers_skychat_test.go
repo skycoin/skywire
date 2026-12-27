@@ -69,8 +69,7 @@ func TestSkychatProxyLocalVsRemote(t *testing.T) {
 	skychat.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte("local-chat")) //nolint:errcheck
 	})
-	launcher.RegisterHTTPHandler(skyenv.SkychatName, skychat)
-	defer launcher.ClearHTTPHandler(skyenv.SkychatName, skychat)
+	defer launcher.RegisterHTTPHandler(skyenv.SkychatName, skychat)()
 
 	var gotPath, gotCookie, gotType string
 	transport := skychatTestRemote(t, local, func(w http.ResponseWriter, r *http.Request) {
@@ -217,8 +216,7 @@ func TestSkychatHypervisorServe(t *testing.T) {
 		gotToken, gotPath = r.Header.Get("X-Skychat-Internal-Token"), r.URL.Path
 		_, _ = w.Write([]byte("chat")) //nolint:errcheck
 	})
-	launcher.RegisterHTTPHandler(skyenv.SkychatName, skychat)
-	defer launcher.ClearHTTPHandler(skyenv.SkychatName, skychat)
+	defer launcher.RegisterHTTPHandler(skyenv.SkychatName, skychat)()
 
 	v := &Visor{conf: &visorconfig.V1{Launcher: &visorconfig.Launcher{}}}
 	v.conf.Hypervisors = []cipher.PubKey{hvPK}

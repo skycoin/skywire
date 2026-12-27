@@ -173,9 +173,7 @@ func run(ctx context.Context, o options) error {
 	}
 	defer svc.Close()
 
-	h := svc.Handler("")
-	launcher.RegisterHTTPHandler(Name, h)
-	defer launcher.ClearHTTPHandler(Name, h)
+	defer launcher.RegisterHTTPHandler(Name, svc.Handler(""))()
 	if o.addr != "" {
 		srv, err := serveTCP(o, svc)
 		if err != nil {

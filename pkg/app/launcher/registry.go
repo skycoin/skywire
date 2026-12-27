@@ -102,19 +102,27 @@ func AppMetadata(name string) (AppInfo, bool) {
 // dial. A missing entry means the app runs in another process.
 var (
 	httpHandlersMu sync.RWMutex
-	httpHandlers   = make(map[string]http.Handler)
+	httpHandlers   = make(map[string]*httpHandlerEntry)
 )
 
+// httpHandlerEntry tells one registration from the next. Comparing the handlers would
+// panic on an http.HandlerFunc.
+type httpHandlerEntry struct{ handler http.Handler }
+
 // RegisterHTTPHandler publishes an internal app's HTTP handler, overwriting any previous
-// one. nil clears the entry.
-func RegisterHTTPHandler(name string, h http.Handler) {
+// one. remove takes back this registration only, so a late stop spares a restarted app.
+func RegisterHTTPHandler(name string, h http.Handler) (remove func()) {
+	entry := &httpHandlerEntry{handler: h}
 	httpHandlersMu.Lock()
 	defer httpHandlersMu.Unlock()
-	if h == nil {
-		delete(httpHandlers, name)
-		return
+	httpHandlers[name] = entry
+	return func() {
+		httpHandlersMu.Lock()
+		defer httpHandlersMu.Unlock()
+		if httpHandlers[name] == entry {
+			delete(httpHandlers, name)
+		}
 	}
-	httpHandlers[name] = h
 }
 
 // GetHTTPHandler returns the in-process HTTP handler an internal app published,
@@ -122,17 +130,10 @@ func RegisterHTTPHandler(name string, h http.Handler) {
 func GetHTTPHandler(name string) http.Handler {
 	httpHandlersMu.RLock()
 	defer httpHandlersMu.RUnlock()
-	return httpHandlers[name]
-}
-
-// ClearHTTPHandler removes name's entry only if it holds h. Use it on shutdown, or an old
-// instance can remove a restarted app's handler.
-func ClearHTTPHandler(name string, h http.Handler) {
-	httpHandlersMu.Lock()
-	defer httpHandlersMu.Unlock()
-	if httpHandlers[name] == h {
-		delete(httpHandlers, name)
+	if entry := httpHandlers[name]; entry != nil {
+		return entry.handler
 	}
+	return nil
 }
 
 var (
