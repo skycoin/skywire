@@ -202,6 +202,8 @@ class SkywireCoreService : Service() {
                         )
                         return@launch
                     }
+                    // The key may be new, and the screen that changed it may be gone.
+                    VisorApi.get(this@SkywireCoreService).forgetIdentity()
                     child = process
                     CoreServiceState.mutableState.value =
                         CoreState.Running(System.currentTimeMillis(), attempt)
