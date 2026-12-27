@@ -150,6 +150,22 @@ func (l *liveSet) snapshot(selfTransports, withQoS bool, now time.Time) (out []*
 	return out, true
 }
 
+// edgePairs returns the edges of the unexpired transports among ids, and the ids the
+// set does not hold.
+func (l *liveSet) edgePairs(ids []uuid.UUID, now time.Time) (pairs map[uuid.UUID][2]cipher.PubKey, missing []uuid.UUID) {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	pairs = make(map[uuid.UUID][2]cipher.PubKey, len(ids))
+	for _, id := range ids {
+		if t, ok := l.tps[id]; ok && !now.After(t.expires) {
+			pairs[id] = t.entry.Edges
+		} else {
+			missing = append(missing, id)
+		}
+	}
+	return pairs, missing
+}
+
 // byEdge returns fresh copies of the unexpired transports with pk on either
 // edge, like snapshot; ok is false when the set is off.
 func (l *liveSet) byEdge(pk cipher.PubKey, withQoS bool, now time.Time) (out []*transport.Entry, ok bool) {

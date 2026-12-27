@@ -304,13 +304,34 @@ func (a *Aggregator) SetTelemetryApplyEvery(d time.Duration) { a.pace.setWindow(
 // TelemetryApplyEvery returns the apply window in force.
 func (a *Aggregator) TelemetryApplyEvery() time.Duration { return a.pace.window() }
 
-// flushPaced applies held snapshots as their windows pass, until ctx ends.
+// drain takes every held snapshot, due or not.
+func (p *telemetryPacer) drain() []heldSnap {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	var out []heldSnap
+	for k, e := range p.m {
+		if e.pending != nil {
+			out = append(out, heldSnap{k, *e.pending})
+			e.pending = nil
+		}
+	}
+	return out
+}
+
+// telemetryDrainTimeout bounds writing the held snapshots at shutdown.
+const telemetryDrainTimeout = 10 * time.Second
+
+// flushPaced applies held snapshots as their windows pass, until ctx ends, and then the
+// rest.
 func (a *Aggregator) flushPaced(ctx context.Context) {
 	t := time.NewTicker(telemetryFlushEvery)
 	defer t.Stop()
 	for {
 		select {
 		case <-ctx.Done():
+			last, cancel := context.WithTimeout(context.WithoutCancel(ctx), telemetryDrainTimeout)
+			defer cancel()
+			a.applyDue(last, a.pace.drain())
 			return
 		case <-t.C:
 			a.applyDue(ctx, a.pace.due(time.Now()))

@@ -71,7 +71,7 @@ func (api *API) registerTransportV3(w http.ResponseWriter, r *http.Request) {
 	signed := make([]*transport.SignedEntry, 0, len(entries))
 	touchedEdges := make(map[cipher.PubKey]struct{})
 	for _, e := range entries {
-		if e == nil || e.EdgeIndex(authPK) < 0 {
+		if e == nil || e.EdgeIndex(authPK) < 0 || !e.IDValid() {
 			continue
 		}
 		signed = append(signed, &transport.SignedEntry{Entry: e, Version: version})
@@ -152,7 +152,7 @@ func (api *API) registerTransport(w http.ResponseWriter, r *http.Request) {
 
 	// As in v3, a visor registers only transports it is an edge of.
 	entries = slices.DeleteFunc(entries, func(e *transport.SignedEntry) bool {
-		return e == nil || e.Entry == nil || e.Entry.EdgeIndex(reporter) < 0
+		return e == nil || e.Entry == nil || e.Entry.EdgeIndex(reporter) < 0 || !e.Entry.IDValid()
 	})
 	if len(entries) == 0 {
 		httputil.WriteJSON(w, r, http.StatusCreated, []*transport.SignedEntry{})

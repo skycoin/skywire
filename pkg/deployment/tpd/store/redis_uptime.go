@@ -286,6 +286,10 @@ func (s *redisStore) IngestTransportTimeline(ctx context.Context, tpID uuid.UUID
 	if !validDateKey(date) {
 		return fmt.Errorf("transport timeline: invalid date %q", date)
 	}
+	day, err := time.Parse("2006-01-02", date)
+	if age := time.Since(day); err != nil || age < -24*time.Hour || age > tpUptimeTimelineTTL {
+		return fmt.Errorf("transport timeline: date %q is outside the days kept", date)
+	}
 	if s.timelineDayArchived(date, time.Now()) {
 		return nil // read from the archive; a write would only bring the key back
 	}
@@ -298,7 +302,7 @@ func (s *redisStore) IngestTransportTimeline(ctx context.Context, tpID uuid.UUID
 	pipe.BitOpOr(ctx, tlKey, tlKey, stagingKey)
 	s.expireTimeline(ctx, pipe, tlKey, date)
 	pipe.Del(ctx, stagingKey)
-	_, err := pipe.Exec(ctx)
+	_, err = pipe.Exec(ctx)
 	return err
 }
 

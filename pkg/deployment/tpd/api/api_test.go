@@ -48,11 +48,8 @@ func validHeaders(t *testing.T, payload []byte) http.Header {
 
 func newTestEntry() *transport.Entry {
 	pk1, _ := cipher.GenerateKeyPair()
-	return &transport.Entry{
-		ID:    uuid.New(),
-		Edges: transport.SortEdges(testPubKey, pk1),
-		Type:  "dmsg",
-	}
+	e := transport.MakeEntry(testPubKey, pk1, "dmsg", "")
+	return &e
 }
 
 func newTestStore(t *testing.T) store.TransportStore {
@@ -125,8 +122,11 @@ func TestRegisterTransportOnlyAsAnEdge(t *testing.T) {
 	own := &transport.SignedEntry{Entry: newTestEntry()}
 	others := &transport.SignedEntry{Entry: &transport.Entry{ID: uuid.New(), Edges: transport.SortEdges(pk1, pk2), Type: "stcpr"}}
 
+	stolen := &transport.SignedEntry{Entry: newTestEntry()}
+	stolen.Entry.ID = transport.MakeTransportID(pk1, pk2, "stcpr")
+
 	body := bytes.NewBuffer(nil)
-	require.NoError(t, json.NewEncoder(body).Encode([]*transport.SignedEntry{own, others}))
+	require.NoError(t, json.NewEncoder(body).Encode([]*transport.SignedEntry{own, others, stolen}))
 	r := httptest.NewRequest("POST", "/transports/", body)
 	r.Header = validHeaders(t, body.Bytes())
 	w := httptest.NewRecorder()
@@ -613,6 +613,9 @@ func TestRegisterDeregisterFromCXO(t *testing.T) {
 
 	require.Error(t, api.RegisterTransportFromCXO(ctx, nil, reporter, "v1")) // nil entry
 	require.Error(t, api.RegisterTransportFromCXO(ctx, entry, other, "v1"))  // reporter not an edge
+	stolen := *entry
+	stolen.ID = transport.MakeTransportID(entry.Edges[0], other, entry.Type)
+	require.Error(t, api.RegisterTransportFromCXO(ctx, &stolen, reporter, "v1")) // ID of another transport
 	require.NoError(t, api.RegisterTransportFromCXO(ctx, entry, reporter, "v1.0.0"))
 
 	require.NoError(t, api.DeregisterTransportFromCXO(ctx, uuid.New(), reporter)) // unknown id → no-op

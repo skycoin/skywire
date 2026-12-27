@@ -18,8 +18,8 @@ const maxScriptRows = 256
 // the row moved its transport's daily hash.
 //
 // KEYS: visorAll, visorDaily, netDaily, netSince, then prev and daily per row
-// ARGV: reporter, now, prevTTL, histTTL, visorAllTTL, date, dailyTTL, then
-// sent, recv and type per row
+// ARGV: reporter, now, prevTTL, histTTL, visorAllTTL, date, dailyTTL, then per row sent,
+// recv, type and arrival time in ms. A row older than the last one applied is left out.
 var bandwidthBatchScript = redis.NewScript(luaReporterLabel + `
 local function int(v) return string.format('%d', v) end
 local n = (#KEYS - 4) / 2
@@ -29,19 +29,20 @@ local vs, vr, grow = 0, 0, 0
 local tgrow = {}
 for i = 1, n do
   local kp, kd = KEYS[3 + 2 * i], KEYS[4 + 2 * i]
-  local cs, cr = tonumber(ARGV[5 + 3 * i]), tonumber(ARGV[6 + 3 * i])
-  local ty = ARGV[7 + 3 * i]
+  local cs, cr = tonumber(ARGV[4 + 4 * i]), tonumber(ARGV[5 + 4 * i])
+  local ty, at = ARGV[6 + 4 * i], tonumber(ARGV[7 + 4 * i])
   local ds, dr = 0, 0
-  local prev = redis.call('HMGET', kp, 'sent', 'recv')
+  local prev = redis.call('HMGET', kp, 'sent', 'recv', 'at')
+  moved[i] = 0
+  if not prev[3] or tonumber(prev[3]) <= at then
   if prev[1] and prev[2] then
     ds, dr = cs, cr
     local ps, pr = tonumber(prev[1]), tonumber(prev[2])
     if cs >= ps then ds = cs - ps end
     if cr >= pr then dr = cr - pr end
   end
-  redis.call('HSET', kp, 'sent', ARGV[5 + 3 * i], 'recv', ARGV[6 + 3 * i])
+  redis.call('HSET', kp, 'sent', ARGV[4 + 4 * i], 'recv', ARGV[5 + 4 * i], 'at', ARGV[7 + 4 * i])
   redis.call('EXPIRE', kp, ARGV[3])
-  moved[i] = 0
   local d = ds + dr
   if d > 0 then
     fold(kd, ARGV[1], lab)
@@ -60,6 +61,7 @@ for i = 1, n do
     redis.call('EXPIRE', kd, ARGV[7])
     vs, vr = vs + ds, vr + dr
     moved[i] = 1
+  end
   end
 end
 if grow > 0 then

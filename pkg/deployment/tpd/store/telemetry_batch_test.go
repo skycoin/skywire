@@ -147,6 +147,7 @@ func TestApplyTelemetryBatchMatchesSingleRows(t *testing.T) {
 	require.Equal(t, len(single), len(batched))
 	for k, want := range single {
 		got := batched[k]
+		delete(got, "at") // only batches are ordered by arrival
 		require.Len(t, got, len(want), k)
 		for f, v := range want {
 			if a, err := strconv.ParseFloat(v, 64); err == nil && strings.Contains(f, "lat_sum") {

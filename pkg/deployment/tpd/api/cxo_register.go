@@ -40,6 +40,9 @@ func (api *API) RegisterTransportFromCXO(ctx context.Context, entry *transport.E
 	if entry.EdgeIndex(reporter) < 0 {
 		return fmt.Errorf("reporter %s is not an edge of entry %s", reporter, entry.ID)
 	}
+	if !entry.IDValid() {
+		return fmt.Errorf("entry %s does not have the ID of its edges and type", entry.ID)
+	}
 
 	sEntry := &transport.SignedEntry{Entry: entry, Version: version}
 	if err := api.store.RegisterTransportsBatch(ctx, reporter, []*transport.SignedEntry{sEntry}); err != nil {

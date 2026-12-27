@@ -49,6 +49,9 @@ func (s *redisStore) TouchTransports(ctx context.Context, reporter cipher.PubKey
 	for i, id := range ids {
 		expires[i] = pipe.Expire(ctx, s.transportKey(id), s.ttl)
 	}
+	for _, id := range ids {
+		pipe.Expire(ctx, s.bandwidthEdgesKey(id.String()), s.bandwidthEdgesTTL())
+	}
 	pipe.Expire(ctx, s.edgeKey(reporter), s.ttl)
 	if _, err := pipe.Exec(ctx); err != nil {
 		return nil, err
@@ -68,6 +71,30 @@ func (s *redisStore) TouchTransports(ctx context.Context, reporter cipher.PubKey
 	}
 	s.live.touch(present, time.Now())
 	return missing, nil
+}
+
+// TransportEdges returns the edges of the transports among ids that are registered, or
+// were in the last days. The others are absent.
+func (s *redisStore) TransportEdges(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID][2]cipher.PubKey, error) {
+	pairs, missing := s.live.edgePairs(ids, time.Now())
+	if len(missing) == 0 {
+		return pairs, nil
+	}
+	keys := make([]string, len(missing))
+	for i, id := range missing {
+		keys[i] = s.bandwidthEdgesKey(id.String())
+	}
+	vals, err := s.client.MGet(ctx, keys...).Result()
+	if err != nil {
+		return pairs, err
+	}
+	for i, v := range vals {
+		pair, _ := v.(string)
+		if edges, _, ok := parseBandwidthEdgePair(pair); ok {
+			pairs[missing[i]] = edges
+		}
+	}
+	return pairs, nil
 }
 
 // DeregisterTransports implements BatchStore: one MGET for the entries (their
