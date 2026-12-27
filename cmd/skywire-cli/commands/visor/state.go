@@ -105,7 +105,7 @@ Examples:
 		}
 
 		if stateWatch > 0 {
-			session, err := clirpc.VisorSessionOpen(cmd.Flags())
+			session, err := clirpc.ReconnectorOpen(cmd.Flags())
 			if err != nil {
 				internal.PrintFatalError(cmd.Flags(), fmt.Errorf("unable to create RPC client: %w", err))
 			}

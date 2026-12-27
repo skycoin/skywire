@@ -553,7 +553,7 @@ func (v *Visor) GetRewardAddress() (string, error) {
 func (v *Visor) DeleteRewardAddress() error {
 	path := v.conf.LocalPath + "/" + skyenv.RewardFile
 	err := os.Remove(path)
-	if err != nil {
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("error deleting file. err=%v", err)
 	}
 	v.conf.RewardAddress = ""

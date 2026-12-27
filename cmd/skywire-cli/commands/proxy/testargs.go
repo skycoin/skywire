@@ -32,10 +32,10 @@ type proxyTestSession struct {
 	done chan struct{}
 }
 
-// newProxyTestSession takes over rpcClient and watches for ctrl+c, which is how
+// newProxyTestSession takes over link and watches for ctrl+c, which is how
 // a long test usually ends.
-func newProxyTestSession(cmd *cobra.Command, rpcClient visorapi.API) *proxyTestSession {
-	s := &proxyTestSession{cmd: cmd, rpc: clirpc.NewReconnector(cmd.Flags(), rpcClient), done: make(chan struct{})}
+func newProxyTestSession(cmd *cobra.Command, link *clirpc.Reconnector) *proxyTestSession {
+	s := &proxyTestSession{cmd: cmd, rpc: link, done: make(chan struct{})}
 	sigCtx, sigCancel := cmdutil.SignalContext(context.Background(), logging.Discard())
 	go func() {
 		defer sigCancel()

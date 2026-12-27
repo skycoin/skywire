@@ -3,10 +3,10 @@ package clirpc
 
 import (
 	"context"
-	"net/rpc"
 	"testing"
 	"time"
 
+	rpc "github.com/0magnet/gobrpc"
 	"github.com/stretchr/testify/require"
 
 	"github.com/skycoin/skywire/pkg/app/appserver"

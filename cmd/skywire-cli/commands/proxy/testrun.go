@@ -97,11 +97,11 @@ func proxyTestRun(cmd *cobra.Command) {
 	}
 	say := func(format string, args ...any) { fmt.Fprintf(progress, format, args...) } //nolint:errcheck,gosec
 
-	rpcClient, err := clirpc.Client(cmd.Flags())
+	link, err := clirpc.ReconnectorOpen(cmd.Flags())
 	if err != nil {
 		internal.PrintFatalError(cmd.Flags(), fmt.Errorf("unable to create RPC client: %w", err))
 	}
-	session := newProxyTestSession(cmd, rpcClient)
+	session := newProxyTestSession(cmd, link)
 	defer session.end()
 
 	// A test through a chosen visor needs routes over its present transports.
@@ -300,7 +300,7 @@ func proxyTestAll(session *proxyTestSession, candidates []proxyCandidate, apps [
 			result.Error = ""
 			if err != nil {
 				result.Error = err.Error()
-				if clirpc.ConnectionLost(err) || errors.Is(err, errTestEnded) {
+				if errors.Is(err, clirpc.ErrVisorGone) || errors.Is(err, errTestEnded) {
 					lost.Store(true)
 				}
 			}
@@ -383,7 +383,7 @@ func proxyTestStart(session *proxyTestSession, app proxyTestApp, server cipher.P
 			state, err = c.App(app.name)
 			return err
 		})
-		if clirpc.ConnectionLost(err) || errors.Is(err, errTestEnded) {
+		if errors.Is(err, clirpc.ErrVisorGone) || errors.Is(err, errTestEnded) {
 			return err
 		}
 		if err == nil {

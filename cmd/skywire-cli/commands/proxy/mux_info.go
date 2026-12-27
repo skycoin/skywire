@@ -58,11 +58,10 @@ Examples:
   skywire cli proxy mux info --json             # machine-readable`,
 	DisableFlagsInUseLine: true,
 	Run: func(cmd *cobra.Command, _ []string) {
-		rpcClient, err := clirpc.Client(cmd.Flags())
+		link, err := clirpc.ReconnectorOpen(cmd.Flags())
 		if err != nil {
 			internal.PrintFatalError(cmd.Flags(), fmt.Errorf("unable to create RPC client: %w", err))
 		}
-		link := clirpc.NewReconnector(cmd.Flags(), rpcClient)
 		defer link.Close() //nolint:errcheck
 		poll := func() (infos []visorapi.MuxRouteGroupInfo, err error) {
 			err = link.Call(func(c visorapi.API) (err error) {

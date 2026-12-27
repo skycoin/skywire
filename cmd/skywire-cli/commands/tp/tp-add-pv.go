@@ -119,7 +119,8 @@ var addPvCmd = &cobra.Command{
 		localPK := overview.PubKey.String()
 
 		// Fetch public visors from service discovery
-		sds := clirpc.FetchCachedServiceURL(cmd.Flags(), pvCacheFileSD, pvSDURL+"/api/services?type="+servicedisc.ServiceTypeVisor, pvCacheFilesAge)
+		sds, err := clirpc.FetchCachedService(cmd.Flags(), pvCacheFileSD, pvSDURL+"/api/services?type="+servicedisc.ServiceTypeVisor, pvCacheFilesAge)
+		internal.Catch(cmd.Flags(), err)
 
 		var pks []string
 		if pvNoFilterOnline {
@@ -146,7 +147,8 @@ var addPvCmd = &cobra.Command{
 		}
 
 		// Fetch per-key transport counts from TPD (lightweight, no full entries)
-		tpd := clirpc.FetchCachedServiceURL(cmd.Flags(), pvCacheFileTPD, pvTPDURL+"/all-transports/per-key-stats", pvCacheFilesAge)
+		tpd, err := clirpc.FetchCachedService(cmd.Flags(), pvCacheFileTPD, pvTPDURL+"/all-transports/per-key-stats", pvCacheFilesAge)
+		internal.Catch(cmd.Flags(), err)
 		var perKeyStats map[string]map[string]int
 		if err := json.Unmarshal([]byte(tpd), &perKeyStats); err != nil {
 			internal.PrintFatalError(cmd.Flags(), fmt.Errorf("failed to parse TPD per-key-stats: %w", err))

@@ -429,7 +429,7 @@ the raw per-entry JSON; otherwise entries are pretty-printed as
 		if logPollInterval <= 0 {
 			internal.PrintFatalError(cmd.Flags(), fmt.Errorf("--interval must be above 0, not %s", logPollInterval))
 		}
-		session, err := clirpc.VisorSessionOpen(cmd.Flags())
+		session, err := clirpc.ReconnectorOpen(cmd.Flags())
 		if err != nil {
 			cmdutil.Exit(1)
 		}

@@ -112,11 +112,10 @@ Example:
 			clirpc.Timeout = 120
 		}
 
-		rpcClient, err := clirpc.Client(cmd.Flags())
+		link, err := clirpc.ReconnectorOpen(cmd.Flags())
 		if err != nil {
 			internal.PrintFatalError(cmd.Flags(), fmt.Errorf("unable to create RPC client: %w", err))
 		}
-		link := clirpc.NewReconnector(cmd.Flags(), rpcClient)
 		defer link.Close() //nolint:errcheck
 
 		// The JSON output is one document for each pass.

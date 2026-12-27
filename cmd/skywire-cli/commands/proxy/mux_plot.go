@@ -128,11 +128,10 @@ Examples:
 			return
 		}
 
-		rpcClient, err := clirpc.Client(cmd.Flags())
+		link, err := clirpc.ReconnectorOpen(cmd.Flags())
 		if err != nil {
 			internal.PrintFatalError(cmd.Flags(), fmt.Errorf("unable to create RPC client: %w", err))
 		}
-		link := clirpc.NewReconnector(cmd.Flags(), rpcClient)
 		defer link.Close() //nolint:errcheck
 
 		muxPlotSubject = muxPlotApp

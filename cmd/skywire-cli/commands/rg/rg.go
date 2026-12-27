@@ -54,11 +54,10 @@ var listCmd = &cobra.Command{
 	Use:   "ls",
 	Short: "List active route groups with app associations and live stats",
 	Run: func(cmd *cobra.Command, _ []string) {
-		rpcClient, err := clirpc.Client(cmd.Flags())
+		link, err := clirpc.ReconnectorOpen(cmd.Flags())
 		if err != nil {
 			internal.PrintFatalError(cmd.Flags(), fmt.Errorf("unable to create RPC client: %w", err))
 		}
-		link := clirpc.NewReconnector(cmd.Flags(), rpcClient)
 		defer link.Close() //nolint:errcheck
 
 		// --live: watch view. Honors --filter and --hops;
@@ -81,7 +80,7 @@ var listCmd = &cobra.Command{
 			return
 		}
 
-		routes, err := rpcClient.ActiveRoutes()
+		routes, err := link.Visor().ActiveRoutes()
 		internal.Catch(cmd.Flags(), err)
 
 		routes, err = filterActiveRoutes(routes)

@@ -8,13 +8,14 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"net/rpc"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	rpc "github.com/0magnet/gobrpc"
 
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/skychat/bridge"

@@ -68,10 +68,11 @@ var startCmd = &cobra.Command{
 			internal.PrintFatalError(cmd.Flags(), err)
 		}
 		//connect to RPC
-		rpcClient, err := clirpc.Client(cmd.Flags())
+		link, err := clirpc.ReconnectorOpen(cmd.Flags())
 		if err != nil {
 			internal.PrintFatalError(cmd.Flags(), fmt.Errorf("unable to create RPC client: %w", err))
 		}
+		rpcClient := link.Visor()
 
 		if cmd.Flags().Changed("host") {
 			if err := setVPNHostArg(rpcClient, hostTunnel); err != nil {
@@ -90,7 +91,7 @@ var startCmd = &cobra.Command{
 		ctx, cancel := cmdutil.SignalContext(tCtx, logging.Discard())
 
 		// The route limits are for this dial, but the visor has only one setting for all.
-		restoreRoutes, err := limitRoutes(clirpc.NewReconnector(cmd.Flags(), rpcClient), existingTpOnly, forceLocalRoutes)
+		restoreRoutes, err := limitRoutes(link, existingTpOnly, forceLocalRoutes)
 		fail := func(err error) {
 			if err != nil {
 				restoreRoutes()

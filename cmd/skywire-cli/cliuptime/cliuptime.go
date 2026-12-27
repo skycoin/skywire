@@ -268,7 +268,7 @@ and --per-day modes; --hours ignores them.`,
 }
 
 // FetchEntries builds the /uptimes URL and hands it off to
-// clirpc.FetchCachedServiceURL so we share the RPC → DMSG → HTTP
+// clirpc.FetchCachedService so we share the RPC → DMSG → HTTP
 // fallback chain + disk cache with every other uptime-consuming CLI
 // command. Never use uptimestats.Client.VisorUptimes from CLI — it
 // bypasses the cache and can trip the deployment services' rate
@@ -280,9 +280,9 @@ func FetchEntries(flags *pflag.FlagSet, baseURL, version string, visors []string
 	}
 	fullURL := buildUptimesURL(baseURL, version, pks)
 	cacheFile := cacheFilePath(cacheDir, baseURL, version, pks)
-	raw := clirpc.FetchCachedServiceURL(flags, cacheFile, fullURL, cacheAge)
-	if raw == "" {
-		return nil, fmt.Errorf("empty response from %s (all fetch paths failed; see --no-cxo / --no-rpc / --no-dmsg flags)", fullURL)
+	raw, err := clirpc.FetchCachedService(flags, cacheFile, fullURL, cacheAge)
+	if err != nil {
+		return nil, fmt.Errorf("%w (see the --no-cxo, --no-rpc and --no-dmsg flags)", err)
 	}
 	var out []uptimestats.VisorSummary
 	if err := json.Unmarshal([]byte(raw), &out); err != nil {

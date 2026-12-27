@@ -4,7 +4,6 @@ package clivpn
 import (
 	"testing"
 
-	"github.com/spf13/pflag"
 	"github.com/stretchr/testify/require"
 
 	clirpc "github.com/skycoin/skywire/cmd/skywire-cli/commands/rpc"
@@ -34,7 +33,7 @@ func (s *settingsStub) SetForceLocalRoutes(on bool) error {
 
 func TestLimitRoutes(t *testing.T) {
 	visor := &settingsStub{settings: visorapi.RouterSettings{ForceLocalRoutes: true}}
-	link := clirpc.NewReconnector(pflag.NewFlagSet("", pflag.ContinueOnError), visor)
+	link := clirpc.NewReconnector(visor, nil)
 	restore, err := limitRoutes(link, true, true)
 	require.NoError(t, err)
 	require.True(t, visor.settings.ExistingTPOnly)

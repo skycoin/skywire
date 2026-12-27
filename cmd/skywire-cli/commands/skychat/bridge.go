@@ -11,7 +11,6 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
-	"net/rpc"
 	"net/url"
 	"os"
 	"os/signal"
@@ -22,6 +21,7 @@ import (
 	"syscall"
 	"time"
 
+	rpc "github.com/0magnet/gobrpc"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
