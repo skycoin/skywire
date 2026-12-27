@@ -157,12 +157,12 @@ cmd/skywire-cli/commands/config/skyenvpath_js.go 20
 cmd/skywire-cli/commands/config/update.go 17
 cmd/skywire-cli/commands/config/update_endpoints_test.go 5
 cmd/skywire-cli/commands/dmsg/attach.go 22
-cmd/skywire-cli/commands/dmsg/cat.go 42
+cmd/skywire-cli/commands/dmsg/cat.go 25
 cmd/skywire-cli/commands/dmsg/chat.go 41
 cmd/skywire-cli/commands/dmsg/chat_tui.go 6
-cmd/skywire-cli/commands/dmsg/curl.go 35
+cmd/skywire-cli/commands/dmsg/curl.go 24
 cmd/skywire-cli/commands/dmsg/diag.go 1
-cmd/skywire-cli/commands/dmsg/iperf.go 72
+cmd/skywire-cli/commands/dmsg/iperf.go 70
 cmd/skywire-cli/commands/dmsg/probe.go 3
 cmd/skywire-cli/commands/dmsg/pty.go 90
 cmd/skywire-cli/commands/dmsg/pty_interrupt_test.go 6
@@ -290,7 +290,7 @@ cmd/skywire-cli/commands/skycoin/root.go 3
 cmd/skywire-cli/commands/skynet/root.go 12
 cmd/skywire-cli/commands/skynet/srv.go 9
 cmd/skywire-cli/commands/ssh/ssh.go 35
-cmd/skywire-cli/commands/sshd/sshd.go 37
+cmd/skywire-cli/commands/sshd/sshd.go 36
 cmd/skywire-cli/commands/survey/root.go 3
 cmd/skywire-cli/commands/svc/fetch.go 18
 cmd/skywire-cli/commands/svc/health.go 28
@@ -314,7 +314,7 @@ cmd/skywire-cli/commands/ut/root.go 24
 cmd/skywire-cli/commands/ut/sd.go 4
 cmd/skywire-cli/commands/ut/tpd.go 7
 cmd/skywire-cli/commands/util/foreach.go 26
-cmd/skywire-cli/commands/util/nc.go 27
+cmd/skywire-cli/commands/util/nc.go 26
 cmd/skywire-cli/commands/util/nc_test.go 7
 cmd/skywire-cli/commands/util/ncraw_terminal.go 1
 cmd/skywire-cli/commands/util/static.go 7

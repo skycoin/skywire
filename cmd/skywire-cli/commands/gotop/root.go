@@ -68,8 +68,10 @@ var (
 	help         *w.HelpMenu
 	bar          *w.StatusBar
 	versionLabel *w.VersionLabel
-	stderrLogger = log.New(cmdutil.Stderr(), "", 0)
-	tr           lingo.Translations
+	// versionLabelStale is the "no data" part of the text versionLabel shows.
+	versionLabelStale string
+	stderrLogger      = log.New(cmdutil.Stderr(), "", 0)
+	tr                lingo.Translations
 )
 
 func init() {
@@ -352,8 +354,7 @@ func runRemoteOnce(ctx context.Context, grpcClient *rpcgrpc.PingClient, updateIn
 
 	select {
 	case stats := <-statsCh:
-		displayStatsText(stats)
-		return nil
+		return displayStatsText(stats)
 	case err := <-errCh:
 		return fmt.Errorf("failed to get remote stats: %v", err)
 	case <-ctxTimeout.Done():
@@ -545,11 +546,17 @@ func gotopLabel() string {
 // grid alone, which erased the label until the next tick; going through here
 // means that cannot happen.
 func renderGrid(grid *layout.MyGrid) {
+	if text := globalGRPCDevice.staleText(); versionLabel != nil && text != versionLabelStale {
+		versionLabelStale = text
+		width, _ := ui.TerminalDimensions()
+		versionLabel = w.NewVersionLabel(text + gotopLabel())
+		versionLabel.Reposition(width)
+	}
 	if versionLabel != nil {
 		ui.Render(grid, versionLabel)
 		return
 	}
-	renderGrid(grid)
+	ui.Render(grid)
 }
 
 func eventLoop(c gotop.Config, grid *layout.MyGrid) {
@@ -735,10 +742,9 @@ func eventLoop(c gotop.Config, grid *layout.MyGrid) {
 }
 
 // displayStatsText shows a single snapshot in text mode (for --once flag)
-func displayStatsText(stats *rpcgrpc.SystemStats) {
+func displayStatsText(stats *rpcgrpc.SystemStats) error {
 	if stats.Error != "" {
-		cmdutil.Printf("Error: %s\n", stats.Error)
-		return
+		return fmt.Errorf("the remote visor could not read its stats: %s", stats.Error)
 	}
 
 	// Host info
@@ -810,6 +816,7 @@ func displayStatsText(stats *rpcgrpc.SystemStats) {
 				formatBytes(p.MemoryRss), truncate(p.Username, 10))
 		}
 	}
+	return nil
 }
 
 func formatBytes(bytes uint64) string {

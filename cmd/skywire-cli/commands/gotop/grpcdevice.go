@@ -24,9 +24,13 @@ type grpcDevice struct {
 
 	mu    sync.RWMutex
 	stats *rpcgrpc.SystemStats
+	// staleSince is when the stream ended, zero while it runs.
+	staleSince time.Time
 
 	// Track if initial data has been received
 	initialized chan struct{}
+	// failed gets the error of the first stream that ended without data.
+	failed chan error
 }
 
 var globalGRPCDevice *grpcDevice
@@ -41,6 +45,7 @@ func SetupGRPCDevice(client *rpcgrpc.PingClient, _ string, updateInterval time.D
 		ctx:         ctx,
 		cancel:      cancel,
 		initialized: make(chan struct{}),
+		failed:      make(chan error, 1),
 	}
 
 	globalGRPCDevice.register()
@@ -53,8 +58,7 @@ func SetupGRPCDevice(client *rpcgrpc.PingClient, _ string, updateInterval time.D
 	case <-globalGRPCDevice.initialized:
 		return nil
 	case <-time.After(10 * time.Second):
-		cancel()
-		return nil // Proceed anyway, we'll show empty data
+		return nil // Proceed anyway, the stream is still tried
 	}
 }
 
@@ -75,6 +79,7 @@ func SetupRemoteGRPCDevice(client *rpcgrpc.PingClient, remotePK string, updateIn
 		ctx:         ctx,
 		cancel:      cancel,
 		initialized: make(chan struct{}),
+		failed:      make(chan error, 1),
 	}
 
 	globalGRPCDevice.register()
@@ -86,6 +91,9 @@ func SetupRemoteGRPCDevice(client *rpcgrpc.PingClient, remotePK string, updateIn
 	select {
 	case <-globalGRPCDevice.initialized:
 		return nil
+	case err := <-globalGRPCDevice.failed:
+		cancel()
+		return err
 	case <-time.After(30 * time.Second):
 		cancel()
 		return fmt.Errorf("timeout waiting for remote visor stats")
@@ -93,39 +101,71 @@ func SetupRemoteGRPCDevice(client *rpcgrpc.PingClient, remotePK string, updateIn
 }
 
 func (g *grpcDevice) streamRemoteStats(remotePK string, updateInterval time.Duration, includeProcs bool, procLimit int32) {
-	initialized := false
-	err := g.client.StreamRemoteSystemStats(g.ctx, remotePK, updateInterval, includeProcs, procLimit, func(stats *rpcgrpc.SystemStats) {
-		g.mu.Lock()
-		g.stats = stats
-		g.mu.Unlock()
-
-		if !initialized {
-			initialized = true
-			close(g.initialized)
-		}
+	g.streamKeep(func(got func(*rpcgrpc.SystemStats)) error {
+		return g.client.StreamRemoteSystemStats(g.ctx, remotePK, updateInterval, includeProcs, procLimit, got)
 	})
-	if err != nil && g.ctx.Err() == nil {
-		// Stream ended unexpectedly
-		_ = err
-	}
 }
 
 func (g *grpcDevice) streamStats(updateInterval time.Duration, includeProcs bool, procLimit int32) {
-	initialized := false
-	err := g.client.StreamSystemStats(g.ctx, updateInterval, includeProcs, procLimit, func(stats *rpcgrpc.SystemStats) {
-		g.mu.Lock()
-		g.stats = stats
-		g.mu.Unlock()
-
-		if !initialized {
-			initialized = true
-			close(g.initialized)
-		}
+	g.streamKeep(func(got func(*rpcgrpc.SystemStats)) error {
+		return g.client.StreamSystemStats(g.ctx, updateInterval, includeProcs, procLimit, got)
 	})
-	if err != nil && g.ctx.Err() == nil {
-		// Stream ended unexpectedly, could retry here
-		_ = err
+}
+
+// streamRetryPause is the wait before a stream that ended is opened again.
+const streamRetryPause = 2 * time.Second
+
+// streamKeep runs stream again each time it ends, as when a visor restarts.
+func (g *grpcDevice) streamKeep(stream func(got func(*rpcgrpc.SystemStats)) error) {
+	var first sync.Once
+	for {
+		err := stream(func(stats *rpcgrpc.SystemStats) {
+			if stats.Error != "" {
+				g.staleSet()
+				return
+			}
+			g.mu.Lock()
+			g.stats, g.staleSince = stats, time.Time{}
+			g.mu.Unlock()
+			first.Do(func() { close(g.initialized) })
+		})
+		if g.ctx.Err() != nil {
+			return
+		}
+		g.staleSet()
+		if err != nil {
+			select {
+			case g.failed <- err:
+			default:
+			}
+		}
+		select {
+		case <-g.ctx.Done():
+			return
+		case <-time.After(streamRetryPause):
+		}
 	}
+}
+
+func (g *grpcDevice) staleSet() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.staleSince.IsZero() {
+		g.staleSince = time.Now()
+	}
+}
+
+// staleText says since when the values on screen are old, "" while they are live.
+func (g *grpcDevice) staleText() string {
+	if g == nil {
+		return ""
+	}
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+	if g.staleSince.IsZero() {
+		return ""
+	}
+	return "NO DATA SINCE " + g.staleSince.Format(time.TimeOnly) + " "
 }
 
 func (g *grpcDevice) shutdown() error {

@@ -29,6 +29,7 @@ package clihv
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"time"
@@ -200,8 +201,15 @@ func cdpEval(wsURL, expr string, timeout time.Duration) error {
 			continue
 		}
 		if id, ok := m["id"].(float64); ok && int(id) == 2 {
+			if e, failed := m["error"]; failed {
+				b, _ := json.Marshal(e) //nolint:errcheck
+				return fmt.Errorf("cdp: %s", b)
+			}
 			b, _ := json.Marshal(m["result"]) //nolint:errcheck
 			cmdutil.Println(string(b))
+			if result, ok := m["result"].(map[string]any); ok && result["exceptionDetails"] != nil {
+				return errors.New("the script threw")
+			}
 			return nil
 		}
 	}

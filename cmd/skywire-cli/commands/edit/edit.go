@@ -8,6 +8,7 @@ import (
 	"os"
 
 	"github.com/skycoin/skywire/pkg/cmdutil"
+	"github.com/skycoin/skywire/pkg/util/pathutil"
 
 	"github.com/0magnet/progkit"
 	"github.com/gdamore/tcell/v3"
@@ -108,5 +109,5 @@ func saveFile(filename, text string) error {
 	// 0640, matching visorconfig's own write path: this editor is pointed at the
 	// visor config, which holds the SECRET KEY. Writing it back world-readable
 	// silently undid that protection.
-	return os.WriteFile(filename, []byte(text), 0640) //nolint:gosec
+	return pathutil.FileReplace(filename, []byte(text), 0640)
 }

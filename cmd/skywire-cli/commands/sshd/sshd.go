@@ -116,14 +116,15 @@ Examples:
 		}
 
 		log := logging.MustGetLogger("sshd")
-		if lvl, err := logging.LevelFromString(sshdLog); err == nil {
-			logging.SetLevel(lvl)
+		lvl, err := logging.LevelFromString(sshdLog)
+		if err != nil {
+			return fmt.Errorf("pty host: --log-level: %w", err)
 		}
+		logging.SetLevel(lvl)
 
 		// Resolve server identity (the "host key"). Precedence:
-		// 1. --conf <path>'s .sk if present.
-		// 2. --sk-from-visor <path>'s .sk if set, else the default
-		//    visor config's .sk.
+		// 1. --sk-from-visor <path>'s .sk if set.
+		// 2. --conf <path>'s .sk if present, else the default visor config's .sk.
 		sk, err := resolveServerSK(sshdConfPath, sshdSKFromConf)
 		if err != nil {
 			return err
@@ -175,16 +176,16 @@ Examples:
 }
 
 // resolveServerSK loads the server's SK with this precedence:
-//  1. If confPath is set and its .sk is non-empty, use that (a
+//  1. If skFromConfPath is set, read .sk from that path (a
+//     skywire-config.json).
+//  2. Otherwise, if confPath is set and its .sk is non-empty, use that (a
 //     standalone dmsgpty config.json).
-//  2. Otherwise, if skFromConfPath is set, read .sk from that path
-//     (a skywire-config.json).
 //  3. Otherwise, fall back to the default skywire-config.json
 //     (visorconfig.SkywireConfig()). This is the friendly default —
 //     operators with a visor installed don't need extra flags.
 func resolveServerSK(confPath, skFromConfPath string) (cipher.SecKey, error) {
 	var zero cipher.SecKey
-	if confPath != "" {
+	if skFromConfPath == "" && confPath != "" {
 		c, err := readDmsgptyConf(confPath)
 		if err == nil && c.SK != "" {
 			var sk cipher.SecKey
