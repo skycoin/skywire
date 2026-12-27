@@ -169,8 +169,8 @@ func PayoutDroplets(csv []byte) (map[cipher.Address]uint64, error) {
 		if err != nil {
 			return nil, fmt.Errorf("payout csv amount %q for %s: %w", amount, a, err)
 		}
-		// awk's int($2*1000) in sendrewards.sh, then %.3f.
-		if n := math.Trunc(f * 1000); n > 0 {
+		// Whole droplets first: 1.001*1000 is just under 1001 in floating point.
+		if n := math.Round(f*1e6) / 1000; n >= 1 {
 			want[addr] += uint64(n) * 1000
 		}
 	}

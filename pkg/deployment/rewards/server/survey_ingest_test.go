@@ -83,3 +83,25 @@ func TestSurveyPushTriggersRecalc(t *testing.T) {
 		t.Fatalf("new address: pending %q", p)
 	}
 }
+
+// New keys are refused when the store is full. A visor that has a survey can still send one.
+func TestSurveyStoreLimit(t *testing.T) {
+	defer func(n int) { maxSurveys = n }(maxSurveys)
+	maxSurveys = 1
+	mux := http.NewServeMux()
+	registerSurveyIngestRoutes(mux, t.TempDir())
+	known, _ := cipher.GenerateKeyPair()
+	other, _ := cipher.GenerateKeyPair()
+	for i, c := range []struct {
+		pk   cipher.PubKey
+		code int
+	}{{known, http.StatusOK}, {other, http.StatusServiceUnavailable}, {known, http.StatusOK}} {
+		req := httptest.NewRequest(http.MethodPost, "/node-info", strings.NewReader(`{"public_key":"`+c.pk.Hex()+`","skywire_version":"v1.3.143"}`))
+		req.RemoteAddr = c.pk.Hex() + ":80"
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		if rec.Code != c.code {
+			t.Fatalf("push %d: status %d, want %d", i, rec.Code, c.code)
+		}
+	}
+}

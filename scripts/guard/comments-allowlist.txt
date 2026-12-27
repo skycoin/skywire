@@ -262,7 +262,7 @@ cmd/skywire-cli/commands/rewards/bwcollect_stream_test.go 1
 cmd/skywire-cli/commands/rewards/calc.go 145
 cmd/skywire-cli/commands/rewards/cycle.go 7
 cmd/skywire-cli/commands/rewards/cycle_test.go 3
-cmd/skywire-cli/commands/rewards/runday.go 7
+cmd/skywire-cli/commands/rewards/runday.go 5
 cmd/skywire-cli/commands/rewards/send.go 3
 cmd/skywire-cli/commands/rewards/services.go 2
 cmd/skywire-cli/commands/rewards/tpdlocal.go 3
@@ -684,8 +684,8 @@ pkg/deployment/charts/sampler.go 1
 pkg/deployment/charts/service_stats.go 4
 pkg/deployment/charts/service_stats_test.go 1
 pkg/deployment/charts/store.go 1
-pkg/deployment/conf/api/api.go 15
-pkg/deployment/conf/api/api_test.go 6
+pkg/deployment/conf/api/api.go 12
+pkg/deployment/conf/api/api_test.go 2
 pkg/deployment/conf/api/cxo_publisher.go 14
 pkg/deployment/netgraph/layout.go 4
 pkg/deployment/netgraph/page.go 1
@@ -699,7 +699,7 @@ pkg/deployment/rewards/server/cmd.go 10
 pkg/deployment/rewards/server/htmpl.go 20
 pkg/deployment/rewards/server/liveness.go 27
 pkg/deployment/rewards/server/liveness_trim_test.go 3
-pkg/deployment/rewards/server/login.go 7
+pkg/deployment/rewards/server/login.go 6
 pkg/deployment/rewards/server/loginchain.go 1
 pkg/deployment/rewards/server/metricsdigest.go 13
 pkg/deployment/rewards/server/metricsdigest_test.go 3
@@ -735,7 +735,7 @@ pkg/deployment/rewards/server/tpdlocal.go 4
 pkg/deployment/rewards/server/visorbandwidth.go 76
 pkg/deployment/rewards/server/visorbw.go 9
 pkg/deployment/rf/api/api.go 26
-pkg/deployment/rf/api/api_test.go 4
+pkg/deployment/rf/api/api_test.go 2
 pkg/deployment/rf/store/finder.go 63
 pkg/deployment/rf/store/finder_bench_test.go 2
 pkg/deployment/rf/store/graph_cache.go 20
@@ -841,7 +841,7 @@ pkg/deployment/tpd/store/redis_metrics.go 33
 pkg/deployment/tpd/store/redis_metrics_bench_test.go 4
 pkg/deployment/tpd/store/redis_store.go 48
 pkg/deployment/tpd/store/redis_transport.go 75
-pkg/deployment/tpd/store/redis_uptime.go 29
+pkg/deployment/tpd/store/redis_uptime.go 19
 pkg/deployment/tpd/store/redis_uptime_backfill_test.go 3
 pkg/deployment/tpd/store/store.go 38
 pkg/deployment/tpd/store/telemetry_batch.go 8
@@ -1149,7 +1149,7 @@ pkg/services/common.go 9
 pkg/services/confbs/confbs.go 1
 pkg/services/cxo.go 7
 pkg/services/dmsgdisc/config.go 25
-pkg/services/dmsgdisc/dmsgdisc.go 85
+pkg/services/dmsgdisc/dmsgdisc.go 82
 pkg/services/dmsgdisc/dmsgdisc_test.go 8
 pkg/services/dmsgdisc/reconcile_test.go 1
 pkg/services/dmsgdisc/run_test.go 4
@@ -1394,7 +1394,7 @@ pkg/skywireconfig/keypair/keypair.go 17
 pkg/skywireconfig/skyenvfile/read.go 20
 pkg/skywireconfig/skyenvfile/skyenvfile.go 43
 pkg/skywireconfig/skyenvform/skyenvform.go 9
-pkg/svcmode/svcmode.go 91
+pkg/svcmode/svcmode.go 88
 pkg/svcmode/svcmode_test.go 2
 pkg/tcpproxy/http.go 4
 pkg/tcpproxy/http_test.go 3

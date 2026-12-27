@@ -17,7 +17,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/bitfield/script"
@@ -55,11 +54,7 @@ var (
 	sessionsMu      sync.RWMutex
 	pendingLogins   = make(map[string]*pendingLogin) // challenge -> pending login
 	pendingLoginsMu sync.RWMutex
-	// Genesis wallet seed for deriving verify addresses.
-	// Loaded from login_genesis.json on first use.
-	genesisSeed     []byte
-	genesisSeedOnce sync.Once
-	verifyAddrIndex atomic.Uint32 // atomic counter for next verify address index
+	loginNodeClient = &http.Client{Timeout: 20 * time.Second}
 )
 
 func generateSessionID() string {
@@ -74,54 +69,10 @@ func generateChallenge() string {
 	return hex.EncodeToString(b)
 }
 
-// loadGenesisSeed reads the genesis wallet seed from login_genesis.json.
-func loadGenesisSeed() {
-	genesisPath := filepath.Join(wd, "login_genesis.json")
-	data, err := os.ReadFile(genesisPath) //nolint:gosec
-	if err != nil {
-		cmdutil.Printf("Warning: could not read genesis wallet for verify addresses: %v\n", err)
-		return
-	}
-	var wallet struct {
-		Meta struct {
-			Seed string `json:"seed"`
-		} `json:"meta"`
-	}
-	if err := json.Unmarshal(data, &wallet); err != nil || wallet.Meta.Seed == "" {
-		cmdutil.Printf("Warning: could not parse genesis wallet seed: %v\n", err)
-		return
-	}
-	genesisSeed = []byte(wallet.Meta.Seed)
-	// Start at index 1 — index 0 is the genesis address
-	verifyAddrIndex.Store(1)
-	cmdutil.Printf("Login chain: loaded genesis seed for verify address derivation\n")
-}
-
-// generateVerifyAddress derives a unique skycoin address from the genesis wallet
-// for a login challenge. Uses an incrementing index so each challenge gets a
-// different address, all derived from the same deterministic wallet.
+// generateVerifyAddress is the address a login sends coins to. A new key each time, so no
+// address already holds coins, also after a restart.
 func generateVerifyAddress() string {
-	genesisSeedOnce.Do(loadGenesisSeed)
-
-	if genesisSeed == nil {
-		// Fallback to random address if seed not available
-		pk, _ := skycoincipher.GenerateKeyPair()
-		return skycoincipher.AddressFromPubKey(pk).String()
-	}
-
-	idx := verifyAddrIndex.Add(1)
-	// Derive address at this index from the genesis seed
-	seckeys, err := skycoincipher.GenerateDeterministicKeyPairs(genesisSeed, int(idx))
-	if err != nil || len(seckeys) < int(idx) {
-		// Fallback
-		pk, _ := skycoincipher.GenerateKeyPair()
-		return skycoincipher.AddressFromPubKey(pk).String()
-	}
-	pk, err := skycoincipher.PubKeyFromSecKey(seckeys[idx-1])
-	if err != nil {
-		pk2, _ := skycoincipher.GenerateKeyPair()
-		return skycoincipher.AddressFromPubKey(pk2).String()
-	}
+	pk, _ := skycoincipher.GenerateKeyPair()
 	return skycoincipher.AddressFromPubKey(pk).String()
 }
 
@@ -243,7 +194,7 @@ func findVisorsByRewardAddress(backupsDir, address string) []string {
 
 // checkBalanceOnLoginChain checks the balance of an address on the login chain.
 func checkBalanceOnLoginChain(nodeURL, address string) (coins uint64, err error) {
-	resp, err := http.Get(fmt.Sprintf("%s/api/v1/balance?addrs=%s", nodeURL, address)) //nolint:gosec
+	resp, err := loginNodeClient.Get(fmt.Sprintf("%s/api/v1/balance?addrs=%s", nodeURL, address)) //nolint:gosec
 	if err != nil {
 		return 0, err
 	}
@@ -299,7 +250,7 @@ func sendCoinsOnLoginChain(nodeURL, destAddress string, coins string) (string, e
 		return "", fmt.Errorf("inject request: %w", err)
 	}
 	injectReq.Header.Set("Content-Type", "application/json")
-	injectResp, err := http.DefaultClient.Do(injectReq) //nolint:gosec // nodeURL is the operator-set login node
+	injectResp, err := loginNodeClient.Do(injectReq) //nolint:gosec // nodeURL is the operator-set login node
 	if err != nil {
 		return "", fmt.Errorf("inject failed: %w", err)
 	}

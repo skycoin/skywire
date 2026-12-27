@@ -329,6 +329,9 @@ func (s *sender) run(ctx context.Context) error {
 	}
 	day := resp.Header.Get(payoutDayHeader)
 	s.printf("Payout day: %s\n", day)
+	if day != "" && !strings.HasSuffix(fullPath, "/"+day+"_rewardtxn0.csv") {
+		return fmt.Errorf("the figures shown are those of %s, but the next day to pay is %s now. Run the command again", fullPath, day)
+	}
 	want, err := rewards.PayoutDroplets(payout)
 	if err != nil {
 		return err

@@ -313,6 +313,13 @@ sender-side aggregation. Designed to be run hourly by the reward service.`,
 	},
 }
 
+// settledBandwidth is whether file holds a day the transport discovery has reduced itself.
+func settledBandwidth(file string) bool {
+	data, err := os.ReadFile(file) //nolint:gosec // a file of the reward work dir
+	var day tpdstore.VisorBWDay
+	return err == nil && json.Unmarshal(data, &day) == nil && day.Version == tpdstore.VisorBWVersion && len(day.Visors) > 0
+}
+
 // collectBandwidth writes hist/<date>_bandwidth.json. `rewards run` keeps
 // going when it fails, and the calculation then has pool 2 repeat pool 1.
 func collectBandwidth(flags *pflag.FlagSet, bwLog *logging.Logger, local tpdMetricsLookup) error {
@@ -351,6 +358,11 @@ func collectBandwidth(flags *pflag.FlagSet, bwLog *logging.Logger, local tpdMetr
 	// has and exit cleanly, so the reward run that follows still goes
 	// ahead on it, and a later run can collect again.
 	dailyFile := fmt.Sprintf("%s/%s_bandwidth.json", histPath, targetDate)
+	if settledBandwidth(dailyFile) {
+		bwLog.Infof("%s already holds the settled day of the transport discovery; keeping it", dailyFile)
+		now := time.Now()
+		return os.Chtimes(dailyFile, now, now) // so the close does not collect it again
+	}
 	if len(transports) == 0 {
 		bwLog.Warnf("TPD returned no transports with bandwidth for %s; not writing %s", targetDate, dailyFile)
 		return nil
@@ -555,7 +567,8 @@ func fetchTransportBandwidthFromTPD(cmdFlags *pflag.FlagSet, bwLog *logging.Logg
 				confirmed[edgeB]++
 			}
 		}
-		if sentA == 0 && sentB == 0 {
+		// A dmsg transport uses the bandwidth of a dmsg server, not the visor's own.
+		if tp.Type == "dmsg" || sentA == 0 && sentB == 0 {
 			return
 		}
 

@@ -68,3 +68,24 @@ func TestRouter(t *testing.T) {
 		require.Equal(t, "xpubtest\n", w.Body.String())
 	}
 }
+
+// The rewards page shows the pool 2 rate of the usual exponent, and the collection
+// page ends with a log that says finished.
+func TestPagesShowRateAndLog(t *testing.T) {
+	wd = t.TempDir()
+	disableTpVizAPI = true
+	require.NoError(t, os.MkdirAll(filepath.Join(wd, "hist"), 0o750))
+	write := func(name, text string) {
+		require.NoError(t, os.WriteFile(filepath.Join(wd, name), []byte(text), 0o600))
+	}
+	write("hist/2026-12-20_rewardtxn0.csv", "")
+	write("hist/2026-12-20_stats.txt", "reward mode: presence + bandwidth\nSkycoin Per Share (Pool 1): 0.5\n"+pool2WeightLine+"0.000000001234\n")
+	write("skywire-cli-log.txt", "first line\nfinished now\n")
+	h := buildRouter()
+	for path, want := range map[string]string{"/skycoin-rewards": "0.000000001234 SKY/weight", "/log-collection": "first line"} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		require.Equal(t, http.StatusOK, w.Code)
+		require.Contains(t, w.Body.String(), want, path)
+	}
+}

@@ -77,3 +77,18 @@ func TestXpubIndexAssign(t *testing.T) {
 	maxIdx, _ = x.MaxIndex(xpub)
 	require.Equal(t, uint32(6), maxIdx)
 }
+
+// Two processes that loaded the record at the same time do not pay one address twice.
+func TestXpubIndexSeesOtherProcess(t *testing.T) {
+	path := filepath.Join(t.TempDir(), XpubIndexFile)
+	unused := func(string) (bool, error) { return false, nil }
+	a, err := LoadXpubIndex(path)
+	require.NoError(t, err)
+	b, err := LoadXpubIndex(path)
+	require.NoError(t, err)
+	i, err := a.Assign(testXpub(t), "2026-10-17", unused)
+	require.NoError(t, err)
+	j, err := b.Assign(testXpub(t), "2026-10-18", unused)
+	require.NoError(t, err)
+	require.NotEqual(t, i, j)
+}

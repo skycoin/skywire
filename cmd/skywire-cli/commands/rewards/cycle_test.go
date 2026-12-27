@@ -62,7 +62,7 @@ func newCycleFixtureAt(t *testing.T, date string) *cycleFixture {
 	oldUT, oldBW, oldIndex := fetchUT, closeBW, xpubIndexPath
 	t.Cleanup(func() { fetchUT, closeBW, xpubIndexPath = oldUT, oldBW, oldIndex })
 	xpubIndexPath = filepath.Join(wd, "xpub_index.json")
-	fetchUT = func(_ *pflag.FlagSet, date, histDir string) error {
+	fetchUT = func(_ *pflag.FlagSet, date, histDir string, _ bool) error {
 		f.fetches++
 		return os.WriteFile(filepath.Join(histDir, date+"_ut.txt"), []byte(f.utBody), 0o600)
 	}

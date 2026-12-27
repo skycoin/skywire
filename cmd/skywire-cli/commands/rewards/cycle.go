@@ -170,7 +170,7 @@ func (d *dayCycle) calcDay(o rewardOpts) (cycleResult, error) {
 		o.utfile = filepath.Join(o.histDir, o.date+"_ut.txt")
 		_, statErr := os.Stat(o.utfile)
 		if !finalFile(o.utfile, closed) && (!now.Before(closed) || statErr != nil) {
-			if err := fetchUT(d.flags, o.date, o.histDir); err != nil {
+			if err := fetchUT(d.flags, o.date, o.histDir, !now.Before(closed)); err != nil {
 				if statErr != nil {
 					return res, fmt.Errorf("UT fetch failed: %w", err)
 				}

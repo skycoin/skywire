@@ -2,6 +2,7 @@ package rewards
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/skycoin/skycoin/src/cipher"
@@ -163,4 +164,25 @@ func TestCheckTransactionPaysExactly(t *testing.T) {
 	}
 
 	require.Error(t, CheckTransactionPaysExactly("nothex", want, payees))
+}
+
+// An amount of whole thousandths is paid in full, whatever its floating point form.
+func TestPayoutDropletsExact(t *testing.T) {
+	for n := uint64(1); n < 20000; n++ {
+		got, err := PayoutDroplets(fmt.Appendf(nil, "%s, %d.%03d999\n", payoutUnspent, n/1000, n%1000))
+		if err != nil || len(got) != 1 {
+			t.Fatal(got, err)
+		}
+		for _, v := range got {
+			if v != n*1000 {
+				t.Fatalf("%d: %d droplets", n, v)
+			}
+		}
+		got, _ = PayoutDroplets(fmt.Appendf(nil, "%s, %d.%03d000\n", payoutUnspent, n/1000, n%1000)) //nolint:errcheck
+		for _, v := range got {
+			if v != n*1000 {
+				t.Fatalf("%d: %d droplets", n, v)
+			}
+		}
+	}
 }
