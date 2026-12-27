@@ -202,13 +202,19 @@ func kept80(cmd *cobra.Command, rpcClient visorapi.API, port int) visorapi.Forwa
 	if port != 80 {
 		return visorapi.ForwardedPort{}
 	}
+	p := servedPort(cmd, rpcClient, port)
+	return visorapi.ForwardedPort{Vhosts: p.Vhosts, HideSites: p.HideSites}
+}
+
+// servedPort is the stored entry of port, or an empty one.
+func servedPort(cmd *cobra.Command, rpcClient visorapi.API, port int) visorapi.ForwardedPort {
 	ports, err := rpcClient.ListForwardedPorts()
 	if err != nil {
 		internal.PrintFatalError(cmd.Flags(), err)
 	}
 	for _, p := range ports {
-		if p.Port == 80 {
-			return visorapi.ForwardedPort{Vhosts: p.Vhosts, HideSites: p.HideSites}
+		if p.Port == port {
+			return p
 		}
 	}
 	return visorapi.ForwardedPort{}

@@ -2,9 +2,7 @@
 package cliconfig
 
 import (
-	"context"
 	"encoding/json"
-	"os"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -12,6 +10,7 @@ import (
 	clirpc "github.com/skycoin/skywire/cmd/skywire-cli/commands/rpc"
 	"github.com/skycoin/skywire/pkg/cmdutil"
 	"github.com/skycoin/skywire/pkg/logging"
+	"github.com/skycoin/skywire/pkg/util/pathutil"
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
 
@@ -30,27 +29,18 @@ var servicesCmd = &cobra.Command{
 	Run: func(cmd *cobra.Command, _ []string) {
 		log := logging.MustGetLogger("services_updater")
 
-		ctx, cancel := cmdutil.SignalContext(context.Background(), log)
-		defer cancel()
-		go func() {
-			<-ctx.Done()
-			cancel()
-			cmdutil.Exit(1)
-		}()
-
 		servicesConf, err := fetchServicesConf(cmd.Flags())
 		if err != nil {
-			log.WithError(err).Error("Cannot fetch updated services-config data")
+			log.WithError(err).Error("Cannot fetch updated services-config data, the file is left as it was")
+			cmdutil.Exit(1)
 		}
-
 		file, err := json.MarshalIndent(servicesConf, "", " ")
-		if err != nil {
-			log.WithError(err).Error("Error marshaling content to json file")
+		if err == nil {
+			err = pathutil.FileReplace(path, file, 0600)
 		}
-
-		err = os.WriteFile(path, file, 0600)
 		if err != nil {
 			log.WithError(err).Errorf("Cannot save new services-config.json file at %s", path)
+			cmdutil.Exit(1)
 		}
 	},
 }

@@ -138,7 +138,7 @@ func restartOrPrompt(r resolvedConfig) {
 	for _, unit := range companionUnits {
 		if exec.Command("systemctl", "is-active", "--quiet", unit).Run() == nil { //nolint:gosec
 			msg3("Restarting " + unit + "…")
-			_ = exec.Command("systemctl", "restart", unit).Run() //nolint:errcheck,gosec
+			systemctlRun("restart", unit)
 		}
 	}
 
@@ -146,7 +146,7 @@ func restartOrPrompt(r resolvedConfig) {
 	if exec.Command("systemctl", checkArgs...).Run() == nil { //nolint:gosec
 		restartArgs := append(append([]string{}, systemctlArgs...), "restart", "skywire")
 		msg3("Restarting skywire service…")
-		_ = exec.Command("systemctl", restartArgs...).Run() //nolint:errcheck,gosec
+		systemctlRun(restartArgs...)
 		return
 	}
 

@@ -802,7 +802,7 @@
         "port": "--port",
         "data-dir": "--data-dir",
         "data-dir-hint": "守护进程数据目录。留空则保留启动器的默认值。",
-        "api-sets": "--enable-gui-api-sets"
+        "api-sets": "--enable-api-sets"
       }
     },
     "node": "节点",

@@ -19,6 +19,7 @@ import (
 	"github.com/bitfield/script"
 	"github.com/blang/semver/v4"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 	"github.com/tidwall/pretty"
 	"golang.org/x/net/proxy"
 
@@ -165,6 +166,17 @@ func effectiveTunnels(tunnels int, explicit, direct bool, route string) int {
 	return tunnels
 }
 
+// startFlagsIgnored lists the given flags that only apply to a new server key.
+func startFlagsIgnored(flags *pflag.FlagSet) []string {
+	var ignored []string
+	for _, name := range []string{"addr", "http", "tunnels", "standby-pool", "range-port", "range-chunk-kib", "range-concurrency", "reconnect", "direct", "port"} {
+		if flags.Changed(name) {
+			ignored = append(ignored, "--"+name)
+		}
+	}
+	return ignored
+}
+
 var startCmd = &cobra.Command{
 	Use:   "start [pk]",
 	Short: "Start the proxy client",
@@ -180,11 +192,12 @@ var startCmd = &cobra.Command{
 		}
 		defer rpcClient.Close() //nolint:errcheck,gosec
 
-		// stop possible running proxy before start it again
-		if clientName != "" {
-			rpcClient.StopApp(clientName) //nolint:errcheck,gosec
-		} else {
-			rpcClient.StopApp("skysocks-client") //nolint:errcheck,gosec
+		if pk != "" {
+			if err := pubkey.Set(pk); err != nil {
+				internal.PrintFatalError(cmd.Flags(), fmt.Errorf("server public key: %w", err))
+			}
+		} else if ignored := startFlagsIgnored(cmd.Flags()); len(ignored) > 0 {
+			cmdutil.Eprintf("warning: no server key given, so the stored settings are used and %s has no effect\n", strings.Join(ignored, ", "))
 		}
 
 		// Both --existing-tp and --local-route map onto persistent
@@ -234,6 +247,13 @@ var startCmd = &cobra.Command{
 				"--route pins one route group's legs; it cannot be combined with --tunnels %d. "+
 					"Start the tunnels, then pin each one: proxy mux set --rg <port from 'mux info'> --legs <file> --prune",
 				startTunnels))
+		}
+
+		// stop possible running proxy before start it again
+		if clientName != "" {
+			rpcClient.StopApp(clientName) //nolint:errcheck,gosec
+		} else {
+			rpcClient.StopApp("skysocks-client") //nolint:errcheck,gosec
 		}
 
 		routeOpts := clirpc.RoutingSessionOpts{
@@ -300,31 +320,7 @@ var startCmd = &cobra.Command{
 			}
 		}
 
-		// Accept the server PK from either --pk / -k (named flag) OR
-		// the positional arg documented in `Use: "start [pk]"`.
-		// Pre-fix, an operator running
-		//   skywire cli proxy start <pk> --verbose
-		// (which matches the Use line + is the natural CLI shape)
-		// silently fell into the no-pk branch below: the app started
-		// without --srv, the SOCKS5 listener never bound, and the
-		// "app running" banner lied because the visor only checks the
-		// proc Status flag, not whether the app actually configured
-		// itself.
-		if pk == "" && len(args) > 0 {
-			pk = args[0]
-		}
 		if pk != "" {
-			err := pubkey.Set(pk)
-			if err != nil {
-				if len(args) > 0 {
-					err := pubkey.Set(args[0])
-					if err != nil {
-						internal.PrintFatalError(cmd.Flags(), err)
-					}
-				} else {
-					internal.PrintFatalError(cmd.Flags(), fmt.Errorf("Invalid or missing public key"))
-				}
-			}
 			arguments := map[string]any{}
 			arguments["app"] = "skysocks-client"
 

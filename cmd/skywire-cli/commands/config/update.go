@@ -17,6 +17,7 @@ import (
 	"github.com/skycoin/skywire/pkg/dmsg/dmsgc"
 	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/skyenv"
+	"github.com/skycoin/skywire/pkg/util/pathutil"
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
 
@@ -212,21 +213,19 @@ func setIfNotEmpty(dst *string, v string) {
 }
 
 func changeAppsConfig(conf *visorconfig.V1, appName string, argName string, argValue string) {
-	apps := conf.Launcher.Apps
-	for index := range apps {
-		if apps[index].Name != appName {
+	var value any = argValue
+	if argName == "--secure" || argName == "--killswitch" {
+		value = argValue == "true"
+	}
+	for i, app := range conf.Launcher.Apps {
+		if app.Name != appName {
 			continue
 		}
-		updated := false
-		for ind, arg := range apps[index].Args {
-			if arg == argName {
-				apps[index].Args[ind+1] = argValue
-				updated = true
-			}
+		args, err := visorconfig.AppArgsSet(app.Args, argName, value)
+		if err != nil {
+			logger.WithError(err).Fatal("Failed to set " + argName)
 		}
-		if !updated {
-			apps[index].Args = append(apps[index].Args, argName, argValue)
-		}
+		conf.Launcher.Apps[i].Args = args
 	}
 }
 
@@ -260,16 +259,18 @@ func saveConfig(conf *visorconfig.V1) {
 	logger.Infof("Updated file '%s' to: %s", output, configSecretsRedact(j))
 }
 
-// configSecretsRedact returns a config as indented JSON without sk, as config
-// show leaves it out. pq_seeds is secret material from older develop builds.
+// configSecretsRedact returns a config as indented JSON without its secrets.
+// pq_seeds is secret material from older develop builds.
 func configSecretsRedact(raw []byte) []byte {
-	var m map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &m); err != nil {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var tree map[string]any
+	if err := dec.Decode(&tree); err != nil {
 		return nil
 	}
-	delete(m, "sk")
-	delete(m, "pq_seeds")
-	out, err := json.MarshalIndent(m, "", "\t")
+	delete(tree, "pq_seeds")
+	visorconfig.SecretsDelete(tree)
+	out, err := json.MarshalIndent(tree, "", "\t")
 	if err != nil {
 		return nil
 	}
@@ -502,5 +503,5 @@ func unknownKeysCarryFrom(from, to string) error {
 	if err := json.Indent(&indented, merged, "", "\t"); err != nil {
 		return err
 	}
-	return os.WriteFile(to, indented.Bytes(), 0o640) //nolint:gosec // same mode as Common.flush
+	return pathutil.FileReplace(to, indented.Bytes(), 0o640) // same mode as Common.flush
 }

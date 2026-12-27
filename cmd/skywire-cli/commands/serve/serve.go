@@ -33,6 +33,7 @@ import (
 	internal "github.com/skycoin/skywire/cmd/skywire-cli/cliutil"
 	clirpc "github.com/skycoin/skywire/cmd/skywire-cli/commands/rpc"
 	"github.com/skycoin/skywire/pkg/cipher"
+	"github.com/skycoin/skywire/pkg/cmdutil"
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
@@ -208,17 +209,9 @@ Examples:
 		}
 
 		if serveWhitelist != "" {
-			var wl []cipher.PubKey
-			for pkStr := range strings.SplitSeq(serveWhitelist, ",") {
-				pkStr = strings.TrimSpace(pkStr)
-				if pkStr == "" {
-					continue
-				}
-				var pk cipher.PubKey
-				if err := pk.Set(pkStr); err != nil {
-					internal.PrintFatalError(cmd.Flags(), fmt.Errorf("invalid whitelist PK %q: %w", pkStr, err))
-				}
-				wl = append(wl, pk)
+			wl, err := whitelistParse(serveWhitelist)
+			if err != nil {
+				internal.PrintFatalError(cmd.Flags(), err)
 			}
 			fp.Whitelist = wl
 		}
@@ -230,6 +223,12 @@ Examples:
 		// The vhosts share the port 80 entry and outlive its website.
 		k := kept80(cmd, rpcClient, port)
 		fp.Vhosts, fp.HideSites = k.Vhosts, k.HideSites
+		if !cmd.Flags().Changed("whitelist") {
+			// Setting a port up again must not open it to everyone.
+			if fp.Whitelist = servedPort(cmd, rpcClient, port).Whitelist; len(fp.Whitelist) > 0 {
+				cmdutil.Eprintf("Port %d keeps its whitelist of %d key(s). To open it, run: skywire cli serve whitelist %d clear --force\n", port, len(fp.Whitelist), port)
+			}
+		}
 		if err := rpcClient.RegisterForwardedPort(fp); err != nil {
 			internal.PrintFatalError(cmd.Flags(), err)
 		}
@@ -244,6 +243,26 @@ Examples:
 		msg.WriteString("\n")
 		internal.PrintOutput(cmd.Flags(), fp, msg.String())
 	},
+}
+
+// whitelistParse reads a comma-separated list of keys. A list without a key is an error,
+// since an empty whitelist lets everyone in.
+func whitelistParse(list string) ([]cipher.PubKey, error) {
+	var keys []cipher.PubKey
+	for text := range strings.SplitSeq(list, ",") {
+		if text = strings.TrimSpace(text); text == "" {
+			continue
+		}
+		var pk cipher.PubKey
+		if err := pk.Set(text); err != nil {
+			return nil, fmt.Errorf("invalid whitelist PK %q: %w", text, err)
+		}
+		keys = append(keys, pk)
+	}
+	if len(keys) == 0 {
+		return nil, fmt.Errorf("the whitelist %q holds no key", list)
+	}
+	return keys, nil
 }
 
 // serveWhitelistCmd updates a registered port's PK whitelist in
@@ -309,17 +328,9 @@ Examples:
 			}
 			fp.Whitelist = nil
 		default:
-			var wl []cipher.PubKey
-			for pkStr := range strings.SplitSeq(spec, ",") {
-				pkStr = strings.TrimSpace(pkStr)
-				if pkStr == "" {
-					continue
-				}
-				var pk cipher.PubKey
-				if err := pk.Set(pkStr); err != nil {
-					internal.PrintFatalError(cmd.Flags(), fmt.Errorf("invalid whitelist PK %q: %w", pkStr, err))
-				}
-				wl = append(wl, pk)
+			wl, err := whitelistParse(spec)
+			if err != nil {
+				internal.PrintFatalError(cmd.Flags(), err)
 			}
 			fp.Whitelist = wl
 		}

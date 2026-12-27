@@ -18,6 +18,7 @@ import (
 	internal "github.com/skycoin/skywire/cmd/skywire-cli/cliutil"
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/skyenv"
+	"github.com/skycoin/skywire/pkg/util/pathutil"
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
 
@@ -120,7 +121,7 @@ var identityImportCmd = &cobra.Command{
 		if err != nil {
 			internal.PrintFatalError(cmd.Flags(), err)
 		}
-		if err := os.WriteFile(path, append(out, '\n'), 0o600); err != nil {
+		if err := pathutil.FileReplace(path, append(out, '\n'), 0o600); err != nil {
 			internal.PrintFatalError(cmd.Flags(), err)
 		}
 		internal.PrintOutput(cmd.Flags(), Identity{PK: pk, SK: sk}, fmt.Sprintf("Installed identity %s into %s\n", pk.Hex(), path))

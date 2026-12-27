@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"os"
 	"reflect"
+
+	"github.com/skycoin/skywire/pkg/util/pathutil"
 )
 
 func (c *Common) flush(v any) (err error) {
@@ -51,10 +53,10 @@ func (c *Common) flush(v any) (err error) {
 	if err = json.Indent(&indented, raw, "", "\t"); err != nil {
 		return err
 	}
-	// 0640 because the file holds the visor's secret key. WriteFile applies the mode only on
-	// create, so old 0644 files must be tightened elsewhere.
+	// 0640 because the file holds the visor's secret key. An existing file keeps its mode,
+	// so old 0644 files must be tightened elsewhere.
 	const filePerm = 0640
-	if err = os.WriteFile(c.path, indented.Bytes(), filePerm); err != nil {
+	if err = pathutil.FileReplace(c.path, indented.Bytes(), filePerm); err != nil {
 		return err
 	}
 	if c.afterFlush != nil {

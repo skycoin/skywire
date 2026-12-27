@@ -31,8 +31,7 @@ func TestBuildSkycoinDaemonApps_Legacy(t *testing.T) {
 		t.Fatal("AutoStart should mirror SKYCOIND")
 	}
 	want := []string{"skycoin", "daemon",
-		"--enable-all-api-sets=true", "--log-level=debug",
-		"--enable-gui-api-sets", "READ,STATUS",
+		"--enable-api-sets=READ,STATUS", "--log-level=debug",
 	}
 	if !slicesEq(a.Args, want) {
 		t.Fatalf("legacy args = %v, want %v", a.Args, want)
@@ -70,10 +69,10 @@ func TestBuildSkycoinDaemonApps_Multi(t *testing.T) {
 		t.Fatalf("[0] should have no env, got %v", apps[0].Env)
 	}
 	wantArgs0 := []string{"skycoin", "daemon",
-		"--port", "6420",
+		"--web-interface-port", "6420",
 		"--data-dir", filepath.Join(conf.LocalPath, "skycoin-daemon-skycoin"),
 		"--enable-all-api-sets=true", "--log-level=debug",
-		"--enable-gui-api-sets", "READ,STATUS",
+		"--enable-api-sets", "READ,STATUS",
 	}
 	if !slicesEq(apps[0].Args, wantArgs0) {
 		t.Fatalf("[0] args = %v, want %v", apps[0].Args, wantArgs0)
@@ -86,7 +85,7 @@ func TestBuildSkycoinDaemonApps_Multi(t *testing.T) {
 	if len(apps[1].Env) != 1 || apps[1].Env[0] != "FIBER_TOML=/etc/skywire/fibercoins/aix.toml" {
 		t.Fatalf("[1] env = %v", apps[1].Env)
 	}
-	wantAix := "--port 6422 --data-dir " + filepath.Join(conf.LocalPath, "skycoin-daemon-aix")
+	wantAix := "--web-interface-port 6422 --data-dir " + filepath.Join(conf.LocalPath, "skycoin-daemon-aix")
 	if !strings.Contains(strings.Join(apps[1].Args, " "), wantAix) {
 		t.Fatalf("[1] args = %v", apps[1].Args)
 	}
@@ -95,7 +94,7 @@ func TestBuildSkycoinDaemonApps_Multi(t *testing.T) {
 	if apps[2].Name != "skycoin-daemon-privateness" {
 		t.Fatalf("[2].Name = %q", apps[2].Name)
 	}
-	if !strings.Contains(strings.Join(apps[2].Args, " "), "--port 6424") {
+	if !strings.Contains(strings.Join(apps[2].Args, " "), "--web-interface-port 6424") {
 		t.Fatalf("[2] args = %v", apps[2].Args)
 	}
 }

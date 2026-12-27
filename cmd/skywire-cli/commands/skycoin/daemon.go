@@ -3,7 +3,9 @@ package cliskycoin
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 
@@ -15,6 +17,7 @@ import (
 	clirpc "github.com/skycoin/skywire/cmd/skywire-cli/commands/rpc"
 	"github.com/skycoin/skywire/pkg/app/appserver"
 	"github.com/skycoin/skywire/pkg/skyenv"
+	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
 
 // daemon-add flag bindings.
@@ -27,7 +30,38 @@ var (
 	daemonAddStart     bool
 )
 
-const skycoinDaemonBinary = "skycoin-daemon"
+// daemonArgs are the args of a daemon entry, as config gen writes them.
+func daemonArgs(port int, dataDir, apiSets string) []string {
+	args := []string{"skycoin", "daemon", "--web-interface-port", strconv.Itoa(port)}
+	if dataDir != "" {
+		args = append(args, "--data-dir", dataDir)
+	}
+	if apiSets != "" {
+		return append(args, "--enable-api-sets", apiSets)
+	}
+	return append(args, "--enable-all-api-sets=true")
+}
+
+// daemonPortFree returns the first HTTP port from 6420 up that no daemon entry uses.
+func daemonPortFree(apps []*appserver.AppState) int {
+	const basePort, step = 6420, 2
+	used := map[string]bool{}
+	for _, a := range apps {
+		if !isDaemon(a.Name) {
+			continue
+		}
+		port := visorconfig.AppArgValue(a.Args, "web-interface-port")
+		if port == "" {
+			port = strconv.Itoa(basePort)
+		}
+		used[port] = true
+	}
+	port := basePort
+	for used[strconv.Itoa(port)] {
+		port += step
+	}
+	return port
+}
 
 var daemonListCmd = &cobra.Command{
 	Use:   "list",
@@ -87,9 +121,8 @@ var daemonAddCmd = &cobra.Command{
 instance is named "skycoin-daemon-<instance-name>" — pass any
 identifier; e.g. 'add aix' creates 'skycoin-daemon-aix'.
 
-Chains the underlying primitives (AddApp + SetAppEnv +
-UpdateAppArgBatch + SetAutoStart + StartApp) so the operator gets
-a working multi-instance daemon entry in one command.`,
+The entry runs "skywire skycoin daemon". When it cannot be configured it is
+removed again.`,
 	Args: cobra.ExactArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
 		instance := strings.TrimSpace(args[0])
@@ -103,49 +136,27 @@ a working multi-instance daemon entry in one command.`,
 			cmdutil.Exit(1)
 		}
 
-		// Add the new app entry.
-		if err := rpcClient.AddApp(appName, skycoinDaemonBinary); err != nil {
-			internal.PrintFatalError(cmd.Flags(), fmt.Errorf("AddApp(%s): %w", appName, err))
-		}
-
-		// Auto-allocate --port if not specified. Counts existing
-		// daemon instances on the visor and steps from the base.
 		port := daemonAddPort
 		if port == 0 {
 			states, err := rpcClient.Apps()
 			internal.Catch(cmd.Flags(), err)
-			n := 0
-			for _, s := range states {
-				if isDaemon(s.Name) && s.Name != appName {
-					n++
-				}
+			port = daemonPortFree(states)
+		}
+		if err := rpcClient.AddApp(appName, "skywire"); err != nil {
+			internal.PrintFatalError(cmd.Flags(), fmt.Errorf("AddApp(%s): %w", appName, err))
+		}
+		err = rpcClient.SetAppArgs(appName, daemonArgs(port, daemonAddDataDir, daemonAddAPISets))
+		if err == nil && daemonAddFiberToml != "" {
+			err = rpcClient.SetAppEnv(appName, "FIBER_TOML", daemonAddFiberToml)
+		}
+		if err == nil && daemonAddAutoStart {
+			err = rpcClient.SetAutoStart(appName, true)
+		}
+		if err != nil {
+			if delErr := rpcClient.DeleteApp(appName); delErr != nil {
+				err = errors.Join(err, fmt.Errorf("the entry %s stays in the config: %w", appName, delErr))
 			}
-			port = 6420 + 2*n
-		}
-
-		args2 := map[string]any{
-			"--port": fmt.Sprintf("%d", port),
-		}
-		if daemonAddDataDir != "" {
-			args2["--data-dir"] = daemonAddDataDir
-		}
-		if daemonAddAPISets != "" {
-			args2["--enable-gui-api-sets"] = daemonAddAPISets
-		}
-		if err := rpcClient.DoCustomSetting(appName, args2); err != nil {
-			internal.PrintFatalError(cmd.Flags(), fmt.Errorf("DoCustomSetting: %w", err))
-		}
-
-		if daemonAddFiberToml != "" {
-			if err := rpcClient.SetAppEnv(appName, "FIBER_TOML", daemonAddFiberToml); err != nil {
-				internal.PrintFatalError(cmd.Flags(), fmt.Errorf("SetAppEnv FIBER_TOML: %w", err))
-			}
-		}
-
-		if daemonAddAutoStart {
-			if err := rpcClient.SetAutoStart(appName, true); err != nil {
-				internal.PrintFatalError(cmd.Flags(), fmt.Errorf("SetAutoStart: %w", err))
-			}
+			internal.PrintFatalError(cmd.Flags(), fmt.Errorf("configure %s: %w", appName, err))
 		}
 
 		if daemonAddStart {
@@ -154,7 +165,7 @@ a working multi-instance daemon entry in one command.`,
 			}
 		}
 
-		cmdutil.Eprintf("Added %s on --port %d", appName, port)
+		cmdutil.Eprintf("Added %s on HTTP port %d", appName, port)
 		if daemonAddFiberToml != "" {
 			cmdutil.Eprintf(" (FIBER_TOML=%s)", daemonAddFiberToml)
 		}

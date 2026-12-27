@@ -6,9 +6,8 @@ Add a new skycoin-daemon instance to the running visor. The
 instance is named "skycoin-daemon-<instance-name>" — pass any
 identifier; e.g. 'add aix' creates 'skycoin-daemon-aix'.
 
-Chains the underlying primitives (AddApp + SetAppEnv +
-UpdateAppArgBatch + SetAutoStart + StartApp) so the operator gets
-a working multi-instance daemon entry in one command.
+The entry runs "skywire skycoin daemon". When it cannot be configured it is
+removed again.
 
 ## Usage
 
@@ -19,11 +18,11 @@ skywire cli skycoin daemon add <instance-name>
 ## Flags
 
 ```
-      --api-sets string     comma-separated --enable-gui-api-sets value (empty = daemon defaults)
+      --api-sets string     comma-separated API sets to enable (empty = all)
       --autostart           set auto_start on the new entry so it starts on visor boot
-      --data-dir string     daemon --data-dir override (empty = let the visor's launcher pick a per-instance default)
+      --data-dir string     daemon data directory (empty = the coin's own default, which two instances of one coin cannot share)
       --fiber-toml string   FIBER_TOML path (run a fibercoin chain instead of vanilla skycoin)
-      --port int            daemon HTTP port (0 = auto-allocate base 6420 + 2*N where N is the existing instance count)
+      --port int            daemon HTTP port (0 = the first of 6420, 6422, ... that no other instance uses)
       --start               start the daemon immediately after configuring
 ```
 

@@ -90,6 +90,8 @@ var takeCmd = &cobra.Command{
 			}
 			ports = append(ports, uint16(p))
 		}
+		// The hosts delete what they hand over, so the answer must not be given up early.
+		clirpc.Timeout = max(clirpc.Timeout, takeTimeoutSeconds)
 		msgs, err := api(cmd).DmsgAsyncTake(ports)
 		if err != nil {
 			internal.PrintFatalError(cmd.Flags(), err)
@@ -108,6 +110,9 @@ var takeCmd = &cobra.Command{
 		internal.PrintOutput(cmd.Flags(), msgs, b.String())
 	},
 }
+
+// takeTimeoutSeconds is longer than the visor waits for its hosts.
+const takeTimeoutSeconds = 120
 
 var syncCmd = &cobra.Command{
 	Use:   "sync",

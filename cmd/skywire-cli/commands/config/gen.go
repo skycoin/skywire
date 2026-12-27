@@ -3,10 +3,13 @@ package cliconfig
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"os"
@@ -46,6 +49,7 @@ import (
 	"github.com/skycoin/skywire/pkg/transport/network"
 	tspec "github.com/skycoin/skywire/pkg/transport/spec"
 	tptypes "github.com/skycoin/skywire/pkg/transport/types"
+	"github.com/skycoin/skywire/pkg/util/pathutil"
 	"github.com/skycoin/skywire/pkg/visor/rewardconfig"
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 	"github.com/skycoin/skywire/pkg/vpn"
@@ -465,8 +469,7 @@ func init() {
 
 	// Secret key flag
 	if scriptExecString("${SK:-0000000000000000000000000000000000000000000000000000000000000000}") != "0000000000000000000000000000000000000000000000000000000000000000" {
-		//nolint:errcheck,gosec
-		sk.Set(scriptExecString("${SK:-0000000000000000000000000000000000000000000000000000000000000000}"))
+		skyenvKeyErr = sk.Set(scriptExecString("${SK:-0000000000000000000000000000000000000000000000000000000000000000}"))
 	}
 	genConfigCmd.Flags().VarP(&sk, "sk", "s", "a random key is generated if unspecified\n\r")
 	gHiddenFlags = append(gHiddenFlags, "sk")
@@ -1077,15 +1080,25 @@ func resolveGenOutput(changed bool, current, skyenvOutput string) string {
 	return skyenvOutput
 }
 
+// skyenvKeyErr is why SK of the skyenv file could not be used, reported once gen runs.
+var skyenvKeyErr error
+
 // readExistingConfig reads an old config file when regenerating, preserving
 // the secret key and optionally hypervisor/dmsgpty whitelist keys.
 func readExistingConfig(log *logging.Logger) {
+	if skyenvKeyErr != nil && !genFlags.Changed("sk") {
+		log.WithError(skyenvKeyErr).Fatal("SK in the skyenv file is not a valid secret key")
+	}
 	var oldConf visorconfig.V1
 	if regenerate {
 		// Read the JSON configuration file
 		oldConfJSON, err := os.ReadFile(confPath)
 		if err != nil {
 			if !stdout || stdout && hide {
+				if !errors.Is(err, fs.ErrNotExist) {
+					// Going on would replace the visor's key with a new one.
+					log.Fatalf("Failed to read config file: %v", err)
+				}
 				log.Errorf("Failed to read config file: %v", err)
 			}
 		} else {
@@ -1135,6 +1148,90 @@ func externalSkysocksArgs(args []string) []string {
 		return args
 	}
 	return slices.Concat(args[:2], []string{"serve"}, args[2:])
+}
+
+// daemonFlagsRename replaces a flag that the skycoin daemon no longer knows and would refuse
+// to start with.
+func daemonFlagsRename(args []string) []string {
+	out := slices.Clone(args)
+	for i, a := range out {
+		if rest, ok := strings.CutPrefix(a, "--enable-gui-api-sets"); ok && (rest == "" || rest[0] == '=') {
+			out[i] = "--enable-api-sets" + rest
+		}
+	}
+	return out
+}
+
+// appArgsForCommand puts the command words that built starts with, such as "app skychat", in
+// front of kept args. They differ between an app inside the visor and an external one.
+func appArgsForCommand(kept, built []string) []string {
+	words := func(args []string) int {
+		if n := slices.IndexFunc(args, func(a string) bool { return strings.HasPrefix(a, "-") }); n >= 0 {
+			return n
+		}
+		return len(args)
+	}
+	return slices.Concat(built[:words(built)], kept[words(kept):])
+}
+
+// keepUnflaggedSettings carries over the settings of an old config that config gen has no
+// flag for, or autoconfig would drop them at the next update.
+func keepUnflaggedSettings(old *visorconfig.V1) {
+	conf.HypervisorRPCRestricted = conf.HypervisorRPCRestricted || old.HypervisorRPCRestricted
+	conf.Skymail = cmp.Or(conf.Skymail, old.Skymail)
+	conf.DmsgAsync = cmp.Or(conf.DmsgAsync, old.DmsgAsync)
+	conf.Skychat = cmp.Or(conf.Skychat, old.Skychat)
+	conf.SurveyClientSK = cmp.Or(conf.SurveyClientSK, old.SurveyClientSK)
+	conf.GCTraceSamples = cmp.Or(conf.GCTraceSamples, old.GCTraceSamples)
+	if conf.LogServer != nil && old.LogServer != nil {
+		conf.LogServer.LocalDisabled = conf.LogServer.LocalDisabled || old.LogServer.LocalDisabled
+	}
+	if conf.STCP != nil && old.STCP != nil && len(conf.STCP.PKTable) == 0 {
+		conf.STCP.PKTable = old.STCP.PKTable
+	}
+	if old.Dmsgscp != nil && len(old.Dmsgscp.Whitelist) > 0 {
+		if conf.Dmsgscp == nil {
+			conf.Dmsgscp = &visorconfig.Dmsgscp{}
+		}
+		conf.Dmsgscp.Whitelist = old.Dmsgscp.Whitelist
+	}
+	if old.Stats != nil {
+		stats := *old.Stats
+		stats.Disabled, stats.RetentionDays = false, 0
+		if conf.Stats != nil {
+			stats.Disabled, stats.RetentionDays = conf.Stats.Disabled, conf.Stats.RetentionDays
+		}
+		if stats != (visorconfig.Stats{}) {
+			conf.Stats = &stats
+		}
+	}
+	for i := range conf.CoinNodes {
+		for _, node := range old.CoinNodes {
+			if node.LocalAddr == conf.CoinNodes[i].LocalAddr && len(conf.CoinNodes[i].Whitelist) == 0 {
+				conf.CoinNodes[i].Whitelist = node.Whitelist
+			}
+		}
+	}
+}
+
+// keepLANDmsgServer keeps the key and the hand-set fields of the LAN dmsg server of an old
+// config, since visors that know it dial it by that key.
+func keepLANDmsgServer(built *visorconfig.LANDmsgServerConf) *visorconfig.LANDmsgServerConf {
+	if !regenerate || oldConfCache == nil || oldConfCache.Hypervisor == nil {
+		return built
+	}
+	old := oldConfCache.Hypervisor.LANDmsgServer
+	if old == nil || old.SK.Null() {
+		return built
+	}
+	kept := *old
+	kept.Port, kept.PublicAddress = built.Port, built.PublicAddress
+	pk, err := kept.SK.PubKey()
+	if err != nil {
+		return built
+	}
+	kept.PK = pk
+	return &kept
 }
 
 // mergeExistingApps makes a regenerate non-destructive to the launcher apps.
@@ -1193,6 +1290,7 @@ func mergeExistingApps(log *logging.Logger) {
 	if oldConfCache.HostBridge != nil {
 		conf.HostBridge = oldConfCache.HostBridge
 	}
+	keepUnflaggedSettings(oldConfCache)
 	if oldConfCache.Launcher == nil {
 		return
 	}
@@ -1217,15 +1315,20 @@ func mergeExistingApps(log *logging.Logger) {
 		}
 		conf.Launcher.Apps[i].AutoStart = prev.AutoStart
 		if len(prev.Args) > 0 {
-			conf.Launcher.Apps[i].Args = externalSkysocksArgs(prev.Args)
+			built := conf.Launcher.Apps[i].Args
+			kept := appArgsForCommand(externalSkysocksArgs(prev.Args), built)
 			// A value set in skywire.conf wins over the kept args, or it could never
 			// reach a config that already has them.
 			if name == skyenv.SkycoinWebName && skycoinWebElectrum != "" {
-				conf.Launcher.Apps[i].Args = setFlag(prev.Args, "--btc-electrum-url", skycoinWebElectrum)
+				kept = setFlag(kept, "--btc-electrum-url", skycoinWebElectrum)
 			}
 			if name == skyenv.SkychatName && skychatAddr != skyenv.SkychatAddr {
-				conf.Launcher.Apps[i].Args = setFlag(prev.Args, "--addr", skychatAddr)
+				kept = setFlag(kept, "--addr", skychatAddr)
 			}
+			if name == skyenv.SkycoinDaemonName || strings.HasPrefix(name, skyenv.SkycoinDaemonName+"-") {
+				kept = daemonFlagsRename(kept)
+			}
+			conf.Launcher.Apps[i].Args = kept
 		}
 		// The same for skydns: its CA and autostart come from skywire.conf when set.
 		if name == skyenv.SkyDNSName {
@@ -1982,13 +2085,13 @@ func configureHypervisor(log *logging.Logger) {
 			// persisted across restarts), so generating it at gen time
 			// is the cleanest path.
 			lanPK, lanSK := cipher.GenerateKeyPair()
-			config.LANDmsgServer = &visorconfig.LANDmsgServerConf{
+			config.LANDmsgServer = keepLANDmsgServer(&visorconfig.LANDmsgServerConf{
 				Enable:        true,
 				Port:          lanDmsgPort,
 				PublicAddress: lanDmsgPublicAddress,
 				PK:            lanPK,
 				SK:            lanSK,
-			}
+			})
 		}
 		config.UIDisable = hvUIDisable
 		conf.Hypervisor = &config
@@ -2112,14 +2215,11 @@ func buildSkycoinDaemonApps() ([]appserver.AppConfig, error) {
 		// Port and data-dir are deliberately omitted: skycoin's
 		// own defaults (6420 + ~/.skycoin) are sensible for the
 		// single-instance case.
-		args := []string{
-			"skycoin", "daemon",
-			"--enable-all-api-sets=true",
-			"--log-level=debug",
-		}
+		apiSets := "--enable-all-api-sets=true"
 		if skycoinDaemonAPISets != "" {
-			args = append(args, "--enable-gui-api-sets", skycoinDaemonAPISets)
+			apiSets = "--enable-api-sets=" + skycoinDaemonAPISets
 		}
+		args := []string{"skycoin", "daemon", apiSets, "--log-level=debug"}
 		var env []string
 		if skycoinDaemonFiber != "" {
 			env = append(env, "FIBER_TOML="+skycoinDaemonFiber)
@@ -2140,10 +2240,12 @@ func buildSkycoinDaemonApps() ([]appserver.AppConfig, error) {
 	if err != nil {
 		return nil, fmt.Errorf("--skycoindflags: %w", err)
 	}
+	flagsToks = daemonFlagsRename(flagsToks)
 	for _, t := range flagsToks {
 		if t == "--port" || strings.HasPrefix(t, "--port=") ||
+			t == "--web-interface-port" || strings.HasPrefix(t, "--web-interface-port=") ||
 			t == "--data-dir" || strings.HasPrefix(t, "--data-dir=") {
-			return nil, fmt.Errorf("--skycoindflags must not contain --port or --data-dir; those are auto-allocated per instance")
+			return nil, fmt.Errorf("--skycoindflags must not contain --port, --web-interface-port or --data-dir, which differ per instance")
 		}
 	}
 
@@ -2172,7 +2274,7 @@ func buildSkycoinDaemonApps() ([]appserver.AppConfig, error) {
 		// instance path uses apply here too. SKYCOIND_FLAGS
 		// layers on top.
 		args := []string{"skycoin", "daemon",
-			"--port", fmt.Sprintf("%d", port),
+			"--web-interface-port", fmt.Sprintf("%d", port),
 			"--data-dir", dataDir,
 			"--enable-all-api-sets=true",
 			"--log-level=debug",
@@ -2592,7 +2694,7 @@ func configureApps(log *logging.Logger) {
 		apps := strings.Split(disableApps, ",")
 		appsSlice := make(map[string]bool)
 		for _, app := range apps {
-			appsSlice[app] = true
+			appsSlice[strings.TrimSpace(app)] = true
 		}
 		var newConfLauncherApps []appserver.AppConfig
 		for _, app := range conf.Launcher.Apps {
@@ -2898,7 +3000,7 @@ func writeConfigOutput(log *logging.Logger) {
 			jsonData = unknownKeysCarry(log, jsonData)
 		}
 		// Write the JSON data back to the file
-		err = os.WriteFile(confPath, jsonData, configFilePerms)
+		err = pathutil.FileReplace(confPath, jsonData, configFilePerms)
 		if err != nil {
 			log.Fatalf("Failed to write config file: %v", err)
 		}
@@ -2995,6 +3097,8 @@ var (
 		"dmsghttp":                  "DMSGHTTP=true",
 		"public":                    "VISORISPUBLIC=true",
 		"servevpn":                  "VPNSERVER=true",
+		"serveproxy":                "PROXYSERVER=true",
+		"servechat":                 "SKYCHAT=true",
 		"autoconn":                  "DISABLEPUBLICAUTOCONN=true",
 		"publicip":                  "DISPLAYNODEIP=true",
 		"no-direct-transports":      "NODIRECTTRANSPORTS=true",
@@ -3112,11 +3216,12 @@ func applyFlagsToConf(conf string, cmd *cobra.Command) string {
 		trimmed := strings.TrimSpace(line)
 		// Check boolean flags
 		for flagName, envSetting := range flagToEnv {
-			if cmd.Flags().Changed(flagName) {
-				commented := "#" + envSetting
-				if strings.HasPrefix(trimmed, commented) || trimmed == commented {
-					lines[i] = strings.Replace(line, "#"+envSetting, envSetting, 1)
+			if cmd.Flags().Changed(flagName) && strings.HasPrefix(trimmed, "#"+envSetting) {
+				setting := envSetting
+				if on, err := cmd.Flags().GetBool(flagName); err == nil && !on {
+					setting = strings.TrimSuffix(envSetting, "true") + "false"
 				}
+				lines[i] = strings.Replace(line, "#"+envSetting, setting, 1)
 			}
 		}
 		// Check value flags

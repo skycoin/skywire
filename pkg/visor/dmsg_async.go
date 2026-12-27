@@ -580,21 +580,30 @@ func (v *Visor) DmsgAsyncTake(ports []uint16) ([]dmsgasync.Message, error) {
 	if !inbox {
 		return nil, ErrDmsgAsyncOff
 	}
-	var out []dmsgasync.Message
-	var errs []error
-	for _, h := range hosts {
-		ctx, cancel := context.WithTimeout(context.Background(), asyncOpTimeout)
-		_, err := dmsgasync.Fetch(ctx, v.asyncDial, h, ports, func(m dmsgasync.Message) error {
-			out = append(out, m)
-			return nil
+	// All at once, so a dead host does not hold back what another handed over and deleted.
+	taken := make([][]dmsgasync.Message, len(hosts))
+	errs := make([]error, len(hosts))
+	var wg sync.WaitGroup
+	for i, h := range hosts {
+		wg.Go(func() {
+			ctx, cancel := context.WithTimeout(context.Background(), asyncOpTimeout)
+			defer cancel()
+			_, err := dmsgasync.Fetch(ctx, v.asyncDial, h, ports, func(m dmsgasync.Message) error {
+				taken[i] = append(taken[i], m)
+				return nil
+			})
+			if err != nil {
+				errs[i] = fmt.Errorf("%s: %w", h, err)
+			}
 		})
-		cancel()
-		if err != nil {
-			errs = append(errs, fmt.Errorf("%s: %w", h, err))
-		}
 	}
-	if len(out) == 0 && len(errs) > 0 {
-		return nil, errors.Join(errs...)
+	wg.Wait()
+	out := slices.Concat(taken...)
+	if err := errors.Join(errs...); err != nil {
+		if len(out) == 0 {
+			return nil, err
+		}
+		v.log.WithError(err).Warn("Some inbox hosts did not answer")
 	}
 	return out, nil
 }

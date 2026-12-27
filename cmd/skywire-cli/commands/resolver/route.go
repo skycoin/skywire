@@ -8,6 +8,7 @@ package cliresolver
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"text/tabwriter"
 
@@ -62,8 +63,7 @@ var routeAddCmd = &cobra.Command{
 		if err != nil {
 			internal.PrintFatalError(cmd.Flags(), err)
 		}
-		rules := append(currentRules(cmd), r)
-		rules = writeRules(cmd, rules)
+		rules := writeRules(cmd, func(old []proxyroute.Rule) []proxyroute.Rule { return append(old, r) })
 		internal.PrintOutput(cmd.Flags(), rules, renderRules(rules))
 	},
 }
@@ -74,19 +74,11 @@ var routeRmCmd = &cobra.Command{
 	Args:  cobra.ExactArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
 		suffix := strings.ToLower(strings.Trim(args[0], "."))
-		var kept []proxyroute.Rule
-		found := false
-		for _, r := range currentRules(cmd) {
-			if r.Suffix == suffix {
-				found = true
-				continue
-			}
-			kept = append(kept, r)
-		}
-		if !found {
+		matches := func(r proxyroute.Rule) bool { return r.Suffix == suffix }
+		if !slices.ContainsFunc(currentRules(cmd), matches) {
 			internal.PrintFatalError(cmd.Flags(), fmt.Errorf("no rule for %q", suffix))
 		}
-		kept = writeRules(cmd, kept)
+		kept := writeRules(cmd, func(old []proxyroute.Rule) []proxyroute.Rule { return slices.DeleteFunc(old, matches) })
 		internal.PrintOutput(cmd.Flags(), kept, renderRules(kept))
 	},
 }
@@ -99,42 +91,70 @@ func rpcClientFor(cmd *cobra.Command) visorapi.API {
 	return rpcClient
 }
 
-// currentRules reads the rules from the .dmsg resolver, falling back to the
-// .skynet one when dmsg_web is absent.
-func currentRules(cmd *cobra.Command) []proxyroute.Rule {
+// resolverRules returns the rules of the .dmsg and the .skynet resolver. One that is absent
+// has the rules of the other.
+func resolverRules(cmd *cobra.Command) (dmsgRules, skynetRules []proxyroute.Rule) {
 	status, err := rpcClientFor(cmd).EmbeddedProxies()
 	if err != nil {
 		internal.PrintFatalError(cmd.Flags(), fmt.Errorf("EmbeddedProxies RPC failed: %w", err))
 	}
-	if status.DmsgWeb != nil && len(status.DmsgWeb.UpstreamRules) > 0 {
-		return status.DmsgWeb.UpstreamRules
-	}
-	if status.SkynetWeb != nil {
-		return status.SkynetWeb.UpstreamRules
-	}
-	return nil
+	return resolverRulesOf(status)
 }
 
-// writeRules sets the same rules on both resolvers in one call.
-func writeRules(cmd *cobra.Command, rules []proxyroute.Rule) []proxyroute.Rule {
-	rules, err := proxyroute.Normalize(rules)
+func resolverRulesOf(status *visorapi.EmbeddedProxiesStatus) (dmsgRules, skynetRules []proxyroute.Rule) {
+	switch {
+	case status.DmsgWeb == nil && status.SkynetWeb == nil:
+		return nil, nil
+	case status.DmsgWeb == nil:
+		return status.SkynetWeb.UpstreamRules, slices.Clone(status.SkynetWeb.UpstreamRules)
+	case status.SkynetWeb == nil:
+		return status.DmsgWeb.UpstreamRules, slices.Clone(status.DmsgWeb.UpstreamRules)
+	}
+	return status.DmsgWeb.UpstreamRules, status.SkynetWeb.UpstreamRules
+}
+
+// currentRules returns the rules of both resolvers as one list. Where they differ for a
+// domain, that of the .dmsg resolver is shown.
+func currentRules(cmd *cobra.Command) []proxyroute.Rule {
+	dmsgRules, skynetRules := resolverRules(cmd)
+	return rulesJoin(cmd, dmsgRules, skynetRules)
+}
+
+func rulesJoin(cmd *cobra.Command, dmsgRules, skynetRules []proxyroute.Rule) []proxyroute.Rule {
+	rules, err := proxyroute.Normalize(slices.Concat(skynetRules, dmsgRules))
 	if err != nil {
 		internal.PrintFatalError(cmd.Flags(), err)
 	}
-	raw, err := json.Marshal(rules)
-	if err != nil {
-		internal.PrintFatalError(cmd.Flags(), err)
+	return rules
+}
+
+// writeRules changes the rules of each resolver by itself, in one call, so rules that only
+// one of them has stay there. It returns what currentRules would then show.
+func writeRules(cmd *cobra.Command, change func([]proxyroute.Rule) []proxyroute.Rule) []proxyroute.Rule {
+	dmsgRules, skynetRules := resolverRules(cmd)
+	changed := func(rules []proxyroute.Rule) ([]proxyroute.Rule, json.RawMessage) {
+		rules, err := proxyroute.Normalize(change(rules))
+		if err != nil {
+			internal.PrintFatalError(cmd.Flags(), err)
+		}
+		if len(rules) == 0 {
+			return nil, json.RawMessage("null")
+		}
+		raw, err := json.Marshal(rules)
+		if err != nil {
+			internal.PrintFatalError(cmd.Flags(), err)
+		}
+		return rules, raw
 	}
-	if len(rules) == 0 {
-		raw = []byte("null")
-	}
+	dmsgRules, dmsgRaw := changed(dmsgRules)
+	skynetRules, skynetRaw := changed(skynetRules)
 	if _, err := rpcClientFor(cmd).SetConfigFields(map[string]json.RawMessage{
-		"dmsg_web.upstream_rules":   raw,
-		"skynet_web.upstream_rules": raw,
+		"dmsg_web.upstream_rules":   dmsgRaw,
+		"skynet_web.upstream_rules": skynetRaw,
 	}); err != nil {
 		internal.PrintFatalError(cmd.Flags(), fmt.Errorf("SetConfigFields failed: %w", err))
 	}
-	return rules
+	return rulesJoin(cmd, dmsgRules, skynetRules)
 }
 
 func renderRules(rules []proxyroute.Rule) string {

@@ -73,23 +73,18 @@ var vpnSrvStartCmd = &cobra.Command{
 		}
 
 		// Configure the app with custom settings if provided
-		if vpnSrvWhitelist != "" || vpnSrvNetifc != "" || vpnSrvAppPort != 0 || !vpnSrvSecure {
-			arguments := map[string]any{
-				"app": "vpn-server",
-			}
+		if vpnSrvWhitelist != "" || vpnSrvNetifc != "" || vpnSrvAppPort != 0 || cmd.Flags().Changed("secure") {
+			given := map[string]any{}
 			if vpnSrvWhitelist != "" {
-				arguments["--whitelist"] = vpnSrvWhitelist
+				given["--whitelist"] = vpnSrvWhitelist
 			}
 			if vpnSrvNetifc != "" {
-				arguments["--netifc"] = vpnSrvNetifc
+				given["--netifc"] = vpnSrvNetifc
 			}
-			if !vpnSrvSecure {
-				arguments["--secure"] = "false"
+			if cmd.Flags().Changed("secure") {
+				given["--secure"] = vpnSrvSecure
 			}
-			if vpnSrvAppPort != 0 {
-				arguments["appPort"] = vpnSrvAppPort
-			}
-			err = rpcClient.DoCustomSetting(vpnServerAppName, arguments)
+			err = clirpc.AppArgsMerge(rpcClient, vpnServerAppName, given, vpnSrvAppPort)
 			if err != nil {
 				internal.PrintFatalError(cmd.Flags(), fmt.Errorf("failed to configure vpn-server: %w", err))
 			}

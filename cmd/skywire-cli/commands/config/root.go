@@ -189,12 +189,12 @@ var (
 	// entry is either the literal "skycoin" (built-in defaults, no
 	// FIBER_TOML override) or a path to a fiber.toml. Each entry
 	// produces one skycoin-daemon-<name> AppConfig with auto-
-	// allocated --port and --data-dir; <name> = "skycoin" for the
+	// allocated --web-interface-port and --data-dir; <name> = "skycoin" for the
 	// literal, basename-without-.toml for paths.
 	skycoinDaemonInstances string
 	// skycoinDaemonFlags are extra flags appended to every
-	// instance's args (e.g. "--enable-gui-api-sets READ,STATUS").
-	// --port and --data-dir are auto-allocated per instance and
+	// instance's args (e.g. "--enable-api-sets READ,STATUS").
+	// The ports and --data-dir differ per instance and
 	// must not appear here — gen errors out if they do.
 	skycoinDaemonFlags  string
 	skycoinWebEnable    bool

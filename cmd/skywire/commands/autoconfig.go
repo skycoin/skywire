@@ -54,6 +54,7 @@ import (
 	"github.com/skycoin/skywire/pkg/skyenv"
 	"github.com/skycoin/skywire/pkg/skywireconfig/autoconfigcmd"
 	"github.com/skycoin/skywire/pkg/skywireconfig/skyenvfile"
+	"github.com/skycoin/skywire/pkg/util/pathutil"
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
 
@@ -266,6 +267,10 @@ func collectSkyenvEdits(cmd *cobra.Command) []skyenvEdit {
 	addString("DMSGWEBADDR", "dmsgweb-addr", autoconfigVals.DmsgwebAddr)
 	addString("SKYNETWEBADDR", "skynetweb-addr", autoconfigVals.SkynetwebAddr)
 	addArray("RESOLVERS", "resolvers", autoconfigVals.Resolvers)
+	addString("DMSGWEBSK", "dmsgweb-sk", autoconfigVals.DmsgwebSK)
+	addString("DMSGRELAYADDR", "dmsg-relay-addr", autoconfigVals.DmsgRelayAddr)
+	addString("DMSGRELAYKEYS", "dmsg-relay-keys", autoconfigVals.DmsgRelayKeys)
+	addSoloBool("NODMSGRELAY", "no-dmsg-relay", autoconfigVals.NoDmsgRelay)
 
 	// Embedded Wisp server
 	addString("WISPSOCKS", "wisp-socks", autoconfigVals.WispSOCKS)
@@ -371,6 +376,11 @@ func autoconfigRun(cmd *cobra.Command, args []string) {
 	// ordinary unprivileged run, and autoconfig still generates a config
 	// from flags and defaults exactly as it did before. Only an edit that
 	// was actually requested still fails loudly, below.
+	if skyenvMistyped(pre) {
+		cmdutil.Printf("%s>>> FATAL:%s SKYENV=%s does not exist, and %s does\n", colorRed, colorReset, cmdutil.Getenv("SKYENV"), pre.configPath)
+		cmdutil.Printf("            going on would replace that config with one made of defaults\n")
+		cmdutil.Exit(1)
+	}
 	if created, err := ensureSkyenvFile(target, pre.pkgEnv); err != nil {
 		msg3(fmt.Sprintf("%scould not create %s: %v%s", colorYellow, target, err, colorReset))
 	} else if created {
@@ -477,6 +487,11 @@ func autoconfigRun(cmd *cobra.Command, args []string) {
 		daemonReload := false
 		switch {
 		case resolved.skywireUser != "":
+			if _, err := user.Lookup(resolved.skywireUser); err != nil {
+				// The service would not start as a user that does not exist.
+				cmdutil.Printf("%sWarning:%s SKYWIRE_USER=%s is ignored: %v\n", colorYellow, colorReset, resolved.skywireUser, err)
+				break
+			}
 			if err := writeSystemdDropIn(resolved.skywireUser); err != nil {
 				cmdutil.Printf("%sWarning:%s could not write systemd drop-in %s: %v\n", colorYellow, colorReset, systemdDropIn, err)
 			} else {
@@ -509,7 +524,7 @@ func autoconfigRun(cmd *cobra.Command, args []string) {
 			daemonReload = true
 		}
 		if daemonReload {
-			_ = exec.Command("systemctl", "daemon-reload").Run() //nolint:errcheck,gosec
+			systemctlRun("daemon-reload")
 		}
 	}
 
@@ -521,7 +536,7 @@ func autoconfigRun(cmd *cobra.Command, args []string) {
 	// operators run `skywire visor` directly after autoconfig.
 	if runtime.GOOS == "linux" && !resolved.useUserUnit && cmdutil.Getenv("SKYBIAN") == "true" {
 		msg3("Enabling skywire service and starting...")
-		_ = exec.Command("systemctl", "enable", "--now", "skywire.service").Run() //nolint:errcheck,gosec
+		systemctlRun("enable", "--now", "skywire.service")
 	}
 
 	restartOrPrompt(resolved)
@@ -601,6 +616,19 @@ func autoconfigRun(cmd *cobra.Command, args []string) {
 	// system, so autoconfig itself becomes the visor process, exactly
 	// like running `skywire visor -c <path>` in the terminal.
 	finishAutoconfig(resolved)
+}
+
+// skyenvMistyped reports that SKYENV names a file that is not there although a config was
+// already made. The default file may be missing, it is created from the template.
+func skyenvMistyped(r resolvedConfig) bool {
+	if !r.skyenvMissing {
+		return false
+	}
+	if named, err := filepath.Abs(r.skyenvPath); err == nil && named == defaultSkyenvPath() {
+		return false
+	}
+	_, err := os.Stat(r.configPath)
+	return err == nil
 }
 
 // resolveConfig reads the skyenv file and translates it to the
@@ -806,6 +834,12 @@ func buildGenArgs(r resolvedConfig, hvArg string, edits []skyenvEdit) (args, pri
 		switch e.Key {
 		case "PKGENV", "USRENV", "ISHYPERVISOR", "HYPERVISORPKS":
 			continue
+		case "DMSGWEBSK":
+			// A key is neither printed nor put on a command line others can read.
+			if fa, ok := cliconfig.FlagArgsForSkyenv(e.Key, e.Raw); ok && runtime.GOOS == "js" {
+				args = append(args, fa...)
+			}
+			continue
 		}
 		if fa, ok := cliconfig.FlagArgsForSkyenv(e.Key, e.Raw); ok {
 			args = append(args, fa...)
@@ -816,19 +850,26 @@ func buildGenArgs(r resolvedConfig, hvArg string, edits []skyenvEdit) (args, pri
 	return args, printableArgs
 }
 
-// writeSystemdDropIn writes a one-section drop-in that pins User=
-// (and Group=) on the package-shipped skywire.service. Idempotent —
-// rewrite produces identical content when called repeatedly with the
-// same user.
+// systemctlRun runs systemctl and says so when it fails, as the service then still runs the
+// old binary or config.
+func systemctlRun(args ...string) {
+	out, err := exec.Command("systemctl", args...).CombinedOutput() //nolint:gosec
+	if err != nil {
+		cmdutil.Printf("%s>>> ERROR:%s systemctl %s: %v\n%s", colorRed, colorReset, strings.Join(args, " "), err, out)
+	}
+}
+
+// writeSystemdDropIn writes a drop-in that pins User= on the package-shipped
+// skywire.service, which then runs with that user's own group.
 func writeSystemdDropIn(username string) error {
-	content := fmt.Sprintf("# Managed by `skywire autoconfig`. Edits will be overwritten.\n[Service]\nUser=%s\nGroup=%s\n", username, username)
+	content := fmt.Sprintf("# Managed by `skywire autoconfig`. Edits will be overwritten.\n[Service]\nUser=%s\n", username)
 	// Systemd drop-in dir + file are intentionally world-readable.
 	// systemctl reads these as root regardless, but the operator may
 	// also want to inspect them without sudo.
 	if err := os.MkdirAll(filepath.Dir(systemdDropIn), 0o755); err != nil { //nolint:gosec
 		return err
 	}
-	return os.WriteFile(systemdDropIn, []byte(content), 0o644) //nolint:gosec
+	return pathutil.FileReplace(systemdDropIn, []byte(content), 0o644)
 }
 
 // chownInstall recursively chowns the package install path to the

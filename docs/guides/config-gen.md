@@ -217,7 +217,7 @@ set. Uncomment a line to use it.
 |----------|----------------|-------------|
 | `SKYCOIND` | `true` | Autostart skycoin daemon (full node, syncs the chain) |
 | `SKYCOIND_FIBER_TOML` | `'/path/to/fiber.toml'` | FIBER_TOML path. Empty = vanilla skycoin. Set to a fiber.toml to make the daemon serve a fibercoin chain instead. |
-| `SKYCOIND_API_SETS` | `'STATUS,WALLET,READ'` | GUI API sets to enable on the daemon (comma-separated list). Empty = the daemon's compiled-in defaults. See: 'skywire skycoin daemon --help' for the full list. Common values: STATUS,WALLET,READ,TXN,BACKGROUND_SCANNER |
+| `SKYCOIND_API_SETS` | `'STATUS,WALLET,READ'` | API sets to enable on the daemon (comma-separated list). Empty = all of them. See: 'skywire skycoin daemon --help' for the full list. Common values: STATUS,WALLET,READ,TXN,BACKGROUND_SCANNER |
 | `SKYCOIND_USER` | `'youruser'` | Drop skycoin daemon to this user (POSIX setuid before exec). Empty = run as the visor's own UID. The chain ends up under ~&lt;user&gt;/.skycoin/data.db, so picking the right user matters for chain ownership across upgrades. |
 | `SKYCOIND_INSTANCES` | `('skycoin' 'mdl')` | Run multiple skycoin daemon instances (one per fibercoin chain), comma-separated instance names. Empty = the single default daemon. Each instance takes its own fiber.toml / API-sets / port set. |
 | `SKYCOIND_FLAGS` | `'-launch-browser=false'` | Extra flags passed verbatim to each skycoin daemon invocation. |
