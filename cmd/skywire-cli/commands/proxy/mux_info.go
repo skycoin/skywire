@@ -482,10 +482,10 @@ func (t *muxRateTracker) render(cmd *cobra.Command, infos any) {
 			}
 			// Loss recovery, one line: the sender's retransmit window and the
 			// inbound SACK feedback, then the receive frontier's wedge history.
-			// A stalled group witherr=%d window_waits=%d/%d tlp=%d | sack_recv going stale is a dead feedback path;
+			// A stalled group with sack_recv going stale is a dead feedback path;
 			// one with retx_skip climbing is a retx window that aged out.
 			if r := rg.Recovery; r != nil {
-				cmdutil.Printf("       recovery: retx_held=%d[%d..%d] sent=%d skip_missing=%d req[sack=%d hol=%d flush=%d] err=%d window_waits=%d/%d tlp=%d | sack_recv| sack_recv=%d %s contig=%d | sack_sent=%d %s | reorder_drops=%d wedge_ticks=%d wedges=%d longest=%dms\n",
+				cmdutil.Printf("       recovery: retx_held=%d[%d..%d] sent=%d skip_missing=%d req[sack=%d hol=%d flush=%d] err=%d window_waits=%d/%d tlp=%d | sack_recv=%d %s contig=%d | sack_sent=%d %s | reorder_drops=%d wedge_ticks=%d wedges=%d longest=%dms\n",
 					r.RetxHeld, r.RetxMinSeq, r.RetxMaxSeq, r.RetxSent, r.RetxSkippedMissing, r.RetxReqSACK, r.RetxReqHOL, r.RetxReqFlush, r.RetxSendErrors, r.SendWindowWaits, r.SendWindowTimeouts, r.TLPProbes,
 					r.SACKsRecv, msAgo(r.LastSACKRecvMsAgo), r.LastSACKRecvContig,
 					r.SACKsSent, msAgo(r.LastSACKSentMsAgo),
