@@ -20,7 +20,7 @@ skywire cli tp add edge <public-key>
   -b, --batch int          number of transports to add in parallel (default 5)
       --rpc string         RPC server address (env: SKYWIRE_RPC) (default "localhost:3435")
   -o, --timeout duration   timeout for each transport addition (default 30s)
-  -d, --tpdurl string      transport discovery url
+  -d, --tpdurl string      transport discovery url (default: ask the visor)
   -v, --verbose            verbose output
 ```
 

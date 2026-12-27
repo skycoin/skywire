@@ -13,6 +13,7 @@ import (
 	clirpc "github.com/skycoin/skywire/cmd/skywire-cli/commands/rpc"
 	"github.com/skycoin/skywire/pkg/alerts"
 	"github.com/skycoin/skywire/pkg/cipher"
+	"github.com/skycoin/skywire/pkg/cmdutil"
 )
 
 func init() {
@@ -291,14 +292,19 @@ var alertsTestCmd = &cobra.Command{
 			internal.PrintFatalError(cmd.Flags(), err)
 		}
 		var b strings.Builder
+		failed := false
 		for _, r := range res {
 			if r.Err == "" {
 				fmt.Fprintf(&b, "%s %s: sent\n", r.Channel, r.Target)
 			} else {
+				failed = true
 				fmt.Fprintf(&b, "%s %s: FAILED: %s\n", r.Channel, r.Target, r.Err)
 			}
 		}
 		internal.PrintOutput(cmd.Flags(), res, b.String())
+		if failed {
+			cmdutil.Exit(1)
+		}
 	},
 }
 

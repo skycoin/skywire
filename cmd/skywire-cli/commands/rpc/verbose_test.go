@@ -1,12 +1,12 @@
 // Package clirpc cmd/skywire-cli/commands/rpc/verbose_test.go unit tests for the verbose log-stream
-// helpers — emitEntry formatting, the OpenVerbose/WithVerbose filter guards,
+// helpers — emitEntry formatting, the OpenVerbose filter guard,
 // and the WaitSubscribed select arms — without a live gRPC server.
 package clirpc
 
 import (
 	"bytes"
 	"context"
-	"errors"
+	"net"
 	"testing"
 	"time"
 
@@ -92,24 +92,20 @@ func TestWaitSubscribed_CtxCanceled(t *testing.T) {
 	require.Error(t, err)
 }
 
-// ---- WithVerbose -----------------------------------------------------------
+// ---- Close -----------------------------------------------------------------
 
-func TestWithVerbose_EmptyFilterRunsFn(t *testing.T) {
-	sentinel := errors.New("ran")
-	err := WithVerbose(context.Background(), "127.0.0.1:1", VerboseFilter{}, func() error {
-		return sentinel
-	})
-	require.ErrorIs(t, err, sentinel)
-}
-
-func TestWithVerbose_WithFilterRunsFn(t *testing.T) {
-	// Canceled ctx makes WaitSubscribed return promptly; fn still runs and
-	// its result propagates.
-	ran := false
-	err := WithVerbose(canceledCtx(), "127.0.0.1:1", VerboseFilter{Modules: []string{"dmsg"}}, func() error {
-		ran = true
-		return nil
-	})
+// Close has to end the stream itself, the callers cancel their context later.
+func TestVerboseCloseEndsStream(t *testing.T) {
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
-	require.True(t, ran)
+	defer lis.Close() //nolint:errcheck
+	v, err := OpenVerbose(context.Background(), lis.Addr().String(), VerboseFilter{AppName: "vpn"})
+	require.NoError(t, err)
+	done := make(chan struct{})
+	go func() { v.Close(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close waits for a stream that nothing ends")
+	}
 }

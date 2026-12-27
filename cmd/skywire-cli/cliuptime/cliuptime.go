@@ -90,7 +90,6 @@ func newTableCmd(cfg Config) *cobra.Command {
 		listVers    bool
 		minDaily    int
 		jsonOut     bool
-		timeout     time.Duration
 		cacheDir    string
 		cacheAge    int
 		dr          dateRange
@@ -147,7 +146,7 @@ func newTableCmd(cfg Config) *cobra.Command {
 	cmd.Flags().StringVar(&dr.until, "until", "", "include days on or before this date (YYYY-MM-DD)")
 	cmd.Flags().BoolVarP(&dr.all, "all", "a", false, "include every day the server returned")
 	cmd.Flags().BoolVar(&jsonOut, "json", false, "emit raw JSON")
-	cmd.Flags().DurationVar(&timeout, "timeout", 30*time.Second, "HTTP timeout")
+	cmd.Flags().DurationVar(&clirpc.RequestTimeout, "timeout", 0, "limit for each request, 0 for the limits of each way to fetch it (30s by RPC, 45s over dmsg)")
 	cmd.Flags().StringVar(&cacheDir, "cache-dir", defaultCacheDir(cfg.DefaultURL), "cache directory (\"\" disables cache)")
 	cmd.Flags().IntVarP(&cacheAge, "cache-age", "m", 5, "re-fetch if cache is older than N minutes (0 disables)")
 	clirpc.RegisterFetchFlags(cmd)
@@ -176,7 +175,6 @@ func newGraphCmd(cfg Config) *cobra.Command {
 		hoursBack   int
 		verbose     bool
 		jsonOut     bool
-		timeout     time.Duration
 		cacheDir    string
 		cacheAge    int
 		dr          dateRange
@@ -251,7 +249,7 @@ and --per-day modes; --hours ignores them.`,
 	cmd.Flags().StringVar(&dr.until, "until", "", "include days on or before this date (YYYY-MM-DD)")
 	cmd.Flags().BoolVarP(&dr.all, "all", "a", false, "include every day the server returned (default when --days/--since/--until not set)")
 	cmd.Flags().BoolVar(&jsonOut, "json", false, "emit raw JSON instead of rendering")
-	cmd.Flags().DurationVar(&timeout, "timeout", 30*time.Second, "HTTP timeout")
+	cmd.Flags().DurationVar(&clirpc.RequestTimeout, "timeout", 0, "limit for each request, 0 for the limits of each way to fetch it (30s by RPC, 45s over dmsg)")
 	cmd.Flags().StringVar(&cacheDir, "cache-dir", defaultCacheDir(cfg.DefaultURL), "cache directory (\"\" disables cache)")
 	cmd.Flags().IntVarP(&cacheAge, "cache-age", "m", 5, "re-fetch if cache is older than N minutes (0 disables)")
 	cmd.Flags().BoolVar(&shuffle, "shuffle", false, "render rows in random order (test: do visual banding patterns travel with the rows or with PK-sort?)")

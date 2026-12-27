@@ -70,19 +70,18 @@ a "(restart loop?)" tag.
 			internal.PrintFatalError(cmd.Flags(), err)
 		}
 
-		rpcClient, err := clirpc.Client(cmd.Flags())
-		if err != nil {
-			cmdutil.Exit(1)
-		}
-
 		if uptimeLive {
-			err := livetui.Run(func(ctx context.Context) (string, error) {
-				hist, err := rpcClient.UptimeHistory(args)
+			refresh, err := clirpc.LiveRender(cmd.Flags(), func(visor visorapi.API) (string, error) {
+				hist, err := visor.UptimeHistory(args)
 				if err != nil {
 					return "", err
 				}
 				return renderUptimeHuman(hist, args), nil
-			}, livetui.Options{
+			})
+			if err != nil {
+				cmdutil.Exit(1)
+			}
+			err = livetui.Run(refresh, livetui.Options{
 				Title:    "skywire cli visor uptime",
 				Interval: time.Second,
 			})
@@ -92,6 +91,10 @@ a "(restart loop?)" tag.
 			return
 		}
 
+		rpcClient, err := clirpc.Client(cmd.Flags())
+		if err != nil {
+			cmdutil.Exit(1)
+		}
 		hist, err := rpcClient.UptimeHistory(args)
 		if err != nil {
 			internal.PrintFatalRPCError(cmd.Flags(), err)

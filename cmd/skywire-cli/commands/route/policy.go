@@ -286,6 +286,9 @@ reports p50 + average per-call eval time. Use this before
 deploying a complex policy to confirm it stays inside the
 50ms per-dial timeout budget.`,
 	RunE: func(cmd *cobra.Command, _ []string) error {
+		if policyBenchIter < 1 {
+			return fmt.Errorf("--iter must be at least 1, not %d", policyBenchIter)
+		}
 		path, src, err := resolvePolicySource()
 		if err != nil {
 			return err

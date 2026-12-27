@@ -15,7 +15,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/skycoin/skywire/pkg/cmdutil"
 
@@ -37,7 +36,6 @@ var (
 	tpUptimeVisors   []string
 	tpUptimeOnline   bool
 	tpUptimeType     string
-	tpUptimeTimeout  time.Duration
 	tpUptimeCacheDir string
 	tpUptimeCacheAge int
 )
@@ -63,7 +61,7 @@ func init() {
 	tpUptimeCmd.Flags().BoolVarP(&tpUptimeOnline, "on", "o", false, "only include currently online transports")
 	tpUptimeCmd.Flags().StringVarP(&tpUptimeType, "type", "t", "", "filter by transport type (stcpr / sudph / dmsg / stcp)")
 	tpUptimeCmd.Flags().Bool("json", false, "emit raw JSON")
-	tpUptimeCmd.Flags().DurationVar(&tpUptimeTimeout, "timeout", 30*time.Second, "HTTP timeout")
+	tpUptimeCmd.Flags().DurationVar(&clirpc.RequestTimeout, "timeout", 0, "limit for each request, 0 for the limits of each way to fetch it (30s by RPC, 45s over dmsg)")
 	tpUptimeCmd.Flags().StringVar(&tpUptimeCacheDir, "cache-dir", defaultTpUptimeCacheDir(), "cache directory (\"\" disables)")
 	tpUptimeCmd.Flags().IntVar(&tpUptimeCacheAge, "cache-age", 5, "re-fetch if cache is older than N minutes (0 disables)")
 	clirpc.RegisterFetchFlags(tpUptimeCmd)

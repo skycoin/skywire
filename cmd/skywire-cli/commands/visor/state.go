@@ -94,27 +94,36 @@ Examples:
 
 		fields := parseSelect(stateSelect)
 
+		// fetch pulls one snapshot: the projected RPC when --select is set
+		// (server builds only those subtrees), otherwise the full snapshot so
+		// behavior against an older visor is unchanged.
+		fetch := func(visor visorapi.API) (*visorapi.StateSnapshot, error) {
+			if len(fields) > 0 {
+				return visor.StateSnapshotProjected(fields)
+			}
+			return visor.StateSnapshot()
+		}
+
+		if stateWatch > 0 {
+			session, err := clirpc.VisorSessionOpen(cmd.Flags())
+			if err != nil {
+				internal.PrintFatalError(cmd.Flags(), fmt.Errorf("unable to create RPC client: %w", err))
+			}
+			watchState(cmd, func() (snap *visorapi.StateSnapshot, err error) {
+				err = session.Call(func(visor visorapi.API) error {
+					snap, err = fetch(visor)
+					return err
+				})
+				return snap, err
+			})
+			return
+		}
+
 		rpcClient, err := clirpc.Client(cmd.Flags())
 		if err != nil {
 			internal.PrintFatalError(cmd.Flags(), fmt.Errorf("unable to create RPC client: %w", err))
 		}
-
-		// fetch pulls one snapshot: the projected RPC when --select is set
-		// (server builds only those subtrees), otherwise the full snapshot so
-		// behavior against an older visor is unchanged.
-		fetch := func() (*visorapi.StateSnapshot, error) {
-			if len(fields) > 0 {
-				return rpcClient.StateSnapshotProjected(fields)
-			}
-			return rpcClient.StateSnapshot()
-		}
-
-		if stateWatch > 0 {
-			watchState(cmd, fetch)
-			return
-		}
-
-		snap, err := fetch()
+		snap, err := fetch(rpcClient)
 		if err != nil {
 			internal.PrintFatalRPCError(cmd.Flags(), err)
 		}

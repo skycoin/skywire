@@ -213,6 +213,7 @@ func runPingTreeStream(cmd *cobra.Command, _ []string) {
 	}
 
 	stats := newPingTreeStats()
+	failed := false
 	startedAt := time.Now()
 
 	if !streamJSON && !streamQuiet {
@@ -222,8 +223,7 @@ func runPingTreeStream(cmd *cobra.Command, _ []string) {
 	for {
 		ev, recvErr := stream.Recv()
 		if recvErr != nil {
-			// EOF is normal stream-end; everything else is a problem.
-			if recvErr == io.EOF || recvErr == context.Canceled {
+			if streamClosed(recvErr) {
 				break
 			}
 			cmdutil.Eprintf("error: stream recv: %v\n", recvErr)
@@ -233,6 +233,9 @@ func runPingTreeStream(cmd *cobra.Command, _ []string) {
 		// Always update stats so the summary is correct regardless of
 		// stdout mode.
 		stats.record(ev)
+		if ev.GetServerError() != nil {
+			failed = true
+		}
 
 		// File tee always emits NDJSON.
 		if fileEnc != nil {
@@ -260,6 +263,9 @@ func runPingTreeStream(cmd *cobra.Command, _ []string) {
 	// mode the consumer parses run_done out of the NDJSON stream.
 	if !streamJSON {
 		stats.printSummary(cmdutil.Stdout())
+	}
+	if failed {
+		cmdutil.Exit(1)
 	}
 }
 

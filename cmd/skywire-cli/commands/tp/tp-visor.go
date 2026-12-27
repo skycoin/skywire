@@ -2,7 +2,6 @@
 package clitp
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -114,6 +113,9 @@ Set cache file location to "" to avoid using cache files`,
 	Run: func(cmd *cobra.Command, _ []string) {
 		// --- Fetch SD ---
 		sds := clirpc.FetchCachedServiceURL(cmd.Flags(), vCacheFileSD, vSDURL+"/api/services?type="+visorServiceType, vCacheFilesAge)
+		if sds == "" {
+			internal.PrintFatalError(cmd.Flags(), fmt.Errorf("no answer from the service discovery at %s", vSDURL))
+		}
 		if vRawData {
 			internal.PrintRawJSON(cmd.Flags(), sds, string(pretty.Color(pretty.Pretty([]byte(sds)), nil)))
 			return
@@ -122,9 +124,10 @@ Set cache file location to "" to avoid using cache files`,
 		// --- If JSON output requested ---
 		if vJSONOutput {
 			var list []servicedisc.Service
-			json.Unmarshal([]byte(sds), &list) //nolint:errcheck,gosec
-			var b bytes.Buffer
-			internal.PrintOutput(cmd.Flags(), list, b.String())
+			if err := json.Unmarshal([]byte(sds), &list); err != nil {
+				internal.PrintFatalError(cmd.Flags(), fmt.Errorf("parse the service list: %w", err))
+			}
+			internal.PrintOutput(cmd.Flags(), list, "")
 			return
 		}
 

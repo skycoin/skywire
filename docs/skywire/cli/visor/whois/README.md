@@ -10,9 +10,8 @@ Examples:
   skywire cli visor whois <pk>             # human-readable table
   skywire cli visor whois <pk> --json      # full raw responses, scriptable
 
-Best-effort: each service is queried in parallel with --timeout per
-request. A service being down marks its block as 'unreachable'
-rather than failing the whole command.
+Best-effort: --timeout limits each request, and a service being down
+shows its error in its block rather than failing the whole command.
 
 ## Usage
 
@@ -23,8 +22,8 @@ skywire cli visor whois <pk>
 ## Flags
 
 ```
-  -t, --timeout duration   per-service request timeout (default 5s)
-      --tpd string         transport-discovery URL (default "dmsg://02b307aee5c8ce1666c63891f8af25ad2f0a47a243914c963942b3ba35b9d095ae:80")
+  -t, --timeout duration   limit for each request, 0 for the limits of each way to fetch it (30s by RPC, 45s over dmsg)
+      --tpd string         transport-discovery URL (the visor asks its own when this is not given) (default "dmsg://02b307aee5c8ce1666c63891f8af25ad2f0a47a243914c963942b3ba35b9d095ae:80")
       --sd string          service-discovery URL (default "dmsg://0204890f9def4f9a5448c2e824c6a4afc85fd1f877322320898fafdf407cc6fef7:80")
 ```
 

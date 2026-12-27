@@ -2,6 +2,7 @@
 package clivisor
 
 import (
+	"errors"
 	"fmt"
 	"os/user"
 	"strconv"
@@ -14,6 +15,7 @@ import (
 
 	internal "github.com/skycoin/skywire/cmd/skywire-cli/cliutil"
 	clirpc "github.com/skycoin/skywire/cmd/skywire-cli/commands/rpc"
+	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
 func init() {
@@ -26,6 +28,9 @@ var userCmd = &cobra.Command{
 	Use:   "user",
 	Short: "Show the user the visor process is running as",
 	Run: func(cmd *cobra.Command, _ []string) {
+		if clirpc.Via != "" || clirpc.VisorPK != "" || strings.Contains(clirpc.AddrOfRun(), "://") {
+			internal.PrintFatalError(cmd.Flags(), errors.New("visor user looks at the processes of this host, it does not work for a remote visor"))
+		}
 		// First check if visor is running via RPC
 		rpcClient, err := clirpc.Client(cmd.Flags())
 		if err != nil {
@@ -37,9 +42,13 @@ var userCmd = &cobra.Command{
 			internal.PrintFatalError(cmd.Flags(), fmt.Errorf("visor not responding: %v", err))
 		}
 
-		// Find the skywire visor process and its user
-		// Try to find PID via process list
-		pidStr, err := script.Exec("pgrep -f 'skywire visor'").First(1).String()
+		// The visor's own PID, or the process list for a visor without a session store.
+		var pidStr string
+		if hist, histErr := rpcClient.UptimeHistory(visorapi.UptimeHistoryArgs{}); histErr == nil && hist.Current.PID > 0 {
+			pidStr = strconv.Itoa(hist.Current.PID)
+		} else {
+			pidStr, err = script.Exec("pgrep -f 'skywire visor'").First(1).String()
+		}
 		if err != nil || strings.TrimSpace(pidStr) == "" {
 			// Fallback: report the current user (CLI is likely running as same user or root)
 			u, err := user.Current()

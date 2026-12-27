@@ -29,6 +29,7 @@ import (
 	internal "github.com/skycoin/skywire/cmd/skywire-cli/cliutil"
 	"github.com/skycoin/skywire/cmd/skywire-cli/cliutil/livetui"
 	clirpc "github.com/skycoin/skywire/cmd/skywire-cli/commands/rpc"
+	"github.com/skycoin/skywire/pkg/cliout"
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
@@ -78,18 +79,18 @@ A feed that's never been touched in this visor process won't appear.
 With --live the table updates every second so you can watch the
 cycle goroutine refresh.`,
 	Run: func(cmd *cobra.Command, _ []string) {
-		rpcClient, err := clirpc.Client(cmd.Flags())
-		if err != nil {
-			internal.PrintFatalError(cmd.Flags(), err)
-		}
 		if cxoStatusLive {
-			err := livetui.Run(func(ctx context.Context) (string, error) {
-				st, err := rpcClient.CXOStatus()
+			refresh, err := clirpc.LiveRender(cmd.Flags(), func(visor visorapi.API) (string, error) {
+				st, err := visor.CXOStatus()
 				if err != nil {
 					return "", err
 				}
 				return formatCXOStatus(st), nil
-			}, livetui.Options{
+			})
+			if err != nil {
+				internal.PrintFatalError(cmd.Flags(), err)
+			}
+			err = livetui.Run(refresh, livetui.Options{
 				Title:    "skywire cli visor cxo status",
 				Interval: time.Second,
 			})
@@ -97,6 +98,10 @@ cycle goroutine refresh.`,
 				internal.PrintFatalError(cmd.Flags(), err)
 			}
 			return
+		}
+		rpcClient, err := clirpc.Client(cmd.Flags())
+		if err != nil {
+			internal.PrintFatalError(cmd.Flags(), err)
 		}
 		st, err := rpcClient.CXOStatus()
 		if err != nil {
@@ -289,8 +294,7 @@ Paths per feed:
 			}
 		}
 
-		jsonOut, _ := cmd.Flags().GetBool(internal.JSONString) //nolint:errcheck
-		if jsonOut {
+		if cliout.MachineMode(cmd) {
 			out := struct {
 				Feed       string    `json:"feed"`
 				Path       string    `json:"path"`

@@ -265,7 +265,7 @@ func runMuxBandwidth(cmd *cobra.Command, args []string) {
 	for {
 		ev, recvErr := stream.Recv()
 		if recvErr != nil {
-			if recvErr == io.EOF || recvErr == context.Canceled {
+			if streamClosed(recvErr) {
 				break
 			}
 			cmdutil.Eprintf("mux-bw: stream recv: %v\n", recvErr)
@@ -296,6 +296,9 @@ func runMuxBandwidth(cmd *cobra.Command, args []string) {
 
 	if !muxBwJSON {
 		tracker.printSummary(cmdutil.Stdout())
+	}
+	if ctx.Err() == nil && tracker.failed() {
+		cmdutil.Exit(1)
 	}
 }
 
@@ -445,6 +448,12 @@ func (t *muxBwTracker) record(ev *rpcgrpc.MuxBandwidthEvent) {
 	case *rpcgrpc.MuxBandwidthEvent_Error:
 		t.srvErr = p.Error.Message
 	}
+}
+
+// failed reports a run that ended early or never had a route.
+func (t *muxBwTracker) failed() bool {
+	return t.srvErr != "" || t.done == nil || !slices.ContainsFunc(t.routeSet,
+		func(r *rpcgrpc.MuxRouteEstablished) bool { return !r.Failed })
 }
 
 func (t *muxBwTracker) printSummary(w io.Writer) {

@@ -41,7 +41,7 @@ skywire cli ut mdisc graph
       --shuffle-seed int     seed for --shuffle; 0 = time-based (different every run)
       --since string         include days on or after this date (YYYY-MM-DD)
       --sk cipher.SecKey     secret key for the CLI-owned dmsg client (random if unset; prefer --config to avoid shell-history leak) (default 0000000000000000000000000000000000000000000000000000000000000000)
-      --timeout duration     HTTP timeout (default 30s)
+      --timeout duration     limit for each request, 0 for the limits of each way to fetch it (30s by RPC, 45s over dmsg)
       --until string         include days on or before this date (YYYY-MM-DD)
       --url string           discovery base URL (default "dmsg://022e607e0914d6e7ccda7587f95790c09e126bbd506cc476a1eda852325aadd1aa:80")
   -v, --verbose              include version / online state / range header per visor

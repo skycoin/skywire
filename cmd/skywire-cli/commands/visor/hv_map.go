@@ -34,7 +34,7 @@ var (
 )
 
 func init() {
-	hvMapCmd.Flags().StringVar(&hvMapEnv, "deployment", "prod", "name the keys the prod or test deployment publishes; none skips it")
+	hvMapCmd.Flags().StringVar(&hvMapEnv, "deployment", "prod", "name the keys the prod deployment publishes, none skips it")
 	hvMapCmd.Flags().BoolVar(&hvMapLinode, "linode", false, "name each visor by the Linode with its public IP (runs linode-cli)")
 	hvMapCmd.Flags().BoolVar(&hvMapAllApps, "all-apps", false, "also list stopped apps")
 	hvCmd.AddCommand(hvMapCmd)
@@ -53,6 +53,14 @@ their role, and a final branch lists the published keys no visor here runs.
 Given keys, the tree shows only those visors, in that order, and the final
 branch lists the published keys none of them embeds.`,
 	Run: func(cmd *cobra.Command, args []string) {
+		roles := map[cipher.PubKey]string{}
+		switch hvMapEnv {
+		case "prod":
+			roles = deploymentRoles(deployment.Prod)
+		case "none", "":
+		default:
+			internal.PrintFatalError(cmd.Flags(), fmt.Errorf("--deployment must be prod or none"))
+		}
 		only := map[cipher.PubKey]bool{}
 		for _, a := range args {
 			var pk cipher.PubKey
@@ -79,14 +87,6 @@ branch lists the published keys none of them embeds.`,
 		slices.SortStableFunc(m.Visors, func(a, b mapVisor) int {
 			return cmp.Compare(order[a.PK], order[b.PK])
 		})
-		roles := map[cipher.PubKey]string{}
-		switch hvMapEnv {
-		case "prod":
-			roles = deploymentRoles(deployment.Prod)
-		case "none", "":
-		default:
-			internal.PrintFatalError(cmd.Flags(), fmt.Errorf("--deployment must be prod or none"))
-		}
 		m.applyRoles(roles)
 		if hvMapLinode {
 			if err := m.applyLinodes(); err != nil {

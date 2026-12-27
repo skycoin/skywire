@@ -98,6 +98,9 @@ var addPvCmd = &cobra.Command{
   transports to the top N visors (by transport count). This is useful for
   improving network connectivity and reachability.`,
 	Run: func(cmd *cobra.Command, _ []string) {
+		if pvRetries < 1 {
+			internal.PrintFatalError(cmd.Flags(), fmt.Errorf("--retries must be at least 1, not %d", pvRetries))
+		}
 		if pvTransportType != "" && !types.Valid(types.Type(pvTransportType)) {
 			logger.Fatal("Invalid transport type (use one of "+knownTypes()+"): ", pvTransportType)
 		}
@@ -246,6 +249,7 @@ var addPvCmd = &cobra.Command{
 						}
 
 						// Try each TPS node
+						tpErr = errNoSetupNode
 						for _, tpsPK := range tpsNodes {
 							if err := rpcClient.TPSExternalHealthCheck(tpsPK); err != nil {
 								continue

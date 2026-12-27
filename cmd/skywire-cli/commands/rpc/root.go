@@ -5,12 +5,10 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
-	"net/rpc"
 	"os"
 	"strconv"
 	"strings"
@@ -49,10 +47,11 @@ var (
 	Addr string
 	// Timeout is the timeout for RPC calls in seconds (0 = unlimited)
 	Timeout int = 30
+	// RequestTimeout is the --timeout of the commands that fetch from a
+	// service. 0 leaves the RPC timeout and the limits of each fetch step.
+	RequestTimeout time.Duration
 	// VisorPK is the public key of the visor to connect to over dmsg
 	VisorPK string
-	// CliSK is the secret key for authenticating CLI over dmsg
-	CliSK string
 	// Via, when non-empty, requests proxy to a remote visor through
 	// the local visor named by --rpc. Supported schemes:
 	//   - "dmsg://<pk>" — local visor opens a dmsg stream to
@@ -172,11 +171,17 @@ func clientImpl(cmdFlags *pflag.FlagSet, quiet bool) (visorapi.API, error) {
 		}
 		return nil, err
 	}
-	// Timeout of 0 means unlimited
-	rpcCallTimeout := time.Duration(Timeout) * time.Second
 	// Use logger with RPC address as tag for better identification
 	rpcLogger := logging.MustGetLogger(fmt.Sprintf("rpc://%s", addr))
-	return visorapi.NewRPCClient(rpcLogger, conn, visorapi.RPCPrefix, rpcCallTimeout), nil
+	return visorapi.NewRPCClient(rpcLogger, conn, visorapi.RPCPrefix, callTimeout()), nil
+}
+
+// callTimeout limits one RPC call, 0 for no limit.
+func callTimeout() time.Duration {
+	if RequestTimeout > 0 {
+		return RequestTimeout
+	}
+	return time.Duration(Timeout) * time.Second
 }
 
 // viaClient dispatches a `--via <scheme>://<pk>` request to the
@@ -268,7 +273,7 @@ func viaSkynetProbe(remotePK cipher.PubKey) error {
 	probe := visorapi.NewRPCClient(logger, conn, visorapi.RPCPrefix, skynet.DefaultSkynetWait)
 	defer conn.Close() //nolint:errcheck
 	_, err = probe.Uptime()
-	if _, ok := errors.AsType[rpc.ServerError](err); ok {
+	if Refused(err) {
 		return nil
 	}
 	return err
@@ -336,98 +341,9 @@ func bridgeClient(cmdFlags *pflag.FlagSet, scheme byte, pkStr string, port uint1
 		return nil, err
 	}
 
-	rpcCallTimeout := time.Duration(Timeout) * time.Second
 	schemeName := [...]string{"dmsg", "skynet", "hv"}[min(int(scheme), 2)]
 	rpcLogger := logging.MustGetLogger(fmt.Sprintf("%s://%s", schemeName, pkStr))
-	return visorapi.NewRPCClient(rpcLogger, conn, visorapi.RPCPrefix, rpcCallTimeout), nil
-}
-
-// DmsgClient creates an RPC client over dmsg
-func DmsgClient(cmdFlags *pflag.FlagSet) (visorapi.API, error) {
-	// Parse visor public key
-	visorPubKey := cipher.PubKey{}
-	if err := visorPubKey.UnmarshalText([]byte(VisorPK)); err != nil {
-		internal.PrintError(cmdFlags, fmt.Errorf("invalid visor public key: %v", err))
-		return nil, err
-	}
-
-	// Parse CLI secret key. The standalone dmsg client needs a
-	// keypair distinct from the local visor's — dmsg-discovery
-	// rejects duplicate PK registrations, so reusing the visor's
-	// SK from /opt/skywire/skywire.json on the same host hits a
-	// PK-already-registered EOF before any stream can open.
-	//
-	// In practice this means operators have to add a dedicated
-	// CLI keypair to the remote visor's dmsgpty whitelist and
-	// pass --cli <sk> here. The future bridge architecture (CLI
-	// borrows the local visor's dmsg client via an RPC proxy
-	// method) will lift this requirement; until then the explicit
-	// --cli flag is the auth path.
-	var cliPK cipher.PubKey
-	var cliSK cipher.SecKey
-	if CliSK != "" {
-		if err := cliSK.UnmarshalText([]byte(CliSK)); err != nil {
-			internal.PrintError(cmdFlags, fmt.Errorf("invalid CLI secret key: %v", err))
-			return nil, err
-		}
-		var err error
-		cliPK, err = cliSK.PubKey()
-		if err != nil {
-			internal.PrintError(cmdFlags, fmt.Errorf("failed to derive public key: %v", err))
-			return nil, err
-		}
-		logger.Infof("Using --cli key: %s", cliPK)
-	} else {
-		cliPK, cliSK = cipher.GenerateKeyPair()
-		logger.Warnf("No --cli key provided, using ephemeral key (rejected by any whitelisted listener): %s", cliPK)
-	}
-
-	// Create dmsg client
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second*30)
-	defer cancel()
-
-	dmsgConf := &dmsg.Config{
-		MinSessions:    1,
-		UpdateInterval: time.Minute,
-	}
-
-	// Use production dmsg discovery
-	dmsgDisc := disc.NewHTTP(deployment.Prod.DmsgDiscovery, &http.Client{}, logger)
-
-	dmsgC := dmsg.NewClient(cliPK, cliSK, dmsgDisc, dmsgConf)
-	go dmsgC.Serve(context.Background())
-
-	// Wait for dmsg client to be ready
-	select {
-	case <-dmsgC.Ready():
-		logger.Info("Dmsg client ready")
-	case <-ctx.Done():
-		internal.PrintError(cmdFlags, fmt.Errorf("dmsg client initialization timed out"))
-		return nil, ctx.Err()
-	}
-
-	// Dial visor over dmsg at the visor-RPC port. Previously this
-	// dialed DmsgHypervisorPort 46 which is wrong-direction (visors
-	// DIAL hypervisors there; the hypervisor side runs rpc.Client,
-	// not rpc.Server). DmsgVisorRPCPort is the correct port —
-	// visor runs rpc.Server.ServeConn on accepted streams there,
-	// gated by the same hypervisor + dmsgpty whitelist as
-	// TransportRPCServer.
-	addr := dmsg.Addr{PK: visorPubKey, Port: skyenv.DmsgVisorRPCPort}
-	logger.Infof("Dialing visor %s over dmsg on port %d...", visorPubKey, skyenv.DmsgVisorRPCPort)
-
-	conn, err := dmsgC.Dial(ctx, addr)
-	if err != nil {
-		internal.PrintError(cmdFlags, fmt.Errorf("failed to dial visor over dmsg: %v", err))
-		return nil, err
-	}
-
-	logger.Info("Connected to visor over dmsg")
-	// Use the configured timeout for RPC calls
-	rpcCallTimeout := time.Duration(Timeout) * time.Second
-	// Use logger with dmsg address as tag for better identification
-	dmsgLogger := logging.MustGetLogger(fmt.Sprintf("dmsg://%s", VisorPK))
-	return visorapi.NewRPCClient(dmsgLogger, conn, visorapi.RPCPrefix, rpcCallTimeout), nil
+	return visorapi.NewRPCClient(rpcLogger, conn, visorapi.RPCPrefix, callTimeout()), nil
 }
 
 var (
@@ -806,50 +722,17 @@ func splitOn(s string, sep byte) []string {
 	return out
 }
 
-// fetchViaDmsgDirect creates ephemeral DMSG direct clients — one per DMSG server —
-// and uses a FallbackRoundTripper to try each until one reaches the target service.
-// This matches the pattern used by `skywire dmsg curl -B`: services connect to DMSG
-// servers directly (not via discovery), so we must connect to each server to find them.
+// fetchViaDmsgDirect gets a dmsg:// URL without a visor.
 func fetchViaDmsgDirect(flags *pflag.FlagSet, dmsgURL string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), max(45*time.Second, RequestTimeout))
 	defer cancel()
 
-	// Keep the direct-client loggers quiet. They otherwise dump
-	// session-open / yamux / EOF / entry-delete chatter at debug level
-	// for every fetch, which drowns the caller's own output. Use a
-	// dedicated master logger so we don't mutate the global one.
-	dmaster := logging.NewMasterLogger()
-	dmaster.SetLevel(logging.ErrorLevel)
-	dlog := dmaster.PackageLogger("cli:dmsg-fetch")
-
-	pk, sk, servers, idSource := resolveFetchIdentity(flags)
-	logger.Debugf("direct DMSG identity: pk=%s source=%s", pk, idSource)
-	if len(servers) == 0 {
-		return nil, fmt.Errorf("no DMSG servers configured")
+	client, stop, err := DmsgDirectHTTPClient(ctx, flags, dmsgURL)
+	if err != nil {
+		return nil, err
 	}
-
-	// Connect to each DMSG server via a separate direct client (same as dmsg curl -B)
-	var dmsgClients []*dmsg.Client
-	destination := dmsg.ExtractPKFromDmsgAddr(dmsgURL)
-	for _, server := range servers {
-		dmsgDC, closeFn, err := dmsgclient.StartDmsgDirectWithServers(ctx, dlog, pk, sk, "", []*disc.Entry{&server}, 1, destination)
-		if err != nil {
-			dlog.WithError(err).Debug("Failed to start direct client for server, skipping...")
-			continue
-		}
-		dmsgClients = append(dmsgClients, dmsgDC)
-		defer closeFn()
-	}
-
-	if len(dmsgClients) == 0 {
-		return nil, fmt.Errorf("failed to connect to any DMSG servers")
-	}
-
-	// FallbackRoundTripper tries each client until one succeeds
-	client := &http.Client{
-		Transport: dmsgclient.NewFallbackRoundTripper(ctx, dmsgClients),
-		Timeout:   30 * time.Second,
-	}
+	defer stop()
+	client.Timeout = max(30*time.Second, RequestTimeout)
 
 	resp, err := client.Get(dmsgURL) //nolint:gosec
 	if err != nil {
@@ -867,6 +750,50 @@ func fetchViaDmsgDirect(flags *pflag.FlagSet, dmsgURL string) ([]byte, error) {
 	}
 
 	return body, nil
+}
+
+// DmsgDirectHTTPClient is an HTTP client for the dmsg:// host of dmsgURL that
+// needs no visor. The caller stops it.
+//
+// It holds one dmsg client per server and tries each, because a service is
+// connected to servers of its own choice and has no discovery entry.
+func DmsgDirectHTTPClient(ctx context.Context, flags *pflag.FlagSet, dmsgURL string) (*http.Client, func(), error) {
+	// Keep the direct-client loggers quiet. They otherwise dump
+	// session-open / yamux / EOF / entry-delete chatter at debug level
+	// for every fetch, which drowns the caller's own output. Use a
+	// dedicated master logger so we don't mutate the global one.
+	dmaster := logging.NewMasterLogger()
+	dmaster.SetLevel(logging.ErrorLevel)
+	dlog := dmaster.PackageLogger("cli:dmsg-fetch")
+
+	pk, sk, servers, idSource := resolveFetchIdentity(flags)
+	logger.Debugf("direct DMSG identity: pk=%s source=%s", pk, idSource)
+	if len(servers) == 0 {
+		return nil, nil, fmt.Errorf("no DMSG servers configured")
+	}
+
+	var dmsgClients []*dmsg.Client
+	var closeFns []func()
+	stop := func() {
+		for _, closeFn := range closeFns {
+			closeFn()
+		}
+	}
+	destination := dmsg.ExtractPKFromDmsgAddr(dmsgURL)
+	for _, server := range servers {
+		dmsgDC, closeFn, err := dmsgclient.StartDmsgDirectWithServers(ctx, dlog, pk, sk, "", []*disc.Entry{&server}, 1, destination)
+		if err != nil {
+			dlog.WithError(err).Debug("Failed to start direct client for server, skipping...")
+			continue
+		}
+		dmsgClients = append(dmsgClients, dmsgDC)
+		closeFns = append(closeFns, closeFn)
+	}
+
+	if len(dmsgClients) == 0 {
+		return nil, nil, fmt.Errorf("failed to connect to any DMSG servers")
+	}
+	return &http.Client{Transport: dmsgclient.NewFallbackRoundTripper(ctx, dmsgClients)}, stop, nil
 }
 
 // FetchCachedServiceURL is a drop-in replacement for cliutil.GetData that
@@ -1050,6 +977,34 @@ func getCLICacheIfEnabled(cachefile string) *clicache.Cache {
 // access to deployment data, point the browser at the visor's dmsgweb resolving
 // proxy. Steps can be disabled via --no-cxo, --no-rpc, and --no-dmsg.
 func FetchServiceURL(cmdFlags *pflag.FlagSet, url string) ([]byte, error) {
+	if RequestTimeout <= 0 {
+		return fetchServiceSteps(cmdFlags, url)
+	}
+	return fetchWithin(RequestTimeout, func() ([]byte, error) {
+		return fetchServiceSteps(cmdFlags, url)
+	})
+}
+
+// fetchWithin gives up on fetch after limit. The fetch itself is left to end.
+func fetchWithin(limit time.Duration, fetch func() ([]byte, error)) ([]byte, error) {
+	type answer struct {
+		body []byte
+		err  error
+	}
+	answered := make(chan answer, 1)
+	go func() {
+		body, err := fetch()
+		answered <- answer{body, err}
+	}()
+	select {
+	case a := <-answered:
+		return a.body, a.err
+	case <-time.After(limit):
+		return nil, fmt.Errorf("no answer within --timeout %s", limit)
+	}
+}
+
+func fetchServiceSteps(cmdFlags *pflag.FlagSet, url string) ([]byte, error) {
 	var lastErr error
 
 	// Step 0: CXO subscriber cache. When the URL maps to a feed the
@@ -1127,7 +1082,7 @@ func FetchServiceURL(cmdFlags *pflag.FlagSet, url string) ([]byte, error) {
 	// existing sessions. Step 2 creates an ephemeral DMSG client which
 	// does discovery lookups that hang for services with server entries.
 	if !NoDmsg && NoRPC {
-		dmsgURL := DmsgURLForHTTP(url)
+		dmsgURL := dmsgURLOf(url)
 		if dmsgURL != "" {
 			logger.Debugf("Trying direct DMSG fetch: %s", dmsgURL)
 			body, err := fetchViaDmsgDirect(cmdFlags, dmsgURL)
@@ -1149,4 +1104,15 @@ func FetchServiceURL(cmdFlags *pflag.FlagSet, url string) ([]byte, error) {
 		return nil, lastErr
 	}
 	return nil, fmt.Errorf("all fetch methods disabled or unavailable for %s", url)
+}
+
+// dmsgURLOf is the dmsg:// form of a service URL, or "" when none is known.
+func dmsgURLOf(url string) string {
+	if mapped := DmsgURLForHTTP(url); mapped != "" {
+		return mapped
+	}
+	if isDmsgURL(url) {
+		return url
+	}
+	return ""
 }

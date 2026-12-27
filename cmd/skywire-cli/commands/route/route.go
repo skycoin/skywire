@@ -38,7 +38,6 @@ import (
 var (
 	frAddr               string
 	frMinHops, frMaxHops uint16
-	timeout              time.Duration
 	skywireconfig        string
 	rfURL                = deployment.Prod.RouteFinder
 	removeAll            bool
@@ -48,7 +47,7 @@ func init() {
 	findCmd.Flags().SortFlags = false
 	findCmd.Flags().Uint16VarP(&frMinHops, "min", "n", 1, "minimum hops")
 	findCmd.Flags().Uint16VarP(&frMaxHops, "max", "x", 1000, "maximum hops")
-	findCmd.Flags().DurationVarP(&timeout, "timeout", "t", 10*time.Second, "request timeout")
+	findCmd.Flags().DurationVarP(&clirpc.RequestTimeout, "timeout", "t", 0, "request timeout, 0 for 30s")
 	// --rf is the canonical name for the route-finder address (matches
 	// `route trace --rf`). --addr is kept as a hidden backward-compatible
 	// alias — both write frAddr, and the -a shorthand now belongs to --rf.
@@ -107,8 +106,7 @@ is assumed as the source.`,
 		// client (the DmsgHTTP RPC): the CLI's own http.Client can't speak
 		// the dmsg:// scheme the route finder is addressed by, and having
 		// the visor make the request is the natural design — it already
-		// holds a dmsg-capable client. Fall back to a direct http(s) query
-		// only when no visor is reachable (works for clearnet RF addrs).
+		// holds a dmsg-capable client. Without one the CLI asks it directly.
 		rpcClient, rpcErr := clirpc.Client(cmd.Flags())
 
 		//assume the local public key as the first argument if only 1 argument is given ; resize args array to 2 and move the first argument to the second one
@@ -153,12 +151,7 @@ is assumed as the source.`,
 		if rpcErr == nil {
 			routes, err = findRoutesViaVisor(rpcClient, frAddr, edges, opts)
 		} else {
-			// No running visor: query the RF directly. This only succeeds
-			// if --addr is a clearnet http(s):// route finder.
-			rfc := rfclient.NewHTTP(frAddr, timeout, &http.Client{}, nil)
-			ctx, cancel := context.WithTimeout(context.Background(), timeout)
-			defer cancel()
-			routes, err = rfc.FindRoutes(ctx, edges, opts)
+			routes, err = findRoutesWithoutVisor(cmd.Flags(), frAddr, edges, opts)
 		}
 		internal.Catch(cmd.Flags(), err)
 
@@ -180,6 +173,27 @@ is assumed as the source.`,
 		}
 		internal.PrintOutput(cmd.Flags(), outputJSON, output)
 	},
+}
+
+// findRoutesWithoutVisor asks the route finder itself, over direct dmsg
+// clients when the address is dmsg://, which a plain http.Client cannot dial.
+func findRoutesWithoutVisor(cmdFlags *pflag.FlagSet, rfAddr string, edges []routing.PathEdges, opts *rfclient.RouteOptions) (map[routing.PathEdges][][]routing.Hop, error) {
+	limit := clirpc.RequestTimeout
+	if limit <= 0 {
+		limit = 30 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
+	defer cancel()
+	client := &http.Client{}
+	if strings.HasPrefix(rfAddr, "dmsg://") {
+		dmsgClient, stop, err := clirpc.DmsgDirectHTTPClient(ctx, cmdFlags, rfAddr)
+		if err != nil {
+			return nil, err
+		}
+		defer stop()
+		client = dmsgClient
+	}
+	return rfclient.NewHTTP(rfAddr, limit, client, nil).FindRoutes(ctx, edges, opts)
 }
 
 // findRoutesViaVisor queries the route finder through a running visor's
@@ -305,11 +319,6 @@ computes paths but installs nothing).
   route groups     list active route groups (also: ` + "`skywire cli rg ls`" + `)
   route add / rm   install / remove individual rules`,
 	Run: func(cmd *cobra.Command, _ []string) {
-		rpcClient, err := clirpc.Client(cmd.Flags())
-		if err != nil {
-			internal.PrintFatalError(cmd.Flags(), err)
-		}
-
 		// --live: watch view of the rules table. Each tick
 		// re-runs RoutingRules() and re-renders. Single-rule lookup
 		// (--rid) and --nrid stay one-shot; nothing to watch there.
@@ -317,9 +326,11 @@ computes paths but installs nothing).
 			if rID != "" || showNextRid {
 				internal.PrintFatalError(cmd.Flags(), fmt.Errorf("--live cannot be combined with --rid/--nrid"))
 			}
-			err := livetui.Run(func(ctx context.Context) (string, error) {
-				return renderRoutingRulesLive(rpcClient)
-			}, livetui.Options{
+			refresh, err := clirpc.LiveRender(cmd.Flags(), renderRoutingRulesLive)
+			if err != nil {
+				internal.PrintFatalError(cmd.Flags(), err)
+			}
+			err = livetui.Run(refresh, livetui.Options{
 				Title:    "skywire cli route",
 				Interval: time.Second,
 			})
@@ -327,6 +338,11 @@ computes paths but installs nothing).
 				internal.PrintFatalError(cmd.Flags(), err)
 			}
 			return
+		}
+
+		rpcClient, err := clirpc.Client(cmd.Flags())
+		if err != nil {
+			internal.PrintFatalError(cmd.Flags(), err)
 		}
 
 		if rID != "" {
@@ -383,22 +399,28 @@ var rmRuleCmd = &cobra.Command{
 			rules, err := rpcClient.RoutingRules()
 			internal.Catch(cmd.Flags(), err)
 
+			removed := struct {
+				Removed int `json:"removed"`
+				Total   int `json:"total"`
+			}{Total: len(rules)}
 			if len(rules) == 0 {
-				cmdutil.Println("No routing rules to remove")
+				internal.PrintOutput(cmd.Flags(), removed, "No routing rules to remove\n")
 				return
 			}
 
-			cmdutil.Printf("Removing %d routing rules...\n", len(rules))
-			removed := 0
+			cmdutil.Eprintf("Removing %d routing rules...\n", len(rules))
 			for _, rule := range rules {
 				routeID := rule.KeyRouteID()
 				if err := rpcClient.RemoveRoutingRule(routeID); err != nil {
-					cmdutil.Printf("Failed to remove rule %d: %v\n", routeID, err)
+					cmdutil.Eprintf("Failed to remove rule %d: %v\n", routeID, err)
 				} else {
-					removed++
+					removed.Removed++
 				}
 			}
-			cmdutil.Printf("Removed %d/%d routing rules\n", removed, len(rules))
+			internal.PrintOutput(cmd.Flags(), removed, fmt.Sprintf("Removed %d/%d routing rules\n", removed.Removed, removed.Total))
+			if removed.Removed < removed.Total {
+				cmdutil.Exit(1)
+			}
 			return
 		}
 
@@ -638,10 +660,10 @@ func printRoutingRules(cmdFlags *pflag.FlagSet, rules ...routing.Rule) {
 			continue
 		}
 		if rule.Summary().Type == routing.RuleForward {
-			printFwdRule(w, rule.NextRouteID(), rule.Summary())
+			printFwdRule(w, rule.KeyRouteID(), rule.Summary())
 			continue
 		}
-		printIntFwdRule(w, rule.NextRouteID(), rule.Summary())
+		printIntFwdRule(w, rule.KeyRouteID(), rule.Summary())
 
 	}
 	internal.Catch(cmdFlags, w.Flush())
@@ -677,17 +699,14 @@ var groupsCmd = &cobra.Command{
 the role this visor played in setup (initiator = we dialed, responder =
 we accepted). Use --hops to also print the full forward path.`,
 	Run: func(cmd *cobra.Command, _ []string) {
-		rpcClient, err := clirpc.Client(cmd.Flags())
-		if err != nil {
-			internal.PrintFatalError(cmd.Flags(), err)
-		}
-
 		// --live: watch view of the route-groups table.
 		// Honors --filter and --hops; re-fetches on every tick.
 		if groupsLive {
-			err := livetui.Run(func(ctx context.Context) (string, error) {
-				return renderRouteGroupsLive(rpcClient)
-			}, livetui.Options{
+			refresh, err := clirpc.LiveRender(cmd.Flags(), renderRouteGroupsLive)
+			if err != nil {
+				internal.PrintFatalError(cmd.Flags(), err)
+			}
+			err = livetui.Run(refresh, livetui.Options{
 				Title:    "skywire cli route groups",
 				Interval: time.Second,
 			})
@@ -697,6 +716,10 @@ we accepted). Use --hops to also print the full forward path.`,
 			return
 		}
 
+		rpcClient, err := clirpc.Client(cmd.Flags())
+		if err != nil {
+			internal.PrintFatalError(cmd.Flags(), err)
+		}
 		rgs, err := rpcClient.RouteGroups()
 		if err != nil {
 			internal.PrintFatalError(cmd.Flags(), fmt.Errorf("failed to get route groups: %w", err))
@@ -800,7 +823,7 @@ func renderRoutingRulesLive(rpcClient visorapi.API) (string, error) {
 				"-", "-", s.KeepAlive)
 		case s.Type == routing.RuleForward:
 			fmt.Fprintf(w, "%d\t%s\t%d\t%d\t%s\t%d\t%s\t%s\n", //nolint:errcheck
-				rule.NextRouteID(), s.Type,
+				rule.KeyRouteID(), s.Type,
 				s.ForwardFields.RouteDescriptor.SrcPort,
 				s.ForwardFields.RouteDescriptor.DstPort,
 				s.ForwardFields.RouteDescriptor.DstPK,
@@ -809,7 +832,7 @@ func renderRoutingRulesLive(rpcClient visorapi.API) (string, error) {
 				s.KeepAlive)
 		default:
 			fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\t%d\t%s\t%s\n", //nolint:errcheck
-				rule.NextRouteID(), s.Type, "-", "-", "-",
+				rule.KeyRouteID(), s.Type, "-", "-", "-",
 				s.IntermediaryForwardFields.NextRID,
 				s.IntermediaryForwardFields.NextTID,
 				s.KeepAlive)

@@ -14,6 +14,7 @@ import (
 	clirpc "github.com/skycoin/skywire/cmd/skywire-cli/commands/rpc"
 	"github.com/skycoin/skywire/pkg/app/appserver"
 	"github.com/skycoin/skywire/pkg/cipher"
+	"github.com/skycoin/skywire/pkg/cmdutil"
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
@@ -189,6 +190,9 @@ func hvAppsBulk(cmd *cobra.Command, what string, op func(visorapi.API, cipher.Pu
 	}
 	head := fmt.Sprintf("%s: %d visors, %d ok, %d failed\n", what, len(results), len(results)-failed, failed)
 	internal.PrintOutput(cmd.Flags(), results, head+buf.String())
+	if failed > 0 {
+		cmdutil.Exit(1)
+	}
 }
 
 // collectHVTargets resolves --pks, or every managed visor with --all.

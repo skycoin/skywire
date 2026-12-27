@@ -121,7 +121,7 @@ Exit code mirrors the verdict: 0 GREEN, 1 YELLOW, 2 RED. Lets scripts
 gate on doctor without parsing the output.`,
 	Run: func(cmd *cobra.Command, _ []string) {
 		report := runDoctor(cmd)
-		if cliout.JSONMode(cmd) {
+		if cliout.MachineMode(cmd) {
 			internal.Catch(cmd.Flags(), cliout.Print(cmd, report))
 		} else {
 			cmdutil.Println(formatDoctorHuman(report))
