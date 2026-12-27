@@ -20,8 +20,8 @@ import (
 	internal "github.com/skycoin/skywire/cmd/skywire-cli/cliutil"
 	clirpc "github.com/skycoin/skywire/cmd/skywire-cli/commands/rpc"
 	"github.com/skycoin/skywire/deployment"
+	"github.com/skycoin/skywire/pkg/cliout"
 	"github.com/skycoin/skywire/pkg/servicedisc"
-	"github.com/skycoin/skywire/pkg/transport"
 	types "github.com/skycoin/skywire/pkg/transport/types"
 )
 
@@ -78,7 +78,7 @@ func cacheFile(cacheDir, fullURL string) string {
 	if typeVal := u.Query().Get("type"); typeVal != "" {
 		name = typeVal
 	} else {
-		// Use the last path segment (e.g., /all-transports -> all-transports.json)
+		// Use the last path segment (e.g., /uptimes -> uptimes.json)
 		path := strings.TrimSuffix(u.Path, "/")
 		if idx := strings.LastIndex(path, "/"); idx >= 0 {
 			name = path[idx+1:]
@@ -152,13 +152,27 @@ Set cache dir to "" to disable caching for that service.`, getDeployment().Servi
 		// pv only filters by the online flag, so request the 1-day uptime
 		// window (still carries .on) instead of the 30-day daily bitmap.
 		utFullURL := clirpc.IntegratedUptimeURLDays(tpdURL, 1)
-		tpdFullURL := tpdURL + "/all-transports"
+		tpdFullURL := clirpc.TransportCountsURL(tpdURL)
 
 		// Fetch SD
-		sds := clirpc.FetchCachedServiceURL(cmd.Flags(), cacheFile(cacheDirSD, sdFullURL), sdFullURL, cacheFilesAge)
+		sds, err := clirpc.FetchCachedService(cmd.Flags(), cacheFile(cacheDirSD, sdFullURL), sdFullURL, cacheFilesAge)
+		internal.Catch(cmd.Flags(), err)
 		if rawData {
 			internal.PrintRawJSON(cmd.Flags(), sds, string(pretty.Color(pretty.Pretty([]byte(sds)), nil)))
 			return
+		}
+
+		// The uptime rows give the online filter and the versions.
+		var uts string
+		if !noFilterOnline || showVersion {
+			uts, err = clirpc.FetchCachedService(cmd.Flags(), cacheFile(cacheDirTPD, utFullURL), utFullURL, cacheFilesAge)
+			if err != nil {
+				internal.PrintFatalError(cmd.Flags(), fmt.Errorf("uptime tracker: %w (--noton lists without the online status)", err))
+			}
+		}
+		if showVersion {
+			verByPK, err = versionsByPK(uts)
+			internal.Catch(cmd.Flags(), err)
 		}
 
 		// Get list of PKs first (we'll need this for transport counting)
@@ -194,10 +208,6 @@ Set cache dir to "" to disable caching for that service.`, getDeployment().Servi
 			pks, _ = script.Echo(sds).JQ(sdJQ).Replace(`"`, "").Slice() //nolint:errcheck
 		} else {
 			// Filter by online status via jq join
-			uts := clirpc.FetchCachedServiceURL(cmd.Flags(), cacheFile(cacheDirTPD, utFullURL), utFullURL, cacheFilesAge)
-			if uts == "" {
-				uts = "[]"
-			}
 			joinedJSON := fmt.Sprintf(`{"sd": %s, "ut": %s}`, sds, uts)
 
 			// Build jq filter with optional country and version conditions
@@ -234,47 +244,14 @@ Set cache dir to "" to disable caching for that service.`, getDeployment().Servi
 
 			// Get PKs for transport counting
 			pks, _ = script.Echo(joinedJSON).JQ(jqFilter).Replace(`"`, "").Slice() //nolint:errcheck
-
-			if showVersion {
-				// The TPD-integrated uptime rows carry the version, and pv already
-				// fetched them for the online filter, so this column costs no
-				// extra request.
-				verLines, _ := script.Echo(joinedJSON).JQ(`.ut[] | "\(.pk) \(.version // "")"`).Replace(`"`, "").Slice() //nolint:errcheck
-				for _, l := range verLines {
-					if f := strings.Fields(l); len(f) == 2 {
-						verByPK[f[0]] = f[1]
-					}
-				}
-			}
 		}
 
 		// Show transports mode - fetch TPD and count transports per visor
-		tpd := clirpc.FetchCachedServiceURL(cmd.Flags(), cacheFile(cacheDirTPD, tpdFullURL), tpdFullURL, cacheFilesAge)
+		tpd, err := clirpc.FetchCachedService(cmd.Flags(), cacheFile(cacheDirTPD, tpdFullURL), tpdFullURL, cacheFilesAge)
+		internal.Catch(cmd.Flags(), err)
 
-		var entries []*transport.Entry
-		if err := json.Unmarshal([]byte(tpd), &entries); err != nil {
-			internal.PrintFatalError(cmd.Flags(), fmt.Errorf("failed to parse transport discovery data: %w", err))
-		}
-
-		// Count transports per PK (and per type when --bytype is set).
-		tpCount := make(map[string]int)
-		tpByType := make(map[string]map[types.Type]int)
-		for _, entry := range entries {
-			// Skip self-transports
-			if entry.Edges[0] == entry.Edges[1] {
-				continue
-			}
-			for _, edge := range entry.Edges {
-				pk := edge.String()
-				tpCount[pk]++
-				if showByType {
-					if tpByType[pk] == nil {
-						tpByType[pk] = make(map[types.Type]int)
-					}
-					tpByType[pk][entry.Type]++
-				}
-			}
-		}
+		tpByType, err := clirpc.TransportCountsByPK(tpd)
+		internal.Catch(cmd.Flags(), err)
 
 		// Build result with transport counts
 		type visorInfo struct {
@@ -283,7 +260,7 @@ Set cache dir to "" to disable caching for that service.`, getDeployment().Servi
 		}
 		var results []visorInfo
 		for _, pk := range pks {
-			count := tpCount[pk]
+			count := tpByType[pk]["total"]
 			if count >= minTransports {
 				results = append(results, visorInfo{pk: pk, count: count})
 			}
@@ -301,6 +278,22 @@ Set cache dir to "" to disable caching for that service.`, getDeployment().Servi
 			return
 		}
 
+		if cliout.JSONMode(cmd) {
+			rows := make([]transportRow, 0, len(results))
+			for _, r := range results {
+				row := transportRow{PK: r.pk, Transports: r.count, Version: verByPK[r.pk]}
+				if showByType {
+					row.ByType = make(map[string]int)
+					for _, t := range types.PreferenceOrder() {
+						row.ByType[string(t)] = tpByType[r.pk][string(t)]
+					}
+				}
+				rows = append(rows, row)
+			}
+			internal.PrintOutput(cmd.Flags(), rows, "")
+			return
+		}
+
 		if showByType {
 			// Stable columns in preference order (stcpr squicr sudph stcp
 			// webrtc swsr swtr dmsg), each printed even when zero, so the
@@ -312,7 +305,7 @@ Set cache dir to "" to disable caching for that service.`, getDeployment().Servi
 					line += " version=" + versionOrDash(verByPK[r.pk])
 				}
 				for _, t := range order {
-					line += fmt.Sprintf(" %s=%d", t, tpByType[r.pk][t])
+					line += fmt.Sprintf(" %s=%d", t, tpByType[r.pk][string(t)])
 				}
 				cmdutil.Println(line)
 			}
@@ -327,6 +320,33 @@ Set cache dir to "" to disable caching for that service.`, getDeployment().Servi
 			cmdutil.Printf("%s %d\n", r.pk, r.count)
 		}
 	},
+}
+
+// transportRow is one visor of `pv -t --json`.
+type transportRow struct {
+	PK         string         `json:"pk"`
+	Transports int            `json:"transports"`
+	Version    string         `json:"version,omitempty"`
+	ByType     map[string]int `json:"by_type,omitempty"`
+}
+
+// versionsByPK reads the version of each visor from the uptime rows.
+func versionsByPK(uts string) (map[string]string, error) {
+	var rows []struct {
+		PK      string `json:"pk"`
+		Version string `json:"version"`
+	}
+	if err := json.Unmarshal([]byte(uts), &rows); err != nil {
+		return nil, fmt.Errorf("parse uptime data: %w", err)
+	}
+	versions := make(map[string]string, len(rows))
+	for _, r := range rows {
+		// "v1.3.34 dirty" is shown without its second word, as one column.
+		if f := strings.Fields(r.Version); len(f) > 0 {
+			versions[r.PK] = f[0]
+		}
+	}
+	return versions, nil
 }
 
 // versionOrDash renders a missing version as "-" so the column stays aligned

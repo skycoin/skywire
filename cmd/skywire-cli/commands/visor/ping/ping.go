@@ -18,6 +18,7 @@ import (
 
 	internal "github.com/skycoin/skywire/cmd/skywire-cli/cliutil"
 	clirpc "github.com/skycoin/skywire/cmd/skywire-cli/commands/rpc"
+	"github.com/skycoin/skywire/pkg/cliout"
 	"github.com/skycoin/skywire/pkg/routing"
 	"github.com/skycoin/skywire/pkg/visor/rpcgrpc"
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
@@ -109,6 +110,15 @@ func init() {
 	RootCmd.AddCommand(stopAllPingsCmd)
 }
 
+// progressPrintf prints what is not a result, to stderr when stdout is read by
+// a program.
+func progressPrintf(cmd *cobra.Command) func(format string, args ...any) {
+	if cliout.MachineMode(cmd) {
+		return func(format string, args ...any) { cmdutil.Eprintf(format, args...) }
+	}
+	return func(format string, args ...any) { cmdutil.Printf(format, args...) }
+}
+
 var pingCmd = &cobra.Command{
 	Use:   "<pk>",
 	Short: "Ping the visor with given pk",
@@ -130,6 +140,7 @@ var pingCmd = &cobra.Command{
 			return
 		}
 		pk := internal.ParsePK(cmd.Flags(), "pk", args[0])
+		progress := progressPrintf(cmd)
 
 		// Create transport if requested (only for skywire route mode)
 		if createTp && !useDmsg {
@@ -137,12 +148,12 @@ var pingCmd = &cobra.Command{
 			if err != nil {
 				cmdutil.Exit(1)
 			}
-			cmdutil.Printf("Creating %s transport to %s...\n", tpType, pk)
+			progress("Creating %s transport to %s...\n", tpType, pk)
 			_, err = rpcClient.AddTransport(pk, tpType, 30*time.Second, "", false, false)
 			if err != nil {
 				internal.PrintFatalError(cmd.Flags(), fmt.Errorf("failed to create transport: %w", err))
 			}
-			cmdutil.Println("Transport created.")
+			progress("Transport created.\n")
 		}
 
 		// Use gRPC streaming for real-time output
@@ -161,50 +172,52 @@ var pingCmd = &cobra.Command{
 		signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
 		go func() {
 			<-sigCh
-			cmdutil.Println("\nCanceled.")
+			progress("\nCanceled.\n")
 			cancel()
 		}()
 
+		replies := 0
 		// Callback for ping results
 		callback := func(seq int32, latency time.Duration, setup bool, routeHops []rpcgrpc.RouteHopDetail, serverPK string, routeCalcTime time.Duration, pingErr error) {
 			if setup {
 				if useDmsg {
-					cmdutil.Printf("Dmsg dial: %0.2f ms", 1000*latency.Seconds())
+					progress("Dmsg dial: %0.2f ms", 1000*latency.Seconds())
 					if serverPK != "" {
-						cmdutil.Printf(" (via server %s)", serverPK)
+						progress(" (via server %s)", serverPK)
 					}
-					cmdutil.Println()
+					progress("\n")
 				} else {
 					// Show calculation time separately if local route mode
 					if routeCalcTime > 0 {
-						cmdutil.Printf("Route calc: %0.2f ms, Setup: %0.2f ms (total: %0.2f ms)\n",
+						progress("Route calc: %0.2f ms, Setup: %0.2f ms (total: %0.2f ms)\n",
 							1000*routeCalcTime.Seconds(), 1000*(latency-routeCalcTime).Seconds(), 1000*latency.Seconds())
 					} else {
-						cmdutil.Printf("Route setup: %0.2f ms\n", 1000*latency.Seconds())
+						progress("Route setup: %0.2f ms\n", 1000*latency.Seconds())
 					}
 					// Print route if requested and available
 					if showRoute && len(routeHops) > 0 {
 						// Format matching route finder: [From -> To @ TpID (type) ...]
-						cmdutil.Printf("Route: [")
+						progress("Route: [")
 						for i, hop := range routeHops {
 							if i > 0 {
-								cmdutil.Printf(" ")
+								progress(" ")
 							}
-							cmdutil.Printf("%s -> %s @ %s (%s)", hop.From, hop.To, hop.TpID, hop.TpType)
+							progress("%s -> %s @ %s (%s)", hop.From, hop.To, hop.TpID, hop.TpType)
 						}
-						cmdutil.Printf("]\n")
+						progress("]\n")
 					}
 				}
 				return
 			}
 			if pingErr != nil {
 				if useDmsg {
-					cmdutil.Printf("Dmsg Ping %d: error: %v\n", seq, pingErr)
+					progress("Dmsg Ping %d: error: %v\n", seq, pingErr)
 				} else {
-					cmdutil.Printf("Ping %d: error: %v\n", seq, pingErr)
+					progress("Ping %d: error: %v\n", seq, pingErr)
 				}
 				return
 			}
+			replies++
 			if useDmsg {
 				internal.PrintOutput(cmd.Flags(), latency, fmt.Sprintf("Dmsg Ping %d: %0.2f ms | Speed: %0.3f KB/s\n", seq, 1000*latency.Seconds(), float64(pcktSize)/float64(latency.Seconds())))
 			} else {
@@ -222,41 +235,44 @@ var pingCmd = &cobra.Command{
 				if len(servers) == 0 {
 					internal.PrintFatalError(cmd.Flags(), fmt.Errorf("remote visor not connected to any DMSG servers"))
 				}
-				cmdutil.Printf("Remote visor is connected to %d DMSG server(s)\n", len(servers))
+				progress("Remote visor is connected to %d DMSG server(s)\n", len(servers))
 				for i, server := range servers {
-					cmdutil.Printf("\n=== Server %d/%d: %s ===\n", i+1, len(servers), server)
+					progress("\n=== Server %d/%d: %s ===\n", i+1, len(servers), server)
 					err = grpcClient.StreamDmsgPing(ctx, pk.String(), int32(tries), int32(pcktSize), pingTimeout, server, callback)
 					if err != nil {
 						if ctx.Err() != nil {
 							return
 						}
-						cmdutil.Printf("Error: %v\n", err)
+						progress("Error: %v\n", err)
 					}
+				}
+				if replies == 0 {
+					cmdutil.Exit(1)
 				}
 				return
 			}
 
 			// Normal DMSG ping (optionally via specific server)
-			cmdutil.Printf("Dialing dmsg ping to %s...\n", pk)
+			progress("Dialing dmsg ping to %s...\n", pk)
 			err = grpcClient.StreamDmsgPing(ctx, pk.String(), int32(tries), int32(pcktSize), pingTimeout, dmsgServerPK, callback)
 		} else if routeSpec != "" {
 			fwd, rev, perr := parseRouteSpec(routeSpec)
 			if perr != nil {
 				internal.PrintFatalError(cmd.Flags(), perr)
 			}
-			cmdutil.Printf("Dialing pinned %d-hop route to %s...\n", len(fwd), pk)
+			progress("Dialing pinned %d-hop route to %s...\n", len(fwd), pk)
 			err = grpcClient.StreamPingWithRoute(ctx, pk.String(), int32(tries), int32(pcktSize), localRoute, pingTimeout, setupTimeout, fwd, rev, callback)
 		} else {
-			cmdutil.Printf("Dialing ping to %s...\n", pk)
+			progress("Dialing ping to %s...\n", pk)
 			err = grpcClient.StreamPing(ctx, pk.String(), int32(tries), int32(pcktSize), localRoute, pingTimeout, setupTimeout, callback)
 		}
 		// Handle errors appropriately
-		if err != nil {
-			if ctx.Err() != nil {
-				// User canceled - already printed "Canceled."
-			} else {
-				internal.Catch(cmd.Flags(), err)
-			}
+		if ctx.Err() != nil {
+			return // canceled by the user
+		}
+		internal.Catch(cmd.Flags(), err)
+		if replies == 0 {
+			cmdutil.Exit(1)
 		}
 	},
 }

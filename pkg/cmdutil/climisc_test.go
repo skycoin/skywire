@@ -2,8 +2,11 @@
 package cmdutil
 
 import (
+	"io"
+	"log"
 	"testing"
 
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -19,4 +22,14 @@ func TestCommaSplit(t *testing.T) {
 	assert.Equal(t, []string{"x"}, CommaSplit(" x "))
 	// all-blank-after-trim yields a non-nil but empty slice.
 	assert.Empty(t, CommaSplit(" , , "))
+}
+
+// A dependency that moved the log to stdout does not put errors into the output.
+func TestRunRootLogsToStderr(t *testing.T) {
+	defer log.SetOutput(log.Writer())
+	log.SetOutput(io.Discard)
+	cmd := &cobra.Command{Use: "x", Run: func(*cobra.Command, []string) {}}
+	cmd.SetArgs([]string{})
+	RunRoot(cmd)
+	assert.Equal(t, stderrWriter{}, log.Writer())
 }

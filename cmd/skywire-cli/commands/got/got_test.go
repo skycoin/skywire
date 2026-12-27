@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/0magnet/got"
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
 
 	"github.com/skycoin/skywire/pkg/cipher"
@@ -214,4 +215,17 @@ func TestNewGotReadsProxyEnv(t *testing.T) {
 	t.Setenv("ALL_PROXY", "ftp://nope:1")
 	_, err = newGot(nil, "https://example.com/")
 	require.Error(t, err, "an unusable ALL_PROXY must not fall back to a direct fetch")
+}
+
+// TestHeaderFlagKeepsCommas gives one header whose value holds a comma.
+func TestHeaderFlagKeepsCommas(t *testing.T) {
+	old := headers
+	defer func() { headers = old }()
+	for _, c := range []*cobra.Command{dlCmd, reqCmd, headCmd} {
+		headers = nil
+		require.NoError(t, c.Flags().Set("header", "Accept: text/html, text/plain"))
+		got, err := buildHeaderMap(headers)
+		require.NoError(t, err)
+		require.Equal(t, map[string]string{"Accept": "text/html, text/plain"}, got)
+	}
 }

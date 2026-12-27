@@ -47,3 +47,30 @@ func TestParseMuxPlotOverrides(t *testing.T) {
 		}
 	})
 }
+
+// Every tunnel of the app is drawn, and a leg keeps its line when the list of
+// groups changes.
+func TestUpdateTracksAllRouteGroups(t *testing.T) {
+	muxPlotWindow = 3
+	group := func(port int, tp string) muxRouteGroupInfo {
+		rg := muxRouteGroupInfo{Legs: []muxLegInfo{{TransportID: tp, TpType: "stcpr"}}}
+		rg.Desc.DstPort = port
+		return rg
+	}
+	tracks := map[string]*legTrack{}
+	updateTracks(tracks, []muxRouteGroupInfo{group(1, "a"), group(2, "b")})
+	if len(tracks) != 2 {
+		t.Fatalf("want 2 tracks, got %d", len(tracks))
+	}
+	b := tracks["2/b/0"]
+	updateTracks(tracks, []muxRouteGroupInfo{group(2, "b")})
+	if tracks["2/b/0"] != b || b.absent != 0 {
+		t.Error("the leg lost its track when the first group ended")
+	}
+	for range 3 {
+		updateTracks(tracks, []muxRouteGroupInfo{group(2, "b")})
+	}
+	if len(tracks) != 1 {
+		t.Errorf("want the ended leg gone after its window, got %d tracks", len(tracks))
+	}
+}

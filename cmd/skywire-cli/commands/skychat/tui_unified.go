@@ -62,12 +62,12 @@ type unifiedModel struct {
 	network string
 	app     *progkit.App
 
-	mu        sync.Mutex
-	entries   []pickerEntry
-	loadErr   string
-	statusErr string
-	history   map[string][]convoMessage
-
+	mu         sync.Mutex
+	entries    []pickerEntry
+	loadErr    string
+	statusErr  string
+	history    map[string][]convoMessage
+	echoes     sentEchoes
 	prompt     promptKind
 	activeKind string // "" while on the picker
 	activeID   string
@@ -134,6 +134,12 @@ func (m *unifiedModel) streamDMs(ctx context.Context) {
 			case <-ctx.Done():
 				return
 			case cm := <-raw:
+				if cm.Self {
+					if !m.echoes.take(cm.Peer, cm.Body) {
+						m.add("dm:"+cm.Peer, convoMessage{When: cm.When, Sender: "you", Network: cm.Network, Body: cm.Body, Self: true})
+					}
+					continue
+				}
 				disp := cm.Sender
 				if alias := lookupAlias(cm.Sender); alias != "" {
 					disp = alias
@@ -142,7 +148,11 @@ func (m *unifiedModel) streamDMs(ctx context.Context) {
 				// removed alias does not split one conversation in two.
 				m.add("dm:"+cm.Sender, convoMessage{When: cm.When, Sender: disp, SenderPK: cm.Sender, Network: cm.Network, Body: cm.Body})
 			case err := <-errCh:
-				m.setStatus("sse: " + err.Error())
+				if err != nil {
+					m.setStatus(sseStatusPrefix + err.Error())
+				} else {
+					m.clearStatus(sseStatusPrefix)
+				}
 			}
 		}
 	}()
@@ -177,6 +187,19 @@ func (m *unifiedModel) add(key string, msg convoMessage) {
 func (m *unifiedModel) setStatus(s string) {
 	m.mu.Lock()
 	m.statusErr = s
+	m.mu.Unlock()
+	m.app.Redraw()
+}
+
+// sseStatusPrefix marks the status line of a broken message stream.
+const sseStatusPrefix = "sse: "
+
+// clearStatus empties the status line if it holds a message with prefix.
+func (m *unifiedModel) clearStatus(prefix string) {
+	m.mu.Lock()
+	if strings.HasPrefix(m.statusErr, prefix) {
+		m.statusErr = ""
+	}
 	m.mu.Unlock()
 	m.app.Redraw()
 }
@@ -308,7 +331,10 @@ func (m *unifiedModel) submit(text string) {
 	go func() {
 		var err error
 		if kind == "dm" {
-			_, err = postMessage(m.addr, id, text, network, 0)
+			m.echoes.add(id, text, 1)
+			if _, err = postMessage(m.addr, id, text, network, 0); err != nil {
+				m.echoes.take(id, text)
+			}
 		} else {
 			err = groupSendRPC(id, text)
 		}

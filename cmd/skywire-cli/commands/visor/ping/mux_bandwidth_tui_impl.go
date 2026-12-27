@@ -18,11 +18,15 @@ import (
 
 	"github.com/spf13/cobra"
 
+	internal "github.com/skycoin/skywire/cmd/skywire-cli/cliutil"
 	clirpc "github.com/skycoin/skywire/cmd/skywire-cli/commands/rpc"
 	"github.com/skycoin/skywire/pkg/visor/rpcgrpc"
 )
 
-func runMuxBandwidthTUI(_ *cobra.Command, args []string) {
+func runMuxBandwidthTUI(cmd *cobra.Command, args []string) {
+	if muxBwRoutes < 1 {
+		internal.PrintFatalError(cmd.Flags(), fmt.Errorf("--routes must be at least 1, not %d", muxBwRoutes))
+	}
 	targetPK := args[0]
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -61,6 +65,7 @@ func runMuxBandwidthTUI(_ *cobra.Command, args []string) {
 		hint: model.hint,
 		feed: func(changed func()) { go muxBwConsumeStream(stream, model, changed) },
 	})
+	failed := model.failed()
 	cancel()
 	if err != nil {
 		cmdutil.Eprintf("mux-bw-tui: TUI: %v\n", err)
@@ -77,6 +82,9 @@ func runMuxBandwidthTUI(_ *cobra.Command, args []string) {
 		cmdutil.Print(model.renderRttBlock() + "\n")
 	}
 	cmdutil.Print(model.renderDone() + "\n")
+	if failed {
+		cmdutil.Exit(1)
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -172,6 +180,13 @@ func newMuxBwTUIModel(targetPK string, req *rpcgrpc.MuxBandwidthRequest) *muxBwT
 		req:      req,
 		routes:   make([]muxBwRoute, req.Routes),
 	}
+}
+
+// failed reports an error of the server or the stream.
+func (m *muxBwTUIModel) failed() bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.serverError != "" || m.streamErr != nil
 }
 
 // finish records the end of the stream, with err nil on a clean close.

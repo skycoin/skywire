@@ -8,6 +8,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -36,6 +37,8 @@ type chatMsg struct {
 	Network string
 	Body    string
 	Err     string // when set, this is a send-failure row (rendered red)
+	Self    bool
+	Peer    string // the conversation
 }
 
 type chatModel struct {
@@ -51,6 +54,7 @@ type chatModel struct {
 	mu      sync.Mutex
 	history []chatMsg
 	sseErr  string
+	echoes  sentEchoes
 
 	view  *progkit.Text
 	input *progkit.Input
@@ -86,11 +90,17 @@ func runChatTUI(addr, recipient, network string) error {
 			case <-ctx.Done():
 				return
 			case msg := <-inCh:
+				if msg.Self && m.echoes.take(msg.Peer, msg.Body) {
+					continue
+				}
 				m.append(msg)
 				app.Redraw()
 			case err := <-errCh:
 				m.mu.Lock()
-				m.sseErr = err.Error()
+				m.sseErr = ""
+				if err != nil {
+					m.sseErr = err.Error()
+				}
 				m.mu.Unlock()
 				app.Redraw()
 			}
@@ -155,8 +165,10 @@ func (m *chatModel) submit(app *progkit.App, text string) {
 	}
 	addr, recipient, network := m.addr, m.recipient, m.network
 	go func() {
-		row := chatMsg{When: time.Now(), Sender: "you", Network: network, Body: text}
+		row := chatMsg{When: time.Now(), Sender: "you", Network: network, Body: text, Self: true, Peer: recipient}
+		m.echoes.add(recipient, text, 1)
 		if _, err := postMessage(addr, recipient, text, network, 0); err != nil {
+			m.echoes.take(recipient, text)
 			row.Network, row.Err = "", err.Error()
 		}
 		m.append(row)
@@ -177,7 +189,13 @@ func (m *chatModel) draw(f *progkit.Frame) {
 	m.mu.Unlock()
 	rows := make([]convoMessage, len(history))
 	for i, h := range history {
-		rows[i] = convoMessage{When: h.When, Sender: h.Sender, Network: h.Network, Body: h.Body, Err: h.Err, Self: h.Sender == "you"}
+		if h.Self {
+			h.Sender = "you"
+			if h.Peer != m.recipient {
+				h.Sender = "you to " + h.Peer
+			}
+		}
+		rows[i] = convoMessage{When: h.When, Sender: h.Sender, Network: h.Network, Body: h.Body, Err: h.Err, Self: h.Self}
 	}
 	m.view.SetLines(renderConvo(rows))
 
@@ -221,7 +239,7 @@ func renderConvo(hist []convoMessage) []progkit.Line {
 	for _, msg := range hist {
 		sender := progkit.Span{Text: msg.Sender, Style: peerStyle}
 		if msg.Self {
-			sender = progkit.Span{Text: "you", Style: youStyle}
+			sender.Style = youStyle
 		}
 		line := progkit.Line{{Text: msg.When.Format("15:04:05") + " ", Style: dimStyle}, sender}
 		if msg.Network != "" {
@@ -237,25 +255,52 @@ func renderConvo(hist []convoMessage) []progkit.Line {
 	return out
 }
 
-// streamSSE pushes messages from skychat's /sse onto out and sends one error to errs when the
-// stream dies. Canceling ctx exits cleanly.
+// streamSSE pushes messages from skychat's /sse onto out until ctx is canceled. It
+// reconnects, sending the error to errs when the stream ends and nil when it is back.
 func streamSSE(ctx context.Context, addr string, out chan<- chatMsg, errs chan<- error) {
+	report := func(err error) {
+		select {
+		case errs <- err:
+		case <-ctx.Done():
+		}
+	}
+	delay := minReconnectDelay
+	var shownUntil time.Time
+	for {
+		opened, err := streamSSEMessages(ctx, addr, out, shownUntil, func() { report(nil) })
+		if ctx.Err() != nil {
+			return
+		}
+		if opened {
+			delay, shownUntil = minReconnectDelay, time.Now()
+		}
+		report(fmt.Errorf("%w (reconnecting in %s)", err, delay))
+		select {
+		case <-time.After(delay):
+		case <-ctx.Done():
+			return
+		}
+		delay = min(2*delay, maxReconnectDelay)
+	}
+}
+
+// streamSSEMessages drains one connection and returns why it ended, and whether
+// it was open at all.
+func streamSSEMessages(ctx context.Context, addr string, out chan<- chatMsg, shownUntil time.Time, onOpen func()) (opened bool, err error) {
 	url := fmt.Sprintf("http://%s/sse", addr)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		errs <- err
-		return
+		return false, err
 	}
 	resp, err := chatClient.Do(req)
 	if err != nil {
-		errs <- err
-		return
+		return false, err
 	}
 	defer resp.Body.Close() //nolint:errcheck
 	if resp.StatusCode != http.StatusOK {
-		errs <- fmt.Errorf("SSE status %d", resp.StatusCode)
-		return
+		return false, fmt.Errorf("SSE status %d", resp.StatusCode)
 	}
+	onOpen()
 	scanner := bufio.NewScanner(resp.Body)
 	// SSE lines can be large for embedded payloads; bump the buffer.
 	scanner.Buffer(make([]byte, 0, 64*1024), 1<<20)
@@ -264,26 +309,33 @@ func streamSSE(ctx context.Context, addr string, out chan<- chatMsg, errs chan<-
 		if !strings.HasPrefix(line, "data: ") {
 			continue
 		}
-		var raw struct {
-			Sender  string `json:"sender"`
-			Message string `json:"message"`
-			Network string `json:"network,omitempty"`
-		}
+		var raw sseMessage
 		if err := json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &raw); err != nil {
 			continue
 		}
-		select {
-		case <-ctx.Done():
-			return
-		case out <- chatMsg{
+		raw.normalize()
+		if raw.repeated(shownUntil) {
+			continue
+		}
+		msg := chatMsg{
 			When:    time.Now(),
 			Sender:  raw.Sender,
 			Network: raw.Network,
 			Body:    raw.Message,
-		}:
+			Self:    raw.Dir == "out",
+			Peer:    raw.conversation(),
+		}
+		if !raw.TS.IsZero() {
+			msg.When = raw.TS.Local()
+		}
+		select {
+		case <-ctx.Done():
+			return true, ctx.Err()
+		case out <- msg:
 		}
 	}
-	if err := scanner.Err(); err != nil && ctx.Err() == nil {
-		errs <- err
+	if err := scanner.Err(); err != nil {
+		return true, err
 	}
+	return true, errors.New("the chat app closed the stream")
 }

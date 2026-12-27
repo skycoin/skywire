@@ -5,6 +5,8 @@
 package cliptyfs
 
 import (
+	"strings"
+
 	"github.com/pkg/sftp"
 )
 
@@ -49,5 +51,23 @@ func (r *sftpRoot) writesDrain(p string) {
 	r.handlesMu.Unlock()
 	for _, h := range open {
 		_ = h.wb.Flush() //nolint:errcheck // returned by the handle's own Flush
+	}
+}
+
+// handlePath is the remote path h is reopened at.
+func (r *sftpRoot) handlePath(h *sftpHandle) string {
+	r.handlesMu.Lock()
+	defer r.handlesMu.Unlock()
+	return h.path
+}
+
+// handlesRenamed moves the open handles on from, and on what is below it, to to.
+func (r *sftpRoot) handlesRenamed(from, to string) {
+	r.handlesMu.Lock()
+	defer r.handlesMu.Unlock()
+	for h := range r.handles {
+		if h.path == from || strings.HasPrefix(h.path, from+"/") {
+			h.path = to + h.path[len(from):]
+		}
 	}
 }

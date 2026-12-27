@@ -37,7 +37,9 @@ import (
 	"github.com/skycoin/skywire/pkg/skyenv"
 )
 
-var (
+// options holds the flags of one run. The visor can run several instances in one
+// process, so each run needs its own.
+type options struct {
 	// dbPath is the path to the SQLite database file.
 	dbPath string
 	// port is the routing port the market listens on (dmsg). 0 = use the
@@ -45,14 +47,20 @@ var (
 	port uint16
 	// uiAddr is the localhost address the operator UI is served on.
 	uiAddr string
-)
+}
+
+var opts options
+
+func (o *options) bind(fs *pflag.FlagSet) {
+	fs.StringVar(&o.dbPath, "db", "", "path to SQLite database file (default: <work-dir>/skydex-market.db)")
+	fs.Uint16Var(&o.port, "port", 0, "routing port for communication between app and visor")
+	fs.StringVar(&o.uiAddr, "addr", skyenv.SkydexMarketAddr, "address to serve the operator UI on")
+}
 
 func init() {
+	opts.bind(RootCmd.Flags())
 	launcher.RegisterApp(skyenv.SkydexMarketName, RunSkydexMarket)
 	launcher.RegisterAppFlags(skyenv.SkydexMarketName, RootCmd.Flags())
-	RootCmd.Flags().StringVar(&dbPath, "db", "", "path to SQLite database file (default: <work-dir>/skydex-market.db)")
-	RootCmd.Flags().Uint16Var(&port, "port", 0, "routing port for communication between app and visor")
-	RootCmd.Flags().StringVar(&uiAddr, "addr", skyenv.SkydexMarketAddr, "address to serve the operator UI on")
 }
 
 // RootCmd is the root command for skydex-market.
@@ -92,11 +100,11 @@ func (h appHost) PubKey() string          { return h.appCl.VisorPubKey() }
 // RunSkydexMarket runs the skydex-market app: it wires the visor's appnet dmsg
 // transport to the skycoin exchange engine.
 func RunSkydexMarket(ctx context.Context, args []string) error {
+	o := opts
 	if len(args) > 0 {
+		o = options{}
 		fs := pflag.NewFlagSet("skydex-market", pflag.ContinueOnError)
-		fs.StringVar(&dbPath, "db", "", "path to SQLite database file")
-		fs.Uint16Var(&port, "port", 0, "routing port")
-		fs.StringVar(&uiAddr, "addr", skyenv.SkydexMarketAddr, "operator UI address")
+		o.bind(fs)
 		if err := fs.Parse(args); err != nil {
 			return err
 		}
@@ -114,8 +122,8 @@ func RunSkydexMarket(ctx context.Context, args []string) error {
 	// Resolve the dmsg listen port: default to the visor-assigned routing port,
 	// overridden by --port when set (mirrors vpn-client / skychat).
 	listenPort := routing.Port(appCl.RoutingPort())
-	if port != 0 {
-		listenPort = routing.Port(port)
+	if o.port != 0 {
+		listenPort = routing.Port(o.port)
 		appCl.Client.SetAppPortOrLog(listenPort)
 	}
 
@@ -140,9 +148,9 @@ func RunSkydexMarket(ctx context.Context, args []string) error {
 	}
 
 	cfg := skydexmarket.Config{
-		DBPath:  dbPath,
+		DBPath:  o.dbPath,
 		WorkDir: appCl.WorkDir(),
-		UIAddr:  uiAddr,
+		UIAddr:  o.uiAddr,
 		OnReady: func() { appCl.SetStatusOrLog(appserver.AppDetailedStatusRunning) },
 	}
 
@@ -153,6 +161,7 @@ func RunSkydexMarket(ctx context.Context, args []string) error {
 
 	termCh := make(chan os.Signal, 1)
 	signal.Notify(termCh, os.Interrupt)
+	defer signal.Stop(termCh)
 
 	select {
 	case <-termCh:

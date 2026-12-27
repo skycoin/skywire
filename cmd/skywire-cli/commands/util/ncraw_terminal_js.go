@@ -21,3 +21,9 @@ func ncRawTerminalOpen() (keys io.Reader, restore func(), err error) {
 	terminal.SetRaw(true)
 	return terminal, func() { terminal.SetRaw(false) }, nil
 }
+
+// ncStdinTerminal tells whether someone types the input of this command.
+func ncStdinTerminal() bool {
+	_, found := proc.Term()
+	return found
+}

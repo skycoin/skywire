@@ -10,9 +10,10 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"net/rpc"
 	"sync"
 	"time"
+
+	rpc "github.com/0magnet/gobrpc"
 
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )

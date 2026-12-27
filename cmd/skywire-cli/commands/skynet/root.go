@@ -307,13 +307,14 @@ Examples:
 				internal.PrintFatalError(cmd.Flags(), fmt.Errorf("failed to get apps: %w", err))
 			}
 
-			stopped := 0
+			stopped, failed := 0, 0
 			for _, state := range states {
 				// Match by Binary so custom-named clients (--name) are
 				// included — same fix as the status listing.
 				if state.Binary == skynetClientBinaryName && state.Status == appserver.AppStatusRunning {
 					if err := rpcClient.StopApp(state.Name); err != nil {
-						cmdutil.Eprintf("Warning: failed to stop %s: %v\n", state.Name, err)
+						failed++
+						cmdutil.Eprintf("Error: failed to stop %s: %v\n", state.Name, err)
 					} else {
 						stopped++
 						cmdutil.Printf("Stopped %s\n", state.Name)
@@ -321,6 +322,9 @@ Examples:
 				}
 			}
 
+			if failed > 0 {
+				internal.PrintFatalError(cmd.Flags(), fmt.Errorf("failed to stop %d skynet client(s)", failed))
+			}
 			if stopped == 0 {
 				internal.PrintOutput(cmd.Flags(), "OK", "No running skynet clients found\n")
 			} else {

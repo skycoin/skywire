@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"sync"
+	"time"
 
 	"github.com/0magnet/bottle/vnet"
 
@@ -50,6 +51,9 @@ type Client struct {
 	closeCh     chan struct{}
 	closeOnce   sync.Once
 	activeConns sync.WaitGroup
+
+	reconnect      bool
+	reconnectDelay time.Duration
 }
 
 // NewClient creates a new skynet client. dialRemote is called once
@@ -161,7 +165,7 @@ func (c *Client) Serve() error {
 func (c *Client) handleLocalConn(localConn net.Conn) {
 	defer func() { _ = localConn.Close() }() //nolint:errcheck
 
-	remoteConn, err := c.dialRemote()
+	remoteConn, local, err := c.dialFor(localConn)
 	if err != nil {
 		c.log.WithError(err).Warn("handleLocalConn: dial remote failed; dropping local conn")
 		return
@@ -175,10 +179,10 @@ func (c *Client) handleLocalConn(localConn net.Conn) {
 		}
 	}
 
-	c.forwardOnce(localConn, remoteConn)
+	c.forwardOnce(localConn, local, remoteConn)
 }
 
-// forwardOnce wires bytes both ways between one local conn and one
+// forwardOnce wires bytes both ways between one local conn, read through local, and one
 // remote conn. Half-closes the destination on the side whose Copy
 // finishes first so buffered bytes drain to the peer before the
 // full Close. Pattern mirrors pkg/visor/init_services.go's #2735
@@ -186,7 +190,7 @@ func (c *Client) handleLocalConn(localConn net.Conn) {
 // not when delivered, so an immediate Close on the OTHER conn drops
 // the in-flight tail. Half-close lets the kernel send buffer drain
 // before the conn fully closes.
-func (c *Client) forwardOnce(localConn, remoteConn net.Conn) {
+func (c *Client) forwardOnce(localConn net.Conn, local io.Reader, remoteConn net.Conn) {
 	type direction int
 	const (
 		dirLocalToRemote direction = iota
@@ -198,7 +202,7 @@ func (c *Client) forwardOnce(localConn, remoteConn net.Conn) {
 
 	// local -> remote
 	go func() {
-		_, err := io.Copy(remoteConn, localConn)
+		_, err := io.Copy(remoteConn, local)
 		if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, net.ErrClosed) {
 			c.log.WithError(err).Debug("local->remote copy ended")
 		}

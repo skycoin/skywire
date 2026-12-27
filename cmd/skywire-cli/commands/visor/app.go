@@ -117,15 +117,12 @@ var lsAppsCmd = &cobra.Command{
 	Short: "List apps",
 	Long:  "\n  List apps",
 	Run: func(cmd *cobra.Command, _ []string) {
-		rpcClient, err := clirpc.Client(cmd.Flags())
-		if err != nil {
-			cmdutil.Exit(1)
-		}
-
 		if lsAppsLive {
-			err := livetui.Run(func(ctx context.Context) (string, error) {
-				return renderAppListLive(rpcClient)
-			}, livetui.Options{
+			refresh, err := clirpc.LiveRender(cmd.Flags(), renderAppListLive)
+			if err != nil {
+				cmdutil.Exit(1)
+			}
+			err = livetui.Run(refresh, livetui.Options{
 				Title:    "skywire cli visor app ls",
 				Interval: time.Second,
 			})
@@ -135,6 +132,10 @@ var lsAppsCmd = &cobra.Command{
 			return
 		}
 
+		rpcClient, err := clirpc.Client(cmd.Flags())
+		if err != nil {
+			cmdutil.Exit(1)
+		}
 		states, err := rpcClient.Apps()
 		internal.Catch(cmd.Flags(), err)
 		appStates, text := formatAppList(states)

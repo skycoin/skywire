@@ -34,7 +34,7 @@ skywire cli util nc [flags] [host] [port]
 ```
   -l, --listen             listen for an inbound connection
   -u, --udp                UDP mode (default TCP)
-  -w, --timeout duration   dial / read-stall timeout (e.g. 5s, 1m). Zero = no timeout.
+  -w, --timeout duration   dial timeout, and end after this long with no data either way (e.g. 5s, 1m). Zero = no timeout.
   -k, --keep-listening     keep listening after the current connection EOFs (TCP listen only; one-conn-at-a-time)
   -z, --zero-io            zero-IO probe — TCP dial then close, exit 0 on success, 1 on failure
   -v, --verbose            print status to stderr

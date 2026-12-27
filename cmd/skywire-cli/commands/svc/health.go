@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -122,9 +123,11 @@ var healthCmd = &cobra.Command{
 			fmt.Fprintln(cmd.ErrOrStderr(), "(note: --service is ignored without --dmsg-server or --direct; showing all deployment services. For one visor use: skywire cli dmsg curl dmsg://<pk>:80/health)") //nolint:errcheck
 		}
 
+		var unreachable bool
 		if !directQuery {
 			// Try via visor RPC first
 			rpcClient, err := clirpc.Client(cmd.Flags())
+			unreachable = err != nil
 			if err == nil {
 				results, err = rpcClient.ServiceHealth()
 				if err != nil {
@@ -135,12 +138,22 @@ var healthCmd = &cobra.Command{
 				}
 			}
 			// Fall through to direct query
-			cmdutil.Println("(visor not available, querying services directly)")
+			if unreachable {
+				cmdutil.Eprintln("(visor not available, querying services directly)")
+			}
 		}
 
-		// Direct query fallback
-		results = queryServicesDirect(cmd.Flags())
-		printHealthResults(cmd, results)
+		if directQuery || unreachable {
+			defer fetchDirectly()()
+		}
+		services := deploymentServices()
+		if directQuery && healthService != "" {
+			var err error
+			if services, err = serviceByPK(services, healthService); err != nil {
+				internal.PrintFatalError(cmd.Flags(), err)
+			}
+		}
+		printHealthResults(cmd, queryServicesDirect(cmd.Flags(), services))
 	},
 }
 
@@ -165,7 +178,13 @@ func extractPK(rawURL string) string {
 	return ""
 }
 
+// printHealthResults prints the results and exits 1 when a service is down.
 func printHealthResults(cmd *cobra.Command, results []visorapi.ServiceHealthEntry) {
+	defer func() {
+		if anyServiceDown(results) {
+			cmdutil.Exit(1)
+		}
+	}()
 	jsonOut, _ := cmd.Flags().GetBool(internal.JSONString) //nolint:errcheck
 	if jsonOut {
 		internal.PrintOutput(cmd.Flags(), results, "")
@@ -196,17 +215,43 @@ func printHealthResults(cmd *cobra.Command, results []visorapi.ServiceHealthEntr
 	tw.Flush() //nolint:errcheck,gosec
 }
 
-func queryServicesDirect(cmdFlags *pflag.FlagSet) []visorapi.ServiceHealthEntry {
-	// Per-service --*url overrides apply to the services svc can also query individually.
+// anyServiceDown skips "N/A", which a visor gives for a service that its
+// config does not name.
+func anyServiceDown(results []visorapi.ServiceHealthEntry) bool {
+	return slices.ContainsFunc(results, func(r visorapi.ServiceHealthEntry) bool {
+		return r.Status != "OK" && r.Status != "N/A"
+	})
+}
+
+// deploymentServices maps the name of each service to its base URL. The --*url
+// overrides apply to the services that svc can also query one by one.
+func deploymentServices() map[string]string {
 	dep := svcDeployment()
-	services := map[string]string{
+	return map[string]string{
 		"Transport Discovery": baseURLFor("tpd"),
 		"DMSG Discovery":      baseURLFor("dmsgd"),
 		"Address Resolver":    baseURLFor("ar"),
 		"Route Finder":        dep.RouteFinder,
 		"Service Discovery":   dep.ServiceDiscovery,
 	}
+}
 
+// serviceByPK narrows services to the one with this key. A key that is not
+// among them is asked at --port.
+func serviceByPK(services map[string]string, service string) (map[string]string, error) {
+	var pk cipher.PubKey
+	if err := pk.Set(service); err != nil {
+		return nil, fmt.Errorf("invalid --service pk %q: %w", service, err)
+	}
+	for name, url := range services {
+		if extractPK(url) == pk.Hex() || extractPK(clirpc.DmsgURLForHTTP(url)) == pk.Hex() {
+			return map[string]string{name: url}, nil
+		}
+	}
+	return map[string]string{"service": fmt.Sprintf("dmsg://%s:%d", pk.Hex(), healthPort)}, nil
+}
+
+func queryServicesDirect(cmdFlags *pflag.FlagSet, services map[string]string) []visorapi.ServiceHealthEntry {
 	// Query all services in parallel via visor RPC (DMSG).
 	// This reduces total time from sum(per-service) to max(per-service).
 	type result struct {
@@ -282,15 +327,14 @@ func queryServiceViaServer(cmd *cobra.Command) visorapi.ServiceHealthEntry {
 	}
 	entry.URL = fmt.Sprintf("dmsg://%s:%d/health", svcPK.Hex(), healthPort)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-
-	srv, err := resolveServerEntry(ctx, healthViaServer, log)
+	srv, err := resolveServerEntry(cmd.Flags(), healthViaServer, log)
 	if err != nil {
 		internal.PrintFatalError(cmd.Flags(), err)
 	}
 	entry.Transport = "dmsg via " + srv.Static.String()
 
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
 	myPK, mySK := cipher.GenerateKeyPair()
 	dClient := direct.NewClient(direct.GetAllEntries(cipher.PubKeys{myPK, svcPK}, []*disc.Entry{srv}), log)
 	dmsgC, stop, err := direct.StartDmsg(ctx, log, myPK, mySK, dClient, dmsg.DefaultConfig())
@@ -509,7 +553,7 @@ func probeServerCarriers(cmd *cobra.Command) {
 	// quic session is held, that isolates in-process (quic-go) interference.
 	if healthHoldCarrier != "" {
 		if addr := carrierAddr(entry, healthHoldCarrier); addr == "" {
-			cmdutil.Printf("(hold-carrier %s not advertised by %s; skipping hold)\n", healthHoldCarrier, srvPK.Hex())
+			cmdutil.Eprintf("(hold-carrier %s not advertised by %s; skipping hold)\n", healthHoldCarrier, srvPK.Hex())
 		} else {
 			hConf := dmsg.DefaultConfig()
 			hConf.Carriers = []string{healthHoldCarrier}
@@ -520,7 +564,7 @@ func probeServerCarriers(cmd *cobra.Command) {
 			hC, hStop, herr := direct.StartDmsg(hCtx, log, hPK, hSK, hClient, hConf)
 			hCancel()
 			if herr != nil {
-				cmdutil.Printf("(could not hold a %s session to %s: %v; probing anyway)\n", healthHoldCarrier, srvPK.Hex(), herr)
+				cmdutil.Eprintf("(could not hold a %s session to %s: %v; probing anyway)\n", healthHoldCarrier, srvPK.Hex(), herr)
 			} else {
 				got := ""
 				for _, s := range hC.SessionCarriers() {
@@ -528,7 +572,7 @@ func probeServerCarriers(cmd *cobra.Command) {
 						got = s.Carrier
 					}
 				}
-				cmdutil.Printf("holding a %s session to %s (landed on %q) during probes\n", healthHoldCarrier, srvPK.Hex(), got)
+				cmdutil.Eprintf("holding a %s session to %s (landed on %q) during probes\n", healthHoldCarrier, srvPK.Hex(), got)
 				defer hStop()
 			}
 		}
@@ -561,7 +605,7 @@ func probeServerCarriers(cmd *cobra.Command) {
 // resolveServerEntry turns a "--dmsg-server" spec into a dmsg server
 // entry. Accepts "<pk>" (address resolved from the discovery's
 // all_servers) or "<pk>@<host:port>" (no discovery dependency).
-func resolveServerEntry(ctx context.Context, spec string, log *logging.Logger) (*disc.Entry, error) {
+func resolveServerEntry(flags *pflag.FlagSet, spec string, log *logging.Logger) (*disc.Entry, error) {
 	pkHex, addr := spec, ""
 	if at := strings.IndexByte(spec, '@'); at > 0 {
 		pkHex, addr = spec[:at], spec[at+1:]
@@ -573,29 +617,15 @@ func resolveServerEntry(ctx context.Context, spec string, log *logging.Logger) (
 	if addr != "" {
 		return &disc.Entry{Static: srvPK, Server: &disc.Server{Address: addr}}, nil
 	}
-	// Resolve from the embedded deployment list first — no network call,
-	// and covers every prod dmsg-server. Plain-HTTP discovery is the
-	// legacy fallback for the (rare) operator running against a custom
-	// dmsg-server that's only in their discovery; the embedded path
-	// keeps the common production case dmsg-only.
+	// The embedded list needs no network and has every prod dmsg server.
 	for _, e := range deployment.Prod.DmsgServers {
 		if e.Static == srvPK.String() {
 			return &disc.Entry{Static: srvPK, Server: &disc.Server{Address: e.Server.Address}}, nil
 		}
 	}
-	discURL := deployment.Prod.DmsgDiscovery
-	if discURL == "" {
-		return nil, fmt.Errorf("--dmsg-server: %s not in embedded deployment set and no discovery URL available (pass <pk>@<host:port>)", srvPK)
-	}
-	dc := disc.NewHTTP(discURL, &http.Client{Timeout: 15 * time.Second}, log)
-	servers, err := dc.AllServers(ctx)
+	entry, err := resolveServerEntryLive(flags, srvPK, log)
 	if err != nil {
-		return nil, fmt.Errorf("--dmsg-server: resolve %s via all_servers: %w (or pass <pk>@<host:port>)", srvPK, err)
+		return nil, fmt.Errorf("--dmsg-server: %w (or pass <pk>@<host:port>)", err)
 	}
-	for _, s := range servers {
-		if s.Static == srvPK {
-			return s, nil
-		}
-	}
-	return nil, fmt.Errorf("--dmsg-server: %s not found in discovery all_servers (pass <pk>@<host:port>)", srvPK)
+	return entry, nil
 }

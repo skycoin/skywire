@@ -30,24 +30,32 @@ const (
 	netType = appnet.TypeSkynet
 )
 
-var (
+// options holds the flags of one run. The visor can run several instances in one
+// process, so each run needs its own.
+type options struct {
 	localPKStr string
 	localSKStr string
 	whitelist  string
 	networkIfc string
 	secure     bool
 	appPort    uint16
-)
+}
+
+var opts options
+
+func (o *options) bind(fs *pflag.FlagSet) {
+	fs.StringVar(&o.localPKStr, "pk", "", "local pubkey")
+	fs.StringVar(&o.localSKStr, "sk", "", "local seckey")
+	fs.StringVar(&o.whitelist, "whitelist", "", "comma-separated list of public keys allowed to connect (empty = allow all)")
+	fs.StringVar(&o.networkIfc, "netifc", "", "Default network interface for multiple available interfaces")
+	fs.BoolVar(&o.secure, "secure", true, "Forbid connections from clients to server local network")
+	fs.Uint16Var(&o.appPort, "port", 0, "routing port for communication between app and visor")
+}
 
 func init() {
+	opts.bind(RootCmd.Flags())
 	launcher.RegisterApp("vpn-server", RunVPNServer)
 	launcher.RegisterAppFlags("vpn-server", RootCmd.Flags())
-	RootCmd.Flags().StringVar(&localPKStr, "pk", "", "local pubkey")
-	RootCmd.Flags().StringVar(&localSKStr, "sk", "", "local seckey")
-	RootCmd.Flags().StringVar(&whitelist, "whitelist", "", "comma-separated list of public keys allowed to connect (empty = allow all)")
-	RootCmd.Flags().StringVar(&networkIfc, "netifc", "", "Default network interface for multiple available interfaces")
-	RootCmd.Flags().BoolVar(&secure, "secure", true, "Forbid connections from clients to server local network")
-	RootCmd.Flags().Uint16Var(&appPort, "port", 0, "routing port for communication between app and visor")
 }
 
 // RootCmd is the root command for skywire-cli
@@ -71,14 +79,11 @@ var RootCmd = &cobra.Command{
 // RunVPNServer runs the VPN server app logic.
 func RunVPNServer(ctx context.Context, args []string) error {
 	// Parse flags when called via internal launcher
+	o := opts
 	if len(args) > 0 {
+		o = options{}
 		fs := pflag.NewFlagSet("vpn-server", pflag.ContinueOnError)
-		fs.StringVar(&localPKStr, "pk", "", "local pubkey")
-		fs.StringVar(&localSKStr, "sk", "", "local seckey")
-		fs.StringVar(&whitelist, "whitelist", "", "comma-separated public keys")
-		fs.StringVar(&networkIfc, "netifc", "", "network interface")
-		fs.BoolVar(&secure, "secure", true, "secure mode")
-		fs.Uint16Var(&appPort, "port", 0, "routing port")
+		o.bind(fs)
 		if err := fs.Parse(args); err != nil {
 			return fmt.Errorf("failed to parse flags: %w", err)
 		}
@@ -89,8 +94,8 @@ func RunVPNServer(ctx context.Context, args []string) error {
 	logger := appCl.Log()
 
 	port := appCl.Config().RoutingPort
-	if appPort != 0 {
-		port = routing.Port(appPort)
+	if o.appPort != 0 {
+		port = routing.Port(o.appPort)
 		setAppPort(appCl, logger, port)
 	}
 
@@ -101,8 +106,8 @@ func RunVPNServer(ctx context.Context, args []string) error {
 	// see pkg/vpn/os_server_*.go.
 
 	localPK := cipher.PubKey{}
-	if localPKStr != "" {
-		if err := localPK.UnmarshalText([]byte(localPKStr)); err != nil {
+	if o.localPKStr != "" {
+		if err := localPK.UnmarshalText([]byte(o.localPKStr)); err != nil {
 			logger.WithError(err).Error("Invalid local PK")
 			setAppErr(appCl, logger, err)
 			return err
@@ -110,8 +115,8 @@ func RunVPNServer(ctx context.Context, args []string) error {
 	}
 
 	localSK := cipher.SecKey{}
-	if localSKStr != "" {
-		if err := localSK.UnmarshalText([]byte(localSKStr)); err != nil {
+	if o.localSKStr != "" {
+		if err := localSK.UnmarshalText([]byte(o.localSKStr)); err != nil {
 			logger.WithError(err).Error("Invalid local SK")
 			setAppErr(appCl, logger, err)
 			return err
@@ -135,8 +140,8 @@ func RunVPNServer(ctx context.Context, args []string) error {
 
 	// Parse whitelist
 	var whitelistPKs []cipher.PubKey
-	if whitelist != "" {
-		for pkStr := range strings.SplitSeq(whitelist, ",") {
+	if o.whitelist != "" {
+		for pkStr := range strings.SplitSeq(o.whitelist, ",") {
 			pkStr = strings.TrimSpace(pkStr)
 			if pkStr == "" {
 				continue
@@ -153,8 +158,8 @@ func RunVPNServer(ctx context.Context, args []string) error {
 
 	srvCfg := vpn.ServerConfig{
 		Whitelist:        whitelistPKs,
-		Secure:           secure,
-		NetworkInterface: networkIfc,
+		Secure:           o.secure,
+		NetworkInterface: o.networkIfc,
 		Log:              logger,
 	}
 	srv, err := vpn.NewServer(srvCfg, appCl)

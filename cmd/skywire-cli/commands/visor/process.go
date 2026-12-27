@@ -3,6 +3,7 @@ package clivisor
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os/user"
 	"time"
@@ -11,7 +12,6 @@ import (
 
 	"github.com/bitfield/script"
 	"github.com/spf13/cobra"
-	"golang.org/x/sync/errgroup"
 
 	internal "github.com/skycoin/skywire/cmd/skywire-cli/cliutil"
 	clirpc "github.com/skycoin/skywire/cmd/skywire-cli/commands/rpc"
@@ -60,15 +60,6 @@ var startCmd = &cobra.Command{
 	},
 }
 
-func gort(ctx context.Context, fn func() error) error {
-	errs, _ := errgroup.WithContext(ctx)
-	errs.Go(func() error {
-		return fn()
-	})
-	// Wait for completion and return the first error (if any)
-	return errs.Wait()
-}
-
 var reloadCmd = &cobra.Command{
 	Use:    "reload",
 	Short:  "reload visor",
@@ -79,16 +70,11 @@ var reloadCmd = &cobra.Command{
 			cmdutil.Exit(1)
 		}
 
-		go func() {
-			err = gort(context.Background(), rpcClient.Reload)
-			if err != nil {
-				internal.PrintFatalError(cmd.Flags(), fmt.Errorf("error reloading visor"))
-			}
-		}()
-
-		<-time.After(1 * time.Second)
+		// The visor answers before it reloads, but the reload may win the race.
+		if err := rpcClient.Reload(); clirpc.Refused(err) || errors.Is(err, context.DeadlineExceeded) {
+			internal.PrintFatalError(cmd.Flags(), fmt.Errorf("error reloading visor: %w", err))
+		}
 		internal.PrintOutput(cmd.Flags(), "Visor reloaded", fmt.Sprintln("Visor reloaded"))
-
 	},
 }
 
@@ -180,7 +166,15 @@ var shutdownCmd = &cobra.Command{
 		if err != nil {
 			cmdutil.Exit(1)
 		}
-		rpcClient.Shutdown() //nolint: errcheck, gosec
-		internal.PrintOutput(cmd.Flags(), "Visor was shut down", fmt.Sprintln("Visor was shut down"))
+		// The visor exits in the call, so a lost connection is the normal end.
+		err = rpcClient.Shutdown()
+		if clirpc.Refused(err) {
+			internal.PrintFatalError(cmd.Flags(), fmt.Errorf("the visor did not shut down: %w", err))
+		}
+		result := "Visor was shut down"
+		if errors.Is(err, context.DeadlineExceeded) {
+			result = "Visor is still shutting down"
+		}
+		internal.PrintOutput(cmd.Flags(), result, fmt.Sprintln(result))
 	},
 }

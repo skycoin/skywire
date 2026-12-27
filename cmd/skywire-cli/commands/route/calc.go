@@ -48,6 +48,10 @@ var (
 	calcCapacity  bool
 )
 
+// calcByLatencyPool is how many routes --by-latency compares at least. The
+// search finds the shortest first, and the fastest may have more hops.
+const calcByLatencyPool = 128
+
 func init() {
 	calcCmd.Flags().BoolVar(&calcEnable, "enable", false, "enable local route calculation in visor")
 	calcCmd.Flags().BoolVar(&calcDisable, "disable", false, "disable local route calculation in visor")
@@ -229,6 +233,9 @@ var calcCmd = &cobra.Command{
 		if count <= 0 {
 			count = math.MaxInt32
 		}
+		if calcByLatency {
+			count = max(count, calcByLatencyPool)
+		}
 
 		var entries []*transport.Entry
 		var err error
@@ -309,6 +316,9 @@ var calcCmd = &cobra.Command{
 				}
 				return pairs[i].CumLatencyMS < pairs[j].CumLatencyMS
 			})
+			if calcCount > 0 && len(pairs) > calcCount {
+				pairs = pairs[:calcCount]
+			}
 		}
 
 		var textBuf strings.Builder
@@ -851,19 +861,24 @@ func fetchTpLatencyMap(cmd *cobra.Command, routesHops [][]routing.Hop) (map[uuid
 	}
 	out := make(map[uuid.UUID]float64, 64)
 	var firstErr error
+	pks := make([]string, 0, len(uniqPKs))
 	for pk := range uniqPKs {
-		url := fmt.Sprintf("%s/metrics/visor/%s", strings.TrimRight(tpdBase, "/"), pk.Hex())
+		pks = append(pks, pk.Hex())
+	}
+	// The endpoint takes a list, which keeps a large pool to a few requests.
+	for batch := range slices.Chunk(pks, 25) {
+		url := fmt.Sprintf("%s/metrics/visor/%s", strings.TrimRight(tpdBase, "/"), strings.Join(batch, ","))
 		body, err := clirpc.FetchServiceURL(cmd.Flags(), url)
 		if err != nil {
 			if firstErr == nil {
-				firstErr = fmt.Errorf("%s: %w", pk.Hex(), err)
+				firstErr = err
 			}
 			continue
 		}
 		var entries []transportMetricEntry
 		if jerr := json.Unmarshal(body, &entries); jerr != nil {
 			if firstErr == nil {
-				firstErr = fmt.Errorf("%s: parse metrics: %w", pk.Hex(), jerr)
+				firstErr = fmt.Errorf("parse metrics: %w", jerr)
 			}
 			continue
 		}

@@ -22,7 +22,7 @@ skywire cli visor hv map [visor-pk...]
 
 ```
       --all-apps            also list stopped apps
-      --deployment string   name the keys the prod or test deployment publishes; none skips it (default "prod")
+      --deployment string   name the keys the prod deployment publishes, none skips it (default "prod")
       --linode              name each visor by the Linode with its public IP (runs linode-cli)
 ```
 

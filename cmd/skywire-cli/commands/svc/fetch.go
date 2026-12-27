@@ -92,10 +92,19 @@ func init() {
 	RootCmd.AddCommand(tpdCmd, dmsgdCmd, arCmd)
 }
 
+// fetchDirectly keeps FetchServiceURL away from the visor and its CXO cache
+// until the returned function is called.
+func fetchDirectly() func() {
+	noRPC, noCXO := clirpc.NoRPC, clirpc.NoCXO
+	clirpc.NoRPC, clirpc.NoCXO = true, true
+	return func() { clirpc.NoRPC, clirpc.NoCXO = noRPC, noCXO }
+}
+
 // fetchViaVisorOrDirect fetches data from a service, preferring visor RPC.
 // The direct/HTTP fallback base URL is resolved from the service key via
 // baseURLFor, so the per-service URL overrides apply.
 func fetchViaVisorOrDirect(cmd *cobra.Command, service, path string) ([]byte, error) {
+	noVisor := directQuery
 	if !directQuery {
 		rpcClient, err := clirpc.Client(cmd.Flags())
 		if err == nil {
@@ -104,9 +113,12 @@ func fetchViaVisorOrDirect(cmd *cobra.Command, service, path string) ([]byte, er
 				return data, nil
 			}
 		}
+		noVisor = err != nil
+	}
+	if noVisor {
+		defer fetchDirectly()()
 	}
 
-	// Fallback via FetchServiceURL (CXO → direct DMSG HTTP chain)
 	url := strings.TrimSuffix(baseURLFor(service), "/") + path
 	return clirpc.FetchServiceURL(cmd.Flags(), url)
 }

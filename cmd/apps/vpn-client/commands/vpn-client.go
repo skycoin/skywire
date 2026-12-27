@@ -33,7 +33,9 @@ import (
 	"github.com/skycoin/skywire/pkg/vpn"
 )
 
-var (
+// options holds the flags of one run. The visor can run several instances in one
+// process, so each run needs its own.
+type options struct {
 	serverPKStr  string
 	localPKStr   string
 	localSKStr   string
@@ -50,31 +52,37 @@ var (
 	meshCAKey    string
 	meshAliases  []string
 	hostTUN      bool
-)
+}
+
+var opts options
+
+func (o *options) bind(fs *pflag.FlagSet) {
+	fs.StringVar(&o.serverPKStr, "srv", "", "PubKey of the server to connect to")
+	fs.StringVar(&o.localPKStr, "pk", "", "local pubkey")
+	fs.StringVar(&o.localSKStr, "sk", "", "local seckey")
+	fs.BoolVar(&o.killswitch, "killswitch", false, "If set, the Internet won't be restored during reconnection attempts")
+	fs.StringVar(&o.dnsAddr, "dns", "", "address of DNS want set to tun")
+	fs.Uint16Var(&o.appPort, "port", 0, "routing port for communication between app and visor")
+	fs.IntVar(&o.muxRoutes, "mux", 0, "dial the server over this many parallel (multiplexed) routes")
+	fs.IntVar(&o.minHops, "min-hops", 0, "minimum hops per route (1 allows a direct route, 2 puts one visor in between, 0 uses the visor's setting)")
+	fs.BoolVar(&o.dmsgFallback, "dmsg-fallback", false, "if the skynet (route) dial to the server fails, fall back to a direct dmsg stream (opt-in: dmsg relays via a dmsg server — higher latency + the server sees both endpoint PKs)")
+	fs.BoolVar(&o.meshGateway, "mesh-gateway", false, "mesh gateway: resolve *.dmsg / *.skynet on this host and proxy them over the mesh (opt-in; Linux, and SkyDNS on Android)")
+	fs.StringVar(&o.meshGWCIDR, "mesh-gateway-cidr", "", "mesh-gateway synthetic-IP pool (empty = 100.64.0.0/16)")
+	fs.BoolVar(&o.meshTLS, "mesh-gateway-tls", false, "mesh gateway: TLS-MITM HTTPS to *.dmsg/*.skynet with a self-generated CA (host must trust it)")
+	fs.StringVar(&o.meshCACert, "mesh-gateway-ca", "", "mesh-gateway CA cert path (empty = <local>/mesh-gateway-ca/ca.pem; generated if absent)")
+	fs.StringVar(&o.meshCAKey, "mesh-gateway-ca-key", "", "mesh-gateway CA key path (empty = <local>/mesh-gateway-ca/ca.key)")
+	fs.StringArrayVar(&o.meshAliases, "mesh-alias", nil, "mesh-gateway friendly name → PK, as name=<pk> (repeatable); reach http://<name>.dmsg")
+	fs.BoolVar(&o.hostTUN, "host", false, "browser visor: put the tunnel on the computer through the host bridge, which needs the rights a native vpn-client has")
+}
 
 // defaultMeshCADir is where the client mesh gateway persists its self-generated
 // CA so the host only needs to trust it once (survives restarts).
 var defaultMeshCADir = filepath.Join(skyenv.PackageConfig().LocalPath, "mesh-gateway-ca")
 
 func init() {
+	opts.bind(RootCmd.Flags())
 	launcher.RegisterApp("vpn-client", RunVPNClient)
 	launcher.RegisterAppFlags("vpn-client", RootCmd.Flags())
-	RootCmd.Flags().StringVar(&serverPKStr, "srv", "", "PubKey of the server to connect to")
-	RootCmd.Flags().StringVar(&localPKStr, "pk", "", "local pubkey")
-	RootCmd.Flags().StringVar(&localSKStr, "sk", "", "local seckey")
-	RootCmd.Flags().BoolVar(&killswitch, "killswitch", false, "If set, the Internet won't be restored during reconnection attempts")
-	RootCmd.Flags().StringVar(&dnsAddr, "dns", "", "address of DNS want set to tun")
-	RootCmd.Flags().Uint16Var(&appPort, "port", 0, "routing port for communication between app and visor")
-	RootCmd.Flags().IntVar(&muxRoutes, "mux", 0, "dial the server over this many parallel (multiplexed) routes")
-	RootCmd.Flags().IntVar(&minHops, "min-hops", 0, "minimum hops per route (1 allows a direct route, 2 puts one visor in between, 0 uses the visor's setting)")
-	RootCmd.Flags().BoolVar(&dmsgFallback, "dmsg-fallback", false, "if the skynet (route) dial to the server fails, fall back to a direct dmsg stream (opt-in: dmsg relays via a dmsg server — higher latency + the server sees both endpoint PKs)")
-	RootCmd.Flags().BoolVar(&meshGateway, "mesh-gateway", false, "mesh gateway: resolve *.dmsg / *.skynet on this host and proxy them over the mesh (opt-in; Linux, and SkyDNS on Android)")
-	RootCmd.Flags().StringVar(&meshGWCIDR, "mesh-gateway-cidr", "", "mesh-gateway synthetic-IP pool (empty = 100.64.0.0/16)")
-	RootCmd.Flags().BoolVar(&meshTLS, "mesh-gateway-tls", false, "mesh gateway: TLS-MITM HTTPS to *.dmsg/*.skynet with a self-generated CA (host must trust it)")
-	RootCmd.Flags().StringVar(&meshCACert, "mesh-gateway-ca", "", "mesh-gateway CA cert path (empty = <local>/mesh-gateway-ca/ca.pem; generated if absent)")
-	RootCmd.Flags().StringVar(&meshCAKey, "mesh-gateway-ca-key", "", "mesh-gateway CA key path (empty = <local>/mesh-gateway-ca/ca.key)")
-	RootCmd.Flags().StringArrayVar(&meshAliases, "mesh-alias", nil, "mesh-gateway friendly name → PK, as name=<pk> (repeatable); reach http://<name>.dmsg")
-	RootCmd.Flags().BoolVar(&hostTUN, "host", false, "browser visor: put the tunnel on the computer through the host bridge, which needs the rights a native vpn-client has")
 }
 
 // RootCmd is the root command for skywire-cli
@@ -112,35 +120,22 @@ func envInt(name string) int {
 // RunVPNClient runs the VPN client app logic.
 func RunVPNClient(ctx context.Context, args []string) error {
 	// Parse flags when called via internal launcher
+	o := opts
 	if len(args) > 0 {
+		o = options{}
 		fs := pflag.NewFlagSet("vpn-client", pflag.ContinueOnError)
-		fs.StringVar(&serverPKStr, "srv", "", "PubKey of server")
-		fs.StringVar(&localPKStr, "pk", "", "local pubkey")
-		fs.StringVar(&localSKStr, "sk", "", "local seckey")
-		fs.BoolVar(&killswitch, "killswitch", false, "killswitch")
-		fs.StringVar(&dnsAddr, "dns", "", "DNS address")
-		fs.Uint16Var(&appPort, "port", 0, "routing port")
-		fs.IntVar(&muxRoutes, "mux", 0, "multiplexed route count")
-		fs.IntVar(&minHops, "min-hops", 0, "minimum hops")
-		fs.BoolVar(&dmsgFallback, "dmsg-fallback", false, "fall back to a direct dmsg stream if the skynet dial fails")
-		fs.BoolVar(&meshGateway, "mesh-gateway", false, "mesh gateway")
-		fs.StringVar(&meshGWCIDR, "mesh-gateway-cidr", "", "mesh-gateway synthetic-IP pool")
-		fs.BoolVar(&meshTLS, "mesh-gateway-tls", false, "mesh-gateway TLS-MITM")
-		fs.StringVar(&meshCACert, "mesh-gateway-ca", "", "mesh-gateway CA cert path")
-		fs.StringVar(&meshCAKey, "mesh-gateway-ca-key", "", "mesh-gateway CA key path")
-		fs.StringArrayVar(&meshAliases, "mesh-alias", nil, "mesh-gateway alias name=<pk>")
-		fs.BoolVar(&hostTUN, "host", false, "tunnel on the bridge's host")
+		o.bind(fs)
 		if err := fs.Parse(args); err != nil {
 			return fmt.Errorf("failed to parse flags: %w", err)
 		}
 	}
 
 	// The hypervisor UI sets route options by env so --srv is not clobbered. Env fills unset flags.
-	if muxRoutes == 0 {
-		muxRoutes = envInt("VPNMUXROUTES")
+	if o.muxRoutes == 0 {
+		o.muxRoutes = envInt("VPNMUXROUTES")
 	}
-	if minHops == 0 {
-		minHops = envInt("VPNMINHOPS")
+	if o.minHops == 0 {
+		o.minHops = envInt("VPNMINHOPS")
 	}
 
 	var directIPsCh, nonDirectIPsCh = make(chan netip.Addr, 100), make(chan netip.Addr, 100)
@@ -197,15 +192,15 @@ func RunVPNClient(ctx context.Context, args []string) error {
 	})
 
 	port := appCl.Config().RoutingPort
-	if appPort != 0 {
-		port = routing.Port(appPort)
+	if o.appPort != 0 {
+		port = routing.Port(o.appPort)
 	}
 	setAppPort(appCl, logger, port)
 
 	bi := buildinfo.Get()
 	logger.Infof("Version %q built on %q against commit %q", bi.Version, bi.Date, bi.Commit)
 
-	if serverPKStr == "" {
+	if o.serverPKStr == "" {
 		err := errors.New("VPN server pub key is missing")
 		logger.Error(err)
 		setAppErr(appCl, logger, err)
@@ -213,15 +208,15 @@ func RunVPNClient(ctx context.Context, args []string) error {
 	}
 
 	serverPK := cipher.PubKey{}
-	if err := serverPK.UnmarshalText([]byte(serverPKStr)); err != nil {
+	if err := serverPK.UnmarshalText([]byte(o.serverPKStr)); err != nil {
 		logger.WithError(err).Error("Invalid VPN server pub key")
 		setAppErr(appCl, logger, err)
 		return err
 	}
 
 	localPK := cipher.PubKey{}
-	if localPKStr != "" {
-		if err := localPK.UnmarshalText([]byte(localPKStr)); err != nil {
+	if o.localPKStr != "" {
+		if err := localPK.UnmarshalText([]byte(o.localPKStr)); err != nil {
 			logger.WithError(err).Error("Invalid local PK")
 			setAppErr(appCl, logger, err)
 			return err
@@ -229,8 +224,8 @@ func RunVPNClient(ctx context.Context, args []string) error {
 	}
 
 	localSK := cipher.SecKey{}
-	if localSKStr != "" {
-		if err := localSK.UnmarshalText([]byte(localSKStr)); err != nil {
+	if o.localSKStr != "" {
+		if err := localSK.UnmarshalText([]byte(o.localSKStr)); err != nil {
 			logger.WithError(err).Error("Invalid local SK")
 			setAppErr(appCl, logger, err)
 			return err
@@ -238,8 +233,8 @@ func RunVPNClient(ctx context.Context, args []string) error {
 	}
 
 	var dnsAddress string
-	if dnsAddr != "" {
-		dnsIP := parseIP(dnsAddr)
+	if o.dnsAddr != "" {
+		dnsIP := parseIP(o.dnsAddr)
 		if !dnsIP.IsValid() {
 			logger.Warn("Invalid DNS Address value. VPN will use current machine DNS.")
 			dnsAddress = ""
@@ -250,29 +245,29 @@ func RunVPNClient(ctx context.Context, args []string) error {
 
 	logger.Infof("Connecting to VPN server %s", serverPK.String())
 
-	if muxRoutes > 1 || minHops >= 2 {
-		logger.Infof("Route options: mux=%d min-hops=%d", muxRoutes, minHops)
+	if o.muxRoutes > 1 || o.minHops >= 2 {
+		logger.Infof("Route options: mux=%d min-hops=%d", o.muxRoutes, o.minHops)
 	}
 
 	vpnClientCfg := vpn.ClientConfig{
-		Killswitch:   killswitch,
+		Killswitch:   o.killswitch,
 		ServerPK:     serverPK,
 		DNSAddr:      dnsAddress,
-		MuxRoutes:    muxRoutes,
-		MinHops:      minHops,
-		DmsgFallback: dmsgFallback,
+		MuxRoutes:    o.muxRoutes,
+		MinHops:      o.minHops,
+		DmsgFallback: o.dmsgFallback,
 		Log:          logger,
 	}
 	// A native client's tunnel is on its computer already.
-	vpnClientCfg.Host = hostTUN && runtime.GOOS == "js"
+	vpnClientCfg.Host = o.hostTUN && runtime.GOOS == "js"
 
-	if meshGateway {
+	if o.meshGateway {
 		vpnClientCfg.MeshGateway = true
-		vpnClientCfg.MeshGatewayCIDR = meshGWCIDR
+		vpnClientCfg.MeshGatewayCIDR = o.meshGWCIDR
 		vpnClientCfg.MeshDial = vpn.MeshDialer(appCl)
 		aliases := map[string]cipher.PubKey{}
-		if len(meshAliases) > 0 {
-			parsed, aerr := vpn.ParseMeshAliases(meshAliases)
+		if len(o.meshAliases) > 0 {
+			parsed, aerr := vpn.ParseMeshAliases(o.meshAliases)
 			if aerr != nil {
 				logger.WithError(aerr).Error("invalid --mesh-alias")
 				setAppErr(appCl, logger, aerr)
@@ -285,8 +280,8 @@ func RunVPNClient(ctx context.Context, args []string) error {
 			aliases["home"] = appCl.Config().VisorPK
 		}
 		vpnClientCfg.MeshAliases = aliases
-		if meshTLS {
-			minter, merr := vpn.LoadOrCreateMeshCA(meshCACert, meshCAKey, defaultMeshCADir)
+		if o.meshTLS {
+			minter, merr := vpn.LoadOrCreateMeshCA(o.meshCACert, o.meshCAKey, defaultMeshCADir)
 			if merr != nil {
 				logger.WithError(merr).Error("mesh gateway CA")
 				setAppErr(appCl, logger, merr)

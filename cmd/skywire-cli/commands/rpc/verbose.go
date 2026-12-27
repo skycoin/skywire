@@ -53,6 +53,7 @@ type VerboseFilter struct {
 // ctx is canceled or Close is called.
 type VerboseStream struct {
 	grpc       *rpcgrpc.PingClient
+	cancel     context.CancelFunc
 	subscribed chan struct{}
 	done       chan struct{}
 }
@@ -87,13 +88,16 @@ func OpenVerboseTo(ctx context.Context, rpcAddr string, filter VerboseFilter, w 
 		level = "debug"
 	}
 
+	ctx, cancel := context.WithCancel(ctx)
 	v := &VerboseStream{
 		grpc:       grpcClient,
+		cancel:     cancel,
 		subscribed: make(chan struct{}),
 		done:       make(chan struct{}),
 	}
 	go func() {
 		defer close(v.done)
+		defer cancel()
 		defer grpcClient.Close() //nolint:errcheck,gosec
 		err := grpcClient.StreamAppLogs(ctx, filter.AppName, false, level, filter.Modules, v.subscribed, func(e *rpcgrpc.AppLogEntry) {
 			emitEntry(w, e)
@@ -121,32 +125,10 @@ func (v *VerboseStream) WaitSubscribed(ctx context.Context, timeout time.Duratio
 	}
 }
 
-// Close waits for the stream goroutine to exit, tearing down the
-// underlying gRPC client. Safe to call once. Caller is responsible
-// for canceling ctx (or letting it cancel naturally) so the stream
-// goroutine returns.
+// Close ends the stream and waits for its goroutine to exit.
 func (v *VerboseStream) Close() {
+	v.cancel()
 	<-v.done
-}
-
-// WithVerbose is the function-wrapper convenience. If filter is the
-// zero value (empty AppName + empty Modules), it is a no-op and just
-// runs fn. Otherwise it opens the stream, waits up to 2s for the
-// subscribe handshake, runs fn, and waits for the stream goroutine
-// to exit (ctx-canceled by the caller or naturally drained).
-//
-// Returns whatever fn returned.
-func WithVerbose(ctx context.Context, rpcAddr string, filter VerboseFilter, fn func() error) error {
-	if filter.AppName == "" && len(filter.Modules) == 0 {
-		return fn()
-	}
-	v, err := OpenVerbose(ctx, rpcAddr, filter)
-	if err != nil {
-		return err
-	}
-	defer v.Close()
-	_ = v.WaitSubscribed(ctx, 2*time.Second) //nolint:errcheck // best-effort
-	return fn()
 }
 
 // verboseFormatter mirrors the visor's MasterLogger text formatter so

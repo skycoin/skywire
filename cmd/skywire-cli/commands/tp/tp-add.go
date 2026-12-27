@@ -3,6 +3,7 @@ package clitp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -16,6 +17,9 @@ import (
 	types "github.com/skycoin/skywire/pkg/transport/types"
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
+
+// errNoSetupNode is the result of asking a list of nodes that are all down.
+var errNoSetupNode = errors.New("no transport setup node answered")
 
 var (
 	tpdURL           string
@@ -84,6 +88,9 @@ var addTpCmd = &cobra.Command{
 	},
 	DisableFlagsInUseLine: true,
 	Run: func(cmd *cobra.Command, args []string) {
+		if retries < 1 {
+			internal.PrintFatalError(cmd.Flags(), fmt.Errorf("--retries must be at least 1, not %d", retries))
+		}
 		// Validate against the canonical type set (types.Known()) rather than a
 		// hard-coded subset, so newly-added types (squic, webrtc, ws, wt) are
 		// accepted without editing the CLI. The visor still validates and may
@@ -223,6 +230,7 @@ var addTpCmd = &cobra.Command{
 						}
 
 						// Try each TPS node (already sorted by health, healthy first)
+						tpErr = errNoSetupNode
 						for _, tpsPK := range tpsNodes {
 							if !jsonOut {
 								logger.Debugf("Trying TPS node %s", tpsPK.String())

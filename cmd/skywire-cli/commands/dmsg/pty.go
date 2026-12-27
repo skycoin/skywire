@@ -252,8 +252,11 @@ attached to your hypervisor.`,
 				return fmt.Errorf("pty start: --remote-user and --transport %s go through the local visor; they take no --standalone", eff)
 			}
 			rPK := internal.ParsePK(cmd.Flags(), "pk", args[0])
-			port, _ := strconv.ParseUint(ptyPort, 10, 16) //nolint:errcheck
-			conn, err := ptyBridgeDial(eff, rPK, uint16(port))
+			port, err := ptyPortParse(ptyPort)
+			if err != nil {
+				return err
+			}
+			conn, err := ptyBridgeDial(eff, rPK, port)
 			if err != nil {
 				return fmt.Errorf("pty start: %w", err)
 			}
@@ -271,15 +274,18 @@ attached to your hypervisor.`,
 		}
 		cli := pty.DefaultCLI()
 		addr := internal.ParsePK(cmd.Flags(), "pk", args[0])
-		port, _ := strconv.ParseUint(ptyPort, 10, 16) //nolint:errcheck
+		port, err := ptyPortParse(ptyPort)
+		if err != nil {
+			return err
+		}
 		// The default rides the visor RPC port, which needs no access to the
 		// root-owned dmsgpty socket. --standalone keeps the socket path, for
 		// a dmsgpty host that runs without a visor.
 		if ptyStandalone {
-			return cli.StartRemotePty(ctx, addr, uint16(port), pty.DefaultCmd)
+			return cli.StartRemotePty(ctx, addr, port, pty.DefaultCmd)
 		}
 		cli.Dial = ptyVisorRPCDial
-		err = cli.StartRemotePty(ctx, addr, uint16(port), pty.DefaultCmd)
+		err = cli.StartRemotePty(ctx, addr, port, pty.DefaultCmd)
 		if err != nil && strings.Contains(err.Error(), "rejected") {
 			return fmt.Errorf("pty start: %w (either %s's whitelist does not allow this visor, or it is this visor's own key, which needs pty.allow_rpc_exec=true or --standalone)", err, addr)
 		}
@@ -499,7 +505,10 @@ A target scheme that disagrees with an explicit --transport errors.`,
 		defer finished.Store(true)
 		go execInterruptWatch(ctx, &finished, cmd.ErrOrStderr(), os.Exit)
 		addr := internal.ParsePK(cmd.Flags(), "pk", args[0])
-		port, _ := strconv.ParseUint(ptyPort, 10, 16) //nolint:errcheck
+		port, err := ptyPortParse(ptyPort)
+		if err != nil {
+			return err
+		}
 		name := args[1]
 		var cmdArgs []string
 		if len(args) > 2 {
@@ -517,7 +526,7 @@ A target scheme that disagrees with an explicit --transport errors.`,
 			if tcpAddr != "" {
 				return fmt.Errorf("pty exec: --remote-user does not work with a tcp transport dialed by the visor; use --via tcp://<pk>@<host:port> --visor-key")
 			}
-			conn, err := ptyBridgeDial(eff, addr, uint16(port))
+			conn, err := ptyBridgeDial(eff, addr, port)
 			if err != nil {
 				fmt.Fprintf(cmd.ErrOrStderr(), "exec: %v\n", err) //nolint:errcheck
 				cmdutil.Exit(1)
@@ -535,7 +544,7 @@ A target scheme that disagrees with an explicit --transport errors.`,
 		rpcCli := ptyRPCClient(cmd.Flags())
 		resp, err := rpcCli.DmsgPtyExec(visorapi.DmsgPtyExecArgs{
 			RemotePK:   addr,
-			RemotePort: uint16(port),
+			RemotePort: port,
 			Req: pty.CommandExecReq{
 				Name:      name,
 				Arg:       cmdArgs,
@@ -769,4 +778,13 @@ func execInterruptWatch(ctx context.Context, finished *atomic.Bool, w io.Writer,
 	}
 	fmt.Fprintln(w, "exec: interrupted") //nolint:errcheck
 	exit(130)
+}
+
+// ptyPortParse reads --port. A bad value would otherwise dial port 0.
+func ptyPortParse(s string) (uint16, error) {
+	port, err := strconv.ParseUint(s, 10, 16)
+	if err != nil || port == 0 {
+		return 0, fmt.Errorf("invalid --port %q (want 1 to 65535)", s)
+	}
+	return uint16(port), nil
 }

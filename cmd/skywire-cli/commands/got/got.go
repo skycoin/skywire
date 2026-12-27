@@ -35,21 +35,21 @@ func init() {
 	dlCmd.Flags().StringVarP(&dir, "dir", "d", "", "output directory")
 	dlCmd.Flags().UintVarP(&concurrency, "concurrency", "c", 0, "number of concurrent chunks (0 = auto)")
 	dlCmd.Flags().Uint64Var(&chunkSize, "chunk-size", 0, "chunk size in bytes (0 = auto)")
-	dlCmd.Flags().StringSliceVarP(&headers, "header", "H", nil, `HTTP header "Key: Value"`)
+	dlCmd.Flags().StringArrayVarP(&headers, "header", "H", nil, `HTTP header "Key: Value"`)
 	dlCmd.Flags().StringVarP(&proxyAddr, "proxy", "x", "", "SOCKS5 proxy (host:port, socks5://host:port, or socks5h://host:port — h has the proxy resolve the destination, e.g. dmsgweb's <pk>.dmsg); unset: ALL_PROXY / https_proxy / http_proxy, minus NO_PROXY; '': none")
 	dlCmd.Flags().StringVarP(&userAgent, "agent", "A", "", "user agent string")
 	dlCmd.Flags().BoolVarP(&resume, "resume", "r", false, "resume interrupted download")
 
 	// Request flags
 	reqCmd.Flags().StringVarP(&output, "output", "o", "", "write response body to file")
-	reqCmd.Flags().StringSliceVarP(&headers, "header", "H", nil, `HTTP header "Key: Value"`)
+	reqCmd.Flags().StringArrayVarP(&headers, "header", "H", nil, `HTTP header "Key: Value"`)
 	reqCmd.Flags().StringVarP(&proxyAddr, "proxy", "x", "", "SOCKS5 proxy (host:port, socks5://host:port, or socks5h://host:port — h has the proxy resolve the destination, e.g. dmsgweb's <pk>.dmsg); unset: ALL_PROXY / https_proxy / http_proxy, minus NO_PROXY; '': none")
 	reqCmd.Flags().StringVarP(&userAgent, "agent", "A", "", "user agent string")
 	reqCmd.Flags().BoolVarP(&verbose, "verbose", "v", false, "print response headers")
 	reqCmd.Flags().StringVarP(&data, "data", "D", "", `request body (or @filename to read from file)`)
 
 	// Head flags
-	headCmd.Flags().StringSliceVarP(&headers, "header", "H", nil, `HTTP header "Key: Value"`)
+	headCmd.Flags().StringArrayVarP(&headers, "header", "H", nil, `HTTP header "Key: Value"`)
 	headCmd.Flags().StringVarP(&proxyAddr, "proxy", "x", "", "SOCKS5 proxy (host:port, socks5://host:port, or socks5h://host:port — h has the proxy resolve the destination, e.g. dmsgweb's <pk>.dmsg); unset: ALL_PROXY / https_proxy / http_proxy, minus NO_PROXY; '': none")
 	headCmd.Flags().StringVarP(&userAgent, "agent", "A", "", "user agent string")
 

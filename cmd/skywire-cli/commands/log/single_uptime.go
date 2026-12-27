@@ -5,6 +5,7 @@ package clilog
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -35,7 +36,7 @@ its pty whitelist.`,
 		}
 		path := "/uptime"
 		if len(args) == 2 {
-			if args[1][0] != '/' {
+			if !strings.HasPrefix(args[1], "/") {
 				path += "/"
 			}
 			path += args[1]

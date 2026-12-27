@@ -65,6 +65,7 @@ func runPingTree(cmd *cobra.Command, _ []string) {
 		hint: model.hint,
 		feed: func(changed func()) { go consumeStream(stream, model, changed) },
 	})
+	failed := model.failed()
 	cancel()
 	if err != nil {
 		cmdutil.Eprintf("ping tree: TUI: %v\n", err)
@@ -75,6 +76,9 @@ func runPingTree(cmd *cobra.Command, _ []string) {
 	// stays in the scrollback.
 	cmdutil.Print(model.renderTree())
 	cmdutil.Println(model.statsLine(""))
+	if failed {
+		cmdutil.Exit(1)
+	}
 }
 
 func buildPingTreeRequest() *rpcgrpc.PingTreeRequest {
@@ -257,6 +261,13 @@ func (m *pingTreeModel) finish(err error) {
 	defer m.mu.Unlock()
 	m.streamEnded = true
 	m.streamErr = err
+}
+
+// failed reports an error of the server or the stream.
+func (m *pingTreeModel) failed() bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.serverError != "" || m.streamErr != nil
 }
 
 func (m *pingTreeModel) hint() string {

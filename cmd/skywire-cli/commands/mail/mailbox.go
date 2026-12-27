@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -20,6 +21,7 @@ import (
 	internal "github.com/skycoin/skywire/cmd/skywire-cli/cliutil"
 	clirpc "github.com/skycoin/skywire/cmd/skywire-cli/commands/rpc"
 	"github.com/skycoin/skywire/pkg/cipher"
+	"github.com/skycoin/skywire/pkg/cliout"
 	"github.com/skycoin/skywire/pkg/skymail"
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
@@ -155,7 +157,7 @@ func renderOutbox(msgs []skymail.Summary, now time.Time) string {
 			parked = fmt.Sprintf("%d", len(q.Parked))
 		}
 		fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%s\t%s\t%s\t%s\t%s\n", //nolint:errcheck,gosec
-			m.ID, strings.Join(q.Pending, ", "), subject, q.Attempts, next, giveUp, helpers, parked, q.LastError)
+			m.ID, headerText(strings.Join(q.Pending, ", ")), headerText(subject), q.Attempts, next, giveUp, helpers, parked, headerText(q.LastError))
 	}
 	_ = w.Flush() //nolint:errcheck,gosec
 	return buf.String()
@@ -217,7 +219,7 @@ func renderList(msgs []skymail.Summary, inbox bool) string {
 		if !m.Date.IsZero() {
 			date = m.Date.Local().Format(time.DateTime)
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", mark, m.ID, date, party, m.Subject, sender) //nolint:errcheck,gosec
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", mark, m.ID, date, headerText(party), headerText(m.Subject), sender) //nolint:errcheck,gosec
 	}
 	_ = w.Flush() //nolint:errcheck,gosec
 	return buf.String()
@@ -235,7 +237,11 @@ var readCmd = &cobra.Command{
 			if err != nil {
 				internal.PrintFatalError(cmd.Flags(), err)
 			}
-			internal.PrintOutput(cmd.Flags(), string(raw), string(raw))
+			shown := string(raw)
+			if cliout.IsTerminal(cmdutil.Stdout()) {
+				shown = internal.TerminalText(strings.ReplaceAll(shown, "\r\n", "\n"))
+			}
+			internal.PrintOutput(cmd.Flags(), string(raw), shown)
 			return
 		}
 		m, err := c.MailRead(folder, args[0])
@@ -246,9 +252,14 @@ var readCmd = &cobra.Command{
 	},
 }
 
+// headerText is a header field written by the sender, on one line.
+func headerText(s string) string {
+	return internal.TerminalText(strings.NewReplacer("\r\n", " ", "\n", " ", "\t", " ").Replace(s))
+}
+
 func renderMessage(m *skymail.Rendered) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "From:    %s\n", m.From)
+	fmt.Fprintf(&b, "From:    %s\n", headerText(m.From))
 	by := "delivered by " + m.PeerPK
 	if m.RelayPK != "" {
 		by = "signed by " + m.PeerPK + ", relayed by " + m.RelayPK
@@ -259,13 +270,13 @@ func renderMessage(m *skymail.Rendered) string {
 	case m.PeerPK != "":
 		fmt.Fprintf(&b, "         (NOT verified: %s)\n", by)
 	}
-	fmt.Fprintf(&b, "To:      %s\n", m.To)
+	fmt.Fprintf(&b, "To:      %s\n", headerText(m.To))
 	if m.Cc != "" {
-		fmt.Fprintf(&b, "Cc:      %s\n", m.Cc)
+		fmt.Fprintf(&b, "Cc:      %s\n", headerText(m.Cc))
 	}
-	fmt.Fprintf(&b, "Date:    %s\nSubject: %s\n", m.Date, m.Subject)
+	fmt.Fprintf(&b, "Date:    %s\nSubject: %s\n", headerText(fmt.Sprint(m.Date)), headerText(m.Subject))
 	for i, a := range m.Attachments {
-		fmt.Fprintf(&b, "Attachment %d: %s (%s, %d bytes)\n", i, a.Name, a.ContentType, a.Size)
+		fmt.Fprintf(&b, "Attachment %d: %s (%s, %d bytes)\n", i, headerText(a.Name), headerText(a.ContentType), a.Size)
 	}
 	if len(m.Attachments) > 0 {
 		b.WriteString("         (save one: skywire cli mail attachment <id> <n>)\n")
@@ -274,7 +285,7 @@ func renderMessage(m *skymail.Rendered) string {
 		b.WriteString("(HTML-only message, shown as text)\n")
 	}
 	b.WriteString("\n")
-	b.WriteString(strings.ReplaceAll(m.Text, "\r\n", "\n"))
+	b.WriteString(internal.TerminalText(strings.ReplaceAll(m.Text, "\r\n", "\n")))
 	if !strings.HasSuffix(m.Text, "\n") {
 		b.WriteString("\n")
 	}
@@ -325,7 +336,22 @@ Examples:
 			internal.PrintFatalError(cmd.Flags(), fmt.Errorf("not delivered to any recipient\n%s", out))
 		}
 		internal.PrintOutput(cmd.Flags(), res, out)
+		if n := refused(res); n > 0 {
+			internal.PrintFatalError(cmd.Flags(), fmt.Errorf("refused for %d of %d recipients", n, len(res.Recipients)))
+		}
 	},
+}
+
+// refused counts the recipients that will not get the mail. A queued one is
+// still tried.
+func refused(res *skymail.SendResult) int {
+	n := 0
+	for _, r := range res.Recipients {
+		if r.Err != "" && !r.Queued {
+			n++
+		}
+	}
+	return n
 }
 
 func delivered(res *skymail.SendResult) int {
@@ -464,6 +490,9 @@ func editWhitelist(cur []cipher.PubKey, op string, args []string) ([]cipher.PubK
 		}
 		drop := map[cipher.PubKey]bool{}
 		for _, pk := range pks {
+			if !slices.Contains(cur, pk) {
+				return nil, fmt.Errorf("%s is not in the whitelist", pk.Hex())
+			}
 			drop[pk] = true
 		}
 		out := []cipher.PubKey{}

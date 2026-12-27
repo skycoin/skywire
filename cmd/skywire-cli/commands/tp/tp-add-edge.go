@@ -21,14 +21,16 @@ import (
 var (
 	edgeBatchSize int
 	edgeVerbose   bool
+	edgeTimeout   time.Duration
+	edgeTpdURL    string
 )
 
 func init() {
 	addTpCmd.AddCommand(addEdgeCmd)
-	addEdgeCmd.Flags().StringVarP(&tpdURL, "tpdurl", "d", "", "transport discovery url")
+	addEdgeCmd.Flags().StringVarP(&edgeTpdURL, "tpdurl", "d", "", "transport discovery url (default: ask the visor)")
 	addEdgeCmd.Flags().IntVarP(&edgeBatchSize, "batch", "b", 5, "number of transports to add in parallel")
 	addEdgeCmd.Flags().BoolVarP(&edgeVerbose, "verbose", "v", false, "verbose output")
-	addEdgeCmd.Flags().DurationVarP(&timeout, "timeout", "o", 30*time.Second, "timeout for each transport addition")
+	addEdgeCmd.Flags().DurationVarP(&edgeTimeout, "timeout", "o", 30*time.Second, "timeout for each transport addition")
 	addEdgeCmd.Flags().StringVar(&clirpc.Addr, "rpc", clirpc.DefaultRPCAddr, "RPC server address (env: SKYWIRE_RPC)")
 }
 
@@ -42,6 +44,9 @@ This is useful for connecting to all visors that a specific visor is
 connected to (e.g., connecting to all edges of a well-connected hub).`,
 	Args: cobra.ExactArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
+		if edgeBatchSize < 1 {
+			internal.PrintFatalError(cmd.Flags(), fmt.Errorf("--batch must be at least 1, not %d", edgeBatchSize))
+		}
 		// Parse the target public key
 		var targetPK cipher.PubKey
 		if err := targetPK.Set(args[0]); err != nil {
@@ -63,8 +68,8 @@ connected to (e.g., connecting to all edges of a well-connected hub).`,
 
 		// Query transport discovery for transports of the target PK
 		var entries []*transport.Entry
-		if tpdURL != "" {
-			entries, err = getTransportsByEdge(cmd.Flags(), tpdURL, targetPK)
+		if edgeTpdURL != "" {
+			entries, err = getTransportsByEdge(cmd.Flags(), edgeTpdURL, targetPK)
 		} else {
 			entries, err = rpcClient.DiscoverTransportsByPK(targetPK)
 		}
@@ -132,7 +137,7 @@ connected to (e.g., connecting to all edges of a well-connected hub).`,
 				// Try STCPR first, then SUDPH, then DMSG
 				tpTypes := []string{"stcpr", "sudph", "dmsg"}
 				for _, tpType := range tpTypes {
-					_, err := rpcClient.AddTransport(edgePK, tpType, timeout, "", false, false)
+					_, err := rpcClient.AddTransport(edgePK, tpType, edgeTimeout, "", false, false)
 					if err == nil {
 						res.success = true
 						res.tpType = tpType
@@ -174,5 +179,8 @@ connected to (e.g., connecting to all edges of a well-connected hub).`,
 			Target: targetPK.String(), Attempted: len(pksToConnect),
 			Connected: successCount, Edges: edges,
 		}))
+		if successCount == 0 {
+			cmdutil.Exit(1)
+		}
 	},
 }

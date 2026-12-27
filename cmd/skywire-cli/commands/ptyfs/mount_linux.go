@@ -261,7 +261,11 @@ var umountCmd = &cobra.Command{
 	DisableSuggestions:    true,
 	DisableFlagsInUseLine: true,
 	RunE: func(_ *cobra.Command, args []string) error {
-		out, err := exec.Command("fusermount", "-u", args[0]).CombinedOutput() //nolint:gosec // fusermount is a fixed system binary; only the user-supplied mountpoint flows in as an arg, same trust model as cli pty shell / cli pty fs mount
+		bin, err := fusermountPath()
+		if err != nil {
+			return fmt.Errorf("ptyfs umount %s: %w", args[0], err)
+		}
+		out, err := exec.Command(bin, "-u", args[0]).CombinedOutput() //nolint:gosec // fusermount from PATH, the arg is the mountpoint
 		if err != nil {
 			return fmt.Errorf("ptyfs umount %s: %w (%s)", args[0], err, string(out))
 		}
@@ -531,17 +535,24 @@ func mountInfoUnescape(s string) string {
 	return b.String()
 }
 
+// fusermountPath finds fusermount3 or, on older systems, fusermount.
+func fusermountPath() (string, error) {
+	bin, err := exec.LookPath("fusermount3")
+	if err != nil {
+		bin, err = exec.LookPath("fusermount")
+	}
+	return bin, err
+}
+
 // mountDetach lazily unmounts dir (MNT_DETACH, umount(2)): the path is free at
 // once and open files fail. As root by umount(2), else by fusermount -uz.
 func mountDetach(dir string) error {
 	if os.Geteuid() == 0 {
 		return syscall.Unmount(dir, syscall.MNT_DETACH)
 	}
-	bin, err := exec.LookPath("fusermount3")
+	bin, err := fusermountPath()
 	if err != nil {
-		if bin, err = exec.LookPath("fusermount"); err != nil {
-			return err
-		}
+		return err
 	}
 	out, err := exec.Command(bin, "-u", "-z", dir).CombinedOutput() //nolint:gosec // fusermount from PATH, the dir is the mountpoint
 	if err != nil {
@@ -801,6 +812,49 @@ func (r *sftpRoot) do(fn func(c *sftp.Client) error) error {
 	return r.doGen(func(c *sftp.Client, _ int) error { return fn(c) })
 }
 
+// doChange is do for a change that a lost connection can make run twice. A second
+// run that fails is a success when done shows that the first one had worked.
+func (r *sftpRoot) doChange(change func(c *sftp.Client) error, done func(c *sftp.Client, err error) bool) error {
+	runs := 0
+	return r.do(func(c *sftp.Client) error {
+		runs++
+		err := change(c)
+		if err != nil && runs > 1 && !sessionGone(err) && done(c, err) {
+			return nil
+		}
+		return err
+	})
+}
+
+// sftpGone is the done of a removal.
+func sftpGone(_ *sftp.Client, err error) bool { return errors.Is(err, os.ErrNotExist) }
+
+func (r *sftpRoot) mkdir(p string) error {
+	return r.doChange(func(c *sftp.Client) error { return c.Mkdir(p) }, func(c *sftp.Client, _ error) bool {
+		fi, err := c.Lstat(p)
+		return err == nil && fi.IsDir()
+	})
+}
+
+// rename moves from to to, replacing it, and the paths of the open handles with it.
+func (r *sftpRoot) rename(from, to string) error {
+	r.writesDrain(from)
+	err := r.doChange(func(c *sftp.Client) error {
+		// The plain sftp rename need not replace an existing file.
+		if err := c.PosixRename(from, to); err == nil || sessionGone(err) || errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		return c.Rename(from, to)
+	}, func(c *sftp.Client, err error) bool {
+		_, statErr := c.Lstat(to)
+		return errors.Is(err, os.ErrNotExist) && statErr == nil
+	})
+	if err == nil {
+		r.handlesRenamed(from, to)
+	}
+	return err
+}
+
 // doGen is do, also telling fn which session it runs on.
 func (r *sftpRoot) doGen(fn func(c *sftp.Client, gen int) error) error {
 	for attempt := 0; ; attempt++ {
@@ -1035,7 +1089,7 @@ func (n *sftpNode) Create(ctx context.Context, name string, flags uint32, mode u
 func (n *sftpNode) Mkdir(ctx context.Context, name string, mode uint32, out *fuse.EntryOut) (*fs.Inode, syscall.Errno) {
 	rel := n.childRelPath(name)
 	abs := path.Join(n.root.remoteRoot, rel)
-	if err := n.root.do(func(c *sftp.Client) error { return c.Mkdir(abs) }); err != nil {
+	if err := n.root.mkdir(abs); err != nil {
 		return nil, sftpToErrno(err)
 	}
 	if mode != 0 {
@@ -1052,27 +1106,38 @@ func (n *sftpNode) Mkdir(ctx context.Context, name string, mode uint32, out *fus
 }
 
 func (n *sftpNode) Unlink(_ context.Context, name string) syscall.Errno {
-	if err := n.root.do(func(c *sftp.Client) error { return c.Remove(path.Join(n.remotePath(), name)) }); err != nil {
+	if err := n.root.doChange(func(c *sftp.Client) error { return c.Remove(path.Join(n.remotePath(), name)) }, sftpGone); err != nil {
 		return sftpToErrno(err)
 	}
 	return 0
 }
 
 func (n *sftpNode) Rmdir(_ context.Context, name string) syscall.Errno {
-	if err := n.root.do(func(c *sftp.Client) error { return c.RemoveDirectory(path.Join(n.remotePath(), name)) }); err != nil {
+	if err := n.root.doChange(func(c *sftp.Client) error { return c.RemoveDirectory(path.Join(n.remotePath(), name)) }, sftpGone); err != nil {
 		return sftpToErrno(err)
 	}
 	return 0
 }
 
-func (n *sftpNode) Rename(_ context.Context, name string, newParent fs.InodeEmbedder, newName string, _ uint32) syscall.Errno {
+// renameNoReplace is RENAME_NOREPLACE of renameat2(2).
+const renameNoReplace = 1
+
+func (n *sftpNode) Rename(_ context.Context, name string, newParent fs.InodeEmbedder, newName string, flags uint32) syscall.Errno {
+	if flags&^renameNoReplace != 0 {
+		return syscall.EINVAL
+	}
 	np, ok := newParent.(*sftpNode)
 	if !ok {
 		return syscall.EXDEV
 	}
 	oldAbs := path.Join(n.remotePath(), name)
 	newAbs := path.Join(np.remotePath(), newName)
-	if err := n.root.do(func(c *sftp.Client) error { return c.Rename(oldAbs, newAbs) }); err != nil {
+	if flags&renameNoReplace != 0 {
+		if _, err := n.root.lstat(newAbs); err == nil {
+			return syscall.EEXIST
+		}
+	}
+	if err := n.root.rename(oldAbs, newAbs); err != nil {
 		return sftpToErrno(err)
 	}
 	return 0
@@ -1129,7 +1194,7 @@ func (n *sftpNode) Setattr(_ context.Context, fh fs.FileHandle, in *fuse.SetAttr
 // writes carry their own offsets, so nothing else needs restoring.
 type sftpHandle struct {
 	root  *sftpRoot
-	path  string
+	path  string // guarded by root.handlesMu, a rename changes it
 	flags int
 
 	mu  sync.Mutex
@@ -1168,7 +1233,7 @@ func (h *sftpHandle) with(fn func(f *sftp.File) error) error {
 		h.mu.Lock()
 		if h.gen != gen {
 			// Already created and maybe written: reopen it as it is.
-			f, err := c.OpenFile(h.path, h.flags&^(os.O_CREATE|os.O_EXCL|os.O_TRUNC))
+			f, err := c.OpenFile(h.root.handlePath(h), h.flags&^(os.O_CREATE|os.O_EXCL|os.O_TRUNC))
 			if err != nil {
 				h.mu.Unlock()
 				return err

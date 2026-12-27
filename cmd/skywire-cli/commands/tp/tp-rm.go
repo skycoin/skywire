@@ -79,7 +79,7 @@ var rmTpCmd = &cobra.Command{
 				var errors []string
 
 				if len(targetPKs) > 1 {
-					cmdutil.Printf("=== Remote visor: %s ===\n", targetPK.String())
+					cmdutil.Eprintf("=== Remote visor: %s ===\n", targetPK.String())
 				}
 
 				for _, tpIDStr := range rmRemoteTransports {
@@ -118,6 +118,9 @@ var rmTpCmd = &cobra.Command{
 					totalSuccess, totalSuccess+totalFail, len(targetPKs),
 					fmt.Sprintf("%v", allErrors))
 			}())
+			if totalFail > 0 {
+				cmdutil.Exit(1)
+			}
 			return
 		}
 

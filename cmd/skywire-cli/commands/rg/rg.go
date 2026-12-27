@@ -54,11 +54,11 @@ var listCmd = &cobra.Command{
 	Use:   "ls",
 	Short: "List active route groups with app associations and live stats",
 	Run: func(cmd *cobra.Command, _ []string) {
-		rpcClient, err := clirpc.Client(cmd.Flags())
+		link, err := clirpc.ReconnectorOpen(cmd.Flags())
 		if err != nil {
 			internal.PrintFatalError(cmd.Flags(), fmt.Errorf("unable to create RPC client: %w", err))
 		}
-		defer rpcClient.Close() //nolint:errcheck,gosec
+		defer link.Close() //nolint:errcheck
 
 		// --live: watch view. Honors --filter and --hops;
 		// not compatible with the machine-output flags (their structured
@@ -69,7 +69,7 @@ var listCmd = &cobra.Command{
 				internal.PrintFatalError(cmd.Flags(), fmt.Errorf("--live cannot be combined with --json/--jq/--shape"))
 			}
 			err := livetui.Run(func(ctx context.Context) (string, error) {
-				return renderRouteGroupListLive(rpcClient)
+				return renderRouteGroupListLive(link)
 			}, livetui.Options{
 				Title:    "skywire cli rg ls",
 				Interval: time.Second,
@@ -80,7 +80,7 @@ var listCmd = &cobra.Command{
 			return
 		}
 
-		routes, err := rpcClient.ActiveRoutes()
+		routes, err := link.Visor().ActiveRoutes()
 		internal.Catch(cmd.Flags(), err)
 
 		routes, err = filterActiveRoutes(routes)
@@ -143,7 +143,7 @@ func filterActiveRoutes(routes []visorapi.AppRouteStatus) ([]visorapi.AppRouteSt
 func writeRouteGroupTable(w *tabwriter.Writer, routes []visorapi.AppRouteStatus) {
 	fmt.Fprintln(w, "APP\tROLE\tREMOTE\tPORTS\tLATENCY\tTX\tRX\tUP\tDOWN\tROUTES\tMUX") //nolint:errcheck,gosec
 	for _, r := range routes {
-		remote := r.Route.RemotePK.String() + ".."
+		remote := r.Route.RemotePK.String()
 		ports := fmt.Sprintf("%d:%d", r.Route.LocalPort, r.Route.RemotePort)
 		latency := "-"
 		if r.Route.Latency > 0 {
@@ -168,7 +168,7 @@ func writeRouteGroupTable(w *tabwriter.Writer, routes []visorapi.AppRouteStatus)
 
 		if nRoutes > 1 {
 			for _, tp := range r.Route.Transports {
-				tpID := tp.ID.String() + ".."
+				tpID := tp.ID.String()
 				lat := "-"
 				if tp.Latency > 0 {
 					lat = fmt.Sprintf("%.0fms", tp.Latency)
@@ -198,8 +198,12 @@ func writeRouteGroupTable(w *tabwriter.Writer, routes []visorapi.AppRouteStatus)
 // renderRouteGroupListLive returns a fresh snapshot of the route-group
 // table as a string for the livetui watcher. Same columns as the
 // one-shot path; bandwidth/latency from the latest ActiveRoutes() RPC.
-func renderRouteGroupListLive(rpcClient visorapi.API) (string, error) {
-	routes, err := rpcClient.ActiveRoutes()
+func renderRouteGroupListLive(link *clirpc.Reconnector) (string, error) {
+	var routes []visorapi.AppRouteStatus
+	err := link.Call(func(c visorapi.API) (err error) {
+		routes, err = c.ActiveRoutes()
+		return err
+	})
 	if err != nil {
 		return "", err
 	}

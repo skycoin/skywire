@@ -17,6 +17,7 @@ import (
 	internal "github.com/skycoin/skywire/cmd/skywire-cli/cliutil"
 	"github.com/skycoin/skywire/deployment"
 	"github.com/skycoin/skywire/pkg/cipher"
+	"github.com/skycoin/skywire/pkg/cmdutil"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsg"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsgboot"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsghttp"
@@ -30,6 +31,9 @@ var (
 	lookupRewarded bool
 	lookupLogLvl   string
 )
+
+// lookupKeyTimeout is the limit of one key, so a slow one leaves time for the rest.
+const lookupKeyTimeout = 60 * time.Second
 
 func init() {
 	RootCmd.AddCommand(lookupCmd)
@@ -101,12 +105,14 @@ Examples:
 			logging.SetLevel(lvl)
 		}
 
-		ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
+		limit := time.AfterFunc(120*time.Second, cancel) // of the dmsg start only
 		log := logging.MustGetLogger("rewards-lookup")
 
 		pk, sk := cipher.GenerateKeyPair()
 		dmsgC, stop, err := lookupDmsgClient(ctx, log, pk, sk)
+		limit.Stop()
 		if err != nil {
 			internal.PrintFatalError(cmd.Flags(), fmt.Errorf("dmsg: %w", err))
 		}
@@ -114,11 +120,21 @@ Examples:
 		httpClient := &http.Client{Transport: dmsghttp.MakeHTTPTransport(ctx, dmsgC)}
 
 		results := make([]lookupVisorReward, 0, len(pks))
+		failed := 0
 		for _, k := range pks {
-			results = append(results, fetchVisorReward(ctx, httpClient, base, k, lookupDays))
+			keyCtx, keyCancel := context.WithTimeout(ctx, lookupKeyTimeout)
+			r := fetchVisorReward(keyCtx, httpClient, base, k, lookupDays)
+			keyCancel()
+			if r.Error != "" {
+				failed++
+			}
+			results = append(results, r)
 		}
 
 		internal.PrintOutput(cmd.Flags(), results, renderLookupTable(results, lookupDays, lookupRewarded))
+		if failed == len(results) {
+			cmdutil.Exit(1)
+		}
 	},
 }
 

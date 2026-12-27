@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"time"
 
@@ -24,7 +25,9 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-var (
+// options holds the flags of one run. The visor can run several instances in one
+// process, so each run needs its own.
+type options struct {
 	// localPorts is a comma-separated list of local ports to expose
 	localPorts string
 	// whitelist is a comma-separated list of public keys allowed to connect
@@ -34,15 +37,21 @@ var (
 	noDmsg bool
 	// rpcAddr is the visor RPC address
 	rpcAddr string
-)
+}
+
+var opts options
+
+func (o *options) bind(fs *pflag.FlagSet) {
+	fs.StringVar(&o.localPorts, "ports", "", "comma-separated list of local ports to expose (e.g., '8080,9000')")
+	fs.StringVar(&o.whitelist, "whitelist", "", whitelistHelp)
+	fs.BoolVar(&o.noDmsg, "no-dmsg", false, noDmsgHelp)
+	fs.StringVar(&o.rpcAddr, "rpc", "localhost:3435", "visor RPC address")
+}
 
 func init() {
+	opts.bind(RootCmd.Flags())
 	launcher.RegisterApp("skynet", RunSkynet)
 	launcher.RegisterAppFlags("skynet", RootCmd.Flags())
-	RootCmd.Flags().StringVar(&localPorts, "ports", "", "comma-separated list of local ports to expose (e.g., '8080,9000')")
-	RootCmd.Flags().StringVar(&whitelist, "whitelist", "", whitelistHelp)
-	RootCmd.Flags().BoolVar(&noDmsg, "no-dmsg", false, noDmsgHelp)
-	RootCmd.Flags().StringVar(&rpcAddr, "rpc", "localhost:3435", "visor RPC address")
 }
 
 // RootCmd is the root command for skynet
@@ -66,12 +75,11 @@ var RootCmd = &cobra.Command{
 // RunSkynet runs the skynet server app logic.
 func RunSkynet(ctx context.Context, args []string) error {
 	// Parse flags when called via internal launcher
+	o := opts
 	if len(args) > 0 {
+		o = options{}
 		fs := pflag.NewFlagSet("skynet", pflag.ContinueOnError)
-		fs.StringVar(&localPorts, "ports", "", "comma-separated list of local ports to expose")
-		fs.StringVar(&whitelist, "whitelist", "", whitelistHelp)
-		fs.BoolVar(&noDmsg, "no-dmsg", false, noDmsgHelp)
-		fs.StringVar(&rpcAddr, "rpc", "localhost:3435", "visor RPC address")
+		o.bind(fs)
 		if err := fs.Parse(args); err != nil {
 			return fmt.Errorf("failed to parse flags: %w", err)
 		}
@@ -83,24 +91,10 @@ func RunSkynet(ctx context.Context, args []string) error {
 	appCl.Log().Infof("Build info: %s", buildinfo.Version())
 
 	// Parse local ports
-	var ports []int
-	if localPorts != "" {
-		for p := range strings.SplitSeq(localPorts, ",") {
-			p = strings.TrimSpace(p)
-			if p == "" {
-				continue
-			}
-			var port int
-			if _, err := fmt.Sscanf(p, "%d", &port); err != nil {
-				appCl.SetErrorOrLog(fmt.Errorf("invalid port: %s", p))
-				return fmt.Errorf("invalid port: %s", p)
-			}
-			if port <= 0 || port > 65535 {
-				appCl.SetErrorOrLog(fmt.Errorf("port out of range: %d", port))
-				return fmt.Errorf("port out of range: %d", port)
-			}
-			ports = append(ports, port)
-		}
+	ports, err := parsePorts(o.localPorts)
+	if err != nil {
+		appCl.SetErrorOrLog(err)
+		return err
 	}
 
 	if len(ports) == 0 {
@@ -109,29 +103,31 @@ func RunSkynet(ctx context.Context, args []string) error {
 		return err
 	}
 
-	allowed, err := parseWhitelist(whitelist)
+	allowed, err := parseWhitelist(o.whitelist)
 	if err != nil {
 		appCl.SetErrorOrLog(err)
 		return err
 	}
 
-	appCl.Log().Infof("Exposing ports: %v via built-in sky_forwarding (dmsg %t, %d whitelisted keys)", ports, !noDmsg, len(allowed))
+	appCl.Log().Infof("Exposing ports: %v via built-in sky_forwarding (dmsg %t, %d whitelisted keys)", ports, !o.noDmsg, len(allowed))
 
 	appCl.SetStatusOrLog(appserver.AppDetailedStatusStarting)
 
 	// Create RPC client to visor
-	rpcClient, err := createRPCClient(rpcAddr)
+	rpcClient, rpcConn, err := createRPCClient(o.rpcAddr)
 	if err != nil {
 		appCl.SetErrorOrLog(fmt.Errorf("failed to connect to visor RPC: %w", err))
 		return fmt.Errorf("failed to connect to visor RPC: %w", err)
 	}
+
+	defer rpcConn.Close() //nolint:errcheck
 
 	// Register all ports with the visor
 	registeredPorts := []int{}
 	for _, port := range ports {
 		// The visor checks the whitelist on the skynet handshake and on the
 		// dmsg listener alike.
-		fp := visorapi.ForwardedPort{Port: port, Skynet: true, DMSG: !noDmsg, ShowOnLanding: true, Whitelist: allowed}
+		fp := visorapi.ForwardedPort{Port: port, Skynet: true, DMSG: !o.noDmsg, ShowOnLanding: true, Whitelist: allowed}
 		if err := rpcClient.RegisterForwardedPort(fp); err != nil {
 			appCl.Log().Errorf("Failed to register port %d: %v", port, err)
 			// Deregister any ports we already registered
@@ -151,6 +147,7 @@ func RunSkynet(ctx context.Context, args []string) error {
 	// Handle shutdown
 	termCh := make(chan os.Signal, 1)
 	signal.Notify(termCh, os.Interrupt)
+	defer signal.Stop(termCh)
 
 	// Check if context is already done
 	select {
@@ -187,6 +184,25 @@ const whitelistHelp = "comma-separated public keys allowed to connect, over skyn
 
 const noDmsgHelp = "serve the ports over skynet only; by default they are also served over dmsg, with the same whitelist, so a client with --transport auto or dmsg reaches them"
 
+// parsePorts reads the comma-separated ports of --ports.
+func parsePorts(s string) ([]int, error) {
+	var ports []int
+	for p := range strings.SplitSeq(s, ",") {
+		if p = strings.TrimSpace(p); p == "" {
+			continue
+		}
+		port, err := strconv.Atoi(p)
+		if err != nil {
+			return nil, fmt.Errorf("invalid port: %s", p)
+		}
+		if port <= 0 || port > 65535 {
+			return nil, fmt.Errorf("port out of range: %d", port)
+		}
+		ports = append(ports, port)
+	}
+	return ports, nil
+}
+
 // parseWhitelist reads the comma-separated keys of --whitelist.
 func parseWhitelist(s string) ([]cipher.PubKey, error) {
 	var out []cipher.PubKey
@@ -203,14 +219,14 @@ func parseWhitelist(s string) ([]cipher.PubKey, error) {
 	return out, nil
 }
 
-func createRPCClient(addr string) (visorapi.API, error) {
+func createRPCClient(addr string) (visorapi.API, net.Conn, error) {
 	const rpcDialTimeout = time.Second * 5
 	conn, err := net.DialTimeout("tcp", addr, rpcDialTimeout)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	logger := logging.MustGetLogger("visor-rpc")
-	return visorapi.NewRPCClient(logger, conn, visorapi.RPCPrefix, 0), nil
+	return visorapi.NewRPCClient(logger, conn, visorapi.RPCPrefix, 0), conn, nil
 }
 
 // Execute executes root CLI command.

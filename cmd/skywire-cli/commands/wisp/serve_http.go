@@ -10,6 +10,7 @@ package cliwisp
 
 import (
 	"fmt"
+	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -39,6 +40,14 @@ func serveWisp(cmd *cobra.Command, srv *wisp.Server, egress wisp.Egress) {
 		fmt.Fprintln(w, "ok") //nolint:errcheck,gosec // health probe
 	})
 
+	if (wispTLSCert == "") != (wispTLSKey == "") {
+		internal.PrintFatalError(cmd.Flags(), fmt.Errorf("--tls-cert and --tls-key must be given together"))
+	}
+	l, err := net.Listen("tcp", wispAddr)
+	if err != nil {
+		internal.PrintFatalError(cmd.Flags(), err)
+	}
+
 	scheme := "ws"
 	if wispTLSCert != "" {
 		scheme = "wss"
@@ -51,19 +60,14 @@ func serveWisp(cmd *cobra.Command, srv *wisp.Server, egress wisp.Egress) {
 	internal.PrintOutput(cmd.Flags(), b.String(), b.String())
 
 	httpSrv := &http.Server{
-		Addr:              wispAddr,
 		Handler:           mux,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
-	var err error
-	if wispTLSCert != "" || wispTLSKey != "" {
-		if wispTLSCert == "" || wispTLSKey == "" {
-			internal.PrintFatalError(cmd.Flags(), fmt.Errorf("--tls-cert and --tls-key must be given together"))
-		}
-		err = httpSrv.ListenAndServeTLS(wispTLSCert, wispTLSKey)
+	if wispTLSCert != "" {
+		err = httpSrv.ServeTLS(l, wispTLSCert, wispTLSKey)
 	} else {
-		err = httpSrv.ListenAndServe()
+		err = httpSrv.Serve(l)
 	}
 	if err != nil {
 		internal.PrintFatalError(cmd.Flags(), err)

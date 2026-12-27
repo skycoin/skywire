@@ -61,7 +61,7 @@ func cacheFile(cacheDir, fullURL string) string {
 	if typeVal := u.Query().Get("type"); typeVal != "" {
 		name = typeVal
 	} else {
-		// Use the last path segment (e.g., /all-transports -> all-transports.json)
+		// Use the last path segment (e.g., /uptimes -> uptimes.json)
 		path := strings.TrimSuffix(u.Path, "/")
 		if idx := strings.LastIndex(path, "/"); idx >= 0 {
 			name = path[idx+1:]
@@ -130,7 +130,7 @@ var RootCmd = &cobra.Command{
 
 Combines data from:
 - Service Discovery: %v/api/services (proxy / vpn / visor entries)
-- Transport Discovery: %v/all-transports (transport counts by type)
+- Transport Discovery: %v/all-transports/per-key-stats (transport counts by type)
 - Uptime Tracker: online/offline status (color-coded rows)
 
 Shows public keys with their advertised services and transport counts by
@@ -144,16 +144,23 @@ emits the combined rows as machine-readable output.`,
 		sdProxyURL := sdURL + "/api/services?type=" + servicedisc.ServiceTypeProxy
 		sdVpnURL := sdURL + "/api/services?type=" + servicedisc.ServiceTypeVPN
 		sdVisorURL := sdURL + "/api/services?type=" + servicedisc.ServiceTypeVisor
-		tpdFullURL := tpdURL + "/all-transports"
+		tpdFullURL := clirpc.TransportCountsURL(tpdURL)
 		utFullURL := clirpc.IntegratedUptimeURLDays(utURL, 1)
 
+		// A failed fetch must not look like an empty network.
+		fetch := func(cacheDir, fullURL string) string {
+			body, err := clirpc.FetchCachedService(cmd.Flags(), cacheFile(cacheDir, fullURL), fullURL, cacheFilesAge)
+			internal.Catch(cmd.Flags(), err)
+			return body
+		}
+
 		// Fetch service discovery data for all service types
-		proxyData := clirpc.FetchCachedServiceURL(cmd.Flags(), cacheFile(cacheDirSD, sdProxyURL), sdProxyURL, cacheFilesAge)
-		vpnData := clirpc.FetchCachedServiceURL(cmd.Flags(), cacheFile(cacheDirSD, sdVpnURL), sdVpnURL, cacheFilesAge)
-		visorData := clirpc.FetchCachedServiceURL(cmd.Flags(), cacheFile(cacheDirSD, sdVisorURL), sdVisorURL, cacheFilesAge)
+		proxyData := fetch(cacheDirSD, sdProxyURL)
+		vpnData := fetch(cacheDirSD, sdVpnURL)
+		visorData := fetch(cacheDirSD, sdVisorURL)
 
 		// Fetch transport discovery data
-		tpdData := clirpc.FetchCachedServiceURL(cmd.Flags(), cacheFile(cacheDirTPD, tpdFullURL), tpdFullURL, cacheFilesAge)
+		tpdData := fetch(cacheDirTPD, tpdFullURL)
 
 		// Parse service discovery data
 		type sdEntry struct {
@@ -165,9 +172,9 @@ emits the combined rows as machine-readable output.`,
 		}
 
 		var proxyEntries, vpnEntries, visorEntries []sdEntry
-		json.Unmarshal([]byte(proxyData), &proxyEntries) //nolint:errcheck,gosec
-		json.Unmarshal([]byte(vpnData), &vpnEntries)     //nolint:errcheck,gosec
-		json.Unmarshal([]byte(visorData), &visorEntries) //nolint:errcheck,gosec
+		internal.Catch(cmd.Flags(), json.Unmarshal([]byte(proxyData), &proxyEntries))
+		internal.Catch(cmd.Flags(), json.Unmarshal([]byte(vpnData), &vpnEntries))
+		internal.Catch(cmd.Flags(), json.Unmarshal([]byte(visorData), &visorEntries))
 
 		// Build service map by public key
 		type serviceInfo struct {
@@ -218,7 +225,7 @@ emits the combined rows as machine-readable output.`,
 		}
 
 		// Always fetch UT data for status tracking
-		utData := clirpc.FetchCachedServiceURL(cmd.Flags(), cacheFile(cacheDirUT, utFullURL), utFullURL, cacheFilesAge)
+		utData, utErr := clirpc.FetchCachedService(cmd.Flags(), cacheFile(cacheDirUT, utFullURL), utFullURL, cacheFilesAge)
 
 		type utEntry struct {
 			PK string `json:"pk"`
@@ -226,7 +233,16 @@ emits the combined rows as machine-readable output.`,
 		}
 
 		var utEntries []utEntry
-		json.Unmarshal([]byte(utData), &utEntries) //nolint:errcheck,gosec
+		if utErr == nil {
+			utErr = json.Unmarshal([]byte(utData), &utEntries)
+		}
+		if utErr != nil {
+			utErr = fmt.Errorf("uptime tracker: %w", utErr)
+			if !noFilterOnline {
+				internal.PrintFatalError(cmd.Flags(), fmt.Errorf("%w (use --noton to list without the online status)", utErr))
+			}
+			fmt.Fprintf(cmdutil.Stderr(), "online status unknown: %v\n", utErr) //nolint:errcheck,gosec
+		}
 
 		// Build online/offline status maps
 		// utStatus: "online", "offline", or "" (not in UT)
@@ -249,25 +265,18 @@ emits the combined rows as machine-readable output.`,
 		}
 
 		// Parse transport data and count transports per key
-		type tpEntry struct {
-			Edges []string `json:"edges"`
-			Type  string   `json:"type"`
-		}
-
-		var tpEntries []tpEntry
-		json.Unmarshal([]byte(tpdData), &tpEntries) //nolint:errcheck,gosec
+		countsByPK, err := clirpc.TransportCountsByPK(tpdData)
+		internal.Catch(cmd.Flags(), err)
 
 		// Count transports per key by type. Every known type gets a column
 		// (tptypes.Known), so a new type cannot hide inside the total again.
 		tpCountMap := make(map[string]*transportCounts)
 		other := false
 
-		for _, tp := range tpEntries {
-			for _, edge := range tp.Edges {
-				if tpCountMap[edge] == nil {
-					tpCountMap[edge] = &transportCounts{}
-				}
-				if !tpCountMap[edge].add(tptypes.Type(tp.Type)) {
+		for pk, byType := range countsByPK {
+			tpCountMap[pk] = &transportCounts{}
+			for typ, n := range byType {
+				if typ != "total" && !tpCountMap[pk].add(tptypes.Type(typ), n) {
 					other = true
 				}
 			}
@@ -283,7 +292,7 @@ emits the combined rows as machine-readable output.`,
 			UTStatus string `json:"ut_status,omitempty"` // "online", "offline", or "" (not in UT)
 		}
 
-		var entries []networkEntry
+		entries := []networkEntry{}
 
 		// Add all keys from service discovery
 		for pk, info := range serviceMap {
@@ -323,6 +332,9 @@ emits the combined rows as machine-readable output.`,
 		for pk, counts := range tpCountMap {
 			if serviceMap[pk] != nil {
 				continue // Already added
+			}
+			if country != "" || version != "" {
+				continue // Known only from the service entry
 			}
 
 			// Filter by online status if requested (for non-SD entries too)

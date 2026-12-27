@@ -78,7 +78,7 @@ Privacy / routing / transport knobs (verified to land in the JSON):
 Deployment / service knobs:
 - `-a, --url <url>` services-conf URL · `-d, --dmsghttp` dmsg-only (this is the
   default; kept as a hidden no-op) · `--nofetch` skip fetching services (use with
-  embedded/`SKYDEPLOY` defaults) · `--nodefaults` no hardcoded service defaults
+  embedded/`SKYDEPLOY` defaults)
   · `--minsess N` dmsg servers to connect (0 = unlimited).
 - `-z, --public` publicize visor in SD · `-y, --autoconn` disable public
   autoconnect · `--maxtransports`, `--regtimeout` public-visor tuning.

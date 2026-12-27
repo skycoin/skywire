@@ -32,11 +32,22 @@ import (
 	"github.com/skycoin/skywire/pkg/vpn"
 )
 
-var upstream, caDir, setupTun string
+// options holds the flags of one run. The visor can run several instances in one
+// process, so each run needs its own.
+type options struct{ upstream, caDir string }
+
+var (
+	opts     options
+	setupTun string
+)
+
+func (o *options) bind(fs *pflag.FlagSet) {
+	fs.StringVar(&o.upstream, "dns", "", "resolver for names that are not mesh names (empty means the phone's own DNS)")
+	fs.StringVar(&o.caDir, "ca", "", "directory with ca.crt and ca.key from \"skywire cli resolver ca gen\": terminate HTTPS to mesh names with it, and serve DNS over HTTPS at "+skydns.DoHURL)
+}
 
 func init() {
-	RootCmd.Flags().StringVar(&upstream, "dns", "", "resolver for names that are not mesh names (empty means the phone's own DNS)")
-	RootCmd.Flags().StringVar(&caDir, "ca", "", "directory with ca.crt and ca.key from \"skywire cli resolver ca gen\": terminate HTTPS to mesh names with it, and serve DNS over HTTPS at "+skydns.DoHURL)
+	opts.bind(RootCmd.Flags())
 	// --setup-tun is what an unprivileged skydns runs through pkexec: the one
 	// root step, not something to call by hand.
 	RootCmd.Flags().StringVar(&setupTun, "setup-tun", "", "set up the persistent tun for uid:gid as root, then exit")
@@ -72,10 +83,11 @@ var RootCmd = &cobra.Command{
 
 // RunSkyDNS answers mesh names on SkyDNS's own tunnel until ctx ends.
 func RunSkyDNS(ctx context.Context, args []string) error {
+	o := opts
 	if len(args) > 0 {
+		o = options{}
 		fs := pflag.NewFlagSet("skydns", pflag.ContinueOnError)
-		fs.StringVar(&upstream, "dns", "", "resolver for other names")
-		fs.StringVar(&caDir, "ca", "", "CA directory for HTTPS to mesh names")
+		o.bind(fs)
 		if err := fs.Parse(args); err != nil {
 			return fmt.Errorf("failed to parse flags: %w", err)
 		}
@@ -94,7 +106,7 @@ func RunSkyDNS(ctx context.Context, args []string) error {
 		}
 	}()
 
-	minter, err := caMinter(caDir)
+	minter, err := caMinter(o.caDir)
 	if err != nil {
 		if appErr := appCl.SetError(err.Error()); appErr != nil {
 			logger.WithError(appErr).Warn("Failed to set error")
@@ -104,7 +116,7 @@ func RunSkyDNS(ctx context.Context, args []string) error {
 	err = vpn.RunSkyDNS(ctx, vpn.SkyDNSConfig{
 		Dial:     vpn.MeshDialer(appCl),
 		Local:    statusDialer(appCl, logger),
-		Upstream: upstream,
+		Upstream: o.upstream,
 		Minter:   minter,
 		// home.skynet is this visor's directory of the mesh (dmsgweb.HomeAlias).
 		Aliases: map[string]cipher.PubKey{"home": appCl.Config().VisorPK},

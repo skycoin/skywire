@@ -113,7 +113,7 @@ func renderMuxEvents(cmd *cobra.Command, infos any) {
 	rows := make([]row, 0, 32)
 	for _, rg := range rgs {
 		for _, ev := range rg.Events {
-			rows = append(rows, row{rg: rg.Desc.SrcPort, role: rg.TunnelRole, ev: ev})
+			rows = append(rows, row{rg: rg.Desc.DstPort, role: rg.TunnelRole, ev: ev})
 		}
 	}
 	if len(rows) == 0 {

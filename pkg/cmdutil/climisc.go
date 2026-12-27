@@ -3,6 +3,7 @@ package cmdutil
 
 import (
 	stdjson "encoding/json"
+	"log"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -12,6 +13,8 @@ import (
 // centralizes the identical `func Execute()` wrapper that every command
 // package (svc, apps, cli) previously copied verbatim.
 func RunRoot(cmd *cobra.Command) {
+	// The skycoin explorer sends the log to stdout when its package is loaded.
+	log.SetOutput(stderrWriter{})
 	if err := cmd.Execute(); err != nil {
 		Fatal("Failed to execute command: ", err)
 	}

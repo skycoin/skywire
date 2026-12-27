@@ -39,7 +39,7 @@ skywire cli tp uptime
       --no-rpc             skip visor RPC (DmsgHTTP) step
   -o, --on                 only include currently online transports
       --sk cipher.SecKey   secret key for the CLI-owned dmsg client (random if unset; prefer --config to avoid shell-history leak) (default 0000000000000000000000000000000000000000000000000000000000000000)
-      --timeout duration   HTTP timeout (default 30s)
+      --timeout duration   limit for each request, 0 for the limits of each way to fetch it (30s by RPC, 45s over dmsg)
       --tpdurl string      transport-discovery url (default "dmsg://02b307aee5c8ce1666c63891f8af25ad2f0a47a243914c963942b3ba35b9d095ae:80")
   -t, --type string        filter by transport type (stcpr / sudph / dmsg / stcp)
       --url string         transport-discovery base URL (alias of --tpdurl) (default "dmsg://02b307aee5c8ce1666c63891f8af25ad2f0a47a243914c963942b3ba35b9d095ae:80")

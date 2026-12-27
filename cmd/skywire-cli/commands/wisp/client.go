@@ -17,7 +17,6 @@ import (
 	"net"
 	"net/http"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/0magnet/wisp"
@@ -93,7 +92,13 @@ Examples:
 				HTTPClient: httpClient,
 				Log:        log.Slog(),
 			},
-			log: log,
+			log:  log,
+			busy: make(chan struct{}, 1),
+		}
+
+		l, err := net.Listen("tcp", wispClientListen)
+		if err != nil {
+			internal.PrintFatalError(cmd.Flags(), err)
 		}
 
 		// Dial once up front so a typo or a dead backend shows now
@@ -125,10 +130,6 @@ Examples:
 		fmt.Fprintf(&b, "  status:  %s\n", status)
 		internal.PrintOutput(cmd.Flags(), b.String(), b.String())
 
-		l, err := net.Listen("tcp", wispClientListen)
-		if err != nil {
-			internal.PrintFatalError(cmd.Flags(), err)
-		}
 		// Serve only ever returns on failure.
 		internal.PrintFatalError(cmd.Flags(), srv.Serve(l))
 	},
@@ -143,7 +144,7 @@ type session struct {
 	cfg wisp.ClientConfig
 	log *logging.Logger
 
-	mu      sync.Mutex
+	busy    chan struct{} // holds one entry while a caller uses the fields below
 	cur     *wisp.Client
 	nextTry time.Time
 	backoff time.Duration
@@ -156,8 +157,13 @@ const (
 
 // get returns a live session, dialing one if the current session has ended.
 func (s *session) get(ctx context.Context) (*wisp.Client, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	// A caller must be able to give up while another one dials.
+	select {
+	case s.busy <- struct{}{}:
+		defer func() { <-s.busy }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 
 	if s.cur != nil && s.cur.Err() == nil {
 		return s.cur, nil

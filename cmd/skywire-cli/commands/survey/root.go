@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -90,14 +91,24 @@ the given dmsg discovery. Output honors --json / --jq like every other command.`
 			survey.SkycoinAddress = string(skyaddr)
 		}
 		if conf != nil {
-			survey.PubKey = conf.PK
-			survey.ServicesURLs.DmsgDiscovery = conf.Dmsg.Discovery
-			survey.ServicesURLs.TransportDiscovery = conf.Transport.Discovery
-			survey.ServicesURLs.AddressResolver = conf.Transport.AddressResolver
-			survey.ServicesURLs.RouteFinder = conf.Routing.RouteFinder
-			survey.ServicesURLs.RouteSetupNodes = conf.Routing.RouteSetupNodes
-			survey.ServicesURLs.TransportSetupPKs = conf.Transport.TransportSetupPKs
-			survey.ServicesURLs.ServiceDiscovery = conf.Launcher.ServiceDisc
+			if conf.Common != nil {
+				survey.PubKey = conf.PK
+			}
+			if conf.Dmsg != nil {
+				survey.ServicesURLs.DmsgDiscovery = conf.Dmsg.Discovery
+			}
+			if conf.Transport != nil {
+				survey.ServicesURLs.TransportDiscovery = conf.Transport.Discovery
+				survey.ServicesURLs.AddressResolver = conf.Transport.AddressResolver
+				survey.ServicesURLs.TransportSetupPKs = conf.Transport.TransportSetupPKs
+			}
+			if conf.Routing != nil {
+				survey.ServicesURLs.RouteFinder = conf.Routing.RouteFinder
+				survey.ServicesURLs.RouteSetupNodes = conf.Routing.RouteSetupNodes
+			}
+			if conf.Launcher != nil {
+				survey.ServicesURLs.ServiceDiscovery = conf.Launcher.ServiceDisc
+			}
 			survey.ServicesURLs.SurveyWhitelist = conf.SurveyWhitelist
 			survey.ServicesURLs.StunServers = conf.StunServers
 			//survey.DmsgServers = v.dmsgC.ConnectedServersPK()
@@ -106,6 +117,8 @@ the given dmsg discovery. Output honors --json / --jq like every other command.`
 			ipAddr, err := FetchIP(dmsgDisc)
 			if err == nil {
 				survey.IPAddr = ipAddr
+			} else {
+				log.WithError(err).Warn("Failed to look up the public IP")
 			}
 		}
 
@@ -121,17 +134,22 @@ the given dmsg discovery. Output honors --json / --jq like every other command.`
 	},
 }
 
+// ipFetchTimeout is the limit of FetchIP, so an unreachable discovery cannot hang it.
+var ipFetchTimeout = 30 * time.Second
+
 // FetchIP fetches the ip address by dmsg servers
 func FetchIP(dmsgDisc string) (string, error) {
 	log := logging.MustGetLogger("ip_skycoin_fetch_dmsg")
 	ctx, cancel := cmdutil.SignalContext(context.Background(), nil)
 	defer cancel()
+	ctx, limitCancel := context.WithTimeout(ctx, ipFetchTimeout)
+	defer limitCancel()
 
 	pk, sk := cipher.GenerateKeyPair()
 
 	dmsgC, closeDmsg, err := startDmsg(ctx, log, pk, sk, dmsgDisc)
 	if err != nil {
-		return "", fmt.Errorf("failed to start dmsg")
+		return "", fmt.Errorf("failed to start dmsg: %w", err)
 	}
 	defer closeDmsg()
 

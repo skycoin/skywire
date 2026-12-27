@@ -72,6 +72,10 @@ IDENTITY (dmsg / tcp):
   --server <server-pk> forces a dmsg probe through a specific dmsg server, to ask
   "is <pk> reachable VIA this server?" — works in both RPC and standalone modes.
 
+EXIT CODE:
+  0 when the probe gave an answer, also when the port is unreachable. Scripts
+  should read "reachable" from --json. 1 when the probe could not be made.
+
 Common dmsg ports:
   80   - dmsghttp log server (/health, /ping)
   136  - route setup await port (used by RSN for route establishment)
@@ -125,6 +129,9 @@ Examples:
 		}
 
 		if probePorts != "" {
+			if probeParallel < 1 {
+				internal.PrintFatalError(cmd.Flags(), fmt.Errorf("--parallel must be at least 1"))
+			}
 			ports, perr := parsePortSpec(probePorts)
 			if perr != nil {
 				internal.PrintFatalError(cmd.Flags(), perr)
@@ -456,6 +463,9 @@ func runMultiPortProbeRPC(cmd *cobra.Command, pk cipher.PubKey, ports []uint16, 
 	wg.Wait()
 }
 
+// dmsgProbeTimeout is the limit of one standalone probe.
+const dmsgProbeTimeout = 30 * time.Second
+
 // runMultiPortProbeStandalone bootstraps a single standalone dmsg client
 // (ephemeral or --sk key) and probes each port, optionally via --server.
 func runMultiPortProbeStandalone(cmd *cobra.Command, pk cipher.PubKey, ports []uint16, results []portProbeResult) {
@@ -471,9 +481,7 @@ func runMultiPortProbeStandalone(cmd *cobra.Command, pk cipher.PubKey, ports []u
 			internal.PrintFatalError(cmd.Flags(), fmt.Errorf("invalid --server pk: %w", err))
 		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-	defer cancel()
-	dmsgC, stop, err := startDmsgClient(ctx, log, myPK, mySK)
+	dmsgC, stop, err := startDmsgClientWithin(context.Background(), log, myPK, mySK, dmsgStartTimeout)
 	if err != nil {
 		internal.PrintFatalError(cmd.Flags(), fmt.Errorf("failed to start dmsg client: %w", err))
 	}
@@ -487,6 +495,8 @@ func runMultiPortProbeStandalone(cmd *cobra.Command, pk cipher.PubKey, ports []u
 		go func() {
 			defer wg.Done()
 			defer func() { <-sem }()
+			ctx, cancel := context.WithTimeout(context.Background(), dmsgProbeTimeout)
+			defer cancel()
 			start := time.Now()
 			var reachable bool
 			var reason string
@@ -520,14 +530,14 @@ func runStandaloneProbe(cmd *cobra.Command, pk cipher.PubKey, port uint16) {
 	}
 	log.WithField("pk", myPK).Debug("Starting standalone dmsg client")
 
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	dmsgC, stop, err := startDmsgClient(ctx, log, myPK, mySK)
+	dmsgC, stop, err := startDmsgClientWithin(context.Background(), log, myPK, mySK, dmsgStartTimeout)
 	if err != nil {
 		internal.PrintFatalError(cmd.Flags(), fmt.Errorf("failed to start dmsg client: %w", err))
 	}
 	defer stop()
 
+	ctx, cancel := context.WithTimeout(context.Background(), dmsgProbeTimeout)
+	defer cancel()
 	start := time.Now()
 	var reachable bool
 	var reason string

@@ -36,9 +36,9 @@ skywire cli ut
 
 ```
       --cdt string           TPD cache dir ("" to disable)
-                              (default "/tmp/02b307aee5c8ce1666c63891f8af25ad2f0a47a243914c963942b3ba35b9d095ae:80")
+                              (default "<user cache dir>/skywire-cli/02b307aee5c8ce1666c63891f8af25ad2f0a47a243914c963942b3ba35b9d095ae_80")
       --cdu string           UT cache dir ("" to disable)
-                              (default "/tmp/02b307aee5c8ce1666c63891f8af25ad2f0a47a243914c963942b3ba35b9d095ae:80")
+                              (default "<user cache dir>/skywire-cli/02b307aee5c8ce1666c63891f8af25ad2f0a47a243914c963942b3ba35b9d095ae_80")
   -m, --cfa int              update cache files if older than n minutes
                               (default 5)
       --config string        path to a JSON file with the CLI's dmsg identity + bootstrap (see clirpc.FetchConfig)

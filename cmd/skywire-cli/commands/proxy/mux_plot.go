@@ -2,11 +2,13 @@
 package skysocksc
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/signal"
 	"slices"
@@ -24,6 +26,7 @@ import (
 	"github.com/skycoin/skywire/cmd/skywire-cli/cliutil/livetui"
 	clirpc "github.com/skycoin/skywire/cmd/skywire-cli/commands/rpc"
 	"github.com/skycoin/skywire/pkg/visor/rpcgrpc"
+	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
 var (
@@ -125,14 +128,21 @@ Examples:
 			return
 		}
 
-		rpcClient, err := clirpc.Client(cmd.Flags())
+		link, err := clirpc.ReconnectorOpen(cmd.Flags())
 		if err != nil {
 			internal.PrintFatalError(cmd.Flags(), fmt.Errorf("unable to create RPC client: %w", err))
 		}
-		defer rpcClient.Close() //nolint:errcheck,gosec
+		defer link.Close() //nolint:errcheck
 
 		muxPlotSubject = muxPlotApp
-		poll := func() (any, error) { return rpcClient.RouteGroupMuxInfo(muxPlotApp) }
+		poll := func() (any, error) {
+			var infos []visorapi.MuxRouteGroupInfo
+			err := link.Call(func(c visorapi.API) (err error) {
+				infos, err = c.RouteGroupMuxInfo(muxPlotApp)
+				return err
+			})
+			return infos, err
+		}
 
 		// --tui stays on the unary-poll path: livetui drives its own
 		// interval Refresh loop (poll-shaped), so the blocking-Recv stream
@@ -168,6 +178,8 @@ type legTrack struct {
 	lastBw     float64 // held while the pipeline primes/fills its window
 	color      asciigraph.AnsiColor
 	standbyNow bool
+	order      int // place in the legend
+	absent     int // samples since the leg was last seen
 }
 
 // effectivePipelineSpec is the plot-go pipeline for the bandwidth series: the
@@ -223,12 +235,14 @@ var plotPalette = []asciigraph.AnsiColor{
 // Refresh calls via the closure; per-leg plot pipelines carry the rate state.
 func runMuxPlot(poll func() (any, error)) {
 	if muxPlotTUI {
-		tracks := map[int]*legTrack{}
+		tracks := map[string]*legTrack{}
 		err := livetui.Run(func(_ context.Context) (string, error) {
-			rgs, pErr := pollMuxRGs(poll)
-			if pErr == nil && len(rgs) > 0 {
-				updateTracks(tracks, rgs[0])
+			rgs, err := pollMuxRGs(poll)
+			if err != nil {
+				// The view keeps the last chart and shows the error above it.
+				return "", err
 			}
+			updateTracks(tracks, rgs)
 			return frame(tracks), nil
 		}, livetui.Options{Title: "skywire mux · " + plotSubject(), Interval: muxPlotInterval})
 		if err != nil && !errors.Is(err, context.Canceled) {
@@ -240,17 +254,17 @@ func runMuxPlot(poll func() (any, error)) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	tracks := map[int]*legTrack{} // keyed by route index (stable for the rg's life)
+	tracks := map[string]*legTrack{}
 	ticker := time.NewTicker(muxPlotInterval)
 	defer ticker.Stop()
 
 	for {
 		rgs, err := pollMuxRGs(poll)
-		if err == nil && len(rgs) > 0 {
-			updateTracks(tracks, rgs[0])
+		if err == nil {
+			updateTracks(tracks, rgs)
 			render(tracks)
-		} else if err != nil {
-			cmdutil.Eprintf("\rRouteGroupMuxInfo: %v", err)
+		} else {
+			cmdutil.Eprintf("\r\x1b[KThe chart is old. RouteGroupMuxInfo: %v", err)
 		}
 		select {
 		case <-ctx.Done():
@@ -298,7 +312,7 @@ func runMuxPlotStream(cmd *cobra.Command) {
 		internal.PrintFatalError(cmd.Flags(), fmt.Errorf("StreamMuxBandwidth: %w", err))
 	}
 
-	tracks := map[int]*legTrack{}
+	tracks := map[string]*legTrack{}
 	for {
 		ev, recvErr := stream.Recv()
 		if recvErr != nil {
@@ -394,7 +408,7 @@ func runMuxPlotInfoStream(_ *cobra.Command, _ func() (any, error)) bool {
 		return false
 	}
 
-	tracks := map[int]*legTrack{}
+	tracks := map[string]*legTrack{}
 	gotSample := false
 	for {
 		sample, recvErr := stream.Recv()
@@ -414,13 +428,8 @@ func runMuxPlotInfoStream(_ *cobra.Command, _ func() (any, error)) bool {
 			return true
 		}
 		gotSample = true
-		// Mirror the poll path: render only the first (primary) route group,
-		// exactly as runMuxPlot consumes rgs[0]. An empty sample (app has no
-		// route group yet) leaves the last frame in place.
-		if rg, ok := firstMuxRouteGroup(sample); ok {
-			updateTracks(tracks, rg)
-			render(tracks)
-		}
+		updateTracks(tracks, muxRouteGroupsOf(sample))
+		render(tracks)
 		select {
 		case <-ctx.Done():
 			cmdutil.Print("\n")
@@ -430,52 +439,42 @@ func runMuxPlotInfoStream(_ *cobra.Command, _ func() (any, error)) bool {
 	}
 }
 
-// firstMuxRouteGroup projects the first route group of a
-// RouteGroupMuxInfoSample into the CLI-side muxRouteGroupInfo the render
-// path (updateTracks) consumes — so the stream feeds exactly the same
-// track-update code the unary poll does. Returns false for an empty sample.
-func firstMuxRouteGroup(sample *rpcgrpc.RouteGroupMuxInfoSample) (muxRouteGroupInfo, bool) {
-	if sample == nil || len(sample.RouteGroups) == 0 {
-		return muxRouteGroupInfo{}, false
+// muxRouteGroupsOf turns a streamed sample into what the poll returns, so both
+// feed the same chart.
+func muxRouteGroupsOf(sample *rpcgrpc.RouteGroupMuxInfoSample) []muxRouteGroupInfo {
+	rgs := make([]muxRouteGroupInfo, 0, len(sample.GetRouteGroups()))
+	for _, g := range sample.GetRouteGroups() {
+		rg := muxRouteGroupInfo{MuxEnabled: g.MuxEnabled, SACKEnabled: g.SackEnabled}
+		for _, leg := range g.Legs {
+			rg.Legs = append(rg.Legs, muxLegInfo{
+				Index:       int(leg.RouteIndex),
+				TransportID: leg.TransportId,
+				TpType:      leg.TransportKind,
+				RemotePK:    leg.RemotePk,
+				LatencyMS:   leg.LatencyMs,
+				SentBytes:   leg.SentBytes,
+				SentPackets: leg.SentPackets,
+				RecvBytes:   leg.RecvBytes,
+				RecvPackets: leg.RecvPackets,
+				Retransmits: leg.Retransmits,
+				Alive:       leg.Alive,
+				Standby:     leg.Standby,
+			})
+		}
+		rgs = append(rgs, rg)
 	}
-	g := sample.RouteGroups[0]
-	rg := muxRouteGroupInfo{
-		MuxEnabled:  g.MuxEnabled,
-		SACKEnabled: g.SackEnabled,
-	}
-	for _, leg := range g.Legs {
-		rg.Legs = append(rg.Legs, muxLegInfo{
-			Index:       int(leg.RouteIndex),
-			TransportID: leg.TransportId,
-			TpType:      leg.TransportKind,
-			RemotePK:    leg.RemotePk,
-			LatencyMS:   leg.LatencyMs,
-			SentBytes:   leg.SentBytes,
-			SentPackets: leg.SentPackets,
-			RecvBytes:   leg.RecvBytes,
-			RecvPackets: leg.RecvPackets,
-			Retransmits: leg.Retransmits,
-			Alive:       leg.Alive,
-			Standby:     leg.Standby,
-		})
-	}
-	return rg, true
+	return rgs
 }
 
 // updateTracksFromLegs feeds one StreamMuxBandwidth sample's per-leg breakdown
 // into the render tracks. Unlike the poll path it needs no byte-delta math —
 // InstSendBps / LatencyMs / Standby come straight off the wire.
-func updateTracksFromLegs(tracks map[int]*legTrack, legs []*rpcgrpc.MuxLegSample) {
-	seen := map[int]bool{}
+func updateTracksFromLegs(tracks map[string]*legTrack, legs []*rpcgrpc.MuxLegSample) {
+	seen := map[string]bool{}
 	for _, leg := range legs {
-		idx := int(leg.RouteIndex)
-		seen[idx] = true
-		t, ok := tracks[idx]
-		if !ok {
-			t = newLegTrack(fmt.Sprintf("R%d·%s·%s", idx, orDash(leg.TransportKind), hopLabel(leg.IntermediatePk)),
-				plotPalette[len(tracks)%len(plotPalette)])
-			tracks[idx] = t
-		}
+		key := fmt.Sprint(leg.RouteIndex)
+		seen[key] = true
+		t := trackOf(tracks, key, fmt.Sprintf("R%d·%s·%s", leg.RouteIndex, orDash(leg.TransportKind), hopLabel(leg.IntermediatePk)))
 		// Feed the cumulative byte counter through the pipeline (roc -> Mbps),
 		// same as the poll path, so -p means the same thing on both sources.
 		cum := float64(leg.BytesSent)
@@ -486,11 +485,38 @@ func updateTracksFromLegs(tracks map[int]*legTrack, legs []*rpcgrpc.MuxLegSample
 		t.rtt = append(t.rtt[1:], float64(leg.LatencyMs))
 		t.standbyNow = leg.Standby
 	}
-	for idx, t := range tracks {
-		if !seen[idx] {
-			t.bw = append(t.bw[1:], 0)
-			t.rtt = append(t.rtt[1:], t.rtt[len(t.rtt)-1])
+	fadeTracks(tracks, seen)
+}
+
+// trackOf returns the track of a leg, which it adds when the leg is new.
+func trackOf(tracks map[string]*legTrack, key, label string) *legTrack {
+	t, ok := tracks[key]
+	if !ok {
+		last := -1
+		for _, other := range tracks {
+			last = max(last, other.order)
 		}
+		t = newLegTrack(label, plotPalette[(last+1)%len(plotPalette)])
+		t.order = last + 1
+		tracks[key] = t
+	}
+	t.absent = 0
+	return t
+}
+
+// fadeTracks pushes a zero sample for each leg that is gone, and forgets it
+// once it has left the chart.
+func fadeTracks(tracks map[string]*legTrack, seen map[string]bool) {
+	for key, t := range tracks {
+		if seen[key] {
+			continue
+		}
+		if t.absent++; t.absent > len(t.bw) {
+			delete(tracks, key)
+			continue
+		}
+		t.bw = append(t.bw[1:], 0)
+		t.rtt = append(t.rtt[1:], t.rtt[len(t.rtt)-1])
 	}
 }
 
@@ -543,36 +569,37 @@ func pollMuxRGs(poll func() (any, error)) ([]muxRouteGroupInfo, error) {
 	return rgs, nil
 }
 
-func updateTracks(tracks map[int]*legTrack, rg muxRouteGroupInfo) {
-	seen := map[int]bool{}
-	for _, leg := range rg.Legs {
-		seen[leg.Index] = true
-		t, ok := tracks[leg.Index]
-		if !ok {
-			t = newLegTrack(fmt.Sprintf("R%d·%s·%s", leg.Index, leg.TpType, leg.RemotePK),
-				plotPalette[len(tracks)%len(plotPalette)])
-			tracks[leg.Index] = t
+// updateTracks adds one sample of every leg of every route group.
+func updateTracks(tracks map[string]*legTrack, rgs []muxRouteGroupInfo) {
+	seen := map[string]bool{}
+	for i, rg := range rgs {
+		for _, leg := range rg.Legs {
+			// The place in the list changes with the groups, so it is no part of the key.
+			key := fmt.Sprintf("%d/%s/%d", rg.Desc.DstPort, leg.TransportID, leg.Index)
+			for seen[key] {
+				key += "+" // the stream names no port, and two tunnels can share a transport
+			}
+			seen[key] = true
+			label := fmt.Sprintf("R%d·%s·%s", leg.Index, leg.TpType, leg.RemotePK)
+			if len(rgs) > 1 {
+				label = fmt.Sprintf("G%d·%s", i, label)
+			}
+			t := trackOf(tracks, key, label)
+			cum := float64(leg.SentBytes)
+			if muxPlotRecv {
+				cum = float64(leg.RecvBytes)
+			}
+			t.bw = append(t.bw[1:], t.pushBW(cum))
+			t.rtt = append(t.rtt[1:], leg.LatencyMS)
+			t.standbyNow = leg.Standby
 		}
-		cum := float64(leg.SentBytes)
-		if muxPlotRecv {
-			cum = float64(leg.RecvBytes)
-		}
-		t.bw = append(t.bw[1:], t.pushBW(cum))
-		t.rtt = append(t.rtt[1:], leg.LatencyMS)
-		t.standbyNow = leg.Standby
 	}
-	// legs absent this poll: push a 0 sample so a dropped/rotated-out leg decays off-screen.
-	for idx, t := range tracks {
-		if !seen[idx] {
-			t.bw = append(t.bw[1:], 0)
-			t.rtt = append(t.rtt[1:], t.rtt[len(t.rtt)-1])
-		}
-	}
+	fadeTracks(tracks, seen)
 }
 
 // render paints one frame to stdout with a clear+home (the plotnet-style ANSI
 // redraw). frame() builds the same content as a string for the --tui renderer.
-func render(tracks map[int]*legTrack) {
+func render(tracks map[string]*legTrack) {
 	f := frame(tracks)
 	if f == "" {
 		return
@@ -585,21 +612,16 @@ func render(tracks map[int]*legTrack) {
 // it can be piped either through render's ANSI redraw or into livetui's
 // alt-screen view in --tui mode. Empty string when there are no
 // legs to draw yet.
-func frame(tracks map[int]*legTrack) string {
-	idxs := make([]int, 0, len(tracks))
-	for i := range tracks {
-		idxs = append(idxs, i)
-	}
-	slices.Sort(idxs)
-	if len(idxs) == 0 {
+func frame(tracks map[string]*legTrack) string {
+	shown := slices.SortedFunc(maps.Values(tracks), func(a, b *legTrack) int { return cmp.Compare(a.order, b.order) })
+	if len(shown) == 0 {
 		return ""
 	}
 	var bwSeries, rttSeries [][]float64
 	var colors []asciigraph.AnsiColor
 	var legend, agg string
 	total := 0.0
-	for _, i := range idxs {
-		t := tracks[i]
+	for _, t := range shown {
 		bwSeries = append(bwSeries, t.bw)
 		rttSeries = append(rttSeries, t.rtt)
 		colors = append(colors, t.color)
@@ -616,7 +638,7 @@ func frame(tracks map[int]*legTrack) string {
 	if muxPlotRecv {
 		dir = "recv"
 	}
-	agg = fmt.Sprintf("aggregate %s: %.1f Mbps across %d legs", dir, total, len(idxs))
+	agg = fmt.Sprintf("aggregate %s: %.1f Mbps across %d legs", dir, total, len(shown))
 
 	subject := plotSubject()
 	bw := asciigraph.PlotMany(bwSeries, asciigraph.Height(muxPlotHeight), asciigraph.Width(0),

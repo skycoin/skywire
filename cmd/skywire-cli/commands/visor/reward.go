@@ -88,16 +88,23 @@ var rewardCmd = &cobra.Command{
 			pks = []string{overview.PubKey.Hex()}
 		}
 
+		failed := false
 		for i, pk := range pks {
 			if i > 0 {
 				cmdutil.Println()
 			}
-			fetchAndDisplayReward(cmd, rpcClient, rewardDmsg, pk)
+			if err := fetchAndDisplayReward(cmd, rpcClient, rewardDmsg, pk); err != nil {
+				cmdutil.Eprintln(err)
+				failed = true
+			}
+		}
+		if failed {
+			cmdutil.Exit(1)
 		}
 	},
 }
 
-func fetchAndDisplayReward(cmd *cobra.Command, rpcClient visorapi.API, rewardDmsg, pk string) {
+func fetchAndDisplayReward(cmd *cobra.Command, rpcClient visorapi.API, rewardDmsg, pk string) error {
 	url := fmt.Sprintf("%s/skycoin-rewards/visor/%s?days=%d", rewardDmsg, pk, rewardDays)
 
 	resp, err := rpcClient.DmsgHTTP(visorapi.DmsgHTTPRequest{
@@ -105,12 +112,10 @@ func fetchAndDisplayReward(cmd *cobra.Command, rpcClient visorapi.API, rewardDms
 		Method: "GET",
 	})
 	if err != nil {
-		cmdutil.Eprintf("Failed to fetch reward data for %s: %v\n", pk, err)
-		return
+		return fmt.Errorf("Failed to fetch reward data for %s: %w", pk, err) //nolint:staticcheck
 	}
 	if resp.StatusCode != 200 {
-		cmdutil.Eprintf("Reward system returned status %d for %s\n", resp.StatusCode, pk)
-		return
+		return fmt.Errorf("Reward system returned status %d for %s", resp.StatusCode, pk) //nolint:staticcheck
 	}
 
 	var result rewardHistory
@@ -122,10 +127,9 @@ func fetchAndDisplayReward(cmd *cobra.Command, rpcClient visorapi.API, rewardDms
 			if pErr := cliout.Print(cmd, string(resp.Body)); pErr != nil {
 				logger.Fatal(pErr)
 			}
-			return
+			return nil
 		}
-		cmdutil.Eprintf("Failed to parse reward data for %s: %v\n", pk, err)
-		return
+		return fmt.Errorf("Failed to parse reward data for %s: %w", pk, err) //nolint:staticcheck
 	}
 
 	// --json / --jq / --shape route through the shared output layer.
@@ -133,7 +137,7 @@ func fetchAndDisplayReward(cmd *cobra.Command, rpcClient visorapi.API, rewardDms
 		if err := cliout.Print(cmd, result); err != nil {
 			logger.Fatal(err)
 		}
-		return
+		return nil
 	}
 
 	w := tabwriter.NewWriter(cmdutil.Stdout(), 0, 0, 2, ' ', 0)
@@ -169,4 +173,5 @@ func fetchAndDisplayReward(cmd *cobra.Command, rpcClient visorapi.API, rewardDms
 
 	fmt.Fprintf(w, "\nTotal:\t%.6f SKY\n", total) //nolint:errcheck,gosec
 	w.Flush()                                     //nolint:errcheck,gosec
+	return nil
 }

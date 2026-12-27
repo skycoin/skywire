@@ -4,15 +4,11 @@ package skysocksc
 import (
 	"bytes"
 	"cmp"
-	"context"
 	"encoding/json"
 	"fmt"
 	"net"
-	"net/http"
 	"slices"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"text/tabwriter"
 	"time"
 
@@ -21,14 +17,12 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"github.com/tidwall/pretty"
-	"golang.org/x/net/proxy"
 
 	pterm "github.com/skycoin/skywire/cmd/skywire-cli/cliutil/pterm"
 
 	internal "github.com/skycoin/skywire/cmd/skywire-cli/cliutil"
 	clirpc "github.com/skycoin/skywire/cmd/skywire-cli/commands/rpc"
 	"github.com/skycoin/skywire/pkg/app/appserver"
-	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/cmdutil"
 	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/routing"
@@ -36,29 +30,6 @@ import (
 	"github.com/skycoin/skywire/pkg/skyenv"
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
-
-// proxyTestClient is a minimal interface for proxy testing
-type proxyTestClient interface {
-	StopApp(appName string) error
-	StartApp(appName string) error
-	AddApp(appName, binaryName string) error
-	App(appName string) (*appserver.AppState, error)
-	Apps() ([]*appserver.AppState, error)
-	DoCustomSetting(appName string, customSetting map[string]any) error
-	AddTransport(remote cipher.PubKey, tpType string, timeout time.Duration, label string, noRegister bool, skipLatencyProbe bool) (*visorapi.TransportSummary, error)
-}
-
-// isRPCConnectionError returns true if the error indicates a dead RPC connection
-func isRPCConnectionError(err error) bool {
-	if err == nil {
-		return false
-	}
-	errStr := err.Error()
-	return strings.Contains(errStr, "connection is shut down") ||
-		strings.Contains(errStr, "broken pipe") ||
-		strings.Contains(errStr, "connection reset") ||
-		strings.Contains(errStr, "EOF")
-}
 
 func init() {
 	RootCmd.PersistentFlags().StringVar(&clirpc.Addr, "rpc", clirpc.DefaultRPCAddr, "RPC server address (env: SKYWIRE_RPC)")
@@ -253,7 +224,8 @@ var startCmd = &cobra.Command{
 		if clientName != "" {
 			rpcClient.StopApp(clientName) //nolint:errcheck,gosec
 		} else {
-			rpcClient.StopApp("skysocks-client") //nolint:errcheck,gosec
+			clientName = defaultClientName
+			rpcClient.StopApp(clientName) //nolint:errcheck,gosec
 		}
 
 		routeOpts := clirpc.RoutingSessionOpts{
@@ -276,23 +248,19 @@ var startCmd = &cobra.Command{
 		// the cmdutil.Exit(1) is gated on a non-verbose run. Verbose mode
 		// instead returns from the Run func — letting the deferred
 		// rpcClient.Close + grpc.Close run cleanly.
-		var tCtxCancelFunc context.CancelFunc
-		tCtx := context.Background()
-		if startingTimeout != 0 {
-			tCtx, tCtxCancelFunc = context.WithTimeout(context.Background(), time.Duration(startingTimeout)*time.Second)
-		}
+		tCtx, tCtxCancel, started := clirpc.StartingContext(startingTimeout)
 		ctx, cancel := cmdutil.SignalContext(tCtx, logging.Discard())
+		killed := make(chan struct{})
 		go func() {
 			<-ctx.Done()
 			cancel()
-			if tCtxCancelFunc != nil {
-				tCtxCancelFunc()
-			}
+			tCtxCancel()
 			if startVerbose {
 				return // let the main goroutine exit gracefully
 			}
 			rpcClient.KillApp(clientName) //nolint:errcheck,gosec
 			cmdutil.Print("\nStopped!")
+			close(killed)
 			cmdutil.Exit(1)
 		}()
 
@@ -316,7 +284,8 @@ var startCmd = &cobra.Command{
 			// Otherwise StartAppWithMode below races with the handshake
 			// and we lose the first ~50ms of setup logs.
 			if err := vs.WaitSubscribed(ctx, 2*time.Second); err != nil && ctx.Err() != nil {
-				return
+				vs.Close()
+				cmdutil.Exit(1)
 			}
 		}
 
@@ -480,10 +449,10 @@ var startCmd = &cobra.Command{
 					// keep polling. Apps that never emit a detailed
 					// status leave it empty, so we still graduate on
 					// bare Status for those.
-					detailedStarting := state.DetailedStatus == appserver.AppDetailedStatusStarting
-					if state.Status == appserver.AppStatusRunning && !detailedStarting {
+					if proxyDialed(state) {
 						startProcess = false
 						appReachedRunning = true
+						started()
 						if !startVerbose {
 							internal.PrintOutput(cmd.Flags(), nil, fmt.Sprintln("\nRunning!"))
 						}
@@ -507,10 +476,7 @@ var startCmd = &cobra.Command{
 						if updatedState, err := rpcClient.App(clientName); err == nil && updatedState != nil {
 							state = updatedState
 						}
-						errMsg := state.DetailedStatus
-						if errMsg == "" || errMsg == string(appserver.AppDetailedStatusStopped) {
-							errMsg = "(check visor logs for details)"
-						}
+						errMsg := clirpc.AppEndReason(state)
 						out := output{
 							AppError: errMsg,
 						}
@@ -522,6 +488,12 @@ var startCmd = &cobra.Command{
 					}
 				}
 			}
+		}
+
+		// The goroutine above stops the app, and the command must not end first.
+		if !startVerbose && ctx.Err() != nil {
+			<-killed
+			cmdutil.Exit(1)
 		}
 
 		// --route: pin the session to EXACTLY the supplied route(s). The app
@@ -566,10 +538,12 @@ var startCmd = &cobra.Command{
 			if err := rpcClient.StopApp(clientName); err != nil {
 				cmdutil.Eprintf("stop app: %v\n", err)
 			}
+		}
+		if !appReachedRunning {
 			if verboseStream != nil {
 				verboseStream.Close()
 			}
-			return
+			cmdutil.Exit(1)
 		}
 
 		// --verbose: stay in the foreground, streaming logs until
@@ -578,41 +552,15 @@ var startCmd = &cobra.Command{
 		// ctx.Done() even after the proc on the visor died — and
 		// the operator has to ctrl+c just to get their terminal
 		// back, with no idea why nothing is flowing.
-		if startVerbose && appReachedRunning {
+		if startVerbose {
 			cmdutil.Eprintln("--- app running; streaming logs (ctrl+c to stop) ---")
-			appExited := make(chan string, 1)
-			go func() {
-				ticker := time.NewTicker(2 * time.Second)
-				defer ticker.Stop()
-				for {
-					select {
-					case <-ctx.Done():
-						return
-					case <-ticker.C:
-						st, err := rpcClient.App(clientName)
-						if err != nil || st == nil {
-							continue // transient — keep polling
-						}
-						if st.Status == appserver.AppStatusErrored ||
-							st.Status == appserver.AppStatusStopped {
-							msg := st.DetailedStatus
-							if msg == "" || msg == string(appserver.AppDetailedStatusStopped) {
-								msg = "(check visor logs for details)"
-							}
-							appExited <- msg
-							return
-						}
-					}
-				}
-			}()
-			select {
-			case <-ctx.Done():
+			if ended := clirpc.AppEnded(ctx, rpcClient, clientName, 2*time.Second); ended != nil {
+				cmdutil.Eprintln(ended)
+			} else {
 				cmdutil.Eprintln("stopping app...")
 				if err := rpcClient.StopApp(clientName); err != nil {
 					cmdutil.Eprintf("stop app: %v\n", err)
 				}
-			case msg := <-appExited:
-				cmdutil.Eprintln("app exited: " + msg)
 			}
 			if verboseStream != nil {
 				verboseStream.Close()
@@ -723,6 +671,9 @@ var statusCmd = &cobra.Command{
 			var tmpAddr string
 			var tmpSrv string
 			for idx, arg := range state.Args {
+				if idx+1 == len(state.Args) {
+					break // a flag at the end has no value
+				}
 				if arg == "--srv" {
 					tmpSrv = state.Args[idx+1]
 				}
@@ -922,7 +873,15 @@ var listCmd = &cobra.Command{
 		utFullURL := clirpc.IntegratedUptimeURLDays(utURL, 1)
 
 		// --- Fetch SD ---
-		sds := clirpc.FetchCachedServiceURL(cmd.Flags(), cacheFile(cacheDirSD, sdFullURL), sdFullURL, cacheFilesAge)
+		sds, err := clirpc.FetchCachedService(cmd.Flags(), cacheFile(cacheDirSD, sdFullURL), sdFullURL, cacheFilesAge)
+		internal.Catch(cmd.Flags(), err)
+		fetchUptimes := func() string {
+			uts, err := clirpc.FetchCachedService(cmd.Flags(), cacheFile(cacheDirUT, utFullURL), utFullURL, cacheFilesAge)
+			if err != nil {
+				internal.PrintFatalError(cmd.Flags(), fmt.Errorf("uptime tracker: %w (--noton lists without the online status)", err))
+			}
+			return uts
+		}
 		if rawData {
 			script.Echo(string(pretty.Color(pretty.Pretty([]byte(sds)), nil))).Stdout() //nolint:errcheck,gosec
 			return
@@ -930,10 +889,21 @@ var listCmd = &cobra.Command{
 
 		// --- If JSON output requested ---
 		if jsonOutput {
-			var list []services.Service
-			json.Unmarshal([]byte(sds), &list) //nolint:errcheck,gosec
-			var b bytes.Buffer
-			internal.PrintOutput(cmd.Flags(), list, b.String())
+			filter := internal.ServiceFilter{PK: pk, Country: country, Version: version, MinVersion: minVersion, MaxVersion: maxVersion}
+			list, err := filter.Matching(sds)
+			internal.Catch(cmd.Flags(), err)
+			// The plain list has always held the offline servers too.
+			if showOffline || (stats && !noFilterOnline) {
+				list, err = internal.ServicesByStatus(list, fetchUptimes(), !showOffline)
+				internal.Catch(cmd.Flags(), err)
+			}
+			if stats {
+				internal.PrintOutput(cmd.Flags(), struct {
+					Count int `json:"count"`
+				}{len(list)}, "")
+				return
+			}
+			internal.PrintOutput(cmd.Flags(), list, "")
 			return
 		}
 
@@ -994,10 +964,7 @@ var listCmd = &cobra.Command{
 
 		// --- Show only offline servers ---
 		if showOffline {
-			uts := clirpc.FetchCachedServiceURL(cmd.Flags(), cacheFile(cacheDirUT, utFullURL), utFullURL, cacheFilesAge)
-			if uts == "" {
-				uts = "[]"
-			}
+			uts := fetchUptimes()
 
 			// Parse SD and UT data
 			var sdEntries []services.Service
@@ -1141,10 +1108,7 @@ var listCmd = &cobra.Command{
 		}
 
 		// --- Filtering by online status ---
-		uts := clirpc.FetchCachedServiceURL(cmd.Flags(), cacheFile(cacheDirUT, utFullURL), utFullURL, cacheFilesAge)
-		if uts == "" {
-			uts = "[]"
-		}
+		uts := fetchUptimes()
 
 		// Use Go-based filtering when minVersion or maxVersion is specified (jq can't do semver comparison)
 		if minVersion != "" || maxVersion != "" {
@@ -1285,840 +1249,8 @@ With --connect flag, connects to all online proxies (adds transports)
 without HTTP testing. Use --version to filter by visor version.
 
 Results show which proxies are reachable and their response latency.`,
-	Run: func(cmd *cobra.Command, args []string) {
-		// Build full URL for cache file
-		sdFullURL := sdURL + "/api/services?type=" + serviceType
-		rpcClient, err := clirpc.Client(cmd.Flags())
-		if err != nil {
-			internal.PrintFatalError(cmd.Flags(), fmt.Errorf("unable to create RPC client: %w", err))
-		}
-		defer rpcClient.Close() //nolint:errcheck // Ensure connection is closed when command finishes
-
-		internal.CheckDirectViaScheme(cmd.Flags(), viaVisor, "a visor public key to route a 2-hop test through")
-		// If --via is specified, auto-enable local routes and existing-tp-only
-		if viaVisor != "" {
-			forceLocalRoutes = true
-			existingTpOnly = true
-		}
-
-		// Set routing mode flags
-		if existingTpOnly {
-			if err := rpcClient.SetExistingTPOnly(true); err != nil {
-				internal.PrintFatalError(cmd.Flags(), fmt.Errorf("failed to set existing transport only mode: %w", err))
-			}
-		}
-		if forceLocalRoutes {
-			if err := rpcClient.SetForceLocalRoutes(true); err != nil {
-				internal.PrintFatalError(cmd.Flags(), fmt.Errorf("failed to set force local routes mode: %w", err))
-			}
-		}
-
-		// If --via is specified, get destination PKs from that visor's transports
-		var viaDestinations []cipher.PubKey
-		var viaPK cipher.PubKey
-		if viaVisor != "" {
-			if err := viaPK.Set(viaVisor); err != nil {
-				internal.PrintFatalError(cmd.Flags(), fmt.Errorf("invalid via visor public key: %w", err))
-			}
-
-			// Query TPD for transports of the intermediate visor
-			entries, err := rpcClient.DiscoverTransportsByPK(viaPK)
-			if err != nil {
-				internal.PrintFatalError(cmd.Flags(), fmt.Errorf("failed to query transports for via visor: %w", err))
-			}
-
-			if testVerbose {
-				cmdutil.Printf("Found %d transports for via visor %s\n", len(entries), viaVisor)
-			}
-
-			// Extract destination PKs (the "other" edge from each transport)
-			seenPKs := make(map[string]bool)
-			for _, entry := range entries {
-				for _, edge := range entry.Edges {
-					if edge != viaPK && !seenPKs[edge.String()] {
-						seenPKs[edge.String()] = true
-						viaDestinations = append(viaDestinations, edge)
-					}
-				}
-			}
-
-			if testVerbose {
-				cmdutil.Printf("Found %d unique destination visors via %s\n", len(viaDestinations), viaVisor)
-			}
-		}
-
-		// If batch=1 and a specific pk is provided, use existing skysocks-client
-		if testBatchSize == 1 && pk != "" {
-			var serverPK cipher.PubKey
-			if err := serverPK.Set(pk); err != nil {
-				internal.PrintFatalError(cmd.Flags(), fmt.Errorf("invalid public key: %w", err))
-			}
-
-			// The test borrows the DEFAULT client and replaces its whole arg
-			// set, so put the operator's args back
-			// afterwards. Without this a test left the tested key persisted
-			// as the configured exit in skywire-config.json.
-			restore := restoreProxyArgsOnExit(cmd, rpcClient, defaultClientName)
-			defer restore.done()
-
-			// Stop existing client
-			rpcClient.StopApp("skysocks-client") //nolint:errcheck,gosec
-			time.Sleep(200 * time.Millisecond)
-
-			// Configure and start the existing skysocks-client. An ordered list, not
-			// a map: map order is random, and a misplaced token stops the client.
-			err = rpcClient.SetAppArgs("skysocks-client", []string{"--srv", serverPK.String(), "--addr", addr})
-			if err != nil {
-				restore.fatal(fmt.Errorf("failed to configure proxy: %w", err))
-			}
-
-			err = rpcClient.StartApp("skysocks-client")
-			if err != nil {
-				restore.fatal(fmt.Errorf("failed to start proxy: %w", err))
-			}
-
-			cmdutil.Printf("Started skysocks-client with server %s\n", serverPK.String())
-
-			// Wait for it to be ready and test
-			ctx, cancel := context.WithTimeout(context.Background(), time.Duration(testTimeout)*time.Second)
-			defer cancel()
-
-			ready := false
-			for range 20 {
-				select {
-				case <-ctx.Done():
-					restore.fatal(fmt.Errorf("timeout waiting for proxy to start"))
-				default:
-				}
-				states, err := rpcClient.Apps()
-				if err == nil {
-					for _, state := range states {
-						if state.Name == "skysocks-client" && state.Status == appserver.AppStatusRunning {
-							ready = true
-							break
-						}
-						if state.Name == "skysocks-client" && state.Status == appserver.AppStatusErrored {
-							restore.fatal(fmt.Errorf("proxy errored: %s", state.DetailedStatus))
-						}
-					}
-				}
-				if ready {
-					break
-				}
-				time.Sleep(500 * time.Millisecond)
-			}
-
-			if !ready {
-				restore.fatal(fmt.Errorf("proxy client failed to start"))
-			}
-
-			cmdutil.Println("Proxy is running!")
-
-			// Test the proxy
-			proxyAddr := "127.0.0.1" + addr
-			if !strings.HasPrefix(addr, ":") {
-				proxyAddr = addr
-			}
-
-			dialer, err := proxy.SOCKS5("tcp", proxyAddr, nil, internal.LoopbackDialer)
-			if err != nil {
-				internal.PrintFatalError(cmd.Flags(), fmt.Errorf("failed to create SOCKS5 dialer: %w", err))
-			}
-
-			transport := &http.Transport{
-				DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-					return dialer.Dial(network, addr)
-				},
-			}
-			client := &http.Client{Transport: transport, Timeout: time.Duration(testTimeout) * time.Second}
-
-			start := time.Now()
-			resp, err := client.Get(testURL)
-			if err != nil {
-				cmdutil.Printf("HTTP test failed: %v\n", err)
-			} else {
-				defer resp.Body.Close() //nolint:errcheck,gosec
-				latency := time.Since(start).Milliseconds()
-				cmdutil.Printf("HTTP test succeeded in %dms (status: %d)\n", latency, resp.StatusCode)
-			}
-
-			return
-		}
-
-		// Collect proxies to test
-		type proxyToTest struct {
-			pk       cipher.PubKey
-			country  string
-			version  string
-			direct   bool
-			viaVisor string
-		}
-		var proxiesToTest []proxyToTest
-
-		// Get current transports from visor
-		transports, err := rpcClient.Transports(nil, nil, false)
-		if err != nil {
-			internal.PrintFatalError(cmd.Flags(), fmt.Errorf("failed to get transports: %w", err))
-		}
-
-		// Build a set of PKs we have transports to
-		transportPKs := make(map[string]bool)
-		for _, tp := range transports {
-			transportPKs[tp.Remote.String()] = true
-		}
-
-		// If --via is specified, use destinations from that visor's transports
-		if len(viaDestinations) > 0 {
-			for _, destPK := range viaDestinations {
-				// Check if we have a transport to the via visor
-				direct := transportPKs[viaPK.String()]
-				proxiesToTest = append(proxiesToTest, proxyToTest{
-					pk:       destPK,
-					country:  "", // Will discover via test
-					version:  "",
-					direct:   direct,
-					viaVisor: viaPK.String(),
-				})
-			}
-
-			if testVerbose {
-				cmdutil.Printf("Testing %d destinations via %s\n", len(proxiesToTest), viaVisor)
-			}
-		} else {
-			// Fetch proxy servers from service discovery
-			sds := clirpc.FetchCachedServiceURL(cmd.Flags(), cacheFile(cacheDirSD, sdFullURL), sdFullURL, cacheFilesAge)
-			var proxyServices []services.Service
-			if err := json.Unmarshal([]byte(sds), &proxyServices); err != nil {
-				internal.PrintFatalError(cmd.Flags(), fmt.Errorf("failed to parse service discovery response: %w", err))
-			}
-
-			// Filter by country if specified
-			if country != "" {
-				var filtered []services.Service
-				for _, svc := range proxyServices {
-					if svc.Geo != nil && strings.EqualFold(svc.Geo.Country, country) {
-						filtered = append(filtered, svc)
-					}
-				}
-				proxyServices = filtered
-			}
-
-			// Filter by version if specified
-			if testVersion != "" {
-				var filtered []services.Service
-				for _, svc := range proxyServices {
-					if strings.HasPrefix(svc.Version, testVersion) {
-						filtered = append(filtered, svc)
-					}
-				}
-				proxyServices = filtered
-			}
-
-			if len(proxyServices) == 0 {
-				internal.PrintOutput(cmd.Flags(), nil, "No proxy servers found\n")
-				return
-			}
-
-			if testVerbose {
-				cmdutil.Printf("Found %d proxy servers\n", len(proxyServices))
-			}
-
-			for _, svc := range proxyServices {
-				// Parse PK from address (format: pk:port)
-				addrParts := strings.Split(svc.Addr.String(), ":")
-				if len(addrParts) < 1 {
-					continue
-				}
-				pkStr := addrParts[0]
-				var pk cipher.PubKey
-				if err := pk.Set(pkStr); err != nil {
-					continue
-				}
-
-				direct := transportPKs[pkStr]
-
-				// In connect-only mode, skip proxies we already have transports to
-				if testConnectOnly && direct {
-					continue
-				}
-
-				// In normal test mode with --transport flag, skip proxies without transport
-				if !testConnectOnly && testOnlyWithTp && !direct {
-					continue
-				}
-
-				countryCode := ""
-				if svc.Geo != nil {
-					countryCode = svc.Geo.Country
-				}
-
-				proxiesToTest = append(proxiesToTest, proxyToTest{
-					pk:      pk,
-					country: countryCode,
-					version: svc.Version,
-					direct:  direct,
-				})
-			}
-		}
-
-		if len(proxiesToTest) == 0 {
-			internal.PrintOutput(cmd.Flags(), nil, "No proxies to test (with current filters)\n")
-			return
-		}
-
-		if testVerbose && len(viaDestinations) == 0 {
-			if testConnectOnly {
-				cmdutil.Printf("Connecting to %d proxies\n", len(proxiesToTest))
-			} else {
-				withTp := 0
-				for _, p := range proxiesToTest {
-					if p.direct {
-						withTp++
-					}
-				}
-				cmdutil.Printf("Testing %d proxies (%d with existing transport)\n", len(proxiesToTest), withTp)
-			}
-		}
-
-		// Progress indicator
-		total := len(proxiesToTest)
-		if viaVisor != "" {
-			cmdutil.Printf("Testing %d destinations via %s (batch=%d, timeout=%ds)\n", total, viaVisor, testBatchSize, testTimeout)
-		} else {
-			cmdutil.Printf("Processing %d proxies (batch=%d, timeout=%ds)...\n", total, testBatchSize, testTimeout)
-		}
-
-		results := make([]ProxyTestResult, len(proxiesToTest))
-
-		// When batch=1, use sequential mode with existing skysocks-client to avoid polluting config
-		if testBatchSize == 1 {
-			proxyAddr := "127.0.0.1" + addr
-			if !strings.HasPrefix(addr, ":") {
-				proxyAddr = addr
-			}
-
-			// Borrowing the default client means rewriting its args once per
-			// candidate; put the operator's set back when the run ends —
-			// including on ctrl+c, which is how a long sweep usually ends.
-			// Otherwise the LAST candidate tested stayed behind as the
-			// configured exit in skywire-config.json.
-			restore := restoreProxyArgsOnExit(cmd, rpcClient, defaultClientName)
-			defer restore.done()
-
-			for i, pxy := range proxiesToTest {
-				result := ProxyTestResult{
-					PublicKey: pxy.pk.String(),
-					Country:   pxy.country,
-					Version:   pxy.version,
-					Direct:    pxy.direct,
-					ViaVisor:  pxy.viaVisor,
-				}
-
-				// Stop existing client
-				stopErr := rpcClient.StopApp("skysocks-client")
-				// Check for connection error and try to reconnect
-				if isRPCConnectionError(stopErr) {
-					cmdutil.Println("[RPC] Connection lost, reconnecting...")
-					// Close old connection to prevent leak
-					if rpcClient != nil {
-						rpcClient.Close() //nolint:errcheck,gosec
-					}
-					newClient, err := clirpc.Client(cmd.Flags())
-					if err != nil {
-						cmdutil.Printf("[RPC] Reconnection failed: %v\n", err)
-						result.Error = fmt.Sprintf("RPC reconnection failed: %v", err)
-						results[i] = result
-						cmdutil.Printf("[%d/%d] FAIL %s - %s\n", i+1, total, pxy.pk.String(), result.Error)
-						continue
-					}
-					rpcClient = newClient
-					cmdutil.Println("[RPC] Reconnected successfully")
-					rpcClient.StopApp("skysocks-client") //nolint:errcheck,gosec
-				}
-				time.Sleep(100 * time.Millisecond)
-
-				// Configure and start the existing skysocks-client
-				arguments := map[string]any{
-					"app":    "skysocks-client",
-					"--srv":  pxy.pk.String(),
-					"--addr": addr,
-				}
-
-				err := rpcClient.DoCustomSetting("skysocks-client", arguments)
-				if isRPCConnectionError(err) {
-					// Try reconnecting once
-					cmdutil.Println("[RPC] Connection lost during configure, reconnecting...")
-					// Close old connection to prevent leak
-					if rpcClient != nil {
-						rpcClient.Close() //nolint:errcheck,gosec
-					}
-					newClient, reconnErr := clirpc.Client(cmd.Flags())
-					if reconnErr != nil {
-						result.Error = fmt.Sprintf("configure failed (reconnect failed): %v", err)
-						results[i] = result
-						cmdutil.Printf("[%d/%d] FAIL %s - %s\n", i+1, total, pxy.pk.String(), result.Error)
-						continue
-					}
-					rpcClient = newClient
-					// Retry the configure
-					err = rpcClient.DoCustomSetting("skysocks-client", arguments)
-				}
-				if err != nil {
-					result.Error = fmt.Sprintf("configure failed: %v", err)
-					results[i] = result
-					cmdutil.Printf("[%d/%d] FAIL %s - %s\n", i+1, total, pxy.pk.String(), result.Error)
-					continue
-				}
-
-				err = rpcClient.StartApp("skysocks-client")
-				if isRPCConnectionError(err) {
-					// Try reconnecting once
-					cmdutil.Println("[RPC] Connection lost during start, reconnecting...")
-					// Close old connection to prevent leak
-					if rpcClient != nil {
-						rpcClient.Close() //nolint:errcheck,gosec
-					}
-					newClient, reconnErr := clirpc.Client(cmd.Flags())
-					if reconnErr != nil {
-						result.Error = fmt.Sprintf("start failed (reconnect failed): %v", err)
-						results[i] = result
-						cmdutil.Printf("[%d/%d] FAIL %s - %s\n", i+1, total, pxy.pk.String(), result.Error)
-						continue
-					}
-					rpcClient = newClient
-					// Retry the start
-					err = rpcClient.StartApp("skysocks-client")
-				}
-				if err != nil {
-					result.Error = fmt.Sprintf("start failed: %v", err)
-					results[i] = result
-					cmdutil.Printf("[%d/%d] FAIL %s - %s\n", i+1, total, pxy.pk.String(), result.Error)
-					continue
-				}
-
-				// Wait for it to be ready - use longer timeout for route setup (30s)
-				startupTimeout := 30
-				ready := false
-				var lastStatus string
-				var lastDetailedStatus string
-				for j := 0; j < startupTimeout*2; j++ {
-					states, err := rpcClient.Apps()
-					if isRPCConnectionError(err) {
-						// Try to reconnect
-						cmdutil.Println("[RPC] Connection lost during status check, reconnecting...")
-						// Close old connection to prevent leak
-						if rpcClient != nil {
-							rpcClient.Close() //nolint:errcheck,gosec
-						}
-						newClient, reconnErr := clirpc.Client(cmd.Flags())
-						if reconnErr == nil {
-							rpcClient = newClient
-							states, err = rpcClient.Apps()
-						}
-					}
-					if err == nil {
-						for _, state := range states {
-							if state.Name == "skysocks-client" {
-								lastStatus = state.Status.String()
-								lastDetailedStatus = state.DetailedStatus
-								if state.Status == appserver.AppStatusRunning {
-									ready = true
-									break
-								}
-								if state.Status == appserver.AppStatusErrored {
-									result.Error = state.DetailedStatus
-									if result.Error == "" {
-										result.Error = "app errored (no details)"
-									}
-									break
-								}
-								if state.Status == appserver.AppStatusStopped && j > 4 {
-									// App stopped after we started it - likely a connection failure
-									result.Error = state.DetailedStatus
-									if result.Error == "" {
-										result.Error = "app stopped unexpectedly"
-									}
-									break
-								}
-							}
-						}
-					}
-					if ready || result.Error != "" {
-						break
-					}
-					time.Sleep(500 * time.Millisecond)
-				}
-
-				if result.Error != "" {
-					results[i] = result
-					cmdutil.Printf("[%d/%d] FAIL %s - %s\n", i+1, total, pxy.pk.String(), result.Error)
-					continue
-				}
-
-				if !ready {
-					// Get more details about why it didn't start
-					errMsg := "startup timeout"
-					if lastDetailedStatus != "" {
-						errMsg = lastDetailedStatus
-					} else if lastStatus != "" {
-						errMsg = fmt.Sprintf("stuck in status: %s", lastStatus)
-					}
-					result.Error = errMsg
-					results[i] = result
-					cmdutil.Printf("[%d/%d] FAIL %s - %s\n", i+1, total, pxy.pk.String(), result.Error)
-					continue
-				}
-
-				// Small delay to let connection establish
-				time.Sleep(300 * time.Millisecond)
-
-				// Test with HTTP request
-				start := time.Now()
-				dialer, err := proxy.SOCKS5("tcp", proxyAddr, nil, internal.LoopbackDialer)
-				if err != nil {
-					result.Error = fmt.Sprintf("SOCKS5 dialer: %v", err)
-					results[i] = result
-					cmdutil.Printf("[%d/%d] FAIL %s - %s\n", i+1, total, pxy.pk.String(), result.Error)
-					continue
-				}
-
-				transport := &http.Transport{
-					DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-						return dialer.Dial(network, addr)
-					},
-				}
-				client := &http.Client{Transport: transport, Timeout: time.Duration(testTimeout) * time.Second}
-
-				resp, err := client.Get(testURL)
-				if err != nil {
-					result.Error = fmt.Sprintf("HTTP: %v", err)
-					results[i] = result
-					cmdutil.Printf("[%d/%d] FAIL %s - %s\n", i+1, total, pxy.pk.String(), result.Error)
-					continue
-				}
-
-				result.Latency = float64(time.Since(start).Milliseconds())
-
-				// Read response
-				bodyStart := time.Now()
-				body := readAllWithLimit(resp.Body, 64*1024)
-				resp.Body.Close() //nolint:errcheck,gosec
-				bodyDuration := time.Since(bodyStart)
-
-				if bodyDuration.Milliseconds() > 0 {
-					result.Bandwidth = (float64(len(body)) * 8 / 1000) / bodyDuration.Seconds()
-				}
-
-				response := strings.TrimSpace(string(body))
-				result.ProxyIP, result.ProxyCountry, result.ProxyCity = extractGeoInfo(response)
-				result.Success = resp.StatusCode == http.StatusOK
-
-				results[i] = result
-
-				// Print result
-				if result.Success {
-					locStr := ""
-					if result.ProxyCountry != "" {
-						locStr = result.ProxyCountry
-						if result.ProxyCity != "" {
-							locStr = result.ProxyCity + "," + result.ProxyCountry
-						}
-						locStr = " " + locStr
-					}
-					ipStr := ""
-					if result.ProxyIP != "" {
-						ipStr = " " + result.ProxyIP
-					}
-					bwStr := ""
-					if result.Bandwidth > 0 {
-						bwStr = fmt.Sprintf(" %.0fkbps", result.Bandwidth)
-					}
-					cmdutil.Printf("[%d/%d] OK %s - %.0fms%s%s%s\n", i+1, total, pxy.pk.String(), result.Latency, locStr, ipStr, bwStr)
-				} else {
-					cmdutil.Printf("[%d/%d] FAIL %s - HTTP %d\n", i+1, total, pxy.pk.String(), resp.StatusCode)
-				}
-			}
-
-			// Stop the client when done
-			rpcClient.StopApp("skysocks-client") //nolint:errcheck,gosec
-
-		} else {
-			// Parallel processing with pooled test clients (reuse N clients for batch size N)
-			type testClient struct {
-				name string
-				port int
-			}
-
-			// Create pool of test clients
-			clientPool := make(chan testClient, testBatchSize)
-			var createdClients []string
-
-			cmdutil.Printf("Setting up %d test clients...\n", testBatchSize)
-			for i := 0; i < testBatchSize; i++ {
-				clientName := fmt.Sprintf("proxy-test-%d", i)
-				port := 10800 + i
-
-				// Check if app exists, if not add it
-				_, err := rpcClient.App(clientName)
-				if err != nil {
-					// Use "skysocks-client" binary for internal launch (default),
-					// "skywire" binary for external launch (--external flag)
-					binaryName := "skysocks-client"
-					if useExternal {
-						binaryName = "skywire"
-					}
-					err = rpcClient.AddApp(clientName, binaryName)
-					if err != nil {
-						cmdutil.Printf("Warning: failed to add test client %s: %v\n", clientName, err)
-						continue
-					}
-				}
-				createdClients = append(createdClients, clientName)
-				clientPool <- testClient{name: clientName, port: port}
-			}
-
-			if len(createdClients) == 0 {
-				internal.PrintFatalError(cmd.Flags(), fmt.Errorf("failed to create any test clients"))
-			}
-
-			// Cleanup function
-			defer func() {
-				cmdutil.Printf("Cleaning up test clients...\n")
-				for _, name := range createdClients {
-					rpcClient.StopApp(name) //nolint:errcheck,gosec
-				}
-			}()
-
-			var wg sync.WaitGroup
-			var completed atomic.Int32
-			var rpcMu sync.Mutex     // Serializes RPC calls to prevent overwhelming visor
-			var aborted atomic.Int32 // Set to 1 if we should abort due to RPC failure
-
-			// Wrapper to allow reconnection during test
-			type rpcClientWrapper struct {
-				client visorapi.API
-				mu     sync.RWMutex
-			}
-			rpcWrapper := &rpcClientWrapper{client: rpcClient}
-
-			reconnectRPC := func() bool {
-				rpcWrapper.mu.Lock()
-				defer rpcWrapper.mu.Unlock()
-				cmdutil.Println("[RPC] Connection lost, reconnecting...")
-				// Close old connection to prevent leak
-				if rpcWrapper.client != nil {
-					rpcWrapper.client.Close() //nolint:errcheck,gosec
-				}
-				newClient, err := clirpc.Client(cmd.Flags())
-				if err != nil {
-					cmdutil.Printf("[RPC] Reconnection failed: %v\n", err)
-					return false
-				}
-				rpcWrapper.client = newClient
-				cmdutil.Println("[RPC] Reconnected successfully")
-				return true
-			}
-
-			getRPCClient := func() visorapi.API {
-				rpcWrapper.mu.RLock()
-				defer rpcWrapper.mu.RUnlock()
-				return rpcWrapper.client
-			}
-
-			// Throttle how fast we dispatch new tests to avoid overwhelming visor
-			var ticker *time.Ticker
-			if testDelay > 0 {
-				ticker = time.NewTicker(time.Duration(testDelay) * time.Millisecond)
-				defer ticker.Stop()
-			}
-
-			for i, p := range proxiesToTest {
-				// Check if we should abort
-				if aborted.Load() == 1 {
-					break
-				}
-
-				// Wait for ticker before dispatching next test (skip first one)
-				if ticker != nil && i > 0 {
-					<-ticker.C
-				}
-
-				wg.Add(1)
-				go func(idx int, pxy proxyToTest) {
-					defer wg.Done()
-
-					// Check if aborted
-					if aborted.Load() == 1 {
-						return
-					}
-
-					// Get a client from pool
-					client := <-clientPool
-					defer func() { clientPool <- client }()
-
-					result := ProxyTestResult{
-						PublicKey: pxy.pk.String(),
-						Country:   pxy.country,
-						Version:   pxy.version,
-						Direct:    pxy.direct,
-						ViaVisor:  pxy.viaVisor,
-					}
-
-					if testConnectOnly {
-						// Connect-only mode: just add transport
-						start := time.Now()
-						rpcMu.Lock()
-						currentClient := getRPCClient()
-						_, err := currentClient.AddTransport(pxy.pk, "stcpr", time.Duration(testTimeout)*time.Second, "", false, false)
-						if err != nil {
-							_, err = currentClient.AddTransport(pxy.pk, "sudph", time.Duration(testTimeout)*time.Second, "", false, false)
-						}
-						rpcMu.Unlock()
-						if err != nil {
-							result.Success = false
-							result.Connected = false
-							result.Error = err.Error()
-						} else {
-							result.Success = true
-							result.Connected = true
-							result.Latency = float64(time.Since(start).Milliseconds())
-						}
-					} else {
-						// Test proxy via HTTP using pooled client
-						testResult := testProxyWithPooledClient(getRPCClient(), client.name, client.port, pxy.pk, testURL, testTimeout, &rpcMu)
-
-						// Handle RPC connection loss with retry
-						if testResult.err == errRPCConnectionLost {
-							// Reconnect (this has its own mutex)
-							if reconnectRPC() {
-								// Retry the test with new connection (testProxyWithPooledClient handles its own rpcMu locking)
-								testResult = testProxyWithPooledClient(getRPCClient(), client.name, client.port, pxy.pk, testURL, testTimeout, &rpcMu)
-							}
-						}
-
-						if testResult.err != nil {
-							result.Success = false
-							result.Error = testResult.err.Error()
-							// Abort if still connection error after retry
-							if testResult.err == errRPCConnectionLost {
-								aborted.Store(1)
-							}
-						} else {
-							result.Success = true
-							result.Latency = testResult.latencyMs
-							result.Bandwidth = testResult.bandwidthKbps
-							result.ProxyIP = testResult.proxyIP
-							result.ProxyCountry = testResult.proxyCountry
-							result.ProxyCity = testResult.proxyCity
-							result.Response = testResult.response
-						}
-					}
-
-					results[idx] = result
-
-					// Update progress
-					current := completed.Add(1)
-
-					// Show progress
-					showProgress := testVerbose || testBatchSize <= 5 || current%10 == 0 || current == int32(total)
-					if showProgress {
-						verStr := ""
-						if pxy.version != "" {
-							verStr = " [" + pxy.version + "]"
-						}
-						if result.Success {
-							locStr := ""
-							if result.ProxyCountry != "" {
-								locStr = result.ProxyCountry
-								if result.ProxyCity != "" {
-									locStr = result.ProxyCity + "," + result.ProxyCountry
-								}
-								locStr = " " + locStr
-							}
-							ipStr := ""
-							if result.ProxyIP != "" {
-								ipStr = fmt.Sprintf(" %s", result.ProxyIP)
-							}
-							bwStr := ""
-							if result.Bandwidth > 0 {
-								bwStr = fmt.Sprintf(" %.1fkbps", result.Bandwidth)
-							}
-							cmdutil.Printf("[%d/%d] OK %s%s - %.0fms%s%s%s\n", current, total, pxy.pk.String(), verStr, result.Latency, locStr, ipStr, bwStr)
-						} else {
-							cmdutil.Printf("[%d/%d] FAIL %s%s - %s\n", current, total, pxy.pk.String(), verStr, result.Error)
-						}
-					}
-				}(i, p)
-			}
-
-			wg.Wait()
-
-			if aborted.Load() == 1 {
-				cmdutil.Printf("\nTest aborted: RPC connection to visor was lost\n")
-				cmdutil.Printf("Showing partial results (%d completed)...\n", completed.Load())
-			}
-		}
-
-		// Output results
-		if jsonOutput {
-			internal.PrintOutput(cmd.Flags(), results, "")
-			return
-		}
-
-		// Print summary table
-		var b bytes.Buffer
-		w := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
-		if testConnectOnly {
-			fmt.Fprintf(w, "PUBLIC KEY\tCOUNTRY\tVERSION\tSTATUS\tTIME\n") //nolint:errcheck,gosec
-		} else if viaVisor != "" {
-			fmt.Fprintf(w, "PUBLIC KEY\tVIA\tSTATUS\tLATENCY\tBW\tLOCATION\tPROXY IP\n") //nolint:errcheck,gosec
-		} else {
-			fmt.Fprintf(w, "PUBLIC KEY\tCOUNTRY\tSTATUS\tLATENCY\tBW\tLOCATION\tPROXY IP\n") //nolint:errcheck,gosec
-		}
-		successCount := 0
-		for _, r := range results {
-			latency := "-"
-			bandwidth := "-"
-			proxyIP := "-"
-			proxyLoc := "-"
-			statusStr := "fail"
-			if r.Success {
-				statusStr = "ok"
-				latency = fmt.Sprintf("%.0fms", r.Latency)
-				if r.Bandwidth > 0 {
-					bandwidth = fmt.Sprintf("%.0fkbps", r.Bandwidth)
-				}
-				if r.ProxyIP != "" {
-					proxyIP = r.ProxyIP
-				}
-				if r.ProxyCountry != "" {
-					proxyLoc = r.ProxyCountry
-					if r.ProxyCity != "" {
-						proxyLoc = r.ProxyCity + "," + r.ProxyCountry
-					}
-				}
-				successCount++
-			}
-			if testConnectOnly {
-				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", r.PublicKey, r.Country, r.Version, statusStr, latency) //nolint:errcheck,gosec
-			} else if viaVisor != "" {
-				via := "-"
-				if r.ViaVisor != "" {
-					via = r.ViaVisor
-				}
-				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", r.PublicKey, via, statusStr, latency, bandwidth, proxyLoc, proxyIP) //nolint:errcheck,gosec
-			} else {
-				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", r.PublicKey, r.Country, statusStr, latency, bandwidth, proxyLoc, proxyIP) //nolint:errcheck,gosec
-			}
-		}
-		w.Flush() //nolint:errcheck,gosec
-
-		cmdutil.Print(b.String())
-		if testConnectOnly {
-			cmdutil.Printf("\nSummary: %d/%d proxies connected\n", successCount, len(results))
-		} else {
-			cmdutil.Printf("\nSummary: %d/%d proxies working\n", successCount, len(results))
-		}
+	Run: func(cmd *cobra.Command, _ []string) {
+		proxyTestRun(cmd)
 	},
 }
 
@@ -2203,155 +1335,6 @@ func extractGeoInfo(response string) (ip, country, city string) {
 	}
 
 	return ip, country, city
-}
-
-// errRPCConnectionLost is a sentinel error indicating the RPC connection died
-var errRPCConnectionLost = fmt.Errorf("RPC connection lost")
-
-// testProxyWithPooledClient tests a proxy using a pre-created pooled client (avoids creating new apps)
-// rpcMu serializes all RPC calls to prevent overwhelming the visor
-// Returns errRPCConnectionLost if the RPC connection died (caller should reconnect)
-func testProxyWithPooledClient(rpcClient proxyTestClient, clientName string, port int, serverPK cipher.PubKey, testURL string, timeoutSec int, rpcMu *sync.Mutex) proxyTestMetrics {
-	result := proxyTestMetrics{}
-	proxyAddr := fmt.Sprintf("127.0.0.1:%d", port)
-
-	// Stop client if running (with RPC mutex)
-	rpcMu.Lock()
-	stopErr := rpcClient.StopApp(clientName)
-	rpcMu.Unlock()
-	if isRPCConnectionError(stopErr) {
-		result.err = errRPCConnectionLost
-		return result
-	}
-	time.Sleep(100 * time.Millisecond)
-
-	// Configure for the new target
-	arguments := map[string]any{
-		"app":    "skysocks-client",
-		"--srv":  serverPK.String(),
-		"--addr": fmt.Sprintf(":%d", port),
-	}
-
-	rpcMu.Lock()
-	err := rpcClient.DoCustomSetting(clientName, arguments)
-	rpcMu.Unlock()
-	if isRPCConnectionError(err) {
-		result.err = errRPCConnectionLost
-		return result
-	}
-	if err != nil {
-		result.err = fmt.Errorf("configure failed: %w", err)
-		return result
-	}
-
-	rpcMu.Lock()
-	err = rpcClient.StartApp(clientName)
-	rpcMu.Unlock()
-	if isRPCConnectionError(err) {
-		result.err = errRPCConnectionLost
-		return result
-	}
-	if err != nil {
-		result.err = fmt.Errorf("start failed: %w", err)
-		return result
-	}
-
-	// Wait for it to be ready (30s for route setup)
-	startupTimeout := 30
-	ready := false
-	var lastDetailedStatus string
-	for i := 0; i < startupTimeout*2; i++ {
-		rpcMu.Lock()
-		states, err := rpcClient.Apps()
-		rpcMu.Unlock()
-		if isRPCConnectionError(err) {
-			result.err = errRPCConnectionLost
-			return result
-		}
-		if err == nil {
-			for _, state := range states {
-				if state.Name == clientName {
-					lastDetailedStatus = state.DetailedStatus
-					if state.Status == appserver.AppStatusRunning {
-						ready = true
-						break
-					}
-					if state.Status == appserver.AppStatusErrored {
-						result.err = fmt.Errorf("%s", state.DetailedStatus)
-						if result.err.Error() == "" {
-							result.err = fmt.Errorf("app errored")
-						}
-						return result
-					}
-					if state.Status == appserver.AppStatusStopped && i > 4 {
-						result.err = fmt.Errorf("%s", state.DetailedStatus)
-						if result.err.Error() == "" {
-							result.err = fmt.Errorf("app stopped")
-						}
-						return result
-					}
-				}
-			}
-		}
-		if ready {
-			break
-		}
-		time.Sleep(500 * time.Millisecond)
-	}
-
-	if !ready {
-		if lastDetailedStatus != "" {
-			result.err = fmt.Errorf("%s", lastDetailedStatus)
-		} else {
-			result.err = fmt.Errorf("startup timeout")
-		}
-		return result
-	}
-
-	// Small delay for connection
-	time.Sleep(200 * time.Millisecond)
-
-	// HTTP request (with separate timeout) - no mutex needed, this is network I/O
-	start := time.Now()
-	dialer, err := proxy.SOCKS5("tcp", proxyAddr, nil, internal.LoopbackDialer)
-	if err != nil {
-		result.err = fmt.Errorf("SOCKS5: %w", err)
-		return result
-	}
-
-	transport := &http.Transport{
-		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			return dialer.Dial(network, addr)
-		},
-	}
-	client := &http.Client{Transport: transport, Timeout: time.Duration(timeoutSec) * time.Second}
-
-	resp, err := client.Get(testURL)
-	if err != nil {
-		result.err = fmt.Errorf("request failed: %w", err)
-		return result
-	}
-	defer resp.Body.Close() //nolint:errcheck,gosec
-
-	result.latencyMs = float64(time.Since(start).Milliseconds())
-
-	// Read response
-	bodyStart := time.Now()
-	body := readAllWithLimit(resp.Body, 64*1024)
-	bodyDuration := time.Since(bodyStart)
-
-	if bodyDuration.Milliseconds() > 0 {
-		result.bandwidthKbps = (float64(len(body)) * 8 / 1000) / bodyDuration.Seconds()
-	}
-
-	result.response = strings.TrimSpace(string(body))
-	result.proxyIP, result.proxyCountry, result.proxyCity = extractGeoInfo(result.response)
-
-	if resp.StatusCode != http.StatusOK {
-		result.err = fmt.Errorf("HTTP %d", resp.StatusCode)
-	}
-
-	return result
 }
 
 // renderProxyDirect formats the DIRECT (0-hop) streams a proxy holds when it

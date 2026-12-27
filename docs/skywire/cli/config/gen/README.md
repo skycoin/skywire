@@ -37,7 +37,7 @@ skywire cli config gen
   -D, --dmsgconf string                      dmsghttp config path
       --nofetch                              do not fetch the services from the service conf url
   -S, --svcconf string                       fallback service configuration file
-      --nodefaults                           do not use hardcoded defaults for services
+      --nodefaults                           has no effect (DEPRECATED: it has no effect)
       --minsess int                          number of dmsg servers to connect to (0 = unlimited) (default 2)
   -y, --autoconn                             disable autoconnect to public visors
   -z, --public                               publicize visor in service discovery
@@ -155,7 +155,7 @@ skywire cli config gen
   -s, --sk cipher.SecKey                     a random key is generated if unspecified
                                               (default 0000000000000000000000000000000000000000000000000000000000000000)
       --version string                       custom version testing override
-      --hvaddr string                        hypervisor HTTP address
+      --hvaddr string                        hypervisor HTTP address (empty = 127.0.0.1:8000)
       --stun string                          comma-separated list of STUN servers
       --dmsg-servers string                  use only these dmsg servers, comma-separated <pk>@<ip:port>; the visor connects to no other
       --timeout string                       graceful shutdown timeout (e.g. 10s)

@@ -14,10 +14,10 @@ import (
 func TestTransportCountsCoverEveryKnownType(t *testing.T) {
 	var c transportCounts
 	for _, typ := range tptypes.Known() {
-		require.True(t, c.add(typ), typ)
+		require.True(t, c.add(typ, 1), typ)
 	}
-	require.True(t, c.add("quic"), "legacy name")
-	require.False(t, c.add("carrier-pigeon"))
+	require.True(t, c.add("quic", 1), "legacy name")
+	require.False(t, c.add("carrier-pigeon", 1))
 
 	require.Equal(t, len(tptypes.Known())+2, c.Total)
 	require.Equal(t, 2, c.SQUICR)

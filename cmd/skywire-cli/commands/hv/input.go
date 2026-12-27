@@ -280,7 +280,11 @@ func inputRun(cmd *cobra.Command, args []string) error {
 		if err := move(p, 0); err != nil {
 			return err
 		}
-		res = clihv.Input{Action: "move", X: p.x, Y: p.y}
+		settle()
+		if err := checkReal(); err != nil {
+			return err
+		}
+		res.Action, res.X, res.Y = "move", p.x, p.y
 
 	case cmd.Flags().Changed("click"):
 		p, err := parsePoint(inputClick)

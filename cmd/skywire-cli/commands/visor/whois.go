@@ -13,41 +13,43 @@
 // see everything the discovery layer knows about it.
 //
 // Best-effort: each lookup runs independently and timeouts are
-// per-service. A service being down marks its block as "unreachable"
+// per-request. A service being down shows its error in its block
 // in the report and doesn't fail the whole command.
 package clivisor
 
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"slices"
 	"strings"
 	"text/tabwriter"
-	"time"
 
 	"github.com/skycoin/skywire/pkg/cmdutil"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
 	internal "github.com/skycoin/skywire/cmd/skywire-cli/cliutil"
 	clirpc "github.com/skycoin/skywire/cmd/skywire-cli/commands/rpc"
 	"github.com/skycoin/skywire/deployment"
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/cliout"
+	"github.com/skycoin/skywire/pkg/servicedisc"
 	"github.com/skycoin/skywire/pkg/transport"
 )
 
 var (
-	whoisTimeout time.Duration
-	whoisTpdURL  string
-	whoisSdURL   string
+	whoisTpdURL string
+	whoisSdURL  string
 )
 
 func init() {
 	whoisCmd.Flags().SortFlags = false
-	whoisCmd.Flags().DurationVarP(&whoisTimeout, "timeout", "t", 5*time.Second,
-		"per-service request timeout")
+	whoisCmd.Flags().DurationVarP(&clirpc.RequestTimeout, "timeout", "t", 0,
+		"limit for each request, 0 for the limits of each way to fetch it (30s by RPC, 45s over dmsg)")
 	whoisCmd.Flags().StringVar(&whoisTpdURL, "tpd", deployment.Prod.TransportDiscovery,
-		"transport-discovery URL")
+		"transport-discovery URL (the visor asks its own when this is not given)")
 	whoisCmd.Flags().StringVar(&whoisSdURL, "sd", deployment.Prod.ServiceDiscovery,
 		"service-discovery URL")
 	RootCmd.AddCommand(whoisCmd)
@@ -84,9 +86,8 @@ Examples:
   skywire cli visor whois <pk>             # human-readable table
   skywire cli visor whois <pk> --json      # full raw responses, scriptable
 
-Best-effort: each service is queried in parallel with --timeout per
-request. A service being down marks its block as 'unreachable'
-rather than failing the whole command.`,
+Best-effort: --timeout limits each request, and a service being down
+shows its error in its block rather than failing the whole command.`,
 	Args:                  cobra.ExactArgs(1),
 	SilenceErrors:         true,
 	SilenceUsage:          true,
@@ -109,35 +110,15 @@ rather than failing the whole command.`,
 		report := whoisReport{PK: pk.String()}
 		rc, _ := clirpc.Client(cmd.Flags()) //nolint:errcheck // best-effort, fall back to HTTP-only
 
-		// Transports: prefer the visor RPC (already authenticated +
-		// rate-limited against the same TPD the operator's visor
-		// trusts). Fall back to nothing if no visor — the operator
-		// would have seen an RPC error already.
-		if rc != nil {
+		// Prefer the visor, which asks the discovery that it trusts.
+		if rc != nil && !cmd.Flags().Changed("tpd") {
 			report.Transports = transportsFromVisor(rc, pk)
 		} else {
-			report.Transports = whoisBlock{
-				URL:   "(visor RPC unavailable)",
-				Error: "visor RPC client not initialized; transport lookup needs a local visor",
-			}
+			report.Transports = transportsFromDiscovery(cmd.Flags(), pk)
 		}
+		report.Services = servicesAdvertised(cmd.Flags(), pk)
 
-		// Services: SD doesn't have a "give me everything this PK
-		// advertises" endpoint — its public API is keyed by service
-		// type (?type=skysocks, ?type=vpn, etc.) and filters within
-		// a type. To check if THIS pk advertises any service we'd
-		// have to iterate every known type and grep client-side,
-		// which (a) is fragile to new types being added and (b)
-		// scans many entries when the operator probably just wants
-		// "is this visor in any service list at all" — better
-		// answered by the operator running `cli sd` themselves with
-		// the type they care about. We surface that as a note here.
-		report.Services = whoisBlock{
-			URL:     "(no per-PK SD lookup; SD is keyed by service type)",
-			Summary: "use `skywire cli sd --type <skysocks|vpn|visor>` to list a service type",
-		}
-
-		if cliout.JSONMode(cmd) {
+		if cliout.MachineMode(cmd) {
 			internal.Catch(cmd.Flags(), cliout.Print(cmd, report))
 			return
 		}
@@ -161,13 +142,83 @@ func transportsFromVisor(rc interface {
 }, pk cipher.PubKey) whoisBlock {
 	block := whoisBlock{URL: "visor-RPC: DiscoverTransportsByPK"}
 	entries, err := rc.DiscoverTransportsByPK(pk)
+	if err != nil && !httpNotFound(err) {
+		block.Error = err.Error()
+		return block
+	}
+	block.addTransports(entries)
+	return block
+}
+
+// transportsFromDiscovery asks the discovery at --tpd.
+func transportsFromDiscovery(cmdFlags *pflag.FlagSet, pk cipher.PubKey) whoisBlock {
+	block := whoisBlock{URL: strings.TrimSuffix(whoisTpdURL, "/") + "/transports/edge:" + pk.Hex()}
+	body, err := clirpc.FetchServiceURL(cmdFlags, block.URL)
+	var entries []*transport.Entry
+	if err == nil {
+		err = json.Unmarshal(body, &entries)
+	}
+	if err != nil && httpNotFound(err) {
+		err = nil
+	}
 	if err != nil {
 		block.Error = err.Error()
 		return block
 	}
+	block.Status = http.StatusOK
+	block.addTransports(entries)
+	return block
+}
+
+// httpNotFound matches the wordings of a 404, which the discovery answers for a key without
+// transports. A bare number is no test, as the error can hold a key.
+func httpNotFound(err error) bool {
+	return slices.ContainsFunc([]string{"HTTP 404:", "status 404", "404 Not Found"}, func(s string) bool {
+		return strings.Contains(err.Error(), s)
+	})
+}
+
+// servicesAdvertised looks for pk in the list of each service type, as the
+// service discovery has no lookup by key.
+func servicesAdvertised(cmdFlags *pflag.FlagSet, pk cipher.PubKey) whoisBlock {
+	block := whoisBlock{URL: strings.TrimSuffix(whoisSdURL, "/") + "/api/services"}
+	var found []servicedisc.Service
+	var summary, failures []string
+	for _, kind := range []string{servicedisc.ServiceTypeVisor, servicedisc.ServiceTypeProxy, servicedisc.ServiceTypeVPN} {
+		body, err := clirpc.FetchServiceURL(cmdFlags, block.URL+"?type="+kind)
+		var services []servicedisc.Service
+		if err == nil {
+			err = json.Unmarshal(body, &services)
+		}
+		if err != nil {
+			failures = append(failures, fmt.Sprintf("%s: %v", kind, err))
+			continue
+		}
+		for _, s := range services {
+			if s.Addr.PubKey() == pk {
+				found = append(found, s)
+				summary = append(summary, fmt.Sprintf("%s (port %d)", kind, s.Addr.Port()))
+			}
+		}
+	}
+	block.Error = strings.Join(failures, "; ")
+	if len(failures) == 0 {
+		block.Status = http.StatusOK
+		block.Summary = "no services"
+	}
+	if len(found) > 0 {
+		block.Summary = strings.Join(summary, ", ")
+		if raw, err := json.Marshal(found); err == nil {
+			block.Raw = raw
+		}
+	}
+	return block
+}
+
+func (block *whoisBlock) addTransports(entries []*transport.Entry) {
 	if len(entries) == 0 {
 		block.Summary = "no transports"
-		return block
+		return
 	}
 	if raw, mErr := json.Marshal(entries); mErr == nil {
 		block.Raw = raw
@@ -180,8 +231,8 @@ func transportsFromVisor(rc interface {
 	for t, n := range byType {
 		parts = append(parts, fmt.Sprintf("%s=%d", t, n))
 	}
+	slices.Sort(parts)
 	block.Summary = fmt.Sprintf("%d total (%s)", len(entries), strings.Join(parts, " "))
-	return block
 }
 
 // httpCell renders the status as "200", "404", "rpc" (for visor-

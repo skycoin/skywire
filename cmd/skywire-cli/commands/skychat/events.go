@@ -108,6 +108,11 @@ RPC as /events?wait= batches.`,
 // streamEventsOnce pumps one /events stream from since=*lastSeq into out and advances
 // *lastSeq, skipping ids already emitted. It returns nil on a clean server close.
 func streamEventsOnce(ctx context.Context, out io.Writer, jsonMode bool, channel string, lastSeq *uint64, seen *idDedupe) error {
+	// The stream does not tell that skychat restarted and counts from 1 again.
+	// A batch without waiting does, and it brings what the stream would miss.
+	if *lastSeq > 0 {
+		_ = eventsBatch(ctx, out, jsonMode, channel, lastSeq, seen, 0) //nolint:errcheck // an older skychat has no batches
+	}
 	url := fmt.Sprintf("http://%s/events?since=%d", httpAddr, *lastSeq)
 	if channel != "" {
 		url += "&channel=" + channel
@@ -143,7 +148,11 @@ const eventsWaitTime = 20 * time.Second
 // waitEventsOnce asks /events?wait= for one batch after *lastSeq. Unlike the
 // stream it fits in one request, so it works through the visor RPC.
 func waitEventsOnce(ctx context.Context, out io.Writer, jsonMode bool, channel string, lastSeq *uint64, seen *idDedupe) error {
-	url := fmt.Sprintf("http://%s/events?since=%d&wait=%s", httpAddr, *lastSeq, eventsWaitTime)
+	return eventsBatch(ctx, out, jsonMode, channel, lastSeq, seen, eventsWaitTime)
+}
+
+func eventsBatch(ctx context.Context, out io.Writer, jsonMode bool, channel string, lastSeq *uint64, seen *idDedupe, wait time.Duration) error {
+	url := fmt.Sprintf("http://%s/events?since=%d&wait=%s", httpAddr, *lastSeq, wait)
 	if channel != "" {
 		url += "&channel=" + channel
 	}
@@ -213,7 +222,7 @@ func formatEvent(ev cliChatEvent) string {
 	if ev.GroupID != "" {
 		scope = ev.Channel + ":" + ev.GroupID
 	}
-	return fmt.Sprintf("[%s] #%d %-6s %-3s %s  %s", ts, ev.Seq, scope, ev.Dir, who, ev.Text)
+	return fmt.Sprintf("[%s] #%d %-6s %-3s %s  %s", ts, ev.Seq, scope, ev.Dir, who, internal.TerminalText(ev.Text))
 }
 
 // idDedupe is a bounded set of seen ids that evicts the oldest half past cap.

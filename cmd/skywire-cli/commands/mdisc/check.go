@@ -123,9 +123,12 @@ scheduled CI job.`,
 func fetchAllServersAny(cmd *cobra.Command, base string) ([]*disc.Entry, error) {
 	if strings.HasPrefix(base, "dmsg://") {
 		full := strings.TrimRight(base, "/") + "/dmsg-discovery/all_servers"
-		body := clirpc.FetchCachedServiceURL(cmd.Flags(), cacheFile(cacheDirDMSGD, full), full, cacheFilesAge)
+		body, err := clirpc.FetchCachedService(cmd.Flags(), cacheFile(cacheDirDMSGD, full), full, cacheFilesAge)
+		if err != nil {
+			return nil, fmt.Errorf("%w (no reachable visor? pass --url https://<clearnet discovery>)", err)
+		}
 		if strings.TrimSpace(body) == "" {
-			return nil, fmt.Errorf("empty response over dmsg (no reachable visor? pass --url https://<clearnet discovery>)")
+			return nil, fmt.Errorf("empty response over dmsg")
 		}
 		var entries []*disc.Entry
 		if err := json.Unmarshal([]byte(body), &entries); err != nil {

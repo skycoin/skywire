@@ -120,10 +120,10 @@ func captureStdout(t *testing.T, fn func()) string {
 }
 
 func TestDisplayStatsText_Error(t *testing.T) {
-	out := captureStdout(t, func() {
-		displayStatsText(&rpcgrpc.SystemStats{Error: "collection failed"})
-	})
-	require.Contains(t, out, "Error: collection failed")
+	var err error
+	out := captureStdout(t, func() { err = displayStatsText(&rpcgrpc.SystemStats{Error: "collection failed"}) })
+	require.ErrorContains(t, err, "collection failed")
+	require.Empty(t, out)
 }
 
 func TestDisplayStatsText_Full(t *testing.T) {
@@ -158,7 +158,7 @@ func TestDisplayStatsText_Full(t *testing.T) {
 		},
 	}
 
-	out := captureStdout(t, func() { displayStatsText(stats) })
+	out := captureStdout(t, func() { require.NoError(t, displayStatsText(stats)) })
 
 	require.Contains(t, out, "Host: node1 (linux 12)")
 	require.Contains(t, out, "Uptime: 1d 1h 30m | CPUs: 4")

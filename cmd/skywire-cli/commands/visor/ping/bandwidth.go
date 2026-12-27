@@ -52,6 +52,8 @@ Use --dmsg-only to only test over dmsg.`,
 	Args: cobra.MinimumNArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
 		pk := internal.ParsePK(cmd.Flags(), "pk", args[0])
+		progress := progressPrintf(cmd)
+		failed := false
 
 		// Use gRPC streaming for real-time output
 		grpcClient, err := rpcgrpc.NewPingClient(clirpc.AddrOfRun())
@@ -68,14 +70,15 @@ Use --dmsg-only to only test over dmsg.`,
 		signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
 		go func() {
 			<-sigCh
-			cmdutil.Println("\nCanceled.")
+			progress("\nCanceled.\n")
 			cancel()
 		}()
 
 		// Progress callback
 		progressCallback := func(bytesSent, bytesReceived uint64, elapsed time.Duration, uploadSpeed, downloadSpeed float64, final bool, testErr error) {
 			if testErr != nil {
-				cmdutil.Printf("Error: %v\n", testErr)
+				failed = true
+				progress("Error: %v\n", testErr)
 				return
 			}
 			if final {
@@ -100,27 +103,32 @@ Use --dmsg-only to only test over dmsg.`,
 
 		// Test over dmsg if requested
 		if bwUseDmsg || bwDmsgOnly {
-			cmdutil.Printf("Starting DMSG bandwidth test to %s (duration: %v, packet size: %dKB)...\n", pk, bwDuration, bwPcktSize)
+			progress("Starting DMSG bandwidth test to %s (duration: %v, packet size: %dKB)...\n", pk, bwDuration, bwPcktSize)
 			err = grpcClient.StreamDmsgBandwidthTest(ctx, pk.String(), bwDuration, int32(bwPcktSize), progressCallback)
 			if err != nil {
 				if ctx.Err() != nil {
 					return
 				}
-				cmdutil.Printf("\nDMSG Bandwidth Test Error: %v\n", err)
+				failed = true
+				progress("\nDMSG Bandwidth Test Error: %v\n", err)
 			}
-			cmdutil.Println()
+			progress("\n")
 		}
 
 		// Test over skywire route (unless dmsg-only)
 		if !bwDmsgOnly {
-			cmdutil.Printf("Starting bandwidth test to %s (duration: %v, packet size: %dKB)...\n", pk, bwDuration, bwPcktSize)
+			progress("Starting bandwidth test to %s (duration: %v, packet size: %dKB)...\n", pk, bwDuration, bwPcktSize)
 			err = grpcClient.StreamBandwidthTest(ctx, pk.String(), bwDuration, int32(bwPcktSize), bwLocalRoute, progressCallback)
 			if err != nil {
 				if ctx.Err() != nil {
 					return
 				}
-				cmdutil.Printf("\nBandwidth Test Error: %v\n", err)
+				failed = true
+				progress("\nBandwidth Test Error: %v\n", err)
 			}
+		}
+		if failed && ctx.Err() == nil {
+			cmdutil.Exit(1)
 		}
 	},
 }

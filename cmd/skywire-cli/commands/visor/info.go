@@ -137,19 +137,16 @@ var summaryCmd = &cobra.Command{
 	Short: "Summary of visor info",
 	Long:  "Summary of visor info",
 	Run: func(cmd *cobra.Command, _ []string) {
-		rpcClient, err := clirpc.Client(cmd.Flags())
-		if err != nil {
-			cmdutil.Exit(1)
-		}
-
 		// --live: hand off to the livetui watcher and stay in a
 		// TUI loop until the user quits. Refresh callback
 		// re-fetches the summary on each tick, so "Time Online"
 		// increments and the 24h rolling-uptime graphs update.
 		if summaryLive {
-			err := livetui.Run(func(ctx context.Context) (string, error) {
-				return buildSummaryMessage(rpcClient)
-			}, livetui.Options{
+			refresh, err := clirpc.LiveRender(cmd.Flags(), buildSummaryMessage)
+			if err != nil {
+				cmdutil.Exit(1)
+			}
+			err = livetui.Run(refresh, livetui.Options{
 				Title:    "skywire cli visor info",
 				Interval: time.Second,
 			})
@@ -159,6 +156,10 @@ var summaryCmd = &cobra.Command{
 			return
 		}
 
+		rpcClient, err := clirpc.Client(cmd.Flags())
+		if err != nil {
+			cmdutil.Exit(1)
+		}
 		msg, summary, arSelf, err := buildSummaryMessageWithData(rpcClient)
 		if err != nil {
 			internal.PrintFatalRPCError(cmd.Flags(), err)
@@ -303,15 +304,12 @@ var dmsgServersCmd = &cobra.Command{
 	Short: "List connected DMSG servers with latencies",
 	Long:  "List of connected DMSG servers sorted by latency (lowest first)",
 	Run: func(cmd *cobra.Command, _ []string) {
-		rpcClient, err := clirpc.Client(cmd.Flags())
-		if err != nil {
-			cmdutil.Exit(1)
-		}
-
 		if dmsgServersLive {
-			err := livetui.Run(func(ctx context.Context) (string, error) {
-				return renderDMSGServersLive(rpcClient)
-			}, livetui.Options{
+			refresh, err := clirpc.LiveRender(cmd.Flags(), renderDMSGServersLive)
+			if err != nil {
+				cmdutil.Exit(1)
+			}
+			err = livetui.Run(refresh, livetui.Options{
 				Title:    "skywire cli visor dmsg-servers",
 				Interval: time.Second,
 			})
@@ -321,13 +319,17 @@ var dmsgServersCmd = &cobra.Command{
 			return
 		}
 
+		rpcClient, err := clirpc.Client(cmd.Flags())
+		if err != nil {
+			cmdutil.Exit(1)
+		}
 		servers, err := rpcClient.DMSGServers()
 		if err != nil {
 			internal.PrintFatalRPCError(cmd.Flags(), err)
 		}
 
 		if len(servers) == 0 {
-			cmdutil.Println("No DMSG servers connected")
+			internal.PrintOutput(cmd.Flags(), []visorapi.DMSGServerInfo{}, "No DMSG servers connected\n")
 			return
 		}
 
@@ -404,10 +406,6 @@ Filters --min-level and --module apply in both modes. --json keeps
 the raw per-entry JSON; otherwise entries are pretty-printed as
 '  <time>  <LEVEL>  [<module>]  <msg>'.`,
 	Run: func(cmd *cobra.Command, _ []string) {
-		rpcClient, err := clirpc.Client(cmd.Flags())
-		if err != nil {
-			cmdutil.Exit(1)
-		}
 		filter, ferr := newLogFilter(logMinLevel, logModuleRegex)
 		if ferr != nil {
 			internal.PrintFatalError(cmd.Flags(), ferr)
@@ -415,6 +413,10 @@ the raw per-entry JSON; otherwise entries are pretty-printed as
 		jsonOut, _ := cmd.Flags().GetBool("json") //nolint:errcheck
 
 		if !logFollow {
+			rpcClient, err := clirpc.Client(cmd.Flags())
+			if err != nil {
+				cmdutil.Exit(1)
+			}
 			logs, err := rpcClient.RuntimeLogs()
 			if err != nil {
 				internal.PrintFatalRPCError(cmd.Flags(), err)
@@ -424,6 +426,20 @@ the raw per-entry JSON; otherwise entries are pretty-printed as
 		}
 
 		// Follow: poll RuntimeLogsSince on a ticker. Bootstrap from
+		if logPollInterval <= 0 {
+			internal.PrintFatalError(cmd.Flags(), fmt.Errorf("--interval must be above 0, not %s", logPollInterval))
+		}
+		session, err := clirpc.ReconnectorOpen(cmd.Flags())
+		if err != nil {
+			cmdutil.Exit(1)
+		}
+		logsSince := func(cursor int64) (delta visorapi.RuntimeLogsDelta, err error) {
+			err = session.Call(func(visor visorapi.API) error {
+				delta, err = visor.RuntimeLogsSince(cursor)
+				return err
+			})
+			return delta, err
+		}
 		// the current tail (since=0 → full buffer) so the operator
 		// sees recent context, then advance the cursor. Cancel on
 		// SIGINT/SIGTERM for a clean exit.
@@ -431,7 +447,7 @@ the raw per-entry JSON; otherwise entries are pretty-printed as
 		defer cancel()
 		var cursor int64
 		// Initial dump
-		if first, ferr := rpcClient.RuntimeLogsSince(0); ferr == nil {
+		if first, ferr := logsSince(0); ferr == nil {
 			cursor = first.Latest
 			for _, entry := range first.Entries {
 				printLogEntry(entry, filter, jsonOut)
@@ -445,21 +461,9 @@ the raw per-entry JSON; otherwise entries are pretty-printed as
 				return
 			case <-ticker.C:
 			}
-			delta, err := rpcClient.RuntimeLogsSince(cursor)
+			delta, err := logsSince(cursor)
 			if err != nil {
-				// net/rpc does NOT auto-reconnect: once the underlying
-				// conn drops (e.g. an idle RPC-socket timeout) every later
-				// call fails forever and the stream silently stalls. Re-dial
-				// so it resumes on the next tick instead of dying quietly.
-				cmdutil.Eprintf("RuntimeLogsSince err: %v; reconnecting\n", err)
-				if nc, derr := clirpc.Client(cmd.Flags()); derr == nil {
-					if c, ok := rpcClient.(interface{ Close() error }); ok {
-						_ = c.Close() //nolint:errcheck
-					}
-					rpcClient = nc
-				} else {
-					cmdutil.Eprintf("reconnect failed: %v\n", derr)
-				}
+				cmdutil.Eprintf("RuntimeLogsSince err: %v; trying again\n", err)
 				continue
 			}
 			if delta.Latest < cursor {

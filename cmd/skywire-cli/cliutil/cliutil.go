@@ -126,7 +126,7 @@ func PrintOutput(cmdFlags *pflag.FlagSet, outputJSON, output any) {
 		b, err := json.MarshalIndent(cliout.Skeleton(outputJSON), "", "  ")
 		if err != nil {
 			cmdutil.Eprintln(err)
-			return
+			cmdutil.Exit(1)
 		}
 		cmdutil.Print(string(b) + "\n")
 		return
@@ -140,13 +140,13 @@ func PrintOutput(cmdFlags *pflag.FlagSet, outputJSON, output any) {
 		b, err := json.MarshalIndent(outputJSON, "", "  ")
 		if err != nil {
 			cmdutil.Eprintln(err)
-			return
+			cmdutil.Exit(1)
 		}
 		if jqFilter != "" {
 			filtered, err := cliout.ApplyJQ(b, jqFilter)
 			if err != nil {
 				cmdutil.Eprintln(err)
-				return
+				cmdutil.Exit(1)
 			}
 			cmdutil.Print(filtered)
 			return
@@ -221,8 +221,7 @@ func CheckDirectViaScheme(cmdFlags *pflag.FlagSet, value, want string) {
 func PrintPipe(cmdFlags *pflag.FlagSet, p *script.Pipe) {
 	out, err := p.String()
 	if err != nil {
-		PrintError(cmdFlags, err)
-		return
+		PrintFatalError(cmdFlags, err)
 	}
 	lines := []string{}
 	for l := range strings.SplitSeq(strings.TrimRight(out, "\n"), "\n") {

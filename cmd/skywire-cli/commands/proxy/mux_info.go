@@ -18,6 +18,7 @@ import (
 	internal "github.com/skycoin/skywire/cmd/skywire-cli/cliutil"
 	clirpc "github.com/skycoin/skywire/cmd/skywire-cli/commands/rpc"
 	"github.com/skycoin/skywire/pkg/cliout"
+	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
 var (
@@ -57,29 +58,44 @@ Examples:
   skywire cli proxy mux info --json             # machine-readable`,
 	DisableFlagsInUseLine: true,
 	Run: func(cmd *cobra.Command, _ []string) {
-		rpcClient, err := clirpc.Client(cmd.Flags())
+		link, err := clirpc.ReconnectorOpen(cmd.Flags())
 		if err != nil {
 			internal.PrintFatalError(cmd.Flags(), fmt.Errorf("unable to create RPC client: %w", err))
 		}
-		defer rpcClient.Close() //nolint:errcheck,gosec
+		defer link.Close() //nolint:errcheck
+		poll := func() (infos []visorapi.MuxRouteGroupInfo, err error) {
+			err = link.Call(func(c visorapi.API) (err error) {
+				infos, err = c.RouteGroupMuxInfo(muxInfoApp)
+				return err
+			})
+			return infos, err
+		}
+		counters := func() *muxCountersInfo {
+			var snap *visorapi.StateSnapshot
+			err := link.Call(func(c visorapi.API) (err error) {
+				snap, err = c.StateSnapshotProjected([]string{"mux"})
+				return err
+			})
+			if err != nil {
+				return nil
+			}
+			return muxCountersFrom(snap)
+		}
 
 		// Per-leg telemetry harness: NDJSON stream for the routing-policy rig.
 		if muxInfoNDJSON != "" {
-			runMuxTelemetry(cmd, func() (any, error) { return rpcClient.RouteGroupMuxInfo(muxInfoApp) })
+			runMuxTelemetry(cmd, func() (any, error) { return poll() })
 			return
 		}
 
 		// One-shot
 		if muxInfoWatch <= 0 {
-			infos, err := rpcClient.RouteGroupMuxInfo(muxInfoApp)
+			infos, err := poll()
 			if err != nil {
 				internal.PrintFatalError(cmd.Flags(), fmt.Errorf("RouteGroupMuxInfo: %w", err))
 			}
 			newMuxRateTracker().render(cmd, infos)
-			snap, serr := rpcClient.StateSnapshotProjected([]string{"mux"})
-			if serr == nil {
-				printMuxCounters(cmd, muxCountersFrom(snap))
-			}
+			printMuxCounters(cmd, counters())
 			return
 		}
 
@@ -90,18 +106,22 @@ Examples:
 		ticker := time.NewTicker(muxInfoWatch)
 		defer ticker.Stop()
 		tracker := newMuxRateTracker()
+		// The JSON output is one document for each refresh and nothing else.
+		screen := !cliout.MachineMode(cmd)
 		for {
-			cmdutil.Print("\033[H\033[2J") // clear screen
-			infos, err := rpcClient.RouteGroupMuxInfo(muxInfoApp)
+			infos, err := poll()
+			if screen {
+				cmdutil.Print("\033[H\033[2J") // clear screen
+			}
 			if err != nil {
 				cmdutil.Eprintf("RouteGroupMuxInfo: %v\n", err)
 			} else {
 				tracker.render(cmd, infos)
-				if snap, serr := rpcClient.StateSnapshotProjected([]string{"mux"}); serr == nil {
-					printMuxCounters(cmd, muxCountersFrom(snap))
-				}
+				printMuxCounters(cmd, counters())
 			}
-			cmdutil.Printf("\n[refresh %s — ctrl+c to stop]\n", muxInfoWatch)
+			if screen {
+				cmdutil.Printf("\n[refresh %s — ctrl+c to stop]\n", muxInfoWatch)
+			}
 			<-ticker.C
 		}
 	},

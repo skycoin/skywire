@@ -126,11 +126,6 @@ var tpCmd = &cobra.Command{
 	--live/-L is an interactive TUI and requires a TTY.
 `,
 	Run: func(cmd *cobra.Command, _ []string) {
-		rpcClient, err := clirpc.Client(cmd.Flags())
-		if err != nil {
-			internal.PrintFatalError(cmd.Flags(), err)
-		}
-
 		// --live: watch view of the default transport
 		// listing. Slim renderer — no --more service-disc fetches per
 		// tick (too expensive) and bandwidth comes straight from each
@@ -140,9 +135,11 @@ var tpCmd = &cobra.Command{
 			if len(listRemoteVisors) > 0 || len(listSkynetVisors) > 0 || tpTypes || showStats || tpID != "" {
 				internal.PrintFatalError(cmd.Flags(), fmt.Errorf("--live cannot be combined with --remote/--skynet/--tptypes/--stats/--id"))
 			}
-			err := livetui.Run(func(ctx context.Context) (string, error) {
-				return renderTransportListLive(rpcClient)
-			}, livetui.Options{
+			refresh, err := clirpc.LiveRender(cmd.Flags(), renderTransportListLive)
+			if err != nil {
+				internal.PrintFatalError(cmd.Flags(), err)
+			}
+			err = livetui.Run(refresh, livetui.Options{
 				Title:    "skywire cli tp",
 				Interval: time.Second,
 			})
@@ -150,6 +147,11 @@ var tpCmd = &cobra.Command{
 				internal.PrintFatalError(cmd.Flags(), err)
 			}
 			return
+		}
+
+		rpcClient, err := clirpc.Client(cmd.Flags())
+		if err != nil {
+			internal.PrintFatalError(cmd.Flags(), err)
 		}
 
 		if len(listSkynetVisors) > 0 {
@@ -215,6 +217,7 @@ var tpCmd = &cobra.Command{
 					}
 
 					// Try each TPS node (already sorted by health, healthy first)
+					tpErr = errNoSetupNode
 					for _, tpsPK := range tpsNodes {
 						logger.Debugf("Trying TPS node %s for target %s", tpsPK.String(), targetPK.String())
 
@@ -265,6 +268,11 @@ var tpCmd = &cobra.Command{
 			// Print JSON output at the end if requested
 			if jsonOut {
 				internal.PrintOutput(cmd.Flags(), allResults, "")
+			}
+			for _, result := range allResults {
+				if result.Error != "" {
+					cmdutil.Exit(1)
+				}
 			}
 			return
 		}
@@ -411,24 +419,30 @@ var tpCmd = &cobra.Command{
 			for _, tp := range transports {
 				activeIDs[tp.ID.String()] = true
 			}
-
-			// Find inactive transport IDs from logs
-			for _, entry := range logEntries {
-				tpIDStr := entry.TpID.String()
-				if activeIDs[tpIDStr] {
-					continue
-				}
-				bw := bwByTpID[tpIDStr]
-				inactiveTransports = append(inactiveTransports, inactiveTransport{
-					ID:        entry.TpID,
-					RecvBytes: bw.recv,
-					SentBytes: bw.sent,
-				})
-			}
+			inactiveTransports = transportsOnlyInLogs(logEntries, activeIDs, bwByTpID)
 		}
 
 		PrintTransportsWithBandwidth(cmd.Flags(), bwByTpID, inactiveTransports, transports...)
 	},
+}
+
+// transportsOnlyInLogs lists each logged transport that is not listed yet once,
+// with its total. The log has one entry per transport and day.
+func transportsOnlyInLogs(logEntries []visorapi.TransportLogEntry, listed map[string]bool, totals map[string]struct{ recv, sent uint64 }) []inactiveTransport {
+	var inactive []inactiveTransport
+	for _, entry := range logEntries {
+		id := entry.TpID.String()
+		if listed[id] {
+			continue
+		}
+		listed[id] = true
+		inactive = append(inactive, inactiveTransport{
+			ID:        entry.TpID,
+			RecvBytes: totals[id].recv,
+			SentBytes: totals[id].sent,
+		})
+	}
+	return inactive
 }
 
 // typeStat holds the per-transport-type count breakdown for `tp -s`:

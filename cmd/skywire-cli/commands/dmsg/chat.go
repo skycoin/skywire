@@ -41,6 +41,7 @@ import (
 
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/cmdutil"
+	"github.com/skycoin/skywire/pkg/dmsg/dmsg"
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
@@ -220,6 +221,10 @@ func readInbound(ctx context.Context, c net.Conn, log *logging.Logger, out chan<
 			log.WithError(err).Debug("inbound unmarshal")
 			continue
 		}
+		if addr, ok := c.RemoteAddr().(dmsg.Addr); ok {
+			// The connection proves the key. The message can name any.
+			msg.SenderPK = addr.PK.String()
+		}
 		select {
 		case <-ctx.Done():
 			return
@@ -257,12 +262,9 @@ func writeFrame(c net.Conn, payload []byte) error {
 	if len(payload) > chatMaxFrameSize {
 		return fmt.Errorf("chat: payload %d > max %d", len(payload), chatMaxFrameSize)
 	}
-	var hdr [4]byte
-	binary.BigEndian.PutUint32(hdr[:], uint32(len(payload))) //nolint:gosec
-	if _, err := c.Write(hdr[:]); err != nil {
-		return err
-	}
-	_, err := c.Write(payload)
+	// One Write, so that two messages sent at once cannot mix.
+	frame := binary.BigEndian.AppendUint32(make([]byte, 0, 4+len(payload)), uint32(len(payload))) //nolint:gosec
+	_, err := c.Write(append(frame, payload...))
 	return err
 }
 

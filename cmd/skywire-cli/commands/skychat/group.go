@@ -205,12 +205,12 @@ func renderGroupInfo(info visorapi.GroupInfo) string {
 	if !info.LastMessageAt.IsZero() {
 		last = info.LastMessageAt.UTC().Format(time.RFC3339)
 	}
-	fmt.Fprintf(&buf, "id:                %s\n", info.ID)      //nolint:errcheck
-	fmt.Fprintf(&buf, "name:              %s\n", info.Name)    //nolint:errcheck
-	fmt.Fprintf(&buf, "owner:             %s\n", info.OwnerPK) //nolint:errcheck
-	fmt.Fprintf(&buf, "port:              %d\n", info.Port)    //nolint:errcheck
-	fmt.Fprintf(&buf, "kind:              %s\n", info.Kind)    //nolint:errcheck
-	fmt.Fprintf(&buf, "mode:              %s\n", info.Mode)    //nolint:errcheck
+	fmt.Fprintf(&buf, "id:                %s\n", info.ID)                          //nolint:errcheck
+	fmt.Fprintf(&buf, "name:              %s\n", internal.TerminalText(info.Name)) //nolint:errcheck
+	fmt.Fprintf(&buf, "owner:             %s\n", info.OwnerPK)                     //nolint:errcheck
+	fmt.Fprintf(&buf, "port:              %d\n", info.Port)                        //nolint:errcheck
+	fmt.Fprintf(&buf, "kind:              %s\n", info.Kind)                        //nolint:errcheck
+	fmt.Fprintf(&buf, "mode:              %s\n", info.Mode)                        //nolint:errcheck
 	// The key epoch advances on every rotation (encrypted groups only), so comparing it
 	// across members confirms that a re-key converged.
 	if info.Mode == skychatgroup.ModePrivate {
@@ -381,7 +381,7 @@ func humanCatalog(entries []visorapi.GroupCatalogEntry, truncated bool) string {
 		if e.Policy == skychatgroup.JoinApproval {
 			join = "on approval"
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", e.Kind, e.Name, join, e.Address) //nolint
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", e.Kind, internal.TerminalText(e.Name), join, e.Address) //nolint
 	}
 	_ = w.Flush() //nolint:errcheck
 	if truncated {
@@ -905,6 +905,7 @@ it. --json keeps the body as sent and adds "mentions" (pk and name) and
 				}
 				continue
 			}
+			opened := time.Now()
 			// The stream blocks until ctx is canceled. Stream errors return here and we reopen above.
 			err = grpcClient.StreamGroupMessages(ctx, "", since.UnixNano(), nil, func(evt *rpcgrpc.GroupMessageEvent) {
 				if lastErrLogged {
@@ -917,6 +918,10 @@ it. --json keeps the body as sent and adds "mentions" (pk and name) and
 			_ = grpcClient.Close() //nolint:errcheck
 			if ctx.Err() != nil {
 				return
+			}
+			// A stream that stayed open worked, also when nobody wrote.
+			if time.Since(opened) > maxBackoff {
+				backoff, lastErrLogged = minBackoff, false
 			}
 			if err != nil && !lastErrLogged {
 				cmdutil.Eprintf("group listen: %v (reconnecting in %s)\n", err, backoff) //nolint:errcheck

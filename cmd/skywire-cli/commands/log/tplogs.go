@@ -6,6 +6,8 @@ import (
 
 	"github.com/bitfield/script"
 	"github.com/spf13/cobra"
+
+	"github.com/skycoin/skywire/pkg/cmdutil"
 )
 
 func init() {
@@ -33,9 +35,9 @@ is a bundled bash+awk script).`,
 		if err := tmpFile.Close(); err != nil {
 			return
 		}
-		_, _ = script.Exec(`chmod +x ` + tmpFile.Name()).String()                                      //nolint:errcheck
-		_, _ = script.Echo(tplogscript).WriteFile(tmpFile.Name())                                      //nolint:errcheck
-		_, _ = script.Exec(`bash -c 'source ` + tmpFile.Name() + ` ; _tplogs ` + lcDir + `'`).Stdout() //nolint:errcheck
+		_, _ = script.Exec(`chmod +x ` + tmpFile.Name()).String()                                                                                 //nolint:errcheck
+		_, _ = script.Echo(tplogscript).WriteFile(tmpFile.Name())                                                                                 //nolint:errcheck
+		_, _ = script.ExecCommand("bash", "-c", `source "$1"; _tplogs "$2"`, "bash", tmpFile.Name(), lcDir).WithStdout(cmdutil.Stdout()).Stdout() //nolint:errcheck
 
 	},
 }
@@ -54,7 +56,7 @@ _tplogs() {
         BEGIN { prev_tp_id = ""; print_next = 0 }
         {
             if (prev_tp_id != "" && $2 == prev_tp_id) {
-                if ($4 == prev_recv && $3 == prev_sent) {
+                if ($3 == prev_recv && $4 == prev_sent) {
                     printf "\x1b[34m%s\x1b[0m\n", prev_line;
                     printf "\x1b[34m%s\x1b[0m\n", $0;
                     print_next = 0;

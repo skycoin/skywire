@@ -61,9 +61,7 @@ toolchain resolves '@latest' — via the Go module proxy.`,
 		out := &report{Local: local}
 
 		if !localOnly {
-			ctx, cancel := context.WithTimeout(cmd.Context(), timeout)
-			defer cancel()
-			out.resolve(ctx, modulePat, branch)
+			out.resolve(cmd.Context(), modulePat, branch)
 		}
 
 		internal.PrintOutput(cmd.Flags(), out, out.human())
@@ -105,7 +103,7 @@ func (r *report) resolve(ctx context.Context, module, br string) {
 		return
 	}
 	r.Branch = tip
-	r.Status = compareStatus(buildinfo.Commit(), tip.Commit, br)
+	r.Status = r.compareStatus(buildinfo.Commit(), buildinfo.Date(), br)
 }
 
 // resolveVersion resolves module@query the canonical way: prefer the `go`
@@ -132,6 +130,9 @@ func resolveVersion(ctx context.Context, module, query string) (*modVersion, err
 // resolveViaGoList shells out to `go list -m -json module@query`. Runs in module
 // mode from a neutral directory so it works "from outside the source code".
 func resolveViaGoList(ctx context.Context, module, query string) (*modVersion, error) {
+	// Each attempt has its own limit, or a slow one leaves none for the fallback.
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 	// module/query come from the operator's own flags (safe defaults), invoking
 	// the read-only `go list` on their own machine — not an injection surface.
 	cmd := exec.CommandContext(ctx, "go", "list", "-m", "-json", module+"@"+query) //nolint:gosec
@@ -168,6 +169,9 @@ func resolveViaGoList(ctx context.Context, module, query string) (*modVersion, e
 // resolveViaProxy queries the Go module proxy directly (no go toolchain). Used
 // for @latest; proxy.golang.org does not serve arbitrary branch refs.
 func resolveViaProxy(ctx context.Context, module, query string) (*modVersion, error) {
+	// Each attempt has its own limit, or a slow one leaves none for the fallback.
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 	base := goProxyBase()
 	if base == "" {
 		return nil, fmt.Errorf("no usable GOPROXY (set $GOPROXY or use --proxy)")
@@ -248,16 +252,25 @@ func escapeModulePath(p string) string {
 	return b.String()
 }
 
-// compareStatus compares the local build commit to the resolved branch tip.
-func compareStatus(localCommit, tipCommit, br string) string {
+// compareStatus compares the local build with the branch tip and the latest release.
+func (r *report) compareStatus(localCommit, localDate, br string) string {
 	lc := strings.ToLower(strings.TrimSpace(localCommit))
-	tc := strings.ToLower(strings.TrimSpace(tipCommit))
+	tc := strings.ToLower(strings.TrimSpace(r.Branch.Commit))
 	if lc == "" || lc == "unknown" || tc == "" {
 		return "unknown (local build commit not embedded)"
 	}
 	// local commit is often the short 12-char form; tip is the full hash.
 	if strings.HasPrefix(tc, lc) || strings.HasPrefix(lc, tc) {
 		return fmt.Sprintf("up to date with %s", br)
+	}
+	if r.Local != nil && r.Release != nil && r.Local.Version == r.Release.Version {
+		return fmt.Sprintf("the latest release, %s has newer commits", br)
+	}
+	built, builtErr := time.Parse(time.RFC3339, localDate)
+	tip, tipErr := time.Parse(time.RFC3339, r.Branch.Time)
+	if builtErr != nil || tipErr != nil || built.After(tip) {
+		// Built after the tip was made, so this may be the newer one.
+		return fmt.Sprintf("not the tip of %s", br)
 	}
 	return fmt.Sprintf("behind %s — update available", br)
 }

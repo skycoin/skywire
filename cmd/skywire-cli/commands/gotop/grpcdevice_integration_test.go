@@ -12,6 +12,8 @@
 package cligotop
 
 import (
+	"context"
+	"errors"
 	"net"
 	"testing"
 	"time"
@@ -140,4 +142,49 @@ func TestSetupRemoteGRPCDevice_EndToEnd(t *testing.T) {
 
 	ShutdownGRPCDevice()
 	require.NoError(t, globalGRPCDevice.shutdown())
+}
+
+// TestStreamKeep ends the stream after one snapshot and expects another stream.
+func TestStreamKeep(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	g := &grpcDevice{ctx: ctx, cancel: cancel, initialized: make(chan struct{}), failed: make(chan error, 1)}
+	runs := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		g.streamKeep(func(got func(*rpcgrpc.SystemStats)) error {
+			got(&rpcgrpc.SystemStats{})
+			select {
+			case runs <- struct{}{}:
+				return errors.New("visor gone")
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		})
+	}()
+	require.Empty(t, g.staleText())
+	<-runs
+	require.Eventually(t, func() bool { return g.staleText() != "" }, time.Second, 10*time.Millisecond)
+	<-runs // the second stream
+	cancel()
+	<-done
+}
+
+// TestSetupRemoteGRPCDevice_Error returns the real error, and at once.
+func TestSetupRemoteGRPCDevice_Error(t *testing.T) {
+	t.Cleanup(func() { globalGRPCDevice = nil })
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	srv := grpc.NewServer()
+	rpcgrpc.RegisterPingServiceServer(srv, rpcgrpc.UnimplementedPingServiceServer{})
+	go func() { _ = srv.Serve(lis) }() //nolint:errcheck
+	t.Cleanup(srv.Stop)
+	client, err := rpcgrpc.NewPingClient(lis.Addr().String())
+	require.NoError(t, err)
+	defer client.Close() //nolint:errcheck
+
+	start := time.Now()
+	err = SetupRemoteGRPCDevice(client, "remote-pk", time.Second, false, 0)
+	require.ErrorContains(t, err, "not implemented")
+	require.Less(t, time.Since(start), 10*time.Second)
 }

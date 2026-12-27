@@ -28,3 +28,9 @@ func ncRawTerminalOpen() (keys io.Reader, restore func(), err error) {
 	}
 	return file, func() { _ = term.Restore(int(file.Fd()), state) }, nil //nolint:errcheck
 }
+
+// ncStdinTerminal tells whether someone types the input of this command.
+func ncStdinTerminal() bool {
+	file, ok := cmdutil.Stdin().(*os.File)
+	return ok && term.IsTerminal(int(file.Fd()))
+}

@@ -6,7 +6,7 @@ Display combined service discovery and transport statistics.
 
 Combines data from:
 - Service Discovery: dmsg://0204890f9def4f9a5448c2e824c6a4afc85fd1f877322320898fafdf407cc6fef7:80/api/services (proxy / vpn / visor entries)
-- Transport Discovery: dmsg://02b307aee5c8ce1666c63891f8af25ad2f0a47a243914c963942b3ba35b9d095ae:80/all-transports (transport counts by type)
+- Transport Discovery: dmsg://02b307aee5c8ce1666c63891f8af25ad2f0a47a243914c963942b3ba35b9d095ae:80/all-transports/per-key-stats (transport counts by type)
 - Uptime Tracker: online/offline status (color-coded rows)
 
 Shows public keys with their advertised services and transport counts by

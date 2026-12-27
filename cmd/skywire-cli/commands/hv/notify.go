@@ -29,6 +29,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/cookiejar"
@@ -110,9 +111,16 @@ Examples:
 		// becoming a busy loop.
 		backoff := time.Second
 		for ctx.Err() == nil {
-			err := notifyStream(ctx, client, base, cmd)
+			connected, err := notifyStream(ctx, client, base, cmd)
 			if ctx.Err() != nil {
 				break
+			}
+			if connected {
+				backoff = time.Second
+			}
+			if errors.Is(err, errNotifyUnauthorized) && notifyUser != "" {
+				// The session of the first login ended, as at a hypervisor restart.
+				err = notifyLogin(ctx, client, base)
 			}
 			if err != nil {
 				cmd.PrintErrf("stream ended (%v); retrying in %s\n", err, backoff)
@@ -164,27 +172,29 @@ type notifyEvent struct {
 	Tag   string `json:"tag"`
 }
 
+var errNotifyUnauthorized = errors.New("unauthorized — the hypervisor has auth enabled; pass --user/--pass")
+
 // notifyStream holds one connection open, posting every event it receives. It
 // returns when the stream ends, the context is canceled, or the connection
-// fails — the caller reconnects.
-func notifyStream(ctx context.Context, client *http.Client, base string, cmd *cobra.Command) error {
+// fails — the caller reconnects. connected tells whether the stream was open.
+func notifyStream(ctx context.Context, client *http.Client, base string, cmd *cobra.Command) (connected bool, err error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/notifications/stream", nil)
 	if err != nil {
-		return err
+		return false, err
 	}
 	req.Header.Set("Accept", "text/event-stream")
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer resp.Body.Close() //nolint:errcheck // stream teardown
 
 	if resp.StatusCode != http.StatusOK {
 		if resp.StatusCode == http.StatusUnauthorized {
-			return fmt.Errorf("unauthorized — the hypervisor has auth enabled; pass --user/--pass")
+			return false, errNotifyUnauthorized
 		}
-		return fmt.Errorf("unexpected status %s", resp.Status)
+		return false, fmt.Errorf("unexpected status %s", resp.Status)
 	}
 
 	// Long lines are possible (a title plus a 200-char body), so give the
@@ -205,9 +215,9 @@ func notifyStream(ctx context.Context, client *http.Client, base string, cmd *co
 		deliverNotifyEvent(ev, cmd)
 	}
 	if err := sc.Err(); err != nil {
-		return err
+		return true, err
 	}
-	return fmt.Errorf("closed by server")
+	return true, fmt.Errorf("closed by server")
 }
 
 // deliverNotifyEvent posts one event to this machine, or prints it in --print

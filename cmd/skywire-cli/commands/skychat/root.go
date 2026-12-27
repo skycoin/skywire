@@ -223,6 +223,9 @@ Outcomes (--wait > 0):
 			if err == nil {
 				break
 			}
+			if !sendRepeatable(err) {
+				break
+			}
 			if i+1 < attempts {
 				backoff := time.Duration(200*(i+1)) * time.Millisecond
 				time.Sleep(backoff)
@@ -363,7 +366,7 @@ Returns an error if the chat-app has persistence disabled.`,
 				if alias := lookupAlias(m.Peer); alias != "" {
 					peerDisplay = alias
 				}
-				fmt.Fprintf(out, "%s [%s @ %s] %s\n", m.Timestamp.UTC().Format(time.RFC3339), dir, peerDisplay, m.Text) //nolint:errcheck
+				fmt.Fprintf(out, "%s [%s @ %s] %s\n", m.Timestamp.UTC().Format(time.RFC3339), dir, peerDisplay, internal.TerminalText(m.Text)) //nolint:errcheck
 			}
 		}
 	},
@@ -552,7 +555,7 @@ func postMessage(addr, recipientPK, msg, network string, wait time.Duration) (*A
 	}
 	var errBody bytes.Buffer
 	_, _ = errBody.ReadFrom(resp.Body) //nolint:errcheck
-	return nil, fmt.Errorf("server error %d: %s", resp.StatusCode, strings.TrimSpace(errBody.String()))
+	return nil, &sendRefusedError{fmt.Sprintf("server error %d: %s", resp.StatusCode, strings.TrimSpace(errBody.String()))}
 }
 
 // Listen reconnect backoff doubles from min, short enough for a visor restart, up to max
@@ -574,7 +577,9 @@ Output modes (mutually exclusive — passing both --raw and --json
 errors out):
   text (default): one line per event, format "[sender[/net]] body" for
     inbound messages, "[>sender[/net]] body" for outbound mirrors and
-    other non-inbound directions; reconnect errors to stderr.
+    other non-inbound directions; reconnect errors to stderr. With
+    --persist on the chat app, the stored messages come first, as
+    "[history <time> sender[/net]] body".
     Embedded newlines and carriage returns in the body are escaped to
     the literal two-character sequences \n / \r so every event is
     exactly ONE line of stdout. This is the mode agents and log-line
@@ -588,7 +593,8 @@ errors out):
     JSON's native string encoding (\n, \r, etc are escaped by the JSON
     encoder), so this mode is also one-line-per-event. Event types:
     {"type":"banner",...}    once at startup (addr + filter context)
-    {"type":"msg",...}       a message; fields: ts, from, net, body, dir
+    {"type":"msg",...}       a message; fields: ts, from, net, body, dir,
+                             and "history":true on a stored one
     {"type":"reconnect",...} SSE stream is being re-opened; fields: ts, err, delay_ms
     {"type":"error",...}     unparseable / unexpected; fields: ts, err
     Errors do NOT go to stderr in JSON mode — every signal is on stdout
@@ -665,8 +671,9 @@ Filters:
 		}
 
 		delay := minReconnectDelay
+		var shownUntil time.Time
 		for {
-			err := streamSSEOnce(ctx, out, url, netFilter, listenFrom, jsonMode, listenRaw)
+			err := streamSSEOnce(ctx, out, url, netFilter, listenFrom, jsonMode, listenRaw, &shownUntil)
 			if ctx.Err() != nil {
 				// Caller hit Ctrl+C; exit cleanly.
 				return
@@ -726,6 +733,7 @@ type listenEvent struct {
 	Body      string `json:"body,omitempty"`
 	Dir       string `json:"dir,omitempty"` // "in" | "out" | future: "relay" | "group-in" | "group-out"
 	Len       int    `json:"len,omitempty"` // body byte length, surfaced for size-debug w/o re-parsing
+	History   bool   `json:"history,omitempty"`
 
 	// Reconnect / error.
 	Err     string `json:"err,omitempty"`
@@ -754,9 +762,9 @@ func emitJSON(w io.Writer, ev listenEvent) {
 	_, _ = w.Write(b) //nolint:errcheck
 }
 
-// streamSSEOnce drains one SSE connection, filtered by netFilter and fromFilter, and
-// returns nil on a clean end. raw keeps newlines unescaped and jsonMode supersedes it.
-func streamSSEOnce(ctx context.Context, out io.Writer, url, netFilter, fromFilter string, jsonMode, raw bool) error {
+// streamSSEOnce drains one SSE connection and returns nil on a clean end. raw keeps newlines
+// and jsonMode supersedes it. Stored messages up to shownUntil, the last end, are skipped.
+func streamSSEOnce(ctx context.Context, out io.Writer, url, netFilter, fromFilter string, jsonMode, raw bool, shownUntil *time.Time) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return fmt.Errorf("build SSE request: %w", err)
@@ -770,6 +778,8 @@ func streamSSEOnce(ctx context.Context, out io.Writer, url, netFilter, fromFilte
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("server returned status %d", resp.StatusCode)
 	}
+	until := *shownUntil
+	defer func() { *shownUntil = time.Now() }()
 
 	scanner := bufio.NewScanner(resp.Body)
 	// The default 64KB Scanner limit can split a 64KB skychat frame once SSE wraps it.
@@ -780,15 +790,7 @@ func streamSSEOnce(ctx context.Context, out io.Writer, url, netFilter, fromFilte
 			continue
 		}
 		data := strings.TrimPrefix(line, "data: ")
-		var msg struct {
-			Sender  string `json:"sender"`
-			Message string `json:"message"`
-			Network string `json:"network,omitempty"`
-			Dir     string `json:"dir,omitempty"` // "in" | "out" | future: "relay" | "group-in" | "group-out"
-			ID      string `json:"id,omitempty"`
-			To      string `json:"to,omitempty"`
-			Len     int    `json:"len,omitempty"`
-		}
+		var msg sseMessage
 		if err := json.Unmarshal([]byte(data), &msg); err != nil {
 			if jsonMode {
 				emitJSON(out, listenEvent{
@@ -797,8 +799,12 @@ func streamSSEOnce(ctx context.Context, out io.Writer, url, netFilter, fromFilte
 					Err:  fmt.Sprintf("unparseable SSE data: %s", data),
 				})
 			} else {
-				fmt.Fprintf(out, "Raw: %s\n", data) //nolint:errcheck
+				fmt.Fprintf(out, "Raw: %s\n", internal.TerminalText(data)) //nolint:errcheck
 			}
+			continue
+		}
+		msg.normalize()
+		if msg.repeated(until) {
 			continue
 		}
 		if netFilter != "" && msg.Network != "" && msg.Network != netFilter {
@@ -808,24 +814,22 @@ func streamSSEOnce(ctx context.Context, out io.Writer, url, netFilter, fromFilte
 			continue
 		}
 
-		// dir defaults to "in" for back-compat with older skychat-app
-		// servers that emit SSE events without a dir field at all.
-		dir := msg.Dir
-		if dir == "" {
-			dir = "in"
-		}
-
+		history := msg.History == "true"
 		if jsonMode {
 			ev := listenEvent{
-				Type: evtMsg,
-				TS:   time.Now().UTC(),
-				ID:   msg.ID,
-				From: msg.Sender,
-				To:   msg.To,
-				Net:  msg.Network,
-				Body: msg.Message,
-				Dir:  dir,
-				Len:  msg.Len,
+				Type:    evtMsg,
+				TS:      time.Now().UTC(),
+				ID:      msg.ID,
+				From:    msg.Sender,
+				To:      msg.To,
+				Net:     msg.Network,
+				Body:    msg.Message,
+				Dir:     msg.Dir,
+				Len:     msg.Len,
+				History: history,
+			}
+			if history && !msg.TS.IsZero() {
+				ev.TS = msg.TS.UTC()
 			}
 			// Add the addressbook alias for the PK if there is one. It is empty when unknown.
 			if alias := lookupAlias(msg.Sender); alias != "" {
@@ -842,8 +846,11 @@ func streamSSEOnce(ctx context.Context, out io.Writer, url, netFilter, fromFilte
 			}
 			// ">" marks anything that is not a normal inbound event, such as the outgoing mirror.
 			dirPrefix := ""
-			if dir != "in" {
+			if msg.Dir != "in" {
 				dirPrefix = ">"
+			}
+			if history {
+				dirPrefix = "history " + msg.TS.UTC().Format(time.RFC3339) + " " + dirPrefix
 			}
 			// Reverse-resolve the sender PK to a friendlier alias for
 			// display. Falls back to the hex PK when no alias matches.
@@ -852,7 +859,9 @@ func streamSSEOnce(ctx context.Context, out io.Writer, url, netFilter, fromFilte
 				display = alias
 			}
 			body := msg.Message
-			if !raw {
+			if raw {
+				body = internal.TerminalText(body)
+			} else {
 				body = escapeForOneLine(body)
 			}
 			fmt.Fprintf(out, "[%s%s%s] %s\n", dirPrefix, display, netSuffix, body) //nolint:errcheck

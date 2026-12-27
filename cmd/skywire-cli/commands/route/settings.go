@@ -3,6 +3,8 @@ package cliroute
 
 import (
 	"fmt"
+	"math"
+	"strconv"
 	"strings"
 	"time"
 
@@ -154,13 +156,16 @@ below remain for compatibility; they name the same knobs.`,
 				MinHops:          cur.MinHops,
 			}
 			if cmd.Flags().Changed("min-hops") {
+				if settingsMinHops < 0 || settingsMinHops > math.MaxUint16 {
+					internal.PrintFatalError(cmd.Flags(), fmt.Errorf("--min-hops must be 0 to %d, not %d", math.MaxUint16, settingsMinHops))
+				}
 				next.MinHops = uint16(settingsMinHops) //nolint:gosec
 			}
 			if cmd.Flags().Changed("existing-tp-only") {
-				next.ExistingTPOnly = settingsExisting == "true"
+				next.ExistingTPOnly = flagBool(cmd, "existing-tp-only")
 			}
 			if cmd.Flags().Changed("force-local") {
-				next.ForceLocalRoutes = settingsLocal == "true"
+				next.ForceLocalRoutes = flagBool(cmd, "force-local")
 			}
 			if cmd.Flags().Changed("prefer") {
 				if settingsPrefer == "default" {
@@ -193,7 +198,7 @@ below remain for compatibility; they name the same knobs.`,
 				next.DeadRouteHoldMax = settingsDeadMax
 			}
 			if cmd.Flags().Changed("mux-fec") {
-				fec := settingsMuxFEC == "true"
+				fec := flagBool(cmd, "mux-fec")
 				next.MuxFEC = &fec
 			}
 			if cmd.Flags().Changed("sbd-min-samples") {
@@ -215,11 +220,11 @@ below remain for compatibility; they name the same knobs.`,
 				next.SBDMinEvidenceRate = mustBytes(cmd, settingsSBDEvid)
 			}
 			if cmd.Flags().Changed("sbd-demote") {
-				demote := settingsSBDDemote == "true"
+				demote := flagBool(cmd, "sbd-demote")
 				next.SBDDemote = &demote
 			}
 			if cmd.Flags().Changed("forward-spill") {
-				spill := settingsFwdSpill == "true"
+				spill := flagBool(cmd, "forward-spill")
 				next.ForwardSpill = &spill
 			}
 			if cmd.Flags().Changed("forward-switch-margin") {
@@ -273,6 +278,16 @@ below remain for compatibility; they name the same knobs.`,
 			AppKnobs:            cur.AppKnobs,
 		}))
 	},
+}
+
+// flagBool reads a true|false flag that is a string, so that it can be unset.
+func flagBool(cmd *cobra.Command, flag string) bool {
+	value := cmd.Flags().Lookup(flag).Value.String()
+	on, err := strconv.ParseBool(value)
+	if err != nil {
+		internal.PrintFatalError(cmd.Flags(), fmt.Errorf("--%s takes true or false, not %q", flag, value))
+	}
+	return on
 }
 
 // mustBytes parses a byte size the way `proxy settings` does, so the two

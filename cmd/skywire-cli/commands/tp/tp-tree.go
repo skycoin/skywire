@@ -67,6 +67,22 @@ func init() {
 	clirpc.RegisterFetchFlags(treeCmd)
 }
 
+// versionReportedParse reads the version a visor reports, such as "v1.3.34",
+// "1.3.34 dirty", "1.3.34+dirty" or "1.3.34-0.20260207214945-9c1313404321".
+func versionReportedParse(reported string) (semver.Version, bool) {
+	fields := strings.Fields(strings.TrimPrefix(reported, "v"))
+	if len(fields) == 0 {
+		return semver.Version{}, false
+	}
+	version, _, _ := strings.Cut(fields[0], "+")
+	if v, err := semver.Parse(version); err == nil {
+		return v, true
+	}
+	base, _, _ := strings.Cut(version, "-")
+	v, err := semver.Parse(base)
+	return v, err == nil
+}
+
 var treeCmd = &cobra.Command{
 	Use:   "tree",
 	Short: "tree map of transports on the skywire network",
@@ -114,6 +130,9 @@ var treeCmd = &cobra.Command{
 
 		// Fetch transport data
 		tpsRaw := clirpc.FetchCachedServiceURL(cmd.Flags(), cacheFileTPD, tpdURL+"/all-transports", cacheFilesAge)
+		if tpsRaw == "" {
+			internal.PrintFatalError(cmd.Flags(), fmt.Errorf("no answer from the transport discovery at %s", tpdURL))
+		}
 		if rawData {
 			// The discovery's own document, passed through verbatim: it is
 			// already JSON, and re-encoding it would only risk changing it.
@@ -185,31 +204,9 @@ var treeCmd = &cobra.Command{
 				}
 
 				// Check version filter
-				if filterByVersion && ut.Version != "" {
-					vStr := strings.TrimPrefix(ut.Version, "v")
-					// Handle various dirty version formats:
-					// "1.3.34 dirty", "1.3.34+dirty", "1.3.34-dirty"
-					// "1.3.34-0.20260207214945-9c1313404321 dirty" (pseudo-versions)
-					// First split by space to remove " dirty" suffix
-					vStr = strings.Fields(vStr)[0]
-					// Remove +suffix
-					vStr = strings.Split(vStr, "+")[0]
-					// For pseudo-versions like "1.3.34-0.20260207...", extract base version
-					// Try to parse, if fails try extracting major.minor.patch
-					if v, err := semver.Parse(vStr); err == nil {
-						if v.GTE(minSemver) {
-							versionFilteredSet[ut.PK] = true
-						}
-					} else {
-						// Try extracting just major.minor.patch from beginning
-						parts := strings.SplitN(vStr, "-", 2)
-						if len(parts) > 0 {
-							if v, err := semver.Parse(parts[0]); err == nil {
-								if v.GTE(minSemver) {
-									versionFilteredSet[ut.PK] = true
-								}
-							}
-						}
+				if filterByVersion {
+					if v, ok := versionReportedParse(ut.Version); ok && v.GTE(minSemver) {
+						versionFilteredSet[ut.PK] = true
 					}
 				}
 			}

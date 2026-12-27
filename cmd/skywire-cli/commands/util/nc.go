@@ -10,7 +10,7 @@
 //
 //	-l   listen mode (default is dial)
 //	-u   UDP (default TCP)
-//	-w   timeout for dial / read-stall
+//	-w   timeout for dial and for a connection with no data
 //	-k   keep listening after the first conn EOFs (TCP listen only)
 //	-z   zero-IO probe — TCP dial, exit 0/1 by success
 //	-v   verbose status to stderr
@@ -55,7 +55,7 @@ func init() {
 	ncCmd.Flags().BoolVarP(&ncListen, "listen", "l", false, "listen for an inbound connection")
 	ncCmd.Flags().BoolVarP(&ncUDP, "udp", "u", false, "UDP mode (default TCP)")
 	ncCmd.Flags().DurationVarP(&ncTimeout, "timeout", "w", 0,
-		"dial / read-stall timeout (e.g. 5s, 1m). Zero = no timeout.")
+		"dial timeout, and end after this long with no data either way (e.g. 5s, 1m). Zero = no timeout.")
 	ncCmd.Flags().BoolVarP(&ncKeepListening, "keep-listening", "k", false,
 		"keep listening after the current connection EOFs (TCP listen only; one-conn-at-a-time)")
 	ncCmd.Flags().BoolVarP(&ncZeroIO, "zero-io", "z", false,
@@ -161,7 +161,7 @@ func ncDialTCP(host, port string) error {
 	if ncRaw {
 		return ncSpliceRaw(conn)
 	}
-	return ncSpliceStdio(conn)
+	return ncSpliceStdio(conn, ncStdinRead())
 }
 
 // ncDialUDP "connects" a UDP socket (sets default destination) and
@@ -178,7 +178,7 @@ func ncDialUDP(host, port string) error {
 	if ncVerbose {
 		cmdutil.Eprintf("Connection to %s %s udp succeeded!\n", host, port)
 	}
-	return ncSpliceStdio(conn)
+	return ncSpliceStdio(conn, ncStdinRead())
 }
 
 // ncListenTCP binds and accepts. One-conn-at-a-time even with -k —
@@ -193,6 +193,7 @@ func ncListenTCP(host, port string) error {
 	if ncVerbose {
 		cmdutil.Eprintf("Listening on %s\n", lis.Addr())
 	}
+	input := ncStdinRead()
 	for {
 		conn, err := lis.Accept()
 		if err != nil {
@@ -201,7 +202,7 @@ func ncListenTCP(host, port string) error {
 		if ncVerbose {
 			cmdutil.Eprintf("Connection received from %s\n", conn.RemoteAddr())
 		}
-		if err := ncSpliceStdio(conn); err != nil {
+		if err := ncSpliceStdio(conn, input); err != nil {
 			_ = conn.Close() //nolint:errcheck
 			if !ncKeepListening {
 				return err
@@ -319,29 +320,100 @@ func ncProbeTCP(host, port string) error {
 	return nil
 }
 
-// ncSpliceStdio runs bidirectional io.Copy between conn and stdio.
-// Returns when either side EOFs or errors; closes the conn on first
-// EOF so the peer sees our close.
-func ncSpliceStdio(conn net.Conn) error {
-	var (
-		once    sync.Once
-		closeFn = func() { _ = conn.Close() } //nolint:errcheck
-	)
-	done := make(chan error, 2)
+// ncStdinRead reads standard input into a channel, closed at its end. Every
+// connection of -k takes from the same one, so none is left with a stale read.
+func ncStdinRead() <-chan []byte {
+	stdin := cmdutil.Stdin()
+	input := make(chan []byte)
 	go func() {
-		_, err := io.Copy(conn, cmdutil.Stdin())
-		once.Do(closeFn)
-		done <- err
+		defer close(input)
+		for {
+			buf := make([]byte, 32*1024)
+			n, err := stdin.Read(buf)
+			if n > 0 {
+				input <- buf[:n]
+			}
+			if err != nil {
+				return
+			}
+		}
 	}()
+	return input
+}
+
+// ncSpliceStdio copies input to conn and conn to stdout, and closes conn. It
+// ends when the peer closes, and with -w when nothing moved for that long.
+func ncSpliceStdio(conn net.Conn, input <-chan []byte) error {
+	return ncSplice(conn, input, cmdutil.Stdout(), ncStdinTerminal(), ncTimeout)
+}
+
+func ncSplice(conn net.Conn, input <-chan []byte, output io.Writer, terminal bool, limit time.Duration) error {
+	over := make(chan struct{})
+	finish := sync.OnceFunc(func() {
+		close(over)
+		_ = conn.Close() //nolint:errcheck
+	})
+	defer finish()
+	moved := func() {}
+	if limit > 0 {
+		idle := time.AfterFunc(limit, finish)
+		defer idle.Stop()
+		moved = func() { idle.Reset(limit) }
+	}
+	sent, received := make(chan struct{}), make(chan error, 1)
+	go func() { defer close(sent); ncSend(conn, input, over, moved) }()
 	go func() {
-		_, err := io.Copy(cmdutil.Stdout(), conn)
-		once.Do(closeFn)
-		done <- err
+		_, err := io.Copy(output, ncMovedReader{conn, moved})
+		received <- err
 	}()
-	first := <-done
-	<-done //nolint:errcheck
-	if first == nil || errors.Is(first, io.EOF) || errors.Is(first, net.ErrClosed) {
+
+	err := <-received
+	if err == nil && !terminal {
+		// The peer may only have ended its own side, so a file still goes out whole.
+		<-sent
 		return nil
 	}
-	return first
+	finish()
+	<-sent
+	if errors.Is(err, net.ErrClosed) {
+		return nil
+	}
+	return err
+}
+
+// ncSend writes input to conn until it ends, and then ends the sending side.
+func ncSend(conn net.Conn, input <-chan []byte, over <-chan struct{}, moved func()) {
+	for {
+		select {
+		case <-over:
+			return
+		case b, more := <-input:
+			if !more {
+				if cw, ok := conn.(interface{ CloseWrite() error }); ok {
+					_ = cw.CloseWrite() //nolint:errcheck
+				} else {
+					_ = conn.Close() //nolint:errcheck
+				}
+				return
+			}
+			if _, err := conn.Write(b); err != nil {
+				return
+			}
+			moved()
+		}
+	}
+}
+
+// ncMovedReader reports every read that brought bytes.
+type ncMovedReader struct {
+	io.Reader
+	moved func()
+}
+
+func (r ncMovedReader) Read(b []byte) (int, error) {
+	n, err := r.Reader.Read(b)
+	if n > 0 {
+		r.moved()
+	}
+	return n, err
 }

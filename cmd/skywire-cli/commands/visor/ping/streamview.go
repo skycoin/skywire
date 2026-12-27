@@ -6,7 +6,10 @@
 package ping
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -14,9 +17,17 @@ import (
 	"github.com/0magnet/progkit"
 	"github.com/gdamore/tcell/v3"
 	"github.com/gdamore/tcell/v3/color"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 var hintStyle = tcell.StyleDefault.Foreground(color.PaletteColor(241))
+
+// streamClosed reports whether err is the normal end of a stream, by the server
+// or by the user. gRPC gives its own status for a canceled context.
+func streamClosed(err error) bool {
+	return errors.Is(err, io.EOF) || errors.Is(err, context.Canceled) || status.Code(err) == codes.Canceled
+}
 
 // sgr returns a painter for one 256-color foreground, optionally bold.
 func sgr(c int, bold bool) func(string) string {

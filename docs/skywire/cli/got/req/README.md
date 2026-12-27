@@ -22,12 +22,12 @@ skywire cli got req <METHOD> <URL>
 ## Flags
 
 ```
-  -A, --agent string     user agent string
-  -D, --data string      request body (or @filename to read from file)
-  -H, --header strings   HTTP header "Key: Value"
-  -o, --output string    write response body to file
-  -x, --proxy string     SOCKS5 proxy (host:port, socks5://host:port, or socks5h://host:port — h has the proxy resolve the destination, e.g. dmsgweb's <pk>.dmsg); unset: ALL_PROXY / https_proxy / http_proxy, minus NO_PROXY; '': none
-  -v, --verbose          print response headers
+  -A, --agent string         user agent string
+  -D, --data string          request body (or @filename to read from file)
+  -H, --header stringArray   HTTP header "Key: Value"
+  -o, --output string        write response body to file
+  -x, --proxy string         SOCKS5 proxy (host:port, socks5://host:port, or socks5h://host:port — h has the proxy resolve the destination, e.g. dmsgweb's <pk>.dmsg); unset: ALL_PROXY / https_proxy / http_proxy, minus NO_PROXY; '': none
+  -v, --verbose              print response headers
 ```
 
 ## Global Flags

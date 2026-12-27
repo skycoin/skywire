@@ -39,7 +39,7 @@ skywire cli ut sd
       --since string         include days on or after this date (YYYY-MM-DD)
       --sk cipher.SecKey     secret key for the CLI-owned dmsg client (random if unset; prefer --config to avoid shell-history leak) (default 0000000000000000000000000000000000000000000000000000000000000000)
   -s, --stats                print count of matching visors only
-      --timeout duration     HTTP timeout (default 30s)
+      --timeout duration     limit for each request, 0 for the limits of each way to fetch it (30s by RPC, 45s over dmsg)
       --until string         include days on or before this date (YYYY-MM-DD)
       --url string           discovery base URL (default "dmsg://0204890f9def4f9a5448c2e824c6a4afc85fd1f877322320898fafdf407cc6fef7:80")
   -v, --v string             response version (v1|v2|v3) (default "v3")

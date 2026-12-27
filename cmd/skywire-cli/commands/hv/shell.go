@@ -468,8 +468,7 @@ func closeOrigin(port, pageURL string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	origin := u.Host
-	if origin == "" {
+	if u.Host == "" {
 		return 0, fmt.Errorf("no host in %q", pageURL)
 	}
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet,
@@ -492,7 +491,7 @@ func closeOrigin(port, pageURL string) (int, error) {
 	}
 	closed := 0
 	for _, t := range tabs {
-		if t.Type != "page" || !strings.Contains(t.URL, origin) {
+		if t.Type != "page" || !originSame(t.URL, u) {
 			continue
 		}
 		if err := closeTab(port, t.ID); err == nil {
@@ -503,6 +502,22 @@ func closeOrigin(port, pageURL string) (int, error) {
 		time.Sleep(2 * time.Second) // let the shared worker settle
 	}
 	return closed, nil
+}
+
+// originSame tells whether tabURL has the scheme, host and port of page.
+func originSame(tabURL string, page *url.URL) bool {
+	tab, err := url.Parse(tabURL)
+	if err != nil {
+		return false
+	}
+	// The browser leaves out a default port that the user may have typed.
+	port := func(u *url.URL) string {
+		if p := map[string]string{"http": "80", "https": "443"}[u.Scheme]; u.Port() == "" {
+			return p
+		}
+		return u.Port()
+	}
+	return tab.Scheme == page.Scheme && strings.EqualFold(tab.Hostname(), page.Hostname()) && port(tab) == port(page)
 }
 
 type tabInfo struct {
