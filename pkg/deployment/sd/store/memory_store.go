@@ -32,7 +32,6 @@ type memEntry struct {
 }
 
 type memUptime struct {
-	count    int
 	version  string
 	timeline [timelineSlots]bool
 }
@@ -194,7 +193,6 @@ func (s *memoryStore) heartbeat(pkHex, version string, now time.Time) {
 		u = &memUptime{}
 		days[date] = u
 	}
-	u.count++
 	u.version = version
 	u.timeline[currentTimelineSlot(now)] = true
 	oldest := now.AddDate(0, 0, -(uptimeHistoryDays + 1)).Format("2006-01-02")
@@ -251,11 +249,13 @@ func (s *memoryStore) daily(pkHex string, now time.Time) map[string]string {
 		if !ok {
 			continue
 		}
-		pct := float64(u.count) / expectedHeartbeatsPerDay * 100
-		if pct > 100 {
-			pct = 100
+		slots := 0
+		for _, seen := range u.timeline {
+			if seen {
+				slots++
+			}
 		}
-		out[date] = fmt.Sprintf("%.2f", pct)
+		out[date] = fmt.Sprintf("%.2f", float64(slots)/timelineSlots*100)
 	}
 	return out
 }

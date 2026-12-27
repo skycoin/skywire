@@ -87,7 +87,7 @@ func (f *cycleFixture) writeSurveyFor(t *testing.T, pk, addr string) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		t.Fatal(err)
 	}
-	body := fmt.Sprintf(`{"public_key":%q,"skycoin_address":%q,"go_os":"linux","go_arch":"amd64","uuid":"u-1",`+
+	body := fmt.Sprintf(`{"services":`+surveyServicesProd(t)+`,"public_key":%q,"skycoin_address":%q,"go_os":"linux","go_arch":"amd64","uuid":"u-1",`+
 		`"ip_address":"1.2.3.4","ip_addr":[{"ifname":"eth0","address":"aa:bb:cc:dd:ee:ff"}],"skywire_version":"v1.3.112"}`, pk, addr)
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
@@ -427,7 +427,7 @@ func TestRunRecalculatesAPastDayFromTheSurveysOnDisk(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(oldSurvey), 0o750); err != nil {
 		t.Fatal(err)
 	}
-	body := fmt.Sprintf(`{"public_key":%q,"skycoin_address":%q,"go_os":"linux","go_arch":"arm64","uuid":"u-2",`+
+	body := fmt.Sprintf(`{"services":`+surveyServicesProd(t)+`,"public_key":%q,"skycoin_address":%q,"go_os":"linux","go_arch":"arm64","uuid":"u-2",`+
 		`"ip_address":"5.6.7.8","ip_addr":[{"ifname":"eth0","address":"aa:bb:cc:dd:ee:00"}],"skywire_version":"v1.3.106"}`, oldPK, cycleTestAlt)
 	if err := os.WriteFile(oldSurvey, []byte(body), 0o600); err != nil {
 		t.Fatal(err)

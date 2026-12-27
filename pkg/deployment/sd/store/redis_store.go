@@ -3,10 +3,8 @@ package store
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
-	"strconv"
 	"sync"
 	"time"
 
@@ -298,7 +296,6 @@ func (s *redisStore) UpdateServiceAndHeartbeat(ctx context.Context, se *serviced
 
 	// Heartbeat (8 commands)
 	uptimeKey := sdUptimeKey(pkHex, date)
-	pipe.HIncrBy(ctx, uptimeKey, "count", 1)
 	pipe.HSet(ctx, uptimeKey, "version", version)
 	pipe.HSet(ctx, uptimeKey, "last_seen", now.Unix())
 	pipe.Expire(ctx, uptimeKey, 8*24*time.Hour)
@@ -420,10 +417,9 @@ func (s *redisStore) Close() (err error) {
 // ---- Uptime tracking ----
 
 const (
-	sdServiceName            = "sd"
-	uptimeHistoryDays        = 7
-	expectedHeartbeatsPerDay = float64(24*60*60) / float64(90) // 960
-	timelineSlots            = 24 * 60 / 5                     // 288
+	sdServiceName     = "sd"
+	uptimeHistoryDays = 7
+	timelineSlots     = 24 * 60 / 5 // 288
 )
 
 // sdUptimeKey returns the Redis key for a visor's heartbeat hash on a given date.
@@ -459,7 +455,6 @@ func (s *redisStore) RecordHeartbeat(ctx context.Context, pk cipher.PubKey, vers
 
 	pipe := s.client.Pipeline()
 
-	pipe.HIncrBy(ctx, key, "count", 1)
 	pipe.HSet(ctx, key, "version", version)
 	pipe.HSet(ctx, key, "last_seen", now.Unix())
 	pipe.Expire(ctx, key, 8*24*time.Hour)
@@ -575,33 +570,23 @@ func (s *redisStore) getDailyUptime(ctx context.Context, pkHex string, now time.
 	// Pipeline all history days' HGet into ONE round-trip instead of
 	// uptimeHistoryDays sequential calls (per-visor cost across the network).
 	dates := make([]string, uptimeHistoryDays)
-	cmds := make([]*redis.StringCmd, uptimeHistoryDays)
+	cmds := make([]*redis.IntCmd, uptimeHistoryDays)
 	pipe := s.client.Pipeline()
 	for i := range uptimeHistoryDays {
 		dates[i] = now.AddDate(0, 0, -i).Format("2006-01-02")
-		cmds[i] = pipe.HGet(ctx, sdUptimeKey(pkHex, dates[i]), "count")
+		cmds[i] = pipe.BitCount(ctx, sdUptimeTimelineKey(pkHex, dates[i]), nil)
 	}
 	// Missing keys surface as redis.Nil per-command; handled below.
 	_, _ = pipe.Exec(ctx) //nolint:errcheck
 
 	for i, cmd := range cmds {
-		countStr, err := cmd.Result()
-		if errors.Is(err, redis.Nil) {
-			continue
-		}
+		slots, err := cmd.Result()
 		if err != nil {
 			return nil, err
 		}
-		count, err := strconv.ParseFloat(countStr, 64)
-		if err != nil {
-			continue
+		if slots > 0 {
+			daily[dates[i]] = fmt.Sprintf("%.2f", float64(slots)/timelineSlots*100)
 		}
-
-		pct := (count / expectedHeartbeatsPerDay) * 100
-		if pct > 100 {
-			pct = 100
-		}
-		daily[dates[i]] = fmt.Sprintf("%.2f", pct)
 	}
 
 	return daily, nil

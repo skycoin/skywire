@@ -131,12 +131,8 @@ func (s *redisStore) Close() {
 const timelineSlots = 24 * 60 / 5
 const uptimeHistoryDays = 7
 
-// Transport uptime is the share of the day's timelineSlots whose timeline
-// bit is set: exact, however many paths report the transport.
-
-// expectedVisorHeartbeatsPerDay divides visor uptime. Visors beat every 5 min (see
-// pkg/visor/init_services.go), and the 90 s transport figure would score them 30%.
-const expectedVisorHeartbeatsPerDay = float64(24*60*60) / float64(5*60) // 288
+// Uptime of visors and transports is the share of the day's timelineSlots whose
+// timeline bit is set: exact, however many reports arrive.
 
 // maxHeartbeatBackfillSlots caps the missed 5-minute slots one heartbeat backfills. 30 min
 // covers dropped ticks without crediting a real absence.
@@ -184,8 +180,6 @@ func (s *redisStore) RecordHeartbeat(ctx context.Context, pk cipher.PubKey, vers
 
 	pipe := s.client.Pipeline()
 
-	// Increment heartbeat count for today
-	pipe.HIncrBy(ctx, key, "count", 1)
 	// Update version and last_seen
 	pipe.HSet(ctx, key, "version", version)
 	pipe.HSet(ctx, key, "last_seen", now.Unix())

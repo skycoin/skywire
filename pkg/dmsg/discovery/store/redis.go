@@ -4,10 +4,8 @@ package store
 import (
 	"cmp"
 	"context"
-	"errors"
 	"fmt"
 	"slices"
-	"strconv"
 	"time"
 
 	"github.com/go-redis/redis/v8"
@@ -414,9 +412,8 @@ func (r *redisStore) AllClientEntries(ctx context.Context) ([]*disc.Entry, error
 // Integrated uptime tracking.
 
 const (
-	uptimeHistoryDays        = 7
-	expectedHeartbeatsPerDay = float64(24*60) / float64(5) // 288 (5-min client update interval)
-	timelineSlots            = 24 * 60 / 5                 // 288
+	uptimeHistoryDays = 7
+	timelineSlots     = 24 * 60 / 5 // 288
 )
 
 func uptimeKey(pk string, date string) string {
@@ -443,7 +440,6 @@ func (r *redisStore) RecordHeartbeat(ctx context.Context, pk cipher.PubKey, vers
 
 	pipe := r.client.Pipeline()
 
-	pipe.HIncrBy(ctx, key, "count", 1)
 	pipe.HSet(ctx, key, "version", version)
 	pipe.HSet(ctx, key, "last_seen", now.Unix())
 	pipe.Expire(ctx, key, 8*24*time.Hour)
@@ -539,33 +535,24 @@ func (r *redisStore) getDailyUptime(ctx context.Context, pkHex string, now time.
 	// Pipeline all history days' HGet into ONE round-trip instead of
 	// uptimeHistoryDays sequential calls (per-visor cost across ~1375 visors).
 	dates := make([]string, uptimeHistoryDays)
-	cmds := make([]*redis.StringCmd, uptimeHistoryDays)
+	cmds := make([]*redis.IntCmd, uptimeHistoryDays)
 	pipe := r.client.Pipeline()
 	for i := range uptimeHistoryDays {
 		dates[i] = now.AddDate(0, 0, -i).Format("2006-01-02")
-		cmds[i] = pipe.HGet(ctx, uptimeKey(pkHex, dates[i]), "count")
+		cmds[i] = pipe.BitCount(ctx, uptimeTimelineKey(pkHex, dates[i]), nil)
 	}
 	// Missing keys surface as redis.Nil on the individual command; handled per
 	// command below, so a non-nil Exec error (e.g. redis.Nil) is not fatal here.
 	_, _ = pipe.Exec(ctx) //nolint:errcheck
 
 	for i, cmd := range cmds {
-		countStr, err := cmd.Result()
-		if errors.Is(err, redis.Nil) {
-			continue
-		}
+		slots, err := cmd.Result()
 		if err != nil {
 			return nil, err
 		}
-		count, err := strconv.ParseFloat(countStr, 64)
-		if err != nil {
-			continue
+		if slots > 0 {
+			daily[dates[i]] = fmt.Sprintf("%.2f", float64(slots)/timelineSlots*100)
 		}
-		pct := (count / expectedHeartbeatsPerDay) * 100
-		if pct > 100 {
-			pct = 100
-		}
-		daily[dates[i]] = fmt.Sprintf("%.2f", pct)
 	}
 	return daily, nil
 }

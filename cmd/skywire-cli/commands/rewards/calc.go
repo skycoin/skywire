@@ -14,7 +14,6 @@ import (
 	"os"
 
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -22,8 +21,6 @@ import (
 
 	"github.com/skycoin/skywire/pkg/cmdutil"
 
-	"github.com/bitfield/script"
-	"github.com/fatih/color"
 	"github.com/hashicorp/go-version"
 	"github.com/oschwald/geoip2-golang/v2"
 	"github.com/spf13/cobra"
@@ -57,7 +54,6 @@ var (
 	skycoinNodeURL     = defaultSkycoinNode()
 	xpubIndexPath      = deprewards.XpubIndexFile
 	xpubIndex          *deprewards.XpubIndex
-	nodeInfoSvc        []byte
 	svcPK              string
 	svcSurveyPath      string
 	saturationExponent float64
@@ -254,59 +250,6 @@ func extractInterfaces(s *surveyData) (ifc string, macs []string) {
 		macs = append(macs, "")
 	}
 	return ifc, macs
-}
-
-// checkServiceConfig checks the survey's services config against the deployment config.
-// HTTP-only, DMSG-only and dual are valid, and missing _dmsg fields are not penalized.
-func checkServiceConfig(surveyPath string, sConf, dConf []byte) bool {
-	// Strip fields not relevant to comparison
-	delFields := `del(.stun_servers, .dmsg_servers, .conf_dmsg, .reward_system, .reward_system_dmsg)`
-	svcBytes, err := script.File(surveyPath).JQ(`.services | ` + delFields).Bytes()
-	if err != nil {
-		return false
-	}
-
-	confType, _ := script.File(surveyPath).JQ(`.services.dmsg_discovery`).Replace("\"", "").String() //nolint:errcheck
-	confType = strings.TrimRight(confType, "\n")
-
-	if strings.HasPrefix(confType, "dmsg://") {
-		// DMSG-only config: compare against dConf
-		stripped, err := script.Echo(string(dConf)).JQ(delFields).Bytes()
-		if err != nil {
-			stripped = dConf
-		}
-		return compareAndPrintDiffs(svcBytes, stripped, true)
-	}
-
-	if strings.HasPrefix(confType, "http://") {
-		// Strip _dmsg and dmsg_servers from both sides so HTTP-only, dual and expected configs
-		// compare cleanly. The _dmsg fields are checked separately.
-		httpOnly := `del(.stun_servers, .dmsg_servers, .conf_dmsg, .dmsg_discovery_dmsg, .transport_discovery_dmsg, .address_resolver_dmsg, .route_finder_dmsg, .uptime_tracker_dmsg, .service_discovery_dmsg)`
-		surveyHTTP, err := script.File(surveyPath).JQ(`.services | ` + httpOnly).Bytes()
-		if err != nil {
-			return false
-		}
-		expectedHTTP, err := script.Echo(string(sConf)).JQ(httpOnly).Bytes()
-		if err != nil {
-			return false
-		}
-		httpOK := compareAndPrintDiffs(surveyHTTP, expectedHTTP, true)
-
-		// If survey has _dmsg fields, validate them too (optional — not required for rewards)
-		hasDmsgFields, _ := script.File(surveyPath).JQ(`.services.dmsg_discovery_dmsg`).Replace("\"", "").String() //nolint:errcheck
-		if strings.TrimSpace(hasDmsgFields) != "" && strings.TrimSpace(hasDmsgFields) != "null" {
-			dmsgOnly := `{dmsg_discovery_dmsg, transport_discovery_dmsg, address_resolver_dmsg, route_finder_dmsg, uptime_tracker_dmsg, service_discovery_dmsg}`
-			surveyDmsg, _ := script.File(surveyPath).JQ(`.services | ` + dmsgOnly).Bytes() //nolint:errcheck
-			expectedDmsg, _ := script.Echo(string(sConf)).JQ(dmsgOnly).Bytes()             //nolint:errcheck
-			if len(surveyDmsg) > 0 && len(expectedDmsg) > 0 {
-				compareAndPrintDiffs(surveyDmsg, expectedDmsg, false) // log but don't fail on _dmsg mismatch
-			}
-		}
-
-		return httpOK
-	}
-
-	return false
 }
 
 // countFrequency counts occurrences of each string in a slice, returning a map.
@@ -870,15 +813,6 @@ func calcRewards(o rewardOpts) *rewardResult {
 	requireTransports := o.requireTP
 	wdate := o.date
 
-	sConf, err := script.Echo(string(deployment.ServicesJSON)).JQ(`.prod  | del(.stun_servers)`).Bytes()
-	if err != nil {
-		log.Fatal("error parsing json with jq:\n", err)
-	}
-	dConf, err := script.Echo(string(deployment.ServicesJSON)).JQ(`.prod`).Bytes()
-	if err != nil {
-		log.Fatal("error parsing json with jq:\n", err)
-	}
-
 	wDate, err = time.Parse("2006-01-02", wdate)
 	if err != nil {
 		log.Fatal("Error parsing date:", err)
@@ -1067,7 +1001,7 @@ func calcRewards(o rewardOpts) *rewardResult {
 			continue
 		}
 
-		svcconf := checkServiceConfig(surveyPath, sConf, dConf)
+		mismatch := deploymentMismatch(survey.Services)
 		ifc, macs := extractInterfaces(survey)
 
 		ip, ipErr := surveyIP(survey, pk, wDate)
@@ -1098,13 +1032,13 @@ func calcRewards(o rewardOpts) *rewardResult {
 			MacAddr:     macs[0],
 			MachineKeys: machineKeys(survey, ip, macs[0]),
 			UUID:        uu,
-			SvcConf:     svcconf,
+			SvcConf:     mismatch == "",
 			HV:          hv,
 			Bandwidth:   visorBW,
 		}
 
 		versionLow := minVersion != "" && deprewards.VersionBelow(survey.SkywireVersion, minVersion)
-		baseEligible := archAllowed && !versionLow && ipErr == nil && strings.Count(ip, ".") == 3 && uu != "" && ifc != "" && len(macs) > 0 && macs[0] != "" && hv == "null" && addrErr == nil && meetsTransportReq
+		baseEligible := archAllowed && !versionLow && mismatch == "" && ipErr == nil && strings.Count(ip, ".") == 3 && uu != "" && ifc != "" && len(macs) > 0 && macs[0] != "" && hv == "null" && addrErr == nil && meetsTransportReq
 
 		if !baseEligible {
 			ni.Reason = func() string {
@@ -1113,6 +1047,8 @@ func calcRewards(o rewardOpts) *rewardResult {
 					return "Version below " + minVersion
 				case !archAllowed:
 					return "Architecture not allowed: " + arch
+				case mismatch != "":
+					return "Not on the production deployment: " + mismatch
 				case ipErr != nil:
 					return ipErr.Error()
 				case strings.Count(ip, ".") != 3:
@@ -1440,9 +1376,8 @@ dmsg-discovery / transport-discovery / route-finder / etc.
 
 Requires a survey for the given --pk to already be present under --lpath
 (collect with 'skywire cli log'). stun_servers are omitted from the
-comparison. Detects both http and dmsghttp service configs.`,
+comparison. A visor that fails this check gets no rewards.`,
 	Run: func(_ *cobra.Command, _ []string) {
-		var err error
 		if log == nil {
 			log = logging.MustGetLogger("rewards")
 		}
@@ -1453,139 +1388,22 @@ comparison. Detects both http and dmsghttp service configs.`,
 		}
 
 		var pk1 cipher.PubKey
-		err = pk1.Set(svcPK)
-		if err != nil {
+		if err := pk1.Set(svcPK); err != nil {
 			log.Fatal("invalid public key\n", err)
 		}
-
 		mustExist(svcSurveyPath)
-		mustExist(fmt.Sprintf("%s/%s/node-info.json", svcSurveyPath, svcPK))
-
-		//stun_servers does not currently match between conf.skywire.skycoin.com & https://github.com/skycoin/skywire/blob/develop/services-config.json ; omit checking them until next version
-		nodeInfoSvc, err = script.File(fmt.Sprintf("%s/%s/node-info.json", svcSurveyPath, svcPK)).JQ(`.services | del(.stun_servers)`).Bytes()
+		survey, err := parseSurvey(fmt.Sprintf("%s/%s/node-info.json", svcSurveyPath, pk1.Hex()))
 		if err != nil {
-			log.Fatal("error parsing json with jq:\n", err)
+			log.Fatal("could not read the survey: ", err)
 		}
-
-		sConf, err := script.Echo(string(deployment.ServicesJSON)).JQ(`.prod  | del(.stun_servers)`).Bytes()
-		if err != nil {
-			log.Fatal("error parsing json with jq:\n", err)
+		if len(survey.Services) > 0 {
+			cmdutil.Printf("%s\n", pretty.Color(pretty.Pretty(survey.Services), nil))
 		}
-		dConf, err := script.Echo(string(deployment.ServicesJSON)).JQ(`.prod`).Bytes()
-		if err != nil {
-			log.Fatal("error parsing json with jq:\n", err)
+		if mismatch := deploymentMismatch(survey.Services); mismatch != "" {
+			log.Fatal("not on the production deployment: ", mismatch)
 		}
-
-		confType, err := script.File(fmt.Sprintf("%s/%s/node-info.json", svcSurveyPath, svcPK)).JQ(`.services.dmsg_discovery`).Replace("\"", "").String()
-		if err != nil {
-			log.Fatal("could not determine config type ; error parsing json with jq:\n", err)
-		}
-
-		if strings.HasPrefix(confType, "http://") {
-			if !compareAndPrintDiffs(nodeInfoSvc, sConf, false) {
-				log.Fatal("services are not configured correctly for http")
-			}
-			log.Info("services are configured correctly for http")
-			cmdutil.Printf("%s\n", pretty.Color(pretty.Pretty(nodeInfoSvc), nil))
-			return
-		}
-
-		if strings.HasPrefix(confType, "dmsg://") {
-			if !compareAndPrintDiffs(nodeInfoSvc, dConf, false) {
-				log.Fatal("services are not configured correctly for dmsghttp")
-			}
-			log.Info("services are configured correctly for dmsghttp")
-			cmdutil.Printf("%s\n", pretty.Color(pretty.Pretty(nodeInfoSvc), nil))
-			return
-		}
-
-		if !strings.HasPrefix(confType, "http://") && !strings.HasPrefix(confType, "dmsg://") {
-			cmdutil.Printf("%s\n", pretty.Color(pretty.Pretty(nodeInfoSvc), nil))
-			log.Fatal("could not determine config type from dmsg_discovery value ; invalid service configuration")
-		}
+		log.Info("services are configured correctly")
 	},
-}
-
-func compareAndPrintDiffs(nodeInfoData, configData []byte, noLogging bool) bool {
-	var nodeInfoServices map[string]any
-	var configServices map[string]any
-
-	if err := json.Unmarshal(nodeInfoData, &nodeInfoServices); err != nil {
-		if !noLogging {
-			log.Fatal("error unmarshalling nodeInfoData: ", err)
-		}
-		return false
-	}
-	if err := json.Unmarshal(configData, &configServices); err != nil {
-		if !noLogging {
-			log.Fatal("error unmarshalling configData: ", err)
-		}
-		return false
-	}
-
-	return compareMaps(nodeInfoServices, configServices, noLogging)
-}
-
-func compareMaps(nodeInfoServices, configServices map[string]any, noLogging bool) bool {
-	for key, value1 := range nodeInfoServices {
-		if value2, ok := configServices[key]; ok {
-			// Skip nil values (JSON null) — reflect.TypeOf(nil) panics
-			if value1 == nil || value2 == nil {
-				if value1 != value2 {
-					if !noLogging {
-						printDifference(key, value1, value2)
-					}
-					return false
-				}
-				continue
-			}
-			if reflect.TypeOf(value1).Kind() == reflect.Slice && reflect.TypeOf(value2).Kind() == reflect.Slice {
-				slice1 := value1.([]any)
-				slice2 := value2.([]any)
-				if !sliceContains(slice1, slice2) {
-					if !noLogging {
-						printDifference(key, value1, value2)
-					}
-					return false
-				}
-			} else if !reflect.DeepEqual(value1, value2) {
-				if !noLogging {
-					printDifference(key, value1, value2)
-				}
-				return false
-			}
-		}
-	}
-	return true
-}
-
-func sliceContains(slice1, slice2 []any) bool {
-	for _, v2 := range slice2 {
-		found := false
-		for _, v1 := range slice1 {
-			if reflect.DeepEqual(v1, v2) {
-				found = true
-				break
-			}
-		}
-		if !found {
-			return false
-		}
-	}
-	return true
-}
-
-func toJSON(value any) string {
-	jsonData, err := json.MarshalIndent(value, "", "  ")
-	if err != nil {
-		return fmt.Sprintf("%v", value)
-	}
-	return string(jsonData)
-}
-
-func printDifference(key string, value1, value2 any) {
-	red := color.New(color.FgRed).SprintFunc()
-	cmdutil.Eprintf("%s: %s != %s\n", key, red(toJSON(value1)), red(toJSON(value2))) //nolint:errcheck,gosec
 }
 
 // defaultSkycoinNode is SKYCOINNODE, the variable the reward server also broadcasts with.
