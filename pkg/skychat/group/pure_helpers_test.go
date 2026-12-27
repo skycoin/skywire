@@ -209,6 +209,12 @@ func TestStoreMarkMessage(t *testing.T) {
 	if !got.LastMessageAt.Equal(ts) {
 		t.Errorf("LastMessageAt = %v, want %v", got.LastMessageAt, ts)
 	}
+	if err := s.MarkMessage(id, ts.Add(-time.Hour)); err != nil {
+		t.Fatalf("MarkMessage: %v", err)
+	}
+	if got, _, _ := s.Get(id); !got.LastMessageAt.Equal(ts) { //nolint:errcheck
+		t.Errorf("an older message moved LastMessageAt back to %v", got.LastMessageAt)
+	}
 	if err := s.MarkMessage("no-such-id", ts); err == nil {
 		t.Error("MarkMessage on a missing record should error")
 	}

@@ -6,8 +6,7 @@ package bbolt
 // mmap: file locks are no-ops — a wasm instance is single-process by
 // construction — and "mmap" reads the mapped region through the runtime's
 // file API (globalThis.fs under Go's wasm_exec.js) into an ordinary byte
-// slice, which fdatasync re-reads after each commit (so NoSync is ignored
-// on js). Whether opening a database works at runtime
+// slice, which writeAtMapped keeps current. Whether opening a database works at runtime
 // depends on the filesystem the host environment provides (Node passes
 // through to the real filesystem; a browser page must install its own
 // globalThis.fs implementation).
@@ -29,20 +28,21 @@ var _ = flockRetryTimeout
 // funlock releases an advisory lock on a file descriptor. No-op on js.
 func funlock(_ *DB) error { return nil }
 
-// fdatasync flushes written data to a file descriptor and refreshes the
-// emulated mapping: a real mmap observes committed pages as soon as they
-// reach the file, but this mapping is a copy taken at map time. Re-reading
-// at the commit flush point keeps page reads coherent with the write.
+// fdatasync flushes written data to a file descriptor. The emulated mapping
+// is already up to date, see writeAtMapped.
 func fdatasync(db *DB) error {
-	if err := db.file.Sync(); err != nil {
-		return err
+	return db.file.Sync()
+}
+
+// writeAtMapped writes to the file and to the emulated mapping. A real mmap
+// observes written pages, and reading the file again after each commit costs
+// time in proportion to its size.
+func writeAtMapped(db *DB, b []byte, off int64) (int, error) {
+	n, err := db.file.WriteAt(b, off)
+	if off < int64(len(db.dataref)) {
+		copy(db.dataref[off:], b[:n])
 	}
-	if db.dataref != nil {
-		if n, err := db.file.ReadAt(db.dataref, 0); err != nil && err != io.EOF && n == 0 {
-			return err
-		}
-	}
-	return nil
+	return n, err
 }
 
 // mmap emulates memory-mapping by reading the file region into a slice.
@@ -57,6 +57,7 @@ func mmap(db *DB, sz int) error {
 	db.dataref = b
 	db.data = (*[common.MaxMapSize]byte)(unsafe.Pointer(&b[0]))
 	db.datasz = sz
+	db.ops.writeAt = func(b []byte, off int64) (int, error) { return writeAtMapped(db, b, off) }
 	return nil
 }
 

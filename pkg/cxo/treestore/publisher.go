@@ -196,6 +196,10 @@ type PubConfig struct {
 	// KeepRoots, see Config.KeepRoots.
 	KeepRoots int
 
+	// FillParallel is how many objects of a feed are requested at once, zero meaning
+	// skyobject.MaxFillingParallel.
+	FillParallel int
+
 	// Dial, when set, is how the node dials peers instead of a plain dmsg
 	// dial (cxotransport.DMSGFactory.Dial).
 	Dial func(ctx context.Context, addr dmsg.Addr) (net.Conn, error)
@@ -214,6 +218,9 @@ func NewWithDMSG(dmsgC *dmsg.Client, sk cipher.SecKey, conf PubConfig) (*Publish
 	cfg.Config = skyobject.NewConfig()
 	cfg.Config.InMemoryDB = conf.InMemoryDB
 	cfg.Config.NoSyncCXDS = conf.NoSyncCXDS
+	if conf.FillParallel > 0 {
+		cfg.Config.MaxFillingParallel = conf.FillParallel
+	}
 	if conf.DataDir != "" {
 		cfg.Config.DataDir = conf.DataDir
 	}
@@ -271,6 +278,9 @@ func NewWithTCP(listenAddr string, sk cipher.SecKey, conf PubConfig) (*Publisher
 	cfg.Config = skyobject.NewConfig()
 	cfg.Config.InMemoryDB = conf.InMemoryDB
 	cfg.Config.NoSyncCXDS = conf.NoSyncCXDS
+	if conf.FillParallel > 0 {
+		cfg.Config.MaxFillingParallel = conf.FillParallel
+	}
 	if conf.DataDir != "" {
 		cfg.Config.DataDir = conf.DataDir
 	}
