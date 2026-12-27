@@ -22,9 +22,9 @@ func (hv *Hypervisor) ui2FleetTps(body bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(90 * time.Second)) //nolint:errcheck
 		q := r.URL.Query()
-		f := ui2.FleetTps{Days: 7, Tree: q.Get("tree") != "", HideEdges: q.Get("hide_edges") != "", LiveOnly: q.Get("live") != ""}
+		f := ui2.FleetTps{Days: 1, Tree: q.Get("tree") != "", HideEdges: q.Get("hide_edges") != "", LiveOnly: q.Get("live") != ""}
 		switch d, _ := strconv.Atoi(q.Get("days")); d { //nolint:errcheck
-		case 1, 30:
+		case 7, 30:
 			f.Days = d
 		}
 		r2 := innerReq(r)

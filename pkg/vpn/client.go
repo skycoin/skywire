@@ -218,6 +218,7 @@ func (c *Client) Serve() error {
 			if c.prevTUNGateway.IsValid() {
 				c.logger().Infof("Routing traffic directly, previous TUN gateway: %s", c.prevTUNGateway.String())
 				c.routeTrafficDirectly(c.prevTUNGateway)
+				c.allowIPv6(c.tun.Name())
 			}
 			c.prevTUNGateway = netip.Addr{}
 			c.prevTUNGatewayMu.Unlock()
@@ -518,6 +519,11 @@ func (c *Client) serveConn(conn net.Conn) error {
 	if err := c.routeTrafficThroughTUN(tunGateway, newRoute); err != nil {
 		return fmt.Errorf("error routing traffic through TUN %s: %w", tun.Name(), err)
 	}
+	if c.cfg.Killswitch {
+		if err := c.blockIPv6(tun.Name()); err != nil {
+			return err
+		}
+	}
 
 	c.setAppStatus(appserver.AppDetailedStatusRunning)
 	c.resetConnDuration()
@@ -549,6 +555,10 @@ func (c *Client) serveConn(conn net.Conn) error {
 	}
 	if sky != nil {
 		outbound = skyDNSSplit{sky: sky, next: outbound}
+	}
+
+	if c.cfg.Killswitch {
+		outbound = ipv6Refuser{tun: tun, next: outbound}
 	}
 
 	connToTunDoneCh := make(chan struct{})

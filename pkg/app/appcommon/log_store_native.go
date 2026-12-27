@@ -36,7 +36,16 @@ type bBoltLogStore struct {
 	dbpath string
 	bucket []byte
 	mx     *sync.Mutex
+	// linesAdded counts the lines since the last trim.
+	linesAdded int
+	linesMax   int
 }
+
+// logLinesMax is how many lines of an app are kept, up to about 17 MB. Older ones are dropped.
+const logLinesMax = 20000
+
+// shrunkSuffix names the smaller log file until it takes the place of the long one.
+const shrunkSuffix = ".new"
 
 // logFileLocks holds one mutex per log file for every store in this process. Android's
 // bbolt locks with fcntl, which never blocks its own process (fcntl(2), record locking).
@@ -61,9 +70,12 @@ func NewBBoltLogStore(path, appName string) (LogStore, error) {
 	if err := bbolthealth.RepairIfCorrupt(path); err != nil {
 		return nil, fmt.Errorf("appcommon: integrity-check %s: %w", path, err)
 	}
-	store := &bBoltLogStore{dbpath: path, bucket: []byte(appName), mx: mx}
+	store := &bBoltLogStore{dbpath: path, bucket: []byte(appName), mx: mx, linesMax: logLinesMax}
 	if err := store.bucketUpdate(func(*bbolt.Bucket) error { return nil }); err != nil {
 		return nil, err
+	}
+	if store.shrink() != nil {
+		_ = os.Remove(path + shrunkSuffix) //nolint:errcheck // the long file goes on as it was
 	}
 	// Older versions made the file readable for everybody.
 	_ = os.Chmod(path, 0600) //nolint:errcheck
@@ -96,6 +108,79 @@ func (l *bBoltLogStore) bucketUpdate(change func(b *bbolt.Bucket) error) error {
 	}), db.Close())
 }
 
+// lineAdd stores a line and drops the oldest now and then. Call it with the lock held.
+func (l *bBoltLogStore) lineAdd(lineTime string, line []byte) error {
+	return l.bucketUpdate(func(b *bbolt.Bucket) error {
+		if err := linePut(b, lineTime, line); err != nil {
+			return err
+		}
+		if l.linesAdded++; l.linesAdded < l.linesMax/10 {
+			return nil
+		}
+		l.linesAdded = 0
+		return linesTrim(b, l.linesMax)
+	})
+}
+
+// linesTrim drops the oldest lines beyond the newest keep.
+func linesTrim(b *bbolt.Bucket, keep int) error {
+	var old [][]byte
+	c := b.Cursor()
+	k, _ := c.Last()
+	for n := 1; k != nil; n++ {
+		if n > keep {
+			old = append(old, bytes.Clone(k))
+		}
+		k, _ = c.Prev()
+	}
+	for _, k := range old {
+		if err := b.Delete(k); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// shrink writes the newest lines to a new file when there are too many. bbolt never gives
+// space back to the disk. Call it with the lock held.
+func (l *bBoltLogStore) shrink() error {
+	db, err := l.open()
+	if err != nil {
+		return err
+	}
+	var keys, lines [][]byte
+	var over bool
+	err = db.View(func(tx *bbolt.Tx) error {
+		c := tx.Bucket(l.bucket).Cursor()
+		for k, v := c.Last(); k != nil; k, v = c.Prev() {
+			if over = len(keys) == l.linesMax; over {
+				return nil
+			}
+			keys, lines = append(keys, bytes.Clone(k)), append(lines, bytes.Clone(v))
+		}
+		return nil
+	})
+	if err = errors.Join(err, db.Close()); err != nil || !over {
+		return err
+	}
+
+	small := &bBoltLogStore{dbpath: l.dbpath + shrunkSuffix, bucket: l.bucket}
+	if err := os.Remove(small.dbpath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err := small.bucketUpdate(func(b *bbolt.Bucket) error {
+		for i := len(keys) - 1; i >= 0; i-- {
+			if err := b.Put(keys[i], lines[i]); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	return os.Rename(small.dbpath, l.dbpath)
+}
+
 // linePut stores line under its time. Lines of the same time get a counter behind it, which
 // keeps their order.
 func linePut(b *bbolt.Bucket, lineTime string, line []byte) error {
@@ -118,7 +203,7 @@ func (l *bBoltLogStore) Write(p []byte) (n int, err error) {
 
 	// time in RFC3339Nano is between the bytes 1 and 36. This will change if other time layout is in use
 	t := string(p[1 : 1+len(timeLayout)])
-	if err := l.bucketUpdate(func(b *bbolt.Bucket) error { return linePut(b, t, p) }); err != nil {
+	if err := l.lineAdd(t, p); err != nil {
 		return 0, err
 	}
 	return len(p), nil
@@ -130,7 +215,7 @@ func (l *bBoltLogStore) Store(t time.Time, s string) error {
 	defer l.mx.Unlock()
 
 	lineTime := t.In(time.Local).Format(timeLayout)
-	return l.bucketUpdate(func(b *bbolt.Bucket) error { return linePut(b, lineTime, []byte(s)) })
+	return l.lineAdd(lineTime, []byte(s))
 }
 
 // LogsSince implements LogStore. A line of exactly that time is left out.
@@ -183,7 +268,7 @@ func (l *bBoltLogStore) Fire(entry *logging.Entry) error {
 
 	// time in RFC3339Nano is between the bytes 1 and 36. This will change if other time layout is in use
 	t, _, _ := strings.Cut(str[1:1+len(timeLayout)], "]")
-	return l.bucketUpdate(func(b *bbolt.Bucket) error { return linePut(b, t, []byte(str)) })
+	return l.lineAdd(t, []byte(str))
 }
 
 func (l *bBoltLogStore) Levels() []logging.Level {

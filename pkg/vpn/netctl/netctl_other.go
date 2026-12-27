@@ -36,6 +36,12 @@ func RouteDelViaGateway(string, string) error { return errUnsupported }
 // RouteReplaceDev is unsupported off Linux.
 func RouteReplaceDev(string, string) error { return errUnsupported }
 
+// RouteDelDev is only supported on Linux.
+func RouteDelDev(string, string) error { return errUnsupported }
+
+// IPv6Routed is only supported on Linux.
+func IPv6Routed() bool { return false }
+
 // ReplaceDefaultRouteDev is unsupported off Linux.
 func ReplaceDefaultRouteDev(string, int) error { return errUnsupported }
 
