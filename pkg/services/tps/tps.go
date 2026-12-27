@@ -121,7 +121,7 @@ func (s *service) Run(ctx context.Context) error {
 	}
 
 	srv := &http.Server{
-		Addr:              fmt.Sprintf(":%d", conf.Port),
+		Addr:              fmt.Sprintf("127.0.0.1:%d", conf.Port),
 		ReadHeaderTimeout: 2 * time.Second,
 		IdleTimeout:       30 * time.Second,
 		Handler:           tpsAPI,

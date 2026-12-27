@@ -214,6 +214,29 @@ func RouteReplaceDev(dst, ifName string) error {
 	return nil
 }
 
+// RouteDelDev removes the route to dst out ifName (≡ `ip route del <dst> dev <if>`).
+func RouteDelDev(dst, ifName string) error {
+	ipn, err := dstNet(dst)
+	if err != nil {
+		return err
+	}
+	l, err := linkByName(ifName)
+	if err != nil {
+		return err
+	}
+	if err := netlink.RouteDel(&netlink.Route{LinkIndex: l.Attrs().Index, Dst: ipn}); err != nil {
+		return fmt.Errorf("netctl: route del %s dev %s: %w", dst, ifName, err)
+	}
+	return nil
+}
+
+// IPv6Routed reports whether this host has a route to the IPv6 internet. The address is
+// the start of the global unicast range (RFC 4291, section 2.4).
+func IPv6Routed() bool {
+	routes, err := netlink.RouteGet(net.ParseIP("2000::1"))
+	return err == nil && len(routes) > 0
+}
+
 // ReplaceDefaultRouteDev sets a gatewayless default route out ifName (a tun) in the given
 // table.
 func ReplaceDefaultRouteDev(ifName string, table int) error {

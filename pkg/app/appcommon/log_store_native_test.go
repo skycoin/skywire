@@ -4,10 +4,14 @@
 package appcommon
 
 import (
+	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/0magnet/bbolt"
 	"github.com/stretchr/testify/require"
 
 	"github.com/skycoin/skywire/pkg/logging"
@@ -44,4 +48,54 @@ func TestArgValWithEqualsSign(t *testing.T) {
 	require.Equal(t, "abc", c.ArgVal("srv"))
 	require.Equal(t, "eth0", c.ArgVal("netifc"))
 	require.Empty(t, c.ArgVal("passcode"))
+}
+
+func logStoreLines(t *testing.T, store LogStore) []string {
+	t.Helper()
+	lines, err := store.LogsSince(time.Unix(0, 0))
+	require.NoError(t, err)
+	return lines
+}
+
+func TestLogStoreDropsTheOldestLines(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "a_log.db")
+	opened, err := NewBBoltLogStore(path, "a")
+	require.NoError(t, err)
+	store := opened.(*bBoltLogStore)
+	store.linesMax = 20
+	at := time.Now().Add(-time.Hour)
+	for i := range 60 {
+		require.NoError(t, store.Store(at.Add(time.Duration(i)*time.Second), strconv.Itoa(i)))
+	}
+	lines := logStoreLines(t, store)
+	require.LessOrEqual(t, len(lines), 22)
+	require.Equal(t, "59", lines[len(lines)-1])
+}
+
+// A file that grew without a limit loses its old lines and its size at the next start.
+func TestLogStoreShrinksALongFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "a_log.db")
+	store := &bBoltLogStore{dbpath: path, bucket: []byte("a"), mx: logFileLock(path)}
+	at := time.Now().Add(-10 * time.Hour)
+	line := strings.Repeat("x", 200)
+	require.NoError(t, store.bucketUpdate(func(b *bbolt.Bucket) error {
+		for i := range logLinesMax * 2 {
+			if err := linePut(b, at.Add(time.Duration(i)*time.Second/2).Format(timeLayout), []byte(strconv.Itoa(i)+line)); err != nil {
+				return err
+			}
+		}
+		return nil
+	}))
+	before, err := os.Stat(path)
+	require.NoError(t, err)
+
+	opened, err := NewBBoltLogStore(path, "a")
+	require.NoError(t, err)
+	lines := logStoreLines(t, opened)
+	require.Len(t, lines, logLinesMax)
+	require.Equal(t, strconv.Itoa(logLinesMax*2-1)+line, lines[len(lines)-1])
+	after, err := os.Stat(path)
+	require.NoError(t, err)
+	require.Less(t, after.Size(), before.Size()*2/3)
+	require.NoFileExists(t, path+shrunkSuffix)
 }
