@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -26,11 +27,23 @@ func serveWisp(cmd *cobra.Command, srv *wisp.Server, egress wisp.Egress) {
 		path = "/" + path
 	}
 
+	origins, err := originSetParse(wispOrigins)
+	if err != nil {
+		internal.PrintFatalError(cmd.Flags(), err)
+	}
+	handler := originCheck(origins, srv, func(origin string) {
+		allow := origin
+		if allow == "null" { // a file or a sandboxed page
+			allow = "*"
+		}
+		fmt.Fprintf(os.Stderr, "refused the website %q, allow it with --origin %q\n", origin, allow) //nolint:errcheck,gosec
+	})
+
 	mux := http.NewServeMux()
 	// Serve both spellings, since LinuxOnTab uses /wisp and wisp-js requires a trailing
 	// slash.
-	mux.Handle(path, srv)
-	mux.Handle(path+"/", srv)
+	mux.Handle(path, handler)
+	mux.Handle(path+"/", handler)
 	mux.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		fmt.Fprintln(w, "ok") //nolint:errcheck,gosec // health probe

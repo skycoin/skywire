@@ -1,7 +1,7 @@
 // Package cliwisp cmd/skywire-cli/commands/wisp/serve.go c4-vis-cli
 //
 // `cli wisp serve` provides a Wisp backend carrying streams over skywire, usable by
-// LinuxOnTab with ?wisp=ws://127.0.0.1:6001/wisp.
+// LinuxOnTab with --origin https://next.linuxontab.com and ?wisp=ws://127.0.0.1:6001/wisp.
 package cliwisp
 
 import (
@@ -23,6 +23,7 @@ var (
 	wispTimeout int
 	wispTLSCert string
 	wispTLSKey  string
+	wispOrigins []string
 )
 
 func init() {
@@ -34,6 +35,7 @@ func init() {
 	serveCmd.Flags().IntVar(&wispTimeout, "dial-timeout", 30, "dial timeout in seconds")
 	serveCmd.Flags().StringVar(&wispTLSCert, "tls-cert", "", "TLS certificate — serve wss:// instead of ws://")
 	serveCmd.Flags().StringVar(&wispTLSKey, "tls-key", "", "TLS key, with --tls-cert")
+	serveCmd.Flags().StringSliceVar(&wispOrigins, "origin", nil, "website that may connect from a browser, such as https://next.linuxontab.com, or * for all")
 }
 
 var serveCmd = &cobra.Command{
@@ -54,6 +56,10 @@ guest resolve names without running its own unbound, and every other port is
 refused rather than quietly leaked to the clearnet. With --direct, real UDP
 sockets are used and nothing is refused.
 
+A browser lets every website connect to a server on this computer. Only pages
+from this computer and the websites given with --origin are accepted. Programs
+that are not a browser need no --origin.
+
 Examples:
   skywire cli wisp serve                             # ws://127.0.0.1:6001/wisp over skywire
   skywire cli wisp serve --addr 0.0.0.0:6001         # serve a LAN, e.g. from a NAS
@@ -61,6 +67,7 @@ Examples:
   skywire cli wisp serve --socks 127.0.0.1:9050      # some other SOCKS5 proxy
 
   # LinuxOnTab reads its backend from a query parameter:
+  skywire cli wisp serve --origin https://next.linuxontab.com
   https://next.linuxontab.com/?wisp=ws://127.0.0.1:6001/wisp`,
 	Run: func(cmd *cobra.Command, _ []string) {
 		log := logging.MustGetLogger("wisp")
