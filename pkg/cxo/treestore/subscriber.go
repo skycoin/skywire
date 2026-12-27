@@ -423,28 +423,23 @@ func NewSubscriberOnNode(cxoNode *node.Node, feedPK cipher.PubKey, conf SubConfi
 		s.cache = nil
 		s.storedBaseLoad()
 	}
-	// SwapOnRootFilled / SwapOnFillingBreaks are atomic under
-	// callbackMu, so a re-attach (Close then NewSubscriberOnNode)
-	// doesn't race with the head goroutine's read at onRootFilled.
-	// Pre-fix: TestPeerSubMissesAfterReattach surfaced the race
-	// (treestore/peersub_reattach_test.go:337 re-attach call vs
-	// node.go onRootFilled at the same instant).
-	var prev func(*node.Node, *registry.Root)
-	prev = cxoNode.SwapOnRootFilled(func(n *node.Node, r *registry.Root) {
-		if !s.closing.Load() {
-			s.handleRootFilled(r)
+	cxoNode.CallbacksChange(func(cfg *node.Config) {
+		filled, breaks := cfg.OnRootFilled, cfg.OnFillingBreaks
+		cfg.OnRootFilled = func(n *node.Node, r *registry.Root) {
+			if !s.closing.Load() {
+				s.handleRootFilled(r)
+			}
+			if filled != nil {
+				filled(n, r)
+			}
 		}
-		if prev != nil {
-			prev(n, r)
-		}
-	})
-	var prevFB func(*node.Node, *registry.Root, error)
-	prevFB = cxoNode.SwapOnFillingBreaks(func(n *node.Node, r *registry.Root, err error) {
-		if !s.closing.Load() {
-			s.handleFillingBreaks(r, err)
-		}
-		if prevFB != nil {
-			prevFB(n, r, err)
+		cfg.OnFillingBreaks = func(n *node.Node, r *registry.Root, err error) {
+			if !s.closing.Load() {
+				s.handleFillingBreaks(r, err)
+			}
+			if breaks != nil {
+				breaks(n, r, err)
+			}
 		}
 	})
 	return s, nil
@@ -469,7 +464,7 @@ func (s *Subscriber) Connect(ctx context.Context, publisherPK cipher.PubKey) err
 	if err != nil {
 		return err
 	}
-	if err := conn.Subscribe(skycipher.PubKey(s.feedPK)); err != nil {
+	if err := conn.SubscribeContext(ctx, skycipher.PubKey(s.feedPK)); err != nil {
 		return err
 	}
 
@@ -482,15 +477,7 @@ func (s *Subscriber) Connect(ctx context.Context, publisherPK cipher.PubKey) err
 	// real updates.
 	s.lastUpdateNs.Store(time.Now().UnixNano())
 	// Start the watchdog on the FIRST successful Connect only.
-	s.reconnectStartOnce.Do(func() {
-		s.reconnectMu.Lock()
-		s.reconnectStop = make(chan struct{})
-		s.reconnectKick = make(chan struct{}, 1)
-		s.reconnectMu.Unlock()
-		// The watchdog's reads of both channels are ordered by this
-		// goroutine start, so it needs no lock of its own.
-		go s.runReconnectWatchdog()
-	})
+	s.reconnectStartOnce.Do(s.reconnectWatchdogStart)
 	return nil
 }
 
@@ -501,19 +488,17 @@ func (s *Subscriber) Connect(ctx context.Context, publisherPK cipher.PubKey) err
 // supplies the "host:port". The reconnect watchdog re-dials this same
 // address (stored in publisherAddr) when the feed goes quiet.
 //
-// ctx is accepted for API symmetry with Connect and future cancellable
-// dials; the current node TCP transport dials with its own timeout.
+// ctx bounds the dial and the subscribe request, as in Connect.
 func (s *Subscriber) ConnectTCP(ctx context.Context, address string) error {
-	_ = ctx
 	tcpT := s.cxoNode.TCP()
 	if tcpT == nil {
 		return node.ErrAlreadyListen
 	}
-	conn, err := tcpT.Connect(address)
+	conn, err := tcpT.ConnectContext(ctx, address)
 	if err != nil {
 		return err
 	}
-	if err := conn.Subscribe(skycipher.PubKey(s.feedPK)); err != nil {
+	if err := conn.SubscribeContext(ctx, skycipher.PubKey(s.feedPK)); err != nil {
 		return err
 	}
 
@@ -525,16 +510,21 @@ func (s *Subscriber) ConnectTCP(ctx context.Context, address string) error {
 	// stale; handleRootFilled bumps it on real updates.
 	s.lastUpdateNs.Store(time.Now().UnixNano())
 	// Start the watchdog on the FIRST successful connect only.
-	s.reconnectStartOnce.Do(func() {
-		s.reconnectMu.Lock()
-		s.reconnectStop = make(chan struct{})
-		s.reconnectKick = make(chan struct{}, 1)
-		s.reconnectMu.Unlock()
-		// The watchdog's reads of both channels are ordered by this
-		// goroutine start, so it needs no lock of its own.
-		go s.runReconnectWatchdog()
-	})
+	s.reconnectStartOnce.Do(s.reconnectWatchdogStart)
 	return nil
+}
+
+// reconnectWatchdogStart does nothing once Close has begun, which would not see it.
+func (s *Subscriber) reconnectWatchdogStart() {
+	s.reconnectMu.Lock()
+	defer s.reconnectMu.Unlock()
+	if s.closing.Load() {
+		return
+	}
+	s.reconnectStop = make(chan struct{})
+	s.reconnectKick = make(chan struct{}, 1)
+	// The start orders the watchdog's reads of both, so it needs no lock.
+	go s.runReconnectWatchdog()
 }
 
 // runReconnectWatchdog polls for stalled subscriptions and re-Connects
@@ -984,6 +974,9 @@ func (s *Subscriber) handleRootFilled(r *registry.Root) {
 	if s.storeBacked {
 		s.handleRootFilledStored(r)
 		return
+	}
+	if r != nil && r.Pub != skycipher.PubKey(s.feedPK) {
+		return // a feed of another subscriber on this node
 	}
 	if r == nil || len(r.Refs) == 0 {
 		// Root with no payload — could happen on startup before

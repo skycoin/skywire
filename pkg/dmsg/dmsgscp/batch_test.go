@@ -165,6 +165,9 @@ func TestTreeBatchConnectionLost(t *testing.T) {
 	_, err := tree.Download(ctx, []string{"dir"}, filepath.Join(local, "back"))
 	require.Error(t, err)
 	for _, p := range filesFound(t, local) {
+		if strings.HasSuffix(p, "/") {
+			continue // a folder nothing arrived in yet
+		}
 		got, err := os.ReadFile(filepath.Join(local, p)) //nolint:gosec
 		require.NoError(t, err)
 		require.Equal(t, strings.Replace(p, "back", "dir", 1), string(got))

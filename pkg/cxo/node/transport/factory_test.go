@@ -1,6 +1,7 @@
 package transport
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -46,7 +47,7 @@ func TestTCPFactoryRoundTrip(t *testing.T) {
 	require.NotEmpty(t, addr)
 
 	cli := NewTCPFactory(cPK, cSK)
-	conn, err := cli.Connect(addr)
+	conn, err := cli.Connect(context.Background(), addr)
 	require.NoError(t, err)
 	defer conn.Close()
 	assert.True(t, conn.TCP())
@@ -62,7 +63,7 @@ func TestTCPFactoryRoundTrip(t *testing.T) {
 func TestTCPFactoryConnectError(t *testing.T) {
 	pk, sk := cipher.GenerateKeyPair()
 	f := NewTCPFactory(pk, sk)
-	_, err := f.Connect("127.0.0.1:1")
+	_, err := f.Connect(context.Background(), "127.0.0.1:1")
 	assert.Error(t, err)
 }
 

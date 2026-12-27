@@ -2,6 +2,7 @@
 package node
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -112,9 +113,13 @@ func (n *Node) newConnection(
 	return c
 }
 
-func (c *Conn) waitForInit() error {
-	<-c.initq
-	return c.initErr
+func (c *Conn) waitForInit(ctx context.Context) error {
+	select {
+	case <-c.initq:
+		return c.initErr
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // run defines connection lifecycle. It blocks until the connection is fully
@@ -439,6 +444,11 @@ func (c *Conn) sendLastRoot(pk cipher.PubKey) {
 // then it probably adds given feed to the Node, but request
 // fails. Or it can returns error of the (*Node).Share
 func (c *Conn) Subscribe(feed cipher.PubKey) (err error) {
+	return c.SubscribeContext(context.Background(), feed)
+}
+
+// SubscribeContext is Subscribe that waits for the answer until ctx ends.
+func (c *Conn) SubscribeContext(ctx context.Context, feed cipher.PubKey) (err error) {
 
 	// add the feed to node
 
@@ -458,7 +468,7 @@ func (c *Conn) Subscribe(feed cipher.PubKey) (err error) {
 
 	var reply msg.Msg
 
-	if reply, err = c.sendRequest(&msg.Sub{Feed: feed}); err != nil {
+	if reply, err = c.sendRequestTimeout(ctx, &msg.Sub{Feed: feed}, c.responseTimeout()); err != nil {
 		if !had {
 			c.n.fs.delConnFeed(c, feed)
 		}
@@ -812,11 +822,11 @@ func (c *Conn) responseTimeout() (rt time.Duration) {
 }
 
 func (c *Conn) sendRequest(m msg.Msg) (reply msg.Msg, err error) {
-	return c.sendRequestTimeout(m, c.responseTimeout())
+	return c.sendRequestTimeout(context.Background(), m, c.responseTimeout())
 }
 
-// sendRequestTimeout is sendRequest that waits at most rt for the reply.
-func (c *Conn) sendRequestTimeout(m msg.Msg, rt time.Duration) (reply msg.Msg, err error) {
+// sendRequestTimeout is sendRequest that waits at most rt, or until ctx ends.
+func (c *Conn) sendRequestTimeout(ctx context.Context, m msg.Msg, rt time.Duration) (reply msg.Msg, err error) {
 
 	c.n.Debugf(MsgSendPin, "[%s] sendRequest %T", c.String(), m)
 
@@ -850,6 +860,9 @@ func (c *Conn) sendRequestTimeout(m msg.Msg, rt time.Duration) (reply msg.Msg, e
 
 	case <-tc:
 		return nil, ErrTimeout
+
+	case <-ctx.Done():
+		return nil, ctx.Err()
 
 	case <-c.closeq:
 		return nil, ErrClosed

@@ -1,6 +1,7 @@
 package node
 
 import (
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -18,7 +19,7 @@ func TestConnStringCached(t *testing.T) {
 	srv.AcceptedCallback = func(c *transport.Connection) { accepted <- c }
 	require.NoError(t, srv.Listen("127.0.0.1:0"))
 	defer srv.Close() //nolint:errcheck
-	fc, err := transport.NewTCPFactory(cPK, cSK).Connect(srv.ListenerAddress())
+	fc, err := transport.NewTCPFactory(cPK, cSK).Connect(context.Background(), srv.ListenerAddress())
 	require.NoError(t, err)
 	defer fc.Close() //nolint:errcheck
 

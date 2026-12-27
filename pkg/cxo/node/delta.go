@@ -2,6 +2,7 @@
 package node
 
 import (
+	"context"
 	"time"
 
 	"github.com/skycoin/skycoin/src/cipher"
@@ -93,7 +94,7 @@ func (f *fillHead) requestDelta(c *Conn, fill uint64, r *registry.Root, since ui
 	defer f.await.Done()
 
 	objs := make(map[cipher.SHA256][]byte)
-	reply, err := c.sendRequestTimeout(&msg.RqDelta{
+	reply, err := c.sendRequestTimeout(context.Background(), &msg.RqDelta{
 		Feed:  r.Pub,
 		Nonce: r.Nonce,
 		Since: since,

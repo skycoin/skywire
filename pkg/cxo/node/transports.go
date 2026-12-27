@@ -2,6 +2,7 @@
 package node
 
 import (
+	"context"
 	"errors"
 	"sync"
 
@@ -49,14 +50,19 @@ func (t *TCP) addConn(c *Conn) {
 	t.mx.Lock()
 	defer t.mx.Unlock()
 
-	t.cs[c.Address()] = c
+	if connIsAlive(c) { // it may have ended, and left the cache, already
+		t.cs[c.Address()] = c
+	}
 }
 
 func (t *TCP) getConn(address string) (c *Conn) {
 	t.mx.Lock()
 	defer t.mx.Unlock()
 
-	return t.cs[address]
+	if c = t.cs[address]; !connIsAlive(c) {
+		return nil
+	}
+	return c
 }
 
 // Listen on given address. It's possible to listen
@@ -94,6 +100,11 @@ func (t *TCP) Address() string {
 // with given address already exists, then the Connect returns this
 // existing connection.
 func (t *TCP) Connect(address string) (*Conn, error) {
+	return t.ConnectContext(context.Background(), address)
+}
+
+// ConnectContext is Connect that gives up when ctx ends.
+func (t *TCP) ConnectContext(ctx context.Context, address string) (*Conn, error) {
 	t.n.Debugf(NewOutConnPin, "[%s] connecting",
 		connString(false, true, address))
 
@@ -104,13 +115,13 @@ func (t *TCP) Connect(address string) (*Conn, error) {
 	}
 
 	// Open new transport.Connection.
-	fc, err := t.TCPFactory.Connect(address)
+	fc, err := t.TCPFactory.Connect(ctx, address)
 	if err != nil {
 		return nil, err
 	}
 
 	// Init outgoing connection (handshake, check duplicate pubkey, etc.)
-	if c, err = t.n.initConn(fc, false); err == nil {
+	if c, err = t.n.initConn(ctx, fc, false); err == nil {
 		t.addConn(c)
 	} else {
 		t.n.Errorf(err, "[%s] failed to connect", factoryConnStr(fc, false))
@@ -138,7 +149,7 @@ func (t *TCP) acceptConn(fc *transport.Connection) {
 		err = errors.New("already have incoming connection from the address")
 	} else {
 		// Init incoming connection (handshake, check duplicate pubkey, etc.)
-		c, err = t.n.initConn(fc, true)
+		c, err = t.n.initConn(context.Background(), fc, true)
 	}
 
 	if err == nil {
@@ -290,7 +301,7 @@ func (u *UDP) Connect(address string) (*Conn, error) {
 	}
 
 	// Init outgoing connection (handshake, check duplicate pubkey, etc.)
-	if c, err = u.n.initConn(fc, false); err == nil {
+	if c, err = u.n.initConn(context.Background(), fc, false); err == nil {
 		u.addConn(c)
 	} else {
 		u.n.Errorf(err, "[%s] failed to connect", factoryConnStr(fc, false))
@@ -318,7 +329,7 @@ func (u *UDP) acceptConn(fc *transport.Connection) {
 		err = errors.New("already have incoming connection from the address")
 	} else {
 		// Init incoming connection (handshake, check duplicate pubkey, etc.)
-		c, err = u.n.initConn(fc, true)
+		c, err = u.n.initConn(context.Background(), fc, true)
 	}
 
 	if err == nil {

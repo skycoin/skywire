@@ -73,6 +73,9 @@ func Gunzip(b []byte) []byte {
 	defer gzipReaderPool.Put(zr)
 	out := make([]byte, 0, gunzipSizeHint(b))
 	for {
+		if len(out) > gunzipMax {
+			return b
+		}
 		if len(out) == cap(out) {
 			out = append(out, 0)[:len(out)] // let append pick the growth
 		}
@@ -86,6 +89,9 @@ func Gunzip(b []byte) []byte {
 		}
 	}
 }
+
+// gunzipMax is the most a body may unpack to. A small body can hold gigabytes.
+const gunzipMax = 512 << 20
 
 // gzipReaderPool reuses readers, each of which allocates a 32 kB window.
 var gzipReaderPool sync.Pool

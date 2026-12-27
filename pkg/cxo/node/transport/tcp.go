@@ -2,6 +2,7 @@
 package transport
 
 import (
+	"context"
 	"net"
 	"sync"
 
@@ -65,12 +66,14 @@ func (f *TCPFactory) ListenerAddress() string {
 	return ""
 }
 
-// Connect dials a TCP address and returns a Connection.
-func (f *TCPFactory) Connect(address string) (*Connection, error) {
-	raw, err := net.Dial("tcp", address)
+// Connect dials a TCP address and returns a Connection. It gives up when ctx ends.
+func (f *TCPFactory) Connect(ctx context.Context, address string) (*Connection, error) {
+	raw, err := (&net.Dialer{}).DialContext(ctx, "tcp", address)
 	if err != nil {
 		return nil, err
 	}
+	stop := context.AfterFunc(ctx, func() { _ = raw.Close() }) //nolint:errcheck
+	defer stop()
 	nc, err := wrapNoiseXX(raw, f.localPK, f.localSK, true)
 	if err != nil {
 		_ = raw.Close() //nolint:errcheck,gosec
