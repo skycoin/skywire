@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -188,6 +189,35 @@ func CSVAddresses(csv []byte) map[cipher.Address]bool {
 		}
 	}
 	return m
+}
+
+// TransactionID is the id a raw transaction (hex) has on the chain.
+func TransactionID(rawTxn string) (string, error) {
+	txn, err := coin.DeserializeTransactionHex(strings.TrimSpace(rawTxn))
+	if err != nil {
+		return "", fmt.Errorf("decode transaction: %w", err)
+	}
+	return txn.Hash().Hex(), nil
+}
+
+// NodeTransactionKnown reports whether a skycoin node has a transaction, in a block
+// or waiting for one.
+func NodeTransactionKnown(nodeURL string) func(txid string) (bool, error) {
+	c := &http.Client{Timeout: 30 * time.Second}
+	return func(txid string) (bool, error) {
+		resp, err := c.Get(strings.TrimRight(nodeURL, "/") + "/api/v1/transaction?txid=" + url.QueryEscape(txid))
+		if err != nil {
+			return false, err
+		}
+		defer resp.Body.Close() //nolint:errcheck
+		switch resp.StatusCode {
+		case http.StatusOK:
+			return true, nil
+		case http.StatusNotFound:
+			return false, nil
+		}
+		return false, fmt.Errorf("skycoin node %s returned %d for transaction %s", nodeURL, resp.StatusCode, txid)
+	}
 }
 
 // CheckTransactionPaysExactly refuses a raw transaction (hex) unless its

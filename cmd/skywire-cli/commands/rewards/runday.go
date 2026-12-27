@@ -6,8 +6,10 @@
 package clirewards
 
 import (
+	"bytes"
 	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -207,10 +209,15 @@ func fetchAndSaveUT(flags *pflag.FlagSet, date, histDir string) error {
 	sorted := slices.Clone(entries)
 	slices.SortFunc(sorted, func(a, b uptimestats.VisorSummary) int { return cmp.Compare(a.PK.Hex(), b.PK.Hex()) })
 	var txt strings.Builder
+	visors := 0
 	for _, e := range sorted {
 		if v, ok := e.Daily[date]; ok {
+			visors++
 			fmt.Fprintf(&txt, "%s %s %s\n", e.PK.Hex(), date, v)
 		}
+	}
+	if err := uptimesComplete(filepath.Join(histDir, date+"_ut.txt"), date, visors); err != nil {
+		return err
 	}
 	if err := writeAtomic(filepath.Join(histDir, date+"_ut.txt"), 0644, func(w io.Writer) error {
 		_, err := io.WriteString(w, txt.String())
@@ -252,6 +259,16 @@ func fetchAndSaveUT(flags *pflag.FlagSet, date, histDir string) error {
 	})
 }
 
+// uptimesComplete refuses an answer with no visor for date, or with under half of those
+// already in path. A discovery that just lost its store gives one.
+func uptimesComplete(path, date string, visors int) error {
+	old, _ := os.ReadFile(path) //nolint:errcheck,gosec // no file reads as none
+	if had := bytes.Count(old, []byte("\n")); visors == 0 || visors < had/2 {
+		return fmt.Errorf("the uptimes answer has %d visors for %s, the last one had %d", visors, date, had)
+	}
+	return nil
+}
+
 // writeAllOutputs writes the four files the script tees from the four bare
 // command calls (-e, -20, -10, -12), in the same order.
 func writeAllOutputs(r *rewardResult, histDir string) error {
@@ -291,7 +308,7 @@ func writeAtomic(path string, mode os.FileMode, write func(io.Writer) error) err
 		_ = tmp.Close() //nolint:errcheck
 		return err
 	}
-	if err := tmp.Close(); err != nil {
+	if err := errors.Join(tmp.Sync(), tmp.Close()); err != nil {
 		return err
 	}
 	if err := os.Chmod(tmpName, mode); err != nil {

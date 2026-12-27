@@ -495,7 +495,7 @@ func hostShared(a, b []string) string {
 // reading this list.
 func fetchTransportBandwidthFromTPD(cmdFlags *pflag.FlagSet, bwLog *logging.Logger, hostKeys map[string][]string, useCache bool, days int, dateFilter string, local tpdMetricsReader) ([]TransportBW, map[string]int, error) {
 	// Check cache
-	if useCache {
+	if useCache && dateFilter == "" { // the cache does not say its day
 		if info, err := os.Stat(bwCacheFile); err == nil {
 			if time.Since(info.ModTime()) < tpdCacheMaxAge {
 				bwLog.Debug("Using cached bandwidth data")
@@ -609,6 +609,9 @@ func fetchTransportBandwidthFromTPD(cmdFlags *pflag.FlagSet, bwLog *logging.Logg
 		sameLANCount, len(out))
 
 	// Update cache
+	if dateFilter != "" {
+		return out, confirmed, nil
+	}
 	if err := writeAtomic(bwCacheFile, 0600, func(w io.Writer) error { return writeTransportBWList(w, out) }); err != nil {
 		bwLog.WithError(err).Warn("Failed to update bandwidth cache file")
 	}

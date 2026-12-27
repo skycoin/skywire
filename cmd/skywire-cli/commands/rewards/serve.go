@@ -76,6 +76,14 @@ func newCycle(wd string, o rewardOpts, c cycleConfig, skycoinNode string) reward
 	d.watching = true
 	cy := rewardsserver.Cycle{
 		Calc: func(_ context.Context, _ string) (rewardsserver.CalcResult, error) {
+			for _, date := range d.missedDays(cycleOpts(wd, o)) {
+				missed := cycleOpts(wd, o)
+				missed.date = date
+				log.Warnf("The rewards of %s were never calculated, trying now", date)
+				if err := contained(skycoinNode, func() error { _, err := calcCycle(d, missed); return err }); err != nil {
+					log.WithError(err).Errorf("The rewards of %s could not be calculated", date)
+				}
+			}
 			var res cycleResult
 			err := contained(skycoinNode, func() (err error) {
 				res, err = calcCycle(d, cycleOpts(wd, o))

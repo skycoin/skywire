@@ -9,20 +9,21 @@ import (
 )
 
 func TestBroadcastAndRecord(t *testing.T) {
+	payoutTxnKnownSet(t, false)
 	dir := t.TempDir()
 	marker := filepath.Join(dir, "2026-11-06.txt")
 	sent := 0
 	send := func() (string, error) { sent++; return "txid\n", nil }
 
 	// A failed broadcast leaves nothing behind, so the day can be retried.
-	if _, err := broadcastAndRecord(marker, func() (string, error) { return "", errors.New("node down") }); err == nil {
+	if _, err := broadcastAndRecord(marker, "txid", func() (string, error) { return "", errors.New("connection refused") }); err == nil {
 		t.Fatal("broadcast error was dropped")
 	}
 	if entries, _ := os.ReadDir(dir); len(entries) != 0 { //nolint:errcheck
 		t.Fatalf("a failed broadcast left %d file(s)", len(entries))
 	}
 
-	txid, err := broadcastAndRecord(marker, send)
+	txid, err := broadcastAndRecord(marker, "txid", send)
 	if err != nil || txid != "txid\n" || sent != 1 {
 		t.Fatalf("txid %q, err %v, sent %d", txid, err, sent)
 	}
@@ -47,12 +48,12 @@ func TestBroadcastAndRecordStopsBeforeSendingTwice(t *testing.T) {
 	if err := os.WriteFile(marker+".pending", nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := broadcastAndRecord(marker, send); err == nil || !strings.Contains(err.Error(), "did not finish") {
+	if _, err := broadcastAndRecord(marker, "txid", send); err == nil || !strings.Contains(err.Error(), "did not finish") {
 		t.Fatalf("unfinished send: %v", err)
 	}
 
 	// A marker that cannot be written stops the broadcast.
-	if _, err := broadcastAndRecord(filepath.Join(dir, "missing", "2026-11-07.txt"), send); err == nil {
+	if _, err := broadcastAndRecord(filepath.Join(dir, "missing", "2026-11-07.txt"), "txid", send); err == nil {
 		t.Fatal("unwritable marker: no error")
 	}
 	if sent != 0 {

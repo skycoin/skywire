@@ -56,9 +56,10 @@ type dayCycle struct {
 	cfg   cycleConfig
 	now   func() time.Time
 
-	mu         sync.Mutex
-	lastHash   map[string]string    // date to the inputs hash of the outputs on disk
-	closeTried map[string]time.Time // date to the last attempt to collect its final bandwidth
+	mu          sync.Mutex
+	lastHash    map[string]string    // date to the inputs hash of the outputs on disk
+	closeTried  map[string]time.Time // date to the last attempt to collect its final bandwidth
+	missedTried map[string]time.Time // missed date to the last attempt to calculate it
 	// watching is set when watchSpent runs, so the hash may read the spent cache as it is.
 	watching bool
 	watch    struct {
@@ -79,11 +80,12 @@ type cycleResult struct {
 
 func newDayCycle(flags *pflag.FlagSet, c cycleConfig) *dayCycle {
 	return &dayCycle{
-		flags:      flags,
-		cfg:        c,
-		now:        time.Now,
-		lastHash:   map[string]string{},
-		closeTried: map[string]time.Time{},
+		flags:       flags,
+		cfg:         c,
+		now:         time.Now,
+		lastHash:    map[string]string{},
+		closeTried:  map[string]time.Time{},
+		missedTried: map[string]time.Time{},
 	}
 }
 
@@ -107,6 +109,40 @@ func (d *dayCycle) closedAt(date string) time.Time {
 func finalFile(path string, closedAt time.Time) bool {
 	fi, err := os.Stat(path)
 	return err == nil && !fi.ModTime().Before(closedAt)
+}
+
+// missedDaysBack is how many days before yesterday the transport discovery still has
+// uptimes for.
+const missedDaysBack = 5
+
+// missedDays are the days shortly before o.date that nobody calculated or paid,
+// oldest first, each at most once an hour. A new work dir has none.
+func (d *dayCycle) missedDays(o rewardOpts) (dates []string) {
+	last, err := time.Parse("2006-01-02", o.date)
+	if err != nil {
+		return nil
+	}
+	started := false
+	entries, _ := os.ReadDir(o.histDir) //nolint:errcheck // no directory has no days
+	for _, e := range entries {
+		day, isPayout := strings.CutSuffix(e.Name(), "_rewardtxn0.csv")
+		started = started || isPayout && day < last.AddDate(0, 0, -missedDaysBack).Format("2006-01-02")
+	}
+	for i := missedDaysBack; started && i > 0; i-- {
+		date := last.AddDate(0, 0, -i).Format("2006-01-02")
+		calculated := false
+		for _, name := range []string{"_rewardtxn0.csv", ".txt", ".txt.pending"} {
+			_, err := os.Stat(filepath.Join(o.histDir, date+name))
+			calculated = calculated || err == nil
+		}
+		d.mu.Lock()
+		if !calculated && d.now().Sub(d.missedTried[date]) >= time.Hour {
+			d.missedTried[date] = d.now()
+			dates = append(dates, date)
+		}
+		d.mu.Unlock()
+	}
+	return dates
 }
 
 // calcDay calculates o.date unless it was paid or its inputs are those of

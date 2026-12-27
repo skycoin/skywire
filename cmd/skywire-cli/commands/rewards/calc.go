@@ -658,7 +658,7 @@ func sumRewardsByAddress(nodes []nodeinfo) []rewardData {
 		result = append(result, rewardData{SkyAddr: addr, Reward: reward})
 	}
 	slices.SortFunc(result, func(a, b rewardData) int {
-		return cmp.Compare(b.Reward, a.Reward)
+		return cmp.Or(cmp.Compare(b.Reward, a.Reward), cmp.Compare(a.SkyAddr, b.SkyAddr))
 	})
 	return result
 }
@@ -680,7 +680,7 @@ func aggregateBy(nodes []nodeinfo, field func(nodeinfo) float64) []rewardData {
 		result = append(result, rewardData{SkyAddr: addr, Reward: reward})
 	}
 	slices.SortFunc(result, func(a, b rewardData) int {
-		return cmp.Compare(b.Reward, a.Reward)
+		return cmp.Or(cmp.Compare(b.Reward, a.Reward), cmp.Compare(a.SkyAddr, b.SkyAddr))
 	})
 	return result
 }
@@ -1220,17 +1220,17 @@ func calcRewards(o rewardOpts) *rewardResult {
 				case versionLow:
 					return "Version below " + minVersion
 				case !archAllowed:
-					return arch
+					return "Architecture not allowed: " + arch
 				case ipErr != nil:
 					return ipErr.Error()
 				case strings.Count(ip, ".") != 3:
-					return ip
+					return "No valid IP address"
 				case uu == "":
-					return ip
+					return "No UUID"
 				case ifc == "":
-					return ifc
+					return "No network interface"
 				case len(macs) == 0 || macs[0] == "":
-					return macs[0]
+					return "No MAC address"
 				case hv != "null":
 					return hv
 				case addrErr != nil:

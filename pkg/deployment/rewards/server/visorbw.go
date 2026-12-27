@@ -14,6 +14,7 @@ package rewardsserver
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -80,7 +81,7 @@ func writeSettledVisorBW(src visorBWSource, histDir string, now time.Time, log *
 		}
 		out, err := json.MarshalIndent(day, "", "  ")
 		if err == nil {
-			err = writeFileAtomic(file, out)
+			err = writeFileAtomic(file, out, 0o600)
 		}
 		if err != nil {
 			log.WithError(err).WithField("file", file).Warn("Could not write per-visor bandwidth")
@@ -130,10 +131,18 @@ func fileExists(path string) bool {
 
 // writeFileAtomic writes via a temporary file and a rename, so the reward run
 // never reads half a file.
-func writeFileAtomic(path string, data []byte) error {
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".tmp.*")
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
+	_, err = tmp.Write(data)
+	err = errors.Join(err, tmp.Chmod(mode), tmp.Close())
+	if err == nil {
+		err = os.Rename(tmp.Name(), path) //nolint:gosec
+	}
+	if err != nil {
+		_ = os.Remove(tmp.Name()) //nolint:errcheck,gosec
+	}
+	return err
 }
