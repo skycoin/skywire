@@ -31,16 +31,24 @@ const (
 	netType = appnet.TypeSkynet
 )
 
-var (
+// options holds the flags of one run. The visor can run several instances in one
+// process, so each run needs its own.
+type options struct {
 	whitelist string
 	appPort   uint16
-)
+}
+
+var opts options
+
+func (o *options) bind(fs *pflag.FlagSet) {
+	fs.StringVar(&o.whitelist, "whitelist", "", "comma-separated list of public keys allowed to connect (empty = allow all)")
+	fs.Uint16Var(&o.appPort, "port", 0, "routing port for communication between app and visor")
+}
 
 func init() {
+	opts.bind(RootCmd.Flags())
 	launcher.RegisterApp("skysocks", RunSkysocks)
 	launcher.RegisterAppFlags("skysocks", RootCmd.Flags())
-	RootCmd.Flags().StringVar(&whitelist, "whitelist", "", "comma-separated list of public keys allowed to connect (empty = allow all)")
-	RootCmd.Flags().Uint16Var(&appPort, "port", 0, "routing port for communication between app and visor")
 }
 
 // RootCmd is the root command for skysocks
@@ -64,10 +72,11 @@ var RootCmd = &cobra.Command{
 // RunSkysocks runs the skysocks server app logic.
 func RunSkysocks(ctx context.Context, args []string) error {
 	// Parse flags when called via internal launcher
+	o := opts
 	if len(args) > 0 {
+		o = options{}
 		fs := pflag.NewFlagSet("skysocks", pflag.ContinueOnError)
-		fs.StringVar(&whitelist, "whitelist", "", "comma-separated public keys")
-		fs.Uint16Var(&appPort, "port", 0, "routing port")
+		o.bind(fs)
 		if err := fs.Parse(args); err != nil {
 			return fmt.Errorf("failed to parse flags: %w", err)
 		}
@@ -80,8 +89,8 @@ func RunSkysocks(ctx context.Context, args []string) error {
 
 	// Parse whitelist
 	var whitelistPKs []cipher.PubKey
-	if whitelist != "" {
-		for pkStr := range strings.SplitSeq(whitelist, ",") {
+	if o.whitelist != "" {
+		for pkStr := range strings.SplitSeq(o.whitelist, ",") {
 			pkStr = strings.TrimSpace(pkStr)
 			if pkStr == "" {
 				continue
@@ -104,8 +113,8 @@ func RunSkysocks(ctx context.Context, args []string) error {
 	}
 
 	port := appCl.Config().RoutingPort
-	if appPort != 0 {
-		port = routing.Port(appPort)
+	if o.appPort != 0 {
+		port = routing.Port(o.appPort)
 		appCl.SetAppPortOrLog(port)
 	}
 

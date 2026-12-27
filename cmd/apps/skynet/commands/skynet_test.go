@@ -19,7 +19,7 @@ import (
 func TestCreateRPCClientDialError(t *testing.T) {
 	// A missing-port address fails net.DialTimeout immediately (no waiting on
 	// the 5s timeout).
-	client, err := createRPCClient("missing-port")
+	client, _, err := createRPCClient("missing-port")
 	assert.Error(t, err)
 	assert.Nil(t, client)
 }
@@ -32,7 +32,7 @@ func TestCreateRPCClientSuccess(t *testing.T) {
 	require.NoError(t, err)
 	defer ln.Close() //nolint:errcheck
 
-	client, err := createRPCClient(ln.Addr().String())
+	client, _, err := createRPCClient(ln.Addr().String())
 	require.NoError(t, err)
 	assert.NotNil(t, client)
 }
@@ -51,4 +51,14 @@ func TestParseWhitelist(t *testing.T) {
 
 	_, err = parseWhitelist("notakey")
 	require.Error(t, err)
+}
+
+func TestParsePorts(t *testing.T) {
+	ports, err := parsePorts(" 8080, ,9000")
+	require.NoError(t, err)
+	assert.Equal(t, []int{8080, 9000}, ports)
+	for _, bad := range []string{"8080abc", "0", "65536", "x"} {
+		_, err := parsePorts(bad)
+		assert.Error(t, err, bad)
+	}
 }

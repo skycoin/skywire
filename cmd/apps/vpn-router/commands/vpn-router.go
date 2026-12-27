@@ -28,7 +28,9 @@ import (
 	"github.com/skycoin/skywire/pkg/vpnrouter/meshgw"
 )
 
-var (
+// options holds the flags of one run. The visor can run several instances in one
+// process, so each run needs its own.
+type options struct {
 	lanIfc          string
 	tunIfc          string
 	subnetCIDR      string
@@ -53,45 +55,47 @@ var (
 	meshCAKey       string
 	meshAliases     []string
 	appPort         uint16
-)
+}
+
+var opts options
 
 // defaultMeshCADir is where the mesh gateway persists its self-generated CA so
 // LAN clients only need to trust it once (survives restarts).
 var defaultMeshCADir = filepath.Join(skyenv.PackageConfig().LocalPath, "mesh-gateway-ca")
 
-// registerFlags declares the router flags for both cobra and the internal launcher, so the two
+// bind declares the router flags for both cobra and the internal launcher, so the two
 // never differ.
-func registerFlags(fs *pflag.FlagSet) {
-	fs.StringVar(&lanIfc, "lan-ifc", "", "downstream interface serving clients (e.g. eth1 or wlan0) — REQUIRED")
-	fs.StringVar(&tunIfc, "tun-ifc", "", "upstream mesh-VPN tunnel to NAT into (empty = auto-detect the first tun* the vpn-client brings up)")
-	fs.StringVar(&subnetCIDR, "subnet", "192.168.42.1/24", "router gateway address + downstream subnet, as <gateway-ip>/<prefix>")
-	fs.StringVar(&dhcpStart, "dhcp-start", "", "DHCP pool start (empty = .10 of the subnet)")
-	fs.StringVar(&dhcpEnd, "dhcp-end", "", "DHCP pool end (empty = .254 of the subnet)")
-	fs.StringVar(&dnsAddr, "dns", "", "DNS advertised to clients over DHCP (empty = the router itself)")
-	fs.StringVar(&leaseTime, "lease", "12h", "DHCP lease time")
-	fs.BoolVar(&wifi, "wifi", false, "WiFi-out: also run hostapd to beacon an AP on the downstream interface")
-	fs.StringVar(&ssid, "ssid", "", "WiFi SSID (with --wifi)")
-	fs.StringVar(&passphrase, "passphrase", "", "WiFi WPA2 passphrase, 8–63 chars (with --wifi)")
-	fs.StringVar(&band, "band", "2.4", "WiFi band: 2.4 or 5 (with --wifi)")
-	fs.IntVar(&channel, "channel", 0, "WiFi channel (0 = default for the band)")
-	fs.StringVar(&country, "country", "US", "WiFi regulatory country code (with --wifi)")
-	fs.BoolVar(&openWiFi, "open", false, "allow an open (passphrase-less) WiFi network")
-	fs.BoolVar(&meshGateway, "mesh-gateway", false, "mesh gateway: resolve *.dmsg / *.skynet for downstream clients and proxy them over the mesh (visor-launched only)")
-	fs.BoolVar(&meshGatewayOnly, "mesh-gateway-only", false, "standalone mesh gateway: ONLY serve *.dmsg / *.skynet DNS + transparent proxy for the LAN (no DHCP / NAT / tunnel) — for a board behind an existing OpenWRT/DD-WRT router (visor-launched only)")
-	fs.StringVar(&meshGWCIDR, "mesh-gateway-cidr", "", "synthetic-IP pool the mesh gateway leases from (empty = 100.64.0.0/16)")
-	fs.StringVar(&meshBind, "mesh-bind", "", "standalone mesh gateway: address the DNS + transparent proxy bind (empty = 0.0.0.0)")
-	fs.IntVar(&meshDNSPort, "mesh-dns-port", 53, "standalone mesh gateway: DNS port the upstream router forwards .dmsg/.skynet to")
-	fs.BoolVar(&meshTLS, "mesh-gateway-tls", false, "mesh gateway: TLS-MITM HTTPS to *.dmsg/*.skynet with a self-generated CA (LAN clients must trust it)")
-	fs.StringVar(&meshCACert, "mesh-gateway-ca", "", "mesh-gateway CA cert path (empty = <local>/mesh-gateway-ca/ca.pem; generated if absent)")
-	fs.StringVar(&meshCAKey, "mesh-gateway-ca-key", "", "mesh-gateway CA key path (empty = <local>/mesh-gateway-ca/ca.key)")
-	fs.StringArrayVar(&meshAliases, "mesh-alias", nil, "mesh-gateway friendly name → PK, as name=<pk> (repeatable); reach http://<name>.dmsg")
-	fs.Uint16Var(&appPort, "port", 0, "routing port for communication between app and visor")
+func (o *options) bind(fs *pflag.FlagSet) {
+	fs.StringVar(&o.lanIfc, "lan-ifc", "", "downstream interface serving clients (e.g. eth1 or wlan0) — REQUIRED")
+	fs.StringVar(&o.tunIfc, "tun-ifc", "", "upstream mesh-VPN tunnel to NAT into (empty = auto-detect the first tun* the vpn-client brings up)")
+	fs.StringVar(&o.subnetCIDR, "subnet", "192.168.42.1/24", "router gateway address + downstream subnet, as <gateway-ip>/<prefix>")
+	fs.StringVar(&o.dhcpStart, "dhcp-start", "", "DHCP pool start (empty = .10 of the subnet)")
+	fs.StringVar(&o.dhcpEnd, "dhcp-end", "", "DHCP pool end (empty = .254 of the subnet)")
+	fs.StringVar(&o.dnsAddr, "dns", "", "DNS advertised to clients over DHCP (empty = the router itself)")
+	fs.StringVar(&o.leaseTime, "lease", "12h", "DHCP lease time")
+	fs.BoolVar(&o.wifi, "wifi", false, "WiFi-out: also run hostapd to beacon an AP on the downstream interface")
+	fs.StringVar(&o.ssid, "ssid", "", "WiFi SSID (with --wifi)")
+	fs.StringVar(&o.passphrase, "passphrase", "", "WiFi WPA2 passphrase, 8–63 chars (with --wifi)")
+	fs.StringVar(&o.band, "band", "2.4", "WiFi band: 2.4 or 5 (with --wifi)")
+	fs.IntVar(&o.channel, "channel", 0, "WiFi channel (0 = default for the band)")
+	fs.StringVar(&o.country, "country", "US", "WiFi regulatory country code (with --wifi)")
+	fs.BoolVar(&o.openWiFi, "open", false, "allow an open (passphrase-less) WiFi network")
+	fs.BoolVar(&o.meshGateway, "mesh-gateway", false, "mesh gateway: resolve *.dmsg / *.skynet for downstream clients and proxy them over the mesh (visor-launched only)")
+	fs.BoolVar(&o.meshGatewayOnly, "mesh-gateway-only", false, "standalone mesh gateway: ONLY serve *.dmsg / *.skynet DNS + transparent proxy for the LAN (no DHCP / NAT / tunnel) — for a board behind an existing OpenWRT/DD-WRT router (visor-launched only)")
+	fs.StringVar(&o.meshGWCIDR, "mesh-gateway-cidr", "", "synthetic-IP pool the mesh gateway leases from (empty = 100.64.0.0/16)")
+	fs.StringVar(&o.meshBind, "mesh-bind", "", "standalone mesh gateway: address the DNS + transparent proxy bind (empty = 0.0.0.0)")
+	fs.IntVar(&o.meshDNSPort, "mesh-dns-port", 53, "standalone mesh gateway: DNS port the upstream router forwards .dmsg/.skynet to")
+	fs.BoolVar(&o.meshTLS, "mesh-gateway-tls", false, "mesh gateway: TLS-MITM HTTPS to *.dmsg/*.skynet with a self-generated CA (LAN clients must trust it)")
+	fs.StringVar(&o.meshCACert, "mesh-gateway-ca", "", "mesh-gateway CA cert path (empty = <local>/mesh-gateway-ca/ca.pem; generated if absent)")
+	fs.StringVar(&o.meshCAKey, "mesh-gateway-ca-key", "", "mesh-gateway CA key path (empty = <local>/mesh-gateway-ca/ca.key)")
+	fs.StringArrayVar(&o.meshAliases, "mesh-alias", nil, "mesh-gateway friendly name → PK, as name=<pk> (repeatable); reach http://<name>.dmsg")
+	fs.Uint16Var(&o.appPort, "port", 0, "routing port for communication between app and visor")
 }
 
 func init() {
 	launcher.RegisterApp(skyenv.VPNRouterName, RunVPNRouter)
 	launcher.RegisterAppFlags(skyenv.VPNRouterName, RootCmd.Flags())
-	registerFlags(RootCmd.Flags())
+	opts.bind(RootCmd.Flags())
 }
 
 // RootCmd is the vpn-router app command.
@@ -117,9 +121,11 @@ func Execute() {
 // RunVPNRouter is the launcher AppFunc. It sets up the downstream interface and DHCP/DNS or
 // WiFi, and NATs clients into vpn-client's tunnel.
 func RunVPNRouter(ctx context.Context, args []string) error {
+	o := opts
 	if len(args) > 0 {
+		o = options{}
 		fs := pflag.NewFlagSet("vpn-router", pflag.ContinueOnError)
-		registerFlags(fs)
+		o.bind(fs)
 		if err := fs.Parse(args); err != nil {
 			return fmt.Errorf("failed to parse flags: %w", err)
 		}
@@ -127,16 +133,16 @@ func RunVPNRouter(ctx context.Context, args []string) error {
 
 	// With no PROC_CONFIG, run as a plain daemon with no status reports, as routing needs no visor.
 	if _, launched := os.LookupEnv(appcommon.EnvProcConfig); !launched {
-		return runStandalone(ctx)
+		return o.runStandalone(ctx)
 	}
 
 	appCl := app.NewClient(nil)
 	defer appCl.Close()
 	logger := appCl.Log()
 
-	if appPort != 0 {
-		if err := appCl.SetAppPort(routing.Port(appPort)); err != nil {
-			logger.WithError(err).WithField("port", appPort).Warn("Failed to set app port")
+	if o.appPort != 0 {
+		if err := appCl.SetAppPort(routing.Port(o.appPort)); err != nil {
+			logger.WithError(err).WithField("port", o.appPort).Warn("Failed to set app port")
 		}
 	}
 
@@ -145,10 +151,10 @@ func RunVPNRouter(ctx context.Context, args []string) error {
 
 	// Standalone mesh-gateway mode: serve .dmsg/.skynet DNS + transparent proxy
 	// for the LAN only, with no DHCP/NAT/tunnel. Runs behind an existing router.
-	if meshGatewayOnly {
+	if o.meshGatewayOnly {
 		setAppStatus(appCl, logger, appserver.AppDetailedStatusRunning)
 		defer setAppStatus(appCl, logger, appserver.AppDetailedStatusStopped)
-		if err := runMeshGatewayOnly(ctx, vpn.MeshDialer(appCl), logger); err != nil {
+		if err := o.runMeshGatewayOnly(ctx, vpn.MeshDialer(appCl), logger); err != nil {
 			logger.WithError(err).Error("standalone mesh gateway exited with error")
 			setAppErr(appCl, logger, err)
 			return err
@@ -156,7 +162,7 @@ func RunVPNRouter(ctx context.Context, args []string) error {
 		return nil
 	}
 
-	cfg, err := buildRouterConfig(vpn.MeshDialer(appCl))
+	cfg, err := o.buildRouterConfig(vpn.MeshDialer(appCl))
 	if err != nil {
 		logger.WithError(err).Error("invalid vpn-router configuration")
 		setAppErr(appCl, logger, err)
@@ -182,18 +188,18 @@ func RunVPNRouter(ctx context.Context, args []string) error {
 }
 
 // runStandalone runs the router without the visor's app-server until a signal or ctx cancels.
-func runStandalone(ctx context.Context) error {
+func (o options) runStandalone(ctx context.Context) error {
 	logger := logging.New()
 	logger.SetOutput(cmdutil.Stderr())
 
 	// The mesh gateway dials through the app-server, so fail clearly rather than run without mesh.
-	if meshGatewayOnly || meshGateway {
+	if o.meshGatewayOnly || o.meshGateway {
 		return fmt.Errorf("--mesh-gateway / --mesh-gateway-only need the visor app-server to dial the mesh; launch vpn-router from a visor, not directly")
 	}
 
 	// Standalone has no visor app-server, so no mesh dialer (nil). buildRouterConfig
 	// rejects --mesh-gateway here with a clear error.
-	cfg, err := buildRouterConfig(nil)
+	cfg, err := o.buildRouterConfig(nil)
 	if err != nil {
 		return fmt.Errorf("invalid vpn-router configuration: %w", err)
 	}
@@ -210,58 +216,58 @@ func runStandalone(ctx context.Context) error {
 
 // buildRouterConfig turns flags into a vpn.RouterConfig. dialer backs --mesh-gateway and is
 // nil in standalone mode, where the gateway cannot run.
-func buildRouterConfig(dialer meshgw.MeshDial) (vpn.RouterConfig, error) {
-	gw, subnet, err := net.ParseCIDR(subnetCIDR)
+func (o options) buildRouterConfig(dialer meshgw.MeshDial) (vpn.RouterConfig, error) {
+	gw, subnet, err := net.ParseCIDR(o.subnetCIDR)
 	if err != nil {
-		return vpn.RouterConfig{}, fmt.Errorf("invalid --subnet %q (want <gateway-ip>/<prefix>, e.g. 192.168.42.1/24): %w", subnetCIDR, err)
+		return vpn.RouterConfig{}, fmt.Errorf("invalid --subnet %q (want <gateway-ip>/<prefix>, e.g. 192.168.42.1/24): %w", o.subnetCIDR, err)
 	}
 	cfg := vpn.RouterConfig{
-		LANInterface: lanIfc,
-		TUNInterface: tunIfc,
+		LANInterface: o.lanIfc,
+		TUNInterface: o.tunIfc,
 		Gateway:      gw,
 		Subnet:       subnet,
-		LeaseTime:    leaseTime,
+		LeaseTime:    o.leaseTime,
 	}
-	if dhcpStart != "" {
-		if cfg.DHCPStart = net.ParseIP(dhcpStart); cfg.DHCPStart == nil {
-			return cfg, fmt.Errorf("invalid --dhcp-start %q", dhcpStart)
+	if o.dhcpStart != "" {
+		if cfg.DHCPStart = net.ParseIP(o.dhcpStart); cfg.DHCPStart == nil {
+			return cfg, fmt.Errorf("invalid --dhcp-start %q", o.dhcpStart)
 		}
 	}
-	if dhcpEnd != "" {
-		if cfg.DHCPEnd = net.ParseIP(dhcpEnd); cfg.DHCPEnd == nil {
-			return cfg, fmt.Errorf("invalid --dhcp-end %q", dhcpEnd)
+	if o.dhcpEnd != "" {
+		if cfg.DHCPEnd = net.ParseIP(o.dhcpEnd); cfg.DHCPEnd == nil {
+			return cfg, fmt.Errorf("invalid --dhcp-end %q", o.dhcpEnd)
 		}
 	}
-	if dnsAddr != "" {
-		if cfg.DNS = net.ParseIP(dnsAddr); cfg.DNS == nil {
-			return cfg, fmt.Errorf("invalid --dns %q", dnsAddr)
+	if o.dnsAddr != "" {
+		if cfg.DNS = net.ParseIP(o.dnsAddr); cfg.DNS == nil {
+			return cfg, fmt.Errorf("invalid --dns %q", o.dnsAddr)
 		}
 	}
-	if wifi {
+	if o.wifi {
 		cfg.WiFi = &vpn.WiFiConfig{
-			SSID:        ssid,
-			Passphrase:  passphrase,
-			Band:        band,
-			Channel:     channel,
-			CountryCode: country,
-			AllowOpen:   openWiFi,
+			SSID:        o.ssid,
+			Passphrase:  o.passphrase,
+			Band:        o.band,
+			Channel:     o.channel,
+			CountryCode: o.country,
+			AllowOpen:   o.openWiFi,
 		}
 	}
-	if meshGateway {
+	if o.meshGateway {
 		if dialer == nil {
 			return cfg, fmt.Errorf("--mesh-gateway needs the visor app-server to dial the mesh; it cannot run in standalone mode")
 		}
 		cfg.MeshDial = dialer
-		cfg.MeshGatewayCIDR = meshGWCIDR
-		if len(meshAliases) > 0 {
-			aliases, err := vpn.ParseMeshAliases(meshAliases)
+		cfg.MeshGatewayCIDR = o.meshGWCIDR
+		if len(o.meshAliases) > 0 {
+			aliases, err := vpn.ParseMeshAliases(o.meshAliases)
 			if err != nil {
 				return cfg, err
 			}
 			cfg.MeshAliases = aliases
 		}
-		if meshTLS {
-			minter, err := vpn.LoadOrCreateMeshCA(meshCACert, meshCAKey, defaultMeshCADir)
+		if o.meshTLS {
+			minter, err := vpn.LoadOrCreateMeshCA(o.meshCACert, o.meshCAKey, defaultMeshCADir)
 			if err != nil {
 				return cfg, err
 			}

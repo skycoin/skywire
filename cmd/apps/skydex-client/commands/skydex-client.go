@@ -52,7 +52,9 @@ const (
 	notifyTagLifecycle = "skydex-lifecycle"
 )
 
-var (
+// options holds the flags of one run. The visor can run several instances in one
+// process, so each run needs its own.
+type options struct {
 	// uiAddr is the localhost address the trading UI is served on.
 	uiAddr string
 	// port is the app routing port (source port for dmsg dials to the market).
@@ -68,16 +70,22 @@ var (
 	// "<hex-salt>:<hex-hash>" format. Empty (the default) serves it ungated,
 	// which is the desktop behavior; see auth.go for who needs the gate.
 	passwordFile string
-)
+}
+
+var opts options
+
+func (o *options) bind(fs *pflag.FlagSet) {
+	fs.StringVar(&o.uiAddr, "addr", skyenv.SkydexClientAddr, "address to serve the trading UI on")
+	fs.Uint16Var(&o.port, "port", 0, "routing port for communication between app and visor")
+	fs.StringVar(&o.marketPK, "market-pk", "", "default skydex-market public key (pre-filled in the UI; not auto-connected)")
+	fs.Uint16Var(&o.marketPort, "market-port", skyenv.SkydexMarketPort, "market dmsg routing port to dial (must match the market's --port)")
+	fs.StringVar(&o.passwordFile, "password-file", "", "file holding the trading UI's basic-auth credential (empty = ungated)")
+}
 
 func init() {
+	opts.bind(RootCmd.Flags())
 	launcher.RegisterApp(skyenv.SkydexClientName, RunSkydexClient)
 	launcher.RegisterAppFlags(skyenv.SkydexClientName, RootCmd.Flags())
-	RootCmd.Flags().StringVar(&uiAddr, "addr", skyenv.SkydexClientAddr, "address to serve the trading UI on")
-	RootCmd.Flags().Uint16Var(&port, "port", 0, "routing port for communication between app and visor")
-	RootCmd.Flags().StringVar(&marketPK, "market-pk", "", "default skydex-market public key (pre-filled in the UI; not auto-connected)")
-	RootCmd.Flags().Uint16Var(&marketPort, "market-port", skyenv.SkydexMarketPort, "market dmsg routing port to dial (must match the market's --port)")
-	RootCmd.Flags().StringVar(&passwordFile, "password-file", "", "file holding the trading UI's basic-auth credential (empty = ungated)")
 }
 
 // RootCmd is the root command for skydex-client.
@@ -168,16 +176,23 @@ func shortPK(pk string) string {
 	return pk
 }
 
+// engineStopError is the reason shown for an engine that ended by itself. It
+// logs its own fatal errors and then returns nil.
+func engineStopError(err error) error {
+	if err == nil {
+		return errors.New("the trading UI stopped, the reason is in the log")
+	}
+	return fmt.Errorf("the trading UI stopped: %w", err)
+}
+
 // RunSkydexClient runs the skydex-client app: it serves the trading UI (from the
 // skycoin engine) and dials the market over dmsg on demand.
 func RunSkydexClient(ctx context.Context, args []string) error {
+	o := opts
 	if len(args) > 0 {
+		o = options{}
 		fs := pflag.NewFlagSet("skydex-client", pflag.ContinueOnError)
-		fs.StringVar(&uiAddr, "addr", skyenv.SkydexClientAddr, "trading UI address")
-		fs.Uint16Var(&port, "port", 0, "routing port")
-		fs.StringVar(&marketPK, "market-pk", "", "default market public key")
-		fs.Uint16Var(&marketPort, "market-port", skyenv.SkydexMarketPort, "market dmsg routing port to dial")
-		fs.StringVar(&passwordFile, "password-file", "", "trading UI basic-auth credential file")
+		o.bind(fs)
 		if err := fs.Parse(args); err != nil {
 			return err
 		}
@@ -192,18 +207,42 @@ func RunSkydexClient(ctx context.Context, args []string) error {
 	appCl.LogInfo("Build info: %s", buildinfo.Version())
 	appCl.SetStatusOrLog(appserver.AppDetailedStatusStarting)
 
-	if port != 0 {
-		appCl.Client.SetAppPortOrLog(routing.Port(port))
+	if o.port != 0 {
+		appCl.Client.SetAppPortOrLog(routing.Port(o.port))
 	}
 
-	dialer := appnetDialer{appCl: appCl, marketPort: routing.Port(marketPort)}
+	dialer := appnetDialer{appCl: appCl, marketPort: routing.Port(o.marketPort)}
 
-	// Keep asserting "Running" while the client is up. The SkyDEX client has no
-	// persistent skywire connection while idle — it only dials a market on demand
-	// — so the visor can't infer "running" from a connection summary, and the
-	// visor's late one-time "Starting" write can otherwise leave it stuck orange.
+	// The gate, when one is asked for, takes over uiAddr and moves the engine
+	// to a private port. Failure is fatal rather than a fallback to serving
+	// ungated: a caller that passed --password-file wants the surface closed,
+	// and quietly opening it is the one outcome worse than not starting.
+	if err := loadUIPassword(o.passwordFile); err != nil {
+		err = fmt.Errorf("password file %s: %w", o.passwordFile, err)
+		appCl.SetErrorOrLog(err)
+		return err
+	}
+	if o.passwordFile != "" && !uiPasswordSet() {
+		err := fmt.Errorf(
+			"password file %s holds no usable credential; refusing to serve the trading UI ungated",
+			o.passwordFile,
+		)
+		appCl.SetErrorOrLog(err)
+		return err
+	}
+	engineAddr, err := gatedServer(ctx, o.uiAddr, appCl.Log())
+	if err != nil {
+		err = fmt.Errorf("serve trading UI gate: %w", err)
+		appCl.SetErrorOrLog(err)
+		return err
+	}
+
+	// The client holds no connection while idle, so the visor cannot tell that it
+	// runs, and its own late "Starting" write can otherwise stay.
 	appCl.SetStatusOrLog(appserver.AppDetailedStatusRunning)
+	statusDone := make(chan struct{})
 	go func() {
+		defer close(statusDone)
 		ticker := time.NewTicker(5 * time.Second)
 		defer ticker.Stop()
 		for {
@@ -216,30 +255,13 @@ func RunSkydexClient(ctx context.Context, args []string) error {
 		}
 	}()
 
-	// The gate, when one is asked for, takes over uiAddr and moves the engine
-	// to a private port. Failure is fatal rather than a fallback to serving
-	// ungated: a caller that passed --password-file wants the surface closed,
-	// and quietly opening it is the one outcome worse than not starting.
-	if err := loadUIPassword(passwordFile); err != nil {
-		return fmt.Errorf("password file %s: %w", passwordFile, err)
-	}
-	if passwordFile != "" && !uiPasswordSet() {
-		return fmt.Errorf(
-			"password file %s holds no usable credential; refusing to serve the trading UI ungated",
-			passwordFile,
-		)
-	}
-	engineAddr, err := gatedServer(ctx, uiAddr, appCl.Log())
-	if err != nil {
-		return fmt.Errorf("serve trading UI gate: %w", err)
-	}
-
-	cfg := skydexclient.Config{UIAddr: engineAddr, DefaultPK: marketPK}
+	cfg := skydexclient.Config{UIAddr: engineAddr, DefaultPK: o.marketPK}
 	errCh := make(chan error, 1)
 	go func() { errCh <- skydexclient.Run(ctx, cfg, dialer, logrusbridge.New(appCl.Log())) }()
 
 	termCh := make(chan os.Signal, 1)
 	signal.Notify(termCh, os.Interrupt)
+	defer signal.Stop(termCh)
 
 	select {
 	case <-termCh:
@@ -260,11 +282,17 @@ func RunSkydexClient(ctx context.Context, args []string) error {
 		// Body stays generic: engine errors can carry local paths.
 		if ctx.Err() == nil {
 			appCl.NotifyOrLog("SkyDEX", "Trading client stopped unexpectedly", notifyTagLifecycle)
+			cancel()
+			<-statusDone
+			err = engineStopError(err)
+			appCl.SetErrorOrLog(err)
+			return err
 		}
 	case <-ctx.Done():
 		appCl.LogInfo("Context canceled, shutting down...")
 	}
 	cancel()
+	<-statusDone
 	appCl.SetStatusOrLog(appserver.AppDetailedStatusStopped)
 
 	return nil

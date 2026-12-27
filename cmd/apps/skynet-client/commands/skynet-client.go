@@ -35,100 +35,77 @@ const (
 const transportHelp = "path to the server: auto tries skynet and sends a connection over dmsg when no skynet route comes up within 5s, " +
 	"skynet uses routes only, dmsg uses dmsg only (default auto, or skynet when a route flag such as --direct or --min-hops is set)"
 
-// transportDefault is --transport, or when it is unset auto, unless a skynet
-// route flag is set: a route shape such as --min-hops asks for skynet, and
-// sending those connections over dmsg would quietly drop it.
-func transportDefault() (string, error) {
-	if transport != "" {
-		return skynet.ParseTransport(transport)
+// options holds the flags of one run. The visor runs several forwards in one
+// process, so each run needs its own.
+type options struct {
+	srv        string
+	remotePort int
+	localPort  int
+	appPort    uint16
+	// routes is the number of parallel mux routes, where 0 or 1 is a single route.
+	routes int
+	// minHops of 2 or more rejects direct routes. Without it every mux route
+	// would share the one direct transport.
+	minHops int
+	// The per-direction values win over minHops and routes for their direction.
+	fwdMinHops int
+	revMinHops int
+	fwdMux     int
+	revMux     int
+	// direct dials one hop over a direct transport and bypasses the route finder,
+	// so the forward comes back by itself when the peer restarts.
+	direct bool
+	// reconnect retries the dial of an accepted connection, so a local client
+	// survives a restart of the remote visor.
+	reconnect      bool
+	reconnectDelay int64
+	// spares is the number of standby route groups, where -1 picks automatically.
+	spares int
+	// transport is auto, skynet or dmsg, or empty for transportDefault.
+	transport string
+}
+
+var opts options
+
+func (o *options) bind(fs *pflag.FlagSet) {
+	fs.StringVar(&o.srv, "srv", "", "remote server public key")
+	fs.IntVar(&o.remotePort, "remote", 0, "remote port to forward")
+	fs.IntVar(&o.localPort, "local", 0, "local port to listen on")
+	fs.Uint16Var(&o.appPort, "port", 0, "routing port for communication between app and visor")
+	fs.IntVar(&o.routes, "routes", 0, "number of parallel skynet mux routes (0 or 1 = single route)")
+	fs.IntVar(&o.minHops, "min-hops", 0, "minimum hops per route (1 allows a direct route, 2 puts one visor in between, 0 uses the visor's setting)")
+	fs.IntVar(&o.fwdMinHops, "forward-min-hops", 0, "per-direction forward MinHops override (>=2 forces multi-hop on forward direction only)")
+	fs.IntVar(&o.revMinHops, "reverse-min-hops", 0, "per-direction reverse MinHops override (>=2 forces multi-hop on reverse direction only)")
+	fs.IntVar(&o.fwdMux, "forward-mux", 0, "per-direction forward MuxRoutes override (>0 sets forward leg count independent of --routes)")
+	fs.IntVar(&o.revMux, "reverse-mux", 0, "per-direction reverse MuxRoutes override (>0 sets reverse leg count; canonical download-heavy shape: --forward-mux 1 --reverse-mux N)")
+	fs.BoolVar(&o.direct, "direct", false, "force a direct-transport-only route (create the transport on demand, dial 1-hop, bypass the route-finder); self-heals when the peer restarts")
+	fs.BoolVar(&o.reconnect, "reconnect", false, "retry per-accept dial indefinitely instead of dropping local conn on remote-visor failure")
+	fs.Int64Var(&o.reconnectDelay, "reconnect-delay", 2, "seconds between per-accept dial retries when --reconnect is set")
+	fs.IntVar(&o.spares, "spares", -1, "spare routes held for leg fail-over; a dead leg is replaced from them (-1 = 3 with --routes above 1, else 0)")
+	fs.StringVar(&o.transport, "transport", "", transportHelp)
+}
+
+// transportDefault is --transport, or when it is unset auto, unless a route
+// flag is set, as sending those connections over dmsg would drop the shape.
+func (o options) transportDefault() (string, error) {
+	if o.transport != "" {
+		return skynet.ParseTransport(o.transport)
 	}
-	if direct || routes != 0 || minHops != 0 || fwdMinHops != 0 || revMinHops != 0 || fwdMux != 0 || revMux != 0 {
+	if o.routed() {
 		return skynet.TransportSkynet, nil
 	}
 	return skynet.TransportAuto, nil
 }
 
-var (
-	// srv is the remote server public key
-	srv string
-	// remotePort is the port to connect to on the remote server
-	remotePort int
-	// localPort is the local port to listen on
-	localPort int
-	// appPort is the routing port for the app
-	appPort uint16
-	// routes is the number of parallel skynet mux routes to use for the
-	// underlying app-level conn. 0 or 1 = single route (legacy Dial
-	// path); N > 1 = router establishes N parallel mux routes and the
-	// app sees a single conn whose payload is striped across them.
-	routes int
-	// minHops, when >= 2, forces the router to find non-direct paths
-	// (rejecting any direct transport between this visor and the
-	// remote). Needed in combination with routes > 1 to actually
-	// exercise the mux>direct hypothesis end-to-end: without
-	// min-hops, the router happily picks the direct transport for
-	// every mux route, so N mux streams ride one TCP socket and
-	// nothing is multiplexed across intermediates.
-	minHops int
-	// fwdMinHops / revMinHops are per-direction MinHops overrides for
-	// bandwidth-asymmetric workloads (HTTP GET = tiny upstream + bulk
-	// downstream). When > 0 they win over min-hops for THAT direction.
-	// Canonical asymmetric test: --forward-min-hops 0 --reverse-min-hops 2
-	// lets forward stay direct while reverse is forced multi-hop.
-	fwdMinHops int
-	revMinHops int
-	// fwdMux / revMux are per-direction MuxRoutes overrides. When > 0
-	// they win over --routes for THAT direction's route count.
-	// Canonical download-heavy shape: --forward-mux 1 --reverse-mux 4
-	// yields 1 forward leg (cheap upstream) + 4 reverse legs that
-	// aggregate the bulk payload.
-	fwdMux int
-	revMux int
-	// direct, when set, forces a direct-transport-only route to the server:
-	// the router creates a direct transport if none exists and dials 1-hop
-	// over it, bypassing the route-finder. For control-plane forwards (e.g.
-	// the rsn-pprof resolving-proxy bridge) that need a reliable single hop
-	// and must self-heal when the peer restarts and its transport drops —
-	// avoiding the silent flaky-multihop fallback. Mutually exclusive with
-	// --min-hops >= 2 / --routes > 1 (which exist to force multi-hop).
-	direct bool
-	// reconnect, when set, makes per-accept dial failures retry
-	// indefinitely (with --reconnect-delay between attempts) instead
-	// of dropping the local conn on first failure. Closes the gap
-	// during remote-visor restarts: a browser refresh that lands
-	// during the remote's downtime keeps the local TCP open until
-	// the remote comes back, instead of returning ECONNREFUSED.
-	// Per-accept rather than outer-loop because skynet-client's
-	// local listener already survives indefinitely — the failure
-	// site is inside handleLocalConn's dialRemote, not at startup.
-	reconnect      bool
-	reconnectDelay int64
-	// spares is how many standby route groups a multi-route forward holds so
-	// the router can replace a dead leg from them. -1 picks automatically.
-	spares int
-	// transport is auto, skynet or dmsg; empty picks auto, or skynet when a
-	// skynet route flag is set (see transportDefault).
-	transport string
-)
+// routed reports whether any route flag is set.
+func (o options) routed() bool {
+	return o.direct || o.routes != 0 || o.minHops != 0 || o.fwdMinHops != 0 || o.revMinHops != 0 || o.fwdMux != 0 || o.revMux != 0
+}
 
 func init() {
+	opts.bind(RootCmd.Flags())
 	launcher.RegisterApp("skynet-client", RunSkynetClient)
 	launcher.RegisterAppFlags("skynet-client", RootCmd.Flags())
-	RootCmd.Flags().StringVar(&srv, "srv", "", "remote server public key")
-	RootCmd.Flags().IntVar(&remotePort, "remote", 0, "remote port to forward")
-	RootCmd.Flags().IntVar(&localPort, "local", 0, "local port to listen on")
-	RootCmd.Flags().Uint16Var(&appPort, "port", 0, "routing port for communication between app and visor")
-	RootCmd.Flags().IntVar(&routes, "routes", 0, "number of parallel skynet mux routes (0 or 1 = single route)")
-	RootCmd.Flags().IntVar(&minHops, "min-hops", 0, "minimum hops per route (1 allows a direct route, 2 puts one visor in between, 0 uses the visor's setting)")
-	RootCmd.Flags().IntVar(&fwdMinHops, "forward-min-hops", 0, "per-direction forward MinHops override (>=2 forces multi-hop on forward direction only)")
-	RootCmd.Flags().IntVar(&revMinHops, "reverse-min-hops", 0, "per-direction reverse MinHops override (>=2 forces multi-hop on reverse direction only)")
-	RootCmd.Flags().IntVar(&fwdMux, "forward-mux", 0, "per-direction forward MuxRoutes override (>0 sets forward leg count independent of --routes)")
-	RootCmd.Flags().IntVar(&revMux, "reverse-mux", 0, "per-direction reverse MuxRoutes override (>0 sets reverse leg count; canonical download-heavy shape: --forward-mux 1 --reverse-mux N)")
-	RootCmd.Flags().BoolVar(&direct, "direct", false, "force a direct-transport-only route (create the transport on demand, dial 1-hop, bypass the route-finder); self-heals when the peer restarts")
-	RootCmd.Flags().BoolVar(&reconnect, "reconnect", false, "retry per-accept dial indefinitely instead of dropping local conn on remote-visor failure")
-	RootCmd.Flags().Int64Var(&reconnectDelay, "reconnect-delay", 2, "seconds between per-accept dial retries when --reconnect is set")
-	RootCmd.Flags().IntVar(&spares, "spares", -1, "spare routes held for leg fail-over; a dead leg is replaced from them (-1 = 3 with --routes above 1, else 0)")
-	RootCmd.Flags().StringVar(&transport, "transport", "", transportHelp)
 }
 
 // RootCmd is the root command for skynet-client
@@ -152,23 +129,11 @@ var RootCmd = &cobra.Command{
 // RunSkynetClient runs the skynet client app logic.
 func RunSkynetClient(ctx context.Context, args []string) error {
 	// Parse flags when called via internal launcher
+	o := opts
 	if len(args) > 0 {
+		o = options{}
 		fs := pflag.NewFlagSet("skynet-client", pflag.ContinueOnError)
-		fs.StringVar(&srv, "srv", "", "remote server public key")
-		fs.IntVar(&remotePort, "remote", 0, "remote port")
-		fs.IntVar(&localPort, "local", 0, "local port")
-		fs.Uint16Var(&appPort, "port", 0, "routing port")
-		fs.IntVar(&routes, "routes", 0, "number of parallel skynet mux routes")
-		fs.IntVar(&minHops, "min-hops", 0, "minimum hop count (>=2 rejects direct paths)")
-		fs.IntVar(&fwdMinHops, "forward-min-hops", 0, "per-direction forward MinHops override")
-		fs.IntVar(&revMinHops, "reverse-min-hops", 0, "per-direction reverse MinHops override")
-		fs.IntVar(&fwdMux, "forward-mux", 0, "per-direction forward MuxRoutes override")
-		fs.IntVar(&revMux, "reverse-mux", 0, "per-direction reverse MuxRoutes override")
-		fs.BoolVar(&direct, "direct", false, "force a direct-transport-only route (create on demand, dial 1-hop, bypass route-finder)")
-		fs.BoolVar(&reconnect, "reconnect", false, "retry per-accept dial indefinitely on failure")
-		fs.Int64Var(&reconnectDelay, "reconnect-delay", 2, "seconds between per-accept dial retries")
-		fs.IntVar(&spares, "spares", -1, "spare routes held for leg fail-over (-1 = auto)")
-		fs.StringVar(&transport, "transport", "", transportHelp)
+		o.bind(fs)
 		if err := fs.Parse(args); err != nil {
 			return fmt.Errorf("failed to parse flags: %w", err)
 		}
@@ -180,41 +145,41 @@ func RunSkynetClient(ctx context.Context, args []string) error {
 	appCl.Log().Infof("Build info: %s", buildinfo.Version())
 
 	// Validate required flags
-	if srv == "" {
+	if o.srv == "" {
 		err := fmt.Errorf("--srv flag (remote server public key) is required")
 		appCl.SetErrorOrLog(err)
 		return err
 	}
 
 	var remotePK cipher.PubKey
-	if err := remotePK.Set(srv); err != nil {
+	if err := remotePK.Set(o.srv); err != nil {
 		appCl.SetErrorOrLog(fmt.Errorf("invalid server public key: %w", err))
 		return fmt.Errorf("invalid server public key: %w", err)
 	}
 
-	if remotePort <= 0 || remotePort > 65535 {
+	if o.remotePort <= 0 || o.remotePort > 65535 {
 		err := fmt.Errorf("--remote flag (remote port) must be 1-65535")
 		appCl.SetErrorOrLog(err)
 		return err
 	}
 
-	if localPort <= 0 || localPort > 65535 {
+	if o.localPort <= 0 || o.localPort > 65535 {
 		err := fmt.Errorf("--local flag (local port) must be 1-65535")
 		appCl.SetErrorOrLog(err)
 		return err
 	}
 
 	appCl.Log().Infof("Setting up accept loop on localhost:%d → %s:%d",
-		localPort, remotePK.Hex(), remotePort)
+		o.localPort, remotePK.Hex(), o.remotePort)
 
 	// Set routing port if specified
-	if appPort != 0 {
-		appCl.SetAppPortOrLog(routing.Port(appPort))
+	if o.appPort != 0 {
+		appCl.SetAppPortOrLog(routing.Port(o.appPort))
 	}
 
 	appCl.SetStatusOrLog(appserver.AppDetailedStatusStarting)
 
-	network, err := transportDefault()
+	network, err := o.transportDefault()
 	if err != nil {
 		appCl.SetErrorOrLog(err)
 		return err
@@ -228,8 +193,8 @@ func RunSkynetClient(ctx context.Context, args []string) error {
 	// (observed: a 3ms same-LAN forward muxed across a 11.5s leg, which broke
 	// :4443). Any explicit flag (--direct, --routes, --min-hops, per-direction
 	// mux/min-hops) opts back into the global/explicit shape and wins.
-	if !direct && routes == 0 && minHops == 0 && fwdMinHops == 0 && revMinHops == 0 && fwdMux == 0 && revMux == 0 {
-		direct = true
+	if !o.routed() {
+		o.direct = true
 		appCl.Log().Info("skynet-client forward: no routing flags set — defaulting to --direct (1-hop, no mux). Pass --routes/--min-hops to opt into the mux.")
 	}
 
@@ -243,14 +208,14 @@ func RunSkynetClient(ctx context.Context, args []string) error {
 	// via the plain Dial path.
 	// Spare routes: a multi-route forward keeps a few standby route groups to
 	// the same peer, so the router replaces a dead leg from a measured chain.
-	spareCount := spares
+	spareCount := o.spares
 	if spareCount < 0 {
 		spareCount = 0
-		if routes > 1 || fwdMux > 1 || revMux > 1 {
+		if o.routes > 1 || o.fwdMux > 1 || o.revMux > 1 {
 			spareCount = skynet.DefaultSpares
 		}
 	}
-	if direct || network == skynet.TransportDmsg {
+	if o.direct || network == skynet.TransportDmsg {
 		spareCount = 0
 	}
 	mainRole := ""
@@ -261,15 +226,15 @@ func RunSkynetClient(ctx context.Context, args []string) error {
 
 	dialWithShape := func(port uint16) (net.Conn, error) {
 		addr := appnet.Addr{Net: netType, PubKey: remotePK, Port: routing.Port(port)}
-		if direct || routes >= 1 || minHops >= 1 || fwdMinHops >= 1 || revMinHops >= 1 || fwdMux >= 1 || revMux >= 1 {
+		if o.direct || o.routes >= 1 || o.minHops >= 1 || o.fwdMinHops >= 1 || o.revMinHops >= 1 || o.fwdMux >= 1 || o.revMux >= 1 {
 			return appCl.DialWithOptions(addr, appserver.DialOptionsReq{
-				MuxRoutes:        routes,
-				MinHops:          minHops,
-				ForwardMinHops:   fwdMinHops,
-				ReverseMinHops:   revMinHops,
-				ForwardMuxRoutes: fwdMux,
-				ReverseMuxRoutes: revMux,
-				Direct:           direct,
+				MuxRoutes:        o.routes,
+				MinHops:          o.minHops,
+				ForwardMinHops:   o.fwdMinHops,
+				ReverseMinHops:   o.revMinHops,
+				ForwardMuxRoutes: o.fwdMux,
+				ReverseMuxRoutes: o.revMux,
+				Direct:           o.direct,
 				TunnelRole:       mainRole,
 			})
 		}
@@ -281,25 +246,25 @@ func RunSkynetClient(ctx context.Context, args []string) error {
 	// short.
 	dialShape := fmt.Sprintf("%s via mux port %d (fallback %d)", remotePK.Hex(),
 		skyenv.SkyForwardingMuxPort, skyenv.SkyForwardingServerPort)
-	if routes > 1 {
-		dialShape += fmt.Sprintf(" with %d parallel mux routes", routes)
+	if o.routes > 1 {
+		dialShape += fmt.Sprintf(" with %d parallel mux routes", o.routes)
 	}
-	if minHops > 1 {
-		dialShape += fmt.Sprintf(" min-hops=%d", minHops)
+	if o.minHops > 1 {
+		dialShape += fmt.Sprintf(" min-hops=%d", o.minHops)
 	}
-	if fwdMinHops > 1 {
-		dialShape += fmt.Sprintf(" forward-min-hops=%d", fwdMinHops)
+	if o.fwdMinHops > 1 {
+		dialShape += fmt.Sprintf(" forward-min-hops=%d", o.fwdMinHops)
 	}
-	if revMinHops > 1 {
-		dialShape += fmt.Sprintf(" reverse-min-hops=%d", revMinHops)
+	if o.revMinHops > 1 {
+		dialShape += fmt.Sprintf(" reverse-min-hops=%d", o.revMinHops)
 	}
-	if fwdMux > 0 {
-		dialShape += fmt.Sprintf(" forward-mux=%d", fwdMux)
+	if o.fwdMux > 0 {
+		dialShape += fmt.Sprintf(" forward-mux=%d", o.fwdMux)
 	}
-	if revMux > 0 {
-		dialShape += fmt.Sprintf(" reverse-mux=%d", revMux)
+	if o.revMux > 0 {
+		dialShape += fmt.Sprintf(" reverse-mux=%d", o.revMux)
 	}
-	if direct {
+	if o.direct {
 		dialShape += " direct(force-direct-tp, ensure-on-demand)"
 	}
 	dialShape += ", transport " + network
@@ -356,9 +321,9 @@ func RunSkynetClient(ctx context.Context, args []string) error {
 			skynet.HoldSpares(ctx, appCl.Log(), spareCount, skynet.SpareRetry, func() (net.Conn, error) {
 				return appCl.DialWithOptions(spareAddr, appserver.DialOptionsReq{
 					MuxRoutes:           1,
-					MinHops:             minHops,
-					ForwardMinHops:      fwdMinHops,
-					ReverseMinHops:      revMinHops,
+					MinHops:             o.minHops,
+					ForwardMinHops:      o.fwdMinHops,
+					ReverseMinHops:      o.revMinHops,
 					DiversifyTransports: true,
 					TunnelRole:          skynet.TunnelRoleStandby,
 				})
@@ -369,7 +334,7 @@ func RunSkynetClient(ctx context.Context, args []string) error {
 	// poolKey pins one warm route group per (peer, remote port, shape).
 	// Distinct shapes hold independent groups instead of clobbering.
 	poolKey := fmt.Sprintf("%s:%d:r%d:h%d:fh%d:rh%d:fm%d:rm%d:d%t",
-		remotePK.Hex(), remotePort, routes, minHops, fwdMinHops, revMinHops, fwdMux, revMux, direct)
+		remotePK.Hex(), o.remotePort, o.routes, o.minHops, o.fwdMinHops, o.revMinHops, o.fwdMux, o.revMux, o.direct)
 
 	rawDial := func() (net.Conn, error) {
 		stream, err := pool.OpenStream(ctx, poolKey, dialToMux)
@@ -387,7 +352,7 @@ func RunSkynetClient(ctx context.Context, args []string) error {
 
 	// The dmsg path reaches the server's dmsg listener for the port itself,
 	// so the conn carries no skynet handshake.
-	dmsgAddr := appnet.Addr{Net: appnet.TypeDmsg, PubKey: remotePK, Port: routing.Port(remotePort)} //nolint:gosec // checked 1-65535 above
+	dmsgAddr := appnet.Addr{Net: appnet.TypeDmsg, PubKey: remotePK, Port: routing.Port(o.remotePort)} //nolint:gosec // checked 1-65535 above
 	dmsgDial := func() (net.Conn, error) { return appCl.Dial(dmsgAddr) }
 	fallback := &skynet.FallbackDial{
 		Skynet:  rawDial,
@@ -413,40 +378,12 @@ func RunSkynetClient(ctx context.Context, args []string) error {
 		}
 	}
 
-	// --reconnect wraps the dial in a retry loop bounded only by ctx.
-	// First attempt is immediate (no warmup pause); subsequent
-	// attempts wait --reconnect-delay seconds. pkg/skynet.Client
-	// invokes the factory per local TCP accept, so each accept that
-	// happens during a remote-visor outage keeps trying until the
-	// remote returns or the parent ctx is canceled (e.g. the local
-	// TCP closes because the browser tab gave up).
-	dialRemote := transportDial
-	if reconnect {
-		delay := time.Duration(reconnectDelay) * time.Second
-		dialRemote = func() (net.Conn, error) {
-			attempt := 0
-			for {
-				conn, err := transportDial()
-				if err == nil {
-					if attempt > 0 {
-						appCl.Log().Infof("Dial succeeded after %d retries", attempt)
-					}
-					return conn, nil
-				}
-				attempt++
-				appCl.Log().WithError(err).Warnf("Dial attempt %d failed; retrying in %v", attempt, delay)
-				select {
-				case <-ctx.Done():
-					return nil, fmt.Errorf("dial canceled: %w", ctx.Err())
-				case <-time.After(delay):
-				}
-			}
-		}
-	}
-
 	// Create client with the dial factory; Serve binds the local
 	// listener and runs the accept loop.
-	client := skynet.NewClient(appCl.Log(), remotePK, remotePort, localPort, dialRemote)
+	client := skynet.NewClient(appCl.Log(), remotePK, o.remotePort, o.localPort, transportDial)
+	if o.reconnect {
+		client.SetReconnect(time.Duration(o.reconnectDelay) * time.Second)
+	}
 
 	appCl.Log().Info("Skynet client ready — waiting for local connections")
 	appCl.SetStatusOrLog(appserver.AppDetailedStatusRunning)
@@ -454,9 +391,16 @@ func RunSkynetClient(ctx context.Context, args []string) error {
 	// Handle shutdown
 	termCh := make(chan os.Signal, 1)
 	signal.Notify(termCh, os.Interrupt)
+	defer signal.Stop(termCh)
+	done := make(chan struct{})
+	defer close(done)
 
 	go func() {
-		<-termCh
+		select {
+		case <-termCh:
+		case <-done:
+			return
+		}
 		appCl.Log().Info("Received interrupt, shutting down...")
 		if err := client.Close(); err != nil {
 			appCl.Log().Errorf("Error closing client: %v", err)

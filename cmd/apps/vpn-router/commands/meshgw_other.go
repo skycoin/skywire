@@ -13,6 +13,6 @@ import (
 
 // runMeshGatewayOnly is Linux-only (needs netfilter). On other platforms it
 // returns a clear error so the app still builds everywhere.
-func runMeshGatewayOnly(_ context.Context, _ meshgw.MeshDial, _ logging.FieldLogger) error {
+func (options) runMeshGatewayOnly(_ context.Context, _ meshgw.MeshDial, _ logging.FieldLogger) error {
 	return fmt.Errorf("--mesh-gateway-only is only supported on Linux")
 }
