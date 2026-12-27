@@ -2,17 +2,8 @@
 
 // Package netctl pkg/vpn/netctl/netctl_linux.go c3-app-vpn
 //
-// netctl is a Go-native (netlink + /proc) replacement for the `ip` and `sysctl`
-// shell-outs the VPN router/client used to make via osutil.RunElevated. Talking
-// netlink directly is what `ip` does under the hood — identical kernel behavior —
-// but with no iproute2 dependency, no PATH assumptions, and no per-command
-// pkexec/sudo. That removes the "pkexec flood" on non-root hosts and, crucially,
-// lets skywire's router run on a userland-less appliance (gokrazy) that has no
-// `ip` binary at all. The process must hold CAP_NET_ADMIN (i.e. run privileged),
-// which it already does wherever it performs network setup.
-//
-// Firewall rules (iptables) are handled separately; see the netctl nftables
-// backend (Phase 0b).
+// netctl replaces the `ip` and `sysctl` shell-outs with netlink and /proc, for appliances
+// without iproute2. The process needs CAP_NET_ADMIN.
 package netctl
 
 import (
@@ -154,9 +145,8 @@ func dstNet(dst string) (*net.IPNet, error) {
 	return &net.IPNet{IP: ip, Mask: net.CIDRMask(128, 128)}, nil
 }
 
-// RouteReplaceViaGateway installs/updates a route to dst through gateway
-// (≡ `ip route replace <dst> via <gw>` — also covers `add`/`change`, which the
-// kernel treats as replace-or-create for our purposes).
+// RouteReplaceViaGateway installs or updates a route to dst through gateway
+// (`ip route replace`).
 func RouteReplaceViaGateway(dst, gateway string) error {
 	ipn, err := dstNet(dst)
 	if err != nil {
@@ -172,9 +162,8 @@ func RouteReplaceViaGateway(dst, gateway string) error {
 	return nil
 }
 
-// RouteAddViaGateway adds a route to dst through gateway, failing if it already
-// exists (≡ `ip route add <dst> via <gw>` — distinct from replace, which the
-// callers rely on to detect a pre-existing route).
+// RouteAddViaGateway adds a route to dst and fails if it exists, unlike replace, which
+// callers use to detect an existing route.
 func RouteAddViaGateway(dst, gateway string) error {
 	ipn, err := dstNet(dst)
 	if err != nil {
@@ -225,9 +214,8 @@ func RouteReplaceDev(dst, ifName string) error {
 	return nil
 }
 
-// ReplaceDefaultRouteDev installs a default route out ifName (no gateway — a
-// point-to-point tun) in the given routing table
-// (≡ `ip route replace default dev <if> table <t>`).
+// ReplaceDefaultRouteDev sets a gatewayless default route out ifName (a tun) in the given
+// table.
 func ReplaceDefaultRouteDev(ifName string, table int) error {
 	l, err := linkByName(ifName)
 	if err != nil {
@@ -276,9 +264,8 @@ func FlushTable(table int) error {
 	return nil
 }
 
-// AddRuleIif adds an ip rule matching packets forwarded in from ifName to look
-// up the given table (≡ `ip rule add iif <if> lookup <t>`). It first deletes any
-// identical rule so a restart doesn't stack duplicates.
+// AddRuleIif adds `ip rule add iif <if> lookup <t>`, first deleting an identical rule so
+// restarts do not stack duplicates.
 func AddRuleIif(ifName string, table int) error {
 	_ = DelRuleIif(ifName, table) //nolint:errcheck // best-effort cleanup of a stale rule
 	rule := netlink.NewRule()

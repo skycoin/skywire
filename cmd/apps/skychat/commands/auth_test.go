@@ -1,9 +1,6 @@
 // Package commands cmd/apps/skychat/commands/auth_test.go c4-app-chat
 //
-// Unit coverage for the optional HTTP basic-auth gate: password-file
-// loading (present / absent / malformed) and the requireAuth wrapper's
-// three admit paths (no-auth passthrough, internal-token bypass, valid
-// basic-auth) plus the two reject paths.
+// Tests for the optional HTTP basic-auth gate, password-file loading and requireAuth.
 package commands
 
 import (

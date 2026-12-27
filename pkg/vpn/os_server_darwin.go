@@ -14,31 +14,16 @@ import (
 	"github.com/skycoin/skywire/pkg/util/osutil"
 )
 
-// macOS vpn-server support. The Linux server relies on iptables + sysctl; macOS
-// has neither iptables nor a "FORWARD chain", so the same three jobs are done
-// with the BSD tools that ship with macOS:
-//
-//   - IP forwarding  -> sysctl  (net.inet.ip.forwarding / net.inet6.ip6.forwarding)
-//   - NAT/masquerade -> pf      (a `nat on <ifc> ... -> (<ifc>)` rule via pfctl)
-//   - FORWARD policy -> n/a     (pf passes by default; these are no-ops)
-//
-// While serving, EnableIPMasquerading loads a pf ruleset (the stock macOS anchors
-// + our nat rule) and enables pf; DisableIPMasquerading restores /etc/pf.conf and
-// turns pf back off if it wasn't already on. This mirrors what macOS "Internet
-// Sharing" does under the hood. It briefly takes over the pf ruleset — acceptable
-// for a dedicated exit node, and fully reverted on Close.
-//
-// Secure mode (per-client isolation from the LAN) is not implemented here yet, so
-// BlockTUNToLocalNetwork returns an error rather than silently failing open.
+// macOS vpn-server with sysctl forwarding and pf NAT, restoring /etc/pf.conf on disable.
+// Secure mode is not implemented, so BlockTUNToLocalNetwork fails closed.
 
 const (
 	sysctlIPv4Forwarding = "net.inet.ip.forwarding"
 	pfConfPath           = "/etc/pf.conf"
 )
 
-// pfRulesetFmt reproduces the stock macOS pf.conf anchors (so system features
-// that rely on them keep working) and inserts our nat rule in the translation
-// section. %[1]s is the egress interface name.
+// pfRulesetFmt is the stock macOS pf.conf anchors, so system features keep working, plus
+// our nat rule. %[1]s is the egress interface.
 const pfRulesetFmt = `scrub-anchor "com.apple/*"
 nat-anchor "com.apple/*"
 nat on %[1]s inet from any to any -> (%[1]s)
@@ -48,9 +33,8 @@ anchor "com.apple/*"
 load anchor "com.apple" from "/etc/pf.anchors/com.apple"
 `
 
-// pfRulesetMinimalFmt is the fallback when the stock anchors can't be loaded
-// (e.g. a customized host without /etc/pf.anchors/com.apple): just the nat rule.
-// pf passes all traffic when no filter rules are present.
+// pfRulesetMinimalFmt is the fallback when stock anchors cannot load. It has only the nat
+// rule, and pf then passes all traffic.
 const pfRulesetMinimalFmt = "nat on %[1]s inet from any to any -> (%[1]s)\n"
 
 var (
@@ -158,9 +142,8 @@ func SetIPTablesForwardPolicy(_ string) error { return nil }
 // SetIPTablesForwardAcceptPolicy is a no-op on macOS (see SetIPTablesForwardPolicy).
 func SetIPTablesForwardAcceptPolicy() error { return nil }
 
-// BlockTUNToLocalNetwork would isolate a secure-mode client from the LAN. Not yet
-// implemented on macOS — return an error rather than silently failing open, so a
-// Secure server never runs unprotected.
+// BlockTUNToLocalNetwork is not implemented on macOS and returns an error, so a Secure
+// server never runs unprotected.
 func BlockTUNToLocalNetwork(string) error {
 	return errors.New("vpn-server secure mode (per-client LAN isolation) is not yet implemented on macOS")
 }

@@ -1,6 +1,4 @@
-// Package msg pkg/cxo/node/msg/msg_test.go unit tests for the CXO node
-// message wire format — encode/decode round-trips, type stringification, and
-// the decode error paths.
+// Tests of the CXO node wire format, covering round-trips, type names and decode errors.
 package msg
 
 import (

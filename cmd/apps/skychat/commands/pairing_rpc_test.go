@@ -1,9 +1,6 @@
 // Package commands cmd/apps/skychat/commands/pairing_rpc_test.go c4-app-chat
 //
-// Unit tests for the retry-on-shutdown helper. The watchdog and dial
-// paths are integration-shaped (need a real TCP listener + visor RPC
-// server) and are exercised by the e2e tests; this file focuses on
-// the pure error-classification + retry-control logic.
+// Tests for the retry-on-shutdown logic. The watchdog and dial paths are covered by e2e tests.
 
 package commands
 
@@ -18,9 +15,7 @@ import (
 )
 
 func init() {
-	// pairRPCDo logs the reconnect transition through appLog, which is
-	// nil until RunSkychat wires it up. Install a no-op so the tests
-	// can drive the retry path without RunSkychat.
+	// appLog is nil until RunSkychat sets it, so install a no-op.
 	if appLog == nil {
 		appLog = func(string, ...any) {}
 	}
@@ -57,20 +52,14 @@ type wrapErr struct{ inner error }
 func (w *wrapErr) Error() string { return "wrap: " + w.inner.Error() }
 func (w *wrapErr) Unwrap() error { return w.inner }
 
-// sentinelAPI implements visor.API trivially (via nil embedding) and
-// carries an identifier so the retry test can verify whether fn was
-// called with the original or the post-redial client. Any method
-// invoked through the embedded nil interface will panic — the tests
-// here intentionally don't call any visor API method, only inspect
-// the *sentinelAPI pointer identity.
+// sentinelAPI carries an id so the test can tell the old client from the redialed one. Calling
+// any API method panics.
 type sentinelAPI struct {
 	visorAPIShim
 	id int
 }
 
-// visorAPIShim is a typed shim so embedding it satisfies visor.API.
-// The methods aren't called in tests; the type only exists so
-// sentinelAPI compiles.
+// visorAPIShim is embedded so that sentinelAPI satisfies visor.API.
 type visorAPIShim struct{ visorapi.API }
 
 func TestPairRPCDoRetryOnShutdown(t *testing.T) {
@@ -198,9 +187,8 @@ func TestPairRPCDoRetryOnShutdown(t *testing.T) {
 	})
 }
 
-// TestPairRPCGet_FollowsInProcessVisorRestart: an in-process visor that
-// restarts registers a new API. The client held from the old run answers
-// GroupWait with nothing forever, so pairRPCGet must swap to the new one.
+// TestPairRPCGet_FollowsInProcessVisorRestart checks that pairRPCGet swaps to a restarted
+// visor's new API.
 func TestPairRPCGet_FollowsInProcessVisorRestart(t *testing.T) {
 	withLifecycleEnv(t)
 	pairEnable = true

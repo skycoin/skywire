@@ -257,9 +257,8 @@ func TestController_UnackedSendIsParked(t *testing.T) {
 	}
 }
 
-// A raw control frame is parked when no network delivers it or the peer does
-// not ack it, and the peer's PreHandleFrame gets it when it fetches. A frame
-// the peer acks is not parked.
+// A raw control frame is parked when undelivered or unacked, and the peer's
+// PreHandleFrame gets it on fetch. An acked frame is not parked.
 func TestController_SendRawAcked(t *testing.T) {
 	hub := newMemHub()
 	pkA, pkB, pkC := mustPK(t), mustPK(t), mustPK(t)

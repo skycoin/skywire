@@ -1,10 +1,7 @@
 // Package group pkg/skychat/group/keyrotate_test.go c3-app-chat
 //
-// Unit coverage for the key-rotation envelope and the key ring: sealing
-// to a recipient, the signature's domain separation and tamper
-// resistance, and the ring's promote/retire rules. The wire half — a ban
-// that actually cuts the banned member off — needs a transport and lives
-// in key_rotation_integration_test.go.
+// Unit tests for the rotation envelope and key ring. The wire half is in
+// key_rotation_integration_test.go.
 package group
 
 import (
@@ -17,9 +14,8 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 )
 
-// A wrap must open for its recipient and for nobody else. This is the
-// property the whole feature rests on: the leaf is public, so exclusion
-// has to come from the sealing, not from who can see the bytes.
+// TestSealGroupKeyOnlyOpensForRecipient checks exclusion by sealing, since the leaf is
+// public.
 func TestSealGroupKeyOnlyOpensForRecipient(t *testing.T) {
 	adminPK, adminSK := cipher.GenerateKeyPair()
 	memberPK, memberSK := cipher.GenerateKeyPair()
@@ -242,9 +238,8 @@ func TestInstallKeyPromotesAndRetains(t *testing.T) {
 		t.Errorf("DecryptionKeys order wrong: %d keys", len(keys))
 	}
 
-	// A same-epoch key from another admin issued LATER wins as current,
-	// and the loser is still kept — the admin that minted it may already
-	// have published under it.
+	// A later same-epoch key from another admin wins, and the loser is kept since it may have
+	// been published under.
 	later := t0.Add(time.Second)
 	if !r.installKey(1, k2, later, later) {
 		t.Fatal("a later same-epoch key should be installed")

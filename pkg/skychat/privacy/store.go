@@ -1,7 +1,7 @@
 // Package privacy pkg/skychat/privacy/store.go c3-app-chat
 //
-// Package privacy keeps who may message this visor: a block list, and, when
-// approval is on, the people already let in. Local, never sent to a peer.
+// Package privacy keeps who may message this visor, a block list and the approved peers.
+// It is local and never sent to a peer.
 package privacy
 
 import (

@@ -8,11 +8,8 @@ import (
 	"github.com/0magnet/audioprism-go/pkg/spectrogram"
 )
 
-// TestSpectrogramColumnFreqPosition verifies the column mapping matches
-// audioprism-go's tcell model: the vertical axis is 0..12 kHz linear (bin =
-// freq*fftSize/SampleRate), so a pure tone lights up the row at
-// freq/12000 * bufferHeight. A 3 kHz tone (at the 24 kHz spectrogram rate) must
-// peak ~1/4 of the way up the fixed buffer.
+// TestSpectrogramColumnFreqPosition checks the linear 0..12 kHz vertical axis, where a
+// 3 kHz tone at 24 kHz sampling must peak a quarter of the way up.
 func TestSpectrogramColumnFreqPosition(t *testing.T) {
 	const (
 		rate = spectrogram.SampleRate // 24000

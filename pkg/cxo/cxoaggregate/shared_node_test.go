@@ -18,10 +18,8 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// A host that embeds the service already publishes on the port, under the
-// same key. The aggregator attaches to that node: it gets the visors' feeds
-// from their announce conns, the host's own feed through Ingest, and leaves
-// the node running when it closes.
+// TestAggregatorOnHostNode checks that an aggregator on a host's node gets visor feeds
+// and the host's feed through Ingest, and leaves the node running on Close.
 func TestAggregatorOnHostNode(t *testing.T) {
 	env := dmsgtest.NewEnv(t, testTimeout)
 	require.NoError(t, env.Startup(0, 1, 0, &dmsg.Config{MinSessions: 1}))

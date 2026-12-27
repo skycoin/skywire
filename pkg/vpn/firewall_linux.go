@@ -2,12 +2,8 @@
 
 // Package vpn pkg/vpn/firewall_linux.go c3-app-vpn
 //
-// firewall abstracts the vpn-router's packet-filter / NAT rules behind a small
-// interface with two build-tagged backends, so the SAME router code runs either
-// with iptables (default — the fleet's proven path) or with a pure-Go nftables
-// backend (build tag `nftfw`, for the gokrazy appliance, which ships no iptables
-// binary). Each backend tracks the rules it installs and removes them all in
-// teardown(). See firewall_iptables_linux.go and firewall_nftfw_linux.go.
+// firewall abstracts the vpn-router's filter and NAT rules, using iptables by default or
+// nftables under `nftfw`. Each backend removes its rules in teardown().
 package vpn
 
 import "net"

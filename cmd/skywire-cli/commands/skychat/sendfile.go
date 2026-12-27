@@ -1,11 +1,7 @@
 // Package cliskychat cmd/skywire-cli/commands/skychat/sendfile.go c4-vis-cli
 //
-// `skywire-cli skychat send-file` sends a local file to a peer (1:1) or to the
-// active CXO group, via the running skychat app's HTTP API (POST /send-file).
-// The file itself streams peer-to-peer over an encrypted skywire transport
-// (skyenv.SkychatFilePort, skynet or dmsg) — the HTTP call only hands the app a
-// local path to read. Files are conversation messages: the transfer surfaces in
-// history / SSE like any other message.
+// `skychat send-file` asks the running skychat app (POST /send-file) to send a local
+// file to a peer or group. The HTTP call passes only the path, the app streams the file.
 package cliskychat
 
 import (

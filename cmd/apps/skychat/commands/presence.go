@@ -1,18 +1,7 @@
 // Package commands cmd/apps/skychat/commands/presence.go c4-app-chat
 //
-// Peer presence (the online/offline dot next to a contact).
-//
-// A peer is "online" when its VISOR answers over dmsg right now. The probe is
-// the visor's own dmsg-ping surface (DialDmsgPing → DmsgPingOnce →
-// StopDmsgPing, relayed through the pairRPCCall seam like the group and voice
-// endpoints), so nothing new is needed on the peer's side and no route is set
-// up — a dmsg stream to the peer's visor either establishes or it doesn't.
-//
-// Probing happens in a BACKGROUND loop, never in the request path: dialing an
-// offline peer can take seconds, and a browser poll must not wait for it. The
-// UI posts the contact list it cares about, gets the latest snapshot back
-// immediately, and asks again a minute later. Endpoints 503 without
-// --pair-enable (no visor RPC to relay through), so the UI just hides the dots.
+// Peer presence by dmsg ping of the peer's visor over the visor RPC. A background loop probes,
+// since offline peers are slow to dial. Without --pair-enable it answers 503.
 package commands
 
 import (
@@ -30,19 +19,13 @@ import (
 )
 
 const (
-	// presenceRefresh is how often the background loop re-probes the watch set.
-	// Matches the UI's poll interval; the browser reads whatever the last sweep
-	// left behind.
+	// presenceRefresh is how often the watch set is probed again. It matches the UI's poll.
 	presenceRefresh = 60 * time.Second
 
-	// presenceProbeTimeout bounds one peer's dial+ping. The visor's RPC client
-	// has its own 30s ceiling; this keeps a single unreachable peer from eating
-	// the whole sweep.
+	// presenceProbeTimeout keeps one unreachable peer from taking up the whole sweep.
 	presenceProbeTimeout = 8 * time.Second
 
-	// presenceWorkers is how many peers are probed concurrently. Small on
-	// purpose: each probe opens a dmsg stream, and a contact list is not a
-	// load-test target.
+	// presenceWorkers is how many peers are probed at once. It is small as each opens a stream.
 	presenceWorkers = 4
 
 	// presenceMaxWatch caps the watch set so a runaway client can't turn this
@@ -66,9 +49,7 @@ type presenceStore struct {
 	mu    sync.Mutex
 	watch []cipher.PubKey
 	seen  map[cipher.PubKey]peerPresence
-	// sweeping guards against overlapping sweeps: an unreachable peer can hold
-	// a probe for seconds, so a long sweep must not have the next tick (or a
-	// new-contact POST) start a second one alongside it.
+	// sweeping stops a second sweep from starting while a long one is still running.
 	sweeping bool
 	// probe is the per-peer prober. A field (not a direct call) so tests can
 	// drive the store without a visor.
@@ -80,9 +61,8 @@ var presence = &presenceStore{
 	probe: probePeerViaVisor,
 }
 
-// setWatch replaces the watch set (the UI is the source of truth for which
-// contacts matter) and reports whether anything is new, so a fresh contact can
-// be probed without waiting for the next tick.
+// setWatch replaces the watch set and reports whether it has anything new, so a new contact is
+// probed without waiting for the next tick.
 func (p *presenceStore) setWatch(pks []cipher.PubKey) bool {
 	if len(pks) > presenceMaxWatch {
 		pks = pks[:presenceMaxWatch]
@@ -183,9 +163,8 @@ func (p *presenceStore) sweep(ctx context.Context) {
 	wg.Wait()
 }
 
-// probePeerViaVisor dials the peer's visor over dmsg and times one ping. A
-// successful dial is itself proof of life, so a peer whose ping round-trip
-// fails still counts as online — just without a latency to show.
+// probePeerViaVisor dials the peer over dmsg and times one ping. A successful dial alone
+// counts as online, with no latency.
 func probePeerViaVisor(pk cipher.PubKey) peerPresence {
 	res := peerPresence{At: time.Now().Unix()}
 	if err := pairRPCCall("DialDmsgPing", func(c visorapi.API) error {
@@ -245,13 +224,8 @@ func registerPresenceHTTPHandlers(mux *http.ServeMux) {
 	mux.HandleFunc("/presence", requireAuthFunc(presenceHandler()))
 }
 
-// presenceHandler serves the presence snapshot.
-//
-//	POST /presence {"pks": ["<hex>", ...]}  -> {"peers": {"<hex>": {...}}}
-//
-// The posted list becomes the watch set the background loop probes. GET
-// returns the current snapshot for the existing watch set, which is handy for
-// debugging but not what the UI uses.
+// presenceHandler serves POST /presence {"pks"}, which sets the watch set, and GET, which
+// returns the current snapshot.
 func presenceHandler() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		// Same seam as the voice proxy: no visor RPC, nothing to probe through.
@@ -287,9 +261,8 @@ func presenceHandler() http.HandlerFunc {
 	}
 }
 
-// parsePresencePKs turns the posted hex strings into keys, dropping anything
-// malformed (a contact list can carry junk) and de-duplicating. Sorted so the
-// watch set — and therefore the sweep order — is stable across polls.
+// parsePresencePKs parses, de-duplicates and sorts the keys, dropping junk. Sorting keeps the
+// sweep order stable.
 func parsePresencePKs(in []string) []cipher.PubKey {
 	seen := make(map[cipher.PubKey]bool, len(in))
 	out := make([]cipher.PubKey, 0, len(in))

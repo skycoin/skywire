@@ -44,10 +44,8 @@ func WithDial(dial func(ctx context.Context, network, addr string) (net.Conn, er
 
 // NewServer constructs a new Server.
 func NewServer(whitelist []cipher.PubKey, appCl *app.Client, opts ...ServerOption) (*Server, error) {
-	// Give go-socks5 an explicit logrus-backed logger so it does not fall back
-	// to its default log.New(os.Stdout, …) and leak lines to stdout. Cap at
-	// Debug: a SOCKS proxy failing a *client-requested* dial is a routine,
-	// client-driven condition, not a proxy error.
+	// Give go-socks5 a logger so it does not leak lines to stdout through its default. Cap at
+	// Debug, as a failed client-requested dial is routine and not a proxy error.
 	cfg := &socks5.Config{
 		Logger: logging.NewStdLoggerLevel(logging.MustGetLogger("skysocks"), logging.DebugLevel),
 	}
@@ -141,9 +139,8 @@ func (s *Server) Serve(l net.Listener) error {
 		sessionCfg := yamux.DefaultConfig()
 		sessionCfg.EnableKeepAlive = false
 		sessionCfg.MaxStreamWindowSize = muxStreamWindowBytes
-		// Same raised write valve as the client session (see muxConnWriteTimeout):
-		// at yamux's 10s default the server reset saturated DOWNLOADS the same way
-		// the client reset saturated uploads.
+		// Same raised write timeout as the client (see muxConnWriteTimeout). At yamux's 10s
+		// default the server reset saturated downloads.
 		sessionCfg.ConnectionWriteTimeout = muxConnWriteTimeout
 		session, err := yamux.Server(conn, sessionCfg)
 		if err != nil {
@@ -154,15 +151,8 @@ func (s *Server) Serve(l net.Listener) error {
 	}
 }
 
-// serveSession accepts the session's streams and gives each one to the handler
-// its first byte names.
-//
-// This replaces socks.Serve, which would hand every stream to the SOCKS5
-// server. Almost all of them still go there; the exception is a datagram relay
-// (udp.go), which is not a SOCKS5 session at all. One byte is enough to tell
-// them apart and is the most that may be read: a client is entitled to send
-// only its three-byte greeting and wait, so a peek any longer than a single
-// byte would deadlock the connections that behave that way.
+// serveSession hands each stream to the handler its first byte names. Peek only one byte,
+// since a SOCKS5 client may send just its 3-byte greeting and wait, which would deadlock.
 func (s *Server) serveSession(session net.Listener) {
 	for {
 		stream, err := session.Accept()
@@ -219,20 +209,8 @@ func (p *prefixConn) Read(b []byte) (int, error) {
 	return p.Conn.Read(b)
 }
 
-// CloseWrite forwards the origin's end of data to the client as a FIN.
-//
-// go-socks5 signals it by calling CloseWrite on the destination — but only if
-// the destination has the method, and a yamux stream does not, so without this
-// the signal was dropped on the floor. The stream then stayed open until the
-// client closed it, and a client waiting for exactly that EOF never did: an
-// FTP data connection, an HTTP/1.0 response delimited by close, or anything
-// piped through nc read the last byte and then hung forever.
-//
-// yamux's Close is the half close this needs: from an established stream it
-// sends the FIN and moves to streamLocalClose, leaving this side free to keep
-// reading whatever the client is still sending. A conn that has a CloseWrite
-// of its own — a TCP conn, in a test — gets that instead, since for those
-// Close would take the other direction down with it.
+// CloseWrite sends the origin's end of data as a FIN, or EOF-delimited clients hang.
+// go-socks5 needs the method, and yamux Close is the half close. A real CloseWrite wins.
 func (p *prefixConn) CloseWrite() error {
 	if cw, ok := p.Conn.(interface{ CloseWrite() error }); ok {
 		return cw.CloseWrite()

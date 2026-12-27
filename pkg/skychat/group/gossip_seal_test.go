@@ -1,11 +1,7 @@
 // Package group pkg/skychat/group/gossip_seal_test.go c3-app-chat
 //
-// Coverage for governance privacy: the roster/admin/mod leaves of an
-// encrypted group must be sealed on the feed, must still converge, and
-// must survive arriving before the key that opens them. Plus the other
-// half of the same property — a rotation's wrap list no longer naming its
-// recipients, which would otherwise republish the roster in the clear on
-// every re-key.
+// Tests that encrypted groups seal governance leaves, still converge when they arrive
+// before their key, and do not name rotation recipients.
 package group
 
 import (
@@ -42,9 +38,8 @@ func encryptedPublisherSession(t *testing.T, key []byte) *Session {
 	return s
 }
 
-// THE property. A ban leaf used to sit on the feed as readable JSON, so
-// anyone who could pull the tree — an evicted member with a copy, a peer
-// serving backfill — read who was banned and when.
+// TestModerationLeafIsSealedOnAnEncryptedGroup checks that nobody pulling the tree can
+// read who was banned or when.
 func TestModerationLeafIsSealedOnAnEncryptedGroup(t *testing.T) {
 	key := sealTestKey(0x11)
 	s := encryptedPublisherSession(t, key)
@@ -100,9 +95,8 @@ func TestRosterAndAdminLeavesAreSealedOnAnEncryptedGroup(t *testing.T) {
 	}
 }
 
-// A public group has no key by design — admission is open, so the key
-// would go to any stranger who asked. Its governance stays plaintext
-// rather than failing to publish.
+// TestGovernanceStaysPlaintextOnAPublicGroup checks that a public group, which has no key,
+// publishes governance in plaintext rather than failing.
 func TestGovernanceStaysPlaintextOnAPublicGroup(t *testing.T) {
 	s := testPublisherSession(t)
 	s.cfg.Record.Mode = ModePublic
@@ -120,9 +114,8 @@ func TestGovernanceStaysPlaintextOnAPublicGroup(t *testing.T) {
 	require.Equal(t, peer, m.PeerPK)
 }
 
-// Fails closed. An encrypted group that holds no key must NOT fall back
-// to publishing plaintext: the leaf would sit on the feed readable
-// forever and no caller could tell from the return value.
+// TestPublishRefusesGovernanceWhenAnEncryptedGroupHoldsNoKey checks there is no plaintext
+// fallback, which would stay readable forever.
 func TestPublishRefusesGovernanceWhenAnEncryptedGroupHoldsNoKey(t *testing.T) {
 	s := testPublisherSession(t)
 	s.cfg.Record.Mode = ModePrivate
@@ -190,10 +183,8 @@ func TestLegacyPlaintextGovernanceStillAppliesOnAnEncryptedGroup(t *testing.T) {
 	require.True(t, s.Bans(victim), "a pre-seal plaintext leaf stopped converging")
 }
 
-// The parking lot. A sealed governance leaf reaches us through a
-// different feed than the key that opens it, so arriving first is normal.
-// Subscriber callbacks fire once per leaf — dropping it here would drop
-// it permanently, and the ban would never take effect on this visor.
+// TestSealedGovernanceLeafParksUntilTheKeyArrives covers a leaf beating its key. Callbacks
+// fire once per leaf, so dropping it would lose the ban for good.
 func TestSealedGovernanceLeafParksUntilTheKeyArrives(t *testing.T) {
 	key := sealTestKey(0x55)
 	// No key in hand: the shape of a joiner whose admission response is
@@ -220,9 +211,8 @@ func TestSealedGovernanceLeafParksUntilTheKeyArrives(t *testing.T) {
 	require.Zero(t, parked, "the parking lot was not drained")
 }
 
-// A leaf sealed to some other group's key never becomes readable. It may
-// park (we cannot distinguish it from a key we have not received yet) but
-// it must never apply, and it must not grow without bound.
+// TestSealedGovernanceLeafFromAnotherKeyNeverApplies checks that such a leaf may park but
+// never applies or grows without bound.
 func TestSealedGovernanceLeafFromAnotherKeyNeverApplies(t *testing.T) {
 	s, gid, adminSK, victim := sealedGovernanceSession(t, sealTestKey(0x66))
 
@@ -276,10 +266,8 @@ func TestSealGossipRoundTripAndKeyRing(t *testing.T) {
 	require.Equal(t, plaintext, got)
 }
 
-// The other half of governance privacy. Sealing the roster leaves buys
-// nothing if every rotation republishes the member list in the clear —
-// and worse, diffing two rotations' recipient sets names whoever was just
-// evicted.
+// TestKeyRotationDoesNotNameItsRecipients checks that rotations do not publish the member
+// list, whose diffs would name the evicted.
 func TestKeyRotationDoesNotNameItsRecipients(t *testing.T) {
 	_, adminSK := cipher.GenerateKeyPair()
 	aPK, aSK := cipher.GenerateKeyPair()
@@ -339,10 +327,8 @@ func TestWrapTagIsSigned(t *testing.T) {
 	require.Error(t, VerifyKey(stripped), "the wrap tag can be stripped without breaking the signature")
 }
 
-// Blinded wraps all carry the same (zero) RecipientPK, so the canonical
-// sort would be an all-ties comparison if it still keyed on that alone —
-// and sort.Slice is not stable, which would make the digest, and with it
-// the signature, nondeterministic.
+// TestCanonicalKeyBytesAreStableAcrossBlindedWraps checks that wraps with zero RecipientPK
+// still sort deterministically, or the signature would vary.
 func TestCanonicalKeyBytesAreStableAcrossBlindedWraps(t *testing.T) {
 	_, adminSK := cipher.GenerateKeyPair()
 	recipients := make([]cipher.PubKey, 0, 8)

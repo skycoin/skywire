@@ -1,21 +1,7 @@
 // Package group pkg/skychat/group/manager_integration_test.go c3-app-chat
 //
-// The dmsg-backed integration lane for group.Manager — the half of manager.go
-// that cannot be reached without a real transport: Create, Join, AddMember,
-// PromoteAdmin, DemoteAdmin, SendToGroup, Resume, ReplayHistory and openLocked.
-//
-// Manager takes a *dmsg.Client and openLocked hands it straight to group.Open,
-// so unlike Session (which also has a native-TCP mode) there is no transport
-// seam to substitute. This spins up a 1-server / 2-client dmsgtest env and
-// drives two managers against it, mirroring pairing/integration_test.go.
-//
-// Skipped under -short, matching this repo's convention for dmsg-backed tests
-// (pairing/baseline_test.go, pairing/integration_test.go).
-//
-// Timing note: CXO subscription bring-up over dmsg is eventually consistent —
-// see the scope note in session_lifecycle_test.go for the wait-for-root
-// behavior that makes it so. Everything here therefore polls with a generous
-// budget rather than asserting immediately after an operation returns.
+// dmsg-backed tests for group.Manager on a 1-server, 2-client env, skipped under -short.
+// CXO over dmsg is eventually consistent, so poll instead of asserting at once.
 package group
 
 import (
@@ -204,13 +190,8 @@ func TestManagerIntegration_SendToGroupUnknownID(t *testing.T) {
 	require.Contains(t, err.Error(), "no live session")
 }
 
-// TestManagerIntegration_PrivateGroupRoundTrip — a private group generates an
-// AES key at Create and the joiner decrypts with it.
-//
-// The key does NOT ride the invite link: it is handed over in the admission
-// response, over the encrypted relay stream, to a PK the group has accepted.
-// This test asserts both halves — that the link is keyless, and that the
-// joiner nonetheless ends up able to read the feed.
+// TestManagerIntegration_PrivateGroupRoundTrip checks that the invite link has no key and
+// that the joiner still reads the feed, having got the key in the admission response.
 func TestManagerIntegration_PrivateGroupRoundTrip(t *testing.T) {
 	a, b := newGroupEnv(t)
 
@@ -218,9 +199,7 @@ func TestManagerIntegration_PrivateGroupRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, rec.AESKey, 32, "a private group gets a 32-byte AES key at create time")
 
-	// Pre-admitting B means the join request is answered "admitted"
-	// immediately, so this exercises key delivery without the approval
-	// round trip (covered separately in the admission lane).
+	// Pre-admit B so the answer is admitted at once and key delivery is tested without approval.
 	_, err = a.mgr.AddMember(rec.ID, b.pk)
 	require.NoError(t, err)
 	link, err := a.mgr.BuildInvite(rec.ID)
@@ -253,9 +232,8 @@ func TestManagerIntegration_PrivateGroupRoundTrip(t *testing.T) {
 
 // --- roster operations ------------------------------------------------------
 
-// TestManagerIntegration_RosterOps covers AddMember / PromoteAdmin /
-// DemoteAdmin including their authority gates, which is the part a
-// non-integration test cannot reach (they all mutate a live session).
+// TestManagerIntegration_RosterOps covers AddMember, PromoteAdmin and DemoteAdmin with
+// their authority gates, which need a live session.
 func TestManagerIntegration_RosterOps(t *testing.T) {
 	a, b := newGroupEnv(t)
 	id := createAndJoin(t, a, b)
@@ -312,9 +290,8 @@ func TestManagerIntegration_JoinRejectsOwnGroup(t *testing.T) {
 
 // --- Resume -----------------------------------------------------------------
 
-// TestManagerIntegration_ResumeReopensStoredGroups is the restart path: a fresh
-// Manager on the same store must bring every non-revoked group back up, and the
-// reopened session must still send.
+// TestManagerIntegration_ResumeReopensStoredGroups checks that a fresh Manager on the same
+// store brings every non-revoked group back up and can still send.
 func TestManagerIntegration_ResumeReopensStoredGroups(t *testing.T) {
 	a, b := newGroupEnv(t)
 	id := createAndJoin(t, a, b)
@@ -363,13 +340,8 @@ func TestManagerIntegration_ResumeReopensStoredGroups(t *testing.T) {
 	mgr2.ReplayHistory("no-such-group")
 }
 
-// TestManagerIntegration_SubmitToOwnerRelay drives the member's relay fallback
-// over dmsg: B submits to A's relay listener, A's handleRelay verifies the
-// sender against the allowlist, republishes, and acks.
-//
-// The relay is vestigial for steady-state groups (every member publishes to its
-// own feed now), but SendToGroup still falls back to it when the local
-// publisher is unhealthy — so it has to keep working.
+// TestManagerIntegration_SubmitToOwnerRelay covers the relay path over dmsg. SendToGroup
+// still falls back to it when the local publisher is unhealthy.
 func TestManagerIntegration_SubmitToOwnerRelay(t *testing.T) {
 	a, b := newGroupEnv(t)
 	id := createAndJoin(t, a, b)

@@ -11,14 +11,8 @@ import (
 	"github.com/skycoin/skywire/pkg/skysocks/skysettings"
 )
 
-// Every knob's compiled default must equal the constant the use site used to
-// read. This is the whole safety property of the settings surface: a client
-// with nothing set behaves byte for byte as it did before the registry
-// existed, so a bench run that sets nothing is still a clean baseline.
-//
-// The registry lives in its own package (the CLI reads the catalog without
-// linking pkg/skysocks), which is exactly why the two halves can drift — this
-// test is the only thing holding them together.
+// Every knob's default must equal the use site's constant, so an unset client is
+// unchanged. The registry is a separate package, and only this test ties the two.
 func TestSettingDefaultsMatchConstants(t *testing.T) {
 	t.Cleanup(func() { skysettings.Reset() })
 	require.Equal(t, 2*1e9, float64(setPoolFillInterval()), "pool.fill_interval")
@@ -89,18 +83,16 @@ func TestSettingDefaultsMatchConstants(t *testing.T) {
 	require.Equal(t, uploadCutTries, setUploadCutTries())
 	require.Equal(t, uploadReplayTries, setUploadReplayTries())
 
-	// The spread policy ships with the cap and the floor ON (0.4 over 3 routes,
-	// the values criterion 10 was measured with) and endgame and the even weight
-	// OFF.
+	// The spread policy ships with the cap and floor on (0.4 over 3 routes, as measured for
+	// criterion 10) and with endgame and even weight off.
 	require.Equal(t, 0.4, setSpreadMaxShare(), "spread.max_share")
 	require.Equal(t, 3, setSpreadMinRoutes(), "spread.min_routes")
 	require.False(t, setSpreadEndgame(), "spread.endgame")
 	require.Equal(t, skysettings.SpreadWeightRate, setSpreadWeight(), "spread.weight")
 	require.True(t, spreadPolicyNow().steers(), "the shipped policy steers: the cap and the floor are on")
 
-	// The snub and the bandwidth-delay depth. Both depth_dynamic flags are OFF
-	// by default, which is the whole no-flag-gate contract here: the mechanism
-	// ships inert and the operator turns it on live.
+	// Both depth_dynamic flags are off by default, so the mechanism ships inert and the
+	// operator turns it on live.
 	require.Equal(t, tunnelSnubAfter, setTunnelSnubAfter())
 	require.Equal(t, tunnelSnubHold, setTunnelSnubHold())
 	require.Equal(t, tunnelDepthMargin, setTunnelDepthMargin())
@@ -123,9 +115,8 @@ func TestSettingDefaultsMatchConstants(t *testing.T) {
 	// reading it is a knob the bench can set and nothing obeys.
 	require.Len(t, skysettings.Catalog(), 85)
 
-	// The shape knobs default to the flags they twin (skyenv.SkysocksClientTunnels,
-	// skyenv.SkysocksClientStandbyPool), the per-app mux pair defaults to
-	// "inherit the visor-wide value", and every filter admits everything.
+	// The shape knobs default to their skyenv flags, the per-app mux pair to inherit the
+	// visor-wide value, and every filter admits everything.
 	require.Equal(t, 2, setTunnelCount())
 	// pool.size twins a FIXED --standby-pool; the flag itself defaults to -1
 	// (auto), which pool.size_cap bounds.
@@ -139,9 +130,8 @@ func TestSettingDefaultsMatchConstants(t *testing.T) {
 	require.Equal(t, 80, skysettings.Count(skysettings.RangePort))
 }
 
-// The two range-split knobs OVERRIDE a per-client boot flag rather than
-// replacing it: unset, the flag wins; set, the knob does. Anything else would
-// make --range-chunk-kib silently inert.
+// The range-split knobs override a boot flag only when set, or --range-chunk-kib would be
+// silently inert.
 func TestChunkKnobsOverrideTheBootFlags(t *testing.T) {
 	t.Cleanup(func() { skysettings.Reset() })
 	c := &Client{rs: rangeSplitConfig{chunkSize: 1 << 20, concurrency: 3}}
@@ -182,9 +172,8 @@ func TestPullSettingsAppliesAndVersions(t *testing.T) {
 	require.False(t, c.pullSettings(), "the version is unchanged, so the pull is a no-op")
 }
 
-// The four upload knobs the tests shrink OVERRIDE the package var rather than
-// replacing it, and slots()/headroom() take one snapshot per call: with the
-// knob set, both halves of the window arithmetic move together.
+// The four upload knobs override the package var only when set, and slots() and headroom()
+// take one snapshot per call so both halves move together.
 func TestUploadKnobsOverrideAndAreSnapshotted(t *testing.T) {
 	t.Cleanup(func() { skysettings.Reset() })
 	defer restoreUploadTunables(uploadChunkBytes, uploadMemBytes, uploadStripeMinBytes, uploadConcurrency)()

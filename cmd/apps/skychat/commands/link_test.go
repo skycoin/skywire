@@ -1,10 +1,6 @@
 // Package commands cmd/apps/skychat/commands/link_test.go c4-app-chat
 //
-// Coverage for /link, the endpoint the UI asks "is there a way to this person
-// right now" before it lets a message leave the composer. The contract it
-// depends on is small and worth pinning: a well-formed answer for a peer with
-// no link, a refusal for a malformed key or an unknown network, and — the one
-// that matters most — a GET that never dials, so polling it costs nothing.
+// Tests for /link. A GET must never dial, and a bad key or unknown network is refused.
 package commands
 
 import (
@@ -92,9 +88,7 @@ func TestLinkNetwork_AutoPrefersDmsg(t *testing.T) {
 	origDmsg, origSkynet := useDmsg, useSkynet
 	t.Cleanup(func() { useDmsg, useSkynet = origDmsg, origSkynet })
 
-	// Auto means "get me talking to this person soonest", and dmsg connects in
-	// about the time a route takes to plan — the same reading the send path's
-	// auto mode uses, so a link and the send that reuses it agree.
+	// Auto means dmsg, as in the send path, so a link and the send reusing it agree.
 	useDmsg, useSkynet = true, true
 	if got, ok := linkNetwork("auto"); !ok || got != appnet.TypeDmsg {
 		t.Errorf("auto with both enabled = %v (ok=%v), want dmsg", got, ok)

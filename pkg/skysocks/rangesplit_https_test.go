@@ -15,10 +15,8 @@ import (
 	"time"
 )
 
-// newHTTPSRSTestClient stands up a range-split client with HTTPS termination enabled,
-// wired to a fake exit that splices to backendAddr (a TLS origin). It returns the
-// proxy address, the client (for counter assertions) and a cert pool trusting the
-// MITM root (for the test browser). originRoots must trust the TLS origin.
+// newHTTPSRSTestClient builds an HTTPS-splitting client on a fake exit to backendAddr.
+// It returns the proxy address, client and MITM root pool. originRoots must trust it.
 func newHTTPSRSTestClient(t *testing.T, backendAddr string, originRoots *x509.CertPool, conc int, chunk int64) (string, *Client, *x509.CertPool) {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -75,9 +73,8 @@ func newHTTPSRSTestClient(t *testing.T, backendAddr string, originRoots *x509.Ce
 	return proxyAddr, client, browserRoots
 }
 
-// socks5GetTLS drives a SOCKS5 CONNECT to host:443, a TLS handshake (trusting
-// browserRoots, i.e. the proxy's MITM root), and a plain GET, returning the parsed
-// response with its body fully read.
+// socks5GetTLS does a SOCKS5 CONNECT, a TLS handshake trusting browserRoots and a GET,
+// returning the response with its body read.
 func socks5GetTLS(t *testing.T, proxyAddr, host, path string, browserRoots *x509.CertPool) *http.Response {
 	t.Helper()
 	c, err := net.Dial("tcp", proxyAddr)
@@ -113,9 +110,8 @@ func socks5GetTLS(t *testing.T, proxyAddr, host, path string, browserRoots *x509
 	return resp
 }
 
-// TestHTTPSRangeSplitByteIdentity is the HTTPS acceptance test: a plain GET over a
-// MITM-terminated TLS connection, split into concurrent ranges over separate
-// TLS-to-origin streams, reassembles byte-identically — and records a real split.
+// TestHTTPSRangeSplitByteIdentity checks that a GET split over MITM TLS reassembles byte
+// identically and records a real split.
 func TestHTTPSRangeSplitByteIdentity(t *testing.T) {
 	const blobSize = 8 << 20
 	blob := make([]byte, blobSize)
@@ -185,9 +181,8 @@ func TestHTTPSRangeSplitNonRangeOrigin(t *testing.T) {
 	}
 }
 
-// TestUnconstrainedCAMintsRealHost verifies the security-critical new primitive: an
-// unconstrained CA mints a leaf for an arbitrary clearnet host that verifies against
-// the CA — which a name-constrained CA (the resolver default) cannot do.
+// TestUnconstrainedCAMintsRealHost checks that an unconstrained CA mints a verifiable leaf
+// for any clearnet host, which a name-constrained CA cannot.
 func TestUnconstrainedCAMintsRealHost(t *testing.T) {
 	cert, minter, err := LoadOrCreateMITMCA(t.TempDir())
 	if err != nil {

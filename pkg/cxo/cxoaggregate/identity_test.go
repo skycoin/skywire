@@ -1,16 +1,5 @@
-// Package cxoaggregate — identity_test.go: the regression guard the
-// package exists for.
-//
-// #4569: dmsg-discovery's aggregator built its CXO node from a bare
-// node.NewConfig() with no SecKey, so node.NewNode minted a RANDOM
-// keypair. Every gated visor allowlists dmsg-discovery's CONFIGURED PK,
-// saw an unknown one on the handshake, and refused the subscribe — no
-// visor in the deployment registered over CXO, and nothing in any log
-// said so. TPD had hit the same bug earlier (#4168).
-//
-// These tests assert the two properties that make that unrepeatable:
-// the key is required (a caller cannot omit it), and the constructed
-// node actually presents the PK that key derives.
+// Regression tests for #4569 and #4168. The service key is required, and the built node
+// must present the PK that key derives.
 package cxoaggregate
 
 import (
@@ -42,10 +31,8 @@ func newTestClient(t *testing.T, pk cipher.PubKey, sk cipher.SecKey) *dmsg.Clien
 	return c
 }
 
-// TestNewBindsServiceIdentity is the core assertion: the node a service
-// gets back presents the service's own PK, not a freshly minted random
-// one. This is the check that would have failed for months on
-// dmsg-discovery.
+// TestNewBindsServiceIdentity checks that the node presents the service's own PK, not a
+// random one.
 func TestNewBindsServiceIdentity(t *testing.T) {
 	pk, sk := cipher.GenerateKeyPair()
 	dmsgC := newTestClient(t, pk, sk)
@@ -62,10 +49,8 @@ func TestNewBindsServiceIdentity(t *testing.T) {
 	require.Equal(t, pk, cipher.PubKey(c.Node().ID()))
 }
 
-// TestNewRejectsZeroSecKey pins that omitting the identity is a startup
-// error, not a silent random keypair. The compiler already prevents
-// forgetting the argument (it is positional); this covers passing a zero
-// value explicitly.
+// TestNewRejectsZeroSecKey checks that a zero key is a startup error, not a silent
+// random keypair.
 func TestNewRejectsZeroSecKey(t *testing.T) {
 	_, err := New(nil, cipher.SecKey{}, 50, Options{InMemoryDB: true})
 	require.ErrorIs(t, err, ErrNoServiceKey)
@@ -79,9 +64,8 @@ func TestNewRejectsZeroPort(t *testing.T) {
 	require.Error(t, err)
 }
 
-// TestNodeConfigHookCannotUnbindIdentity: the NodeConfig escape hatch
-// exists for per-service node tuning, and must not be able to undo the
-// one guarantee this constructor makes.
+// TestNodeConfigHookCannotUnbindIdentity checks that the NodeConfig hook cannot undo the
+// identity binding.
 func TestNodeConfigHookCannotUnbindIdentity(t *testing.T) {
 	pk, sk := cipher.GenerateKeyPair()
 	dmsgC := newTestClient(t, pk, sk)
@@ -99,11 +83,8 @@ func TestNodeConfigHookCannotUnbindIdentity(t *testing.T) {
 	require.Equal(t, pk, c.FeedPK(), "NodeConfig must not be able to unbind the service identity")
 }
 
-// TestTwoCoresShareOneDmsgClient guards #4152: node.NewConfig defaults a
-// TCP listener on :8870 and RPC on :8871, so a second aggregator in the
-// same process failed to construct with "address already in use" and its
-// DMSG listener never came up. The shared core zeroes those listeners,
-// so services can run several aggregators on one dmsg client.
+// TestTwoCoresShareOneDmsgClient guards #4152, where a second aggregator in a process
+// failed with "address already in use" on the default listeners.
 func TestTwoCoresShareOneDmsgClient(t *testing.T) {
 	pk, sk := cipher.GenerateKeyPair()
 	dmsgC := newTestClient(t, pk, sk)

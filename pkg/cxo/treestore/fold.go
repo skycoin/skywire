@@ -14,11 +14,8 @@ import (
 	"github.com/skycoin/skywire/pkg/cxo/skyobject/registry"
 )
 
-// A publisher with MemoryEntries keeps a published sub-tree in memory only
-// while it is in use. foldToBudget turns the least recently touched ones into
-// a bare hash (memNode.folded), and expand reads one level back from the store
-// when a Put, Get or Delete needs it. Walk reads folded sub-trees from the
-// store without keeping them.
+// MemoryEntries keeps a published sub-tree in memory only while used. foldToBudget folds
+// the oldest into a hash, expand reads a level back, and Walk reads them without keeping.
 
 // treeTouchSeq stamps memNode.touched, so foldToBudget can fold the oldest.
 var treeTouchSeq atomic.Uint64
@@ -80,9 +77,8 @@ func storedEntries(pack registry.Pack, hash skycipher.SHA256) ([]TreeEntry, erro
 	return out, err
 }
 
-// expand reads a folded node's own level back from the store. Its leaves stay
-// in the store (evictedFrom) and its sub-trees come back folded. A node whose
-// objects are gone comes back empty, so the rest of the tree stays usable.
+// expand reads a folded node's own level from the store, leaving sub-trees folded. A node
+// whose objects are gone comes back empty, so the rest of the tree stays usable.
 func (p *Publisher) expand(rd *storeReader, n *memNode) {
 	if !n.folded {
 		return
@@ -116,9 +112,8 @@ func (p *Publisher) expand(rd *storeReader, n *memNode) {
 	}
 }
 
-// expandPath expands every folded node on the way to segs and stamps them
-// touched. The last segment is a leaf name for Put/Get/Delete and is expanded
-// too when it names a sub-tree, as PrunePrefix and Walk need.
+// expandPath expands folded nodes along segs and marks them touched, including the last
+// segment when it is a sub-tree, as PrunePrefix and Walk need.
 func (p *Publisher) expandPath(segs []string) {
 	if p.memoryEntries <= 0 {
 		return
@@ -155,9 +150,8 @@ func fold(n *memNode) int {
 	return freed
 }
 
-// foldToBudget folds the least recently touched published sub-trees until the
-// expanded tree holds at most memoryEntries entries. The root never folds.
-// Callers hold p.mu.
+// foldToBudget folds the oldest touched published sub-trees down to memoryEntries. The root
+// never folds, and callers hold p.mu.
 func (p *Publisher) foldToBudget() {
 	if p.memoryEntries <= 0 {
 		return
@@ -229,9 +223,8 @@ func walkStored(pack registry.Pack, hash skycipher.SHA256, path string, fn func(
 	return true, nil
 }
 
-// diffStored reports each leaf that differs between the stored TreeNodes
-// oldHash and newHash: added or changed with its new value, removed with nil.
-// Sub-trees with the same hash are skipped, so the cost follows the change.
+// diffStored reports each leaf added, changed or removed (nil) between oldHash and newHash,
+// skipping sub-trees with equal hashes.
 func diffStored(pack registry.Pack, oldHash, newHash skycipher.SHA256, path string, fn func(path string, value []byte)) error {
 	if oldHash == newHash {
 		return nil

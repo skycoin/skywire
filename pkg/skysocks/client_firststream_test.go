@@ -19,17 +19,8 @@ func socks5ConnectRequest(host string, port uint16) []byte {
 	return append(req, byte(port>>8), byte(port)) //nolint:gosec
 }
 
-// TestSniff_FirstStreamHandshakeIsPipelined is the measured prelude cost: a
-// range-split download paid ~1.1 s before its first parallel chunk fetch began,
-// three serial exit round trips on a 150 ms leg — the method reply, the CONNECT
-// reply, and the 206. The first of those is free: the browser's CONNECT is
-// already buffered when the exit is opened, so it can ride in the same write as
-// the greeting, exactly as a chunk fetch does (exitConnectPipelined).
-//
-// The fake exit here is scripted like rangesplit_pipeline_test.go's: it reads the
-// WHOLE greeting+CONNECT block before writing a single reply byte. On unmodified
-// develop the client writes the greeting alone and then blocks on the method
-// reply, so the read below starves and fails on its deadline.
+// TestSniff_FirstStreamHandshakeIsPipelined checks that the CONNECT is sent with the
+// greeting, as the fake exit reads both before replying.
 func TestSniff_FirstStreamHandshakeIsPipelined(t *testing.T) {
 	c, _ := newTestClient(t)
 	defer c.Close() //nolint:errcheck
@@ -71,14 +62,8 @@ func TestSniff_FirstStreamHandshakeIsPipelined(t *testing.T) {
 	}
 }
 
-// TestFirstStream_RejectedConnectStillReachesTheBrowser pins the semantics the
-// pipelining must NOT change: the exit's CONNECT reply is relayed byte-for-byte,
-// so a refused target surfaces to the browser as the same SOCKS5 error as before
-// (:443 with the TLS split off is the plain splice path).
-//
-// Unlike the test above this one is written to pass either way — the exit drains
-// whatever arrives and answers in its own order — so it is evidence that the
-// error path is untouched, not that the handshake got faster.
+// TestFirstStream_RejectedConnectStillReachesTheBrowser checks that pipelining leaves a
+// refused target's SOCKS5 error reaching the browser.
 func TestFirstStream_RejectedConnectStillReachesTheBrowser(t *testing.T) {
 	c, _ := newTestClient(t)
 	defer c.Close() //nolint:errcheck

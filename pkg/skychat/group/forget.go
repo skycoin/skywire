@@ -13,10 +13,8 @@ import (
 // is still in. Leave or delete it first.
 var ErrForgetLive = errors.New("group: Forget: leave or delete the group first")
 
-// Forget drops a group this visor left, deleted, was refused or removed
-// from: its record, its join requests and its CXO data on disk. Without
-// the record nothing reopens the group at startup, so it stays gone. A
-// missing record is not an error.
+// Forget drops a group this visor left, deleted, was refused or removed from, including
+// its CXO data, so it is not reopened at startup. A missing record is not an error.
 func (m *Manager) Forget(id string) error {
 	r, ok, err := m.store.Get(id)
 	if err != nil {

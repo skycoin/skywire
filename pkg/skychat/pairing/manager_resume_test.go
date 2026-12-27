@@ -1,24 +1,7 @@
 // Package pairing pkg/skychat/pairing/manager_resume_test.go c3-app-chat
 //
-// Covers the Manager/Pair surface integration_test.go left untouched: the
-// constructor + Open validation arms, the small accessors, and — the one that
-// matters — Manager.Resume.
-//
-// Resume is where a real, live-verified bug lived: it used to Open each stored
-// pair (publisher + subscriber + onUpdate) but never Connect it. The symptom
-// after any visor restart was silent and one-directional — outbound Sends kept
-// working (the publisher's local Put succeeds with no peer attached) while
-// inbound onUpdate never fired again, so `skychat pair poll` stayed empty
-// forever. Nothing short of an actual restart-then-receive exercise catches
-// that: a test that only checks Resume's return count, or that the Pair is in
-// the map, passes on the broken version.
-//
-// So TestResumeReconnectsSubscriberAfterRestart tears the manager down and
-// rebuilds it on the same store, then has the PEER send. The message can only
-// arrive if Resume reconnected the subscriber.
-//
-// The dmsg-backed tests skip under -short, matching this package's existing
-// convention (baseline_test.go, integration_test.go).
+// Covers Manager and Pair validation, accessors and above all Manager.Resume, which must
+// Connect each pair or inbound messages stop after a restart.
 package pairing
 
 import (
@@ -144,9 +127,8 @@ func TestPairOpen_Validation(t *testing.T) {
 	}
 }
 
-// TestPairConnect_AfterCloseReturnsSentinel — Close nils the subscriber, and
-// Connect used to nil-deref on it. A closed pair must report ErrPairClosed so
-// the reconnect machinery can tell "torn down" from "peer unreachable".
+// TestPairConnect_AfterCloseReturnsSentinel checks that a closed pair reports
+// ErrPairClosed, so reconnect logic can tell it from an unreachable peer.
 func TestPairConnect_AfterCloseReturnsSentinel(t *testing.T) {
 	p := &Pair{}
 	p.closed.Store(true)
@@ -195,10 +177,8 @@ func connectRetry(p *Pair) error {
 	return lastErr
 }
 
-// TestResumeReconnectsSubscriberAfterRestart is the regression guard for the
-// Open-without-Connect bug. The assertion is INBOUND delivery after a restart:
-// a Resume that only opened the pair would leave the publisher live (so
-// outbound still works) and the subscriber dead, exactly the reported symptom.
+// TestResumeReconnectsSubscriberAfterRestart checks inbound delivery after a restart,
+// which fails if Resume opens the pair without connecting it.
 func TestResumeReconnectsSubscriberAfterRestart(t *testing.T) {
 	if testing.Short() {
 		t.Skip("dmsg integration test; skipped under -short")
@@ -286,11 +266,8 @@ func TestResumeReconnectsSubscriberAfterRestart(t *testing.T) {
 		return false
 	}), "no inbound after Resume — the subscriber was opened but never reconnected")
 
-	// Outbound from the resumed pair also still works — but only once the PEER
-	// re-subscribes. A's restart replaced its CXO node, so B's subscriber is
-	// still attached to the old one; in production B's reconnect watchdog
-	// closes that gap. Reconnecting explicitly keeps this assertion about A's
-	// republished publisher rather than about B's watchdog timing.
+	// B's subscriber is still on A's old CXO node. Reconnect it here so the assertion does not
+	// depend on B's watchdog timing.
 	require.NoError(t, connectRetry(pairB))
 
 	resumedPair, ok := mgrA2.Get(pkB)
@@ -306,10 +283,8 @@ func TestResumeReconnectsSubscriberAfterRestart(t *testing.T) {
 	}), "the resumed publisher never reached the re-subscribed peer")
 }
 
-// TestResumeSkipsRevokedAndAlreadyLive covers Resume's two skip arms without
-// needing a live peer: a revoked record must not be reopened (Remove is
-// supposed to be final), and a second Resume must not double-open pairs that
-// the first one already brought up.
+// TestResumeSkipsRevokedAndAlreadyLive checks that Resume does not reopen a revoked record
+// and does not open a live pair twice.
 func TestResumeSkipsRevokedAndAlreadyLive(t *testing.T) {
 	if testing.Short() {
 		t.Skip("dmsg integration test; skipped under -short")

@@ -2,18 +2,8 @@
 
 // Package call pkg/skychat/call/audio_malgo.go c3-app-chat
 //
-// Windows/macOS audio capture + playback for skychat voice, via
-// github.com/gen2brain/malgo (a cgo binding for the single-header miniaudio — no
-// external system audio library to install, but it needs a C toolchain at build
-// time). Built behind the `voiceaudio` tag so a default Windows/macOS build is
-// completely unaffected (it falls back to the silent stub, pulse_other.go); a
-// build with `-tags voiceaudio` gets real audio. The Linux backend is the pure-Go
-// pulse_linux.go.
-//
-// NOTE: monitor (system-output/loopback) capture is not implemented on this
-// backend yet — NewMicSource always captures the default input device. This
-// backend is best-effort and has not been run on Windows/macOS from this Linux
-// dev host; treat it as ready-for-testing.
+// Windows and macOS voice audio through malgo (cgo), built only with -tags voiceaudio. No
+// monitor capture, and it has not been run on those systems.
 package call
 
 import (
@@ -31,9 +21,8 @@ type malgoSource struct {
 	ring *sampleRing
 }
 
-// NewMicSource opens a capture Source at the given sample rate (mono, S16). The
-// monitor argument is accepted for API parity but ignored — malgo captures the
-// default input device. The returned Source also implements io.Closer.
+// NewMicSource captures the default input, mono S16, ignoring monitor. The Source is also
+// an io.Closer.
 func NewMicSource(_ bool, rate int) (Source, error) {
 	if rate <= 0 {
 		rate = sampleRate

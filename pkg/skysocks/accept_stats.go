@@ -1,19 +1,7 @@
 // Package skysocks pkg/skysocks/accept_stats.go c4-app-proxy
 //
-// Accounting for the SOCKS accept path — the stage BEFORE a stream is tracked.
-//
-// The per-stream table (streamSnapshot) only starts at handleStream, which is
-// reached after Accept -> pickSession -> Open -> the SOCKS sniff. A connection
-// that dies earlier leaves no row anywhere, so "the browser got nothing and the
-// stream table is empty" was indistinguishable from "no browser ever
-// connected". Measured in the wasm desk: six concurrent SOCKS dials, three
-// closed with a network error and three never progressed, and the stream table
-// showed zero rows the whole time — which said only that handleStream was never
-// reached, not why.
-//
-// These counters close that gap: they say how many connections were accepted,
-// how many found no live tunnel to put a stream on, how many failed to open one,
-// and how long the slowest open took.
+// Counters for the SOCKS accept path before a stream is tracked, so connections that die
+// there are not invisible.
 package skysocks
 
 import (
@@ -23,17 +11,14 @@ import (
 	"github.com/skycoin/skywire/pkg/proxystatus"
 )
 
-// acceptStats counts the accept path's outcomes. Every field is written from
-// the accept loop or from one connection's goroutine and read by the status
-// snapshot, so all of it is atomic.
+// acceptStats counts accept path outcomes. Fields are atomic because connection goroutines
+// and the status snapshot share them.
 type acceptStats struct {
 	accepted atomic.Uint64
 	pickNil  atomic.Uint64
 	openErr  atomic.Uint64
 	opened   atomic.Uint64
-	// maxOpenNanos is the longest a single Open took. Open used to run inline
-	// in the accept loop, where one slow open stalled every other pending
-	// connection; this is what says whether opens are slow at all.
+	// maxOpenNanos is the longest a single Open took, which shows whether opens are slow.
 	maxOpenNanos atomic.Int64
 	lastOpenErr  atomic.Value // string
 }
@@ -56,9 +41,8 @@ func (a *acceptStats) observeOpen(d time.Duration, err error) {
 	a.opened.Add(1)
 }
 
-// snapshot renders the counters for the status surface. It returns nil before
-// anything has been accepted, so the section is absent on an idle proxy rather
-// than a row of zeros.
+// snapshot returns the counters, or nil before anything is accepted so an idle proxy shows
+// no section.
 func (a *acceptStats) snapshot() *proxystatus.Accept {
 	accepted := a.accepted.Load()
 	if accepted == 0 {

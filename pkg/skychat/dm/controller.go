@@ -1,20 +1,7 @@
 // Package dm pkg/skychat/dm/controller.go c3-app-chat
 //
-// Controller is the shared 1:1 (direct-message) skychat core: it owns the
-// per-peer framed connections, the listen/accept + per-conn read loops, the
-// chat-msg / chat-ack / quoted-reply envelope handling, the outbound send path
-// (with optional peer-receipt ack-wait and cross-network fallback), and best-
-// effort persistence. It is transport-agnostic (a small Client seam satisfied
-// by *app.Client on both the native visor and the wasm visor) and surfaces
-// every message — inbound and the outbound mirror — through one OnEvent
-// callback, so a consumer's UI/SSE layer stays out of the wire mechanics.
-//
-// This is the extraction of what used to be duplicated: the native app's
-// dialAndCache / tryNetworkFallback / handleConn / listenLoop / messageHandler
-// send-core / ack-waiter machinery, and the wasm visor's ad-hoc
-// conns/readChatConn/sendChat. The wire codec is pkg/skychat/message; the
-// persistence backend is pkg/skychat/history (both js-safe), so this package
-// compiles under GOOS=js as well as native.
+// Package dm is the 1:1 skychat core shared by the native app and the wasm visor. It owns
+// the conns, envelopes, send path and history, and reports messages through OnEvent.
 package dm
 
 import (
@@ -38,10 +25,8 @@ import (
 // chatPort is skychat's well-known routing port. Peers dial each other here.
 const chatPort = routing.Port(1)
 
-// writeTimeout bounds a single WriteFrame so a stalled peer (half-dead
-// transport) can't pin the caller indefinitely while holding the conn's write
-// mutex — the wedge documented at length in the native app before this moved
-// here. Above typical send latency, below the operator ack budget.
+// writeTimeout bounds one WriteFrame so a stalled peer cannot pin the caller while it
+// holds the conn's write mutex. It is above send latency and below the ack budget.
 const writeTimeout = 5 * time.Second
 
 // Client is the transport seam — the subset of *app.Client the controller
@@ -67,22 +52,14 @@ type Event struct {
 type SendOpts struct {
 	// ReplyTo, when set, quotes the message with this id (threaded reply).
 	ReplyTo string
-	// WaitAck > 0 requests a peer-receipt ack: the message rides a chat-msg
-	// envelope with ack=true and Send blocks up to WaitAck for the peer's
-	// chat-ack. Zero = fire-and-forget (default).
+	// WaitAck > 0 makes Send block up to that long for the peer's chat-ack.
+	// Zero is fire-and-forget.
 	WaitAck time.Duration
-	// RequestAck asks the peer for a chat-ack WITHOUT blocking: the message
-	// rides an id'd envelope with ack=true exactly like WaitAck, but Send
-	// returns as soon as the write lands and the ack surfaces later through
-	// OnReceipt. This is the message-status lifecycle a UI wants (sent →
-	// received → read) as opposed to a CLI's synchronous --wait. Ignored when
-	// WaitAck is set, which already asks for the ack and waits for it.
+	// RequestAck asks for a chat-ack without blocking, and the ack arrives through OnReceipt.
+	// It is ignored when WaitAck is set.
 	RequestAck bool
-	// Auto picks the network automatically instead of using the netType arg:
-	// reuse a warm conn if one exists (so replies also follow the peer's chosen
-	// path), else send over dmsg immediately — no route setup, instant first
-	// contact — and warm a skynet route in the background so subsequent messages
-	// upgrade to the faster/steadier routed transport. netType is ignored.
+	// Auto ignores netType. It reuses a warm conn, else sends over dmsg at once and warms a
+	// skynet route in the background for later messages.
 	Auto bool
 }
 
@@ -111,37 +88,23 @@ type Config struct {
 	// OnEvent is called for every surfaced message (inbound + outbound mirror).
 	// Never nil in practice; a nil callback simply drops surfacing.
 	OnEvent func(Event)
-	// OnReceipt is called for an inbound receipt about a message WE sent: a
-	// chat-ack (the peer's app received it) or a chat-read (the peer actually
-	// displayed it). id is the envelope id of the original message, so a UI can
-	// advance that bubble's delivery status; peer is who the receipt came from.
-	// Receipts are consumed here — they are never surfaced as chat lines.
-	// Nil = the app doesn't track delivery status.
+	// OnReceipt is called for a chat-ack or chat-read about a message we sent, where id is its
+	// envelope id. Receipts never show as chat lines. Nil means no status tracking.
 	OnReceipt func(peer, id, kind string)
-	// OnDelete is called for an inbound chat-delete: the peer asks us to drop
-	// (tombstone) a message THEY sent us, identified by its envelope id. Like a
-	// receipt it is consumed here, never surfaced as a chat line; the app
-	// replaces the message with a "deleted" placeholder. Nil = deletes ignored.
+	// OnDelete is called when the peer asks us to tombstone a message they sent, by envelope
+	// id. It never shows as a chat line. Nil ignores deletes.
 	OnDelete func(peer, id string)
-	// StaleAckWindow bounds how long a RequestAck send waits for the peer's
-	// chat-ack before concluding the cached conn is half-open and evicting it,
-	// so the next send redials. A live peer acks in well under a second; this
-	// is generous so a momentarily-slow peer doesn't cost a healthy conn.
-	// Zero disables the check.
+	// StaleAckWindow is how long a RequestAck send waits for the chat-ack before evicting the
+	// cached conn as half-open. Zero disables the check.
 	StaleAckWindow time.Duration
 	// DialRetry, if set, wraps each dial attempt (e.g. a netutil.Retrier's Do)
 	// to preserve the native app's retry behavior. Nil = single attempt.
 	DialRetry func(context.Context, func() error) error
-	// PreHandleFrame, if set, is offered every inbound frame before chat
-	// decoding; returning true consumes the frame (used by the native app for
-	// its pair-control envelopes). Nil = no interception.
+	// PreHandleFrame is offered every inbound frame before chat decoding, and returning true
+	// consumes it. The native app uses it for pair control. Nil means none.
 	PreHandleFrame func(peer cipher.PubKey, payload []byte) bool
-	// RawText sends a plain (no-reply, no-ack) message as bare text instead of
-	// a chat-msg envelope with a minted id. Off by default: every message then
-	// carries a stable id, which is what quoted replies, read ticks and
-	// delete-for-everyone key on, natively and in the wasm visor alike. Set it
-	// only to keep a default send byte-identical on the wire for pre-envelope
-	// peers; inbound bare text is always accepted regardless.
+	// RawText sends a plain message as bare text with no envelope id, only for wire parity
+	// with older peers. Inbound bare text is always accepted.
 	RawText bool
 	// Parker, if set, leaves a message no network delivers on the peer's
 	// dmsg-async inbox, and RunParked files what waits for this visor.
@@ -224,10 +187,8 @@ func (c *Controller) log(format string, args ...any) {
 	}
 }
 
-// Start opens a listener on each configured network and accepts inbound
-// connections until ctx is canceled or Close is called. Returns an error only
-// if NO listener could be started (a per-network failure is logged and skipped,
-// matching the native + wasm behavior of keeping whatever listeners came up).
+// Start listens on each configured network until ctx is canceled or Close. It errors only
+// if no listener could be started.
 func (c *Controller) Start(ctx context.Context) error {
 	started := 0
 	for _, n := range c.cfg.Networks {
@@ -256,17 +217,8 @@ func (c *Controller) Start(ctx context.Context) error {
 	return nil
 }
 
-// acceptLoop runs every inbound conn through Serve, which caches it before
-// reading.
-//
-// The caching is the point. An accepted conn is a live connection to that peer
-// exactly as much as a dialed one is, but leaving it out of the cache made
-// Connected mean "a peer we have dialed" rather than "a peer we are connected
-// to" — and the file-transfer accept policy reads Connected as the latter (see
-// isEstablishedPeer in the skychat app). A peer who had only ever connected TO
-// us therefore had every file offer declined until we happened to dial them
-// back, while their text messages went through the whole time, since those
-// arrive on this very conn.
+// acceptLoop runs each inbound conn through Serve, which caches it. Connected must count
+// accepted peers too, or their file offers are declined (isEstablishedPeer).
 func (c *Controller) acceptLoop(lis net.Listener) {
 	for {
 		conn, err := lis.Accept()
@@ -279,11 +231,8 @@ func (c *Controller) acceptLoop(lis net.Listener) {
 	}
 }
 
-// Serve runs a conn (whose RemoteAddr() reports an appnet.Addr) through the
-// cache + read loop. It is the accept path above, and also the entry point for
-// transports the Client seam doesn't cover — the native app's TCP-direct
-// handshake hands its conn here. Blocks until the conn closes (the caller
-// decides whether to run it in a goroutine).
+// Serve caches and reads a conn whose RemoteAddr is an appnet.Addr, including TCP-direct
+// ones from the native app. It blocks until the conn closes.
 func (c *Controller) Serve(conn net.Conn) {
 	fc := message.NewConn(conn)
 	if raddr, ok := conn.RemoteAddr().(appnet.Addr); ok {
@@ -294,9 +243,8 @@ func (c *Controller) Serve(conn net.Conn) {
 	c.readConn(fc)
 }
 
-// dialAndCache dials pk at addr (through DialRetry if configured), wraps the
-// conn in framing, caches it by PK, and starts its read loop. The read loop's
-// lifetime is the peer connection, not any request.
+// dialAndCache dials pk (through DialRetry if set), frames and caches the conn, and starts
+// its read loop, which lives as long as the connection and not the request.
 func (c *Controller) dialAndCache(ctx context.Context, pk cipher.PubKey, addr appnet.Addr) (*message.Conn, error) {
 	if c.cfg.Client == nil {
 		return nil, errors.New("skychat/dm: no transport configured (dial unavailable)")
@@ -360,10 +308,8 @@ func (c *Controller) hasNetwork(n appnet.Type) bool {
 // take a few seconds; give up rather than hang a warm-goroutine indefinitely).
 const warmDialTimeout = 25 * time.Second
 
-// warmNetwork dials net→pk in the background (auto mode) and caches the conn on
-// success, so the next auto send upgrades from dmsg to the routed transport. A
-// per-peer guard keeps concurrent sends from stacking dials; on failure the
-// existing dmsg conn stays cached and the next send simply retries the warm.
+// warmNetwork dials in the background so the next auto send can upgrade from dmsg. A
+// per-peer guard stops dials from stacking.
 func (c *Controller) warmNetwork(pk cipher.PubKey, net appnet.Type) {
 	if c.cfg.Client == nil || !c.hasNetwork(net) {
 		return
@@ -403,18 +349,15 @@ func (c *Controller) warmNetwork(pk cipher.PubKey, net appnet.Type) {
 		c.log("skychat/dm: auto warm %s dial to %s failed: %v", net, short(pk.Hex()), err)
 		return
 	}
-	// dialAndCache replaced c.conns[pk] with the upgraded conn. Close the
-	// superseded one so its read goroutine exits (a live one would block Close)
-	// and we don't keep a duplicate conn to the peer; a send racing on the old
-	// conn just fails its write and redials, which is already handled.
+	// Close the superseded conn so its read goroutine exits, or it would block Close.
+	// A send racing on it fails and redials.
 	if old != nil && old != newConn {
 		_ = old.Close() //nolint
 	}
 }
 
-// readConn reads framed messages off one peer conn until it errors/closes.
-// Handles the pre-handler hook (pairing), the chat-msg/chat-ack/reply envelope
-// (sending a chat-ack back when requested), persistence, and surfacing.
+// readConn reads framed messages from one peer conn until it errors or closes, handling
+// the pre-handler, envelopes, acks, persistence and surfacing.
 func (c *Controller) readConn(conn *message.Conn) {
 	raddr, _ := conn.RemoteAddr().(appnet.Addr)
 	peer := raddr.PubKey
@@ -445,15 +388,11 @@ func (c *Controller) handleFrame(peer cipher.PubKey, network string, payload []b
 	if c.cfg.PreHandleFrame != nil && c.cfg.PreHandleFrame(peer, payload) {
 		return false
 	}
-	// A receipt (chat-ack / chat-read) is about a message WE sent: report
-	// it and let decodeInbound consume it. Checked before decoding so the
-	// app sees acks too, not only reads.
+	// Report receipts about our own messages before decoding, so the app sees acks too.
 	if kind, id := receiptKind(payload); kind != "" && c.cfg.OnReceipt != nil {
 		c.cfg.OnReceipt(peer.Hex(), id, kind)
 	}
-	// A chat-delete asks us to tombstone a message the peer sent us. Reported
-	// then consumed (decodeInbound returns empty for it, so it never surfaces
-	// as a chat line).
+	// A chat-delete asks us to tombstone a message. It is reported here and never surfaced.
 	if id := deleteID(payload); id != "" && c.cfg.OnDelete != nil {
 		c.cfg.OnDelete(peer.Hex(), id)
 		// Tell the deleter it landed, so it stops resending.
@@ -492,11 +431,8 @@ func (c *Controller) handleFrame(peer cipher.PubKey, network string, payload []b
 	return true
 }
 
-// Send delivers text to pk over net. It mirrors the native send path: build the
-// wire payload (plain, or a chat-msg envelope when a reply or ack is needed),
-// (re)use a cached conn, write with a deadline, redial+retry once on a stale
-// cached-conn write, fall back to the alternate network once, persist, surface
-// the outbound mirror, and — for a WaitAck send — block on the peer's chat-ack.
+// Send delivers text to pk, redialing once on a stale cached conn and falling back to the
+// other network once. It persists, emits the outbound event and waits for WaitAck.
 func (c *Controller) Send(ctx context.Context, pk cipher.PubKey, netType appnet.Type, text string, opt SendOpts) (SendResult, error) {
 	if text == "" {
 		return SendResult{}, errors.New("skychat/dm: empty message")
@@ -504,9 +440,8 @@ func (c *Controller) Send(ctx context.Context, pk cipher.PubKey, netType appnet.
 	var res SendResult
 	res.Network = netType
 
-	// Auto: pick the network. Reuse a warm conn if one exists (which also makes
-	// this side's replies follow the path the peer established); otherwise send
-	// over dmsg now and warm skynet in the background for the next message.
+	// Auto reuses a warm conn, so replies follow the peer's path. Otherwise it sends over
+	// dmsg and warms skynet for the next message.
 	autoWarm := false
 	if opt.Auto {
 		c.mu.Lock()
@@ -527,9 +462,8 @@ func (c *Controller) Send(ctx context.Context, pk cipher.PubKey, netType appnet.
 	}
 
 	wire := []byte(text)
-	// Both ack modes put ack=true on the wire; they differ only in whether this
-	// call waits for the answer. WaitAck blocks here, RequestAck lets it arrive
-	// later through OnReceipt (and backs the stale-conn check below).
+	// Both ack modes set ack=true on the wire. Only WaitAck blocks, and RequestAck gets the
+	// ack later through OnReceipt.
 	wantAck := opt.WaitAck > 0 || opt.RequestAck
 	var ackID string
 	var ackCh <-chan struct{}
@@ -544,9 +478,8 @@ func (c *Controller) Send(ctx context.Context, pk cipher.PubKey, netType appnet.
 		}
 		wire = b
 		if opt.WaitAck > 0 || (opt.RequestAck && c.cfg.StaleAckWindow > 0) {
-			// Registered BEFORE the write so a fast ack can't be missed. The
-			// deferred cleanup below releases it on every path except the
-			// RequestAck hand-off, where the watcher goroutine takes ownership.
+			// Register before the write so a fast ack is not missed. The deferred cleanup releases it
+			// except when the RequestAck watcher takes ownership.
 			ackCh, unreg = c.registerAck(ackID)
 		}
 	}
@@ -607,13 +540,8 @@ func (c *Controller) Send(ctx context.Context, pk cipher.PubKey, netType appnet.
 		}
 	}
 
-	// Report the network the frame ACTUALLY left on. A cached conn may be one
-	// the peer opened to us over a transport the caller never named — the
-	// standalone app's tcp-direct listener hands its accepted conns to the
-	// cache, and a send to that peer rides them while netType still says the
-	// caller's default (skynet). The outbound event and SendResult used to
-	// carry that default, so the two sides of one conversation disagreed on the
-	// transport (inbound said tcp-direct, outbound said skynet — seen live).
+	// Report the network the frame actually left on, since a cached conn the peer opened
+	// (such as tcp-direct) may differ from netType.
 	if ra, ok := conn.RemoteAddr().(appnet.Addr); ok && ra.Net != "" {
 		res.Network = ra.Net
 	}
@@ -644,20 +572,16 @@ func (c *Controller) Send(ctx context.Context, pk cipher.PubKey, netType appnet.
 			return res, ctx.Err()
 		}
 	case opt.RequestAck && ackCh != nil:
-		// Don't wait — but do watch. A half-open cached conn (peer restarted,
-		// idle-dead transport) accepts the write without error while the frame
-		// never lands, so no ack comes back; evicting it means the next send
-		// redials instead of writing into the void again.
+		// Watch without waiting. A half-open conn accepts the write but no ack returns, so evict
+		// it and the next send redials.
 		handedOff = true
 		go c.watchAck(pk, conn, wire, res.ID, ackCh, unreg, c.cfg.StaleAckWindow) //nolint:gosec // outlives the request by design
 	}
 	return res, nil
 }
 
-// watchAck backs RequestAck's stale-conn recovery: it waits for the peer's
-// chat-ack and, if none arrives within window, evicts the conn the message was
-// written to. A live peer acks in well under a second, so on a healthy conn
-// this returns via ackCh and leaves the cache untouched.
+// watchAck waits for the chat-ack and, if none arrives within window, evicts the conn the
+// message was written to.
 func (c *Controller) watchAck(pk cipher.PubKey, conn *message.Conn, wire []byte, id string, ackCh <-chan struct{}, unreg func(), window time.Duration) {
 	if unreg != nil {
 		defer unreg()
@@ -678,10 +602,8 @@ func (c *Controller) watchAck(pk cipher.PubKey, conn *message.Conn, wire []byte,
 	}
 }
 
-// SendRaw writes a pre-framed raw payload to pk over a cached or freshly-dialed
-// conn, trying each configured network in order. No envelope, persistence, or
-// surfacing — it's for out-of-band control frames (the native app's
-// pair-invite / pair-ack) whose inbound side is consumed by PreHandleFrame.
+// SendRaw writes a raw control frame (such as pair-invite), trying each network in order,
+// with no envelope, persistence or event. PreHandleFrame consumes it on the other side.
 func (c *Controller) SendRaw(ctx context.Context, pk cipher.PubKey, payload []byte) error {
 	c.mu.Lock()
 	conn := c.conns[pk]
@@ -712,10 +634,8 @@ func (c *Controller) SendRaw(ctx context.Context, pk cipher.PubKey, payload []by
 	return lastErr
 }
 
-// SendDelete sends a delete-for-everyone command for the message id to pk over a
-// cached-or-dialed conn. On the peer, OnDelete fires and the message is
-// tombstoned. Best-effort like a receipt — a peer that's offline simply never
-// applies it (the sender's own copy is deleted locally by the caller).
+// SendDelete sends a delete-for-everyone for id to pk. It is best-effort, so an offline
+// peer never applies it, and the caller deletes the local copy.
 func (c *Controller) SendDelete(ctx context.Context, pk cipher.PubKey, id string) error {
 	b, err := (message.Envelope{Type: message.TypeDelete, ID: id}).Marshal()
 	if err != nil {
@@ -724,10 +644,8 @@ func (c *Controller) SendDelete(ctx context.Context, pk cipher.PubKey, id string
 	return c.SendRaw(ctx, pk, b)
 }
 
-// SendRead sends a read receipt for the message id to pk (the message's original
-// sender), over a cached-or-dialed conn. On the sender, OnReceipt fires with kind
-// "read" so their bubble's tick advances to read. Best-effort like SendDelete —
-// a peer that's offline simply never advances the tick.
+// SendRead sends a best-effort read receipt for id to the message's sender, whose
+// OnReceipt fires with kind "read".
 func (c *Controller) SendRead(ctx context.Context, pk cipher.PubKey, id string) error {
 	b, err := (message.Envelope{Type: message.TypeRead, ID: id}).Marshal()
 	if err != nil {
@@ -761,18 +679,8 @@ func (c *Controller) Connected(pk cipher.PubKey) bool {
 	return ok
 }
 
-// Connect makes sure there is a conn to pk, dialing and caching one over
-// netType when there is not. A cached conn on ANY network satisfies it — the
-// question this answers is "can a message leave for this peer right now", and
-// the send path reuses whatever is cached regardless of which network carried
-// it.
-//
-// Send does this implicitly, inside the request that carries the first
-// message. That is the right default for a CLI and the wrong one for a person:
-// setting up a route can take the better part of a minute, and until it
-// resolves the sender has no way to tell a slow handshake from an app that
-// swallowed what they typed. Exported so the UI can ask for the handshake on
-// its own, up front, and say so while it runs.
+// Connect ensures a conn to pk, accepting a cached one on any network. Exported so a UI
+// can run a slow route handshake up front and say it is running.
 func (c *Controller) Connect(ctx context.Context, pk cipher.PubKey, netType appnet.Type) error {
 	c.mu.Lock()
 	conn := c.conns[pk]
@@ -787,9 +695,8 @@ func (c *Controller) Connect(ctx context.Context, pk cipher.PubKey, netType appn
 	return nil
 }
 
-// NoteInbound records an inbound message that arrived outside the framed-conn
-// read loop (e.g. the native app's CXO feed path) so the /status counters stay
-// accurate for those transports too.
+// NoteInbound counts a message that arrived outside the framed read loop (such as the CXO
+// feed), so /status stays accurate.
 func (c *Controller) NoteInbound() {
 	c.bump(func(s *Stats) { s.InboundMsgs++; s.LastRxAt = time.Now().UTC() })
 }
@@ -865,11 +772,8 @@ func (c *Controller) deliverAck(id string) {
 
 // --- helpers ----------------------------------------------------------------
 
-// decodePayload extracts (text, ackID, replyTo, msgID) from a frame. For a
-// chat-msg envelope it returns the body, the id to ack (non-empty only when the
-// peer requested one), the reply target, and the message's own id. For a
-// chat-ack it consumes the ack (routing it to any waiter) and returns empty
-// text. A plain (non-envelope) frame returns the raw bytes as text.
+// decodeInbound returns text, ack id (only if requested), reply target and message id.
+// A chat-ack is consumed with empty text, and a plain frame is returned as text.
 func (c *Controller) decodeInbound(payload []byte) (text, ackID, replyTo, msgID string) {
 	if env, ok := message.ParseEnvelope(payload); ok {
 		switch env.Type {
@@ -879,10 +783,7 @@ func (c *Controller) decodeInbound(payload []byte) (text, ackID, replyTo, msgID 
 			}
 			return "", "", "", ""
 		case message.TypeRead:
-			// A read receipt for a message WE sent. Consumed like an ack —
-			// nothing to surface — but reported so the sender's UI can advance
-			// that bubble from "received" to "read". Handled here rather than
-			// falling through, or the raw JSON would show up as a chat line.
+			// A read receipt is consumed like an ack, or the raw JSON would show as a chat line.
 			return "", "", "", ""
 		case message.TypeDelete:
 			// A delete-for-everyone command. Consumed here (reported via OnDelete
@@ -899,9 +800,8 @@ func (c *Controller) decodeInbound(payload []byte) (text, ackID, replyTo, msgID 
 	return string(payload), "", "", ""
 }
 
-// receiptKind reports the receipt type a frame carries about a message we sent
-// (message.TypeAck / message.TypeRead) plus the id it refers to, or "" for
-// anything that is not a receipt.
+// receiptKind returns the receipt type (message.TypeAck or TypeRead) and id a frame
+// carries, or "" if it is not a receipt.
 func receiptKind(payload []byte) (kind, id string) {
 	env, ok := message.ParseEnvelope(payload)
 	if !ok || env.ID == "" {
@@ -914,9 +814,8 @@ func receiptKind(payload []byte) (kind, id string) {
 	return "", ""
 }
 
-// deleteAckPrefix marks a chat-ack that answers a chat-delete. A chat-ack
-// rather than a new type, because a peer predating it shows an unknown type
-// as text, while an ack for an id it never sent is ignored.
+// deleteAckPrefix marks a chat-ack answering a chat-delete. It is not a new type because
+// an older peer shows unknown types as text but ignores an ack for an unsent id.
 const deleteAckPrefix = "delete:"
 
 // DeleteAckID is the chat-ack id that confirms the delete of message id.

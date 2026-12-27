@@ -17,12 +17,8 @@ func mustLogger() *logging.Logger {
 	return logging.MustGetLogger("test")
 }
 
-// TestPublisherSyncCleanupBounded drives publishRoot synchronously
-// (no goroutines) with cleanup between each publish, and asserts that
-// CXDS volume stays bounded under repeated publication.
-//
-// This is the control case for TestPublisherAsyncCleanupBounded — it
-// proves the cleanup logic is correct in isolation.
+// TestPublisherSyncCleanupBounded drives publishRoot and cleanup synchronously and checks
+// CXDS volume stays bounded. It is the control for the async test.
 func TestPublisherSyncCleanupBounded(t *testing.T) {
 	pk, sk := cipher.GenerateKeyPair()
 	_ = pk
@@ -91,16 +87,8 @@ func TestPublisherSyncCleanupBounded(t *testing.T) {
 	runtime.GC()
 }
 
-// TestPublisherAsyncCleanupBounded reproduces the production leak
-// scenario: the runLoop publishes async, the runCleanupLoop processes
-// nudges async, and tree dedup creates shared TreeEntry hashes
-// between consecutive Roots. The pre-fix bug was in
-// (*Index).delPackWalkFunc — when DelRoot's walk reached a leaf
-// TreeEntry's empty Sub field (Ref.Hash == 0), getNoCache returned
-// ErrNotFound and aborted the walk before visiting any sibling
-// leaves. Result: rcs on shared TreeEntry hashes were never
-// decremented, RemoveObjects could never sweep them, and CXDS
-// accumulated ~one tick's worth of leaked bytes per publish.
+// TestPublisherAsyncCleanupBounded guards a leak where DelRoot's walk aborted on an empty
+// Sub ref, so shared TreeEntry rcs were never decremented and CXDS kept growing.
 func TestPublisherAsyncCleanupBounded(t *testing.T) {
 	p, _ := newTestPublisher(t)
 	cxds := p.cxoNode.Container().DB().CXDS()
@@ -113,9 +101,7 @@ func TestPublisherAsyncCleanupBounded(t *testing.T) {
 
 	stableValue := mkRandom(2 * 1024 * 1024)
 	for range 30 {
-		// Constant path — same value every tick. Its TreeEntry hash
-		// dedups with prior roots; this is exactly the production
-		// pattern (uptime metrics where one window is unchanged).
+		// The value never changes, so its TreeEntry hash dedups with earlier roots.
 		if err := p.Put("uptimes/days/7", stableValue); err != nil {
 			t.Fatal(err)
 		}
@@ -140,27 +126,15 @@ func TestPublisherAsyncCleanupBounded(t *testing.T) {
 	}
 	t.Logf("After 30 ticks: amount=%d volume=%d rcHist=%v", all, vol, rcHist)
 
-	// One stable Root references ~10–12 small structural objects plus
-	// 2 large leaf TreeEntries. Total volume bound: ~6 MB. Anything
-	// larger means the per-tick leak returned.
+	// One stable Root is about 6 MB at most, so more means the per tick leak is back.
 	const limit = 8 * 1024 * 1024
 	if vol = awaitVolumeBound(t, cxds, limit, 30*time.Second); vol > limit {
 		t.Errorf("CXDS volume %d > 8 MB — async cleanup leak (per-Root retention should be ~6 MB)", vol)
 	}
 }
 
-// awaitVolumeBound waits for CXDS volume to settle at or under limit, and
-// reports the final volume either way.
-//
-// These tests assert an EVENTUAL property — that async cleanup keeps retention
-// bounded — but used to sample it once, immediately, after giving the cleanup
-// goroutine a fixed 20ms per tick to drain. That is enough on an idle machine
-// and not enough on a loaded CI runner, where the three platform lanes failed
-// on every PR while the same tests passed locally five times in a row. Polling
-// keeps exactly the property under test (retention settles within the bound)
-// and drops the assumption about how fast a background goroutine gets
-// scheduled. A real leak never settles, so it still fails — just after the
-// deadline instead of immediately.
+// awaitVolumeBound polls until CXDS volume is at or under limit, because async cleanup is
+// slow on loaded CI runners. A real leak never settles and still fails.
 func awaitVolumeBound(t *testing.T, cxds interface{ Volume() (int, int) }, limit int, within time.Duration) int {
 	t.Helper()
 	deadline := time.Now().Add(within)

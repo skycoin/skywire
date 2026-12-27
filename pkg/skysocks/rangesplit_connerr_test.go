@@ -79,10 +79,8 @@ func newFailConnClient(t *testing.T) (*Client, *failConn, *yamux.Session) {
 	return client, fc, client.snapshotSessions()[0]
 }
 
-// TestChunkAttemptOnFailedTunnelConnRetriesFree forces the order yamux reports
-// a dead tunnel conn in: sendLoop hands the conn's write error to the sender
-// first and closes the session after. An attempt that reads the session's state
-// in between must still come out as a free retry, not as a backoff.
+// TestChunkAttemptOnFailedTunnelConnRetriesFree covers yamux reporting a conn write error
+// before closing the session. It must still be a free retry, not a backoff.
 func TestChunkAttemptOnFailedTunnelConnRetriesFree(t *testing.T) {
 	// attempt runs one chunk attempt up to the error and returns what
 	// retryWithBudget would be handed.

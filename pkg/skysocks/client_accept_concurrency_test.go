@@ -11,10 +11,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// blockingConn wraps a net.Conn and makes Write block until it is released.
-// yamux's OpenStream ends in stream.sendWindowUpdate(), which WRITES to the
-// session's underlying conn, so a conn that will not accept a write is what a
-// mesh route group looks like when it is slow: Open blocks.
+// blockingConn blocks Write until released. yamux OpenStream writes to the conn, so this
+// makes Open block as on a slow route group.
 type blockingConn struct {
 	net.Conn
 	mu      sync.Mutex
@@ -51,12 +49,8 @@ func (b *blockingConn) Write(p []byte) (int, error) {
 	return b.Conn.Write(p)
 }
 
-// The accept loop must keep accepting while a stream open is stuck. Open used
-// to run inline in the loop, so one connection whose open blocked on a slow
-// route held up every other pending connection — six concurrent browser
-// connections became one at a time, and the ones behind it never progressed at
-// all. They are now opened in their own goroutines, so the listener keeps
-// accepting regardless.
+// TestAcceptLoopKeepsAcceptingWhileAnOpenIsBlocked checks that a stuck stream open does not
+// hold up other pending connections.
 func TestAcceptLoopKeepsAcceptingWhileAnOpenIsBlocked(t *testing.T) {
 	a, b := net.Pipe()
 	t.Cleanup(func() { _ = a.Close() }) //nolint:errcheck
@@ -120,23 +114,15 @@ func TestAcceptLoopKeepsAcceptingWhileAnOpenIsBlocked(t *testing.T) {
 		conns = append(conns, conn)
 	}
 
-	// Every one of them must be ACCEPTED even though not one of them can have
-	// had a stream opened: that is the property that regressed when Open ran
-	// on the loop. Before the change this stalled at 1.
+	// All must be accepted even with no stream opened.
 	require.Eventually(t, func() bool {
 		return c.accept.accepted.Load() >= uint64(n)
 	}, 5*time.Second, 25*time.Millisecond,
 		"accepted = %d, want >= %d — the accept loop is serializing behind a blocked Open",
 		c.accept.accepted.Load(), n)
 
-	// And the opens really were wedged — otherwise the accepts above would
-	// prove nothing, since n fast opens also reach n accepts.
-	//
-	// Not zero: yamux can carry one Open through before the blocked write
-	// bites, so exactly how many complete is timing- and platform-dependent.
-	// Asserting zero passed on linux/darwin and failed on windows with
-	// "Should be zero, but was 1". What the blocked conn guarantees is that
-	// they cannot ALL complete.
+	// The opens must really be wedged. Not all can complete, though yamux may let one through
+	// before the write blocks, so zero is not asserted.
 	require.Less(t, c.accept.opened.Load(), uint64(n),
 		"every open completed while the conn was blocked — the write is not actually wedging Open, "+
 			"so this test would pass with the fix reverted")

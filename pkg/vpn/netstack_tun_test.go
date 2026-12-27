@@ -13,9 +13,8 @@ import (
 	"gvisor.dev/gvisor/pkg/tcpip/network/ipv4"
 )
 
-// pumpPackets copies one-IP-packet-per-Read from src into dst until src
-// closes — exactly what the VPN serve loop's io.Copy does between the TUN and
-// the route-group conn, minus the conn.
+// pumpPackets copies one IP packet per Read from src to dst until src closes, as the serve
+// loop's io.Copy does.
 func pumpPackets(t *testing.T, dst, src *netstackTUN) {
 	t.Helper()
 	go func() {
@@ -32,13 +31,8 @@ func pumpPackets(t *testing.T, dst, src *netstackTUN) {
 	}()
 }
 
-// TestNetstackTUNLoopback proves the whole js VPN data plane shape with pure
-// Go: a client-side netstack dials THROUGH its TUNDevice seam, the packets
-// cross a simulated tunnel (two pumps, as the serve loop would carry them to
-// and from the vpn-server), and a peer stack's listener answers. One TCP
-// round-trip through this path exercises address configuration, the
-// one-packet-per-read contract, inbound injection, and gonet dialing — the
-// pieces a browser vpn-client stands on.
+// TestNetstackTUNLoopback checks the js data path: a netstack dials through its TUNDevice
+// over a simulated tunnel to a peer's listener.
 func TestNetstackTUNLoopback(t *testing.T) {
 	clientTUN, err := newNetstackTUN()
 	require.NoError(t, err)

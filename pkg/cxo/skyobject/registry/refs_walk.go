@@ -5,35 +5,8 @@ import (
 	"github.com/skycoin/skycoin/src/cipher"
 )
 
-// A WalkFunc used to walk through Refs, Ref, Root or
-// Dynamic, decoding underlying values and walking from
-// them too. The WalkFunc walks through all hashes including
-// internal hashes of a Refs that does not represent a
-// end-user provided value but used for internals instead
-//
-// Any time the WalkFunc can return ErrStopIteration to
-// stop walking. And this error will not bubble from
-// caller. But any other error returned from the WalkFunc
-// will be returned from the caller
-//
-// The deepper reply used to walk deepper. Thus, giving
-// a hash the WalkFunc can choose, want it go deepper
-// (decode value  and explore its fields for example)
-// or not
-//
-// The depth argument is zero if the WalkFunc got hash
-// that points to non-internal value. E.g. if the depth is
-// zero, then hash represents some element provided by
-// end-user. Otherwise, the depth is level of Refs tree
-// (in the Refs tree root is above all)
-//
-// The hash, with which the WalkFunc called, can be not
-// found in DB, e.g. the caller calls the WalkFunc before
-// it requests the value. And the caller request the value
-// only if deepper is not false (and hash is not blank)
-//
-// A caller ignores the deepper reply if going deepper is
-// not possible
+// WalkFunc walks hashes, internal Refs ones included, before they are fetched. It sets
+// deeper to descend (depth 0 is a user value), and ErrStopIteration stops without error.
 type WalkFunc func(
 	hash cipher.SHA256, //        : hash of current element (or Refs-node)
 	depth int, //                 : depth is zero for elements
@@ -51,41 +24,8 @@ func (r *Refs) walkBlank(walkFunc WalkFunc) (err error) {
 	return // done
 }
 
-// Walk is service method and used for filling, updating and similar.
-// The Walk walks through the Refs tree invoking given function for every
-// node (e.g. for elements and nodes) starting from root of the tree.
-// It's possble to walk through elements of the Refs too, providing
-// Schema of the elements. It's important. Not Schema of the Refs, but
-// Schema of elements of the Refs
-//
-// The depth argument starts from depth of the Refs and reduces to zero
-// step by step, wlking down from root to leafs. If the depth is zero, then
-// the hash is hash of element (not a node). The Walk updates hashes of the
-// Refs tree (if LazyUpdating flag set, for example). If given WalkFunc
-// returns deeper == true, then the Walk goes deeper, otherwise, subtree will
-// be skipped.
-//
-// The Walk never load branches if they are not loaded and the deepper reply
-// is false. But the Walk initializes the Refs and if the Refs is not
-// initialized and your Pack contains flags like HashTableIndex or
-// EntireRefs, the initialization loads entire refs tree (that can cost to
-// much for DB and memeory, and can be unnecessary).
-//
-// The first hash, with which the RefsWlkFunc will be called, is hash of
-// the Refs (e.g. Refs.Hash). And if the hash is blank the Walk does not
-// initialize the Refs. More then that if the Refs is not initialized, but
-// the Refs.Hash is not blank, then after the initialization the Refs will
-// be reset. This way, end-user will not have a Refs with flags he don't want
-// (because, the initialization saves flags inside the Refs).
-//
-// Feel free to use ErrStopIteration to break the Walk. Any error returned
-// by the WalkFunc (excepth the ErrStopIteration) will be passed through
-//
-// The Scehma used only if the walkFunc goes deepper for elements with
-// depth 0 (e.g. for leafs, end-user provided values). Otherwise,
-// the sch argument can be nil safely. But if you want  walk throuth the
-// elements too, then the Schema must not be nil, otherwise it can
-// panics or produces an undefined result
+// Walk walks the Refs tree from the root. sch is the element schema, needed to walk into
+// elements. A blank Refs is not initialized, but HashTableIndex or EntireRefs load it all.
 func (r *Refs) Walk(
 	pack Pack, //             : pack to save and load
 	sch Schema, //            : schema of elements of the Refs
@@ -114,9 +54,7 @@ func (r *Refs) Walk(
 
 		if r.refsNode != nil && r.mods&loadedMod != 0 {
 
-			// the Refs is loaded (e.g. initialized) and we have to
-			// check its state and update all hashes that not updated yet
-			// to get actual hashes of nodes
+			// The Refs is initialized, so update any node hashes that are not yet actual.
 
 			if err = r.walkUpdating(pack); err != nil {
 				return err // an error
@@ -131,9 +69,8 @@ func (r *Refs) Walk(
 
 		} else {
 
-			// the Refs represents blank Refs and we should not initialize it;
-			// the only one hash of the Refs is Refs.Hash that is blank. So
-			// let's call the function
+			// A blank Refs must not be initialized. Its only hash is the blank one, so just call the
+			// func.
 			return r.walkBlank(walkFunc)
 
 		}
@@ -221,10 +158,8 @@ func (r *Refs) walkNode(
 
 	for _, br := range rn.branches {
 
-		// the br contains hash, but the br can be not loaded;
-		// here the walkFunc called with dept of this node, e.g.
-		// the br is branch, not leaf, but the br can contains
-		// leafs
+		// br has a hash but may not be loaded. The func gets this node's depth, since a branch may
+		// contain leafs.
 
 		if deepper, err = walkFunc(br.hash, depth); err != nil {
 			if err == ErrStopIteration {

@@ -34,9 +34,7 @@ func (d *Duration) AddStartTime(tp time.Time) (avg time.Duration) {
 	return d.Add(time.Now().Sub(tp)) //nolint:staticcheck
 }
 
-// NewDuration creates new Duration using
-// given amount of samples. It panics if
-// the amount is zero or less
+// NewDuration creates a Duration over n samples and panics if n is zero or less.
 func NewDuration(n int) (d *Duration) {
 
 	if n <= 0 {
@@ -95,9 +93,7 @@ func (f *Float) Add(val float64) (avg float64) {
 	return
 }
 
-// NewFloat creates new Float using
-// given amount of samples. It panics if
-// the amount is zero or less
+// NewFloat creates a Float over n samples and panics if n is zero or less.
 func NewFloat(n int) (f *Float) {
 
 	if n <= 0 {

@@ -9,9 +9,8 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
-// TestScanGroupChangesAnnouncesARosterChange: a joiner or a promotion
-// reaches the client as one group-update, and an unchanged group or the
-// first sight of a group sends nothing.
+// TestScanGroupChangesAnnouncesARosterChange checks that a joiner or promotion sends one
+// group-update, and an unchanged or first-seen group sends none.
 func TestScanGroupChangesAnnouncesARosterChange(t *testing.T) {
 	withHubAndPairing(t)
 	sub, unsub := hub.subscribe()

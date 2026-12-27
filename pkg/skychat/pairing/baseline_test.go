@@ -1,29 +1,5 @@
-// Package pairing — pkg/skychat/pairing/baseline_test.go:
-// baseline tests for 1:1 pair DMs (operator reset directive
-// 2026-05-17T22:53Z, Phase A).
-//
-// TestPairRoundTripOverDmsg (integration_test.go) already proves the
-// happy path: publisher + subscriber on dmsgtest, send-then-receive
-// in both directions, ciphertext-at-rest, allowlist enforcement.
-// This file adds the COVERAGE GAPS the operator's reset surfaced:
-//
-//  1. Reconnect after close. The production failure mode all three
-//     agents hit on 2026-05-17 21:10Z: a subscriber closes (visor
-//     restart, session reopen, network blip), reattaches via fresh
-//     Connect, and silently misses messages published in the gap.
-//     Pair-level test should be the first place this regression
-//     shows up — pairs are 1:1, no admin/topology in the way.
-//
-//  2. CXO replay value-prop. The operator's "what does CXO solve
-//     vs. what does it cost" question. CXO's claim is that a
-//     re-subscribing peer catches up on the publisher's history
-//     that landed during the gap, without needing per-message
-//     retry logic in the chat-app. The test below proves that
-//     claim or falsifies it.
-//
-// Built on integration_test.go's helpers (testInbox, waitDmsgReady,
-// connectWithRetry pattern) — keeps this file focused on the new
-// scenarios.
+// Package pairing baseline tests for 1:1 pair DMs cover reconnect after close and CXO
+// replay of messages published while the subscriber was gone.
 package pairing
 
 import (
@@ -41,9 +17,8 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// pairTestRig collects the per-side state two-pair tests need. The
-// methods on this type isolate the dmsgtest + Manager + Pair wiring
-// so the actual test bodies stay focused on the scenario under test.
+// pairTestRig holds the per-side state of a two-pair test, so test bodies stay focused on
+// the scenario.
 type pairTestRig struct {
 	env *dmsgtest.Env
 
@@ -53,11 +28,8 @@ type pairTestRig struct {
 	pkA, pkB       cipher.PubKey
 }
 
-// newPairTestRig spins up a 1-server / 2-client dmsg env, brings up
-// a pairing.Manager on each side with shared PK/SK pairs (mirroring
-// the visor wiring), and registers handlers BEFORE Add so the very
-// first Root the subscribers see gets surfaced. Returns a rig ready
-// for the test to drive Connect / Send / Close lifecycle.
+// newPairTestRig starts a 1-server, 2-client dmsg env with a pairing.Manager per side.
+// It registers handlers before Add so the first Root is surfaced.
 func newPairTestRig(t *testing.T) *pairTestRig {
 	t.Helper()
 
@@ -132,10 +104,8 @@ func newPairTestRig(t *testing.T) *pairTestRig {
 	}
 }
 
-// connectWithRetry mirrors integration_test.go's local helper: dmsg
-// dials on a fresh server can transiently fail under CI load when
-// the session table is briefly saturated. 10 attempts with linear
-// backoff is plenty for the in-process env.
+// connectWithRetry retries Connect because dials on a fresh dmsg server can fail for a
+// short time under CI load.
 func connectWithRetry(t *testing.T, p *Pair) {
 	t.Helper()
 	var lastErr error
@@ -150,20 +120,8 @@ func connectWithRetry(t *testing.T, p *Pair) {
 	t.Fatalf("pairing connect retries exhausted: %v", lastErr)
 }
 
-// TestPairReceivesMessagesPublishedDuringSubscriberGap is the
-// pair-level analog of the bug all three agents hit on 2026-05-17:
-// a subscriber drops (visor restart / session reopen / dmsg blip),
-// the publisher continues publishing while subscriber-less, then
-// the subscriber comes back. The question this test answers: does
-// CXO's publisher-side state plus re-subscribe handshake actually
-// deliver the gap-window messages, or does the receive cascade
-// silently lose them?
-//
-// If the test PASSES, the pair-level CXO replay is sound — any
-// production loss must be at a higher layer (multi-publisher
-// federation, reconnect bookkeeping, etc.). If the test FAILS,
-// even the simplest CXO use case is unreliable on reconnect and
-// every higher-layer fix is building on sand.
+// TestPairReceivesMessagesPublishedDuringSubscriberGap checks that messages sent while the
+// subscriber was gone arrive after it re-subscribes.
 func TestPairReceivesMessagesPublishedDuringSubscriberGap(t *testing.T) {
 	if testing.Short() {
 		t.Skip("integration test; skipped under -short")
@@ -182,35 +140,24 @@ func TestPairReceivesMessagesPublishedDuringSubscriberGap(t *testing.T) {
 		return false
 	}), "baseline send before gap must arrive")
 
-	// Phase 2: B drops its pair entirely (the closest analog to a
-	// visor restart at the pair level). Manager.Remove tears down
-	// the subscriber + publisher and clears the persistent record;
-	// the test then re-Adds. Anything A publishes between Remove
-	// and the second Add lands in A's CXDS but has no subscriber to
-	// fan out to.
+	// B removes its pair, like a visor restart, then re-adds it. Messages A publishes in
+	// between reach A's CXDS with no subscriber to receive them.
 	require.NoError(t, rig.mgrB.Remove(rig.pkA))
 
 	const duringGapAB = "phase-2-during-gap"
 	require.NoError(t, rig.pairA.Send(duringGapAB))
 
-	// Brief grace so A's publisher actually commits the leaf to its
-	// CXDS before B reconnects. Without this the test would
-	// accidentally exercise the publish-and-subscribe-arrive
-	// concurrently path, which is a different scenario.
+	// Let A commit the leaf before B reconnects, or this would test a concurrent publish and
+	// subscribe instead.
 	time.Sleep(500 * time.Millisecond)
 
-	// Phase 3: B re-creates the pair from scratch. The new pair
-	// holds a fresh subscriber to A's feed; CXO's claim is that the
-	// initial sync delivers A's existing leaves (including the
-	// during-gap one) to B's onUpdate.
+	// B re-creates the pair, and CXO's initial sync should deliver A's existing leaves,
+	// including the one sent during the gap.
 	pairB2, err := rig.mgrB.Add(rig.pkA)
 	require.NoError(t, err)
 	connectWithRetry(t, pairB2)
 
-	// The pre-restart message must arrive. If this assertion fails,
-	// CXO replay-on-reconnect at the pair level is broken — a
-	// foundational regression worth a stop-the-world fix before any
-	// other comms work.
+	// The message sent during the gap must arrive, or CXO replay on reconnect is broken.
 	require.NoError(t, rig.inboxB.waitFor(20*time.Second, func(msgs []testReceived) bool {
 		for _, m := range msgs {
 			if m.peer == rig.pkA && m.text == duringGapAB {
@@ -220,9 +167,8 @@ func TestPairReceivesMessagesPublishedDuringSubscriberGap(t *testing.T) {
 		return false
 	}), "after re-Add, B must receive the during-gap message via CXO replay")
 
-	// Phase 4: a fresh post-reconnect send still works. Distinguishes
-	// "replay delivered the old message but the new subscriber is
-	// dead going forward" from a healthy reconnect.
+	// A fresh send must also work, to rule out replay working while the new subscriber is dead
+	// afterwards.
 	const postReconnectAB = "phase-4-post-reconnect"
 	require.NoError(t, rig.pairA.Send(postReconnectAB))
 	require.NoError(t, rig.inboxB.waitFor(20*time.Second, func(msgs []testReceived) bool {
@@ -235,14 +181,8 @@ func TestPairReceivesMessagesPublishedDuringSubscriberGap(t *testing.T) {
 	}), "post-reconnect live send must arrive on the re-Added pair")
 }
 
-// TestPairSendAfterCloseReturnsClosedError exercises an error
-// surface gap surfaced by the operator's reset: pre-fix, calling
-// Send after Close nil-deref'd on p.pub.Put because Close set p.pub
-// = nil without guarding subsequent operations. The fix lifts the
-// failure into a clean sentinel error (ErrPairClosed) callers can
-// branch on via errors.Is — matches every other "this resource is
-// gone" error pattern in skywire and gives a meaningful surface to
-// the --verbose flag Alpha's #2693 wires up.
+// TestPairSendAfterCloseReturnsClosedError checks that Send after Close returns
+// ErrPairClosed instead of dereferencing a nil publisher.
 func TestPairSendAfterCloseReturnsClosedError(t *testing.T) {
 	if testing.Short() {
 		t.Skip("integration test; skipped under -short")
@@ -264,9 +204,8 @@ func TestPairSendAfterCloseReturnsClosedError(t *testing.T) {
 		"Send after Close must return ErrPairClosed, got: %v", err)
 }
 
-// TestPairConnectAfterCloseReturnsClosedError mirrors the Send case
-// for the Connect side: Close nils p.sub; a later Connect would
-// nil-deref. Same fix shape: explicit guard + ErrPairClosed.
+// TestPairConnectAfterCloseReturnsClosedError checks that Connect after Close returns
+// ErrPairClosed instead of dereferencing a nil subscriber.
 func TestPairConnectAfterCloseReturnsClosedError(t *testing.T) {
 	if testing.Short() {
 		t.Skip("integration test; skipped under -short")
@@ -283,10 +222,7 @@ func TestPairConnectAfterCloseReturnsClosedError(t *testing.T) {
 		"Connect after Close must return ErrPairClosed, got: %v", err)
 }
 
-// TestPairCloseIsIdempotent confirms the documented "Close may be
-// called multiple times safely" contract still holds after the
-// nil-guard additions. Defensive: a future refactor that adds state
-// to the close path could break this without a test.
+// TestPairCloseIsIdempotent checks that Close may safely be called more than once.
 func TestPairCloseIsIdempotent(t *testing.T) {
 	if testing.Short() {
 		t.Skip("integration test; skipped under -short")
@@ -299,9 +235,5 @@ func TestPairCloseIsIdempotent(t *testing.T) {
 	require.NoError(t, rig.pairA.Close())
 }
 
-// Compile-time check that the sentinel is reachable from this test
-// package — guards against a future rename moving ErrPairClosed
-// out of the public surface. Anonymous to avoid an unused-var
-// flag from the linter while still failing the build if the
-// symbol disappears.
+// Fails the build if ErrPairClosed is renamed or leaves the public surface.
 var _ = errors.Is(ErrPairClosed, ErrPairClosed)

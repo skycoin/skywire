@@ -67,10 +67,8 @@ func NewServer(cfg ServerConfig, appCl *app.Client) (*Server, error) {
 	}
 
 	if cfg.NetworkInterface != "" {
-		// An explicitly configured interface (--netifc) always wins over
-		// auto-detection. The operator knows which interface should carry egress,
-		// and auto-detect can pick the wrong one when several default routes exist
-		// (e.g. a VPN/overlay like Tailscale owning the default route).
+		// A configured --netifc wins over auto-detection, which can pick a VPN or overlay default
+		// route such as Tailscale.
 		defaultNetworkIfc = cfg.NetworkInterface
 	} else {
 		defaultNetworkIfcs, err := netutil.DefaultNetworkInterface()
@@ -86,10 +84,8 @@ func NewServer(cfg ServerConfig, appCl *app.Client) (*Server, error) {
 
 	s.log.Infof("Got default network interface: %s", defaultNetworkIfc)
 
-	// The interface IPs are informational only (stored, not used for routing/NAT),
-	// so a lookup failure must not stop the server — on Windows the interface may
-	// be named in a form NetworkInterfaceIPs can't resolve (or be a placeholder
-	// like the loopback used for tests), yet the server can still serve fine.
+	// Interface IPs are informational only, so a lookup failure must not stop the server. On
+	// Windows the name may not resolve.
 	defaultNetworkIfcIPs, err := netutil.NetworkInterfaceIPs(defaultNetworkIfc)
 	if err != nil {
 		s.log.WithError(err).Warnf("Could not get IPs of interface %s (non-fatal)", defaultNetworkIfc)
@@ -317,13 +313,8 @@ func (s *Server) shakeHands(conn net.Conn, cHello ClientHello, tunName string) (
 		return netip.Addr{}, netip.Addr{}, nil, fmt.Errorf("error breaking IP into octets: %w", err)
 	}
 
-	// basically IP address comprised of `subnetOctets` items is the IP address of the subnet,
-	// we're going to work with. In this subnet we're giving 4 IP addresses: IP and gateway for
-	// the server-side TUN and IP and gateway for the client-side TUN. We do this as follows:
-	// - Server-side TUN gateway = subnet IP + 1
-	// - Server-side TUN IP = subnet IP + 2
-	// - Client-side TUN gateway = subnet IP + 3
-	// - Client-site TUN IP = subnet IP + 4
+	// The subnet gives the server TUN gateway +1 and IP +2, then the client gateway +3 and
+	// IP +4.
 
 	sTUNIP := netip.AddrFrom4([4]byte{subnetOctets[0], subnetOctets[1], subnetOctets[2], subnetOctets[3] + 2})
 	sTUNGateway := netip.AddrFrom4([4]byte{subnetOctets[0], subnetOctets[1], subnetOctets[2], subnetOctets[3] + 1})

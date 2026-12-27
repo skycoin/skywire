@@ -1,9 +1,6 @@
 // Package commands cmd/apps/skychat/commands/group_extra_test.go c4-app-chat
 //
-// Unit coverage for two group helpers that don't need a live mesh: parsePKList
-// (the hex-PK list parser) and collectGroupHealth (the /status group-health
-// projection over the visor GroupList RPC — disabled, live-mapping, and
-// rpc-error paths, using a fake pair RPC).
+// Tests for parsePKList and collectGroupHealth, using a fake pair RPC.
 package commands
 
 import (

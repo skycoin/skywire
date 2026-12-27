@@ -13,10 +13,8 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// modSessionFixture builds a Session with no publisher (these tests
-// exercise pure state transitions, not CXO writes) whose founder/admin
-// is a distinct PK from the local one, so the authority gate is
-// meaningful.
+// modSessionFixture builds a Session with no publisher whose founder differs from the local
+// PK, so the authority gate is meaningful.
 func modSessionFixture(t *testing.T) (*Session, cipher.SecKey, cipher.PubKey) {
 	t.Helper()
 	selfPK, _ := cipher.GenerateKeyPair()
@@ -58,9 +56,8 @@ func signedMod(t *testing.T, gid string, op ModOp, peer cipher.PubKey, sk cipher
 	return body
 }
 
-// A mute must not rewrite history. Flipping this to retroactive would
-// make a moderation action silently erase everything the member had
-// already said — see Record.MutedSince.
+// TestMuteIsForwardOnly checks that a mute does not erase what the member already said, see
+// Record.MutedSince.
 func TestMuteIsForwardOnly(t *testing.T) {
 	s, adminSK, _ := modSessionFixture(t)
 	victim, _ := cipher.GenerateKeyPair()
@@ -192,9 +189,8 @@ func TestModLeafWrongGroupIgnored(t *testing.T) {
 	}
 }
 
-// Founder immunity: a promoted admin banning or muting the founder
-// would be a group-takeover primitive (promote self, silence founder,
-// own the group). The founder is the record's recovery anchor.
+// TestFounderCannotBeBannedOrMuted checks founder immunity, without which a promoted admin
+// could silence the founder and take over the group.
 func TestFounderCannotBeBannedOrMuted(t *testing.T) {
 	s, _, founderPK := modSessionFixture(t)
 	// A second admin, legitimately promoted, tries to take over.
@@ -232,9 +228,8 @@ func TestModLeafIdempotent(t *testing.T) {
 	}
 }
 
-// CanPostLocally is what the composer and Send consult; it must track
-// the same state the reader gate does, or a member would be told they
-// can speak into a room that drops everything they say.
+// TestCanPostLocallyTracksMute checks that CanPostLocally matches the reader gate, or a
+// member would be told they can speak while everything they say is dropped.
 func TestCanPostLocallyTracksMute(t *testing.T) {
 	s, adminSK, _ := modSessionFixture(t)
 	self := s.cfg.MyPK

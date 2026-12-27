@@ -14,9 +14,8 @@ import (
 	"github.com/skycoin/skywire/pkg/dmsg/dmsgtest"
 )
 
-// TestRejoinWhileOldConnTearsDown: a peer redials while our conn to it is
-// still tearing down. The new handshake must not wait for that teardown,
-// or the dialer gives up first and every later redial fails the same way.
+// TestRejoinWhileOldConnTearsDown checks that a redial during teardown of the old conn
+// does not wait for it, or the dialer times out every time.
 func TestRejoinWhileOldConnTearsDown(t *testing.T) {
 	const port = cxotransport.DefaultCXOPort
 

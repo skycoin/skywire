@@ -1,20 +1,7 @@
 // Package commands cmd/apps/skychat/commands/auth.go c4-app-chat
 //
-// HTTP basic-auth gate for skychat. Off by default; on when a
-// password file is configured and non-empty.
-//
-// File format mirrors the hypervisor's user-store hashing scheme
-// (salt + SHA256, see pkg/visor/usermanager/user.go) so the same
-// password-set flow works the same way for both surfaces. The
-// file holds a single line of "<hex-salt>:<hex-hash>". The
-// password-file path is managed via the hypervisor UI; the visor
-// writes / removes it on SetSkychatPassword / ClearSkychatPassword.
-//
-// The hypervisor reverse-proxy at /api/visors/<pk>/skychat/* runs
-// in-process on the visor and bypasses this gate via a startup-
-// random "internal token" in the X-Skychat-Internal-Token header,
-// so authenticated hvui sessions don't have to re-authenticate to
-// skychat. The standalone :8001 surface stays password-gated.
+// Optional HTTP basic-auth gate for skychat, hashed like the hypervisor's user store. The visor
+// proxy bypasses it with X-Skychat-Internal-Token, while the :8001 surface stays gated.
 package commands
 
 import (
@@ -41,9 +28,8 @@ var (
 
 var errPasswordFileMalformed = errors.New("the password file is not in the form <hex-salt>:<hex-hash>")
 
-// loadSkychatPassword reads "<hex-salt>:<hex-hash>" from path.
-// Empty file or missing path → no auth. A file that is there but cannot be
-// used is an error, and requests are refused until it is replaced.
+// loadSkychatPassword reads "<hex-salt>:<hex-hash>" from path. An empty or missing file means
+// no auth, and a file that cannot be used is an error that refuses requests until replaced.
 func loadSkychatPassword(path string) (err error) {
 	authMu.Lock()
 	defer authMu.Unlock()
@@ -84,21 +70,16 @@ func loadSkychatPassword(path string) (err error) {
 	return nil
 }
 
-// setSkychatInternalToken records the per-startup token the
-// hypervisor proxy uses to bypass the password gate. Empty disables
-// the bypass.
+// setSkychatInternalToken records the per-startup token the hypervisor proxy uses to bypass
+// the password gate. An empty token disables the bypass.
 func setSkychatInternalToken(t string) {
 	authMu.Lock()
 	defer authMu.Unlock()
 	authInternalToken = strings.TrimSpace(t)
 }
 
-// requireAuth wraps a handler with HTTP basic auth gating. If no
-// password is configured, the wrapped handler runs unchanged. If a
-// password is configured, the request must either present basic
-// auth that matches the stored hash, or carry a
-// matching X-Skychat-Internal-Token header (from the visor's
-// in-process proxy).
+// requireAuth wraps next with basic auth, which the visor proxy's X-Skychat-Internal-Token
+// also passes. With no password configured, next runs unchanged.
 func requireAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		authMu.RLock()

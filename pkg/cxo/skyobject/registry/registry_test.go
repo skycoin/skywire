@@ -5,9 +5,7 @@ import (
 	"testing"
 )
 
-//
 // helpers
-//
 
 func shouldPanic(t *testing.T) {
 	if recover() == nil {
@@ -21,9 +19,7 @@ func shouldNotPanic(t *testing.T) {
 	}
 }
 
-//
 // tests
-//
 
 func TestNewRegistry(t *testing.T) {
 
@@ -50,21 +46,7 @@ func TestNewRegistry(t *testing.T) {
 		t.Error("same RegistryRef")
 	}
 
-	//  A L L O W
-	//     ||
-	//     \/
-
-	// // double registering
-	//
-	// t.Run("twice", func(t *testing.T) {
-	// 	defer shouldPanic(t)
-	//
-	// 	reg = NewRegistry(func(reg *Reg) {
-	// 		reg.Register("test.A", A{})
-	// 		reg.Register("test.P", &A{})
-	// 	})
-	//
-	// })
+	// ALLOW
 
 	// unregistered field
 
@@ -211,9 +193,7 @@ func TestDecodeRegistry(t *testing.T) {
 		}
 	}
 
-	//
-	// from intro/discovery/echange failure:
-	//
+	// from intro, discovery and exchange failure
 
 	t.Run("intro/discovery", func(t *testing.T) {
 

@@ -1,11 +1,7 @@
 // Package cxoaggregate pkg/cxo/cxoaggregate/feed_consumers.go c3-net-discovery
 //
-// In-process delivery of registrations a visor carries on its system feed.
-// A service that runs in the same process as the transport discovery
-// registers a FeedConsumer here, and TPD's aggregator, which already holds a
-// subscription to every visor's system feed, hands each Root's registration
-// leaves to it through a Hub. The visor then needs no CXO feed and no conn of
-// its own for that service. See docs/design/cxo-one-feed-per-visor.md.
+// In-process delivery of system feed registrations. TPD's aggregator hands them to a
+// co-hosted service through a Hub. See docs/design/cxo-one-feed-per-visor.md.
 package cxoaggregate
 
 import (
@@ -91,16 +87,12 @@ func consumerList() []FeedConsumer {
 	return out
 }
 
-// HubRefresh is how often an unchanged registration is delivered again. The
-// services refresh an entry's TTL on every delivery, as they do on every
-// heartbeat Root of a visor's own feed (treestore heartbeatInterval, 45 s).
+// HubRefresh is how often an unchanged registration is redelivered, which refreshes the
+// entry's TTL as each heartbeat Root (treestore heartbeatInterval, 45 s) does.
 const HubRefresh = 40 * time.Second
 
-// Hub delivers system-feed registration leaves to the registered consumers.
-// The same Root can arrive through the targeted fetch and the full fill, and a
-// busy feed publishes far more often than registrations change, so a service
-// sees a visor's leaves when they change or HubRefresh after the last time.
-// The zero value is ready to use.
+// Hub delivers registration leaves to consumers, only when they change or HubRefresh
+// after the last delivery. The zero value is ready to use.
 type Hub struct {
 	mu        sync.Mutex
 	last      map[hubKey]hubSent

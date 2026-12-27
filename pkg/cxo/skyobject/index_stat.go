@@ -23,10 +23,8 @@ func newIndexStat(samples int, rollingAverages bool) (i *indexStat) {
 	i.rps = statutil.NewFloat(samples)
 	i.quit = make(chan struct{})
 
-	// The per-second roll only feeds rootsPerSecond, which is reachable solely
-	// through Container.Stat() -> Node.Stat() -> the node RPC. A node with no RPC
-	// listener has no reader, so the goroutine would tick forever for nobody.
-	// See Config.TrackRollingAverages.
+	// The roll only feeds rootsPerSecond, which only the node RPC reads. Without an RPC
+	// listener the goroutine has no reader. See Config.TrackRollingAverages.
 	if rollingAverages {
 		go i.secondLoop()
 	}

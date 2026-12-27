@@ -1,10 +1,6 @@
 // Package commands cmd/apps/vpn-client/commands/vpn-client_test.go c4-app-vpn
 //
-// Covers the package's one pure, self-contained helper, envInt. The rest of the
-// package (RunVPNClient and the set* helpers) is the app runtime: it calls
-// app.NewClient, which Fatals without the visor-injected environment, and then
-// runs the live VPN client loop — none of which is reachable in a unit test
-// without refactoring, which is intentionally out of scope here.
+// Tests only envInt. The rest is app runtime that cannot run without a visor's environment.
 package commands
 
 import (

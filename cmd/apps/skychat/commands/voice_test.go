@@ -1,8 +1,6 @@
 // Package commands cmd/apps/skychat/commands/voice_test.go c4-app-chat
 //
-// Unit coverage for the browser-facing /voice HTTP proxy: each handler relays
-// to the visor's Voice* RPC (a fake here) and shapes the response, 503s when the
-// RPC is down, and validates input. Mirrors group_handlers_test.go.
+// Tests for the /voice HTTP proxy with a fake visor RPC.
 package commands
 
 import (
@@ -200,10 +198,8 @@ func TestVoiceListHandlers(t *testing.T) {
 	}
 }
 
-// An outbound call that is still ringing exists in no active list and no
-// ringing list — its id lives only in the caller's dialing set. Hanging up
-// takes an id, so this route is the difference between a call that can be
-// called off and one that cannot.
+// TestVoiceDialingHandler checks the route that gives a ringing outbound call an id, without
+// which it cannot be hung up.
 func TestVoiceDialingHandler(t *testing.T) {
 	fake := &voiceAPI{
 		dialing: []visorapi.VoiceDialingInfo{{CallID: "c9", Peer: "abcdef"}},
@@ -399,9 +395,8 @@ func TestVoiceMyRingbackHandler(t *testing.T) {
 	}
 }
 
-// TestVoiceDialRingbackHandler: the peer's tone for an outbound call is served
-// once it is here, 404 until then — and a peer-chosen type that is not audio
-// is never what the page is served as.
+// TestVoiceDialRingbackHandler checks that the peer's tone is 404 until it arrives and is
+// never served as a non-audio type the peer chose.
 func TestVoiceDialRingbackHandler(t *testing.T) {
 	fake := &voiceAPI{dialTone: map[string]visorapi.VoiceRingback{
 		"c1":   {Data: []byte("tone"), Mime: "audio/ogg"},

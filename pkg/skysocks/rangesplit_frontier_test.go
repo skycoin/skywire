@@ -1,8 +1,5 @@
-// Package skysocks — the in-order writer streams the FRONTIER chunk.
-//
-// The chunk the browser is waiting on must reach it as its bytes arrive: the
-// old whole-chunk barrier is what made a mid-transfer cut cost a whole chunk
-// (rig 2026-09-16, mux-standby-8: detection at +1.8 s, first byte at +7.0 s).
+// Package skysocks tests that the in-order writer streams the frontier chunk as it
+// arrives, so a mid-transfer cut does not cost a whole chunk.
 package skysocks
 
 import (
@@ -21,9 +18,8 @@ import (
 	"time"
 )
 
-// rsOriginHook paces one range response: prefix bytes first, then a pause, then
-// either the remainder or — with cut — an abrupt close of the connection
-// mid-body. attempt counts the requests seen for that same start offset.
+// rsOriginHook paces a range response as prefix bytes, a pause, then the rest, or with cut
+// a close mid-body. attempt counts requests for that start offset.
 type rsOriginHook func(start, end int64, attempt int) (prefix int64, pause time.Duration, cut bool)
 
 // rsParseRange parses a "bytes=a-b" request range against a known size.
@@ -54,10 +50,8 @@ func rsParseRange(h string, size int64) (start, end int64, ok bool) {
 	return start, end, true
 }
 
-// rsRangeOrigin is a minimal HTTP/1.1 range origin serving blob, with hook
-// deciding how each range is paced. A raw listener rather than httptest: the
-// tests need to hold back — or cut — the tail of one specific range, which the
-// net/http response writer will not do.
+// rsRangeOrigin is a range origin serving blob, paced by hook. It uses a raw listener
+// because net/http cannot hold back or cut the tail of one range.
 func rsRangeOrigin(t *testing.T, blob []byte, hook rsOriginHook) string {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -141,9 +135,8 @@ func rsBlob(size int) []byte {
 	return b
 }
 
-// rsReadHeadThenOne reads exactly head bytes, then ONE more byte, returning how
-// long that one byte took to arrive — the time-to-first-byte of the chunk after
-// the one the browser has just finished.
+// rsReadHeadThenOne reads head bytes and then one more, returning how long that byte took,
+// the time to first byte of the next chunk.
 func rsReadHeadThenOne(t *testing.T, body io.Reader, head int64) (time.Duration, []byte) {
 	t.Helper()
 	buf := make([]byte, head+1)
@@ -158,10 +151,8 @@ func rsReadHeadThenOne(t *testing.T, body io.Reader, head int64) (time.Duration,
 	return time.Since(start), buf
 }
 
-// TestRangeSplitFrontierStreamsBeforeChunkCompletes: the origin holds back the
-// TAIL of the frontier chunk. Its already-received prefix must reach the browser
-// at once — before the chunk completes — instead of waiting out the hold behind
-// the old whole-chunk barrier.
+// TestRangeSplitFrontierStreamsBeforeChunkCompletes checks that the frontier chunk's
+// prefix reaches the browser while the origin holds back its tail.
 func TestRangeSplitFrontierStreamsBeforeChunkCompletes(t *testing.T) {
 	const (
 		blobSize = 4 << 20
@@ -206,10 +197,8 @@ func TestRangeSplitFrontierStreamsBeforeChunkCompletes(t *testing.T) {
 	}
 }
 
-// TestRangeSplitFrontierResumesAfterMidStreamCut: the frontier chunk's stream
-// dies AFTER part of it has already been written to the browser. The refetch
-// must resume from the byte after the last one streamed — never re-emit it,
-// never leave a gap — and the object must still hash.
+// TestRangeSplitFrontierResumesAfterMidStreamCut checks that a cut after partial output
+// resumes at the next byte, with no repeat or gap, and the object still hashes.
 func TestRangeSplitFrontierResumesAfterMidStreamCut(t *testing.T) {
 	const (
 		blobSize = 4 << 20
@@ -276,10 +265,8 @@ func TestRangeSplitFrontierResumesAfterMidStreamCut(t *testing.T) {
 	}
 }
 
-// TestWriteInOrderRescueResumesAfterStreamedPrefix pins the writer's contract
-// without a network: a chunk that streams j bytes and then fails permanently
-// must hand the sequential rescue start+j, so the rescued tail neither repeats
-// the streamed prefix nor skips a byte.
+// TestWriteInOrderRescueResumesAfterStreamedPrefix checks that a chunk failing after j
+// streamed bytes hands the rescue start+j.
 func TestWriteInOrderRescueResumesAfterStreamedPrefix(t *testing.T) {
 	const (
 		chunk = int64(16)

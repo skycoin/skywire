@@ -1,23 +1,7 @@
 // Package skysocks pkg/skysocks/localresolver.go c4-app-proxy
 //
-// Mesh names answered by the visor's own resolving proxy, over the data plane
-// this app already holds.
-//
-// Before this, a browser wanting both clearnet and `<pk>.skynet` had to be
-// pointed at a CHAIN of localhost proxies: the resolvers' listeners in front,
-// forwarding what they did not resolve to this client's :1080. Every clearnet
-// request then paid two extra localhost SOCKS handshakes, and the operator
-// configured the same port numbers twice.
-//
-// The visor publishes each resolving proxy as a local service (see
-// pkg/app/appnet/local_service.go), so this client can keep ONE listener and
-// hand a mesh name straight to the resolver: a dial to its own visor's PK, which
-// the visor answers in-process over net.Pipe. The resolver is still the only
-// thing that resolves; this only removes the hop.
-//
-// A mesh name needs no exit, which is why the lookup happens before a tunnel is
-// picked: `<pk>.skynet` resolves while the exit is down, and while there is no
-// exit configured at all.
+// Mesh names answered by the visor's resolving proxies over this app's data plane, with no
+// exit and one listener (see pkg/app/appnet/local_service.go).
 package skysocks
 
 import (
@@ -31,17 +15,15 @@ import (
 	"github.com/skycoin/skywire/pkg/routing"
 )
 
-// LocalResolvers is the set of resolving proxies on this visor an app may hand a
-// hostname to, and the dial that reaches one. A nil *LocalResolvers answers for
-// nothing, so every caller can hold one unconditionally.
+// LocalResolvers is the set of this visor's resolving proxies and the dial to reach them.
+// A nil one answers for nothing.
 type LocalResolvers struct {
 	svcs []appnet.LocalService
 	dial func(port routing.Port) (net.Conn, error)
 }
 
-// NewLocalResolvers keeps the services that answer for at least one hostname
-// suffix. dial must reach the service's port on this visor's own PK; a nil dial
-// (or no suffix-bearing service) yields a set that answers for nothing.
+// NewLocalResolvers keeps services with a hostname suffix. dial must reach the port on this
+// visor's own PK, and a nil dial answers for nothing.
 func NewLocalResolvers(svcs []appnet.LocalService, dial func(port routing.Port) (net.Conn, error)) *LocalResolvers {
 	if dial == nil {
 		return nil
@@ -70,9 +52,7 @@ func (r *LocalResolvers) Suffixes() []string {
 	return out
 }
 
-// PortFor returns the resolver that answers for host. A suffix matches on a
-// label boundary, so ".skynet" matches "<pk>.skynet" and "status.skynet" but
-// never "notskynet".
+// PortFor returns the resolver for host, matching suffixes on a label boundary.
 func (r *LocalResolvers) PortFor(host string) (routing.Port, bool) {
 	if r == nil || host == "" {
 		return 0, false
@@ -106,18 +86,8 @@ func (r *LocalResolvers) Dial(port routing.Port) (net.Conn, error) {
 // is only a guard against a wedged handler pinning the browser's goroutine.
 const openWindow = 10 * time.Second
 
-// Open dials the resolver on port and completes the SOCKS5 handshake with it on
-// the browser's behalf: the greeting and CONNECT request the browser already
-// sent are replayed byte-for-byte. The returned conn is positioned where the
-// browser's conn is — the resolver's CONNECT reply is the next thing on it, for
-// the caller's splice to carry back.
-//
-// The exchange is strictly sequential, unlike the exit's pipelined open. A local
-// service is served over net.Pipe, which has NO buffer: the resolver answers the
-// greeting before it reads the request, so its reply write blocks until someone
-// reads it — and a caller still writing a pipelined request would be that
-// someone. Pipelining here deadlocks both ends. In-process there is no round
-// trip to save anyway.
+// Open dials the resolver and replays greeting and CONNECT. It is sequential because
+// net.Pipe has no buffer and pipelining would deadlock.
 func (r *LocalResolvers) Open(port routing.Port, greeting, req []byte) (net.Conn, error) {
 	conn, err := r.Dial(port)
 	if err != nil {
@@ -154,13 +124,8 @@ func closeConn(conn net.Conn) {
 	_ = conn.Close() //nolint:errcheck
 }
 
-// Splice copies between a browser conn and a resolver conn until both directions
-// have ended, half-closing each way as it goes so a client that shuts down its
-// write side once its request is complete still receives the whole reply — the
-// same half-close rule the exit splice follows.
-//
-// It is here rather than on Client because the disconnected listener has no
-// Client and serves mesh names too.
+// Splice copies both ways with half-close until both end, so a finished client still gets
+// the reply. It is not on Client, as the disconnected listener has none.
 func Splice(browser, resolver net.Conn) {
 	done := make(chan struct{}, 2)
 	go func() {
@@ -181,18 +146,12 @@ func Splice(browser, resolver net.Conn) {
 // re-asks the visor for them.
 const localResolverRefreshInterval = time.Minute
 
-// resolverRefresher boxes the lookup so it can be swapped atomically: the app
-// installs it after NewClient has already started the keepalive goroutine that
-// reads it.
+// resolverRefresher boxes the lookup for atomic swap, since it is installed after the
+// keepalive goroutine starts.
 type resolverRefresher struct{ fn func() *LocalResolvers }
 
-// SetLocalResolverRefresh installs the lookup that re-reads the visor's
-// published resolving proxies, consulted on the keepalive tick.
-//
-// It exists because this app and the resolvers are all launcher apps started in
-// no fixed order: an empty answer at connect time often just means the resolver
-// had not published itself yet, and waiting for the next reconnect cycle to find
-// out would be hours of mesh names going to an exit that cannot reach them.
+// SetLocalResolverRefresh installs the lookup consulted on each keepalive tick, since
+// resolvers may publish after this app connects.
 func (c *Client) SetLocalResolverRefresh(refresh func() *LocalResolvers) {
 	if refresh == nil {
 		c.resolverRefresh.Store(nil)
@@ -201,14 +160,8 @@ func (c *Client) SetLocalResolverRefresh(refresh func() *LocalResolvers) {
 	c.resolverRefresh.Store(&resolverRefresher{fn: refresh})
 }
 
-// pullLocalResolvers re-reads the published resolvers at most once per
-// localResolverRefreshInterval. It keeps reading after a set is in hand, since
-// the resolvers start in no fixed order: a set that has .dmsg but not yet
-// .skynet would otherwise send every .skynet name to the exit until the next
-// connect cycle, hours later. An empty answer keeps the set it has.
-//
-// Called only from the keepalive goroutine, which is what lets refreshedAt be a
-// plain field.
+// pullLocalResolvers re-reads resolvers once per localResolverRefreshInterval, keeping the
+// set if empty. Only the keepalive goroutine may call it.
 func (c *Client) pullLocalResolvers(now time.Time) {
 	refresh := c.resolverRefresh.Load()
 	if refresh == nil || refresh.fn == nil {

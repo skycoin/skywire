@@ -13,9 +13,8 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
-// outageAPI is a visor whose RPC can drop and come back as a new run: the
-// history keeps every message, while the inbox ring and its Arrived clock
-// start over, the way a restarted visor's do.
+// outageAPI is a visor whose RPC can drop and return as a new run, keeping history while the
+// inbox ring and Arrived clock start over.
 type outageAPI struct {
 	visorAPIShim
 	mu      sync.Mutex
@@ -142,11 +141,8 @@ func groupDeliveryCollect(t *testing.T, raw <-chan string, want int) map[string]
 	}
 }
 
-// TestGroupPoller_OutageBackfillsTheGap: the visor RPC drops while messages
-// keep landing in its history, then comes back as a new run. The poller
-// recovers by itself, fills the gap from history, skips the replay, and only
-// messages newer than what was shown count as new. An app restart then
-// delivers nothing again.
+// TestGroupPoller_OutageBackfillsTheGap checks that the poller recovers, fills the gap from
+// history without replay, and that an app restart delivers nothing again.
 func TestGroupPoller_OutageBackfillsTheGap(t *testing.T) {
 	withLifecycleEnv(t)
 	pairEnable = true

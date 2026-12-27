@@ -75,9 +75,8 @@ func TestClassifyUpload(t *testing.T) {
 	}
 }
 
-// TestUploadChunkHeadIsOffsetAddressed: the PUT a chunk rides carries the
-// session id, the object size and its own range, and drops exactly the headers
-// that would re-frame it.
+// TestUploadChunkHeadIsOffsetAddressed checks that a chunk PUT carries the session id,
+// object size and range, and drops only the headers that would re-frame it.
 func TestUploadChunkHeadIsOffsetAddressed(t *testing.T) {
 	head := "POST /upload?tag=x HTTP/1.1\r\nHost: sink:18080\r\nExpect: 100-continue\r\nContent-Length: 99\r\nX-Keep: yes\r\n\r\n"
 	u := classifyUpload(mustParseRequest(t, head), []byte(head), "sink")
@@ -142,12 +141,8 @@ func TestUploadRetryWaitIsBounded(t *testing.T) {
 	}
 }
 
-// TestUploadPerTunnelIsTheConcurrency: one tunnel carries uploadConcurrency
-// chunks whatever the chunk size is. The old ceiling — chunk x inflight at or
-// below the router's 8 MiB per-leg send window — was over-conservative: a writer
-// parked at the window is a writer with bytes already queued for the next
-// opening, and holding it to 2 cost a single striped upload 22 % of the
-// single-route reference.
+// TestUploadPerTunnelIsTheConcurrency checks that a tunnel carries uploadConcurrency
+// chunks whatever the chunk size.
 func TestUploadPerTunnelIsTheConcurrency(t *testing.T) {
 	defer restoreUploadTunables(uploadChunkBytes, uploadMemBytes, uploadStripeMinBytes, uploadConcurrency)()
 	s := &uploadStripe{u: &uploadCandidate{}}
@@ -220,20 +215,16 @@ func restoreUploadTunables(chunk, mem, min int64, conc int) func() {
 	}
 }
 
-// stubSink is an opt-in chunked-upload sink: it advertises X-Chunked-Upload,
-// absorbs offset-addressed PUTs into the object and answers the completing one
-// with the object's hash. The real sink (#4988, cmd/skywire-cli/commands/proxy)
-// is what the end-to-end tests there drive; this one exists so a test can hold a
-// chunk's ack back and watch the client's memory gate.
+// stubSink is an opt-in chunked-upload sink answering the completing PUT with the object's
+// hash. It lets a test hold an ack back to watch the client's memory gate.
 type stubSink struct {
 	mu    sync.Mutex
 	obj   []byte
 	have  map[int64]int64
 	delay time.Duration
 	whole int // plain POSTs (no id/Content-Range) that arrived
-	// holdFirst keeps chunk 0 — and with it the contiguous prefix, which nothing
-	// else can advance — inside its handler for this long. earlyStarts is every
-	// other chunk start that reached the sink before chunk 0's response went out.
+	// holdFirst keeps chunk 0, and so the prefix, in its handler this long. earlyStarts are
+	// the other chunk starts that arrived before chunk 0's response.
 	holdFirst   time.Duration
 	released    atomic.Bool
 	earlyStarts map[int64]bool
@@ -241,11 +232,8 @@ type stubSink struct {
 	// a refusal the client cannot retry (see deliverChunk's default arm).
 	refuse   int
 	refuseAt int64
-	// cut makes the chunk starting at cutAt arrive SHORT once — the refusal the
-	// path's own truncation produces at the real sink (loadtest.go's "short
-	// chunk"), which is not a verdict on the object. cutSeen counts how many
-	// times that chunk reached the sink, so a test can tell a re-send from a
-	// retry of something else.
+	// cut makes the chunk at cutAt arrive short once, like the sink's "short chunk" refusal.
+	// cutSeen counts its arrivals to tell a re-send from another retry.
 	cut     bool
 	cutAt   int64
 	cutDone atomic.Bool
@@ -341,10 +329,8 @@ func (s *stubSink) handler() http.HandlerFunc {
 	}
 }
 
-// socks5Upload drives a SOCKS5 CONNECT to example.com:80 and an
-// Expect-100-continue POST through the proxy, returning the final response.
-// Every caller posts to the same upload path, so it is fixed here rather than
-// passed in.
+// socks5Upload sends a SOCKS5 CONNECT to example.com:80 and an Expect-100-continue POST
+// through the proxy, returning the final response.
 func socks5Upload(t *testing.T, proxyAddr string, body []byte) *http.Response {
 	t.Helper()
 	const host = "example.com"
@@ -391,12 +377,8 @@ func socks5Upload(t *testing.T, proxyAddr string, body []byte) *http.Response {
 		}
 	}
 	if _, err := c.Write(body); err != nil {
-		// A terminal upload failure is answered and the tunnel torn down while the
-		// body is still going out. Whether that reaches this writer depends on the
-		// platform, not on the proxy: linux parks the remaining bytes in the socket
-		// buffer, darwin answers the peer's RST with EPIPE here and the case failed
-		// on the darwin lane alone. The response the proxy already sent is what the
-		// test is about, so read it and let the assertions speak.
+		// The tunnel is torn down while the body is still going out, which darwin reports as EPIPE
+		// here and linux does not. Read the response the proxy already sent.
 		t.Logf("body write ended early (%v); reading the response the proxy already sent", err)
 	}
 	resp, err := http.ReadResponse(br, &http.Request{Method: http.MethodPost})
@@ -406,10 +388,8 @@ func socks5Upload(t *testing.T, proxyAddr string, body []byte) *http.Response {
 	return resp
 }
 
-// TestStripedUploadHoldsItsMemoryBound is the bound the design turns on: the
-// client buffers uploadMemBytes of chunks at a time and no more, however large
-// the body is. The sink holds every ack back for a moment so buffers would pile
-// up if the gate did not stop them.
+// TestStripedUploadHoldsItsMemoryBound checks that chunk buffers never exceed
+// uploadMemBytes, whatever the body size, with acks held back.
 func TestStripedUploadHoldsItsMemoryBound(t *testing.T) {
 	defer restoreUploadTunables(uploadChunkBytes, uploadMemBytes, uploadStripeMinBytes, uploadConcurrency)()
 	uploadChunkBytes = 64 << 10
@@ -460,11 +440,8 @@ func TestStripedUploadHoldsItsMemoryBound(t *testing.T) {
 	}
 }
 
-// TestGenericPostIsReplayedWhenItsTunnelDies: an origin that does not opt in
-// cannot be striped or resumed — it has consumed an unknown prefix and there is
-// no offset to name. The one thing that can be done is done: while the origin
-// has committed nothing (a 100 Continue commits nothing), a body small enough to
-// remember is re-sent whole on a surviving tunnel.
+// TestGenericPostIsReplayedWhenItsTunnelDies checks that a small POST to a non-opted-in
+// origin is re-sent whole if nothing is committed (a 100 Continue commits nothing).
 func TestGenericPostIsReplayedWhenItsTunnelDies(t *testing.T) {
 	blob := make([]byte, 2<<20) // under the replay cap, over the slow origin's read
 	for i := range blob {
@@ -613,11 +590,8 @@ func TestUploadToNonOptInOriginIsUnchanged(t *testing.T) {
 	}
 }
 
-// TestUploadSlotsLeaveTheSinkHeadroom: the live buffers plus one tunnel's worth
-// of re-send always fit the sink's window. Without the headroom a re-send is a
-// second charge beside the copy the sink is still holding, and the sink evicts
-// an already-202'd chunk to admit it — the cut bench's 5 s-per-eviction stall
-// (bench/2026-09-16/3194b7cc8-smoke).
+// TestUploadSlotsLeaveTheSinkHeadroom checks that live buffers plus one tunnel's re-sends
+// fit the sink's window, or the sink evicts an acked chunk.
 func TestUploadSlotsLeaveTheSinkHeadroom(t *testing.T) {
 	defer restoreUploadTunables(uploadChunkBytes, uploadMemBytes, uploadStripeMinBytes, uploadConcurrency)()
 	uploadChunkBytes = 4 << 20
@@ -658,10 +632,8 @@ func TestReadChunkAckNamesTheEvictedChunks(t *testing.T) {
 	}
 }
 
-// TestEvictedChunkIsResentWithoutTheBackstop: a named eviction re-queues the
-// chunk at once. The uploadDurableWait backstop still covers a notice lost with
-// its tunnel, but it must no longer be the ordinary path — at 5 s per eviction
-// it is what failed the object after uploadResendPasses.
+// TestEvictedChunkIsResentWithoutTheBackstop checks that a named eviction re-queues the
+// chunk at once, without waiting uploadDurableWait.
 func TestEvictedChunkIsResentWithoutTheBackstop(t *testing.T) {
 	s := newUploadStripe(nil, &uploadCandidate{total: 16384}, nil)
 	s.mu.Lock()
@@ -707,9 +679,8 @@ func TestEvictedChunkIsResentWithoutTheBackstop(t *testing.T) {
 
 // --- the chunk's two idle round trips -------------------------------------
 
-// readSocks5ConnectRequest reads a SOCKS5 greeting and CONNECT request the way
-// the exit's own server does, WITHOUT answering either. What the client wrote
-// behind them is left on the stream for the caller to look at.
+// readSocks5ConnectRequest reads greeting and CONNECT without answering either, leaving
+// what follows on the stream.
 func readSocks5ConnectRequest(st net.Conn) error {
 	hdr := make([]byte, 2)
 	if _, err := io.ReadFull(st, hdr); err != nil {
@@ -741,9 +712,8 @@ func readSocks5ConnectRequest(st net.Conn) error {
 	return err
 }
 
-// newUploadStripeOnExit builds a striped upload whose single tunnel ends in a
-// fake exit that runs exit() on every stream, so a test can script the SOCKS5
-// replies of one chunk PUT byte by byte.
+// newUploadStripeOnExit builds a striped upload whose one tunnel ends in a fake exit
+// running exit() per stream, to script one PUT's SOCKS5 replies.
 func newUploadStripeOnExit(t *testing.T, total int64, exit func(net.Conn)) *uploadStripe {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -785,12 +755,8 @@ func newUploadStripeOnExit(t *testing.T, total int64, exit func(net.Conn)) *uplo
 	return newUploadStripe(client, &uploadCandidate{req: req, host: "sink.example", total: total, stripe: true}, nil)
 }
 
-// TestPutChunkWritesTheBodyBeforeTheHandshakeReply: the chunk body goes out
-// WHILE the SOCKS5 replies are still coming back, not after them. Blocking on
-// the handshake first left one leg RTT (~142 ms live) idle at the head of every
-// chunk, which is most of the gap a single striped upload had to the
-// single-route reference. The exit here answers NOTHING until the whole body has
-// arrived, so a client that waited for the method reply deadlocks instead.
+// TestPutChunkWritesTheBodyBeforeTheHandshakeReply checks that the body goes out before
+// the SOCKS5 replies, as the exit answers only once it has the whole body.
 func TestPutChunkWritesTheBodyBeforeTheHandshakeReply(t *testing.T) {
 	buf := make([]byte, 64<<10)
 	for i := range buf {
@@ -842,12 +808,8 @@ func TestPutChunkWritesTheBodyBeforeTheHandshakeReply(t *testing.T) {
 	}
 }
 
-// TestPutChunkFailsCleanlyWhenTheHandshakeFails: overlapping the body with the
-// handshake must not turn a refused handshake into a leaked writer. The exit
-// selects a method we do not offer and then stops reading, so the body goroutine
-// is parked mid-chunk when the failure lands; putChunk has to end it, JOIN it and
-// hand deliverChunk an ordinary failed attempt. The buffer is touched after the
-// return, so -race fails the test if the writer outlived the attempt.
+// TestPutChunkFailsCleanlyWhenTheHandshakeFails checks that a refused handshake ends and
+// joins the body writer. The buffer is touched after return so -race catches a leak.
 func TestPutChunkFailsCleanlyWhenTheHandshakeFails(t *testing.T) {
 	buf := make([]byte, 512<<10) // larger than the yamux window: the writer parks
 	stop := make(chan struct{})
@@ -880,16 +842,8 @@ func TestPutChunkFailsCleanlyWhenTheHandshakeFails(t *testing.T) {
 	buf[0] ^= 0xFF // a writer still running would be a data race here
 }
 
-// TestUploadSlotIsFreedOnTheAckNotTheDurability: a chunk the sink has ACKED but
-// whose bytes are not yet in its contiguous prefix keeps its buffer — the
-// re-send needs the bytes — and gives up its admission SLOT, so the next chunk's
-// stream opens at once. Holding the slot to durability made every chunk queue
-// behind whichever one the prefix was waiting on: the slots refilled in a burst
-// and the tunnels idled at each wave edge.
-//
-// The sink holds chunk 0 (and with it the prefix) until the test releases it. A
-// client that freed the slot only on durability could not get chunk 2 out at
-// all, because nothing can advance the prefix while chunk 0 is held.
+// TestUploadSlotIsFreedOnTheAckNotTheDurability checks that an acked chunk keeps its
+// buffer but frees its slot, while chunk 0 is held and the prefix cannot move.
 func TestUploadSlotIsFreedOnTheAckNotTheDurability(t *testing.T) {
 	defer restoreUploadTunables(uploadChunkBytes, uploadMemBytes, uploadStripeMinBytes, uploadConcurrency)()
 	uploadChunkBytes = 64 << 10
@@ -931,10 +885,8 @@ func TestUploadSlotIsFreedOnTheAckNotTheDurability(t *testing.T) {
 	}
 }
 
-// TestUploadChunkIsPlannedUnderTheKnobCeiling: upload.chunk_bytes is the
-// CEILING. The chunk an object is cut with comes from its length under that
-// ceiling, is decided once, and does not move when the knob does mid-object —
-// the sink addresses a chunk by its offset and cannot be told a boundary twice.
+// TestUploadChunkIsPlannedUnderTheKnobCeiling checks that the chunk size is planned once
+// under upload.chunk_bytes and does not move mid-object.
 func TestUploadChunkIsPlannedUnderTheKnobCeiling(t *testing.T) {
 	t.Cleanup(func() { skysettings.Reset() })
 	defer restoreUploadTunables(uploadChunkBytes, uploadMemBytes, uploadStripeMinBytes, uploadConcurrency)()
@@ -966,11 +918,8 @@ func TestUploadChunkIsPlannedUnderTheKnobCeiling(t *testing.T) {
 	}
 }
 
-// TestStripedUploadChunksAreSizedFromTheObject is the plan on the real path: a
-// 10 MB body through the striped upload reaches the sink as equal planned
-// chunks, not as 4 MiB steps ending in a 1.6 MB runt that one tunnel carries
-// alone (the 10 MB cell ran at half the single-route reference that way —
-// bench/2026-09-16/2ca6cf7b3-sweep/sweep/upload.chunk_bytes.tsv).
+// TestStripedUploadChunksAreSizedFromTheObject checks that a 10 MB body reaches the sink
+// in equal planned chunks, with no small runt chunk.
 func TestStripedUploadChunksAreSizedFromTheObject(t *testing.T) {
 	defer restoreUploadTunables(uploadChunkBytes, uploadMemBytes, uploadStripeMinBytes, uploadConcurrency)()
 	uploadChunkBytes, uploadMemBytes, uploadStripeMinBytes, uploadConcurrency = 4<<20, 32<<20, 4<<20, 4
@@ -1030,11 +979,8 @@ func TestStripedUploadChunksAreSizedFromTheObject(t *testing.T) {
 	t.Logf("10 MB in %d chunks of %d..%d bytes under a %d ceiling", len(sink.have), smallest, largest, uploadChunkBytes)
 }
 
-// TestFailedStripedUploadSaysWhy: the 502 a failed striped upload becomes is
-// the only artifact a bench row keeps, so it has to carry the reason. Two
-// uploads failed this way in the 2026-09-16 compose set and the cause was not
-// recoverable from anything the run wrote down — the one line naming the error
-// went to a logger nobody collected.
+// TestFailedStripedUploadSaysWhy checks that the 502 carries the reason, as it is the only
+// thing a bench row keeps.
 func TestFailedStripedUploadSaysWhy(t *testing.T) {
 	defer restoreUploadTunables(uploadChunkBytes, uploadMemBytes, uploadStripeMinBytes, uploadConcurrency)()
 	uploadChunkBytes = 64 << 10
@@ -1091,19 +1037,8 @@ func TestBadGatewayReasonIsOneHeaderSafeLine(t *testing.T) {
 	}
 }
 
-// TestPutChunkDoesNotTakeARefusalOnAStreamItAbandoned is the 2026-09-16 compose
-// failure, reduced. Four striped uploads there died on "sink answered 400" —
-// the sink's short-chunk refusal, which it can only ever produce because the
-// PUT body ended before its declared length. The client had taken that stream
-// away itself: the tunnel guard closes an in-flight stream when its tunnel is
-// snubbed or dies, and yamux serves reads after a LOCAL close, so the refusal
-// our own cut caused came back to us and deliverChunk's default arm made it
-// terminal for the whole object.
-//
-// The exit here stops reading mid-body, the tunnel is snubbed under the chunk,
-// and only then does the refusal go out. putChunk must report an ABORTED
-// attempt — one freeRetry accepts, so the chunk is re-issued at once on a live
-// tunnel — and never the 400.
+// TestPutChunkDoesNotTakeARefusalOnAStreamItAbandoned checks that a sink refusal on a
+// snubbed stream yields a freeRetry abort, never the terminal 400.
 func TestPutChunkDoesNotTakeARefusalOnAStreamItAbandoned(t *testing.T) {
 	buf := make([]byte, 512<<10) // larger than the yamux window: the writer parks
 	var (
@@ -1169,11 +1104,8 @@ func TestPutChunkDoesNotTakeARefusalOnAStreamItAbandoned(t *testing.T) {
 	buf[0] ^= 0xFF // a writer still running would be a data race here
 }
 
-// TestStripedUploadRetriesAShortChunkRefusal: a 400 on a chunk the client did
-// NOT abandon still means the body was cut in flight — the sink refuses a short
-// chunk and stores nothing — so the chunk goes again on another tunnel and the
-// object completes. Before this, one such 400 anywhere in a 50 MB body failed
-// the whole upload with 8 MB already durable at the sink.
+// TestStripedUploadRetriesAShortChunkRefusal checks that a 400 on a chunk the client did
+// not abandon is re-sent and the object completes.
 func TestStripedUploadRetriesAShortChunkRefusal(t *testing.T) {
 	defer restoreUploadTunables(uploadChunkBytes, uploadMemBytes, uploadStripeMinBytes, uploadConcurrency)()
 	uploadChunkBytes = 64 << 10
@@ -1216,11 +1148,8 @@ func TestStripedUploadRetriesAShortChunkRefusal(t *testing.T) {
 	}
 }
 
-// TestShortChunkRefusalIsRetriedOnlyOnce: the bound matters as much as the
-// retry. A 400 the sink MEANS — a malformed range, an id it will not take —
-// repeats identically, so an unbounded re-send would loop until the budget ran
-// out with nothing learned. upload.cut_tries is that bound, and the error the
-// object finally fails with carries the sink's own words.
+// TestShortChunkRefusalIsRetriedOnlyOnce checks that upload.cut_tries bounds the retry and
+// the final error carries the sink's own words.
 func TestShortChunkRefusalIsRetriedOnlyOnce(t *testing.T) {
 	defer restoreUploadTunables(uploadChunkBytes, uploadMemBytes, uploadStripeMinBytes, uploadConcurrency)()
 	uploadChunkBytes = 64 << 10

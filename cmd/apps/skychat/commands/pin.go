@@ -1,7 +1,6 @@
 // Package commands cmd/apps/skychat/commands/pin.go c4-app-chat
 //
-// The chats pinned to the top of the list, kept on the visor so the
-// hypervisor UI and the CLI show the same order.
+// Pinned chats, kept on the visor so the hypervisor UI and the CLI show the same order.
 package commands
 
 import (

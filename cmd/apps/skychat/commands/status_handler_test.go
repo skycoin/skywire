@@ -1,9 +1,7 @@
 // Package commands cmd/apps/skychat/commands/status_handler_test.go c4-app-chat
 //
-// Coverage for the /status operator surface: it must always return 200
-// with a well-formed JSON object carrying the documented health fields,
-// and must degrade gracefully (groups + groups_error) when the pair RPC
-// is unavailable — never panic on a nil appCl / nil pairRPC.
+// Tests that /status always returns 200 with its health fields, degrading to groups_error with
+// no pair RPC and never panicking on nil appCl or pairRPC.
 package commands
 
 import (
@@ -21,9 +19,7 @@ func TestStatusHandler_JSONShape(t *testing.T) {
 	}
 	origHub := hub
 	hub = newSSEHub()
-	// The peer-conn count comes from the shared controller now (it owns the
-	// cache); a zero-value controller reports none, which is all this shape
-	// test needs.
+	// The peer-conn count comes from the controller, and a zero one reports none.
 	origCtrl := chatCtrl
 	chatCtrl = dm.New(dm.Config{})
 	t.Cleanup(func() { chatCtrl = origCtrl })

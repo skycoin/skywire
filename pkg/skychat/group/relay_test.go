@@ -1,23 +1,7 @@
 // Package group pkg/skychat/group/relay_test.go c3-app-chat
 //
-// Unit coverage for the owner-side relay path and its member-side ack reader —
-// handleRelay, writeAndReadAck, acceptRelayOn — plus the small Session
-// accessors that were still at 0%.
-//
-// The relay is the pre-D1 fallback send path: a member opens a stream to the
-// owner's relay listener, writes a RelayMessage, and the owner re-publishes it
-// into the CXO feed and acks. Both halves are plain framed JSON over a
-// net.Conn, so a net.Pipe drives them end to end with no mesh.
-//
-// The assertion that carries the most weight is the ALLOWLIST GATE: handleRelay
-// re-publishes under a sender PK the *caller* supplies, so a missing membership
-// check would let any visor that can reach the relay port inject messages
-// attributed to any PK. The rejection tests assert the leaf is absent from the
-// feed, not merely that no ack came back.
-//
-// Ack pairing is the other one: writeAndReadAck must reject an ack whose MsgID
-// doesn't match the message it sent, or a member could read a stale ack from a
-// previous message as confirmation for the current one.
+// Tests of the relay path over net.Pipe. The key checks are the allowlist gate, since the
+// sender PK is caller-supplied, and that an ack must match its MsgID.
 package group
 
 import (
@@ -94,10 +78,8 @@ func skynetRelayAddr(pk cipher.PubKey) appnet.Addr {
 	return appnet.Addr{Net: appnet.TypeSkynet, PubKey: pk, Port: routing.Port(60001)}
 }
 
-// newRelaySession builds an owner-role session on an in-memory publisher whose
-// member allowlist is `members`. ModePublic so relayed text lands as plaintext
-// on the leaf (an unset Mode falls through publishAs's switch and would publish
-// an empty body).
+// newRelaySession builds an owner session with members allowlisted. It is ModePublic because
+// an unset Mode would publish an empty body.
 func newRelaySession(t *testing.T, members []cipher.PubKey) *Session {
 	t.Helper()
 	me, sk := cipher.GenerateKeyPair()
@@ -120,12 +102,8 @@ func relayLeafPath(sender cipher.PubKey, ts time.Time) string {
 	return messagePath(sender, ts, 1)
 }
 
-// driveRelay runs handleRelay against one end of a pipe, writes rawBody from
-// the member end, and returns the ack the owner wrote (if any).
-//
-// handleRelay writes its ack onto the same unbuffered pipe, so the read must
-// happen before waiting for the handler to return — otherwise the ack write
-// blocks forever and the test deadlocks.
+// driveRelay runs handleRelay on a pipe and returns any ack. Read the ack before waiting for
+// the handler, or the unbuffered pipe deadlocks.
 func driveRelay(t *testing.T, s *Session, rawBody []byte) (ack RelayAck, gotAck bool) {
 	t.Helper()
 	memberEnd, ownerEnd := net.Pipe()
@@ -202,10 +180,8 @@ func TestHandleRelay_PublishesAndAcksForMember(t *testing.T) {
 	}
 }
 
-// TestHandleRelay_RejectsNonMember is the authorization gate. handleRelay
-// republishes under a caller-supplied sender PK, so without the allowlist check
-// anyone able to reach the relay port could inject messages attributed to any
-// PK. Asserts the leaf never lands, not just that no ack came back.
+// TestHandleRelay_RejectsNonMember checks that a non-member's leaf never lands, or anyone
+// reaching the relay port could inject messages as any PK.
 func TestHandleRelay_RejectsNonMember(t *testing.T) {
 	member := mustPK(t)
 	stranger := mustPK(t)
@@ -252,10 +228,8 @@ func TestHandleRelay_RejectsMalformedPayload(t *testing.T) {
 	}
 }
 
-// TestHandleRelay_FillsZeroTimestamp — a member that sends no TS still gets
-// published, stamped with the owner's clock. The ack is the authoritative
-// signal: handleRelay only writes it after publishAs has returned, so an ack
-// here proves the zero TS did not fail the publish.
+// TestHandleRelay_FillsZeroTimestamp checks that a message with no TS is published with the
+// owner's clock. The ack proves publishAs succeeded.
 func TestHandleRelay_FillsZeroTimestamp(t *testing.T) {
 	member := mustPK(t)
 	s := newRelaySession(t, []cipher.PubKey{member})
@@ -276,9 +250,8 @@ func TestHandleRelay_FillsZeroTimestamp(t *testing.T) {
 	}
 }
 
-// TestHandleRelay_NoAckForEmptyMsgID — a pre-ack member sends no MsgID and
-// cannot parse a response, so writing one would be wasted bytes on a stream it
-// is about to close.
+// TestHandleRelay_NoAckForEmptyMsgID checks that a pre-ack member, which cannot parse a
+// response, gets none.
 func TestHandleRelay_NoAckForEmptyMsgID(t *testing.T) {
 	member := mustPK(t)
 	s := newRelaySession(t, []cipher.PubKey{member})
@@ -359,9 +332,8 @@ func TestWriteAndReadAck_HappyPath(t *testing.T) {
 	}
 }
 
-// TestWriteAndReadAck_EmptyMsgIDSkipsRead — with no MsgID there is nothing to
-// pair an ack to, so the function must return as soon as the write lands rather
-// than blocking for a response that will never come.
+// TestWriteAndReadAck_EmptyMsgIDSkipsRead checks that with no MsgID it returns after the
+// write instead of blocking for an ack.
 func TestWriteAndReadAck_EmptyMsgIDSkipsRead(t *testing.T) {
 	sender, peer := net.Pipe()
 	defer func() { _ = sender.Close() }() //nolint:errcheck
@@ -470,9 +442,8 @@ func TestNewRelayMsgID_Unique(t *testing.T) {
 
 // --- acceptRelayOn ----------------------------------------------------------
 
-// TestAcceptRelayOn_ServesThenExitsOnClose covers the accept loop: it must
-// dispatch an inbound stream to handleRelay and unwind cleanly when the
-// listener closes.
+// TestAcceptRelayOn_ServesThenExitsOnClose checks that the accept loop serves a stream and
+// exits when the listener closes.
 func TestAcceptRelayOn_ServesThenExitsOnClose(t *testing.T) {
 	member := mustPK(t)
 	s := newRelaySession(t, []cipher.PubKey{member})
@@ -578,11 +549,8 @@ func TestSessionIsSubscriberAlive(t *testing.T) {
 		t.Error("a closed session must never report alive")
 	}
 
-	// Same through the REAL Close path. This used to report ALIVE: doClose set
-	// s.sub = nil, which hits the `s.sub == nil -> owner role -> true`
-	// short-circuit above, so a torn-down member session advertised
-	// subscriber_alive=true on /status. doClose no longer nils the field —
-	// that write also raced every concurrent reader of it.
+	// The same through the real Close path. doClose must not nil s.sub, which would read as
+	// owner role and report subscriber_alive, and would race readers.
 	reallyClosed := newMember(t)
 	reallyClosed.lastInboundNs.Store(time.Now().UnixNano())
 	if err := reallyClosed.Close(); err != nil {
@@ -595,9 +563,8 @@ func TestSessionIsSubscriberAlive(t *testing.T) {
 
 // --- dialSkynetRelay --------------------------------------------------------
 
-// TestDialSkynetRelay_NoNetworkerErrors — the skynet networker is registered by
-// the visor's router init; with none registered the dial must fail fast so the
-// caller falls back to dmsg instead of hanging on a 15s dial.
+// TestDialSkynetRelay_NoNetworkerErrors checks that with no skynet networker the dial fails
+// fast, so the caller falls back to dmsg.
 func TestDialSkynetRelay_NoNetworkerErrors(t *testing.T) {
 	start := time.Now()
 	_, err := dialSkynetRelay(t.Context(), skynetRelayAddr(mustPK(t)))

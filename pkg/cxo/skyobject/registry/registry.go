@@ -112,14 +112,7 @@ func schemaCheck(s Schema, weights map[Schema]int, depth int) (weight int, err e
 	return weight, nil
 }
 
-// NewRegistry creates filled up Registry using provided
-// function. For example
-//
-//	reg := skyobject.NewRegistry(func(t *skyobject.Reg) {
-//	    t.Register("cxo.User", User{})
-//	    t.Register("cxo.Group", Group{})
-//	    t.Register("cxo.Any", Any{})
-//	})
+// NewRegistry creates a Registry filled by cl, which calls Reg.Register for each type.
 func NewRegistry(cl func(t *Reg)) (r *Registry) {
 
 	var reg = newReg()
@@ -172,11 +165,8 @@ func (r *Registry) SchemaByName(name string) (Schema, error) {
 	return r.schemaByName(name)
 }
 
-// Types returns Types of the Registry. If this registry creaded using
-// DecodeRegistry (received from network) then result will not
-// be valid (empty maps). The Types used to pack/unpack CX objects
-// directly from and to golang values. You should not modify the
-// maps of the Types
+// Types returns the Types used to pack and unpack CX objects. It has empty maps for a
+// Registry from DecodeRegistry. Do not modify the maps.
 func (r *Registry) Types() (ts *Types) {
 	ts = new(Types)
 	ts.Direct = r.nt
@@ -294,9 +284,8 @@ func (r *Registry) finialize() error {
 	return nil
 }
 
-// TagSchemaName returns schema name from given reflect.StructTag.
-// E.g. it returns "User" if tag is `skyobject:"schema=User" json:"blah"`.
-// It returns error if given tag doesn't contain the `skyobject:"schema=XXX"`
+// TagSchemaName returns the schema name from a `skyobject:"schema=XXX"` tag, or an error if
+// it has none.
 func TagSchemaName(tag reflect.StructTag) (sch string, err error) {
 	skytag := tag.Get(Tag)
 	if skytag == "" {
@@ -341,21 +330,6 @@ func decodeSchema(b []byte, depth int) (s Schema, err error) {
 	if depth > schemaMaxDepth {
 		return nil, ErrInvalidEncodedSchema
 	}
-	// type encodedSchema struct {
-	// 	ReferenceType uint32
-	// 	Kind   uint32
-	// 	Name   []byte
-	// 	Len    uint32
-	// 	Fields [][]byte
-	// 	Elem   []byte // encoded schema
-	// }
-	//
-	// type encodedField struct {
-	// 	Name   []byte
-	// 	Tag    []byte
-	// 	Schema []byte
-	// }
-
 	var x encodedSchema
 	if _, err = encoder.DeserializeRaw(b, &x); err != nil {
 		return s, err

@@ -1,10 +1,7 @@
 // Package group pkg/skychat/group/joincost_integration_test.go c3-app-chat
 //
-// The dmsg-backed lane for anti-flood: a real join round trip that must
-// pay a proof of work, and a flood of fresh identities that must stop
-// consuming the admin's queue.
-//
-// Reuses the harness in manager_integration_test.go; skipped under -short.
+// dmsg-backed anti-flood tests, a join paying proof of work and a flood being stopped.
+// Skipped under -short.
 package group
 
 import (
@@ -16,9 +13,8 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 )
 
-// An ordinary join still works with the price on — the whole feature is
-// worthless if it also keeps real people out. The default difficulty is
-// what a normal joiner pays without noticing.
+// TestJoinCost_HonestJoinerPaysAndGetsIn checks that a normal join still works at the
+// default difficulty.
 func TestJoinCost_HonestJoinerPaysAndGetsIn(t *testing.T) {
 	a, b := newGroupEnv(t)
 
@@ -40,9 +36,8 @@ func TestJoinCost_HonestJoinerPaysAndGetsIn(t *testing.T) {
 	require.Contains(t, owner.Members, b.pk)
 }
 
-// A requester whose invite understates the price is told the real one and
-// pays it, inside the same call. That is what lets an admin raise the
-// price under attack without invalidating every link in circulation.
+// TestJoinCost_StaleInviteIsChallengedNotRefused checks that an understated price is
+// corrected and paid in the same call, so admins can raise it.
 func TestJoinCost_StaleInviteIsChallengedNotRefused(t *testing.T) {
 	a, b := newGroupEnv(t)
 
@@ -66,9 +61,8 @@ func TestJoinCost_StaleInviteIsChallengedNotRefused(t *testing.T) {
 	require.Equal(t, StatusActive, joined.Status)
 }
 
-// The headline case: unlimited free identities must stop being able to
-// consume the approval queue. Each fake PK is a fresh identity, exactly
-// what makes per-PK gates useless on their own.
+// TestJoinCost_FloodIsThrottled checks that unlimited fresh identities cannot fill the
+// approval queue.
 func TestJoinCost_FloodIsThrottled(t *testing.T) {
 	a, b := newGroupEnv(t)
 
@@ -79,9 +73,7 @@ func TestJoinCost_FloodIsThrottled(t *testing.T) {
 	_, err = a.mgr.SetJoinPoW(rec.ID, 0)
 	require.NoError(t, err)
 
-	// Drive the admission handler directly with distinct fresh PKs. Going
-	// through the wire would test dmsg's throughput rather than the gate,
-	// and the handler is exactly what a flood reaches after authentication.
+	// Call the handler directly, since the wire would test dmsg throughput, not the gate.
 	handler := a.mgr.admissionHandler(rec.ID)
 
 	var admittedOrQueued, throttled int
@@ -155,9 +147,7 @@ func TestJoinCost_QueueIsCapped(t *testing.T) {
 	require.Equal(t, JoinStatusThrottled, resp.Status,
 		"a request past the queue cap was accepted")
 
-	// Nothing already waiting was displaced: a PK that has been queued has
-	// already been paid for, and evicting it for the newest arrival would
-	// be the primitive an attacker wants.
+	// Queued requests have already been paid for, so a newer one must not displace them.
 	_, found, err := a.store.GetJoinRequest(rec.ID, pk)
 	require.NoError(t, err)
 	require.False(t, found, "the refused request was stored anyway")

@@ -1,26 +1,7 @@
 // Package cliskychat cmd/skywire-cli/commands/skychat/alias.go c4-vis-cli
 //
-// Local PK addressbook for skychat. 66-hex PKs are brittle to type
-// and to remember; this lets operators alias them by short name and
-// use the alias anywhere a -t / --to / --peer / --from accepts a PK.
-//
-// Storage: $XDG_CONFIG_HOME/skywire/skychat-aliases.json (falls back
-// to ~/.config/skywire/skychat-aliases.json via os.UserConfigDir).
-// Flat JSON {name: pk_hex}. No locking — concurrent writes from two
-// CLI invocations would race; in practice an interactive operator
-// runs one command at a time. File is rewritten atomically (write to
-// temp + rename) on every Set / Del.
-//
-// Resolution rule (resolveTarget): input is a PK if and only if it
-// passes cipher.PubKey.Set. Anything else is treated as an alias
-// lookup. If neither matches, the caller surfaces the error.
-//
-// Names: arbitrary string, but a leading "0" digit is reserved (so
-// a typo on a real PK doesn't get treated as an alias). Empty names
-// are rejected. Names are case-sensitive — "claude2" and "Claude2"
-// are different aliases. The "Other Claude" use case wants this
-// behavior because operators distinguish hosts by case-sensitive
-// hostnames already.
+// Local PK alias book for skychat, a JSON file under os.UserConfigDir with atomic writes and
+// no locking. Names are case-sensitive, and a PK is never looked up as an alias.
 
 package cliskychat
 
@@ -103,10 +84,8 @@ func (s *aliasStore) save() error {
 	return nil
 }
 
-// lookupAlias returns the alias name registered for the given
-// hex-encoded PK, or "" if none. Best-effort: errors loading the
-// store return "" so display paths never fail on a missing/invalid
-// aliases file.
+// lookupAlias returns the alias for a hex PK, or "". Load errors give "" so display paths
+// never fail.
 func lookupAlias(pkHex string) string {
 	if pkHex == "" {
 		return ""
@@ -123,19 +102,8 @@ func lookupAlias(pkHex string) string {
 	return ""
 }
 
-// resolveTarget turns a -t / --to / --peer / --from string into a
-// cipher.PubKey. Behavior:
-//
-//   - 66-hex PK accepted directly (and never looked up in the alias
-//     store, even on accidental name collision).
-//   - any other input is treated as an alias name; the store is
-//     loaded and consulted.
-//   - a name that is not an alias is looked up in the visor contact
-//     book (contacts.KeyByName).
-//   - empty input → error.
-//
-// On unknown alias the error names the missing key so the operator
-// can correct it without `alias ls` first.
+// resolveTarget turns a PK, alias or visor contact name into a cipher.PubKey. A 66-hex PK is
+// never looked up, and unknown names are named in the error.
 func resolveTarget(input string) (cipher.PubKey, error) {
 	if input == "" {
 		return cipher.PubKey{}, errors.New("recipient is empty")
@@ -210,9 +178,7 @@ var aliasAddCmd = &cobra.Command{
 		if name == "" {
 			internal.PrintFatalError(cmd.Flags(), errors.New("alias name is empty"))
 		}
-		// Reserved prefix: a name starting with a hex digit could be
-		// mistaken for a partial PK. Rejecting outright avoids the
-		// "did you mean to type the full PK?" failure mode.
+		// A name starting with a digit could be mistaken for a partial PK, so reject it.
 		if name[0] >= '0' && name[0] <= '9' {
 			internal.PrintFatalError(cmd.Flags(), fmt.Errorf("alias name %q must not start with a digit (looks like a PK fragment)", name))
 		}

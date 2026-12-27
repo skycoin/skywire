@@ -5,19 +5,8 @@ import (
 	"time"
 )
 
-// TestReceivedRootUnblocksOnConnClose is a regression test for the
-// transport-discovery CXO connection leak (OOM): nodeFeeds.receivedRoot runs on
-// a connection's receiveMsg goroutine and sends into n.rrq. When the single
-// nodeFeeds event loop stalls (feeds↔head pipeline backpressure), that send
-// blocks. Before the fix it was guarded only on n.closeq (node shutdown), so a
-// connection that closed while parked here never unblocked — receiveMsg never
-// returned, its Conn's run() stayed in await.Wait(), and the whole Conn leaked
-// (~5 goroutines each), reaching thousands of goroutines / multi-GB RSS.
-//
-// The fix adds a c.closeq case so a closing connection's receiveMsg unblocks
-// even while the node-level pipeline is stalled. This test simulates the stall
-// with an unbuffered, never-drained rrq and asserts receivedRoot returns once
-// the conn closes.
+// TestReceivedRootUnblocksOnConnClose checks that receivedRoot returns when the conn
+// closes while the feeds loop is stalled, so the Conn does not leak.
 func TestReceivedRootUnblocksOnConnClose(t *testing.T) {
 	n := &nodeFeeds{
 		rrq:    make(chan connRoot), // unbuffered + never drained → the send blocks

@@ -56,9 +56,8 @@ func newRSTestClientH(t *testing.T, backendAddr string, conc int, chunk int64) (
 	return proxyAddr, client
 }
 
-// TestRangeSplitCountersFire: a committed multi-chunk split increments the
-// observability counters the status page surfaces (proxystatus.RangeSplit), so
-// "is range-split firing" is a readable field, not just a Debugf.
+// TestRangeSplitCountersFire checks that a committed split increments the
+// proxystatus.RangeSplit counters the status page shows.
 func TestRangeSplitCountersFire(t *testing.T) {
 	const blobSize = 20 << 20 // 20 MiB
 	blob := make([]byte, blobSize)

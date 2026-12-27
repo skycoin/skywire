@@ -18,9 +18,7 @@ import (
 	"github.com/skycoin/skywire/pkg/skysocks/skysettings"
 )
 
-// newTestTunnelConn returns a conn the Client can wrap as a tunnel: a pipe with
-// a yamux server answering on the far side, so AddTunnel / AddStandbyTunnel
-// build a session that behaves like a real one.
+// newTestTunnelConn returns a conn to a yamux server that works as a tunnel.
 func newTestTunnelConn(t *testing.T) (net.Conn, func()) {
 	t.Helper()
 	a, b := net.Pipe()
@@ -51,9 +49,7 @@ func newPoolClient(t *testing.T, max int) (*Client, func()) {
 	require.NoError(t, c.AddTunnel(conn))
 	c.SetTunnelTarget(1)
 	c.SetStandbyPool(max)
-	// These tests assert dial COUNTS, so pin the fill to one dial at a time —
-	// the serial shape they were written against. The concurrent fill has its
-	// own tests (TestPoolFill_RunsConcurrentDials).
+	// These tests assert dial counts, so allow one dial at a time.
 	require.True(t, router.SetSetupFillInflight(1))
 	t.Cleanup(routersettings.Reset)
 	return c, closeConn
@@ -65,9 +61,8 @@ func waitFill(t *testing.T, c *Client) {
 	require.Eventually(t, func() bool { return c.poolFillInFlight.Load() == 0 }, 3*time.Second, 5*time.Millisecond)
 }
 
-// A standby tunnel is held, pinged and measured — and never picked while an
-// active tunnel is live. This is the whole bargain: the pool costs nothing in
-// stream placement until it is needed.
+// TestPickSession_SkipsStandby checks that a standby tunnel is never picked while an active
+// one is live.
 func TestPickSession_SkipsStandby(t *testing.T) {
 	active, closeA := newTestSession(t)
 	defer closeA()
@@ -197,11 +192,8 @@ func TestPoolFill_StopsAtExhaustionAndDoesNotRedial(t *testing.T) {
 	require.EqualValues(t, 2, dials.Load(), "a tunnel death re-arms the fill")
 }
 
-// An ordinary dial FAILURE is not exhaustion, so it buys a bounded second look:
-// maxRedialFails dials make a round, the fill then waits out a backoff, and only
-// after poolRetryRounds does it rest. Measured on the rig 2026-09-17, treating a
-// failure like exhaustion parked the pool at five tunnels with four disjoint rig
-// intermediates still free.
+// TestPoolFill_RetriesFailuresInBoundedRounds checks that failures get backoff rounds of
+// maxRedialFails, resting after poolRetryRounds.
 func TestPoolFill_RetriesFailuresInBoundedRounds(t *testing.T) {
 	var dials atomic.Int64
 	c, closeFirst := newPoolClient(t, 8)
@@ -290,12 +282,8 @@ func TestPoolFill_SuccessClearsTheFailureLedger(t *testing.T) {
 	c.redialMu.Unlock()
 }
 
-// A pool dial ALWAYS lands in standby — and when the active set is short, the
-// tunnel that fills it is chosen by rank from the whole pool, in the same call.
-// A fresh dial is not evidence that a route carries traffic: measured on the
-// rig 2026-09-17, a refill that joined the active set directly put every later
-// upload on a brand-new sudph tunnel at 0.45 MB/s while six measured stcpr
-// tunnels sat in the pool.
+// TestPoolFill_RefillsTheActiveSetFromThePool checks that a dial lands in standby and a
+// short active set is filled by rank.
 func TestPoolFill_RefillsTheActiveSetFromThePool(t *testing.T) {
 	var closers []func()
 	defer func() {
@@ -347,11 +335,8 @@ func TestPoolFill_DisabledByZero(t *testing.T) {
 	require.False(t, settled)
 }
 
-// The fill runs setup.fill_inflight dials AT ONCE. Serial was the reason a pool
-// of eight took ~56 s to build (one dial per ~7 s tick, each paying its own
-// route-finder/oracle query and its own setup-node request), and it is also why
-// the initiator-side batcher had nothing to collect: concurrent dials to one
-// exit are what become a single batched setup request.
+// TestPoolFill_RunsConcurrentDials checks that setup.fill_inflight dials run at once, which
+// the setup dialer needs to batch them.
 func TestPoolFill_RunsConcurrentDials(t *testing.T) {
 	var closers []func()
 	defer func() {
@@ -452,9 +437,8 @@ func TestPoolFill_FreezeBeatsConcurrency(t *testing.T) {
 
 // --- the capacity prior ------------------------------------------------------
 
-// The prior is the MINIMUM over a leg's hops, because a path is as wide as its
-// narrowest hop — and a hop the visor holds no entry for reports 0, which must
-// read as "unknown" and not as "slow".
+// TestTunnelPrior_IsTheNarrowestKnownHop checks that the prior is the minimum over hops and
+// that 0 means unknown, not slow.
 func TestTunnelPrior_IsTheNarrowestKnownHop(t *testing.T) {
 	leg := func(alive bool, bps ...float64) proxystatus.Leg {
 		l := proxystatus.Leg{Alive: alive}
@@ -469,19 +453,15 @@ func TestTunnelPrior_IsTheNarrowestKnownHop(t *testing.T) {
 	require.Zero(t, legPriorBps(leg(true)), "no hops, no prior")
 	require.Zero(t, legPriorBps(leg(true, 0, 0)), "nothing known about any hop")
 
-	// A tunnel takes the BEST of its alive legs — a conservative claim, since
-	// the legs stripe and a sum would promise an aggregate the mux must earn.
-	// A dead leg says nothing about what the tunnel can carry.
+	// A tunnel takes the best alive leg, not a sum, and dead legs are ignored.
 	tun := proxystatus.Tunnel{Legs: []proxystatus.Leg{
 		leg(true, 2e6), leg(true, 5e6), leg(false, 40e6),
 	}}
 	require.Equal(t, 5e6, tunnelPriorBps(tun))
 }
 
-// The prior reaches the app over the channel it already uses to see its own
-// tunnels — the ProxyStatus RPC — and is matched to a session by the tunnel's
-// LOCAL PORT, the one name the app, the visor and the bench already share for
-// one tunnel. A tunnel the visor could not name a port for is never guessed at.
+// TestPullCapacityPriors_MatchesTunnelsByLocalPort checks that priors match by local port
+// and unnamed tunnels are never guessed.
 func TestPullCapacityPriors_MatchesTunnelsByLocalPort(t *testing.T) {
 	t.Cleanup(func() { skysettings.Reset() })
 	a, closeA := newTestSession(t)
@@ -524,9 +504,8 @@ func TestPullCapacityPriors_MatchesTunnelsByLocalPort(t *testing.T) {
 	require.Zero(t, mB.prior())
 }
 
-// capacityOrPrior is the one accessor the planner and the promoter read, and
-// the distinction it draws is the whole point: a measurement, a prior, or
-// nothing — never a prior dressed up as a measurement.
+// TestCapacityOrPrior_NeverPassesAPriorOffAsAMeasurement checks that capacityOrPrior keeps
+// measurement, prior and nothing distinct.
 func TestCapacityOrPrior_NeverPassesAPriorOffAsAMeasurement(t *testing.T) {
 	now := time.Now()
 	m := new(tunnelMeter)

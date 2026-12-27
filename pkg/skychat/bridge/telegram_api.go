@@ -140,8 +140,7 @@ func (a *TelegramAPI) MessageSend(ctx context.Context, chatID int64, text string
 	return a.call(ctx, "sendMessage", params, nil)
 }
 
-// TelegramFile is a getFile answer. FilePath is empty for a file over the
-// 20 MB download limit.
+// TelegramFile is a getFile answer, with an empty FilePath over 20 MB.
 // https://core.telegram.org/bots/api#file
 type TelegramFile struct {
 	FileID   string `json:"file_id"`
@@ -186,8 +185,7 @@ func (a *TelegramAPI) FileDownload(ctx context.Context, filePath string, limit i
 	return nil
 }
 
-// MediaSend uploads a file with a caption through a send method such as
-// sendPhoto, whose file field is named field.
+// MediaSend uploads a file with a caption through method, in the named field.
 // https://core.telegram.org/bots/api#sending-files
 func (a *TelegramAPI) MediaSend(ctx context.Context, chatID int64, method, field, name string, file io.Reader, caption string) error {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)

@@ -12,9 +12,8 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
-// visorless is the page's Visor for a skychat with no visor to reach. Rooms
-// are the --cxo-group, contacts are the skychat nickname store, and the rest
-// needs a visor.
+// visorless is the page's Visor when there is none. Rooms are the --cxo-group, contacts are
+// the nickname store, and the rest needs a visor.
 type visorless struct{}
 
 var errVisorless = errors.New("this needs a visor: skychat runs without one")

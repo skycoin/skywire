@@ -2,9 +2,7 @@
 
 // Package group pkg/skychat/group/store_seal_test.go c3-app-chat
 //
-// Tests for encryption at rest. The load-bearing assertion is the plain
-// one: read the bytes bbolt actually wrote and check the group key is not
-// in them.
+// Tests of encryption at rest, checking that the group key is not in the bytes bbolt wrote.
 package group
 
 import (
@@ -21,20 +19,14 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 )
 
-// onDiskForm returns the key as it would APPEAR in a record on disk.
-//
-// Not the raw bytes: encoding/json renders []byte as base64, so searching
-// the file for the key's bytes would never match and the assertion would
-// pass no matter what was written. Searching for the base64 form is the
-// check that actually means something.
+// onDiskForm returns the key in base64 as JSON stores it. Searching raw bytes would never
+// match and the test would always pass.
 func onDiskForm(key []byte) []byte {
 	return []byte(base64.StdEncoding.EncodeToString(key))
 }
 
-// rawStoreRecord returns the bytes on disk for a group, bypassing the
-// store entirely. This is the only honest way to assert what was written.
-// The caller must have CLOSED the store first — bolt takes an exclusive
-// file lock, so a second open against a live store just times out.
+// rawStoreRecord returns a group's bytes on disk, bypassing the store. CLOSE the store
+// first, since bolt holds an exclusive file lock.
 func rawStoreRecord(t *testing.T, path, id string) []byte {
 	t.Helper()
 	db, err := bolt.Open(path, 0o600, &bolt.Options{Timeout: 2 * time.Second, ReadOnly: true})
@@ -141,9 +133,8 @@ func TestStoreSealsKeyMaterialOnDisk(t *testing.T) {
 	}
 }
 
-// Setters go through update(), which reads-modifies-writes. A setter that
-// touches something unrelated must neither lose the key nor leave it in
-// the clear.
+// TestStoreSettersPreserveSealedKeys checks that a setter for another field neither loses
+// the key nor leaves it in the clear.
 func TestStoreSettersPreserveSealedKeys(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "groups.db")
 	sk := testStoreSK()
@@ -204,10 +195,8 @@ func TestStoreSettersPreserveSealedKeys(t *testing.T) {
 	}
 }
 
-// A groups.db is bound to the visor that wrote it. Another visor's key
-// must not open the group keys — and the record must still be usable for
-// everything that isn't secret, so the failure is diagnosable rather than
-// a group that silently disappeared.
+// TestStoreSealedKeysDoNotOpenWithAnotherVisorsKey checks that another visor cannot open the
+// keys, while the rest of the record stays usable.
 func TestStoreSealedKeysDoNotOpenWithAnotherVisorsKey(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "groups.db")
 	st, err := OpenStore(path, testStoreSK())
@@ -247,9 +236,8 @@ func TestStoreSealedKeysDoNotOpenWithAnotherVisorsKey(t *testing.T) {
 	}
 }
 
-// Records written by a build that had no sealing must keep working, and
-// must stop being plaintext on open rather than lingering until something
-// happens to rewrite them.
+// TestStoreMigratesLegacyPlaintextKeys checks that unsealed records keep working and are
+// sealed on open.
 func TestStoreMigratesLegacyPlaintextKeys(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "groups.db")
 	sk := testStoreSK()
@@ -337,9 +325,8 @@ func TestOpenStoreRefusesZeroSecretKey(t *testing.T) {
 	}
 }
 
-// A sealed blob is bound to its slot, so someone with write access to the
-// file cannot move one group's key into another group's record — or a
-// retired key into the current slot.
+// TestSealedKeysAreBoundToTheirSlot checks that a sealed key cannot be moved to another
+// group or from the ring into the current slot.
 func TestSealedKeysAreBoundToTheirSlot(t *testing.T) {
 	sealer, err := newRecordSealer(testStoreSK())
 	if err != nil {

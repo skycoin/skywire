@@ -2,18 +2,8 @@
 
 // Package netctl pkg/vpn/netctl/firewall_nft_linux.go c3-app-vpn
 //
-// NFTFirewall is a pure-Go (google/nftables) replacement for the vpn-router /
-// vpn-client iptables shell-outs — masquerade, FORWARD accept, the mesh-gateway
-// REDIRECT, and the TCPMSS clamp. It exists so skywire's router can run on a
-// userland-less appliance (gokrazy) that ships no iptables/nft binary.
-//
-// It is BUILD-TAG GATED (`nftfw`): normal builds keep the proven iptables path,
-// because native-nftables rules and a host's existing iptables firewall can
-// interact in subtle ways (e.g. a FORWARD drop policy in another base chain).
-// The appliance image — a clean, skywire-only environment — builds with `nftfw`.
-//
-// All rules live in a dedicated `skywire` table; Teardown deletes the whole
-// table, so cleanup can't leave stragglers in the system chains.
+// NFTFirewall is a pure-Go nftables replacement for iptables, gated by `nftfw` as it can
+// clash with a host's firewall. Teardown deletes its `skywire` table.
 package netctl
 
 import (
@@ -150,9 +140,8 @@ func (fw *NFTFirewall) Masquerade(oif string) error {
 	return fw.commit("masquerade %s", oif)
 }
 
-// ForwardAccept accepts iif→oif forwarded traffic (≡ `-A FORWARD -i iif -o oif
-// -j ACCEPT`). When stateful, it additionally requires ct state
-// established,related (the return-path rule).
+// ForwardAccept accepts iif to oif forwarded traffic, and with stateful only ct state
+// established,related.
 func (fw *NFTFirewall) ForwardAccept(iif, oif string, stateful bool) error {
 	exprs := append(matchIif(iif), matchOif(oif)...)
 	if stateful {
@@ -177,9 +166,8 @@ func ctStateMask(bits uint32) []byte {
 	return b
 }
 
-// ClampMSS clamps forwarded TCP SYNs' MSS to the path MTU on oif (≡ `-t mangle -A
-// FORWARD -o oif -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu`).
-// nftables expresses "clamp to pmtu" natively as `rt tcpmss`.
+// ClampMSS clamps forwarded TCP SYN MSS to the path MTU on oif (TCPMSS
+// --clamp-mss-to-pmtu).
 func (fw *NFTFirewall) ClampMSS(oif string) error {
 	exprs := matchOif(oif)
 	exprs = append(exprs, matchL4Proto(unix.IPPROTO_TCP)...)
@@ -207,9 +195,8 @@ const (
 	HookOutput
 )
 
-// RedirectTCP redirects TCP destined for dst (a CIDR) to a local port (≡ `-t nat
-// -A <PRE|OUT> [-i iif] -d dst -p tcp -j REDIRECT --to-ports toPort`). iif is
-// optional (empty = any).
+// RedirectTCP redirects TCP for dst (a CIDR) to a local port, like nat REDIRECT. An empty
+// iif means any.
 func (fw *NFTFirewall) RedirectTCP(hook RedirectHook, iif string, dst *net.IPNet, toPort uint16) error {
 	var exprs []expr.Any
 	if iif != "" {
@@ -227,10 +214,8 @@ func (fw *NFTFirewall) RedirectTCP(hook RedirectHook, iif string, dst *net.IPNet
 	return fw.commit("redirect %s → :%d", dst, toPort)
 }
 
-// ReturnDPort short-circuits (RETURN) traffic to host:dport in the given hook,
-// so it is NOT redirected — used to exempt the mesh resolver's own upstream DNS
-// (≡ `-t nat -A OUTPUT -p <proto> -d host --dport dport -j RETURN`), preventing a
-// redirect loop.
+// ReturnDPort exempts host:dport from redirection (RETURN), so the mesh resolver's own
+// upstream DNS does not loop.
 func (fw *NFTFirewall) ReturnDPort(hook RedirectHook, proto byte, host net.IP, dport uint16) error {
 	exprs := matchL4Proto(proto)
 	exprs = append(exprs, matchDaddr(&net.IPNet{IP: host.To4(), Mask: net.CIDRMask(32, 32)})...)
@@ -240,9 +225,8 @@ func (fw *NFTFirewall) ReturnDPort(hook RedirectHook, proto byte, host net.IP, d
 	return fw.commit("return %s %s:%d", protoName(proto), host, dport)
 }
 
-// RedirectDPort redirects traffic to any host on dport to a local port in the
-// given hook (≡ `-A <chain> -p <proto> --dport dport -j REDIRECT --to-ports
-// toPort`) — the mesh client's DNS interception.
+// RedirectDPort redirects any host's dport to a local port, for the mesh client's DNS
+// interception.
 func (fw *NFTFirewall) RedirectDPort(hook RedirectHook, proto byte, dport, toPort uint16) error {
 	exprs := matchL4Proto(proto)
 	exprs = append(exprs, matchDport(dport)...)

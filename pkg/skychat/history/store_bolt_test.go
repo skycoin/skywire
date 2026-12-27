@@ -236,10 +236,8 @@ func TestBoltStore_TTLSweep(t *testing.T) {
 	}
 }
 
-// Close is called more than once in practice — a defer plus an explicit close,
-// or two owners of the same store (a test helper and the global it was assigned
-// to). It must report the first result rather than panic on a re-closed
-// channel, which used to take the whole process down.
+// TestBoltStore_CloseIsIdempotent checks that a second Close returns the first result and
+// does not panic.
 func TestBoltStore_CloseIsIdempotent(t *testing.T) {
 	s, err := NewBoltStore(filepath.Join(t.TempDir(), "twice.db"), Limits{})
 	if err != nil {

@@ -8,16 +8,8 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// The per-feed cycle goroutine closes the channel IT owns. It used to close
-// whatever f.done happened to hold when it returned, which raced its own
-// stopper: the grace timer captures f.done, nils the field, cancels the
-// context and then waits on its captured copy. The loop therefore woke on a
-// context that was canceled only AFTER the field had already been nilled,
-// and paniced with "close of nil channel" — taking the whole visor down, on
-// every visor, as soon as boot got far enough to acquire and release a feed.
-//
-// A panic in that goroutine kills the test binary, so this test failing looks
-// like a crash rather than an assertion failure. That is the point.
+// TestCycleLoopStopDoesNotPanicOnNilDone checks that the cycle goroutine closes the done
+// channel it owns. A regression panics and kills the test binary.
 func TestCycleLoopStopDoesNotPanicOnNilDone(t *testing.T) {
 	m := NewManager(Deps{Log: logging.MustGetLogger("cxosub-test")}, time.Millisecond)
 	m.grace = 10 * time.Millisecond

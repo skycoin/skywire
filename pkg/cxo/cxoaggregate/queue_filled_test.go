@@ -10,9 +10,8 @@ import (
 	"github.com/skycoin/skywire/pkg/cxo/skyobject/registry"
 )
 
-// TestQueueFilledReturnsAndCoalesces: the fill-loop callback never waits on
-// the service's apply, and Roots that pile up behind a slow apply collapse
-// to the newest per feed.
+// TestQueueFilledReturnsAndCoalesces checks that the callback never waits on apply and
+// that Roots behind a slow apply collapse to the newest per feed.
 func TestQueueFilledReturnsAndCoalesces(t *testing.T) {
 	c := &Core{
 		filled:   make(map[skycipher.PubKey]*registry.Root),

@@ -1,26 +1,7 @@
 // Package commands cmd/apps/skychat/commands/link.go c4-app-chat
 //
-// The peer link — "is there a way to this person right now, and if not, make
-// one" — as an endpoint of its own.
-//
-// A DM send has always dialed on demand: the first message to a peer carries
-// the handshake inside its own request. That is fine for a CLI, where a
-// command that takes half a minute is a command that takes half a minute. It
-// is not fine for a person holding a phone. Setting up a skynet route means
-// finding a path and building it hop by hop, and while that runs the sender
-// sees a message sitting there with nothing to say for itself — so they send
-// another, and another, and conclude the app is broken. Meanwhile every one of
-// those sends starts a dial of its own.
-//
-// So the UI asks for the link first, up front, and is told which of three
-// things is true: it is up, it is being built, or it could not be built and
-// here is why. What it does with that — hold the composer's messages in a
-// queue and say what it is waiting for — is the browser's business; this file
-// is only the honest answer.
-//
-// Nothing else changes. The link is the same cached conn `Send` would have
-// made, made a little earlier and under its own name, so a message that goes
-// out after one lands exactly as it did before.
+// The peer link endpoint. The UI asks for a link before sending, since route setup is slow,
+// and it is the same cached conn Send would make.
 package commands
 
 import (
@@ -34,15 +15,12 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 )
 
-// linkDialTimeout bounds one attempt. Skynet route setup is the slow case and
-// the visor's own retrier sits underneath this, so the ceiling is generous:
-// giving up early on a link that was about to come up is worse than a spinner
-// that runs a while, because the UI is showing what it is waiting for.
+// linkDialTimeout bounds one attempt. It is generous because skynet route setup is slow and
+// the UI shows what it is waiting for.
 const linkDialTimeout = 45 * time.Second
 
-// linkState is one peer's link as the UI needs to see it: up, being built, or
-// failed with a reason. Exactly one of Ready/Connecting is true while a dial
-// runs; Err is the last failure and is cleared when a new attempt starts.
+// linkState is one peer's link as the UI sees it. Err is the last failure and is cleared when
+// a new attempt starts.
 type linkState struct {
 	Ready      bool   `json:"ready"`
 	Connecting bool   `json:"connecting"`
@@ -77,9 +55,8 @@ func (s *linkStore) state(pk cipher.PubKey) linkState {
 	return st
 }
 
-// ensure starts a dial to pk when one is warranted — nothing cached, nothing
-// already in flight — and returns the state as of right now. It never blocks
-// on the network: the caller gets "connecting" and asks again.
+// ensure starts a dial to pk if nothing is cached or in flight and returns the current state.
+// It never blocks on the network.
 func (s *linkStore) ensure(pk cipher.PubKey, netType appnet.Type) linkState {
 	if chatCtrl == nil {
 		return linkState{Err: "chat transport unavailable"}
@@ -113,10 +90,8 @@ func (s *linkStore) ensure(pk cipher.PubKey, netType appnet.Type) linkState {
 	return linkState{Connecting: true, Network: string(netType)}
 }
 
-// linkNetwork resolves the UI's network choice to the one a link dial should
-// use. It mirrors the send path's own reading of "auto" — dmsg first, because
-// it connects in about the time a route takes to plan — so the link a send
-// then reuses is the link that send would have made for itself.
+// linkNetwork resolves the UI's network choice. "auto" is dmsg first as in the send path, so a
+// send reuses the link.
 func linkNetwork(name string) (appnet.Type, bool) {
 	switch name {
 	case "", "auto":
@@ -133,8 +108,7 @@ func linkNetwork(name string) (appnet.Type, bool) {
 	}
 }
 
-// chatCtrlHasNetwork reports whether net is one this build actually enabled.
-// The controller keeps the authoritative list; these are the same two flags it
+// chatCtrlHasNetwork reports whether net is enabled, using the same two flags the controller
 // was built from.
 func chatCtrlHasNetwork(net appnet.Type) bool {
 	switch net {
@@ -147,15 +121,8 @@ func chatCtrlHasNetwork(net appnet.Type) bool {
 	}
 }
 
-// linkHandler serves the peer link.
-//
-//	GET  /link?pk=<hex>                         -> current state, no dialing
-//	POST /link {"pk":"<hex>","network":"auto"}  -> start one if needed, same shape
-//
-// POST is deliberately not "connect and tell me when you are done": a route
-// can take the better part of a minute and a browser request must not be held
-// open for it. It starts the work and answers immediately; the UI polls the
-// GET, which is cheap and does nothing but read a map.
+// linkHandler serves GET /link?pk= (state only) and POST /link {pk, network}, which starts a
+// dial and answers at once because a route can take a minute.
 func linkHandler() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var (
@@ -181,9 +148,7 @@ func linkHandler() http.HandlerFunc {
 			return
 		}
 
-		// The null key is not an error to UnmarshalText — an empty string
-		// parses straight into it — and it is nobody, so it must not become a
-		// dial or a state anything can poll.
+		// An empty string parses into the null key without error, so it must not become a dial.
 		var pk cipher.PubKey
 		if err := pk.UnmarshalText([]byte(pkHex)); err != nil {
 			http.Error(w, "bad pk: "+err.Error(), http.StatusBadRequest)

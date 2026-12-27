@@ -10,10 +10,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// halfDeadConn models a dmsg stream whose remote peer has vanished without a
-// FIN/RST: Read blocks indefinitely, and Close() does NOT interrupt an
-// in-flight Read (the production failure mode). Only SetReadDeadline with a
-// non-zero time unblocks the parked Read — mirroring how dmsg actually behaves.
+// halfDeadConn models a dmsg stream whose peer vanished, where Close does not wake a
+// Read and only a non-zero SetReadDeadline does.
 type halfDeadConn struct {
 	mu       sync.Mutex
 	unblock  chan struct{}
@@ -50,11 +48,8 @@ type fakeAddr struct{}
 func (fakeAddr) Network() string { return "fake" }
 func (fakeAddr) String() string  { return "fake" }
 
-// TestConnection_Close_UnblocksStuckRead is the regression test for the CXO
-// transport-discovery goroutine leak. A read parked on a half-dead dmsg stream
-// must return once Close arms a read deadline, or the owning CXO Conn.run
-// leaks forever (tens of thousands of stuck goroutines + multi-GB RSS observed
-// in production).
+// TestConnection_Close_UnblocksStuckRead checks that Close wakes a read on a half-dead
+// stream, or CXO Conn.run leaks forever.
 func TestConnection_Close_UnblocksStuckRead(t *testing.T) {
 	c := newConnection(newHalfDeadConn(), false)
 

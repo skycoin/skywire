@@ -1,10 +1,7 @@
 // Package group pkg/skychat/group/join_wire.go c3-app-chat
-// the two halves of the join round trip on the relay listener:
-// handleJoinRequest (group side) and RequestJoin (requester side).
 //
-// Split from join.go so that file stays pure types + codec, testable
-// without standing up a transport — the same separation gossip.go keeps
-// from roster_reconcile.go.
+// The join round trip on the relay listener, split from join.go so that stays testable
+// without a transport.
 package group
 
 import (
@@ -21,25 +18,8 @@ import (
 	"github.com/skycoin/skywire/pkg/skychat/message"
 )
 
-// handleJoinRequest is the group side of the round trip. Runs on the
-// owner's relay listener goroutine for one accepted stream.
-//
-// Order of operations is deliberate:
-//
-//  1. Decode, so a malformed frame costs nothing.
-//  2. Resolve identity from the AUTHENTICATED transport (requesterPK),
-//     because everything downstream is an authorization decision and
-//     authorizing a self-asserted PK would be meaningless.
-//  3. Check the ban list before consulting the handler, so a banned PK
-//     can never re-enter an open group and never lands on an admin's
-//     approval queue — being banned should not also mean being able to
-//     spam the moderation UI.
-//  4. Delegate the policy decision to the Manager's handler.
-//  5. Write the answer back on the same stream.
-//
-// Every rejection path still writes a response. Silence would be
-// indistinguishable from an unpatched owner, and the requester would
-// retry on a timer forever against a group that has already refused it.
+// handleJoinRequest takes identity from the transport and checks bans before the handler.
+// Every rejection still replies, or the requester sees an old owner and retries.
 func (s *Session) handleJoinRequest(c net.Conn, payload []byte) {
 	req, err := decodeJoinRequest(payload)
 	if err != nil {
@@ -69,10 +49,8 @@ func (s *Session) handleJoinRequest(c net.Conn, payload []byte) {
 		resp.Status = JoinStatusBanned
 		resp.Reason = "this public key is banned from the group"
 	case handler == nil:
-		// No Manager owns this session — the native-TCP standalone path
-		// builds Sessions directly, with membership fixed by flags. It
-		// has no store to queue a request in and no policy to apply, so
-		// refuse rather than pretend.
+		// A session with no Manager (native TCP standalone) has no store or policy, so it
+		// refuses.
 		resp.Status = JoinStatusDenied
 		resp.Reason = "this group is not accepting join requests"
 	default:
@@ -106,16 +84,8 @@ func (s *Session) handleJoinRequest(c net.Conn, payload []byte) {
 		Info("group: join: answered join request")
 }
 
-// joinCandidateStagger is how long the fan-out gives one candidate to
-// answer before also asking the next.
-//
-// The point is to ask as few admins as possible while never letting one
-// dead admin hold up a join. A healthy relay answers in tens of
-// milliseconds, so in the normal case the founder wins before the second
-// dial is ever attempted and the group sees exactly the single request it
-// saw before this existed. Only a candidate that is slow or gone costs
-// the group a second (and third) queue entry, which is the trade the
-// whole feature is for.
+// joinCandidateStagger is the wait before also asking the next admin, long enough that a
+// healthy founder answers first and the group sees one request.
 const joinCandidateStagger = 2 * time.Second
 
 // joinAttempt is one candidate's outcome inside the fan-out.
@@ -125,34 +95,15 @@ type joinAttempt struct {
 	err  error
 }
 
-// SendJoinRequestAny asks every candidate admin, staggered, and returns
-// the first answer that is an actual decision about the requester.
-//
-// Answers that are about the RESPONDER rather than the requester
-// (JoinStatusUnavailable — demoted, or doesn't hold the group) and
-// candidates that don't answer at all are passed over: the next name gets
-// its turn. A group is joinable as long as one admin in the invite is
-// alive and still authorized.
-//
-// Error precedence when nobody decides:
-//
-//   - ErrJoinNoResponse if any candidate took the frame and stayed silent.
-//     That is the fingerprint of a build predating admission control, and
-//     the caller's fallback to the legacy direct-subscribe join is the
-//     right response — it has to outrank the others or a group with one
-//     old founder and one unreachable admin would stop working.
-//   - ErrJoinNoAdmin if some candidate answered "not mine to rule on".
-//     The group exists and is reachable; nobody present can admit.
-//   - otherwise the first transport error, verbatim.
+// SendJoinRequestAny asks candidates staggered and returns the first decision. With none,
+// ErrJoinNoResponse (legacy fallback) outranks ErrJoinNoAdmin, then transport errors.
 func SendJoinRequestAny(ctx context.Context, dmsgC *dmsg.Client, groupID string, candidates []cipher.PubKey, port uint16, requester cipher.PubKey, note string, bits uint8, askAgain bool) (JoinResponseMsg, error) {
 	switch len(candidates) {
 	case 0:
 		return JoinResponseMsg{}, ErrJoinNoAdmin
 	case 1:
-		// No fan-out, no stagger, no goroutine — byte-for-byte the
-		// pre-multi-admin path, which is what every link minted by an
-		// older build resolves to. Still carries the ask-again flag so a
-		// single-admin group honors a deliberate retry after a decline.
+		// One candidate needs no fan-out. It still carries ask-again so a single-admin group
+		// honors a retry after a decline.
 		return sendJoinRequestWithPoW(ctx, dmsgC, groupID, candidates[0], port, requester, note, bits, askAgain)
 	}
 	if ctx == nil {
@@ -199,10 +150,7 @@ func SendJoinRequestAny(ctx context.Context, dmsgC *dmsg.Client, groupID string,
 		case att.resp.Status == JoinStatusUnavailable:
 			unavailable = fmt.Sprintf("%s: %s", att.pk, att.resp.Reason)
 		case att.resp.Status == JoinStatusThrottled || att.resp.Status.NeedsWork():
-			// Not a decision and not this admin's fault: another admin may
-			// have tokens left, and if none do the caller retries later.
-			// Reported through the same "nobody could rule" channel so the
-			// requester's record stays retryable.
+			// Throttling is not a decision, so report it as nobody could rule and stay retryable.
 			unavailable = fmt.Sprintf("%s: %s", att.pk, att.resp.Reason)
 		case att.resp.Status.Decision():
 			return att.resp, nil
@@ -225,39 +173,20 @@ func SendJoinRequestAny(ctx context.Context, dmsgC *dmsg.Client, groupID string,
 	}
 }
 
-// SendJoinRequest is the requester side: dial the group's relay listener,
-// write a join request, read the answer.
-//
-// Transport preference mirrors SubmitToOwner — skynet first so groups
-// work over arbitrary skywire transports, dmsg as the bootstrap and
-// recovery fallback. Unlike SubmitToOwner this is called on a session
-// that may not exist yet, so it takes the coordinates explicitly rather
-// than reading them off a Record.
-//
-// A nil dmsg client with no reachable skynet networker yields
-// ErrJoinNoResponse rather than a nil-pointer panic, because this is
-// reachable from the standalone build where DmsgC is legitimately nil.
+// SendJoinRequest dials the relay, skynet first then dmsg, and takes explicit coordinates
+// since no record may exist. A nil dmsgC is legal in the standalone build.
 func SendJoinRequest(ctx context.Context, dmsgC *dmsg.Client, groupID string, ownerPK cipher.PubKey, port uint16, requester cipher.PubKey, note string) (JoinResponseMsg, error) {
 	return sendJoinRequestWithPoW(ctx, dmsgC, groupID, ownerPK, port, requester, note, 0, false)
 }
 
-// SendJoinRequestPoW is SendJoinRequest with the difficulty the requester
-// already knows about — from the invite link — so the common case is a
-// single round trip.
+// SendJoinRequestPoW is SendJoinRequest with the difficulty from the invite, so one round
+// trip usually suffices.
 func SendJoinRequestPoW(ctx context.Context, dmsgC *dmsg.Client, groupID string, ownerPK cipher.PubKey, port uint16, requester cipher.PubKey, note string, bits uint8) (JoinResponseMsg, error) {
 	return sendJoinRequestWithPoW(ctx, dmsgC, groupID, ownerPK, port, requester, note, bits, false)
 }
 
-// sendJoinRequestWithPoW does the round trip and, on a challenge, pays the
-// price the group named and asks once more.
-//
-// The retry is here rather than in the Manager because a challenge is not
-// a decision about the requester: answering it is mechanical, the group
-// already told us exactly what it wants, and bubbling it up would make
-// every caller re-implement the same two lines. Exactly one retry — a
-// group that challenges the answer to its own challenge is misbehaving,
-// and looping on it would be the flood we are trying to prevent, aimed
-// back at ourselves.
+// sendJoinRequestWithPoW does the round trip and, on a challenge, pays and retries once.
+// More retries would turn a misbehaving group into a flood.
 func sendJoinRequestWithPoW(ctx context.Context, dmsgC *dmsg.Client, groupID string, ownerPK cipher.PubKey, port uint16, requester cipher.PubKey, note string, bits uint8, askAgain bool) (JoinResponseMsg, error) {
 	resp, err := sendJoinRequestOnce(ctx, dmsgC, groupID, ownerPK, port, requester, note, bits, askAgain)
 	if err != nil || !resp.Status.NeedsWork() {
@@ -265,9 +194,7 @@ func sendJoinRequestWithPoW(ctx context.Context, dmsgC *dmsg.Client, groupID str
 	}
 	want := clampJoinPoWBits(resp.PoWBits)
 	if want == 0 || want <= bits {
-		// Challenged without naming a higher price than we already paid:
-		// nothing to act on, and re-sending the same proof would just be
-		// the same answer again.
+		// The challenge names no higher price than we paid, so re-sending would not help.
 		return resp, nil
 	}
 	return sendJoinRequestOnce(ctx, dmsgC, groupID, ownerPK, port, requester, note, want, askAgain)
@@ -296,10 +223,8 @@ func sendJoinRequestOnce(ctx context.Context, dmsgC *dmsg.Client, groupID string
 		if rtErr == nil {
 			return resp, nil
 		}
-		// Fall through to dmsg. A skynet round trip that reached a live
-		// listener but got no answer is the "owner runs an older build"
-		// case — but it is equally consistent with a half-open route, so
-		// retrying on dmsg costs one dial and removes the ambiguity.
+		// Fall through to dmsg, since no answer over skynet may mean a half-open route rather
+		// than an older owner.
 	}
 
 	if dmsgC == nil {
@@ -319,13 +244,8 @@ func sendJoinRequestOnce(ctx context.Context, dmsgC *dmsg.Client, groupID string
 	return resp, nil
 }
 
-// joinRoundTrip writes the request frame and reads the response frame
-// under joinResponseReadTimeout.
-//
-// A read that fails after a successful write is reported as
-// ErrJoinNoResponse: the distinguishing symptom of an owner whose
-// handleRelay predates frame-kind dispatch, which drops the frame as an
-// empty-sender chat message and never replies.
+// joinRoundTrip writes the request and reads the reply within joinResponseReadTimeout.
+// A read failure after writing is ErrJoinNoResponse (an owner without kind dispatch).
 func joinRoundTrip(c net.Conn, body []byte) (JoinResponseMsg, error) {
 	if err := c.SetWriteDeadline(time.Now().Add(joinResponseReadTimeout)); err != nil {
 		return JoinResponseMsg{}, fmt.Errorf("group: SendJoinRequest: set write deadline: %w", err)

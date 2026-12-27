@@ -1,23 +1,7 @@
 // Package history pkg/skychat/history/history.go c3-app-chat
 //
-// By default skychat is entirely ephemeral — messages pass through and are not
-// stored anywhere. The history package adds an opt-in persistent store with
-// strict limits to prevent disk-fill/spam attacks:
-//
-//   - per-message size cap (drop larger)
-//   - per-peer rate limit (token bucket, drops overflow)
-//   - per-peer message count cap (FIFO eviction)
-//   - total storage cap (reject new writes when full)
-//   - TTL expiry (background sweep)
-//   - optional whitelist (only persist from known peers)
-//
-// The ephemeral delivery path is never blocked by the store. Messages that
-// can't be persisted are still delivered to the UI SSE stream; only the
-// side-effect of durable storage is skipped.
-//
-// BoltStore (store_bolt.go) implements Store on every platform, the wasm visor
-// included, through the bbolt fork's js support. The Message/GroupMessage
-// types, the Store interface and Limits are pure Go.
+// Opt-in persistent chat history with size, rate, count, total and TTL limits against disk
+// filling. Delivery is never blocked when a message cannot be stored.
 package history
 
 import (
@@ -40,24 +24,15 @@ type Message struct {
 	Text string `json:"text"`
 	// Timestamp is the server-side receive or send time in UTC.
 	Timestamp time.Time `json:"timestamp"`
-	// ID is the stable message id carried on the wire in message.Envelope.ID.
-	// It makes a stored message addressable — quoted replies (ReplyTo) and,
-	// later, receipts/deletes reference it. omitempty: pre-envelope plain-text
-	// messages have no id, so the field is simply absent for them.
+	// ID is the message.Envelope.ID that replies reference. Old plain-text messages have none.
 	ID string `json:"id,omitempty"`
-	// ReplyTo, when set, is the ID of the message this one quotes (a threaded
-	// reply), mirroring message.Envelope.ReplyTo. Persisting it means the
-	// thread survives a reload / history backfill, not just the live SSE event.
+	// ReplyTo is the ID of the quoted message, persisted so threads survive a reload.
 	ReplyTo string `json:"reply_to,omitempty"`
 	// Pair is whether the message went over the CXO feed of a pairing.
 	Pair bool `json:"pair,omitempty"`
 
-	// File attachment metadata — set only for file messages (Telegram-style
-	// "a file is a message"). FileURL is the /files/<name> path for received
-	// files so the UI can re-render the thumbnail from history; empty for
-	// sent files (the sender keeps no served copy). FileID is the transfer id,
-	// stored so a "re-request" (backfill) still works after a reload / on a
-	// fresh device — without it the UI has no id to request the bytes by.
+	// File metadata, set only for file messages. FileURL is empty for sent files, and FileID
+	// lets a re-request work after a reload.
 	FileID     string `json:"file_id,omitempty"`
 	FileName   string `json:"file_name,omitempty"`
 	FileSize   int64  `json:"file_size,omitempty"`
@@ -66,26 +41,14 @@ type Message struct {
 	// FileLimit is the size limit in bytes a "refused-size" file was over.
 	FileLimit int64 `json:"file_limit,omitempty"`
 
-	// Reply reference — set only when this message quotes another (a
-	// {"skychat_reply":...} body). Populated at serve time from the stored
-	// envelope; the browser renders these as a quote block above the bubble.
-	// Distinct from ReplyTo above: that threads by message id (wire-level),
-	// these carry the quoted text itself so a reply still renders when the
-	// quoted message isn't in the local history.
+	// Quoted text, filled at serve time, so a reply renders even if the quoted message is not in
+	// local history. ReplyTo threads by ID.
 	ReplyToSender  string `json:"reply_to_sender,omitempty"`
 	ReplyToTS      string `json:"reply_to_ts,omitempty"`
 	ReplyToPreview string `json:"reply_to_preview,omitempty"`
 
-	// Forward marks — set only when this message was forwarded from
-	// somewhere else (a {"skychat_forward":...} body). Populated at serve
-	// time from the stored envelope, the same way the reply fields are.
-	//
-	// Forwarded is separate from ForwardFrom because the common case has no
-	// origin to name: a forward out of a DM or a group carries the content
-	// and nothing about where it came from (see cmd/apps/skychat/commands/
-	// forward.go), so the flag is the only thing distinguishing it from
-	// text the forwarder wrote themselves. ForwardFrom, when present, is a
-	// channel's display name — never a public key, and never a person.
+	// Forward marks, filled at serve time. ForwardFrom is a channel name, never a key or person,
+	// and is often empty, so Forwarded is separate.
 	Forwarded   bool   `json:"forwarded,omitempty"`
 	ForwardFrom string `json:"forward_from,omitempty"`
 }
@@ -96,10 +59,8 @@ func (m *Message) hasID(id string) bool {
 	return m.ID == id || (m.ID == "" && m.FileID == id)
 }
 
-// GroupMessage is a single group-chat message record. Mirrors Message
-// but indexed by group ID + sender PK instead of a single peer PK. Stored
-// in a parallel bucket so 1:1 queries don't accidentally see group
-// traffic and vice versa.
+// GroupMessage is one group message, indexed by group ID and sender PK and kept in a
+// separate bucket from 1:1 messages.
 type GroupMessage struct {
 	// GroupID is the group identifier this message belongs to.
 	GroupID string `json:"group_id"`
@@ -115,10 +76,8 @@ type GroupMessage struct {
 
 // Store is the persistent chat history backend.
 type Store interface {
-	// Append stores a message. Returns ErrRateLimited, ErrTooLarge,
-	// ErrStorageFull, ErrNotWhitelisted, or a backend error. Callers should
-	// treat non-nil errors as "not persisted" but still deliver the message
-	// ephemerally.
+	// Append stores a message. An error, such as ErrRateLimited or ErrStorageFull, means not
+	// persisted, and callers should still deliver it.
 	Append(msg Message) error
 
 	// ListByPeer returns up to limit most recent messages for a specific peer,
@@ -129,29 +88,12 @@ type Store interface {
 	// newest last.
 	ListRecent(limit int) ([]Message, error)
 
-	// DeleteByID erases the stored message with the given envelope ID from
-	// peer's conversation, in either direction. Reports whether a record
-	// actually matched; an unknown peer or id is not an error (a
-	// delete-for-everyone can name a message this side never persisted —
-	// persistence may be off, or the record may have aged out).
-	//
-	// This is the durable half of delete-for-everyone: without it the
-	// message survives in the store and comes back the next time a client
-	// hydrates from history instead of its local cache.
+	// DeleteByID erases the message with envelope ID from peer's conversation and reports if one
+	// matched. An unknown peer or ID is not an error.
 	DeleteByID(peer, id string) (bool, error)
 
-	// DeletePeer erases every stored 1:1 message of peer's conversation and
-	// reports how many there were. An unknown peer is not an error (there is
-	// nothing to erase, and the caller's intent is met); an empty peer is
-	// ErrEmptyPeer.
-	//
-	// This is the durable half of deleting a conversation, the way
-	// DeleteByID is of deleting a message. The browser's thread list is not
-	// the durable copy — the store is: the page re-adds every peer the
-	// store still names on each load (syncHistoryPeers) and refills the
-	// thread from it on open (loadHistoryFor). A delete that only edited
-	// the browser's copy came back the next time the page loaded, which on
-	// a phone is every return to the chat tab.
+	// DeletePeer erases peer's 1:1 conversation and returns the count, or ErrEmptyPeer. The
+	// store is the durable copy, so a browser-only delete would come back.
 	DeletePeer(peer string) (int, error)
 
 	// MarkSeen notes that message id of peer arrived and reports whether it
@@ -164,46 +106,20 @@ type Store interface {
 	// Peers returns the set of peer PKs that have any stored messages.
 	Peers() ([]string, error)
 
-	// AppendGroup stores a group message. Same error semantics as Append,
-	// but rate-limit / whitelist checks key off GroupID instead of Peer.
-	// Errors are non-fatal — the caller still surfaces the message to
-	// live listeners; only durable storage is skipped.
+	// AppendGroup stores a group message like Append, but rate limit and whitelist key on
+	// GroupID.
 	AppendGroup(msg GroupMessage) error
 
 	// ListByGroup returns up to limit most recent messages for a specific
 	// group, newest last. If limit <= 0, returns all.
 	ListByGroup(groupID string, limit int) ([]GroupMessage, error)
 
-	// ListGroupBefore returns up to limit messages STRICTLY OLDER than
-	// before, newest last — the backward page cursor.
-	//
-	// This is what makes a large room readable at all. ListByGroup can
-	// only ever hand back the newest N, so without a way to ask for what
-	// came before them a client's options were "the tail" or "everything":
-	// a channel with fifty thousand posts had to ship all of them to a
-	// joiner before showing anything. With this, a joiner takes the newest
-	// chunk immediately and walks backwards as it reads.
-	//
-	// A zero `before` means "from the newest", so the first page is just
-	// ListGroupBefore(id, time.Time{}, n) and a caller needs no special
-	// case to start. The bound is exclusive for the same reason
-	// ListGroupSince's is: `before` is the oldest message the caller
-	// already holds, and returning it again would duplicate a row on every
-	// page boundary.
-	//
-	// Ordering matches ListByGroup (newest last) so a page can be
-	// prepended to what the caller has without re-sorting.
+	// ListGroupBefore returns up to limit messages STRICTLY OLDER than before, newest last.
+	// A zero before means from the newest.
 	ListGroupBefore(groupID string, before time.Time, limit int) ([]GroupMessage, error)
 
-	// ListGroupSince returns every stored group message whose Timestamp
-	// is strictly after `since`, oldest first. Returns nil for an
-	// unknown group or for a group with no messages newer than `since`.
-	//
-	// Used by the gRPC StreamGroupMessages handler to backfill a
-	// reconnecting subscriber whose disconnect gap is longer than the
-	// in-memory inbox ring can cover. The bbolt key is the message
-	// timestamp (see tsKey), so the lookup is a cursor Seek + forward
-	// walk — no full-bucket scan even on a long-running group.
+	// ListGroupSince returns group messages strictly after since, oldest first, or nil. The gRPC
+	// StreamGroupMessages backfill uses it.
 	ListGroupSince(groupID string, since time.Time) ([]GroupMessage, error)
 
 	// Groups returns the set of group IDs that have any stored messages.
@@ -217,26 +133,8 @@ type Store interface {
 	// and timestamp, whose text satisfies match.
 	DeleteGroupMessage(groupID, senderPK string, ts time.Time, match func(text string) bool) (int, error)
 
-	// Import merges an archive exported from another device — the only way
-	// chat data moves between a desktop and a phone, since nothing here
-	// syncs. It is deliberately NOT Append in a loop:
-	//
-	//   - The per-peer rate limit does not apply. It exists to stop a peer
-	//     filling the disk over the network at 20 messages a minute; an
-	//     operator restoring their own archive is not that, and applying it
-	//     would silently drop all but a handful of every conversation.
-	//   - Records already present are skipped, so importing the same file
-	//     twice changes nothing. Identity is the envelope ID where there is
-	//     one and (timestamp, direction, text) where there is not.
-	//
-	// Every other guardrail stands: oversized messages are rejected, the
-	// whitelist still filters, the total-bytes cap still stops the write,
-	// and the per-peer cap still evicts oldest-first — so an archive larger
-	// than the cap lands as its newest N messages rather than as an error.
-	//
-	// Records older than the retention window are stored and counted in
-	// ImportResult.Expiring: the next sweep will remove them, and the
-	// operator wants to know that before they wipe the source device.
+	// Import merges another device's archive, skipping duplicates and the rate limit. Size,
+	// whitelist, total and per-peer caps still apply.
 	Import(msgs []Message, groups []GroupMessage) (ImportResult, error)
 
 	// Close releases the underlying storage.
@@ -250,27 +148,18 @@ type ImportResult struct {
 	GroupMessages int `json:"group_messages"`
 	// Duplicates were already present and were skipped.
 	Duplicates int `json:"duplicates"`
-	// Rejected failed a limit — too large, not whitelisted, or the store
-	// is full. They are counted rather than returned as an error: one bad
-	// record must not abandon the rest of a migration.
+	// Rejected failed a limit. They are counted so that one bad record does not end a migration.
 	Rejected int `json:"rejected"`
-	// Expiring were stored but already fall outside Limits.TTL, so the
-	// next sweep removes them. Non-zero means the operator needs a longer
-	// retention window (--persist-ttl) to keep this history.
+	// Expiring were stored but are past Limits.TTL and will be swept. Raise --persist-ttl to
+	// keep them.
 	Expiring int `json:"expiring"`
-	// Evicted were pushed back out by the per-peer cap, which drops
-	// oldest-first — so importing an archive larger than the cap keeps its
-	// newest end. Counted because "imported 2000" while 500 survive is a
-	// number that would send someone to wipe their old device too early.
+	// Evicted were dropped by the per-peer cap, oldest first. It is counted so nobody wipes the
+	// old device too early.
 	Evicted int `json:"evicted"`
 }
 
-// messageKey identifies a 1:1 message for de-duplication.
-//
-// The envelope ID is the real identity and is used wherever it exists. Older
-// plain-text messages have none, and for those the timestamp, direction and
-// body together are as close as this can get: two distinct messages sharing
-// all three in one conversation are indistinguishable to a reader too.
+// messageKey identifies a 1:1 message for dedup by envelope ID, or else by timestamp,
+// direction and body.
 func messageKey(m Message) string {
 	if m.ID != "" {
 		return "i\x00" + m.ID
@@ -304,29 +193,23 @@ type Limits struct {
 	// Larger messages are rejected with ErrTooLarge.
 	MaxMessageSize int
 
-	// PerPeerRatePerMin bounds how many messages per minute per peer will be
-	// persisted. Excess messages are dropped with ErrRateLimited. Zero
-	// disables rate limiting.
+	// PerPeerRatePerMin caps persisted messages per peer per minute, giving ErrRateLimited.
+	// Zero disables it.
 	PerPeerRatePerMin int
 
-	// PerPeerCap is the maximum number of messages stored per peer. When
-	// exceeded, oldest messages for that peer are evicted FIFO.
-	// Zero disables the per-peer cap.
+	// PerPeerCap is the max messages stored per peer, evicted FIFO. Zero disables it.
 	PerPeerCap int
 
-	// TotalCapBytes is the soft limit on total persisted data across all
-	// peers. When exceeded, new writes are rejected with ErrStorageFull.
-	// The store does NOT evict older messages to make room — the operator
-	// is expected to raise the cap or prune manually. Zero disables.
+	// TotalCapBytes is a soft limit across all peers. Beyond it writes fail with ErrStorageFull
+	// and nothing is evicted. Zero disables it.
 	TotalCapBytes int64
 
 	// TTL is how long to keep messages before a background sweep removes
 	// them. Zero disables the sweep.
 	TTL time.Duration
 
-	// WhitelistOnly, if true, only persists messages where the peer PK is
-	// in Whitelist. Other messages are rejected with ErrNotWhitelisted.
-	// They still pass through to the ephemeral UI.
+	// WhitelistOnly persists only peers in Whitelist, rejecting others with ErrNotWhitelisted.
+	// They still reach the UI.
 	WhitelistOnly bool
 
 	// Whitelist is the set of peer PKs permitted when WhitelistOnly is true.

@@ -1,28 +1,7 @@
 // Package cliskychat cmd/skywire-cli/commands/skychat/group.go c4-vis-cli
-// operator-facing CLI for D1 group chat. Thin wrappers over the
-// visor's GroupX RPC methods.
 //
-// Subcommands:
-//
-//	skywire cli skychat group create  --name <name> [--kind public|private|channel] [--member <pk> ...]
-//	skywire cli skychat group list
-//	skywire cli skychat group info    <group-id>
-//	skywire cli skychat group invite  <group-id>           # re-emits the invite link
-//	skywire cli skychat group address <group-id>           # short skychat:// address
-//	skywire cli skychat group resolve <address>            # what does this address point at?
-//	skywire cli skychat group catalog [host-pk]            # what does a visor publish?
-//	skywire cli skychat group publish <group-id> <on|off>  # publish in the catalog
-//	skywire cli skychat group join    <invite-link|address>
-//	skywire cli skychat group add     <group-id> <pk>      # admin: extend allowlist
-//	skywire cli skychat group promote <group-id> <pk>      # admin: grant roster authority
-//	skywire cli skychat group demote  <group-id> <pk>      # admin: revoke roster authority (founder is immutable)
-//	skywire cli skychat group send    <group-id> <text>    # owner only in v1
-//	skywire cli skychat group listen  [--since RFC3339]    # poll inbox, stream
-//	skywire cli skychat group leave   <group-id>           # member side
-//	skywire cli skychat group delete  <group-id>           # owner side
-//
-// All commands talk to the LOCAL visor via clirpc.Client; the visor
-// owns the group.Manager. No DMSG dial happens in the CLI itself.
+// Operator CLI for group chat, thin wrappers over the local visor's Group RPC methods.
+// The visor owns the group.Manager, so the CLI never dials DMSG itself.
 package cliskychat
 
 import (
@@ -68,9 +47,8 @@ var (
 func init() {
 	groupCreateCmd.Flags().StringVarP(&groupCreateName, "name", "n", "", "human-readable group name (required)")
 	groupCreateCmd.Flags().StringVarP(&groupCreateKind, "kind", "k", "", "public | private | channel | private-channel — private is admin-approved and encrypted; a channel is open to join but only admins may post; a private-channel is both (default public)")
-	// --mode predates --kind and cannot name a channel (public and
-	// channel share the same encryption mode). Kept working for existing
-	// scripts; --kind wins when both are given.
+	// --mode cannot name a channel, since public and channel share an encryption mode.
+	// It is kept for existing scripts, and --kind wins when both are given.
 	groupCreateCmd.Flags().StringVarP(&groupCreateMode, "mode", "m", "", "deprecated alias for --kind, accepts public | private only")
 	groupCreateCmd.Flags().StringSliceVar(&groupCreateMembers, "member", nil, "initial member PK; repeat for many (the owner is implicit)")
 	groupCreateCmd.Flags().BoolVar(&groupCreateListed, "listed", false,
@@ -81,9 +59,8 @@ func init() {
 
 	groupListenCmd.Flags().StringVar(&groupListenSince, "since", "", "RFC3339 lower bound for the first poll; empty = drain current inbox window then follow")
 	groupListenCmd.Flags().DurationVar(&groupListenPoll, "interval", time.Second, "poll interval")
-	// --raw and --json (persistent) are mutually exclusive; default
-	// escapes \n and \r so each event is exactly one stdout line.
-	// See cmd/skywire-cli/commands/skychat/escape.go for rationale.
+	// --raw and --json are exclusive. The default escapes \n and \r to keep one line per
+	// event (see escape.go).
 	groupListenCmd.Flags().BoolVar(&groupListenRaw, "raw", false, "emit unescaped multi-line message bodies (humans reading directly; not safe for line-based log aggregators)")
 
 	groupHistoryCmd.Flags().IntVarP(&groupHistoryLimit, "limit", "n", 100, "max messages to return (0 = all stored)")
@@ -213,24 +190,15 @@ var groupInfoCmd = &cobra.Command{
 		if err != nil {
 			internal.PrintFatalError(cmd.Flags(), err)
 		}
-		// JSON path stays unchanged: tooling and the prior
-		// human-readable-was-JSON behavior are preserved when --json
-		// is set. The default human path renders a labeled summary
-		// plus a per-peer liveness table when peer_last_inbound has
-		// entries — the operator-facing surface for the telemetry
-		// added in #2628.
+		// --json output stays as it was for tooling. The default human output is a labeled
+		// summary plus a per-peer liveness table when peer_last_inbound has entries.
 		human := renderGroupInfo(info)
 		internal.PrintOutput(cmd.Flags(), info, human)
 	},
 }
 
-// renderGroupInfo formats a GroupInfo for the operator-facing
-// `cli skychat group info` default (non-JSON) output. The shape
-// mirrors `group list` columns for the header fields, then adds
-// a per-peer last-inbound table when the visor populated
-// peer_last_inbound (group is a live member-side session with one
-// or more peerSubs). A zero time is rendered as "never" to make
-// "subscriber up, this peer is silent" obvious vs an absent row.
+// renderGroupInfo formats the non-JSON `group info` output. A zero last-inbound time
+// shows as "never", so a silent peer is not mistaken for an absent one.
 func renderGroupInfo(info visorapi.GroupInfo) string {
 	var buf strings.Builder
 	last := "-"
@@ -243,20 +211,15 @@ func renderGroupInfo(info visorapi.GroupInfo) string {
 	fmt.Fprintf(&buf, "port:              %d\n", info.Port)    //nolint:errcheck
 	fmt.Fprintf(&buf, "kind:              %s\n", info.Kind)    //nolint:errcheck
 	fmt.Fprintf(&buf, "mode:              %s\n", info.Mode)    //nolint:errcheck
-	// Key generation, encrypted groups only. Advances on every rotation
-	// (each eviction, plus any manual `group rotate-key`), so comparing it
-	// across members is how an operator confirms a re-key converged.
+	// The key epoch advances on every rotation (encrypted groups only), so comparing it
+	// across members confirms that a re-key converged.
 	if info.Mode == skychatgroup.ModePrivate {
 		fmt.Fprintf(&buf, "key_epoch:         %d\n", info.KeyEpoch) //nolint:errcheck
-		// Whether this group's roster/admin/mod leaves go onto the feed
-		// sealed or in the clear. Printed next to key_epoch because it is
-		// the same key doing the work, and because "the bans are private
-		// too" is a separate promise from "the messages are private".
+		// Says whether roster, admin and mod leaves are sealed on the feed. Private bans are a
+		// separate promise from private messages, though the same key does both.
 		fmt.Fprintf(&buf, "governance_sealed: %t\n", info.GovernanceSealed) //nolint:errcheck
 	}
-	// Who can serve this group's history — the difference between "goes
-	// dark when the admins are offline" and "any online member can catch a
-	// joiner up".
+	// Who can serve history, which decides if it goes dark while the admins are offline.
 	served := "admins only"
 	if info.PeerBackfill {
 		served = "any online member"
@@ -271,25 +234,16 @@ func renderGroupInfo(info visorapi.GroupInfo) string {
 	fmt.Fprintf(&buf, "joined_at:         %s\n", info.JoinedAt.UTC().Format(time.RFC3339))  //nolint:errcheck
 	fmt.Fprintf(&buf, "last_message_at:   %s\n", last)                                      //nolint:errcheck
 	fmt.Fprintf(&buf, "subscriber_alive:  %t\n", info.SubscriberAlive)                      //nolint:errcheck
-	// SubDropCount is inbox-wide (same value on every group); show it
-	// here so operators querying `group info` for chat-health don't
-	// need a separate /status call. Only when non-zero to keep healthy
-	// output unchanged. See visor.GroupInfo.SubDropCount for semantics.
+	// SubDropCount is the same for every group on this visor. It is shown only when non-zero
+	// so that healthy output stays unchanged.
 	if info.SubDropCount > 0 {
 		fmt.Fprintf(&buf, "sub_drop_count:    %d (visor-wide gRPC fan-out)\n", info.SubDropCount) //nolint:errcheck
 	}
-	// DeliverCount is the running total of inbox.deliver() invocations
-	// across all groups on this visor; same value on every group's info
-	// (per #2664). Always render — zero here is meaningful evidence
-	// that the inbox layer hasn't been hit, distinct from "drops are
-	// zero". See visor.GroupInfo.DeliverCount for the delta calculus
-	// against PeerUpdateCount and SubDropCount.
+	// DeliverCount is the visor-wide total of inbox deliveries. It is always shown, because
+	// zero means the inbox layer was never hit, which differs from zero drops.
 	fmt.Fprintf(&buf, "deliver_count:     %d (visor-wide inbox enqueues)\n", info.DeliverCount) //nolint:errcheck
-	// StreamSendCount closes the diagnostic ladder (per #2665): per
-	// visor.GroupInfo doc, DeliverCount == StreamSendCount means every
-	// inbox enqueue made it to the gRPC wire; DeliverCount >
-	// StreamSendCount localizes drops to the inbox→stream seam.
-	// Visor-wide; rendered as a labeled line on every group's info.
+	// StreamSendCount is visor-wide. If DeliverCount exceeds it, messages are being dropped
+	// between the inbox and the gRPC stream.
 	fmt.Fprintf(&buf, "stream_send_count: %d (visor-wide stream.Send)\n", info.StreamSendCount) //nolint:errcheck
 	fmt.Fprintf(&buf, "slow_mode:         %s\n", slowModeLabel(info.SlowModeSec))               //nolint:errcheck
 	if len(info.Pins) > 0 {
@@ -311,9 +265,8 @@ func renderGroupInfo(info visorapi.GroupInfo) string {
 	if len(info.PeerLastInbound) > 0 {
 		fmt.Fprintf(&buf, "peer_last_inbound (%d):\n", len(info.PeerLastInbound)) //nolint:errcheck
 		w := tabwriter.NewWriter(&buf, 0, 0, 2, ' ', 0)
-		// UPDATES = PeerUpdateCount[pk] from #2664. Same map keying as
-		// PeerLastInbound; a missing entry renders as 0 so old visors
-		// that don't populate the field render zeros without a NPE.
+		// UPDATES is PeerUpdateCount[pk], keyed like PeerLastInbound. A missing entry shows 0,
+		// so old visors without the field still render.
 		fmt.Fprintln(w, "  PEER\tLAST_INBOUND\tAGE\tUPDATES") //nolint:errcheck
 		now := time.Now().UTC()
 		for pk, ts := range info.PeerLastInbound {
@@ -396,11 +349,8 @@ somebody gave you.`,
 				internal.PrintFatalError(cmd.Flags(), fmt.Errorf("invalid host pk: %w", err))
 			}
 		} else {
-			// No host given: the visor answers a zero PK as "self", but a
-			// zero cipher.PubKey cannot be gob-encoded over net/rpc (it
-			// fails with "Invalid public key"), so the request never
-			// reaches that branch. Resolve this visor's own PK up front
-			// and send it explicitly — same self-listing, valid on the wire.
+			// A zero PK means "self" to the visor but cannot be gob-encoded over net/rpc ("Invalid
+			// public key"), so resolve this visor's PK here and send it.
 			ov, err := rpcClient.Overview()
 			if err != nil {
 				internal.PrintFatalError(cmd.Flags(), fmt.Errorf("resolve local visor pk: %w", err))
@@ -569,10 +519,8 @@ name the group, not a way around its door.`,
 		if err != nil {
 			internal.PrintFatalError(cmd.Flags(), err)
 		}
-		// A private group queues the request instead of admitting, so
-		// don't report a membership we don't have. The visor keeps
-		// re-asking every admin the invite named and flips the record to
-		// active on approval; `group list` shows the wait.
+		// A private group only queues the request, so do not report a membership. The visor
+		// keeps asking the invite's admins until one approves.
 		verb := "joined group"
 		if info.Status == skychatgroup.StatusAwaitingApproval {
 			verb = "requested to join group (waiting for an admin to approve)"
@@ -904,22 +852,15 @@ it. --json keeps the body as sent and adds "mentions" (pk and name) and
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 
-		// gRPC server-streaming replaces the net/rpc poll loop that
-		// used to live here. The old loop hit the visor's 5-minute
-		// per-conn deadline at init_apps.go:542 every tick window;
-		// gRPC over HTTP/2 keepalives stays connected for the
-		// stream's natural lifetime. The reconnect-on-error wrapper
-		// below still handles visor restarts (visor halt → client's
-		// stream errors → we reopen + resume).
+		// gRPC streaming is used because a net/rpc poll loop hits the visor's 5 minute per-conn
+		// deadline. The reconnect wrapper below still handles visor restarts.
 		const (
 			minBackoff = 1 * time.Second
 			maxBackoff = 30 * time.Second
 		)
 		backoff := minBackoff
 		var lastErrLogged bool
-		// onMsg renders one message — extracted because the same
-		// rendering path runs against both the gRPC event type and
-		// (when we eventually replay backlog) any seed messages.
+		// onMsg renders one message, both for gRPC events and for any replayed seed messages.
 		book, self := groupNamesLoad(cmd)
 		onMsg := func(tsNs int64, groupID, senderPK, body string) {
 			ts := time.Unix(0, tsNs).UTC()
@@ -964,9 +905,7 @@ it. --json keeps the body as sent and adds "mentions" (pk and name) and
 				}
 				continue
 			}
-			// Stream errors return here; we reopen above. Success
-			// path: the stream blocks indefinitely until ctx is
-			// canceled (Ctrl+C).
+			// The stream blocks until ctx is canceled. Stream errors return here and we reopen above.
 			err = grpcClient.StreamGroupMessages(ctx, "", since.UnixNano(), nil, func(evt *rpcgrpc.GroupMessageEvent) {
 				if lastErrLogged {
 					cmdutil.Eprintln("group listen: reconnected") //nolint:errcheck
@@ -1123,9 +1062,8 @@ first.`,
 	},
 }
 
-// parsePKs converts a comma/repeated-flag list of hex strings to
-// cipher.PubKey slice. Empty input returns nil (no members beyond
-// owner). cobra's StringSliceVar honors comma-split + repeat-flag.
+// parsePKs converts a list of hex strings to cipher.PubKeys. Empty input returns nil,
+// meaning no members beyond the owner.
 func parsePKs(raw []string) ([]cipher.PubKey, error) {
 	out := make([]cipher.PubKey, 0, len(raw))
 	for _, s := range raw {

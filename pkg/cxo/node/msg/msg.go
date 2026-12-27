@@ -11,11 +11,7 @@ import (
 	"github.com/skycoin/skycoin/src/cipher/encoder"
 )
 
-// protocol
-//
-// [1 byte] - type
-// [ .... ] - encoded message
-//
+// Protocol frames are one type byte followed by the encoded message.
 
 // Version is current protocol version
 const Version uint16 = 3
@@ -70,9 +66,7 @@ var (
 	_ Msg = &Objects{} // -> Objects (vals)
 )
 
-//
 // Msg interface, MsgCore and messages
-//
 
 // A Msg is common interface for CXO messages
 type Msg interface {
@@ -80,9 +74,7 @@ type Msg interface {
 	Encode() []byte // encode the message to []byte prefixed with the Type
 }
 
-//
 // pings
-//
 
 // A Ping messege
 type Ping struct{}
@@ -110,9 +102,7 @@ func (*Pong) Encode() []byte {
 	}
 }
 
-//
 // handshake
-//
 
 // A Syn is handshake initiator message
 type Syn struct {
@@ -126,9 +116,7 @@ func (*Syn) Type() Type { return SynType }
 // Encode the Syn
 func (s *Syn) Encode() []byte { return encode(s) }
 
-// An Ack is response for the Syn
-// if handshake has been accepted.
-// Otherwise, the Err returned
+// Ack answers a Syn when the handshake is accepted, otherwise Err is returned.
 type Ack struct {
 	NodeID cipher.PubKey // node id
 }
@@ -139,9 +127,7 @@ func (*Ack) Type() Type { return AckType }
 // Encode the Ack
 func (a *Ack) Encode() []byte { return encode(a) }
 
-//
 // common
-//
 
 // An Ok is common success reply
 type Ok struct{}
@@ -167,9 +153,7 @@ func (*Err) Type() Type { return ErrType }
 // Encode the Err
 func (e *Err) Encode() []byte { return encode(e) }
 
-//
 // subscriptions
-//
 
 // A Sub message is request for subscription
 type Sub struct {
@@ -208,9 +192,7 @@ func (u *Unsub) Encode() []byte {
 	)
 }
 
-//
 // list of feeds
-//
 
 // A RqList is request of list of feeds
 type RqList struct{}
@@ -236,13 +218,9 @@ func (*List) Type() Type { return ListType }
 // Encode the List
 func (l *List) Encode() []byte { return encode(l) }
 
-//
 // root (push an done)
-//
 
-// A Root sent from one node to another one
-// to update root object of feed described in
-// Feed field of the message
+// Root is sent between nodes to update the root object of the feed in Feed.
 type Root struct {
 	Feed  cipher.PubKey // feed }
 	Nonce uint64        // head } Root selector
@@ -259,9 +237,7 @@ func (*Root) Type() Type { return RootType }
 // Encode the Root
 func (r *Root) Encode() []byte { return encode(r) }
 
-//
 // objects
-//
 
 // A RqObject represents a Msg that request a data by hash
 type RqObject struct {
@@ -292,9 +268,7 @@ func (o *Object) Encode() []byte {
 	return p
 }
 
-//
 // preview
-//
 
 // RqPreview is request for feeds preview
 type RqPreview struct {
@@ -307,9 +281,7 @@ func (r *RqPreview) Type() Type { return RqPreviewType }
 // Encode the RqPreview
 func (r *RqPreview) Encode() []byte { return encode(r) }
 
-//
 // peer exchange
-//
 
 // RqPeers is request of peers
 type RqPeers struct {
@@ -342,22 +314,17 @@ func (ps *Peers) Type() Type { return PeersType }
 // Encode the Peers
 func (ps *Peers) Encode() []byte { return encode(ps) }
 
-//
 // root deltas
-//
 
-// DeltaProbe is the key of an RqObject that asks whether the peer serves
-// RqDelta. A peer that does answers Err{DeltaProbeReply}. An older one
-// answers an empty Err, and closes the connection on an RqDelta, which
-// it cannot decode. Version stays the same so both still connect.
+// DeltaProbe is an RqObject key asking if the peer serves RqDelta. Older peers close the
+// conn on an RqDelta, so probe first. Version is unchanged.
 var DeltaProbe = cipher.SumSHA256([]byte("cxo/rqdelta/1"))
 
 // DeltaProbeReply is the Err text that answers DeltaProbe.
 const DeltaProbeReply = "rqdelta/1"
 
-// RqDelta asks for the objects new in the Roots Since..Seq of a head, the
-// ones the peer saved or fetched for them, so a fill needs one round trip
-// instead of one per object.
+// RqDelta asks for the objects new in Roots Since..Seq of a head, so a fill takes one
+// round trip.
 type RqDelta struct {
 	Feed  cipher.PubKey
 	Nonce uint64
@@ -383,9 +350,7 @@ func (*Objects) Type() Type { return ObjectsType }
 // Encode the Objects
 func (o *Objects) Encode() []byte { return encode(o) }
 
-//
 // Type / Encode / Deocode / String()
-//
 
 // A Type represent msg prefix
 type Type uint8
@@ -510,9 +475,7 @@ var (
 	// ErrEmptyMessage occurs when you
 	// try to Decode an empty slice
 	ErrEmptyMessage = errors.New("empty message")
-	// ErrIncomplieDecoding occurs when incoming message
-	// decoded correctly but the decoding doesn't use
-	// entire encoded message
+	// ErrIncomplieDecoding means a message decoded but did not use all of its bytes.
 	ErrIncomplieDecoding = errors.New("incomplete decoding")
 )
 
@@ -527,9 +490,8 @@ func encode(msg Msg) (p []byte) {
 	return
 }
 
-// Decode encoded Type-prefixed data to message. Byte slices in the
-// message point into p, so the caller must not modify p afterwards.
-// It can returns encoding errors or InvalidTypeError
+// Decode decodes a type-prefixed message. Its byte slices point into p, so do not modify
+// p afterwards.
 func Decode(p []byte) (msg Msg, err error) {
 
 	if len(p) < 1 {

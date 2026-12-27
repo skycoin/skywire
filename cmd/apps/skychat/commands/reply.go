@@ -1,18 +1,7 @@
 // Package commands cmd/apps/skychat/commands/reply.go c4-app-chat
 //
-// Quoted replies for DM and group messages. A reply rides the ordinary
-// message body as a small JSON envelope — the same reference-in-the-text
-// pattern the group-file feature uses ({"skychat_file":...}) — so it needs no
-// new send endpoint and no wire-version bump: the sender encodes the envelope,
-// and every read boundary (DM /sse, DM /history, group SSE poller, group
-// /history) detects it, surfaces the real text as the message body, and adds
-// additive reply_to_* fields the browser renders as a quote block.
-//
-// The reference is denormalized: the parent's sender + timestamp locate it for
-// scroll-to, and a short preview is embedded so the quote renders even for a
-// reader who doesn't hold the parent (a fresh group joiner, or after backfill).
-// Raw non-enriching consumers (e.g. `cli skychat listen` on an old build) see
-// the reply's plain text — the same graceful degradation as file messages.
+// Quoted replies for DMs and groups, a JSON envelope in the body carrying the parent's sender,
+// time and preview, so old readers see text and new joiners see the quote.
 package commands
 
 import (
@@ -54,10 +43,8 @@ func parseReplyText(text string) (replyMeta, bool) {
 	return *env.Reply, true
 }
 
-// enrichReplyRow adds the additive reply_to_* fields to a message map (shared by
-// the DM SSE renderer and the group SSE poller / history). The caller sets the
-// visible text key ("message" or "text") to meta.Text — the two read paths use
-// different key names, so that stays with the caller.
+// enrichReplyRow adds the reply_to_* fields to a message map. The caller sets the visible text
+// key, which differs between the two read paths.
 func enrichReplyRow(row map[string]any, meta replyMeta) {
 	if meta.ToSender != "" {
 		row["reply_to_sender"] = meta.ToSender
@@ -70,9 +57,8 @@ func enrichReplyRow(row map[string]any, meta replyMeta) {
 	}
 }
 
-// enrichReplyMessage rewrites a persisted history.Message in place when its body
-// is a reply envelope: the stored raw envelope becomes the clean text plus the
-// reply_to_* fields the browser reads back on reload.
+// enrichReplyMessage turns a stored reply envelope into clean text plus the reply_to_* fields
+// the browser reads on reload.
 func enrichReplyMessage(m *history.Message) {
 	if meta, ok := parseReplyText(m.Text); ok {
 		m.Text = meta.Text

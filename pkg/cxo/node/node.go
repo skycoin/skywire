@@ -18,14 +18,8 @@ import (
 	"github.com/skycoin/skywire/pkg/cxo/skyobject/statutil"
 )
 
-// A Node represents network P2P transport
-// for CX objects. The node used to receive,
-// send and retransmit CX objects. The Node
-// cares about last Root object of active
-// head (see skyobject.Index.ActiveHead) of
-// a feed. E.g. the Node never replicates an
-// old Root if there is a newer one. The Node
-// uses TCP and UDP transports.
+// Node is the P2P transport that sends, receives and relays CX objects. It only cares
+// about the newest Root of a feed's active head (skyobject.Index.ActiveHead).
 type Node struct {
 	mx sync.Mutex // lock
 
@@ -35,64 +29,45 @@ type Node struct {
 	idpk cipher.PubKey // node identity public key
 	idsk cipher.SecKey // node identity secret key
 
-	//
 	// feeds and connections
-	//
 
 	fs *nodeFeeds // feeds
 
-	// conns holds both pending and active address-keyed Conns.
-	// Sharded — accept-path serialization on Node.mx is the
-	// reason this isn't a plain map (see connmap.go).
+	// conns holds pending and active Conns by address, sharded to avoid accept-path
+	// contention (see connmap.go).
 	conns *addrConnMap
 	// pkConns is the sharded pk → Conn map. Sibling to conns.
 	pkConns *pkConnMap
 
 	ss map[cipher.PubKey]*Swarm // swarms
 
-	//
 	// transports
-	//
 
 	// listen and connect
 	tcp  *TCP
 	udp  *UDP
 	dmsg *DMSG // optional DMSG transport
 
-	//
 	// other
-	//
 
 	config             *Config // keep config
 	maxFillingParallel int     // copy of c.Config().MaxFillingParallel
 	rollAvgSamples     int     //nolint:unused // copy of c.Config().RollAvgSamples
 
-	// callbackMu guards the mutable callback fields on config that
-	// pkg/cxo/treestore's Subscriber chains onto post-construction
-	// (OnRootFilled, OnFillingBreaks). Without it, the close-and-
-	// reopen pattern (subscriber.Close + NewSubscriberOnNode again)
-	// races with the head goroutine's onRootFilled read — surfaced
-	// by treestore TestPeerSubMissesAfterReattach under -race.
+	// callbackMu guards the callback fields that treestore's Subscriber chains onto after
+	// construction, which would otherwise race onRootFilled.
 	callbackMu sync.RWMutex
 
 	// objBodies shares encoded large objects across the requests that fetch
 	// them (see objectBodyCache).
 	objBodies objectBodyCache
 
-	//
 	// stat
-	//
 
 	fillavg *statutil.Duration // filling average
 
-	// sendMsgTimeoutCount counts sendMsg-queue-full-timeout events.
-	// Each increment corresponds to one Conn whose send queue was
-	// blocked for sendMsgQueueTimeout (5s by default) — the conn is
-	// then closed by sendMsg. Surfaced via PublisherStats so operators
-	// can tell whether a publisher fanout is silently shedding peers.
-	// Pre-#2538 this would have manifested as a stalled broadcast loop
-	// with no observable counter; post-#2538 the conn dies but the
-	// fact that it died was only visible in WARN logs.
+	// sendMsgTimeoutCount counts conns closed because their send queue stayed full for
+	// sendMsgQueueTimeout. Surfaced via PublisherStats.
 	sendMsgTimeoutCount atomic.Uint64
 
 	// objectRequests counts RqObject requests served, deltas aside.
@@ -101,37 +76,25 @@ type Node struct {
 	// noDelta makes the node act like one from before RqDelta (tests).
 	noDelta bool
 
-	// deadConnsClosed counts Conn instances that sendMsg closed due to
-	// the timeout path. Always == sendMsgTimeoutCount today (one
-	// timeout = one close), kept separate so a future refactor that
-	// adds other auto-close paths (idle detection, frame-error close,
-	// etc.) can be counted distinctly.
+	// deadConnsClosed counts conns closed by the send timeout path. It is kept separate so
+	// other auto-close paths can be counted later.
 	deadConnsClosed atomic.Uint64
 
-	//
 	// rpc
-	//
 
 	rpc *rpcServer
 
-	//
-	//  closing
-	//
+	// closing
 
 	await  sync.WaitGroup // wait for goroutines
 	closeo sync.Once      // close once
 	closed atomic.Bool    // set first by Close
 
-	// reaperStop signals the shared idle-conn reaper to exit. Closed
-	// once, in Close(). One reaper goroutine per Node replaces the
-	// former per-Conn idle watchdog (which cost one goroutine + one
-	// time.Ticker per connection — hundreds each on the TPD aggregator).
+	// reaperStop stops the shared idle-conn reaper. It is closed once, in Close().
 	reaperStop chan struct{}
 }
 
-// NewNode creates new Node instance using provided
-// Config. If the Config is nil, then default is used
-// (see NewConfig for defaults)
+// NewNode creates a Node from conf, or from defaults if conf is nil (see NewConfig).
 func NewNode(conf *Config) (n *Node, err error) {
 
 	if conf == nil {
@@ -146,12 +109,8 @@ func NewNode(conf *Config) (n *Node, err error) {
 		return nil, err // invalid
 	}
 
-	// The container's per-second rolling-average goroutines exist only to feed
-	// Container.Stat() -> Node.Stat(), which is reachable solely over this
-	// node's RPC. With no RPC listener (the check at the bottom of this
-	// function) nothing can ever read them, so don't start them. Every in-visor
-	// CXO node sets conf.RPC = "" — treestore publisher and subscriber,
-	// cxoaggregate, cxopreview — which is where the saving lands.
+	// The container's stat goroutines feed only RPC, so without an RPC listener do not start
+	// them. Every in-visor CXO node sets conf.RPC = "".
 	if conf.RPC == "" {
 		conf.Config.TrackRollingAverages = false
 	}
@@ -214,9 +173,7 @@ func NewNodeContainer(
 
 	n.fillavg = statutil.NewDuration(conf.Config.RollAvgSamples)
 
-	//
 	// create
-	//
 
 	// logger
 
@@ -256,27 +213,20 @@ func NewNodeContainer(
 
 	// Pings are handled at node level; per-connection pings would improve health granularity.
 
-	// One shared idle-conn reaper for the whole Node, replacing the
-	// former per-Conn watchdog goroutine+ticker. Registered on n.await
-	// so Close() (which closes reaperStop, then Waits) reaps it.
+	// One idle-conn reaper per Node, on n.await so that Close() reaps it.
 	n.await.Add(1)
 	go n.connReaper()
 
 	return n, err
 }
 
-// ID retursn identifier of the Node. The identifier
-// is unique random identifier that used to avoid
-// cross-connections
+// ID returns the Node's unique random identifier, used to avoid cross-connections.
 func (n *Node) ID() (id cipher.PubKey) {
 	return n.idpk
 }
 
-// Config returns Config with which the
-// Node was created. The Config must not
-// be modified. If the Node created using
-// NewNodeContainer, then Config field
-// replaced with config of given Container
+// Config returns the Node's Config, which must not be modified. With NewNodeContainer it
+// is the config of the given Container.
 func (n *Node) Config() (conf *Config) {
 	return n.config // copy
 }
@@ -286,21 +236,14 @@ func (n *Node) Container() (c *skyobject.Container) {
 	return n.c
 }
 
-// Publish sends given Root object to peers that
-// subscribed to feed of the Root. The Publish used
-// to publish new Root objects. E.g. the Node sends
-// last Root object of a feed to subsctibers. But
-// the Node knows nothing about new Root objects.
-// And to share an updated Root, call the Publish.
-// And don't call the publish for Root objects that
-// alredy saved (that saved before subscription)
+// Publish sends a new Root to the subscribers of its feed. Call it for each update, but
+// not for Roots saved before the subscription.
 func (n *Node) Publish(r *registry.Root) {
 	n.fs.broadcastRoot(connRoot{nil, r})
 }
 
-// ConnectionsOfFeed returns list of connections of given
-// feed. Use blank public key to get all connections that
-// does not share a feed
+// ConnectionsOfFeed returns the conns of a feed. A blank key returns the conns that do
+// not share a feed.
 func (n *Node) ConnectionsOfFeed(feed cipher.PubKey) (cs []*Conn) {
 	return n.fs.connectionsOfFeed(feed)
 }
@@ -315,25 +258,8 @@ func (n *Node) Connections() (cs []*Conn) {
 	return
 }
 
-// PublisherStats is the snapshot of CXO-publisher-side health counters.
-// Surfaced upward (treestore.Publisher.Stats() → visor RPC →
-// `skywire cli visor doctor`) so operators can spot a publisher
-// fanout that's silently shedding subscribers without parsing WARN
-// logs.
-//
-// Counter semantics:
-//   - SendMsgTimeouts counts sendMsg-queue-full-timeout events.
-//     Each tick is one subscriber whose queue was blocked for the
-//     full sendMsgQueueTimeout window before the conn was force-closed.
-//     A non-zero counter is the smoking gun for the pre-#2538 stuck
-//     publisher pattern, now bounded but worth surfacing.
-//   - DeadConnsClosed counts Conn instances closed by sendMsg's
-//     timeout path. Today this is always equal to SendMsgTimeouts;
-//     kept distinct so future auto-close paths (idle, frame-error,
-//     etc.) can be counted without rebasing this struct.
-//   - ActiveConnections / ActiveFeeds are point-in-time gauges
-//     useful for sanity checking ("did my publisher lose all its
-//     subscribers?").
+// PublisherStats is a snapshot of publisher health for `cli visor doctor`. A non-zero
+// SendMsgTimeouts means the fanout is shedding stuck subscribers.
 type PublisherStats struct {
 	SendMsgTimeouts   uint64 `json:"sendmsg_timeouts"`
 	DeadConnsClosed   uint64 `json:"dead_conns_closed"`
@@ -341,9 +267,7 @@ type PublisherStats struct {
 	ActiveFeeds       int    `json:"active_feeds"`
 }
 
-// Stats returns a snapshot of the Node's publisher-side health
-// counters + active gauges. Cheap: pure atomic loads — no shard
-// mutex acquired.
+// Stats returns the publisher counters and gauges. It takes no shard mutex.
 func (n *Node) Stats() PublisherStats {
 	return PublisherStats{
 		SendMsgTimeouts:   n.sendMsgTimeoutCount.Load(),
@@ -353,9 +277,7 @@ func (n *Node) Stats() PublisherStats {
 	}
 }
 
-// don't create TCP in background
-// returning nil, if the TCP doesn't
-// exist
+// getTCP returns the TCP transport or nil, without creating one.
 func (n *Node) getTCP() (t *TCP) {
 	n.mx.Lock()
 	defer n.mx.Unlock()
@@ -504,43 +426,23 @@ func (n *Node) initConn(
 	switch {
 	// In case of existing connection return it.
 	case !created && !pending:
-		// A connection to/from this address already exists, so `c` is that
-		// EXISTING Conn and the freshly-accepted/-dialed `fc` we were handed is a
-		// duplicate that nobody will use. Close it — its readLoop/writeLoop
-		// goroutines and noise/yamux/bufio buffers are already live, and the
-		// caller only closes `fc` on ERROR (here err is nil), so without this the
-		// duplicate transport leaks. DMSG.acceptConn (unlike the TCP/UDP paths)
-		// does not pre-guard duplicates, so on the tpd's dmsg CXO node every peer
-		// reconnect while its previous Conn lingered orphaned a full connection
-		// stack — measured ~150k retained stacks / 4GB heap / GC-bound CPU.
+		// c already exists, so close the duplicate fc here. The caller closes it only on error,
+		// and DMSG.acceptConn does not pre-guard duplicates, so it would leak.
 		fc.Close() //nolint:errcheck,gosec
 		return c, nil
 
-	// In case of existing pending connnection:
-	// 1. Request for new incoming connection from the same address will fail.
-	// 2. Request for new outgoing connection to the same address will return existing
-	//    connection (or error) after it finishes handshake.
+	// While a conn is pending, a new incoming one from the address fails and an outgoing one
+	// waits for its handshake and returns it.
 	case !created && pending:
 		if incoming {
 			return nil, errors.New("already have incoming pending connection")
 		}
-		// Wait for the in-flight created goroutine to publish the init
-		// result on c.initq. If it fails, that goroutine has already
-		// called onConnInitErr (deletes from pendConns, sets initErr,
-		// closes initq). The waiter must only propagate the error —
-		// pre-fix a redundant onConnInitErr call here double-closed
-		// c.initq and panicked the visor with "close of closed channel"
-		// under sustained handshake failure (peer offline / dmsg
-		// transport CPU-starved). The idempotency guard added in
-		// onConnInitErr below makes this defense-in-depth, but the
-		// behavioral contract is: waiter propagates, handshaker
-		// publishes.
+		// Only wait and propagate the error. The handshaking goroutine publishes the failure,
+		// and calling onConnInitErr here as well once double-closed initq.
 		if err = c.waitForInit(ctx); err != nil {
 			return nil, err
 		}
-		// Same as the active-duplicate case above: `c` is the pre-existing in-flight
-		// Conn; the `fc` we were handed is an unused duplicate the caller won't close
-		// (err is nil). Close it so the duplicate transport stack doesn't leak.
+		// c is the in-flight conn, so close the unused duplicate fc or its transport leaks.
 		fc.Close() //nolint:errcheck,gosec
 		return c, nil
 
@@ -566,14 +468,8 @@ func (n *Node) initConn(
 	}
 }
 
-// onNewConn atomically checks for existing connection
-// to/from address and creates new one if necessary.
-//
-// Replaces the prior Node.mx-guarded version with a single per-shard
-// lock acquisition. Cap checks run inside reservePending via the
-// capCheck closure so they observe the post-decrement counter from
-// any concurrent removeConn — not the pre-insert snapshot a
-// separate locked read would have given.
+// onNewConn atomically returns the existing conn for an address or creates one. Caps are
+// checked under the shard lock, so they see concurrent removals.
 func (n *Node) onNewConn(
 	fc *transport.Connection, incoming bool) (c *Conn, created, pending bool, err error) {
 
@@ -602,15 +498,8 @@ func (n *Node) onNewConn(
 	return c, true, false, nil
 }
 
-// onConnInitErr atomically removes pending connection and signals
-// about initConn failure. Idempotent: c.initClosed gates the close
-// of initq so a double-call (which pre-fix the pending branch of
-// initConn triggered, double-closing initq and panicking the visor
-// under handshake-failure load) becomes a no-op after the first.
-//
-// Post-shard the guard is an atomic CAS rather than a Node.mx-held
-// bool — moves the init signal off the global mutex so the success/
-// failure publish doesn't queue behind unrelated address lookups.
+// onConnInitErr removes the pending conn and signals failure. The atomic initClosed
+// makes a second call a no-op, so initq closes once.
 func (n *Node) onConnInitErr(c *Conn, initErr error) {
 	if !c.initClosed.CompareAndSwap(false, true) {
 		return
@@ -620,12 +509,8 @@ func (n *Node) onConnInitErr(c *Conn, initErr error) {
 	close(c.initq)
 }
 
-// onConnInit atomically moves pending connection to cache
-// and signals about initConn success.
-//
-// Mirrors onConnInitErr's c.initClosed gate: success and failure
-// must publish exactly one close of initq, regardless of which
-// goroutine wins the race for the final write.
+// onConnInit moves the pending conn to the cache and signals success. Like
+// onConnInitErr it checks c.initClosed, so initq closes once.
 func (n *Node) onConnInit(c *Conn) {
 	if !c.initClosed.CompareAndSwap(false, true) {
 		return
@@ -636,18 +521,8 @@ func (n *Node) onConnInit(c *Conn) {
 	close(c.initq)
 }
 
-// removeConn removes connection from cache.
-//
-// Identity-checks the slot before deleting: when evictStalePeer
-// closes a stale Conn AND its run() drains past evictStalePeer's
-// timeout AND the handshake completes AND onConnInit overwrites
-// pkConns[id] with a NEW Conn — all before the old run() finally
-// calls removeConn(old) — the old removeConn must NOT wipe the
-// slot now pointing at the live new Conn. Same shape for the
-// address map. Without the identity check, the late removeConn of
-// the evicted Conn silently strands the live one (hasPeer returns
-// false, feed routing skips the peer) until something else
-// re-registers.
+// removeConn removes c only from slots that still point at it, so a late remove of an
+// evicted conn cannot strand its live replacement.
 func (n *Node) removeConn(c *Conn) {
 	n.conns.removeActive(c.Address(), c)
 	n.pkConns.remove(c.peerID, c)
@@ -656,22 +531,8 @@ func (n *Node) removeConn(c *Conn) {
 	n.fs.delConn(c)
 }
 
-// Share given feed. By default the Node dousn't share
-// a feed. Even if underlying Container have any. To
-// start sharing a feed, call this method. Thus, you can
-// keep some feeds locally. To share all feeds of the
-// Container use following code
-//
-//	for _, pk := range n.Container().Feeds() {
-//	    n.Share(pk)
-//	 }
-//
-// The Share method adds given feed to underlying
-// Container calling (*skyobjec.Container).AddFeed()
-// method. The method never return an error if given
-// feed is already shared. The share never associate
-// the feed with a connection. You should to call
-// (*Conn).Subscribe to do that.
+// Share starts sharing a feed, adding it to the Container. It does not subscribe any
+// connection, so call (*Conn).Subscribe for that.
 func (n *Node) Share(feed cipher.PubKey) (err error) {
 
 	if feed == (cipher.PubKey{}) {
@@ -688,13 +549,8 @@ func (n *Node) Share(feed cipher.PubKey) (err error) {
 	return
 }
 
-// DontShare given feed. The method does't remove the
-// feed from underlying Container. The method calls
-// Unsubscribe() for all connections that share the feed.
-// The method does nothing if the Node doesn't share the
-// feed The Node never sync with Container automatically,
-// and before removing a feed from Container, call this
-// method to prevent sharing feed that does not exist
+// DontShare unsubscribes all conns from a feed but keeps it in the Container. Call it
+// before removing a feed from the Container.
 func (n *Node) DontShare(feed cipher.PubKey) (err error) {
 
 	n.fs.delFeed(feed)
@@ -760,10 +616,8 @@ func (n *Node) CallbacksChange(change func(cfg *Config)) {
 	change(n.config)
 }
 
-// SwapOnRootFilled atomically replaces the OnRootFilled callback and
-// returns the previous value. Used by pkg/cxo/treestore's Subscriber
-// to chain its handler in front of any pre-existing one without
-// racing the head goroutine's read at onRootFilled.
+// SwapOnRootFilled atomically replaces OnRootFilled and returns the old one, so callers
+// can chain handlers without racing onRootFilled.
 func (n *Node) SwapOnRootFilled(next func(*Node, *registry.Root)) (prev func(*Node, *registry.Root)) {
 	n.callbackMu.Lock()
 	defer n.callbackMu.Unlock()
@@ -827,13 +681,8 @@ func (n *Node) Stat() (s *Stat) {
 	return
 }
 
-// Close the Node. The Close returns error
-// of (skyobject.Container).Close once.
-//
-// Note: connection close cascades drain shard mutexes rather than
-// holding Node.mx — closing a Conn signals goroutines that may
-// re-enter Node methods (removeConn, etc.) and pre-fix that
-// re-entry deadlocked against the Node.mx held here.
+// Close closes the Node. Closing conns re-enters Node methods, so it must not hold
+// Node.mx meanwhile.
 func (n *Node) Close() (err error) {
 	n.closeo.Do(func() {
 		n.closed.Store(true)
@@ -845,9 +694,7 @@ func (n *Node) Close() (err error) {
 		}
 		n.mx.Unlock()
 
-		// Close all connections. Drains shard mutexes only; the
-		// per-conn Close → removeConn re-entry is now decoupled
-		// from n.mx.
+		// Close all conns, draining only shard mutexes so that removeConn can re-enter.
 		n.conns.closePending()
 		n.pkConns.closeAll()
 
@@ -869,15 +716,8 @@ func (n *Node) Close() (err error) {
 			rpc.Close() //nolint:errcheck,gosec
 		}
 
-		// Terminate the feeds actor and the per-feed / per-head goroutine
-		// tree it owns. close(closeq) unblocks handle()'s select (every
-		// feed/info channel op is guarded by `case <-closeq`), and its
-		// deferred terminate() closes each nodeFeed -> nodeHead. Without
-		// this, nodeFeeds.handle and all its nodeHead.handle goroutines
-		// LEAK on every Node teardown — a subscriber that reconnects
-		// periodically piled up thousands of parked goroutines, bloating
-		// the heap so GC consumed most of the CPU. Closed before the DB so
-		// any per-head flush completes against an open container.
+		// Stop the feeds actor and its feed and head goroutines, which otherwise leak. Do it
+		// before closing the DB so per-head flushes see an open container.
 		if n.fs != nil {
 			n.fs.close()
 		}
@@ -895,20 +735,8 @@ func (n *Node) Close() (err error) {
 	return err
 }
 
-// connReaper is the shared idle-connection watchdog for the whole
-// Node. It replaces the former per-Conn idleWatchdog goroutine+ticker:
-// a single ticker walks every active Conn and closes any whose last
-// inbound activity is older than idleWatchdogThreshold. Closing a Conn
-// surfaces to PR #2643's connIsAlive gate on the next ConnectPK, which
-// evicts the zombie and re-dials fresh — the half-dead-transport case
-// the per-conn watchdog was built for (see the idleWatchdog* consts).
-//
-// Worst-case detection latency is unchanged (threshold + interval =
-// 120s) since the shared ticker uses the same interval. Runs until
-// reaperStop is closed (Node.Close). c.Close() is idempotent and
-// lastActivityNs is atomic, so acting on a conn that is concurrently
-// shutting down is a harmless no-op, and a conn removed from the active
-// map between snapshot and callback simply isn't visited.
+// connReaper is the Node's one idle watchdog, closing conns silent past
+// idleWatchdogThreshold so the next ConnectPK re-dials. It runs until reaperStop.
 func (n *Node) connReaper() {
 	defer n.await.Done()
 	t := time.NewTicker(idleWatchdogInterval)
@@ -923,22 +751,13 @@ func (n *Node) connReaper() {
 	}
 }
 
-// reapIdle is one connReaper tick. A conn silent for idleProbeAfter gets a
-// probe, whose answer is inbound traffic on both ends; one silent for
-// idleWatchdogThreshold, probes included, is closed.
-//
-// Without the probe a healthy conn with nothing to say was closed too: a
-// visor's registration feed publishes only when its entry changes, so its
-// conn to dmsg-discovery went quiet, was reaped within two minutes, and was
-// redialed by the visor's 30 s announce, costing a handshake and a
-// resubscribe each cycle for every visor in the fleet.
+// reapIdle probes conns silent for idleProbeAfter and closes those silent past
+// idleWatchdogThreshold. The probe keeps healthy quiet conns alive.
 func (n *Node) reapIdle(now time.Time) {
 	n.conns.rangeActive(func(c *Conn) {
 		last := c.lastActivityNs.Load()
 		if last == 0 {
-			// receiveMsg hasn't seeded lastActivityNs yet — skip
-			// this tick; a real value lands before the next one
-			// (or the conn closes if receive errored).
+			// lastActivityNs is not seeded yet, so check again next tick.
 			return
 		}
 		idle := now.Sub(time.Unix(0, last))

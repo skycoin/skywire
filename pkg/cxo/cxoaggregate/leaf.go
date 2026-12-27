@@ -1,10 +1,7 @@
 // Package cxoaggregate pkg/cxo/cxoaggregate/leaf.go c3-net-discovery
 //
-// Tree-walk helpers shared by the fan-in aggregators. Both are tolerant
-// of a PARTIAL fill: an object the fill never fetched simply reads as
-// absent rather than erroring the whole walk, which is what lets the
-// discovery-leaf recovery paths salvage a small top-level leaf from a
-// Root whose bulky subtree never landed.
+// Tree-walk helpers for the aggregators. They tolerate a partial fill, where an unfetched
+// object reads as absent, so small leaves can still be recovered.
 package cxoaggregate
 
 import (
@@ -16,9 +13,7 @@ import (
 	skycipher "github.com/skycoin/skycoin/src/cipher"
 )
 
-// LeafByName returns the leaf value stored directly under n at the given
-// top-level name. Flat feeds (one leaf per name, no sub-nodes) need only
-// this single level of lookup — no recursive walk.
+// LeafByName returns the leaf stored directly under n at the given name, without recursion.
 func LeafByName(pack registry.Pack, n *treestore.TreeNode, name string) ([]byte, bool) {
 	count, err := n.Children.Len(pack)
 	if err != nil {
@@ -39,25 +34,8 @@ func LeafByName(pack registry.Pack, n *treestore.TreeNode, name string) ([]byte,
 	return nil, false
 }
 
-// ChildByIndex returns the inline leaf bytes or the sub-node of n's child at
-// the given POSITION, verifying that the child found there is really named
-// want. Exactly one of leaf/sub is non-nil on ok=true.
-//
-// This is the cheap addressing mode, and the reason it exists: a level's
-// children are individual objects fetched one per Get, so ChildByName costs up
-// to one network round-trip per child, while this costs one. It is only usable
-// when the reader can compute the position — treestore writes each level's
-// children in sorted Name order (publisher.go sortedNames), so a publisher
-// that keeps a level DENSE over a known name space (every child always
-// published, empty ones included) makes the index a pure function of the key
-// being looked up. See pkg/deployment/ar/arfeed, and note the fan-out it
-// chooses: registry.Refs has degree 16, so a level wider than 16 makes an
-// indexed fetch walk the branch nodes preceding the target and costs more for
-// a key late in the level than for one early in it.
-//
-// The name check is what makes it safe: if the level is not the dense shape
-// the caller assumed — an older publisher, a partial fill — the position holds
-// some other child and this reports a miss instead of the wrong record.
+// ChildByIndex fetches only the child at index, so it needs a dense level in sorted name
+// order. It reports a miss if that child is not named want.
 func ChildByIndex(pack registry.Pack, n *treestore.TreeNode, index int, want string) (leaf []byte, sub *treestore.TreeNode, ok bool) {
 	if index < 0 {
 		return nil, nil, false
@@ -86,13 +64,8 @@ func ChildByIndex(pack registry.Pack, n *treestore.TreeNode, index int, want str
 	return nil, nil, false
 }
 
-// ChildByNameSorted returns the inline leaf bytes or sub-node of n's child
-// with the given name, found by BINARY SEARCH rather than a scan. Valid
-// because treestore encodes each level's children in sorted Name order; costs
-// O(log N) fetches where ChildByName costs O(N).
-//
-// Use it as the fallback when ChildByIndex misses: it does not require the
-// level to be dense, only sorted.
+// ChildByNameSorted binary searches n's children in O(log N) fetches. It needs the level
+// sorted by name, not dense.
 func ChildByNameSorted(pack registry.Pack, n *treestore.TreeNode, name string) (leaf []byte, sub *treestore.TreeNode, ok bool) {
 	count, err := n.Children.Len(pack)
 	if err != nil {
@@ -127,10 +100,8 @@ func ChildByNameSorted(pack registry.Pack, n *treestore.TreeNode, name string) (
 	return nil, nil, false
 }
 
-// ChildByName returns the inline leaf bytes or the sub-node of n's child
-// with the given name. An unreadable child (its object absent from the
-// store, i.e. never fetched by a partial fill) yields ok=false rather
-// than erroring the walk. Exactly one of leaf/sub is non-nil on ok=true.
+// ChildByName returns n's child leaf or sub-node by name. An unfetched child gives
+// ok=false instead of an error. Exactly one of leaf or sub is set on ok.
 func ChildByName(pack registry.Pack, n *treestore.TreeNode, name string) (leaf []byte, sub *treestore.TreeNode, ok bool) {
 	count, err := n.Children.Len(pack)
 	if err != nil {

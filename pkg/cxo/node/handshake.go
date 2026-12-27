@@ -73,12 +73,8 @@ func (c *Conn) performHandshake() error {
 
 	switch x := m.(type) {
 	case *msg.Ack:
-		// A stale Conn for this peer (whose run() loop wedged or whose
-		// receiveMsg is blocked on a half-dead transport) silently
-		// rejects every rejoin attempt with ErrAlreadyHaveConnection.
-		// On a fresh SYN from the same peer, evict the prior record:
-		// the new conn is the source of truth and the old will tear
-		// itself down via Close → receiveMsg unblock → removeConn.
+		// A wedged stale conn would reject every rejoin with ErrAlreadyHaveConnection, so evict
+		// it on a new SYN from the same peer.
 		if existing, ok := c.n.hasPeer(x.NodeID); ok {
 			if existing.peerProvedID(x.NodeID) && !c.peerProvedID(x.NodeID) {
 				return errPeerIDTaken
@@ -142,12 +138,8 @@ func (c *Conn) acceptHandshake() (err error) {
 		return err
 	}
 
-	// A stale Conn for this peer (whose run() loop wedged or whose
-	// receiveMsg is blocked on a half-dead transport) silently
-	// rejects every rejoin attempt with ErrAlreadyHaveConnection.
-	// On a fresh SYN from the same peer, evict the prior record:
-	// the new conn is the source of truth and the old will tear
-	// itself down via Close → receiveMsg unblock → removeConn.
+	// A wedged stale conn would reject every rejoin with ErrAlreadyHaveConnection, so evict
+	// it on a new SYN from the same peer.
 	if existing, ok := c.n.hasPeer(syn.NodeID); ok {
 		if existing.peerProvedID(syn.NodeID) && !c.peerProvedID(syn.NodeID) {
 			return errPeerIDTaken

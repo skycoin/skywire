@@ -9,11 +9,8 @@ import (
 	"github.com/skycoin/skycoin/src/cipher/encoder"
 )
 
-// walkSchemaHash walks usng given Schema and
-// hash of the object (the Schema is Schema of the
-// object the hash points to); the WalkFunc is
-// already called with given hash and now it
-// goes deepper. The hash is not blank
+// walkSchemaHash walks deeper into the object at a non-blank hash using its schema, after
+// walkFunc was already called with that hash.
 func walkSchemaHash(
 	pack Pack, //          : pack to get
 	sch Schema, //         : schema of the object
@@ -23,11 +20,7 @@ func walkSchemaHash(
 	err error, //          : an error
 ) {
 
-	// So, we can use sch.Hashreferences() method
-	// to avoid unnecessary walking deepper. If
-	// the sch has not references then we can't
-	// go deepper and we can skip all bleow the
-	// check
+	// A schema without references cannot be walked deeper, so skip the rest.
 
 	if sch.ContainsReferences() == false { //nolint:staticcheck
 		return // nothing to walk through
@@ -138,12 +131,8 @@ func walkArray(
 
 	var el Schema // Schema of the element
 	if el = sch.Elem(); el == nil {
-		// just avoid panic if the Scehma is invlaid;
-		// any invalid Schema shuld not break CXO, since
-		// we are not trusting remote nodes, even if they
-		// sign their objects; any attacker can provide
-		// invalid signed Registry to brak every nodes;
-		// but we just return the error
+		// An invalid Schema must return an error, not panic, because remote nodes are untrusted and
+		// can sign an invalid Registry.
 		return fmt.Errorf("Schema of element of array %q is nil", sch)
 	}
 
@@ -205,9 +194,7 @@ func walkArraySlice(
 			return err
 		}
 
-		// if we are here, then the el contains references
-		// and we don't need to call el.ContainsReferences(),
-		// we just walk the element
+		// el contains references, so walk the element without checking again.
 
 		err = walkSchemaData(pack, el, val[shift:shift+m], walkFunc)
 

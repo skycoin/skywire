@@ -16,12 +16,8 @@ import (
 
 var cfg = node.NewConfig()
 
-// skHex is the optional node identity secret key (hex). Empty = the node
-// generates a random ephemeral identity each start (the historical default),
-// which means its public key — and therefore the `<pk>@host:port` address other
-// nodes/utilities use to reach it — changes on every restart. Provide --sk to
-// pin a stable identity, matching the pk-as-identity convention the treestore-
-// backed CXO utilities (e.g. skychat) already use.
+// skHex is the optional node secret key in hex. When empty the identity, and so the
+// <pk>@host:port address, changes on every restart.
 var skHex string
 
 var daemonCmd = &cobra.Command{
@@ -98,9 +94,7 @@ func runDaemon(_ *cobra.Command, _ []string) {
 	}
 	defer n.Close() //nolint:errcheck,gosec
 
-	// Surface the node's identity + how to reach it, so operators can use the
-	// pk-as-identity (<pk>@host:port) convention. Without --sk the PK below is
-	// random and changes on the next restart.
+	// Show the identity so operators can use <pk>@host:port. Without --sk it changes on restart.
 	pk := n.ID()
 	log.Printf("CXO node identity (pk): %s", pk.Hex())
 	if skHex == "" {

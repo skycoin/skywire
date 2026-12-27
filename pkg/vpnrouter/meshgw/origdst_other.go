@@ -8,8 +8,7 @@ import (
 	"net"
 )
 
-// originalDst is Linux-only (SO_ORIGINAL_DST); the transparent proxy — and the
-// whole vpn-router — only runs on Linux. This stub keeps the package building
+// originalDst needs Linux's SO_ORIGINAL_DST. This stub keeps the package building
 // elsewhere.
 func originalDst(_ *net.TCPConn) (net.IP, uint16, error) {
 	return nil, 0, errors.New("meshgw: transparent proxy is only supported on Linux")

@@ -1,9 +1,7 @@
 // Package history pkg/skychat/history/store_mem.go c3-app-chat
 //
-// MemStore keeps history in memory only, for a skychat run without
-// --persist: the chat page reads its threads from the store, and the old
-// page kept them in the browser instead. Nothing is written to disk and the
-// history ends with the process.
+// MemStore keeps history in memory for skychat run without --persist. Nothing is written to
+// disk.
 package history
 
 import (
@@ -12,9 +10,8 @@ import (
 	"time"
 )
 
-// MemStore is a Store held in memory. It keeps the size, whitelist and
-// per-conversation caps of Limits. A rate limit guards a disk, so it does
-// not apply here.
+// MemStore is an in-memory Store with the size, whitelist and per-conversation caps of
+// Limits. The rate limit guards a disk, so it is not applied.
 type MemStore struct {
 	limits Limits
 	mu     sync.Mutex

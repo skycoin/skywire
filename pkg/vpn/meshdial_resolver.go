@@ -22,10 +22,8 @@ import (
 // It changes only when a resolving proxy starts or stops.
 const localServicesTTL = 30 * time.Second
 
-// resolverPorts finds the visor's resolving proxies for the mesh dialer. A
-// mesh connection that goes through one shares its routes, so only the first
-// connection to a visor waits for a route. A direct app dial sets up a route
-// for every connection, several seconds each, and gets no interstitial page.
+// resolverPorts finds the visor's resolving proxies. Using one shares its routes, while a
+// direct dial sets up a route per connection, seconds each.
 type resolverPorts struct {
 	appCl *app.Client
 	mu    sync.Mutex

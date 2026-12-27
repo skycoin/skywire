@@ -12,41 +12,8 @@ import (
 	"github.com/skycoin/skywire/pkg/cxo/skyobject"
 )
 
-// TestPublisherSelfHealsFillingTrapObject reproduces the PRODUCTION
-// [stats]/TPD publisher freeze that #4036 did NOT fix, and proves the
-// root-cause repair in Cache.setFilling.
-//
-// #4036 added a self-heal to publishRoot: on a "not found" during
-// encode+save it drops the encode cache on the snapshot and re-encodes
-// from memory (re-Set'ing every object) to re-materialize an evicted
-// object, then retries once. Its regression test (TestPublisherSelfHeals
-// EvictedCachedObject) runs on a CACHE-DISABLED node, where Cache.Set
-// writes straight to the CXDS — so the re-Set always restores the object
-// and the retry succeeds.
-//
-// Production runs with the write-behind cache ENABLED. There a
-// content-addressed object can be tracked as a "filling" cache item
-// (val==nil, retained in c.is because a filler inc keeps it) while its
-// backing CXDS object is deleted (refcount GC / prune racing eviction).
-// This happens naturally on a densely-shared transport graph: a
-// transport A<->B is published in BOTH A's and B's tp-list, so the two
-// visors' trees share the SAME content hash; when a visor also fills a
-// peer's Root it registers that shared hash as a filler item, and its
-// own published object becomes a filling placeholder. Before this fix,
-// Cache.Set on such an item routed to setFilling->incFilling->db.Get —
-// which only READS and returns "not found", never writing the value. So
-// the self-heal re-encode could not restore the object: the retry failed
-// identically and the served Root froze forever (heartbeat "republish
-// failed: not found" every tick; TPD stuck reflecting a stale fraction).
-//
-// The tree mirrors the #4036 test: a "static" (cached) sibling and a
-// "growing" (churning) sibling. We put the static branch's sub-TreeNode
-// into the filling+missing-backing state, and additionally evict its
-// parent TreeEntry element so the changed-root reference walk descends
-// into it and reaches the trapped object. WITHOUT the fix publishRoot
-// returns "not found" and growing/n1 is dropped (frozen Root); WITH the
-// fix the re-encode's Set persists the value, the retry succeeds, and the
-// served Root advances to the full current tree.
+// TestPublisherSelfHealsFillingTrapObject checks Cache.setFilling writes the value of a
+// filling placeholder with no CXDS object, or the self-heal retry fails and the Root freezes.
 func TestPublisherSelfHealsFillingTrapObject(t *testing.T) {
 	pk, sk := cipher.GenerateKeyPair()
 	n := nopNode(t) // cache ENABLED (default CacheMaxAmount), unlike the #4036 test
@@ -85,10 +52,8 @@ func TestPublisherSelfHealsFillingTrapObject(t *testing.T) {
 	}
 	staticHash := staticNode.pubHash
 
-	// Put the static sub-TreeNode into the filling+missing-backing state:
-	// give it a filler inc (so eviction keeps it as a filling placeholder),
-	// drive its cached rc to zero (evicts the value but retains the c.is
-	// entry because fc>0), then delete its backing object from the CXDS.
+	// Make the static sub-TreeNode filling with no backing, with a filler inc, cached rc zero,
+	// and its object deleted from CXDS.
 	fillCh := make(chan skyobject.Object, 1)
 	if err := c.Want(staticHash, fillCh, 1); err != nil {
 		t.Fatalf("Want(staticHash): %v", err)
@@ -108,10 +73,8 @@ func TestPublisherSelfHealsFillingTrapObject(t *testing.T) {
 		t.Fatalf("staticHash should be gone from CXDS; Get err=%v", err)
 	}
 
-	// Fully evict the parent "static" TreeEntry element (from cache AND
-	// CXDS) so the next re-encode re-creates it fresh (created=true) and
-	// Save's reference walk DESCENDS into it, reaching the trapped
-	// staticHash — otherwise the unchanged-subtree dedup would skip it.
+	// Evict the parent "static" TreeEntry too, or the unchanged subtree is skipped and the walk
+	// never reaches the trapped object.
 	entryHash := staticTreeEntryHash(t, c, skyPK, sk)
 	if _, err := c.Inc(entryHash, -1<<20); err != nil {
 		t.Fatalf("Inc(entryHash) down: %v", err)
@@ -122,9 +85,7 @@ func TestPublisherSelfHealsFillingTrapObject(t *testing.T) {
 		}
 	}
 
-	// Advance the churning sibling and republish. The reference walk hits
-	// the trapped staticHash; the self-heal re-encodes and must now be able
-	// to Set the value back. WITHOUT the fix this returns "not found".
+	// Republish. The walk hits the trapped hash, and the self-heal must be able to Set it back.
 	if err := p.Put("growing/n1", []byte("d1")); err != nil {
 		t.Fatalf("Put(growing/n1): %v", err)
 	}

@@ -222,10 +222,7 @@ func TestRefs_Init(t *testing.T) {
 
 	})
 
-	// fill
-	//   (1) only leafs
-	//   (2) leafs and branches
-	//   (3) branches with branches with leafs
+	// Fill with only leafs, leafs and branches, and branches of branches.
 
 	for _, length := range []int{
 		int(pack.Degree()),                   // only leafs
@@ -383,10 +380,7 @@ func TestRefs_Len(t *testing.T) {
 
 	})
 
-	// fill
-	//   (1) only leafs
-	//   (2) leafs and branches
-	//   (3) branches with branches with leafs
+	// Fill with only leafs, leafs and branches, and branches of branches.
 
 	for _, length := range []int{
 		int(pack.Degree()),                   // only leafs
@@ -550,10 +544,7 @@ func TestRefs_Depth(t *testing.T) {
 
 	})
 
-	// fill
-	//   (1) only leafs
-	//   (2) leafs and branches
-	//   (3) branches with branches with leafs
+	// Fill with only leafs, leafs and branches, and branches of branches.
 
 	for _, length := range []int{
 		int(pack.Degree()),                   // only leafs
@@ -751,10 +742,7 @@ func TestRefs_Degree(t *testing.T) {
 
 			})
 
-		// fill
-		//   (1) only leafs
-		//   (2) leafs and branches
-		//   (3) branches with branches with leafs
+		// Fill with only leafs, leafs and branches, and branches of branches.
 
 		for _, length := range []int{
 			int(degree),            // only leafs
@@ -994,10 +982,7 @@ func TestRefs_HasHash(t *testing.T) {
 
 		})
 
-		// fill
-		//   (1) only leafs
-		//   (2) leafs and branches
-		//   (3) branches with branches with leafs
+		// Fill with only leafs, leafs and branches, and branches of branches.
 
 		for _, length := range []int{
 			int(degree),            // only leafs
@@ -1171,10 +1156,7 @@ func TestRefs_ValueByHash(t *testing.T) {
 
 		})
 
-		// fill
-		//   (1) only leafs
-		//   (2) leafs and branches
-		//   (3) branches with branches with leafs
+		// Fill with only leafs, leafs and branches, and branches of branches.
 
 		for _, length := range []int{
 			int(degree),            // only leafs
@@ -1339,10 +1321,7 @@ func TestRefs_IndexOfHash(t *testing.T) {
 
 		})
 
-		// fill
-		//   (1) only leafs
-		//   (2) leafs and branches
-		//   (3) branches with branches with leafs
+		// Fill with only leafs, leafs and branches, and branches of branches.
 
 		for _, length := range []int{
 			int(degree),            // only leafs
@@ -1547,10 +1526,7 @@ func TestRefs_IndicesByHash(t *testing.T) {
 
 		})
 
-		// fill
-		//   (1) only leafs
-		//   (2) leafs and branches
-		//   (3) branches with branches with leafs
+		// Fill with only leafs, leafs and branches, and branches of branches.
 
 		// so, since we adds this users twice, then we have to
 		// redue the length to test only leafs and so on
@@ -1743,10 +1719,7 @@ func TestRefs_HashByIndex(t *testing.T) {
 
 		})
 
-		// fill
-		//   (1) only leafs
-		//   (2) leafs and branches
-		//   (3) branches with branches with leafs
+		// Fill with only leafs, leafs and branches, and branches of branches.
 
 		for _, length := range []int{
 			int(degree),            // only leafs
@@ -2357,11 +2330,7 @@ func TestRefs_DeleteByHash(t *testing.T) {
 
 }
 
-// see 'refs_iterate_test.go' for
-//  - Ascend
-//  - AscendFrom
-//  - Descend
-//  - DescendFrom
+// Ascend, AscendFrom, Descend and DescendFrom are tested in refs_iterate_test.go.
 
 func testRefsSlice(
 	t *testing.T, //          : the testing
@@ -2496,10 +2465,7 @@ func TestRefs_Slice(t *testing.T) {
 
 }
 
-// see 'refs_append_test.go' for
-//  - Append
-//  - AppendValues
-//  - AppendHashes
+// Append, AppendValues and AppendHashes are tested in refs_append_test.go.
 
 func TestRefs_Clear(t *testing.T) {
 	// Clear()

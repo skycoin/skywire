@@ -44,12 +44,8 @@ const (
 	serverPort = routing.Port(3) // skysocks server port
 )
 
-// The vars below back the COBRA flags of the standalone `skysocks-client`
-// binary only. The app normally runs IN-PROCESS inside the visor (launcher →
-// appserver startInProcess), where every instance shares this package — so
-// reading them at dial time made a long-running proxy adopt the flags of
-// whichever instance was started last. RunSkysocksClient copies them into a
-// per-invocation clientConfig and the runtime path reads only that.
+// Flag vars for the standalone binary only. In the visor all instances share this package, so
+// runtime code must read only the per-invocation clientConfig.
 var (
 	addr           string
 	serverPK       string
@@ -73,13 +69,8 @@ var (
 	rangeHTTPSCA   string
 )
 
-// clientConfig is ONE invocation's settings. Every value the run path needs
-// lives here rather than in a package var: the visor launches skysocks-client
-// in-process (appserver/proc.go startInProcess), so N proxy clients under one
-// visor share this package's globals. With ~8 instances the last one started
-// silently rewrote --srv, --addr, --direct, --routed, --tunnels and the
-// retrier for the ones already running — each re-dial (and every reconnect
-// cycle) picked up the newcomer's flags.
+// clientConfig holds one invocation's settings. Never use package vars, because the visor runs
+// many clients in one process and the last start would overwrite them.
 type clientConfig struct {
 	retrier        *netutil.Retrier
 	addr           string
@@ -104,9 +95,7 @@ type clientConfig struct {
 	rangeHTTPSCA   string
 }
 
-// configFromFlagVars snapshots the cobra flag vars — the standalone-binary
-// path, where cobra has already parsed os.Args into them. Copied ONCE, at
-// start; nothing reads the vars afterwards.
+// configFromFlagVars copies the cobra flag vars once at start, for the standalone binary.
 func configFromFlagVars() *clientConfig {
 	return &clientConfig{
 		addr:           addr,
@@ -150,9 +139,7 @@ func (c *clientConfig) parseArgs(args []string) error {
 	fs.BoolVar(&c.dmsgFallback, "dmsg-fallback", false, "fall back to a direct dmsg stream if the skynet dial fails")
 	fs.Int64Var(&c.tunnels, "tunnels", skyenv.SkysocksClientTunnels, "number of independent tunnels to stripe connections across")
 	fs.Int64Var(&c.standbyPool, "standby-pool", skyenv.SkysocksClientStandbyPool, "cap on tunnels held to the exit including the active ones; extras are kept in standby (0 = active tunnels only; -1 = auto: one per disjoint route to the exit, up to pool.size_cap)")
-	// Range-split flags were absent from this launcher subset, so passing any of
-	// them via the visor's app args errored. Bind them here too so the feature is
-	// configurable when the visor launches the app.
+	// Bind range-split flags here too, so they work when the visor launches the app.
 	fs.BoolVar(&c.rangeSplit, "range-split", true, "split range-capable HTTP (:80) GETs across tunnels")
 	fs.Int64Var(&c.rangeConc, "range-concurrency", 8, "concurrent range streams per split download")
 	fs.Int64Var(&c.rangeChunkKiB, "range-chunk-kib", 4096, "bytes per range request, in KiB")
@@ -172,48 +159,27 @@ func init() {
 	RootCmd.Flags().Int64Var(&tries, "tries", 3, "number of tries")
 	RootCmd.Flags().Int64Var(&retryDelay, "retry-time", 5, "delay between each try")
 	RootCmd.Flags().Uint16Var(&appPort, "port", 0, "routing port for communication between app and visor")
-	// In-proc reconnect loop. When set, the proc does not exit
-	// on dial / stream failure — it sleeps --reconnect-delay
-	// seconds and re-dials. Closes the ~3-5s gap that the
-	// restart_policy:always cycle leaves during remote-visor
-	// restarts (e.g., upstream auto-update). The visor-side
-	// restart_policy is still useful as a backstop for unrecov-
-	// erable proc-level failures.
+	// With --reconnect the process re-dials after a failure instead of exiting, which closes the
+	// gap the restart policy leaves. That policy remains a backstop.
 	RootCmd.Flags().BoolVar(&reconnect, "reconnect", false, "in-process reconnect on stream failure (vs exiting)")
 	RootCmd.Flags().Int64Var(&reconnectDelay, "reconnect-delay", 2, "seconds between in-process reconnect attempts")
 	RootCmd.Flags().BoolVar(&direct, "direct", false, "force a direct-transport-only route to the server (create the transport on demand, dial 1-hop, bypass the route-finder + setup node); self-heals when the server restarts")
 	RootCmd.Flags().BoolVar(&routed, "routed", false, "always dial through a route group, even when a direct transport to the server exists (skips the direct shortcut, so the session has mux legs to pin or reconcile)")
 	RootCmd.Flags().BoolVar(&dmsgFallback, "dmsg-fallback", false, "if the skynet (route) dial to the server fails, fall back to a direct dmsg stream (opt-in: dmsg relays via a dmsg server — higher latency + the server sees both endpoint PKs)")
-	// N independent tunnels (route group + noise + yamux each); browser conns are
-	// striped across them by the least-loaded policy so throughput sums. Default
-	// skyenv.SkysocksClientTunnels (2): each extra tunnel is dialed on the
-	// best-ranked route whose first hop no sibling tunnel holds, so the default
-	// session aggregates. See docs/mux_aggregation_rfc.md.
+	// Independent tunnels striped by least load so throughput sums, each preferring an unused
+	// first hop. See docs/mux_aggregation_rfc.md.
 	RootCmd.Flags().Int64Var(&tunnels, "tunnels", skyenv.SkysocksClientTunnels, "number of independent tunnels to stripe connections across; each extra tunnel is dialed on the best-ranked route (lowest measured first-hop latency) whose first hop no earlier tunnel holds, so their throughputs sum. 1 = a single tunnel over the AppDirect shortcut")
-	// Standby pool: once the active --tunnels are up, keep dialing further
-	// SIBLING tunnels — each required to leave over a first hop no tunnel
-	// already held occupies — and hold them open, measured and ready. They
-	// carry no streams while an active tunnel is live; what they buy is a
-	// route that can be switched in instantly instead of set up from scratch
-	// (8-9 s through the setup node). The pool SIZE is discovered, not chased:
-	// it fills until the router reports no disjoint first hop is left and then
-	// rests. This value is the ceiling on that, including the active tunnels,
-	// so the setup-node load of one app start is bounded.
+	// Standby tunnels on unused first hops, held idle for instant switching. This caps the total,
+	// active ones included, to bound setup-node load.
 	RootCmd.Flags().Int64Var(&standbyPool, "standby-pool", skyenv.SkysocksClientStandbyPool, "maximum tunnels held open to the exit INCLUDING the active --tunnels; the extras are held in standby (dialed, kept alive and measured, carrying no streams) so a failing tunnel is replaced instantly instead of re-dialed. The pool fills one tunnel at a time until the topology has no disjoint first hop left, then stops; this is the ceiling, not a target. 0 = hold only the active tunnels; -1 (default) = auto: one tunnel per disjoint route to the exit, up to pool.size_cap")
-	// Transparent HTTP range-splitting: a plain GET to a range-capable :80 origin is
-	// fetched as N concurrent byte ranges over separate tunnels and reassembled, so
-	// one unmodified download (curl or a browser on this proxy) aggregates across the
-	// mesh with no client cooperation. Default-on and auto-detecting (only engages on
-	// a 206-capable origin). Tune or disable via these flags, not a required gate.
+	// Split plain :80 GETs to range-capable origins across tunnels, with no client cooperation.
+	// On by default and engages only when the origin answers 206.
 	RootCmd.Flags().BoolVar(&rangeSplit, "range-split", true, "transparently split range-capable HTTP (:80) GETs into concurrent byte ranges across tunnels")
 	RootCmd.Flags().Int64Var(&rangeConc, "range-concurrency", 8, "concurrent range streams per split download")
 	RootCmd.Flags().Int64Var(&rangeChunkKiB, "range-chunk-kib", 4096, "bytes per range request, in KiB")
 	RootCmd.Flags().Int64Var(&rangePort, "range-port", 80, "destination port treated as plaintext HTTP for range-splitting (a bench origin on another port can be split; production stays on 80)")
-	// HTTPS (:443) range-splitting terminates the browser's TLS with a leaf minted
-	// by a local UNCONSTRAINED root so the same split works inside TLS. Off by
-	// default and a deliberate security opt-in: the root can forge any host, and the
-	// browser must import it (printed on startup) for the terminated TLS to be
-	// trusted. The origin is still verified normally.
+	// :443 range-split terminates TLS with a local unconstrained root that can forge any host. It
+	// is an opt-in, and the browser must import the root.
 	RootCmd.Flags().BoolVar(&rangeHTTPS, "range-split-https", false, "ALSO split HTTPS (:443) GETs by terminating TLS with a local MITM root (opt-in; import the printed CA into the browser)")
 	RootCmd.Flags().StringVar(&rangeHTTPSCA, "range-split-https-ca-dir", "", "directory holding the HTTPS range-split MITM root (ca.crt/ca.key); created on first use (default: <home>/.skywire/rangesplit-mitm)")
 }
@@ -238,10 +204,7 @@ var RootCmd = &cobra.Command{
 
 // RunSkysocksClient runs the skysocks client app logic.
 func RunSkysocksClient(ctx context.Context, args []string) error {
-	// Every setting this invocation runs on is captured HERE, once, into a
-	// value nothing else can reach. Launched by the visor (args non-empty) the
-	// flags come from the args alone; run as the standalone binary they come
-	// from the cobra vars cobra has already filled in.
+	// Capture all settings once, from args when the visor launches us, else from the cobra vars.
 	cfg := &clientConfig{}
 	if len(args) > 0 {
 		if err := cfg.parseArgs(args); err != nil {
@@ -291,22 +254,15 @@ func RunSkysocksClient(ctx context.Context, args []string) error {
 
 	defer setAppStatus(appCl, log, appserver.AppDetailedStatusStopped)
 
-	// httpProxy is bound once per proc lifetime — its connection
-	// per request to the local SOCKS5 listener means it survives
-	// reconnect cycles transparently (browser sees a brief
-	// connection-refused on the gap, retries succeed).
+	// httpProxy is bound once per process, so it survives reconnect cycles.
 	httpCtx, httpCancel := context.WithCancel(ctx)
 	defer httpCancel()
 	if cfg.httpAddr != "" {
 		go httpProxy(httpCtx, cfg.httpAddr, cfg.addr, log)
 	}
 
-	// HTTPS (:443) range-splitting is an explicit security opt-in. Create/load the
-	// MITM root ONCE here, at startup — independent of any dial — so the operator can
-	// import the printed CA before traffic ever flows, and so the SAME persistent
-	// root is injected into every reconnect's client below (it never changes
-	// underfoot). The root can forge a leaf for any host; that is why it is off by
-	// default and must be trusted explicitly.
+	// Load the :443 MITM root once before any dial, so the CA can be imported first and every
+	// reconnect uses the same one. It can forge any host, so it is opt-in.
 	var (
 		mitmCert   *x509.Certificate
 		mitmMinter skynetca.LeafMinter
@@ -330,11 +286,7 @@ func RunSkysocksClient(ctx context.Context, args []string) error {
 		}
 	}
 
-	// SIGINT goroutine cancels the outer ctx so the cycle loop
-	// breaks out cleanly. Installed once for the proc lifetime;
-	// each cycle's client.ListenAndServe returns when the
-	// underlying conn closes (we close it in the cycle's deferred
-	// cleanup when ctx fires).
+	// SIGINT cancels the outer ctx so the cycle loop exits. It is installed once per process.
 	cycleCtx, cycleCancel := context.WithCancel(ctx)
 	defer cycleCancel()
 	if runtime.GOOS != "windows" {
@@ -350,13 +302,10 @@ func RunSkysocksClient(ctx context.Context, args []string) error {
 		}()
 	}
 
-	// build dials one exit and configures a client on it. The widening to
-	// --tunnels and the standby pool waits for the returned call, so a warm
-	// spare exit holds one tunnel until it is serving.
+	// build dials one exit. Widening and the standby pool wait for the returned call, so a warm
+	// spare holds one tunnel until it serves.
 	build := func(ctx context.Context, exit cipher.PubKey) (*skysocks.Client, func(), error) {
-		// The visor's resolving proxies, re-read for each exit, so one started
-		// since the last connect is picked up without restarting this app. With
-		// them wired, the listener answers <pk>.skynet and <pk>.dmsg itself.
+		// Re-read resolvers per exit, so a new one is picked up without restarting the app.
 		resolvers := localResolvers(appCl, log)
 		conn, err := dialServer(ctx, cfg, appCl, exit, false, false, poolFilter{})
 		if err != nil {
@@ -504,78 +453,37 @@ func ipcShutdownWait(c *ipc.Client) {
 	}
 }
 
-// poolFilter is the live candidate filter a tunnel dial carries: the peers it
-// may not leave over or traverse, and the transport types its first hop must
-// have. Zero value = no filter, which is every dial made before the client has
-// pulled a setting.
+// poolFilter limits the peers and first-hop transport types of a tunnel dial. The zero value
+// is no filter.
 type poolFilter struct {
 	excludePKs     []string
 	requireTpTypes []string
 }
 
-// dialServer dials one tunnel to the exit. diversify, set for tunnels 2..N of
-// a --tunnels aggregation, asks the visor to steer this tunnel off the
-// first-hop transports/intermediates the earlier tunnels to this same exit
-// already occupy — so the tunnels leave over DIFFERENT first-hop transports
-// and their throughputs sum instead of splitting one link
-// (docs/mux_aggregation_rfc.md step 3). The visor does all the transport-ID
-// bookkeeping; the app just signals intent. It is a no-op for the first tunnel
-// (no sibling route group to diverge from → dial is identical to today).
-//
-// standby marks a STANDBY-POOL dial: one more sibling tunnel beyond the active
-// --tunnels set, dialed to be held open rather than to carry streams. Such a
-// dial requires a disjoint first hop instead of merely preferring one, and the
-// router's refusal (app.IsNoDisjointFirstHop) is the pool's stop signal, so it
-// is returned WITHOUT the retrier's usual re-attempts — retrying an exhausted
-// topology is the setup-node storm of #4325.
+// dialServer dials one tunnel. diversify asks for a different first hop. standby requires one,
+// and its refusal is returned unretried to avoid a setup-node storm (#4325).
 func dialServer(ctx context.Context, cfg *clientConfig, appCl *app.Client, pk cipher.PubKey, diversify, standby bool, filter poolFilter) (net.Conn, error) {
-	// The role travels WITH the dial (not with the first report): the router
-	// refuses to widen a group of this app while its role is unknown, so an
-	// active fill that arrived role-less would sit at one leg and a pool fill
-	// that arrived role-less would be widened before it was known to be spare.
+	// Send the role with the dial, as the router will not widen a group of unknown role.
 	role := skysocks.DialTunnelRole(int(cfg.tunnels), cfg.routed, standby)
-	// The status is the caller's: exitStandby stamps Starting when it dials
-	// with no exit up, and a spare exit is dialed while the proxy is Running.
-	// dial one network to the server. On skynet, --direct forces a 1-hop
-	// direct-transport-only dial (create-on-demand, bypass the route-finder +
-	// setup node, self-heals on server restart); dmsg is a plain relay stream.
-	// group = "form a route group for this tunnel". --routed asks for one
-	// explicitly (MuxRoutes=1): the networker skips the direct shortcut for any
-	// explicit mux count, so the session has a route group whose legs can be
-	// pinned or reconciled. --tunnels N (N>1) implies it for EVERY tunnel: a
-	// tunnel is a route group by definition, and without it the first tunnel took
-	// the direct shortcut and the extras dialed with mux 0 and took it too, so N
-	// "tunnels" were N streams on one direct transport with no route group
-	// anywhere (measured live 2026-09-16: --tunnels 2, 0 route groups).
+	// group forms a route group, as --routed and --tunnels >1 need, or extra tunnels share one
+	// direct transport. The caller sets status, as a spare dials while Running.
 	dialWith := func(group bool) func(context.Context, appnet.Addr) (net.Conn, error) {
 		return dialWithin(func(a appnet.Addr) (net.Conn, error) {
 			if a.Net == netType && (cfg.direct || diversify || group) {
 				mux := 0
 				if group {
-					// 1 = "form a route group". The LEG COUNT is decided visor-side:
-					// the mux width lives in the router's adaptive preset, which this
-					// process cannot read, so `route settings dial --dial-tunnel-legs`
-					// raises this to the tunnel width at dial time (see
-					// router.applyDialTunnelLegs).
-					// TODO(mux): pass the per-app width here once the proxy mux ops
-					// expose one (visor.SetMuxWidth is still process-global).
+					// 1 means "form a route group". The visor decides the leg count (router.applyDialTunnelLegs).
+					// TODO(mux): pass the per-app width once proxy mux ops expose one.
 					mux = 1
 				}
 				return appCl.DialWithOptions(a, appserver.DialOptionsReq{
 					MuxRoutes:           mux,
 					Direct:              cfg.direct,
 					DiversifyTransports: diversify,
-					// The live pool candidate filter (pool.exclude_pks,
-					// pool.require_tp_types), read per dial from the running
-					// client so a change lands on the next dial and not at the
-					// next restart. Empty on the initial dials, which have no
-					// client to read yet — and therefore no settings pulled.
+					// The pool filter is read per dial, so changes apply to the next dial. Initial dials have none.
 					ExcludeFirstHopPKs:   filter.excludePKs,
 					RequireFirstHopTypes: filter.requireTpTypes,
-					// A standby-pool dial REQUIRES a first hop no sibling tunnel
-					// holds: a shared extra tunnel aggregates nothing, and the
-					// refusal is how the pool learns it has reached the topology's
-					// disjoint bound and stops.
+					// A standby dial requires a free first hop, and the refusal tells the pool to stop.
 					RequireDisjointFirstHop: standby,
 					TunnelRole:              role,
 				})
@@ -588,30 +496,12 @@ func dialServer(ctx context.Context, cfg *clientConfig, appCl *app.Client, pk ci
 		nets = append(nets, appnet.TypeDmsg)
 	}
 	var conn net.Conn
-	// exhausted holds a "no disjoint first hop left" refusal. It is a settled
-	// answer about the topology, not a transient failure, so it leaves the
-	// retrier at once (by reporting success to it) and is returned to the
-	// caller as-is.
+	// A "no disjoint first hop" refusal is final, so report success to the retrier and return it.
 	var exhausted error
 	group := cfg.routed || cfg.tunnels > 1
 
-	// The FIRST tunnel's route group is an IMPLICIT upgrade — nobody asked for
-	// it, `--tunnels 2` being the default did — so it must not be able to cost
-	// the operator the session. Where no route group to the exit can be set up
-	// (a two-node lab, the three-visor docker e2e, a setup node that is not
-	// answering) the route-group dial fails or hangs, the app never reports
-	// Running, and `proxy start` times out on a peer this visor holds a
-	// transport to. Before --tunnels defaulted to 2 that same start came up over
-	// the AppDirect shortcut.
-	//
-	// So the implicit upgrade is ATTEMPTED ONCE, under its own ceiling, and a
-	// failure decays to the shortcut with the retrier behind it: a working
-	// single-tunnel session beats a route group nobody can build. Nothing is
-	// given up permanently — the background widening dial and the standby pool
-	// both form route groups, so the session grows into one as soon as the
-	// topology allows. An EXPLICIT request keeps its meaning and never decays:
-	// --routed was asked for by name, --direct is the shortcut already, and a
-	// widening/re-dial/pool dial is not the session's only tunnel.
+	// The implicit --tunnels default gets one bounded route-group attempt, then decays to the
+	// direct shortcut so the session still starts. Explicit requests never decay.
 	if firstTunnelGroupDecays(cfg, diversify, standby) {
 		gctx, gcancel := context.WithTimeout(ctx, skysettings.Dur(skysettings.TunnelGroupDialCeiling))
 		c, _, gerr := appnet.DialWithFallback(gctx, dialWith(true), pk, serverPort, nets...)
@@ -748,14 +638,8 @@ func setAppPort(appCl *app.Client, log logging.FieldLogger, port routing.Port) {
 	}
 }
 
-// localResolvers asks the visor which resolving proxies this app can reach
-// in-process and wraps them with the dial that reaches one: an ordinary app dial
-// to the visor's OWN PK on the service's port, which the visor answers over a
-// pipe rather than a route (pkg/app/appnet/local_service.go).
-//
-// Failures are neither fatal nor loud. A visor with no resolver running has
-// nothing to publish, and either way the proxy behaves as it did before: every
-// target goes to the exit.
+// localResolvers wraps the visor's resolving proxies, dialed via its own PK (see
+// appnet/local_service.go). Failures are ignored and targets then go to the exit.
 func localResolvers(appCl *app.Client, log logging.FieldLogger) *skysocks.LocalResolvers {
 	if appCl == nil {
 		return nil

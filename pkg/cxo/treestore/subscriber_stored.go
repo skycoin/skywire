@@ -10,10 +10,8 @@ import (
 	"github.com/skycoin/skywire/pkg/cxo/skyobject/registry"
 )
 
-// A store-backed subscriber (SubConfig.StoreBacked) keeps no copy of the
-// feed. It remembers the last Root it applied, which the node keeps in its
-// store (see Config.KeepRoots), diffs each new Root against it by hash, and
-// reads Get and Walk from the store.
+// A store backed subscriber keeps no copy of the feed. It diffs each Root against the last
+// applied one, which the node keeps (see Config.KeepRoots), and reads the store.
 
 // storedBaseLoad starts from the newest Root of the feed already in the store,
 // so a restart reports only what changed since.

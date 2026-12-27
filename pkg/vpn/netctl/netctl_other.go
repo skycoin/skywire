@@ -2,9 +2,7 @@
 
 // Package netctl pkg/vpn/netctl/netctl_other.go c3-app-vpn
 //
-// netctl is Linux-only (netlink); these stubs keep the package building on other
-// platforms (skywire cross-compiles for darwin/windows). Nothing outside the
-// linux-tagged VPN files imports netctl, so these are never called.
+// netctl is Linux-only. These stubs keep other platforms building and are never called.
 package netctl
 
 import "errors"

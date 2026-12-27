@@ -1,12 +1,7 @@
 // Package skysocks pkg/skysocks/upload_placement_test.go c4-app-proxy — where a striped
-// upload's chunks go.
 //
-// The rows these tests are written against, all from
-// bench/2026-09-16/e128db1ff-smoke/mux-tunnels-2 (10 MB uploads, four 2.5 MB
-// chunks over a 31.6 ms and a 135.8 ms tunnel): 4/0 ran 1.61 s, x1.107 of the
-// single-route bar; 3/1 ran x0.393, its one slow chunk taking ~3.6 s at
-// ~0.7 MB/s while the fast tunnel idled 2.6 s of it; 2/1/1, with one chunk on a
-// third tunnel created mid-set and never measured, ran x0.265.
+// Tests for where a striped upload's chunks go
+// (bench/2026-09-16/e128db1ff-smoke/mux-tunnels-2).
 package skysocks
 
 import (
@@ -31,9 +26,8 @@ func countLanes(lanes []int, k int) []int {
 	return out
 }
 
-// (a) Four chunks over a 6 MB/s and a 0.7 MB/s tunnel. The slow tunnel's whole
-// quota is floor(4 × 0.7/6.7) = 0, so it takes at most one chunk and never the
-// last one — the 3/1 row is the assignment this forbids.
+// (a) Four chunks over 6 MB/s and 0.7 MB/s tunnels. The slow one has a quota of 0, so it
+// takes at most one chunk and never the last.
 func TestUploadBurstKeepsTheSlowTunnelOffTheTail(t *testing.T) {
 	lanes := spreadBurst([]float64{6e6, 0.7e6}, 4)
 	require.Len(t, lanes, 4)
@@ -43,10 +37,8 @@ func TestUploadBurstKeepsTheSlowTunnelOffTheTail(t *testing.T) {
 	require.Equal(t, 4, counts[0]+counts[1], "every chunk is placed")
 }
 
-// (b) The same pair plus a third tunnel nothing has ever measured. It is
-// credited the MEDIAN of the two measured tunnels, not the best of them, so it
-// takes one chunk rather than the share a 6 MB/s tunnel would — and still not
-// the last one. This is the 2/1/1 row.
+// (b) An unmeasured third tunnel is credited the median, not the best, so it takes one
+// chunk and never the last.
 func TestUploadBurstDoesNotAssumeAnUnmeasuredTunnelIsFastest(t *testing.T) {
 	lanes := spreadBurst([]float64{6e6, 0.7e6, 0}, 4)
 	require.Len(t, lanes, 4)
@@ -72,9 +64,8 @@ func TestMedianMeasuredIgnoresTheUnproven(t *testing.T) {
 	require.InDelta(t, 5e6, medianMeasured([]float64{8e6, 5e6, 2e6}), 1)
 }
 
-// planBurst turns that assignment into sessions: a 10 MB object cut into four
-// chunks over a fast and a slow tunnel places nothing on the slow one, and the
-// chunk at the object's last offset is the fast tunnel's.
+// planBurst puts nothing on the slow tunnel for a 10 MB object in four chunks, and the
+// last offset goes to the fast one.
 func TestPlanBurstPlacesTheTailChunkOnTheFastTunnel(t *testing.T) {
 	fast, close0 := newTestSession(t)
 	defer close0()
@@ -128,10 +119,8 @@ func TestPlanBurstDeclinesAnObjectWithFeedback(t *testing.T) {
 	require.Nil(t, s.planBurst(s.tunables(), s.slotsFrom(s.tunables())))
 }
 
-// The picker's upload direction: a striped-upload chunk is scored on the
-// tunnels' UPLOAD capacity. The rig's direct tunnel is the slow one DOWN and
-// the fast one UP, so the two directions disagree about it — and a download's
-// answer is unchanged.
+// An upload chunk is scored on upload capacity, which can disagree with download, and the
+// download answer is unchanged.
 func TestPickSendWeighsTheUploadCapacity(t *testing.T) {
 	s0, close0 := newTestSession(t)
 	defer close0()
@@ -150,9 +139,8 @@ func TestPickSendWeighsTheUploadCapacity(t *testing.T) {
 	require.Same(t, s0, c.pickSessionFor(pickSend), "an upload chunk weighs upload capacity")
 }
 
-// The credit an unmeasured tunnel gets, in the picker rather than the plan: a
-// download probes it (best capacity), an upload does not (median). Same three
-// tunnels, same call, two answers.
+// In the picker a download credits an unmeasured tunnel the best capacity and an upload
+// the median.
 func TestPickSendCreditsAnUnmeasuredTunnelTheMedian(t *testing.T) {
 	cold, close0 := newTestSession(t)
 	defer close0()
@@ -175,9 +163,8 @@ func TestPickSendCreditsAnUnmeasuredTunnelTheMedian(t *testing.T) {
 	require.Same(t, fast, c.pickSessionFor(pickSend), "an upload credits it the median, so the proven fast tunnel wins")
 }
 
-// The RTT term: at equal upload capacity per stream the lower-RTT tunnel takes
-// the chunk. A download's tie is still broken on the stream count alone, so the
-// session order decides it exactly as it did.
+// At equal upload capacity per stream the lower RTT wins. A download tie is still broken
+// on stream count alone.
 func TestPickSendBreaksACapacityTieOnRTT(t *testing.T) {
 	far, close0 := newTestSession(t)
 	defer close0()

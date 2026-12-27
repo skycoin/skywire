@@ -1,14 +1,7 @@
 // Package commands cmd/apps/skychat/commands/profile.go c4-app-chat
 //
-// The browser's door to skychat profiles: read and write this visor's own
-// published name and avatar, and look up a peer's.
-//
-// Same shape as group.go's handlers and for the same reasons — the visor
-// owns the store and the wire, this file owns nothing but the HTTP verb
-// mapping and the error codes a UI can act on. Gated on --pair-enable
-// because everything here goes through the visor RPC seam; without it the
-// routes are not registered at all, which the UI reads as 404 and treats
-// as "this build has no profiles" rather than "the request failed".
+// HTTP access to skychat profiles, our own and a peer's, over the visor RPC. Without
+// --pair-enable the routes are absent and the UI reads 404 as no profiles.
 package commands
 
 import (
@@ -21,11 +14,7 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
-// registerProfileHTTPHandlers wires the /profile endpoints onto mux.
-//
-// "/profile/peer" is registered before "/profile" would ever see it; both
-// are exact patterns, so net/http's longest-match rule keeps them apart
-// with no prefix handler in between.
+// registerProfileHTTPHandlers wires /profile/peer and /profile, both exact patterns.
 func registerProfileHTTPHandlers(mux *http.ServeMux) {
 	if !pairEnable {
 		return
@@ -34,14 +23,8 @@ func registerProfileHTTPHandlers(mux *http.ServeMux) {
 	mux.HandleFunc("/profile/peer", requireAuthFunc(waitsOnPeer(profilePeerHandler())))
 }
 
-// profileHandler serves this visor's own profile:
-//
-//	GET  /profile   → what we publish (plus our address, always)
-//	POST /profile   → set it; {"clear":true} removes it
-//
-// A GET never fails for "nothing set": an empty profile carrying the key
-// and the address is the correct answer, and it is exactly what the "my
-// address" dialog needs from a visor whose operator has typed nothing.
+// profileHandler serves GET and POST /profile, where {"clear":true} removes it. A GET with
+// nothing set still returns the key and address.
 func profileHandler() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !pairRPCAlive() {
@@ -73,9 +56,7 @@ func profileHandler() http.HandlerFunc {
 				p = out
 				return e
 			}); err != nil {
-				// A rejected avatar is the user's input being wrong, not the
-				// visor being broken — 400 so the UI shows the reason next to
-				// the file picker instead of a generic failure toast.
+				// A rejected avatar is bad user input, so answer 400 and the UI shows the reason.
 				code := http.StatusInternalServerError
 				if isProfileInputError(err) {
 					code = http.StatusBadRequest
@@ -91,13 +72,8 @@ func profileHandler() http.HandlerFunc {
 	}
 }
 
-// profilePeerHandler serves GET /profile/peer?pk=… — "who is this key?".
-//
-// Answers 404 when the peer cannot be reached or says nothing, because to
-// the caller those are the same actionable fact: there is no name to show,
-// fall back to the key. The UI treats this as routine and silent — a
-// contact with no published profile is the common case, not an error worth
-// a red bar.
+// profilePeerHandler serves GET /profile/peer?pk=. An unreachable or silent peer is 404, which
+// the UI treats as routine.
 func profilePeerHandler() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !pairRPCAlive() {
@@ -135,13 +111,8 @@ func profilePeerHandler() http.HandlerFunc {
 	}
 }
 
-// isProfileInputError reports whether an error from ProfileSet is about
-// what the user supplied rather than about the visor.
-//
-// Matched on the error text because the error crosses a net/rpc boundary,
-// which flattens every wrapped error into a string — errors.Is cannot work
-// here and pretending otherwise would silently classify everything as a
-// server fault. The strings come from pkg/skychat/profile's sentinels.
+// isProfileInputError reports a ProfileSet error caused by user input. It matches text because
+// net/rpc flattens errors, so errors.Is cannot work.
 func isProfileInputError(err error) bool {
 	if err == nil {
 		return false

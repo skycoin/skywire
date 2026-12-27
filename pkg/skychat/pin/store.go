@@ -1,8 +1,7 @@
 // Package pin pkg/skychat/pin/store.go c3-app-chat
 //
-// Package pin keeps the conversations pinned to the top of the chat list, in
-// the order they show, each named by its thread key (a peer's public key hex
-// or a group ID). Local, never sent to a peer.
+// Package pin keeps the pinned conversations in display order, by thread key (a peer's
+// public key hex or a group ID). It is local and never sent to a peer.
 package pin
 
 import (

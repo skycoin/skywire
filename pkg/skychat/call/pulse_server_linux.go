@@ -45,9 +45,8 @@ func rootPulseSocket() string {
 	return findUserPulseSocket(runUserDir, seat0File)
 }
 
-// findUserPulseSocket returns runUser/<uid>/pulse/native for the user of the
-// active seat, else for the lowest uid of 1000 or more that has one.
-// PipeWire's PulseAudio server listens on the same path.
+// findUserPulseSocket returns runUser/<uid>/pulse/native for the active seat's user, else
+// the lowest uid from 1000 that has one. PipeWire uses the same path.
 func findUserPulseSocket(runUser, seatFile string) string {
 	socket := func(uid int) string {
 		p := filepath.Join(runUser, strconv.Itoa(uid), "pulse", "native")

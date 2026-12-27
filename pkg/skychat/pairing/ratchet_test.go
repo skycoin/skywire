@@ -1,9 +1,7 @@
 // Package pairing pkg/skychat/pairing/ratchet_test.go c3-app-chat
 //
-// The epoch machinery without a transport: derivation symmetry, the
-// announcement envelope, the ring, and the property the whole thing
-// exists for — that a rotated-past epoch cannot be reconstructed from
-// the identity keys.
+// Tests of the epoch machinery without a transport, including that a rotated epoch cannot
+// be rebuilt from the identity keys.
 package pairing
 
 import (
@@ -16,9 +14,7 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 )
 
-// Both ends must land on the same epoch key from opposite halves —
-// this is the ECDH symmetry the whole scheme rests on, now over ratchet
-// keys instead of identity keys.
+// Both ends must derive the same epoch key from opposite ratchet keys by ECDH symmetry.
 func TestEpochKeyIsSymmetric(t *testing.T) {
 	aPK, aSK := cipher.GenerateKeyPair()
 	bPK, bSK := cipher.GenerateKeyPair()
@@ -49,10 +45,8 @@ func TestEpochKeyChangesWithRatchetKey(t *testing.T) {
 	require.NotEqual(t, []byte(key1), []byte(key2))
 }
 
-// THE property. An attacker who later obtains BOTH identity secret keys
-// still cannot derive an epoch whose ratchet secret has been dropped —
-// which is precisely what could not be said of the static pair key,
-// where those two identity keys were the whole input.
+// Both identity secret keys must not be enough to derive an epoch whose ratchet secret has
+// been dropped.
 func TestRotatedEpochIsNotDerivableFromIdentityKeys(t *testing.T) {
 	myIDPK, myIDSK := cipher.GenerateKeyPair()
 	peerIDPK, peerIDSK := cipher.GenerateKeyPair()
@@ -93,9 +87,7 @@ func TestRotatedEpochIsNotDerivableFromIdentityKeys(t *testing.T) {
 		}
 	}
 
-	// And the epoch it formed is genuinely gone from this visor too:
-	// that symmetry is the honest cost, and the ring is what mitigates
-	// it for history we still want.
+	// This visor cannot derive the old epoch again either. The ring keeps what history needs.
 	_, held := rt.keyFor(epochID)
 	require.False(t, held, "the retired epoch should not be current; only the ring may still hold it")
 }
@@ -109,9 +101,8 @@ func TestRatchetAnnounceSignVerify(t *testing.T) {
 	require.Equal(t, pk, a.IssuerPK)
 	require.NoError(t, verifyRatchet(a, pk))
 
-	// Signed by the right key but attributed to the wrong peer: the
-	// issuer check is what stops a valid announcement from ANY visor
-	// steering an unrelated pair onto a key of the attacker's choosing.
+	// The right key with the wrong expected peer must fail, or any visor could steer a pair
+	// onto a key of its choosing.
 	other, _ := cipher.GenerateKeyPair()
 	require.Error(t, verifyRatchet(a, other))
 }
@@ -152,9 +143,8 @@ func TestRatchetAnnounceRoundTripsThroughJSON(t *testing.T) {
 	require.Equal(t, a.RatchetPK, got.RatchetPK)
 }
 
-// observePeer must fold in every announcement it can derive an epoch
-// from, but only ADVANCE on a newer generation — a resync replays old
-// announcements and walking backwards would strand us on a retired key.
+// TestObservePeerAdvancesOnlyForward checks that old announcements add keys but only a
+// newer generation advances the epoch, since a resync replays old ones.
 func TestObservePeerAdvancesOnlyForward(t *testing.T) {
 	rt := newRatchetState(time.Now().UTC())
 	peerPK, peerSK := cipher.GenerateKeyPair()
@@ -234,9 +224,8 @@ func TestRotationDuePolicy(t *testing.T) {
 	require.True(t, rt2.rotationDue(now), "the volume threshold did not trip")
 }
 
-// A restart must resume the same generation and the same ring; minting a
-// fresh keypair would strand the peer on an announcement whose secret
-// half no longer exists.
+// TestRatchetStateSurvivesSnapshotRestore checks that a restart keeps the generation and
+// ring, or the peer is stranded on an announcement with no secret half.
 func TestRatchetStateSurvivesSnapshotRestore(t *testing.T) {
 	now := time.Now().UTC()
 	rt := newRatchetState(now)

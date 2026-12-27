@@ -1,25 +1,13 @@
 // Package call pkg/skychat/call/audio_ring.go c3-app-chat
 //
-// sampleRing is the bounded int16 FIFO shared by all audio backends: the pure-Go
-// PulseAudio backend on Linux, the cgo malgo backend on Windows/macOS, the
-// browser WebAudio backend on js/wasm, and the host-app Bridge (bridge.go). It
-// bridges a push-model capture callback and a pull-model playback callback to
-// the voice package's pull-model Source / push-model Sink.
-//
-// Built on every platform. It carries no build constraint of its own because
-// the Bridge has none either — "the audio device belongs to another process" is
-// not a property of the OS this compiles for.
+// sampleRing is the bounded int16 FIFO of all audio backends. It has no build constraint,
+// since the Bridge has none.
 package call
 
 import "sync"
 
-// sampleRing keeps the most recent int16 samples (drop-oldest on overflow so
-// latency can't grow unbounded). All reads go through popSilence: it never
-// blocks, returning buffered samples and padding the tail with silence on
-// underrun. That keeps the ticker-paced send loop emitting a frame every tick —
-// real audio when present, silence when idle — so a quiet side never starves the
-// peer into the dmsg idle-read timeout (which dropped calls). A blocking read
-// here was the culprit.
+// sampleRing drops the oldest samples on overflow. popSilence never blocks and pads with
+// silence, or a quiet side trips the peer's dmsg idle read timeout.
 type sampleRing struct {
 	mu  sync.Mutex
 	buf []int16

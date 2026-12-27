@@ -1,12 +1,5 @@
-// Package group — pkg/skychat/group/gossip_emit_test.go:
-// targeted coverage for Session.PublishRosterMutation /
-// PublishAdminMutation (step 2 of #2636 RFC).
-//
-// Scope: the publish helpers' contract — seq monotonicity, signed
-// envelope reachable via the publisher's local view, the
-// session-without-publisher error path. Cross-visor convergence is
-// the reconciler's responsibility (step 3) and lives in its own
-// test file.
+// Tests Session.PublishRosterMutation and PublishAdminMutation (#2636), covering seq
+// monotonicity, the signed envelope and the no-publisher error.
 package group
 
 import (
@@ -23,11 +16,7 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// nilPublisherSession is the smallest Session that exercises the
-// nil-publisher guard in the Publish helpers. Mirrors the shape of
-// a sessions-but-degraded-state Session (no DMSG, no publisher) —
-// we don't run treestore.NewWithDMSG here because the helpers'
-// no-publisher branch is the only thing under test.
+// nilPublisherSession is the smallest Session that hits the nil-publisher guard.
 func nilPublisherSession(t *testing.T) *Session {
 	t.Helper()
 	pk, sk := cipher.GenerateKeyPair()
@@ -61,11 +50,8 @@ func TestPublishAdminMutationRejectsNilPublisher(t *testing.T) {
 	}
 }
 
-// testPublisherSession builds an in-memory Publisher (no DMSG —
-// pkg/cxo/treestore.New plus a no-op CXO node) wrapped in a minimal
-// Session whose cfg carries the publisher's PK/SK and a valid group
-// ID. Enough to exercise PublishRosterMutation / PublishAdminMutation
-// end-to-end including the publisher's Put round-trip.
+// testPublisherSession builds a Session with an in-memory Publisher and no DMSG, enough to
+// publish mutations end to end.
 func testPublisherSession(t *testing.T) *Session {
 	t.Helper()
 	pk, sk := cipher.GenerateKeyPair()
@@ -84,11 +70,8 @@ func testPublisherSession(t *testing.T) *Session {
 	}
 }
 
-// newInProcessPublisher builds a Publisher backed by an in-memory CXO
-// node with no network listeners. Mirrors publisher_test.go's nopNode
-// pattern. Suitable for emit unit-tests: the publisher accepts Puts
-// and stores them in the in-memory container; the broadcast side is
-// a no-op because no peers are connected.
+// newInProcessPublisher builds a Publisher on an in-memory CXO node with no listeners, so
+// Puts are stored and nothing is broadcast.
 func newInProcessPublisher(t *testing.T, sk cipher.SecKey) *treestore.Publisher {
 	t.Helper()
 	cfg := node.NewConfig()
@@ -109,9 +92,7 @@ func newInProcessPublisher(t *testing.T, sk cipher.SecKey) *treestore.Publisher 
 	return pub
 }
 
-// pubReadable polls the publisher's in-memory view until path is
-// readable, then returns its body. Bounded poll guards against the
-// (very unlikely in this in-memory path) async-publish race.
+// pubReadable polls the publisher's view until path is readable and returns its body.
 func pubReadable(t *testing.T, pub *treestore.Publisher, path string) []byte {
 	t.Helper()
 	for range 100 {
@@ -205,9 +186,7 @@ func TestPublishAdminMutationLandsOnFeed(t *testing.T) {
 }
 
 func TestPublishSequenceIsAtomic(t *testing.T) {
-	// Concurrent publishes must each get a distinct seq with no
-	// gaps. Two goroutines hammer the helper; the seq counter
-	// (atomic.Uint64.Add) is the single source of monotonicity.
+	// Concurrent publishes must each get a distinct seq with no gaps.
 	s := testPublisherSession(t)
 	peer, _ := cipher.GenerateKeyPair()
 

@@ -9,40 +9,8 @@ import (
 	"github.com/skycoin/skycoin/src/cipher/encoder"
 )
 
-// A Refs represents slice of references that
-// represented as Merkle-tree with some degree.
-// E.g. every branch of the tree has degree-th
-// subtrees (branches or leafs). And all values
-// stored in leafs. The Merkle-tree is required
-// to share the Refs over network, and share
-// changes of the Refs easy way. The goal is
-// reducing network pressure
-//
-// The Refs can have internal hash-table index if
-// Pack that initailizes (used for first access
-// the Refs) has HashTableIndex flag. All falgs
-// related to the Refs stored inside the Refs
-// during initialization of the Refs. The flags
-// are not stored in DB and doesn't sent through
-// network
-//
-// So, the Refs uses lazy-loading strategy by
-// default (if no flags set). I.e. all branches
-// of the tree are not loaded and loads by needs.
-// It's possible to load entire Refs providing
-// the EntireRefs flag
-//
-// There is a note about the degree. Since all
-// blank Refs are equal, then the degree can't
-// be kept if the Refs is blank. E.g. if you are
-// using non-default degree and want to keep the
-// degree for a while, then you have to handle
-// it yourself. It's because, all blank Refs are
-// not stored in DB and have blank hash. Since the
-// hash is blank, then the Refs can't store anything
-// in DB
-//
-// The Refs is not thread safe
+// Refs is a slice of references stored as a Merkle tree, so changes are cheap to share. It
+// loads lazily unless EntireRefs, forgets the degree when blank, and is not thread safe.
 type Refs struct {
 	// Hash that represnts the Refs. If Refs is
 	// blank then this Hash is blank too
@@ -56,12 +24,8 @@ type Refs struct {
 
 	flags Flags `enc:"-"` // first use (load) flags
 
-	// stack of iterators, if element is true, then length of the Refs
-	// has been changed and the iterator have to find next element
-	// from the Root (and set next element of the iterators slice to true
-	// for next iterator). This way, the Refs provides a way to
-	// iterate inside another iterator, modify tree insisde an iterator,
-	// etc
+	// A stack of iterators. True means the length changed, so the iterator must find its next
+	// element from the root, which allows nested iteration and edits inside iterators.
 	iterators []bool `enc:"-"`
 }
 
@@ -119,17 +83,8 @@ func (r *Refs) initialize(pack Pack) (err error) {
 	return r.loadSubtree(pack, r.refsNode, er.Elements, r.depth)
 }
 
-// Init does nothing, but if the Refs are not
-// initialized, then the Init method initilizes
-// it saving curretn flags of given pack
-//
-// It's possible to use some other methods to
-// initialize the Refs (Len for example), but
-// some methods of the Refs may not initialze
-// it
-//
-// If the Refs is already initialized then
-// it will not be initialized anymore
+// Init initializes the Refs, saving the current flags of pack, if it is not initialized
+// yet. Some other methods may not initialize it.
 func (r *Refs) Init(pack Pack) (err error) {
 	return r.initialize(pack)
 }
@@ -191,27 +146,13 @@ func (r *Refs) SetDegree(pack Pack, degree Degree) (err error) {
 	return
 }
 
-// Flags returns current flags of the Refs.
-// If the Refs is not initialized it returns
-// zero. The method deosn't initializes
-// Refs and can be used (e.g. is useful) with
-// initialized Refs only. The Frags are flags
-// with which the Refs has been initialized
-// before. You can check HashTableIndex flag
-// and other
-//
-//	if refs.Flags()&registry.HashTableIndex != 0 {
-//	    // hash-table index used
-//	} else {
-//	    // no hash-table index
-//	}
+// Flags returns the flags the Refs was initialized with, or zero if it is not initialized.
+// It does not initialize the Refs.
 func (r *Refs) Flags() (flags Flags) {
 	return r.flags
 }
 
-// an encodedRefs represents encoded Refs
-// that contains length, degree, depth and
-// hashes of nested elements
+// encodedRefs is an encoded Refs with its length, degree, depth and nested hashes.
 type encodedRefs struct {
 	Depth    uint32
 	Degree   uint32
@@ -219,13 +160,8 @@ type encodedRefs struct {
 	Elements []cipher.SHA256
 }
 
-// Reset the Refs. If the Refs can't be loaded
-// or the Refs is broken, then it can't be used
-// anymore. To reload the Refs to make it useful
-// use this method. The Reset method doesn't reloads
-// the Refs, but allows reloading for other methods.
-// It's impossible to reset during an iteration.
-// The Reset resets flags of the Refs too
+// Reset resets the flags and lets a broken or unloadable Refs be loaded again by other
+// methods. It cannot be called during an iteration.
 func (r *Refs) Reset() (err error) {
 
 	if len(r.iterators) > 0 {
@@ -239,15 +175,11 @@ func (r *Refs) Reset() (err error) {
 	return
 }
 
-// 1. only 'hash' of refsNode has meaning
-// 2. refsNode loaded
-// 3. refsNode loaded with all subtrees
+// 1 only the refsNode hash has meaning, 2 the refsNode is loaded, 3 it is loaded with all
+// subtrees.
 
-// ContainsHash returns false if the Refs doesn't have given hash. It returns
-// true if contains, or first error. It never returns ErrNotFound
-//
-// The big O of the call is O(1) if the HashTableIndex flag has been set.
-// Otherwise, the big O is O(n), where n is real length of the Refs
+// ContainsHash reports whether the Refs has the hash and never returns ErrNotFound. It is
+// O(1) with HashTableIndex, otherwise O(n).
 func (r *Refs) ContainsHash(
 	pack Pack, //          : pack to load (if not loaded yet)
 	hash cipher.SHA256, // : hash to check out
@@ -278,16 +210,8 @@ func (r *Refs) ContainsHash(
 	return
 }
 
-// ValueByHash decodes value by given hash. If HashTableIndex
-// is set, then hash table used. If given hash is blank then
-// the ValueByHash returns ErrRefsElementIsNil if the Refs
-// contans blank element or elements. The ValueByHash returns
-// ErrNotFound if the Refs doesn't contain an element with given
-// hash. If the HashTableIndex flag has been set, then the
-// hash-table used to check presence.
-//
-// The big O of the call is the same as the big O of the
-// ContainsHash call
+// ValueByHash decodes the value with the hash, or returns ErrNotFound, or ErrRefsElementIsNil
+// for a blank hash that is present. It costs the same as ContainsHash.
 func (r *Refs) ValueByHash(
 	pack Pack, //          : pack to laod
 	hash cipher.SHA256, // : hash to get
@@ -323,16 +247,8 @@ func (r *Refs) indexOfHashByHashTable(hash cipher.SHA256) (i int, err error) {
 	return
 }
 
-// IndexOfHash returns index of element by hash. It returns ErrNotfound
-// if the Refs doesn't have given hash. If HashTableIndex flag is set then
-// and the Refs contains many elements with given hash, then which of them
-// will be returned, is undefined
-//
-// The big O of the call is O(1) if the Refs doesn't contain element(s)
-// with given hash, or O(depth) if there is at least one lement with
-// given hash. Where the depth is depth (height) of the Refs tree
-//
-// But if HashTableIndex flag is not set, then the big O is O(n)
+// IndexOfHash returns the index of an element with the hash, any one if several, or
+// ErrNotFound. It is O(depth) or O(1) with HashTableIndex, otherwise O(n).
 func (r *Refs) IndexOfHash(
 	pack Pack, //          : pack to load
 	hash cipher.SHA256, // : hsah to find
@@ -394,16 +310,8 @@ func (r *Refs) indicesOfHashUsingHashTable(
 	return
 }
 
-// IndicesByHash returns indices of all elements with given hash.
-// It returns ErrNotFound if the Refs doesn't contain such elements.
-// Order of the indices, the IndicesByHash returns, is undefined.
-//
-// The big O of the call is O(m * depth), where m is number of
-// elements with given hash in the Refs if HashTableInex flag used
-// by the Refs. Otherwise, the big O is O(n), where n is real length
-// of the Refs
-//
-// But if HashTableIndex flag is not set, then the big O is O(n)
+// IndicesByHash returns the indices of all elements with the hash, in no defined order, or
+// ErrNotFound. It is O(m*depth) with HashTableIndex, otherwise O(n).
 func (r *Refs) IndicesByHash(
 	pack Pack, //          : pack to load
 	hash cipher.SHA256, // : hash to find
@@ -436,12 +344,8 @@ func (r *Refs) IndicesByHash(
 	return
 }
 
-// ValueOfHashWithIndex decodes value by given hash
-// and returns index of the value. It returns actual
-// index and ErrRefsElementIsNil if given hash is
-// blank but exists in the Refs. The ValueOfHashWithIndex
-// method is usablility wrapper over the IndexOfHash with
-// related notes, the big O and limitations
+// ValueOfHashWithIndex decodes the value and returns its index, with ErrRefsElementIsNil
+// for a blank hash that exists. It has the cost and limits of IndexOfHash.
 func (r *Refs) ValueOfHashWithIndex(
 	pack Pack, //          : pack to laod
 	hash cipher.SHA256, // : hash to find
@@ -473,9 +377,7 @@ func validateIndex(i int, length int) (err error) {
 	return
 }
 
-// HashByIndex returns hash by index
-//
-// The big O of the call is O(depth)
+// HashByIndex returns the hash at an index in O(depth).
 func (r *Refs) HashByIndex(
 	pack Pack, //          : pack to load
 	i int, //              : index to find
@@ -500,10 +402,8 @@ func (r *Refs) HashByIndex(
 	return el.Hash, nil
 }
 
-// ValueByIndex returns value by index or ErrNotFound
-// or another error. It also returns hash of the value.
-// The ValueByIndex returns ErrRefsElementIsNil if element
-// has been found but represents nil (blank hash)
+// ValueByIndex returns the value hash at an index, or ErrNotFound, or ErrRefsElementIsNil
+// for a blank hash.
 func (r *Refs) ValueByIndex(
 	pack Pack, //          : pack to load
 	i int, //              : index to find
@@ -528,9 +428,7 @@ func (r *Refs) ValueByIndex(
 	return
 }
 
-//
 // encode
-//
 
 // encode as is
 func (r *Refs) encode() []byte {
@@ -559,9 +457,7 @@ func (r *Refs) encode() []byte {
 	return encoder.Serialize(er)
 }
 
-//
 // change element hash
-//
 
 // updateHashIfNeed if the need argument is true,
 // otherwise set Refs.mods contentMod flag and return
@@ -606,10 +502,7 @@ func (r *Refs) updateHash(pack Pack) (err error) {
 	return
 }
 
-// SetHashByIndex replaces hash of element with given index with
-// given hash
-//
-// The big O of the call is O(depth)
+// SetHashByIndex replaces the hash of the element at the index in O(depth).
 func (r *Refs) SetHashByIndex(
 	pack Pack, //          : pack to load and save
 	i int, //              : index to set
@@ -634,10 +527,8 @@ func (r *Refs) SetHashByIndex(
 	return r.setElementHash(pack, el, hash)
 }
 
-// SetValueByIndex saves given value calculating its hash and sets this
-// hash to given index. You must be sure that schema of given element is
-// schema of the Refs. Otherwise, Refs will be broken. Use nil to set
-// blank hash
+// SetValueByIndex saves the value and sets its hash at the index, or a blank hash for nil.
+// The value must match the Refs schema, or the Refs breaks.
 func (r *Refs) SetValueByIndex(
 	pack Pack, //       : pack to load and save
 	i int, //           : index to find
@@ -659,24 +550,17 @@ func (r *Refs) SetValueByIndex(
 	return r.SetHashByIndex(pack, i, hash)
 }
 
-//
 // delete
-//
 
-// if a deleting performed inside iterators, then we should
-// notify them, that they have to find next index from Root,
-// because the Refs structure has been changed
+// rewindIterators tells iterators to find their next index from the root, because a delete
+// inside an iterator changed the Refs structure.
 func (r *Refs) rewindIterators() {
 	if li := len(r.iterators); li > 0 {
 		r.iterators[li-1] = true // mark
 	}
 }
 
-// DeleteByIndex deletes single element from
-// the Refs changing the Refs. E.g. the method
-// removes element shifting elements after.
-//
-// The big O of the call is O(depth * 2)
+// DeleteByIndex deletes one element, shifting the later ones, in O(depth*2).
 func (r *Refs) DeleteByIndex(
 	pack Pack, // : pack to load and save
 	i int, //     : index to delete
@@ -720,9 +604,8 @@ func (r *Refs) deleteByHashUsingHashTable(
 		return ErrNotFound // nothing to delete
 	}
 
-	// if the Refs contains one element with the hash,
-	// then we update subtree in place, otherwise
-	// we call walkUpdating in the end
+	// With one element of this hash, update the subtree in place. Otherwise walkUpdating runs
+	// at the end.
 
 	var one = len(els) == 1 // only one element
 
@@ -734,9 +617,7 @@ func (r *Refs) deleteByHashUsingHashTable(
 		}
 	}
 
-	// if the one is true, then everything is up to date
-	// and we have to update the Refs (the root) only;
-	// otherwise, we update all modified subtrees
+	// If true, only the Refs root needs updating. Otherwise all modified subtrees do.
 
 	// if not lazy
 	if r.flags&LazyUpdating == 0 {
@@ -754,13 +635,8 @@ func (r *Refs) deleteByHashUsingHashTable(
 	return err
 }
 
-// DeleteByHash deletes all elements by given hash, reducing length of the
-// Refs. The method returns ErrNotfound if the Refs doesn't contain such
-// elements
-//
-// The big O of the call is O(m * depth), where m is number of elements with
-// given hash, if HashTableIndex flag has been set. If the flag is not used
-// by the Refs, then the big O is O(n), where n is real length of the Refs
+// DeleteByHash deletes all elements with the hash, or returns ErrNotFound. It is
+// O(m*depth) with HashTableIndex, otherwise O(n).
 func (r *Refs) DeleteByHash(
 	pack Pack, //          : pack to load and save
 	hash cipher.SHA256, // : hash of element to delete
@@ -800,10 +676,8 @@ func (r *Refs) DeleteByHash(
 	return err
 }
 
-// DeleteSliceByRange deletes a contiguous range [from, to) from the Refs,
-// similar to Go's slice[from:to]. Indices must satisfy 0 <= from < to <= Len().
-// Elements are deleted in reverse order to avoid index shifting, and hash
-// updates are deferred until all deletions complete.
+// DeleteSliceByRange deletes [from, to), where 0 <= from < to <= Len(). It deletes in
+// reverse order to avoid index shifts and updates hashes once at the end.
 func (r *Refs) DeleteSliceByRange(
 	pack Pack, // : pack to load and save
 	from int, //  : start index (inclusive)
@@ -843,20 +717,13 @@ func (r *Refs) startIteration() {
 	r.iterators = append(r.iterators, false)
 }
 
-// stopIteration pops some service information
-// pushed by the Refs.startIteration; the
-// stopIteration method should be called using
-// defer statement
+// stopIteration pops what startIteration pushed and must be called with defer.
 func (r *Refs) stopIteration() {
 	r.iterators = r.iterators[:len(r.iterators)-1]
 }
 
-// isFindingIteratorsIndexFromRootRequired used by an iterator
-// for every element after user-prvided function call; if the
-// Refs has been modified by the function, then this method
-// return true (only if length of the Refs has been changed);
-// the true forces an iterator to find next element from root;
-// see also Refs.rewindIterators method
+// isFindingIteratorsIndexFromRootRequired reports, after each user call, whether the length
+// changed so the iterator must find the next element from the root. See rewindIterators.
 func (r *Refs) isFindingIteratorsIndexFromRootRequired() (yep bool) {
 	if r.iterators[len(r.iterators)-1] == true { //nolint:staticcheck
 		if len(r.iterators) > 1 {
@@ -868,12 +735,8 @@ func (r *Refs) isFindingIteratorsIndexFromRootRequired() (yep bool) {
 	return // nop
 }
 
-// An IterateFunc represents function for iterating over
-// the Refs ascending or desceidig order. It receives
-// index of element and hash of the element. Use
-// ErrStopIteration to break an iteration. The
-// ErrStopIteration will be hidden, but any other error
-// returned by this function will be returned by iterator
+// IterateFunc is called with index and hash while iterating the Refs. ErrStopIteration
+// stops and is hidden, and other errors are returned by the iterator.
 type IterateFunc func(i int, hash cipher.SHA256) (err error)
 
 // ascendFrom iterates elemnets of the Refs starting from
@@ -911,13 +774,8 @@ func (r *Refs) ascendFrom(
 
 	for {
 
-		// - pass is number of elements iterated (not skipped)
-		//        for current step
-		// - rewind means that we need to find next element from
-		//        root of the Refs, because the Refs has been
-		//        changed
-		// - err is loading error, malformed Refs error or
-		//        ErrStopIteration
+		// pass counts elements iterated in this step, rewind means find the next one from the root,
+		// and err is a load error, a malformed Refs or ErrStopIteration.
 		pass, rewind, err = r.ascendNode(pack, r.refsNode, r.depth, 0, i,
 			ascendFunc)
 
@@ -941,17 +799,8 @@ func (r *Refs) ascendFrom(
 	return err
 }
 
-// Ascend iterates over all values ascending order until
-// first error or until the end. Use ErrStopIteration to
-// break the iteration. Any error is returned by given function
-// (except the ErrStopIteration) is returned by the Ascend()
-// method
-//
-// The Ascend allows to cahnge the Refs inside given
-// ascendFunc. Be careful, this way you can start an infinity
-// Ascend (for example, if the ascenFunc appends something to
-// the Refs every itteration). It's possile to iterate
-// inside the ascendFunc too
+// Ascend iterates in ascending order until an error or ErrStopIteration. The func may
+// change the Refs or iterate inside it, but appending on every step never ends.
 func (r *Refs) Ascend(
 	pack Pack, //              : pack to load
 	ascendFunc IterateFunc, // : user-provided function
@@ -961,11 +810,8 @@ func (r *Refs) Ascend(
 	return r.ascendFrom(pack, 0, ascendFunc)
 }
 
-// AscendFrom iterates over all values ascending order starting
-// from the 'from' element until first error or the end. Use
-// ErrStopIteration to break iteration. Any error is returned
-// by given function (except the ErrStopIteration) is returned
-// by the AscendFrom() method
+// AscendFrom iterates in ascending order from element 'from' until an error or the end. Use
+// ErrStopIteration to stop.
 func (r *Refs) AscendFrom(
 	pack Pack, //              : pack to load
 	from int, //               : starting index
@@ -1006,13 +852,8 @@ func (r *Refs) descendFrom(
 	var pass int             // passed items by current step
 
 	for {
-		// - pass is number of elements iterated (not skipped)
-		//        for current step
-		// - rewind means that we need to find next element from
-		//        root of the Refs, because the Refs has been
-		//        changed
-		// - err is loading error, malformed Refs error or
-		//        ErrStopIteration
+		// pass counts elements iterated in this step, rewind means find the next one from the root,
+		// and err is a load error, a malformed Refs or ErrStopIteration.
 		pass, rewind, err = r.descendNode(pack, r.refsNode, r.depth, shift, i,
 			descendFunc)
 
@@ -1041,15 +882,8 @@ func (r *Refs) descendFrom(
 
 }
 
-// Descend iterates over all values descending order until
-// first error or the end. Use ErrStopIteration to
-// break iteration. Any error is returned by given function
-// (except the ErrStopIteration) is returned by the Descend()
-// method
-//
-// The Descend allows to cahnge the Refs inside given
-// ascendFunc. It's possile to iterate inside the descendFunc
-// too
+// Descend iterates in descending order until an error or ErrStopIteration. The func may
+// change the Refs or iterate inside it.
 func (r *Refs) Descend(
 	pack Pack, //               : pack to load
 	descendFunc IterateFunc, // : the function
@@ -1071,11 +905,8 @@ func (r *Refs) Descend(
 	return r.descendFrom(pack, r.length-1, descendFunc)
 }
 
-// DescendFrom iterates over all values descending order starting
-// from the 'from' element until first error or the end. Use
-// ErrStopIteration to break iteration. Any error is returned
-// by given function (except the ErrStopIteration) is returned
-// by the DescendFrom() method
+// DescendFrom iterates in descending order from element 'from' until an error or the end.
+// Use ErrStopIteration to stop.
 func (r *Refs) DescendFrom(
 	pack Pack, //               : pack to load
 	from int, //                : index of element to start from
@@ -1117,17 +948,8 @@ func pow(a, b int) (p int) {
 	return p
 }
 
-// dpethToFit returns depth; the Refs with this depth
-// can fit the 'fit' elements
-//
-// since, max number of elements, that the Refs can fit,
-// is pow(r.degree, r.depth+1), then required depth is
-// the base r.degree logarithm of the fit; but since we
-// need interger number, we are using loop to find the
-// number
-//
-// so, both the start argumen and the reply of the function
-// are Refs.depth. E.g. Refs.depth = 'real depth'-1
+// depthToFit returns the Refs depth, which is the real depth minus 1, needed to fit 'fit'
+// elements. The start argument is also a Refs depth.
 func depthToFit(
 	degree Degree, // : degree of the Refs
 	start int, //     : starting depth
@@ -1152,17 +974,11 @@ func depthToFit(
 	return start - 1 // found (-1 turns the start to be Refs.depth)
 }
 
-// appnedCreatingSliceFunc returns IterateFunc that creates slice
-// (the r) from elements of origin. Short words:
-//
-//	refs.AscendFrom(pack, i, slice.appnedCreatingSliceFunc(j))
-//
-// where i and j are slice indices [i:j]
+// appnedCreatingSliceFunc returns an IterateFunc that builds the slice r from elements of
+// the origin, ending at index j.
 func (r *Refs) appnedCreatingSliceFunc(j int) (iter IterateFunc) {
 
-	// in the IterateFunc we are tracking current node and
-	// depth of the current node to avoid unnecessary walking
-	// from root from every element
+	// Track the current node and depth to avoid walking from the root for every element.
 
 	var cn = r.refsNode // current node
 	var depth = r.depth // depth of the cn
@@ -1184,9 +1000,7 @@ func (r *Refs) appnedCreatingSliceFunc(j int) (iter IterateFunc) {
 
 }
 
-// walkUpdatingSlice walks through the refs
-// setting hash and length fields of nodes
-// and mark them as loaded
+// walkUpdatingSlice walks the refs, setting node hash and length and marking them loaded.
 func (r *Refs) walkUpdatingSlice(
 	pack Pack, //    : pack to save
 ) (
@@ -1231,12 +1045,8 @@ func newRefs(
 	return
 }
 
-// Slice returns new Refs that contains values of this Refs from
-// given i (inclusive) to given j (exclusive). If i and j are valid
-// and equal, then the Slcie return new empty Refs.
-// The slice will have the same flags and the same degree. The
-// method returns pointer to the Refs, don't forget dereference
-// the pointer to place the slice
+// Slice returns a new Refs holding elements i up to but not including j, empty if i == j.
+// It has the same flags and degree, and is returned as a pointer.
 func (r *Refs) Slice(
 	pack Pack, //   : pack to load
 	i int, //       : start of the range (inclusive)
@@ -1281,10 +1091,8 @@ func (r *Refs) Slice(
 	return slice, err // done
 }
 
-// hasEnoughFreeSpaceOnTail look for tail
-// of the Refs and returns true if the Refs
-// can fit given number of elements without
-// increasing depth
+// hasEnoughFreeSpaceOnTail reports whether the Refs can fit the elements on its tail
+// without increasing depth.
 func (r *Refs) hasEnoughFreeSpaceOnTail(
 	pack Pack, // : pack to load
 	fit int, //   : number of elements to fit
@@ -1311,19 +1119,8 @@ type appendPoint struct {
 	increase int       // length diff for current subtree
 }
 
-// appendFunc returns an IterateFunc that appends
-// given hashes to the Refs; the appendFunc also
-// returns fini functions that used to finialize
-// the appending; short words
-//
-//	var af, fini = dstRefs.appendFunc(pack)
-//	if err = srcRefs.Ascend(pack, af); err != nil {
-//	     // handle the err
-//	}
-//	if err = fini(); err != nil {
-//	    // handle the err
-//	}
-//	// elements of the srcRefs appended to the dstRefs
+// appnedFunc returns an IterateFunc that appends hashes to the Refs, and a fini function
+// that must be called afterwards to finalize the append.
 func (r *Refs) appnedFunc(
 	pack Pack, //               : pack to save new nodes
 ) (
@@ -1331,9 +1128,7 @@ func (r *Refs) appnedFunc(
 	fini func() (err error), // : finialize
 ) {
 
-	// in the IterateFunc we are tracking current node and
-	// depth of the current node to avoid unnecessary walking
-	// from root from every element
+	// Track the current node and depth to avoid walking from the root for every element.
 
 	// append point
 
@@ -1381,11 +1176,8 @@ func (r *Refs) appnedFunc(
 	return iter, fini
 }
 
-// walkUpdating walks through the refs
-// setting hash fields of nodes to
-// actual values if a node is changed
-// and contentMod flag of the node is
-// set
+// walkUpdating walks the refs and sets actual hashes on changed nodes that have contentMod
+// set.
 func (r *Refs) walkUpdating(
 	pack Pack, //    : pack to save
 ) (
@@ -1401,13 +1193,8 @@ func (r *Refs) walkUpdating(
 	return r.updateHashIfNeed(pack, true)
 }
 
-// Append another Refs to this one. This Refs
-// will be increased if it can't fit all new
-// elements
-//
-// Append optimization: batch insert without per-element rebalance.
-// to append the Refs itself is not implemented
-// yet. Behavior in this case is undefined
+// Append appends another Refs, growing this one as needed, inserting in a batch without
+// rebalancing per element. Appending a Refs to itself is undefined.
 func (r *Refs) Append(
 	pack Pack, //  : pack to load and save
 	refs *Refs, // : the Refs to append to current one
@@ -1442,9 +1229,7 @@ func (r *Refs) Append(
 
 		// we have to rebuild this Refs increasing its depth to fit new elements
 
-		// 1) create new Refs
-		// 2) copy existing Refs to new one
-		// 3) copy given Refs to new one
+		// Create a new Refs, then copy the existing and the given Refs into it.
 
 		// so, here we are using copy+copy to avoid unnecessary
 		// hash calculating
@@ -1494,9 +1279,8 @@ func (r *Refs) Append(
 
 }
 
-// AppendValues to this Refs. The values msut
-// be schema of the Refs. There are no internal
-// checks for the schema. Use nil for blank hash
+// AppendValues appends values, with nil for a blank hash. They must match the Refs schema,
+// which is not checked.
 func (r *Refs) AppendValues(
 	pack Pack, //             : pack to load and save
 	values ...any, // : values to append
@@ -1534,9 +1318,8 @@ func (r *Refs) AppendValues(
 	return r.AppendHashes(pack, hashes...)
 }
 
-// AppendHashes to this Refs. The hashes msut
-// point to objects of schema of the Refs.
-// There are no internal checks for the Schema
+// AppendHashes appends hashes. They must point to objects of the Refs schema, which is not
+// checked.
 func (r *Refs) AppendHashes(
 	pack Pack, //               : pack to load and save
 	hashes ...cipher.SHA256, // : hashes to append
@@ -1565,9 +1348,7 @@ func (r *Refs) AppendHashes(
 
 		// we have to rebuild this Refs increasing its depth to fit new elements
 
-		// 1) create new Refs
-		// 2) copy existing Refs to new one
-		// 3) copy given hashes to the new Refs
+		// Create a new Refs, then copy the existing Refs and the given hashes into it.
 
 		// so, here we are using copy+copy to avoid unnecessary
 		// hash calculating
@@ -1575,9 +1356,7 @@ func (r *Refs) AppendHashes(
 		// (1) create
 		var nr = newRefs(r.degree, r.flags, len(hashes)+r.length)
 
-		// actually argument will not be used,
-		// we set the max to be sure that all
-		// elements will be proceeded
+		// The argument is unused, so pass the max to be sure all elements are processed.
 		var acsf = nr.appnedCreatingSliceFunc(
 			max(r.length, len(hashes)),
 		)
@@ -1633,19 +1412,8 @@ func (r *Refs) Clear() {
 	*r = Refs{}
 }
 
-// Rebuild the Refs if need. The Refs can contain
-// unsaved changes (depending on flags) and this
-// method saves this changes. Also, the Rebuild
-// can reduce depth of the Refs if it's possible.
-//
-// The Rebuild can't be called insisde an iterator.
-// It returns ErrRefsIterating in this case.
-//
-// If LazyUpdatingFlag is set, then you have to
-// call the Rebuild to make the hash actual.
-//
-// The Rebuild does nothing if the Refs in actual
-// state and its depth can't be reduced
+// Rebuild saves pending changes and reduces depth if possible. It is needed for an actual
+// hash with LazyUpdating, and returns ErrRefsIterating inside an iterator.
 func (r *Refs) Rebuild(
 	pack Pack, // : pack to load and save
 ) (
@@ -1681,13 +1449,8 @@ func (r *Refs) Rebuild(
 	return err
 }
 
-// Tree returns string that represents the Refs tree.
-// By default, it doesn't load branhces that is not
-// loaded yet. But the forceLoad argument forces the
-// Tree method to load them using given pack. So, if
-// the forceLaod argument is false, then the pack
-// argument is not used. And if the Refs is not loaded
-// then the Tree method prints only hash
+// Tree returns the Refs tree as a string. It loads unloaded branches only with forceLoad,
+// and prints only the hash of a Refs that is not loaded.
 func (r *Refs) Tree(
 	pack Pack, //      : pack to load
 	forceLoad bool, // : load unloaded branches

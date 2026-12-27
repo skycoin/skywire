@@ -8,9 +8,8 @@ import (
 	"github.com/skycoin/skywire/pkg/skysocks/skysettings"
 )
 
-// TestPoolCeilingFollowsTheRouteBound: --standby-pool -1 holds one tunnel per
-// disjoint route to the exit, never past pool.size_cap, with the cap standing
-// in until the visor has counted the routes. A fixed ceiling ignores both.
+// TestPoolCeilingFollowsTheRouteBound checks that --standby-pool -1 holds one tunnel per
+// disjoint route, never past pool.size_cap, which stands in until routes are counted.
 func TestPoolCeilingFollowsTheRouteBound(t *testing.T) {
 	t.Cleanup(func() { skysettings.Reset() })
 	ceiling := func(c *Client) int {

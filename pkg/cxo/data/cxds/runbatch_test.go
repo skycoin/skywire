@@ -10,10 +10,8 @@ import (
 	"github.com/skycoin/skywire/pkg/cxo/data"
 )
 
-// TestRunBatch_DriveSetsArePersistedOnNilReturn confirms that a sequence of
-// Set calls executed inside RunBatch are durable after fn returns nil — i.e.
-// the surrounding tx commits — and that an outside Get from the same store
-// can see them with rc=1.
+// TestRunBatch_DriveSetsArePersistedOnNilReturn checks that Sets in a nil-returning batch
+// are committed with rc=1.
 func TestRunBatch_DriveSetsArePersistedOnNilReturn(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "rb.db")
 	ds, err := NewDriveCXDS(path)
@@ -55,9 +53,7 @@ func TestRunBatch_DriveSetsArePersistedOnNilReturn(t *testing.T) {
 	}
 }
 
-// TestRunBatch_DriveRollsBackOnError confirms that a non-nil return from fn
-// drops every Set the batch performed — bbolt rolls back the whole tx, so
-// none of the keys end up visible after RunBatch returns.
+// TestRunBatch_DriveRollsBackOnError checks that an error from fn drops every Set.
 func TestRunBatch_DriveRollsBackOnError(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "rb.db")
 	ds, err := NewDriveCXDS(path)
@@ -89,9 +85,8 @@ func TestRunBatch_DriveRollsBackOnError(t *testing.T) {
 	}
 }
 
-// TestRunBatch_DriveInteropWithUnbatchedSet confirms that an unbatched
-// Set/Get/Inc executed against the underlying store sees writes a previous
-// RunBatch made — i.e. the batch and per-op paths share the same bucket.
+// TestRunBatch_DriveInteropWithUnbatchedSet checks that unbatched calls see batched
+// writes.
 func TestRunBatch_DriveInteropWithUnbatchedSet(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "rb.db")
 	ds, err := NewDriveCXDS(path)
@@ -137,9 +132,8 @@ func TestRunBatch_DriveInteropWithUnbatchedSet(t *testing.T) {
 	}
 }
 
-// TestRunBatch_MemoryIsPassthrough confirms that on the in-memory CXDS,
-// RunBatch invokes fn with the receiver — there's no tx to commit and
-// writes are visible to outside Get without RunBatch having returned.
+// TestRunBatch_MemoryIsPassthrough checks that in-memory writes are visible before
+// RunBatch returns.
 func TestRunBatch_MemoryIsPassthrough(t *testing.T) {
 	m := NewMemoryCXDS()
 	t.Cleanup(func() { _ = m.Close() }) //nolint:errcheck

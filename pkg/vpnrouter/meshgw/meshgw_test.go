@@ -94,9 +94,8 @@ func TestResolveRejectsGarbage(t *testing.T) {
 	}
 }
 
-// TestTLSMITMEndToEnd proves the HTTPS path: a client speaking TLS to
-// <pk>.dmsg gets a leaf minted by the gateway's CA, and the decrypted request
-// is bridged to a plain-HTTP mesh upstream — the reply comes back over TLS.
+// TestTLSMITMEndToEnd checks that a TLS client gets a leaf from the gateway CA and the
+// request reaches a plain-HTTP mesh upstream, with the reply over TLS.
 func TestTLSMITMEndToEnd(t *testing.T) {
 	// Plain-HTTP "mesh service" (stands in for a dmsg-reachable HTTP server).
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -160,9 +159,8 @@ func TestTLSMITMEndToEnd(t *testing.T) {
 	}
 }
 
-// TestBridgeSendsTerminatedTLSToPort80: HTTPS terminated at the gateway is
-// plain HTTP by the time it reaches the peer, so it has to go to the peer's
-// HTTP port. Dialing the 443 the client asked for reaches nothing.
+// TestBridgeSendsTerminatedTLSToPort80 checks that terminated HTTPS is dialed on the
+// peer's HTTP port, as 443 reaches nothing.
 func TestBridgeSendsTerminatedTLSToPort80(t *testing.T) {
 	ports := make(chan uint16, 2)
 	dial := func(_ context.Context, _ string, _ cipher.PubKey, port uint16, _ []skynetweb.RouteLabel) (net.Conn, error) {
@@ -204,9 +202,8 @@ func TestBridgeSendsTerminatedTLSToPort80(t *testing.T) {
 	}
 }
 
-// TestRouteLabelsReachTheDial: a name pinned to a transport gets an IP of its
-// own, and the dial is handed the transport ID, so the pin is not lost to the
-// plain name's lease.
+// TestRouteLabelsReachTheDial checks that a transport-pinned name gets its own IP and the
+// dial receives the transport ID.
 func TestRouteLabelsReachTheDial(t *testing.T) {
 	routes := make(chan []skynetweb.RouteLabel, 2)
 	dial := func(_ context.Context, _ string, _ cipher.PubKey, _ uint16, route []skynetweb.RouteLabel) (net.Conn, error) {

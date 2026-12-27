@@ -1,9 +1,6 @@
 // Package commands cmd/apps/skychat/commands/sendack_test.go c4-app-chat
 //
-// What remains of the ack surface in the app: the /message wait_ms clamp. The
-// envelope codec, the ack-waiter map and the inbound-envelope decode moved into
-// the shared controller when the DM core was extracted — their coverage lives
-// in pkg/skychat/dm (controller_test.go, controller_receipts_test.go).
+// Tests for the /message wait_ms clamp. The ack codec and waiters are tested in pkg/skychat/dm.
 package commands
 
 import (

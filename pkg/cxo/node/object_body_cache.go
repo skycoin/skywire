@@ -9,11 +9,8 @@ import (
 	"github.com/skycoin/skywire/pkg/cxo/node/msg"
 )
 
-// Large objects are encoded once and the encoded msg.Object body is shared by
-// every request for them. Objects are content-addressed, so one encoding is
-// right for all requesters, and a send queue then holds a reference instead
-// of its own copy. TPD serves ~3.5 MB snapshot objects to hundreds of visors;
-// encoding per request left ~300 copies (1 GB) queued behind slow links.
+// Large objects are encoded once and the body is shared by every requester, so send
+// queues hold references instead of copies.
 const (
 	sharedObjectMinBytes = 64 << 10 // smaller objects are cheaper to encode than to track
 	sharedObjectMaxBytes = 64 << 20 // total encoded bytes kept for reuse

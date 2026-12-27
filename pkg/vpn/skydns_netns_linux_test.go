@@ -2,12 +2,8 @@
 
 // Package vpn pkg/vpn/skydns_netns_linux_test.go c3-app-vpn
 //
-// SkyDNS end to end in a throwaway user, mount and net namespace. Mesh dials go
-// to a SOCKS5 resolving proxy reached over a unix socket, since the namespace
-// has no network of its own.
-//
-//	unshare -rmn env SKYDNS_SOCKS=/path/to.sock SKYDNS_HOST=<label>.dmsg \
-//	  go test -tags skydnsint -run TestSkyDNSNetns -v ./pkg/vpn/
+// SkyDNS test in a namespace, mesh dials via SOCKS5 on a unix socket, run as unshare -rmn
+// env SKYDNS_SOCKS=.. SKYDNS_HOST=.. go test -tags skydnsint -run TestSkyDNSNetns ./pkg/vpn/
 package vpn
 
 import (

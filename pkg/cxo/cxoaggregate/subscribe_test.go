@@ -16,11 +16,8 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// TestAnnouncingVisorsAreSubscribedOnConnect: a visor's announce conn
-// carries nothing until the aggregator subscribes, and the node idles it
-// out after 90 s — so the subscribe has to follow the connect promptly,
-// not wait for its turn in a pass over the whole fleet. The periodic pass
-// is set to an hour here, so only the on-connect path can do it.
+// TestAnnouncingVisorsAreSubscribedOnConnect checks that subscribe follows connect, as
+// announce conns idle out after 90 s. The periodic pass is set to an hour here.
 func TestAnnouncingVisorsAreSubscribedOnConnect(t *testing.T) {
 	const visors = 5
 	env := dmsgtest.NewEnv(t, testTimeout)

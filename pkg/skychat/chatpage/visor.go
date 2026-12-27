@@ -9,10 +9,8 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
-// Visor is what the page reads and writes on the visor behind the chat: its
-// rooms, profile, contact book, skychat password and voice calls. A
-// visorapi.API is one. Skychat without a visor answers with its own CXO
-// group and contact store and refuses the rest.
+// Visor is what the page reads and writes on the visor behind the chat. Skychat without a
+// visor serves its own CXO groups and contacts and refuses the rest.
 type Visor interface {
 	GroupList() ([]visorapi.GroupInfo, error)
 	GroupGet(id string) (visorapi.GroupInfo, error)

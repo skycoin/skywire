@@ -26,9 +26,8 @@ func TestAmountString(t *testing.T) {
 	}
 }
 
-// TestDurationWindowOne verifies a single-sample window tracks the most recent
-// value exactly (the only window size for which the incremental average is
-// exact).
+// TestDurationWindowOne checks that a one sample window tracks the latest value exactly,
+// the only size where the incremental average is exact.
 func TestDurationWindowOne(t *testing.T) {
 	d := NewDuration(1)
 	assert.Equal(t, time.Duration(0), d.Value())

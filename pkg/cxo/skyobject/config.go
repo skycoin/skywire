@@ -58,12 +58,7 @@ const (
 
 // UserHome returns the current user home path
 func UserHome() string {
-	// os/user relies on cgo which is disabled when cross compiling
-	// use fallbacks for various OSes instead
-	// usr, err := user.Current()
-	// if err == nil {
-	//     return usr.HomeDir
-	// }
+	// os/user needs cgo, which is off when cross compiling, so use per-OS fallbacks.
 	if runtime.GOOS == "windows" {
 		home := os.Getenv("HOMEDRIVE") + os.Getenv("HOMEPATH")
 		if home == "" {
@@ -95,30 +90,14 @@ func mkdirp(dir string) error {
 // A Config represents configurations
 // and options of Container
 type Config struct {
-	// Degree of registry.Refs' Merkle-trees.
-	// The option affects new trees only and not
-	// changes existsing registry.Refs
+	// Degree is the degree of new registry.Refs Merkle trees. Existing trees do not change.
 	Degree registry.Degree
 
-	// RollAvgSamples is number of samples used
-	// for rolling (moving) average values for
-	// statistic
+	// RollAvgSamples is the number of samples in the rolling average statistics.
 	RollAvgSamples int
 
-	// TrackRollingAverages runs the per-second goroutines that roll the
-	// statistics above into moving averages. Default true.
-	//
-	// Those averages are readable only through Container.Stat() -> Node.Stat()
-	// -> the node RPC, so a node started without an RPC listener has no way to
-	// observe them and the goroutines tick once a second for nobody. The node
-	// clears this for itself when conf.RPC is empty (see node.NewNode), which
-	// is every in-visor CXO construction — treestore publisher and subscriber,
-	// cxoaggregate and cxopreview — seven nodes per visor, each running two of
-	// these loops. Costly out of proportion on the single-threaded js/wasm
-	// visor, where every wakeup is a full scheduler cycle.
-	//
-	// Counters and totals are unaffected; only the derived per-second averages
-	// stop advancing, and only where nothing could read them.
+	// TrackRollingAverages runs per-second goroutines for moving averages, default true.
+	// Only RPC reads them, so node.NewNode clears it when conf.RPC is empty.
 	TrackRollingAverages bool
 
 	// Cache configs. Set the CacheMaxAmount or the
@@ -133,105 +112,46 @@ type Config struct {
 	// CachePolicy is policy of the Cache. By default it's LRU,
 	// but it's possible to choose LFU if you want
 	CachePolicy CachePolicy
-	// CacheRegistries is number of Registries the Cache
-	// will keep unpacked. A Registry is fast for access
-	// but decoding is slow. And to increase performance
-	// the Cache keeps some Registries unpacked. Set this
-	// field to zero to turn off caching of Registries.
-	// This number should not be too big. Becuse the
-	// CacheCleaning field and strategy doesn't affect
-	// the Registries. If the caceh of the Registries is
-	// full then one removed and one appended
+	// CacheRegistries is how many unpacked Registries to keep, as decoding is slow. Zero
+	// disables it, and CacheCleaning does not apply to them.
 	CacheRegistries int
-	// CacheCleaning is a flaot point number from 0.5 to 0.9.
-	// The number is percent. If the Cache is full, then the
-	// will be cleaned down to this percent of fullness. E.g.
-	// the cache never exceeds the CacheMaxAmount and the
-	// CacheMaxVolume boundaries. Reaching them, the Cache
-	// cleans itself down to the percent using given
-	// CachePolicy
+	// CacheCleaning (0.5 to 0.9) is the fraction the cache is cleaned down to after reaching
+	// CacheMaxAmount or CacheMaxVolume, by CachePolicy.
 	CacheCleaning float64
-	// CacheMaxItemSize is max size of an item the cache will
-	// keep inside. All items bigger will be put to DB directly.
-	// This required to don't keep very big items in the cache.
-	// This items can will break caching algorithms. The
-	// CacheMaxItemSize can't be bigger then
-	// CacheMaxVolume*(1.0 - CacheCleaning)
+	// CacheMaxItemSize is the largest item the cache keeps, larger ones go to the DB. It
+	// cannot exceed CacheMaxVolume*(1.0 - CacheCleaning).
 	CacheMaxItemSize int
 
 	// limits
 
-	// MaxObjectSize is max size of object the CXO can
-	// manipulate. The size is size of encoded vlaue. The
-	// limit is required to protect against intentional
-	// DoS attacks. Because, CXO manipulate with objects
-	// in RAM a very big object can break a node.
-	//
-	// So, reducing this size be sure that database doesn't
-	// contain object large then this limit. Otherwise CXO
-	// falls. To check DB after reducing set the CheckSizes
-	// config to true. If DB contains objects large then
-	// this limit the NewContiner returns error. And this
-	// error can't be solved by CXO, e.g. you should
-	// resolve it yourself. But DB doesn't have any limits
-	// and it will wroks (separetly) fine.
-	//
-	// The MaxObjectSize can't be less then 1024
+	// MaxObjectSize limits encoded object size against DoS, at least 1024. Before lowering
+	// it, clear larger objects from the DB (see CheckSizes), or CXO fails.
 	MaxObjectSize int
 
-	// MaxFillingParallel is limit of subtrees that used
-	// by Filler at the same time. The Filler can walk
-	// all possible subtress sumultaneously, creating
-	// goroutines. The MaxFillingParallel should be closer
-	// to number of connections that used to fill a Root.
+	// MaxFillingParallel limits the subtrees a Filler walks at once. It should be close to
+	// the number of conns used to fill a Root.
 	MaxFillingParallel int
 
 	// DB configs
 
-	// CheckSizes force Container to check sizes of objects
-	// in database. The option can be useful if MaxObjectSize
-	// was reduced after last start and you not sure that
-	// DB contains valid objects. If this option is true then
-	// Container check DB and returns an error if there are
-	// objects alrge then MaxObjectSize limit. But, the
-	// checking stops on first error.
+	// CheckSizes makes the Container fail on the first DB object above MaxObjectSize, useful
+	// after lowering the limit.
 	CheckSizes bool
-	// InMemoryDB uses database in memory. The option is
-	// usability trick for test. If DB field (see blow) is
-	// nil and this field is treu, then default database in
-	// memory will be created and used
+	// InMemoryDB creates and uses an in-memory database when DB is nil, for tests.
 	InMemoryDB bool
-	// DBPath is path to database file. Because DB consist of
-	// two files, the DBPath will be concated with extensions
-	// ".cxds" and ".idx". See also DB field. E.g. for path
-	// "~/.skycoin/cxo/db" Container creates or opens files
-	// "~/.skycoin/cxo/db.cxds" and "~/.skycoin/cxo/db.idxdb".
-	// The DBpath doesn't create directories. Use DataDir to
-	// be sure that path created. The DBPath used for tests
-	// and examples. But it can be used for other
+	// DBPath is the database path, extended with ".cxds" and ".idx". It does not create
+	// directories, so use DataDir for that.
 	DBPath string
-	// DataDir will be created if it's not empty. If DB field
-	// of the config is nil, InMemoryDB is false and DBPath
-	// is empty, then database will be created under the
-	// DataDir (even if it's empty). In this case, names of
-	// the files will be "db.cxds" and "db.idxdb"
+	// DataDir is created if not empty. With DB nil, InMemoryDB false and DBPath empty, it
+	// holds "db.cxds" and "db.idxdb".
 	DataDir string
 
 	// DB is *data.DB you can provide. If the field is not nil
 	// nil, then DPPath and InMemoryDB fields ignored.
 	DB *data.DB
 
-	// NoSyncCXDS opens the on-disk CXDS + IdxDB with NoSync=true,
-	// skipping fdatasync at each transaction commit. Trades crash
-	// durability for an order-of-magnitude reduction in write
-	// traffic (see cxds.DriveOptions / idxdb.DriveOptions for the
-	// full rationale). Set this when the underlying CXO data is
-	// content-addressed AND the publisher's in-memory tree is the
-	// source of truth — losing a torn write at crash time is fine
-	// because the next BatchWindow tick republishes everything.
-	//
-	// Has no effect when InMemoryDB is true or DB is non-nil
-	// (those paths don't open files at all).
+	// NoSyncCXDS skips fdatasync for CXDS and IdxDB (see cxds.DriveOptions). Safe when the
+	// publisher republishes. No effect with InMemoryDB or a set DB.
 	NoSyncCXDS bool
 }
 
@@ -253,15 +173,8 @@ func NewConfig() (conf *Config) {
 
 	conf.MaxObjectSize = MaxObjectSize
 
-	// MaxFillingParallel was previously left at its int zero value here
-	// — that zeroed through to (*Node).maxFillingParallel and triggered
-	// the magic-1024 fallback in pkg/cxo/node/head.go's maxParallel(),
-	// which sized Filler.limit + Filler.rq to 1024 per Filler. Under
-	// concurrent fillers that pinned thousands of goroutines parked in
-	// (*Filler).get's select, producing scheduler pressure visible in
-	// production pprof (5700+ goroutines stuck on fill.go:82). The
-	// MaxFillingParallel constant was always documented as 10 ("ten
-	// parallel subtrees") in this file — just never assigned.
+	// Set this explicitly. A zero once fell back to 1024 per Filler and parked thousands of
+	// goroutines.
 	conf.MaxFillingParallel = MaxFillingParallel
 
 	// data dir

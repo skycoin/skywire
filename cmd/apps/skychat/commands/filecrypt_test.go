@@ -1,10 +1,7 @@
 // Package commands cmd/apps/skychat/commands/filecrypt_test.go c4-app-chat
 //
-// The attachment container: that it round-trips at every size boundary,
-// that the plaintext is genuinely gone from the bytes on disk, that a
-// tampered or truncated file fails loudly instead of decoding to garbage,
-// and that the decrypted view still seeks — the property HTTP Range
-// requests (video scrubbing) depend on.
+// Tests that the attachment container round-trips, hides the plaintext, rejects tampering and
+// truncation, and still seeks for HTTP Range.
 package commands
 
 import (
@@ -51,9 +48,8 @@ func readAllSealed(t *testing.T, path string, keys [][]byte) []byte {
 	return out
 }
 
-// Sizes chosen around the chunk boundary, where an off-by-one in the
-// final-chunk bookkeeping hides: empty, short, exactly one chunk, one byte
-// over, and several chunks with a partial tail.
+// TestSealedAttachmentRoundTripsAtChunkBoundaries uses sizes around the chunk boundary, where
+// an off-by-one in the final chunk would hide.
 func TestSealedAttachmentRoundTripsAtChunkBoundaries(t *testing.T) {
 	key := testFileKey(0x11)
 	for _, size := range []int{0, 1, 100, chunkPlainSize - 1, chunkPlainSize, chunkPlainSize + 1, 3*chunkPlainSize + 7} {
@@ -186,9 +182,7 @@ func TestPlaintextFileIsReportedAsNotSealed(t *testing.T) {
 	}
 }
 
-// Seeking is what makes <video> scrubbing work: the browser asks for a
-// byte range and http.ServeContent seeks into the reader. Whole-file
-// decryption would have quietly broken this.
+// TestSealedAttachmentServesRanges checks seeking, which <video> scrubbing needs.
 func TestSealedAttachmentServesRanges(t *testing.T) {
 	key := testFileKey(0x66)
 	plain := make([]byte, 5*chunkPlainSize+1234)

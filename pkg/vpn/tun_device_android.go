@@ -16,47 +16,24 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-/*
-On Android an app may not open /dev/net/tun: the TUN belongs to the system,
-which hands it out through VpnService only after the user has granted the VPN
-consent. So the phone's TUN is created by the Kotlin side and its file
-descriptor is passed here over a unix socket as SCM_RIGHTS ancillary data —
-the same handoff every non-root Android VPN uses.
-
-The app is the server on an abstract unix socket; this side is the client. One
-control connection lives for as long as the device does, carrying newline-
-delimited JSON:
-
-	→ {"op":"establish","addr":"192.168.255.6/29","gateway":"192.168.255.5","mtu":1500,"dns":""}
-	← {"ok":true}                                        + the TUN fd (SCM_RIGHTS)
-	→ {"op":"down"}
-	← {"ok":true}
-
-`establish` is the whole of SetupTUN: address, MTU, DNS and routes are declared
-on VpnService.Builder, which is the only way to set them without CAP_NET_ADMIN.
-`down` drops the interface, which is what routing traffic directly means here —
-see os_client_android.go, where the shared client's route calls land.
-*/
+// Android TUN, whose descriptor the app's VpnService passes over an abstract unix socket
+// (SCM_RIGHTS), driven by newline-delimited JSON `establish` and `down` requests.
 
 const (
-	// androidVPNSocketEnvKey names the abstract unix socket the app listens
-	// on. It is an env var rather than a constant so the app owns the name;
-	// the default below is what it uses today.
+	// androidVPNSocketEnvKey names the env var holding the app's abstract unix socket, so the
+	// app owns the name.
 	androidVPNSocketEnvKey = "SKYWIRE_ANDROID_VPN_SOCKET"
 
 	// The leading '@' is Go's spelling of Linux's abstract socket namespace
 	// (a leading NUL byte) — the namespace Android's LocalServerSocket uses.
 	androidVPNSocketDefault = "@com.skycoin.skywire.vpn"
 
-	// androidTUNName is cosmetic: the interface is named by the system, and
-	// nothing on this side can rename it. It only reaches log lines and the
-	// (ignored) ifcName argument of SetupTUN.
+	// androidTUNName is cosmetic, since the system names the interface. It only reaches logs
+	// and SetupTUN's ignored ifcName.
 	androidTUNName = "tun0"
 
-	// A round trip is a Builder call plus a sendmsg — milliseconds in
-	// practice. The budget only has to be generous enough to survive a busy
-	// main thread, and short enough that a dead app fails the dial instead of
-	// wedging the tunnel.
+	// Long enough to survive a busy main thread, short enough that a dead app fails the dial
+	// rather than wedging the tunnel.
 	androidTUNHandshakeTimeout = 10 * time.Second
 
 	androidTUNOpEstablish = "establish"
@@ -77,15 +54,13 @@ var (
 // androidTUNRequest is one control line to the app.
 type androidTUNRequest struct {
 	Op string `json:"op"`
-	// Addr is the interface address in CIDR form, Gateway the peer address
-	// the server assigned. Android needs only Addr, but the gateway is sent
-	// so the app can log the pair it was configured with.
+	// Addr is the interface address in CIDR form and Gateway the server's peer address, sent
+	// only so the app can log the pair.
 	Addr    string `json:"addr,omitempty"`
 	Gateway string `json:"gateway,omitempty"`
 	MTU     int    `json:"mtu,omitempty"`
-	// DNS is empty unless the user set --dns; the app substitutes its own
-	// default then, because a full-tunnel VPN that declares no resolver can
-	// strand the phone on a LAN one it can no longer reach.
+	// DNS is empty unless --dns is set, and the app then uses its own default, or a full tunnel
+	// could strand the phone on an unreachable LAN resolver.
 	DNS string `json:"dns,omitempty"`
 	// Mode is empty for SkyVPN's full tunnel, androidTUNModeDNS for SkyDNS's.
 	Mode string `json:"mode,omitempty"`
@@ -109,11 +84,8 @@ type androidTUNReply struct {
 	DNS []string `json:"dns,omitempty"`
 }
 
-// androidTUN is a TUNDevice whose descriptor comes from the Android app.
-//
-// It exists before it has a descriptor: newTUNDevice is called by the shared
-// client before the handshake with the VPN server is done, and only SetupTUN
-// knows the address the interface must carry.
+// androidTUN is a TUNDevice whose descriptor comes from the app. It exists before it has
+// one, since only SetupTUN knows the address.
 type androidTUN struct {
 	mu   sync.Mutex
 	ctl  *net.UnixConn
@@ -153,9 +125,8 @@ func (t *androidTUN) Write(p []byte) (int, error) {
 	return f.Write(p)
 }
 
-// Close implements TUNDevice. Closing the control channel is also how the app
-// learns the core is gone: with the killswitch off that is its cue to drop the
-// interface, and with it on it deliberately keeps blocking.
+// Close implements TUNDevice. Closing the control channel tells the app the core is gone,
+// and with the killswitch on it keeps blocking.
 func (t *androidTUN) Close() error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -195,10 +166,8 @@ func (t *androidTUN) establishReq(req androidTUNRequest) error {
 		return os.ErrClosed
 	}
 
-	// Reconnecting to the same server lands the same address, and then the
-	// interface already up IS the one being asked for. Leaving it alone is
-	// what keeps a killswitched reconnect seamless: establishing again would
-	// swap the descriptor out from under a tunnel that never went down.
+	// An interface already up with these parameters is left alone, keeping a killswitched
+	// reconnect seamless without swapping the descriptor.
 	if t.file != nil && t.params == req {
 		return nil
 	}
@@ -218,9 +187,8 @@ func (t *androidTUN) establishReq(req androidTUNRequest) error {
 	return nil
 }
 
-// down drops the interface, so the phone goes back to its normal networking.
-// Idempotent: the shared client deletes both half-space routes, and a stop
-// with the killswitch on runs the same path a second time.
+// down drops the interface so the phone returns to normal networking. It is idempotent, as
+// both half-space route deletes and a killswitched stop call it.
 func (t *androidTUN) down() error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -285,9 +253,8 @@ func (t *androidTUN) established() (*os.File, error) {
 	}
 }
 
-// roundTrip sends one request and reads its reply, redialing once if the
-// existing control channel turns out to be dead — an app that was restarted
-// under us should cost a reconnect attempt, not the session. Call with mu held.
+// roundTrip sends a request and reads the reply, redialing once if the channel is dead,
+// as after an app restart. Call with mu held.
 func (t *androidTUN) roundTrip(req androidTUNRequest) (*os.File, error) {
 	conn, err := t.dial()
 	if err != nil {
@@ -415,12 +382,8 @@ func parseTUNFd(oob []byte) (*os.File, error) {
 	return nil, errAndroidTUNNoFd
 }
 
-// tunFile wraps the descriptor so the Go runtime polls it.
-//
-// The mode matters: a blocking descriptor leaves a Read parked in the kernel
-// with no way out, so replacing the interface (or a killswitched stop) would
-// hang the copy goroutine forever. A non-blocking one is registered with the
-// netpoller instead, and Close unblocks every pending Read with os.ErrClosed.
+// tunFile wraps the fd non-blocking so the netpoller lets Close unblock a pending Read,
+// which would otherwise hang the copy goroutine.
 func tunFile(fd int) (*os.File, error) {
 	if err := unix.SetNonblock(fd, true); err != nil {
 		_ = unix.Close(fd)

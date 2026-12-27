@@ -1,28 +1,7 @@
 // Package skysocks pkg/skysocks/upload_stripe.go c4-app-proxy — striped, resumable uploads.
 //
-// The download direction survives losing a tunnel because a byte range
-// addresses a chunk INDEPENDENTLY: a chunk whose stream dies is re-fetched on a
-// live tunnel and the browser's next byte arrives in 0.6-1.2 s. A POST had no
-// such addressing — one stream, one tunnel, an unknown prefix consumed at the
-// origin — so the same cut that downloads survive lost 3 of 3 uploads
-// (bench/2026-09-16/6745065a5-degrade: 30/45/44 MB of 50 delivered, hash_ok
-// 0/3, curl seeing only the 100 Continue).
-//
-// Against a sink that OPTS IN (the `X-Chunked-Upload: bytes` advertisement of
-// cmd/skywire-cli/commands/proxy/loadtest.go) the upload gets the download's
-// property: the body is cut into offset-addressed chunks, each chunk is its own
-// PUT on its own stream spread across the tunnels, a chunk is durable only on
-// its 2xx, and a chunk whose tunnel dies is re-sent at once on another one. The
-// chunk that completes the object answers with the sink's whole-object hash,
-// which is what the browser sees for its original request — so a hash check
-// does not care which path carried the bytes.
-//
-// Opt-in is a single explicit header, probed per origin and cached. It is never
-// inferred: sending a partial body to an origin that did not advertise it is
-// data corruption. An origin that does not opt in keeps today's behavior, with
-// one addition — a body small enough to buffer is replayed whole on a surviving
-// tunnel if the one under it dies before the origin committed a response
-// (spliceReplayable).
+// Striped uploads as offset-addressed PUT chunks that survive a lost tunnel, only for
+// origins advertising X-Chunked-Upload. Partial bodies to others would corrupt data.
 package skysocks
 
 import (
@@ -51,68 +30,46 @@ var (
 	// uploadStripeMinBytes is the smallest body worth addressing in chunks. Below
 	// it the per-chunk ack round trips cost more than the striping wins.
 	uploadStripeMinBytes int64 = 4 << 20
-	// uploadChunkBytes is the CEILING on one chunk, and so on one buffer. The
-	// chunk an object is actually cut with is planned from its length
-	// (planUploadChunk) and never exceeds this.
+	// uploadChunkBytes is the ceiling on one chunk and buffer. planUploadChunk picks the size
+	// from the object's length and never exceeds it.
 	uploadChunkBytes int64 = 4 << 20
-	// uploadMemBytes bounds the chunk buffers alive at once, independent of the
-	// body size: the producer reads the browser's body only into a free slot, and
-	// a slot is freed only when its chunk is DURABLE (the sink's prefix past it),
-	// because only then are the bytes no longer needed for a re-send. A 2c/4G exit
-	// has been OOM-killed for less (#4252) and the client end runs on the same
-	// class of hardware.
+	// uploadMemBytes bounds live chunk buffers whatever the body size. A slot frees only when
+	// its chunk is durable, as the bytes are the re-send (#4252).
 	uploadMemBytes int64 = 32 << 20
-	// uploadConcurrency is how many chunks one tunnel may carry at once. Holding
-	// it to the router's per-leg send window (2 x 4 MiB) was over-conservative: a
-	// writer that parks at the window is a writer with bytes ALREADY queued, which
-	// is what fills the leg at the next window opening — a single striped upload
-	// ran at 0.78 of the single-route reference with 2, while two concurrent ones
-	// with 8 chunks in flight reached 10.4 MB/s on the same pair.
+	// uploadConcurrency is chunks per tunnel. Holding it to the router's per-leg send window
+	// (2 x 4 MiB) was too conservative, as queued writers fill the leg.
 	uploadConcurrency = 4
-	// uploadReplayMaxBytes caps the generic-POST replay buffer: a body this size
-	// or smaller is remembered as it flows so the request can be re-sent whole
-	// when its tunnel dies before the origin committed a response.
+	// uploadReplayMaxBytes caps the body remembered for a generic POST, so it can be re-sent
+	// whole if its tunnel dies before the origin responds.
 	uploadReplayMaxBytes int64 = 8 << 20
 )
 
 const (
-	// uploadProbeTTL is how long an origin's opt-in answer is trusted. Short
-	// enough that a sink restarted without the feature stops being striped to
-	// within one cache generation.
+	// uploadProbeTTL is how long an opt-in answer is trusted, so a sink restarted without the
+	// feature soon stops being striped to.
 	uploadProbeTTL = 5 * time.Minute
 	// uploadAckTimeout bounds the wait for a chunk's ack once its body is out.
 	uploadAckTimeout = 60 * time.Second
-	// uploadIdleTimeout is the rolling per-write progress window of a chunk body:
-	// a moving tunnel completes however slow it is, a stalled one fails inside one
-	// window (the same bytes-are-liveness standard the chunk fetch applies).
+	// uploadIdleTimeout is the rolling per-write window of a chunk body. A slow tunnel
+	// completes and a stalled one fails within one window.
 	uploadIdleTimeout = 30 * time.Second
-	// uploadEarlyTries bounds the 425s one chunk may wait out. The sink answers
-	// 425 when the chunk is beyond its reorder window, which our own memory gate
-	// already makes rare; the bound only stops a pathological loop.
+	// uploadEarlyTries bounds the 425s (chunk beyond the sink's reorder window) one chunk may
+	// wait out, only to stop a pathological loop.
 	uploadEarlyTries = 20
 	// uploadEarlyWaitMax caps the Retry-After a 425 may impose.
 	uploadEarlyWaitMax = 5 * time.Second
-	// uploadBusyBackoff / uploadBusyTries govern a 503: the sink's sessions are
-	// all taken, which is not this chunk's fault and not something another tunnel
-	// fixes, so it is the one case that waits.
+	// uploadBusyBackoff and uploadBusyTries govern a 503. All sink sessions are taken, which
+	// no other tunnel fixes, so this case waits.
 	uploadBusyBackoff = time.Second
 	uploadBusyTries   = 3
-	// uploadCutTries is how many times a chunk the sink refused as SHORT is sent
-	// again. A short chunk means the PUT body ended before its declared length,
-	// which the sink can only ever see because something between us and it cut
-	// the body — so it says nothing about the object and the bytes, still in our
-	// hand, belong on another tunnel. One re-send: a second short chunk in a row
-	// is a path that cannot carry this chunk at all and the object fails with the
-	// sink's own reason.
+	// uploadCutTries is re-sends of a chunk refused as short, meaning the body was cut on the
+	// way. A second short chunk fails the object with the sink's reason.
 	uploadCutTries = 1
 	// uploadReplayTries is how many times a generic POST may be replayed after
 	// the tunnel under it died with no response committed.
 	uploadReplayTries = 2
-	// uploadDurableWait is how long a chunk that has been ACKED but is not yet in
-	// the sink's contiguous prefix waits for the frontier to reach it before
-	// assuming the sink dropped it. The sink evicts the furthest chunk it is
-	// holding to make room for the frontier, so a 2xx is a receipt, not durability
-	// — X-Upload-Received is.
+	// uploadDurableWait is how long an acked chunk may sit outside the sink's prefix before
+	// it is assumed evicted. A 2xx is a receipt, and X-Upload-Received is durability.
 	uploadDurableWait = 5 * time.Second
 	// uploadResendPasses bounds how many times one chunk may be sent again
 	// because the sink's prefix never reached it.
@@ -121,10 +78,8 @@ const (
 	uploadAckBodyLimit = 64 << 10
 )
 
-// uploadHeld is the bytes of upload chunk buffers alive across the process and
-// uploadHeldPeak their high-water mark. The mem gate is what bounds them; these
-// make the bound observable — the test asserts the peak never passes
-// uploadMemBytes however large the body is.
+// uploadHeld and uploadHeldPeak count live chunk buffer bytes across the process, so a
+// test can assert the peak stays within uploadMemBytes.
 var (
 	uploadHeld     atomic.Int64
 	uploadHeldPeak atomic.Int64
@@ -154,11 +109,8 @@ type uploadCandidate struct {
 	window int64  // the sink's advertised reorder window (0 = it did not say)
 }
 
-// classifyUpload reports what may be done with a request the splitter peeked.
-// It returns nil for anything that is not an upload with a KNOWN length: a
-// chunked body has no last byte to address and no size to bound a buffer with,
-// and a request that already carries a Content-Range is addressing its own
-// offsets — re-addressing it would corrupt it.
+// classifyUpload returns nil unless the upload has a known length and no Content-Range,
+// which re-addressing would corrupt.
 func classifyUpload(r *http.Request, head []byte, host string) *uploadCandidate {
 	if r == nil || (r.Method != http.MethodPost && r.Method != http.MethodPut) {
 		return nil
@@ -186,18 +138,15 @@ func classifyUpload(r *http.Request, head []byte, host string) *uploadCandidate 
 	return u
 }
 
-// uploadProbeCache remembers, per origin host:port, whether it advertised
-// X-Chunked-Upload — one probe per origin per uploadProbeTTL rather than one per
-// upload. It hangs off rangeSplitConfig so it is per-client: two clients in one
-// process (the tests) never answer for each other's origin.
+// uploadProbeCache remembers per origin whether it takes chunked uploads, for
+// uploadProbeTTL. It is per client.
 type uploadProbeCache struct {
 	mu sync.Mutex
 	m  map[string]uploadProbeEntry
 }
 
-// uploadProbeEntry is one origin's answer: whether it takes chunks, and the
-// reorder window it said it would hold for one upload (X-Upload-Window, 0 when
-// it did not say).
+// uploadProbeEntry is one origin's answer, with its reorder window (X-Upload-Window, 0 if
+// unsaid).
 type uploadProbeEntry struct {
 	ok     bool
 	window int64
@@ -236,11 +185,8 @@ func (c *Client) originKey(host string) string {
 	return net.JoinHostPort(host, strconv.Itoa(c.rangePlainPort()))
 }
 
-// startUploadProbe asks the origin whether it takes chunked uploads, answering
-// from the cache when it can. The probe rides its OWN exit stream, pipelined
-// behind its own CONNECT the way a chunk fetch is, and runs while the caller is
-// still reading stream0's CONNECT reply — so it costs no round trip that was not
-// already being waited on, and stream0 stays pristine for the fallback splice.
+// startUploadProbe asks, or answers from cache, whether the origin takes chunked uploads.
+// It uses its own exit stream, so stream0 stays pristine for the fallback splice.
 func (c *Client) startUploadProbe(u *uploadCandidate) <-chan uploadProbeEntry {
 	res := make(chan uploadProbeEntry, 1)
 	key := c.originKey(u.host)
@@ -299,10 +245,8 @@ func (c *Client) probeChunkedUpload(u *uploadCandidate) (e uploadProbeEntry, ans
 	return e, true
 }
 
-// buildUploadHead reconstructs the browser's request head for one chunk: the
-// original headers minus the hop-by-hop and body-framing ones, plus this
-// chunk's Content-Range and length. method/uri/contentRange vary per use; a zero
-// length and an empty range make the HEAD probe.
+// buildUploadHead rebuilds the request head for one chunk with its Content-Range and
+// length. A zero length and empty range make the HEAD probe.
 func buildUploadHead(req *http.Request, method, uri string, length int64, contentRange string) []byte {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s %s HTTP/1.1\r\n", method, uri)
@@ -335,30 +279,24 @@ func newUploadID() string {
 	return hex.EncodeToString(b[:])
 }
 
-// uploadStripe drives one striped upload: read the body sequentially into a
-// bounded set of chunk buffers, send each as its own PUT on its own tunnel, and
-// relay the ack that completes the object as the browser's response.
+// uploadStripe drives one striped upload, sending each chunk as its own PUT and relaying
+// the completing ack as the browser's response.
 type uploadStripe struct {
 	c    *Client
 	u    *uploadCandidate
 	id   string
 	body io.Reader
-	// chunk is the chunk size this object was cut with: planned from the object
-	// under the upload.chunk_bytes ceiling, then snapshotted by run so neither a
-	// mid-upload knob change nor a tunnel arriving late can move a boundary the
-	// sink has already addressed.
+	// chunk is this object's chunk size, snapshotted by run so no mid-upload knob or tunnel
+	// change moves a boundary the sink has addressed.
 	chunk int64
-	// planned is that size, held across every reader of the tunables so slots(),
-	// headroom() and the send loop all divide by the SAME chunk. Zero until the
-	// first read; an object with no known total never plans one (the knob is then
-	// the chunk, as it was before the plan existed).
+	// planned holds the chunk size so slots(), headroom() and the send loop use the same one.
+	// It is zero until first read.
 	planned atomic.Int64
 	// pl is the object's spread ledger: which tunnel each chunk goes on, and
 	// what each tunnel has carried of this body. Set by run.
 	pl *spreadPlanner
-	// burst is the chunk→tunnel assignment for an object whose chunks are ALL
-	// admitted before any of them reports back. nil for everything else, which
-	// is every object long enough that the picker gets feedback in time.
+	// burst assigns chunks to tunnels for an object whose chunks are all admitted before any
+	// reports back, and is nil otherwise.
 	burst *uploadBurst
 
 	mu       sync.Mutex
@@ -369,10 +307,8 @@ type uploadStripe struct {
 	ackedAt  time.Time // when it last advanced
 	err      error
 	final    []byte
-	// evicted holds the chunk starts the sink NAMED as dropped (X-Upload-Evicted)
-	// since they were last sent. A named drop is re-sent the moment the notice
-	// lands, so the uploadDurableWait backstop is the rare path — it only covers
-	// an eviction whose notice was lost with its own tunnel.
+	// evicted holds chunk starts the sink named (X-Upload-Evicted), re-sent at once. The
+	// uploadDurableWait backstop covers only a lost notice.
 	evicted map[int64]bool
 }
 
@@ -382,16 +318,13 @@ func newUploadStripe(c *Client, u *uploadCandidate, body io.Reader) *uploadStrip
 	return s
 }
 
-// serveStripedUpload takes ownership of the browser conn for an upload to an
-// origin that opted in, and answers it with the sink's own completion response.
-// The exit stream the browser's CONNECT opened is NOT used — every chunk opens
-// its own — so the caller closes it before calling this.
+// serveStripedUpload answers the browser with the sink's completion response. The browser's
+// exit stream is unused, so the caller closes it first.
 func (c *Client) serveStripedUpload(conn net.Conn, u *uploadCandidate) {
 	defer conn.Close() //nolint:errcheck,gosec
 
-	// Answer Expect: 100-continue ourselves. The browser is waiting for it before
-	// it sends a byte, and no chunk stream must ever inherit that wait: each PUT
-	// is written head-then-body with no Expect at all.
+	// Answer Expect: 100-continue ourselves. The browser waits for it, and no chunk PUT sends
+	// Expect.
 	if strings.Contains(strings.ToLower(u.req.Header.Get("Expect")), "100-continue") {
 		if _, err := io.WriteString(conn, "HTTP/1.1 100 Continue\r\n\r\n"); err != nil {
 			return
@@ -401,9 +334,8 @@ func (c *Client) serveStripedUpload(conn net.Conn, u *uploadCandidate) {
 	s := newUploadStripe(c, u, conn)
 	final, err := s.run()
 	if err != nil {
-		// The same sentence three ways: the app log, the 502's X-Upload-Error
-		// header and the 502's body. A bench row that fails has the header on
-		// hand whether or not anyone can reach this app's log.
+		// Put the same error in the app log, X-Upload-Error header and 502 body, so a failed bench
+		// row shows it without the log.
 		why := fmt.Errorf("striped upload %s: %d bytes failed with %d acked: %w", u.host, u.total, s.received(), err)
 		if c.appCl != nil {
 			c.appCl.Log().Warnf("%v", why)
@@ -422,15 +354,12 @@ func (c *Client) serveStripedUpload(conn net.Conn, u *uploadCandidate) {
 // run reads the body into bounded buffers and sends the chunks. It returns the
 // serialized response the browser gets — the ack that completed the object.
 func (s *uploadStripe) run() ([]byte, error) {
-	// The spread ledger for this body, planned on the UPLOAD capacity estimate.
-	// takeSlot still decides HOW MANY chunks may be out at once; the planner
-	// decides WHICH tunnel each of them takes. min_routes is applied FIRST, so
-	// the chunk below is planned over the width the object will actually have.
+	// The spread ledger uses upload capacity. takeSlot sets how many chunks are out and the
+	// planner which tunnel. min_routes goes first so the chunk fits the real width.
 	s.pl = s.c.newSpreadPlanner(spreadUp)
 	s.pl.ensureRoutes()
-	// The chunk size is planned from the object and snapshotted for the whole of
-	// it: the sink addresses a chunk by its offset, so re-planning mid-body would
-	// cut the next chunk on a boundary the sink is not expecting.
+	// Plan and snapshot the chunk size once, as the sink addresses chunks by offset and a new
+	// size mid-body would break its boundaries.
 	t := s.tunables()
 	s.chunk = t.chunk
 	slots := s.slotsFrom(t)
@@ -460,12 +389,8 @@ func (s *uploadStripe) run() ([]byte, error) {
 		wg.Add(1)
 		go func(start, end int64, buf []byte) {
 			defer wg.Done()
-			// The admission slot and the memory slot come apart here. The SLOT is
-			// what admits the next chunk's stream, and the chunk stops needing it the
-			// moment the sink acks: waiting for DURABILITY instead made an
-			// out-of-order ack hold the slot until the prefix caught up, so the slots
-			// refilled in a burst and the tunnels idled at every wave edge. The
-			// memory slot still runs to durability — the bytes are the re-send.
+			// The admission slot frees on the ack, or tunnels idle at wave edges. The memory slot
+			// runs until durability, since the bytes are the re-send.
 			var once sync.Once
 			freeSlot := func() { once.Do(s.dropSlot) }
 			err := s.sendChunk(start, end, buf, freeSlot)
@@ -488,27 +413,13 @@ func (s *uploadStripe) run() ([]byte, error) {
 	if final != nil {
 		return final, nil
 	}
-	// Every chunk is durable but no ack carried the hash — the completing ack's
-	// stream died after the sink absorbed it. The sink's status probe answers the
-	// same thing.
+	// Every chunk is durable but the completing ack was lost, so get the hash from the status
+	// probe.
 	return s.fetchFinal()
 }
 
-// slots is how many chunk buffers may exist at once — the memory gate, and with
-// it the most bytes the upload ever offers the sink out of order. It is the
-// smaller of our own ceiling and the reorder window the sink advertised, LESS
-// one tunnel's worth of headroom.
-//
-// The headroom is what the cut bench cost us: the sink charges inflight +
-// held + this chunk against its window, so a chunk being SENT AGAIN is a second
-// charge beside the copy it is still holding. Filling the window with live
-// buffers left no room for that, and the sink evicted an already-202'd chunk to
-// admit the re-send — each eviction a 5 s stall and a 4 MiB re-send, three of
-// them a failed object (bench/2026-09-16/3194b7cc8-smoke: 0.43/0.76 MB/s after
-// the cut, one trial a 502).
-// The three knobs come from ONE snapshot per call and are handed down, so a
-// settings pull landing mid-call cannot divide the window by a new chunk size
-// and subtract a headroom counted in the old one.
+// slots is the chunk buffer limit, the smaller of our ceiling and the sink's window, less
+// headroom for re-sends, or the sink evicts acked chunks. One tunables snapshot.
 func (s *uploadStripe) slots() int { return s.slotsFrom(s.tunables()) }
 
 func (s *uploadStripe) slotsFrom(t uploadTunables) int {
@@ -524,10 +435,8 @@ func (s *uploadStripe) slotsFrom(t uploadTunables) int {
 	return int(n)
 }
 
-// headroom is the chunks of the sink's window slots() leaves free for re-sends:
-// one tunnel's worth, but never more than half the window — otherwise raising
-// perTunnel would narrow an OLD sink (a 16 MiB window) to a single live buffer,
-// which is the pipeline stall this is meant to remove.
+// headroom is chunks left free in the sink's window for re-sends, one tunnel's worth but
+// at most half, so an old 16 MiB sink keeps more than one live buffer.
 func (s *uploadStripe) headroom() int { return s.headroomFrom(s.tunables()) }
 
 func (s *uploadStripe) headroomFrom(t uploadTunables) int {
@@ -540,15 +449,8 @@ func (s *uploadStripe) headroomFrom(t uploadTunables) int {
 	return n
 }
 
-// perTunnel is how many chunks one tunnel may carry at once: upload.concurrency,
-// or the bandwidth-delay depth when upload.depth_dynamic is on. Read once per
-// admission decision by the caller (takeSlot asks on each wait, headroom on
-// each call), so a knob change lands on the next slot rather than mid-chunk.
-//
-// The depth is computed against the chunk THIS OBJECT was planned with — the
-// one run() snapshotted, else the planned size tunables() holds — because the
-// bandwidth-delay product is a count of chunks and a count against the ceiling
-// would under-queue an object cut finer than it.
+// perTunnel is chunks per tunnel, upload.concurrency or the bandwidth-delay depth, counted
+// in this object's chunk size. Callers read it once per admission.
 func (s *uploadStripe) perTunnel() int {
 	t := s.tunables()
 	if s.c == nil {
@@ -561,17 +463,8 @@ func (s *uploadStripe) perTunnel() int {
 	return s.c.tunnelDepth(chunk, true, t.perTunnel())
 }
 
-// tunables is this object's coherent read of the upload knobs, with the chunk
-// size PLANNED from the object instead of taken as the knob's own value:
-// upload.chunk_bytes is the CEILING, and an object that is only a few ceilings
-// long is cut finer so every tunnel has chunks to carry (a 10 MB object at the
-// fixed 4 MiB chunk split 2+1 over two tunnels and ran at half the single-route
-// reference — bench/2026-09-16/2ca6cf7b3-sweep).
-//
-// The size is planned ONCE and then held: a tunnel promoted mid-upload must not
-// move a boundary the sink has already taken bytes at. An object with no known
-// total — nothing the plan can divide — keeps reading the knob live, so a bare
-// stripe in a unit test still follows a knob that moves under it.
+// tunables reads the upload knobs coherently, with the chunk planned from the object under
+// upload.chunk_bytes and then held. An unknown total reads the knob live.
 func (s *uploadStripe) tunables() uploadTunables {
 	t := uploadSnapshot()
 	if s.u == nil || s.u.total <= 0 {
@@ -592,10 +485,8 @@ func (s *uploadStripe) tunables() uploadTunables {
 	return t
 }
 
-// uploadBurst is one object's chunk→tunnel assignment, keyed by the chunk's
-// start offset. It is handed out ONCE per chunk: a chunk that has to go again
-// is placed by the picker, which by then has the feedback the plan was written
-// without.
+// uploadBurst maps chunk start offset to tunnel. Each entry is handed out once, and a
+// re-send goes to the picker, which then has feedback.
 type uploadBurst struct {
 	mu sync.Mutex
 	by map[int64]*yamux.Session
@@ -614,19 +505,8 @@ func (b *uploadBurst) take(start int64) *yamux.Session {
 	return s
 }
 
-// planBurst is the object's placement when EVERY chunk is admitted before any
-// of them reports back, and nil when it is not.
-//
-// The admission gate is the narrower of the memory slots and
-// activeLiveCount × upload.concurrency. An object with more chunks than that
-// has a tail placed with feedback — measured live, a 50 MB upload (12 chunks
-// over 8 slots) is fine — and is left to the picker. An object with FEWER
-// chunks than slots has none: all four chunks of a 10 MB upload are placed in
-// one burst against a ledger nothing has moved a byte against, and the picker's
-// round-robin answer put a chunk on a 135.8 ms tunnel that then ran ~3.6 s at
-// ~0.7 MB/s while the 31.6 ms tunnel idled 2.6 s of it
-// (bench/2026-09-16/e128db1ff-smoke/mux-tunnels-2: 3/1 x0.393 and 2/1/1 x0.265
-// against 4/0 x1.107).
+// planBurst places all chunks when the object has fewer than the slots, so none gets
+// feedback first. It is nil otherwise, leaving placement to the picker.
 func (s *uploadStripe) planBurst(t uploadTunables, slots int) *uploadBurst {
 	if s.c == nil || !setUploadBurstPlan() || s.u == nil || s.u.total <= 0 || t.chunk <= 0 {
 		return nil
@@ -643,9 +523,8 @@ func (s *uploadStripe) planBurst(t uploadTunables, slots int) *uploadBurst {
 	if len(sessions) < 2 {
 		return nil
 	}
-	// A tunnel with no upload measurement but a capacity prior enters the
-	// burst weighed by its prior; one with neither stays 0 and is credited
-	// medianMeasured, which is spreadBurst's own honest fallback.
+	// An unmeasured tunnel with a prior is weighed by it. One with neither stays 0 and gets
+	// medianMeasured in spreadBurst.
 	for i := range caps {
 		if caps[i] <= 0 && i < len(priors) {
 			caps[i] = priors[i]
@@ -673,9 +552,8 @@ func (s *uploadStripe) activeTunnels() int {
 	return s.c.activeTunnels()
 }
 
-// takeSlot blocks until the chunks in flight are fewer than the tunnels can
-// carry. The count is re-read every wait, so losing a tunnel narrows the upload
-// to what survives instead of piling its share onto the survivor.
+// takeSlot blocks until in-flight chunks are below what the tunnels carry, rereading each
+// wait so a lost tunnel narrows the upload.
 func (s *uploadStripe) takeSlot() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -761,11 +639,8 @@ func (s *uploadStripe) awaitDurable(start, end int64) bool {
 			delete(s.evicted, start)
 			return false
 		}
-		// The prefix has reached our offset and our bytes are not in it. A chunk
-		// the sink still held would have been drained in under the same lock that
-		// moved the prefix, so ours is gone — evicted to make room for a frontier
-		// chunk — and only we can put it back. Waiting instead is the deadlock the
-		// cut test found: every later chunk waits for a frontier nobody re-sends.
+		// The prefix passed our offset without our bytes, so the sink evicted them. Only we can
+		// re-send, and waiting would deadlock every later chunk.
 		if s.acked >= start {
 			return false
 		}
@@ -788,34 +663,17 @@ type chunkAck struct {
 	retryAfter time.Duration // Retry-After
 	evicted    []int64       // X-Upload-Evicted: chunk starts the sink dropped from its window
 	final      []byte        // the serialized response, when it carries the object's hash
-	// reason is the refusal's own first line, kept only for a status that fails
-	// the object. The 2026-09-16 compose set failed four uploads with nothing but
-	// "sink answered 400" to read afterwards, and which of the sink's five 400s
-	// it was decided what the bug even was.
+	// reason is the refusal's first line, kept only for a status that fails the object, to
+	// tell apart the sink's several 400s.
 	reason string
 }
 
-// errChunkAbandoned marks an attempt whose stream THIS CLIENT closed under the
-// body. Whatever came back on it afterwards describes our own truncation, not
-// the chunk; the deferred guard turns this into errTunnelSnubbed or
-// errSessionClosed, both of which retry at once on another tunnel.
+// errChunkAbandoned marks a stream this client closed under the body. The deferred guard
+// turns it into errTunnelSnubbed or errSessionClosed, which retry at once.
 var errChunkAbandoned = errors.New("skysocks: the chunk's stream was taken from under its body")
 
-// sendChunk delivers one chunk and does not return until the SINK says it is
-// durable — its offset inside the contiguous prefix of X-Upload-Received.
-//
-// A 2xx alone is only a receipt. A chunk that arrived ahead of the frontier sits
-// in the sink's bounded reorder window, and the sink evicts the furthest of
-// those to admit a frontier chunk when it must (loadtest.go evictFurthest); the
-// object would then never complete and nobody would know. So the buffer is kept
-// until the prefix passes it, and a prefix that has stopped moving means the
-// chunk is gone and goes again.
-//
-// onAck frees the caller's admission slot as soon as the sink has the bytes, so
-// the next chunk's stream opens while this one is still waiting on the prefix. A
-// re-send does not take the slot back: it is the rare path, it must not queue
-// behind the chunks that are moving, and re-admitting it could only deadlock
-// against the slots the other waiters hold.
+// sendChunk returns only when the sink has the chunk in its durable prefix, as a 2xx can
+// be evicted. onAck frees the admission slot early, and a re-send does not retake it.
 func (s *uploadStripe) sendChunk(start, end int64, buf []byte, onAck func()) error {
 	for pass := 1; ; pass++ {
 		s.clearEviction(start)
@@ -843,14 +701,8 @@ func (s *uploadStripe) sendChunk(start, end int64, buf []byte, onAck func()) err
 	}
 }
 
-// deliverChunk puts one chunk, retrying it wherever the mesh can carry it.
-//
-// A chunk is durable only on its 2xx, so every failure mode short of the sink
-// refusing the object outright is a re-send: the tunnel dying under the write is
-// a FREE retry on another tunnel (no backoff, no budget charged — the bytes are
-// still in our hand and any live tunnel can carry them, exactly as a range chunk
-// is refetched), a 425 waits for the sink's reorder window and comes back, and a
-// 503 backs off since no other tunnel can make the sink's sessions free up.
+// deliverChunk retries one chunk until it gets a 2xx. A dead tunnel retries free, a 425
+// waits for the reorder window and a 503 backs off.
 func (s *uploadStripe) deliverChunk(start, end int64, buf []byte) error {
 	var (
 		free     int
@@ -887,12 +739,8 @@ func (s *uploadStripe) deliverChunk(start, end int64, buf []byte) error {
 
 			continue
 		case err == nil && ack.status == http.StatusBadRequest && cut < setUploadCutTries():
-			// The sink's short-chunk refusal: the PUT body ended before the length
-			// it declared. Nothing the sink does can produce that — the body was cut
-			// between us and it — so this is not a verdict on the object, and the
-			// bytes go again on whatever tunnel the planner picks next. Bounded,
-			// because a 400 the sink means (a malformed range, a bad id) would
-			// otherwise loop: a second one in a row fails the object.
+			// A short chunk means the body was cut on the way, not a verdict, so send it again. It is
+			// bounded, since a real 400 would otherwise loop.
 			cut++
 			attempt--
 
@@ -931,10 +779,8 @@ func uploadRetryWait(d time.Duration) time.Duration {
 	return d
 }
 
-// putChunk makes ONE attempt: a fresh stream on a tunnel the picker chooses, the
-// SOCKS5 greeting, CONNECT and PUT head in one write, then the body going out
-// under a rolling write deadline WHILE the handshake replies and the ack are
-// read back — so the chunk costs no idle round trip of its own at either end.
+// putChunk makes one attempt, writing greeting, CONNECT and PUT head together and reading
+// replies while the body goes out.
 func (s *uploadStripe) putChunk(start, end int64, buf []byte) (ack chunkAck, err error) {
 	size := end - start + 1
 	sess, st, err := s.c.openChunkStreamFor(
@@ -942,29 +788,21 @@ func (s *uploadStripe) putChunk(start, end int64, buf []byte) (ack chunkAck, err
 	if err != nil {
 		return ack, err
 	}
-	// The chunk is durable only on its 2xx, so an attempt that ends any other
-	// way carried nothing this object should be charged for: the bytes go
-	// again, on whatever tunnel the planner picks next.
+	// A chunk is durable only on its 2xx, so any other end must not be charged to the object.
 	defer func() {
 		if err != nil || ack.status/100 != 2 {
 			s.pl.settle(sess, size, 0)
 		}
 	}()
 	defer st.Close() //nolint:errcheck,gosec
-	// A tunnel that dies under this PUT fails it AT ONCE — the deadlines are for a
-	// slow tunnel, not a gone one — labeled errSessionClosed so the chunk goes to
-	// a live tunnel without backing off. guardChunkTunnel unblocks a parked WRITE
-	// as readily as a parked read, which is what an upload spends its time in,
-	// and it books the chunk as outstanding work on the tunnel so a tunnel that
-	// acks nothing is snubbed and its slots re-issued.
+	// A dying tunnel fails the PUT at once with errSessionClosed, unblocking writes too.
+	// The chunk is booked as work, so a tunnel that acks nothing is snubbed.
 	g := s.c.guardChunkTunnel(sess, st)
 	defer func() { err = g.err(err) }()
 	// The ack wait re-arms its deadline; after a snub it must stay in the past.
 	ackDeadline := g.deadliner(st, nil)
-	// The abort (abortStream) unblocks the ack read with a deadline error, so
-	// an attempt taken away under its body can fail as a timeout, a write
-	// error or a refusal, whichever lands first. All of them are OUR doing:
-	// name the abandonment, which g.err above then classifies. Runs before it.
+	// An abort can surface as a timeout, write error or refusal, all our doing, so name it
+	// abandoned for g.err above to classify. Runs before it.
 	defer func() {
 		if err != nil && g.abandoned() {
 			ack, err = chunkAck{}, errChunkAbandoned
@@ -978,28 +816,8 @@ func (s *uploadStripe) putChunk(start, end int64, buf []byte) (ack chunkAck, err
 		return ack, err
 	}
 
-	// The body goes out on its own goroutine and the answers are read WHILE it
-	// does — BOTH answers. Blocking on the SOCKS5 handshake before starting the
-	// body left one whole leg RTT (~142 ms live) with nothing on the wire at the
-	// head of every 4 MiB chunk, and a second at its tail waiting for the ack; at
-	// 4 chunks in flight that idle is most of the gap to the single-route
-	// reference (0.78 of it). The exit reads its handshake off the stream
-	// sequentially and only then splices, so the body queued behind the CONNECT
-	// is exactly what it reads next — the pipelining exitWriteConnect documents.
-	//
-	// Reading the answer while the body is still going is separately load-bearing:
-	// a sink that refuses a chunk — 425 when it is beyond the reorder window —
-	// answers without draining the body, deliberately, and refusing to read is its
-	// backpressure. Writing the whole chunk first turns that refusal into a broken
-	// pipe, which reads as a transport fault and burns the chunk's retry budget
-	// instead of waiting the Retry-After out (measured: a 502 to the browser, and
-	// 60 s for a 12 MiB object against a one-chunk window).
-	// The meter the body write and the ack stamp: the UPLOAD half of the snub's
-	// progress evidence. An ack is the sink saying it has the chunk; a slice of
-	// body that COMPLETES its write is the peer's receive window advancing, which
-	// under yamux flow control is the far end consuming what came before it.
-	// Either is proof the tunnel is moving, and a chunk waiting behind three
-	// others on the same tunnel rides on it rather than being timed on its own.
+	// Read answers while the body goes out. It saves idle RTTs, and a 425 comes without
+	// draining the body. Completed writes and acks stamp the snub meter.
 	m := s.c.meterOf(sess)
 	werr := make(chan error, 1)
 	wait := &uploadAckWait{st: ackDeadline}
@@ -1047,18 +865,11 @@ func (s *uploadStripe) putChunk(start, end int64, buf []byte) (ack chunkAck, err
 		}
 		return ack, nil
 	}
-	// Anything else — a 425 above all — was answered WITHOUT draining the body,
-	// so the writer is still parked mid-chunk. Returning here would leave it
-	// writing into a stream the deferred Close is about to take away; end it and
-	// join it, so no goroutine outlives the attempt that started it.
+	// The answer came without draining the body, so end and join the writer, or it writes into
+	// a stream about to close and outlives the attempt.
 	endBodyWriter(st, werr)
-	// A refusal we CAUSED is not the sink's verdict. When the guard took this
-	// stream away under the body — the tunnel was snubbed, or it died — the sink
-	// read a body that ended early and refused it as short; yamux still serves
-	// our reads after that local close, which is the only reason we see the
-	// refusal at all. Hand deliverChunk an ABORTED attempt instead, so the
-	// deferred g.err classifies it and the chunk is re-issued at once on a live
-	// tunnel, free of backoff and free of budget — exactly as a death is.
+	// A refusal we caused by taking the stream is not a verdict, since yamux still serves it.
+	// Mark the attempt abandoned so the chunk is re-issued free.
 	if ack.status/100 != 2 && g.abandoned() {
 		return chunkAck{}, errChunkAbandoned
 	}
@@ -1074,9 +885,8 @@ func ackReason(ack chunkAck) string {
 	return " (" + ack.reason + ")"
 }
 
-// endBodyWriter stops the body goroutine and joins it. Closing the stream is
-// what unparks a writer the sink stopped reading; the error it comes back with
-// is the expected one and is not the chunk's verdict — the sink's status is.
+// endBodyWriter closes the stream to unpark the body goroutine and joins it. Its error is
+// expected, and the sink's status is the verdict.
 func endBodyWriter(st net.Conn, werr <-chan error) {
 	_ = st.Close() //nolint:errcheck,gosec
 	<-werr         //nolint:errcheck
@@ -1105,9 +915,8 @@ func readChunkAck(resp *http.Response, body []byte) chunkAck {
 	if v, err := strconv.Atoi(strings.TrimSpace(resp.Header.Get("Retry-After"))); err == nil && v > 0 {
 		ack.retryAfter = time.Duration(v) * time.Second
 	}
-	// A sink that names what it dropped saves us the uploadDurableWait guess. A
-	// sink that does not send the header is unchanged — the backstop still covers
-	// it, which is what makes the header safe to add to a live protocol.
+	// A sink naming dropped chunks saves the uploadDurableWait guess. Without the header the
+	// backstop still covers it.
 	for f := range strings.SplitSeq(resp.Header.Get("X-Upload-Evicted"), ",") {
 		if v, err := strconv.ParseInt(strings.TrimSpace(f), 10, 64); err == nil && v >= 0 {
 			ack.evicted = append(ack.evicted, v)
@@ -1171,9 +980,8 @@ func (s *uploadStripe) fetchFinal() ([]byte, error) {
 	return serializeResponse(resp, body), nil
 }
 
-// serializeResponse renders an origin response back onto the browser's
-// connection: its status and headers verbatim, minus the framing ones, with the
-// body's own length.
+// serializeResponse renders an origin response with its status and headers verbatim except
+// framing ones, and the body's own length.
 func serializeResponse(resp *http.Response, body []byte) []byte {
 	var b strings.Builder
 	status := resp.Status
@@ -1222,10 +1030,8 @@ func (w *uploadAckWait) bodyDone(err error) {
 	_ = w.st.SetReadDeadline(until) //nolint:errcheck
 }
 
-// writeChunkBody writes a chunk in slices under a ROLLING write deadline: a slow
-// but moving tunnel finishes however long it takes, a stalled one fails inside
-// one window. A single deadline over a whole 4 MiB chunk would fail every chunk
-// on a tunnel below chunk/idle bytes per second.
+// writeChunkBody writes in slices under a rolling deadline, as one deadline over 4 MiB
+// would fail every slow tunnel.
 func writeChunkBody(st net.Conn, buf []byte, idle time.Duration) error {
 	const slice = 256 << 10
 	for off := 0; off < len(buf); {
@@ -1243,17 +1049,8 @@ func writeChunkBody(st net.Conn, buf []byte, idle time.Duration) error {
 
 // --- the generic POST: replay, not resume ---------------------------------
 
-// spliceReplayable is splicePrefixed for an upload to an origin that did NOT opt
-// in, small enough to remember: the body is buffered as it flows, and if the
-// TUNNEL dies before the origin has committed a response the whole request is
-// re-sent on a surviving tunnel. Nothing else changes — the origin sees one
-// ordinary request, and a response byte (past a 1xx, which commits nothing)
-// makes the attempt final.
-//
-// A replayed POST CAN double-apply, if the origin consumed the body and acted on
-// it before its tunnel died without answering. That is the price of surviving a
-// generic POST at all; it is bounded to uploadReplayMaxBytes, to the case where
-// the origin has said nothing, and to uploadReplayTries.
+// spliceReplayable splices a small upload and re-sends it if the tunnel dies before any
+// final response. A replay can double-apply a POST, so it is bounded.
 func (c *Client) spliceReplayable(conn, stream net.Conn, u *uploadCandidate) {
 	defer conn.Close() //nolint:errcheck,gosec
 
@@ -1286,9 +1083,8 @@ func (c *Client) spliceReplayable(conn, stream net.Conn, u *uploadCandidate) {
 	}
 }
 
-// relayUploadOnce runs one attempt of the replayable splice. It returns whether
-// the origin committed a final response (after which no replay may happen) and
-// whether it sent a 1xx interim.
+// relayUploadOnce runs one replayable attempt. It returns whether a final response was
+// committed (no more replays) and whether a 1xx was sent.
 func (c *Client) relayUploadOnce(conn net.Conn, sess *yamux.Session, stream net.Conn, u *uploadCandidate, body *bytes.Buffer, replay, interimSent bool) (committed, sawInterim bool, err error) {
 	if sess != nil {
 		g := c.guardTunnel(sess, stream)
@@ -1300,11 +1096,8 @@ func (c *Client) relayUploadOnce(conn net.Conn, sess *yamux.Session, stream net.
 		}
 	}
 
-	// The body goes up on its own goroutine: what we already hold first (a
-	// replay), then the rest of the browser's. It keeps FILLING the buffer even
-	// after the exit stream dies — that buffer is the only thing that makes a
-	// replay possible, and abandoning it at the first write error would mean the
-	// one case this exists for never had the body.
+	// The body goes up on its own goroutine and keeps filling the buffer even after the exit
+	// stream dies, since a replay needs the whole body.
 	up := make(chan struct{})
 	go func() {
 		defer close(up)
@@ -1408,10 +1201,8 @@ func (u *uploadFollowUp) Read(p []byte) (int, error) {
 	return u.conn.Read(p)
 }
 
-// sessionOf digs the yamux session out of an exit stream, through whatever
-// metering wrappers the splice put around it. nil when the conn is not one of
-// ours (an in-memory pipe in a test), which simply means no tunnel-death
-// labeling and so no replay.
+// sessionOf finds the yamux session under the metering wrappers, or nil for an in-memory
+// test pipe, which means no replay.
 func sessionOf(stream net.Conn) *yamux.Session {
 	for i := 0; i < 8 && stream != nil; i++ {
 		if sr, ok := stream.(interface{ Session() *yamux.Session }); ok {
@@ -1426,10 +1217,8 @@ func sessionOf(stream net.Conn) *yamux.Session {
 	return nil
 }
 
-// meteredWrite stamps the tunnel's ack clock as a chunk body goes out. A write
-// that completes means the peer's yamux receive window advanced, so it is
-// evidence about the far end and not merely about our own send buffer — the
-// same reasoning recvStampConn's write stamp rests on.
+// meteredWrite stamps the tunnel's ack clock on body writes. A completed write means the
+// peer's receive window advanced.
 type meteredWrite struct {
 	net.Conn
 	m *tunnelMeter

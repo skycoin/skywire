@@ -43,9 +43,8 @@ type Schema interface {
 	Name() string       // Name of the Schema if named
 	Len() int           // Length if array
 	Fields() []Field    // Fields if struct
-	// Elem if array, slice or pointer (reference). The Elem returns nil
-	// for other types and if it's Dynamic reference (because schema of
-	// element is not specified by schema)
+	// Elem is the element schema of an array, slice or pointer. It is nil for other types and
+	// for Dynamic references, whose element schema is not specified.
 	Elem() (s Schema)
 
 	RawName() []byte  // raw name if named
@@ -417,9 +416,7 @@ func (s *structSchema) Encode() (b []byte) {
 	return
 }
 
-//
 // Field
-//
 
 // A Field represents struct field
 type Field interface {

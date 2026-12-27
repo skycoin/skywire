@@ -99,11 +99,8 @@ func TestPublisherAllowlistAccessors(t *testing.T) {
 	}
 }
 
-// TestSubscribeHookGatesByAllowlist exercises the OnSubscribeRemote gate
-// wired by NewWithDMSG: with an allowlist {A, B}, a subscribe from A or B
-// is permitted (hook returns nil) and one from C is rejected with the
-// generic errSubscribeRejected. This mirrors the {A,B}-permitted /
-// C-rejected requirement directly against the hook the CXO node calls.
+// TestSubscribeHookGatesByAllowlist checks that with allowlist {A, B} the NewWithDMSG hook
+// permits A and B and rejects C with errSubscribeRejected.
 func TestSubscribeHookGatesByAllowlist(t *testing.T) {
 	pkA, _ := cipher.GenerateKeyPair()
 	pkB, _ := cipher.GenerateKeyPair()
@@ -111,9 +108,7 @@ func TestSubscribeHookGatesByAllowlist(t *testing.T) {
 
 	allow := newAllowState([]cipher.PubKey{pkA, pkB})
 
-	// permits is exactly the predicate subscribeHook consults on the
-	// connecting peer's PeerID; assert the allow/deny split and the
-	// sentinel error the hook maps a denial to.
+	// permits is what subscribeHook consults, so assert the allow and deny split and the error.
 	if !allow.permits(pkA) || !allow.permits(pkB) {
 		t.Fatal("A and B must be permitted by the {A,B} allowlist")
 	}

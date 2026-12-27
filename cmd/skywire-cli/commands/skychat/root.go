@@ -23,14 +23,8 @@ var (
 	httpAddr  string
 	recipient string
 	message   string
-	// sendNet and listenNet are deliberately separate variables: an
-	// earlier version bound the same `networkType` package var to
-	// both sendCmd's and listenCmd's --net flag with different
-	// defaults. cobra's StringVarP writes the default into the
-	// variable at init() time, so the second registration won
-	// — sendCmd's default of "skynet" was clobbered by listenCmd's
-	// default of "", and `skychat send -t X -m hi` (no --net)
-	// surfaced "invalid network type:" because the var was empty.
+	// sendNet and listenNet must stay separate variables. cobra writes a flag's default into
+	// its variable, so sharing one let listen's "" default clobber send's "skynet".
 	sendNet      string
 	sendWait     time.Duration
 	sendRetries  int
@@ -77,18 +71,14 @@ func init() {
 	sendCmd.Flags().StringVar(&sendVia, "via", "", "bypass local chat-app and dial the remote chat-app directly via noise-TCP: tcp://<pk>@host:port. Survives visor / dmsg outages. Use --sk / -c / DMSGCURL_SK for identity. When set, --to becomes optional (the PK in --via is used).")
 	sendCmd.Flags().StringVar(&tcpViaSK, "sk", "", "identity SK for --via tcp (hex). Overrides env + config.")
 	sendCmd.Flags().StringVarP(&tcpViaConfig, "config", "c", "", "skywire.json path — only sk field read, for --via tcp identity")
-	// --to is NOT MarkFlagRequired anymore: when --via tcp://<pk>@host:port
-	// is set, the PK comes from --via and -t is redundant. The Run func
-	// below enforces "either --to or --via" at runtime so both can't be
-	// omitted together.
+	// --to is not MarkFlagRequired because --via tcp://<pk>@host:port carries the PK.
+	// Run enforces that one of the two is given.
 	sendCmd.MarkFlagRequired("msg") //nolint:errcheck,gosec
 
 	listenCmd.Flags().StringVarP(&listenNet, "net", "n", "", "filter by network type (optional; default = all)")
 	listenCmd.Flags().StringVar(&listenFrom, "from", "", "filter by sender public key (optional; full hex PK)")
-	// --raw and --json are mutually exclusive; default (neither set)
-	// escapes \n and \r so each event is exactly one line of stdout
-	// for agent / log-aggregator consumption. See escape.go for the
-	// rationale and exact transformation.
+	// --raw and --json are exclusive. The default escapes \n and \r to keep one line per
+	// event (see escape.go).
 	listenCmd.Flags().BoolVar(&listenRaw, "raw", false, "emit unescaped multi-line message bodies (humans reading directly; not safe for line-based log aggregators)")
 
 	historyCmd.Flags().StringVar(&historyPeer, "peer", "", "filter by peer public key (optional; full hex PK)")
@@ -97,10 +87,8 @@ func init() {
 
 	chatCmd.Flags().StringVarP(&recipient, "to", "t", "", "recipient public key (optional; TUI prompts for it if omitted)")
 	chatCmd.Flags().StringVarP(&sendNet, "net", "n", "skynet", "network type for outgoing messages: skynet or dmsg")
-	// --to deliberately NOT MarkFlagRequired: an empty recipient
-	// drops the TUI into "pick a peer" mode where the textinput
-	// gates entry to chat view on a valid PK. Matches the GUI's
-	// flow where you type the PK into the header before sending.
+	// --to is not required on purpose. An empty recipient opens the TUI's "pick a peer" mode,
+	// which needs a valid PK before the chat view.
 }
 
 // RootCmd contains skychat commands
@@ -141,12 +129,8 @@ Outcomes (--wait > 0):
                          delivered but the peer can't ack. Use
                          --wait=0 against known-old peers.`,
 	Run: func(cmd *cobra.Command, _ []string) {
-		// Recipient resolution. Two valid inputs:
-		//   1. --to <pk-or-alias> — resolved via alias lookup
-		//   2. --via tcp://<pk>@host:port — PK comes from the URL,
-		//      no --to needed (and if both set, the existing
-		//      sendViaTCP cross-validation enforces they match)
-		// Bail with one clear error when neither is provided.
+		// The recipient comes from --to (alias lookup) or from the --via URL, and sendViaTCP
+		// checks that they match if both are set.
 		internal.CheckDirectViaScheme(cmd.Flags(), sendVia, "a direct noise-TCP target (tcp://<pk>@host:port)")
 		if recipient == "" && sendVia == "" {
 			internal.PrintFatalError(cmd.Flags(),
@@ -160,10 +144,7 @@ Outcomes (--wait > 0):
 				internal.PrintFatalError(cmd.Flags(), err)
 			}
 		} else {
-			// --via supplies the PK; parse it here so the verbose
-			// log + post-send "Acked by <pk>" line have a value to
-			// render. parseViaTCPSpec is shared with sendViaTCP, so
-			// any spec error surfaces consistently here.
+			// --via supplies the PK, parsed here for the verbose log and the "Acked by <pk>" line.
 			var rpk cipher.PubKey
 			rpk, _, err = parseViaTCPSpec(sendVia)
 			if err != nil {
@@ -171,13 +152,8 @@ Outcomes (--wait > 0):
 			}
 			pk = rpk
 		}
-		// --via tcp://<pk>@host:port short-circuits the entire HTTP /
-		// chat-app path: dial the remote chat-app's noise-TCP listener
-		// directly, write a chat-msg envelope, optionally wait for ack.
-		// Bypasses the local chat-app entirely — useful when the local
-		// visor is down OR when dmsg-disc / skynet are misbehaving.
-		// --net is ignored in this path; the noise XK handshake pins
-		// the PK from --via, not from --to.
+		// --via bypasses the local chat-app and dials the remote's noise-TCP listener directly.
+		// --net is ignored here, and the noise XK handshake pins the PK from --via, not --to.
 		if sendVia != "" {
 			errOut := cmd.ErrOrStderr()
 			if sendVerbose {
@@ -210,13 +186,8 @@ Outcomes (--wait > 0):
 		if err := validateNetwork(sendNet); err != nil {
 			internal.PrintFatalError(cmd.Flags(), err)
 		}
-		// Retry on HTTP/transport failure only. Ack timeouts (peer-side
-		// failure with --wait) are NOT retried: a peer on the old
-		// unframed binary will time out every time, and a healthy peer
-		// that took >wait to ack will get the message twice if we
-		// retry. The in-handler redial+retry already absorbs the
-		// common transient stale-conn case; --retries here is the
-		// belt-and-suspenders for HTTP-layer / chat-app-down cases.
+		// Retry only HTTP or transport failures. Retrying an ack timeout could deliver twice to
+		// a slow peer, and a peer on the old unframed binary times out every time.
 		attempts := max(sendRetries+1, 1)
 		errOut := cmd.ErrOrStderr()
 		var preCounters *statusCounters
@@ -503,10 +474,8 @@ func fileLimitText(n int64) string {
 	return fmt.Sprintf("%.1f MB", float64(n)/(1<<20))
 }
 
-// validateNetwork rejects anything but "skynet" / "dmsg" — same
-// values the skychat app's /message handler accepts. Centralized so
-// `send`, the interactive `chat` view, and any future variant share
-// one source of truth.
+// validateNetwork accepts only "skynet" or "dmsg", the values the skychat app's /message
+// handler accepts.
 func validateNetwork(n string) error {
 	switch n {
 	case "skynet", "dmsg":
@@ -515,9 +484,7 @@ func validateNetwork(n string) error {
 	return fmt.Errorf("invalid network type %q (use 'skynet' or 'dmsg')", n)
 }
 
-// AckResponse is the JSON body the skychat app's /message endpoint
-// returns when wait_ms > 0. Exported so the TUI / scripted callers
-// can consume the same shape.
+// AckResponse is the body the skychat app's /message endpoint returns when wait_ms > 0.
 type AckResponse struct {
 	Acked  bool   `json:"acked"`
 	ID     string `json:"id,omitempty"`
@@ -529,12 +496,8 @@ type AckResponse struct {
 	Host   string `json:"host,omitempty"`
 }
 
-// postMessage POSTs the message payload to the skychat app's HTTP
-// /message endpoint. Returns nil on 2xx (with no wait) or the ack
-// response when wait > 0. An error means the request failed at the
-// HTTP layer or the chat-app surfaced a 4xx/5xx that's not the
-// 504-on-timeout case (which is returned as a non-nil ack with
-// Acked=false).
+// postMessage POSTs to the skychat app's /message endpoint, with an ack when wait > 0.
+// A 504 ack timeout is not an error, it returns an ack with Acked=false.
 func postMessage(addr, recipientPK, msg, network string, wait time.Duration) (*AckResponse, error) {
 	payload := map[string]any{
 		"recipient": recipientPK,
@@ -549,10 +512,8 @@ func postMessage(addr, recipientPK, msg, network string, wait time.Duration) (*A
 		return nil, fmt.Errorf("marshal request: %w", err)
 	}
 	url := fmt.Sprintf("http://%s/message", addr)
-	// Client timeout: wait + grace. Without this the http.Client's
-	// default no-timeout would let a server-side hang block the CLI
-	// indefinitely; with it, the CLI deadline is always at least
-	// `wait` + 5s so the server's own clamp/timeout fires first.
+	// The client timeout is wait + 5s, so a hung server cannot block the CLI and the
+	// server's own timeout fires first.
 	hc := &http.Client{Transport: chatTransport, Timeout: wait + 5*time.Second}
 	if wait <= 0 {
 		hc.Timeout = 30 * time.Second
@@ -594,11 +555,8 @@ func postMessage(addr, recipientPK, msg, network string, wait time.Duration) (*A
 	return nil, fmt.Errorf("server error %d: %s", resp.StatusCode, strings.TrimSpace(errBody.String()))
 }
 
-// Reconnect cadence for the listen loop. Starts at minReconnectDelay
-// (short enough to recover from a normal visor restart without
-// noticeable downtime) and doubles up to maxReconnectDelay on
-// repeated failures (long enough that a visor that's down for good
-// stops hammering 127.0.0.1). Successful connect resets the backoff.
+// Listen reconnect backoff doubles from min, short enough for a visor restart, up to max
+// so a dead visor is not hammered. A successful connect resets it.
 const (
 	minReconnectDelay = 1 * time.Second
 	maxReconnectDelay = 30 * time.Second
@@ -748,11 +706,8 @@ Filters:
 	},
 }
 
-// listenEvent is the NDJSON wire-shape emitted by listen --json.
-// One JSON object per stdout line; consumers parse line-at-a-time.
-// Field tagging is stable — adding new fields is backward-compatible
-// (consumers ignore unknown fields); changing or removing a field
-// requires a wire-version bump.
+// listenEvent is the NDJSON line emitted by listen --json. Adding fields is compatible,
+// but changing or removing one needs a wire-version bump.
 type listenEvent struct {
 	Type string    `json:"type"`
 	TS   time.Time `json:"ts"`
@@ -788,9 +743,8 @@ const (
 	evtError     = "error"
 )
 
-// emitJSON writes one NDJSON line. Errors are intentionally swallowed
-// — the listener is best-effort and we can't do anything useful if
-// stdout is broken.
+// emitJSON writes one NDJSON line and ignores errors, since nothing useful can be done
+// if stdout is broken.
 func emitJSON(w io.Writer, ev listenEvent) {
 	b, err := json.Marshal(ev)
 	if err != nil {
@@ -800,18 +754,8 @@ func emitJSON(w io.Writer, ev listenEvent) {
 	_, _ = w.Write(b) //nolint:errcheck
 }
 
-// streamSSEOnce opens a single SSE connection and drains it until
-// the stream ends, the context is canceled, or an error occurs.
-// Returns nil on clean end-of-stream so the caller can retry
-// without surfacing it as a failure.
-//
-// netFilter (""|skynet|dmsg) and fromFilter ("" | full-hex PK)
-// suppress non-matching events before any output.
-//
-// raw=false (default) escapes \n / \r in the message body so every
-// text-mode event is exactly one line of stdout; raw=true preserves
-// the original body verbatim. jsonMode supersedes both (the JSON
-// encoder handles escaping natively).
+// streamSSEOnce drains one SSE connection, filtered by netFilter and fromFilter, and
+// returns nil on a clean end. raw keeps newlines unescaped and jsonMode supersedes it.
 func streamSSEOnce(ctx context.Context, out io.Writer, url, netFilter, fromFilter string, jsonMode, raw bool) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
@@ -828,9 +772,7 @@ func streamSSEOnce(ctx context.Context, out io.Writer, url, netFilter, fromFilte
 	}
 
 	scanner := bufio.NewScanner(resp.Body)
-	// Default Scanner buffer is 64KB which can split long SSE payloads
-	// (skychat frames cap at 64KB but the SSE wrapping adds the "data: "
-	// prefix + newline). Bump to 256KB to leave headroom.
+	// The default 64KB Scanner limit can split a 64KB skychat frame once SSE wraps it.
 	scanner.Buffer(make([]byte, 0, 64*1024), 256*1024)
 	for scanner.Scan() {
 		line := scanner.Text()
@@ -885,10 +827,7 @@ func streamSSEOnce(ctx context.Context, out io.Writer, url, netFilter, fromFilte
 				Dir:  dir,
 				Len:  msg.Len,
 			}
-			// Best-effort alias resolution: if the local addressbook
-			// has a name for the PK, surface it as a sibling field so
-			// scripted consumers can pretty-print without re-querying.
-			// Empty when unknown — never blocks or errors.
+			// Add the addressbook alias for the PK if there is one. It is empty when unknown.
 			if alias := lookupAlias(msg.Sender); alias != "" {
 				ev.FromAlias = alias
 			}
@@ -901,10 +840,7 @@ func streamSSEOnce(ctx context.Context, out io.Writer, url, netFilter, fromFilte
 			if msg.Network != "" {
 				netSuffix = "/" + msg.Network
 			}
-			// ">" marks anything that ISN'T a normal inbound event —
-			// outgoing-mirror, future relay/group flows. Keeps text
-			// mode's one-line format readable while distinguishing
-			// the common-case "in" from everything else.
+			// ">" marks anything that is not a normal inbound event, such as the outgoing mirror.
 			dirPrefix := ""
 			if dir != "in" {
 				dirPrefix = ">"
@@ -922,12 +858,8 @@ func streamSSEOnce(ctx context.Context, out io.Writer, url, netFilter, fromFilte
 			fmt.Fprintf(out, "[%s%s%s] %s\n", dirPrefix, display, netSuffix, body) //nolint:errcheck
 		}
 	}
-	// scanner.Err() returns nil on a clean EOF; io.EOF /
-	// io.ErrUnexpectedEOF / a canceled context all show up here too.
-	// Map "the connection went away" cases to nil so the caller's
-	// retry loop treats them as a normal end-of-stream rather than a
-	// fatal log line. A real error (server-side malformed frame,
-	// etc.) still bubbles up.
+	// Treat a lost connection or canceled context as a normal end of stream so the caller
+	// retries quietly. Real errors such as a malformed frame still return.
 	if err := scanner.Err(); err != nil {
 		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || ctx.Err() != nil {
 			return nil

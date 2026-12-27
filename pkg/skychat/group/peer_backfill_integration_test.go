@@ -1,14 +1,7 @@
 // Package group pkg/skychat/group/peer_backfill_integration_test.go c3-app-chat
 //
-// The dmsg-backed lane for peer backfill: the property that a group stays
-// readable when no admin is online.
-//
-// Under the original admin-aggregator topology a non-admin followed admins
-// only, so every leaf had to travel through an admin's feed. Two members
-// could both be up and still not see each other. These tests pin the
-// change and the admin's switch to turn it back off.
-//
-// Reuses the harness in manager_integration_test.go; skipped under -short.
+// dmsg-backed tests that peer backfill keeps a group readable with no admin online, and that
+// an admin can turn it off. Skipped under -short.
 package group
 
 import (
@@ -25,27 +18,8 @@ import (
 // The headline case. A creates the group and admits B and C, then A — the
 // only admin — goes away. B sends; C must still receive it.
 func TestPeerBackfill_MembersReachEachOtherWithNoAdminOnline(t *testing.T) {
-	// SKIPPED: the fixture can't carry this, and the reason is not the
-	// behavior under test.
-	//
-	// Chat delivery between three visors does not come up in the
-	// 1-server dmsgtest env at all — with the admin still ONLINE and
-	// mirroring, C never receives B's message, and the peer dials fail
-	// with dmsg 202 / "i/o deadline reached" rather than anything the
-	// group layer decides. The two-node lane delivers fine (see
-	// TestPeerBackfill_MemberMirrorsPeerLeaves), and the other 3-node
-	// tests in this package only exercise admission, never message flow.
-	//
-	// What this test would add over what already passes: a message
-	// traveling member→member with zero admins online. The mechanism it
-	// rests on IS covered — a plain member mirroring a peer's leaf
-	// verbatim onto its own feed (MemberMirrorsPeerLeaves, over dmsg),
-	// the subscription rule and ring properties (unit), and the admin
-	// toggle converging live (AdminCanTurnItOffAndOn, over dmsg).
-	//
-	// Re-enable behind a fixture that can actually route 3-way member
-	// traffic — more dmsg servers, or the in-process CXO harness the
-	// session tests use instead of dmsgtest.
+	// SKIPPED because three-node chat delivery does not come up in the dmsgtest env, even with
+	// the admin online. Needs a fixture that can route it, such as more dmsg servers.
 	t.Skip("3-node member-to-member chat delivery does not come up in the dmsgtest fixture; see comment")
 
 	nodes := newGroupEnvN(t, 3)
@@ -66,10 +40,7 @@ func TestPeerBackfill_MembersReachEachOtherWithNoAdminOnline(t *testing.T) {
 	_, err = c.mgr.Join(inv)
 	require.NoError(t, err, "C joins")
 
-	// Both non-admins must end up following each other. With two peer
-	// candidates and a fanout of two, the ring degenerates to "follow the
-	// other one" — assert it rather than assume, since everything below
-	// depends on it.
+	// Assert that both non-admins follow each other, since everything below depends on it.
 	waitMember(t, b, rec.ID, func(r Record) bool { return containsPK(r.Members, c.pk) },
 		"B never learned about C")
 	waitMember(t, c, rec.ID, func(r Record) bool { return containsPK(r.Members, b.pk) },
@@ -77,20 +48,8 @@ func TestPeerBackfill_MembersReachEachOtherWithNoAdminOnline(t *testing.T) {
 	waitPeerSub(t, b, rec.ID, c.pk, "B never subscribed to C's feed")
 	waitPeerSub(t, c, rec.ID, b.pk, "C never subscribed to B's feed")
 
-	// Holding the subscription is not the same as having reached the peer.
-	// Two production behaviors make the mesh take a while to come up, and
-	// neither is what this test is about:
-	//
-	//   - the first dial races dmsg discovery settling, and the manager
-	//     only retries a peer after subscriberStaleThreshold (100s);
-	//   - a peer sub completes on the publisher's first Root, and a member
-	//     that has never published has no Root to wait for.
-	//
-	// So warm the mesh while the admin is still up: each non-admin sends
-	// once (giving its feed a Root) and we nudge Connect until the other
-	// actually receives it. That is end-to-end proof B and C are following
-	// each other, which is the precondition — not the subject — of the
-	// assertion below.
+	// Warm the mesh while the admin is up. A first dial can race discovery, retried only after
+	// 100s, and a member that never published has no Root to complete a sub.
 	ctx, cancel := context.WithTimeout(context.Background(), 240*time.Second)
 	defer cancel()
 
@@ -119,9 +78,8 @@ func TestPeerBackfill_MembersReachEachOtherWithNoAdminOnline(t *testing.T) {
 	waitInbox(t, c.inbox, "a non-admin's message with no admin online", hasText(fromB))
 }
 
-// A member mirrors what it receives, which is what makes it able to serve
-// the room to someone else. Assert the mirror lands on the member's own
-// feed rather than inferring it from delivery.
+// TestPeerBackfill_MemberMirrorsPeerLeaves checks that a member's mirror of a received leaf
+// is on its own feed, which is what lets it serve others.
 func TestPeerBackfill_MemberMirrorsPeerLeaves(t *testing.T) {
 	a, b := newGroupEnv(t)
 
@@ -181,9 +139,8 @@ func TestPeerBackfill_MemberMirrorsPeerLeaves(t *testing.T) {
 	require.True(t, found, "B did not mirror the admin's leaf onto its own feed")
 }
 
-// The admin's switch. Turning backfill off has to converge to members and
-// actually close the peer subscriptions — a setting that only took effect
-// after a restart would be worse than none.
+// TestPeerBackfill_AdminCanTurnItOffAndOn checks that turning backfill off converges to
+// members and closes their peer subscriptions without a restart.
 func TestPeerBackfill_AdminCanTurnItOffAndOn(t *testing.T) {
 	nodes := newGroupEnvN(t, 3)
 	a, b, c := nodes[0], nodes[1], nodes[2]
@@ -280,9 +237,8 @@ func waitPeerSub(t *testing.T, n *groupNode, id string, peer cipher.PubKey, msg 
 	waitCond(t, 60*time.Second, func() bool { return hasPeerSub(n, id, peer) }, msg)
 }
 
-// waitInboxNudging waits for a message to land in n's inbox, re-running
-// Session.Connect between polls — the same call the manager's reconnect
-// loop makes, without waiting out its 100s staleness gate.
+// waitInboxNudging waits for a message in n's inbox, calling Session.Connect between polls
+// so it need not wait out the reconnect loop's 100s staleness gate.
 func waitInboxNudging(t *testing.T, ctx context.Context, n *groupNode, id string, pred func([]Message) bool, msg string) {
 	t.Helper()
 	deadline := time.Now().Add(150 * time.Second)

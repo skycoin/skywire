@@ -1,10 +1,7 @@
 // Package address pkg/skychat/address/address_test.go c3-app-chat
-// round-trip and rejection tests for the skychat:// grammar.
 //
-// The rejection half matters more than the happy path: this parser is
-// the first thing an arbitrary pasted or QR-decoded string reaches, so
-// every malformed shape has to fail with a message rather than produce a
-// plausible-looking Address that later costs a dial to disprove.
+// Round trip and rejection tests. Every malformed input must fail with a message, or it
+// would cost a dial to disprove.
 package address
 
 import (
@@ -32,10 +29,7 @@ func mustPK(t *testing.T, hex string) cipher.PubKey {
 
 func TestParseDM(t *testing.T) {
 	pk := mustPK(t, testPK)
-	// Every spelling a user can plausibly arrive with must land on the
-	// same address: the scheme is optional because the field this feeds
-	// used to accept a bare key, and trailing slashes / whitespace are
-	// what a copy-paste or a QR decode leaves behind.
+	// The scheme is optional, and trailing slashes and spaces come from copy, paste and QR.
 	for _, in := range []string{
 		Scheme + testPK,
 		testPK,
@@ -112,9 +106,7 @@ func TestStringIsLowercase(t *testing.T) {
 	}
 }
 
-// An invite link has to be distinguishable rather than merely invalid:
-// one paste box accepts both, and a user who pasted a working invite
-// must not be told their address is malformed.
+// An invite link must be told apart from a malformed address, since one box takes both.
 func TestParseRejectsInviteWithSentinel(t *testing.T) {
 	for _, in := range []string{
 		"skychat:invite:eyJpZCI6IngifQ",
@@ -157,9 +149,7 @@ func TestParseRejects(t *testing.T) {
 	}
 }
 
-// ErrEmpty is separate from a generic parse failure so a caller can keep
-// quiet while the user is still typing rather than flashing an error on
-// an empty field.
+// ErrEmpty is separate so a caller can stay quiet while the user is still typing.
 func TestParseEmptySentinel(t *testing.T) {
 	for _, in := range []string{"", "   ", Scheme, Scheme + "/"} {
 		if _, err := Parse(in); !errors.Is(err, ErrEmpty) {

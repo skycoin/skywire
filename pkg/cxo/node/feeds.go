@@ -36,15 +36,8 @@ type nodeFeeds struct {
 	addcfq chan connFeed // add connection to a feed
 	delcfq chan connFeed // del connection from a feed
 
-	// delete-connection cleanup. A closed connection's cleanup must never
-	// block the caller (Conn.run exit / Node.removeConn). The previous
-	// design sent on a bounded buffered channel which BLOCKED once the
-	// single feeds actor fell behind under connection churn — stranding
-	// tens of thousands of goroutines (and GBs of stacks) parked on the
-	// send. delConn now appends to this unbounded queue under delcMu and
-	// nudges the actor via delcwake; the actor drains it in bounded
-	// batches, so the enqueue is always non-blocking and cleanup still
-	// happens (no drop).
+	// Closed-conn cleanup must never block the caller, so delConn appends to this unbounded
+	// queue under delcMu and wakes the actor, which drains in batches.
 	delcMu    sync.Mutex
 	delcQueue []*Conn
 	delcwake  chan struct{} // wake the actor to drain delcQueue (cap 1)
@@ -199,9 +192,7 @@ func (n *nodeFeeds) handle() {
 		case <-delcwake:
 			n.drainDelConn()
 
-		//
 		// info api
-		//
 
 		case <-listrq:
 			n.handleList()
@@ -381,18 +372,8 @@ func (n *nodeFeeds) handleDelConnFeed(cf connFeed) {
 // (bubbling api)
 func (n *nodeFeeds) broadcastRoot(cr connRoot) {
 
-	// Same hazard receivedRoot documents, on the broadcast side: n.brorq is
-	// drained by the single nodeFeeds event loop, so when that loop backs up
-	// (the feeds↔head filler pipeline congesting) this send parks. Guarding
-	// ONLY on n.closeq means a connection that closes while parked here never
-	// unblocks, stranding the goroutine — and with it the originating Conn —
-	// until node shutdown. Production dumps on transport-discovery showed 87
-	// goroutines parked on this exact send.
-	//
-	// cr.c is nil for locally-published roots (node.go publishes with no
-	// originating connection). A nil channel blocks forever in select, which is
-	// exactly the wanted behavior there: it degrades to the original
-	// two-way select rather than firing spuriously.
+	// Also select on the conn's close, or a send blocked on the backed-up feeds loop leaks
+	// the Conn. cr.c is nil for local publishes, and a nil channel never fires.
 	var connClosed <-chan struct{}
 	if cr.c != nil {
 		connClosed = cr.c.closeq
@@ -420,10 +401,7 @@ func (n *nodeFeeds) handleBroadcastRoot(cr connRoot) {
 
 // (api)
 func (n *nodeFeeds) delConn(c *Conn) {
-	// Non-blocking: a dead connection's cleanup must not block the caller
-	// (Conn.run exit / Node.removeConn). Append to the unbounded queue and
-	// nudge the actor; if a wake is already pending the actor will drain
-	// the whole queue on the next pass. See the delcQueue field comment.
+	// Non-blocking, so a dead conn's cleanup cannot stall the caller. See delcQueue.
 	n.delcMu.Lock()
 	n.delcQueue = append(n.delcQueue, c)
 	n.delcMu.Unlock()
@@ -434,12 +412,8 @@ func (n *nodeFeeds) delConn(c *Conn) {
 	}
 }
 
-// (handler) drainDelConn removes a bounded batch of closed connections
-// from all feeds. It runs in the actor goroutine, so n.fs stays
-// single-threaded. The batch cap bounds how long this monopolizes the
-// actor (so root traffic isn't starved); if connections remain queued it
-// re-arms delcwake and the select loop picks it up again, fairly
-// interleaved with the other cases.
+// drainDelConn removes a bounded batch of closed conns in the actor goroutine, and
+// re-arms delcwake if more remain so root traffic is not starved.
 func (n *nodeFeeds) drainDelConn() {
 	const batchMax = 256
 
@@ -483,16 +457,8 @@ func (n *nodeFeeds) handleDelConn(c *Conn) {
 // (api)
 func (n *nodeFeeds) receivedRoot(c *Conn, r *registry.Root) {
 
-	// receivedRoot runs synchronously on the connection's receiveMsg
-	// goroutine. n.rrq is drained by the single nodeFeeds event loop; if that
-	// loop stalls (e.g. the feeds↔head pipeline backs up), this send blocks.
-	// Guarding ONLY on n.closeq (node shutdown) means a connection that closes
-	// while parked here never unblocks — receiveMsg never returns, its Conn's
-	// run() stays in await.Wait(), and the whole Conn (≈5 goroutines + buffers)
-	// leaks. On a busy transport-discovery that leak reached thousands of
-	// goroutines / multi-GB RSS → OOM. Also select on c.closeq so a closing
-	// connection's receiveMsg unblocks and the Conn is reaped even while the
-	// node-level pipeline is stalled.
+	// receivedRoot runs on the receiveMsg goroutine. Also select on c.closeq, or a stalled
+	// feeds loop would keep a closed conn alive and leak it.
 	select {
 	case n.rrq <- connRoot{c, r}:
 	case <-c.closeq:
@@ -518,9 +484,7 @@ func (n *nodeFeeds) handleReceivedRoot(cr connRoot) {
 
 }
 
-//
 // info api
-//
 
 // (api) get lsit of feeds
 func (n *nodeFeeds) list() (list []cipher.PubKey) {

@@ -1,13 +1,7 @@
 // Package treestore pkg/cxo/treestore/publisher.go c2-net-cxo
-// CXO publisher.
 //
-// The publisher maintains an in-memory tree of named entries. Each
-// Put / Delete mutates the in-memory tree and (after a debounce
-// window) re-builds the corresponding CXO object graph and saves a
-// new Root. Content-addressing means unchanged subtrees keep the
-// same hashes and are not re-fetched by subscribers — only the
-// O(depth) chain of objects from the modified leaf up to the root
-// gets re-encoded and re-broadcast.
+// CXO publisher. Puts and Deletes change an in-memory tree that is saved as a new Root after
+// a debounce. Unchanged subtrees keep their hashes, so only the changed path is resent.
 package treestore
 
 import (
@@ -35,10 +29,8 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// Publisher is a hierarchical CXO publisher. The in-memory tree
-// is the authoritative state; CXO is the broadcast layer. Concurrent
-// Put/Delete are safe; the publisher serializes its publish loop on
-// a single goroutine so encoding always sees a consistent snapshot.
+// Publisher is a hierarchical CXO publisher whose in-memory tree is authoritative. Put and
+// Delete are concurrency safe, and one goroutine publishes a consistent snapshot.
 type Publisher struct {
 	// redial is PubConfig.Redial.
 	redial func(ctx context.Context, peer cipher.PubKey, addr net.Addr) bool
@@ -60,47 +52,24 @@ type Publisher struct {
 	// changes; cleared by the publish loop after a successful Save.
 	dirty bool
 
-	// dirtyGen increments on every mutation that calls markDirty.
-	// The publish loop captures dirtyGen at the moment it takes the
-	// in-memory snapshot, then re-checks after publishRoot returns;
-	// equality means no Put / Delete / PrunePrefix raced the publish,
-	// so it's safe to clear dirty and promote freshSubs into the
-	// per-memNode encode-cache. Inequality means a mutation landed
-	// during the publish window — dirty stays set so the next tick
-	// picks up the new state, and freshSubs is discarded to avoid
-	// pinning the live tree to a stale pubHash that no longer
-	// matches the encoded content.
+	// dirtyGen counts mutations. If it still matches the snapshot after publishRoot, dirty is
+	// cleared and freshSubs are cached, otherwise the next tick publishes again.
 	dirtyGen uint64
 
-	// lastPublishNs is the UnixNano of the last successful publish (real
-	// change OR heartbeat). runLoop's heartbeat re-publishes the current
-	// Root when this is older than heartbeatInterval, so subscribers keep
-	// receiving an inbound Root inside the CXO idle-watchdog window and
-	// don't tear the connection down + re-dial (a full noise+PQ handshake)
-	// on a quiet/static feed. A feed with real changes publishes via the
-	// dirty path and resets this well inside the interval, so busy feeds
-	// never pay the heartbeat, and a quiet feed's republish is a warm
-	// encode-cache walk (no re-serialize).
+	// lastPublishNs is the time of the last successful publish. The heartbeat republishes when
+	// it is older than heartbeatInterval, so subscribers do not re-dial quiet feeds.
 	lastPublishNs atomic.Int64
 
-	// errMu guards the last-publish-error introspection fields below.
-	// Kept separate from mu so PublishState() (called from `skywire cli
-	// visor state`) never contends with the publish loop that holds mu
-	// across the clone/encode window. recordPublishErr is called on every
-	// publishRoot terminal failure; clearPublishErr on every successful
-	// Publish — so LastErr reflects only a STANDING failure. A transient
-	// error the next tick cleared leaves these empty.
+	// errMu guards the last publish error fields. It is separate from mu so PublishState never
+	// waits on the publish loop. A cleared transient error leaves them empty.
 	errMu          sync.Mutex
 	lastErrMsg     string
 	lastErrType    string
 	lastErrMissing bool
 	lastErrNs      int64
 
-	// allow gates which subscriber PKs may connect. nil-set means the
-	// allowlist is disabled (any subscriber is accepted). NewWithDMSG
-	// wires this state into the CXO node's OnSubscribeRemote hook
-	// pre-NewNode so SetAllowlist takes effect immediately and there
-	// is no window where the gate is unconfigured.
+	// allow gates which subscriber PKs may connect, and a nil set allows all. NewWithDMSG wires
+	// it into OnSubscribeRemote before NewNode, so there is no unguarded window.
 	allow *allowState
 
 	// dropLeaves evicts a node's leaf bytes once it is published (see
@@ -127,41 +96,19 @@ type Publisher struct {
 	stopOnce     sync.Once
 }
 
-// memNode is the in-memory mirror of a TreeNode. Children are kept
-// sorted by name on demand (via sortedNames) so the on-the-wire
-// encoding is deterministic and unchanged subtrees produce stable
-// hashes across publishes.
+// memNode mirrors a TreeNode in memory. Children are sorted by name when encoding, so
+// unchanged subtrees keep stable hashes.
 type memNode struct {
 	leaves map[string][]byte   // name → leaf value bytes (nil = not a leaf)
 	subs   map[string]*memNode // name → child node (nil = not a sub-tree)
 
-	// Per-publish encoding cache. pubHash is the hash this sub-node
-	// resolved to in its last successful publish. cached is true when
-	// the in-memory state has not changed since that publish, so the
-	// next publish can place pubHash directly into the parent's
-	// TreeEntry and skip both the recursive encodeNode walk and the
-	// encoder.Serialize/Cache.Set chain entirely. Container.Save's
-	// reference walk increments the rc on the cached hash without
-	// recursing into it (lines 156-167 of skyobject/unpack.go), so the
-	// underlying CXO objects stay alive across publishes as long as
-	// each successive Root references the same hash.
-	//
-	// Any mutation that touches this node OR any descendant clears
-	// cached on every node along the path from the root.
+	// pubHash is the last published hash. While cached it is reused without re-encoding, and
+	// Save's walk keeps its objects alive. Any mutation below clears cached up to the root.
 	pubHash skycipher.SHA256
 	cached  bool
 
-	// mutSeq is a monotonic stamp bumped on every invalidation of this
-	// node (see invalidatePath). It lets publishIfDirty promote the
-	// encode-cache per-subtree instead of all-or-nothing: the snapshot
-	// clone copies mutSeq, encodeNode records it on each freshSub, and
-	// promotion only re-caches a subtree whose live mutSeq still matches
-	// the snapshot's — i.e. that specific subtree wasn't re-mutated
-	// during the publish. Without this, any single concurrent Put during
-	// the (multi-second) encode discarded the WHOLE freshSubs promotion,
-	// so under sustained churn (dmsg-discovery's ~160 reg/s) the cache
-	// never persisted and every publish re-serialized nearly the whole
-	// tree — the GC-bound CPU seen in production.
+	// mutSeq changes on each invalidation of this node, so only subtrees untouched during a
+	// publish are cached again. All-or-nothing promotion never cached under churn.
 	mutSeq uint64
 
 	// evictedFrom, when set, is the published TreeNode that holds the
@@ -176,11 +123,8 @@ type memNode struct {
 	touched uint64
 }
 
-// treeMutSeq is the process-wide monotonic source for memNode.mutSeq.
-// A single shared counter is fine: mutSeq values are only ever compared
-// to the same node's own earlier value, and any re-invalidation yields a
-// strictly larger stamp, so "changed since snapshot" is detected
-// regardless of which publisher produced the intervening bump.
+// treeMutSeq is the process wide source of memNode.mutSeq. Values are only compared to the
+// same node's earlier value, so sharing it is safe.
 var treeMutSeq atomic.Uint64
 
 func newMemNode() *memNode {
@@ -192,10 +136,8 @@ func newMemNode() *memNode {
 
 // Config bundles publisher tunables. Zero values use defaults.
 type Config struct {
-	// BatchWindow is how long to wait after a mutation before
-	// publishing. Zero or negative means publish immediately on
-	// every change. The default is 1 second — short enough to feel
-	// live, long enough to coalesce bursts.
+	// BatchWindow is the wait after a mutation before publishing, to coalesce bursts. Zero or
+	// less publishes at once, and the default is 1 second.
 	BatchWindow time.Duration
 
 	// LeadingEdge publishes the first change after a quiet BatchWindow at
@@ -205,70 +147,44 @@ type Config struct {
 	// Logger overrides the default tag-based logger.
 	Logger *logging.Logger
 
-	// SubscriberAllowlist, when non-nil, restricts which remote PKs
-	// may subscribe to the publisher's feed. nil means the gate is
-	// disabled (any subscriber accepted, the historical default). An
-	// empty non-nil slice means "no subscribers allowed yet" — useful
-	// when staging a feed before authorizing peers via SetAllowlist.
-	//
-	// Callers using New directly with their own CXO node are
-	// responsible for wiring the node's OnSubscribeRemote hook to
-	// consult Publisher.AllowsSubscriber. NewWithDMSG wires it
-	// automatically.
+	// SubscriberAllowlist limits who may subscribe, nil for all and empty for none. Users of New
+	// must wire OnSubscribeRemote to AllowsSubscriber, which NewWithDMSG does.
 	SubscriberAllowlist []cipher.PubKey
 
-	// DropPublishedLeaves keeps no leaf bytes in memory for a sub-tree
-	// once it is published. They are read back from the store when the
-	// sub-tree changes or is read. For feeds whose old sub-trees are large
-	// and settled, such as one per day.
+	// DropPublishedLeaves drops leaf bytes once published and reads them back from the store
+	// when needed. It suits feeds with large settled sub-trees, such as one per day.
 	DropPublishedLeaves bool
 
-	// MemoryEntries, when positive, bounds how many entries (leaves and
-	// sub-trees) of published sub-trees stay in memory. Past it the least
-	// recently used published sub-trees fold into their stored hash and are
-	// read back from the store when touched. It implies DropPublishedLeaves.
+	// MemoryEntries, if positive, bounds published entries in memory by folding the least
+	// recently used sub-trees into their hash. It implies DropPublishedLeaves.
 	MemoryEntries int
 
-	// KeepRoots is how many of the newest Roots the cleanup sweep keeps,
-	// so a subscriber still filling an older Root can fetch its objects.
-	// Zero or less keeps one.
+	// KeepRoots is how many newest Roots the sweep keeps, so slow subscribers can still fetch
+	// them. Zero or less keeps one.
 	KeepRoots int
 
-	// sharedAllow is set internally by NewWithDMSG when it builds the
-	// allowState before constructing the CXO node, so the OnSubscribeRemote
-	// closure and the resulting Publisher share the same state. Not
-	// exported.
+	// sharedAllow is set by NewWithDMSG so the OnSubscribeRemote hook and the Publisher share
+	// one allowState.
 	sharedAllow *allowState
 }
 
-// PubConfig configures NewWithDMSG. Mirrors the relevant CXO knobs
-// so callers don't need to reach into the lower-level node config
-// just to set a data directory.
+// PubConfig configures NewWithDMSG with the CXO node settings callers need.
 type PubConfig struct {
 	BatchWindow time.Duration   // see Config.BatchWindow
 	LeadingEdge bool            // see Config.LeadingEdge
 	Logger      *logging.Logger // see Config.Logger
 	InMemoryDB  bool            // forwarded to skyobject.Config
 	DataDir     string          // forwarded to skyobject.Config (ignored if InMemoryDB)
-	// DmsgPort overrides the listener port; zero falls back to
-	// cxotransport.DefaultCXOPort. Multiple publishers under the same
-	// PK can coexist as long as they use distinct ports — useful for
-	// hosting independent CXO feeds on a single visor.
+	// DmsgPort overrides the listener port, zero meaning cxotransport.DefaultCXOPort.
+	// Publishers under one PK need distinct ports.
 	DmsgPort uint16
 
 	// SubscriberAllowlist, when non-nil, gates the OnSubscribeRemote
 	// hook so only listed PKs may subscribe. See Config.SubscriberAllowlist.
 	SubscriberAllowlist []cipher.PubKey
 
-	// NoSyncCXDS forwards to skyobject.Config.NoSyncCXDS — opens the
-	// underlying CXDS + IdxDB bbolt stores with NoSync=true. Use this
-	// for publishers whose data is content-addressed and rebuildable
-	// from the in-memory tree on every BatchWindow tick (typical for
-	// visor-side stats / user-feed / pair / group publishers).
-	// Trade-off: skip fdatasync per commit → far less disk write
-	// amplification, at the cost of losing the most recent batch on
-	// a hard crash. Acceptable because the publisher republishes from
-	// memory on restart.
+	// NoSyncCXDS opens CXDS and IdxDB with NoSync, cutting disk writes. A crash loses the last
+	// batch, so use it only when the data is rebuilt from memory.
 	NoSyncCXDS bool
 
 	// DropPublishedLeaves, see Config.DropPublishedLeaves.
@@ -288,18 +204,12 @@ type PubConfig struct {
 	Redial func(ctx context.Context, peer cipher.PubKey, addr net.Addr) bool
 }
 
-// NewWithDMSG is a convenience wrapper around New: it constructs a
-// CXO node attached to dmsgC, enables DMSG transport, and hands back
-// a Publisher with the resulting node already wired. The Publisher
-// owns the node — Close releases both.
+// NewWithDMSG creates a CXO node on dmsgC and returns a Publisher that owns it, so Close
+// releases both.
 func NewWithDMSG(dmsgC *dmsg.Client, sk cipher.SecKey, conf PubConfig) (*Publisher, error) {
 	cfg := node.NewConfig()
-	// Bind the CXO node's identity to the publisher's keypair so the
-	// node's handshake-advertised PK matches the feed PK. Otherwise
-	// the CXO node generates a random keypair and remote peers see a
-	// different PK than they expect from the feed metadata — which
-	// breaks any subscriber-allowlist that uses the feed PK as the
-	// gating identity (the per-pair-feed pattern relies on this).
+	// Bind the node identity to sk so the handshake PK matches the feed PK, or allowlists keyed
+	// on the feed PK break.
 	cfg.SecKey = skycipher.SecKey(sk)
 	cfg.Config = skyobject.NewConfig()
 	cfg.Config.InMemoryDB = conf.InMemoryDB
@@ -307,19 +217,14 @@ func NewWithDMSG(dmsgC *dmsg.Client, sk cipher.SecKey, conf PubConfig) (*Publish
 	if conf.DataDir != "" {
 		cfg.Config.DataDir = conf.DataDir
 	}
-	// We're DMSG-only — disable the CXO node's default TCP/UDP/RPC
-	// listeners. They default to :8870 / :8871 / "" respectively, and
-	// hardcoded ports mean two Publishers in the same process collide
-	// on bind. None of those listeners are reachable through DMSG
-	// anyway.
+	// DMSG only, so disable the default TCP, UDP and RPC listeners, whose fixed ports collide
+	// between Publishers in one process.
 	cfg.TCP.Listen = ""
 	cfg.UDP.Listen = ""
 	cfg.RPC = ""
 
-	// Build the allowState before NewNode so the OnSubscribeRemote
-	// closure captures live state. Wired even when the allowlist is
-	// disabled (nil set) so SetAllowlist can later raise the gate
-	// without restarting the node.
+	// Build allowState before NewNode so the hook sees live state and SetAllowlist can close
+	// the gate later without a restart.
 	allow := newAllowState(conf.SubscriberAllowlist)
 	cfg.OnSubscribeRemote = subscribeHook(allow)
 
@@ -357,23 +262,11 @@ func NewWithDMSG(dmsgC *dmsg.Client, sk cipher.SecKey, conf PubConfig) (*Publish
 	return p, nil
 }
 
-// NewWithTCP is the native-TCP analog of NewWithDMSG: it constructs a
-// CXO node that listens on listenAddr over the node's built-in TCP
-// transport (no dmsg, no discovery) and hands back a Publisher with the
-// node already wired. Use this for standalone / dmsg-free deployments
-// where peers connect by an explicit tcp address rather than a
-// discovery-resolved PK (see Subscriber.ConnectTCP). The Publisher owns
-// the node — Close releases both.
-//
-// listenAddr is a "host:port" (e.g. ":8870"). Each node binds its own
-// listener, so distinct feeds hosted in the same process need distinct
-// addresses. The node identity is bound to sk (so the handshake-
-// advertised PK matches the feed PK), mirroring NewWithDMSG.
+// NewWithTCP is NewWithDMSG over the node's own TCP, for dmsg free use. Each feed in a
+// process needs its own listenAddr, and the Publisher owns the node.
 func NewWithTCP(listenAddr string, sk cipher.SecKey, conf PubConfig) (*Publisher, error) {
 	cfg := node.NewConfig()
-	// Bind the CXO node's identity to the publisher's keypair so remote
-	// peers see the feed PK on the handshake — same rationale as
-	// NewWithDMSG (subscriber-allowlist gating keys off the feed PK).
+	// Bind the node identity to sk so peers see the feed PK, which the allowlist keys on.
 	cfg.SecKey = skycipher.SecKey(sk)
 	cfg.Config = skyobject.NewConfig()
 	cfg.Config.InMemoryDB = conf.InMemoryDB
@@ -381,9 +274,7 @@ func NewWithTCP(listenAddr string, sk cipher.SecKey, conf PubConfig) (*Publisher
 	if conf.DataDir != "" {
 		cfg.Config.DataDir = conf.DataDir
 	}
-	// Native-TCP transport: keep the TCP listener (NewNode starts it when
-	// TCP.Listen != ""), and disable UDP / RPC / dmsg. We do NOT call
-	// EnableDMSG.
+	// Keep the TCP listener, disable UDP and RPC, and do not call EnableDMSG.
 	cfg.TCP.Listen = listenAddr
 	cfg.UDP.Listen = ""
 	cfg.RPC = ""
@@ -414,15 +305,8 @@ func NewWithTCP(listenAddr string, sk cipher.SecKey, conf PubConfig) (*Publisher
 	return p, nil
 }
 
-// New constructs a Publisher backed by the given CXO node. The feed
-// PK is derived from sk — the node's own keypair, by convention.
-// The publish loop starts immediately; call Close to stop it.
-//
-// If a previous run published Roots under this PK, New does NOT
-// repopulate the in-memory tree from them. Callers that need to
-// resume from on-disk state should re-Put the entries themselves.
-// (For the visor stats use case, the bbolt store IS the source of
-// truth — the publisher is regenerated from it on each startup.)
+// New returns a Publisher on cxoNode, deriving the feed PK from sk, and starts publishing.
+// Call Close to stop it.
 func New(cxoNode *node.Node, sk cipher.SecKey, conf Config) (*Publisher, error) {
 	if conf.BatchWindow <= 0 {
 		conf.BatchWindow = time.Second
@@ -465,20 +349,8 @@ func New(cxoNode *node.Node, sk cipher.SecKey, conf Config) (*Publisher, error) 
 	p.memoryEntries = conf.MemoryEntries
 	p.dropLeaves = conf.DropPublishedLeaves || p.memoryEntries > 0
 	p.keepRoots = max(conf.KeepRoots, 1)
-	// Hydrate the in-memory tree from the previously-published Root on
-	// the underlying CXO node, if one exists. Without this, every
-	// process restart starts from an empty memNode — the next Put
-	// publishes a Root whose Refs point to a TreeNode containing only
-	// that one new leaf, and subscribers' applySnapshot replaces their
-	// cache with the truncated tree (every historical leaf gets emitted
-	// as a delete event). The bbolt-persisted CXO objects survive the
-	// restart, so the previous Root is reachable via Container.LastRoot;
-	// walking it back into the memNode keeps publish continuity across
-	// process boundaries. Errors here degrade to the empty-tree fallback
-	// (the existing behavior) so a corrupted on-disk state can't block
-	// the publisher from coming up — but log at Warn so the operator-
-	// visible signal is loud enough to investigate: silent fallback
-	// looks exactly like the pre-fix bug from a subscriber's perspective.
+	// Restore the tree from the last Root, or the next Put would publish a truncated tree that
+	// subscribers see as deletes. On error start empty and warn.
 	if err := p.hydrateFromContainer(); err != nil {
 		conf.Logger.WithError(err).
 			Warn("treestore-pub: hydrate from container failed; starting with empty tree (any previously-published leaves will not be in the next published Root)")
@@ -491,16 +363,8 @@ func New(cxoNode *node.Node, sk cipher.SecKey, conf Config) (*Publisher, error) 
 	return p, nil
 }
 
-// hydrateFromContainer walks the previously-published Root for this
-// publisher's feed (if any) and rebuilds p.root from it. Returns nil
-// when the feed has no prior state (fresh publisher); a non-nil error
-// is logged but doesn't block publisher startup (caller falls back to
-// the empty-tree default).
-//
-// Idempotent — safe to call before goroutines start (Publisher.New
-// pattern) and serves as the recovery path for any future "wipe the
-// in-memory tree and rebuild" use case. Locking is intentionally
-// absent: callers hold the only reference to p.root at this point.
+// hydrateFromContainer rebuilds p.root from the feed's last Root, nil if none. It takes no
+// lock, so it must run before the goroutines start.
 func (p *Publisher) hydrateFromContainer() error {
 	c := p.cxoNode.Container()
 	skyPK := skycipher.PubKey(p.pk)
@@ -556,21 +420,8 @@ func rootWhole(c *skyobject.Container, r *registry.Root) bool {
 	return err == nil
 }
 
-// hydrateMemNode is the publisher-side counterpart to subscriber.go's
-// walkTree: same TreeNode decode loop, but builds a memNode tree
-// (with sub-nodes nested by name) instead of a flat path→value map.
-// The shape matches what encodeNode produces, so a subsequent publish
-// against the hydrated tree round-trips through publishRoot and
-// produces a Root identical to the one we just read — until a Put
-// mutates a path, after which the dirty-path-only re-encode keeps
-// the unchanged subtrees stable.
-// dropped accumulates "<path>/<name>(<hash16>)" for each sub-object ref that
-// could not be resolved from CXDS (the filling-trap's persisted form). Such a
-// ref is SKIPPED rather than aborting the whole hydrate, so the intact subtrees
-// survive a restart; path threads the ancestor names for a locatable label.
-// With drop set a sub-tree that came back whole is not copied into memory: its
-// leaves stay in the store the way a published sub-tree does (see evict.go), and
-// it counts as already published so the next publish reuses its hash.
+// hydrateMemNode builds a memNode tree from a stored TreeNode. Missing sub-objects are
+// skipped and listed in dropped. With drop, whole sub-trees stay evicted and published.
 func hydrateMemNode(up registry.Pack, node *TreeNode, dest *memNode, dropped *[]string, path string, drop bool) error {
 	entries, missing, err := readTreeEntries(up, node)
 	if err != nil {
@@ -600,9 +451,7 @@ func hydrateMemNode(up registry.Pack, node *TreeNode, dest *memNode, dropped *[]
 		}
 		var sub TreeNode
 		if err := entry.Sub.Value(up, &sub); err != nil {
-			// Best-effort: a missing (unbacked) sub-object drops only its own
-			// subtree — name the culprit hash and continue with the rest. A
-			// non-missing decode error is real corruption; still abort.
+			// A missing sub-object drops only its subtree. Other decode errors are corruption, so abort.
 			if isMissingObject(err) {
 				*dropped = append(*dropped, fmt.Sprintf("%s(%s)", childPath, entry.Sub.Hash.Hex()[:16]))
 				continue
@@ -657,10 +506,8 @@ func (p *Publisher) Feed() cipher.PubKey {
 	return p.pk
 }
 
-// Subscriptions returns the conns on which peer holds a live subscription to
-// this feed (each receives every Root this publisher sends, heartbeats
-// included), in no particular order. A peer can hold more than one: the conn
-// this side dialed to announce and the one the peer dialed itself.
+// Subscriptions returns the conns where peer subscribes to this feed, in no order. There
+// can be more than one, one dialed by each side.
 func (p *Publisher) Subscriptions(peer cipher.PubKey) []*node.Conn {
 	want := skycipher.PubKey(peer)
 	var out []*node.Conn
@@ -672,31 +519,19 @@ func (p *Publisher) Subscriptions(peer cipher.PubKey) []*node.Conn {
 	return out
 }
 
-// Node returns the underlying CXO node. Exposed so callers can
-// attach a Subscriber to the same node via NewSubscriberOnNode —
-// the per-pair-feed pattern uses one node per pair side, listening
-// on the deterministic pair port, hosting both the publisher's own
-// feed and a subscriber to the peer's feed. Mutating the returned
-// node directly is unsupported; treat it as read-only state.
+// Node returns the CXO node so a Subscriber can be attached with NewSubscriberOnNode. Treat
+// it as read only.
 func (p *Publisher) Node() *node.Node {
 	return p.cxoNode
 }
 
-// Stats returns the underlying CXO node's publisher-side health
-// snapshot. Pass-through to node.Node.Stats() for callers that
-// only have a Publisher handle in scope. See node.PublisherStats
-// for counter semantics.
+// Stats returns the CXO node's publisher health, see node.PublisherStats.
 func (p *Publisher) Stats() node.PublisherStats {
 	return p.cxoNode.Stats()
 }
 
-// PublishState is a secrets-free snapshot of this feed's publish
-// health, surfaced by `skywire cli visor state` under .cxo. It exposes
-// the exact freeze signature — Dirty (in-memory changes awaiting
-// publish) alongside a climbing SecsSinceOKPublish and a standing
-// LastErr — so a stuck feed (the failure mode behind TPD under-
-// reporting a visor's transports) is a single query against the live
-// visor, local or --via dmsg://<pk>, not a log hunt.
+// PublishState is a secrets free view of publish health for `skywire cli visor state` under
+// .cxo, so a frozen feed can be spotted on a live visor.
 type PublishState struct {
 	FeedPK             string  `json:"feed_pk"`
 	Dirty              bool    `json:"dirty"`
@@ -708,17 +543,13 @@ type PublishState struct {
 	LastErrType        string  `json:"last_err_type,omitempty"`
 	LastErrMissingObj  bool    `json:"last_err_is_missing_object,omitempty"`
 	SecsSinceErr       float64 `json:"secs_since_err,omitempty"`
-	// Frozen is true when there is a STANDING publish error AND the
-	// in-memory tree has unpublished changes: the feed has advanced but
-	// no Root has been saved since the failure, so subscribers (e.g.
-	// TPD) are pinned to a stale snapshot. A transient error the next
-	// tick cleared leaves LastErr empty and this false.
+	// Frozen is true when a publish error stands and the tree has unpublished changes, leaving
+	// subscribers on a stale snapshot.
 	Frozen bool `json:"frozen"`
 }
 
-// PublishState returns a live introspection snapshot of this feed's
-// publish health. Cheap: one mu-guarded tree count plus atomic/errMu
-// loads; safe to call concurrently with the publish loop.
+// PublishState returns the current publish health. It is cheap and safe to call while the
+// publish loop runs.
 func (p *Publisher) PublishState() PublishState {
 	p.mu.Lock()
 	dirty := p.dirty
@@ -792,12 +623,8 @@ func countTree(n *memNode) (leaves, nodes int) {
 	return leaves, nodes
 }
 
-// SetAllowlist atomically replaces the subscriber allowlist. nil
-// disables the gate (any subscriber accepted). An empty non-nil
-// slice closes the gate to all subscribers — useful for staging a
-// feed before authorizing peers.
-//
-// A subscriber that is no longer listed loses its subscription at once.
+// SetAllowlist replaces the allowlist, nil for all and empty for none. A subscriber no
+// longer listed loses its subscription at once.
 func (p *Publisher) SetAllowlist(pks []cipher.PubKey) {
 	p.allow.replace(pks)
 	if pks == nil || p.cxoNode == nil {
@@ -819,40 +646,23 @@ func (p *Publisher) Allowlist() []cipher.PubKey {
 	return p.allow.list()
 }
 
-// Denied returns a snapshot of subscribers the allowlist has turned away
-// (most-recent first). Diagnostic surface for `skywire cli visor state`:
-// a denied PK that isn't the consuming service's expected key is the tell
-// that the service dials in under a different CXO node identity than the
-// one the operator allowlisted.
+// Denied returns refused subscribers, newest first. An unexpected PK means the service
+// dials with a different CXO node identity than the one allowlisted.
 func (p *Publisher) Denied() []DeniedSub {
 	return p.allow.deniedList()
 }
 
-// AllowsSubscriber reports whether a subscribe request from pk would
-// pass the gate. NewWithDMSG wires this into the underlying CXO
-// node's OnSubscribeRemote hook automatically. Callers using New
-// directly with their own CXO node should consult this method from
-// their own hook implementation.
+// AllowsSubscriber reports whether pk passes the gate. Users of New with their own node
+// should call it from their OnSubscribeRemote hook.
 func (p *Publisher) AllowsSubscriber(pk cipher.PubKey) bool {
 	return p.allow.permits(pk)
 }
 
-// AnnounceTo brings up (or refreshes) a CXO conn to peerPK over the
-// publisher's underlying DMSG transport. This is a "say hello" call:
-// it doesn't subscribe peerPK to anything, just establishes the
-// conn so the peer's CXO node can see this publisher and subscribe
-// to the publisher's feed in the reverse direction.
-//
-// Used by the visor-stats subsystem to dial the Transport Discovery
-// once at boot and on each reconcile tick — TPD's CXO subscriber
-// then sees the inbound conn and subscribes to the visor's feed
-// (PK = visor PK = the publisher feed). Idempotent: returns nil for
-// an existing live conn, redials if the previous conn has dropped.
+// AnnounceTo opens or refreshes a conn to peerPK without subscribing, so that peer (such as
+// TPD) subscribes back. It is idempotent and redials a dropped conn.
 func (p *Publisher) AnnounceTo(ctx context.Context, peerPK cipher.PubKey) error {
 	if peerPK == p.pk {
-		// The consumer runs in this process on this node (a visor that
-		// embeds the service): it takes Roots through SetPublishHook, and
-		// there is nobody to dial.
+		// An in-process consumer takes Roots through SetPublishHook, so there is nobody to dial.
 		return nil
 	}
 	if p.cxoNode == nil {
@@ -871,11 +681,8 @@ func (p *Publisher) AnnounceTo(ctx context.Context, peerPK cipher.PubKey) error 
 	return err
 }
 
-// Put stores a value at the given path. The path is split on '/'
-// into segments; intermediate sub-nodes are created as needed.
-// Putting at a path currently held by a sub-tree (or vice versa)
-// returns ErrPathConflict — the caller must Delete the existing
-// entry first.
+// Put stores value at path, creating sub-nodes. It returns ErrPathConflict if a leaf and a
+// sub-tree collide, which needs a Delete first.
 func (p *Publisher) Put(path string, value []byte) error {
 	segs, err := SplitPath(path)
 	if err != nil {
@@ -924,32 +731,15 @@ func (p *Publisher) Get(path string) ([]byte, bool) {
 	return out, true
 }
 
-// PutOp is a single (path, value) pair for a batched Put. A nil
-// Value means "delete this path" — folded into the batch instead
-// of demanding a separate Delete call (which would re-acquire the
-// mutex on its own). Putting at a path currently held by a sub-tree
-// returns ErrPathConflict on the FIRST conflicting op; ops before
-// the conflict are applied, ops after are skipped.
+// PutOp is one path and value in a batched Put, where a nil Value deletes. A conflict stops
+// the batch, keeping earlier ops.
 type PutOp struct {
 	Path  string
 	Value []byte // nil = delete
 }
 
-// PutBatch applies the given (path, value) pairs in a single
-// mutex-acquire + single markDirty. Mirror of Put / Delete for
-// callers that produce many writes per logical tick — the stats
-// Tracker's sample loop is the motivating case (one write per
-// mirror tier × service, currently each one taking the publisher
-// mutex individually + contending against the publisher's runLoop).
-//
-// On a per-op error (path-segment validation, conflict, etc.) the
-// batch stops at that op; ops already applied stay in the tree and
-// will be flushed by the next publish cycle. Returns the first
-// error encountered, with the index of the failing op in its
-// message.
-//
-// Path validation happens before the mutex is taken so a bad input
-// fails fast without blocking concurrent readers.
+// PutBatch applies ops under one lock and one markDirty. It stops at the first error,
+// naming the op index, and keeps the ops already applied.
 func (p *Publisher) PutBatch(ops []PutOp) error {
 	if len(ops) == 0 {
 		return nil
@@ -1000,10 +790,8 @@ func (p *Publisher) PutBatch(ops []PutOp) error {
 	return nil
 }
 
-// Delete removes a single leaf. If the path addresses a sub-tree, it
-// is left unchanged and ErrPathIsSubtree is returned (use
-// PrunePrefix to remove a sub-tree). Empty intermediate sub-nodes
-// left behind by a delete are pruned automatically.
+// Delete removes a leaf and prunes empty parents. A sub-tree path returns ErrPathIsSubtree,
+// so use PrunePrefix for that.
 func (p *Publisher) Delete(path string) error {
 	segs, err := SplitPath(path)
 	if err != nil {
@@ -1022,9 +810,8 @@ func (p *Publisher) Delete(path string) error {
 	return nil
 }
 
-// PrunePrefix removes every leaf at-or-under prefix and the
-// containing sub-tree. Used by rolling-window cleanup. The empty
-// prefix clears the entire tree.
+// PrunePrefix removes every leaf at or under prefix, and the sub-tree. The empty prefix
+// clears the whole tree.
 func (p *Publisher) PrunePrefix(prefix string) error {
 	segs, err := SplitPath(prefix)
 	if err != nil {
@@ -1044,10 +831,8 @@ func (p *Publisher) PrunePrefix(prefix string) error {
 	return nil
 }
 
-// Walk invokes fn for every leaf at-or-under prefix. Visitation
-// order is sorted by full path. Returning false from fn aborts
-// iteration. The visitor receives copies of the value bytes — it's
-// safe to retain them across calls.
+// Walk calls fn for every leaf at or under prefix, sorted by path, until fn returns false.
+// The values are copies and safe to keep.
 func (p *Publisher) Walk(prefix string, fn func(path string, value []byte) bool) {
 	segs, err := SplitPath(prefix)
 	if err != nil {
@@ -1069,39 +854,16 @@ func (p *Publisher) Walk(prefix string, fn func(path string, value []byte) bool)
 	walkLeaves(startNode, canonical, fn, p.readEvicted, p.walkFolded)
 }
 
-// flushTimeout bounds how long Flush waits for the publish loop to
-// clear the dirty flag.
-//
-// The wait used to be unbounded, which reads as "correct, just slow"
-// but isn't: publishIfDirty leaves dirty SET whenever publishRoot
-// returns an error, and a publisher whose CXO node or store has gone
-// away fails every attempt. So a Flush in that state spun the wakeup
-// loop forever, and since Close flushes first, Close never returned
-// either — one wedged publisher hung its whole process. Seen in the
-// skychat group tests: a failing test's t.Cleanup blocked in
-// Publisher.Close, which turned a readable assertion failure into a
-// package-wide "test timed out" panic with no failing test named.
+// flushTimeout bounds Flush, because a publisher whose node or store is gone stays dirty
+// forever, which would also hang Close.
 const flushTimeout = 5 * time.Second
 
-// heartbeatInterval is how often runLoop re-publishes the current Root
-// on a QUIET feed (one with no real changes) so subscribers keep
-// receiving an inbound Root and their CXO connection stays alive. It
-// MUST be shorter than BOTH keepalive-relevant thresholds so a healthy-
-// but-quiet conn is never torn down + re-dialed (a full noise+PQ
-// handshake): the CXO node idle watchdog (idleWatchdogThreshold = 90s,
-// pkg/cxo/node) AND the subscriber reconnect-on-quiet watchdog
-// (reconnectQuietThreshold = 60s, pkg/cxo/treestore/subscriber.go). 45s
-// clears both with margin; a genuinely stalled feed still stops emitting
-// heartbeats, so the 60s reconnect safety net recovers it as intended.
+// heartbeatInterval is the republish period of a quiet feed. It must be below the 90s node
+// idle watchdog and the 60s reconnectQuietThreshold, or conns get re-dialed.
 const heartbeatInterval = 45 * time.Second
 
-// Flush blocks until pending changes have been published, or
-// returns nil immediately if there are none. Useful in tests where
-// the caller wants deterministic post-Put state.
-//
-// Returns an error if the publish loop hasn't caught up within
-// flushTimeout — the pending changes stay pending, and it's the
-// caller's call whether that's fatal.
+// Flush blocks until pending changes are published. It errors after flushTimeout, leaving
+// them pending.
 func (p *Publisher) Flush() error {
 	deadline := time.Now().Add(flushTimeout)
 	for {
@@ -1124,22 +886,17 @@ func (p *Publisher) Flush() error {
 	}
 }
 
-// Close stops the publish loop. Pending changes are flushed before
-// returning. If the publisher owns its CXO node (NewWithDMSG path),
-// the node is also closed. Idempotent.
+// Close flushes pending changes and stops the publish loop, and closes the node if the
+// Publisher owns it. It is idempotent.
 func (p *Publisher) Close() error {
 	var firstErr error
 	p.stopOnce.Do(func() {
-		// Best-effort flush before signaling stop — and best-effort
-		// means the timeout is logged, not returned: an unpublishable
-		// tree must not stop us from tearing the publisher down.
+		// Flush best effort, and only log a timeout, so an unpublishable tree cannot block Close.
 		if err := p.Flush(); err != nil {
 			p.log.WithError(err).Warn("treestore: close: flushing pending changes failed; closing anyway")
 		}
 		close(p.done)
-		// Wait for the cleanup goroutine to drain its final sweep.
-		// Bounded since RemoveObjects is O(CXDS size), but for
-		// in-memory CXDS this completes in milliseconds.
+		// Wait for the cleanup goroutine's final sweep.
 		<-p.cleanupDone
 		if p.ownsNode && p.cxoNode != nil {
 			if err := p.cxoNode.Close(); err != nil && firstErr == nil {
@@ -1150,43 +907,16 @@ func (p *Publisher) Close() error {
 	return firstErr
 }
 
-// runCleanupLoop drops superseded Roots and frees CXDS entries whose
-// reference count fell to zero. CXO never auto-deletes — every
-// publish leaves the previous Root and its tree at rc≥1, and the
-// changed leaves from the prior tree become orphaned (rc=0 but
-// kept in CXDS). Without this sweep, in-process memory grows by
-// roughly one published payload per publish (60s tick × ~5 MB/publish
-// = ~5 GB / day for the TPD metrics+uptime publishers — exactly the
-// leak that hit production with 96.8% of TPD's heap living under
-// treestore.Publisher.publishIfDirty / encoder.Serialize).
-//
-// The loop runs OUTSIDE p.mu so it doesn't extend Flush's polling
-// window, and at most once per nudge (publishRoot fires a
-// non-blocking send into cleanupNudge after each successful Save).
-// Errors are logged and discarded — a missed sweep is recovered on
-// the next nudge. RemoveRootObjects (keepLast=1) decrements rc
-// throughout the previous Root's tree; RemoveObjects then deletes
-// every CXDS entry whose rc reached zero AND isn't currently in
-// the LRU cache.
+// runCleanupLoop drops old Roots and deletes rc zero objects, since CXO never does and the
+// heap would grow. It runs outside p.mu once per nudge, and only logs errors.
 func (p *Publisher) runCleanupLoop() {
 	defer close(p.cleanupDone)
-	// Periodic forced sweep — catches orphans (rc==0 entries not in
-	// the LRU cache) that the per-publish nudge missed. Per-publish
-	// cleanup can leave residue when DelRoot's rc-decrement walk
-	// aborts mid-tree (a missing hash short-circuits the walk; every
-	// undecremented sibling stays at rc≥1). Those orphans are
-	// invisible to the rc==0 sweep, but a subsequent publish
-	// republishing the same hashes can drive rc to zero, at which
-	// point only an unconditional sweep collects them. The interval
-	// is intentionally long — the per-publish path remains the fast
-	// case; this is the backstop, not the steady-state sweeper.
+	// A forced periodic sweep collects orphans the nudged sweep missed, such as after DelRoot
+	// aborts mid tree on a missing hash.
 	t := time.NewTicker(cleanupForceInterval)
 	defer t.Stop()
-	// Nudges are paced by the cost of the previous sweep (see
-	// cleanupPacer): a sweep walks the whole object store in one bbolt
-	// write transaction, so on a large store a nudge per publish
-	// (every 12 s for the visor's telemetry feed) kept the visor at 80%
-	// of its CPU in IterateDel over a 2.9 GB file (2026-09-10).
+	// Pace nudges by the last sweep's cost. A sweep walks the whole store in one bbolt write
+	// tx, so sweeping every publish on a large store costs most of the CPU.
 	var pacer cleanupPacer
 	var wait *time.Timer
 	var waitC <-chan time.Time
@@ -1222,12 +952,8 @@ func (p *Publisher) runCleanupLoop() {
 	}
 }
 
-// cleanupForceInterval is how often the publisher's cleanup loop
-// runs an unconditional sweep even without a publish nudge. 10 min
-// is well below the timescale on which production leaks were
-// observed (~hours-to-days) and well above any sane publish tick
-// (60s for TPD's publishers), so it never piles up on top of a
-// nudge-driven cleanup that just ran.
+// cleanupForceInterval is how often an unconditional sweep runs, far longer than any
+// publish tick.
 const cleanupForceInterval = 10 * time.Minute
 
 func (p *Publisher) runCleanup() {
@@ -1240,14 +966,8 @@ func (p *Publisher) runCleanup() {
 	}
 }
 
-// markDirty notes that the in-memory tree has unpublished changes
-// and nudges the publish loop. Must be called with p.mu held.
-//
-// Bumps dirtyGen so the publish loop can detect mutations that
-// landed between snapshot and publishRoot completion. The publish
-// loop only clears dirty + promotes freshSubs when its captured
-// generation still matches; otherwise the next tick re-publishes
-// the new state.
+// markDirty marks unpublished changes, bumps dirtyGen and nudges the publish loop. It must
+// be called with p.mu held.
 func (p *Publisher) markDirty() {
 	p.dirty = true
 	p.dirtyGen++
@@ -1260,10 +980,7 @@ func (p *Publisher) markDirty() {
 // runLoop is the dedicated publish goroutine. It coalesces
 // mutations within batchWindow and writes one Root per batch.
 func (p *Publisher) runLoop() {
-	// Quiet-feed keepalive: check twice per interval so a "no publish for
-	// heartbeatInterval" condition is caught and republished comfortably
-	// inside the CXO idle watchdog (90s). Only feeds that have gone silent
-	// pay it; busy feeds publish via the dirty path and reset the clock.
+	// Check twice per interval so a quiet feed republishes well inside the 90s idle watchdog.
 	hb := time.NewTicker(heartbeatInterval / 2)
 	defer hb.Stop()
 	var retry <-chan time.Time
@@ -1285,10 +1002,8 @@ func (p *Publisher) runLoop() {
 			}
 			return
 		case <-hb.C:
-			// Re-publish the current Root if nothing has published for a
-			// full interval, so subscribers keep seeing an inbound Root and
-			// don't re-dial. Skip until the first real publish so we never
-			// emit an empty startup Root.
+			// Republish the current Root after a quiet interval, but not before the first real publish,
+			// to avoid an empty startup Root.
 			if p.heartbeatDue() {
 				if err := p.publishHeartbeat(); err != nil {
 					p.log.WithError(err).Debug("treestore: heartbeat republish failed")
@@ -1327,9 +1042,8 @@ func (p *Publisher) publishIfDirtyLogged() bool {
 	return err == nil
 }
 
-// coalesceWait is how long runLoop waits after a wakeup before publishing.
-// With leadingEdge it is only what remains of the window since the last
-// publish, so the publish rate stays at most one per window.
+// coalesceWait is how long runLoop waits after a wakeup. With leadingEdge it is the rest of
+// the window, so at most one publish per window.
 func (p *Publisher) coalesceWait() time.Duration {
 	if !p.leadingEdge {
 		return p.batchWindow
@@ -1350,29 +1064,8 @@ func (p *Publisher) heartbeatDue() bool {
 }
 
 func (p *Publisher) doPublish(force bool) error {
-	// Decouple the in-memory snapshot phase from the CXO encode /
-	// bbolt-write phase. Holding p.mu through publishRoot was the
-	// original bug: encodeNode + Cache.WithBatch can take many
-	// seconds when the shared CXDS bbolt is contended, and during
-	// that window every Put / Delete / PrunePrefix on this publisher
-	// blocks. The downstream effect under heavy contention is that
-	// the publish loop's own heartbeats stall, peer subscribers see
-	// the publisher as stale, and the group falls silent until
-	// someone restarts a visor.
-	//
-	// New shape:
-	//  1. Lock; if !dirty, exit. Otherwise clone the tree and
-	//     capture dirtyGen as a watermark. Unlock.
-	//  2. publishRoot runs against the snapshot with p.mu released.
-	//     encodeNode walks immutable copies; concurrent Put / Delete
-	//     mutate the LIVE tree without contending on the snapshot.
-	//  3. Re-lock. If dirtyGen still equals the snapshot watermark,
-	//     no mutation landed during the publish, so it's safe to
-	//     clear dirty and promote freshSubs into the live tree's
-	//     encode-cache (path-keyed walk). If dirtyGen drifted, leave
-	//     dirty set — the next tick re-publishes the new state — and
-	//     drop freshSubs to avoid pinning the live tree to a hash
-	//     that no longer matches its content.
+	// Clone under p.mu, publish unlocked, then relock and clear dirty only if dirtyGen is
+	// unchanged. Holding p.mu through publishRoot blocked every Put on a contended store.
 	p.mu.Lock()
 	if !force && !p.dirty {
 		p.mu.Unlock()
@@ -1388,18 +1081,8 @@ func (p *Publisher) doPublish(force bool) error {
 	}
 
 	p.mu.Lock()
-	// Promote freshSubs into the LIVE tree by path so the next publish
-	// can skip the encode walk for unchanged subtrees. This is done
-	// PER-SUBTREE: a freshSub is promoted only if the live node's mutSeq
-	// still equals the snapshot's, i.e. that specific subtree wasn't
-	// re-mutated during the publish. The previous all-or-nothing gate
-	// (promote everything iff p.dirtyGen == gen) discarded the entire
-	// promotion whenever a single Put landed anywhere during the
-	// multi-second encode — so under sustained churn the cache never
-	// persisted and every publish re-serialized nearly the whole tree.
-	// A subtree that WAS re-mutated has a bumped mutSeq (and cleared
-	// cached via invalidatePath), so skipping its promotion is correct:
-	// the next publish re-encodes it against the new state.
+	// Cache each freshSub in the live tree only if its mutSeq is unchanged. Gating on dirtyGen
+	// for the whole tree never cached anything under churn.
 	for _, fs := range freshSubs {
 		n := walkLivePath(p.root, fs.path)
 		if n == nil {
@@ -1408,10 +1091,8 @@ func (p *Publisher) doPublish(force bool) error {
 			continue
 		}
 		if n.mutSeq != fs.mutSeq {
-			// Re-mutated during the publish: the encoded hash reflects
-			// stale content. Leave cached=false so it re-encodes next tick.
-			// An evicted node reads its untouched leaves from this encode
-			// now, since the Root that held the older one is about to go.
+			// Re-mutated during publish, so leave cached=false. An evicted node takes its untouched
+			// leaves from this encode, because the older Root is about to go.
 			if n.evictedFrom != (skycipher.SHA256{}) {
 				n.evictedFrom = fs.hash
 			}
@@ -1440,21 +1121,11 @@ func (p *Publisher) doPublish(force bool) error {
 // unpublished changes — the batch-window path driven by markDirty.
 func (p *Publisher) publishIfDirty() error { return p.doPublish(false) }
 
-// publishHeartbeat re-publishes the current Root even when the tree is
-// clean, so subscribers on a quiet/static feed receive an inbound Root
-// within the CXO idle-watchdog window (see heartbeatInterval) and keep
-// their connection instead of tearing it down and re-dialing (a full
-// noise+PQ handshake). Cheap: the encode-cache makes an unchanged tree a
-// warm shallow walk with no re-serialize, and a feed with real changes
-// publishes via publishIfDirty and resets the heartbeat clock, so busy
-// feeds never reach here.
+// publishHeartbeat republishes a clean tree so subscribers keep their connection (see
+// heartbeatInterval). The encode cache makes it cheap.
 func (p *Publisher) publishHeartbeat() error { return p.doPublish(true) }
 
-// walkLivePath returns the memNode at the given path in n, or nil if
-// the path no longer exists or hits a leaf instead of a sub-tree at
-// an intermediate segment. Used by publishIfDirty to find the
-// counterpart of a freshSub (path, hash) in the live tree after
-// publishRoot returns.
+// walkLivePath returns the memNode at path, or nil if it is gone or a leaf is on the way.
 func walkLivePath(n *memNode, path []string) *memNode {
 	for _, seg := range path {
 		if n == nil {
@@ -1469,19 +1140,8 @@ func walkLivePath(n *memNode, path []string) *memNode {
 	return n
 }
 
-// cloneMemNode returns a deep copy of n. Sub-tree structure (maps
-// and *memNode pointers) is freshly allocated so the snapshot is
-// independent of subsequent mutations on the original tree. Leaf
-// byte slices are SHARED with the original — they are immutable
-// post-Put (each Put copies its value before insertion, then never
-// mutates in place), so sharing is safe and avoids an allocation
-// per leaf during the snapshot. The pubHash / cached fields are
-// copied so encodeNode's fast-path-on-cached behavior carries over
-// to the snapshot.
-//
-// Cost: O(N) pointer + small-map allocations across the tree, no
-// I/O, no leaf copying. For chat-workload trees (< 10 levels, < 1k
-// leaves) this is sub-millisecond.
+// cloneMemNode copies the tree structure and cache fields. Leaf byte slices are shared,
+// which is safe because they are never mutated after Put.
 func cloneMemNode(n *memNode) *memNode {
 	if n == nil {
 		return nil
@@ -1507,32 +1167,8 @@ func cloneMemNode(n *memNode) *memNode {
 	return out
 }
 
-// publishRoot encodes the given in-memory tree as CXO objects and
-// saves the resulting Root under the feed's PK. Returns the list of
-// freshly-encoded subtree (path, hash) pairs so the caller can
-// promote them into the LIVE tree's encode-cache after re-checking
-// the dirty-generation watermark.
-//
-// IMPORTANT: this function does NOT touch the publisher mutex. The
-// caller (publishIfDirty) takes a snapshot of the live tree under
-// p.mu, releases the lock, and passes the snapshot here. encodeNode
-// walks immutable copies; concurrent Put / Delete on the live tree
-// don't contend with this work.
-//
-// The encode+save sequence runs inside a single CXDS batch
-// transaction (Cache.WithBatch). Every Set/Inc that fires during the
-// tree walk and the subsequent Container.Save reference-walk shares
-// one bbolt writer tx, collapsing what was previously N per-leaf
-// commits into one — the dominant cost on the publisher's hot path,
-// especially for the stats publisher whose new-leaf rate scales with
-// the sample-interval mirror writes. The IdxDB tx that Container.Save
-// opens for the root metadata write is unrelated (separate bbolt
-// file) and remains its own transaction.
-//
-// Two publishers on the same node still serialize at bbolt's writer
-// mutex during the WithBatch body. This patch doesn't change that;
-// it just stops the contention from cascading into p.mu and
-// blocking Put / Delete on the publisher whose batch is queued.
+// publishRoot encodes a snapshot and saves a Root in one CXDS batch tx, returning freshSubs
+// to promote. It must not take p.mu.
 func (p *Publisher) publishRoot(root *memNode) ([]freshSub, error) {
 	c := p.cxoNode.Container()
 
@@ -1544,29 +1180,16 @@ func (p *Publisher) publishRoot(root *memNode) ([]freshSub, error) {
 	}
 	defer up.Close() //nolint:errcheck
 
-	// Build the root TreeNode bottom-up. encodeNode writes leaf
-	// objects and TreeEntries via up.Add, returning an unsaved
-	// TreeNode value that we then wrap in a Dynamic for Root.Refs.
-	// freshSubs collects every sub-tree we just freshly encoded so the
-	// caller can promote them into the LIVE tree's encode-cache after
-	// Save succeeds AND the dirty-generation watermark hasn't drifted.
-	// Promotion happens in publishIfDirty, never here, otherwise an
-	// aborted publish would leave the cache pointing at hashes that
-	// up.Close has rolled back.
+	// Encode bottom up. freshSubs are promoted only in publishIfDirty after Save succeeds, or
+	// an aborted publish would cache hashes that up.Close rolled back.
 	var (
 		freshSubs []freshSub
 		rootNode  TreeNode
 		r         *registry.Root
 	)
 
-	// attempt runs one full encode+save inside a single CXDS batch.
-	// It's a closure so publishRoot can run it twice: if the first
-	// attempt hits an object that was evicted from the local CXDS while
-	// its hash was still pinned in the encode-cache, we drop the whole
-	// encode-cache on the snapshot and re-encode from in-memory content
-	// (re-serializing + re-Adding every object, re-saving the evicted
-	// one) and retry once. freshSubs is reset at the start of each
-	// attempt because encodeNode APPENDS to it.
+	// One encode and save in a CXDS batch, run again if a cached object was evicted. freshSubs
+	// must be reset each time, since encodeNode appends to it.
 	attempt := func() error {
 		freshSubs = nil
 		return c.Cache.WithBatch(func() error {
@@ -1605,37 +1228,18 @@ func (p *Publisher) publishRoot(root *memNode) ([]freshSub, error) {
 
 	err = attempt()
 	if err != nil && isMissingObject(err) {
-		// A cached sub-node's object was evicted from the local CXDS
-		// (refcount GC / prune / crash-restart residue) while its hash
-		// stayed pinned in the encode-cache. encodeNode's fast path
-		// reused that stale pubHash without re-serializing, and
-		// Container.Save's reference walk then failed to find the
-		// object to bump its rc. Left unhandled this freezes the
-		// published Root forever — every subsequent republish re-hits
-		// the same missing object. Self-heal: drop the encode-cache on
-		// the whole snapshot (a clone — safe to mutate) and re-encode
-		// from in-memory content, which re-serializes and re-Adds every
-		// object and so re-saves the evicted one, then retry once. If
-		// the retry still errors the feed is genuinely broken.
+		// A cached object was evicted from CXDS, which would fail every publish forever. Clear the
+		// cache on the snapshot, re-encode to re-add the objects, and retry once.
 		p.log.WithError(err).Warn("treestore: republish hit an evicted cached object — clearing encode cache and re-encoding")
 		clearEncodeCache(root)
 		err = attempt()
 	}
 	if err != nil {
-		// Record the standing failure for live introspection. `skywire
-		// cli visor state --jq '.cxo'` reads this back (err msg, concrete
-		// %T type, and the isMissingObject verdict) so a frozen feed is a
-		// query against the running visor — locally or --via dmsg://<pk>
-		// against any fleet node — instead of waiting for a log line to
-		// fire and catching it in a grep window. Supersedes the #4102
-		// log-only diagnostic.
+		// Record the standing failure so `skywire cli visor state --jq '.cxo'` shows it on a live
+		// visor.
 		p.recordPublishErr(err)
-		// Wrap with which-operation context so a future freeze
-		// self-localizes in the log. isMissingObject still matches through
-		// the %w wrap (errors.Is + a lowercase "not found" substring both
-		// see the wrapped sentinel), and the self-heal check above runs on
-		// the unwrapped attempt() error, so this wrapping changes nothing
-		// about the retry decision — it only annotates the terminal error.
+		// Name the operation so a freeze is easy to find in logs. isMissingObject still matches
+		// through %w.
 		return nil, fmt.Errorf("treestore encode/save: %w", err)
 	}
 	// Success: clear any standing error so PublishState().Frozen falls
@@ -1647,10 +1251,7 @@ func (p *Publisher) publishRoot(root *memNode) ([]freshSub, error) {
 		(*h)(r)
 	}
 
-	// Nudge the cleanup goroutine. Non-blocking: if cleanup is already
-	// running or pending, we don't need to enqueue another. The cleanup
-	// runs outside the publisher mutex so it doesn't extend Flush's
-	// polling window.
+	// Nudge cleanup without blocking. It runs outside the mutex so Flush is not delayed.
 	select {
 	case p.cleanupNudge <- struct{}{}:
 	default:
@@ -1658,12 +1259,8 @@ func (p *Publisher) publishRoot(root *memNode) ([]freshSub, error) {
 	return freshSubs, nil
 }
 
-// isMissingObject reports whether err signals that a referenced CXO
-// object was not found in the local store — the signature of a cached
-// pubHash pointing at an object that has since been evicted. It checks
-// the typed sentinels from both the data and registry layers plus a
-// lowercase "not found" substring, mirroring the detection precedent in
-// skyobject/lastroot_missing_cxds_test.go.
+// isMissingObject reports whether err means a referenced object is missing, by the typed
+// sentinels or a "not found" substring.
 func isMissingObject(err error) bool {
 	if err == nil {
 		return false
@@ -1673,13 +1270,8 @@ func isMissingObject(err error) bool {
 		strings.Contains(strings.ToLower(err.Error()), "not found")
 }
 
-// clearEncodeCache recursively drops the per-memNode encode cache on n
-// and every descendant (cached=false, pubHash zeroed) so the next
-// encodeNode walk takes the slow path everywhere — re-serializing and
-// re-Adding every object. It is only ever called on the publish
-// SNAPSHOT (a clone produced by cloneMemNode), so mutating it cannot
-// disturb the live tree or its cache; the on-success freshSubs
-// promotion in doPublish is unaffected.
+// clearEncodeCache drops the encode cache of n and below, forcing a full re-encode. Call it
+// only on a snapshot clone, never the live tree.
 func clearEncodeCache(n *memNode) {
 	if n == nil || n.folded {
 		return
@@ -1691,45 +1283,18 @@ func clearEncodeCache(n *memNode) {
 	}
 }
 
-// freshSub records a sub-tree whose TreeNode was freshly serialized
-// during the current publishRoot call. After Save succeeds AND
-// publishIfDirty confirms the dirty-generation watermark hasn't
-// drifted, the publisher walks the LIVE tree by path and promotes
-// each into the per-memNode encode-cache so the next publish can
-// skip both the recursive walk and the encoder.Serialize /
-// Cache.Set chain for any subtree that has not been mutated since.
-//
-// Path-keyed (rather than pointer-keyed) so the snapshot the encode
-// walks against can be discarded after publishRoot returns and the
-// cache state still lands on the live tree. The walk is O(depth)
-// per freshSub; for chat-message trees that's < 10 levels and
-// trivially fast.
+// freshSub records a freshly serialized sub-tree, keyed by path so it can be cached on the
+// live tree after the snapshot is gone.
 type freshSub struct {
 	path []string
 	hash skycipher.SHA256
-	// mutSeq is the snapshot subtree's mutSeq at encode time. Promotion
-	// re-caches this subtree in the live tree only if the live node's
-	// mutSeq still equals this — i.e. it wasn't re-mutated during the
-	// publish. See memNode.mutSeq.
+	// mutSeq is the snapshot subtree's mutSeq, and it is re-cached only if the live one still
+	// matches. See memNode.mutSeq.
 	mutSeq uint64
 }
 
-// encodeNode walks a memNode and produces a TreeNode whose Children
-// Refs contains TreeEntries for every leaf and sub-node, sorted by
-// name for deterministic encoding. path tracks the segments from the
-// root to n; freshSubs records (path, hash) for every sub-tree this
-// call freshly serialized so the caller can later promote them into
-// the LIVE tree's encode-cache by path.
-//
-// For each sub-node it consults memNode.cached: if the sub-node has
-// not been mutated since its last successful publish, encodeNode
-// reuses the cached pubHash directly in the parent's TreeEntry
-// without recursing or re-serializing. Container.Save's reference
-// walk then increments the rc on the cached hash without descending
-// into it (skyobject/unpack.go:156-167), so the underlying CXO
-// objects stay alive across publishes as long as each successive
-// Root references the same hash. Mutated sub-trees are re-encoded
-// via the slow path and recorded in freshSubs.
+// encodeNode builds a TreeNode with children sorted by name. Cached sub-nodes reuse pubHash
+// without recursion, and freshly encoded ones go into freshSubs.
 func encodeNode(up registry.Pack, n *memNode, path []string, freshSubs *[]freshSub) (TreeNode, error) {
 	var node TreeNode
 	if err := fillEvicted(up, n); err != nil {
@@ -1751,10 +1316,7 @@ func encodeNode(up registry.Pack, n *memNode, path []string, freshSubs *[]freshS
 				// Fast path: subtree unchanged since last publish.
 				entry.Sub = registry.Ref{Hash: sub.pubHash}
 			} else {
-				// Build the child's path by appending `name` to the
-				// parent's path. Allocate a fresh slice per recursion
-				// so the caller's freshSubs entries don't alias each
-				// other through a shared backing array.
+				// Allocate a new slice for each child path so freshSubs entries do not share a backing array.
 				childPath := make([]string, len(path)+1)
 				copy(childPath, path)
 				childPath[len(path)] = name
@@ -1796,14 +1358,8 @@ func sortedNames(n *memNode) []string {
 	return names
 }
 
-// putAt walks segs into root, creating sub-nodes as needed, and
-// installs the leaf value at the final segment. Returns
-// ErrPathConflict if the final segment is held by a sub-tree, or if
-// any intermediate segment is held by a leaf.
-//
-// On a successful put, the encode-cache (memNode.cached) is cleared on
-// every node along the touched path so the next publish re-encodes
-// only the changed branch.
+// putAt sets a leaf at segs, creating sub-nodes and clearing the encode cache on the path.
+// It returns ErrPathConflict when a leaf and a sub-tree collide.
 func putAt(root *memNode, segs []string, value []byte) error {
 	cur := root
 	chain := make([]*memNode, 0, len(segs))
@@ -1853,9 +1409,8 @@ func getAt(root *memNode, segs []string) ([]byte, bool) {
 	return v, ok
 }
 
-// deleteAt removes the leaf at the given path. Empty parent
-// sub-nodes left behind are pruned. Returns true if anything was
-// removed.
+// deleteAt removes the leaf at the path, prunes empty parents, and reports whether
+// anything was removed.
 func deleteAt(root *memNode, segs []string) bool {
 	// Walk to the parent, recording the chain so we can prune empty
 	// intermediates on the way back.
@@ -1914,13 +1469,8 @@ func pruneAt(root *memNode, segs []string) bool {
 	return true
 }
 
-// invalidatePath clears the encode-cache flag on every node in chain
-// and stamps each with a fresh mutSeq. Called by the mutators after any
-// successful structural change so the next publish re-encodes the
-// affected nodes (and re-uses cached hashes on every untouched sibling
-// subtree). The single shared mutSeq bump per invalidation lets
-// publishIfDirty tell, per subtree, whether it was touched during a
-// publish (see memNode.mutSeq).
+// invalidatePath clears cached and sets a new mutSeq on every node in chain. Mutators call
+// it after any successful structural change.
 func invalidatePath(chain []*memNode) {
 	gen := treeMutSeq.Add(1)
 	for _, n := range chain {
@@ -1929,10 +1479,8 @@ func invalidatePath(chain []*memNode) {
 	}
 }
 
-// walkLeaves visits every leaf at-or-under the given node, prefixing
-// reported paths with the supplied path string.
-// load, when set, supplies the leaves of an evicted node, and walkFolded
-// walks a folded sub-tree from the store.
+// walkLeaves visits every leaf under the node with path prefixed. load supplies evicted
+// leaves, and walkFolded walks folded sub-trees from the store.
 func walkLeaves(n *memNode, path string, fn func(string, []byte) bool, load func(*memNode) map[string][]byte, walkFolded func(*memNode, string, func(string, []byte) bool) bool) bool {
 	var evicted map[string][]byte
 	if n.evictedFrom != (skycipher.SHA256{}) && load != nil {
@@ -1999,11 +1547,8 @@ func (e *PathConflictError) Error() string {
 	return "treestore: path " + e.Path + " conflicts with existing " + e.Existing
 }
 
-// SetPublishHook registers fn to receive every Root this publisher
-// publishes, heartbeats included, starting with the current one if any. It
-// is how a consumer in the same process, one that shares this publisher's
-// node, gets the feed a remote consumer would subscribe to. fn runs on the
-// publish path and must not block. nil removes the hook.
+// SetPublishHook registers fn for every Root, starting with the current one, for consumers
+// in this process. fn must not block, and nil removes it.
 func (p *Publisher) SetPublishHook(fn func(*registry.Root)) {
 	if fn == nil {
 		p.publishHook.Store(nil)
@@ -2015,12 +1560,8 @@ func (p *Publisher) SetPublishHook(fn func(*registry.Root)) {
 	}
 }
 
-// sweepUnreachable opens a disk-backed store before its node starts, raises
-// the reference counts a killed run left too low, and deletes the objects no
-// stored Root reaches. Reference counts leak on long runs, and the startup
-// compaction trusts them: one visor's stats store held six million
-// unreachable objects in a 2.4 GB file. Freed pages are given back by the
-// compaction when the store is opened next.
+// sweepUnreachable runs before the node starts on a disk store. It raises too low counts
+// and deletes objects no Root reaches, since counts leak and compaction trusts them.
 func sweepUnreachable(conf *skyobject.Config, log *logging.Logger) {
 	if conf.InMemoryDB || conf.DataDir == "" {
 		return

@@ -1,26 +1,7 @@
 // Package skysocks pkg/skysocks/spread.go c4-app-proxy — the spread policy.
 //
-// The object under a range-split download or a striped upload is a set of
-// independent chunks, and every chunk is placed on one tunnel. Who places them
-// is this file. Today's placement is pickSessionFor(pickRecv): a per-STREAM
-// rule — fewest streams, weighted by proven capacity — which knows nothing
-// about the object those streams belong to. That is why a 3 MB/s tunnel beside
-// an 8 MB/s one drags the pair below the fast tunnel alone: the picker hands
-// each of them an equal number of streams, so the object finishes at the pace
-// of the slow half of it.
-//
-// spreadPlanner is the per-OBJECT view the picker lacks. It keeps a ledger of
-// the bytes each tunnel has carried for this object and answers "which tunnel
-// next" from it, so the shares converge on the tunnels' measured capacities
-// instead of on their stream counts — and so a share can be CAPPED, which is
-// what criterion 10 asks for and what a privacy-driven spread needs: no single
-// route sees most of an object.
-//
-// The knobs (docs/design/route-spread-policy.md) all default to OFF. With
-// nothing set the planner still keeps the ledger — that is where the
-// `shares=` line in a completion log comes from — but it leaves the choice to
-// pickSessionFor, so an unset client places chunks byte for byte as it does
-// today.
+// Per-object chunk placement on tunnels (docs/design/route-spread-policy.md). A ledger
+// follows capacity and caps shares. With no knob set, pickSessionFor still chooses.
 package skysocks
 
 import (
@@ -36,11 +17,8 @@ import (
 	"github.com/skycoin/skywire/pkg/skysocks/skysettings"
 )
 
-// spreadDir is which direction's capacity the planner weighs. A tunnel's
-// upload and download capacities are measured separately (tunnelMeter.sample
-// decays a direction only when that direction moved bytes), so a striped
-// upload must be planned on the upload estimate — planning it on the download
-// one is the #5002 bug in a new place.
+// spreadDir is the direction whose capacity the planner weighs. They are measured apart,
+// so a striped upload must use the upload estimate (issue #5002).
 type spreadDir int
 
 const (
@@ -53,9 +31,8 @@ type spreadPolicy struct {
 	// maxShare is the largest fraction of the object one tunnel may carry;
 	// 1 (the default) caps nothing.
 	maxShare float64
-	// minRoutes is how many ACTIVE tunnels the object must be spread over.
-	// 0 (the default) asks for no floor. It is reached by promoting standby
-	// tunnels, never by dialing: the discovered pool is the ceiling.
+	// minRoutes is how many active tunnels the object must spread over (0 means no floor).
+	// It is met by promoting standbys, never by dialing.
 	minRoutes int
 	// endgame duplicates the tail chunks on the fastest idle tunnel.
 	endgame bool
@@ -74,9 +51,8 @@ func spreadPolicyNow() spreadPolicy {
 	}
 }
 
-// steers reports whether the policy changes any placement. When it does not,
-// the planner keeps its ledger but defers to pickSessionFor, so "off" is the
-// old code path and not a re-implementation of it.
+// steers reports whether the policy changes any placement. If not, the planner defers to
+// pickSessionFor, so off is the old code path.
 func (p spreadPolicy) steers() bool {
 	return p.capped() || p.minRoutes > 0 || p.endgame || p.even
 }
@@ -84,43 +60,8 @@ func (p spreadPolicy) steers() bool {
 // capped reports whether max_share bounds anything.
 func (p spreadPolicy) capped() bool { return p.maxShare > 0 && p.maxShare < 1 }
 
-// spreadChoose is the whole placement rule, as a pure function of what each
-// tunnel has been MEASURED able to carry (capsBps, bytes/s, 0 = never
-// measured), what its transports say it SHOULD manage (priorBps, bytes/s, 0 =
-// no prior — see tunnel_prior.go), and what it has carried for THIS object
-// (carried, bytes). It returns the index of the tunnel the next chunk belongs
-// on, or -1 when there is nothing to place it on.
-//
-// Three lines:
-//
-//  1. Every tunnel gets a WEIGHT: its measured capacity (weight=rate) or 1
-//     (weight=even). A tunnel with no measurement but a PRIOR is weighed by
-//     its prior. A tunnel with neither is a PROBE: it weighs the smallest
-//     weight present and may take exactly ONE chunk of the object, after which
-//     it is skipped until a measurement re-weighs it. It is never credited the
-//     best weight present — that was the old rule (the #4965 "probe rather
-//     than starve" rule applied to shares), and it is what let a standby that
-//     had never carried a byte be handed the fattest share of an object.
-//  2. A tunnel whose share of the bytes so far is at or above max_share is
-//     SKIPPED, but only while another tunnel is under its cap: a cap must
-//     never be a reason to stall an object. Neither may the probe bound, and
-//     it is the one waived first: with nothing else eligible a spent probe
-//     under its cap takes the chunk before any capped tunnel does, so the cap
-//     gives way only when every tunnel is at it. The share is of every byte the
-//     object has placed, elsewhere included, so a route that left the
-//     candidates does not make the ones still offered all look capped.
-//  3. Among what is left, the tunnel furthest BELOW its weight — smallest
-//     carried/weight — takes the chunk; ties go to the tunnel with the most
-//     MEASURED capacity, and only then to the lowest index. The first chunk of
-//     an object is one big tie (nothing is carried yet), and the lowest index
-//     is the tunnel the sessions happen to have been added in — on the rig,
-//     the direct one — so an index-only tie-break aims every opening chunk at
-//     the same route. An unmeasured tunnel loses every tie by construction,
-//     which is what keeps a probe out of the opening chunks.
-//
-// Rule 3 alone is the fix for "the slow tunnel drags the pair below itself":
-// at 8 and 3 MB/s the ratio settles at 8:3, so the slow tunnel gets fewer
-// chunks rather than an equal number of them.
+// spreadChoose picks the tunnel furthest below its weight share, or -1. max_share never
+// stalls an object, and an unmeasured tunnel with no prior gets one probe chunk.
 func spreadChoose(capsBps, priorBps []float64, carried []int64, elsewhere int64, p spreadPolicy) int {
 	if len(capsBps) == 0 || len(capsBps) != len(carried) {
 		return -1
@@ -136,9 +77,8 @@ func spreadChoose(capsBps, priorBps []float64, carried []int64, elsewhere int64,
 		capped   bool // at or over max_share of the bytes placed
 	}
 	lanes := make([]lane, len(capsBps))
-	// 1. weights. The smallest positive weight is what a probe lane borrows:
-	// a route nothing is known about is worth no more than the least of the
-	// routes something IS known about.
+	// 1. Weights. A probe borrows the smallest positive weight, as an unknown route is worth
+	// no more than the least of the known ones.
 	least := 0.0
 	for i, c := range capsBps {
 		w := c
@@ -197,13 +137,8 @@ func spreadChoose(capsBps, priorBps []float64, carried []int64, elsewhere int64,
 	return idx
 }
 
-// spreadDuplicates is the endgame test: the tail of an object is the part where
-// one slow tunnel decides when the whole thing finishes, because there is no
-// later chunk to fill the fast tunnels with. Once fewer chunks remain than
-// there are tunnels to carry them, a duplicate of each costs bytes that would
-// otherwise not be sent at all and removes the slow tunnel from the critical
-// path. Bittorrent calls this the endgame; the bound here is the same one it
-// uses — the tail only, and at most one duplicate per chunk.
+// spreadDuplicates is the endgame test. With fewer chunks left than tunnels, duplicate
+// them, at most once each, so a slow tunnel does not decide when the object finishes.
 func spreadDuplicates(remaining, active int, p spreadPolicy) bool {
 	return p.endgame && remaining > 0 && active > 1 && remaining < active
 }
@@ -228,9 +163,8 @@ type spreadPlanner struct {
 	order []*yamux.Session
 }
 
-// newSpreadPlanner snapshots the policy for one object. The knobs are read
-// ONCE here, not per chunk: a max_share that moved mid-object would be applied
-// to shares accumulated under the old one.
+// newSpreadPlanner snapshots the policy once per object, so a knob moved mid-object is not
+// applied to shares built up under the old one.
 func (c *Client) newSpreadPlanner(dir spreadDir) *spreadPlanner {
 	return &spreadPlanner{c: c, dir: dir, pol: spreadPolicyNow(), bytes: map[*yamux.Session]int64{}}
 }
@@ -244,17 +178,8 @@ func (p *spreadPlanner) ensureRoutes() int {
 	return p.c.ensureMinRoutes(p.pol.minRoutes, p.dir, "spread.min_routes")
 }
 
-// pick returns the tunnel the next chunk of `size` bytes belongs on AND books
-// those bytes against it, or nil to leave the choice to pickSessionFor (the
-// policy steers nothing, or there is nothing to choose between).
-//
-// The choose and the charge are ONE critical section, and that is the whole
-// point of the method: chunks are admitted in a burst — the download gate is
-// chunk.tunnel_concurrency × the active width — so picks resolve concurrently.
-// Reading the ledger under one lock and charging under another leaves every
-// pick in the burst looking at the same all-zero ledger, which is one tie that
-// the whole burst breaks the same way. A caller that gets a session back owes
-// uncharge(sess, size) if the chunk never goes out.
+// pick chooses and books size in one critical section, or a burst would all pick one
+// tunnel. nil defers to pickSessionFor. Call uncharge if the chunk never goes out.
 func (p *spreadPlanner) pick(size int64) *yamux.Session {
 	if p == nil || p.c == nil || !p.pol.steers() {
 		return nil
@@ -287,16 +212,8 @@ func (p *spreadPlanner) pick(size int64) *yamux.Session {
 	return sessions[i]
 }
 
-// refillRoutes holds min_routes MID-object, not only before the first chunk.
-// A route that dies, is snubbed or is benched while the object is in flight
-// drops out of spreadCandidates, and with fewer than min_routes candidates left
-// max_share cannot hold: two routes cannot both stay under 0.4. The cap is then
-// waived by spreadChoose's never-stall rule and one route takes the rest of the
-// object — 58 % on the 2026-09-23 rig. So a pick that finds the candidate set
-// short first retires any tunnel whose session has closed without a chunk on
-// it to notice (sweepClosedTunnels; the guard only watches tunnels holding a
-// fetch), then promotes standbys until the set is back at min_routes. It never
-// dials. It reports whether it changed the set, so the caller re-snapshots.
+// refillRoutes holds min_routes mid-object, or max_share gets waived. It sweeps closed
+// tunnels and promotes standbys, never dials, and reports whether the set changed.
 func (p *spreadPlanner) refillRoutes(have int) bool {
 	if p.pol.minRoutes < 2 || have >= p.pol.minRoutes {
 		return false
@@ -312,13 +229,8 @@ func (p *spreadPlanner) refillRoutes(have int) bool {
 	return changed
 }
 
-// pickIdle returns the fastest tunnel carrying NO stream right now, for an
-// endgame duplicate: a duplicate is only free if it rides a tunnel that would
-// otherwise sit out the rest of the object. nil when every tunnel is busy.
-//
-// "Fastest" is the measured capacity where there is one and the prior
-// otherwise, so the duplicate of a tail chunk does not go to the one tunnel in
-// the set nothing is known about.
+// pickIdle returns the fastest tunnel with no stream (measured capacity, else prior) for
+// an endgame duplicate, or nil when all are busy.
 func (p *spreadPlanner) pickIdle() *yamux.Session {
 	if p == nil || p.c == nil {
 		return nil
@@ -343,10 +255,8 @@ func (p *spreadPlanner) pickIdle() *yamux.Session {
 	return best
 }
 
-// charge books `n` bytes against the tunnel at the moment the chunk is admitted
-// — not when it completes. The reservation is what stops eight concurrent
-// picks from all landing on the same tunnel because none of them has moved a
-// byte yet.
+// charge books n bytes at admission, so concurrent picks do not all land on a tunnel that
+// has not moved a byte yet.
 func (p *spreadPlanner) charge(s *yamux.Session, n int64) {
 	if p == nil || s == nil {
 		return
@@ -368,11 +278,8 @@ func (p *spreadPlanner) chargeLocked(s *yamux.Session, n int64) {
 	p.bytes[s] += n
 }
 
-// uncharge releases a reservation that never became bytes on the wire: the
-// stream would not open, or the chosen tunnel closed between the pick and the
-// open. A reservation left behind is phantom bytes — it steers the rest of the
-// object away from a tunnel that carried nothing for it, and it inflates that
-// tunnel's share in the completion line.
+// uncharge releases a reservation that never reached the wire, or phantom bytes would
+// steer the object away from that tunnel and inflate its share.
 func (p *spreadPlanner) uncharge(s *yamux.Session, n int64) {
 	if p == nil || s == nil || n <= 0 {
 		return
@@ -384,10 +291,8 @@ func (p *spreadPlanner) uncharge(s *yamux.Session, n int64) {
 	p.mu.Unlock()
 }
 
-// settle corrects the reservation to what the tunnel actually carried: the
-// bytes delivered on a short read, and nothing at all on an attempt that
-// failed (a chunk refetched elsewhere must not leave its first tunnel charged
-// for bytes it never carried).
+// settle corrects the reservation to the bytes actually carried, which is nothing for a
+// failed attempt.
 func (p *spreadPlanner) settle(s *yamux.Session, reserved, actual int64) {
 	if p == nil || s == nil || reserved == actual {
 		return
@@ -417,10 +322,8 @@ func (p *spreadPlanner) shares() []spreadShare {
 	return out
 }
 
-// sharesLine renders the ledger as `shares=<port>:<pct>,...` for the object's
-// completion log line — the client's own account of what each tunnel carried,
-// which is what the bench's carrier.tsv per-transport deltas are matched
-// against (bench/direction.sh).
+// sharesLine renders `shares=<port>:<pct>,...` for the completion log, which is matched
+// against the bench's carrier.tsv (bench/direction.sh).
 func (p *spreadPlanner) sharesLine() string {
 	sh := p.shares()
 	var total int64
@@ -454,9 +357,8 @@ func (p *spreadPlanner) topShare() float64 {
 	return float64(top) / float64(total)
 }
 
-// recordSpread publishes the finished object's ledger on the client, so the
-// status surface and the tests can read what the last object actually did
-// rather than parsing it back out of a log line.
+// recordSpread publishes the finished object's ledger on the client for the status surface
+// and tests.
 func (c *Client) recordSpread(pl *spreadPlanner) {
 	if pl != nil {
 		c.spreadLast.Store(pl)
@@ -470,18 +372,8 @@ func (c *Client) lastSpread() *spreadPlanner {
 	return pl
 }
 
-// spreadCandidates snapshots the tunnels a chunk may be placed on — live,
-// active (a standby tunnel carries nothing by definition), not benched by an
-// exit-open timeout, and not SNUBBED — with each one's proven capacity in the
-// planner's direction AND its capacity prior. A snub is a standby by another
-// name: the tunnel is no candidate until it is unsnubbed, and the chunks it
-// held are re-issued onto the ones that are. The order is the session order, so
-// spreadChoose's tie-break is today's pick order.
-//
-// The two capacity slices are returned SEPARATELY, and that is the point: a
-// measurement and a prior are different kinds of claim, and the planner's
-// whole new rule is that it must be able to tell them apart. capsBps[i] is 0
-// for a tunnel no busy window has sampled, whatever priorBps[i] says.
+// spreadCandidates lists live, active, unbenched, unsnubbed tunnels in session order, with
+// capacity (0 if unsampled) and prior kept apart so the planner can tell them apart.
 func (c *Client) spreadCandidates(dir spreadDir) (sessions []*yamux.Session, capsBps, priorBps []float64) {
 	now := time.Now()
 	c.sessionsMu.Lock()
@@ -491,8 +383,7 @@ func (c *Client) spreadCandidates(dir spreadDir) (sessions []*yamux.Session, cap
 			continue
 		}
 		if c.draining[s] {
-			// The shape wants this tunnel parked and it is still carrying:
-			// it finishes what it holds and is offered nothing new
+			// The shape wants this tunnel parked, so it finishes what it holds and gets nothing new
 			// (client_shape.go markDraining).
 			continue
 		}
@@ -513,9 +404,8 @@ func (c *Client) spreadCandidates(dir spreadDir) (sessions []*yamux.Session, cap
 	return sessions, capsBps, priorBps
 }
 
-// tunnelPort is the local route-group port a tunnel was dialed from — the one
-// name the app, the visor and the bench's carrier.tsv share for it. 0 when the
-// conn is not an app conn (every unit test).
+// tunnelPort is the local route-group port a tunnel was dialed from, shared with the
+// bench's carrier.tsv. It is 0 when the conn is not an app conn.
 func (c *Client) tunnelPort(s *yamux.Session) uint16 {
 	c.sessionsMu.Lock()
 	defer c.sessionsMu.Unlock()
@@ -525,16 +415,8 @@ func (c *Client) tunnelPort(s *yamux.Session) uint16 {
 	return 0
 }
 
-// ensureMinRoutes promotes standby tunnels until the active set holds n of
-// them, and reports the width it reached. It NEVER dials: the pool is filled
-// by the keepalive loop against the routes that were discovered, and a spread
-// policy asking for more routes than exist must run on the ones that do.
-//
-// It promotes on measured CAPACITY in the object's direction
-// (promoteFastestStandby), not on the failover path's RTT rank: a route added to
-// widen a transfer is judged on what it has been shown to carry, since that is
-// what the planner will weigh its share by. With nothing measured that falls
-// back to the RTT rank on its own.
+// ensureMinRoutes promotes standbys, fastest capacity first, until n are active, and
+// returns the width reached. It never dials.
 func (c *Client) ensureMinRoutes(n int, dir spreadDir, reason string) int {
 	held := c.liveSessionCount()
 	for i := 0; i <= held; i++ {
@@ -548,21 +430,8 @@ func (c *Client) ensureMinRoutes(n int, dir spreadDir, reason string) int {
 	return c.activeLiveCount()
 }
 
-// medianMeasured is the median of the capacities that have actually been
-// measured (the positive entries), 0 when none has. It is what a striped
-// upload credits a tunnel it knows nothing about.
-//
-// Crediting an unmeasured tunnel the BEST capacity present is right for a
-// download — a tunnel that never gets a chunk is never measured, and the cost
-// of probing one is a chunk that arrives late among many. It is wrong for a
-// SMALL striped upload, where every chunk is admitted before any of them
-// reports back and the object finishes when its slowest chunk does: measured
-// live 2026-09-16 (bench/2026-09-16/e128db1ff-smoke/mux-tunnels-2, 10 MB
-// uploads over two tunnels of 31.6 ms and 135.8 ms), the row that put one
-// chunk on a third tunnel created mid-set and never measured ran x0.265 of the
-// single-route bar, against x1.107 for the row that used the fast tunnel
-// alone. The median is the honest prior: an unproven tunnel is no better than
-// the middle of the ones that have proven something.
+// medianMeasured is the median positive capacity, or 0. A small striped upload credits
+// unknown tunnels with it, since crediting them the best makes the object slow.
 func medianMeasured(capsBps []float64) float64 {
 	seen := make([]float64, 0, len(capsBps))
 	for _, c := range capsBps {
@@ -580,33 +449,8 @@ func medianMeasured(capsBps []float64) float64 {
 	return (seen[len(seen)/2-1] + seen[len(seen)/2]) / 2
 }
 
-// spreadBurst assigns n chunks of ONE object to the tunnels in capsBps and
-// returns the tunnel index each chunk belongs on, chunk 0 first.
-//
-// It exists for the case the per-chunk picker cannot answer: an object small
-// enough that every one of its chunks is admitted before any of them has moved
-// a byte. The picker then resolves the whole burst against the same stale
-// ledger and places the chunks round-robin, which for two tunnels of very
-// different speeds is the worst assignment available — the object finishes at
-// the slow tunnel's pace while the fast one idles. Live, at 2.5 MB chunks over
-// a 31.6 ms and a 135.8 ms tunnel: 4/0 ran 1.61 s (x1.107 of the single-route
-// bar), 3/1 ran x0.393 with the lone slow chunk taking ~3.6 s while the fast
-// tunnel sat idle for 2.6 s of it, and 2/1/1 over a third, never-measured
-// tunnel ran x0.265.
-//
-// Three rules:
-//
-//  1. WEIGHTS. A measured tunnel weighs its capacity; an unmeasured one weighs
-//     medianMeasured. With nothing measured anywhere there is no slow tunnel to
-//     avoid and the chunks go round-robin, which is equal shares.
-//  2. PROPORTIONS. Seats are apportioned by largest remainder, then every
-//     tunnel but the fastest is capped at floor(n × w_i / Σw) — so at 6 MB/s
-//     beside 0.7 MB/s a four-chunk object puts nothing on the slow tunnel, and
-//     the fastest absorbs whatever the caps leave over.
-//  3. THE TAIL. The chunks are emitted slowest tunnel first, so the LAST chunk
-//     of the object — the one that decides when it completes, because there is
-//     no later chunk behind it to hide its latency — always lands on the
-//     fastest tunnel.
+// spreadBurst places n chunks of an object admitted all at once, by capacity (unmeasured
+// weighs the median), capping slow tunnels. The last chunk goes to the fastest.
 func spreadBurst(capsBps []float64, n int) []int {
 	k := len(capsBps)
 	if n <= 0 || k == 0 {
@@ -664,11 +508,8 @@ func spreadBurst(capsBps []float64, n int) []int {
 	return out
 }
 
-// seatsByRemainder apportions n seats over the weights: each takes its whole
-// quota, and the seats the quotas leave unassigned go to the largest fractional
-// remainders (ties to the heavier weight, then the lower index). It is Hamilton
-// apportionment, and it is only the first half of spreadBurst's rule 2 — the
-// per-tunnel cap is applied to what it returns.
+// seatsByRemainder apportions n seats by Hamilton's method (ties to heavier weight, then
+// lower index). spreadBurst applies its per-tunnel cap afterwards.
 func seatsByRemainder(weights []float64, total float64, n int) []int {
 	counts := make([]int, len(weights))
 	if total <= 0 {

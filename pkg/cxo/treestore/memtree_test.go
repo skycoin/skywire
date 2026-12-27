@@ -5,9 +5,7 @@ import (
 	"testing"
 )
 
-// These tests exercise the in-memory tree operations directly (no
-// CXO involved) so the path/conflict logic can be validated cheaply.
-// CXO round-trip lives in publisher_test.go.
+// These tests check the in-memory tree without CXO. The round trip is in publisher_test.go.
 
 func TestMemNodePutGet(t *testing.T) {
 	root := newMemNode()

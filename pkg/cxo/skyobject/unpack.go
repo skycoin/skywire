@@ -59,12 +59,8 @@ func (u *Unpack) Set(key cipher.SHA256, val []byte) (err error) {
 	}
 
 	ui.inc++
-	// Sticky: a later duplicate Set returning rc>1 must not clobber
-	// created=true from the first Set, otherwise Save's walk skips the
-	// dedup'd subtree (deepper=false), its children end up at ui.dec=0
-	// ui.inc=N, and the post-walk decrement drives them to rc=0 even
-	// though the new Root still references them through the dedup'd
-	// parent — which a later RemoveObjects sweep then deletes.
+	// Sticky, because a later duplicate Set with rc>1 must not clear created. Otherwise Save
+	// skips the subtree, its children drop to rc=0, and RemoveObjects deletes them.
 	if rc == 1 {
 		ui.created = true
 	}
@@ -81,9 +77,7 @@ func (u *Unpack) Add(val []byte) (key cipher.SHA256, err error) {
 
 }
 
-// Unpack creates Unpack using given registry. Use
-// the Unapck to modify a Root object and to save
-// cahnges after.
+// Unpack creates an Unpack with the given registry, to modify a Root and Save the changes.
 func (c *Container) Unpack(
 	sk cipher.SecKey,
 	reg *registry.Registry,
@@ -114,11 +108,8 @@ func (c *Container) Unpack(
 
 }
 
-// Save cahnges of given Root updating seq number and
-// timestamp of the Root. The Root should have correct
-// Pub, and Nonce fields. The Seq field will be set
-// to next inside the Save. The Save also set Hash and
-// Prev fields of the Root, and signs the Root
+// Save saves the Root, which needs Pub and Nonce set. It sets Seq to the next one, the
+// timestamp, Hash and Prev, and signs it.
 func (c *Container) Save(up *Unpack, r *registry.Root) (err error) {
 
 	// save the Root recursive
@@ -178,9 +169,7 @@ func (c *Container) Save(up *Unpack, r *registry.Root) (err error) {
 			var ui, ok = up.m[hash]
 
 			if ok == false { //nolint:staticcheck
-				// this object was not created, then it already
-				// exists in the CXDS, and we have to increment
-				// rc of the object
+				// The object already exists in CXDS, so increment its rc.
 
 				if _, err = c.Inc(hash, 1); err != nil {
 					return deepper, err
@@ -190,18 +179,8 @@ func (c *Container) Save(up *Unpack, r *registry.Root) (err error) {
 				return deepper, err // false, nil
 			}
 
-			// here we reduce the ui.inc; if end-user saves an
-			// object many times (or the object saved by Refs
-			// modifications, for example if it's hash of
-			// node of the Refs), then the inc will be greater
-			// then one
-			//
-			// ui.inc - times saved
-			// ui.dec - times used
-			//
-			// at the end of the Save we call c.Inc(key, ui.dec - ui.inc)
-			// for every value (if the difference is not zero) to make
-			// values in CXDS actual
+			// ui.inc counts saves and ui.dec counts uses, and an object may be saved many times. At the
+			// end Save calls c.Inc(key, ui.dec - ui.inc) where nonzero, to make CXDS rc actual.
 
 			ui.dec++ // used
 			deepper = ui.created
@@ -285,9 +264,8 @@ func (c *Container) Save(up *Unpack, r *registry.Root) (err error) {
 	return err
 }
 
-// saveDelta lists, in walk order, the objects of a saved Root that its
-// subscribers may lack: the ones the Save created, and the ones this node
-// itself got lately for another Root, such as a subtree of a relayed feed.
+// saveDelta lists, in walk order, the objects subscribers may lack. Those are ones Save
+// created and ones this node got lately for another Root, as with a relayed feed.
 func (c *Container) saveDelta(p *Pack, r *registry.Root, created map[cipher.SHA256]struct{}) (keys []cipher.SHA256) {
 	seen := make(map[cipher.SHA256]struct{})
 	recent := c.deltas.recentElsewhere(r.Pub, r.Nonce)
@@ -424,29 +402,6 @@ func (i *Index) saveRootCommit(r *registry.Root) (err error) {
 	i.addSavedRoot(r, dr)
 	return nil
 }
-
-/*
-
-TODO (kostyarin): the NewRoot is just usablility trick
-
-// NewRoot creates new blank Root object
-func (c *Container) NewRoot(
-	feed cipher.PubKey,
-	nonce uint64,
-	reg *registry.Registry,
-) (
-	r *registry.Root,
-	up *Unpack,
-	err error,
-) {
-
-	//
-
-	return
-
-}
-
-*/
 
 // Close the Unpack, rejecting all saved objects that
 // will not be used

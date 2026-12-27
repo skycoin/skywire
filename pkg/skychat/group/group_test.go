@@ -1,7 +1,5 @@
-// Package group — pkg/skychat/group/group_test.go: round-trip
-// coverage for the invite + crypto + store code paths. The fan-out
-// CXO wiring lives in the manager and is exercised separately by
-// the manual E2E test plan (project memo).
+// Round-trip tests for invite, crypto and store. The CXO fan-out is covered by a manual
+// E2E plan.
 package group
 
 import (
@@ -13,12 +11,8 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 )
 
-// pkN returns a fresh real PK. Tests use real keys (not raw byte
-// synthesis) because cipher.PubKey.UnmarshalText validates the
-// curve-point via cipher.PubKeyFromHex; a synthetic non-point would
-// silently round-trip to the zero PK and mask the actual SetMembers /
-// allowlist behavior being tested. The `n` parameter is just for
-// readability when an assertion fails — it doesn't influence the key.
+// pkN returns a fresh real PK, since a synthetic non-point would round-trip to the zero PK
+// and mask the behavior tested. The argument is ignored.
 func pkN(_ byte) cipher.PubKey {
 	pk, _ := cipher.GenerateKeyPair()
 	return pk
@@ -145,10 +139,7 @@ func TestDecryptRejectsWrongKey(t *testing.T) {
 	}
 }
 
-// TestDeriveMirrorPath removed alongside deriveMirrorPath itself
-// (admin mirroring dropped; per-peer history replay #2659 covers
-// the offline-sender redundancy case). See MirrorPathPrefix const
-// for context.
+// TestDeriveMirrorPath was removed with deriveMirrorPath. See MirrorPathPrefix.
 
 func TestDedupKey(t *testing.T) {
 	cases := []struct {
@@ -162,13 +153,8 @@ func TestDedupKey(t *testing.T) {
 			want: "02abcdef/1700000000000000000/1",
 		},
 		{
-			// Legacy mirror leaves (left on disk by pre-removal
-			// publishers) no longer participate in dedup — they're
-			// not subscribed to and won't reach dedupKey anyway.
-			// Returning "" treats them as "non-message" which is
-			// the conservative behavior: any stray legacy leaf
-			// that does sneak through won't compete with a primary
-			// leaf for the dedup slot.
+			// Legacy mirror leaves return "" as non-messages, so a stray one cannot compete with a
+			// primary leaf for the dedup slot.
 			name: "legacy mirror leaf no longer treated as message",
 			in:   "mirror/02abcdef/1700000000000000000/1",
 			want: "",
@@ -238,10 +224,7 @@ func TestRecentSet(t *testing.T) {
 	}
 }
 
-// Two random nonces from independent calls must not collide in a
-// reasonable number of iterations. A regression that fixes the
-// nonce (e.g. someone hard-codes it for "convenience") would fail
-// this immediately.
+// Nonces from independent calls must not collide, which catches a hard-coded nonce.
 func TestEncryptNonceUnique(t *testing.T) {
 	key, _ := GenerateAESKey() //nolint:errcheck
 	seen := map[string]struct{}{}

@@ -2,20 +2,8 @@
 
 // Package call pkg/skychat/call/audio_wasm.go c3-app-chat
 //
-// Browser audio backend for the wasm visor. getUserMedia + AudioContext are
-// main-thread-only, but the visor runs in a Web Worker, so the WebAudio graph
-// lives in a main-thread JS proxy (voice-audio.js) and audio crosses the worker
-// boundary by postMessage — exactly like the WebRTC/STUN proxies (worker.js
-// __skywireRTC / __skywireStunIP). This file is the WORKER-side Go glue:
-//
-//	CAPTURE  main thread mic → {t:'voiceMic'} → worker.js calls __skycallMic(bytes)
-//	         → this Source's ring → session sendLoop.
-//	PLAYBACK session recvLoop → this Sink → self.__skycallEmit(bytes)
-//	         → worker.js posts {t:'voicePlay'} → main thread plays.
-//
-// In the in-page (single-file) visor, worker.js isn't involved: voice-audio.js
-// defines __skycallEmit/__skycallMic on the same global and the calls are
-// direct. PCM is 48 kHz mono int16 throughout.
+// Wasm visor audio. WebAudio is main thread only, so voice-audio.js proxies it and 48 kHz
+// mono int16 crosses the worker by __skycallMic and __skycallEmit.
 package call
 
 import (
@@ -68,11 +56,8 @@ func NewMicSource(_ bool, _ int) (Source, error) {
 	return &wasmSource{ring: ring}, nil
 }
 
-// Read never blocks: it returns captured mic audio when available and pads with
-// silence on underrun (e.g. before the WebAudio proxy starts, or with no mic).
-// The send loop is ticker-paced, so emitting a silent frame every tick keeps the
-// media conn alive — a blocking read here starved the peer and tripped the dmsg
-// idle-read deadline, dropping the call.
+// Read never blocks and pads with silence, since a blocking read starves the peer into the
+// dmsg idle read deadline and drops the call.
 func (s *wasmSource) Read(pcm []int16) (int, error) { return s.ring.popSilence(pcm), nil }
 
 func (s *wasmSource) Close() error {
@@ -85,9 +70,7 @@ func (s *wasmSource) Close() error {
 	return nil
 }
 
-// wasmSink is a voice.Sink that pushes each decoded frame to the playback proxy
-// via the __skycallEmit hook (defined by worker.js in worker mode, or
-// voice-audio.js in-page).
+// wasmSink pushes decoded frames to __skycallEmit, set by worker.js or voice-audio.js.
 type wasmSink struct{}
 
 // NewSpeakerSink returns a browser playback Sink.

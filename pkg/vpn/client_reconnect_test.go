@@ -24,9 +24,8 @@ func script(c *Client, calls *int, errs ...error) func() error {
 	}
 }
 
-// A dropped session is dialed again for as long as the client runs, also when
-// the dials fail with errors that end a first connection. Returning would
-// remove the TUN, and the killswitch with it.
+// A dropped session is redialed while the client runs, even on errors that end a first
+// connection, as returning removes the TUN and killswitch.
 func TestServeSessionsRedialsAfterSession(t *testing.T) {
 	c := NewClientEmbedded(ClientConfig{Killswitch: true})
 	var calls int

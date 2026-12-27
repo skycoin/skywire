@@ -1,25 +1,7 @@
 // Package commands cmd/apps/skychat/commands/pairing_handlers_test.go c4-app-chat
 //
-// Unit coverage for the /pair HTTP surface that pair_inbox_handler_test.go
-// left untested: pairRootHandler (add/list), pairItemHandler (remove/send),
-// pairInvitesListHandler + pairInvitesItemHandler (the accept/decline
-// consent flow), sendPairControl, and registerPairHTTPHandlers' route
-// precedence.
-//
-// Two seams make this hermetic:
-//
-//   - the visor RPC is a fake visor.API installed via withFakePairRPC
-//     (from pair_inbox_handler_test.go), recording every pair mutation;
-//   - the wire is a fake dm.Client whose Dial hands back one end of a
-//     net.Pipe, so the control frames sendPairControl emits can be read
-//     back and asserted rather than inferred.
-//
-// The best-effort contracts get explicit tests, because they are the ones a
-// refactor is most likely to "tidy" into strictness: a POST /pair still
-// succeeds when the invite can't be delivered (the pair record is kept so
-// both sides converge later), and an accept still succeeds when
-// PairMarkActive fails. Conversely, a FAILED PairAdd on accept must leave
-// the invite pending so the user can retry.
+// Tests for the /pair handlers with a fake RPC and wire. POST /pair and accept succeed despite
+// delivery or mark errors, but a failed PairAdd keeps the invite pending.
 package commands
 
 import (
@@ -45,11 +27,8 @@ import (
 
 // --- fakes ------------------------------------------------------------------
 
-// pairHandlersAPI is a fake visor.API recording the pair mutations the /pair
-// handlers drive through the RPC, with per-method error injection. Only the
-// methods these handlers call are implemented; anything else panics via the
-// nil-embedded interface, which is the point — an unexpected RPC call should
-// fail loudly rather than silently no-op.
+// pairHandlersAPI is a fake visor.API with per-method errors. Unimplemented calls panic, so an
+// unexpected RPC fails loudly.
 type pairHandlersAPI struct {
 	visorAPIShim
 
@@ -143,11 +122,8 @@ func (a *pairHandlersAPI) snapshot() ([]cipher.PubKey, []cipher.PubKey, []cipher
 	return a.added, a.removed, a.markedActive, a.sent
 }
 
-// capturingClient is a dm.Client whose Dial returns the local end of a
-// net.Pipe; a goroutine drains the peer end and publishes each decoded frame
-// on `frames`. That makes an outbound pair-control frame observable without a
-// mesh. Listen is never reached — the tests drive handlers directly and never
-// Start the controller.
+// capturingClient is a dm.Client whose Dial returns a net.Pipe end, with outbound frames
+// published on `frames`. Listen is never called.
 type capturingClient struct {
 	mu      sync.Mutex
 	closers []io.Closer
@@ -220,9 +196,8 @@ func (c *capturingClient) closeAll() {
 
 // --- harness ----------------------------------------------------------------
 
-// withPairHandlerEnv turns pairing on, gives the test a private SSE hub, a
-// fake visor RPC, and a chatCtrl wired to a capturing transport. Every global
-// it touches is restored on cleanup.
+// withPairHandlerEnv turns pairing on with a private hub, fake RPC and capturing chatCtrl, and
+// restores every global.
 func withPairHandlerEnv(t *testing.T, fake visorapi.API) *capturingClient {
 	t.Helper()
 	clearPending()
@@ -359,9 +334,7 @@ func TestPairRootHandler_PostAddsPairAndSendsInvite(t *testing.T) {
 }
 
 func TestPairRootHandler_PostSucceedsWhenInviteUndeliverable(t *testing.T) {
-	// Documented contract: the pair record is kept even when the peer is
-	// unreachable, so both sides converge on next contact. A refactor that
-	// made the invite send fatal would strand the operator.
+	// The pair record is kept when the peer is unreachable, so both sides converge later.
 	fake := &pairHandlersAPI{}
 	cc := withPairHandlerEnv(t, fake)
 	cc.setDialErr(errors.New("peer offline"))
@@ -552,9 +525,7 @@ func TestPairItemHandler_RejectsBadPaths(t *testing.T) {
 		{"truncated pk", http.MethodDelete, "/pair/0281a1", http.StatusBadRequest},
 		{"get on item", http.MethodGet, "/pair/" + peer.Hex(), http.StatusMethodNotAllowed},
 		{"post without /message", http.MethodPost, "/pair/" + peer.Hex(), http.StatusMethodNotAllowed},
-		// DELETE /message is a real route now (retract-for-everyone); with no
-		// ?id it's a bad request, not an unknown method. Covered in full by
-		// TestPairItemHandler_DeleteMessage* in delete_persistence_test.go.
+		// DELETE /message with no ?id is a bad request and not an unknown method.
 		{"delete on /message without id", http.MethodDelete, "/pair/" + peer.Hex() + "/message", http.StatusBadRequest},
 		{"put on /message", http.MethodPut, "/pair/" + peer.Hex() + "/message", http.StatusMethodNotAllowed},
 		{"unknown subresource", http.MethodPost, "/pair/" + peer.Hex() + "/bogus", http.StatusMethodNotAllowed},
@@ -702,9 +673,7 @@ func TestPairInvitesItemHandler_AcceptSucceedsWhenMarkActiveFails(t *testing.T) 
 }
 
 func TestPairInvitesItemHandler_AcceptPairAddErrorKeepsInvitePending(t *testing.T) {
-	// PairAdd is the one call that must be fatal: with no local pair record
-	// there is nothing to ack, and dropping the invite would leave the user
-	// with no way to retry from the UI.
+	// A failed PairAdd must be fatal, or dropping the invite would leave no way to retry.
 	fake := &pairHandlersAPI{addErr: errors.New("add boom")}
 	cc := withPairHandlerEnv(t, fake)
 	peer := mustPK(t)
@@ -901,10 +870,7 @@ func TestSendPairControl_ReturnsErrorWhenUndeliverable(t *testing.T) {
 // --- parsePK empty guard ----------------------------------------------------
 
 func TestParsePK_RejectsEmpty(t *testing.T) {
-	// cipher.PubKey.UnmarshalText("") is a no-op returning a nil error, so an
-	// absent peer_pk would otherwise parse as the all-zero key and reach
-	// PairAdd/PairSend/SendRaw as a real peer. Guarded in parsePK so every
-	// body-based caller inherits it.
+	// UnmarshalText("") returns nil, so parsePK must reject an absent peer_pk.
 	for _, s := range []string{"", " ", "\t\n"} {
 		if pk, err := parsePK(s); err == nil {
 			t.Errorf("parsePK(%q) = %s, nil; want an error", s, pk.Hex())
@@ -915,9 +881,7 @@ func TestParsePK_RejectsEmpty(t *testing.T) {
 // --- registerPairHTTPHandlers ----------------------------------------------
 
 func TestRegisterPairHTTPHandlers_RoutePrecedence(t *testing.T) {
-	// /pair/inbox and /pair/invites must beat the /pair/ catchall. Regression
-	// pin for #2699: the inbox path once fell through to pairItemHandler,
-	// which parsed "inbox" as a peer-PK and answered 400.
+	// /pair/inbox and /pair/invites must beat the /pair/ catchall (#2699).
 	fake := &pairHandlersAPI{}
 	withPairHandlerEnv(t, fake)
 	resetAuth(t)

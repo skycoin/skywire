@@ -40,16 +40,8 @@ func signedAdmin(t *testing.T, gid string, op AdminOp, peer cipher.PubKey, sk ci
 	return body
 }
 
-// A watermark that reaches the store must survive every other write to
-// the record.
-//
-// Manager ops are all read-modify-Put, and the reconciler advances
-// watermarks in the background between the read and the Put. A Put that
-// replaced the map wholesale would silently drop whatever the reconciler
-// pinned in that window — and a dropped watermark never comes back, so
-// the next replayed RosterOpAdd for that target sails through the
-// freshness gate. That is the original bug, resurfacing through the
-// persistence layer instead of the wire.
+// TestStorePutDoesNotWalkWatermarksBackwards checks that a Put keeps newer watermarks, or
+// one pinned between a read and the Put would be lost and reopen replay.
 func TestStorePutDoesNotWalkWatermarksBackwards(t *testing.T) {
 	st, err := OpenStore(filepath.Join(t.TempDir(), "groups.db"), testStoreSK())
 	if err != nil {
@@ -141,9 +133,8 @@ func guardSession(t *testing.T) (*Session, cipher.SecKey, cipher.PubKey) { //nol
 	return s, adminSK, adminPK
 }
 
-// The headline case: a member copies an admin's old "add X" leaf onto
-// their own feed after X was evicted. Signature is genuine and the
-// issuer really is an admin, so only freshness can stop it.
+// TestReplayedRosterAddCannotResurrectEvictedMember checks that a copied old add leaf, truly
+// signed by an admin, is stopped by freshness.
 func TestReplayedRosterAddCannotResurrectEvictedMember(t *testing.T) {
 	s, adminSK, _ := guardSession(t)
 	victim, _ := cipher.GenerateKeyPair()
@@ -223,10 +214,8 @@ func TestReplayedUnbanCannotLiftStandingBan(t *testing.T) {
 	}
 }
 
-// Out-of-order arrival must converge to the newest mutation regardless
-// of which order the leaves turn up in. This is the same mechanism as
-// the replay defense, and it fixes a genuine convergence bug: a joiner
-// replaying feed history has no ordering guarantee across peers.
+// TestOutOfOrderRosterLeavesConverge checks that any arrival order ends at the newest
+// mutation, as feed history has no order across peers.
 func TestOutOfOrderRosterLeavesConverge(t *testing.T) {
 	victim, _ := cipher.GenerateKeyPair()
 	base := time.Now().UTC().Add(-time.Hour)
@@ -253,9 +242,8 @@ func TestOutOfOrderRosterLeavesConverge(t *testing.T) {
 	}
 }
 
-// A banned PK must never be re-added, independent of the watermark —
-// ban is the strongest revocation the group has and shouldn't depend on
-// watermark bookkeeping surviving.
+// TestRosterAddRefusedForBannedPeer checks that a banned PK is never re-added, independent
+// of the watermark.
 func TestRosterAddRefusedForBannedPeer(t *testing.T) {
 	s, adminSK, _ := guardSession(t)
 	victim, _ := cipher.GenerateKeyPair()
@@ -273,9 +261,8 @@ func TestRosterAddRefusedForBannedPeer(t *testing.T) {
 	}
 }
 
-// A future-dated mutation would pin the watermark and lock the target
-// out of every later update — a roster denial-of-service costing one
-// leaf. maxMutationSkew bounds it.
+// TestFutureDatedMutationRefused checks that maxMutationSkew stops one leaf from locking a
+// target out of later updates.
 func TestFutureDatedMutationRefused(t *testing.T) {
 	s, adminSK, _ := guardSession(t)
 	victim, _ := cipher.GenerateKeyPair()
@@ -305,11 +292,8 @@ func TestSmallClockSkewTolerated(t *testing.T) {
 	}
 }
 
-// A restarting admin re-asserts its roster on every session open. Those
-// echoes must be dated by when the state was learned, not by "now" —
-// otherwise the restart out-ranks another admin's genuine newer
-// decisions, silently re-adding evicted members and (worse) pinning the
-// watermark so the real eviction is rejected when it arrives.
+// TestReassertionUsesHistoricalTimestamps checks that a restarting admin's echoes are dated
+// when learned, or they would outrank newer evictions.
 func TestReassertionUsesHistoricalTimestamps(t *testing.T) {
 	s, adminSK, _ := guardSession(t)
 	victim, _ := cipher.GenerateKeyPair()
@@ -338,9 +322,8 @@ func TestReassertionUsesHistoricalTimestamps(t *testing.T) {
 	}
 }
 
-// A member with no recorded mutation (added at create time, so no
-// roster leaf ever existed) re-asserts at the group's creation time
-// rather than now.
+// TestReassertionFallsBackToCreatedAt checks that a member with no recorded mutation
+// re-asserts at the group's creation time.
 func TestReassertionFallsBackToCreatedAt(t *testing.T) {
 	s, _, _ := guardSession(t)
 	created := time.Now().UTC().Add(-24 * time.Hour)
@@ -355,9 +338,8 @@ func TestReassertionFallsBackToCreatedAt(t *testing.T) {
 	}
 }
 
-// recordMutation must be monotonic, or the re-assertion path (which
-// deliberately writes historical timestamps) could walk a watermark
-// backwards and re-open the replay window.
+// TestRecordMutationIsMonotonic checks that watermarks never move back, which would reopen
+// the replay window.
 func TestRecordMutationIsMonotonic(t *testing.T) {
 	base := time.Date(2026, 7, 29, 12, 0, 0, 0, time.UTC)
 	seen := recordMutation(nil, "r:a", base)
@@ -437,9 +419,8 @@ func TestMergeWatermarksKeepsLatest(t *testing.T) {
 	}
 }
 
-// TestRemovalOfSelfEndsTheMembership: an admin removing this visor reaches
-// the manager once, while a removal from before it joined, or of someone
-// else, does not.
+// TestRemovalOfSelfEndsTheMembership: an admin removing this visor reaches the manager once,
+// while a removal from before it joined, or of someone else, does not.
 func TestRemovalOfSelfEndsTheMembership(t *testing.T) {
 	s, adminSK, _ := guardSession(t)
 	gid := s.cfg.Record.ID

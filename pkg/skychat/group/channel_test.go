@@ -1,16 +1,7 @@
 // Package group pkg/skychat/group/channel_test.go c3-app-chat
 //
-// The invariants a broadcast channel rests on, none of which are visible
-// from reading a single function:
-//
-//   - a channel cannot become a group, at the persistence boundary;
-//   - only admins may post, permanently, not as a moderation setting;
-//   - the subscription topology is O(admins) rather than O(members),
-//     which is the difference between a channel that scales and one that
-//     opens ten thousand dead subscriptions per admin.
-//
-// Pure unit tests — no transport. The dmsg-backed channel cases live in
-// probe_integration_test.go.
+// Unit tests for broadcast channel invariants, that a channel never becomes a group, only
+// admins post, and subscriptions are O(admins) not O(members).
 package group
 
 import (
@@ -22,11 +13,8 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 )
 
-// A channel must never be convertible into a group. Nothing in the current
-// code tries to, which is exactly why this test exists: the guarantee is
-// the store's, so a future caller that reassigns Kind fails here rather
-// than silently handing the floor to every subscriber of a channel they
-// joined on the understanding that only admins post.
+// A channel must never convert into a group. The store guarantees it, so a caller that
+// reassigns Kind cannot silently let every subscriber post.
 func TestChannel_KindIsImmutable(t *testing.T) {
 	forEachStore(t, func(t *testing.T, st *Store) {
 		owner, _ := cipher.GenerateKeyPair()
@@ -47,10 +35,8 @@ func TestChannel_KindIsImmutable(t *testing.T) {
 			require.ErrorIs(t, err, ErrKindImmutable)
 		}
 
-		// A write that merely FORGETS the kind is the dangerous one:
-		// EnsureKind would re-derive it from Mode on the next read, and a
-		// channel shares ModePublic with a public group — so the channel
-		// would quietly reopen to everyone.
+		// A write that drops Kind is the danger, since EnsureKind would re-derive it from Mode and
+		// the channel would quietly reopen to everyone.
 		dropped := rec
 		dropped.Kind = ""
 		err := st.Put(dropped)
@@ -92,9 +78,8 @@ func TestChannel_LegacyRecordCanStillNormalize(t *testing.T) {
 	})
 }
 
-// Admins-only posting on a channel is a property of the group, not a
-// moderation state — so it holds with ReadOnly off, and CanPost reports it
-// with a reason naming the channel rather than the read-only flag.
+// Admins-only posting is a property of a channel even with ReadOnly off, and CanPost's
+// reason names the channel.
 func TestChannel_OnlyAdminsMayPost(t *testing.T) {
 	owner, _ := cipher.GenerateKeyPair()
 	admin, _ := cipher.GenerateKeyPair()
@@ -144,10 +129,8 @@ func TestChannel_OnlyAdminsMayPost(t *testing.T) {
 	require.Equal(t, PostBlockMuted, mutedAdmin.PostBlock(admin))
 }
 
-// The scaling property. Under the group rule an admin follows every
-// member; in a channel those feeds can never carry a message, so following
-// them would mean one CXO subscription per subscriber per admin. Both roles
-// must follow admins only.
+// Both roles must follow admins only in a channel, or there is one CXO subscription per
+// subscriber per admin for feeds that never carry a message.
 func TestChannel_TopologyFollowsAdminsOnly(t *testing.T) {
 	owner, _ := cipher.GenerateKeyPair()
 	admin, _ := cipher.GenerateKeyPair()
@@ -193,9 +176,8 @@ func TestChannel_TopologyFollowsAdminsOnly(t *testing.T) {
 		"a public group's admin still follows every member")
 }
 
-// A channel never serves history peer-to-peer: a subscriber has nothing of
-// its own to serve, and mirroring the room onto every follower would give a
-// large channel one copy of itself per member.
+// A channel never serves history peer to peer, or a large one would have a copy per
+// member.
 func TestChannel_PeerBackfillIsAlwaysOff(t *testing.T) {
 	owner, _ := cipher.GenerateKeyPair()
 	r := Record{ID: "c", OwnerPK: owner, Kind: KindChannel, Mode: ModePublic}
@@ -210,9 +192,8 @@ func TestChannel_PeerBackfillIsAlwaysOff(t *testing.T) {
 	require.True(t, g.PeerBackfillEnabled())
 }
 
-// Kind survives a link and is preferred from the group's own answer, so a
-// channel joined from an invite arrives as a channel rather than as a public
-// group with an unlocked composer.
+// Kind survives a link and the group's own answer is preferred, so a joined channel does
+// not arrive as a public group with an unlocked composer.
 func TestChannel_KindSurvivesInviteAndResponse(t *testing.T) {
 	owner, _ := cipher.GenerateKeyPair()
 	inv := Invite{ID: "c", Name: "news", OwnerPK: owner, Port: 40002, Mode: ModePublic, Kind: KindChannel}
@@ -231,9 +212,8 @@ func TestChannel_KindSurvivesInviteAndResponse(t *testing.T) {
 	// Neither source: Mode decides, and a pre-channel record was never one.
 	require.Equal(t, KindPublic, joinedKind(Invite{Mode: ModePublic}, JoinResponseMsg{}))
 
-	// A kind that contradicts Mode is refused rather than persisted: Mode
-	// drives decryption and Kind drives posting, so a record whose halves
-	// disagree either can't read the feed or can't post to it.
+	// A Kind that contradicts Mode is refused, since Mode drives decryption and Kind drives
+	// posting.
 	_, err = EncodeInvite(Invite{ID: "x", OwnerPK: owner, Port: 1, Mode: ModePrivate, Kind: KindChannel})
 	require.Error(t, err, "kind=channel with mode=private must be refused")
 	require.Equal(t, KindPublic,
@@ -257,14 +237,8 @@ func TestChannel_CatalogIsOptIn(t *testing.T) {
 	require.False(t, untouched.Listed, "omitting the option must leave it unlisted")
 }
 
-// forEachStore runs fn against the platform's group-record store.
-//
-// Only one backend exists per build — store_memory.go is `//go:build js` and
-// store_bbolt.go is its inverse — so this is a single case here and the
-// wasm backend is covered when the suite runs under GOOS=js. The kind guard
-// is implemented in both files precisely because they cannot be tested
-// together; keeping this helper named for the general case is a reminder
-// that the invariant belongs to both.
+// forEachStore runs fn against the build's one record store. The wasm backend is covered
+// only under GOOS=js, and the kind guard must hold in both.
 func forEachStore(t *testing.T, fn func(t *testing.T, st *Store)) {
 	t.Helper()
 	st, err := OpenStore(filepath.Join(t.TempDir(), "groups.db"), testStoreSK())

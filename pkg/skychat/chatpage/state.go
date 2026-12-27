@@ -12,9 +12,8 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
-// pageState is what the page keeps between requests: the peers' profiles,
-// fetched over the network at most once per profileTTL, and the ids of the
-// messages a read receipt was already sent for.
+// pageState is kept between requests, holding peer profiles (fetched at most once per
+// profileTTL) and the message ids already sent a read receipt.
 type pageState struct {
 	mu       sync.Mutex
 	profiles map[string]cachedProfile

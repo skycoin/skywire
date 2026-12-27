@@ -1,9 +1,6 @@
 // Package commands cmd/apps/skychat/commands/filexfer_media_test.go c4-app-chat
 //
-// Unit coverage for two media helpers the render-in-chat feature added:
-// saveSentCopy (the sender keeps an id-named served copy so its own UI can
-// render a thumbnail and re-requests can find the bytes) and the /thumb/<name>
-// HTTP handler's serve/reject paths (only the 405 path was covered before).
+// Tests for saveSentCopy and the /thumb/<name> handler's serve and reject paths.
 package commands
 
 import (
@@ -50,9 +47,8 @@ func TestSaveSentCopy(t *testing.T) {
 	}
 }
 
-// The URL handed back to the sender must name the copy that was actually kept
-// — that is what lets the sender's own bubble (whose blob: URL dies with the
-// page) still render a recorded clip after a reload.
+// TestSentCopyURL checks that the URL names the copy actually kept, so a recorded clip still
+// renders after a reload, when its blob: URL is gone.
 func TestSentCopyURL(t *testing.T) {
 	src := filepath.Join(t.TempDir(), "voice-20260727-140322.weba")
 	if err := os.WriteFile(src, []byte("OPUS"), 0o600); err != nil {

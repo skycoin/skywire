@@ -6,16 +6,13 @@ import (
 	"sync"
 )
 
-// UDPFactory creates and manages UDP connections.
-// Currently implemented over TCP for reliable delivery.
-// A future version may use a true reliable UDP protocol.
+// UDPFactory creates and manages UDP connections. It currently runs over TCP for
+// reliable delivery.
 type UDPFactory struct {
 	AcceptedCallback func(conn *Connection)
 
-	// MaxPendingAccepts caps in-flight AcceptedCallback invocations.
-	// Zero (default) leaves accepts unbounded for backwards compatibility;
-	// set it from the Node's MaxPendingConnections to apply backpressure
-	// to the listener queue when handshake processing falls behind.
+	// MaxPendingAccepts caps in-flight AcceptedCallback calls, to backpressure the listener.
+	// Zero means unbounded.
 	MaxPendingAccepts int
 
 	mu       sync.Mutex
@@ -74,9 +71,7 @@ func (f *UDPFactory) acceptLoop(ln net.Listener) {
 	// reading it without the lock is safe.
 	sem := f.sem
 	for {
-		// Block before Accept when the in-flight callback queue is full,
-		// so the kernel listen backlog absorbs the burst rather than the
-		// Node piling up handshake goroutines on a contended mutex.
+		// Block before Accept when the queue is full, so the kernel backlog absorbs the burst.
 		if sem != nil {
 			sem <- struct{}{}
 		}

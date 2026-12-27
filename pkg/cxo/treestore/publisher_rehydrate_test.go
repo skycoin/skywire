@@ -1,16 +1,5 @@
-// Package treestore — pkg/cxo/treestore/publisher_rehydrate_test.go:
-// pins the publisher-restart hydration contract added so that
-// subscribers' applySnapshot doesn't observe a truncated tree after
-// the publisher process restarts. Without this contract, the first
-// Put after restart publishes a Root whose Refs point at a TreeNode
-// containing only that single new leaf, every historical leaf gets
-// dropped from subscribers' caches, and the application layer sees a
-// silent catastrophic data loss across the receive-side feed.
-//
-// The integration story rides the existing manual E2E plan for the
-// full subscriber↔publisher loop; this file pins the publisher-side
-// invariant in isolation: Close + reopen on the same DataDir
-// reproduces the in-memory tree from the previously-published Root.
+// Pins that a restarted publisher rebuilds its tree from the last Root, or its first Put
+// would publish a truncated tree and subscribers would drop all older leaves.
 package treestore
 
 import (
@@ -27,10 +16,8 @@ import (
 	"github.com/skycoin/skywire/pkg/cxo/skyobject/registry"
 )
 
-// fileBackedNode constructs a CXO Node whose container persists to
-// disk under dataDir. Used by the rehydrate tests because the
-// in-memory backend the rest of the suite uses doesn't survive a
-// Close + reopen cycle.
+// fileBackedNode builds a CXO node persisted under dataDir, since the in-memory one does not
+// survive Close and reopen.
 func fileBackedNode(t *testing.T, dataDir string, sk cipher.SecKey) *node.Node {
 	t.Helper()
 	cfg := node.NewConfig()
@@ -47,9 +34,7 @@ func fileBackedNode(t *testing.T, dataDir string, sk cipher.SecKey) *node.Node {
 	return n
 }
 
-// closePublisher tears down a publisher in the test's preferred order
-// (publisher Close → node Close), surfacing the first error and
-// failing the test if either step errors.
+// closePublisher closes the publisher and then the node, failing the test on any error.
 func closePublisher(t *testing.T, p *Publisher) {
 	t.Helper()
 	if err := p.Close(); err != nil {
@@ -58,12 +43,8 @@ func closePublisher(t *testing.T, p *Publisher) {
 }
 
 func TestPublisherHydrateFreshNodeNoOp(t *testing.T) {
-	// A freshly-constructed Publisher on a brand-new DataDir has no
-	// previously-published Root. hydrateFromContainer must short-
-	// circuit with no error and leave p.root as the default empty
-	// memNode. Pre-fix, the early-return for nonce=0 wasn't there
-	// and LastRoot returned data.ErrNoSuchFeed — accepting that as
-	// "fresh, skip" is the contract.
+	// A new DataDir has no Root, so hydrateFromContainer must return no error and leave p.root
+	// empty.
 	dir := t.TempDir()
 	_, sk := cipher.GenerateKeyPair()
 
@@ -88,19 +69,12 @@ func TestPublisherHydrateFreshNodeNoOp(t *testing.T) {
 }
 
 func TestPublisherHydrateRebuildsTreeAcrossRestart(t *testing.T) {
-	// End-to-end of the bug + fix: publish a few leaves through one
-	// publisher instance, Close it, reopen on the same DataDir, and
-	// confirm the new publisher's in-memory tree mirrors the
-	// pre-Close state. Without hydration the second publisher's
-	// p.root is empty; with hydration it carries the historical
-	// leaves so the next Put publishes a Root with both old + new.
+	// Publish, close, reopen on the same DataDir, and the new tree must match the old one.
 	dataDir := t.TempDir()
 	nodeDir := filepath.Join(dataDir, "node")
 	_, sk := cipher.GenerateKeyPair()
 
-	// First publisher instance: write three leaves at distinct
-	// paths (root-level + a nested path) so the test exercises both
-	// leaf and sub-tree hydration branches.
+	// Three leaves at root level and nested, to cover leaf and sub-tree hydration.
 	n1 := fileBackedNode(t, nodeDir, sk)
 	p1, err := New(n1, sk, Config{BatchWindow: 10 * time.Millisecond})
 	if err != nil {
@@ -135,9 +109,7 @@ func TestPublisherHydrateRebuildsTreeAcrossRestart(t *testing.T) {
 		t.Fatalf("node.Close: %v", err)
 	}
 
-	// Second publisher instance: same SecKey, same DataDir. The
-	// in-memory tree should be rebuilt from the previously-published
-	// Root before runLoop starts.
+	// Same key and DataDir, so the tree is rebuilt before runLoop starts.
 	n2 := fileBackedNode(t, nodeDir, sk)
 	defer func() {
 		_ = n2.Close() //nolint:errcheck
@@ -161,15 +133,8 @@ func TestPublisherHydrateRebuildsTreeAcrossRestart(t *testing.T) {
 }
 
 func TestPublisherHydrateNextPublishContainsHistoricalLeaves(t *testing.T) {
-	// The end-to-end consequence the receive-side stall hinged on:
-	// after Close + reopen, the FIRST publish has to include
-	// historical leaves alongside the newly-added one. Without
-	// hydration, the first publishRoot encoded a 1-leaf TreeNode
-	// and subscribers' applySnapshot replaced their cache with the
-	// truncated tree (emitting delete events for everything
-	// historical). With hydration the new Root's TreeNode contains
-	// both, and a subscriber-side applySnapshot diff would be a
-	// pure insert for the new leaf with no deletes.
+	// The first publish after reopen must hold old leaves and the new one, or subscribers get
+	// delete events for the old ones.
 	dataDir := t.TempDir()
 	nodeDir := filepath.Join(dataDir, "node")
 	pk, sk := cipher.GenerateKeyPair()
@@ -205,9 +170,7 @@ func TestPublisherHydrateNextPublishContainsHistoricalLeaves(t *testing.T) {
 	}
 	defer closePublisher(t, p2)
 
-	// Add a new leaf and publish. Walk the resulting Root's TreeNode
-	// to confirm it contains all three paths (msgs/one, msgs/two
-	// from instance 1 + msgs/three from instance 2).
+	// The new Root must contain msgs/one, msgs/two and msgs/three.
 	if err := p2.Put("msgs/three", []byte("msgs/three-body")); err != nil {
 		t.Fatalf("Put(msgs/three): %v", err)
 	}
@@ -270,12 +233,7 @@ func TestPublisherHydrateNextPublishContainsHistoricalLeaves(t *testing.T) {
 }
 
 func TestHydrateMemNodeWalksLeavesAndSubTrees(t *testing.T) {
-	// Direct exercise of the hydration walker. Build a TreeNode with
-	// one leaf + one sub-tree (which itself contains a leaf), save
-	// it through a Pack, then walk it via hydrateMemNode and confirm
-	// the resulting memNode mirror has both shapes. Avoids the
-	// publisher-restart machinery so the test fails fast on a regression
-	// in the walker itself.
+	// Test hydrateMemNode directly with a leaf and a sub-tree, without the restart machinery.
 	dir := t.TempDir()
 	_, sk := cipher.GenerateKeyPair()
 
@@ -332,12 +290,8 @@ func TestHydrateMemNodeWalksLeavesAndSubTrees(t *testing.T) {
 	}
 }
 
-// TestHydrateMemNodeSkipsDanglingSubRef pins the best-effort contract: a
-// sub-entry whose Sub.Hash has no CXDS backing (the filling-trap's persisted
-// form) must NOT abort the whole hydrate. The intact sibling leaf survives,
-// the dangling ref is reported (naming its hash) in `dropped`, and no error is
-// returned — so a single trapped object bounds the loss to its own subtree
-// rather than dropping every previously-published leaf to an empty tree.
+// TestHydrateMemNodeSkipsDanglingSubRef checks a Sub.Hash with no CXDS object is skipped and
+// listed in dropped with no error, and the sibling leaf survives.
 func TestHydrateMemNodeSkipsDanglingSubRef(t *testing.T) {
 	dir := t.TempDir()
 	_, sk := cipher.GenerateKeyPair()

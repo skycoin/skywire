@@ -1,12 +1,7 @@
 // Package pairing pkg/skychat/pairing/forward_secrecy_test.go c3-app-chat
 //
-// The dmsg-backed lane for epoch keys: two real visors have to converge
-// on an epoch with no coordination beyond the announcements they publish
-// on their own feeds, and what they then send must NOT be openable with
-// the identity keys alone.
-//
-// Reuses newDMRig from pair_dm_comparison_test.go; skipped under -short
-// like every other dmsg-backed test in this package.
+// Tests over dmsg that two visors converge on an epoch from announcements alone and that
+// identity keys cannot open what they then send. Skipped under -short.
 package pairing
 
 import (
@@ -42,13 +37,8 @@ func hasFrom(peer cipher.PubKey, text string) func([]testReceived) bool {
 	}
 }
 
-// lastPublishedLeaf reads the raw bytes of the newest message leaf on a
-// pair's own publisher — i.e. exactly what an observer with feed access
-// would see, before any decryption.
-//
-// Reading the publisher rather than the subscriber is deliberate: this
-// asserts what we PUT on the wire, which is the thing forward secrecy is
-// a claim about.
+// lastPublishedLeaf returns the raw newest message leaf from the pair's own publisher, so
+// the test checks what is put on the wire.
 func lastPublishedLeaf(t *testing.T, p *Pair) []byte {
 	t.Helper()
 	var newest string
@@ -63,14 +53,8 @@ func lastPublishedLeaf(t *testing.T, p *Pair) []byte {
 	return value
 }
 
-// warmUpEpoch drives both sides through the handshake that establishes
-// an epoch: each publishes its ratchet key as part of a Send, then each
-// derives the shared epoch from the other's.
-//
-// Two sends, not one, and that is the actual contract — the epoch is
-// formed from BOTH ratchet keys, so a side that has never spoken has
-// never published its half and neither end can seal under it. See
-// Pair.maybeAnnounce for why the announcement rides a Send.
+// warmUpEpoch sends once from each side. An epoch needs both ratchet keys, and a side
+// publishes its key only as part of a Send.
 func warmUpEpoch(t *testing.T, rig *dmRig) {
 	t.Helper()
 	require.NoError(t, rig.pairA.Send("hello from A"))
@@ -81,11 +65,8 @@ func warmUpEpoch(t *testing.T, rig *dmRig) {
 		"A never received B's opening message")
 }
 
-// waitEpoch polls until the pair has left the legacy static key behind.
-//
-// Polling rather than a signal because convergence is genuinely
-// asynchronous: it takes the peer's announcement being published,
-// batched by the publisher, synced to our subscriber, and folded in.
+// waitEpoch polls until the pair leaves the legacy static key, since the peer's
+// announcement arrives asynchronously.
 func waitEpoch(t *testing.T, p *Pair, what string) EpochID {
 	t.Helper()
 	deadline := time.Now().Add(30 * time.Second)
@@ -99,9 +80,8 @@ func waitEpoch(t *testing.T, p *Pair, what string) EpochID {
 	return EpochID{}
 }
 
-// Both ends must land on the SAME epoch from opposite directions, with
-// no handshake — each side publishes its ratchet key and derives from
-// whatever the other published.
+// Both ends must reach the same epoch with no handshake, each deriving from the other's
+// published ratchet key.
 func TestForwardSecrecy_BothSidesConvergeOnAnEpoch(t *testing.T) {
 	if testing.Short() {
 		t.Skip("dmsg integration test; skipped under -short")
@@ -116,9 +96,7 @@ func TestForwardSecrecy_BothSidesConvergeOnAnEpoch(t *testing.T) {
 	require.False(t, idA.IsZero())
 }
 
-// The headline: a message sent after the epoch exists is sealed under
-// the epoch key, and the identity keys that used to open EVERYTHING no
-// longer do.
+// A message sent after the epoch exists must not open with the identity keys.
 func TestForwardSecrecy_MessagesAreNotOpenableWithIdentityKeys(t *testing.T) {
 	if testing.Short() {
 		t.Skip("dmsg integration test; skipped under -short")
@@ -133,9 +111,8 @@ func TestForwardSecrecy_MessagesAreNotOpenableWithIdentityKeys(t *testing.T) {
 	require.NoError(t, rig.inboxB.waitFor(5*time.Second, hasFrom(rig.pkA, body)),
 		"B never received the epoch-sealed message")
 
-	// Reconstruct exactly what an attacker holding both identity secret
-	// keys would compute — the old static pair key — and confirm it does
-	// not open the leaf that was just published.
+	// The old static pair key, which anyone with both identity secrets can compute, must not
+	// open the leaf just published.
 	sealed := lastPublishedLeaf(t, rig.pairA)
 	require.NotNil(t, sealed, "no message leaf was published")
 
@@ -157,10 +134,8 @@ func TestForwardSecrecy_MessagesAreNotOpenableWithIdentityKeys(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// After a rotation, messages sealed under the RETIRED epoch must still
-// be readable (the ring holds them) while the retired ratchet secret is
-// gone. Both halves matter: dropping the secret without keeping the
-// derived key would make a user's own history vanish.
+// After rotation the retired ratchet secret is gone, but messages from that epoch must
+// still open from the ring, or users would lose their history.
 func TestForwardSecrecy_RotationKeepsHistoryReadable(t *testing.T) {
 	if testing.Short() {
 		t.Skip("dmsg integration test; skipped under -short")
@@ -181,11 +156,8 @@ func TestForwardSecrecy_RotationKeepsHistoryReadable(t *testing.T) {
 	rig.pairA.ratchet.rotate(time.Now().UTC())
 	require.NotEqual(t, retiredSK, rig.pairA.ratchet.mySK)
 	rig.pairA.saveRatchet()
-	// Announce the new generation the way production does — as part of
-	// a Send, so the ratchet leaf rides the message's publisher batch.
-	// Publishing it standalone here is what wedged the CXO node about
-	// one run in four; see maybeAnnounce for the lock inversion that
-	// makes a bare publish unsafe.
+	// Announce the new generation as part of a Send, as production does. A standalone publish
+	// here has wedged the CXO node, see maybeAnnounce.
 	require.NoError(t, rig.pairA.Send("announcing the new epoch"))
 
 	deadline := time.Now().Add(30 * time.Second)

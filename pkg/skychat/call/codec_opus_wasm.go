@@ -2,15 +2,8 @@
 
 // Package call pkg/skychat/call/codec_opus_wasm.go c3-app-chat
 //
-// Browser build: no pure-Go Opus. github.com/thesyncim/gopus ships ~200 KB of
-// static CELT lookup tables (celt.pulseCacheLookup50 et al.) as package-level
-// arrays. Under TinyGo, interp materialises those inline into runtime.initAll —
-// ~200k instructions in one function — which overflows LLVM's WebAssembly
-// instruction selector, and even under standard Go js/wasm it bloats the blob
-// for a codec the browser doesn't need: a browser tab does Opus via WebCodecs,
-// not a Go implementation. NewOpusCodec therefore reports unavailable so the
-// voice manager falls back to the raw-PCM codec (see visor init_voice.go), which
-// is the wire-compatible baseline until a WebCodecs-backed codec is wired in.
+// No Opus in wasm, since gopus tables overflow LLVM's selector under TinyGo and bloat the
+// blob. NewOpusCodec reports unavailable, so PCM is used.
 package call
 
 import "errors"

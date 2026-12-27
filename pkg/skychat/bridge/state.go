@@ -27,9 +27,8 @@ type State struct {
 	ToSkychat  []QueuedLine `json:"to_skychat,omitempty"`
 }
 
-// QueuedLine is one message waiting to be delivered. SenderPK is set for
-// skychat messages, whose display name is looked up at delivery. A line
-// with Media is an attachment, and Text is what is relayed with it.
+// QueuedLine is one message awaiting delivery. SenderPK is set for skychat messages, and
+// with Media it is an attachment relayed with Text.
 type QueuedLine struct {
 	SenderPK string       `json:"sender_pk,omitempty"`
 	Text     string       `json:"text"`

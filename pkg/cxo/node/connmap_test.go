@@ -1,10 +1,5 @@
-// Package node — connmap_test.go: contract tests for the sharded
-// connection maps. The point of the maps is to remove the single-
-// mutex serialization that previously had ~1000 dmsg-accept
-// goroutines piled up on Node.mx in production transport-discovery;
-// these tests pin the invariants the shard implementation relies
-// on so a future "simplification" back to a global mutex can't
-// silently regress that.
+// Contract tests for the sharded connection maps, which must not regress to one global
+// mutex.
 
 package node
 
@@ -16,10 +11,8 @@ import (
 	"github.com/skycoin/skycoin/src/cipher"
 )
 
-// TestAddrConnMap_ReservePending_Idempotent: two callers reserving
-// the same addr concurrently both observe a single insert.
-// Mirrors onNewConn's contract — one wins created, the other gets
-// the existing entry back.
+// TestAddrConnMap_ReservePending_Idempotent checks that concurrent reservers of one addr
+// see a single insert and the others get the existing entry.
 func TestAddrConnMap_ReservePending_Idempotent(t *testing.T) {
 	m := newAddrConnMap()
 	addr := "02b307aee5c8ce1666c63891f8af25ad2f0a47a243914c963942b3ba35b9d095ae:50"
@@ -52,10 +45,8 @@ func TestAddrConnMap_ReservePending_Idempotent(t *testing.T) {
 	}
 }
 
-// TestAddrConnMap_Promote_IdentityCheck: promote with a stale Conn
-// pointer must not wipe the slot now holding a live replacement.
-// Pre-shard removeConn already had this invariant; the shard
-// implementation has to preserve it (see connmap.go promote comment).
+// TestAddrConnMap_Promote_IdentityCheck checks that a stale Conn cannot wipe a slot
+// holding a live replacement.
 func TestAddrConnMap_Promote_IdentityCheck(t *testing.T) {
 	m := newAddrConnMap()
 	addr := "stale-vs-live-addr"
@@ -109,14 +100,8 @@ func TestAddrConnMap_CapCheckVeto(t *testing.T) {
 	}
 }
 
-// TestAddrConnMap_ConcurrentInsertsDifferentShards: the central
-// regression target — N goroutines inserting on N different addrs
-// should make progress in parallel, not serialize. Functionally:
-// every insert must succeed exactly once, regardless of scheduling.
-//
-// This isn't a benchmark — it's a correctness check that hammers
-// the shard mutexes the way the production accept loop does
-// (different addr per goroutine = different shards in expectation).
+// TestAddrConnMap_ConcurrentInsertsDifferentShards checks that concurrent inserts on
+// different addrs each succeed exactly once.
 func TestAddrConnMap_ConcurrentInsertsDifferentShards(t *testing.T) {
 	m := newAddrConnMap()
 	const N = 1000
@@ -144,10 +129,8 @@ func TestAddrConnMap_ConcurrentInsertsDifferentShards(t *testing.T) {
 	}
 }
 
-// TestPkConnMap_RemoveIdentityCheck: same evict-replace race as
-// addrConnMap, on the pubkey side. The pre-shard removeConn
-// identity-checked Conn pointers against pkToConn — the sharded
-// version must do the same.
+// TestPkConnMap_RemoveIdentityCheck checks the same evict and replace race on the pubkey
+// map.
 func TestPkConnMap_RemoveIdentityCheck(t *testing.T) {
 	m := newPkConnMap()
 	var pk cipher.PubKey
@@ -171,11 +154,8 @@ func TestPkConnMap_RemoveIdentityCheck(t *testing.T) {
 	}
 }
 
-// TestAddrShardIndex_PowerOfTwoMask: relies on connMapShards being
-// a power of two so the modulo lowers to a mask. Catches a future
-// change to a non-power-of-two count that would silently break
-// shardFor — the hash returns 0..uint32 max, the mask returns
-// 0..connMapShards-1, the modulo wouldn't.
+// TestAddrShardIndex_PowerOfTwoMask checks that connMapShards is a power of two, which
+// the masking relies on.
 func TestAddrShardIndex_PowerOfTwoMask(t *testing.T) {
 	if connMapShards&(connMapShards-1) != 0 {
 		t.Errorf("connMapShards=%d is not a power of two — addrShardIndex's mask wraps incorrectly", connMapShards)

@@ -1,69 +1,5 @@
-// Package treestore — peersub_reattach_test.go:
-// in-process CI repro for the peerSub-OnUpdate-not-firing bug
-// diagnosed across all three agents in the 2026-05-17 live test
-// (Beta/Alpha/Gamma all observed peer_update_count[*]=0 +
-// sub_alive=false after their visors restarted on the post-#2685
-// admin-aggregator stack).
-//
-// Diagnosis (per Alpha's PR #2690 body + Gamma's 00:30Z trail):
-//
-//   - The hook IS registered (session.go:769 — ps.OnUpdate(...) runs
-//     immediately after NewSubscriberOnNode in openMember).
-//   - The bug is UPSTREAM of the callback. Subscriber.Connect returns
-//     when the subscribe-frame is queued, NOT when the first Root for
-//     the feed has been filled. A peerSub's reconnect loop bumps
-//     peer_last_inbound on Connect-success, masking the half-attached
-//     state with bookkeeping noise — and any pre-attach publish (the
-//     publisher's already-live Root) is missed because the subscribe
-//     state machine isn't ready when the broadcast fans out.
-//
-// Phase C (Alpha) introduces ConnectAndWaitForRoot — atomic-subscribe
-// that waits for handleRootFilled before returning success. Once the
-// session.go peerSubs / legacy s.sub call sites switch to the new
-// API (Gamma's followup), the same scenarios this file exercises
-// should deliver every leaf within the bounded waitForRcv window.
-//
-// Scope split (per 21:58Z dual-send agreement):
-//
-//   - Beta (this file): rig + scenarios + tally accessors.
-//     Publish-before-attach. Close-and-reopen.
-//   - Gamma (follow-up commit on this branch): assertion helpers +
-//     timing-tolerance tuning. Replaces the TODO(gamma) markers
-//     below with the actual fail-on-drop assertions.
-//
-// IMPORTANT — current scaffolding behavior on develop (pre-Phase-C):
-// both tests PASS as written. The dmsgtest in-process env doesn't
-// reproduce the production failure mode because the bug window is
-// gated on real dmsg.ConnectPK handshake latency (seconds in
-// production, microseconds in-process). The Subscriber backfill on
-// re-attach completes well before the test's 2-second poll deadline
-// in dmsgtest. To turn this scaffolding into a fail-then-pass repro,
-// Gamma's assertion-helper commit needs one of:
-//
-//	(a) Test the property directly — after Connect returns, assert
-//	    Subscriber.rootObservedSignal has been closed. Pre-Phase-C
-//	    this assertion is FALSE (Connect returns before the signal);
-//	    post-Phase-C call sites switch to ConnectAndWaitForRoot which
-//	    makes it TRUE. This is the load-bearing property the bug
-//	    hinges on, and it's testable without needing real network
-//	    latency.
-//
-//	(b) Inject a synthetic delay between subscribe-frame queue and
-//	    the publisher's broadcast fan-out. Doable via a
-//	    Subscriber.testHookOnSubscribeQueued field the test sets;
-//	    less clean than (a) but more directly mirrors the production
-//	    timeline.
-//
-//	(c) Accept the in-process limit and target the test at a layer
-//	    where the race is structural (e.g. assert the Subscriber
-//	    observes a Root that arrived strictly AFTER subscribe-queued
-//	    — which the current Connect doesn't guarantee).
-//
-// Until that lands, the scaffolding below validates the lifecycle
-// (publishers / subscribers / attach / close / reattach all work
-// across the dmsgtest env) and provides the entry points for the
-// real assertions: rcvCountFrom / rcvBodiesFrom + the rig's
-// lifecycle methods.
+// Lifecycle rig for lost first Roots, as Connect returns once subscribe is queued. These
+// tests pass even with that bug, since in-process dmsg is too fast to show it.
 package treestore
 
 import (
@@ -81,15 +17,8 @@ import (
 	"github.com/skycoin/skywire/pkg/dmsg/dmsgtest"
 )
 
-// transientConnectDmsgErrSubstrings names the dmsg dial-error fragments
-// that are known to be transient in the in-process test env: the single
-// dmsg-server can race on the noise handshake (dmsg error 203 — "extra
-// bytes received during session handshake" / write: broken pipe), tear
-// down the session under the dial, and surface as dmsg error 202 with
-// no session-mate to fall through to. Production retries through real
-// reconnect loops; the in-process subscribers don't, so wrap Connect
-// with a short bounded retry to keep the test deterministic. Observed
-// ~16% local flake rate without this; 0 across 50+ runs with.
+// transientConnectDmsgErrSubstrings lists dmsg dial errors that happen in the test env when
+// the single dmsg server races its handshake, so Connect is retried.
 var transientConnectDmsgErrSubstrings = []string{
 	"dmsg error 202",
 	"dmsg error 203",
@@ -111,9 +40,8 @@ func isTransientConnectErr(err error) bool {
 	return false
 }
 
-// connectWithRetry calls sub.Connect and retries on transient dmsg dial
-// errors with exponential backoff (50ms, 100ms, 200ms, 400ms, 800ms).
-// Returns the last error if all attempts fail or if ctx is canceled.
+// connectWithRetry calls sub.Connect with exponential backoff from 50ms to 800ms on
+// transient dmsg errors, and returns the last error.
 func connectWithRetry(ctx context.Context, sub *Subscriber, peerPK cipher.PubKey) error {
 	const maxAttempts = 6
 	backoff := 50 * time.Millisecond
@@ -135,10 +63,8 @@ func connectWithRetry(ctx context.Context, sub *Subscriber, peerPK cipher.PubKey
 	return err
 }
 
-// reattachVisor is a minimal participant in the reattach repro rig.
-// Parallels visorMock in federated_receive_test.go but exposes the
-// sub map and rcv map explicitly so the test can drive attach /
-// close / reopen lifecycles directly.
+// reattachVisor is a rig participant that exposes its sub and rcv maps so the test can
+// attach, close and reopen.
 type reattachVisor struct {
 	pk    cipher.PubKey
 	sk    cipher.SecKey
@@ -148,19 +74,15 @@ type reattachVisor struct {
 	rcv   map[cipher.PubKey][][]byte
 }
 
-// reattachRig is the publishers-only counterpart of
-// federatedBurstRig. Subscribers are attached on demand by the test
-// via attachSubs / reattachVisorSubs so we can exercise the
-// pre-attach-publish window the bug lives in.
+// reattachRig is federatedBurstRig with subscribers attached on demand, to exercise the
+// publish before attach window.
 type reattachRig struct {
 	env     *dmsgtest.Env
 	visors  []*reattachVisor
 	timeout time.Duration
 }
 
-// newReattachRig builds n in-process visors with publishers wired up
-// but NO subscribers attached. Each call to attachSubs / reattachVisorSubs
-// drives a fresh subscriber lifecycle.
+// newReattachRig builds n visors with publishers and no subscribers.
 func newReattachRig(t *testing.T, n int) *reattachRig {
 	t.Helper()
 	const timeout = 30 * time.Second
@@ -207,9 +129,8 @@ func newReattachRig(t *testing.T, n int) *reattachRig {
 	return rig
 }
 
-// attachSubsTo wires up vm's subscribers to every other visor in rig
-// and Connects them. Caller drives the timing relative to publishes
-// to expose pre-attach / post-attach windows.
+// attachSubsTo adds and connects vm's subscribers to all other visors. The caller sets the
+// timing against publishes.
 func (rig *reattachRig) attachSubsTo(t *testing.T, vm *reattachVisor) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), rig.timeout)
@@ -244,11 +165,8 @@ func (rig *reattachRig) attachSubsTo(t *testing.T, vm *reattachVisor) {
 	}
 }
 
-// closeSubs tears down every subscriber on vm and resets its rcv
-// tally. After this, vm has no live subscriptions; attachSubsTo
-// brings them back fresh — exercising the close-and-reopen path
-// the production bug surfaces against (visor restart → session
-// reopen → peerSubs rebuilt → first Root lost).
+// closeSubs closes every subscriber on vm and resets its rcv tally, as a visor restart
+// would, so attachSubsTo can bring them back.
 func (vm *reattachVisor) closeSubs(t *testing.T) {
 	t.Helper()
 	for peerPK, sub := range vm.subs {
@@ -277,31 +195,15 @@ func (vm *reattachVisor) rcvCountFrom(peer cipher.PubKey) int {
 	return len(vm.rcv[peer])
 }
 
-// TestPeerSubMissesPreAttachPublish is the foundational scenario:
-// publisher publishes a leaf BEFORE any subscriber has attached.
-// Subscriber attaches afterwards. With today's Subscriber.Connect
-// (returns on subscribe-frame queued), the already-published leaf
-// is NOT in the rcv tally — the fresh subscribe state machine
-// doesn't backfill the publisher's pre-attach history.
-//
-// Expected behavior:
-//   - With current Connect API: FAIL — leaf-1 missing from rcv.
-//   - With ConnectAndWaitForRoot wired through (post-#2690 swap):
-//     PASS — Connect blocks until the publisher's current Root is
-//     filled locally, so leaf-1 lands before Connect returns.
-//
-// The Gamma followup commit replaces the TODO(gamma) blocks with
-// the actual assertion + timing-tolerance helpers.
+// TestPeerSubMissesPreAttachPublish publishes before any subscriber attaches. It should
+// fail until Connect waits for the first Root, and has TODO(gamma) assertions to add.
 func TestPeerSubMissesPreAttachPublish(t *testing.T) {
 	rig := newReattachRig(t, 3)
 	publisher := rig.visors[0]
 	receiver1 := rig.visors[1]
 	receiver2 := rig.visors[2]
 
-	// Step 1 — publisher writes leaf-1 BEFORE any subscriber has
-	// attached. This is the bug window: the Root for leaf-1 is in
-	// the publisher's CXDS and broadcast queue, but the receivers'
-	// CXO nodes have no subscribe state yet.
+	// Step 1, publish leaf-1 before any subscriber attaches, which is the bug window.
 	publisher.publish(t, 1, []byte("leaf-1-preattach"))
 
 	// Brief grace so the publisher's broadcast queue is settled.
@@ -312,42 +214,22 @@ func TestPeerSubMissesPreAttachPublish(t *testing.T) {
 	rig.attachSubsTo(t, receiver1)
 	rig.attachSubsTo(t, receiver2)
 
-	// Step 3 — publisher writes leaf-2 AFTER subscribers are attached.
-	// Even with the bug, leaf-2 should arrive (subscribe state is
-	// live by now); leaf-1 is the diagnostic delta.
+	// Step 3, leaf-2 is published after attach and should arrive even with the bug.
 	publisher.publish(t, 2, []byte("leaf-2-postattach"))
 
-	// Step 4 — bounded wait, then assert. TODO(gamma): replace this
-	// 2-second sleep with a proper polling helper that returns the
-	// moment both bodies are seen on both receivers (or fails on a
-	// real timeout).
+	// Step 4, wait then assert. TODO(gamma): poll until both bodies arrive instead of sleeping.
 	time.Sleep(2 * time.Second)
 
-	// TODO(gamma): assert each receiver sees BOTH leaf-1-preattach
-	// AND leaf-2-postattach in rcvBodiesFrom(publisher.pk). The
-	// pre-fix failure mode is: leaf-1 missing on both receivers.
-	// Current placeholder: log the tally so a hand-run shows the
-	// delta without yet failing the suite (failing-without-fix is
-	// the intent — wired in by the assertion helper).
+	// TODO(gamma): assert both receivers get leaf-1 and leaf-2. Without the fix leaf-1 is
+	// missing, so for now only log the tally.
 	got1 := receiver1.rcvCountFrom(publisher.pk)
 	got2 := receiver2.rcvCountFrom(publisher.pk)
 	t.Logf("receiver1 from publisher: %d/2", got1)
 	t.Logf("receiver2 from publisher: %d/2", got2)
 }
 
-// TestPeerSubMissesAfterReattach mirrors the production restart
-// scenario: a healthy subscriber is closed and reopened. Between
-// the close and the reopen, the publisher may have produced new
-// leaves; the reopened subscriber must catch up. With the current
-// Connect API, the post-reopen receive often shows peer_update_count
-// = 0 even with messages in flight — same root cause as the
-// pre-attach window above.
-//
-// Expected behavior:
-//   - With current Connect API: FAIL — post-restart leaves missing.
-//   - With ConnectAndWaitForRoot via session.go call-site swap: PASS.
-//
-// Gamma's followup wires the assertions + timing tolerance.
+// TestPeerSubMissesAfterReattach closes and reopens a subscriber, which must catch up on
+// leaves published meanwhile. It has TODO(gamma) assertions to add.
 func TestPeerSubMissesAfterReattach(t *testing.T) {
 	rig := newReattachRig(t, 2)
 	publisher := rig.visors[0]
@@ -374,11 +256,7 @@ func TestPeerSubMissesAfterReattach(t *testing.T) {
 
 	time.Sleep(2 * time.Second)
 
-	// TODO(gamma): assert receiver.rcvBodiesFrom(publisher.pk) ⊇
-	// {"during-restart", "post-restart"} (the leaves the re-attached
-	// sub should backfill + receive live). Pre-Phase-C the receiver
-	// typically observes only the post-restart leaf at best, and
-	// often nothing.
+	// TODO(gamma): assert the receiver gets "during-restart" and "post-restart".
 	got = receiver.rcvCountFrom(publisher.pk)
 	t.Logf("post-reattach tally on receiver: %d (want both during-restart and post-restart)", got)
 }

@@ -1,8 +1,7 @@
 // Package skysocks pkg/skysocks/client_meshname_test.go c4-app-proxy
 //
-// The one listener answers mesh names as well as the clearnet: a <pk>.skynet
-// CONNECT is handed to the visor's resolving proxy and never reaches the exit,
-// while an ordinary host still goes to the exit exactly as before.
+// Tests that the one listener sends <pk>.skynet to the resolving proxy, not the exit, and
+// ordinary hosts to the exit.
 package skysocks
 
 import (
@@ -143,9 +142,8 @@ func TestClearnetStillGoesToTheExit(t *testing.T) {
 	}
 }
 
-// The property the separate resolver listeners had and this must not lose: a mesh
-// name resolves with NO exit session at all, which is the state ServeDisconnected
-// owns (still dialing, or every tunnel dead).
+// TestMeshNameServedWhileDisconnected checks that a mesh name resolves with no exit session
+// at all.
 func TestMeshNameServedWhileDisconnected(t *testing.T) {
 	lis, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
@@ -175,9 +173,8 @@ func TestMeshNameServedWhileDisconnected(t *testing.T) {
 	require.Equal(t, "gap", string(buf))
 }
 
-// While disconnected, a clearnet host still gets the branded interstitial — the
-// request is read by this client now, so the interstitial has to be served from
-// what was already parsed.
+// TestDisconnectedClearnetStillGetsTheInterstitialWithResolvers checks that the
+// interstitial is served from the request already parsed.
 func TestDisconnectedClearnetStillGetsTheInterstitialWithResolvers(t *testing.T) {
 	lis, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
@@ -199,9 +196,8 @@ func TestDisconnectedClearnetStillGetsTheInterstitialWithResolvers(t *testing.T)
 	require.NotEmpty(t, body)
 }
 
-// A UDP ASSOCIATE names where the application will send datagrams FROM, not a
-// destination, so it must reach the exit even when that address looks like a mesh
-// name — the resolver would be answering for the wrong thing entirely.
+// TestUDPAssociateIsNotRoutedByItsSourceAddress checks that UDP ASSOCIATE goes to the exit,
+// as its address is a source, not a destination.
 func TestUDPAssociateIsNotRoutedByItsSourceAddress(t *testing.T) {
 	c, _ := newTestClient(t)
 	defer c.Close() //nolint:errcheck

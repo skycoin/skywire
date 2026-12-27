@@ -33,20 +33,8 @@ type Conn struct {
 
 	initErr error
 	initq   chan struct{}
-	// initClosed is set true the first time onConnInit or onConnInitErr
-	// publishes the init result on this Conn. Atomic CAS-gated — pre-
-	// shard this was a plain bool under Node.mx, but the conn-map
-	// sharding moved the init signal off the global mutex (so accept
-	// and removeConn paths no longer serialize on init), and the
-	// guard had to follow. Guards close(initq) against a double-close
-	// race: pre-fix the pending branch of Node.initConn called
-	// onConnInitErr a second time after its waitForInit returned the
-	// error already published by the created handshaker, panicking the
-	// whole visor with "close of closed channel" under sustained
-	// handshake-failure load (e.g. when dmsg-discovery is CPU-starved
-	// and every per-peer ConnectPK times out). Idempotency here means
-	// any future caller of onConnInit/onConnInitErr can't reintroduce
-	// the panic even if a new code path adds a redundant signal.
+	// initClosed is set by CAS the first time the init result is published, so a second
+	// onConnInit or onConnInitErr cannot close initq twice and panic.
 	initClosed atomic.Bool
 
 	closeq    chan struct{}  // signal for all goroutines to exit
@@ -54,17 +42,8 @@ type Conn struct {
 	doneq     chan struct{}  // closed when run() has fully completed (maps cleaned, transport closed)
 	await     sync.WaitGroup // wait for all goroutines to exit
 
-	// lastActivityNs is the UnixNano of the most recent successful
-	// receiveMsg. Updated on every inbound message — chat traffic,
-	// heartbeats, request responses, anything. The idle watchdog
-	// goroutine (started in run()) closes the Conn when lastActivityNs
-	// has been stale longer than idleWatchdogThreshold, on the
-	// assumption that a half-dead underlying transport that never
-	// errors on Read would otherwise hold the Conn open indefinitely.
-	//
-	// Surfaces in PR #2643's `connIsAlive` chain — once the watchdog
-	// fires Close, closeq closes, connIsAlive returns false on next
-	// ConnectPK, fresh dial replaces the dead Conn.
+	// lastActivityNs is the UnixNano of the last inbound message. The idle watchdog closes a
+	// conn stale past idleWatchdogThreshold, to catch half-dead transports.
 	lastActivityNs atomic.Int64
 
 	// str caches String: the remote address and direction never change, and
@@ -79,11 +58,7 @@ type Conn struct {
 	// deltaCap is whether the peer serves RqDelta, see probeDelta.
 	deltaCap atomic.Int32
 
-	// # stat
-	//
-	// Stat collection uses the connection mutex; lock-free counters could reduce overhead.
-	//
-	// ------
+	// Stat collection uses the connection mutex, and lock-free counters could cut overhead.
 
 	mx sync.RWMutex // locks all fields below
 
@@ -125,11 +100,7 @@ func (c *Conn) waitForInit(ctx context.Context) error {
 // run defines connection lifecycle. It blocks until the connection is fully
 // cleaned up (removed from node maps, transport closed, OnDisconnect called).
 func (c *Conn) run() {
-	// The idle watchdog that closes a Conn after idleWatchdogThreshold
-	// of silence (half-dead-transport case: dmsg session gone but
-	// io.ReadFull never errors) is no longer per-conn. One shared
-	// Node.connReaper walks all active conns on the same interval —
-	// same detection guarantee, minus a goroutine+ticker per conn.
+	// Idle conns are closed by the shared Node.connReaper, not by a goroutine per conn.
 
 	// OnConnect may wait for replies, so it runs beside the receive loop. If
 	// it returns an error, the connection is closed.
@@ -155,18 +126,8 @@ func (c *Conn) run() {
 	// Remove from node maps (must happen before signaling done).
 	c.n.removeConn(c)
 
-	// Remove from transport cache and close the underlying connection.
-	// TCP() distinguishes TCP from UDP, but DMSG connections also
-	// have TCP()==false and don't have a UDP transport. Nil-check
-	// each so a DMSG-only node (NewWithDMSG path: TCP/UDP listeners
-	// disabled) doesn't panic when its conns close.
-	//
-	// DMSG cleanup runs unconditionally for any node that has a DMSG
-	// transport: closeConn is a no-op if c isn't in the DMSG cache,
-	// and without this, a DMSG-only node never evicted dead conns —
-	// turning a single tpd restart into "this publisher's AnnounceTo
-	// returns the dead cached conn forever" until the publisher
-	// itself restarted.
+	// Nil-check TCP and UDP, since DMSG conns have neither. DMSG cache cleanup must always
+	// run, or AnnounceTo keeps returning a dead cached conn.
 	if c.TCP() {
 		if c.n.tcp != nil {
 			c.n.tcp.closeConn(c.Address()) //nolint:errcheck,gosec
@@ -192,17 +153,8 @@ func (c *Conn) run() {
 	close(c.doneq)
 }
 
-// Idle watchdog timing constants. The threshold is set above any
-// realistic gap between heartbeats — a healthy publisher emits
-// heartbeats every 30s, and the watchdog fires only after roughly
-// three consecutive missed beats. That keeps false-positives away
-// from steady-state Conns while still catching half-dead transports
-// within ~2 ticks of going silent.
-//
-// Pick interval relative to threshold: 30s interval means worst-case
-// detection is threshold + 30s. With threshold=90s, worst case is
-// 120s (faster than the prior #2606 stale-detect+reconnect cycle's
-// ~150s recovery latency observed in T2-redux2-prep).
+// Idle watchdog timing. The threshold is about three missed 30s heartbeats, and the
+// worst-case detection is the threshold plus the interval (120s).
 const (
 	idleWatchdogThreshold = 90 * time.Second
 	idleWatchdogInterval  = 30 * time.Second
@@ -211,12 +163,8 @@ const (
 	idleProbeAfter = idleWatchdogInterval
 )
 
-// probe asks the peer for its feed list without waiting for the answer. Every
-// node, old or new, answers a list request (with the list, or an error when
-// it is not public) and ignores an answer nobody is waiting for as a delayed
-// response. So a probe from either end refreshes the idle clock on both ends,
-// and a conn whose transport is dead gets no answer and is still reaped.
-// Never blocks: a full send queue means the conn is already in trouble.
+// probe sends a feed list request and ignores the answer, which all nodes send, so both
+// idle clocks refresh and dead conns are still reaped. It never blocks.
 func (c *Conn) probe() {
 	f := c.encodeMsg(c.nextSeq(), 0, &msg.RqList{})
 	select {
@@ -226,11 +174,8 @@ func (c *Conn) probe() {
 	}
 }
 
-// The idle-connection watchdog now lives at the Node level as the
-// single shared Node.connReaper goroutine (node.go); the per-Conn
-// idleWatchdog method it replaced cost one goroutine + one time.Ticker
-// per connection. lastActivityNs (seeded/bumped by receiveMsg) and the
-// idleWatchdog* constants remain here as the reaper's inputs.
+// The shared Node.connReaper (node.go) is the idle watchdog. It reads lastActivityNs and
+// the idleWatchdog constants here.
 
 func (c *Conn) decodeRaw(raw []byte) (seq, rseq uint32, m msg.Msg, err error) {
 
@@ -249,9 +194,7 @@ func (c *Conn) decodeRaw(raw []byte) (seq, rseq uint32, m msg.Msg, err error) {
 	return
 }
 
-//
 // info
-//
 
 // PeerID is id of remote peer that used
 // for internals and unique
@@ -315,10 +258,8 @@ func (c *Conn) Feeds() (feeds []cipher.PubKey) {
 	return c.n.fs.feedsOfConnection(c)
 }
 
-// Subscribed reports whether this connection is subscribed to feed. Unlike
-// Feeds, which walks every feed of the node, it is two map lookups on the
-// node's feeds loop, so it is the one to ask per connection on a node
-// holding thousands of feeds.
+// Subscribed reports whether the conn is subscribed to feed. It is two map lookups, so
+// prefer it to Feeds, which walks every feed of the node.
 func (c *Conn) Subscribed(feed cipher.PubKey) bool {
 	return c.n.fs.hasConnFeed(c, feed)
 }
@@ -339,10 +280,8 @@ func connString(incoming, tcp bool, addr string) (s string) {
 	return s + addr
 }
 
-// String returns string "-> network://remote_address"
-// for example: "-> tcp://127.0.0.1:8887". Where the
-// arrow is "->" for incoming connections and is "<-"
-// for outgoing
+// String returns "-> network://remote_address", with "->" for incoming and "<-" for
+// outgoing connections.
 func (c *Conn) String() string {
 	if s := c.str.Load(); s != nil {
 		return *s
@@ -352,14 +291,10 @@ func (c *Conn) String() string {
 	return s
 }
 
-//
 // requests
-//
 
-// RemoteFeeds requests list of feeds that remote peer share.
-// It's possible if the remote peer is public server, otherwise
-// it returns "not a public server" error. The request has
-// timeout configured by Config
+// RemoteFeeds lists the feeds the peer shares, or errors with "not a public server". The
+// request times out as configured.
 func (c *Conn) RemoteFeeds() (feeds []cipher.PubKey, err error) {
 
 	var reply msg.Msg
@@ -399,10 +334,8 @@ func (c *Conn) sendRoot(r *registry.Root) {
 	})
 }
 
-// encodeRootBody encodes the msg.Root wire body for r ONCE, so a broadcast can
-// hand the same immutable []byte to every subscriber via sendSharedBody instead
-// of re-running the (expensive) r.Encode() + msg.Root.Encode() per connection.
-// It is exactly the body sendRoot builds per-conn; only the 8-byte header differs.
+// encodeRootBody encodes r's msg.Root body once, so a broadcast shares it through
+// sendSharedBody instead of encoding per conn.
 func encodeRootBody(r *registry.Root) []byte {
 	return (&msg.Root{
 		Feed:  r.Pub,
@@ -426,23 +359,15 @@ func (c *Conn) sendLastRoot(pk cipher.PubKey) {
 		return
 	}
 
-	// A peer subscribed to a feed we don't have a Root for yet
-	// (activeHead=0 / "no such head") — benign and expected during
-	// startup and for any feed we haven't published to. There's
-	// nothing to send and nothing actionable; the peer receives the
-	// Root once we publish one. Pin-gated debug instead of an always-on
-	// [WARN] so it stops spamming the visor's log at INFO.
+	// No Root yet for this feed is normal at startup, so log at debug. The peer gets the
+	// Root once we publish one.
 	c.n.Debugf(MsgSendPin, "[%s] sendLastRoot %s: %v (activeHead=%d)",
 		c.String(), pk.Hex(), err, activeHead)
 
 }
 
-// Subscribe to gievn feed of remote peer. The Subscribe adds
-// feed to the Node if the Node doesn't have the feed calling
-// the (*Node).Share method. If request fails, then the feed
-// is not removed. E.g. if the Subscribe method returns error
-// then it probably adds given feed to the Node, but request
-// fails. Or it can returns error of the (*Node).Share
+// Subscribe subscribes to a remote feed, sharing it first if needed. A failed request
+// does not remove the feed from the Node.
 func (c *Conn) Subscribe(feed cipher.PubKey) (err error) {
 	return c.SubscribeContext(context.Background(), feed)
 }
@@ -456,13 +381,8 @@ func (c *Conn) SubscribeContext(ctx context.Context, feed cipher.PubKey) (err er
 		return err
 	}
 
-	// Register the conn for the feed BEFORE asking. The publisher answers
-	// Ok and pushes its last Root straight after it (handleSub); that Root
-	// can be read before sendRequest returns, and a Root from a conn not yet
-	// registered is stored but never filled — the subscriber then sat idle
-	// until the publisher's next heartbeat (45 s) or next change.
-	// A refused or failed request takes the registration back, unless the
-	// conn was already subscribed (a re-subscribe must not drop it).
+	// Register before asking, since the publisher's Root can arrive before sendRequest
+	// returns. A failure undoes it unless the conn was already subscribed.
 	had := c.n.fs.hasConnFeed(c, feed)
 	c.n.fs.addConnFeed(c, feed)
 
@@ -513,18 +433,12 @@ func (c *Conn) Unsubscribe(feed cipher.PubKey) {
 	return              //nolint:staticcheck,gofmt
 }
 
-// PreviewFunc used by (*Conn).Preview method. The function
-// receive registry.Pack and lates Root object. The Pack
-// used to get objects from DB or from remote peer. If the
-// function returns true, then the Node and the Connection
-// will be subscribed to the feed. Given Pack and given Root
-// can't be used outside the function.
+// PreviewFunc gets a Pack and the latest Root, and returns true to subscribe. Neither
+// may be used outside the function.
 type PreviewFunc func(pack registry.Pack, r *registry.Root) (subscribe bool)
 
-// Preview a feed of remote peer. The request is blocking.
-// The Preview gets latest Root of given feed from remote
-// peer and uses the peer to obtain objects this node does
-// not have.
+// Preview blocks while it gets the peer's latest Root of a feed, fetching from the peer
+// any objects this node lacks.
 func (c *Conn) Preview(
 	feed cipher.PubKey, //      : feed to preview
 	previewFunc PreviewFunc, // : the function
@@ -594,29 +508,14 @@ func (c *Conn) getter() (cg skyobject.Getter) {
 	return &cget{c}
 }
 
-// Getter returns a skyobject.Getter that fetches single objects by hash
-// from this connection's remote peer on demand (one RqObject request per
-// Get, hash-verified, bounded by the connection's ResponseTimeout).
-//
-// Unlike a Root fill it neither walks an object graph nor writes anything
-// to the node's container: each Get is an isolated request/response for
-// exactly the requested object, and the caller decides what (if anything)
-// to keep. Pairing it with (*Container).Preview yields a bounded,
-// on-demand read of one chosen path through a Root without triggering or
-// interfering with a concurrent whole-Root fill. The TPD aggregator uses
-// this to pull just the small tp-list discovery leaf out of a Root whose
-// bulky telemetry subtree can't finish filling within the conn's window.
+// Getter returns a Getter that fetches single hash-verified objects from the peer on
+// demand, without filling a Root or writing to the container.
 func (c *Conn) Getter() skyobject.Getter {
 	return c.getter()
 }
 
-// signalClose idempotently closes closeq to signal shutdown. Multiple paths
-// race to signal it — run()'s receiveMsg/onConnect failure branches, the idle
-// watchdog, and external Close() (including concurrent closeAll iteration) — so
-// the close MUST be serialized: a plain `select { case <-closeq: default:
-// close(closeq) }` has a check-then-close TOCTOU window where two goroutines
-// both take the default branch and double-close (panic: close of closed
-// channel). sync.Once removes that window.
+// signalClose closes closeq once. Several paths race to close it, so it uses sync.Once
+// to avoid a double-close panic.
 func (c *Conn) signalClose() {
 	c.closeOnce.Do(func() {
 		close(c.closeq)
@@ -625,9 +524,8 @@ func (c *Conn) signalClose() {
 	})
 }
 
-// Close the Conn
-// Close signals the connection to shut down. The connection is fully cleaned
-// up asynchronously by run(). Use Done() to wait for full cleanup if needed.
+// Close signals the conn to shut down, and run() cleans up asynchronously. Use Done() to
+// wait for it.
 func (c *Conn) Close() (err error) {
 	c.signalClose()
 	return nil
@@ -651,34 +549,14 @@ func msgHead(seq, rseq uint32) []byte {
 	return head
 }
 
-// encodeMsg builds the outbound frame for m: the per-conn Head plus the encoded
-// Body. Kept as a split Frame (rather than one concatenated buffer) so a
-// broadcast can encode the Body once and share it across every subscriber — see
-// transport.Frame and sendSharedBody.
+// encodeMsg builds the frame as a per-conn Head plus Body, kept split so a broadcast can
+// share the Body (see sendSharedBody).
 func (c *Conn) encodeMsg(seq, rseq uint32, m msg.Msg) transport.Frame {
 	return transport.Frame{Head: msgHead(seq, rseq), Body: m.Encode()}
 }
 
-// sendMsgQueueTimeout is the max time sendMsg will wait to enqueue a
-// message into the per-conn send queue. The underlying transport.Connection
-// queues up to 256 frames; if the queue is full it
-// means the writeLoop is stuck (e.g. the underlying net.Conn is in a
-// silent half-close — the kernel TCP write hasn't surfaced an error
-// yet, but the writer isn't draining either).
-//
-// Pre-fix sendMsg waited indefinitely on the queue. A single
-// stuck subscriber would block broadcastRoot's sequential iteration
-// over n.cs, so the publisher's runLoop hung and NO subscriber got
-// the next root push — symptom: peers reported group heartbeats
-// silently stopped arriving and detectStaleActive eventually fired
-// across all subs in lockstep.
-//
-// Bounded with a short timeout: if the buffer can't drain in N
-// seconds the conn is declared dead, Close fires (idempotent), and
-// the conn's run() loop removes it from the nodeFeeds map so future
-// broadcasts skip it. The bounded path means a single dead sub costs
-// at most one timeout's worth of latency on the broadcast — bad but
-// bounded — instead of stopping pushes entirely.
+// sendMsgQueueTimeout bounds the wait to queue a message. A full queue means a stuck
+// conn, which is closed so it cannot stall the publisher's broadcast.
 const sendMsgQueueTimeout = 5 * time.Second
 
 func (c *Conn) sendMsg(seq, rseq uint32, m msg.Msg) error {
@@ -686,18 +564,13 @@ func (c *Conn) sendMsg(seq, rseq uint32, m msg.Msg) error {
 	return c.sendFrame(c.encodeMsg(seq, rseq, m))
 }
 
-// sendSharedBody queues a frame whose Body is a caller-owned, immutable []byte
-// that MAY be shared across connections — the broadcast fast path: encode the
-// (large) message body once, then hand every subscriber the same Body with only
-// its own per-conn Head. The transport writes Body without copying, so N
-// subscribers cost one Body allocation, not N.
+// sendSharedBody queues an immutable body shared across conns with a per-conn Head. The
+// transport writes it without copying.
 func (c *Conn) sendSharedBody(seq, rseq uint32, body []byte) error {
 	return c.sendFrame(transport.Frame{Head: msgHead(seq, rseq), Body: body})
 }
 
-// sendFrame enqueues an already-built frame onto the per-conn send queue,
-// bounding the wait so one stuck subscriber can't stall a broadcast (see
-// sendMsgQueueTimeout).
+// sendFrame queues a built frame with a bounded wait (see sendMsgQueueTimeout).
 func (c *Conn) sendFrame(f transport.Frame) error {
 	select {
 	case <-c.closeq:
@@ -705,9 +578,8 @@ func (c *Conn) sendFrame(f transport.Frame) error {
 	default:
 	}
 
-	// A full queue waits a bounded time so a stuck subscriber doesn't stall
-	// the publisher's broadcastRoot iteration. closeq unblocks a concurrent
-	// Close cleanly.
+	// A full queue waits only so long, so a stuck subscriber cannot stall broadcastRoot.
+	// closeq unblocks on Close.
 	switch err := c.SendFrame(f, c.closeq, sendMsgQueueTimeout); err {
 	case nil:
 		return nil
@@ -726,10 +598,7 @@ func (c *Conn) sendFrame(f transport.Frame) error {
 func (c *Conn) receiveMsg() error {
 	c.n.Debugf(ConnPin, "[%s] receiving", c.String())
 
-	// Initialize activity timestamp so the watchdog has a starting
-	// point — without this, a Conn that handshakes but never receives
-	// chat traffic looks idle from t=0 and the watchdog would fire
-	// the moment it starts.
+	// Start the activity clock now, or the watchdog would fire on a new conn at once.
 	c.lastActivityNs.Store(time.Now().UnixNano())
 
 	// Read raw messages from transport.Connection until it fails or close is
@@ -744,9 +613,7 @@ func (c *Conn) receiveMsg() error {
 				return fmt.Errorf("connection closed: %w", err)
 			}
 		}
-		// Bump activity on every inbound — chat traffic, heartbeats,
-		// request responses. The watchdog reads this to decide whether
-		// the Conn has gone idle past the threshold.
+		// Every inbound message counts as activity for the idle watchdog.
 		c.lastActivityNs.Store(time.Now().UnixNano())
 
 		// Check message size.
@@ -811,11 +678,8 @@ func (c *Conn) responseTimeout() (rt time.Duration) {
 		rt = c.n.config.UDP.ResponseTimeout
 	}
 	if rt <= 0 {
-		// A non-positive response timeout leaves the per-request wait channel
-		// (tc) nil, so an object request to a peer that never delivers pins its
-		// wanted-cache entry + handler goroutine for the whole connection
-		// lifetime. Treat 0 as "use the default", not "disable" — a disabled
-		// per-request timeout is a footgun, not a feature.
+		// Treat a zero timeout as the default, not disabled, or an unanswered request pins its
+		// wanted entry and goroutine for the conn's lifetime.
 		rt = ResponseTimeout
 	}
 	return
@@ -942,12 +806,7 @@ func (c *Conn) handle(seq uint32, m msg.Msg) (err error) {
 		}()
 		return err
 
-	//
-	// delayed messages (ignore them)
-	//
-	// the delayed messages are responses that received
-	// after timeout, e.g. the requst is closed with
-	// ErrTimeout and noone waits them
+	// Delayed messages are responses that arrive after their request timed out. Ignore them.
 
 	case *msg.Object: // -> O (delayed)
 	case *msg.Err: // -> Err (delayed)
@@ -978,22 +837,8 @@ func (c *Conn) handleSub(seq uint32, sub *msg.Sub) (_ error) {
 		return errors.New("blank public key") // fatal (invalid request)
 	}
 
-	// Idempotent Subscribe: even when the conn is already registered for
-	// this feed, push the current Root again. Subscribers re-issue
-	// Subscribe on reconnect (via ReconnectPeer → conn.Subscribe), and
-	// the only signal they have that we accepted is Ok. Without a Root
-	// follow-up, a subscriber whose previous fill failed (transient
-	// dmsg blip, partial fetch) has no way to recover — it stays Ok'd
-	// with no backlog and only sees Roots published after its
-	// reconnect lands. Empirically observed: post-restart subscriber
-	// joined a publisher mid-burst, received probebX-19+ live but
-	// missed probeb-01..18 entirely because that initial fill aborted
-	// silently and the publisher never re-pushed.
-	//
-	// sendLastRoot is cheap — one fetch from the local Container plus
-	// one message send. Repeating it on duplicate subscribes is the
-	// minimum-surface fix that doesn't require new message types or
-	// subscriber-side recovery logic.
+	// Push the Root again on a duplicate Subscribe. It is the only way a subscriber whose
+	// earlier fill failed can recover before the next publish.
 	reject := c.readPermit(sub.Feed)
 	if reject == nil && c.n.fs.hasConnFeed(c, sub.Feed) {
 		c.sendOk(seq)            // already subscribed
@@ -1007,9 +852,8 @@ func (c *Conn) handleSub(seq uint32, sub *msg.Sub) (_ error) {
 		return nil
 	}
 
-	// the callback can subscibe the node to the feed,
-	// and anyway we can't subscribe to a feed we don't
-	// share
+	// The callback can subscribe the node to the feed, and we cannot subscribe to a feed we
+	// do not share.
 
 	if c.n.fs.hasFeed(sub.Feed) == false { //nolint:staticcheck
 		c.sendErr(seq, errors.New("do not share the feed"))

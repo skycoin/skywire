@@ -6,9 +6,8 @@ import (
 	"testing"
 )
 
-// TestOpusRoundTrip encodes a tone frame and decodes it, checking the packet is
-// much smaller than PCM and the decoded frame recovers the signal's energy
-// (Opus is lossy, so we don't expect sample-exact recovery).
+// TestOpusRoundTrip checks the packet is far smaller than PCM and the decoded frame keeps
+// the energy, as Opus is lossy.
 func TestOpusRoundTrip(t *testing.T) {
 	c, err := NewOpusCodec()
 	if err != nil {

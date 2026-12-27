@@ -14,10 +14,8 @@ import (
 	"strings"
 )
 
-// Media size limits. Bots download up to 20 MB, upload up to 50 MB, and
-// sendPhoto takes up to 10 MB.
-// https://core.telegram.org/bots/api#getfile
-// https://core.telegram.org/bots/api#sending-files
+// Bots download 20 MB, upload 50 MB, and sendPhoto takes 10 MB.
+// https://core.telegram.org/bots/api#getfile https://core.telegram.org/bots/api#sending-files
 const (
 	TelegramDownloadMax = 20 << 20
 	TelegramUploadMax   = 50 << 20
@@ -75,10 +73,8 @@ type telegramFileRef struct {
 	MimeType string `json:"mime_type"`
 }
 
-// telegramMediaFile picks the file a media message carries and the name it
-// is posted to the group under. Of a photo's sizes it takes the largest up
-// to limit, or the smallest when none fits. It returns false for messages
-// with no file a skychat client can show.
+// telegramMediaFile picks the file and name to post, the largest photo size within limit or
+// else the smallest. It returns false if no skychat client can show it.
 func telegramMediaFile(m *TelegramMessage, limit int64) (*QueuedMedia, bool) {
 	var ref telegramFileRef
 	kind, ext := "", ""
@@ -138,9 +134,8 @@ func telegramMediaFile(m *TelegramMessage, limit int64) (*QueuedMedia, bool) {
 	return &QueuedMedia{ID: ref.FileID, Name: name, Size: ref.FileSize}, true
 }
 
-// MediaFileName is name without any directory part, or "" when nothing
-// safe is left of it, as safeFileName in cmd/apps/skychat/commands/filexfer.go
-// keeps it. It splits on both separators on every OS.
+// MediaFileName is name without directories, or "" if nothing safe is left, as safeFileName
+// does. It splits on both separators on every OS.
 func MediaFileName(name string) string {
 	name = strings.ReplaceAll(name, `\`, "/")
 	name = strings.TrimLeft(name[strings.LastIndexByte(name, '/')+1:], ".")

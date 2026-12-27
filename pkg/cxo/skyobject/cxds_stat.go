@@ -42,9 +42,7 @@ func newCxdsStat(rollAvgSamples int, rollingAverages bool) (c *cxdsStat) {
 
 	c.quit = make(chan struct{})
 
-	// Same reasoning as newIndexStat: these rolling averages surface only via
-	// Container.Stat() -> Node.Stat() -> the node RPC, so a node with no RPC
-	// listener never reads them. See Config.TrackRollingAverages.
+	// Only RPC reads these rolling averages. See Config.TrackRollingAverages.
 	if rollingAverages {
 		go c.secondLoop()
 	}

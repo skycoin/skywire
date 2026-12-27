@@ -1,21 +1,5 @@
-// Package group — pkg/skychat/group/nonadmin_sub_topology_test.go:
-// pins the admin-aggregator subscription rule (#2685 design) on the
-// pure-function helper that drives openMember + SetAdminRoster. The
-// full Session/CXO integration rides the manual E2E plan (same
-// convention as the rest of the package's tests); these tests cover
-// the role-conditional subscription set in isolation so a refactor
-// can't drift the contract Beta's admin-aggregator publisher depends
-// on.
-//
-// Rule under test:
-//
-//	desired = { pk in Members : pk != myPK AND (AdministeredBy(myPK) OR AdministeredBy(pk)) }
-//	          ∪ ringSuccessors(non-admin members, myPK, fanout)  // non-admins
-//
-// Admins follow every member. A non-admin follows every admin PLUS a
-// bounded number of other non-admins, so the group stays readable when no
-// admin is online. Passing fanout 0 pins the original admins-only shape,
-// which is still what a group gets when an admin turns peer backfill off.
+// Tests the role-based subscription set (#2685). Admins follow all members, non-admins
+// follow all admins plus a bounded ring of other non-admins.
 
 package group
 
@@ -47,10 +31,7 @@ func sortedHexList(pks ...cipher.PubKey) []string {
 }
 
 func TestDesiredPeerSubsForRole_AdminFollowsEveryMember(t *testing.T) {
-	// Admin path: when this visor is admin (owner OR in Admins),
-	// the desired set is every non-self member regardless of admin
-	// status. This is the "input pipe" side of the topology — admins
-	// observe every leaf so they can republish for non-admins.
+	// Admins follow every non-self member, so they can republish leaves to non-admins.
 	owner, _ := cipher.GenerateKeyPair()
 	adminB, _ := cipher.GenerateKeyPair()
 	memberA, _ := cipher.GenerateKeyPair()
@@ -79,10 +60,7 @@ func TestDesiredPeerSubsForRole_AdminFollowsEveryMember(t *testing.T) {
 }
 
 func TestDesiredPeerSubsForRole_NonAdminFollowsOnlyAdmins(t *testing.T) {
-	// Core admin-aggregator rule: non-admin's desired set is just
-	// the admins. The non-admin's leaves still propagate through
-	// the admin-republish path; the non-admin sees other non-admins'
-	// leaves transitively via any admin's canonical feed.
+	// A non-admin follows just the admins and sees others through their republished leaves.
 	owner, _ := cipher.GenerateKeyPair()
 	adminB, _ := cipher.GenerateKeyPair()
 	memberA, _ := cipher.GenerateKeyPair()
@@ -105,10 +83,7 @@ func TestDesiredPeerSubsForRole_NonAdminFollowsOnlyAdmins(t *testing.T) {
 }
 
 func TestDesiredPeerSubsForRole_OwnerOnly_NoAdmins_BootstrapCase(t *testing.T) {
-	// Group with just an owner + one non-admin member (the
-	// founder-only-admin bootstrap case). Non-admin still gets the
-	// owner since the owner is implicitly admin via AdministeredBy's
-	// founder rule, regardless of the explicit Admins slice.
+	// The owner is an admin by the founder rule even with an empty Admins slice.
 	owner, _ := cipher.GenerateKeyPair()
 	member, _ := cipher.GenerateKeyPair()
 	r := Record{
@@ -152,10 +127,7 @@ func TestDesiredPeerSubsForRole_NeverIncludesSelf(t *testing.T) {
 }
 
 func TestDesiredPeerSubsForRole_PromoteFlipsNonAdminToFullMesh(t *testing.T) {
-	// Promote semantic: a non-admin sees only admins; after they're
-	// promoted, they see every non-self member. This is exactly the
-	// case Manager.PromoteAdmin → Session.SetAdminRoster covers at
-	// the live-session layer.
+	// After promotion a non-admin follows every member, as through Session.SetAdminRoster.
 	owner, _ := cipher.GenerateKeyPair()
 	adminB, _ := cipher.GenerateKeyPair()
 	memberA, _ := cipher.GenerateKeyPair()
@@ -215,9 +187,7 @@ func TestDesiredPeerSubsForRole_DemoteShrinksToAdminsOnly(t *testing.T) {
 }
 
 func TestDesiredPeerSubsForRole_EmptyMembers_EmptyDesired(t *testing.T) {
-	// Degenerate: no members → empty desired set. Guards a
-	// future refactor that might add a default-self-include or
-	// founder-fallback there.
+	// No members gives an empty set, with no default self or founder entry.
 	owner, _ := cipher.GenerateKeyPair()
 	r := Record{
 		OwnerPK: owner,
@@ -279,9 +249,8 @@ func TestDesiredPeerSubsForRole_NonAdminAlsoFollowsPeers(t *testing.T) {
 	}
 }
 
-// The group's own setting is the ceiling: an admin turning backfill off
-// means members must stop following each other, whatever this visor's
-// local fanout says.
+// TestDesiredPeerSubsForRole_GroupSettingOverridesFanout checks that an admin turning
+// backfill off stops members following each other whatever the local fanout.
 func TestDesiredPeerSubsForRole_GroupSettingOverridesFanout(t *testing.T) {
 	owner, _ := cipher.GenerateKeyPair()
 	m1, _ := cipher.GenerateKeyPair()
@@ -306,10 +275,8 @@ func TestDesiredPeerSubsForRole_GroupSettingOverridesFanout(t *testing.T) {
 	}
 }
 
-// The ring has to be deterministic (every visor computes the same
-// topology with no coordination), evenly loaded (no member becomes the
-// hotspot everyone follows), and connected (no islands, or leaves would
-// never reach part of the group).
+// TestRingSuccessors checks that the ring is deterministic, evenly loaded and connected, or
+// leaves would miss part of the group.
 func TestRingSuccessors(t *testing.T) {
 	const n = 12
 	members := make([]cipher.PubKey, 0, n)
@@ -434,9 +401,7 @@ func TestShouldMirrorLeaves(t *testing.T) {
 }
 
 func TestConfigPeerFanout(t *testing.T) {
-	// Addressable locals, not composite literals: peerFanout takes a
-	// POINTER receiver so calling it never copies the Config (and with it
-	// the shared Record) — see the method's comment.
+	// Addressable locals because peerFanout has a pointer receiver.
 	unset := Config{}
 	if got := unset.peerFanout(); got != defaultPeerFanout {
 		t.Errorf("unset fanout = %d, want the default %d", got, defaultPeerFanout)
@@ -451,10 +416,8 @@ func TestConfigPeerFanout(t *testing.T) {
 	}
 }
 
-// The toggle has to survive the receive path: applied from a signed leaf,
-// written onto the record, and carried in the snapshot handed to the
-// Manager for persistence. A field missing from ModState would look like
-// it applied and then silently revert.
+// TestApplyModLeaf_PeerBackfillToggle checks that the toggle reaches the record and the
+// ModState snapshot, or it would seem applied and then revert.
 func TestApplyModLeaf_PeerBackfillToggle(t *testing.T) {
 	s, adminSK, _ := guardSession(t)
 	gid := s.cfg.Record.ID
@@ -489,9 +452,8 @@ func TestApplyModLeaf_PeerBackfillToggle(t *testing.T) {
 		t.Error("REPLAY: a superseded backfill-off leaf was re-applied")
 	}
 
-	// A read-only toggle shares the group-scoped watermark, so it has to
-	// be able to follow a backfill change rather than being refused as
-	// stale — they are different decisions about the same group.
+	// A read-only toggle shares the group-scoped watermark and must not be refused as stale
+	// after a backfill change.
 	s.applyModLeaf(signedMod(t, gid, ModOpReadOnly, cipher.PubKey{}, adminSK, base.Add(2*time.Minute)))
 	if !s.cfg.Record.ReadOnly {
 		t.Error("a later read-only leaf was refused after a backfill toggle")

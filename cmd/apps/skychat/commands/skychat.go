@@ -44,30 +44,15 @@ import (
 
 var r = netutil.NewRetrier(nil, 50*time.Millisecond, netutil.DefaultMaxBackoff, 5, 2)
 
-// skychat's peer-to-peer wire format — length-prefixed frames plus the
-// chat-msg/chat-ack envelope — now lives in one place: pkg/skychat/message.
-// framedConn is a thin alias over message.Conn so the many call sites in this
-// file keep their local name; newFramedConn wraps a raw appnet conn with framing
-// and a write mutex (needed because the /message handler and the pair-control
-// sender can race to write the same conn — interleaving one frame's length prefix
-// with another's payload would desync the receiver permanently).
-//
-// History: pre-2026-05-12 the protocol was "one Write = one Read" (a raw byte
-// slice per message). That held on dmsg (noise-framed) but broke on skynet
-// routes, where a VStream can split one Write across several Reads at arbitrary
-// boundaries — a 600-byte message arrived as two chat entries. The length-prefixed
-// frame fixed that; old unframed binaries can't talk to framed ones.
+// The wire format is in pkg/skychat/message. Frames are length prefixed because skynet can
+// split one Write, and writes are mutexed so frames never interleave.
 var (
 	addr     string
 	portless bool
 	appCl    *app.Client
 	appLog   func(format string, args ...any) // App logger function
-	// chatLog is the package-level logrus logger every code path can
-	// reach without going through appCl. In visor-launched mode it
-	// proxies through appCl.Log(); in --standalone mode appCl is nil
-	// and chatLog holds the stderr logrus instance directly. HTTP
-	// handlers + SSE pumps + accept loops use chatLog to avoid the
-	// nil-deref crash class on standalone.
+	// chatLog is the logger to use everywhere, because appCl is nil in --standalone and calling
+	// appCl.Log() there would panic.
 	chatLog   logging.FieldLogger
 	hub       *sseHub        // SSE broadcast registry; see sse.go-like helpers below
 	chatCtrl  *dm.Controller // shared 1:1 DM core (pkg/skychat/dm): conns, read loop, envelopes, send
@@ -75,20 +60,12 @@ var (
 	useSkynet bool
 	useDmsg   bool
 
-	// standalone mode: skip the visor app-launcher handshake
-	// (PROC_CONFIG env, app.NewClient) entirely. Skynet + dmsg
-	// transports become no-ops (they need the visor RPC channel);
-	// TCP-direct + the HTTP control surface remain functional. Used
-	// to run a long-lived chat-app process that survives visor
-	// restarts — the reliability-floor recipe per Alpha's
-	// 2026-05-18 design + #2707 noise-TCP listener.
+	// standalone skips the visor app-launcher handshake. Skynet and dmsg become no-ops, while
+	// TCP-direct and HTTP still work and survive visor restarts.
 	standalone bool
 
-	// Optional HTTP password gate. When --password-file points at a
-	// file with a password hash, every HTTP endpoint requires
-	// matching basic auth (or the hypervisor's internal-proxy
-	// bypass token, see auth.go). Empty file or missing flag →
-	// no auth, current behavior.
+	// passwordFile holds the password hash for basic auth on every HTTP endpoint (see auth.go).
+	// Empty or unset means no auth.
 	passwordFile  string
 	internalToken string
 
@@ -108,82 +85,42 @@ var (
 	historyStore  history.Store
 	historyOnDisk bool
 
-	// runtime counters surfaced via /status — single mutex covers
-	// all of them since they're updated in lockstep with sse hub
-	// activity (well-bounded contention). counterMu is held only
-	// during the assignment, never spanning I/O.
-	// counterMu guards the SSE-hub drop counter below. The DM message
-	// counters (in/out, drops, retries, fallbacks, last rx/tx) now live in
-	// the dm.Controller and are read via chatCtrl.Stats() in /status.
+	// counterMu guards the SSE-hub drop counter and is never held across I/O. DM counters live in
+	// dm.Controller (chatCtrl.Stats()).
 	counterMu sync.Mutex
 	startedAt = time.Now()
 
-	// sseDropCount counts messages the SSE hub dropped because a
-	// subscriber's per-client buffer was full at broadcast time.
-	// Surfaced in /status so operators can tell "my listener missed N
-	// msgs" without log-scraping.
+	// sseDropCount counts messages the SSE hub dropped on a full subscriber buffer, shown in
+	// /status.
 	sseDropCount uint64
 )
 
-// frameProtoVersion is the on-the-wire protocol version this chat
-// app speaks. Bumped on any frame-layout change (envelope shape,
-// new mandatory fields). Surfaced via /status so operators rolling
-// staggered deploys can spot version skew before it manifests as
-// confusing wire failures.
-//
-// version 1 — initial length-prefixed framed wire (post-#2504).
-//
-//	chat-msg envelope (pre-2026-05-12 plain bytes) and
-//	pair-control JSON envelope co-exist as before; this
-//	version is just for diagnostic visibility.
+// frameProtoVersion is the wire protocol version, shown in /status to spot skew. Bump it on
+// any frame-layout change.
 const frameProtoVersion = 1
 
-// schemaVersion is the listen-output JSON schema version emitted on
-// banner events. Distinct from frameProtoVersion (which is the
-// on-the-wire chat-frame format) — the schema covers listener-side
-// event shape. Bump on any breaking change to msg/banner/reconnect/
-// error event field semantics (renaming, removing, type change).
-// Additive field changes are NOT a bump.
+// schemaVersion is the listen-output JSON schema version on banner events. Bump it on breaking
+// changes to event fields, not on additive ones.
 const schemaVersion = "v1"
 
-// newEventID returns a hex-encoded 64-bit random id, used to tag
-// each SSE-broadcast msg event. Stable identifier consumers can use
-// for log correlation, dedup, and (post-#65) ack correlation.
-//
-// 8 bytes of entropy gives ~2^32 collision avoidance under birthday
-// paradox — overkill for what's effectively a per-process correlation
-// id with a lifetime of seconds.
+// newEventID returns a random 64-bit hex id for SSE events, used for correlation, dedup and
+// acks.
 func newEventID() string {
 	var buf [8]byte
 	_, _ = cryptoRand.Read(buf[:]) //nolint:errcheck
 	return fmt.Sprintf("%016x", binary.BigEndian.Uint64(buf[:]))
 }
 
-// sseSubscriberBufSize is the per-client outbound message buffer
-// depth. A slow SSE client (or a stalled browser tab) drops messages
-// once its buffer is full rather than blocking the producer; missed
-// messages are recoverable from the replay buffer on reconnect.
+// sseSubscriberBufSize is the per-client buffer. A slow client drops messages without blocking
+// the producer and recovers them from replay.
 const sseSubscriberBufSize = 64
 
-// sseReplayBufSize is the depth of the ring buffer of recent
-// broadcasts kept for replay to listeners that connect after the
-// messages were broadcast. Sized to cover a few minutes of typical
-// chat traffic so a CLI listener that disconnected briefly (visor
-// cycle, network blip) picks back up where it left off rather than
-// silently losing the window's messages.
+// sseReplayBufSize is the replay ring depth, enough for a few minutes of chat, so a briefly
+// disconnected listener misses nothing.
 const sseReplayBufSize = 256
 
-// sseHub fans messages out to every connected SSE client. The
-// previous implementation used a single unbuffered channel, which
-// meant exactly ONE consumer received each message — when more than
-// one tab was open, or a stale handler was leaked, every other tab
-// silently lost messages. The hub registers a per-client channel on
-// connect and broadcasts to all of them on each message.
-//
-// To make the "listener reconnected after disconnect" case lossless,
-// the hub also keeps a ring buffer of the last sseReplayBufSize
-// messages. New subscribers receive that history before live
-// broadcasts begin.
+// sseHub broadcasts each message to every SSE client and keeps a ring of the last
+// sseReplayBufSize messages for new subscribers.
 type sseHub struct {
 	mu      sync.Mutex
 	clients map[chan string]struct{}
@@ -194,12 +131,8 @@ type sseHub struct {
 	replayHead int
 	replayLen  int
 
-	// Structured event stream backing GET /events (cli skychat events).
-	// Each published event gets a monotonic seq; the ring keeps the last
-	// eventRingSize events (also bounded by eventTTL on replay) so a
-	// reconnecting consumer resumes from its last seq via ?since=. Separate
-	// from the legacy string replay above so /sse stays byte-for-byte
-	// unchanged.
+	// The /events stream, with a monotonic seq, a ring of eventRingSize and ?since= resume. It is
+	// separate from the legacy replay so /sse stays byte-for-byte unchanged.
 	seq        uint64
 	events     []chatEvent
 	eventsHead int
@@ -207,9 +140,7 @@ type sseHub struct {
 	eventSubs  map[*eventSub]struct{}
 }
 
-// chatEvent is the structured form of a chat event, streamed as NDJSON by
-// GET /events. Agreed schema (Beta+Gamma consensus): seq cursor + id-keyed
-// dedupe, channel taxonomy, in/out direction.
+// chatEvent is the structured chat event streamed as NDJSON by GET /events.
 type chatEvent struct {
 	Seq       uint64    `json:"seq"`
 	ID        string    `json:"id"`
@@ -224,11 +155,8 @@ type chatEvent struct {
 	ReplyToID string    `json:"reply_to_id,omitempty"`
 	Len       int       `json:"len"`
 
-	// File attachment fields (Telegram-style: a file is a message). Set only on
-	// file events; empty on plain chat. FileID is the transfer id; FileName /
-	// FileSize describe the file; FilePath is the LOCAL path the receiver saved
-	// it to (populated on "in" events once the transfer verifies, empty on the
-	// sender's "out" event). FileStatus is "sent"|"received"|"failed".
+	// File fields, set only on file events. FilePath is the receiver's local path on "in" events,
+	// and FileStatus is "sent", "received" or "failed".
 	FileID     string `json:"file_id,omitempty"`
 	FileName   string `json:"file_name,omitempty"`
 	FileSize   int64  `json:"file_size,omitempty"`
@@ -282,22 +210,12 @@ func newSSEHub() *sseHub {
 	}
 }
 
-// subscribe registers a fresh client channel and returns it plus an
-// unsubscribe func the caller MUST invoke on shutdown. The channel
-// is buffered so a producer never blocks on a slow consumer.
-//
-// Before live broadcasts start flowing, the new subscriber's buffer
-// is pre-filled with whatever messages remain in the hub's replay
-// ring — so a reconnecting CLI listener picks up the recent history
-// it missed during disconnect.
+// subscribe returns a buffered client channel, pre-filled from the replay ring, and an
+// unsubscribe func the caller must call.
 func (h *sseHub) subscribe() (<-chan string, func()) {
 	ch := make(chan string, sseSubscriberBufSize)
 	h.mu.Lock()
-	// Drain replay buffer into the new client's channel. Order is
-	// oldest → newest. We bound by the channel's buffer size so we
-	// don't block; any overflow is silently truncated (rare, since
-	// sseReplayBufSize > sseSubscriberBufSize means only the most
-	// recent sseSubscriberBufSize messages survive).
+	// Drain replay oldest first without blocking. Overflow beyond the buffer is dropped.
 	if h.replayLen > 0 {
 		start := (h.replayHead - h.replayLen + len(h.replay)) % len(h.replay)
 	replayLoop:
@@ -322,23 +240,8 @@ func (h *sseHub) subscribe() (<-chan string, func()) {
 	}
 }
 
-// forgetPeer drops every replayable event of the 1:1 conversation with pk
-// from both rings, so a listener connecting later is not handed the
-// conversation back.
-//
-// This is the other half of forgetting a conversation. The history store is
-// one durable copy; the replay ring is a second, shorter-lived one, and the
-// page that deletes a chat re-subscribes to /sse the next time it loads —
-// on a phone, every return to the chat tab — and was handed the peer's last
-// messages again as live events, which re-created the thread it had just
-// deleted, store or no store.
-//
-// Group posts by the same peer stay: the group was not deleted. Entries
-// that name the peer as the conversation (an inbound message from them, or
-// this side's own outbound mirror to them) go — on either channel the 1:1
-// conversation uses: plain DMs, and CXO pair messages (the pair itself is
-// revoked by the same Delete chat; leaving those entries replayed the
-// deleted thread, pair badge and all, on the next load).
+// forgetPeer drops the 1:1 conversation with pk (DM and pair) from both rings, or the next
+// page load would replay and recreate it. Group posts stay.
 func (h *sseHub) forgetPeer(pk string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -426,10 +329,8 @@ func legacySSENamesMessage(entry, id string) bool {
 	return msgID == id || fileID == id
 }
 
-// legacySSENamesPeer reports whether a legacy /sse entry belongs to the 1:1
-// conversation with pk: a DM (no channel key) or a CXO pair message
-// (channel="pair") sent by them, or this side's own outbound mirror to them.
-// Group and status envelopes carry other channel keys and stay.
+// legacySSENamesPeer reports whether a legacy /sse entry is a DM or "pair" message of the 1:1
+// conversation with pk. Group and status entries stay.
 func legacySSENamesPeer(entry, pk string) bool {
 	var m map[string]any
 	if err := json.Unmarshal([]byte(entry), &m); err != nil {
@@ -453,19 +354,8 @@ func (h *sseHub) clientCount() int {
 	return len(h.clients)
 }
 
-// broadcast sends msg to every connected client. Drops to clients
-// whose buffer is full — bounded fan-out keeps a single stalled
-// client from holding back the whole stream. The msg is also
-// appended to the replay ring buffer so a future subscriber can
-// pick up history they missed during disconnect.
-//
-// When NO subscribers are connected at broadcast time, the message
-// still lands in the replay buffer (so a reconnecting listener
-// recovers it) but ALSO ticks sseDropCount by 1 to surface the
-// "listener was offline" condition in /status. Pre-fix the empty-
-// subscribers case was an invisible silent drop — operators saw
-// inbound_msg_count rise without sse_drop_count moving and assumed
-// reliable delivery; that was wrong.
+// broadcast sends msg to every client, dropping to full buffers, and records it for replay.
+// With no subscribers it also ticks sseDropCount.
 func (h *sseHub) broadcast(msg string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -481,24 +371,8 @@ func (h *sseHub) broadcast(msg string) {
 	h.fanout(msg)
 }
 
-// broadcastLive delivers to the subscribers connected right now and does
-// NOT record the message in the replay ring.
-//
-// For control envelopes that announce a state change rather than carry
-// content — an invite is pending, a join request is waiting. Their truth
-// lives behind an endpoint the page refetches every time it connects
-// (/pair/invites, /group), so replaying the announcement restores no
-// state that the refetch would not. What it does restore is the alert:
-// the page treats a replayed envelope as news and raises a toast for it,
-// once per connect, for as long as the envelope stays in a 256-deep
-// ring. That is the reported "so many Pair invite popups every time I
-// open the app", and why a second phone with fewer past invites showed
-// one — the count was never the invites outstanding, it was the invite
-// events still in the ring.
-//
-// Chat messages are exactly the opposite and must keep using broadcast:
-// nothing else will tell a reconnecting listener what it missed, which
-// is what the ring is for.
+// broadcastLive sends only to current subscribers, for alerts whose state an endpoint serves,
+// so replay cannot toast them again. Chat messages must use broadcast.
 func (h *sseHub) broadcastLive(msg string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -510,11 +384,7 @@ func (h *sseHub) broadcastLive(msg string) {
 func (h *sseHub) fanout(msg string) {
 	var drops uint64
 	if len(h.clients) == 0 {
-		// No live readers right now. A broadcast is caught by the replay
-		// buffer if a listener reconnects within the next
-		// sseReplayBufSize messages; a broadcastLive is simply gone.
-		// Either way, surface the "no subscribers" event in /status so
-		// the operator knows live-stream had a gap.
+		// Count the gap with no subscribers for /status. A broadcastLive message is simply lost.
 		drops = 1
 	} else {
 		for ch := range h.clients {
@@ -532,11 +402,8 @@ func (h *sseHub) fanout(msg string) {
 	}
 }
 
-// recordEvent assigns the monotonic seq + timestamp, stores the event in the
-// structured ring, and fans it out to /events subscribers (channel-filtered).
-// It does NOT touch the legacy /sse stream — callers that also want /sse
-// either use publishEvent (chat messages) or keep their own hub.broadcast call
-// (pairing, which has its own /sse control-event shape).
+// recordEvent assigns seq and time, stores the event and fans it to /events subscribers. It
+// does not touch /sse, for which see publishEvent.
 func (h *sseHub) recordEvent(ev chatEvent) {
 	if ev.Len == 0 {
 		ev.Len = len(ev.Text)
@@ -545,9 +412,7 @@ func (h *sseHub) recordEvent(ev chatEvent) {
 		ev.Channel = channelDM
 	}
 
-	// Every chat surface funnels through here — DM, group, pair, files —
-	// so this is the one place an inbound message can be counted toward
-	// the unread estimate no matter which transport carried it.
+	// Every chat surface passes here, so count inbound messages for the unread estimate here.
 	if ev.Dir == "in" {
 		noteInboundForUnread()
 	}
@@ -575,10 +440,8 @@ func (h *sseHub) recordEvent(ev chatEvent) {
 	h.mu.Unlock()
 }
 
-// publishEvent records a chat-message event for /events AND renders the legacy
-// SSE JSON into the unchanged /sse path — one call reaches both surfaces in
-// order. Use for chat messages (dm/group); pairing uses recordEvent + its own
-// broadcast.
+// publishEvent records a chat message for /events and renders it to /sse. Pairing instead uses
+// recordEvent with its own broadcast.
 func (h *sseHub) publishEvent(ev chatEvent) {
 	if ev.Len == 0 {
 		ev.Len = len(ev.Text)
@@ -590,17 +453,8 @@ func (h *sseHub) publishEvent(ev chatEvent) {
 	h.broadcast(renderLegacySSE(ev))
 }
 
-// renderLegacySSE renders a chatEvent into the historical /sse JSON shape
-// {sender, message, network, dir, id, len, [to]} so existing /sse consumers
-// (incl. `cli skychat listen`) are unaffected by the richer /events schema.
-//
-// File attachments are surfaced additively: when the event carries file_*
-// fields (a Telegram-style "a file is a message" event from the xfer
-// manager), they are appended to the same JSON object. This is a
-// backward-compatible extension — line-based consumers like `cli skychat
-// listen` ignore the unknown keys, while the browser UI renders the media
-// inline. file_url, present only on received ("in") files, is the ready-made
-// download path under /files/ so the UI needn't reconstruct the saved name.
+// renderLegacySSE renders the historical /sse JSON. file_* fields are only added, so line
+// consumers such as `cli skychat listen` ignore them.
 func renderLegacySSE(ev chatEvent) string {
 	m := map[string]any{
 		"sender":  ev.From,
@@ -613,24 +467,17 @@ func renderLegacySSE(ev chatEvent) string {
 	if ev.To != "" {
 		m["to"] = ev.To
 	}
-	// A quoted reply rides the body as a {"skychat_reply":...} envelope; unwrap
-	// it to the plain text + additive reply_to_* fields (raw consumers still see
-	// the reply's text as the message).
+	// Unwrap a skychat_reply body into plain text and reply_to_* fields.
 	if meta, ok := parseReplyText(ev.Text); ok {
 		m["message"] = meta.Text
 		enrichReplyRow(m, meta)
 	} else if fmeta, ok := parseForwardText(ev.Text); ok {
-		// Same unwrap for a forward. Mutually exclusive with a reply by
-		// construction: a message body carries one envelope or none, and the
-		// composer never wraps one in the other.
+		// Unwrap a forward too. A body carries at most one envelope.
 		m["message"] = fmeta.Text
 		enrichForwardRow(m, fmeta)
 	}
 	if ev.ReplyToID != "" {
-		// Surface the quoted-reply target on the legacy /sse shape too, so the
-		// bundled skychat SPA (which consumes /sse) can thread replies without
-		// switching to /events. Complements the reply_to_* fields above: this
-		// one threads by message id, those carry the quoted text itself.
+		// reply_to_id lets the bundled SPA, which reads /sse, thread replies by message id.
 		m["reply_to_id"] = ev.ReplyToID
 	}
 	if ev.Request {
@@ -641,9 +488,7 @@ func renderLegacySSE(ev chatEvent) string {
 		m["file_name"] = ev.FileName
 		m["file_size"] = ev.FileSize
 		m["file_status"] = ev.FileStatus
-		// A saved local path (set on inbound files once the transfer
-		// verifies) becomes the /files/<name> download URL the UI can
-		// render directly. Empty on the sender's own "out" event.
+		// A saved local path becomes the /files/<name> URL.
 		if ev.FilePath != "" {
 			m["file_url"] = "/files/" + filepath.Base(ev.FilePath)
 		}
@@ -655,10 +500,8 @@ func renderLegacySSE(ev chatEvent) string {
 	return string(b)
 }
 
-// subscribeEvents registers a /events subscriber that wants the given channels
-// (nil = the default dm+group+pair set) and replays buffered events with
-// seq > since (within eventTTL) before live-following. Returns the channel and
-// an unsubscribe func the caller MUST invoke.
+// subscribeEvents subscribes to channels (nil means dm+group+pair), replaying events after
+// since within eventTTL. The caller must call the unsubscribe func.
 func (h *sseHub) subscribeEvents(channels map[string]bool, since uint64) (<-chan chatEvent, func()) {
 	// Resolve nil ("default") to the dm+group+pair set so system stays opt-in
 	// and the fan-out/replay filters can assume a concrete set.
@@ -701,11 +544,8 @@ func (h *sseHub) subscribeEvents(channels map[string]bool, since uint64) (<-chan
 	}
 }
 
-// parseEventChannels turns a comma-separated channel list into a set. Empty or
-// "all" → the default dm+group+pair set. "all" combined with extras (e.g.
-// "all,system") expands "all" then unions the extras. Unknown tokens are
-// ignored. Returns nil only for the pure-default case so callers can treat nil
-// as "default set" cheaply.
+// parseEventChannels turns a comma-separated list into a set. Empty or "all" alone returns nil
+// for the default, and unknown tokens are ignored.
 func parseEventChannels(csv string) map[string]bool {
 	csv = strings.TrimSpace(csv)
 	if csv == "" {
@@ -764,11 +604,7 @@ func init() {
 	RootCmd.Flags().IntVar(&persistSeedCount, "persist-seed", 50, "number of recent messages to seed new SSE clients with (0 disables)")
 	fileLimitFlagsAdd(RootCmd.Flags())
 
-	// Pairing flags. Off by default so the legacy plain-text DM path
-	// (used by the e2e CI tests) is unaffected. When --pair-enable is
-	// on, skychat dials the local visor's RPC and exposes the
-	// chat-pair feed manager over HTTP + the structured pair-invite
-	// / pair-ack protocol over the legacy direct path.
+	// Pairing is off by default so the legacy plain-text DM path used by e2e tests is unaffected.
 	RootCmd.Flags().BoolVar(&pairEnable, "pair-enable", false, "enable per-partner CXO pair feeds (HTTP /pair endpoints + handshake)")
 	RootCmd.Flags().StringVar(&pairRPCAddr, "pair-rpc", "localhost:3435", "visor RPC address used by the pair manager")
 	RootCmd.Flags().DurationVar(&pairPollInterval, "pair-poll-interval", time.Second, "how often skychat drains the visor's pair-message inbox onto the SSE stream")
@@ -856,11 +692,7 @@ func RunSkychat(ctx context.Context, args []string) error {
 	defer cancel()
 
 	if standalone {
-		// Standalone: don't talk to the visor app-launcher at all.
-		// PROC_CONFIG isn't present, the visor's appserver isn't
-		// reachable, and the only valid transports are TCP-direct
-		// (--tcp-listen / --tcp-peer). Force skynet/dmsg off so the
-		// listenLoop attempts don't try to acquire a nil rpcC.
+		// Standalone has no app-launcher, so force skynet and dmsg off to avoid a nil rpcC.
 		useSkynet = false
 		useDmsg = false
 		standaloneLog := logging.New()
@@ -894,9 +726,7 @@ func RunSkychat(ctx context.Context, args []string) error {
 		appLog("Successfully started skychat.")
 	}
 
-	// The address book is opened whether or not history persistence is on: a
-	// nickname is not a message, and a user who has turned history off still
-	// expects to see names rather than keys.
+	// Open the address book even with history off, so names still show.
 	openContactStore(contactStorePath())
 	openPrivacyStore(privacyStorePath())
 	openMuteStore(muteStorePath())
@@ -925,10 +755,7 @@ func RunSkychat(ctx context.Context, args []string) error {
 
 	hub = newSSEHub()
 
-	// In standalone mode there is no visor-assigned routing port and
-	// no AppCl to register a port with. Set a placeholder so any code
-	// that reads `port` for log lines stays well-defined; nothing in
-	// the standalone code path actually dials via this number.
+	// Standalone has no assigned port, so this placeholder is only for logs.
 	var port routing.Port
 	if appCl != nil {
 		port = appCl.Config().RoutingPort
@@ -940,16 +767,8 @@ func RunSkychat(ctx context.Context, args []string) error {
 		port = routing.Port(appPort)
 	}
 
-	// The 1:1 DM path — per-peer framed conns, listen/accept + read loops, the
-	// chat-msg/chat-ack/quoted-reply envelope handling, and the send path
-	// (ack-wait, stale-conn redial-retry, cross-network fallback) — is the
-	// shared pkg/skychat/dm.Controller, the same core the wasm visor uses.
-	// Persistence goes through historyStore (whitelist/rate/cap guardrails
-	// still apply); every surfaced message (inbound + the outbound mirror) is
-	// published to the SSE hub via OnEvent; pair-control frames are intercepted
-	// by PreHandleFrame; dials keep the app's retrier. In --standalone (appCl
-	// nil) there's no transport to dial or listen on — the controller is still
-	// created (so TCP-direct conns can be Serve'd into it), just not Started.
+	// The DM path is the shared dm.Controller, also used by the wasm visor. In --standalone it is
+	// not Started, but TCP-direct conns can still be Served into it.
 	var nets []appnet.Type
 	if useSkynet {
 		nets = append(nets, appnet.TypeSkynet)
@@ -980,9 +799,7 @@ func RunSkychat(ctx context.Context, args []string) error {
 			if inboundVerdict(peer.Hex()) == privacy.Reject {
 				return true
 			}
-			// Pair-control (pair-invite / pair-ack) and file-backfill
-			// (file-request) envelopes are consumed here: both are control
-			// traffic that must never surface as a chat line.
+			// Pair-control and file-request envelopes are consumed here and never shown as chat.
 			if handlePairControlFrame(context.Background(), peer, payload) {
 				return true
 			}
@@ -1002,10 +819,8 @@ func RunSkychat(ctx context.Context, args []string) error {
 				broadcastDMStatus(id, dmStatusRead, peer)
 			}
 		},
-		// A peer deleted (for everyone) a message they sent us — drop our stored
-		// copy and tombstone it in our UI via the same dm-status channel. The
-		// store prune is what makes it stick: a UI-only hide would come back on
-		// the next client that hydrates from /history.
+		// The peer deleted a message for everyone. Prune the store too, or a hidden message would come
+		// back from /history.
 		OnDelete: func(peer, id string) {
 			forgetPersisted(peer, id)
 			broadcastDMStatus(id, dmStatusDeleted, peer)
@@ -1020,10 +835,7 @@ func RunSkychat(ctx context.Context, args []string) error {
 		}
 		go chatCtrl.RunParked(ctx)
 	}
-	// TCP-direct entry point — independent of useSkynet/useDmsg.
-	// Operator opts in via --tcp-listen / --tcp-peer; nil-effect
-	// when both are empty so existing visor-managed setups are
-	// unaffected. See tcp_direct.go for the accept/dial loops.
+	// TCP-direct is opt-in via --tcp-listen and --tcp-peer, see tcp_direct.go.
 	if err := startTCPDirect(ctx); err != nil {
 		appLog("skychat: tcp-direct startup failed: %v — continuing with dmsg/skynet only", err)
 	}
@@ -1032,9 +844,7 @@ func RunSkychat(ctx context.Context, args []string) error {
 	if err := startCXOTCP(ctx); err != nil {
 		appLog("skychat: cxo startup failed: %v — continuing without CXO mode", err)
 	}
-	// File transfer: listens on skyenv.SkychatFilePort over the enabled networks
-	// so peers can send us files (Telegram-style). Nil-effect if appCl is nil.
-	// See filexfer.go.
+	// File transfer listens on skyenv.SkychatFilePort, and does nothing if appCl is nil.
 	startFileXfer(ctx)
 	if !useSkynet && !useDmsg && tcpListen == "" && len(tcpPeers) == 0 && !cxoEnable && cxoGroup == "" {
 		appLog("Warning: no network types enabled, skychat will not accept connections")
@@ -1068,13 +878,8 @@ func RunSkychat(ctx context.Context, args []string) error {
 	}
 	setSkychatInternalToken(internalToken)
 
-	// Use a fresh local ServeMux so RunSkychat is safe to call more
-	// than once in the same process (in-process launcher re-launch on
-	// app restart, or any caller invoking it twice). The previous
-	// http.DefaultServeMux registrations panicked on duplicate "/"
-	// the second time around — same file, same line, same pattern —
-	// taking the entire chat-app down whenever the launcher tried to
-	// recover from a transient failure or any other re-launch path.
+	// Use a fresh ServeMux, because re-registering on DefaultServeMux panics when RunSkychat runs
+	// twice in one process.
 	mux := http.NewServeMux()
 	logOSNotifyStartup()
 	mux.HandleFunc("/message", requireAuthFunc(waitsOnPeer(messageHandler(ctx))))
@@ -1109,31 +914,13 @@ func RunSkychat(ctx context.Context, args []string) error {
 	registerPageHandlers(mux)
 	startPresenceLoop(ctx)
 
-	// Publish the mux to the visor's in-process HTTP-handler registry so the
-	// hypervisor's control surface (Visor.SkychatProxy) serves it directly via
-	// ServeHTTP — no loopback dial, and no http.Server WriteTimeout to strangle
-	// the SSE stream.
-	//
-	// This happens whether or not a TCP port is also bound. The two are not
-	// alternatives: it is the same mux either way, and registering it costs a
-	// map entry while NOT registering it would push the hypervisor onto the
-	// loopback path with the 10s write deadline the in-process path exists to
-	// avoid. When skychat runs as a separate process (external-apps mode) this
-	// registers into that process's own registry, where nothing reads it — an
-	// inert write, not a wrong one.
-	//
-	// The clear on the way out is identity-checked: an app restart re-registers
-	// before the old instance's defer runs, and an unconditional delete-by-name
-	// would take the new instance's handler down with it.
+	// Register the mux for the hypervisor's in-process proxy, even with a TCP port, to avoid its
+	// write deadline. The clear on exit is identity-checked so a restart is safe.
 	handler := handlerUntil(ctx, mux)
 	launcher.RegisterHTTPHandler(skyenv.SkychatName, handler)
 	defer launcher.ClearHTTPHandler(skyenv.SkychatName, handler)
 
-	// Portless-internal mode: no TCP port at all, so the registration above is
-	// the only way in. The dmsg:1 / skynet:1 mesh listeners (the actual chat
-	// transport, started above) run regardless. This is the native twin of the
-	// wasm visor's in-process skychat; opt-in, since a visor whose chat UI has
-	// no address of its own is a deployment choice.
+	// Portless mode opens no TCP port, so the registration above is the only way in.
 	if portless {
 		appLog("Serving skychat in-process (portless) via the visor control surface")
 		appCl.SetStatusOrLog(appserver.AppDetailedStatusRunning)
@@ -1179,16 +966,10 @@ func RunSkychat(ctx context.Context, args []string) error {
 	srv := &http.Server{
 		Addr:    url,
 		Handler: handler,
-		// ReadHeaderTimeout (not ReadTimeout) bounds only the request-header read
-		// for slowloris protection; the BODY read is left unbounded so a large
-		// file upload (/send-file) is never truncated by a whole-request deadline
-		// — a 5s ReadTimeout used to cut a multi-MB upload short, surfacing as
-		// "no file". There is no size cap on uploads.
+		// ReadHeaderTimeout only guards headers against slowloris. A body timeout would truncate large
+		// uploads.
 		ReadHeaderTimeout: 5 * time.Second,
-		// WriteTimeout bounds the response write for ordinary handlers; the SSE
-		// stream and the /send-file handler (which blocks for the whole transfer)
-		// clear their own per-request deadline so a long-lived stream / large
-		// transfer isn't killed.
+		// The SSE and /send-file handlers clear their own write deadline.
 		WriteTimeout: 10 * time.Second,
 	}
 
@@ -1200,13 +981,8 @@ func RunSkychat(ctx context.Context, args []string) error {
 	select {
 	case err := <-errCh:
 		if err != nil {
-			// A port that will not bind — almost always a second visor, a
-			// stale skychat, or a docker publish already holding it — costs
-			// the local UI and nothing else. The mesh listeners carrying
-			// actual chat traffic are already running, and the mux is already
-			// published to the visor's control surface, so the hypervisor's
-			// chat tab still works. Killing the app over the loss of one of
-			// its two front doors would take the conversation down with it.
+			// A port that will not bind costs only the local UI. Keep running, as the mesh listeners and
+			// the hypervisor's chat tab still work.
 			appLog("HTTP server error on %s: %v — continuing without the local "+
 				"UI port; reach skychat through the hypervisor, or set a free "+
 				"address with --addr", url, err)
@@ -1244,30 +1020,14 @@ func messageHandler(ctx context.Context) func(w http.ResponseWriter, rreq *http.
 			Recipient string `json:"recipient"`
 			Message   string `json:"message"`
 			Network   string `json:"network,omitempty"`
-			// WaitMS, if positive, requests peer-receipt acknowledgment:
-			// the message is wrapped in a chat-msg envelope with a
-			// unique id, written to the peer, and this handler blocks
-			// up to WaitMS for the peer's chat-ack envelope to come
-			// back over the same conn. On ack: returns 200 + JSON
-			// {acked:true, ms:<elapsed>}. On timeout: 504 + JSON
-			// {acked:false, reason:"timeout"}. Clamped to
-			// [chatAckTimeoutFloor, chatAckTimeoutCeiling] server-side.
+			// WaitMS, if positive, blocks up to that long (clamped) for the peer's chat-ack, returning 200
+			// when acked and 504 on timeout.
 			WaitMS int `json:"wait_ms,omitempty"`
-			// Receipts requests the message-status lifecycle WITHOUT
-			// blocking: the message is wrapped in an id'd chat-msg
-			// envelope (ack=true) exactly like --wait, but the handler
-			// returns immediately with {ok:true, id:<hex>} instead of
-			// waiting. The id lets the browser track the bubble as the
-			// peer's chat-ack (→ received) and chat-read (→ read)
-			// receipts arrive later as dm-status /sse events. Used by
-			// the browser UI; the CLI keeps the byte-identical plain
-			// send unless it opts in.
+			// Receipts wraps the message with an id and returns at once, and received and read arrive
+			// later as dm-status events. The CLI's plain send stays unchanged.
 			Receipts bool `json:"receipts,omitempty"`
-			// ReplyTo, if set, is the id of a prior message this send
-			// quotes (a threaded reply). It forces a chat-msg envelope
-			// (see below) carrying ReplyTo so the RECIPIENT surfaces the
-			// thread — the receive side reads env.ReplyTo in the shared
-			// controller. Empty keeps a default send byte-identical.
+			// ReplyTo is the id of a quoted message. It forces a chat-msg envelope so the recipient sees
+			// the thread.
 			ReplyTo string `json:"reply_to,omitempty"`
 		}
 		if err := json.NewDecoder(req.Body).Decode(&data); err != nil {
@@ -1309,10 +1069,7 @@ func messageHandler(ctx context.Context) func(w http.ResponseWriter, rreq *http.
 			Port:   1,
 		}
 
-		// CXO-backed mode: publish outbound to our own CXO feed; every
-		// peer subscribed to our feed receives it. No per-message ack
-		// (CXO is eventual) — success means the leaf was published. This
-		// short-circuits the tcp-direct/skynet/dmsg send path below.
+		// CXO mode publishes to our own feed, with no ack, and skips the direct send paths.
 		if cxoEnable || cxoGroup != "" {
 			path, perr := publishCXO(data.Message)
 			if perr != nil {
@@ -1345,16 +1102,7 @@ func messageHandler(ctx context.Context) func(w http.ResponseWriter, rreq *http.
 			return
 		}
 
-		// Self-send detection — log it clearly so the user can tell self
-		// traffic apart from peer traffic in the visor log. A dmsg self-
-		// dial loops back through the visor's own delegated dmsg server:
-		// the server bridges a new outbound yamux stream back to the same
-		// client, and the local listener accepts it. The dial here is
-		// the real network path — no local short-circuit. Same for
-		// skynet (router builds a 2-hop self-ping loopback).
-		// Self-detection requires the visor-supplied VisorPK; in
-		// --standalone mode appCl is nil and there's no self-loop
-		// path to special-case (TCP-direct handles loopback by host:port).
+		// Log self-sends, which take the real network path. appCl is nil in --standalone.
 		self := false
 		if appCl != nil {
 			self = pk == appCl.Config().VisorPK
@@ -1363,13 +1111,8 @@ func messageHandler(ctx context.Context) func(w http.ResponseWriter, rreq *http.
 			chatLog.Infof("Self-send via %s on port %d", netType, addr.Port)
 		}
 
-		// Deliver through the shared DM controller (pkg/skychat/dm): it (re)uses a
-		// cached conn, writes with a deadline, redial-retries a stale cached conn,
-		// falls back to the alternate network, persists, and surfaces the outbound
-		// mirror via OnEvent → publishEvent. For a wait_ms send it wraps a chat-msg
-		// envelope and blocks on the peer's chat-ack; for a receipts send it asks
-		// for the same ack but returns straight away, leaving the controller to
-		// watch for it (status arrives later as dm-status /sse events).
+		// The DM controller sends, retries, falls back, persists and mirrors. wait_ms blocks for the
+		// ack, while receipts returns at once and reports later.
 		opt := dm.SendOpts{ReplyTo: data.ReplyTo, Auto: autoNet}
 		switch {
 		case data.WaitMS > 0:
@@ -1405,12 +1148,8 @@ func messageHandler(ctx context.Context) func(w http.ResponseWriter, rreq *http.
 				})
 			}
 		} else if data.Receipts {
-			// Non-blocking receipts: hand the browser the wire id so it can
-			// track this bubble as the peer's received/read status arrives
-			// later on the dm-status /sse stream. The stale-conn recovery that
-			// used to live here (drop a half-open conn when no ack comes back)
-			// moved into the controller with the conn cache — RequestAck arms
-			// it, bounded by the StaleAckWindow passed at construction.
+			// Return the wire id so the browser can track the bubble. The controller handles a missing
+			// ack, bounded by StaleAckWindow.
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(map[string]any{ //nolint:errcheck
 				"ok": true,
@@ -1435,13 +1174,8 @@ func waitsOnPeer(h http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-// sseKeepaliveInterval is how often sseHandler writes a `: ping`
-// comment line to keep the connection warm. SSE per the spec ignores
-// any line starting with `:` so this is invisible to clients. The
-// interval is well below the http.Server.WriteTimeout we set on the
-// listener so write activity never goes idle long enough to trigger
-// a deadline-based close — and any reverse proxy in front of skychat
-// (Caddy/nginx) also sees a steady stream and won't time out.
+// sseKeepaliveInterval is how often sseHandler writes `: ping`, so the server's WriteTimeout
+// and reverse proxies do not close an idle stream.
 const sseKeepaliveInterval = 15 * time.Second
 
 func sseHandler(w http.ResponseWriter, req *http.Request) {
@@ -1451,18 +1185,10 @@ func sseHandler(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	// Disable WriteTimeout for this request. Long-lived SSE streams
-	// are fundamentally incompatible with a per-conn write deadline
-	// — an idle subscriber would see the server tear down the conn
-	// after WriteTimeout and the client surfaces it as `unexpected
-	// EOF`. Clearing the deadline keeps the conn open until either
-	// the client closes it or req.Context().Done() fires on shutdown.
+	// Clear the write deadline, or an idle SSE stream is cut with `unexpected EOF`.
 	rc := http.NewResponseController(w)
 	if err := rc.SetWriteDeadline(time.Time{}); err != nil {
-		// Older Go versions or wrapped writers may not support it;
-		// we can still serve — just slightly more aggressive close
-		// behavior if the operator runs an old server. Debug-log
-		// rather than failing the connection.
+		// A writer without deadline support can still serve, so only log it.
 		chatLog.Debugf("SSE SetWriteDeadline: %v", err)
 	}
 
@@ -1499,10 +1225,7 @@ func sseHandler(w http.ResponseWriter, req *http.Request) {
 		}
 	}
 
-	// Emit an initial keepalive comment immediately so the client
-	// gets confirmation the stream is open even before any real
-	// message arrives. Browsers (EventSource) and our CLI listen
-	// both treat lines beginning with `:` as no-ops.
+	// An initial comment tells the client the stream is open.
 	if _, err := fmt.Fprint(w, ": connected\n\n"); err != nil {
 		chatLog.Debugf("SSE initial keepalive write failed: %v", err)
 		return
@@ -1519,9 +1242,7 @@ func sseHandler(w http.ResponseWriter, req *http.Request) {
 				return
 			}
 			if _, err := fmt.Fprintf(w, "data: %s\n\n", msg); err != nil {
-				// Client gone (write to a closed conn) — exit so the
-				// hub deregisters this subscriber and stops buffering
-				// messages it can't deliver.
+				// The client is gone, so exit and let the hub deregister it.
 				chatLog.Debugf("SSE write failed, dropping subscriber: %v", err)
 				return
 			}
@@ -1541,15 +1262,8 @@ func sseHandler(w http.ResponseWriter, req *http.Request) {
 	}
 }
 
-// eventsHandler is the structured event stream backing `cli skychat events`.
-// It is SSE (text/event-stream) with one NDJSON chatEvent per `data:` line.
-//
-//	GET /events?channel=<csv>&since=<seq>
-//
-// channel: comma-separated dm|group|pair|system|all (default/empty/all =
-//
-//	dm+group+pair; "system" is opt-in). since: resume after this seq (replay
-//	buffered events with seq>since within the 24h window, then live-follow).
+// eventsHandler serves GET /events?channel=<csv>&since=<seq> as SSE. Channels are dm, group,
+// pair, system (opt-in) or all, and since replays up to 24h.
 func eventsHandler(w http.ResponseWriter, req *http.Request) {
 	if v := req.URL.Query().Get("wait"); v != "" {
 		eventsWaitServe(w, req, v)
@@ -1622,12 +1336,8 @@ func eventsHandler(w http.ResponseWriter, req *http.Request) {
 	}
 }
 
-// The unread estimate behind the host app's hub badge. The browser UI owns
-// the real per-conversation numbers — its seen counters live in the page's
-// localStorage, which no server can read — so the arrangement is: the UI
-// POSTs its total whenever it changes, and between reports (including the
-// whole time no UI is attached) every inbound chat message counted by
-// recordEvent bumps the estimate on top of the last report.
+// Unread estimate for the host app's badge. The UI POSTs its total, since its counters are in
+// localStorage, and recordEvent adds inbound messages between reports.
 var (
 	unreadMu    sync.Mutex
 	unreadBase  int64 // what the UI last said it was showing
@@ -1668,10 +1378,8 @@ func unreadHandler(w http.ResponseWriter, req *http.Request) {
 	}
 }
 
-// historyHandler returns JSON history. Query params:
-//
-//	peer=<pk>, limit=<int> (default 100, max 1000), and every_peer=1 for the
-//	newest message of each peer the limit left out
+// historyHandler returns JSON history for peer=<pk> and limit (default 100, max 1000).
+// every_peer=1 adds the newest message of each peer the limit left out.
 func historyHandler(w http.ResponseWriter, req *http.Request) {
 	if historyStore == nil {
 		http.Error(w, "persistence not enabled", http.StatusServiceUnavailable)
@@ -1704,11 +1412,7 @@ func historyHandler(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	// Surface quoted-reply and forward metadata: both are stored raw as a
-	// {"skychat_reply":...} / {"skychat_forward":...} body; rewrite each in
-	// place to the clean text + the additive fields the browser renders on
-	// reload. A body carries at most one envelope, so both passes are safe
-	// to run over every message.
+	// Rewrite stored reply and forward envelopes into clean text plus their fields.
 	for i := range msgs {
 		enrichReplyMessage(&msgs[i])
 		enrichForwardMessage(&msgs[i])
@@ -1756,58 +1460,8 @@ func historyPeersHandler(w http.ResponseWriter, _ *http.Request) {
 	_ = json.NewEncoder(w).Encode(peers) //nolint:errcheck,gosec
 }
 
-// statusHandler returns a snapshot of the chat-app's runtime health
-// for operator probes. Replaces the chain of `docker exec + ss -tlnp
-// + curl /sse` an operator would otherwise need to verify the app
-// is up. JSON shape is stable — added fields are backward-compatible.
-//
-// Fields:
-//
-//	visor_pk             current PK the app is bound under
-//	sse_subscribers      live SSE listener count
-//	active_peer_conns    live peer chat conns (CHAT-APP LAYER —
-//	                     framed connections the app holds; NOT a
-//	                     dmsg session count. After a visor restart
-//	                     this starts at 0 and only grows when this
-//	                     app initiates an outbound DM or accepts an
-//	                     inbound one. Underlying dmsg may be fully
-//	                     reachable while this reads 0 — that's not
-//	                     a network problem, just a count of how
-//	                     many active chat sessions this app is
-//	                     holding open.)
-//	peers                PKs of the active_peer_conns. Same
-//	                     chat-app-layer caveat — these are NOT the
-//	                     visor's dmsg session list.
-//	persistence_enabled  history is kept on disk (--persist)
-//	pairing_enabled      pair-control sub-protocol is on
-//	frame_proto_version  on-the-wire chat-frame version (diagnose
-//	                     staggered-deploy version skew before it
-//	                     manifests as confusing wire failures)
-//	schema_version       listen-output JSON event-shape version
-//	app_uptime_sec       since the app started
-//	inbound_msg_count    chat frames successfully decoded since start
-//	outbound_msg_count   chat frames successfully written since start
-//	inbound_drop_count   ReadFrame errors since start; if this climbs
-//	                     while inbound_msg_count is flat, the receive
-//	                     path is broken
-//	outbound_fail_count  /message requests that gave up after the
-//	                     in-handler redial+retry exhausted itself —
-//	                     these are real data-loss events visible to
-//	                     the caller as HTTP 400.
-//	outbound_retry_count /message requests where the first write
-//	                     errored on a cached conn and the in-handler
-//	                     redial succeeded. Healthy steady state is
-//	                     ~0; non-zero means peers' transports are
-//	                     flapping but we masked it within the request.
-//	sse_drop_count       messages the SSE hub dropped to listeners
-//	                     whose per-client buffer was full at
-//	                     broadcast time. Each drop is a message one
-//	                     listener missed.
-//	last_rx_ts           last successful inbound (RFC3339 / "" if none)
-//	last_send_ts         last successful outbound (RFC3339 / "" if none)
-//	max_file_size_bytes  --max-file-size in bytes (0 = no limit)
-//	max_files_total_bytes --max-files-total in bytes (0 = no limit)
-//	files_total_used_bytes what the downloads dir holds now
+// statusHandler returns runtime health as JSON, with only backward-compatible additions.
+// active_peer_conns and peers count this app's chat conns, not dmsg sessions.
 func statusHandler(w http.ResponseWriter, _ *http.Request) {
 	var connCount int
 	var peers []string
@@ -1881,14 +1535,7 @@ func statusHandler(w http.ResponseWriter, _ *http.Request) {
 	if visorPKErr != "" {
 		status["error"] = visorPKErr
 	}
-	// Always surface a result for the groups[] introspection path
-	// even when it fails. Previously a nil pairRPC or a GroupList RPC
-	// failure was returned as a silent nil and the 'groups' key was
-	// suppressed entirely — making it impossible for an operator to
-	// distinguish "this visor has no groups" from "the introspection
-	// path is broken". Now we always set 'groups' (an array, possibly
-	// empty) AND, on the failure paths, set 'groups_error' with a
-	// short reason string so the failure mode is greppable.
+	// Always set 'groups', and 'groups_error' on failure, so no groups differs from broken.
 	groups, groupsErr := collectGroupHealth()
 	status["groups"] = groups
 	if groupsErr != "" {
@@ -1899,11 +1546,8 @@ func statusHandler(w http.ResponseWriter, _ *http.Request) {
 	_ = json.NewEncoder(w).Encode(status) //nolint:errcheck,gosec
 }
 
-// groupHealth is the per-group health summary surfaced by /status.
-// lag_seconds is a pointer so JSON encoding emits explicit null when
-// the group has never seen a message (last_message_at is the zero
-// time). Operators can then treat "lag_seconds > 600" as a stale-feed
-// alarm without false-positive on brand-new empty groups.
+// groupHealth is a group's /status entry. lag_seconds is null for a group with no messages, so
+// stale-feed alarms skip new groups.
 type groupHealth struct {
 	ID              string    `json:"id"`
 	Name            string    `json:"name"`
@@ -1913,46 +1557,13 @@ type groupHealth struct {
 	LastMessageAt   time.Time `json:"last_message_at,omitempty"`
 	LagSeconds      *int64    `json:"lag_seconds"`
 	SubscriberAlive bool      `json:"subscriber_alive"`
-	// SubDropCount is the inbox→stream fan-out drop tally surfaced
-	// from the visor's group inbox. See visor.GroupInfo.SubDropCount
-	// for the full semantics. Repeated across every group entry in
-	// this list because the underlying counter is inbox-wide, not
-	// per-group — a busy stream that backpressures up to the
-	// channel-full default branch drops messages destined for every
-	// group, but operators looking at one group's /status entry
-	// shouldn't have to know that to find the number.
+	// SubDropCount is the group inbox's fan-out drop count. It is inbox-wide, so every entry
+	// repeats it (see visor.GroupInfo.SubDropCount).
 	SubDropCount uint64 `json:"sub_drop_count"`
 }
 
-// collectGroupHealth queries the visor's GroupList RPC and renders
-// the per-group health entries for /status. Returns nil if the
-// pair-RPC channel isn't wired (grouping then can't be inspected
-// from the chat-app process). Returns an empty slice if the visor
-// has no groups (vs. nil = "unknown / not introspectable") so
-// consumers can distinguish "no groups configured" from "grouping
-// unreachable".
-//
-// Why route through the visor RPC: the chat-app process doesn't own
-// the group.Manager — the visor does. The chat-app already opens a
-// pair-RPC channel (when --pair-enable is set, which is the default
-// for any setup that has grouping enabled at all). This reuses that
-// channel rather than introducing a new IPC dependency.
-// collectGroupHealth returns the per-group health summary for every
-// joined group on this visor, plus a short error-reason string when
-// the introspection path failed. The caller always renders a 'groups'
-// array (possibly empty) so an operator never sees the field silently
-// missing; the 'groups_error' field appears alongside whenever the
-// returned reason is non-empty, making the failure mode visible.
-//
-// Two failure paths surface as distinct reason strings:
-//
-//   - pairRPC == nil  → "pair-rpc-disabled" (operator turned off
-//     pair mode, so the chat-app can't reach the visor for group
-//     introspection; not necessarily a bug).
-//   - GroupList RPC errored → "rpc-error: <truncated err>" (the
-//     visor's group manager rejected or failed the call — usually
-//     means group support is disabled in the visor config, OR the
-//     RPC client has a transient connection issue).
+// collectGroupHealth returns group health over the pair RPC, as the visor owns group.Manager,
+// plus "pair-rpc-disabled" or "rpc-error: ..." on failure.
 func collectGroupHealth() ([]groupHealth, string) {
 	if !pairRPCAlive() {
 		return []groupHealth{}, "pair-rpc-disabled"
@@ -1995,15 +1606,8 @@ func collectGroupHealth() ([]groupHealth, string) {
 	return out, ""
 }
 
-// persistMessage stores a message in the history backend if persistence is
-// enabled. Errors are logged at debug level; ephemeral delivery is never
-// blocked by persistence failure.
-// onChatEvent bridges the shared DM controller's surfaced messages (inbound +
-// the outbound mirror) into the SSE hub. Persistence and counters live in the
-// controller now, so this only fans the event out to /sse and /events. The
-// event id is the message's own envelope id when present (so a reply's
-// reply_to_id resolves to it), else a fresh id; an outbound mirror carries the
-// sender=self, to=peer shape the UI expects.
+// onChatEvent bridges the DM controller's messages to the SSE hub. The event id is the
+// envelope id when present, so reply_to_id resolves to it.
 func onChatEvent(ev dm.Event) {
 	id := ev.ID
 	if id == "" {
@@ -2050,6 +1654,8 @@ func onChatEvent(ev dm.Event) {
 	}
 }
 
+// persistMessage stores a message when history is on. An error is only logged, so it
+// never holds up the delivery.
 func persistMessage(msg history.Message) {
 	if historyStore == nil {
 		return
@@ -2071,10 +1677,7 @@ func persistMessage(msg history.Message) {
 func openHistoryStore() error {
 	dbPath := persistDBPath
 	if dbPath == "" {
-		// An operator-named --persist-db is taken verbatim; the derived
-		// default is named for the identity, like every other state file
-		// (identity.go). In --standalone mode there is no identity and the
-		// shared name stands.
+		// A given --persist-db is used verbatim, and the default is named for the identity.
 		dbPath = identityStatePath(stateDir(), identityScope(), "skychat-history.db")
 	}
 
@@ -2122,15 +1725,10 @@ func loadWhitelist(path string) (map[string]bool, error) {
 	return wl, nil
 }
 
-// ipcStartupDelay is the grace period before the IPC handler starts reading,
-// giving the visor's IPC server time to come up. A package var so tests can
-// drive the handler without waiting it out.
+// ipcStartupDelay gives the visor's IPC server time to start. It is a var for tests.
 var ipcStartupDelay = 5 * time.Second
 
-// ipcConn is the subset of *ipc.Client the signal handler uses. It exists so
-// ipcSignalLoop can be driven from a test: the spin-loop regression the loop
-// guards against is only observable by controlling what Read returns, which a
-// live IPC server can't do on demand.
+// ipcConn is the part of *ipc.Client the signal handler uses, so tests can script Read.
 type ipcConn interface {
 	Read() (*ipc.Message, error)
 	Close()
@@ -2151,13 +1749,8 @@ func ipcSignalLoop(client ipcConn) {
 	for {
 		m, err := client.Read()
 		if err != nil {
-			// A read error is terminal: golang-ipc closes the receive channel
-			// on error, so every subsequent Read returns immediately with the
-			// same error. Without breaking, this loop spins at full tilt (seen
-			// on Windows as hundreds of "received channel has been closed" lines
-			// per millisecond), starving the HTTP server + dmsg on constrained
-			// hosts. Stop the handler instead — the app keeps serving; it just
-			// won't receive a shutdown-via-IPC signal.
+			// A read error is terminal, as golang-ipc closes the channel and the loop would spin. Stop the
+			// handler, and the app keeps serving without shutdown-via-IPC.
 			appLog("%s IPC read error, stopping IPC handler: %v", skyenv.SkychatName, err)
 			break
 		}

@@ -11,15 +11,8 @@ import (
 	"github.com/0magnet/yamux"
 )
 
-// TestServerForwardsTheOriginsCloseAsEOF pins the one signal a client has when
-// a protocol delimits its data by closing: FTP's data connection, an HTTP/1.0
-// response with no length, anything piped through nc.
-//
-// go-socks5 emits that signal by calling CloseWrite on the destination and
-// silently skips it when the method is missing, which a yamux stream's plain
-// Close does not provide. Without prefixConn.CloseWrite the client here reads
-// the body and then blocks until the deadline, because the stream stays open
-// until the client itself closes it — which it is waiting to be told to do.
+// TestServerForwardsTheOriginsCloseAsEOF checks that an origin's close reaches the client
+// as EOF, which needs prefixConn.CloseWrite, or the client blocks to the deadline.
 func TestServerForwardsTheOriginsCloseAsEOF(t *testing.T) {
 	const body = "the origin says this and hangs up"
 

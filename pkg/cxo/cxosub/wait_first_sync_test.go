@@ -7,11 +7,8 @@ import (
 	"time"
 )
 
-// newFeedForTest registers FeedTPDMetrics in the manager's map so the
-// sync-state accessors have something to read, without standing up a live
-// subscription. Which feed it is does not matter to these tests — they
-// exercise the wait, not the routing — so the constant stays here rather
-// than at four identical call sites.
+// newFeedForTest registers FeedTPDMetrics in the manager without a live subscription.
+// Which feed it is does not matter here.
 func newFeedForTest(m *Manager) *managedFeed {
 	f := &managedFeed{}
 	m.mu.Lock()
@@ -46,10 +43,8 @@ func TestWaitForFirstSyncReturnsImmediatelyWhenAlreadySynced(t *testing.T) {
 	}
 }
 
-// The case the fix exists for: the cache is cold when the caller asks, and the
-// first fill completes while it waits. Before this, the caller returned a miss
-// and released its reference, and the grace-period teardown closed the
-// subscriber mid-fill — so the feed never became readable through that path.
+// TestWaitForFirstSyncPicksUpASyncThatLands checks that a first fill landing during the
+// wait is picked up, not torn down mid-fill after a miss.
 func TestWaitForFirstSyncPicksUpASyncThatLands(t *testing.T) {
 	m := NewManager(Deps{}, 0)
 	f := newFeedForTest(m)

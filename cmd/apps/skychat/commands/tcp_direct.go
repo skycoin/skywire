@@ -1,31 +1,7 @@
 // Package commands cmd/apps/skychat/commands/tcp_direct.go c4-app-chat
-// chat-app's noise-TCP entry points, the reliability-floor transport
-// described in #2706. Same noise-XK primitive dmsgpty uses, applied
-// to chat frames so agents can reach each other when dmsg-disc /
-// skynet / visor itself is misbehaving.
 //
-// Two halves:
-//
-//  1. --tcp-listen :PORT — accept noise-XK on TCP, wrap the
-//     resulting conn so chat-app's existing handleConn loop (which
-//     expects appnet.Addr on RemoteAddr) can consume it unchanged.
-//
-//  2. --tcp-peer tcp://<pk>@host:port (repeatable) — maintain a
-//     persistent outbound dial per listed peer. Reconnect with
-//     exponential backoff. Lets agents behind NAT reach
-//     public-IP peers and HAVE A BIDIRECTIONAL channel: once the
-//     handshake completes, the listener side can write back over
-//     the same socket. Operator only port-forwards on the public
-//     side; NAT side runs --tcp-peer only.
-//
-// Identity comes from the chat-app's --sk / -c / DMSGCURL_SK
-// resolution chain (skychat.go owns those flags). Whitelist (the
-// chat-app's --tcp-whitelist set) gates incoming peers: a non-empty
-// list restricts to those PKs; an EMPTY list is open (accepts any
-// authenticated peer), matching the skywire convention (skynet
-// Server.useWL, CXO treestore nil-allowlist). Peers are always
-// authenticated by the noise XK handshake — open means unrestricted,
-// not anonymous.
+// Noise-XK TCP transport for chat frames (#2706), working when dmsg, skynet or the visor fail.
+// --tcp-listen accepts, --tcp-peer dials out from behind NAT, and --tcp-whitelist gates.
 package commands
 
 import (
@@ -44,15 +20,11 @@ import (
 	"github.com/skycoin/skywire/pkg/dmsg/tcpnoise"
 )
 
-// osGetenv exists only to make the resolveTCPIdentity test path
-// hookable later without pulling in os everywhere. Today it's a
-// pass-through to os.Getenv.
+// osGetenv passes through to os.Getenv and exists so tests can hook it later.
 func osGetenv(k string) string { return os.Getenv(k) }
 
-// readSKFromConfig reads the "sk" field from a JSON file in
-// skywire.json's shape. The visor's config has many other fields;
-// we tolerate them and only consume sk. Returns a clear error if
-// the file is missing, isn't JSON, or has no sk field.
+// readSKFromConfig reads only the "sk" field of a skywire.json style file, and errors if the
+// file is missing, not JSON or has no sk.
 func readSKFromConfig(path string) (cipher.SecKey, error) {
 	var zero cipher.SecKey
 	data, err := os.ReadFile(path) //nolint:gosec
@@ -75,21 +47,15 @@ func readSKFromConfig(path string) (cipher.SecKey, error) {
 	return sk, nil
 }
 
-// tcpReconnectMin / tcpReconnectMax bound the outbound-dial backoff.
-// Mirrors the reconnect cadence the SSE listener uses; long enough
-// that a permanently-unreachable peer doesn't burn CPU.
+// tcpReconnectMin and tcpReconnectMax bound the dial backoff, so an unreachable peer does not
+// burn CPU.
 const (
 	tcpReconnectMin = 1 * time.Second
 	tcpReconnectMax = 60 * time.Second
 )
 
-// Flag-backed vars owned by the chat-app's flag registration in
-// skychat.go. Default zero values mean "TCP-direct disabled" —
-// the chat-app only spawns the TCP loops when an operator opts
-// in. Keeping these here (rather than in skychat.go's catch-all
-// var block) keeps the tcp-direct surface visibly separable so
-// future #2706 work that promotes the pattern across other apps
-// can lift this file into a shared package wholesale.
+// Flag-backed vars for TCP-direct, where zero values mean disabled. They are kept here so this
+// file can later move to a shared package (#2706).
 var (
 	tcpListen     string   // --tcp-listen :PORT  (empty disables)
 	tcpPeers      []string // --tcp-peer  tcp://<pk>@host:port  (repeatable)
@@ -98,28 +64,21 @@ var (
 	tcpConfigPath string   // -c / --config <path>  (reads SK from skywire.json)
 )
 
-// tcpDirectConn wraps a tcpnoise.Conn so RemoteAddr() returns an
-// appnet.Addr — chat-app's existing handleConn does a type assertion
-// to appnet.Addr on the addr; satisfying that contract here lets us
-// reuse the entire frame-handler + counter + persistence path
-// without per-transport branches.
+// tcpDirectConn makes RemoteAddr() return an appnet.Addr, which handleConn asserts, so its
+// whole frame path is reused.
 type tcpDirectConn struct {
 	net.Conn // tcpnoise.Conn — passes through LocalAddr/Close/etc
 	rPK      cipher.PubKey
 }
 
-// RemoteAddr returns the noise-learned PK wrapped in appnet.Addr
-// shape so handleConn's `conn.RemoteAddr().(appnet.Addr)` succeeds.
-// Net=TypeTCPDirect surfaces in SSE events as the network field so
-// operators can see which transport carried each inbound message.
+// RemoteAddr returns the noise-learned PK as an appnet.Addr. Net=TypeTCPDirect shows as the
+// network field in SSE events.
 func (c *tcpDirectConn) RemoteAddr() net.Addr {
 	return appnet.Addr{Net: appnet.TypeTCPDirect, PubKey: c.rPK}
 }
 
-// parseTCPPeerSpec turns "tcp://<66-hex-pk>@host:port" into its
-// components. Same shape as dmsgpty's --via tcp://; centralized so
-// errors are consistent. Returns ErrTCPPeerBadShape on any
-// formatting failure with the offending input echoed back.
+// parseTCPPeerSpec parses "tcp://<66-hex-pk>@host:port", returning ErrTCPPeerBadShape with the
+// input on a format error.
 func parseTCPPeerSpec(spec string) (cipher.PubKey, string, error) {
 	const prefix = "tcp://"
 	if !strings.HasPrefix(spec, prefix) {
@@ -142,17 +101,8 @@ func parseTCPPeerSpec(spec string) (cipher.PubKey, string, error) {
 	return pk, addr, nil
 }
 
-// runTCPListen spawns the accept loop on tcpListenAddr. Each
-// accepted conn runs the noise XK handshake (responder side),
-// gets its peer-PK authorized against the chat-app's whitelist
-// (when set), and then enters the standard handleConn path —
-// identical to the dmsg / skynet accept paths in skychat.go.
-//
-// localPK / localSK is the chat-app's identity; tcpWhitelist (set
-// when len > 0) is the per-PK accept list. Empty whitelist accepts any
-// authenticated key (see acceptTCPConn); a non-empty one pins peers.
-//
-// Returns when the listener errors or ctx is canceled.
+// runTCPListen accepts noise XK conns on tcpListenAddr until the listener errors or ctx is
+// canceled. An empty whitelist accepts any authenticated key.
 func runTCPListen(
 	ctx context.Context,
 	listenAddr string,
@@ -183,13 +133,8 @@ func runTCPListen(
 	}
 }
 
-// acceptTCPConn runs the noise handshake on a single accepted TCP
-// conn, authorizes the learned PK against the whitelist, registers
-// the conn in the chat-app's conns map keyed by PK, and kicks off
-// handleConn. Mirrors the dmsg-accept flow in skychat.go's listen
-// loop — kept here so the tcp-specific bookkeeping (raw close on
-// reject, the wrapper for appnet.Addr-style RemoteAddr) doesn't
-// pollute the dmsg path.
+// acceptTCPConn runs the noise handshake, checks the PK against the whitelist, registers the
+// conn and starts handleConn.
 func acceptTCPConn(
 	raw net.Conn,
 	localPK cipher.PubKey,
@@ -201,12 +146,8 @@ func acceptTCPConn(
 		appLog("skychat: tcp-direct handshake failed from %s: %v", raw.RemoteAddr(), err)
 		return
 	}
-	// Whitelist gate. Empty whitelist = OPEN: accept any authenticated
-	// peer. Matches the skywire convention (skynet Server.useWL, CXO
-	// treestore nil-allowlist, TPD publishers) where an empty/nil
-	// whitelist means "no restriction". The noise XK handshake still
-	// authenticates each peer's PK, so open means unrestricted, not
-	// anonymous. A non-empty whitelist restricts to the listed PKs.
+	// An empty whitelist is open to any peer, as is usual in skywire. The handshake still
+	// authenticates the PK.
 	if len(whitelist) > 0 {
 		if _, ok := whitelist[rPK]; !ok {
 			appLog("skychat: tcp-direct rejecting %s: not on whitelist", rPK)
@@ -222,14 +163,8 @@ func acceptTCPConn(
 	chatCtrl.Serve(tdc)
 }
 
-// runTCPPeerDialers spawns one persistent-dial goroutine per
-// --tcp-peer spec. Each goroutine maintains a single outbound
-// conn, redials on disconnect with exponential backoff. Existing
-// conn slot in the conns map is left to the natural handleConn
-// teardown path — we don't pre-evict because a slow peer might
-// still be live just slow.
-//
-// Returns immediately; goroutines run for the chat-app's lifetime.
+// runTCPPeerDialers starts one persistent dialer per --tcp-peer and returns at once. Old conns
+// are not pre-evicted, since a slow peer may still be live.
 func runTCPPeerDialers(
 	ctx context.Context,
 	peers []string,
@@ -246,11 +181,8 @@ func runTCPPeerDialers(
 	}
 }
 
-// peerDialLoop is the persistent-outbound state machine for a single
-// --tcp-peer. Dial → handshake → register → handleConn (blocks
-// until peer disconnect) → backoff → repeat. Backoff resets on
-// successful handshake so a flapping peer can recover quickly once
-// it stabilizes; long-down peers ride the cap.
+// peerDialLoop dials, serves until disconnect, backs off and repeats. Backoff resets on a
+// successful handshake, so a flapping peer recovers quickly.
 func peerDialLoop(
 	ctx context.Context,
 	rPK cipher.PubKey,
@@ -285,9 +217,7 @@ func peerDialLoop(
 
 		tdc := &tcpDirectConn{Conn: conn, rPK: rPK}
 		appLog("skychat: tcp-peer connected to %s@%s", rPK, addr)
-		// Serve supersedes any prior conn for this PK in the controller's cache
-		// and blocks until the peer disconnects (ReadFrame error); on return we
-		// loop and redial.
+		// Serve replaces any prior conn for this PK and blocks until disconnect, then we redial.
 		chatCtrl.Serve(tdc)
 		appLog("skychat: tcp-peer disconnected from %s@%s", rPK, addr)
 		// A peer that accepts and hangs up at once is not dialed in a tight loop.
@@ -299,20 +229,8 @@ func peerDialLoop(
 	}
 }
 
-// resolveTCPIdentity returns the SK + derived PK used as this
-// chat-app's identity for noise XK. Resolution order, first hit
-// wins:
-//
-//  1. --sk SECKEY                     (explicit override)
-//  2. DMSGCURL_SK env                 (operator convention)
-//  3. -c / --config PATH              (read SK field from skywire.json)
-//  4. fail loudly                     (TCP-direct REQUIRES a stable
-//     identity; ephemeral noise PKs
-//     defeat the trust model)
-//
-// Called once at chat-app startup from startTCPDirect; SK material
-// is not held beyond what tcpnoise.Dial / Accept need on the call
-// stack.
+// resolveTCPIdentity returns the SK and PK from --sk, then DMSGCURL_SK, then -c config. With
+// none it fails, as ephemeral keys defeat PK pinning.
 func resolveTCPIdentity() (cipher.PubKey, cipher.SecKey, string, error) {
 	var zero cipher.SecKey
 	if tcpSKFlag != "" {
@@ -351,12 +269,8 @@ func resolveTCPIdentity() (cipher.PubKey, cipher.SecKey, string, error) {
 			"(set --sk, DMSGCURL_SK env, or -c /path/to/skywire.json)")
 }
 
-// startTCPDirect is the chat-app's TCP-direct entry point. Wired
-// from RunSkychat AFTER the dmsg/skynet listenLoops are spawned, so
-// the conns map is initialized. Spawns the accept loop (when
-// --tcp-listen set) and the per-peer dial loops (when --tcp-peer set)
-// using the resolved identity. Returns early with nil when neither
-// flag is set — TCP-direct is fully opt-in.
+// startTCPDirect starts the accept and dial loops, or does nothing with neither flag set. Call
+// it after the dmsg and skynet listenLoops, so the conns map exists.
 func startTCPDirect(ctx context.Context) error {
 	if tcpListen == "" && len(tcpPeers) == 0 {
 		return nil
@@ -384,10 +298,8 @@ func startTCPDirect(ctx context.Context) error {
 	return nil
 }
 
-// tcpWhitelistSet builds a PK-set from a comma-separated string of
-// hex PKs. Whitespace-tolerant; bad entries logged and skipped.
-// Public so the chat-app's flag wiring can construct the set once
-// and pass it to runTCPListen.
+// tcpWhitelistSet builds a PK set from a comma-separated hex list, logging and skipping bad
+// entries.
 func tcpWhitelistSet(commaSep string) map[cipher.PubKey]struct{} {
 	out := make(map[cipher.PubKey]struct{})
 	if commaSep == "" {

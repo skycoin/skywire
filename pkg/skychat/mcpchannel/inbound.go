@@ -22,9 +22,8 @@ const (
 	groupWaitTime = 20 * time.Second
 	// dmWaitTime is one /events?wait= long-poll; skychat caps it at 20 s.
 	dmWaitTime = 20 * time.Second
-	// seenWindow is how far before the newest delivered message a late
-	// arrival is still delivered. A visor restart refills its group inbox
-	// with new arrival times, so arrival alone cannot tell new from old.
+	// seenWindow is how far before the newest delivery a late message is still delivered, since
+	// a visor restart refills the inbox with new arrival times.
 	seenWindow = 10 * time.Minute
 	seenMax    = 4096
 	// sentEchoWindow is how long a posted reply is recognized when the
@@ -626,9 +625,8 @@ func (b messageBody) metaFill(meta map[string]string) {
 	}
 }
 
-// messageBodyParse unwraps the reply, forward and file envelopes skychat
-// carries in a message body (cmd/apps/skychat/commands reply.go, forward.go,
-// group.go). It reports false for a delete tombstone, which is not a message.
+// messageBodyParse unwraps reply, forward and file envelopes in a message body. It returns
+// false for a delete tombstone.
 func messageBodyParse(text string) (messageBody, bool) {
 	t := strings.TrimSpace(text)
 	if len(t) == 0 || t[0] != '{' || !strings.Contains(t, `"skychat_`) {

@@ -1,9 +1,9 @@
 //go:build !js
 
 // Package cxds pkg/cxo/data/cxds/drive.go c2-net-cxo
-// The bbolt-backed on-disk CXDS. Excluded from js/wasm (bbolt uses arch-specific
-// consts + mmap and does not build there); the js build gets stub constructors in
-// drive_js.go and uses NewMemoryCXDS via skyobject's InMemoryDB path instead.
+//
+// The bbolt-backed on-disk CXDS. bbolt does not build on js/wasm, which uses the stubs in
+// drive_js.go and the in-memory CXDS.
 package cxds
 
 import (
@@ -49,31 +49,13 @@ type driveCXDS struct {
 
 // DriveOptions tune the on-disk CXDS. Zero values use safe defaults.
 type DriveOptions struct {
-	// NoSync skips the fdatasync call at the end of each bbolt
-	// transaction commit. Trades durability for an order-of-magnitude
-	// reduction in disk write traffic (relevant for CXDS because
-	// every refcount mutation today triggers a separate fsync — see
-	// Get-with-inc and Set in this file).
-	//
-	// Appropriate when the underlying data is rebuildable on the
-	// next process restart. CXDS is content-addressed: any leaf that
-	// survives the crash is still indexable by its hash; any leaf
-	// lost in a torn write can be re-fetched from peers via the next
-	// CXO subscription cycle. The publisher's in-memory tree
-	// (republished on every BatchWindow tick) authoritatively owns
-	// the value set.
-	//
-	// Leave false (the default) for CXDS instances that must survive
-	// a hard crash with byte-exact contents (e.g. operator-managed
-	// archival CXO stores without peer republish).
+	// NoSync skips fdatasync, trading durability for far fewer writes. Use it only when lost
+	// data can be re-fetched from peers. Leave false for archival stores.
 	NoSync bool
 }
 
-// NewDriveCXDS opens existing CXDS-database
-// or creates new by given file name. Underlying
-// database is boltdb (github.com/boltdb/bolt).
-// E.g. this stores data on disk. Uses safe defaults; for caller-
-// tuned behavior use NewDriveCXDSWithOptions.
+// NewDriveCXDS opens or creates the bbolt CXDS file with safe defaults. For tuning use
+// NewDriveCXDSWithOptions.
 func NewDriveCXDS(fileName string) (ds data.CXDS, err error) {
 	return NewDriveCXDSWithOptions(fileName, DriveOptions{})
 }
@@ -87,16 +69,8 @@ func NewDriveCXDSWithOptions(fileName string, opts DriveOptions) (ds data.CXDS, 
 	_, err = os.Stat(fileName)
 	created = errors.Is(err, fs.ErrNotExist)
 
-	// Probe-and-repair before the real open. RepairIfCorrupt returns
-	// nil when the file is absent, healthy, or successfully renamed
-	// aside as ".corrupt.<unix-ts>" — in the latter case the bolt.Open
-	// below proceeds to create a fresh empty CXDS. This guards against
-	// a commit-time panic later (bbolt's "circular dependency"
-	// assertion fires in an internal batch goroutine and is not
-	// recoverable from caller code). Treating CXDS corruption as
-	// recreate-empty is safe: CXDS is content-addressed and any leaf
-	// lost in a torn write is re-fetched from peers on the next CXO
-	// subscription cycle.
+	// Repair before opening, since bbolt can panic unrecoverably at commit. A corrupt file is
+	// renamed aside and recreated, and peers re-supply the leaves.
 	if rErr := bbolthealth.RepairIfCorrupt(fileName); rErr != nil {
 		return nil, fmt.Errorf("cxds: integrity-check %s: %w", fileName, rErr)
 	}
@@ -106,10 +80,8 @@ func NewDriveCXDSWithOptions(fileName string, opts DriveOptions) (ds data.CXDS, 
 		}
 	}
 
-	// Startup GC + compaction: reclaim accumulated dead (rc==0) volume and shrink
-	// the file when the store has bloated (bbolt never shrinks on delete). Runs
-	// before the main handle opens (it takes the file lock itself). Best-effort:
-	// on a fresh file it is a no-op, and any failure is logged and swallowed.
+	// Compact a bloated store at startup, before the main handle takes the file lock.
+	// Best-effort, and failures are only logged.
 	if !created {
 		maybeStartupGCCompact(fileName)
 	}
@@ -128,9 +100,7 @@ func NewDriveCXDSWithOptions(fileName string, opts DriveOptions) (ds data.CXDS, 
 		return ds, err
 	}
 	if opts.NoSync {
-		// A refcount change goes through Batch, which waits MaxBatchDelay for
-		// company. Without an fsync to share that wait buys nothing, and a
-		// serial run of changes paid it once per object.
+		// Without fsync, waiting MaxBatchDelay buys nothing and slows serial rc changes.
 		b.MaxBatchDelay = 0
 	}
 
@@ -372,10 +342,7 @@ func (d *driveCXDS) incr(
 	return nrc, err
 }
 
-// getInTx is Get's bucket-level work scoped to a caller-provided tx.
-// Returns the value (copy), the (possibly updated) rc, and any error.
-// Used by both the per-op Get (which opens its own tx) and the batch
-// shim (which inherits a parent tx).
+// getInTx is Get within the caller's tx, used by Get and by RunBatch.
 func (d *driveCXDS) getInTx(
 	tx *bolt.Tx,
 	key cipher.SHA256,
@@ -403,20 +370,8 @@ func (d *driveCXDS) getInTx(
 	return val, rc, err
 }
 
-// Get value by key changing or
-// leaving as is references counter.
-//
-// Concurrency / write-batching: when inc != 0 the read-modify-write
-// is routed through bbolt's db.Batch instead of db.Update. Batch
-// coalesces concurrent calls into a single transaction → a single
-// fdatasync (or single page dirty in NoSync mode), instead of one
-// fsync per refcount bump. The semantics for a single call are
-// identical to Update: the function still runs in one atomic tx
-// and the caller blocks until the batch commits.
-//
-// CXO callers (cache.Get-with-inc on cache miss, subscriber pulls,
-// publisher tree-walk holds) frequently fire concurrent refcount
-// bumps during sync cycles; that's where Batch pays for itself.
+// Get returns the value and adjusts its rc. With inc != 0 it uses db.Batch, so
+// concurrent rc bumps share one commit and fsync.
 func (d *driveCXDS) Get(
 	key cipher.SHA256, // :
 	inc int, //           :
@@ -448,10 +403,7 @@ func (d *driveCXDS) addAll(vol int) {
 	d.volumeAll += vol
 }
 
-// setInTx is Set's bucket-level work scoped to a caller-provided tx.
-// The tx must be writable (i.e. opened via db.Update or db.Batch).
-// Callers are responsible for the value-length and inc preconditions
-// — setInTx will panic on inc <= 0 mirroring the exported Set.
+// setInTx is Set within a writable tx. It panics on inc <= 0, like Set.
 func (d *driveCXDS) setInTx(
 	tx *bolt.Tx,
 	key cipher.SHA256,
@@ -483,19 +435,8 @@ func (d *driveCXDS) setInTx(
 	return d.incr(o, key[:], got[4:], getRefsCount(got), inc)
 }
 
-// Set value and its references counter.
-//
-// Two paths: (1) the key is new — bucket has no entry — and the
-// value must be created with rc=1. (2) the key exists — only its
-// refcount is being bumped. Path (2) is the hot one (every
-// publisher tree-walk hold fires it), so it uses db.Batch for
-// concurrent coalescing. Path (1) uses db.Update for normal
-// new-object durability semantics.
-//
-// We don't know which path applies without reading the bucket
-// first, so we do a quick View probe and dispatch. The probe is
-// cheap (no tx commit, no fsync) and the saved write cost when the
-// key exists is large.
+// Set stores a value and its rc. A View probe picks db.Batch for the hot rc-only bump
+// and db.Update for a new value.
 func (d *driveCXDS) Set(
 	key cipher.SHA256,
 	val []byte,
@@ -505,9 +446,7 @@ func (d *driveCXDS) Set(
 	err error,
 ) {
 
-	// Probe whether the key already exists so we can pick Batch
-	// (refcount-only) vs Update (new value) without rolling the
-	// branch decision into a single committed tx.
+	// Probe whether the key exists, to choose Batch or Update.
 	var exists bool
 	if vErr := d.b.View(func(tx *bolt.Tx) error {
 		exists = len(tx.Bucket(objsBucket).Get(key[:])) > 0
@@ -622,10 +561,8 @@ func (d *driveCXDS) Del(
 	err error,
 ) {
 
-	// Batch: cache cleaning sweeps fire many Dels in rapid
-	// succession; coalescing them into one transaction (and one
-	// commit) is appropriate. Visibility semantics are preserved —
-	// Batch blocks the caller until the enclosing tx commits.
+	// Cache cleaning fires many Dels in a row, so Batch coalesces them. It still blocks until
+	// the commit.
 	err = d.b.Batch(func(tx *bolt.Tx) (err error) {
 		return d.delInTx(tx, key)
 	})
@@ -745,34 +682,15 @@ func (d *driveCXDS) Close() (err error) {
 	return d.b.Close() //nolint:errcheck,gosec
 }
 
-// RunBatch opens one writable bbolt tx and exposes a CXDS view scoped
-// to it. Every Set/Get/Inc/Del invoked on the scoped handle runs
-// inside that single tx, so the cost of opening + committing the tx
-// is amortized across the whole batch. Callers must not retain the
-// scoped handle past fn's return — the tx is committed (or rolled
-// back on error) when fn exits.
-//
-// The dominant workload that drives this path is the publisher
-// tree-walk (skyobject.Container.Save via cxds.Set per encoded leaf),
-// where pre-batch each leaf opened its own db.Update. Coalescing N
-// per-leaf transactions into one removes N-1 meta-page writes,
-// freelist re-allocations, and (when NoSync is off) fdatasyncs.
-//
-// Iterate, IterateDel, and Close are deliberately unavailable on the
-// scoped handle — the publisher path doesn't need them and exposing
-// them inside the writer tx risks deadlocking against bbolt's reader
-// semantics. Callers that need a write-then-iterate cycle should
-// commit the batch first.
+// RunBatch runs fn's Set, Get, Inc and Del in one writable tx. Iterate, IterateDel and
+// Close are unavailable on the handle, since they risk deadlocking bbolt.
 func (d *driveCXDS) RunBatch(fn func(scoped data.CXDS) error) (err error) {
 	return d.b.Update(func(tx *bolt.Tx) error {
 		return fn(&txDriveCXDS{parent: d, tx: tx})
 	})
 }
 
-// txDriveCXDS is a CXDS view bound to a single writable bbolt tx.
-// All Set/Get/Inc/Del operations route through the parent driveCXDS's
-// *InTx helpers using the pinned tx, so they share a single commit at
-// the end of the enclosing RunBatch.
+// txDriveCXDS is a CXDS view bound to one writable tx, committed by RunBatch.
 type txDriveCXDS struct {
 	parent *driveCXDS
 	tx     *bolt.Tx

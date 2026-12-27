@@ -39,11 +39,8 @@ func NewConfig() (c Config) {
 	return
 }
 
-// FromFlags parses commandline flags. So, you need to call
-// flag.Parse after this method. There is -log-prefix flag.
-// And also, it provides -debug flag and -debug-pins. If
-// the debug flag set to false, then -debug-pins ignored and
-// the pins set to No.
+// FromFlags registers -log-prefix, -debug and -debug-pins, so call flag.Parse afterwards.
+// Without -debug the pins are No.
 func (c *Config) FromFlags() {
 
 	flag.StringVar(&c.Prefix,
@@ -66,56 +63,8 @@ func (c *Config) FromFlags() {
 	c.Pins = Pin(pins)
 }
 
-// A Logger is similar to log.Logger with Debug methods.
-// The Debug methods uses Pin to show or not to show a message.
-// Provided Pin compared with configured using logical AND.
-// If result is not 0, then message will be printed.
-// Thus you can separate debug messages printing
-// only messages you want. For example:
-//
-//	const (
-//	    LogTransport log.Pin = 1 < iota
-//	    LogMessages
-//	    LogSoemthing
-//	)
-//
-//	c := NewConfig()
-//	c.Prefix = "[node] "
-//	c.Debug  = true       // enable debug messages
-//	c.Pins   = log.All    // show all debug messages
-//
-//	//
-//	// show all debug logs
-//	//
-//
-//	l := NewLogger(c)
-//
-//	l.Debug(LogTransport, "new connection from 127.0.0.1:9090")
-//	l.Debug(LogMessage, "message X received")
-//	l.Debug(LogSomething, "something happens")
-//
-//	// [node] new connection from 127.0.0.1:9090
-//	// [node] message X received
-//	// [node] something happens
-//
-//	//
-//	// show only transport and "something" logs
-//	//
-//
-//	// ...
-//
-//	c.Pins = LogTransport | LogSomething
-//
-//	l := NewLogger(c)
-//
-//	// ...
-//
-//	// [node] new connection from 127.0.0.1:9090
-//	// [node] something happens
-//
-// This way you can provide detailed logs without caring
-// about big output. This feature applies only to debug logs.
-// Set Debug field of the Config to turn all debug logs off
+// Logger is like log.Logger with Debug methods. A debug message prints only if its Pin
+// ANDed with the configured Pins is non-zero, and Config.Debug turns them all off.
 type Logger interface {
 	// Pins of the Logger
 	Pins() Pin

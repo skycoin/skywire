@@ -9,33 +9,8 @@ import (
 	"github.com/skycoin/skycoin/src/cipher/encoder"
 )
 
-// A Splitter used by the node package
-// to fill a Root object uinsg multiply
-// connections. The Splitter provides
-// Get method that lookups DB and if object
-// doesn't exists, then it request the object
-// using connectiosn from free list.
-//
-// The Splitter used to walking, but unlike the
-// Walk the Splitter used to walk using many
-// goroutines (the Walk is single-gourutine)
-//
-// The Get method returns not a real rc from DB.
-// The rc is rc of objects that belongs to full
-// Root objects. Thus, the rc can be used to
-// skip subtrees of the Root tree that
-// guaranteed in DB.
-//
-// The Splitter uses Acquire and Release methods
-// from to limit number of parallel subtrees and
-// wait for goroutines.
-//
-// The Splitter calls Splitter since it splits
-// walking to all possible subtrees (unlike the
-// Walk, that single-gourutine).
-//
-// So, the Splitter is CXO internal and unlikely
-// useful outside
+// Splitter is used by the node package to fill a Root over many connections, walking
+// subtrees in parallel. Its Get rc counts full Roots only, so subtrees can be skipped.
 type Splitter interface {
 	// Registry related to Root of the Splitter
 	Registry() (reg *Registry)
@@ -49,13 +24,10 @@ type Splitter interface {
 	// Fail the splitting
 	Fail(err error)
 
-	//
 	// goroutines limit and waiting
-	//
 
-	// Go performs a task in separate of in the current
-	// goroutine depending on parallelism of the
-	// Splitter
+	// Go runs a task in a separate or the current goroutine, depending on the parallelism of
+	// the Splitter.
 	Go(func())
 }
 

@@ -1,10 +1,7 @@
 // Package treestore pkg/cxo/treestore/path.go c2-net-cxo
 //
-// Paths are slash-separated strings. The empty string addresses the
-// root. Segments must be non-empty and must not contain '/'. We
-// deliberately don't support escaping — at the cost of disallowing
-// slashes in segment names — so the parser stays trivial and
-// path-printing round-trips cleanly.
+// Paths are slash separated and "" is the root. Segments are non-empty and cannot hold "/",
+// with no escaping, which keeps the parser simple.
 package treestore
 
 import (
@@ -17,10 +14,8 @@ import (
 // contains an empty segment (e.g. leading/trailing slash, or "//").
 var ErrInvalidPath = errors.New("treestore: invalid path (empty segment)")
 
-// SplitPath splits a path into its segments. The empty path returns
-// a nil slice. A single trailing slash is tolerated (so prefix-style
-// callers like Walk("tiers/") work as users expect); any other empty
-// segment (leading slash, "//", trailing "//") returns ErrInvalidPath.
+// SplitPath splits a path into segments, nil for "". One trailing slash is allowed, and
+// any other empty segment returns ErrInvalidPath.
 func SplitPath(path string) ([]string, error) {
 	if path == "" {
 		return nil, nil
@@ -48,22 +43,8 @@ func JoinPath(segs ...string) (string, error) {
 	return strings.Join(segs, "/"), nil
 }
 
-// HasPrefix reports whether path is at-or-under the given prefix.
-// Both inputs are validated for empty-segment correctness; an
-// invalid prefix matches nothing. Prefix "" matches any path.
-//
-// "tiers/dmsg" is considered a prefix of "tiers/dmsg/2026-04-27" but
-// NOT of "tiers/dmsg2" — segment-aware prefix, not byte-prefix.
-//
-// A trailing '/' on the prefix is normalized away: HasPrefix
-// behaves identically for "foo/bar" and "foo/bar/". Without this
-// every caller that wrote prefixes as "directories" (with trailing
-// slash) tripped the segment-aware check below — the char after a
-// trailing-slash prefix is a real path segment char, not '/',
-// so the comparison returned false for paths that should clearly
-// match. All five CXO feeds in the visor's CXOSubscriptionManager
-// hit this and the subscriber-side snapshots were empty even when
-// the publisher's Root contained the expected leaves.
+// HasPrefix reports whether path is at or under prefix, matching whole segments. A trailing
+// slash on the prefix is ignored, and an invalid prefix matches nothing.
 func HasPrefix(path, prefix string) bool {
 	if prefix == "" {
 		return true

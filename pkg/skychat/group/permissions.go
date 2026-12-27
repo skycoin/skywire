@@ -1,23 +1,7 @@
 // Package group pkg/skychat/group/permissions.go c3-app-chat
-// what members may post, and slow mode.
 //
-// One admin-signed ModOpPermissions record carries the whole state: a
-// bitmask of member rights and the slow mode interval. It sits at the
-// stable path mod/perm, so republishing overwrites rather than grows the
-// feed, and the newest IssuedAt wins. Admins are exempt from all of it.
-//
-// Enforcement is cooperative, like mute. Every honest reader drops a
-// member leaf that needs a right the group withholds, admins drop it before
-// they mirror it, and the sender's composer refuses it with a reason. Both
-// rules apply only to leaves dated at or after the record, so changing a
-// setting never rewrites history.
-//
-// Slow mode is decided per fixed window. The windows start at the Unix
-// epoch and last one interval, and a member's first message in a window is
-// the one that counts. Every reader sees the same windows and the same
-// signed timestamps, so every reader reaches the same verdict. A reader
-// only counts an earlier leaf that passes the other gates, because an
-// admin that dropped it did not mirror it.
+// Member rights and slow mode, in one admin-signed record at mod/perm. Enforcement is by
+// honest readers and is never retroactive. Slow mode uses fixed windows from the Unix epoch.
 package group
 
 import (
@@ -39,9 +23,7 @@ import (
 // members, one bit per right.
 type MemberPermissions uint32
 
-// The member rights. Media kinds follow what skychat can send. Polls,
-// stickers, reactions and tags have no skychat counterpart. GIFs are
-// images.
+// The member rights. Media kinds follow what skychat can send, and GIFs count as images.
 const (
 	PermSendMessages MemberPermissions = 1 << iota
 	PermSendPhotos
@@ -58,9 +40,8 @@ const (
 	// PermissionsAll is every defined right.
 	PermissionsAll = PermChangeInfo<<1 - 1
 
-	// PermissionsDefault is what a group grants until an admin sets
-	// otherwise: everything members could already do before this record
-	// existed. Adding members, pinning and renaming stay with admins.
+	// PermissionsDefault applies until an admin changes it. Adding members, pinning and renaming
+	// stay with admins.
 	PermissionsDefault = PermSendMessages | PermSendPhotos | PermSendVideos |
 		PermSendVideoMessages | PermSendMusic | PermSendVoiceMessages |
 		PermSendFiles | PermEmbedLinks
@@ -116,9 +97,8 @@ var permissionBlockReasons = map[MemberPermissions]string{
 	PermEmbedLinks:        "members can't send links in this group",
 }
 
-// SlowModeIntervals are the slow mode settings an admin can pick, in
-// seconds. Zero is off. Each divides a day, so a window never straddles
-// the day directories messages are stored under.
+// SlowModeIntervals are the choices in seconds, 0 for off. Each divides a day, so a window
+// never straddles the day directories of stored messages.
 var SlowModeIntervals = []uint32{0, 10, 30, 60, 300, 900, 3600}
 
 // SlowModeValid reports whether sec is one of SlowModeIntervals.
@@ -261,9 +241,8 @@ func (s *Session) permissionsStateLocked() (MemberPermissions, uint32, time.Time
 	return r.Permissions(), r.SlowModeSec, r.PermissionsSince
 }
 
-// leafPostBlock is the reader gate for permissions and slow mode: why a
-// verified leaf from a member may not be shown, or "" when it may. msg may
-// still be sealed, and is opened only when a rule needs its body.
+// leafPostBlock returns why a member's verified leaf may not be shown, or "". msg may still
+// be sealed, and is opened only when a rule needs its body.
 func (s *Session) leafPostBlock(msg Message) string {
 	s.membersMu.RLock()
 	admin := s.cfg.Record.AdministeredBy(msg.SenderPK)
@@ -286,9 +265,8 @@ func (s *Session) leafPostBlock(msg Message) string {
 	return ""
 }
 
-// slowModeEarlierLeaf reports whether any feed this session holds has a
-// message from sender earlier than ts in the same slow mode window, which
-// would itself be shown.
+// slowModeEarlierLeaf reports whether any held feed has an earlier message from sender in
+// ts's slow mode window that would itself be shown.
 func (s *Session) slowModeEarlierLeaf(sender cipher.PubKey, ts time.Time, sec uint32) bool {
 	start := slowModeWindowStart(ts, sec)
 	end := ts.UnixNano()

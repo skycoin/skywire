@@ -12,9 +12,8 @@ import (
 	"time"
 )
 
-// serveDisconnected binds a free loopback addr, runs ServeDisconnected on it with a
-// nil app client (no session, no visor RPC — the minimal-local-base path), and
-// returns the addr plus a stop func the test defers.
+// serveDisconnected runs ServeDisconnected on a free loopback port with a nil app client
+// and returns the addr and a stop func.
 func serveDisconnected(t *testing.T) (addr string, stop func()) {
 	t.Helper()
 	addr = freeAddr(t)
@@ -35,11 +34,8 @@ func serveDisconnected(t *testing.T) (addr string, stop func()) {
 	}
 }
 
-// TestDisconnectedServesStatusSkysocks is the regression test for the remaining
-// gap: with NO session to the exit at all (the client is still connecting / the
-// route group never came up), a CONNECT to status.skysocks — on a NON-80 port —
-// must still return the in-process status page, never connection-refused and never
-// the interstitial.
+// TestDisconnectedServesStatusSkysocks checks that with no exit session, status.skysocks on
+// a non-80 port still returns the status page.
 func TestDisconnectedServesStatusSkysocks(t *testing.T) {
 	addr, stop := serveDisconnected(t)
 	defer stop()
@@ -68,10 +64,8 @@ func TestDisconnectedServesStatusSkysocks(t *testing.T) {
 	}
 }
 
-// TestDisconnectedRealHostGetsInterstitial verifies the flip side: a REAL host in
-// the same sessionless state gets the branded "building a route" interstitial (a
-// plaintext-HTTP target), NOT the status page and NOT a hang. Real traffic is never
-// tunneled while disconnected — there is no exit to tunnel to.
+// TestDisconnectedRealHostGetsInterstitial checks that a real host with no session gets the
+// interstitial, not the status page or a hang.
 func TestDisconnectedRealHostGetsInterstitial(t *testing.T) {
 	addr, stop := serveDisconnected(t)
 	defer stop()
@@ -96,10 +90,8 @@ func TestDisconnectedRealHostGetsInterstitial(t *testing.T) {
 	}
 }
 
-// TestDisconnectedNonHTTPPortDeclined verifies a non-HTTP real target (e.g. a raw
-// TLS 443 CONNECT) is declined rather than served a corrupting HTML body: the
-// interstitial only carries plaintext HTTP. The connection is closed with no bytes
-// beyond the SOCKS reply the caller already consumed.
+// TestDisconnectedNonHTTPPortDeclined checks that a non-HTTP target such as TLS 443 is
+// closed rather than sent an HTML body.
 func TestDisconnectedNonHTTPPortDeclined(t *testing.T) {
 	addr, stop := serveDisconnected(t)
 	defer stop()
@@ -120,9 +112,8 @@ func TestDisconnectedNonHTTPPortDeclined(t *testing.T) {
 	if method[0] != 0x05 || method[1] != 0x00 {
 		t.Fatalf("unexpected method reply %v", method)
 	}
-	// CONNECT example.com:443 — a non-reserved host on a non-HTTP port. ServeSOCKS5
-	// declines it (no CONNECT success reply, no HTML body) rather than corrupting a
-	// raw-TLS stream with an interstitial, and closes the conn.
+	// A non-reserved host on a non-HTTP port is declined, not given HTML that would corrupt the
+	// TLS stream.
 	host := "example.com"
 	req := []byte{0x05, 0x01, 0x00, 0x03, byte(len(host))} //nolint:gosec
 	req = append(req, []byte(host)...)
@@ -138,14 +129,8 @@ func TestDisconnectedNonHTTPPortDeclined(t *testing.T) {
 	}
 }
 
-// TestServeDisconnectedWaitCoversReconnectGap is the regression test for the one
-// proxy state that had NO listener at all: the app's reconnect delay between
-// cycles. ListenAndServe tears :1080 down when every tunnel dies, and the old
-// loop then slept (up to 30 s) before the next cycle bound anything — so a
-// browser hitting that window got connection-refused, including for
-// status.skysocks and including the interstitial's own auto-retry, which is a
-// dead end with no further retry. Serving the delay must answer the reserved
-// host in-process and release the port when the delay is up.
+// TestServeDisconnectedWaitCoversReconnectGap checks that status.skysocks is served during
+// the reconnect delay and the port is freed afterwards.
 func TestServeDisconnectedWaitCoversReconnectGap(t *testing.T) {
 	addr := freeAddr(t)
 	done := make(chan struct{})

@@ -1,8 +1,6 @@
 // Package commands cmd/apps/skychat/commands/presence_test.go c4-app-chat
 //
-// Unit coverage for peer presence: the PK parser, the watch set + snapshot
-// store, the concurrent sweep, and the /presence handler's request shapes. The
-// prober is injected, so none of this needs a visor or a dmsg deployment.
+// Tests for peer presence with an injected prober, needing no visor or dmsg.
 package commands
 
 import (
@@ -156,9 +154,7 @@ func TestPresenceStore_SweepStopsOnCancel(t *testing.T) {
 	}
 }
 
-// A sweep already in flight must not be joined by a second one — an
-// unreachable peer holds its probe for seconds, and the next tick (or a
-// new-contact POST) would otherwise double the dialing.
+// TestPresenceStore_SweepNoOverlap checks that a second sweep does not join one in flight.
 func TestPresenceStore_SweepNoOverlap(t *testing.T) {
 	release := make(chan struct{})
 	var mu sync.Mutex

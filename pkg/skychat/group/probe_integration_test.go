@@ -1,18 +1,7 @@
 // Package group pkg/skychat/group/probe_integration_test.go c3-app-chat
 //
-// The dmsg-backed lane for the describe port: what a short
-// skychat://<pk>/<group-id> address can be turned into, and what it must
-// never be turned into.
-//
-// These need a real transport for the same reason the admission tests do
-// — the asker's identity comes from the authenticated stream, and the
-// ban answer is about that identity — plus one case that exists purely
-// to pin a security property: a real join request arriving on this port
-// must be refused, not honored, or every group would have a second door
-// that skips the proof-of-work and rate gates.
-//
-// Reuses the harness in manager_integration_test.go; skipped under
-// -short like every other dmsg-backed test in this package.
+// dmsg-backed tests of the describe port, including that a real join request sent to it is
+// refused. Skipped under -short.
 package group
 
 import (
@@ -27,17 +16,15 @@ import (
 	"github.com/skycoin/skywire/pkg/skychat/message"
 )
 
-// probeCtxFor is the per-call budget for a describe in tests. Generous
-// relative to probeTimeout so a slow CI box fails on the assertion
-// rather than on the clock.
+// probeCtxFor is the context for one describe, generous so a slow CI box fails on the
+// assertion rather than the clock.
 func probeCtxFor(t *testing.T) (context.Context, context.CancelFunc) {
 	t.Helper()
 	return context.WithTimeout(context.Background(), 30*time.Second)
 }
 
-// The headline case: a group's kind, admission policy and feed port are
-// all learnable from its ID alone. Without this a short address is inert
-// — the port is random per group, so nothing can be dialed from it.
+// TestProbe_DescribesGroupFromIDAlone checks that kind, policy and the random feed port are
+// learnable from the ID, without which a short address is useless.
 func TestProbe_DescribesGroupFromIDAlone(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -133,10 +120,8 @@ func TestProbe_JoinByAddressQueuesOnPrivateGroup(t *testing.T) {
 	require.Equal(t, b.pk, reqs[0].PK)
 }
 
-// Joining a channel by address must produce a record that knows it is a
-// channel. Mode cannot express this — a channel and a public group are
-// both ModePublic — so a member whose Kind degraded would come up with
-// an unlocked composer and publish leaves every other member drops.
+// TestProbe_JoinByAddressKeepsChannelAdminsOnly checks the record knows it is a channel,
+// or the composer would be unlocked and its leaves dropped.
 func TestProbe_JoinByAddressKeepsChannelAdminsOnly(t *testing.T) {
 	a, b := newGroupEnv(t)
 	a.mgr.StartProbeListener()
@@ -162,9 +147,8 @@ func TestProbe_JoinByAddressKeepsChannelAdminsOnly(t *testing.T) {
 	require.True(t, ownerCanPost, "the channel's admin must still be able to post")
 }
 
-// A banned asker gets a description carrying that fact rather than a
-// bare failure, so the UI can name the group and explain instead of
-// offering a join that is certain to be refused.
+// TestProbe_BannedAskerIsToldSo checks that a banned asker gets a description saying so, not
+// a bare failure.
 func TestProbe_BannedAskerIsToldSo(t *testing.T) {
 	a, b := newGroupEnv(t)
 	a.mgr.StartProbeListener()
@@ -186,9 +170,8 @@ func TestProbe_BannedAskerIsToldSo(t *testing.T) {
 	require.ErrorIs(t, err, ErrJoinBanned)
 }
 
-// An ID the host does not hold is a wrong address, not an unreachable
-// one — a caller has to be able to say "no such group" rather than
-// "try again later".
+// TestProbe_UnknownGroupIsNotFound checks that an unheld ID reads as no such group, not as
+// unreachable.
 func TestProbe_UnknownGroupIsNotFound(t *testing.T) {
 	a, b := newGroupEnv(t)
 	a.mgr.StartProbeListener()
@@ -215,10 +198,8 @@ func TestProbe_LeftGroupIsNotFound(t *testing.T) {
 	require.ErrorIs(t, err, ErrProbeNoSuchGroup)
 }
 
-// The security property this port exists under: it describes, and never
-// decides. A genuine join request delivered here must be refused, or the
-// describe port would be a second admission door — one that skips the
-// proof-of-work and rate-limit gates guarding the real one.
+// TestProbe_PortRefusesRealJoinRequests checks that the port never admits, or it would skip
+// the proof-of-work and rate gates.
 func TestProbe_PortRefusesRealJoinRequests(t *testing.T) {
 	a, b := newGroupEnv(t)
 	a.mgr.StartProbeListener()
@@ -285,9 +266,8 @@ func TestProbe_LocalRecordAnswersWithoutHost(t *testing.T) {
 	require.Equal(t, rec.Port, d.Port)
 }
 
-// A host that does not serve the describe port at all — an older build —
-// must surface as retryable-unreachable, which is what tells a UI to
-// suggest an invite link instead of claiming the group does not exist.
+// TestProbe_HostWithoutListenerIsUnreachable checks that an older host reads as retryable
+// unreachable, so a UI suggests an invite link.
 func TestProbe_HostWithoutListenerIsUnreachable(t *testing.T) {
 	a, b := newGroupEnv(t)
 	// Deliberately no StartProbeListener on A.

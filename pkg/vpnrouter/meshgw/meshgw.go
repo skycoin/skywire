@@ -1,31 +1,7 @@
 // Package meshgw pkg/vpnrouter/meshgw/meshgw.go c3-app-vpn
 //
-// meshgw is the vpn-router's "mesh gateway": it lets any LAN device behind the
-// router reach dmsg/skynet services by name — e.g. `curl http://<pk>.dmsg` —
-// with no per-device configuration and no SOCKS proxy.
-//
-// A .dmsg / .skynet name is NOT a normal hostname: it encodes a public key, and
-// the destination is a routing port on that key reachable only over the mesh —
-// there is no IP to route to and often no externally-listening TCP port at all.
-// So the gateway can't just NAT it. Instead it works in two halves:
-//
-//  1. DNS: the router's DNS server (see pkg/vpnrouter) hands `*.dmsg` / `*.skynet`
-//     queries to InstallDNS, which parses the name to a destination PK, leases a
-//     SYNTHETIC IP from a private pool, remembers `synthetic-IP → (scheme, pk)`,
-//     and answers with that IP. The client now has an address it can connect to.
-//
-//  2. Transparent proxy: the router REDIRECTs (iptables) TCP traffic destined for
-//     the synthetic-IP pool to ServeTransparent. For each connection it reads the
-//     ORIGINAL destination via SO_ORIGINAL_DST — the synthetic IP tells it which
-//     PK, and the original destination PORT IS the mesh routing port to dial
-//     (`<pk>:<port>`). It dials that over the mesh (the injected MeshDial) and
-//     splices the two streams.
-//
-// This reuses the same name-parsing as dmsgweb (skynetweb.ParseResolverHost) and
-// leaves the actual mesh dial to the caller (the vpn-router app wires it to its
-// app.Client, which dials over dmsg/skynet). TLS-MITM for HTTPS to .dmsg hosts
-// (à la dmsgweb + skynetca) and alias→PK resolution via service discovery are
-// deliberate follow-ups; this is the plaintext/by-PK foundation.
+// meshgw lets LAN devices reach dmsg and skynet names with no setup, by DNS leasing a
+// synthetic IP and a REDIRECTed transparent proxy dialing the PK and port over the mesh.
 package meshgw
 
 import (
@@ -45,12 +21,8 @@ import (
 	"github.com/skycoin/skywire/pkg/skynetweb"
 )
 
-// MeshDial dials a mesh service and returns a byte stream to splice with the
-// LAN client's TCP connection. scheme is "dmsg" or "skynet"; dest is the target
-// visor; port is the mesh routing port (taken from the client's original
-// destination port). route holds the routing labels left of dest in the name,
-// such as a transport ID, or nothing. The vpn-router app implements this over
-// its app.Client.
+// MeshDial dials a mesh service. scheme is "dmsg" or "skynet", port the client's original
+// destination port and route the labels left of dest, such as a transport ID.
 type MeshDial func(ctx context.Context, scheme string, dest cipher.PubKey, port uint16, route []skynetweb.RouteLabel) (net.Conn, error)
 
 // LocalDial reaches a name this visor serves itself, such as status.skywire,
@@ -79,10 +51,8 @@ type Gateway struct {
 	names   skynetweb.NameLookup     // optional: contact names, asked per lookup
 	log     logging.FieldLogger
 
-	// TLS-MITM (optional): when minter is non-nil, connections whose original
-	// destination port is tlsPort are TLS-terminated here — the gateway presents
-	// a leaf minted for the client's SNI and bridges plaintext to the plain-HTTP
-	// mesh upstream. LAN clients must trust minter's CA. See EnableTLSMITM.
+	// With minter set, connections to tlsPort are TLS-terminated and bridged to plain HTTP.
+	// LAN clients must trust its CA (see EnableTLSMITM).
 	minter  skynetca.LeafMinter
 	tlsPort uint16
 
@@ -96,14 +66,8 @@ type Gateway struct {
 	byKey map[string][4]byte // "<scheme>|<pk>" → synthetic IP (stable reuse)
 }
 
-// EnableTLSMITM turns on TLS termination for connections whose original
-// destination port is tlsPort (default 443 when 0). The gateway answers the
-// client's TLS handshake with a leaf minted by minter for the requested SNI
-// (falling back to `<pk-label>.<scheme>` when no SNI is sent), and splices
-// plaintext to the plain-HTTP mesh upstream — the dmsg/skynet counterpart of
-// dmsgweb's browser MITM. LAN clients must trust minter's CA, whose name
-// constraints must permit `.dmsg`/`.skynet` (skynetca.DefaultPermittedDomains
-// does). Call before ServeTransparent.
+// EnableTLSMITM terminates TLS on tlsPort (0 means 443). minter's CA must permit
+// .dmsg/.skynet and be trusted by clients. Call before ServeTransparent.
 func (g *Gateway) EnableTLSMITM(minter skynetca.LeafMinter, tlsPort uint16) {
 	if tlsPort == 0 {
 		tlsPort = 443
@@ -113,8 +77,7 @@ func (g *Gateway) EnableTLSMITM(minter skynetca.LeafMinter, tlsPort uint16) {
 	g.tlsUpstreamPort = 80
 }
 
-// SetLocal serves the reserved status hosts (status.dmsg, status.skynet,
-// status.skywire, status.skysocks) through local instead of a mesh dial. Call
+// SetLocal serves the reserved status hosts through local instead of a mesh dial. Call
 // before the gateway answers names.
 func (g *Gateway) SetLocal(local LocalDial) { g.local = local }
 
@@ -122,10 +85,8 @@ func (g *Gateway) SetLocal(local LocalDial) { g.local = local }
 // visor's contacts, through names. Call before the gateway answers names.
 func (g *Gateway) SetNames(names skynetweb.NameLookup) { g.names = names }
 
-// New builds a Gateway that leases synthetic IPs from cidr (e.g.
-// "100.64.0.0/16" — a slice of shared/CGNAT space unlikely to collide with the
-// LAN). dial performs the mesh dial; aliases (may be nil) maps friendly names to
-// PKs for names that aren't a raw PK label.
+// New builds a Gateway leasing synthetic IPs from cidr (such as 100.64.0.0/16). aliases
+// (may be nil) maps friendly names to PKs.
 func New(dial MeshDial, cidr string, aliases map[string]cipher.PubKey, log logging.FieldLogger) (*Gateway, error) {
 	if dial == nil {
 		return nil, errors.New("meshgw: nil MeshDial")
@@ -193,9 +154,8 @@ func (g *Gateway) resolve(scheme, name string) (net.IP, error) {
 	return net.IP(ip4[:]).To4(), nil
 }
 
-// parse turns a query name (without trailing dot) into a destination PK and its
-// route labels, reusing dmsgweb's resolver-host grammar (raw hex PK, DNSLabel,
-// or alias, plus optional PK or transport ID labels).
+// parse turns a query name (no trailing dot) into a destination PK and route labels using
+// dmsgweb's resolver-host grammar.
 func (g *Gateway) parse(scheme, name string) (skynetweb.ResolverHost, error) {
 	h, err := skynetweb.ResolverNames{Aliases: g.aliases, Lookup: g.names}.Parse(name, "."+scheme)
 	if err != nil {
@@ -329,9 +289,8 @@ func (g *Gateway) bridge(ctx context.Context, conn net.Conn, origIP net.IP, orig
 	splice(conn, mesh)
 }
 
-// spliceTLS TLS-terminates the LAN client's connection — minting a leaf for the
-// client's SNI (or `<pk-label>.<scheme>` when none is offered) — and splices the
-// decrypted stream to the plain-HTTP mesh upstream.
+// spliceTLS terminates the client's TLS with a leaf for its SNI (or `<pk-label>.<scheme>`)
+// and splices to the plain-HTTP mesh upstream.
 func (g *Gateway) spliceTLS(client, mesh net.Conn, t target) {
 	fallback := t.dest.DNSLabel() + "." + t.scheme
 	if t.host != "" {

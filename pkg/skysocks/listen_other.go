@@ -9,11 +9,8 @@ import (
 	"github.com/0magnet/bottle/vnet"
 )
 
-// ReuseListen falls back to a plain listen on platforms without the SO_REUSEADDR
-// / SO_REUSEPORT socket options wired here (windows, plan9). The
-// reconnect-rebind race the unix build avoids is rare enough there that a
-// plain listen is the safe default. js/wasm has its own variant (listen_js.go)
-// that binds the page's virtual loopback.
+// ReuseListen is a plain listen where the SO_REUSEADDR and SO_REUSEPORT options are not
+// wired (windows, plan9), where the rebind race is rare.
 func ReuseListen(addr string) (net.Listener, error) {
 	// A host: or vnet: address is the OS loopback here. See bottle vnet.
 	addr, _ = vnet.Split(addr)

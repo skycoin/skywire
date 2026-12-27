@@ -57,11 +57,8 @@ func (r *Refs) splitHash(
 	return nil
 }
 
-// Split used by the node package to fill the Dynamic.
-// Unlike the Walk the Split desigend for fresh Refs
-// received by network the the Split never reset the
-// Refs if it loads it and never updates hashes of
-// the Refs if they are not actual
+// Split is used by the node package to fill fresh Refs from the network. Unlike Walk it
+// never resets a Refs it loads and never updates stale hashes.
 func (r *Refs) Split(s Splitter, el Schema) {
 
 	if r.Hash == (cipher.SHA256{}) {

@@ -1,10 +1,7 @@
 // Package chatpage pkg/skychat/chatpage/chatpage.go c4-app-chat
 //
-// Package chatpage serves the skychat web page, the ui2 chat templates in
-// pkg/visor/ui2. The hypervisor serves it as a visor's Chat tab and the
-// skychat app serves it on its own address, with or without a visor, so both
-// show one page. Direct messages go through skychat's HTTP API and rooms,
-// profiles, contacts and calls through the Visor.
+// Package chatpage serves the skychat web page from the pkg/visor/ui2 chat templates, both
+// as the hypervisor's Chat tab and from the skychat app, with or without a visor.
 package chatpage
 
 import (
@@ -333,9 +330,8 @@ func (s *Server) roomNames(api Visor, c ui2.Chat, pks []string) ui2.Chat {
 	return c
 }
 
-// load fills the list with both the direct chats and the rooms, and the
-// open thread. Only the open mode's errors show, so a visor with rooms off
-// still reads its direct chats cleanly.
+// load fills the list with direct chats and rooms, and the open thread. Only the open
+// mode's errors show, so a visor with rooms off still reads direct chats cleanly.
 func (s *Server) load(api Visor, c ui2.Chat, group string) ui2.Chat {
 	c = s.direct(api, c)
 	dmNames, dmErr := c.Names, c.Err
@@ -794,9 +790,8 @@ func (s *Server) notify(visorPK string) *ui2.ChatNotify {
 	return &n
 }
 
-// notifySet turns notifications on or off, or mutes one chat, and answers
-// with the button that changed, or the chat list when the list's row menu
-// asked.
+// notifySet turns notifications on or off or mutes one chat. It answers with the changed
+// button, or the chat list when the list's row menu asked.
 func (s *Server) notifySet(w http.ResponseWriter, r *http.Request, api Visor, c ui2.Chat) {
 	key := r.FormValue("key")
 	body := map[string]any{"key": key, "muted": r.FormValue("muted") == "1"}
@@ -832,9 +827,8 @@ func (s *Server) privacy(visorPK string) *ui2.ChatPrivacy {
 	return &p
 }
 
-// more runs the rest of the actions: delete a message for this visor only,
-// search, message requests and blocking, the profile, adding a contact,
-// deleting a room message for everyone and a room's settings.
+// more runs the other actions, such as local delete, search, blocking, the profile,
+// contacts, delete for everyone and room settings.
 func (s *Server) more(w http.ResponseWriter, r *http.Request, api Visor, c ui2.Chat, op string) {
 	group := r.FormValue("group")
 	reload := func() {
@@ -1115,9 +1109,8 @@ type GroupHistory interface {
 // the inbox, which keeps only what arrived since the visor started.
 const groupHistoryShown = 200
 
-// GroupMsgsWithHistory adds the room's newest stored messages to the inbox
-// ones and orders all of them by the time they were posted. Sorting by
-// arrival put a message backfilled today below newer ones.
+// GroupMsgsWithHistory merges a room's newest stored messages with the inbox ones, ordered
+// by post time, since arrival order puts backfilled messages out of place.
 func GroupMsgsWithHistory(api GroupHistory, group string, inbox []visorapi.GroupMessage) []visorapi.GroupMessage {
 	stored, err := api.GroupHistory(group, groupHistoryShown)
 	if err != nil {

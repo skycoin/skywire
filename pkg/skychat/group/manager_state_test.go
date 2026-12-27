@@ -1,28 +1,7 @@
 // Package group pkg/skychat/group/manager_state_test.go c3-app-chat
 //
-// Unit coverage for the parts of manager.go that do NOT need a dmsg mesh: the
-// session-level reconnect backoff, the warm-up cadence decision, the
-// constructor's validation, and the store-backed accessors.
-//
-// manager.go is the largest untested body in skychat (~1600 lines, almost all
-// at 0%) because most of it — Create/Join/Resume/SendToGroup/AddMember/
-// Promote/Demote and the tryReconnect* family — opens real CXO sessions over
-// dmsg. Those stay on the manual E2E plan, the same convention
-// per_peer_backoff_test.go already follows. What IS reachable is the decision
-// logic those paths consult, and that is what this file pins:
-//
-//   - reconnectShouldAttempt / reconnectRecordFailure — the SESSION-level
-//     backoff schedule. per_peer_backoff_test.go covers the per-peer
-//     counterparts; these are the ones tryReconnect and tryReconnectLegacySub
-//     gate on, and the two schedules must stay independent of each other.
-//   - hasWarmingPeer — decides whether the reconnect loop holds its fast
-//     warmup cadence or eases back to the steady 30s tick. Its documented
-//     guarantee is that ONE DEAD PEER CANNOT KEEP THE LOOP FAST FOREVER, which
-//     is a property no integration test would notice going wrong.
-//
-// Sessions are the in-process fixture from roster_authority_test.go
-// (newRosterSession + SetAllowlist): real peerSubs on an in-memory CXO node,
-// no network.
+// Unit tests for the parts of manager.go that need no dmsg mesh, such as reconnect backoff,
+// warm-up cadence, constructor validation and store-backed accessors.
 package group
 
 import (
@@ -50,9 +29,8 @@ func mustPK(t *testing.T) cipher.PubKey {
 // dials, so it is never dereferenced.
 var dmsgStub = new(dmsg.Client)
 
-// newStateTestManager builds a Manager on a real bbolt store with the
-// reconnect maps initialized. No dmsg client: every path exercised here either
-// stops at the store or reads sessions the test installs directly.
+// newStateTestManager builds a Manager on a real bbolt store with reconnect maps and no dmsg
+// client. Tests install any sessions they need.
 func newStateTestManager(t *testing.T, myPK cipher.PubKey) *Manager {
 	t.Helper()
 	st, err := OpenStore(filepath.Join(t.TempDir(), "groups.db"), testStoreSK())
@@ -155,10 +133,8 @@ func TestReconnectState_IndependentBetweenGroups(t *testing.T) {
 	}
 }
 
-// TestReconnectState_SessionAndPeerSchedulesAreIndependent is the T2b property
-// read from the session side: engaging the session-level backoff must not gate
-// per-peer attempts, and vice versa. They share applyBackoffTransition but must
-// not share state.
+// TestReconnectState_SessionAndPeerSchedulesAreIndependent checks that session backoff and
+// per-peer backoff never gate each other or share state.
 func TestReconnectState_SessionAndPeerSchedulesAreIndependent(t *testing.T) {
 	m := newStateTestManager(t, mustPK(t))
 	const id = "group-1"
@@ -257,9 +233,8 @@ func TestHasWarmingPeer_NoLiveSession(t *testing.T) {
 	}
 }
 
-// TestHasWarmingPeer_UnattachedPeerHoldsFastCadence — a freshly added peer has
-// a zero PeerLastInbound and no failures, so the loop stays fast while it
-// converges.
+// TestHasWarmingPeer_UnattachedPeerHoldsFastCadence checks that a new peer with no inbound
+// and no failures keeps the loop fast while it converges.
 func TestHasWarmingPeer_UnattachedPeerHoldsFastCadence(t *testing.T) {
 	m, _, sess, peer := warmingFixture(t)
 	if !sess.PeerLastInbound(peer).IsZero() {
@@ -288,11 +263,8 @@ func TestHasWarmingPeer_AttachedPeerReleasesFastCadence(t *testing.T) {
 	}
 }
 
-// TestHasWarmingPeer_DeadPeerStopsHoldingFastCadence is the documented
-// guarantee: a peer that never attaches stops qualifying once it burns its
-// fast-retry budget, so one dead peer cannot pin the loop at the fast cadence
-// forever. Without it the reconnect loop would spin fast indefinitely whenever
-// any group has one permanently-offline member.
+// TestHasWarmingPeer_DeadPeerStopsHoldingFastCadence checks that one dead peer cannot keep
+// the reconnect loop fast forever once its fast-retry budget is spent.
 func TestHasWarmingPeer_DeadPeerStopsHoldingFastCadence(t *testing.T) {
 	m, id, _, peer := warmingFixture(t)
 	if !m.hasWarmingPeer() {
@@ -532,9 +504,8 @@ func TestSetMessageHandler_PropagatesToLiveSessions(t *testing.T) {
 	}
 }
 
-// TestWrapHandler_MarksMessageAndCallsThrough — the decorator is what keeps
-// last_message_at fresh for INBOUND traffic; before it, the field only moved on
-// outbound sends and member-side records read "0001-01-01" forever.
+// TestWrapHandler_MarksMessageAndCallsThrough checks that the decorator updates
+// last_message_at for inbound messages.
 func TestWrapHandler_MarksMessageAndCallsThrough(t *testing.T) {
 	me := mustPK(t)
 	m := newStateTestManager(t, me)
@@ -564,9 +535,8 @@ func TestWrapHandler_MarksMessageAndCallsThrough(t *testing.T) {
 
 // --- persistRoster ----------------------------------------------------------
 
-// TestPersistRoster_WritesConvergedRoster covers the #3426 follow-up: the
-// reconciler's converged member+admin set has to reach the store, or group
-// info/list keep showing the pre-convergence roster and it is lost on restart.
+// TestPersistRoster_WritesConvergedRoster checks that the converged members and admins reach
+// the store, or they are lost on restart, see #3426.
 func TestPersistRoster_WritesConvergedRoster(t *testing.T) {
 	founder := mustPK(t)
 	m := newStateTestManager(t, founder)

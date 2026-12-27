@@ -1,8 +1,7 @@
 // Package pairing pkg/skychat/pairing/store_seal_test.go c3-app-chat
 //
-// The at-rest half of forward secrecy: the ratchet secrets a pair now
-// keeps must not be readable out of pairs.db, and must survive a reopen
-// by the same visor.
+// Tests that ratchet secrets cannot be read from pairs.db and survive a reopen by the same
+// visor.
 package pairing
 
 import (
@@ -17,11 +16,8 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 )
 
-// testStoreSK is a FIXED key, not a fresh one per call.
-//
-// Several tests reopen the same pairs.db to assert persistence, and a
-// per-call key would make the reopen fail to unseal — which would look
-// like a persistence bug rather than the test's own doing.
+// testStoreSK returns a fixed key, since tests reopen pairs.db and a fresh key would fail
+// to unseal.
 func testStoreSK() cipher.SecKey {
 	var sk cipher.SecKey
 	for i := range sk {
@@ -30,10 +26,8 @@ func testStoreSK() cipher.SecKey {
 	return sk
 }
 
-// onDiskForm renders a key the way encoding/json writes []byte, so
-// searching the raw file for it is a check that can actually fail.
-// Grepping for the raw bytes would never match and would pass no matter
-// what was written.
+// onDiskForm renders a key as encoding/json writes []byte, so searching the file for it can
+// actually fail.
 func onDiskForm(key []byte) []byte {
 	return []byte(base64.StdEncoding.EncodeToString(key))
 }
@@ -127,9 +121,8 @@ func TestOpenStoreRefusesZeroSecretKey(t *testing.T) {
 		"a store opened with no key would write the ratchet secrets in plaintext")
 }
 
-// A setter that touches one metadata field must not drop the ratchet on
-// the way back to disk — the read-modify-write cycle goes through the
-// sealer for exactly this reason.
+// TestStoreSettersPreserveRatchet checks that setting one metadata field does not drop the
+// ratchet on the way to disk.
 func TestStoreSettersPreserveRatchet(t *testing.T) {
 	s, err := OpenStore(filepath.Join(t.TempDir(), "pairs.db"), testStoreSK())
 	require.NoError(t, err)

@@ -10,9 +10,7 @@ import (
 	"github.com/skycoin/skywire/pkg/proxystatus"
 )
 
-// TestCountingConnMetersBothDirections verifies the countingConn credits reads to
-// its rd counter and writes to its wr counter (used to meter a yamux exit stream:
-// reads = exit→browser/down, writes = browser→exit/up).
+// TestCountingConnMetersBothDirections checks that reads count in rd and writes in wr.
 func TestCountingConnMetersBothDirections(t *testing.T) {
 	a, b := net.Pipe()
 	defer a.Close() //nolint:errcheck

@@ -32,9 +32,7 @@ type encodedRefsNode struct {
 	Elements []cipher.SHA256 // if empty then all elements are nils
 }
 
-//
 // loading
-//
 
 // create leaf by given hash, the name starts with
 // load by analogy of loadBranch
@@ -74,9 +72,8 @@ func (r *Refs) loadLeafs(
 	return //nolint:staticcheck
 }
 
-// laod branch, setting hash and upper fields and loading
-// deeppre if HashTableIndex or (or and) EntireRefs flags
-// set
+// loadBranch loads a branch, setting hash and upper, and loads deeper if HashTableIndex or
+// EntireRefs is set.
 func (r *Refs) loadBranch(
 	pack Pack, //          : pack to get the elemet
 	hash cipher.SHA256, // : hash of the branch
@@ -109,12 +106,8 @@ func (r *Refs) loadBranch(
 	return
 }
 
-// 'hash' and 'upper' fields of the rn are already set;
-// the depth if not 0 (e.g. the elements point to refsNode)
-//
-// the loadBranches doesn't load entire tree if it's not
-// necessary; e.g. it depends on flags HashTableIndex and
-// EntireRefs
+// loadBranches needs rn's hash and upper set, and depth is not 0. It loads the whole tree
+// only if HashTableIndex or EntireRefs requires it.
 func (r *Refs) loadBranches(
 	pack Pack, //                : pack to load
 	rn *refsNode, //             : the node
@@ -139,10 +132,8 @@ func (r *Refs) loadBranches(
 	return
 }
 
-// 'hash' and 'upper' fields of the rn are already set;
-// the loadSubtree doesn't load entire tree if it's not
-// necessary; e.g. the loading depends on falgs
-// HashTableIndex and EntireRefs
+// loadSubtree needs rn's hash and upper set. It loads the whole tree only if
+// HashTableIndex or EntireRefs requires it.
 func (r *Refs) loadSubtree(
 	pack Pack, //                : pack to load
 	rn *refsNode, //             : load subtree of this
@@ -203,9 +194,7 @@ func (r *Refs) loadNodeIfNeed(
 	return r.loadNode(pack, rn, depth)
 }
 
-//
 // encoding
-//
 
 // encode a the refsNode as is
 func (r *refsNode) encode(depth int) []byte {
@@ -233,9 +222,7 @@ func (r *refsNode) encode(depth int) []byte {
 	return encoder.Serialize(ern)
 }
 
-//
 // index of element in Refs
-//
 
 // indexInRefs finds index of the leaf in Refs
 func (r *refsElement) indexInRefs() (i int, err error) {
@@ -264,11 +251,7 @@ func (r *refsElement) indexInUpper() (i int, err error) {
 	return 0, ErrInvalidRefs // can't find element in upper leafs
 }
 
-// indexInRefs returns index of first element of the
-// node in Refs; e.g. a refsNode has not an index, but
-// it contains elements with indicies, and this mehtod
-// returns index of first element; other words the index
-// is shift of the node in the Refs
+// indexInRefs returns the index in the Refs of the first element of the node.
 func (r *refsNode) indexInRefs() (i int, err error) {
 
 Upper:
@@ -291,9 +274,7 @@ Upper:
 	return
 }
 
-//
 // find element by index
-//
 
 // elementByIndex finds *refsElemet by given index;
 func (r *Refs) elementByIndex(
@@ -339,9 +320,7 @@ func (r *Refs) elementByIndex(
 	return nil, ErrInvalidRefs // the length is over what the branches hold
 }
 
-//
 // change hash of refsElement
-//
 
 // updateNodeHash updates hash of the node
 // and clears contentMod flag
@@ -361,9 +340,7 @@ func (r *refsNode) updateHash(
 		return err // the hash is the same
 	}
 
-	// don't save if the node is part of the Refs
-	// it will be saved inside another method
-	// with depth and degree
+	// A node that is part of the Refs is saved by another method, with depth and degree.
 	if r.upper != nil {
 
 		// save the node
@@ -371,9 +348,7 @@ func (r *refsNode) updateHash(
 			return err
 		}
 
-		// ignore the field if the node is
-		// part of the Refs and set it in
-		// other cases
+		// Ignore the field if the node is part of the Refs, otherwise set it.
 
 		r.hash = hash // set the  hash
 
@@ -400,9 +375,7 @@ func (r *refsNode) updateHashIfNeed(
 	return r.updateHash(pack, depth)
 }
 
-// bubbleContentChanges change hashes of
-// all upper nodes if LazyUpdating flag
-// is not set
+// bubbleContentChanges updates the hashes of all upper nodes unless LazyUpdating is set.
 func (r *Refs) bubbleContentChanges(
 	pack Pack, //       : pack to save
 	el *refsElement, // : element to start bubbling
@@ -453,9 +426,7 @@ func (r *Refs) setElementHash(
 	return r.bubbleContentChanges(pack, el)
 }
 
-//
 // delete
-//
 
 func (r *refsNode) deleteElementByIndex(i int) {
 	copy(r.leafs[i:], r.leafs[i+1:])
@@ -570,11 +541,8 @@ func (r *refsNode) elementIndex(el *refsElement) (i int, err error) {
 	return 0, ErrInvalidRefs // invalid state
 }
 
-// deleteElement from the Refs if the Refs is loaded
-// and the element is found by hash-table. More then
-// that, the elements already removed from hash-table
-// index or will be removed later (this method doesn't
-// remove the element from the hash-table)
+// deleteElement deletes an element found by hash table. The caller removes it from the hash
+// table index, before or after this call.
 func (r *Refs) deleteElement(
 	pack Pack, //       : pack to save
 	el *refsElement, // : element to delete
@@ -612,9 +580,7 @@ func (r *Refs) deleteElement(
 	return err
 }
 
-//
 // ascend
-//
 
 // ascendNode depending on depth and i (starting element), check
 // changes after every call of the ascendFunc
@@ -731,9 +697,7 @@ func (r *Refs) ascendNodeBranches(
 	return pass, rewind, err // done
 }
 
-//
 // descend
-//
 
 // descendNode depending on depth and i (starting element), check
 // changes after every call of the descendFunc
@@ -861,13 +825,10 @@ func (r *Refs) descendNodeBranches(
 	return pass, rewind, err // done
 }
 
-//
 // append creating slice
-//
 
-// appendCreatingSliceNodeGoUp goes up and creates
-// lack nodes; see also appendCreatingSliceNode and
-// appendCreatingSliceFunc
+// appendCreatingSliceNodeGoUp goes up and creates the missing nodes. See
+// appendCreatingSliceNode and appendCreatingSliceFunc.
 func (r *Refs) appendCreatingSliceNodeGoUp(
 	rn *refsNode, //       : current node (full)
 	depth int, //          : depth of the current node
@@ -879,17 +840,10 @@ func (r *Refs) appendCreatingSliceNodeGoUp(
 
 	for {
 
-		// the rn is full, since we have to go up;
-		// thus we have to check upper node fullness
-		// and (1) add new branch or go up and repeat
-		// the step (1)
+		// rn is full, so go up, check the upper node is not full, and add a branch or repeat.
 
 		if rn.upper == nil {
-			// since, we have to add a new hash to the slice (to the r),
-			// then the full rn (and the rn is full here) must have
-			// upper node to add another one go or upper; e.g. if
-			// the rn.upper is nil, then this case is invalid and
-			// this case should produce panicing
+			// A full rn must have an upper node to take the new hash, so a nil upper is invalid.
 			panic("invalid case")
 		}
 
@@ -901,9 +855,7 @@ func (r *Refs) appendCreatingSliceNodeGoUp(
 			continue // go up
 		}
 
-		// otherwise we create new branch and use it;
-		// fields hash and length are not set and mods
-		// like contnetMod are not set too
+		// Otherwise create and use a new branch. Its hash, length and mods are not set.
 
 		// e.g. one step down is here
 
@@ -913,11 +865,8 @@ func (r *Refs) appendCreatingSliceNodeGoUp(
 
 }
 
-// appendCreatingSliceNode appends given hash to the Refs
-// that is new slice; the method doesn't set 'length'
-// and 'hash' fields for refsNode(s); the method returns
-// new current node with it depth to make caler able to
-// use them
+// appendCreatingSliceNode appends a hash to a new slice Refs without setting node length or
+// hash, and returns the new current node and its depth.
 func (r *Refs) appendCreatingSliceNode(
 	rn *refsNode, //       : current node
 	depth int, //          : depth of the current node
@@ -952,9 +901,7 @@ func (r *Refs) appendCreatingSliceNode(
 	// if the depth is not 1, then we should to add new branch and use it;
 	// fields length, hash and mods are still empty;
 
-	// one more time, if we are here, then the rn has enouth place to
-	// fit new brnach and the branch should be created and used;
-	// e.g. the step is 'go down', the step is opposite to the 'go up'
+	// rn has room for a new branch, so create it and go down into it.
 
 	var br = &refsNode{
 		upper: rn,
@@ -965,14 +912,10 @@ func (r *Refs) appendCreatingSliceNode(
 	return r.appendCreatingSliceNode(br, depth-1, hash) // go down
 }
 
-//
 // walk updating slice
-//
 
-// walkUpdatingSliceNode walks from given node
-// through subtree setting actual length and hash
-// fields and setting loadedMod flag; the method
-// used after creating new Refs
+// walkUpdatingSliceNode sets actual length, hash and loadedMod through a subtree. Used
+// after creating a new Refs.
 func (r *Refs) walkUpdatingSliceNode(
 	pack Pack, //    : pack to save
 	rn *refsNode, // : the node to walk from
@@ -1008,9 +951,7 @@ func (r *Refs) walkUpdatingSliceNode(
 	return rn.updateHash(pack, depth) // update hash
 }
 
-//
 // free space on tail
-//
 
 // freeSpaceOnTailNode finds free space
 // on tail of the node
@@ -1067,9 +1008,7 @@ func (r *Refs) freeSpaceOnTailNode(
 
 }
 
-//
 // append to non-fresh Refs
-//
 
 // appendNodeGoUp goes up and creates lack
 // nodes; see also appendNode and appendFunc
@@ -1081,21 +1020,13 @@ func (r *Refs) appendNodeGoUp(
 	err error, //          : loading error
 ) {
 
-	// the rn is full, since we have to go up;
-	// thus we have to check upper node fullness
-	// and (1) add new branch or go up and repeat
-	// the step (1)
+	// rn is full, so go up, check the upper node is not full, and add a branch or repeat.
 
-	// note: if we are here, then node below is full and the node
-	// below is last node of the rn.upper.branches, e.g. we
-	// just compare len(rn.branches) with r.degree
+	// The node below is full and is the last branch, so only compare len(rn.branches) with the
+	// degree.
 
 	if ap.rn.upper == nil {
-		// since, we have to add a new hash to the slice (to the r),
-		// then the full rn (and the rn is full here) must have
-		// upper node to add another one go or upper; e.g. if
-		// the rn.upper is nil, then this case is invalid and
-		// this case should produce panicing
+		// A full rn must have an upper node to take the new hash, so a nil upper is invalid.
 		panic("invalid case")
 	}
 
@@ -1132,9 +1063,7 @@ func (r *Refs) appendNodeGoUp(
 
 	ap.increase = 0 // reset
 
-	// the ap.increase has been bubbled up and reset;
-	// here ap.rn doesn't contain all branches; let's
-	// append new one
+	// ap.increase was bubbled up and reset, and ap.rn lacks some branches, so append one.
 
 	// e.g. one step down is here
 
@@ -1241,17 +1170,10 @@ func (r *Refs) appendNode(
 
 }
 
-//
 // walk updating
-//
 
-// walkUpdatingNode walks from given node
-// through subtree setting actual and hash
-// field; the method used after appending
-// to or removing from an existing Refs;
-// the 'existing Refs' means that the Refs
-// is not created using slice related
-// methods
+// walkUpdatingNode sets actual hashes through a subtree after appending to or removing from
+// a Refs that was not created by the slice methods.
 func (r *Refs) walkUpdatingNode(
 	pack Pack, //    : pack to save
 	rn *refsNode, // : the node to walk from

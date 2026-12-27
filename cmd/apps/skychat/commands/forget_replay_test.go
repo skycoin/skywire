@@ -25,10 +25,8 @@ func drain(ch <-chan string) []string {
 	}
 }
 
-// TestForgetAllPurgesTheReplayRing: a forgotten conversation must not come
-// back through /sse. The page re-subscribes on every load and the hub replays
-// its ring to a new subscriber, so a delete that only emptied the store was
-// undone by the ring on the phone's next return to the chat tab.
+// TestForgetAllPurgesTheReplayRing checks that a forgotten conversation does not come back
+// through /sse, whose ring is replayed to every new subscriber.
 func TestForgetAllPurgesTheReplayRing(t *testing.T) {
 	if appLog == nil {
 		appLog = func(string, ...any) {}
@@ -47,12 +45,8 @@ func TestForgetAllPurgesTheReplayRing(t *testing.T) {
 	hub.publishEvent(chatEvent{ID: "other", Channel: channelDM, Dir: "in", From: kept.Hex(), Text: "someone else"})
 	// The same peer's post in a group is not part of the conversation.
 	hub.broadcast(`{"channel":"group","group_id":"g1","sender":"` + gone.Hex() + `","message":"in a group"}`)
-	// A CXO-paired conversation rides channel "pair" — same 1:1 conversation,
-	// other channel. These used to survive the purge (only no-channel DM
-	// entries were scrubbed), so the deleted thread came back with its
-	// messages and its pair badge on the next load. Seeded exactly the way
-	// the pair poller seeds them: a raw legacy envelope, plus a structured
-	// event on the /events ring.
+	// A CXO-paired conversation uses channel "pair" and must be purged too. It is seeded as the
+	// pair poller does, as a legacy envelope plus an /events entry.
 	hub.broadcast(`{"channel":"pair","sender":"` + gone.Hex() + `","peer":"` + gone.Hex() + `","message":"via cxo","id":"p1"}`)
 	hub.broadcast(`{"channel":"pair","sender":"` + kept.Hex() + `","peer":"` + kept.Hex() + `","message":"still paired","id":"p2"}`)
 	hub.recordEvent(chatEvent{ID: "pin", Channel: channelPair, Dir: "in", From: gone.Hex(), Text: "via cxo"})
@@ -111,9 +105,8 @@ func TestForgetAllPurgesTheReplayRing(t *testing.T) {
 	}
 }
 
-// TestForgetOneMessagePurgesItFromTheReplayRing: deleting one message, for me
-// or for everyone, must not have the next page load replay it. The phone
-// reloads the page on every return to the chat tab.
+// TestForgetOneMessagePurgesItFromTheReplayRing checks that a deleted message is not replayed
+// on the next page load.
 func TestForgetOneMessagePurgesItFromTheReplayRing(t *testing.T) {
 	withChatLog(t)
 	restoreHistoryStore(t)

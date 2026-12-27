@@ -7,9 +7,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestDMSGFactoryNoNetwork covers the constructor and the accessor/close paths
-// that do not touch the dmsg client. Listen/Connect/acceptLoop dereference a
-// real *dmsg.Client (live dmsg network) and are not unit-testable as-is.
+// TestDMSGFactoryNoNetwork covers the parts that need no dmsg client. Listen, Connect
+// and acceptLoop need a live network.
 func TestDMSGFactoryNoNetwork(t *testing.T) {
 	f := NewDMSGFactory(nil, DefaultCXOPort)
 	require.NotNil(t, f)

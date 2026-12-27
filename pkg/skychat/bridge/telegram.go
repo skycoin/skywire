@@ -60,9 +60,8 @@ type SkychatGroup interface {
 	// FilePost posts the file at path to the group as an attachment named
 	// name, the way `skywire cli skychat send-file -g` does, and returns its id.
 	FilePost(ctx context.Context, path, name string) (string, error)
-	// FileFetch writes the bytes of an attachment to dst, asking its sender
-	// for them when this visor does not hold them. Past limit bytes it fails
-	// with ErrMediaTooLarge.
+	// FileFetch writes an attachment to dst, asking the sender if this visor lacks it. Past
+	// limit bytes it fails with ErrMediaTooLarge.
 	FileFetch(ctx context.Context, f GroupFile, limit int64, dst io.Writer) error
 }
 
@@ -85,10 +84,8 @@ type TelegramConfig struct {
 	// oldest lines are dropped and logged.
 	QueueLimit int
 
-	// MediaMaxToSkychat and MediaMaxToTelegram cap the attachments relayed
-	// each way, in bytes. A larger one is relayed as a text line. Zero means
-	// TelegramDownloadMax and TelegramUploadMax, and a negative value relays
-	// no attachments that way.
+	// MediaMaxToSkychat and MediaMaxToTelegram cap attachments in bytes, larger ones sent as
+	// text. Zero means TelegramDownloadMax and TelegramUploadMax, negative none.
 	MediaMaxToSkychat  int64
 	MediaMaxToTelegram int64
 	// MediaFetchTimeout bounds the wait for a group attachment this visor
@@ -429,9 +426,8 @@ func (b *Telegram) skychatAccept(m GroupMessage) {
 	wake(b.telegramWake)
 }
 
-// echoLocked reports whether m already came from Telegram: a post the
-// bridge made itself, or any line marked with TelegramPrefix, such as a Telegram
-// bot mirroring its own posts, which the Bot API never shows to this bridge.
+// echoLocked reports whether m came from Telegram, either the bridge's own post or a line
+// with TelegramPrefix, such as a bot mirror the Bot API never shows the bridge.
 func (b *Telegram) echoLocked(m GroupMessage) bool {
 	if strings.HasPrefix(m.Body, TelegramPrefix) {
 		return true
@@ -644,9 +640,8 @@ func telegramMediaKind(m *TelegramMessage) string {
 	return ""
 }
 
-// coalesce joins leading parts with newlines while the result stays within
-// limit runes, and returns how many parts it used. A first part longer
-// than limit is cut.
+// coalesce joins leading parts with newlines within limit runes and returns how many it
+// used. An over long first part is cut.
 func coalesce(parts []string, limit int) (string, int) {
 	text := truncateRunes(parts[0], limit)
 	n := 1
@@ -734,11 +729,8 @@ func telegramReplyQuote(r *TelegramMessage) string {
 	return " (reply to " + name + ": " + truncateRunes(quoted, 40) + ")"
 }
 
-// mediaSettle records how relaying head, the attachment at the front of
-// *queue, went. It returns false when the attempt failed in a way that may
-// pass, and the caller retries after a pause. Otherwise the line is removed
-// when remove is set and the attachment was relayed, or stays queued as a
-// text line, with a note when the attachment was not relayed.
+// mediaSettle records how relaying head went, returning false to retry later. Otherwise it
+// removes the line, or leaves it queued as text with a note if the file was not relayed.
 func (b *Telegram) mediaSettle(queue *[]QueuedLine, head *QueuedMedia, err error, to string, remove bool) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()

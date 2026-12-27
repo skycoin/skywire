@@ -1,14 +1,7 @@
 // Package group pkg/skychat/group/leave_wire.go c3-app-chat
-// telling a group's admins that a member left.
 //
-// Leave used to be local only: the member closed its session and nobody
-// heard, so every admin went on listing it. A member cannot drop itself
-// from the roster, because roster changes are signed by an admin
-// (roster_reconcile.go), so it asks one on the relay listener a join
-// request uses. The asker is the authenticated transport key, so a leave
-// is only ever for the asker. A build that predates the frame drops it
-// (an unknown kind with no sender), which leaves the member listed, as
-// before.
+// Tells a group's admins that a member left, over the relay listener, since only an admin
+// can sign the roster change. The asker is the authenticated transport key.
 package group
 
 import (

@@ -35,9 +35,8 @@ func TestLeastLoaded(t *testing.T) {
 	}
 }
 
-// newTestSession returns a live yamux client session whose peer drains every
-// accepted stream, so Open() completes and NumStreams() reflects opens without
-// wedging. The cleanup tears both sides down.
+// newTestSession returns a live yamux client session whose peer drains every stream, so
+// Open completes and NumStreams counts.
 func newTestSession(t *testing.T) (*yamux.Session, func()) {
 	t.Helper()
 	a, b := net.Pipe()
@@ -62,9 +61,8 @@ func newTestSession(t *testing.T) (*yamux.Session, func()) {
 	}
 }
 
-// pickSession returns the least-loaded LIVE tunnel and skips closed ones. Build a
-// Client with three real sessions of differing open-stream counts and verify the
-// selection, then that closing tunnels re-routes and finally yields nil.
+// TestPickSession_LeastLoadedAndSkipsClosed checks that the least loaded live tunnel is
+// picked, closed ones skipped, and nil when all are closed.
 func TestPickSession_LeastLoadedAndSkipsClosed(t *testing.T) {
 	s0, c0 := newTestSession(t)
 	defer c0()
@@ -96,9 +94,8 @@ func TestPickSession_LeastLoadedAndSkipsClosed(t *testing.T) {
 	require.False(t, c.anySessionLive())
 }
 
-// A multi-session Client stripes accepted conns across its tunnels: repeatedly
-// selecting the least-loaded tunnel and opening a stream on it spreads N opens
-// evenly across N tunnels (the accept loop's per-conn behavior).
+// TestPickSession_StripesEvenlyAcrossTunnels checks that opens spread evenly across
+// tunnels.
 func TestPickSession_StripesEvenlyAcrossTunnels(t *testing.T) {
 	const n = 3
 	sessions := make([]*yamux.Session, n)

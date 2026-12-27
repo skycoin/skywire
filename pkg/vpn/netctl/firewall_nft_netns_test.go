@@ -2,15 +2,8 @@
 
 // Package netctl pkg/vpn/netctl/firewall_nft_netns_test.go c3-app-vpn
 //
-// Real-nftables validation for the Go firewall backend. Run in a throwaway
-// user+net namespace (no root, no host impact):
-//
-//	unshare -rn go test -tags 'nftfw netctlint' -run TestNFTFirewall -v ./pkg/vpn/netctl/
-//
-// The kernel validates every rule's expression bytecode on Flush — so a
-// successful install of each rule already proves the expressions are correct
-// nftables. The OUTPUT REDIRECT is additionally proven end-to-end: a locally
-// originated connection to the synthetic pool must land on the local proxy.
+// Real nftables test of the Go firewall backend, run without root as
+// unshare -rn go test -tags 'nftfw netctlint' -run TestNFTFirewall -v ./pkg/vpn/netctl/
 package netctl
 
 import (

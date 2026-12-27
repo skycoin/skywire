@@ -11,9 +11,8 @@ import (
 	"github.com/skycoin/skywire/pkg/cxo/skyobject/registry"
 )
 
-// fillServing fills r into rc from sc, serving every requested object
-// except the failAt-th one (counting from 1), where the fill is broken as
-// a timed out request breaks it. failAt 0 serves everything.
+// fillServing fills r into rc from sc, breaking the failAt-th request (from 1) as a
+// timeout does. failAt 0 serves everything.
 func fillServing(t *testing.T, sc, rc *Container, r *registry.Root, failAt int) error {
 	t.Helper()
 	rq := make(chan cipher.SHA256, 10)
@@ -43,10 +42,8 @@ func fillServing(t *testing.T, sc, rc *Container, r *registry.Root, failAt int) 
 	return err
 }
 
-// Broken fills leave part of a tree stored. A later fill of a Root with
-// the same tree must fetch everything still missing below those parts,
-// or it counts as full while objects under it are absent. That is how
-// every tpd-metrics subscriber stopped syncing on 2026-10-15.
+// TestFillAfterBrokenFillsFetchesTheRest checks that a fill after broken fills fetches
+// everything still missing below the stored parts.
 func TestFillAfterBrokenFillsFetchesTheRest(t *testing.T) {
 	for _, breaks := range [][]int{{5}, {20}, {60}} {
 		for _, dup := range []bool{false, true} {

@@ -1,9 +1,7 @@
 // Package commands cmd/apps/skychat/commands/fileoffer.go c4-app-chat
 //
-// A file sent to a peer that cannot be reached is offered on its dmsg-async
-// inbox instead. The peer files the offer as a file message without bytes,
-// and its "Re-request file" asks the sender for them by the transfer id, the
-// same request a backfill makes (filebackfill.go).
+// A file for an unreachable peer is offered on its dmsg-async inbox, and the peer later asks
+// for the bytes by transfer id as a backfill does (filebackfill.go).
 package commands
 
 import (

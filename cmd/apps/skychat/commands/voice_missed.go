@@ -1,21 +1,7 @@
 // Package commands cmd/apps/skychat/commands/voice_missed.go c4-app-chat
 //
-// Every call becomes a MESSAGE in the conversation it belongs to, and the
-// Calls tab is those messages read back.
-//
-// A call used to be the one event skychat left no trace of: it rang in the
-// visor, and if the user was not looking at that moment it was gone — nothing
-// in the history, nothing to scroll back to, no way to know someone tried.
-// Recording it as a message is what fixes that, and it costs nothing else:
-// persistence, the SSE feed and the notification path all already work on
-// messages, so a call inherits every one of them with no new plumbing. It is
-// also why the call log needs no store of its own — see callLogHandler.
-//
-// Watching rather than being told, because the visor offers no call events —
-// only "who is ringing" and "who is connected" lists. A call that leaves the
-// ringing list WITHOUT having appeared in the active list was not answered;
-// one that passed through the active list was. Two seconds of resolution is
-// ample for something whose ring lasts thirty.
+// Records every call as a message in its conversation. The visor has no call events, so watch
+// the ringing and active lists, and a call never active was not answered.
 package commands
 
 import (
@@ -32,10 +18,7 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
-// Every call leaves one of these in the conversation. The shared handset
-// prefix is a CONTRACT, not decoration: it is what lets the Calls tab pick
-// call records back out of ordinary message history, so the log survives a
-// restart exactly as well as the messages around it.
+// The handset prefix is a contract, as the Calls tab finds call records in history by it.
 const (
 	callTextPrefix = "\U0001F4DE "
 	callMissed     = "Missed call"
@@ -58,12 +41,8 @@ var voiceMissedCancel context.CancelFunc
 // logged on the transition rather than every two seconds.
 var voiceWatchFailed bool
 
-// outgoingCalls maps a call id placed BY US to its peer.
-//
-// It has to be recorded at dial time because the visor cannot answer it later:
-// VoiceActive returns bare call ids with no peer, and an outgoing call never
-// appears in the ringing list that carries one. Without this, our own calls
-// would be invisible in the log.
+// outgoingCalls maps our call ids to peers. It is recorded at dial time, since VoiceActive
+// returns no peer and our calls never appear in the ringing list.
 var outgoingCalls = struct {
 	sync.Mutex
 	peers map[string]string
@@ -183,9 +162,7 @@ func watchMissedCalls(ctx context.Context) {
 			active = out
 			return e
 		}); err != nil {
-			// Half a picture is worse than none: without the active list every
-			// call that stopped ringing looks missed, including the answered
-			// one currently in progress.
+			// Without the active list, every call that stopped ringing would look missed.
 			continue
 		}
 		// The dialing list is the only place a call we placed shows before it
@@ -325,10 +302,8 @@ func declineBlockedCalls(incoming []string) []string {
 	return kept
 }
 
-// resolveCalls advances the watcher's state by one poll and records every call
-// that ended. The recorder is a parameter so the state machine — the part that
-// decides what each outcome means — can be pinned by a test with no visor,
-// history store or hub.
+// resolveCalls advances the watcher by one poll and records ended calls. record is a parameter
+// so tests need no visor.
 func resolveCalls(
 	seen map[string]*callWatch,
 	incoming, active []string,
@@ -408,11 +383,7 @@ func resolveCalls(
 		case !call.connectedAt.IsZero():
 			record(call.peer, callIncoming, now.Sub(call.connectedAt))
 		default:
-			// Declined and never-picked-up are the same two lists from here:
-			// both are a call that rang and stopped. Telling them apart needs
-			// a decline signal shared by BOTH answer paths (the chat page's
-			// /voice/decline and the phone's visor API), which does not exist
-			// yet — so they read as one thing rather than as a guess.
+			// Declined and unanswered look the same here, as no decline signal covers both answer paths.
 			record(call.peer, callMissed, 0)
 		}
 		if !listed[id] {
@@ -433,9 +404,7 @@ func parseVoiceInvite(line string) (id, peer string, ok bool) {
 	return id, peer, id != "" && peer != ""
 }
 
-// callRecordText renders one record: the outcome, and for a call that actually
-// connected, how long it lasted. A missed call has no duration to show and
-// gets none — "0:00" would read as a call that connected and said nothing.
+// callRecordText renders the outcome, with a duration only for a connected call.
 func callRecordText(outcome string, duration time.Duration) string {
 	if duration < time.Second {
 		return callTextPrefix + outcome
@@ -444,9 +413,8 @@ func callRecordText(outcome string, duration time.Duration) string {
 	return fmt.Sprintf("%s%s%s%d:%02d", callTextPrefix, outcome, callTextSep, total/60, total%60)
 }
 
-// recordCall writes the record into the conversation with peer: stored in
-// history, pushed to every attached UI, and — for the one outcome that is
-// news — announced the way an inbound message is.
+// recordCall stores the record in peer's conversation, pushes it to UIs and announces it if it
+// is news.
 func recordCall(peer, outcome string, duration time.Duration) {
 	id := newEventID()
 	text := callRecordText(outcome, duration)
@@ -474,9 +442,7 @@ func recordCall(peer, outcome string, duration time.Duration) {
 			Request:   request,
 		})
 	}
-	// Only a missed call is worth interrupting for. The other two are records
-	// of something the user was already part of — and a miss the user watched
-	// ring out in the open chat is no interruption either.
+	// Notify only for a missed call, and not if the open chat showed it ring.
 	switch {
 	case outcome != callMissed:
 	case request:

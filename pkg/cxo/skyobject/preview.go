@@ -10,21 +10,14 @@ import (
 
 // pack for feed preview
 
-// A Getter represents interface used
-// to get an object if it doesn't exist
-// in DB. The Getter used by the Preview.
-// The Getter _must_ care about hash-value
-// compliance
+// Getter gets an object that is not in the DB, for Preview. It must make sure the value
+// matches the hash.
 type Getter interface {
 	Get(key cipher.SHA256) (val []byte, err error)
 }
 
-// A Preview implements registry.Pack for
-// feeds preview. The Preview get object
-// of a Root from database if possible,
-// otherwise it request this objects using
-// provided getter. The Preview used by
-// the node package for feeds preview
+// Preview implements registry.Pack to preview feeds in the node package. It reads objects
+// from the DB and requests the missing ones from the Getter.
 type Preview struct {
 	m map[cipher.SHA256][]byte // hash -> value (kept in memory for preview lifetime)
 	g Getter                   // get from remote peer
@@ -48,10 +41,7 @@ func (p *Preview) Get(key cipher.SHA256) (val []byte, err error) {
 		return // alrady received
 	}
 
-	// A local hit is authoritative — return it. Without the err == nil arm this
-	// fell through to the remote getter on SUCCESS as well as on not-found,
-	// discarding the local value and paying a network round-trip for an object
-	// already held. The map check above returns on hit; this now matches it.
+	// A local hit is authoritative, so return it without asking the remote getter.
 	if val, err = p.Pack.Get(key); err == nil {
 		return // local hit
 	} else if err != data.ErrNotFound {
@@ -67,14 +57,8 @@ func (p *Preview) Get(key cipher.SHA256) (val []byte, err error) {
 	return
 }
 
-// Preview creates Preview using given
-// Getter and registry.Root. It returns
-// error if the Preview method can't
-// obtain related Registry using Container
-// or Getter. The Preview method can blocks
-// calling Get from given Getter. The Preview
-// method used by node package for feeds
-// preview
+// Preview creates a Preview from a Getter and a Root, for feed preview in the node package.
+// It can block in the Getter and fails if the Registry cannot be obtained.
 func (c *Container) Preview(
 	r *registry.Root, // : root to preview
 	g Getter, //         : getter to get objects from remote peer

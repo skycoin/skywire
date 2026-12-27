@@ -14,11 +14,8 @@ import (
 	"github.com/skycoin/skywire/pkg/skysocks/skysettings"
 )
 
-// newClosingPeerSession is newTestSession with one difference that matters
-// here: the peer mirrors the client's FIN by closing its own end of the
-// stream, so NumStreams() drops back to 0 when the client closes a stream.
-// yamux keeps a half-closed stream in its map, and the "a swap waits for the
-// streams to drain" rule is judged on exactly that count.
+// newClosingPeerSession is newTestSession whose peer closes its end on FIN, so
+// NumStreams() returns to 0, which the drain rule is judged on.
 func newClosingPeerSession(t *testing.T) *yamux.Session {
 	t.Helper()
 	a, b := net.Pipe()
@@ -47,9 +44,8 @@ func newClosingPeerSession(t *testing.T) *yamux.Session {
 	return csess
 }
 
-// promoterClient builds a Client with one active tunnel at activeRTT and one
-// standby at standbyRTT (windowed MINIMUM ping, the statistic the promoter
-// reads), each with a distinct local port so a switch can be attributed.
+// promoterClient builds a client with one active and one standby tunnel at the given
+// minimum RTTs, each with a distinct local port.
 func promoterClient(t *testing.T, activeRTT, standbyRTT float64) (*Client, *yamux.Session, *yamux.Session, func()) {
 	t.Helper()
 	c := &Client{closeC: make(chan struct{}), streams: map[streamKey]streamMeta{}}
@@ -87,9 +83,7 @@ func backdatePromoteClock(c *Client, d time.Duration) {
 	c.sessionsMu.Unlock()
 }
 
-// The margin: an advantage smaller than tunnelPromoteMargin is noise on a mesh
-// whose route latency moves by more than 25 % inside an hour, and no number of
-// ticks turns it into a swap.
+// An advantage below tunnelPromoteMargin is noise, and no number of ticks makes it a swap.
 func TestPromoter_SmallAdvantageNeverSwaps(t *testing.T) {
 	c, active, standby, cleanup := promoterClient(t, 100, 85) // 1.18x
 	defer cleanup()
@@ -142,9 +136,7 @@ func TestPromoter_LapsedAdvantageResetsTheHold(t *testing.T) {
 	require.True(t, c.Standby(standby))
 }
 
-// The park hold: a tunnel just parked cannot be promoted again inside
-// tunnelParkMinHold, so two tunnels within a whisker of each other cannot
-// trade places every tick.
+// A tunnel just parked cannot be promoted again within tunnelParkMinHold.
 func TestPromoter_ParkHoldKeepsAJustParkedTunnelOut(t *testing.T) {
 	c, active, standby, cleanup := promoterClient(t, 200, 40)
 	defer cleanup()
@@ -177,9 +169,8 @@ func TestPromoter_ParkHoldKeepsAJustParkedTunnelOut(t *testing.T) {
 	require.False(t, c.Standby(active), "past the hold, the better tunnel comes back")
 }
 
-// Idle only: an active tunnel carrying a stream is not a swap candidate at
-// all, so a transfer in flight is never disturbed — the swap waits for the
-// streams to drain.
+// An active tunnel carrying a stream is never swapped, so the swap waits for streams to
+// drain.
 func TestPromoter_NeverSwapsWhileTheActiveTunnelCarriesAStream(t *testing.T) {
 	c, active, standby, cleanup := promoterClient(t, 200, 40)
 	defer cleanup()
@@ -203,10 +194,8 @@ func TestPromoter_NeverSwapsWhileTheActiveTunnelCarriesAStream(t *testing.T) {
 	require.False(t, c.Standby(standby), "with the tunnel idle the swap goes through")
 }
 
-// A standby that has stopped answering is not swapped in voluntarily, however
-// good its last recorded ping: that is the "silently black-holing standby
-// promoted into a transfer" case. (A FAILOVER still takes it — see
-// promoteBestStandby — because then the alternative is no tunnel at all.)
+// A standby that stopped answering is not swapped in voluntarily. A failover still takes
+// it (promoteBestStandby).
 func TestPromoter_StaleStandbyIsNotAVoluntaryCandidate(t *testing.T) {
 	c, _, standby, cleanup := promoterClient(t, 200, 20)
 	defer cleanup()
@@ -254,10 +243,8 @@ func TestPromoter_SwapReportsAParkAndAPromote(t *testing.T) {
 	require.Equal(t, TunnelRoleActive, got[1].role)
 }
 
-// The audition: while everything is idle, a standby whose capacity was never
-// measured is offered the next SIBLING chunk stream — the only way a tunnel
-// carrying nothing can ever get a capacity number (#4965), and it costs no
-// extra bytes.
+// While all is idle, an unmeasured standby is offered the next sibling chunk stream, its
+// only way to get a capacity (#4965).
 func TestPromoter_AuditionOffersASiblingChunkStreamToAnUnprovenStandby(t *testing.T) {
 	c, active, standby, cleanup := promoterClient(t, 100, 95) // inside the margin: a plausible candidate, not a swap
 	defer cleanup()
@@ -270,12 +257,8 @@ func TestPromoter_AuditionOffersASiblingChunkStreamToAnUnprovenStandby(t *testin
 	require.True(t, c.Standby(standby), "an audition is a measurement, not a promotion")
 }
 
-// The audition must never take the ENTRY stream. It is the stream a browser
-// connection is answered on, and for a splittable GET it is also chunk0 — the
-// 2 MiB probe whose body is copied to the browser ahead of every other chunk —
-// so a cold standby under it holds up the whole download. Measured on the rig
-// 2026-09-16 (bench/2026-09-16/03ece1e95-smoke, mux-tunnels-2 rows 10 and 13):
-// 5.1 and 5.3 MB/s against 8.3-8.4 for the rows either side of them.
+// The audition must never take the entry stream, which carries chunk0 for a split GET, or
+// a cold standby holds up the whole download.
 func TestPromoter_AuditionNeverTakesTheEntryStream(t *testing.T) {
 	c, active, standby, cleanup := promoterClient(t, 100, 95)
 	defer cleanup()
@@ -317,9 +300,7 @@ func TestPromoter_NoAuditionIsOfferedWhileAnythingIsBusy(t *testing.T) {
 	require.True(t, c.Standby(standby))
 }
 
-// A standby whose GOODPUT is measured needs no audition: the audition exists
-// to produce that number, and re-running it inside tunnel.goodput_fresh would
-// spend a chunk stream re-learning what is already known.
+// A standby with goodput measured within tunnel.goodput_fresh needs no audition.
 func TestPromoter_NoAuditionForAProvenStandby(t *testing.T) {
 	c, _, standby, cleanup := promoterClient(t, 100, 95)
 	defer cleanup()
@@ -344,15 +325,8 @@ func TestPromoter_NoPoolIsANoOp(t *testing.T) {
 	require.Empty(t, c.auditionsArmed())
 }
 
-// The failover is answered by the FIRST tick that can see the session closed,
-// and the promoter never gets to deliberate ahead of it.
-//
-// Measured on the rig 2026-09-17: the same first-hop cut was answered in 1.2 s
-// in one run and in 13 s in the next, because only the liveness ticker (15 s)
-// retired a self-closed session while the 5 s ticks merely observed it. Here
-// the promoter tick IS the first tick, and the standby is active before it
-// decides anything: the promote reason must be the failover's, never the
-// promoter's.
+// The first tick that sees a session closed fails over, and the standby is active before
+// the promoter decides anything, with the failover's reason.
 func TestPromoter_ATickThatSeesTheCloseRetiresBeforeItDecides(t *testing.T) {
 	// The standby is WORSE than the active tunnel, so the promoter would never
 	// choose it — only the failover can explain it carrying streams.
@@ -404,9 +378,8 @@ func TestSweepClosedTunnels_RetiresEachTunnelOnce(t *testing.T) {
 	require.False(t, c.Standby(standby))
 }
 
-// The window, not the latest sample, is the statistic. A tunnel whose ping
-// spikes under its own load keeps the small samples that prove what the path
-// really costs — the escape that ended the leg-level park/promote every 30 s.
+// The windowed minimum is the statistic, so a ping spike under load does not hide what the
+// path really costs.
 func TestTunnelRTTWindow_MinimumSurvivesASpike(t *testing.T) {
 	now := time.Now()
 	var w tunnelRTTWindow
@@ -426,11 +399,8 @@ func TestTunnelRTTWindow_MinimumSurvivesASpike(t *testing.T) {
 	require.EqualValues(t, 400, w.minMs(later))
 }
 
-// A standby that is still carrying the stream of its own audition is BUSY, and
-// the offer must not re-arm under it. armAudition used to scan only the active
-// set for streams, and tunnelAuditionEvery is 60 s while a 50 MB upload on a
-// bad leg runs for minutes — so on the rig 2026-09-17 (fe53f42dc) the same
-// unproven standby was offered, and took, a second consecutive upload.
+// A standby still carrying its audition stream is busy, so the offer must not re-arm under
+// it.
 func TestPromoter_NoAuditionWhileTheAuditionedStandbyIsStillBusy(t *testing.T) {
 	c, active, standby, cleanup := promoterClient(t, 100, 95)
 	defer cleanup()
@@ -479,11 +449,8 @@ func moveBytes(c *Client, s *yamux.Session, n uint64) {
 	m.rx.Add(n)
 }
 
-// THE DEFECT, as a test. On the rig 2026-09-18 the promoter parked the tunnel
-// that was carrying the object because a standby pinged 2.92x better (132 ms
-// against 384 ms). RTT is a property of the path's length and says nothing
-// about its width: here the near standby has been measured at a third of the
-// far active tunnel's throughput, and no number of ticks may swap it in.
+// A near standby with a better RTT but a third of the active tunnel's throughput must
+// never be swapped in.
 func TestPromoter_RTTBetterButSlowerStandbyIsNotPromoted(t *testing.T) {
 	c, active, standby, cleanup := promoterClient(t, 384, 132) // 2.91x on RTT
 	defer cleanup()
@@ -498,9 +465,7 @@ func TestPromoter_RTTBetterButSlowerStandbyIsNotPromoted(t *testing.T) {
 	require.False(t, c.Standby(active))
 }
 
-// ...and the same pair the other way round: when the standby has actually been
-// measured delivering more, the swap is exactly what should happen — after the
-// hold, like every other swap.
+// A standby measured delivering more is swapped in after the hold, like any other swap.
 func TestPromoter_GoodputBetterStandbyIsPromotedAfterTheHold(t *testing.T) {
 	c, active, standby, cleanup := promoterClient(t, 40, 384) // RTT says KEEP the active one
 	defer cleanup()
@@ -533,10 +498,8 @@ func TestPromoter_GoodputInsideTheMarginNeverSwaps(t *testing.T) {
 	require.False(t, c.Standby(active))
 }
 
-// The mid-transfer guard, which is the case yamux stream counts miss. A
-// striped upload opens and closes a stream per chunk, so between two chunks
-// the tunnel carrying the whole object reads as idle — and a promoter tick
-// landing in that gap used to park it. Bytes on the wire have no such gap.
+// A striped upload has gaps between chunk streams, so bytes on the wire, not stream
+// counts, must block the swap.
 func TestPromoter_NoSwapWhileBytesAreMovingOnTheActiveTunnel(t *testing.T) {
 	c, active, standby, cleanup := promoterClient(t, 200, 40)
 	defer cleanup()
@@ -563,9 +526,7 @@ func TestPromoter_NoSwapWhileBytesAreMovingOnTheActiveTunnel(t *testing.T) {
 	require.False(t, c.Standby(standby), "between transfers the swap is free, and it happens")
 }
 
-// Outstanding chunk or upload work is mid-transfer too, even before its first
-// byte: a chunk that has been handed to a tunnel and is waiting on the first
-// round trip moves nothing yet, and parking under it is the same defect.
+// Outstanding chunk or upload work counts as mid-transfer even before its first byte.
 func TestPromoter_NoSwapWhileTheActiveTunnelHoldsOutstandingWork(t *testing.T) {
 	c, active, standby, cleanup := promoterClient(t, 200, 40)
 	defer cleanup()
@@ -688,9 +649,8 @@ func TestChooseSwap(t *testing.T) {
 	})
 }
 
-// Two tunnels within a whisker of each other must not trade places for ever.
-// The margin, the hold and the park hold are three separate reasons they
-// cannot, and this drives all three over many ticks.
+// Near-equal tunnels must not trade places forever. Margin, hold and park hold are driven
+// over many ticks.
 func TestPromoter_MeasuredTunnelsDoNotPingPong(t *testing.T) {
 	c, active, standby, cleanup := promoterClient(t, 100, 100)
 	defer cleanup()
@@ -716,9 +676,8 @@ func TestPromoter_MeasuredTunnelsDoNotPingPong(t *testing.T) {
 	require.True(t, c.Standby(standby))
 	require.Zero(t, swaps, "inside the margin nothing moves at all")
 
-	// Now make it clearly better, and reverse the numbers the moment it wins.
-	// One swap follows and the park hold refuses the trade back, so the pair
-	// settles instead of oscillating however many ticks it is given.
+	// Make it clearly better, then reverse on winning. One swap follows and the park hold
+	// refuses the trade back.
 	setGoodput(c, standby, 9<<20)
 	for range 40 {
 		tick()
@@ -732,10 +691,8 @@ func TestPromoter_MeasuredTunnelsDoNotPingPong(t *testing.T) {
 
 // --- the parallel audition ---------------------------------------------------
 
-// auditionClient builds a Client with one active tunnel and n unproven
-// standbys, each with a distinct RTT and a distinct last-measured time so the
-// audition order is decidable. measuredAgo[i] is how long ago standby i's
-// goodput last moved; a zero duration means it never has.
+// auditionClient builds one active tunnel and n unproven standbys with distinct RTTs and
+// measured ages. A zero measuredAgo means never measured.
 func auditionClient(t *testing.T, rtts []float64, measuredAgo []time.Duration) (*Client, []*yamux.Session) {
 	t.Helper()
 	c := &Client{closeC: make(chan struct{}), streams: map[streamKey]streamMeta{}}
@@ -771,11 +728,8 @@ func auditionClient(t *testing.T, rtts []float64, measuredAgo []time.Duration) (
 	return c, out
 }
 
-// tunnel.audition_parallel offers may stand at once. One at a time measured a
-// pool at one tunnel per tunnel.audition_every (60 s), so a pool of eight
-// needed eight minutes of unbroken idleness — longer than the gap between two
-// transfers ever is, which is how the spread policy kept finding unmeasured
-// routes to promote.
+// Up to tunnel.audition_parallel offers stand at once, since one at a time measures a pool
+// too slowly to keep up.
 func TestPromoter_AuditionsUpToTheParallelBound(t *testing.T) {
 	t.Cleanup(func() { skysettings.Reset() })
 	c, standbys := auditionClient(t,
@@ -807,15 +761,8 @@ func TestPromoter_AuditionsUpToTheParallelBound(t *testing.T) {
 // so a pool rotates rather than re-auditioning whatever pings best.
 func TestPromoter_AuditionsTheOldestMeasuredStandbysFirst(t *testing.T) {
 	t.Cleanup(func() { skysettings.Reset() })
-	// The never-measured tunnel pings WORST, so an RTT-ordered pick would put
-	// it last of the four; the two measured recently ping best.
-	//
-	// Every measured age is past the goodput freshness window, so all four are
-	// unproven and only the ordering decides. The ages used to be 1 and 2
-	// minutes against a 2-minute window: "recent" was then proven outright, and
-	// "older" sat exactly on the boundary — stale only by the nanoseconds
-	// between this fixture and maybePromote. Windows' coarse clock made those
-	// nanoseconds zero, "older" counted as proven, and two were armed, not three.
+	// The never-measured tunnel pings worst, so RTT order would fail. All ages are past the
+	// freshness window, since a boundary age fails on Windows' coarse clock.
 	fresh := setTunnelGoodputFresh()
 	c, sb := auditionClient(t,
 		[]float64{99, 40, 45, 90},

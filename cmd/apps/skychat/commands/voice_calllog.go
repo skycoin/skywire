@@ -1,13 +1,7 @@
 // Package commands cmd/apps/skychat/commands/voice_calllog.go c4-app-chat
 //
-// GET /calls — the call log behind the UI's Calls tab.
-//
-// There is no call-log store. Every call is already written into its
-// conversation as a message (voice_missed.go), so the log is those messages
-// filtered back out by their handset prefix — which means it persists, prunes,
-// and survives a restart exactly like the rest of the history, with no second
-// schema to keep in step. The cost is one scan of the recent window per open
-// of the tab, which is a bounded read of a local bolt bucket.
+// GET /calls for the Calls tab. There is no call-log store, only the call messages in history,
+// filtered by their handset prefix.
 package commands
 
 import (

@@ -1,18 +1,7 @@
 // Package treestore pkg/cxo/treestore/allowlist.go c2-net-cxo
-// access control for Publisher.
 //
-// A publisher with an empty allowlist accepts subscribe requests from
-// any peer (the historical default). A populated allowlist gates the
-// CXO node's OnSubscribeRemote callback so only listed PKs may
-// subscribe. The check is intentionally conservative: rejection
-// returns a generic error so a probing peer can't distinguish "feed
-// not found" from "you are not on the allowlist."
-//
-// The state lives in *allowState so that NewWithDMSG can wire the
-// CXO node's OnSubscribeRemote hook BEFORE the node is constructed
-// (the hook is read from cfg by node.NewNode), then hand the same
-// pointer to the resulting Publisher so SetAllowlist updates the live
-// state the hook is consulting.
+// Access control for Publisher. An empty allowlist accepts any peer, and rejection is
+// generic. allowState is built before the node so the hook and SetAllowlist share it.
 package treestore
 
 import (
@@ -32,15 +21,12 @@ import (
 // remembers, so a flood of probing peers can't grow the map unbounded.
 const maxDeniedTracked = 32
 
-// errSubscribeRejected is the generic error returned by the
-// OnSubscribeRemote hook when an allowlist denies a peer. The text
-// is intentionally non-specific: a probing peer can't distinguish
-// "feed not found" from "you are not on the allowlist."
+// errSubscribeRejected is deliberately vague, so a probing peer cannot tell "feed not
+// found" from "not on the allowlist".
 var errSubscribeRejected = errors.New("subscribe rejected")
 
-// subscribeHook returns an OnSubscribeRemoteFunc bound to the given
-// allowState. Used by NewWithDMSG to wire the CXO node's hook before
-// the node is constructed.
+// subscribeHook returns an OnSubscribeRemoteFunc bound to allow. NewWithDMSG wires it
+// before the node is constructed.
 func subscribeHook(allow *allowState) func(*node.Conn, skycipher.PubKey) error {
 	return func(c *node.Conn, _ skycipher.PubKey) error {
 		pk := subscriberKey(c)
@@ -61,21 +47,16 @@ func subscriberKey(c *node.Conn) cipher.PubKey {
 	return cipher.PubKey(c.PeerID())
 }
 
-// DeniedSub records a would-be subscriber the allowlist has turned away:
-// its PK, how many times, and when last. Exposed via Publisher.Denied so
-// `skywire cli visor state` can show WHY a consuming service (e.g. TPD)
-// isn't filling — a denied PK that differs from the one the operator
-// expected to allow is the tell (e.g. a service dialing in under a
-// different CXO node key than its configured service PK).
+// DeniedSub is a subscriber the allowlist turned away, shown by `skywire cli visor state`
+// to explain why a consumer is not filling, such as a different CXO node key.
 type DeniedSub struct {
 	PK        cipher.PubKey
 	Count     int
 	LastNanos int64
 }
 
-// allowState is the shared, mutex-protected allowlist. nil-membership
-// (set == false) means the gate is disabled and every subscribe is
-// permitted. Non-nil membership means only listed PKs are allowed.
+// allowState is the shared, mutex protected allowlist. With set false every subscribe is
+// allowed, otherwise only listed PKs.
 type allowState struct {
 	mu      sync.RWMutex
 	set     bool
@@ -89,10 +70,8 @@ func newAllowState(initial []cipher.PubKey) *allowState {
 	return a
 }
 
-// recordDenied notes that pk was turned away. Cheap and best-effort:
-// bumps an existing entry, or adds a new one unless the map is already at
-// maxDeniedTracked distinct PKs (then the denial is counted only if pk is
-// already tracked). Used purely for the `visor state` diagnostic surface.
+// recordDenied counts a refused pk for the `visor state` diagnostics. New PKs are dropped
+// once maxDeniedTracked distinct ones are tracked.
 func (a *allowState) recordDenied(pk cipher.PubKey) {
 	now := time.Now().UnixNano()
 	a.mu.Lock()
@@ -128,10 +107,8 @@ func (a *allowState) deniedList() []DeniedSub {
 	return out
 }
 
-// replace atomically swaps the allowlist. Passing nil disables the
-// gate (open to all). Passing an empty non-nil slice enables the gate
-// with zero allowed PKs (closed to all) — useful for staging a feed
-// before authorizing any subscribers.
+// replace swaps the allowlist atomically. nil opens it to all, and an empty non-nil slice
+// closes it to all.
 func (a *allowState) replace(pks []cipher.PubKey) {
 	a.mu.Lock()
 	defer a.mu.Unlock()

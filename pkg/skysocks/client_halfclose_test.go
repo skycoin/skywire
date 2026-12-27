@@ -10,19 +10,8 @@ import (
 	"github.com/skycoin/skywire/pkg/skysocks/skysettings"
 )
 
-// TestSpliceSurvivesTheClientsHalfClose pins the reply against a client that
-// has finished sending.
-//
-// splicePrefixed used to tear down BOTH directions as soon as the first copy
-// returned, so a client that shut down its write side killed the stream
-// carrying its own reply: an empty body and no error, which is data loss
-// wearing the shape of success. Measured through a live exit, an HTTP GET
-// followed by a half close returned 0 bytes where the same request without one
-// returned 29359.
-//
-// The exit here answers only after reading the request to EOF, which is what
-// makes the test deterministic: the truncation cannot be masked by a reply
-// that happened to arrive before the teardown.
+// TestSpliceSurvivesTheClientsHalfClose checks that a client closing its write side still
+// gets the reply. The exit answers only after EOF, for determinism.
 func TestSpliceSurvivesTheClientsHalfClose(t *testing.T) {
 	body := bytes.Repeat([]byte("the reply the client is still waiting for. "), 400)
 
@@ -75,9 +64,8 @@ func TestSpliceSurvivesTheClientsHalfClose(t *testing.T) {
 	<-replied
 }
 
-// spliceNoFIN runs splicePrefixed against an exit that answers the request in
-// pieces, gap apart, and then never closes — every exit before #5123 on origin
-// EOF. finish ends the client's side once the request is out.
+// spliceNoFIN runs splicePrefixed against an exit that replies in pieces, gap apart, and
+// never closes. finish ends the client's side.
 func spliceNoFIN(t *testing.T, pieces int, gap time.Duration, finish func(net.Conn)) (got []byte, spliceDone <-chan struct{}) {
 	t.Helper()
 	t.Cleanup(func() { skysettings.Reset() })
@@ -113,9 +101,8 @@ func spliceNoFIN(t *testing.T, pieces int, gap time.Duration, finish func(net.Co
 	return got, done
 }
 
-// After a half close, a reply still trickling in (gaps under the idle
-// deadline) arrives whole, and an exit that then never FINs no longer holds
-// the splice: it ends one idle deadline after the last byte.
+// TestSpliceIdleDeadlineAfterHalfCloseWithoutFIN checks that a trickling reply arrives
+// whole and the splice ends one idle deadline after the last byte.
 func TestSpliceIdleDeadlineAfterHalfCloseWithoutFIN(t *testing.T) {
 	got, done := spliceNoFIN(t, 5, 150*time.Millisecond, func(c net.Conn) {
 		if err := c.(*net.TCPConn).CloseWrite(); err != nil {

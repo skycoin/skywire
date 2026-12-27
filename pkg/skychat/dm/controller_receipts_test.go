@@ -1,10 +1,7 @@
 // Package dm pkg/skychat/dm/controller_receipts_test.go c3-app-chat — the delivery-status half of the
-// controller: chat-ack / chat-read receipts reported to the app (OnReceipt),
-// and the non-blocking RequestAck send that backs a UI's "sent → received →
-// read" ticks, including its stale-conn recovery.
 //
-// These behaviors used to live in the native app (handleConn + dropStaleConn)
-// and moved here with the DM core; their coverage moved with them.
+// Tests for chat-ack and chat-read receipts (OnReceipt) and for the non-blocking
+// RequestAck send, including its stale-conn recovery.
 package dm
 
 import (
@@ -19,9 +16,8 @@ import (
 
 type receipt struct{ peer, id, kind string }
 
-// A chat-read frame is consumed like an ack — reported to the app, never
-// surfaced as a chat line. Without the explicit case it would fall through to
-// the plain-text path and show the raw JSON as a message.
+// A chat-read is reported to the app and never surfaced, or its raw JSON would show as a
+// message.
 func TestController_ChatReadReportedNotSurfaced(t *testing.T) {
 	hub := newMemHub()
 	pkA, pkB := mustPK(t), mustPK(t)
@@ -131,9 +127,8 @@ func TestController_RequestAckDoesNotBlock(t *testing.T) {
 	}
 }
 
-// A half-open conn accepts the write but the frame never lands, so no ack comes
-// back. After StaleAckWindow the conn is evicted, so the next send redials
-// instead of writing into the void again.
+// A half-open conn accepts the write but no ack returns, so after StaleAckWindow the conn
+// is evicted and the next send redials.
 func TestController_RequestAckEvictsSilentConn(t *testing.T) {
 	pk := mustPK(t)
 	c := New(Config{StaleAckWindow: 20 * time.Millisecond, Log: func(string, ...any) {}})

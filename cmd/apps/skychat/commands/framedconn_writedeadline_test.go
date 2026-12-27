@@ -1,19 +1,5 @@
-// Package commands cmd/apps/skychat/commands/framedconn_writedeadline_test.go
-// pins the bounded-write behavior of framedConn.WriteFrameDeadline so a
-// slow / hung peer transport can't pin the /message HTTP handler
-// goroutine indefinitely.
-//
-// Pre-fix the chat-app's messageHandler called conn.WriteFrame, which
-// blocks inside the inner c.Conn.Write call with no deadline. A peer
-// whose visor was crashlooping (so its dmsg listener side absorbed but
-// never drained writes) wedged the handler's goroutine. Worse,
-// c.writeMu was held the whole time, so EVERY subsequent /message to
-// the same peer queued behind the hung write. Observed cross-peer
-// cascade on 2026-05-17 around 20:20Z: a single Beta-send hang
-// preceded every subsequent /message — to Alpha, Beta, anyone — timing
-// out at the outer HTTP context deadline (~30 s) for hours after.
-// Bounding the inner Write lets the handler return cleanly, the
-// writeMu releases, and the next caller is freed.
+// Tests that framedConn.WriteFrameDeadline bounds writes, so a hung peer cannot pin /message
+// and, through writeMu, every later send to that peer.
 
 package commands
 
@@ -28,12 +14,7 @@ import (
 )
 
 func TestFramedConn_WriteFrameDeadline_TimesOutOnStalledPeer(t *testing.T) {
-	// Build a real TCP pair via net.Pipe so the underlying conn
-	// honors SetWriteDeadline. Receiver never reads, so once the
-	// kernel send buffer fills (or in net.Pipe's case, the first
-	// write blocks immediately since pipes are unbuffered) the
-	// write blocks. Without a deadline the WriteFrame call would
-	// pin the goroutine; with one it returns net.Error{Timeout: true}.
+	// net.Pipe is unbuffered and honors write deadlines, so an unread write blocks until timeout.
 	srvSide, cliSide := net.Pipe()
 	defer cliSide.Close() //nolint:errcheck,gosec
 	defer srvSide.Close() //nolint:errcheck,gosec
@@ -64,17 +45,8 @@ func TestFramedConn_WriteFrameDeadline_TimesOutOnStalledPeer(t *testing.T) {
 }
 
 func TestFramedConn_WriteFrameDeadline_DeadlineResetForNextCaller(t *testing.T) {
-	// After a deadline-bounded write times out, the next call must
-	// not inherit the expired deadline — pre-fix a lingering
-	// SetWriteDeadline could pre-expire subsequent writes on the
-	// same conn. Verify by stalling-then-draining: first call hits
-	// the deadline; reader starts draining; second call must
-	// succeed (with a non-expired deadline) instead of returning
-	// instant-timeout because of leftover state.
-	//
-	// Skipped on net.Pipe because pipes don't honor concurrent
-	// drain semantics the way TCP does. Build a localhost TCP
-	// pair instead.
+	// A call after a timed-out write must not inherit the expired deadline. This needs real TCP,
+	// as net.Pipe cannot drain concurrently the way TCP does.
 	lis, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("Listen: %v", err)
@@ -100,28 +72,15 @@ func TestFramedConn_WriteFrameDeadline_DeadlineResetForNextCaller(t *testing.T) 
 
 	c := message.NewConn(cli)
 
-	// First call: timeout immediately by setting the deadline to a
-	// past instant. Pre-fix the deadline would not get reset after
-	// this call and a subsequent SetWriteDeadline call in
-	// WriteFrameDeadline would re-establish a deadline — but if a
-	// hypothetical buggy fix skipped the reset, the next plain
-	// WriteFrame (no deadline arg) would inherit the past deadline
-	// and instant-fail. Cover both paths.
+	// Time out the first call at once, to show that neither later write path inherits the deadline.
 
-	// Fill the buffer by writing a large payload until it blocks,
-	// then trigger a short-timeout call. To keep the test bounded
-	// and portable, just use a short timeout on a small payload —
-	// TCP send buffer isn't reliably exhausted by one frame, but
-	// the deadline expires the SECOND write call (payload) when
-	// the kernel buffer fills.
+	// One frame may not fill the TCP send buffer, so a short timeout hits once the buffer is full.
 	largePayload := make([]byte, 64*1024)
 	for i := range largePayload {
 		largePayload[i] = 'x'
 	}
 
-	// Repeated writes against an unread srv: eventually one blocks.
-	// Cap the loop so a kernel with a large buffer doesn't spin
-	// forever.
+	// Cap the loop so a kernel with a large buffer does not spin forever.
 	const maxWrites = 64
 	var lastErr error
 	var lastWasTimeout bool
@@ -138,9 +97,7 @@ func TestFramedConn_WriteFrameDeadline_DeadlineResetForNextCaller(t *testing.T) 
 		t.Skip("Could not stall the TCP send buffer within bounded write loop; this kernel/buffer combination doesn't reproduce the deadline path")
 	}
 	if !lastWasTimeout {
-		// Non-timeout error (e.g. broken pipe) — still proves the
-		// deadline didn't wedge the goroutine; skip the
-		// reset-verification half.
+		// A non-timeout error still proves no wedge, so skip the reset check.
 		t.Logf("first-blocking-write returned non-timeout: %v — deadline still bounded the call, but skipping reset check on this kernel", lastErr)
 		return
 	}
@@ -157,21 +114,14 @@ func TestFramedConn_WriteFrameDeadline_DeadlineResetForNextCaller(t *testing.T) 
 	// Give the drainer a moment to release pressure.
 	time.Sleep(50 * time.Millisecond)
 
-	// Plain WriteFrame (no explicit deadline). Pre-buggy-fix this
-	// could have inherited the now-expired deadline from
-	// WriteFrameDeadline's stale SetWriteDeadline call. Post-fix
-	// the deadline was reset to zero-time on the defer, so this
-	// call uses no deadline and succeeds.
+	// A plain WriteFrame must succeed because WriteFrameDeadline reset the deadline to zero.
 	if err := c.WriteFrame([]byte("after-reset")); err != nil {
 		t.Errorf("plain WriteFrame after deadline-bounded timeout: got %v, want nil (deadline reset should leave the conn unbounded for subsequent calls)", err)
 	}
 }
 
-// recordingConn wraps a net.Conn and records every SetWriteDeadline
-// argument in order. Propagates the call to the embedded conn so
-// the underlying transport's deadline machinery still fires —
-// without this propagation the inner Write would block forever
-// while the test only watched the recorder.
+// recordingConn records every SetWriteDeadline argument and passes it on, or the inner Write
+// would block forever.
 type recordingConn struct {
 	net.Conn
 	mu        sync.Mutex
@@ -185,13 +135,8 @@ func (r *recordingConn) SetWriteDeadline(t time.Time) error {
 	return r.Conn.SetWriteDeadline(t)
 }
 
-// TestFramedConn_WriteFrameDeadline_SetsAndResets verifies the
-// envelope contract directly: SetWriteDeadline is called twice per
-// WriteFrameDeadline invocation — once with a non-zero deadline on
-// entry, once with time.Time{} (the "no deadline" sentinel) on
-// exit — regardless of whether the Write itself succeeded or
-// timed out. This is the portable contract test that doesn't
-// depend on kernel buffer behavior or net.Conn flavor.
+// TestFramedConn_WriteFrameDeadline_SetsAndResets checks that each call sets a deadline and
+// then clears it with time.Time{}, whether or not the write succeeds.
 func TestFramedConn_WriteFrameDeadline_SetsAndResets(t *testing.T) {
 	srv, cli := net.Pipe()
 	defer srv.Close() //nolint:errcheck,gosec
@@ -200,10 +145,7 @@ func TestFramedConn_WriteFrameDeadline_SetsAndResets(t *testing.T) {
 	rc := &recordingConn{Conn: cli}
 	c := message.NewConn(rc)
 
-	// Short timeout — the Write will time out (net.Pipe honors
-	// deadlines via pipeDeadline) since srv isn't being drained.
-	// We don't care about the timeout outcome here; we care about
-	// the deadline-setting envelope.
+	// The write times out because srv is not drained. Only the deadline calls matter here.
 	_ = c.WriteFrameDeadline([]byte("ping"), 50*time.Millisecond) //nolint:errcheck
 
 	rc.mu.Lock()

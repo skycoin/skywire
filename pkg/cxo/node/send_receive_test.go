@@ -181,9 +181,8 @@ func Test_send_receive(t *testing.T) {
 		return len(sn.Connections()) > 0
 	})
 
-	// subscribe and verify root reception with retry.
-	// On slow CI runners the sender's receiveMsg goroutine may not be
-	// scheduled yet, causing the root push after Subscribe to be lost.
+	// Retry, since on slow CI the sender's receiveMsg may not run yet and the Root pushed
+	// after Subscribe is lost.
 	subscribeWithRetry(t, c, pk, rr, 3)
 
 	// wait for the root to be filled on the receiver
@@ -203,10 +202,8 @@ func Test_send_receive(t *testing.T) {
 	}
 }
 
-// subscribeWithRetry subscribes to a feed and waits for the root to be received.
-// If the root doesn't arrive within TM, it unsubscribes and retries up to maxRetries.
-// This handles the race where the sender's receiveMsg goroutine isn't scheduled
-// when the subscription response arrives, causing sendLastRoot to be lost.
+// subscribeWithRetry subscribes and waits TM for the Root, then unsubscribes and retries
+// up to maxRetries, since the first Root push can be lost.
 func subscribeWithRetry(t *testing.T, c *Conn, feed cipher.PubKey, rr chan *registry.Root, maxRetries int) {
 	t.Helper()
 	for attempt := 0; attempt <= maxRetries; attempt++ {

@@ -16,9 +16,7 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
-// PeerRoutes are the panels about peers and rooms beyond the open chat:
-// pairing, the call log, a peer link, a visor's room catalog, what an
-// address names, and asking a sender for a file again.
+// PeerRoutes are the panels about peers and rooms beyond the open chat.
 var PeerRoutes = []Route{
 	{http.MethodGet, "chat/pairs", "pairs"},
 	{http.MethodPost, "chat/pairs", "pairs"},
@@ -89,9 +87,8 @@ func contactBookNames(api Visor) map[string]string {
 	return out
 }
 
-// pairs runs a pairing action, then lists the pairings. Pairing lives in
-// skychat (cmd/apps/skychat/commands/pairing.go): the invites and the
-// control frames that answer them are its own.
+// pairs runs a pairing action, then lists the pairings. Pairing lives in skychat
+// (cmd/apps/skychat/commands/pairing.go).
 func (s *Server) pairs(r *http.Request, t Target) ui2.ChatPanel {
 	p := ui2.ChatPanel{PK: t.PK, Names: contactBookNames(t.Visor)}
 	if r.Method == http.MethodPost {
@@ -200,9 +197,8 @@ func contactRemove(api Visor, pk cipher.PubKey) error {
 	return nil
 }
 
-// pairingOff is why pairing is not there. Skychat serves /pair only with a
-// visor and --pair-enable (404 without), and refuses it while the visor RPC
-// is down (503).
+// pairingOff says why pairing is missing. /pair is 404 without a visor and --pair-enable,
+// and 503 while the visor RPC is down.
 func (s *Server) pairingOff(r *http.Request, code int, err error) string {
 	if code == http.StatusNotFound || code == http.StatusServiceUnavailable {
 		return s.text(r, "ui2.chat.pairs-off")
@@ -284,9 +280,8 @@ func (s *Server) resolve(r *http.Request, t Target) ui2.ChatResolved {
 	return v
 }
 
-// presence is whether each peer of the list answered skychat's last probe,
-// and nil when skychat probes no one (it does so only with a visor and
-// --pair-enable). Posting the list also sets what skychat watches.
+// presence is whether each listed peer answered the last probe, or nil without a visor and
+// --pair-enable. Posting the list also sets what skychat watches.
 func (s *Server) presence(t Target, c ui2.Chat) map[string]bool {
 	var pks []string
 	for _, row := range c.PeerRows() {

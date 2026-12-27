@@ -15,10 +15,8 @@ import (
 	"github.com/0magnet/yamux"
 )
 
-// rsGatedExit is a fake exit whose SOCKS5 CONNECT reply is withheld until
-// release fires (or, when refuse is set, is a refusal followed by a close). It
-// makes the exit round trip that the CONNECT reply costs observable: whatever
-// the browser receives before release is something the proxy produced locally.
+// rsGatedExit is a fake exit that withholds its CONNECT reply until release, or refuses
+// when refuse is set. Bytes the browser gets before release came from the proxy.
 func rsGatedExit(t *testing.T, conn net.Conn, backendAddr string, release <-chan struct{}, refuse bool) {
 	t.Helper()
 	sess, err := yamux.Server(conn, yamux.DefaultConfig())
@@ -151,12 +149,8 @@ func rsBrowserConnect(t *testing.T, proxyAddr string) net.Conn {
 	return c
 }
 
-// TestRangeSplitAnswersConnectOptimistically pins the prelude fix: the browser's
-// CONNECT is answered from the proxy, so the browser can send its GET while the
-// exit's own CONNECT reply is still in flight. The exit here will not answer
-// CONNECT until release is closed, which happens only AFTER the browser has both
-// its reply and its GET on the wire — on the serial ordering this read blocks
-// for a whole exit round trip and the deadline fires.
+// TestRangeSplitAnswersConnectOptimistically checks that the browser gets its CONNECT
+// reply and can send its GET before the exit has replied.
 func TestRangeSplitAnswersConnectOptimistically(t *testing.T) {
 	const blobSize = 4 << 20
 	blob := make([]byte, blobSize)
@@ -207,10 +201,8 @@ func TestRangeSplitAnswersConnectOptimistically(t *testing.T) {
 	}
 }
 
-// TestRangeSplitConnectRefusalYields502 pins the other half: once the browser
-// has been told CONNECT succeeded, a refusal cannot be relayed verbatim, so the
-// request head already in hand is answered with an HTTP 502 instead of the bare
-// close that would look like a network fault to the browser.
+// TestRangeSplitConnectRefusalYields502 checks that an exit refusal after CONNECT success
+// becomes an HTTP 502 rather than a bare close.
 func TestRangeSplitConnectRefusalYields502(t *testing.T) {
 	proxy := newRSGatedClient(t, "127.0.0.1:1", nil, true)
 	c := rsBrowserConnect(t, proxy)

@@ -1,17 +1,7 @@
 // Package cliskychat cmd/skywire-cli/commands/skychat/verbose.go c4-vis-cli
 //
-// statusCounters: minimal snapshot of the chat-app's /status counter
-// surface used by `cli skychat send --verbose` to compute pre/post
-// deltas around a single send. Surfacing the deltas at the CLI lets
-// operators see WHICH layer absorbed a failure (HTTP retry path?
-// transport-fallback path? chat-app outbound-fail path?) without
-// having to grep visor logs after the fact.
-//
-// Why not just re-use a struct from cmd/apps/skychat/commands: that
-// package is the chat-app implementation; the CLI is a thin client
-// over /status JSON. Importing the chat-app's full struct here would
-// pull in its dependency graph (persistent-stores, …). The
-// trimmed shape here is just the counters the verbose path needs.
+// A minimal copy of the chat-app's /status counters, used by `send --verbose` to show
+// which layer absorbed a failure. Importing the chat-app would pull in its dependencies.
 package cliskychat
 
 import (
@@ -22,10 +12,8 @@ import (
 	"time"
 )
 
-// statusCounters mirrors a slice of the chat-app's /status JSON.
-// Fields with json:",omitempty" so a chat-app build that doesn't
-// yet emit a particular counter doesn't error on decode — we just
-// see zero and a zero delta.
+// statusCounters mirrors part of the chat-app's /status JSON. A counter that the app
+// does not emit decodes as zero.
 type statusCounters struct {
 	InboundMsgCount       uint64 `json:"inbound_msg_count"`
 	InboundDropCount      uint64 `json:"inbound_drop_count"`
@@ -38,10 +26,7 @@ type statusCounters struct {
 	ActivePeerConns       int    `json:"active_peer_conns"`
 }
 
-// summary renders one-line counter state for the verbose log. Order
-// matches the operator's typical read sequence: how many sends went
-// out, how many failed, how many retried, how many fell back to the
-// alternate transport.
+// summary renders the counters as one line for the verbose log.
 func (c *statusCounters) summary() string {
 	return fmt.Sprintf("outbound={msg=%d fail=%d retry=%d fallback=%d} inbound={msg=%d drop=%d} sse={subs=%d drop=%d} peers=%d",
 		c.OutboundMsgCount, c.OutboundFailCount, c.OutboundRetryCount, c.OutboundFallbackCount,
@@ -51,10 +36,7 @@ func (c *statusCounters) summary() string {
 	)
 }
 
-// delta renders the change between this (current) snapshot and prev.
-// Surfaces only non-zero deltas so a clean send shows just
-// "outbound_msg=+1" and a problematic one shows the failure-mode
-// counters too.
+// delta renders only the non-zero changes since prev.
 func (c *statusCounters) delta(prev *statusCounters) string {
 	if prev == nil {
 		return "<no baseline>"
@@ -89,10 +71,8 @@ func (c *statusCounters) delta(prev *statusCounters) string {
 	return out
 }
 
-// fetchStatusCounters GETs /status and decodes the counter subset.
-// Short timeout (2s) because /status is a local-loopback fast path
-// and we don't want the verbose-counter fetch to dominate the send
-// command's own timing.
+// fetchStatusCounters GETs /status with a 2s timeout, so it does not dominate the send
+// command's timing.
 func fetchStatusCounters(addr string) (*statusCounters, error) {
 	url := fmt.Sprintf("http://%s/status", addr)
 	hc := &http.Client{Transport: chatTransport, Timeout: 2 * time.Second}

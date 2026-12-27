@@ -21,9 +21,8 @@ func feedHolds(m *Manager, id string, msg Message) bool {
 	return held
 }
 
-// Over dmsg: B posts, admin A deletes it for everyone, and B's visor, the
-// sender, applies the record from A's feed, drops its own leaf, and still
-// knows about it after a restart.
+// Over dmsg, an admin removes B's message, and B drops its own leaf and remembers the
+// removal after a restart.
 func TestMessageRemoveIntegration_AdminRemovesMemberMessage(t *testing.T) {
 	a, b := newGroupEnv(t)
 	id := createAndJoin(t, a, b)

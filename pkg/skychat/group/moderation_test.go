@@ -1,7 +1,6 @@
 // Package group pkg/skychat/group/moderation_test.go c3-app-chat
-// tests for the moderation gossip envelope and — the reason this file
-// leads with them — the domain separation that keeps the three signed
-// envelope families from being interchangeable.
+//
+// Tests for the moderation envelope and the domain separation between the signed families.
 package group
 
 import (
@@ -14,20 +13,8 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 )
 
-// TestCrossTypeSignatureReplay is a regression test for a privilege
-// escalation that existed before domain separation.
-//
-// canonicalBytesRoster and canonicalBytesAdmin emitted identical
-// layouts, and their op spaces collide numerically (RosterOpAdd == 1 ==
-// AdminOpPromote). Every member joins via an admin-signed roster/<seq>
-// leaf with Op=1, readable by every other member. Copying that leaf's
-// issuer + signature + timestamp into an admin/<seq> envelope with
-// Op=AdminOpPromote produced a mutation that VerifyAdmin accepted —
-// so any member could promote themselves to admin and take roster
-// authority, invite issuance, and group deletion with it.
-//
-// Each direction is checked independently: it is not enough that the
-// pair differ, each family must reject bytes signed for another.
+// TestCrossTypeSignatureReplay checks that each family rejects bytes signed for another.
+// Without that, a member could replay a roster add as an admin promotion.
 func TestCrossTypeSignatureReplay(t *testing.T) {
 	_, sk := cipher.GenerateKeyPair()
 	victim, _ := cipher.GenerateKeyPair()
@@ -108,10 +95,8 @@ func TestSignVerifyModRoundTrip(t *testing.T) {
 	}
 }
 
-// Group-scoped ops carry no peer. The PeerPK field is inside the signed
-// bytes, so tolerating a populated value would make two different
-// envelopes — one naming a victim, one not — both valid read-only
-// toggles. Reject rather than ignore.
+// TestModGroupScopedOpsRejectPeerPK checks that group-scoped ops reject a PeerPK, so there
+// are not two valid forms of one signed toggle.
 func TestModGroupScopedOpsRejectPeerPK(t *testing.T) {
 	_, sk := cipher.GenerateKeyPair()
 	peer, _ := cipher.GenerateKeyPair()

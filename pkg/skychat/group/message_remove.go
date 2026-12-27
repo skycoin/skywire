@@ -1,28 +1,7 @@
 // Package group pkg/skychat/group/message_remove.go c3-app-chat
-// admin "delete for everyone" of another member's message.
 //
-// The record is a ModerationMutation with ModOpMessageRemove. PeerPK is the
-// sender, and MessageTSNano plus MessageSHA256 (of the plaintext body) pin
-// one message, so a signed record can never be retargeted. It is applied
-// only when issued by a current admin, and only the founder may remove a
-// founder's message, matching the founder immunity of ban and mute.
-//
-// Unlike the other moderation leaves it lives at a stable path,
-// mod/rm/<sender>/<ts>, so republishing it overwrites rather than grows the
-// feed. Every visor that mirrors leaves also re-puts a newly applied record
-// verbatim, so it spreads the same way the message did.
-//
-// Enforcement, once applied:
-//   - every visor deletes the leaf from its own feed, which covers the
-//     sender, admin aggregators and peer backfill mirrors
-//   - the reader gate in applyUpdates drops the leaf before it is mirrored
-//     or delivered, and ReplayHistoryThrough skips it
-//   - the message removed handler lets the visor drop copies it already
-//     delivered to its inbox and history store
-//
-// A member that already archived the message, or runs a client that
-// ignores the record, keeps its copy. This is a moderation control, not
-// erasure.
+// Admin delete for everyone. A signed record pins one message by sender, time and body hash
+// at mod/rm/<sender>/<ts>. It is moderation, not erasure, as other clients may keep copies.
 package group
 
 import (
@@ -40,14 +19,12 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 )
 
-// RemovedMessagesCap bounds Record.RemovedMessages. The oldest entry goes
-// first. A message that old has normally been pruned from every honest
-// feed already, so dropping its record costs little.
+// RemovedMessagesCap bounds Record.RemovedMessages, oldest dropped first. A message that old
+// is normally pruned from every honest feed already.
 const RemovedMessagesCap = 1024
 
-// removalPathPrefix is where message remove records go on a feed. Under
-// ModerationPathPrefix so older readers route it to the moderation
-// reconciler, which drops the unknown op.
+// removalPathPrefix is where remove records go. It is under ModerationPathPrefix so older
+// readers route it to the moderation reconciler, which drops the unknown op.
 const removalPathPrefix = ModerationPathPrefix + "/rm"
 
 // ErrMessageRemoveNotAdmin is returned when a non-admin asks to remove a
@@ -120,9 +97,8 @@ func (s *Session) RemovedMessages() []RemovedMessage {
 	return append([]RemovedMessage(nil), s.cfg.Record.RemovedMessages...)
 }
 
-// leafRemoved reports whether a verified message leaf was removed. msg may
-// still be sealed, and is opened only when a record names its sender and
-// timestamp.
+// leafRemoved reports whether a verified message leaf was removed. msg may still be sealed,
+// and is opened only when a record names its sender and timestamp.
 func (s *Session) leafRemoved(msg Message) bool {
 	s.membersMu.RLock()
 	list := s.cfg.Record.RemovedMessages
@@ -213,9 +189,8 @@ func (s *Session) MessageText(sender cipher.PubKey, tsNano int64) (string, bool)
 	return text, ok
 }
 
-// removedLeavesPrune deletes the leaves of a removed message from this
-// visor's own feed, so neither an aggregator, a backfill mirror nor the
-// sender serves it again.
+// removedLeavesPrune deletes a removed message's leaves from this visor's feed, so no
+// aggregator, backfill mirror or sender serves it again.
 func (s *Session) removedLeavesPrune(rm RemovedMessage) {
 	if s.pub == nil {
 		return
@@ -289,9 +264,8 @@ func (s *Session) messageRemoveEnforce(rm RemovedMessage, st ModState) {
 	}
 }
 
-// PublishMessageRemove signs a remove record for the message from sender at
-// tsNano with body hash sha, writes it to this session's feed and applies
-// it here. Admin only.
+// PublishMessageRemove signs a remove record for the message from sender at tsNano with body
+// hash sha, writes it to the feed and applies it. Admin only.
 func (s *Session) PublishMessageRemove(sender cipher.PubKey, tsNano int64, sha string) error {
 	return s.publishMessageRemoveAt(sender, tsNano, sha, time.Now().UTC(), true)
 }
@@ -348,9 +322,8 @@ func (s *Session) publishMessageRemoveAt(sender cipher.PubKey, tsNano int64, sha
 	return nil
 }
 
-// removalsBroadcast re-puts the records this admin holds that its feed is
-// missing, so a feed kept in memory, or a record learned from another admin
-// while that admin was the only source, still reaches a late joiner.
+// removalsBroadcast re-puts records missing from this admin's feed, so an in-memory feed or
+// a record learned from another admin still reaches a late joiner.
 func (s *Session) removalsBroadcast(list []RemovedMessage) {
 	for _, rm := range list {
 		if _, ok := s.pub.Get(removalPath(rm.SenderPK, rm.TSNano)); ok {
@@ -407,9 +380,8 @@ func (m *Manager) MessageText(id string, sender cipher.PubKey, tsNano int64) (st
 	return sess.MessageText(sender, tsNano)
 }
 
-// RemoveMessage deletes the message from sender at tsNano with body text
-// for everyone in group id. Admin only, and only the founder may remove a
-// founder's message.
+// RemoveMessage deletes the message from sender at tsNano with body text for everyone in
+// group id. Admin only, and only the founder may remove a founder's message.
 func (m *Manager) RemoveMessage(id string, sender cipher.PubKey, tsNano int64, text string) error {
 	r, ok, err := m.store.Get(id)
 	if err != nil {

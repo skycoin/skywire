@@ -1,9 +1,7 @@
 // Package commands cmd/apps/skychat/commands/filelimit.go c4-app-chat
 //
-// Limits on received files. A peer offers a file with its size, and the
-// receiver refuses one above --max-file-size, or one that would take the
-// downloads dir past --max-files-total, before a byte of it is read.
-// Nothing already on disk is ever removed to make room.
+// Limits on received files. An offer over --max-file-size or --max-files-total is refused
+// before any byte is read, and nothing on disk is removed to make room.
 package commands
 
 import (
@@ -26,9 +24,8 @@ import (
 	"github.com/skycoin/skywire/pkg/skychat/xfer"
 )
 
-// Defaults for the file limits, in MB. 100 MB holds any photo, recorded
-// clip or document and most short videos. 2048 MB keeps a full downloads
-// dir well inside the 8 to 32 GB SD card of a single board computer.
+// Default file limits in MB. 100 holds most photos, clips and documents, and 2048 keeps the
+// downloads dir well inside an 8 to 32 GB SD card.
 const (
 	fileSizeLimitDefaultMB   = 100
 	filesTotalLimitDefaultMB = 2048
@@ -238,9 +235,8 @@ func fileQuotaRelease(path string) {
 	fileQuota.Unlock()
 }
 
-// namedFile is a download in progress, carrying its save path so onDone can
-// report it. It gives its reservation back when it closes, and removes
-// itself when the transfer fails.
+// namedFile is a download in progress with its save path. Close gives back its reservation, and
+// a failed transfer removes the file.
 type namedFile struct {
 	*os.File
 	path    string

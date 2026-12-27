@@ -1,16 +1,7 @@
 // Package commands cmd/apps/skychat/commands/pair_inbox_handler_test.go c4-app-chat
 //
-// Unit test for the /pair/inbox HTTP handler added to close the
-// shipping gap from #2699: the CLI `cli skychat pair poll` builds
-// GET /pair/inbox?limit=N&since=TS but the chat-app mux only had
-// /pair, /pair/invites, /pair/invites/, /pair/. The path fell into
-// the /pair/{pk} catchall which parsed "inbox" as a peer-PK and
-// rejected the request (HTTP 400 "invalid peer-pk").
-//
-// The handler is intentionally cheap to test: it doesn't open
-// connections, mutate state, or talk to the visor's pairing manager
-// — it only validates query params, calls PairPoll via the
-// reconnect helper, applies the limit window, and JSON-encodes.
+// Tests for the /pair/inbox handler. Without that route the path fell into /pair/{pk} and was
+// rejected as an invalid peer-pk (#2699).
 
 package commands
 
@@ -27,9 +18,7 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
-// pairPollAPI is a fake visor.API that returns a fixed PairPoll
-// result. All other visor.API methods are unimplemented (nil-embed
-// would panic); the handler only calls PairPoll.
+// pairPollAPI is a fake visor.API with a fixed PairPoll result. Other methods would panic.
 type pairPollAPI struct {
 	visorAPIShim
 	msgs []visorapi.PairMessage
@@ -112,10 +101,7 @@ func TestPairInboxHandler_ReturnsAllMessagesAsJSONArray(t *testing.T) {
 }
 
 func TestPairInboxHandler_LimitTruncatesOldestFirst(t *testing.T) {
-	// CLI prints oldest-first, so when the inbox window exceeds the
-	// caller's limit the handler should drop the OLDEST extras (keep
-	// the newest N). This pins the contract so a future refactor that
-	// flipped the slice direction is caught.
+	// Over the limit the oldest are dropped, since the CLI prints oldest first.
 	base := time.Date(2026, 5, 18, 0, 0, 0, 0, time.UTC)
 	fake := &pairPollAPI{msgs: []visorapi.PairMessage{
 		mkPairMsg(t, "oldest", base.Add(1*time.Second)),
@@ -144,9 +130,7 @@ func TestPairInboxHandler_LimitTruncatesOldestFirst(t *testing.T) {
 }
 
 func TestPairInboxHandler_SinceThreadsThroughToVisor(t *testing.T) {
-	// The since query param is the operator's primary tally tool — if
-	// it doesn't reach PairPoll the caller's "messages since 5m ago"
-	// claim is meaningless.
+	// The since parameter must reach PairPoll.
 	since := time.Date(2026, 5, 18, 0, 5, 0, 0, time.UTC)
 	fake := &pairPollAPI{msgs: nil}
 	withFakePairRPC(t, fake)
@@ -203,9 +187,7 @@ func TestPairInboxHandler_RejectsNonGet(t *testing.T) {
 }
 
 func TestPairInboxHandler_RPCUnavailableReturns503(t *testing.T) {
-	// Pairing manager went down between handler registration and
-	// request — the surface should degrade to 503 rather than panic
-	// inside the redial path.
+	// If pairing went down after registration, answer 503 and do not panic in the redial path.
 	pairRPCMu.Lock()
 	prev := pairRPC
 	pairRPC = nil

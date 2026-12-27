@@ -9,9 +9,8 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 )
 
-// TCPFactory creates and manages TCP connections. Every connection
-// (dial + accept) is Noise_XX-encrypted via wrapNoiseXX using the
-// factory's identity, so CXO-TCP is no longer a plaintext transport.
+// TCPFactory creates and manages TCP connections, all Noise_XX-encrypted with the
+// factory's identity.
 type TCPFactory struct {
 	AcceptedCallback func(conn *Connection)
 
@@ -20,10 +19,8 @@ type TCPFactory struct {
 	localPK cipher.PubKey
 	localSK cipher.SecKey
 
-	// MaxPendingAccepts caps in-flight AcceptedCallback invocations.
-	// Zero (default) leaves accepts unbounded for backwards compatibility;
-	// set it from the Node's MaxPendingConnections to apply backpressure
-	// to the listener queue when handshake processing falls behind.
+	// MaxPendingAccepts caps in-flight AcceptedCallback calls, to backpressure the listener.
+	// Zero means unbounded.
 	MaxPendingAccepts int
 
 	mu       sync.Mutex
@@ -101,9 +98,7 @@ func (f *TCPFactory) acceptLoop(ln net.Listener) {
 	// reading it without the lock is safe.
 	sem := f.sem
 	for {
-		// Block before Accept when the in-flight callback queue is full,
-		// so the kernel listen backlog absorbs the burst rather than the
-		// Node piling up handshake goroutines on a contended mutex.
+		// Block before Accept when the queue is full, so the kernel backlog absorbs the burst.
 		if sem != nil {
 			sem <- struct{}{}
 		}
@@ -128,9 +123,8 @@ func (f *TCPFactory) acceptLoop(ln net.Listener) {
 					<-sem
 				}
 			}()
-			// Noise XX handshake runs here (in the accept goroutine, not
-			// the accept loop) so a slow handshake never stalls accepts;
-			// the sem bounds concurrent handshakes.
+			// Handshake in this goroutine so a slow one never stalls accepts. sem bounds how many
+			// run at once.
 			nc, herr := wrapNoiseXX(conn, f.localPK, f.localSK, false)
 			if herr != nil {
 				conn.Close() //nolint:errcheck,gosec

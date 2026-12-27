@@ -1,27 +1,7 @@
 // Package node pkg/cxo/node/connmap.go c2-net-cxo
-// connection maps. Replaces the single Node.mx-guarded pendConns +
-// addrToConn + pkToConn triple.
 //
-// Why sharded:
-//   Pre-fix every accept/init/removeConn serialized on Node.mx. On a
-//   production transport-discovery the visor pile-up reached ~1000
-//   goroutines waiting on (*Node).onNewConn + ~400 on (*Node).removeConn
-//   while the dmsg listener dropped streams with "accept chan maxed".
-//   The critical sections are themselves microsecond-fast; the
-//   problem is the single mutex, not the work under it. Sharding by
-//   addr/pk decorrelates accepts from different peers so they no
-//   longer fight for the same lock.
-//
-// Shape choice:
-//   - addrConnMap holds BOTH pending and active entries in the same
-//     shard. onNewConn's three-way check (active? pending? new?)
-//     becomes one lock acquire instead of two.
-//   - pkConnMap is a sibling sharded map for peer-pk lookups, used
-//     by hasPeer / onConnInit / removeConn. Separate because pk is
-//     not derivable from addr at accept time.
-//   - Atomic counters (pendCount, activeCount) back pendingLen /
-//     activeLen, so cap checks (connCap, pendingConnCap) and Stats
-//     don't touch any shard mutex.
+// Sharded connection maps, so that accept, init and remove for different peers do not
+// serialize on one mutex. Atomic counts keep cap checks lock-free.
 
 package node
 
@@ -32,19 +12,12 @@ import (
 	"github.com/skycoin/skycoin/src/cipher"
 )
 
-// connMapShards: count of shards for both connection maps. Picked 32
-// (rather than NumCPU) because the contention sources are per-peer
-// dmsg accepts — scales with deployment topology (hundreds to
-// thousands of peers), not with local CPU count. 32 absorbs the
-// observed ~1000-waiter pile-up without overdoing memory for the
-// low-peer case. Power of two so the modulo lowers to a mask.
+// connMapShards is the shard count. It scales with peers rather than CPUs, and must be a
+// power of two so the modulo becomes a mask.
 const connMapShards = 32
 
-// addrShardFor reduces an address string to a shard index via a
-// tiny djb2 hash. Inline, alloc-free — onNewConn runs in the accept
-// hot path; the previous fnv.New32a()+Write+Sum32 added a heap
-// allocation per accept which the contention profile already
-// flagged via chacha20poly1305.Seal allocations downstream.
+// addrShardIndex hashes an address to a shard with an inline djb2, to avoid allocating
+// in the accept hot path.
 func addrShardIndex(addr string) uint32 {
 	var h uint32 = 5381
 	for i := 0; i < len(addr); i++ {
@@ -53,16 +26,13 @@ func addrShardIndex(addr string) uint32 {
 	return h & (connMapShards - 1)
 }
 
-// pkShardIndex reads the first 4 bytes of the pubkey as a uniform
-// random uint32. Pubkeys are uniformly random by construction, so
-// no hashing is needed.
+// pkShardIndex uses the first 4 bytes of the pubkey, which are already uniformly random.
 func pkShardIndex(pk cipher.PubKey) uint32 {
 	return (uint32(pk[0])<<24 | uint32(pk[1])<<16 | uint32(pk[2])<<8 | uint32(pk[3])) & (connMapShards - 1)
 }
 
-// addrConnShard holds pending + active conns for one shard. Both
-// maps share the same mutex so onNewConn's lookup-then-insert
-// across the two maps is one lock acquire per shard.
+// addrConnShard holds pending and active conns under one mutex, so lookup-then-insert is
+// one lock acquire.
 type addrConnShard struct {
 	mu      sync.Mutex
 	pending map[string]*Conn
@@ -90,17 +60,8 @@ func (m *addrConnMap) shardFor(addr string) *addrConnShard {
 	return &m.shards[addrShardIndex(addr)]
 }
 
-// reservePending is the atomic combo onNewConn used to do under
-// Node.mx: check the address against both maps and, if neither
-// holds it, insert c into pending. Returns the existing entry on
-// hit (with pending reflecting which map it came from), or
-// created=true on a fresh insert. Single shard mutex acquisition.
-//
-// capCheck (when non-nil) runs under the shard lock just before
-// the insert and may veto with an error — used by onNewConn to
-// enforce MaxConnections / MaxPendingConnections without a separate
-// lock acquire. The cap reads use the atomic counters so capCheck
-// itself is lock-free.
+// reservePending returns the existing conn for addr or inserts c as pending. capCheck,
+// if set, runs under the shard lock and can veto the insert.
 func (m *addrConnMap) reservePending(addr string, c *Conn, capCheck func() error) (existing *Conn, pending, created bool, err error) {
 	s := m.shardFor(addr)
 	s.mu.Lock()
@@ -121,9 +82,8 @@ func (m *addrConnMap) reservePending(addr string, c *Conn, capCheck func() error
 	return nil, false, true, nil
 }
 
-// promote moves the pending entry for addr to active, but only if
-// the slot currently holds c. The identity check guards against a
-// late promote of an evicted Conn overwriting a live replacement.
+// promote moves addr's pending entry to active only if it holds c, so an evicted Conn
+// cannot overwrite a live one.
 func (m *addrConnMap) promote(addr string, c *Conn) {
 	s := m.shardFor(addr)
 	s.mu.Lock()
@@ -150,11 +110,8 @@ func (m *addrConnMap) removePending(addr string, c *Conn) {
 	}
 }
 
-// removeActive deletes the active entry for addr if it points at c.
-// Identity check preserves the pre-shard removeConn semantics: a
-// late remove from an evicted Conn must not wipe the slot now
-// pointing at the live replacement Conn (see node.go removeConn
-// comment).
+// removeActive deletes addr's active entry only if it is c, so an evicted Conn cannot
+// remove its replacement.
 func (m *addrConnMap) removeActive(addr string, c *Conn) {
 	s := m.shardFor(addr)
 	s.mu.Lock()
@@ -168,9 +125,8 @@ func (m *addrConnMap) removeActive(addr string, c *Conn) {
 func (m *addrConnMap) pendingLen() int { return int(m.pendCount.Load()) }
 func (m *addrConnMap) activeLen() int  { return int(m.activeCount.Load()) }
 
-// rangeActive calls fn for each active Conn. Snapshots each shard
-// under its own lock then invokes fn outside the lock so a slow
-// callback can't stall accepts on the same shard.
+// rangeActive calls fn for each active Conn outside the shard lock, so a slow fn cannot
+// stall accepts.
 func (m *addrConnMap) rangeActive(fn func(*Conn)) {
 	for i := range m.shards {
 		s := &m.shards[i]

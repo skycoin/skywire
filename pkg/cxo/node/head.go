@@ -14,12 +14,8 @@ import (
 	"github.com/skycoin/skywire/pkg/cxo/skyobject/statutil"
 )
 
-// a head
-//
-// Every API call (receivedRoot, delConn, evict, close) comes from the single
-// nodeFeeds event loop. An idle head has no goroutine: the loop updates its
-// state under mu. handle runs only while a Root is filling, and exits under a
-// TryLock of mu so it never leaves while the loop is handing it a message.
+// nodeHead methods are called only from the nodeFeeds loop. handle runs only while a
+// Root fills, and exits under TryLock so it never leaves mid-handoff.
 type nodeHead struct {
 	n *nodeFeed // back reference
 
@@ -79,16 +75,8 @@ func (n *nodeHead) startIfFilling() {
 	go n.handle()
 }
 
-// (api)
-//
-// Runs on the nodeFeeds event loop (handleDelConn, handleAddConnFeed and
-// handleDelConnFeed → nodeFeed.delConn), so it has the cycle receivedRoot
-// breaks below: the head loop can be parked in createFiller → broadcastRoot,
-// waiting for this very goroutine to drain brorq. A bare send on delcq then
-// deadlocks the whole node — every later Conn.Feeds, Subscribe and connect
-// queues behind the loop forever (dmsg-discovery 2026-09-29: 30k goroutines,
-// 1.2 GB heap, the process spent 80% of its CPU in GC). Drain brorq while we
-// wait, as receivedRoot does.
+// delConn runs on the nodeFeeds loop, so it must drain brorq while waiting on delcq, or
+// it deadlocks with the head loop parked in broadcastRoot.
 func (n *nodeHead) delConn(c *Conn) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -121,18 +109,8 @@ func (n *nodeHead) receivedRoot(cr connRoot) {
 		return
 	}
 
-	// Breaks the feeds↔head cyclic deadlock. This runs on the single nodeFeeds
-	// event-loop goroutine (handleReceivedRoot → nodeFeed.receivedRoot → here),
-	// which is ALSO the sole drainer of nodeFeeds.brorq. n.rrq is unbuffered and
-	// drained by this head's handle() loop — but that loop can itself be parked
-	// sending to brorq (handle → createFiller → broadcastRoot), and broadcastRoot
-	// only unblocks when the feeds loop drains brorq. So a bare `n.rrq <- cr`
-	// here deadlocks: we wait for the head loop to read rrq while the head loop
-	// waits for us to read brorq. Keep draining brorq while we wait to hand off,
-	// so the head loop can make progress and drain rrq. handleBroadcastRoot is
-	// non-blocking (fire-and-forget per-subscriber fan-out — see
-	// nodeFeed.broadcastRoot), and we're on the loop goroutine so touching fs
-	// state is safe.
+	// Drain brorq while handing off to rrq. A bare send deadlocks, since the head loop may
+	// be blocked sending to brorq, which only this goroutine drains.
 	fs := n.n.fs
 	for {
 		select {
@@ -332,10 +310,7 @@ func (n *nodeHead) handle() {
 func (f *fillHead) handleRequest(key cipher.SHA256) {
 	f.node().Debugln(FillPin, "[fill] handleRequest", key.Hex()[:7])
 
-	// closeFiller niled f.rqo before this message drained — drop the
-	// stale request rather than nil-deref. See closeFiller for the
-	// race: in-flight Filler goroutines can land here after the
-	// fillHead's lists were torn down.
+	// closeFiller nils f.rqo, and late Filler requests can still arrive, so drop them.
 	if f.rqo == nil {
 		return
 	}
@@ -351,9 +326,7 @@ func (f *fillHead) handleSuccess(dr doneRequest) {
 	f.node().Debugln(FillPin, "[fill] handleSuccess", dr.c.String())
 
 	if dr.fill != f.fill || f.fc == nil {
-		// Same closeFiller race as handleRequest — production saw
-		// "panic: runtime error: invalid memory address" at the
-		// PushBack below until this guard landed.
+		// Same closeFiller race as handleRequest, which would panic at the PushBack below.
 		return
 	}
 	f.requesting--
@@ -362,10 +335,8 @@ func (f *fillHead) handleSuccess(dr doneRequest) {
 	f.triggerRequest()
 }
 
-// rearmStall re-arms the MaxFillingTime stall timer after progress (a fetched
-// object). Runs only on the single handle() goroutine, so no lock is needed.
-// Under Go 1.23+ timer semantics Reset alone would suffice, but the Stop+drain
-// keeps it correct on any toolchain if a fire raced into f.tc unread.
+// rearmStall restarts the MaxFillingTime timer after progress. Only the handle()
+// goroutine calls it, so no lock is needed.
 func (f *fillHead) rearmStall() {
 	if f.ft == nil {
 		return
@@ -479,22 +450,8 @@ func (f *fillHead) handleReceivedRoot(cr connRoot) {
 
 }
 
-// maxParallel returns the per-Filler parallelism cap used to size
-// both Filler.limit (max in-flight subtree-walking goroutines per
-// Filler) and Filler.rq (the per-Filler request channel buffer).
-//
-// When (*Node).maxFillingParallel is 0 (Config.MaxFillingParallel
-// wasn't set, e.g. callers that construct Config{} directly instead
-// of via NewConfig), we fall back to the documented package default
-// — skyobject.MaxFillingParallel ("ten parallel subtrees"). The
-// previous fallback was a magic 1024 which sized each Filler's
-// channels to 1024; with a handful of concurrent Fillers that pinned
-// 5000+ goroutines parked in (*Filler).get's select on fill.go:82,
-// creating scheduler pressure visible in production pprof. The
-// skyobject docstring notes the cap "should be closer to number of
-// connections that used to fill a Root" — for the typical CXO node
-// that's <= 20, so 10 is a sensible safety-net default. Operators
-// who want a higher cap set Config.MaxFillingParallel explicitly.
+// maxParallel is the per-Filler parallelism cap. A zero config falls back to
+// skyobject.MaxFillingParallel, since a big cap piles up parked goroutines.
 func (f *fillHead) maxParallel() (mp int) {
 	if mp = f.node().maxFillingParallel; mp <= 0 {
 		mp = skyobject.MaxFillingParallel // documented default = 10
@@ -532,19 +489,14 @@ func (f *fillHead) createFiller(cr connRoot) {
 
 	f.tp = time.Now() // time point
 
-	// A non-positive MaxFillingTime would leave f.tc nil and disable the stall
-	// timeout entirely, so a peer that flaps mid-fill pins all the fill's
-	// "wanted" objects in the cache until the connection closes (the leak class
-	// behind #3562). Treat <= 0 as "use the default", not "disable".
+	// Treat <= 0 as the default, not disabled, or a flapping peer pins the wanted objects
+	// until the conn closes (#3562).
 	ft := f.node().config.MaxFillingTime
 	if ft <= 0 {
 		ft = MaxFillingTime
 	}
-	// Hard total-fill ceiling. It must exceed the stall window, or it would
-	// pre-empt the progress-reset stall timer and re-impose a flat total cap
-	// (the very thing that churned big hub Roots). A configured value <= the
-	// stall window (or <= 0) falls back to the package default; if that is
-	// still not larger (an unusually large stall override), use 4x the stall.
+	// The total cap must exceed the stall window or it pre-empts the stall timer. Fall back
+	// to the default, or 4x the stall if that is still too small.
 	htime := f.node().config.MaxTotalFillTime
 	if htime <= ft {
 		htime = MaxTotalFillTime
@@ -701,13 +653,8 @@ func (f *fillHead) request(c *Conn, fill, seq uint64, key cipher.SHA256) {
 
 	var reply, err = c.sendRequest(&msg.RqObject{Key: key})
 
-	// Each send below is guarded with <-f.closeq (the nodeHead's close
-	// channel, promoted via the embedded *nodeHead). handle() — the only
-	// receiver of successq/failureq — stops draining them once it takes its
-	// own <-closeq and terminates, so an unguarded send on these unbuffered
-	// channels would block forever; the deferred await.Done() would never
-	// fire and nodeHead.close's await.Wait() would deadlock (the hang that
-	// t.Skip'd the #3047 leak test).
+	// Guard each send with <-f.closeq. handle() stops draining after close, so a bare send
+	// would block forever and deadlock nodeHead.close.
 	if err != nil {
 		select {
 		case f.failureq <- failedRequest{c, fill, seq, key, err}:
@@ -730,9 +677,7 @@ func (f *fillHead) request(c *Conn, fill, seq uint64, key cipher.SHA256) {
 
 		// incremented by the Want call(s)
 		if _, err := f.node().c.SetWanted(key, x.Value); err != nil {
-			// Recoverable DB error storing a received object — signal the fill
-			// as a failed request (same as any other failure above) instead of
-			// crashing the whole visor.
+			// A recoverable DB error fails the request instead of crashing the visor.
 			f.node().Errorf(err, "SetWanted for %s failed", key.Hex()[:7])
 			select {
 			case f.failureq <- failedRequest{c, fill, seq, key, err}:

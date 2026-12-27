@@ -1,38 +1,7 @@
 // Package group pkg/skychat/group/catalog.go c3-app-chat
-// the discovery catalog: "what does this visor host that it wants found?"
 //
-// # Why this is separate from the probe
-//
-// probe.go answers a question about a group ID you already hold. This
-// answers a question about a PUBLIC KEY, and that is a categorically
-// different disclosure: a probe confirms one 122-bit identifier somebody
-// already had, a catalog turns one key into a list. So it is not the same
-// request with an empty field — it is its own frame, gated on its own
-// per-group opt-in (Record.Listed), and it will never mention a group
-// whose host did not tick the box.
-//
-// Both live on the same well-known port because both are "ask a visor
-// about its groups" and neither mutates anything; one listener is simpler
-// than two.
-//
-// # What a catalog entry is for
-//
-// Channels. A broadcast channel is the one shape here that is useless
-// without discovery: a group gets its members from people who already know
-// each other, but a channel wants an audience it has not met, and until now
-// the only way to reach one was for someone to hand you a link. Groups may
-// be listed too — the mechanism does not care — but the default is off and
-// the reason it exists is channels.
-//
-// # What it deliberately is not
-//
-// Not a network-wide index. There is no aggregator, no crawl, no
-// registration: a catalog is served by the host itself and answers only
-// for the host's own groups, so discovering anything still starts from a
-// public key somebody gave you. That keeps the trust model identical to
-// the rest of skychat — you learn about a visor from a human — while
-// removing the part that was genuinely painful, which was needing a fresh
-// invite link per person for something meant to be public.
+// The discovery catalog lists the groups a visor hosts and opted into listing
+// (Record.Listed). Each host serves only its own, so there is no network-wide index.
 package group
 
 import (
@@ -59,13 +28,8 @@ const (
 	frameKindCatalogResponse = "catalog_response"
 )
 
-// maxCatalogEntries caps one answer.
-//
-// A bound rather than paging: a visor hosting more than this many
-// deliberately-published channels is not a case worth designing for, and
-// an unbounded list would let one request pull an arbitrary amount of
-// writing (names) out of a host. Truncation is reported in the response
-// so a caller can say "showing 64 of 90" instead of quietly lying.
+// maxCatalogEntries caps one answer so a request cannot pull unbounded data from a host.
+// Truncation is reported in the response.
 const maxCatalogEntries = 64
 
 // maxCatalogNameLen bounds an entry's name on receipt. Names are
@@ -76,28 +40,19 @@ const maxCatalogNameLen = 64
 // probeTimeout: a store read under a user watching a spinner.
 const catalogTimeout = 8 * time.Second
 
-// ErrCatalogUnreachable means the host could not be reached or answered
-// nothing — including a host running a build with no catalog at all,
-// which is indistinguishable from silence and equally retryable.
+// ErrCatalogUnreachable means the host was unreachable or silent, including a build with
+// no catalog, and is retryable.
 var ErrCatalogUnreachable = errors.New("group: catalog: host did not answer")
 
-// CatalogRequestMsg asks a visor what it publishes.
-//
-// Carries no filter and no cursor on purpose. A filter would invite
-// probing ("do you host anything called X?") against unlisted groups, and
-// the answer is bounded by maxCatalogEntries anyway.
+// CatalogRequestMsg asks a visor what it publishes. It has no filter, which would invite
+// probing for unlisted groups.
 type CatalogRequestMsg struct {
 	Kind string    `json:"kind"`
 	TS   time.Time `json:"ts"`
 }
 
-// CatalogEntryMsg is one published group on the wire.
-//
-// A subset of GroupDescriptor: enough to render a row and then join it,
-// and nothing about the roster. Note it carries no member count — a
-// listing is an invitation to join, not a report on who already did, and
-// the count is the one field that turns a catalog into surveillance of a
-// channel's popularity.
+// CatalogEntryMsg is one published group on the wire. It has no roster or member count,
+// which would turn the catalog into surveillance of a channel's popularity.
 type CatalogEntryMsg struct {
 	ID        string     `json:"id"`
 	Name      string     `json:"name"`
@@ -114,9 +69,8 @@ type CatalogResponseMsg struct {
 	HostPK  cipher.PubKey     `json:"host_pk"`
 	Entries []CatalogEntryMsg `json:"entries"`
 
-	// Truncated reports that the host had more listed groups than it sent,
-	// so a caller can say so rather than presenting a partial list as
-	// complete. See maxCatalogEntries.
+	// Truncated reports that the host had more listed groups than it sent
+	// (maxCatalogEntries).
 	Truncated bool `json:"truncated,omitempty"`
 }
 
@@ -132,19 +86,16 @@ type CatalogEntry struct {
 	PoWBits   uint8         `json:"pow_bits,omitempty"`
 	PriceHint string        `json:"price_hint,omitempty"`
 
-	// Address is the canonical skychat:// form, so a caller can hand a row
-	// straight to the join path or render it as a QR code. Built by the
-	// RECEIVER from HostPK + ID rather than trusted from the wire — a host
-	// that could name its own address string could name someone else's.
+	// Address is the skychat:// form, built by the receiver from HostPK and ID, since a
+	// host-supplied string could name someone else's.
 	Address string `json:"address"`
 }
 
 // Channel reports whether this entry is a broadcast channel.
 func (e CatalogEntry) Channel() bool { return e.Kind.Channel() }
 
-// Invite rebuilds the invite this entry is equivalent to, so a discovered
-// row joins through exactly the same path as a pasted link. Carries no
-// key, for the same reason GroupDescriptor.Invite does not.
+// Invite rebuilds the equivalent invite so a discovered row joins like a pasted link.
+// It carries no key, as GroupDescriptor.Invite does not.
 func (e CatalogEntry) Invite() Invite {
 	return Invite{
 		ID:      e.ID,
@@ -157,16 +108,10 @@ func (e CatalogEntry) Invite() Invite {
 	}
 }
 
-// ---------------------------------------------------------------------
-// host side
-// ---------------------------------------------------------------------
+// Host side.
 
-// Catalog returns what THIS visor publishes: every non-terminal record
-// with Listed set, newest first, capped at maxCatalogEntries.
-//
-// Newest first because a catalog is a shop window and the thing just
-// opened is the thing worth showing; the cap then drops the oldest rather
-// than an arbitrary slice.
+// Catalog returns this visor's non-terminal Listed records, newest first, so the
+// maxCatalogEntries cap drops the oldest.
 func (m *Manager) Catalog() ([]CatalogEntry, bool, error) {
 	all, err := m.store.List()
 	if err != nil {
@@ -177,10 +122,8 @@ func (m *Manager) Catalog() ([]CatalogEntry, bool, error) {
 		if !r.Listed || r.Status.Terminal() {
 			continue
 		}
-		// Only a visor with roster authority can answer for a group: a
-		// plain member advertising somebody else's channel would be
-		// republishing a claim it cannot back, and its Port/policy view
-		// may be stale in ways it cannot detect.
+		// Only a visor with roster authority may answer for a group, since a plain member could
+		// advertise a stale view it cannot back.
 		if !r.AdministeredBy(m.myPK) {
 			continue
 		}
@@ -200,13 +143,8 @@ func (m *Manager) Catalog() ([]CatalogEntry, bool, error) {
 	return out, truncated, nil
 }
 
-// SetListed opts a group into or out of this visor's catalog.
-//
-// Admin-only, and deliberately NOT gossiped — see Record.Listed. It is a
-// local hosting decision, so it writes the record directly rather than
-// going through moderate(): there is no signed state for other members to
-// converge on, and pretending otherwise would imply an admin can un-list
-// a copy somebody else is advertising.
+// SetListed opts a group in or out of this visor's catalog. It is admin-only and not
+// gossiped (Record.Listed), so it writes the record directly, not via moderate().
 func (m *Manager) SetListed(id string, listed bool) (Record, error) {
 	r, ok, err := m.store.Get(id)
 	if err != nil {
@@ -238,9 +176,8 @@ func (m *Manager) handleCatalogRequest(c net.Conn, asker cipher.PubKey) {
 	entries, truncated, err := m.Catalog()
 	resp := CatalogResponseMsg{Kind: frameKindCatalogResponse, HostPK: m.myPK}
 	if err != nil {
-		// An empty catalog is the honest answer to a failed store read:
-		// there is nothing we can stand behind, and a listing we are not
-		// sure of is worse than none.
+		// On a failed store read answer empty, since a listing we are not sure of is worse than
+		// none.
 		m.log.WithError(err).Debug("group: catalog: read failed; answering empty")
 	} else {
 		resp.Truncated = truncated
@@ -269,17 +206,10 @@ func (m *Manager) handleCatalogRequest(c net.Conn, asker cipher.PubKey) {
 		Debug("group: catalog: answered")
 }
 
-// ---------------------------------------------------------------------
-// caller side
-// ---------------------------------------------------------------------
+// Caller side.
 
-// FetchCatalog asks host what it publishes.
-//
-// Every entry's Address is built here from the host PK we dialed plus the
-// entry's own ID, never taken from the wire: the transport authenticates
-// the host, so an address derived from it cannot point somewhere else,
-// whereas a host-supplied string could advertise a channel it does not
-// own. Same reason Kind is cross-checked against Mode on the join path.
+// FetchCatalog asks host what it publishes. Each Address is built from the dialed host PK
+// and entry ID, never taken from the wire, so it cannot point elsewhere.
 func (m *Manager) FetchCatalog(ctx context.Context, host cipher.PubKey) ([]CatalogEntry, bool, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -337,12 +267,8 @@ func (m *Manager) FetchCatalog(ctx context.Context, host cipher.PubKey) ([]Catal
 	return out, resp.Truncated, nil
 }
 
-// catalogAddress renders the skychat:// group address for an entry.
-//
-// Spelled out here rather than importing pkg/skychat/address, which
-// imports nothing from this package and must keep it that way — address
-// is a leaf that names a group without knowing what one is. The grammar
-// is fixed by that package's Scheme constant and its tests.
+// catalogAddress renders the skychat:// group address. pkg/skychat/address must stay a
+// leaf, so its grammar is repeated here rather than imported.
 func catalogAddress(host cipher.PubKey, id string) string {
 	return "skychat://" + host.Hex() + "/" + id
 }
@@ -384,9 +310,8 @@ func catalogExchange(c net.Conn, body []byte) ([]byte, error) {
 	}
 	frame, err := message.ReadFrame(c)
 	if err != nil {
-		// A host that takes the frame and says nothing is a build without
-		// a catalog — reported as unreachable, which is both true and the
-		// retryable answer a caller should act on.
+		// A host that takes the frame and says nothing has no catalog, so report it as unreachable
+		// and retryable.
 		return nil, fmt.Errorf("%w: %v", ErrCatalogUnreachable, err)
 	}
 	return frame, nil

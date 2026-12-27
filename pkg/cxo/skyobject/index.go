@@ -49,10 +49,7 @@ func (i *indexHeads) setActive() {
 
 }
 
-// Index is internal and used by Container.
-// The Index can't be creaed and used outside.
-// The Index keeps information about last Root
-// objects for fast access
+// Index is internal to Container and keeps each last Root for fast access.
 type Index struct {
 	mx sync.Mutex
 
@@ -186,10 +183,7 @@ func (i *Index) AddFeed(pk cipher.PubKey) (err error) {
 		return
 	}
 
-	// reset the change-on-write list;
-	// we can't use i.feedsl[:0], because
-	// next call rewrite list that can be
-	// used by end-user
+	// Set nil rather than feedsl[:0], since the old list may still be held by a caller.
 	i.feedsl = nil
 
 	if _, ok := i.feeds[pk]; ok == false { //nolint:staticcheck
@@ -266,14 +260,8 @@ func (i *Index) receivedRoot(
 		return r, err
 	}
 
-	// The signature above authenticates `val` against `pk` — the feed the Root
-	// actually arrived on. But every downstream consumer (feed routing, index
-	// keying, OnRootFilled, and TPD's reward/bandwidth attribution) keys on the
-	// *decoded* r.Pub, which the publisher serialized into the value and which
-	// the signature does NOT bind. A Root signed by a real feed but carrying a
-	// mismatched (or zero) Pub would therefore be attributed to the wrong — or
-	// to no — visor. Reject any such Root so the attribution key is provably the
-	// authenticated feed.
+	// The signature does not bind r.Pub, which routing and rewards key on, so reject a Root
+	// whose Pub differs from the authenticated feed.
 	if r.Pub != pk {
 		return nil, fmt.Errorf("root pub %s does not match authenticated feed %s", r.Pub.Hex(), pk.Hex())
 	}
@@ -284,13 +272,8 @@ func (i *Index) receivedRoot(
 	return r, nil
 }
 
-// PreviewRoot method used by node package to check
-// a root recevied for preview-request. The method
-// doesn't check feed, e.g. the ReceviedRoot method
-// can returns data.ErrNoSuchFeed error. This method
-// never return this error. And this method never set
-// Full fields to true, if this Container already
-// have this Root
+// PreviewRoot checks a previewed Root for the node package. Unlike ReceivedRoot it never
+// returns data.ErrNoSuchFeed or sets Full.
 func (i *Index) PreviewRoot(
 	pk cipher.PubKey,
 	sig cipher.Sig,
@@ -306,14 +289,8 @@ func (i *Index) PreviewRoot(
 	return i.receivedRoot(pk, sig, val)
 }
 
-// ReceivedRoot called by the node package to
-// check a received root. The method verify hash
-// and signature of the Root. The method also
-// check database, may be DB already has this
-// root. The method changes nothing in DB, it
-// only checks the Root. The method set Full
-// field of the Root to true if DB already have
-// this Root
+// ReceivedRoot verifies a Root's hash and signature without changing the DB, and sets
+// Full if the DB already has it.
 func (i *Index) ReceivedRoot(
 	pk cipher.PubKey,
 	sig cipher.Sig,
@@ -456,13 +433,8 @@ func (i *Index) addSavedRoot(r *registry.Root, dr *data.Root) {
 	return //nolint:staticcheck
 }
 
-// AddRoot to DB. The method doesn't create feed of the root
-// but if head of the root doesn't exist, then the method
-// creates the head. The method never return already have error,
-// it returns alreadyHave reply instead. E.g. if the Container
-// already have this Root, then the alreadyHave reply will be
-// true. The method never save the Root inside CXDS. E.g. the
-// method adds the Root to index (that is necessary)
+// AddRoot indexes a Root, creating the head but not the feed, without saving it in CXDS.
+// A known Root returns alreadyHave, not an error.
 func (i *Index) AddRoot(r *registry.Root) (alreadyHave bool, err error) {
 
 	i.mx.Lock()
@@ -471,21 +443,8 @@ func (i *Index) AddRoot(r *registry.Root) (alreadyHave bool, err error) {
 	return i.addRoot(r)
 }
 
-// ActiveHead returns nonce of head that contains
-// newest Root object of given feed. If the feed
-// doesn't have Root objects, then reply will be
-// zero. The ActiveHead method looks for timestamps
-// of last Root objects only. E.g. the newest is
-// the newest of last. For example if there are
-// three heads with 100 Root oebjcts, then only
-// timestamps of three last Root objects will
-// be compared. If given feed doesn't exist in DB
-// then reply will be zero too.
-//
-// Every new Root object can change the ActiveHead
-// value if its head is different. And it's impossible
-// to change the ActiveHead value other ways neither
-// than inserting Root
+// ActiveHead returns the nonce of the head with the newest last Root by timestamp, or
+// zero if the feed has no Roots or does not exist.
 func (i *Index) ActiveHead(pk cipher.PubKey) (nonce uint64) {
 
 	i.mx.Lock()
@@ -501,9 +460,7 @@ func (i *Index) ActiveHead(pk cipher.PubKey) (nonce uint64) {
 
 }
 
-// Heads returns list of heads of given feed.
-// The list is list of nonces. One possible
-// error is data.ErrNoSuchFeed
+// Heads returns the head nonces of a feed, or data.ErrNoSuchFeed.
 func (i *Index) Heads(pk cipher.PubKey) (heads []uint64, err error) {
 
 	i.mx.Lock()
@@ -524,9 +481,7 @@ func (i *Index) Heads(pk cipher.PubKey) (heads []uint64, err error) {
 	return
 }
 
-// LastRootSeq returns seq of last Root of given head of
-// given feed. The last Root is Root with the greatest
-// seq number.
+// LastRootSeq returns the greatest Root seq of a head of a feed.
 func (i *Index) LastRootSeq(
 	pk cipher.PubKey, // : feed
 	nonce uint64, //     : head
@@ -547,9 +502,8 @@ func (i *Index) LastRootSeq(
 	return
 }
 
-// RootSeqs returns the seq numbers of the Roots stored for given head of
-// given feed, ascending. It lists what is there, so a caller pruning old
-// Roots touches only those rather than probing every seq down to zero.
+// RootSeqs returns the stored Root seqs of a head in ascending order, so pruning need
+// not probe every seq.
 func (i *Index) RootSeqs(
 	pk cipher.PubKey, // : feed
 	nonce uint64, //     : head
@@ -578,18 +532,8 @@ func (i *Index) RootSeqs(
 	return seqs, err
 }
 
-// LastRoot returns last Root of given head of given feed.
-// The last Root is Root with the greatest seq number. If
-// given head of the feed is blank, then the LastRoot
-// returns data.ErrNotFound. If the head does not exist
-// then the LastRoot returns data.ErrNoSuchFeed.
-//
-// See also ActiveHead method. To get really last Root
-// of a feed combine the methods
-//
-//	r, err = c.LastRoot(pk, c.ActiveHead())
-//
-// The LastRoot returns Root with signature
+// LastRoot returns the signed Root with the greatest seq of a head, or
+// data.ErrNotFound for a blank head and data.ErrNoSuchFeed for a missing one.
 func (i *Index) LastRoot(
 	pk cipher.PubKey, // : feed
 	nonce uint64, //     : head
@@ -606,18 +550,8 @@ func (i *Index) LastRoot(
 		return nil, err
 	}
 
-	// rootByHash can return (nil, ErrNotFound) when the idx still
-	// references a hash whose CXDS bytes have been swept — a real
-	// inconsistency post-#2676 / #2677 now that the cleanup paths
-	// actually remove entries. Pre-fix the immediate r.Full / r.Sig
-	// assignments below nil-derefed the moment cleanup outran the
-	// idx-update, panicking every Publisher.hydrateFromContainer on
-	// startup and crashlooping the visor. Returning the err lets the
-	// caller fall back (Publisher.New logs Warn and starts with empty
-	// tree) instead of taking down the process. r==nil + err==nil
-	// shouldn't happen — DecodeRoot returns either (val, nil) or
-	// (nil, err) — but guard it anyway so a future refactor doesn't
-	// reintroduce the panic shape.
+	// The index can reference a hash whose bytes were swept, so return the error instead of
+	// nil-dereferencing r, which crashlooped the visor.
 	if r, err = i.c.rootByHash(lr.Hash); err != nil {
 		return r, err
 	}
@@ -815,11 +749,8 @@ func (i *Index) DelHead(pk cipher.PubKey, nonce uint64) (err error) {
 	return
 }
 
-// delRoot removes Root from IdxDB and from the Index
-// and returns the Root to decrement all related values;
-// the delRoot must be called undex lock; but decrementing
-// should be performed outside the lock to release the
-// Index
+// delRoot removes a Root from IdxDB and Index and returns it. Call it under lock, and
+// decrement the values outside the lock.
 func (i *Index) delRoot(
 	pk cipher.PubKey, //       : feed
 	nonce uint64, //           : head
@@ -873,9 +804,7 @@ func (i *Index) delRoot(
 
 		rootHash = dr.Hash
 
-		// if found, then the ir is not nil, because the head is not
-		// blank and we keep last Root of every head in the Index
-		// for fast access
+		// If found, ir is not nil, since the Index keeps the last Root of every head.
 
 		if err = rs.Del(seq); err != nil || seq != ir.Seq {
 			return err
@@ -949,15 +878,8 @@ func (i *Index) delPackWalkFunc(
 		err error, //          : a DB error
 	) {
 
-		// Skip blank hashes (e.g. an unset Ref.Sub field on a
-		// leaf TreeEntry). Calling getNoCache on the zero hash
-		// returns ErrNotFound, which aborts the walk and leaves
-		// every sibling-and-after reference undecremented — the
-		// upstream cause of TPD's CXDS-bytes-keep-climbing leak
-		// despite RemoveRootObjects firing on every publish.
-		// Mirrors the same guard in (*Container).Save's walkFunc
-		// (skyobject/unpack.go) where blank refs were already
-		// filtered before this Walk path was discovered.
+		// Skip blank hashes such as an unset Ref.Sub, or ErrNotFound aborts the walk and leaves
+		// later references undecremented.
 		if hash == (cipher.SHA256{}) {
 			return deepper, err
 		}
@@ -971,21 +893,8 @@ func (i *Index) delPackWalkFunc(
 		// if it will be deleted by the -1
 
 		if val, rc, err = i.c.getNoCache(hash, -1); err != nil {
-			// Best-effort decrement (#2678 root-cause fix). The
-			// previous shape returned the error here, which made
-			// walkRoot abort the entire tree-walk on the first
-			// missing hash. In practice that's a sibling/sub-tree
-			// already swept by an earlier RemoveObjects pass — the
-			// orphaned-bytes signature the production TPD leak
-			// reported: every undecremented sibling stays at
-			// rc>=1 forever, and no later cleanup retries because
-			// the parent seq has been removed from idx.
-			//
-			// Swallow ErrNotFound: the missing hash has nothing
-			// for us to decrement, but the rest of the tree still
-			// does. Any non-NotFound error (real DB failure)
-			// continues to bubble up — those are bugs we want
-			// loud.
+			// Ignore ErrNotFound so the rest of the tree is still decremented, or it leaks (#2678).
+			// Other errors still return.
 			if errors.Is(err, data.ErrNotFound) {
 				err = nil
 				return deepper, err
@@ -1049,10 +958,7 @@ func (i *Index) DelRoot(pk cipher.PubKey, nonce, seq uint64) (err error) {
 	return i.delRootRelatedValues(rootHash)
 }
 
-// Feeds returns list of feeds. For performance
-// the list built once until changes (add/remove
-// feed), thus it's unsafe to modify the list.
-// Copy the list if you want to modify it
+// Feeds returns a list rebuilt only on feed changes, so copy it before modifying it.
 func (i *Index) Feeds() (feeds []cipher.PubKey) {
 
 	i.mx.Lock()
@@ -1095,11 +1001,8 @@ func (i *Index) ContainsHead(pk cipher.PubKey, nonce uint64) (yep bool) {
 	return
 }
 
-// AddHead adds head. A head will be added automatically if
-// AddRoot called and head of the Root doesn't exist. But
-// it's possible to add an empty head to save it in DB.
-// It has no practical value. The head will be saved in DB
-// and the Heads method will return it even if it empty
+// AddHead adds an empty head, saved in the DB. AddRoot adds heads itself, so this has no
+// practical use.
 func (i *Index) AddHead(pk cipher.PubKey, nonce uint64) (err error) {
 
 	i.mx.Lock()
@@ -1140,9 +1043,7 @@ func (i *Index) AddHead(pk cipher.PubKey, nonce uint64) (err error) {
 
 }
 
-// Close Index syncing it with DB. Access time
-// of Root objects is not saved in DB and should
-// be synchronized with the Index
+// Close closes the Index, syncing Root access times to the DB.
 func (i *Index) Close() (err error) {
 	i.mx.Lock()
 	defer i.mx.Unlock()

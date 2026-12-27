@@ -1,7 +1,4 @@
-// Package cliskychat — verbose_test.go: pins counter-delta rendering.
-// Operator-facing: a botched delta render is worse than no verbose
-// output because it gives a false reading of which layer absorbed
-// the failure during baseline testing.
+// Pins counter-delta rendering, since a wrong delta points at the wrong failing layer.
 package cliskychat
 
 import (
@@ -30,9 +27,7 @@ func TestStatusCountersDeltaSurfacesOnlyChanges(t *testing.T) {
 }
 
 func TestStatusCountersDeltaProblematicSend(t *testing.T) {
-	// A send that took the retry path + the fallback path BUT
-	// ultimately succeeded. Operator should see msg=+1 AND
-	// retry=+1 AND fallback=+1 — that's the diagnostic value.
+	// A send that succeeded after retry and fallback must show msg, retry and fallback +1.
 	c := &statusCounters{
 		OutboundMsgCount:      6,
 		OutboundRetryCount:    8,
@@ -52,9 +47,7 @@ func TestStatusCountersDeltaProblematicSend(t *testing.T) {
 }
 
 func TestStatusCountersDeltaNilPrev(t *testing.T) {
-	// Edge case: status fetch failed pre-send, so prev is nil.
-	// Render <no baseline> rather than panic or compare against
-	// zeros (which would surface false +N deltas on every counter).
+	// A nil prev must render <no baseline>, not panic or compare against zeros.
 	c := &statusCounters{OutboundMsgCount: 5}
 	if got := c.delta(nil); got != "<no baseline>" {
 		t.Errorf("delta nil-prev: got %q, want %q", got, "<no baseline>")

@@ -9,12 +9,8 @@ import (
 	"github.com/skycoin/skywire/pkg/skyenv"
 )
 
-// TestTunnelsDefaultIsTwo pins BOTH of the app's --tunnels defaults to the one
-// shared constant. The app is launched two ways — as a standalone binary
-// (cobra, RootCmd) and by the visor with a persisted arg list
-// (clientConfig.parseArgs' own flag set) — and the hypervisor UI passes no
-// --tunnels at all, so the two defaults drifting apart would silently give the
-// GUI a different aggregation width than the CLI (the CLI/GUI parity rule).
+// TestTunnelsDefaultIsTwo pins both --tunnels defaults (cobra and parseArgs) to one constant,
+// or the hypervisor UI and CLI would differ.
 func TestTunnelsDefaultIsTwo(t *testing.T) {
 	require.Equal(t, 2, skyenv.SkysocksClientTunnels)
 

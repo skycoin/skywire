@@ -1,34 +1,7 @@
 // Package commands cmd/apps/skychat/commands/pairing.go c4-app-chat
 //
-// Pair-feed integration: HTTP endpoints, structured-message handshake
-// over the legacy direct path, and the inbound-poll bridge into the
-// existing SSE pipeline.
-//
-// All pairing functionality is gated behind --pair-enable so the CI
-// e2e tests that exercise the legacy plain-text DMs are unaffected.
-// When the flag is on, skychat opens an RPC connection to the local
-// visor (localhost:3435 by default) and exposes the visor's pair
-// methods over its HTTP API.
-//
-// Handshake flow (Alice initiates with Bob):
-//
-//  1. Alice's UI: POST /pair {peer_pk: bob}
-//  2. Alice's skychat: visor.PairAdd(bob) (status pending);
-//     send {type:"pair-invite"} to Bob via legacy direct dial.
-//  3. Bob's skychat handleConn: stores invite in pending set,
-//     pushes a channel="pair-invite" SSE event so the UI shows
-//     accept/decline buttons. NO automatic PairAdd on Bob's side.
-//  4. Bob accepts via UI → POST /pair/invites/<alice>/accept:
-//     visor.PairAdd(alice) + visor.PairMarkActive(alice); send
-//     {type:"pair-ack"} to alice. (Decline path sends
-//     {type:"pair-decline"} and drops the pending entry.)
-//  5. Alice's skychat handleConn: pair-ack → visor.PairMarkActive(bob);
-//     pair-decline → visor.PairRemove(bob). Both sides now in sync.
-//
-// Legacy plain-text DMs continue to work alongside the structured
-// envelope: handleConn first tries to JSON-decode each frame; on
-// parse error or unrecognized type it falls back to the plain-text
-// path.
+// Pair feeds over HTTP, the pair-invite/ack/decline handshake over the direct path, and the
+// inbox bridge to SSE. Gated by --pair-enable. Invites are never accepted automatically.
 package commands
 
 import (
@@ -70,9 +43,7 @@ var pairPollerCancel context.CancelFunc
 // pairPollerStopped is closed when the SSE-bridge goroutine has returned.
 var pairPollerStopped chan struct{}
 
-// Structured-message envelope. Plain-text DMs continue to be sent
-// raw (no JSON envelope) so the existing CI tests are unchanged;
-// only pair-control messages use this format.
+// pairMsg is the pair-control envelope. Plain DMs stay raw with no JSON envelope.
 type pairMsg struct {
 	Type   string `json:"type"`
 	FromPK string `json:"from_pk,omitempty"`
@@ -162,11 +133,8 @@ func pendingInvitesSaveLocked() {
 	}
 }
 
-// pendingPut records a fresh invite. Idempotent — re-invites from the
-// same peer just bump the timestamp. Reports whether this was the first
-// invite from that peer, so a caller can tell an announcement from a
-// repeat: a peer that retries its invite (a reconnect, a resend) is not
-// news to a user already looking at it in the sidebar.
+// pendingPut records an invite, and a repeat only bumps the timestamp. It reports whether this
+// is the peer's first, so retries are not announced again.
 func pendingPut(peerPK cipher.PubKey) bool {
 	pendingInvitesMu.Lock()
 	defer pendingInvitesMu.Unlock()
@@ -203,15 +171,8 @@ func pendingList() []pendingInvite {
 	return out
 }
 
-// notifyInviteSSE broadcasts a structured envelope to every connected
-// SSE client so the browser hears about new invites in real time.
-// The hub drops to per-client buffers internally if any consumer is
-// slow.
-//
-// Live-only: this is an alert about a state change, and the state itself
-// is served by /pair/invites, which the page fetches on every connect. A
-// replayed alert therefore adds nothing but a second toast for an invite
-// the user has already been shown — see sseHub.broadcastLive.
+// notifyInviteSSE alerts connected SSE clients of an invite change. It is live only, since
+// /pair/invites holds the state and replay would toast it again.
 func notifyInviteSSE(peerPK cipher.PubKey, kind string) {
 	envelope := map[string]string{
 		"channel": "pair-invite",
@@ -236,12 +197,8 @@ func notifyInviteSSE(peerPK cipher.PubKey, kind string) {
 	})
 }
 
-// connectPairRPC dials the local visor's RPC and stores the client
-// in pairRPC. Best-effort — a failure logs and continues without
-// the pair RPC; the watchdog (startPairRPCWatchdog) will retry the
-// dial periodically. All actual mutation of pairRPC goes through
-// connectPairRPCLocked so the package-level pointer is guarded by
-// pairRPCMu.
+// connectPairRPC dials the visor RPC on a best-effort basis, and the watchdog retries. All
+// writes to pairRPC go through connectPairRPCLocked, guarded by pairRPCMu.
 func connectPairRPC() {
 	if !pairEnable {
 		return
@@ -282,9 +239,8 @@ func startPairPoller(parent context.Context) {
 // notification, since a feed delivers its old messages again after a restart.
 const pairNoticeMaxAge = time.Hour
 
-// pairInboxReader reads the visor's inbox. It reads the whole inbox each time
-// and remembers what it handled. A time cursor would skip messages, because
-// their times come from the clocks of different peers.
+// pairInboxReader reads the whole inbox each time and remembers what it handled. A time cursor
+// would skip messages, as their times come from different peers' clocks.
 type pairInboxReader struct {
 	handled map[string]bool
 }
@@ -322,14 +278,9 @@ func (in *pairInboxReader) read() {
 		if revoked[m.PeerPK.Hex()] {
 			continue
 		}
-		// A typed record is control traffic, not a chat line, and must
-		// never reach the browser as a message — an unrecognized one
-		// would render as an empty bubble.
+		// A typed record is control traffic and would show as an empty bubble.
 		if m.Type != "" {
-			// A retraction: the peer deleted a message they sent us,
-			// so drop our stored copy and tell the browser to remove
-			// the bubble. Same dm-status event the framed-conn
-			// OnDelete emits, so the UI has one code path for both.
+			// The peer deleted a message, so drop our copy and send the same dm-status event as OnDelete.
 			if m.Type == pairing.MessageTypeDelete {
 				forgetPersisted(m.PeerPK.Hex(), m.ID)
 				broadcastDMStatus(m.ID, dmStatusDeleted, m.PeerPK.Hex())
@@ -429,11 +380,8 @@ func pairMessageDelete(peer cipher.PubKey, id string) error {
 	return nil
 }
 
-// revokedPairSet returns the hex PKs of pairs whose record is revoked.
-// Refreshed on every poll tick (not cached at startup) so a peer that is
-// re-paired mid-session starts flowing again on the next tick rather than
-// after a restart. An empty set on error: a failed listing must not turn
-// into dropped messages.
+// revokedPairSet returns the hex PKs of revoked pairs, read each poll so re-pairing takes
+// effect at once. It is empty on error so no messages are dropped.
 func revokedPairSet() map[string]bool {
 	out := map[string]bool{}
 	var pairs []visorapi.PairInfo
@@ -462,13 +410,8 @@ func stopPairPoller() {
 	}
 }
 
-// registerPairHTTPHandlers wires the /pair endpoints onto mux.
-// No-op when --pair-enable is false.
-//
-// Pattern precedence: net/http picks the longest matching prefix, so
-// /pair/invites and /pair/invites/ shadow /pair/ for the invite
-// subtree. This lets the invite handlers be cleanly separate from
-// the per-pair item handler without parsing the path twice.
+// registerPairHTTPHandlers wires the /pair endpoints, or nothing without --pair-enable.
+// net/http's longest match lets /pair/invites shadow /pair/.
 func registerPairHTTPHandlers(ctx context.Context, mux *http.ServeMux) {
 	if !pairEnable {
 		return
@@ -480,16 +423,8 @@ func registerPairHTTPHandlers(ctx context.Context, mux *http.ServeMux) {
 	mux.HandleFunc("/pair/", requireAuthFunc(waitsOnPeer(pairItemHandler(ctx))))
 }
 
-// pairInboxHandler serves GET /pair/inbox — snapshot of inbound pair
-// messages newer than ?since=<RFC3339>, capped at ?limit=N (default
-// 100, max 1000). Non-destructive; the visor's pairInbox keeps the
-// ring intact across reads, so this endpoint and the SSE-bridge
-// poller co-exist without consuming each other's view.
-//
-// Pairs with the CLI's `cli skychat pair poll` command (#2699), which
-// hits this exact URL shape and decodes the response as a JSON array
-// of visor.PairMessage. Without this handler the path falls into the
-// /pair/<pk> catchall and is rejected as an invalid peer-pk.
+// pairInboxHandler serves GET /pair/inbox?since=&limit= (default 100, max 1000) without
+// consuming the ring. `cli skychat pair poll` calls it (#2699).
 func pairInboxHandler() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !pairRPCAlive() {
@@ -532,10 +467,7 @@ func pairInboxHandler() http.HandlerFunc {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		// Take the newest `limit` entries when the ring window is
-		// larger than the caller wants. snapshotAfter returns oldest-
-		// first; the CLI prints oldest-first too, so truncating the
-		// HEAD (newest) would surprise it — drop the OLDEST extras.
+		// Over the limit, drop the oldest, since both the snapshot and the CLI are oldest first.
 		if len(msgs) > limit {
 			msgs = msgs[len(msgs)-limit:]
 		}
@@ -592,16 +524,12 @@ func pairInvitesItemHandler(ctx context.Context) http.HandlerFunc {
 
 		switch segments[1] {
 		case "accept":
-			// Create the local pair (status starts at pending; the
-			// initiator's PairMarkActive on receiving our ack will
-			// flip them, but on this side we'd want active too).
+			// Create the local pair record, which starts as pending.
 			if err := pairRPCCall("PairAdd", func(c visorapi.API) error { return c.PairAdd(peer) }); err != nil {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}
-			// Mark our own side active immediately — the user
-			// just consented, so there's no further confirmation
-			// needed.
+			// The user just consented, so mark our side active at once.
 			if err := pairRPCCall("PairMarkActive", func(c visorapi.API) error { return c.PairMarkActive(peer) }); err != nil {
 				appLog("Pairing: PairMarkActive after accept failed: %v", err)
 			}
@@ -688,9 +616,7 @@ func pairItemHandler(ctx context.Context) http.HandlerFunc {
 			http.Error(w, "pairing disabled (visor RPC unavailable)", http.StatusServiceUnavailable)
 			return
 		}
-		// Path forms accepted:
-		//   /pair/<pk>            DELETE  → remove
-		//   /pair/<pk>/message    POST    → send via CXO
+		// Accepts DELETE /pair/<pk> and POST /pair/<pk>/message.
 		rest := strings.TrimPrefix(r.URL.Path, "/pair/")
 		segments := strings.SplitN(rest, "/", 2)
 		if len(segments) == 0 || segments[0] == "" {
@@ -719,10 +645,7 @@ func pairItemHandler(ctx context.Context) http.HandlerFunc {
 				http.Error(w, "invalid body: "+err.Error(), http.StatusBadRequest)
 				return
 			}
-			// The reply carries the message id — the same shape /message
-			// returns for a receipts send, and for the same reason: without
-			// it the browser has no name for this bubble and can't offer
-			// "delete for everyone" on it.
+			// Return the message id, or the browser cannot offer "delete for everyone".
 			var msgID string
 			if err := pairRPCCall("PairSend", func(c visorapi.API) error {
 				id, e := c.PairSend(peer, body.Text)
@@ -739,10 +662,7 @@ func pairItemHandler(ctx context.Context) http.HandlerFunc {
 				"id": msgID,
 			})
 
-		// DELETE /pair/<pk>/message?id=<id> — delete-for-everyone on the CXO
-		// path. Publishes a retraction onto the pair feed (durable, so an
-		// offline peer applies it on its next sync) and tombstones our own
-		// bubble via the same dm-status event the framed-conn path uses.
+		// Delete for everyone publishes a durable retraction, which an offline peer applies on sync.
 		case len(segments) == 2 && segments[1] == "message" && r.Method == http.MethodDelete:
 			id := strings.TrimSpace(r.URL.Query().Get("id"))
 			if id == "" {
@@ -762,19 +682,13 @@ func pairItemHandler(ctx context.Context) http.HandlerFunc {
 	}
 }
 
-// handlePairControlFrame attempts to interpret a frame as a pair
-// control message. Returns true when the frame was a recognized
-// control type and was handled (so handleConn shouldn't surface it
-// as a chat message); false when the frame is plain text or
-// malformed JSON, in which case handleConn falls through to the
-// legacy text path.
+// handlePairControlFrame handles a recognized pair-control frame and returns true. Plain text
+// or bad JSON returns false for the text path.
 func handlePairControlFrame(ctx context.Context, peerPK cipher.PubKey, raw []byte) bool {
 	if !pairEnable || !pairRPCAlive() {
 		return false
 	}
-	// Quick reject: pair envelopes are objects, so a non-`{` first
-	// byte can't be one. Avoids invoking the JSON parser on every
-	// plain-text DM.
+	// Envelopes are objects, so skip the JSON parser unless the first byte is `{`.
 	trimmed := bytesTrimSpace(raw)
 	if len(trimmed) == 0 || trimmed[0] != '{' {
 		return false
@@ -794,25 +708,17 @@ func handlePairControlFrame(ctx context.Context, peerPK cipher.PubKey, raw []byt
 	}
 	switch env.Type {
 	case pairTypeInvite:
-		// The from_pk in the envelope is informational — we use the
-		// legacy connection's RemoteAddr.PubKey as the authoritative
-		// identity. The pair is NOT created here: the invite is
-		// stored as pending and surfaced to the UI, which calls
-		// /pair/invites/<pk>/accept when the user consents.
+		// The connection's PubKey is the identity, not from_pk. The invite stays pending, with no
+		// pair, until the user accepts.
 		appLog("Pairing: pair-invite from %s (pending user consent)", peerPK.Hex())
-		// Announce the first one only. The invite is stored either way —
-		// the retry is what keeps the record alive across a dropped
-		// connection — but a peer that re-sends does not earn a second
-		// toast for an invite already sitting in the user's sidebar.
+		// Announce only the first invite. Repeats are stored but raise no second toast.
 		if pendingPut(peerPK) {
 			notifyInviteSSE(peerPK, "received")
 		}
 		return true
 
 	case pairTypeAck:
-		// Initiator side: the peer accepted our invite. Promote the
-		// pending pair record to active so the UI shows it as
-		// confirmed.
+		// The peer accepted our invite, so make the pending record active.
 		appLog("Pairing: pair-ack from %s — peer accepted", peerPK.Hex())
 		if err := pairRPCCall("PairMarkActive", func(c visorapi.API) error { return c.PairMarkActive(peerPK) }); err != nil {
 			appLog("Pairing: PairMarkActive after ack failed: %v", err)
@@ -847,10 +753,7 @@ func pairControlSend(ctx context.Context, peer cipher.PubKey, msgType string) {
 	})
 }
 
-// sendPairControl sends a structured pair-control message to peerPK
-// via the legacy direct path. Reuses the existing conns map and
-// dial logic from messageHandler — we don't call messageHandler
-// directly because that's HTTP-shaped.
+// sendPairControl sends a pair-control message to peerPK over the legacy direct path.
 func sendPairControl(ctx context.Context, peerPK cipher.PubKey, msgType string) error {
 	id := make([]byte, 8)
 	_, _ = rand.Read(id) //nolint:errcheck // crypto/rand does not fail
@@ -858,10 +761,8 @@ func sendPairControl(ctx context.Context, peerPK cipher.PubKey, msgType string) 
 	if err != nil {
 		return err
 	}
-	// Pair-control frames ride the shared DM controller's conns (dial/reuse +
-	// raw write, trying skynet then dmsg). The inbound side is consumed by the
-	// controller's PreHandleFrame hook → handlePairControlFrame. A peer no
-	// network reaches gets the frame from its dmsg-async inbox instead.
+	// Uses the DM controller's conns, skynet then dmsg. A peer no network reaches gets the frame
+	// from its dmsg-async inbox.
 	parked, err := chatCtrl.SendRawAcked(ctx, peerPK, body, hex.EncodeToString(id), pairAckWait)
 	if parked && chatLog != nil {
 		chatLog.Infof("pair %s for %s parked on its inbox until it comes back", msgType, peerPK.Hex())
@@ -869,14 +770,8 @@ func sendPairControl(ctx context.Context, peerPK cipher.PubKey, msgType string) 
 	return err
 }
 
-// parsePK parses a hex-encoded public key and returns a cipher.PubKey.
-//
-// The empty string is rejected explicitly: cipher.PubKey.UnmarshalText treats
-// "" as a no-op and returns a nil error, so without this guard an absent
-// peer_pk in a request body would parse as the all-zero key and be handed to
-// PairAdd/PairSend/SendRaw as if it were a real peer. The path-based callers
-// pre-check for an empty segment; the body-based ones (POST /pair, /delete,
-// /read-receipt, /request-file, /voice/call) rely on this.
+// parsePK parses a hex public key and rejects "", which UnmarshalText accepts as the zero
+// key. Body-based callers rely on this.
 func parsePK(s string) (cipher.PubKey, error) {
 	if strings.TrimSpace(s) == "" {
 		return cipher.PubKey{}, errors.New("empty public key")
@@ -888,9 +783,7 @@ func parsePK(s string) (cipher.PubKey, error) {
 	return pk, nil
 }
 
-// bytesTrimSpace drops leading whitespace bytes from b — a tiny
-// helper kept here to avoid importing strings or bytes for the
-// JSON-vs-text fast-reject in handlePairControlFrame.
+// bytesTrimSpace drops leading whitespace, for the fast reject in handlePairControlFrame.
 func bytesTrimSpace(b []byte) []byte {
 	for i := range b {
 		switch b[i] {

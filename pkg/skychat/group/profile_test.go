@@ -1,9 +1,6 @@
 // Package group pkg/skychat/group/profile_test.go c3-app-chat
 //
-// The responder's disclosure policy, exercised over a net.Pipe rather than a
-// real transport: what a stranger gets back for asking "who are you?" is
-// decided entirely by handleProfileRequest, and none of it depends on dmsg
-// being up.
+// Tests what a stranger gets from handleProfileRequest, over a net.Pipe.
 package group
 
 import (
@@ -107,9 +104,8 @@ func TestProfileResponseCarriesWhatWasSet(t *testing.T) {
 	}
 }
 
-// "Nothing said" is a legitimate answer, and it must be an ANSWER: silence
-// is how an unreachable host looks, and an asker should not be left retrying
-// something that will not improve.
+// TestProfileResponseIsEmptyWhenNothingIsPublished checks that an unset profile still gets
+// an answer, since silence looks like an unreachable host.
 func TestProfileResponseIsEmptyWhenNothingIsPublished(t *testing.T) {
 	me := testPK(t)
 	for name, m := range map[string]*Manager{

@@ -13,16 +13,8 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 )
 
-// Frame is one outbound message split into a small per-message Head (the
-// 8-byte seq/rseq the CXO Conn prepends) and a Body (the encoded message).
-// Splitting them lets a broadcast encode the (potentially large) Body ONCE and
-// share that immutable []byte across every subscriber connection — each conn
-// supplies only its own tiny Head. On the wire the frame is identical to the
-// old single-buffer form: [4-byte length][Head][Body]. Sharing the Body is what
-// turns a fan-out of an N-MB feed to M subscribers from O(N*M) memory + encode
-// CPU (one encoded+buffered copy per conn) into O(N + M). See
-// docs — the transport-discovery CXO node ballooned to multi-GB RSS re-encoding
-// the all-transports feed once per subscriber.
+// Frame is an outbound message as a per-conn Head plus a Body shared by all subscribers
+// of a broadcast. The wire format is [4-byte length][Head][Body].
 type Frame struct {
 	Head []byte
 	Body []byte
@@ -46,10 +38,8 @@ var ErrSendTimeout = errors.New("cxo transport: send queue full")
 // ErrSendStopped is returned by SendFrame when its stop channel closes.
 var ErrSendStopped = errors.New("cxo transport: send stopped")
 
-// Connection wraps a net.Conn with length-prefixed (4 bytes, big-endian)
-// message I/O. The owner reads frames with ReadFrame. Outbound frames go
-// through a queue that a writer goroutine drains only while it is non-empty,
-// so an idle connection holds no goroutine of its own.
+// Connection does 4-byte big-endian length-prefixed I/O over a net.Conn. A writer
+// goroutine runs only while the send queue is non-empty.
 type Connection struct {
 	conn net.Conn
 	tcp  bool
@@ -115,13 +105,8 @@ func (c *Connection) Close() {
 		return
 	}
 	c.closed = true
-	// Force-unblock a read parked in io.ReadFull BEFORE closing. When the
-	// remote peer vanishes without a FIN/RST (the common dmsg half-dead-stream
-	// case), net.Conn.Close() does NOT reliably interrupt an in-flight Read,
-	// only a read deadline does. Without this the owning CXO Conn.run never
-	// returns, which once leaked tens of thousands of goroutines and multi-GB
-	// RSS on the transport-discovery CXO node. Under mu so a ReadFrame timeout
-	// cannot clear it.
+	// Set a read deadline before Close, since Close alone does not wake a Read on a half-dead
+	// dmsg stream. Under mu so a ReadFrame timeout cannot clear it.
 	c.conn.SetReadDeadline(time.Now()) //nolint:errcheck,gosec
 	c.mu.Unlock()
 	c.conn.Close() //nolint:errcheck,gosec
@@ -132,9 +117,8 @@ func (c *Connection) Close() {
 	c.qmu.Unlock()
 }
 
-// Interrupt makes a blocked or later ReadFrame return ErrInterrupted. Frames
-// already queued are written first, then the connection closes, since some
-// carriers (a VStream over skywire transports) ignore read deadlines.
+// Interrupt makes ReadFrame return ErrInterrupted. Queued frames are written before the
+// close, since some carriers ignore read deadlines.
 func (c *Connection) Interrupt() {
 	c.mu.Lock()
 	if c.closed || c.interrupted {
@@ -167,10 +151,8 @@ func (c *Connection) setReadDeadline(t time.Time) error {
 	return c.conn.SetReadDeadline(t)
 }
 
-// ReadFrame reads one frame. A timeout above zero bounds the read and returns
-// an error satisfying os.IsTimeout when it passes. A failed read closes the
-// connection, since a partly read frame leaves the stream unusable, except
-// after Interrupt, which leaves writes to the owner.
+// ReadFrame reads one frame, with a timeout if above zero (os.IsTimeout). A failed read
+// closes the conn, except after Interrupt, which leaves writes to the owner.
 func (c *Connection) ReadFrame(timeout time.Duration) ([]byte, error) {
 	c.rmu.Lock()
 	defer c.rmu.Unlock()
@@ -247,9 +229,8 @@ func (c *Connection) QueueFrame(f Frame) bool {
 	return true
 }
 
-// SendFrame queues f, waiting up to timeout while the queue is full. It
-// returns ErrSendTimeout when the wait runs out and ErrSendStopped when stop
-// closes first.
+// SendFrame queues f, waiting up to timeout while full. It returns ErrSendTimeout, or
+// ErrSendStopped if stop closes first.
 func (c *Connection) SendFrame(f Frame, stop <-chan struct{}, timeout time.Duration) error {
 	if c.QueueFrame(f) {
 		return nil
@@ -314,9 +295,7 @@ func (c *Connection) writeLoop() {
 	}
 }
 
-// writeFrame writes one small prefix (4-byte length + Head) then the Body,
-// from its own (possibly shared) backing array with no copy. Wire bytes are
-// identical to the old [length][Head||Body] form.
+// writeFrame writes the length and Head, then the possibly shared Body without copying.
 func (c *Connection) writeFrame(f Frame) error {
 	prefix := make([]byte, 4+len(f.Head))
 	binary.BigEndian.PutUint32(prefix, uint32(len(f.Head)+len(f.Body))) //nolint:gosec

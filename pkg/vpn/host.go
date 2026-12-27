@@ -11,10 +11,8 @@ import (
 	"time"
 )
 
-// HostNetwork is the network of the computer a browser visor runs on, as a
-// host bridge lends it: a TUN device there and its routing table. With
-// ClientConfig.Host the client sets them up through it, as it sets up its
-// own OS natively.
+// HostNetwork is the TUN and routing table a host bridge lends a browser visor. With
+// ClientConfig.Host the client configures them like a native OS.
 type HostNetwork interface {
 	TUN(ctx context.Context) (TUNDevice, error)
 	// Net runs "gateway", "setup <tun> <cidr> <mtu>" or

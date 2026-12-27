@@ -1,26 +1,7 @@
 // Package group pkg/skychat/group/session_lifecycle_test.go c3-app-chat
 //
-// Coverage for the Session bring-up path that the rest of this package's tests
-// skipped as "needs a mesh": Open's validation arms, openOwner / openMember /
-// newPublisher, the owner heartbeat loop, ReplayHistoryThrough, and
-// BroadcastRoster.
-//
-// None of this needs dmsg. group.Config has a native-TCP mode (TCPListenAddr +
-// PeerAddrs) — the same one commands.startCXOGroup uses for --cxo-group — and
-// in that mode newPublisher goes through treestore's TCP transport with an
-// in-memory CXDS, so a real session comes up on 127.0.0.1 with a real
-// publisher, real signing and a real feed.
-//
-// SCOPE: every test here is SINGLE-NODE. Session.Connect / ReconnectPeer and
-// cross-node delivery are deliberately NOT covered, because the native-TCP CXO
-// link is not reliably establishable in-process: it connects in isolation but
-// blocks out its deadline under load, since a subscriber whose publisher has no
-// fresh root to announce waits rather than syncing what is already on the feed.
-// Production lives with exactly that — commands.startCXOGroup treats its first
-// Connect as best-effort and drives per-peer reconnects on a ticker, and
-// manager.detectStaleAndReconnect does the same — but a unit test built on it
-// is just flaky, which is worse than no test. Cross-node group delivery belongs
-// in the e2e lane alongside the dmsg-backed pairing integration tests.
+// Session bring-up tests over native TCP. They are SINGLE-NODE only, since the in-process
+// CXO link blocks under load. Cross-node delivery belongs in the e2e lane.
 package group
 
 import (
@@ -78,10 +59,8 @@ func (i *msgInbox) snapshot() []Message {
 	return append([]Message(nil), i.msgs...)
 }
 
-// openTCPGroup opens BOTH roles of a native-TCP group. Nothing here connects
-// them (see the scope note at the top of the file) — opening both is how
-// openOwner AND openMember get exercised, and it lets a test assert the
-// structural difference between the two.
+// openTCPGroup opens both roles of a native-TCP group without connecting them, to exercise
+// openOwner and openMember.
 func openTCPGroup(t *testing.T, heartbeat time.Duration) (owner, member *tcpNode) {
 	t.Helper()
 	id := uuid.NewString()
@@ -232,9 +211,8 @@ func TestSessionTCP_ReplayHistoryThrough(t *testing.T) {
 
 // --- heartbeat --------------------------------------------------------------
 
-// TestSessionTCP_HeartbeatPublishes — the owner-side heartbeat is what lets
-// members detect a silently-stalled subscriber. It rides the normal publish
-// path but must NOT surface as chat content.
+// TestSessionTCP_HeartbeatPublishes checks that owner heartbeats publish and do not show as
+// chat.
 func TestSessionTCP_HeartbeatPublishes(t *testing.T) {
 	owner, member := openTCPGroup(t, 50*time.Millisecond)
 	// Heartbeats wait for a connection. Best effort, as in production: the conn
@@ -271,9 +249,8 @@ func TestSessionTCP_HeartbeatPublishes(t *testing.T) {
 
 // --- BroadcastRoster --------------------------------------------------------
 
-// TestBroadcastRoster_AdminOnly — the roster re-broadcast is how late joiners
-// hydrate the member set. Only admins may issue it; a non-admin publishing
-// roster mutations would let any member rewrite the group.
+// TestBroadcastRoster_AdminOnly checks that only admins publish roster mutations, or any
+// member could rewrite the group.
 func TestBroadcastRoster_AdminOnly(t *testing.T) {
 	founder, fsk := cipher.GenerateKeyPair()
 	a, _ := cipher.GenerateKeyPair()
@@ -309,10 +286,8 @@ func TestBroadcastRoster_AdminOnly(t *testing.T) {
 	(&Session{}).BroadcastRoster()
 }
 
-// TestOpen_RoleShapes pins the structural difference openOwner / openMember
-// produce, which is what the rest of the session logic branches on: only a
-// member carries the legacy owner-feed subscriber, and both roles follow every
-// other member under the full-mesh admin roster.
+// TestOpen_RoleShapes checks that only a member has the legacy owner-feed subscriber and
+// that both roles follow every other member under an all-admin roster.
 func TestOpen_RoleShapes(t *testing.T) {
 	owner, member := openTCPGroup(t, 0)
 
@@ -344,10 +319,8 @@ func TestOpen_RoleShapes(t *testing.T) {
 	}
 }
 
-// TestSubmitToOwner_MemberRoleOnly — the relay is the member's fallback send
-// path. An owner has nowhere to relay TO (it is the relay), so calling it on an
-// owner session is a programming error and must be reported rather than
-// silently dialing itself.
+// TestSubmitToOwner_MemberRoleOnly checks that SubmitToOwner on an owner session errors
+// instead of dialing itself.
 func TestSubmitToOwner_MemberRoleOnly(t *testing.T) {
 	owner, _ := openTCPGroup(t, 0)
 

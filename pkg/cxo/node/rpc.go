@@ -70,13 +70,7 @@ func (r *rpcServer) Close() (err error) {
 	return
 }
 
-// A RPC represnet RPC server of the Node.
-// The RPC is exported because the net/rpc
-// package requires it. E.g. the RPC is
-// registered by the rpc package. The RPC
-// can't be used outside the Node.
-//
-// Short words, the RPC is internal
+// RPC is the Node's internal RPC server. It is exported only because net/rpc requires it.
 type RPC struct {
 	n *Node // back reference
 }
@@ -103,12 +97,8 @@ func (r *RPC) Sharing(pk cipher.PubKey, yep *bool) (_ error) {
 	return
 }
 
-// strings with all connections.
-//
-// Drains each shard under its own lock — same shape as
-// addrConnMap.rangeActive, but inlined here so the pending pass
-// can also walk the pending map alongside active without a second
-// exported helper.
+// connections returns strings for all active and pending conns, draining each shard
+// under its own lock.
 func (n *Node) connections() (cs []string) {
 	cs = make([]string, 0, n.conns.pendingLen()+n.conns.activeLen())
 	for i := range n.conns.shards {
@@ -373,10 +363,8 @@ type DMSGRPC struct {
 	n *Node
 }
 
-// Connect to a remote CXO node over DMSG by public key. net/rpc's
-// method signature doesn't carry a ctx, so the dial is bounded only
-// by the dmsg client's own timeouts. Callers that need cancellation
-// must reach (*DMSG).ConnectPK directly with their own context.
+// Connect dials a CXO node over DMSG. net/rpc passes no ctx, so callers that need
+// cancellation must use (*DMSG).ConnectPK.
 func (d *DMSGRPC) Connect(pk cipher.PubKey, _ *struct{}) error {
 	dmsgT := d.n.DMSG()
 	if dmsgT == nil {

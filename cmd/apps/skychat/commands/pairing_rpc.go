@@ -1,23 +1,7 @@
 // Package commands cmd/apps/skychat/commands/pairing_rpc.go c4-app-chat
 //
-// Auto-reconnect wrapper for the visor RPC client used by the pairing
-// subsystem (and group-feed introspection).
-//
-// Background: the chat-app holds a single net/rpc client to the local
-// visor (see connectPairRPC). pkg/visor.(*rpcClient).Call closes the
-// underlying connection on a single timeout — after which every
-// subsequent call returns rpc.ErrShutdown forever. Without the
-// machinery here, that one transient timeout permanently breaks all
-// pair + group operations until the chat-app is restarted.
-//
-// This file adds:
-//   - a mutex guarding the package-level pairRPC pointer
-//   - a redial path that swaps a fresh client in on shutdown
-//   - pairRPCCall, a retry-once-on-shutdown helper used by every call
-//     site so each operation self-heals
-//   - a background watchdog goroutine that periodically pings the RPC
-//     so a long-idle channel doesn't surprise the next operator-facing
-//     call with the reconnect cost.
+// Reconnect wrapper for the visor RPC client. rpcClient.Call closes the conn on one timeout,
+// so without redial every later call returns rpc.ErrShutdown.
 
 package commands
 
@@ -45,9 +29,7 @@ var pairRPCMu sync.RWMutex
 // pairRPCWatchdogCancel stops the background health-check goroutine.
 var pairRPCWatchdogCancel context.CancelFunc
 
-// errPairRPCUnavailable is returned when no usable client exists —
-// either pairing is disabled or both the initial dial and an in-line
-// redial attempt failed.
+// errPairRPCUnavailable means no usable client, because pairing is off or dialing failed.
 var errPairRPCUnavailable = errors.New("pair-rpc unavailable")
 
 // pairRPCLocalGen is the visorapi.LocalAPIGeneration pairRPC was taken at
@@ -58,9 +40,8 @@ var pairRPCLocalGen uint64
 // tied to one visor run can tell it now talks to another.
 var pairRPCGeneration atomic.Uint64
 
-// pairRPCGet returns the current client (may be nil). An in-process visor
-// that restarted is a new API value, and the old one answers GroupWait
-// with nothing forever, so a changed registration is picked up here.
+// pairRPCGet returns the client, which may be nil. It picks up a restarted in-process visor,
+// since the old API answers GroupWait with nothing forever.
 func pairRPCGet() visorapi.API {
 	pairRPCMu.RLock()
 	cli, gen := pairRPC, pairRPCLocalGen
@@ -74,18 +55,11 @@ func pairRPCGet() visorapi.API {
 	return cli
 }
 
-// pairRPCAlive reports whether a non-nil client is currently set.
-// Mirrors the legacy `if pairRPC == nil` nil-checks but under the
-// mutex.
+// pairRPCAlive reports whether a client is set, under the mutex.
 func pairRPCAlive() bool { return pairRPCGet() != nil }
 
-// connectPairRPCLocked dials a fresh client and swaps it in under the
-// write lock. Idempotent: any previous client is closed first so the
-// old TCP connection doesn't linger. Safe to call from any goroutine.
-//
-// Returns the new client (may be nil if dialing fails or pairing is
-// disabled). Callers can use the return value to retry immediately
-// without re-reading the global.
+// connectPairRPCLocked closes any old client and dials a new one under the write lock. It
+// returns nil if dialing fails or pairing is off.
 func connectPairRPCLocked(reason string) visorapi.API {
 	if !pairEnable {
 		return nil
@@ -102,15 +76,8 @@ func connectPairRPCLocked(reason string) visorapi.API {
 	}
 	pairRPCLocalGen = 0
 
-	// Running inside the visor (the launcher's internal mode, which is the
-	// default) means the API is right here — take it rather than gob-encoding
-	// every call through a socket back into our own process. This is also the
-	// ONLY path on a deployment that runs no RPC listener: a phone leaves
-	// cli_addr empty, because on Android any installed app can reach another
-	// app's loopback port and the visor RPC has no authentication of its own.
-	// Without this, pairing, group chat and voice are dead there.
-	// The generation is read first, so a change that lands in between is
-	// seen as stale on the next call rather than missed.
+	// In-process, use the API directly, the only way with no RPC listener (Android). Read the
+	// generation first so a change in between is seen as stale next call.
 	localGen := visorapi.LocalAPIGeneration()
 	if api := visorapi.LocalAPI(); api != nil {
 		pairRPC = api
@@ -133,11 +100,8 @@ func connectPairRPCLocked(reason string) visorapi.API {
 	return pairRPC
 }
 
-// isRPCShutdown reports whether err indicates the RPC client's
-// underlying connection has been closed and will not recover on its
-// own. Covers the canonical rpc.ErrShutdown and the string variant
-// callers see when net.OpError or context.DeadlineExceeded surfaces
-// via pkg/visor.(*rpcClient).Call.
+// isRPCShutdown reports whether the RPC conn is closed for good, as rpc.ErrShutdown or the
+// string forms rpcClient.Call returns.
 func isRPCShutdown(err error) bool {
 	if err == nil {
 		return false
@@ -145,10 +109,7 @@ func isRPCShutdown(err error) bool {
 	if errors.Is(err, rpc.ErrShutdown) {
 		return true
 	}
-	// pkg/visor.(*rpcClient).Call closes the conn on context-deadline
-	// (Call returns ctx.Err() in that case). The follow-up call then
-	// surfaces a generic "connection is shut down" or "use of closed
-	// network connection" — both are recovery-by-redial situations.
+	// rpcClient.Call closes the conn on deadline, so later errors need a redial.
 	s := err.Error()
 	switch {
 	case strings.Contains(s, "connection is shut down"):
@@ -163,21 +124,14 @@ func isRPCShutdown(err error) bool {
 	return false
 }
 
-// pairRPCCall runs fn against the current pairRPC client with
-// reconnect-on-shutdown semantics. If fn returns an error indicating
-// the client is dead, the helper redials once and retries. Returns
-// errPairRPCUnavailable when there is no usable client.
-//
-// The op string is only used for log lines, e.g. "GroupList",
-// "PairAdd". Keep it short.
+// pairRPCCall runs fn, redialing once and retrying if the client is dead. op is only for logs,
+// and errPairRPCUnavailable means there is no client.
 func pairRPCCall(op string, fn func(visorapi.API) error) error {
 	return pairRPCDo(op, pairRPCGet, connectPairRPCLocked, fn)
 }
 
-// pairRPCDo is the inner retry loop. Production callers should use
-// pairRPCCall; this form takes injectable get/redial functions so
-// the retry-on-shutdown behavior can be unit-tested without a real
-// visor RPC server.
+// pairRPCDo is the retry loop with injectable get and redial for tests. Production code uses
+// pairRPCCall.
 func pairRPCDo(op string,
 	get func() visorapi.API,
 	redial func(reason string) visorapi.API,
@@ -208,15 +162,8 @@ var pairRPCOnce = map[string]bool{
 	"GroupRotateKey": true, "PairSend": true, "VoiceDial": true,
 }
 
-// startPairRPCWatchdog runs a background loop that periodically
-// verifies the RPC client is alive. On detection of a shut-down
-// connection it redials so the next operator-facing call doesn't
-// have to pay the reconnect cost.
-//
-// The probe is intentionally lightweight: a Health() call. If the
-// visor's API ever loses Health, swap it for another no-arg method.
-//
-// No-op when pairing is disabled.
+// startPairRPCWatchdog probes the RPC client with Health() and redials a shut-down conn. It is
+// a no-op when pairing is off.
 func startPairRPCWatchdog(parent context.Context) {
 	if !pairEnable {
 		return
@@ -225,9 +172,7 @@ func startPairRPCWatchdog(parent context.Context) {
 	pairRPCWatchdogCancel = cancel
 
 	go func() {
-		// Pick an interval shorter than typical idle-timeout values so
-		// a stale conn is detected before the user notices. 60s is a
-		// reasonable balance against churn for an always-on visor.
+		// Shorter than typical idle timeouts, so a stale conn is found before the user notices.
 		const probeInterval = 60 * time.Second
 		ticker := time.NewTicker(probeInterval)
 		defer ticker.Stop()

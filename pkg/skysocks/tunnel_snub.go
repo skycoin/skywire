@@ -1,49 +1,7 @@
 // Package skysocks pkg/skysocks/tunnel_snub.go c4-app-proxy — the per-TUNNEL snub, borrowed
-// from bittorrent.
 //
-// A previous attempt at this bounded time-to-first-byte per CHUNK and
-// thrashed, because a chunk queued behind two others on its tunnel legitimately
-// waits seconds before its first byte and there is nothing wrong with the
-// tunnel. Bittorrent does not time a REQUEST; it snubs a PEER that has sent
-// nothing for a while however many requests are outstanding on it, and unchokes
-// it again later with a single request to see whether it came back. That is the
-// right shape here too: the unit is the tunnel, the evidence is any byte on it,
-// and a chunk's own queueing is invisible to the rule.
-//
-// So the meter records lastByteAt (any chunk BODY byte read on this tunnel) and
-// lastAckAt (any upload ack, or the sink's flow-control window advancing under
-// a chunk body write — a write that COMPLETES means the far end consumed what
-// came before it). A tunnel holding at least one outstanding chunk or slot that
-// has produced neither for its bound is snubbed: its in-flight chunks are
-// aborted and refetched elsewhere free of budget, the picker stops assigning it
-// new ones, and after tunnel.snub_hold it is re-tried with exactly ONE chunk —
-// bittorrent's optimistic unchoke, and the only way to learn that a tunnel
-// recovered without giving it a share of the object first.
-//
-// The bound is max(tunnel.snub_after, 2 x the tunnel's smoothed RTT). The floor
-// is what keeps a 470 ms Sydney tunnel out of the rule: three quarters of its
-// budget is one round trip, and a fixed 3 s would snub it for being far away.
-//
-// A SNUB MUST NEVER RE-ISSUE WORK WHOSE ORIGINAL ATTEMPT IS STILL MOVING at the
-// mux level, and the bound is the only app-local instrument for that. A route
-// group is a reliable ORDERED stream: while its receive frontier is wedged
-// behind a missing packet, nothing whatever reaches the app — no chunk byte, no
-// upload ack, not even the keepalive pong — so a head-of-line-blocked tunnel
-// and a dead one look identical here, and they differ only in how long the
-// silence lasts. The router sees the difference (it is still taking SACKs and
-// retransmitting), but no app RPC carries that: pkg/app.Client has no
-// route-group accessor, and the proxystatus.Snapshot the status page pulls
-// carries neither the reorder frontier nor a route group's local port to key it
-// by. So the bound is set above the longest measured wedge clear instead —
-// tunnelReorderWedgeClear below. With the old 3 s default a single wedge cost
-// six snub/unsnub pairs on one port and re-issued ~4 MB of outstanding chunks
-// each time, which is where 50 MB objects turned into 57.6-63.1 MB of wire.
-//
-// LIVENESS IS NEVER THE SNUB'S PROBLEM. If every active tunnel is silent, the
-// silence is not a tunnel fault — it is the origin, the exit, or the whole
-// mesh — and re-issuing the object's chunks onto tunnels that are equally
-// silent buys nothing while costing every chunk its progress. planSnubs
-// therefore snubs NOTHING when the candidates are the whole active set.
+// Snubbing, from BitTorrent. A tunnel with work but no byte or ack past its bound has its
+// chunks re-issued, then gets one probe chunk. An all-silent active set snubs none.
 package skysocks
 
 import (
@@ -56,24 +14,11 @@ import (
 )
 
 const (
-	// tunnelReorderWedgeClear is the longest a RECEIVE-side reorder wedge was
-	// measured holding a LIVE tunnel silent. A frontier gap counts as a stall
-	// after the router's reorderTimeout (1.5 s, pkg/router/reorder.go) and is
-	// then healed by retransmit; on the 2026-09-18 two-tunnel/two-leg compose
-	// rows the wedge->cleared brackets ran 5 s to 16.5 s. Nothing reaches the
-	// app for that whole span — a route group is an ORDERED stream, so a wedge
-	// blocks chunk bytes, upload acks and the keepalive pong alike, and a
-	// wedged tunnel is indistinguishable from a silent one on app-local
-	// evidence except by how long the silence lasts.
+	// tunnelReorderWedgeClear is the longest measured receive-side reorder wedge on a live
+	// tunnel (pkg/router/reorder.go). Nothing reaches the app during it.
 	tunnelReorderWedgeClear = 16500 * time.Millisecond
-	// tunnelSnubAfter is how long a tunnel may hold outstanding work while
-	// delivering no byte and no ack before it is snubbed. It sits ABOVE
-	// tunnelReorderWedgeClear (+~20 %) so head-of-line blocking behind a
-	// clearing wedge is never mistaken for a tunnel fault: snubbing there
-	// re-issues the tunnel's whole outstanding chunk set on the sibling while
-	// the original bytes are still in flight, and the duplicate is pure wire
-	// cost. A tunnel that is genuinely gone is retired by the liveness path's
-	// hard-dead window regardless of this bound.
+	// tunnelSnubAfter is the no-progress bound. It stays above tunnelReorderWedgeClear, or a
+	// wedged live tunnel is snubbed and its chunks are sent twice.
 	tunnelSnubAfter = 20 * time.Second
 	// tunnelSnubHold is how long it then sits out before the one-chunk re-try.
 	tunnelSnubHold = 10 * time.Second
@@ -82,25 +27,18 @@ const (
 	tunnelSnubRTTFloor = 2
 )
 
-// Compile-time guard on the invariant above: the no-progress bound must stay
-// above the longest measured reorder-wedge clear, or the snub starts firing on
-// head-of-line-blocked tunnels again. A negative difference does not convert.
+// Compile-time guard that tunnelSnubAfter stays above the longest reorder-wedge clear, as
+// a negative difference does not convert.
 const _ = uint(tunnelSnubAfter - tunnelReorderWedgeClear)
 
-// TunnelRoleSnubbed is the role a snubbed tunnel wears in the visor's mux view
-// (`visor state --select mux_route_groups` .tunnel_role, and `proxy mux info`
-// role=). It is deliberately the same field active/standby use rather than a
-// new one: the bench reads one label per tunnel and "what is this tunnel doing
-// right now" has one answer at a time.
+// TunnelRoleSnubbed is a snubbed tunnel's role in the visor's mux view (`proxy mux info`).
+// It shares the active/standby field, as the bench reads one label per tunnel.
 const TunnelRoleSnubbed = "snubbed"
 
 // --- the meter's snub half -------------------------------------------------
 
-// startWork marks one more chunk or upload slot outstanding on the tunnel. The
-// 0 -> 1 transition stamps the work clock, so a tunnel that takes its first
-// chunk and then says nothing is judged from the moment it took it rather than
-// from whenever it last spoke — otherwise a tunnel idle for a minute would be
-// snubbed by its first chunk before that chunk's first round trip.
+// startWork marks one more chunk outstanding. The 0 to 1 step stamps the work clock, so an
+// idle tunnel is not snubbed by its first chunk before a round trip.
 func (m *tunnelMeter) startWork(now time.Time) {
 	if m == nil {
 		return
@@ -132,9 +70,8 @@ func (m *tunnelMeter) outstandingWork() int {
 	return int(n)
 }
 
-// noteChunkByte records a chunk BODY byte arriving on the tunnel — the download
-// half of the progress evidence. A byte is a byte whichever chunk carried it:
-// that is what makes the rule queue-aware.
+// noteChunkByte records a chunk body byte arriving. Any chunk's byte counts for the tunnel,
+// which makes the rule queue-aware.
 func (m *tunnelMeter) noteChunkByte(now time.Time) {
 	if m == nil {
 		return
@@ -143,10 +80,8 @@ func (m *tunnelMeter) noteChunkByte(now time.Time) {
 	m.probing.Store(false)
 }
 
-// noteUploadAck records an upload ack, or a completed body write — the upload
-// half. Both are the far end consuming: yamux only lets a write complete once
-// the peer's receive window has room, so a chunk body going out is evidence
-// about the sink and not merely about our own send buffer.
+// noteUploadAck records an upload ack or completed body write. A write completes only when
+// the peer's receive window has room, so it is evidence about the far end.
 func (m *tunnelMeter) noteUploadAck(now time.Time) {
 	if m == nil {
 		return
@@ -155,9 +90,8 @@ func (m *tunnelMeter) noteUploadAck(now time.Time) {
 	m.probing.Store(false)
 }
 
-// sinceProgress is how long the tunnel has held work without producing a byte
-// or an ack, measured from the later of its last progress and the instant its
-// current run of work began.
+// sinceProgress is time without a byte or ack, measured from the later of last progress
+// and the start of the current work.
 func (m *tunnelMeter) sinceProgress(now time.Time) time.Duration {
 	last := m.lastByteAt.Load()
 	if a := m.lastAckAt.Load(); a > last {
@@ -187,11 +121,8 @@ func (m *tunnelMeter) snubBound() time.Duration {
 	return bound
 }
 
-// snubChan is closed while the tunnel is snubbed. A chunk in flight on the
-// tunnel selects on it and aborts, which is how "its outstanding chunks are
-// re-issued on other active tunnels" actually happens — the abort is classified
-// errTunnelSnubbed, and that retries at once on another tunnel without charging
-// the chunk's budget, exactly as a tunnel DEATH does.
+// snubChan is closed while snubbed. In-flight chunks abort as errTunnelSnubbed and retry
+// elsewhere without charging budget.
 func (m *tunnelMeter) snubChan() <-chan struct{} {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -262,14 +193,8 @@ type snubView struct {
 	holdLeft    time.Duration // what remains of its snub hold
 }
 
-// planSnubs is the snub table: which tunnels become snubbed on this tick, and
-// which have served their hold and come back for their one-chunk probe.
-//
-// The whole-set guard is the liveness rule. When every active tunnel is a
-// candidate the silence is not any tunnel's fault, and snubbing them all would
-// abort every chunk of the object onto tunnels no less silent — so nothing is
-// snubbed and the ordinary idle timeouts and retry budgets decide, exactly as
-// they do in a build without this file.
+// planSnubs decides which tunnels are snubbed or unsnubbed this tick. If every active
+// tunnel is a candidate it snubs none, as the fault is not a tunnel's.
 func planSnubs(views []snubView) (snub, unsnub []int) {
 	actives, snubbedActives := 0, 0
 	for _, v := range views {
@@ -301,10 +226,7 @@ func planSnubs(views []snubView) (snub, unsnub []int) {
 	return snub, unsnub
 }
 
-// evaluateSnubs runs the table over the live tunnel set and applies it. It
-// rides the keepalive loop like every other tunnel decision, so it costs one
-// pass over the sessions per tick and nothing at all while no tunnel holds
-// work.
+// evaluateSnubs applies planSnubs to the live tunnels on the keepalive loop.
 func (c *Client) evaluateSnubs(now time.Time) {
 	sessions, meters := c.snubSnapshot()
 	if len(sessions) == 0 {
@@ -364,9 +286,8 @@ func (c *Client) snubSnapshot() ([]*yamux.Session, []*tunnelMeter) {
 	return sessions, meters
 }
 
-// snubTick is how often the table is evaluated: half the bound, so a tunnel is
-// snubbed within one tick of crossing it, floored so a small bound cannot turn
-// the keepalive loop into a spinner.
+// snubTick is half the bound, so a tunnel is snubbed within one tick of crossing it, with
+// a floor so a small bound cannot spin the loop.
 func snubTick() time.Duration {
 	d := max(setTunnelSnubAfter()/2, 250*time.Millisecond)
 	return d

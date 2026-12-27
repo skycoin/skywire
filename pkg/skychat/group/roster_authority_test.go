@@ -1,28 +1,7 @@
 // Package group pkg/skychat/group/roster_authority_test.go c3-app-chat
 //
-// Unit coverage for the two Session methods that reshape who this visor
-// subscribes to: SetAllowlist (owner-role membership changes) and
-// SetAdminRoster (admin promotions/demotions under the admin-aggregator
-// topology, #2685). Both were at ~5% — only their guard clauses were reached.
-//
-// These are authority gates, so the assertions are about what happens to the
-// per-peer CXO subscriptions, not just the return value:
-//
-//   - a removed member's subscriber is CLOSED and dropped, and reported in the
-//     returned evicted slice (the Manager keys per-peer reconnect backoff on
-//     that, so a missed eviction leaves stale backoff suppressing a later
-//     re-add);
-//   - a DEMOTED admin's subscription is torn down — a non-admin must not keep
-//     reading a feed it is no longer entitled to follow;
-//   - the two bookkeeping maps (peerLastInboundNs, peerUpdateCount) are
-//     cleaned alongside peerSubs, since a leak there feeds the staleness
-//     detector bad data.
-//
-// Fixture: an in-memory CXO publisher (newInProcessPublisher, no network) with
-// DmsgC nil and PeerAddrs empty, so connectSub takes the native-TCP branch and
-// fails instantly on "no TCP address configured" rather than burning the 15s
-// reconnectAttemptTimeout per peer. The add path still installs the
-// subscriber, which is what these tests check.
+// Tests what SetAllowlist and SetAdminRoster (#2685) do to per-peer subscriptions, on an
+// in-memory CXO publisher where connects fail instantly.
 package group
 
 import (
@@ -47,11 +26,7 @@ func newRosterSession(t *testing.T, myPK cipher.PubKey, mySK cipher.SecKey, rec 
 		rec.ID = uuid.NewString()
 	}
 	return &Session{
-		// PeerFanout -1 opts this fixture out of the peer-backfill fanout,
-		// so these tests keep asserting the ADMIN-ROSTER rule in isolation:
-		// "who do I follow because of who is an admin", with no ring
-		// neighbors mixed in. The fanout itself is covered in
-		// nonadmin_sub_topology_test.go.
+		// PeerFanout -1 turns off the backfill ring so only the admin-roster rule is tested.
 		cfg: Config{MyPK: myPK, MySK: mySK, Record: rec, PeerFanout: -1},
 		pub: newInProcessPublisher(t, mySK),
 		log: logging.MustGetLogger("group.roster-authority-test"),
@@ -108,9 +83,8 @@ func hexes(pks []cipher.PubKey) []string {
 	return out
 }
 
-// assertBookkeepingMatchesSubs pins the invariant that the two per-peer
-// counters track peerSubs exactly — a leak on either side feeds the staleness
-// detector entries for peers that no longer exist.
+// assertBookkeepingMatchesSubs checks that the two per-peer counters track peerSubs exactly,
+// or the staleness detector sees peers that no longer exist.
 func assertBookkeepingMatchesSubs(t *testing.T, s *Session) {
 	t.Helper()
 	s.peerSubsMu.RLock()
@@ -135,13 +109,8 @@ func assertBookkeepingMatchesSubs(t *testing.T, s *Session) {
 
 // --- SetAllowlist -----------------------------------------------------------
 
-// A member session DOES have an allowlist — its own publisher's, which
-// gates who may follow its feed — and it has to track roster changes. It
-// used to be refused here, which froze the list at Open and made a peer
-// added afterwards permanently unable to subscribe to this member.
-//
-// What stays owner-only is the follow-everyone peer-sub reconciliation, so
-// a member returns no evictions.
+// TestSetAllowlist_MemberRefreshesAllowlistButNotPeerSubs checks that a member session
+// updates who may follow its feed but evicts no peer subs.
 func TestSetAllowlist_MemberRefreshesAllowlistButNotPeerSubs(t *testing.T) {
 	me, sk := cipher.GenerateKeyPair()
 	other, _ := cipher.GenerateKeyPair()
@@ -238,9 +207,8 @@ func TestSetAllowlist_EmptyListEvictsEveryone(t *testing.T) {
 	assertBookkeepingMatchesSubs(t, s)
 }
 
-// TestSetAllowlist_ReusesExistingSubs pins the `if _, exists := ...; continue`
-// arm: re-applying the same roster must not tear down and rebuild live
-// subscriptions, which would drop their connections for no reason.
+// TestSetAllowlist_ReusesExistingSubs checks that reapplying a roster keeps live
+// subscriptions and their connections.
 func TestSetAllowlist_ReusesExistingSubs(t *testing.T) {
 	me, sk := cipher.GenerateKeyPair()
 	a, _ := cipher.GenerateKeyPair()
@@ -271,9 +239,8 @@ func TestSetAllowlist_ReusesExistingSubs(t *testing.T) {
 	}
 }
 
-// TestSetAllowlist_SnapshotsCallerSlice — the caller's slice must not alias
-// session state, or a later mutation on their side would silently reshape the
-// roster (and the publisher's allowlist) without going through this gate.
+// TestSetAllowlist_SnapshotsCallerSlice checks that session state does not alias the
+// caller's slice, which would reshape the roster without the gate.
 func TestSetAllowlist_SnapshotsCallerSlice(t *testing.T) {
 	me, sk := cipher.GenerateKeyPair()
 	a, _ := cipher.GenerateKeyPair()
@@ -292,9 +259,8 @@ func TestSetAllowlist_SnapshotsCallerSlice(t *testing.T) {
 	assertPKSet(t, "members after the caller mutated its slice", got, []cipher.PubKey{me, a})
 }
 
-// TestSetAllowlist_EvictionKeepsTheSharedNodeAlive — the per-peer subscribers
-// run on the publisher's CXO node. Closing one on eviction must not take the
-// node (and therefore the whole session) down with it.
+// TestSetAllowlist_EvictionKeepsTheSharedNodeAlive checks that closing an evicted peer's
+// subscriber leaves the publisher's shared CXO node up.
 func TestSetAllowlist_EvictionKeepsTheSharedNodeAlive(t *testing.T) {
 	me, sk := cipher.GenerateKeyPair()
 	a, _ := cipher.GenerateKeyPair()
@@ -356,9 +322,8 @@ func TestSetAdminRoster_AdminFollowsEveryMember(t *testing.T) {
 	assertBookkeepingMatchesSubs(t, s)
 }
 
-// TestSetAdminRoster_NonAdminFollowsOnlyAdmins — a plain member follows only
-// admin feeds (the founder counts as an admin implicitly). Subscribing to a
-// non-admin peer would be redundant work at best.
+// TestSetAdminRoster_NonAdminFollowsOnlyAdmins checks that a member follows only admin
+// feeds, the founder included.
 func TestSetAdminRoster_NonAdminFollowsOnlyAdmins(t *testing.T) {
 	me, sk := cipher.GenerateKeyPair() // plain member
 	owner, _ := cipher.GenerateKeyPair()
@@ -379,9 +344,8 @@ func TestSetAdminRoster_NonAdminFollowsOnlyAdmins(t *testing.T) {
 	assertBookkeepingMatchesSubs(t, s)
 }
 
-// TestSetAdminRoster_DemotionEvictsTheDemotedAdminsSub is the authority gate
-// that matters: once a peer loses admin status, this visor must stop following
-// its feed.
+// TestSetAdminRoster_DemotionEvictsTheDemotedAdminsSub checks that a visor stops following a
+// peer that lost admin status.
 func TestSetAdminRoster_DemotionEvictsTheDemotedAdminsSub(t *testing.T) {
 	me, sk := cipher.GenerateKeyPair() // plain member
 	owner, _ := cipher.GenerateKeyPair()
@@ -409,9 +373,8 @@ func TestSetAdminRoster_DemotionEvictsTheDemotedAdminsSub(t *testing.T) {
 	assertBookkeepingMatchesSubs(t, s)
 }
 
-// TestSetAdminRoster_PromotionOfSelfWidensTheSubSet — being promoted turns
-// this visor into an aggregator, so it must pick up the members it previously
-// had no reason to follow.
+// TestSetAdminRoster_PromotionOfSelfWidensTheSubSet checks that a promoted visor picks up
+// the members it did not follow before.
 func TestSetAdminRoster_PromotionOfSelfWidensTheSubSet(t *testing.T) {
 	me, sk := cipher.GenerateKeyPair()
 	owner, _ := cipher.GenerateKeyPair()
@@ -441,9 +404,8 @@ func TestSetAdminRoster_PromotionOfSelfWidensTheSubSet(t *testing.T) {
 	assertBookkeepingMatchesSubs(t, s)
 }
 
-// TestSetAdminRoster_CachesSnapshotOnRecord — the new admin set is written
-// back to cfg.Record.Admins so AdministeredBy checks elsewhere (publish path, roster
-// reconcile) read the same view, and it must be a defensive copy.
+// TestSetAdminRoster_CachesSnapshotOnRecord checks that the admins are copied into
+// cfg.Record.Admins, which other AdministeredBy checks read.
 func TestSetAdminRoster_CachesSnapshotOnRecord(t *testing.T) {
 	me, sk := cipher.GenerateKeyPair()
 	owner, _ := cipher.GenerateKeyPair()
@@ -470,10 +432,8 @@ func TestSetAdminRoster_CachesSnapshotOnRecord(t *testing.T) {
 		s.cfg.Record.Admins, []cipher.PubKey{adminA})
 }
 
-// TestSetAdminRoster_PrefersLiveMembersSnapshot — an owner session keeps the
-// authoritative roster in s.members (updated by SetAllowlist), which can be
-// ahead of the cfg.Record.Members it was opened with. The admin-roster
-// recompute must read the live one.
+// TestSetAdminRoster_PrefersLiveMembersSnapshot checks that the recompute reads s.members,
+// which can be ahead of cfg.Record.Members.
 func TestSetAdminRoster_PrefersLiveMembersSnapshot(t *testing.T) {
 	me, sk := cipher.GenerateKeyPair() // founder → implicitly an admin
 	stale, _ := cipher.GenerateKeyPair()
@@ -502,15 +462,8 @@ func TestSetAdminRoster_PrefersLiveMembersSnapshot(t *testing.T) {
 
 // --- teardown races ---------------------------------------------------------
 
-// TestPeerSubReconcile_AfterCloseIsRefused pins the guard both reconcilers
-// need: Close() nils s.peerSubs under peerSubsMu, so a reconcile that arrives
-// afterwards used to reach `s.peerSubs[pk] = ps` and panic with "assignment to
-// entry in nil map" — which is exactly how Windows CI died, from a CXO fill
-// callback (applySnapshot → onUpdate → applyModLeaf → SetAdminRoster) landing
-// on a session that was being torn down.
-//
-// Both entry points are covered because both write the map, and a fix applied
-// to only one leaves the other panicking on the same race.
+// TestPeerSubReconcile_AfterCloseIsRefused checks that neither reconciler writes the nil
+// peerSubs map after Close, which would panic.
 func TestPeerSubReconcile_AfterCloseIsRefused(t *testing.T) {
 	for _, tc := range []struct {
 		name string

@@ -1,15 +1,7 @@
 // Package skysocks pkg/skysocks/client_resolver_stack_test.go c4-app-proxy
 //
-// The whole stack in one process, with no stand-ins between the browser and the
-// mesh dial: a real skynetweb resolver runtime, published through the real
-// pkg/app/appnet local-service table, reached over the real net.Pipe that table
-// hands out, behind a real skysocks client listener. Only the two ends are fakes
-// — the browser is an http.Client and the far side of the mesh is a canned HTTP
-// responder.
-//
-// What it is evidence for: an operator who points one browser at :1080 gets
-// <pk>.skynet answered, without the resolver's own listener being involved at
-// all (this test never dials :4446).
+// Tests the real skynetweb resolver and appnet service table behind a real skysocks
+// listener, so :1080 alone answers <pk>.skynet.
 package skysocks
 
 import (
@@ -31,9 +23,7 @@ import (
 	"github.com/skycoin/skywire/pkg/skynetweb"
 )
 
-// stackDialer is the far side of the mesh: every DialSkynet answers one HTTP
-// request with body, which is what a served port on the destination visor would
-// do.
+// stackDialer is the far side of the mesh, answering every DialSkynet with one HTTP body.
 type stackDialer struct {
 	body string
 	host chan string

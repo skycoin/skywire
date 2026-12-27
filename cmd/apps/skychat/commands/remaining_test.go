@@ -1,18 +1,7 @@
 // Package commands cmd/apps/skychat/commands/remaining_test.go c4-app-chat
 //
-// The tail of the 0% list: deleteHandler, voiceErrStatus, fileDialFunc,
-// startFileXfer's disabled guard, and RunSkychat's flag-parse failure.
-//
-// Two functions are deliberately NOT covered here and are expected to stay at
-// 0%:
-//
-//   - Execute — on error it calls log.Fatal, which os.Exit(1)s the test binary;
-//     on success it runs the whole app. There is no way to drive either arm
-//     from a unit test without forking a subprocess, and the body is two lines
-//     of cobra plumbing.
-//   - RunSkychat past its flag parsing — it opens listeners, dials the visor,
-//     starts the HTTP server and blocks. That is the job of the native e2e
-//     lane (internal/nativee2e), not of a unit test.
+// Remaining handler tests. Execute and RunSkychat past flag parsing are not covered, being
+// left to the native e2e lane (internal/nativee2e).
 package commands
 
 import (
@@ -128,9 +117,8 @@ func TestDeleteHandler_SendsTombstoneAndTombstonesLocally(t *testing.T) {
 	}
 }
 
-// TestDeleteHandler_UnreachablePeerStillTombstonesLocally — the operator's
-// intent is recorded even when the peer cannot be told. Failing the request
-// here would leave the deleter staring at a message they just deleted.
+// TestDeleteHandler_UnreachablePeerStillTombstonesLocally checks that the delete is recorded
+// even when the peer cannot be told.
 func TestDeleteHandler_UnreachablePeerStillTombstonesLocally(t *testing.T) {
 	withLifecycleEnv(t)
 	cc := newCapturingClient()
@@ -160,9 +148,8 @@ func TestDeleteHandler_UnreachablePeerStillTombstonesLocally(t *testing.T) {
 
 // --- voiceErrStatus ---------------------------------------------------------
 
-// TestVoiceErrStatus — a DISABLED voice manager (no dmsg, no audio device) must
-// map to 503 so the browser hides the call controls entirely; every other
-// proxy failure is a 502 the UI can surface as a transient error.
+// TestVoiceErrStatus checks that a disabled voice manager maps to 503, which hides the call
+// controls, and other failures to 502.
 func TestVoiceErrStatus(t *testing.T) {
 	cases := []struct {
 		name string
@@ -230,10 +217,8 @@ func TestStartFileXfer_NoAppClientIsNoOp(t *testing.T) {
 
 // --- RunSkychat flag parsing ------------------------------------------------
 
-// snapshotFlagGlobals saves and restores every package global RunSkychat's
-// FlagSet binds. pflag writes each default into its target as soon as the flag
-// is registered — before Parse can fail — so even the error path rewrites all
-// of them.
+// snapshotFlagGlobals saves and restores RunSkychat's flag globals. pflag writes defaults at
+// registration, so even a failed parse rewrites them.
 func snapshotFlagGlobals(t *testing.T) {
 	t.Helper()
 	type snap struct {
@@ -279,9 +264,8 @@ func snapshotFlagGlobals(t *testing.T) {
 	})
 }
 
-// TestRunSkychat_RejectsUnknownFlag — the visor passes skychat's args verbatim
-// from skywire.json, so a typo there must fail loudly at startup instead of
-// silently running with defaults on the wrong port/transport.
+// TestRunSkychat_RejectsUnknownFlag checks that a typo in skywire.json args fails at startup
+// and does not silently run with defaults.
 func TestRunSkychat_RejectsUnknownFlag(t *testing.T) {
 	snapshotFlagGlobals(t)
 

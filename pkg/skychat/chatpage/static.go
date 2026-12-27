@@ -9,9 +9,8 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/ui2"
 )
 
-// StaticFiles serves the ui2 CSS, JS, fonts and htmx under /static/. A
-// request naming the file's current content hash in ?v= may be cached for
-// good.
+// StaticFiles serves the ui2 assets under /static/. A request naming the file's current
+// content hash in ?v= may be cached for good.
 func StaticFiles() http.Handler {
 	files := http.StripPrefix("/static/", http.FileServerFS(ui2.Static()))
 	return httputil.CompressMin(httputil.CompressMinBytes, 5)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

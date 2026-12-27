@@ -8,16 +8,11 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// These tests exercise the subscriber's pure logic — snapshot diff
-// and prefix filtering — without spinning up DMSG / a real publisher.
-// End-to-end coverage lives in the integration commits where TPD
-// actually subscribes to a visor.
+// Tests snapshot diff and prefix filtering without DMSG or a publisher.
 
 func newTestSubscriber(t *testing.T) *Subscriber {
 	t.Helper()
-	// Construct a Subscriber struct directly without NewSubscriber's
-	// DMSG side effects. We're testing applySnapshot/Get/Walk; the
-	// DMSG-attached cxoNode isn't on the hot path for these tests.
+	// Build the struct directly to avoid NewSubscriber's DMSG side effects.
 	return &Subscriber{
 		log:                logging.MustGetLogger("treestore-sub-test"),
 		cache:              make(map[string][]byte),
@@ -162,11 +157,8 @@ func TestSubscriberCallbackNotInvokedIfNoChanges(t *testing.T) {
 	}
 }
 
-// TestSignalRootObservedIdempotent pins the contract that calling
-// signalRootObserved twice on the same channel is a no-op the second
-// time. handleRootFilled can fire repeatedly over a subscriber's
-// lifetime; only the first observation per ConnectAndWaitForRoot
-// attempt needs to release the wait.
+// TestSignalRootObservedIdempotent checks that a second signalRootObserved on one channel
+// is a no-op, since handleRootFilled fires repeatedly.
 func TestSignalRootObservedIdempotent(t *testing.T) {
 	s := newTestSubscriber(t)
 	signal := s.rootObservedSignal
@@ -182,13 +174,8 @@ func TestSignalRootObservedIdempotent(t *testing.T) {
 	s.signalRootObserved()
 }
 
-// TestConnectAndWaitForRootResetsSignal pins the per-attempt
-// freshness contract: each ConnectAndWaitForRoot replaces the
-// observed-signal channel so a stale observation from a prior
-// attempt doesn't fast-path the new attempt. Without this, a
-// subscriber whose first Connect closed the signal would have every
-// subsequent reconnect return success immediately without verifying
-// the new subscribe handshake actually completed.
+// TestConnectAndWaitForRootResetsSignal checks each attempt gets a new signal channel, or a
+// reconnect would succeed without a new handshake.
 func TestConnectAndWaitForRootResetsSignal(t *testing.T) {
 	s := newTestSubscriber(t)
 	// Simulate a prior attempt's success: close the current signal.
@@ -200,11 +187,7 @@ func TestConnectAndWaitForRootResetsSignal(t *testing.T) {
 		t.Fatal("prior signal not closed")
 	}
 
-	// Manually run the reset that ConnectAndWaitForRoot performs at
-	// the top — captured here so the test doesn't need a real DMSG
-	// publisher to exercise the contract. The contract: after the
-	// reset, the channel is fresh (not closed) and assigning a new
-	// value means the prior one is no longer the live waiter target.
+	// Run ConnectAndWaitForRoot's reset by hand so no real publisher is needed.
 	s.rootObservedMu.Lock()
 	s.rootObservedSignal = make(chan struct{})
 	fresh := s.rootObservedSignal
@@ -229,11 +212,8 @@ func TestConnectAndWaitForRootResetsSignal(t *testing.T) {
 	}
 }
 
-// TestSubscriberMergePartialSnapshotInsertUpdateOnly verifies the
-// OnFillingBreaks salvage path: recovered leaves are inserted/updated into
-// the cache and fire change events, an unchanged leaf is a no-op, and leaves
-// already in the cache but ABSENT from the partial recovery are preserved
-// (a partial fill must never delete).
+// TestSubscriberMergePartialSnapshotInsertUpdateOnly checks that salvage inserts and
+// updates with events, and never deletes leaves absent from the partial fill.
 func TestSubscriberMergePartialSnapshotInsertUpdateOnly(t *testing.T) {
 	s := newTestSubscriber(t)
 	// Seed a prior good snapshot.
@@ -252,9 +232,7 @@ func TestSubscriberMergePartialSnapshotInsertUpdateOnly(t *testing.T) {
 		got = append(got, changes...)
 	})
 
-	// Partial salvage: upd/b changed, keep/a unchanged (no-op), new/c added.
-	// keep/a is intentionally re-supplied unchanged; new/c is new; the
-	// pre-existing keep/a must survive regardless.
+	// upd/b changed, keep/a unchanged and new/c added, and keep/a must survive regardless.
 	s.mergePartialSnapshot(map[string][]byte{
 		"keep/a": []byte("A"),
 		"upd/b":  []byte("B2"),

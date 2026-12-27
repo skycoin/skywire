@@ -18,9 +18,7 @@ func TestEscapeForOneLine(t *testing.T) {
 		{name: "crlf", in: "line1\r\nline2", want: `line1\r\nline2`},
 		{name: "multi lf", in: "a\nb\nc", want: `a\nb\nc`},
 		{
-			// Backslashes must round-trip. Without the backslash escape,
-			// an input of `a\nb` (literal: a, backslash, n, b) and an
-			// input of "a<LF>b" would both collapse to the same output.
+			// Without the backslash escape, literal `a\nb` and "a<LF>b" would give the same output.
 			name: "backslash preserved",
 			in:   `a\nb`,
 			want: `a\\nb`,
@@ -41,9 +39,7 @@ func TestEscapeForOneLine(t *testing.T) {
 			want: `done\n`,
 		},
 		{
-			// Verify the early-return fast path keeps non-special
-			// input identical (no Builder allocation, byte-for-byte
-			// same string).
+			// Input with nothing to escape must come back byte for byte, with no Builder allocation.
 			name: "tab and control chars left alone",
 			in:   "col1\tcol2",
 			want: "col1\tcol2",

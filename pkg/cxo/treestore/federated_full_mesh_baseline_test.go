@@ -1,29 +1,5 @@
-// Package treestore — federated_full_mesh_baseline_test.go:
-// Phase 1d of the operator's 2026-05-17 22:50Z reset (per Alpha's
-// 23:02Z work-split V2: "Gamma owns 1d — full-mesh CXO group test:
-// N members each publish to own feed + subscribe to ALL other
-// members' feeds. Validates that CXO actually converges in a
-// multi-subscriber group without the federated layer.").
-//
-// Builds on the existing federatedBurstRig (N-visor in-process
-// shape from #2673) with two new tests that strain CXO multi-
-// subscriber convergence beyond what TestFederatedThreeVisorBurst
-// covers:
-//
-//   - N=4 burst (12 directed (sender, receiver) pairs vs N=3's 6)
-//     with full content set-equality — catches both count drops
-//     AND content corruption that would slip past N=3's count-only
-//     assertion.
-//
-//   - N=4 concurrent burst (all 4 publishers fire from goroutines
-//     simultaneously) — stresses the convergence under publisher
-//     contention, mirroring what real groups look like when 4
-//     members chat at once.
-//
-// Both pin the "CXO converges in full-mesh pre-admin-aggregator
-// shape" contract. Phase 2 (admin-aggregator federated group, the
-// merged #2685/#2688/#2689 stack) can be re-validated against this
-// baseline only after both green.
+// Full mesh CXO tests with four members publishing and subscribing to all others, checking
+// that CXO converges without the federated layer.
 
 package treestore
 
@@ -38,19 +14,8 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 )
 
-// TestFullMeshFourVisor_AllPairsDeliverByContent extends the
-// federated convergence guarantee to N=4. With 4 visors we have
-// 12 directed (sender, receiver) pairs vs N=3's 6 — a regression
-// that scaled with the count of subscribers per node would only
-// surface when N crosses some threshold; N=4 is the minimum
-// non-trivial scale-up.
-//
-// Asserts set-equality per (sender, receiver) pair: every body the
-// sender published must appear in the receiver's tally, exactly
-// once. No ordering assertion — the existing N=2 test's docstring
-// documents that map-iteration order in applySnapshot breaks per-
-// Root ordering, and Phase 1's pairing-layer #2697 confirmed the
-// same ordering quirk surfaces all the way up to the user handler.
+// TestFullMeshFourVisor_AllPairsDeliverByContent checks every body arrives exactly once on
+// all 12 directed pairs. It does not check order, which applySnapshot does not keep.
 func TestFullMeshFourVisor_AllPairsDeliverByContent(t *testing.T) {
 	const (
 		n        = 4
@@ -59,9 +24,7 @@ func TestFullMeshFourVisor_AllPairsDeliverByContent(t *testing.T) {
 	)
 	rig := newFederatedBurstRig(t, n)
 
-	// Brief settle window matches the N=2/N=3 tests — the Subscribed
-	// sentinel arrival on the live channel is async from Connect's
-	// return.
+	// Settle first, because the Subscribed sentinel arrives after Connect returns.
 	time.Sleep(200 * time.Millisecond)
 
 	// Each visor publishes a deterministic body set so we can
@@ -77,10 +40,7 @@ func TestFullMeshFourVisor_AllPairsDeliverByContent(t *testing.T) {
 
 	require.NoError(t, rig.waitForRcv(t, perVisor, deadline))
 
-	// Set-equality assert per (receiver, sender) pair. 4 visors,
-	// 12 directed pairs, perVisor messages each = 96 message
-	// observations total. Failure mode names the offending pair
-	// so a regression points at the right edge of the mesh.
+	// Set equality per directed pair, and the failure message names the pair.
 	for i, vm := range rig.visors {
 		vm.rcvMu.Lock()
 		for j, peer := range rig.visors {
@@ -107,18 +67,8 @@ func TestFullMeshFourVisor_AllPairsDeliverByContent(t *testing.T) {
 	}
 }
 
-// TestFullMeshFourVisor_ConcurrentBurstConverges fires N
-// publishers in parallel from goroutines. This is the realistic
-// "4 chat-app members typing at once" shape — the existing burst
-// tests serialize publishes per visor, which leaves the
-// publisher's batch-window coalescing path under-exercised. A
-// regression that silently drops on concurrent publisher
-// contention (e.g. a publisher-local lock that doesn't fan out
-// properly) would surface here but not in the serialized tests.
-//
-// Same set-equality assertion as the serialized N=4 test — but the
-// publish-side path is the contention point under test, not the
-// receive side.
+// TestFullMeshFourVisor_ConcurrentBurstConverges publishes from all members at once, to
+// exercise publisher contention and batch coalescing that serialized tests miss.
 func TestFullMeshFourVisor_ConcurrentBurstConverges(t *testing.T) {
 	const (
 		n        = 4
@@ -178,19 +128,8 @@ func TestFullMeshFourVisor_ConcurrentBurstConverges(t *testing.T) {
 	}
 }
 
-// TestFullMeshFourVisor_NoCrossContamination verifies the receiver
-// invariant that vm.rcv[peerPK] only contains leaves PUBLISHED by
-// peerPK — never self-echoes, never accidental fan-in from a third
-// visor's feed. A regression that wired up the OnUpdate handler to
-// the wrong feed (e.g. by capturing a loop variable wrong, which
-// the rig's closure carefully avoids) would surface as the
-// "wrong-sender" body appearing in a tally.
-//
-// Distinct from the count/content tests because it's a NEGATIVE
-// assertion: the receiver MUST NOT see content it didn't subscribe
-// to. Catches a class of routing bug the positive tests trivially
-// pass on (they only check "did the right content arrive", not
-// "did wrong content not arrive").
+// TestFullMeshFourVisor_NoCrossContamination checks that rcv[peerPK] holds only what peerPK
+// published, a negative check that the content tests would pass despite wrong routing.
 func TestFullMeshFourVisor_NoCrossContamination(t *testing.T) {
 	const (
 		n        = 4
@@ -200,10 +139,7 @@ func TestFullMeshFourVisor_NoCrossContamination(t *testing.T) {
 	rig := newFederatedBurstRig(t, n)
 	time.Sleep(200 * time.Millisecond)
 
-	// Each visor's bodies carry the visor's PK-prefix so we can
-	// detect cross-contamination unambiguously: a body labeled
-	// "from-<senderPK>" must ONLY appear in vm.rcv[senderPK], for
-	// every receiver vm != sender.
+	// Bodies carry the sender's PK, so "from-<senderPK>" may only appear in rcv[senderPK].
 	for _, vm := range rig.visors {
 		for seq := 1; seq <= perVisor; seq++ {
 			body := []byte("isol-" + strconv.Itoa(seq) + "-from-" + vm.pk.Hex()[:8])
@@ -216,11 +152,7 @@ func TestFullMeshFourVisor_NoCrossContamination(t *testing.T) {
 		vm.rcvMu.Lock()
 		for j, peer := range rig.visors {
 			if peer.pk == vm.pk {
-				// Self-receive must be empty: no entry exists in the
-				// rcv map for own PK because the rig skips self
-				// subscriptions. Sanity-pin it so a future refactor
-				// that accidentally enabled self-subscription would
-				// fail loudly here.
+				// Own PK must have no rcv entry, since the rig does not subscribe to itself.
 				require.Empty(t, vm.rcv[vm.pk],
 					"visor[%d] self-receive should be empty (full-mesh excludes self)", i)
 				continue

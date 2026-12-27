@@ -182,10 +182,8 @@ func TestLiveOpsTerminate(t *testing.T) {
 	}
 }
 
-// TestReconcileActiveSetFollowsShape is step 6 of docs/design/mux-shape-axis.md:
-// an explicit mux.shape names k, the router publishes it on the snapshot the
-// client already pulls, and the ACTIVE set follows k instead of tunnel.count —
-// which is what puts yamux streams on a tunnel the router promoted.
+// TestReconcileActiveSetFollowsShape checks that the active set follows an explicit
+// mux.shape k instead of tunnel.count (docs/design/mux-shape-axis.md step 6).
 func TestReconcileActiveSetFollowsShape(t *testing.T) {
 	t.Cleanup(func() { skysettings.Reset() })
 	c := liveOpsClient(t, 3)
@@ -210,9 +208,8 @@ func TestReconcileActiveSetFollowsShape(t *testing.T) {
 	require.Equal(t, "auto", source)
 }
 
-// TestShapeDrainsBeforeParking is I6/I7 on the app side: a surplus tunnel that
-// is CARRYING is not parked, it is drained — the picker stops offering it work
-// and the park waits for it to fall idle.
+// TestShapeDrainsBeforeParking checks that a busy surplus tunnel is drained and parked only
+// once idle.
 func TestShapeDrainsBeforeParking(t *testing.T) {
 	t.Cleanup(func() { skysettings.Reset() })
 	c := liveOpsClient(t, 3)

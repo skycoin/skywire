@@ -53,9 +53,7 @@ func runTransfer(t *testing.T, payload []byte, accept AcceptFunc) (Receipt, erro
 	}()
 
 	rc, sErr := Send(ctx, a, offer, bytes.NewReader(payload))
-	// Close the sender the way Manager.SendFile does (defer conn.Close()): the
-	// receiver waits for this hang-up after writing its receipt, so a test that
-	// held the conn open would just sit out the drain window.
+	// Close as Manager.SendFile does, or the receiver waits out the drain window.
 	_ = a.Close() //nolint:errcheck
 	res := <-recvCh
 	return rc, sErr, res.err
@@ -120,11 +118,8 @@ func TestDeclinedTransfer(t *testing.T) {
 	}
 }
 
-// A receiver that hangs up the instant it has written the receipt used to cost
-// the sender that receipt on conns whose remote-close races buffered data (a
-// skywire route group). The sender must classify that as ErrNoReceipt — fully
-// delivered, verdict unknown — and NOT as a failed transfer, because the bytes
-// and the digest are already on the receiver's side.
+// TestSendNoReceipt checks that a receiver hanging up right after its receipt yields
+// ErrNoReceipt, not a failed transfer, since the data is already delivered.
 func TestSendNoReceipt(t *testing.T) {
 	a, b := net.Pipe()
 	defer func() { _ = a.Close() }() //nolint:errcheck

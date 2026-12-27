@@ -8,10 +8,8 @@ import (
 	"sync"
 )
 
-// ipPool leases synthetic IPv4 addresses from a CIDR, one per distinct mesh
-// target. Addresses are never reused within a run (a bounded gateway serves far
-// fewer names than a /16 has hosts); exhaustion is a hard error rather than a
-// silent wrap, so a stale mapping can never be handed to a new target.
+// ipPool leases one synthetic IPv4 per mesh target, never reused within a run. Exhaustion
+// is an error, so a stale mapping never reaches a new target.
 type ipPool struct {
 	net  *net.IPNet
 	mu   sync.Mutex

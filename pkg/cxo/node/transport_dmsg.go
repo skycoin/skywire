@@ -15,9 +15,8 @@ import (
 	"github.com/skycoin/skywire/pkg/cxo/node/transport"
 )
 
-// DMSG represents the DMSG transport of a CXO Node.
-// It manages CXO connections over DMSG, using public keys
-// as addresses instead of IP:port.
+// DMSG is the DMSG transport of a CXO Node, addressing peers by public key instead of
+// IP:port.
 type DMSG struct {
 	*transport.DMSGFactory
 
@@ -36,11 +35,8 @@ func newDMSG(n *Node, factory *transport.DMSGFactory) *DMSG {
 		cs:          make(map[cipher.PubKey]*Conn),
 	}
 	d.AcceptedCallback = d.acceptConn
-	// Cap concurrent in-flight accepts at the Node's pending-connection
-	// limit so the dmsg listener applies backpressure when handshake
-	// processing falls behind n.mx, instead of fanning out unbounded
-	// goroutines that pile up on the same mutex (and OOM the process
-	// via per-conn buffers + read/write loops).
+	// Cap in-flight accepts at the pending-connection limit, so a slow handshake path
+	// backpressures dmsg instead of piling up goroutines until OOM.
 	d.MaxPendingAccepts = n.config.MaxPendingConnections
 	return d
 }
@@ -50,19 +46,8 @@ func (d *DMSG) addConn(pk cipher.PubKey, c *Conn) {
 	old := d.cs[pk]
 	d.cs[pk] = c
 	d.mx.Unlock()
-	// A peer reconnected: a fresh Conn (accepted or dialed) supersedes an
-	// existing one for the same PK. Close the OLD conn so its transport
-	// read/write loops exit — dmsg does not reliably surface the old
-	// stream's close to us, so without this the superseded Conn's goroutine
-	// blocks forever in ReadRawFrame and the *Conn (+ its bufio readers +
-	// noise streams) never GC. That is one leak PER RECONNECT; under
-	// reconnect churn (e.g. subscribers to TPD's large all-transports feed)
-	// it accumulated into a multi-GB accept-side connection heap that turned
-	// TPD GC-bound. closeConn (added for the teardown path) never fired for
-	// these because nothing closed the old Conn, so its run loop never
-	// reached cleanup. Close OUTSIDE d.mx: Conn.Close → run-cleanup →
-	// closeConn re-takes d.mx, and closeConn is identity-checked so it only
-	// evicts `old` (already overwritten here), never the new `c`.
+	// Close the superseded conn, since dmsg may not report it and each reconnect would leak.
+	// Close outside d.mx, because closeConn takes it again.
 	if old != nil && old != c {
 		old.Close() //nolint:errcheck,gosec
 	}
@@ -91,46 +76,8 @@ func (d *DMSG) Listen() error {
 	return nil
 }
 
-// ConnectPK connects to a remote CXO node over DMSG by public key.
-// If a healthy connection already exists, returns the existing one.
-//
-// ctx bounds the underlying dmsg.Client.Dial — when ctx is canceled
-// or its deadline elapses before the dial completes, ConnectPK
-// returns ctx.Err() rather than blocking on a half-dead transport.
-// Pre-this-change the dmsg dial used context.Background(), so a
-// peer hung at the dmsg layer would survive the caller's deadline
-// (Manager.tryReconnectPeers, Session.ReconnectPeer, …) and pin a
-// goroutine in the dial until OS-level keepalive fired.
-//
-// Cached-Conn liveness gate: a cached Conn whose closeq is signaled
-// (run loop has observed the underlying transport going away, but
-// removeConn hasn't yet completed) OR whose underlying transport
-// reports IsClosed() is evicted here and re-dialed. Without this
-// gate, the symmetric peer-side bug fixed in #2625's
-// acceptHandshake also manifested on the dial side: a half-dead
-// Conn whose run loop is stuck in receiveMsg's select on a transport
-// that will never return — closeq not closed yet — would be returned
-// from this cache. Subsequent Subscribe calls on the dead Conn hang,
-// reconnect timeouts pile up, and the visor's peerSubs go silent
-// indefinitely.
-//
-// Concretely observed in production (2026-05-16): after an Alpha
-// visor restart, all 3 peerSubs to remote group members appeared
-// healthy for ~35 seconds, then went silent. The per-peer reconnect
-// loop from #2606 fired every 30s but every attempt timed out at 15s
-// with "context deadline exceeded" — because every ConnectPK
-// returned the same dead cached Conn, Subscribe hung on it, the
-// outer 15s deadline fired. Forty-five minutes of silent stale
-// peerSubs until manual halt+restart cleared the cache. This fix
-// makes ConnectPK self-heal on the next reconnect tick.
-//
-// The closeq check catches the explicit-close case; the IsClosed()
-// check catches the case where the underlying transport's close
-// was observed but run loop hasn't yet propagated. Neither catches
-// the truly-half-dead-but-not-yet-erroring case (e.g. a wedged
-// network with no FIN/RST) — that path needs a separate liveness
-// pulse, deferred. For typical "peer's dmsg server flipped /
-// transport reset cleanly" failures this is sufficient.
+// ConnectPK returns a healthy cached conn or dials, bounded by ctx. A dead cached conn
+// is evicted, but a silent half-dead one is not detected.
 func (d *DMSG) ConnectPK(ctx context.Context, remotePK cipher.PubKey) (*Conn, error) {
 	d.n.Debugf(NewOutConnPin, "[dmsg:%s] connecting", remotePK.String())
 
@@ -139,52 +86,18 @@ func (d *DMSG) ConnectPK(ctx context.Context, remotePK cipher.PubKey) (*Conn, er
 		if connIsAlive(c) {
 			return c, nil
 		}
-		// Stale cached conn: evict before re-dialing so the new Conn
-		// can replace it cleanly. closeConn deletes from d.cs and
-		// closes the underlying transport; safe to call on an already-
-		// closing Conn.
+		// Evict the stale cached conn before re-dialing. closeConn is safe on a closing Conn.
 		d.n.Debugf(NewOutConnPin, "[dmsg:%s] cached conn is stale; evicting before re-dial", remotePK.String())
 		d.closeConn(c)
 	}
 
-	// Adopt an existing node-level conn to this same peer instead of
-	// dialing a redundant reverse-direction one.
-	//
-	// d.cs (this transport's pk→conn cache) is populated for an ACCEPTED
-	// conn only AFTER initConn returns (acceptConn's addConn), whereas
-	// the node-level pk→conn map (n.pkConns) is set inside onConnInit,
-	// which runs BEFORE the accepted conn's run loop can serve any Root.
-	// So a conn we already hold — e.g. a visor's inbound AnnounceTo that
-	// the TPD aggregator is actively filling a Root from — can be visible
-	// via hasPeer while still missing from d.cs.
-	//
-	// Without this adopt step, ConnectPK (reached from the aggregator's
-	// ensureConn dial-back, from AnnounceTo, and from Subscriber.Connect)
-	// would DIAL a second conn to a peer we already have one to. A CXO
-	// node enforces one conn per NodeID: both handshake.evictStalePeer
-	// and DMSG.addConn close the incumbent the moment a fresh conn for
-	// the same NodeID completes. That redundant dial therefore tears down
-	// the very conn the aggregator is mid-fill on — the transport-
-	// discovery "delivering conn dies mid-fill / ErrNoConnectionsToFill
-	// From" break. A large visor's Root (its ~54 KB transport-list leaf
-	// plus per-transport telemetry subtrees) never finishes filling
-	// because the reverse dial keeps evicting its source, while a small
-	// visor completes inside the sub-second window before the eviction
-	// lands. Adopting the live conn keeps a single, stable conn per peer
-	// for the whole fill — every leaf, telemetry included.
-	//
-	// Guard on !TCP so a node that also holds a TCP conn to this peer
-	// still dials a real DMSG conn here rather than adopting the TCP one
-	// into the DMSG cache. The deployment nodes this matters for (the TPD
-	// aggregator, the visor stats publisher) are DMSG-only, so in practice
-	// hasPeer only ever returns the DMSG conn — this is defense in depth.
+	// Adopt a node-level conn not yet in d.cs instead of dialing back, since a second conn
+	// closes the first mid-fill. Skip TCP conns.
 	var peerID skycipher.PubKey
 	copy(peerID[:], remotePK[:])
 	if existing, ok := d.n.hasPeer(peerID); ok && !existing.TCP() && connIsAlive(existing) {
 		d.n.Debugf(NewOutConnPin, "[dmsg:%s] adopting existing conn; skipping redundant reverse dial", remotePK.String())
-		// Mirror the adopted conn into d.cs so subsequent getConn hits
-		// and closeConn (on teardown) can evict it. addConn is a no-op
-		// when d.cs already points at this same conn (identity-checked).
+		// Cache the adopted conn so getConn finds it and closeConn can evict it.
 		d.addConn(remotePK, existing)
 		return existing, nil
 	}
@@ -231,30 +144,8 @@ func (d *DMSG) acceptConn(fc *transport.Connection) {
 	}
 }
 
-// closeConn closes the underlying transport.Connection and removes
-// the cached entry that matches the given conn. Called from
-// Conn.run() cleanup so a dead DMSG conn does not persist in d.cs
-// (which would short-circuit subsequent ConnectPK calls) and so the
-// read/write loops attached to the transport.Connection actually
-// exit (closing c.Connection signals their `<-c.done` selects).
-//
-// Without the cache delete, when the *remote* CXO node restarts
-// (and its old per-conn state goes away) the local side's dmsg
-// session survives — but the cxo Conn on top is dead. ConnectPK's
-// existing-conn cache hit then returns the dead conn, the
-// publisher's AnnounceTo never re-handshakes, and from the remote
-// aggregator's point of view that publisher is silent forever
-// (until the publisher itself restarts).
-//
-// Without the Close, every dropped peer leaks the transport-level
-// readLoop and writeLoop goroutines. Observed in production after
-// ~7h uptime: 36,609 Connection.writeLoop goroutines parked in the
-// `<-c.done` select forever (one per peer ever connected),
-// dragging GC scanstack to 25% of CPU. TCP.closeConn and
-// UDP.closeConn already do this; DMSG was missing it.
-//
-// Iterating to find c is fine: d.cs is bounded by peer count, and
-// this fires only on conn teardown — not in the hot path.
+// closeConn drops c from d.cs and closes its transport. Without both, ConnectPK returns
+// a dead conn and the read and write goroutines leak.
 func (d *DMSG) closeConn(c *Conn) {
 	d.mx.Lock()
 	defer d.mx.Unlock()
@@ -269,18 +160,8 @@ func (d *DMSG) closeConn(c *Conn) {
 	}
 }
 
-// connIsAlive returns false if c looks dead — either the run loop's
-// closeq channel is closed (an error was observed but removeConn
-// hasn't completed) or the underlying transport.Connection reports
-// IsClosed(). Returns true otherwise. Used by ConnectPK to decide
-// whether to return a cached Conn or evict and re-dial.
-//
-// Limitations: a truly half-dead conn (transport reads block forever
-// without erroring — e.g. wedged network, dropped FIN/RST) escapes
-// this check. For that case the caller still needs an outer deadline.
-// What this catches: explicit close-in-progress (most common
-// half-dead source — peer's dmsg session reset cleanly, but our
-// removeConn is racing with the next reconnect tick).
+// connIsAlive is false if closeq or the transport is closed. A silent half-dead conn
+// still passes, so callers need their own deadline.
 func connIsAlive(c *Conn) bool {
 	if c == nil {
 		return false

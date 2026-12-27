@@ -4,13 +4,8 @@ import (
 	"testing"
 )
 
-// TestNewConfigPopulatesMaxFillingParallel guards against the
-// regression where NewConfig() left MaxFillingParallel at its int
-// zero value, which then flowed through to (*Node).maxFillingParallel
-// and triggered the magic-1024 fallback in pkg/cxo/node/head.go's
-// maxParallel(), pinning thousands of goroutines parked in
-// (*Filler).get's select. The documented default is the package
-// constant MaxFillingParallel = 10.
+// TestNewConfigPopulatesMaxFillingParallel checks that NewConfig sets
+// MaxFillingParallel and does not leave it zero.
 func TestNewConfigPopulatesMaxFillingParallel(t *testing.T) {
 	c := NewConfig()
 	if c.MaxFillingParallel != MaxFillingParallel {

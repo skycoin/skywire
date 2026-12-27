@@ -10,9 +10,8 @@ import (
 	"github.com/skycoin/skywire/pkg/cxo/skyobject/registry"
 )
 
-// TestFillParallelLimit checks that a fill never waits on more objects at
-// once than its parallelism allows: maxParall goroutines plus the one Run
-// walks inline on.
+// TestFillParallelLimit checks that a fill never waits on more than maxParall goroutines
+// plus the inline walk.
 func TestFillParallelLimit(t *testing.T) {
 	sc := getTestContainer()
 	pk, sk := cipher.GenerateKeyPair()

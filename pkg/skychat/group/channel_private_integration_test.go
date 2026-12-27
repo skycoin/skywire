@@ -1,9 +1,7 @@
 // Package group pkg/skychat/group/channel_private_integration_test.go c3-app-chat
 //
-// The dmsg-backed lane for KindChannelPrivate: an approved join that
-// receives the key, a pre-seeded member that skips the queue, admins-only
-// posting end to end, and the refusal of a requester whose build predates
-// the kind. Skipped under -short like the rest of the dmsg lane.
+// dmsg-backed tests for KindChannelPrivate joins, admins-only posting and refusal of old
+// builds. Skipped under -short.
 package group
 
 import (
@@ -67,9 +65,8 @@ func TestChannelPrivate_ApprovedJoinReadsButCannotPost(t *testing.T) {
 	waitInbox(t, b.inbox, "the decrypted admin broadcast", hasText(secret))
 }
 
-// An admin may pre-seed who gets in, at create time or later. A pre-seeded
-// PK joining with the invite is admitted at once with the key, and no
-// request is queued.
+// A PK pre-seeded by an admin, at create time or later, is admitted at once with the key,
+// and no request is queued.
 func TestChannelPrivate_PreseededMemberSkipsApproval(t *testing.T) {
 	nodes := newGroupEnvN(t, 3)
 	a, b, c := nodes[0], nodes[1], nodes[2]
@@ -95,9 +92,8 @@ func TestChannelPrivate_PreseededMemberSkipsApproval(t *testing.T) {
 	}
 }
 
-// A requester whose build predates the kind sends no KindsSupported. The
-// admin refuses it outright, even when pre-seeded, and stores nothing, so
-// the same PK can ask again after upgrading.
+// A requester without KindsSupported is refused even if pre-seeded, and nothing is stored,
+// so it can ask again after upgrading.
 func TestChannelPrivate_OlderBuildIsRefused(t *testing.T) {
 	a, b := newGroupEnv(t)
 

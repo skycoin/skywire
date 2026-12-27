@@ -27,9 +27,8 @@ func mkVal(b byte) []byte {
 	return d
 }
 
-// TestStartupGCCompact_DropsDeadKeepsLive verifies the startup GC reclaims dead
-// (rc==0) objects and preserves live (rc>0) ones — the fix for cxds.db growing
-// unbounded with orphaned leaves from superseded feed roots.
+// TestStartupGCCompact_DropsDeadKeepsLive checks that compaction drops rc==0 objects and
+// keeps rc>0 ones.
 func TestStartupGCCompact_DropsDeadKeepsLive(t *testing.T) {
 	fn := filepath.Join(t.TempDir(), "cxds.db")
 
@@ -112,9 +111,8 @@ func TestStartupGCCompact_SkipsMostlyLive(t *testing.T) {
 	}
 }
 
-// A store whose dead objects were already deleted at runtime is "mostly live"
-// to the object scan, yet the file keeps every freed page: the free-page
-// criterion must still rewrite it and give the space back.
+// TestStartupGCCompact_ReclaimsFreedPages checks that a store whose dead objects were
+// deleted at runtime is still rewritten for its free pages.
 func TestStartupGCCompact_ReclaimsFreedPages(t *testing.T) {
 	fn := filepath.Join(t.TempDir(), "cxds.db")
 	ds, err := NewDriveCXDS(fn)
@@ -166,9 +164,8 @@ func TestStartupGCCompact_ReclaimsFreedPages(t *testing.T) {
 	}
 }
 
-// A memo written by the pre-sparse-criterion scan ("gc_checked_size", v1)
-// must not stop the sparse check from running: the file below is exactly the
-// case that memo used to hide, and it must still be compacted.
+// TestStartupGCCompact_IgnoresPreCriteriaMemo checks that a v1 "gc_checked_size" memo
+// does not stop the sparse check from compacting the file.
 func TestStartupGCCompact_IgnoresPreCriteriaMemo(t *testing.T) {
 	fn := filepath.Join(t.TempDir(), "cxds.db")
 	ds, err := NewDriveCXDS(fn)
@@ -222,10 +219,8 @@ func TestStartupGCCompact_IgnoresPreCriteriaMemo(t *testing.T) {
 	require.Zero(t, reclaimed)
 }
 
-// TestStartupGCCompact_CopiesInBatches verifies the rewrite commits in bounded
-// batches — the single-transaction copy held the whole live set in memory and
-// OOM-killed a visor rewriting an 18 GB store — and still keeps every live
-// object and drops every dead one across the batch boundaries.
+// TestStartupGCCompact_CopiesInBatches checks that bounded batches keep every live object
+// and drop every dead one.
 func TestStartupGCCompact_CopiesInBatches(t *testing.T) {
 	fn := filepath.Join(t.TempDir(), "cxds.db")
 

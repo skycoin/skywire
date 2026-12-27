@@ -1,21 +1,7 @@
 // Package commands cmd/apps/skychat/commands/filexfer_transfer_test.go c4-app-chat
 //
-// Unit coverage for the file-transfer core that the existing filexfer tests
-// left at 0%: the auto-accept policy (acceptInbound / isEstablishedPeer /
-// isGroupMember), the completion hook (onXferDone), and the send path
-// (sendFileID / sendFileToGroup).
-//
-// The centerpiece is TestSendFileID_EndToEnd, which runs a REAL transfer
-// between two xfer.Managers over an in-process listener — the receiving side
-// wired to the production acceptInbound + onXferDone hooks rather than to
-// stubs. That exercises the policy decision, the on-disk save path, the SSE
-// surfacing and the history persist in one pass, which is how the pieces
-// actually fail: individually they all look fine.
-//
-// Downloads-dir note: downloadsDir() resolves to <skyenv.LocalPath>/
-// skychat-downloads when appCl is nil (LocalPath is a const, so it can't be
-// redirected at a temp dir). withCleanDownloads therefore snapshots the
-// directory and removes whatever the test added, rather than isolating it.
+// Tests for the auto-accept policy, onXferDone and the send path, with a real transfer between
+// two managers. downloadsDir cannot be redirected, so added files are removed afterwards.
 package commands
 
 import (
@@ -70,9 +56,8 @@ func withCleanDownloads(t *testing.T) string {
 	return dir
 }
 
-// withXferEnv gives the test a private SSE hub, a discard chatLog, pairing and
-// OS notifications off, and a clean file-request registry — restoring every
-// global it touches.
+// withXferEnv gives the test a private SSE hub, a discard log, pairing and notifications off
+// and a clean request registry, and restores every global it touches.
 func withXferEnv(t *testing.T) {
 	t.Helper()
 	if appLog == nil {
@@ -87,9 +72,7 @@ func withXferEnv(t *testing.T) {
 	hub = newSSEHub()
 	pairEnable = false
 	osNotify = false
-	// fileMgr is read under fileMgrMu by sendFileID, which handleFileRequestFrame
-	// calls from a goroutine that can outlive the test that spawned it — so this
-	// write needs the lock too, not just the one in Cleanup below.
+	// Lock here too, as handleFileRequestFrame's goroutine can outlive the test that spawned it.
 	fileMgrMu.Lock()
 	fileMgr = nil
 	fileMgrMu.Unlock()
@@ -114,9 +97,8 @@ func clearRequestedFiles() {
 	requestedFilesMu.Unlock()
 }
 
-// establishPeer wires chatCtrl to an in-memory transport and forces a cached
-// conn to pk, so isEstablishedPeer(pk) reports true — the real precondition
-// the auto-accept policy checks, not a stub of it.
+// establishPeer forces a cached conn to pk, so isEstablishedPeer(pk) is true through the real
+// precondition and not a stub.
 func establishPeer(t *testing.T, pk cipher.PubKey) {
 	t.Helper()
 	cc := newCapturingClient() // from pairing_handlers_test.go
@@ -134,9 +116,8 @@ func establishPeer(t *testing.T, pk cipher.PubKey) {
 	})
 }
 
-// pkAddrConn overrides RemoteAddr so xfer's remotePK sees a real peer key —
-// a bare net.Pipe reports no PK, which would make every accept decision run
-// against the zero key.
+// pkAddrConn overrides RemoteAddr so xfer sees a real peer key. A bare net.Pipe reports no PK
+// and every accept decision would use the zero key.
 type pkAddrConn struct {
 	net.Conn
 	addr appnet.Addr
@@ -191,16 +172,12 @@ func (l *memXferListener) Close() error {
 
 func (l *memXferListener) Addr() net.Addr { return appnet.Addr{Net: appnet.TypeSkynet} }
 
-// newEmptyGroupSession returns a zero-value group.Session: PeerPKs() reads an
-// empty peer set under its (zero-usable) mutex, which is all isGroupMember and
-// sendFileToGroup need. A session with actual peers can't be built from here —
-// peerSubs is unexported and only a real CXO attach populates it, so
-// isGroupMember's member-found branch stays uncovered by design.
+// newEmptyGroupSession returns a zero group.Session with no peers. Peers need a real CXO
+// attach, so isGroupMember's member-found branch stays uncovered.
 func newEmptyGroupSession() *group.Session { return &group.Session{} }
 
-// waitForFile blocks until path exists with at least size bytes. The receiver
-// writes on the xfer manager's goroutine, so the sender returning does not
-// guarantee the file is flushed yet.
+// waitForFile blocks until path has at least size bytes, because the receiver may still be
+// writing after the sender returns.
 func waitForFile(t *testing.T, path string, size int64) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
@@ -475,11 +452,8 @@ func TestAcceptInbound_SanitizesHostileName(t *testing.T) {
 	}
 }
 
-// TestAcceptInbound_DeclinesWhenDestinationUnwritable covers the save-path
-// failure arm: the policy said yes but the file can't be created (here: a
-// directory already occupies the name; in the field, a full or read-only
-// disk). The transfer must be declined rather than accepted with a nil writer,
-// which the xfer receiver would deref.
+// TestAcceptInbound_DeclinesWhenDestinationUnwritable checks that an uncreatable file declines
+// the transfer, as accepting with a nil writer would make the receiver dereference it.
 func TestAcceptInbound_DeclinesWhenDestinationUnwritable(t *testing.T) {
 	withXferEnv(t)
 	dir := withCleanDownloads(t)
@@ -663,9 +637,8 @@ func TestOnXferDone_OutgoingFailure(t *testing.T) {
 	}
 }
 
-// TestOnXferDone_GroupFileRoutesToGroupChannel — a group file must land on the
-// group channel with its id, and must NOT be persisted into the DM history
-// bucket (group messages live in the group bucket).
+// TestOnXferDone_GroupFileRoutesToGroupChannel checks that a group file lands on the group
+// channel with its id and is not persisted in DM history.
 func TestOnXferDone_GroupFileRoutesToGroupChannel(t *testing.T) {
 	withXferEnv(t)
 	restoreHistoryStore(t)
@@ -694,10 +667,8 @@ func TestOnXferDone_GroupFileRoutesToGroupChannel(t *testing.T) {
 	}
 }
 
-// TestOnXferDone_RequestedFileEmitsFileReady — a backfill response patches the
-// message that already references the file instead of creating a new one, so
-// it broadcasts a file-ready control event and skips both the normal event and
-// the history write.
+// TestOnXferDone_RequestedFileEmitsFileReady checks that a backfill response emits file-ready
+// and skips the normal event and the history write.
 func TestOnXferDone_RequestedFileEmitsFileReady(t *testing.T) {
 	withXferEnv(t)
 	restoreHistoryStore(t)
@@ -812,10 +783,8 @@ func TestSendFileID_Errors(t *testing.T) {
 	}
 }
 
-// TestSendFileID_EndToEnd runs a real transfer between two managers over an
-// in-process listener, with the receiving side wired to the production
-// acceptInbound + onXferDone. It covers the send path, the accept policy, the
-// on-disk save, the SSE surfacing and the history write together.
+// TestSendFileID_EndToEnd runs a real transfer into the production acceptInbound and
+// onXferDone, covering policy, save, SSE and history together.
 func TestSendFileID_EndToEnd(t *testing.T) {
 	withXferEnv(t)
 	restoreHistoryStore(t)
@@ -833,10 +802,7 @@ func TestSendFileID_EndToEnd(t *testing.T) {
 	lis := newMemXferListener(senderPK)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 
-	// The receiver runs on its own goroutines and touches the package globals
-	// (hub, historyStore) that withXferEnv restores on cleanup. Join both
-	// before returning, or the restore races the in-flight receive. Deferred
-	// here so it runs ahead of every t.Cleanup.
+	// Join the receiver before returning, or withXferEnv's restore of globals races it.
 	serveDone := make(chan struct{})
 	recvDone := make(chan struct{})
 	var recvOnce sync.Once
@@ -932,9 +898,8 @@ func TestSendFileID_EndToEnd(t *testing.T) {
 	}
 }
 
-// TestSendFileID_DeclinedByPeer covers the receiver-verdict branch: an
-// unestablished peer declines, and the sender must report that rather than
-// claiming success.
+// TestSendFileID_DeclinedByPeer checks that the sender reports an unestablished peer's decline
+// and does not claim success.
 func TestSendFileID_DeclinedByPeer(t *testing.T) {
 	sendFileToPolicy(t, true)
 }
@@ -965,9 +930,8 @@ func sendFileToPolicy(t *testing.T, blocked bool) {
 	lis := newMemXferListener(senderPK)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 
-	// acceptInbound reads chatCtrl, which withXferEnv restores on cleanup —
-	// join the receiver before returning. A DECLINED transfer never calls
-	// OnDone, so the Accept hook itself is what signals.
+	// Join the receiver, which reads chatCtrl. A declined transfer never calls OnDone, so the
+	// Accept hook signals.
 	serveDone := make(chan struct{})
 	consulted := make(chan struct{})
 	var acceptOnce sync.Once
@@ -1078,10 +1042,8 @@ func TestSendFileID_EmptyNameFallsBackToBase(t *testing.T) {
 	}
 }
 
-// TestSendFileID_SenderCopyFailureIsNonFatal pins the best-effort contract on
-// the kept copy: if it can't be written the send still goes ahead (the copy
-// only backs the sender's own thumbnail). Here a directory occupies the copy's
-// name; in the field it would be a full disk.
+// TestSendFileID_SenderCopyFailureIsNonFatal checks that the send goes ahead when the kept
+// copy cannot be written, since it only backs the sender's thumbnail.
 func TestSendFileID_SenderCopyFailureIsNonFatal(t *testing.T) {
 	withXferEnv(t)
 	dir := withCleanDownloads(t)

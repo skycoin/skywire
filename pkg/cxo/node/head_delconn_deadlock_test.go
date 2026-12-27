@@ -9,11 +9,8 @@ import (
 	"github.com/skycoin/skywire/pkg/cxo/skyobject/registry"
 )
 
-// TestHeadDelConnDrainsBroadcastWhileWaiting reproduces the feeds↔head cycle
-// seen on dmsg-discovery 2026-09-29: the head loop is parked in
-// createFiller → broadcastRoot (waiting for the feeds loop to drain brorq)
-// while the feeds loop deletes a closed connection from that head. Before the
-// fix nodeHead.delConn only offered delcq, so neither side ever moved.
+// TestHeadDelConnDrainsBroadcastWhileWaiting reproduces the deadlock between the head
+// loop in broadcastRoot and the feeds loop in delConn.
 func TestHeadDelConnDrainsBroadcastWhileWaiting(t *testing.T) {
 	fs := &nodeFeeds{
 		brorq:  make(chan connRoot),

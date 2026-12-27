@@ -129,9 +129,8 @@ func readBlocked(c *Connection) <-chan error {
 	return errc
 }
 
-// TestConnectionInterruptKeepsWrites verifies Interrupt stops reads, writes
-// the frames already queued, and then closes the connection, even on a
-// carrier that ignores read deadlines.
+// TestConnectionInterruptKeepsWrites checks that Interrupt stops reads, writes queued
+// frames and closes, even on a carrier that ignores read deadlines.
 func TestConnectionInterruptKeepsWrites(t *testing.T) {
 	a, b := net.Pipe()
 	c := newConnection(noDeadlineConn{a}, false)

@@ -1,23 +1,7 @@
 // Package commands cmd/apps/skychat/commands/filebackfill.go c4-app-chat
 //
-// File backfill: let a member who is missing a file's bytes ask the holder to
-// re-send it. Files ride an out-of-band xfer stream at send time, so they are
-// NOT replicated the way messages are (message history reaches a new
-// group joiner via CXO feed replication; file bytes don't). This closes that
-// gap with a small request/re-send protocol:
-//
-//  1. Requester POSTs /request-file {pk, file_id, file_name}. The app sends a
-//     file-request control envelope to the peer (the file's original sender)
-//     over the chat conn and records the id as expected.
-//  2. Holder's handleConn recognizes the envelope, finds the file by id (the
-//     sender's served copy is named <id><ext>, so it's directly lookup-able;
-//     a received copy is checked too), and re-sends it over xfer preserving the
-//     ORIGINAL id + name.
-//  3. Requester's auto-accept admits the re-sent file because it asked for it,
-//     even from a peer it hasn't otherwise established a chat with.
-//
-// The protocol is peer-to-peer by PK, so it serves DM file recovery directly
-// and routes group-file backfill to the message's sender PK.
+// File backfill. File bytes are not replicated like messages, so a member asks the holder with
+// a file-request envelope and auto-accepts the copy re-sent under the original id.
 package commands
 
 import (
@@ -38,18 +22,16 @@ import (
 // fileReqType is the control-envelope type for a re-send request.
 const fileReqType = "file-request"
 
-// fileReqMsg is the JSON control envelope carried in a chat frame. Shape mirrors
-// the pair-control envelopes so handleConn's fast-reject (non-'{' first byte)
-// skips plain-text messages cheaply.
+// fileReqMsg is the JSON control envelope for a file request, shaped like the pair-control ones
+// so handleConn skips plain text (first byte not '{') cheaply.
 type fileReqMsg struct {
 	Type   string `json:"type"`
 	FileID string `json:"file_id"`
 	Name   string `json:"file_name,omitempty"`
 }
 
-// requestedFiles tracks file ids this visor has asked a peer to (re)send, keyed
-// by file id → the peer we expect the response from. Lets the auto-accept
-// policy admit a requested file even from an unestablished peer.
+// requestedFiles maps a requested file id to the peer expected to answer, so auto-accept can
+// admit the file even from an unestablished peer.
 var (
 	requestedFilesMu sync.Mutex
 	requestedFiles   = map[string]fileRequest{}
@@ -130,9 +112,8 @@ func fileResendActive(fileID string, to cipher.PubKey) bool {
 	return ok
 }
 
-// findFileByID locates a locally-held copy of a transfer by its id, checking
-// both the sender-copy naming (<id><ext>) and the received-file naming
-// (safeFileName(name, id)). Returns the path when a regular file is found.
+// findFileByID locates a local copy of a transfer by id, under the sender-copy name (<id><ext>)
+// or the received name (safeFileName(name, id)).
 func findFileByID(fileID, fileName string) (string, bool) {
 	dir, err := downloadsDir()
 	if err != nil {
@@ -190,10 +171,8 @@ func findFileSent(fileID, fileName string) (string, bool) {
 	return fileFirstHeld(filepath.Join(dir, fileID+ext), filepath.Join(dir, fileID+strings.ToLower(ext)))
 }
 
-// handleFileRequestFrame interprets a frame as a file-request control envelope.
-// Returns true when the frame was a (well-formed) file-request and was consumed
-// — so handleConn doesn't surface it as a chat message. When we hold the file,
-// it is re-sent to the requester over xfer, preserving the original id + name.
+// handleFileRequestFrame consumes a file-request envelope and returns true, so it is not shown
+// as chat. A file we hold is re-sent over xfer with its original id and name.
 func handleFileRequestFrame(ctx context.Context, requester cipher.PubKey, raw []byte) bool {
 	trimmed := bytesTrimSpace(raw)
 	if len(trimmed) == 0 || trimmed[0] != '{' {
@@ -224,9 +203,8 @@ func handleFileRequestFrame(ctx context.Context, requester cipher.PubKey, raw []
 	return true
 }
 
-// requestFileHandler serves POST /request-file {pk, file_id, file_name}: send a
-// file-request control envelope to a peer (the file's original sender) and mark
-// the id as expected so the re-sent file is auto-accepted.
+// requestFileHandler serves POST /request-file {pk, file_id, file_name}. It asks the file's
+// sender and marks the id expected so the re-sent file is auto-accepted.
 func requestFileHandler(ctx context.Context) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
@@ -267,9 +245,8 @@ func requestFileHandler(ctx context.Context) http.HandlerFunc {
 	}
 }
 
-// requestFileFrom asks peer to re-send the file fileID. The id is marked as
-// expected before the request goes out, so a fast answer is not taken for a
-// new file.
+// requestFileFrom asks peer to re-send fileID. The id is marked expected before the request
+// goes out, so a fast answer is not taken for a new file.
 func requestFileFrom(ctx context.Context, peer cipher.PubKey, fileID, name string) error {
 	if chatCtrl == nil {
 		return errors.New("skychat: dm controller not started")
@@ -305,9 +282,8 @@ var clipPull = func(peer cipher.PubKey, fileID, name string) {
 	}
 }
 
-// recordedClip reports whether name is a clip the composer recorded
-// (voice-<stamp>, video-<stamp>, video-sq-<stamp>), the names every
-// skychat client gives them.
+// recordedClip reports whether name is a composer clip (voice-, video- or video-sq-<stamp>),
+// the names every skychat client gives them.
 func recordedClip(name string) bool {
 	n := strings.ToLower(name)
 	for _, p := range []string{"voice-", "video-sq-", "video-"} {
@@ -328,9 +304,8 @@ func mediaInline(name string) bool {
 	return mediaContentType(name) != ""
 }
 
-// pullGroupClip fetches the bytes of a recorded clip or inline media posted
-// to a group by someone else, when they are not held here and the post is
-// recent.
+// pullGroupClip fetches the bytes of another member's recent group clip or inline media when
+// they are not held here.
 func pullGroupClip(sender cipher.PubKey, ts time.Time, meta groupFileMeta) {
 	if time.Since(ts) > clipPullMaxAge {
 		return
@@ -359,9 +334,8 @@ func pullGroupMedia(sender cipher.PubKey, meta groupFileMeta) bool {
 // pictures does not flood their senders.
 const historyPullMax = 20
 
-// pullHistoryMedia requests the media of a history page the browser is about
-// to show. Older posts miss the pull on arrival, for example after a fresh
-// install synced the history, and would otherwise stay bare cards.
+// pullHistoryMedia requests the media of a history page about to be shown, because older posts
+// miss the pull on arrival, for example after a fresh install.
 func pullHistoryMedia(rows []map[string]any) {
 	pulled := 0
 	for _, row := range rows {

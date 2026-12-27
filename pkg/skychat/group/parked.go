@@ -53,9 +53,8 @@ func (m *Manager) parkJoinRequest(targets []cipher.PubKey, req JoinRequestMsg) i
 	return n
 }
 
-// parkDecision tells requester pk what the group decided. It runs in the
-// background because a deposit can take seconds and an admin's command should
-// not wait on it.
+// parkDecision tells pk what the group decided. It runs in the background because a deposit
+// can take seconds and the admin's command should not wait.
 func (m *Manager) parkDecision(pk cipher.PubKey, resp JoinResponseMsg) {
 	p := m.parker()
 	if p == nil || !resp.Status.Terminal() {
@@ -73,9 +72,8 @@ func (m *Manager) parkDecision(pk cipher.PubKey, resp JoinResponseMsg) {
 	}()
 }
 
-// HandleParked takes one frame fetched from this visor's inbox, sealed by
-// from and taken by the host at. A nil error removes it from the host, so
-// frames that cannot apply return nil too.
+// HandleParked takes one frame from this visor's inbox. A nil error removes it from the
+// host, so frames that cannot apply return nil too.
 func (m *Manager) HandleParked(from cipher.PubKey, payload []byte, at time.Time) error {
 	var head struct {
 		Kind string `json:"kind"`

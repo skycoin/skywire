@@ -10,14 +10,8 @@ import (
 func TestNewDriveIdxDB(t *testing.T) {
 
 	t.Run("garbage file is repaired and recreated", func(t *testing.T) {
-		// Pre-existing behavior: NewDriveIdxDB returned an error on a
-		// file that isn't a valid bbolt store. New behavior (after
-		// integrity-check + auto-repair is wired into the open path):
-		// the garbage file is moved aside as ".corrupt.<unix>" and a
-		// fresh empty IdxDB is created. The trade — losing the bytes
-		// in the garbage file — is acceptable for the IdxDB because
-		// it's a cache rebuilt from CXO peer sync on next subscription
-		// cycle.
+		// A garbage file is moved aside and replaced by an empty IdxDB, which is fine because
+		// the index is a cache rebuilt from peers.
 		defer os.Remove(testFileName) //nolint:errcheck,gosec
 		defer cleanupCorruptSiblings(testFileName)
 
@@ -42,9 +36,7 @@ func TestNewDriveIdxDB(t *testing.T) {
 		}
 		idx.Close() //nolint:errcheck,gosec
 
-		// Confirm a .corrupt.<ts> sibling was created from the garbage
-		// content — proves repair fired rather than the open
-		// coincidentally accepting non-bbolt bytes.
+		// A .corrupt.<ts> sibling proves that repair ran and bbolt did not accept the garbage.
 		entries, err := os.ReadDir(filepath.Dir(absDir(testFileName)))
 		if err != nil {
 			t.Fatalf("ReadDir: %v", err)

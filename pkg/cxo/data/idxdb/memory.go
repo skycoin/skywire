@@ -13,25 +13,8 @@ import (
 	"github.com/skycoin/skywire/pkg/cxo/data"
 )
 
-// NewMemeoryDB returns a real in-memory IdxDB.
-//
-// The legacy spelling is preserved (NewMemeoryDB, sic) because every
-// caller in the tree spells it this way and renaming is a deferred
-// cleanup. The previous implementation was a stub that returned a
-// driveDB on a temporary bbolt file with the comment "the memory-db
-// is not implemented yet" — which silently turned every
-// InMemoryDB:true config (SD / TPD / DMSG-D publishers, plus tests)
-// into a bbolt-on-disk store that mmap'd its way to hundreds of MB
-// of RSS under steady churn and burned ~64% of CPU in GC scanning
-// the bloated heap on production dmsg-discovery.
-//
-// This implementation is goroutine-safe: every Tx grabs a single
-// process-wide mutex around the maps. Tx is non-atomic across
-// failure (a partial mutation is NOT rolled back on user-func error)
-// because the alternative — snapshot-and-restore the whole map
-// pyramid per Tx — is more expensive than the on-disk variant we
-// replaced. Callers already retry on Tx error and the cxo cleanup
-// path is idempotent, so partial-failure visibility is acceptable.
+// NewMemeoryDB (sic) returns a goroutine-safe in-memory IdxDB under one mutex. A failed
+// Tx is not rolled back, which callers and the idempotent cleanup tolerate.
 func NewMemeoryDB() (idx data.IdxDB) {
 	return newMemoryDB()
 }
@@ -66,11 +49,8 @@ func newMemoryHead() *memoryHead {
 	return &memoryHead{roots: make(map[uint64]data.Root)}
 }
 
-// Tx runs txFunc under a single mutex. The Feeds value is bound to
-// the live DB state — mutations apply immediately and are visible
-// inside the txFunc. If txFunc returns an error the mutations are
-// retained (no rollback); see the package doc on NewMemeoryDB for
-// why this is intentional.
+// Tx runs txFunc under one mutex. Mutations apply immediately and are not rolled back on
+// error (see NewMemeoryDB).
 func (m *memoryDB) Tx(txFunc func(feeds data.Feeds) (err error)) (err error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -114,10 +94,8 @@ func (f *memoryFeeds) Del(pk cipher.PubKey) (err error) {
 	return nil
 }
 
-// Iterate over every feed. Snapshots the key set at entry so the
-// callback can mutate the feed map without invalidating iteration.
-// ErrStopIteration ends the walk cleanly; any other error is
-// returned to the caller.
+// Iterate walks a snapshot of the feed keys, so the callback may change the map.
+// ErrStopIteration ends the walk cleanly.
 func (f *memoryFeeds) Iterate(iterateFunc data.IterateFeedsFunc) (err error) {
 	pks := make([]cipher.PubKey, 0, len(f.db.feeds))
 	for pk := range f.db.feeds {
@@ -254,9 +232,7 @@ func (r *memoryRoots) walk(desc bool, iterateFunc data.IterateRootsFunc) (err er
 		if !ok {
 			continue
 		}
-		// Hand the callback a copy so it can mutate freely
-		// without aliasing the stored Root. driveDB returns a
-		// decoded copy too.
+		// Pass a copy so the callback cannot alias the stored Root, as driveDB does.
 		copy := stored
 		if err = iterateFunc(&copy); err != nil {
 			if err == data.ErrStopIteration {
@@ -268,12 +244,8 @@ func (r *memoryRoots) walk(desc bool, iterateFunc data.IterateRootsFunc) (err er
 	return nil
 }
 
-// Set stores a Root, or if one already exists at the same seq,
-// "touches" it by bumping Access. This mirrors driveRoots.Set
-// precisely: on insert Create=Access=now; on touch r.Create and
-// r.Access are rewritten to the *stored* values, then the stored
-// Access is bumped to now (the caller's r reflects the previous
-// state, the DB's row reflects the new access time).
+// Set stores a Root or bumps Access of an existing one. Like driveRoots.Set, on touch r
+// gets the old stored Create and Access.
 func (r *memoryRoots) Set(in *data.Root) (err error) {
 	if err = in.Validate(); err != nil {
 		return err
@@ -294,17 +266,14 @@ func (r *memoryRoots) Set(in *data.Root) (err error) {
 	return nil
 }
 
-// Del removes a Root. Matches driveRoots.Del: silent no-op if
-// the seq is absent (driveDB's bbolt Delete is also a no-op on
-// missing keys).
+// Del removes a Root and is a no-op if the seq is absent, like driveRoots.Del.
 func (r *memoryRoots) Del(seq uint64) (err error) {
 	delete(r.head.roots, seq)
 	return nil
 }
 
-// Get returns the Root at seq and bumps its Access in storage.
-// The returned Root carries the previous Access value, matching
-// driveRoots.Get's "return previous, store new" contract.
+// Get returns the Root at seq with its previous Access and stores a new one, like
+// driveRoots.Get.
 func (r *memoryRoots) Get(seq uint64) (out *data.Root, err error) {
 	stored, ok := r.head.roots[seq]
 	if !ok {

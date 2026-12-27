@@ -57,9 +57,8 @@ func (s *Server) renderBytes(w http.ResponseWriter, r *http.Request, cs ...templ
 	return buf.Bytes(), true
 }
 
-// PollHashHeader carries the hash of a polled region's response. The page
-// sends back the last one it showed and an unchanged poll gets 204, no swap
-// (ui2.js).
+// PollHashHeader carries a polled region's response hash. The page sends back the last
+// one it showed, and an unchanged poll gets 204 with no swap (ui2.js).
 const PollHashHeader = "X-UI2-Hash"
 
 // renderPolled renders like render, but answers 204 when the response is the

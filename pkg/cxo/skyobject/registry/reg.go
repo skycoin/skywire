@@ -16,10 +16,8 @@ func newReg() *Reg {
 	}
 }
 
-// Register type of given value with given name. If
-// givne value is pointer, then it will be converted to
-// non-pointer inside. E.g. it registers non-pointer types
-// only
+// Register registers the type of val under name. A pointer is converted, so only
+// non-pointer types are registered.
 func (r *Reg) Register(name string, val any) {
 	if name == "" {
 		panic("empty name")

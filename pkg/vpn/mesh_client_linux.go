@@ -17,18 +17,8 @@ import (
 	"github.com/skycoin/skywire/pkg/vpnrouter/meshgw"
 )
 
-// meshClientGateway is the vpn-client's local mesh gateway: it lets the host
-// itself reach *.dmsg / *.skynet by name, the single-machine counterpart of the
-// vpn-router's LAN gateway. Instead of a LAN DNS + PREROUTING REDIRECT it uses a
-// LOOPBACK resolver + OUTPUT-chain REDIRECT so locally-generated traffic is
-// intercepted. The mesh dial (cfg.MeshDial → app.Client) bypasses the tunnel —
-// it rides the visor's own transports, which the client already exempts from the
-// tun via its direct routes — so mesh names resolve even while all other traffic
-// egresses the VPN.
-//
-// This is deliberately opt-in: hijacking the host's DNS + adding OUTPUT nat rules
-// is more intrusive on a user's own machine than on a dedicated router. Off
-// unless ClientConfig.MeshGateway is set.
+// meshClientGateway lets the host reach *.dmsg and *.skynet via a loopback resolver and
+// OUTPUT REDIRECT. Opt-in, as it hijacks the host's DNS.
 type meshClientGateway struct {
 	log   logging.FieldLogger
 	proxy net.Listener
@@ -37,10 +27,8 @@ type meshClientGateway struct {
 	chain iptablesChain
 }
 
-// meshResolverUpstreams mirrors the fixed upstreams pkg/vpnrouter/router7/dns
-// forwards non-mesh queries to. The OUTPUT DNS-REDIRECT must EXEMPT these, or the
-// resolver's own upstream queries would be redirected back into it — an infinite
-// loop. Kept in sync with dns.NewServer's defaults.
+// meshResolverUpstreams must match dns.NewServer's defaults. The DNS REDIRECT exempts them,
+// or the resolver's own queries loop back into it.
 var meshResolverUpstreams = []string{"8.8.8.8", "8.8.4.4"}
 
 func (c *Client) startMeshGateway() (*meshClientGateway, error) {
@@ -50,9 +38,8 @@ func (c *Client) startMeshGateway() (*meshClientGateway, error) {
 // engine is nil here: this gateway works beside the tunnel, through iptables.
 func (m *meshClientGateway) engine() *skydns.Engine { return nil }
 
-// startMeshClientGateway stands up the loopback resolver + transparent proxy and
-// installs the OUTPUT nat rules. Runs until ctx is canceled; call stop() to tear
-// the rules down. Requires root (nat table + low-port bind exemptions).
+// startMeshClientGateway starts the resolver and proxy and installs the OUTPUT rules until
+// ctx is canceled. Call stop() to remove them. Requires root.
 func startMeshClientGateway(ctx context.Context, cfg ClientConfig, log logging.FieldLogger) (*meshClientGateway, error) {
 	if log == nil {
 		log = logging.New()
@@ -85,9 +72,8 @@ func startMeshClientGateway(ctx context.Context, cfg ClientConfig, log logging.F
 		}
 	}()
 
-	// Loopback resolver: mesh zones on top of router7's upstream-forwarding DNS.
-	// Bind UDP on an ephemeral port, then TCP on the SAME number (separate
-	// protocol namespaces) so one REDIRECT port covers both.
+	// Loopback resolver for the mesh zones. UDP takes an ephemeral port and TCP the same
+	// number, so one REDIRECT port covers both.
 	udpConn, err := net.ListenPacket("udp", "127.0.0.1:0")
 	if err != nil {
 		_ = proxy.Close() //nolint:errcheck
@@ -124,9 +110,8 @@ func startMeshClientGateway(ctx context.Context, cfg ClientConfig, log logging.F
 	return m, nil
 }
 
-// installRules adds the nat/OUTPUT REDIRECTs: DNS → the loopback resolver (with
-// the resolver's own upstreams exempted to avoid a loop) and synthetic-pool TCP
-// → the transparent proxy.
+// installRules adds the nat/OUTPUT REDIRECTs, DNS to the resolver (its upstreams exempted
+// to avoid a loop) and synthetic-pool TCP to the proxy.
 func (m *meshClientGateway) installRules(pool string, dnsPort, proxyPort int) error {
 	m.chain = iptablesChain{table: "nat", hook: "OUTPUT", name: "SKYWIRE-MESH-OUTPUT"}
 	if err := m.chain.create(); err != nil {

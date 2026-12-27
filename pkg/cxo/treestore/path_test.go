@@ -55,18 +55,9 @@ func TestHasPrefix(t *testing.T) {
 		{"tier", "tiers", false},
 		{"", "", true},
 		{"a", "a/b", false},
-		// Trailing-slash form must match the same paths as the no-slash
-		// form. Pre-fix this returned false for every case below — the
-		// segment-aware check tripped on the char after a /-suffixed
-		// prefix being a real path char rather than '/'. Bug surfaced as
-		// every CXO subscription manager feed (metrics/days/, uptimes/
-		// days/, services/, clients-by-server/, transports/all/) walking
-		// empty even when the publisher had Put leaves.
+		// A prefix with a trailing slash must match the same paths as one without it.
 		{"metrics/days/1", "metrics/days/", true},
-		// The tpd-metrics subscription prefix is "metrics/" precisely so
-		// it covers BOTH the per-day leaves and the legacy per-window
-		// ones. A narrower prefix would match only one layout, and the
-		// other would silently walk empty.
+		// The "metrics/" prefix covers both per day and legacy per window leaves.
 		{"metrics/day/2026-09-04", "metrics/", true},
 		{"metrics/day/2026-09-04/part/0003", "metrics/", true},
 		{"metrics/days/7", "metrics/", true},

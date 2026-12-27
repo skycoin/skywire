@@ -2,10 +2,8 @@
 
 // Package call pkg/skychat/call/pulse_other.go c3-app-chat
 //
-// Audio stub for platforms without a native backend: everything that isn't Linux
-// (pure-Go PulseAudio), isn't a Windows/macOS `voiceaudio` build (cgo malgo,
-// audio_malgo.go), and isn't js/wasm (browser WebAudio, audio_wasm.go). These
-// return an error so callers degrade gracefully to silent audio.
+// Audio stub for platforms with no backend. It returns errors so callers fall back to
+// silence.
 package call
 
 import "errors"

@@ -204,9 +204,8 @@ func waitFor(t *testing.T, within time.Duration, what string, cond func() bool) 
 	}
 }
 
-// TestExitStandby_DeadExitHandsNewStreamsToTheWarmSpare kills the active exit
-// and requires the very next request, on the same listener, to be served by
-// the warm spare within two seconds.
+// TestExitStandby_DeadExitHandsNewStreamsToTheWarmSpare checks that after the active exit dies
+// the next request is served by the spare within two seconds.
 func TestExitStandby_DeadExitHandsNewStreamsToTheWarmSpare(t *testing.T) {
 	a, b := startRelayingExit(t), startRelayingExit(t)
 	rig := newExitStandbyRig(t, 200*time.Millisecond, a, b)
@@ -240,9 +239,8 @@ func TestExitStandby_DeadExitHandsNewStreamsToTheWarmSpare(t *testing.T) {
 	t.Logf("served through the spare %v after the active exit died", time.Since(killed))
 }
 
-// TestExitStandby_StalledExitHandsOverOnAFailedStream points the active exit at
-// one that takes streams and never answers. The first stream fails at the
-// exit-open timeout, and the next is served by the tested spare.
+// TestExitStandby_StalledExitHandsOverOnAFailedStream checks that a stream to a silent exit
+// fails at the exit-open timeout and the next goes to the spare.
 func TestExitStandby_StalledExitHandsOverOnAFailedStream(t *testing.T) {
 	t.Cleanup(func() { skysettings.Reset() })
 	skysettings.Apply(map[string]int64{skysettings.TunnelExitOpenTimeout: int64(300 * time.Millisecond)})

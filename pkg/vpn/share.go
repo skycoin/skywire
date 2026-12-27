@@ -1,29 +1,7 @@
 // Package vpn pkg/vpn/share.go c3-app-vpn
 //
-// Sharing the tunnel with other devices — the phone's VPN hotspot.
-//
-// On a phone the tunnel is the TUN the system hands out, and the kernel routes
-// into it only what apps ON the phone send. A device on the phone's hotspot
-// never reaches it: tethered traffic is forwarded below VpnService, straight
-// to the uplink, and no unprivileged app can change that. The one process that
-// could proxy for such a device — this one — is excluded from its own tunnel,
-// because its dmsg traffic is what carries the tunnel.
-//
-// So shared traffic enters the tunnel beside the kernel instead of through it:
-// a userspace netstack (netstack_tun.go) that carries the SAME address the
-// server assigned to this client. Its packets reach the server over the same
-// route-group conn as the kernel's, and the server cannot tell them apart —
-// which is what keeps its per-client rules applying to them (the secure mode's
-// local-network block is keyed on that one address). Replies are told apart by
-// destination port: the netstack takes its ephemeral ports from
-// [shareFirstPort, shareLastPort], above the kernel's own range
-// (32768–60999), so a reply to one of those ports is the netstack's and every
-// other packet is the kernel's.
-//
-// The proxy in front of it speaks SOCKS5 and HTTP on one connection
-// (pkg/proxyfront), resolves names through the tunnel too, and dials nothing
-// but the netstack: with no tunnel up a shared connection fails, it never
-// leaves by the phone's own uplink.
+// Hotspot sharing. Tethered traffic bypasses VpnService, so a netstack with the client's
+// address joins the tunnel, its replies told apart by port. Never uses the uplink.
 package vpn
 
 import (
@@ -44,9 +22,8 @@ import (
 )
 
 const (
-	// shareFirstPort is the bottom of the netstack's ephemeral range. Linux,
-	// and so Android, hands out 32768–60999 unless told otherwise; the
-	// netstack takes what lies above it.
+	// shareFirstPort is the bottom of the netstack's ephemeral range, above the 32768-60999
+	// that Linux and Android hand out.
 	shareFirstPort = 61000
 	shareLastPort  = 65535
 
@@ -60,10 +37,8 @@ var (
 	errShareLocal    = errors.New("vpn: shared connections cannot reach this device's own addresses")
 )
 
-// shareSession is one tunnel session as sharing sees it: the address the
-// server assigned and the way to the server. The netstack itself is built by
-// the first shared connection that needs it — most sessions never share, and
-// those pay nothing but the port check in [shareDemux].
+// shareSession is a tunnel session as sharing sees it. The netstack is built by the first
+// shared connection, so other sessions pay only the port check in [shareDemux].
 type shareSession struct {
 	ip   [4]byte
 	send func([]byte) (int, error)
@@ -144,9 +119,8 @@ func (s *shareSession) close() {
 	}
 }
 
-// shareDemux is the conn→TUN writer while sharing is on: each Write is one
-// packet from the server, as io.Copy hands them over from the conn, and each
-// goes to the netstack when it is a reply to one of its connections.
+// shareDemux is the conn-to-TUN writer while sharing. Each Write is one server packet, sent
+// to the netstack if it is a reply to it.
 type shareDemux struct {
 	tun  io.Writer
 	sess *shareSession
@@ -159,10 +133,8 @@ func (d shareDemux) Write(p []byte) (int, error) {
 	return d.tun.Write(p)
 }
 
-// isSharedPacket reports whether p is an IPv4 TCP or UDP packet to ip whose
-// destination port is in the netstack's range. A later fragment carries no
-// port, so it is the kernel's; the netstack's own traffic is small enough
-// never to be fragmented on the way back.
+// isSharedPacket reports whether p is IPv4 TCP or UDP to ip on a netstack port. Later
+// fragments have no port and go to the kernel.
 func isSharedPacket(p []byte, ip [4]byte) bool {
 	if len(p) < 20 || p[0]>>4 != 4 {
 		return false
@@ -226,9 +198,8 @@ func (c *Client) shareResolver() *net.Resolver {
 	server := net.JoinHostPort(dns, "53")
 	return &net.Resolver{
 		PreferGo: true,
-		// The address is the one in the host's resolv.conf, if there even is
-		// one; the network is honored, so a truncated answer still retries
-		// over TCP.
+		// The address is the one in the host's resolv.conf, if any. The network is honored, so a
+		// truncated answer still retries over TCP.
 		Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
 			return c.shareDial(ctx, network, server)
 		},
@@ -250,9 +221,8 @@ func (n shareNames) Resolve(ctx context.Context, name string) (context.Context, 
 	return ctx, net.IP(ips[0].Unmap().AsSlice()), nil
 }
 
-// serveShared answers shared clients arriving on l until it closes: SOCKS5 and
-// HTTP proxy requests on the same connections, every one dialed through the
-// tunnel. Each accepted connection is served on its own goroutine.
+// serveShared serves SOCKS5 and HTTP proxy clients on l through the tunnel, one goroutine
+// each, until l closes.
 func (c *Client) serveShared(l net.Listener) error {
 	names := shareNames{r: c.shareResolver()}
 	srv, err := socks5.New(&socks5.Config{

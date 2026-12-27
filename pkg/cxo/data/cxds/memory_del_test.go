@@ -1,13 +1,5 @@
-// Package cxds pkg/cxo/data/cxds/memory_del_test.go pins the
-// memoryCXDS.Del invariant that Set+Del returns the underlying map
-// to its original size. Pre-fix Del decremented amountAll/volumeAll
-// but never executed `delete(m.kvs, key)`, leaking the value bytes
-// indefinitely. The leak only surfaced in long-running production
-// processes (dmsg-discovery, ~1 GB / 16 h on a host with active
-// Publisher cleanup) because the bookkeeping counters reported by
-// Amount/Volume *looked* right — only the actual heap was bleeding.
-// This test asserts both the counter contract and the in-memory map
-// contract so a regression that drops either line fails here.
+// Checks that memoryCXDS.Del removes the map entry, since the counters can look right
+// while the bytes leak.
 
 package cxds
 
@@ -35,9 +27,7 @@ func TestMemoryCXDS_Del_FreesMapEntry(t *testing.T) {
 		t.Fatalf("Del: %v", err)
 	}
 
-	// The contract the prod leak proved was missing: Del must
-	// actually drop the entry from the backing map. Pre-fix the
-	// counters would report 0 but the map still carried the bytes.
+	// Del must drop the entry from the backing map, not only the counters.
 	if got := len(ds.kvs); got != 0 {
 		t.Errorf("post-Del: map len = %d, want 0 (entry leak — bytes are still pinned in m.kvs)", got)
 	}
@@ -50,13 +40,7 @@ func TestMemoryCXDS_Del_FreesMapEntry(t *testing.T) {
 }
 
 func TestMemoryCXDS_Del_RepeatedSetDel_DoesNotGrow(t *testing.T) {
-	// Reproduces the prod failure shape: Publisher.runCleanup nudges
-	// per publish, each one walks the orphan set and calls Del for
-	// every rc=0 hash. Pre-fix this loop would leak the bytes of
-	// every orphan into m.kvs while reporting Amount=0. After N
-	// publish cycles the heap holds N * payload bytes despite the
-	// counters claiming the store is empty — exactly the dmsg-disc
-	// pattern.
+	// Mimics Publisher.runCleanup deleting each rc==0 orphan after every publish.
 	ds := NewMemoryCXDS().(*memoryCXDS)
 	defer ds.Close() //nolint:errcheck,gosec
 
@@ -81,9 +65,7 @@ func TestMemoryCXDS_Del_RepeatedSetDel_DoesNotGrow(t *testing.T) {
 }
 
 func TestMemoryCXDS_Del_AbsentKey_NoOp(t *testing.T) {
-	// Del of a never-Set key must not mutate state or panic.
-	// Pre-fix this was already correct (early `return` on
-	// `ok == false`); pin it so the fix doesn't drop the guard.
+	// Del of a never-Set key must not change state or panic.
 	ds := NewMemoryCXDS().(*memoryCXDS)
 	defer ds.Close() //nolint:errcheck,gosec
 

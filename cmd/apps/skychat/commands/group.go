@@ -1,15 +1,7 @@
 // Package commands cmd/apps/skychat/commands/group.go c4-app-chat
 //
-// Browser-facing group chat: HTTP endpoints that proxy the visor's GroupX
-// RPC (the same net/rpc surface the pair endpoints + /status use via
-// pairRPCCall) plus an SSE bridge that drains visor.GroupWait onto the chat
-// stream. This is the group analog of pairing.go — the browser UI can only
-// reach the app's HTTP surface, so every group operation is relayed to the
-// visor here.
-//
-// Gated behind --pair-enable: groups need the visor RPC connection, which is
-// only dialed when pairing is on. When it's off these are no-ops and the UI
-// falls back to a group-less view (the /group endpoints aren't registered).
+// Browser group chat, proxying the visor's GroupX RPC over HTTP with an SSE bridge. It needs
+// --pair-enable, which is what dials the visor RPC.
 package commands
 
 import (
@@ -33,10 +25,8 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
-// groupFileMeta is the file reference published on a group feed (as the message
-// text) so every member — including future joiners — sees the file and can pull
-// its bytes on demand via the file-backfill request. The bytes never ride the
-// CXO feed; only this small reference does.
+// groupFileMeta is the file reference posted as a group message text, so future joiners see
+// the file too. Bytes never ride the CXO feed and are pulled by backfill.
 type groupFileMeta struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
@@ -53,9 +43,8 @@ func encodeGroupFileText(m groupFileMeta) (string, error) {
 	return string(b), err
 }
 
-// parseGroupFileText detects a file-reference envelope in a group message body.
-// A cheap prefix + substring gate avoids running the JSON parser on ordinary
-// chat text.
+// parseGroupFileText detects a file-reference envelope, with a cheap prefix and substring
+// check that keeps the JSON parser off ordinary chat text.
 func parseGroupFileText(text string) (groupFileMeta, bool) {
 	t := strings.TrimSpace(text)
 	if len(t) == 0 || t[0] != '{' || !strings.Contains(t, "skychat_file") {
@@ -68,9 +57,8 @@ func parseGroupFileText(text string) (groupFileMeta, bool) {
 	return *env.File, true
 }
 
-// enrichGroupFileRow adds the file_* fields (+ a /files/ URL when the bytes are
-// already held locally) to a group-message map for a file-reference message.
-// Shared by the SSE poller and the /group/<id>/history response.
+// enrichGroupFileRow adds the file_* fields, and a /files/ URL when the bytes are held, to a
+// file-reference message. The SSE poller and /group/<id>/history share it.
 func enrichGroupFileRow(row map[string]any, meta groupFileMeta) {
 	row["file_id"] = meta.ID
 	row["file_name"] = meta.Name
@@ -80,13 +68,8 @@ func enrichGroupFileRow(row map[string]any, meta groupFileMeta) {
 	}
 }
 
-// groupDeleteMeta is a delete tombstone published on the group feed to hide a
-// message for everyone. It references the target by its exact UnixNano
-// timestamp — the same value GroupUnsend prunes by, and the identity carried in
-// ts_nano on each delivered message. The tombstone's own feed leaf is signed by
-// the deleter, so its authenticated sender IS the only account whose messages it
-// can hide (readers accept a tombstone only against a message by the same
-// author) — you can delete only your own messages for everyone.
+// groupDeleteMeta is a feed tombstone naming a message by its UnixNano (ts_nano). Readers
+// apply it only to a message by the tombstone's signer, so you delete only your own.
 type groupDeleteMeta struct {
 	ToTSNano int64 `json:"to_ts_nano"`
 }
@@ -113,12 +96,8 @@ func parseGroupDeleteText(text string) (groupDeleteMeta, bool) {
 	return *env.Delete, true
 }
 
-// sendFileToVisorGroup publishes a file to a visor-managed group: it keeps a
-// served copy (id-named, so re-requests can find it) and publishes a file
-// reference on the group feed. The bytes are NOT fanned out — every member
-// pulls them on demand via the file-backfill request, which reaches even
-// members who were offline at send time and future joiners. Returns the file
-// id + the sender-side /files/ URL for an optimistic UI render.
+// sendFileToVisorGroup keeps a served copy and posts only a reference, which members pull by
+// backfill, even later ones. It returns the file id and the sender's /files/ URL.
 func sendFileToVisorGroup(_ context.Context, groupID, path, name string) (string, string, error) {
 	fileID := newEventID()
 	if name == "" {
@@ -131,12 +110,8 @@ func sendFileToVisorGroup(_ context.Context, groupID, path, name string) (string
 	if err := fileSendCheck(fi.Size()); err != nil {
 		return "", "", err
 	}
-	// The served copy IS the copy every member will eventually hold: the
-	// backfill path re-sends these bytes verbatim. So it is sealed here,
-	// once, under a key derived for this file — and the plaintext never
-	// reaches the downloads dir on any member's disk. A failure is fatal to
-	// the send rather than a fallback: publishing the reference and then
-	// serving the file in the clear is exactly the gap being closed.
+	// Backfill re-sends these bytes as they are, so seal here. Fail the send rather than publish a
+	// reference to a file served in the clear.
 	if err := storeGroupAttachment(path, groupID, fileID, name); err != nil {
 		return "", "", err
 	}
@@ -165,10 +140,8 @@ var ownFileEchoMax = 15 * time.Second
 // is not written yet, closed when it is.
 var ownFileEchoes sync.Map
 
-// holdOwnFileEcho makes the echo of the group file post fileID wait for
-// releaseOwnFileEcho. The visor echoes an owner's post at once, and a client
-// that has not yet read the file id from the answer cannot tell the echo
-// from a new message, so it showed the file twice.
+// holdOwnFileEcho holds the echo of file post fileID until releaseOwnFileEcho. A client that
+// does not know the id yet would show the file twice.
 func holdOwnFileEcho(fileID string) {
 	ownFileEchoes.Store(fileID, make(chan struct{}))
 }
@@ -211,11 +184,8 @@ var groupScanStopped chan struct{}
 // groupWaitTimeout is how long one GroupWait call waits for a message.
 const groupWaitTimeout = 15 * time.Second
 
-// startGroupPoller bridges the visor's group inbox into the SSE pipeline,
-// mirroring startPairPoller. Each inbound group message is broadcast as a
-// legacy /sse envelope tagged channel="group" + group_id, and recorded on the
-// structured /events "group" channel. No-op when pairing (and thus the visor
-// RPC) is off.
+// startGroupPoller bridges the visor's group inbox to /sse (channel="group", group_id) and
+// /events. It is a no-op when pairing is off.
 func startGroupPoller(parent context.Context) {
 	if !pairEnable {
 		return
@@ -228,10 +198,7 @@ func startGroupPoller(parent context.Context) {
 
 	go func() {
 		defer close(stopped)
-		// pendingSeen tracks the last observed pending-request count per
-		// group so a rising edge — someone new asked to join — can be
-		// surfaced once, rather than re-notifying on every poll for a
-		// request that is simply still waiting.
+		// pendingSeen holds each group's pending-request count, so only a rise is announced.
 		pendingSeen := map[string]int{}
 		// groupSeen is each group as the last scan saw it, for scanGroupChanges.
 		groupSeen := map[string]visorapi.GroupInfo{}
@@ -252,12 +219,8 @@ func startGroupPoller(parent context.Context) {
 	go runGroupMessages(ctx, interval)
 }
 
-// runGroupMessages hands each inbound group message to the UI as it lands,
-// with GroupWait. A visor from before GroupWait is polled every interval.
-//
-// since is an Arrived cursor, which only means something for one visor run.
-// So on start, after an error and after the client was swapped, the gap is
-// filled from the visor's group history and since starts over.
+// runGroupMessages delivers group messages with GroupWait, polling older visors. since holds
+// for one visor run, so after start, error or client swap history fills the gap.
 func runGroupMessages(ctx context.Context, interval time.Duration) {
 	var since time.Time
 	wait := true
@@ -326,9 +289,8 @@ func runGroupMessages(ctx context.Context, interval time.Duration) {
 	}
 }
 
-// deliverGroupMessages broadcasts msgs to the UI and moves since, when set,
-// past them. A message the UI already got is skipped, and one no newer than
-// what its group already showed is marked backfill and does not notify.
+// deliverGroupMessages broadcasts msgs and moves since past them. Seen messages are skipped,
+// and ones no newer than the group showed are backfill that does not notify.
 func deliverGroupMessages(msgs []visorapi.GroupMessage, since *time.Time) {
 	if len(msgs) == 0 {
 		return
@@ -342,10 +304,8 @@ func deliverGroupMessages(msgs []visorapi.GroupMessage, since *time.Time) {
 		if delivered {
 			continue
 		}
-		// A delete tombstone hides a message for everyone. It's authored
-		// (signed) by the deleter, so deleted_by is authentic — a reader
-		// applies it only to a message by that same author. Surfaced as a
-		// control event, never rendered as a chat line.
+		// A tombstone is signed by the deleter, so deleted_by is authentic. It is a control event and
+		// never a chat line.
 		if dmeta, ok := parseGroupDeleteText(m.Text); ok {
 			if body, e := json.Marshal(map[string]any{
 				"channel":         "group-delete",
@@ -409,12 +369,7 @@ func deliverGroupMessages(msgs []visorapi.GroupMessage, since *time.Time) {
 		}
 		hub.broadcast(string(body))
 		hub.recordEvent(ev)
-		// Host-OS notification when no capable browser UI is showing it.
-		// Body = "<sender>: <text>" using the display text (file/reply
-		// overrides applied above). Own posts come back through this
-		// same poll — the owner echoes its sends and a member's CXO
-		// subscription returns theirs — and are not news to their
-		// author, so they never notify.
+		// Notify with the display text. Our own posts come back through this poll and never notify.
 		if !fresh || (appCl != nil && m.SenderPK == appCl.Config().VisorPK) {
 			continue
 		}
@@ -424,10 +379,8 @@ func deliverGroupMessages(msgs []visorapi.GroupMessage, since *time.Time) {
 	}
 }
 
-// isGroupMetaInputError classifies GroupSetMeta rejections the user can fix
-// from the dialog. String-matched for the same reason as isProfileInputError:
-// the error crossed net/rpc, which flattens wrapping. The strings come from
-// pkg/skychat/group/meta.go.
+// isGroupMetaInputError matches the GroupSetMeta rejections a user can fix, by string because
+// net/rpc flattens wrapping. The strings come from pkg/skychat/group/meta.go.
 func isGroupMetaInputError(err error) bool {
 	if err == nil {
 		return false
@@ -462,10 +415,8 @@ func groupPrint(g visorapi.GroupInfo) string {
 	return string(b)
 }
 
-// scanGroupChanges sends a live "group-update" event for each group whose
-// groupPrint changed since the last scan, so a client refetches /group
-// instead of showing a joiner, a promotion or a removal minutes late. Each
-// change a member is told about also goes out as a "group-notice".
+// scanGroupChanges sends "group-update" for each group whose groupPrint changed, so clients
+// refetch at once, plus a "group-notice" for each change members are told about.
 func scanGroupChanges(groups []visorapi.GroupInfo, seen map[string]visorapi.GroupInfo) {
 	live := make(map[string]bool, len(groups))
 	for _, g := range groups {
@@ -498,9 +449,8 @@ type groupNotice struct {
 	peer string
 }
 
-// groupNotices lists what changed between two sights of a group, in a stable
-// order. A ban or a departure also takes the seat, the admin role and any mute,
-// and is said once, as the ban or the departure.
+// groupNotices lists the changes between two sights of a group in a stable order. A ban or
+// departure is said once, though it also removes seat, admin role and mute.
 func groupNotices(old, now visorapi.GroupInfo) []groupNotice {
 	members, wasMember := pkSet(now.Members), pkSet(old.Members)
 	admins, wasAdmin := pkSet(now.Admins), pkSet(old.Admins)
@@ -553,16 +503,8 @@ func newIn(before, after map[string]bool) []string {
 	return out
 }
 
-// scanPendingJoins looks for newly-arrived join requests and surfaces
-// them as an SSE control event plus a host-OS notification.
-//
-// Rising-edge only: seen holds the previous count per group, and a
-// notification fires only when the count goes up. A request that stays
-// queued because nobody has acted on it must not re-notify every scan —
-// that would train admins to ignore the signal.
-//
-// A group that disappears from the list is dropped from seen so a
-// rejoin later starts clean rather than comparing against a stale count.
+// scanPendingJoins sends an SSE event and notification only when a group's pending count
+// rises. Groups gone from the list leave seen, so a rejoin starts clean.
 func scanPendingJoins(groups []visorapi.GroupInfo, seen map[string]int) {
 	live := make(map[string]bool, len(groups))
 	for _, g := range groups {
@@ -572,27 +514,20 @@ func scanPendingJoins(groups []visorapi.GroupInfo, seen map[string]int) {
 		if g.PendingJoins == 0 || g.PendingJoins <= prev {
 			continue
 		}
-		// First observation of an existing queue (app just started) is
-		// still worth surfacing to the UI, but not worth a desktop
-		// notification — nothing actually happened just now.
+		// A queue seen first at app start goes to the UI but raises no desktop notification.
 		if body, err := json.Marshal(map[string]any{
 			"channel":       "group-join-request",
 			"group_id":      g.ID,
 			"group_name":    g.Name,
 			"pending_joins": g.PendingJoins,
 		}); err == nil {
-			// Live-only, for the same reason as a pair invite: the queue
-			// itself comes back from /group on connect, so replaying this
-			// re-toasts a join request the user has already seen once per
-			// reconnect. See sseHub.broadcastLive.
+			// Live only, because /group returns the queue on connect and replay would toast it again. See
+			// sseHub.broadcastLive.
 			hub.broadcastLive(string(body))
 		}
 		if had {
-			// No thread key: an admin parked in the group's chat still wants
-			// to hear about a join request — the queue lives behind a dialog,
-			// not in the message stream. The tag folds repeats for one group
-			// into a single notification on sinks that coalesce.
-			// The Android app matches this English title and body to translate them.
+			// No thread key, so an open group chat still notifies. The Android app matches this English
+			// title and body to translate them.
 			notifyOSInboundThread("", "join:"+g.ID, "Group join request",
 				strconv.Itoa(g.PendingJoins)+" waiting to join "+g.Name)
 		}
@@ -614,10 +549,8 @@ func stopGroupPoller() {
 	}
 }
 
-// registerGroupHTTPHandlers wires the /group endpoints onto mux. No-op when
-// --pair-enable is off. Pattern precedence: net/http picks the longest match,
-// so "/group/join" shadows "/group/" and "/group" (exact) is the list/create
-// root.
+// registerGroupHTTPHandlers wires the /group endpoints, or nothing without --pair-enable.
+// net/http picks the longest match, so "/group/join" wins over "/group/".
 func registerGroupHTTPHandlers(mux *http.ServeMux) {
 	if !pairEnable {
 		registerCXOGroupHTTPHandlers(mux)
@@ -650,11 +583,7 @@ func groupRootHandler() http.HandlerFunc {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}
-			// Hide groups the user has left or the owner revoked. GroupList
-			// deliberately keeps terminal records (Leave/Delete only flip the
-			// status, they don't purge — the CLI can still audit them), but for
-			// the browser a deleted/left group must disappear, not reappear on
-			// the next sync.
+			// Hide left or revoked groups. GroupList keeps those terminal records for CLI audit.
 			active := make([]visorapi.GroupInfo, 0, len(groups))
 			for _, g := range groups {
 				if g.Status == group.StatusLeft || g.Status == group.StatusRevoked {
@@ -667,21 +596,15 @@ func groupRootHandler() http.HandlerFunc {
 		case http.MethodPost:
 			var body struct {
 				Name string `json:"name"`
-				// Kind is the group type. "mode" is still read as a
-				// fallback so an older cached UI build keeps working —
-				// it carried the same two values.
+				// Kind is the group type. "mode" is still read for older cached UI builds.
 				Kind    string   `json:"kind"`
 				Mode    string   `json:"mode"`
 				Members []string `json:"members"`
-				// PeerBackfill is the creator's choice on whether any online
-				// member may serve this group's history to a joiner. Sent as
-				// a pointer so an older cached UI build — which sends no such
-				// field — still gets the default (enabled) rather than
-				// silently creating admins-only groups.
+				// PeerBackfill lets any online member serve history to a joiner. It is a pointer so older UI
+				// builds that omit it get the default (enabled).
 				PeerBackfill *bool `json:"peer_backfill"`
-				// Listed opts the group into this visor's discovery
-				// catalog. Absent means unlisted — see Record.Listed for
-				// why the default has to be the private one.
+				// Listed puts the group in this visor's discovery catalog. Absent means unlisted, see
+				// Record.Listed.
 				Listed bool `json:"listed"`
 			}
 			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
@@ -731,12 +654,8 @@ func groupRootHandler() http.HandlerFunc {
 	}
 }
 
-// groupJoinHandler serves POST /group/join {invite} or {address}.
-//
-// Both spellings are accepted because they are not interchangeable: an
-// invite link is self-contained and works while the group's host is
-// offline, and a skychat://<pk>/<group-id> address is short enough to
-// scan from a QR code but has to ask the host what the group is first.
+// groupJoinHandler serves POST /group/join {invite} or {address}. An invite works while the
+// host is offline, and a short skychat:// address has to ask the host.
 func groupJoinHandler() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !pairRPCAlive() {
@@ -779,13 +698,8 @@ func groupJoinHandler() http.HandlerFunc {
 	}
 }
 
-// groupCatalogHandler serves GET /group/catalog?pk=… — "what does this
-// visor publish?". An absent or empty pk asks this visor about itself, so
-// an operator can see their own listing exactly as others would.
-//
-// Read-only and answers only what the host chose to publish; a visor that
-// has listed nothing returns an empty list rather than an error, because
-// "nothing here" is a legitimate answer and not a failure.
+// groupCatalogHandler serves GET /group/catalog?pk=, with an empty pk meaning this visor. A
+// visor that listed nothing returns an empty list, not an error.
 func groupCatalogHandler() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !pairRPCAlive() {
@@ -826,17 +740,8 @@ func groupCatalogHandler() http.HandlerFunc {
 	}
 }
 
-// groupResolveHandler serves GET|POST /group/resolve?address=… — "what is
-// this thing I just pasted or scanned".
-//
-// GET as well as POST because the UI calls this as the user types, and a
-// GET keeps that a plainly cacheless read with the address in the query
-// rather than a body. Nothing is mutated either way.
-//
-// A resolve failure is reported as 404 rather than 500: the overwhelmingly
-// common causes are a mistyped key and a group the host does not hold,
-// which are "not found", not "the visor broke". A UI showing a red error
-// bar for a half-typed key would be wrong every time.
+// groupResolveHandler serves GET or POST /group/resolve?address=. Failures are 404, since a
+// mistyped or half-typed key is the common cause.
 func groupResolveHandler() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !pairRPCAlive() {
@@ -877,15 +782,8 @@ func groupResolveHandler() http.HandlerFunc {
 	}
 }
 
-// groupItemHandler serves the per-group subtree:
-//
-//	GET    /group/<id>          → info
-//	DELETE /group/<id>          → delete (owner)
-//	GET    /group/<id>/invite   → invite link
-//	POST   /group/<id>/send     → publish a message
-//	POST   /group/<id>/listed   → publish in the discovery catalog
-//	POST   /group/<id>/leave    → leave (member)
-//	GET    /group/<id>/history  → persisted history (?limit=N)
+// groupItemHandler serves the /group/<id> subtree (info, delete, invite, send, listed, leave,
+// history).
 func groupItemHandler() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !pairRPCAlive() {
@@ -925,10 +823,8 @@ func groupItemHandler() http.HandlerFunc {
 			w.WriteHeader(http.StatusNoContent)
 
 		case action == "ask-again" && r.Method == http.MethodPost:
-			// Deliberate retry after an admin declined our join (the UI's
-			// "ask again" button). Everything is derived from the stored
-			// record, so no invite re-paste; it pays the same PoW +
-			// rate-limit gates as a first ask.
+			// Retry after an admin declined our join, from the stored record. It pays the same PoW and
+			// rate limits as a first ask.
 			var info visorapi.GroupInfo
 			if err := pairRPCCall("GroupAskAgain", func(c visorapi.API) error {
 				i, e := c.GroupAskAgain(id)
@@ -973,11 +869,8 @@ func groupItemHandler() http.HandlerFunc {
 			w.WriteHeader(http.StatusNoContent)
 
 		case action == "message" && r.Method == http.MethodDelete:
-			// "Delete for everyone": publish a durable tombstone (so live
-			// members, offline-then-back members, and future joiners all hide
-			// it) AND prune our own leaf so the bytes are erased. Both GroupSend
-			// and GroupUnsend are sender-scoped, so this only affects messages we
-			// authored. The tombstone is the backstop if the prune can't run.
+			// "Delete for everyone" publishes a durable tombstone and prunes our own leaf. Both are
+			// sender-scoped, and the tombstone covers a failed prune.
 			tsNano, perr := strconv.ParseInt(r.URL.Query().Get("ts"), 10, 64)
 			if perr != nil || tsNano == 0 {
 				http.Error(w, "ts (unixnano) required", http.StatusBadRequest)
@@ -1078,9 +971,7 @@ func groupItemHandler() http.HandlerFunc {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}
-			// Only the actionable set by default: an admin's queue should
-			// open on "what needs me", not on an audit log. ?all=1 returns
-			// decided entries too.
+			// Only pending entries by default. ?all=1 returns decided ones too.
 			if r.URL.Query().Get("all") != "1" {
 				pending := make([]visorapi.GroupJoinRequest, 0, len(reqs))
 				for _, q := range reqs {
@@ -1202,9 +1093,8 @@ func groupItemHandler() http.HandlerFunc {
 			writeJSON(w, info)
 
 		case action == "meta" && r.Method == http.MethodPost:
-			// Founder-only display metadata: name and/or picture. Avatar is
-			// a pointer so the three intents stay distinct: absent = leave
-			// it, "" = clear it, data URI = replace it.
+			// Founder-only name and avatar. Avatar is a pointer, where absent keeps it, "" clears it and a
+			// data URI replaces it.
 			var body struct {
 				Name   string  `json:"name"`
 				Avatar *string `json:"avatar"`
@@ -1225,9 +1115,7 @@ func groupItemHandler() http.HandlerFunc {
 				return e
 			}); err != nil {
 				status := http.StatusInternalServerError
-				// The rejections a user can fix from the dialog (bad image,
-				// name too long/empty, not the founder) come back as 400 so
-				// the UI shows them as input errors, same as /profile does.
+				// Rejections the user can fix return 400 so the UI shows input errors, as /profile does.
 				if isProfileInputError(err) || isGroupMetaInputError(err) {
 					status = http.StatusBadRequest
 				}
@@ -1237,10 +1125,8 @@ func groupItemHandler() http.HandlerFunc {
 			writeJSON(w, info)
 
 		case action == "refresh-meta" && r.Method == http.MethodPost:
-			// Member-side pull of the founder's current name + picture.
-			// Best-effort on the visor side: an unreachable founder returns
-			// the local record unchanged, so this is safe to fire on every
-			// chat open.
+			// Pull the founder's name and picture. An unreachable founder leaves the local record, so this
+			// is safe on every chat open.
 			var info visorapi.GroupInfo
 			if err := pairRPCCall("GroupRefreshMeta", func(c visorapi.API) error {
 				i, e := c.GroupRefreshMeta(id)
@@ -1266,12 +1152,8 @@ func groupItemHandler() http.HandlerFunc {
 					limit = n
 				}
 			}
-			// before is the backward page cursor: the ts_nano of the oldest
-			// message the caller already holds. Absent means "the newest
-			// page", so a first load and a scroll-back are the same request.
-			// Unparseable is treated as absent rather than an error — a
-			// client that lost its cursor should get the newest page, not a
-			// failure.
+			// before is the ts_nano of the oldest message held. Absent or unparseable means the newest
+			// page.
 			var before time.Time
 			if s := r.URL.Query().Get("before"); s != "" {
 				if ns, err := strconv.ParseInt(s, 10, 64); err == nil && ns > 0 {
@@ -1292,9 +1174,8 @@ func groupItemHandler() http.HandlerFunc {
 	}
 }
 
-// groupHistoryRows is one page of a group's history as the browser renders it:
-// delete tombstones applied, file, reply and forward bodies turned into text.
-// Shared by /group/<id>/history and /search.
+// groupHistoryRows is one page of history as the browser renders it, with tombstones applied.
+// /group/<id>/history and /search share it.
 func groupHistoryRows(id string, before time.Time, limit int) ([]map[string]any, error) {
 	var msgs []visorapi.GroupMessage
 	if err := pairRPCCall("GroupHistoryPage", func(c visorapi.API) error {
@@ -1306,9 +1187,7 @@ func groupHistoryRows(id string, before time.Time, limit int) ([]map[string]any,
 	}); err != nil {
 		return nil, err
 	}
-	// First pass: collect delete tombstones (keyed by author + target
-	// ts_nano) so a reloading client / new joiner sees deletes applied
-	// even if the pruned original still lingers on the feed.
+	// Collect tombstones first, so deletes apply even while the pruned original is on the feed.
 	type delKey struct {
 		sender string
 		ts     int64
@@ -1319,9 +1198,7 @@ func groupHistoryRows(id string, before time.Time, limit int) ([]map[string]any,
 			deleted[delKey{m.SenderPK.Hex(), dmeta.ToTSNano}] = true
 		}
 	}
-	// Second pass: emit chat rows, skipping tombstones and any message
-	// its own author deleted for everyone. Enrich file/reply bodies +
-	// carry ts_nano (the exact delete/reply identity).
+	// Emit rows, skipping tombstones and deleted messages. ts_nano is the delete and reply id.
 	out := make([]map[string]any, 0, len(msgs))
 	for _, m := range msgs {
 		if _, ok := parseGroupDeleteText(m.Text); ok {
@@ -1352,13 +1229,8 @@ func groupHistoryRows(id string, before time.Time, limit int) ([]map[string]any,
 	return out, nil
 }
 
-// groupPeerActions maps a URL action onto the visor RPC it proxies.
-// Every one of these takes {pk} and returns the updated GroupInfo, so a
-// table beats seven near-identical switch arms — and adding a command
-// later means adding a row, not another arm to keep in sync.
-//
-// Deny is the one that doesn't return info; it re-reads the group so
-// the response shape stays uniform for the UI.
+// groupPeerActions maps a URL action to its visor RPC, each taking {pk} and returning
+// GroupInfo. Deny returns none, so it re-reads the group.
 var groupPeerActions = map[string]func(string, cipher.PubKey) (visorapi.GroupInfo, error){
 	"requests/approve": func(id string, pk cipher.PubKey) (visorapi.GroupInfo, error) {
 		return groupPeerRPC("GroupApproveJoin", func(c visorapi.API) (visorapi.GroupInfo, error) {
@@ -1400,11 +1272,8 @@ var groupPeerActions = map[string]func(string, cipher.PubKey) (visorapi.GroupInf
 			return c.GroupUnmuteMember(id, pk)
 		})
 	},
-	// Promote / demote were reachable over the CLI and the visor RPC but
-	// had no route here, so a browser-only operator could never create a
-	// second admin. That made the founder a permanent single point of
-	// failure for admission — invites name the group's admins, and there
-	// was never more than one to name.
+	// Without promote and demote a browser-only operator cannot add a second admin, which leaves
+	// the founder the only one invites can name.
 	"members/promote": func(id string, pk cipher.PubKey) (visorapi.GroupInfo, error) {
 		return groupPeerRPC("GroupPromoteAdmin", func(c visorapi.API) (visorapi.GroupInfo, error) {
 			return c.GroupPromoteAdmin(id, pk)
@@ -1446,9 +1315,8 @@ func parsePKList(raw []string) ([]cipher.PubKey, error) {
 	return out, nil
 }
 
-// groupPinExactTS finds the exact timestamp of the message from sender
-// near ts. A browser holds ts_nano as a float64, which keeps it only to
-// about 256ns, and a pin must name the message exactly.
+// groupPinExactTS finds the exact timestamp of sender's message near ts. A browser's float64
+// keeps ts_nano only to about 256ns, and a pin must be exact.
 func groupPinExactTS(id string, sender cipher.PubKey, ts int64) int64 {
 	var msgs []visorapi.GroupMessage
 	if err := pairRPCCall("GroupHistoryPage", func(c visorapi.API) error {

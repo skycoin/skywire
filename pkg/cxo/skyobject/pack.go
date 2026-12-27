@@ -72,21 +72,8 @@ func (p *Pack) ClearFlags(flags registry.Flags) {
 	p.flags &^= flags
 }
 
-// Pack returns Pack that obtains values from DB. The
-// Pack implements Add and Set method, but using of the
-// methods creates objects in DB that never be removed.
-//
-// Use the Pack as read-only to avoid ownerless objects
-// in DB.
-//
-// To create objects updating (or creating) a Root see
-// Unpack and Save methods of the Container.
-//
-// The Pack can be used for Root.Tree and similar methods
-// that doesn't change anything in DB.
-//
-// If given Registry is nil, then the Pack method obtains
-// registry from DB
+// Pack returns a Pack that reads from the DB, with the DB Registry if reg is nil. Use it
+// read only, because Add and Set create objects that are never removed (see Unpack, Save).
 func (c *Container) Pack(
 	r *registry.Root,
 	reg *registry.Registry,

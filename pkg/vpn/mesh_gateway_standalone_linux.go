@@ -2,24 +2,8 @@
 
 // Package vpn pkg/vpn/mesh_gateway_standalone_linux.go c3-app-vpn
 //
-// Standalone mesh gateway: the mesh-name resolver + transparent proxy of the
-// full vpn-router (setupMeshGateway), but WITHOUT taking over the LAN. It runs
-// no DHCP, assigns no address, brings up no tunnel — it only serves `.dmsg` /
-// `.skynet` DNS and REDIRECTs synthetic-pool TCP into the mesh.
-//
-// This is the "board behind your existing router" topology: a small appliance
-// on the LAN gives every other device transparent, zero-per-device access to
-// dmsg/skynet by name, while the household's own OpenWRT / DD-WRT router keeps
-// doing DHCP and the default route. Two router-side settings wire it up:
-//
-//   - DNS forward:  `.dmsg` / `.skynet` queries → this board's DNS (below).
-//   - static route: the synthetic pool (default 100.64.0.0/16) → this board.
-//
-// A LAN client then resolves `reward.dmsg` via the router → this board's DNS →
-// a synthetic IP; its packets to that IP are static-routed here; PREROUTING
-// REDIRECT lands them on the transparent proxy, which reads SO_ORIGINAL_DST and
-// dials the encoded PK over the mesh (bypassing any VPN tunnel). Same mechanism
-// as setupMeshGateway, minus the router role — see meshgw and router_linux.go.
+// Standalone mesh gateway for a board behind the LAN's own router, which forwards .dmsg
+// and .skynet DNS and static-routes the synthetic pool to it.
 package vpn
 
 import (
@@ -37,30 +21,25 @@ import (
 	"github.com/skycoin/skywire/pkg/vpnrouter/meshgw"
 )
 
-// defaultMeshGatewayDNSPort is the port the standalone gateway's DNS listens on.
-// The upstream router forwards `.dmsg` / `.skynet` queries here; 53 is the
-// natural default (dnsmasq's `server=/dmsg/<board>` forwards to :53), but a
-// board already running a resolver on 53 can pick another and tell the router.
+// defaultMeshGatewayDNSPort is the gateway's DNS port. A board already running a resolver
+// on 53 can pick another and tell the router.
 const defaultMeshGatewayDNSPort = 53
 
 // MeshGatewayConfig configures a standalone mesh gateway (RunMeshGatewayOnly).
 type MeshGatewayConfig struct {
-	// LANInterface is the interface LAN traffic arrives on — the `iif` the
-	// PREROUTING REDIRECT matches. Required: the REDIRECT must be pinned to the
-	// downstream link so it never catches the board's own upstream traffic.
+	// LANInterface is where LAN traffic arrives. Required, so the REDIRECT never catches the
+	// board's own upstream traffic.
 	LANInterface string
 
-	// BindIP is the address the DNS server and transparent proxy listen on.
-	// Nil / unspecified = all interfaces (0.0.0.0). Set it to the board's LAN IP
-	// to avoid exposing DNS on other interfaces.
+	// BindIP is where DNS and proxy listen (nil means all). Set the board's LAN IP to avoid
+	// exposing DNS elsewhere.
 	BindIP net.IP
 
 	// DNSPort is the mesh-name DNS port. 0 = defaultMeshGatewayDNSPort (53).
 	DNSPort int
 
-	// CIDR is the synthetic-IP pool leased to `.dmsg` / `.skynet` names. Empty =
-	// defaultMeshGatewayCIDR (100.64.0.0/16). This is the range the upstream
-	// router must static-route to this board.
+	// CIDR is the synthetic-IP pool (default defaultMeshGatewayCIDR, 100.64.0.0/16), which the
+	// upstream router must static-route to this board.
 	CIDR string
 
 	// MeshDial dials the mesh for a resolved (scheme, pk, port). Required — from
@@ -89,11 +68,8 @@ func (c MeshGatewayConfig) bindHost() string {
 	return c.BindIP.String()
 }
 
-// RunMeshGatewayOnly runs a standalone mesh gateway until ctx is canceled, then
-// tears its state (firewall REDIRECT + IPv4 forwarding) back down. It reuses the
-// same firewall backend (iptables, or nftables under -tags nftfw) and meshgw
-// engine as the full router; it just skips the DHCP/DNS-server-owns-the-LAN,
-// interface, WiFi, and tunnel-NAT roles.
+// RunMeshGatewayOnly runs the standalone gateway until ctx is canceled, then removes its
+// REDIRECT and forwarding state.
 func RunMeshGatewayOnly(ctx context.Context, cfg MeshGatewayConfig, log logging.FieldLogger) error {
 	if log == nil {
 		log = logging.New()
@@ -114,9 +90,8 @@ func RunMeshGatewayOnly(ctx context.Context, cfg MeshGatewayConfig, log logging.
 		log.Info("mesh gateway: TLS-MITM on (HTTPS to *.dmsg/*.skynet; clients must trust the CA)")
 	}
 
-	// Forwarded LAN traffic transits this board, so IPv4 forwarding must be on.
-	// Save the prior value and restore it on teardown so we don't silently leave
-	// a box forwarding that wasn't before.
+	// Forwarded LAN traffic needs IPv4 forwarding. Save the old value and restore it on
+	// teardown.
 	prevForwarding, ferr := netctl.GetIPv4Forwarding()
 	if ferr != nil {
 		log.WithError(ferr).Warn("mesh gateway: could not read net.ipv4.ip_forward (continuing)")
@@ -137,9 +112,8 @@ func RunMeshGatewayOnly(ctx context.Context, cfg MeshGatewayConfig, log logging.
 	}
 	defer fw.teardown()
 
-	// Transparent proxy: bind all interfaces on an ephemeral port; REDIRECT is
-	// pinned to whatever we get. SO_ORIGINAL_DST recovers the synthetic IP
-	// regardless of bind address.
+	// Bind all interfaces on an ephemeral port and pin REDIRECT to it. SO_ORIGINAL_DST
+	// recovers the synthetic IP whatever the bind address.
 	lis, err := net.Listen("tcp", net.JoinHostPort("0.0.0.0", "0"))
 	if err != nil {
 		return fmt.Errorf("mesh gateway: transparent proxy listen: %w", err)
@@ -156,9 +130,8 @@ func RunMeshGatewayOnly(ctx context.Context, cfg MeshGatewayConfig, log logging.
 		return fmt.Errorf("mesh gateway: REDIRECT: %w", err)
 	}
 
-	// DNS: a bare mux with only the `.dmsg` / `.skynet` zones. Everything else is
-	// REFUSED — this resolver is meant to sit BEHIND the LAN's real resolver,
-	// which forwards just those two zones here.
+	// DNS serves only .dmsg and .skynet and refuses the rest, as it sits behind the LAN's real
+	// resolver.
 	mux := miekgdns.NewServeMux()
 	gw.InstallDNS(mux)
 	dnsAddr := net.JoinHostPort(cfg.bindHost(), strconv.Itoa(cfg.dnsPort()))

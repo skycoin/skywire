@@ -1,14 +1,7 @@
 // Package commands cmd/apps/skychat/commands/delete_outbox.go c4-app-chat
 //
-// Deletes for everyone that the peer has not confirmed yet.
-//
-// A chat-delete used to be sent once. A peer that was offline, or a cached
-// conn that had died without saying so, lost it, and the peer kept the message
-// although the deleter's copy was gone. Each delete now waits here, on disk,
-// and is sent again with backoff until the peer acknowledges it
-// (dm.DeleteAckID) or it is deleteGiveUp old. Sending one twice is harmless,
-// because the receiver forgets a message it no longer holds without complaint,
-// and a peer too old to acknowledge only receives it a few more times.
+// Deletes for everyone that the peer has not acknowledged wait here on disk and are resent
+// with backoff. Sending one twice is harmless.
 package commands
 
 import (

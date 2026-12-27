@@ -1,26 +1,7 @@
 // Package skysocks pkg/skysocks/udp.go c4-app-proxy
 //
-// SOCKS5 UDP ASSOCIATE over skywire.
-//
-// RFC 1928 relays datagrams out of band: the server answers ASSOCIATE with the
-// address of a UDP socket of its own, and the application sends datagrams
-// there. Over a mesh there is no UDP path from the application to the exit, so
-// the association is split in two and the datagrams ride the route:
-//
-//	app --UDP--> skysocks-client --yamux stream--> exit --UDP--> target
-//
-// The client binds the relay socket the application was promised and frames
-// each datagram onto a yamux stream; the exit unframes them, sends them from
-// one unconnected UDP socket, and frames the replies back. The datagram on the
-// wire is the application's own SOCKS5 UDP encapsulation, unchanged, so the
-// destination is named per datagram exactly as RFC 1928 says and the exit is
-// the one that resolves it.
-//
-// A relay stream is told apart from a SOCKS5 session by its first byte. A
-// SOCKS5 greeting always opens with 0x05, so a magic that does not is
-// unambiguous after a single byte — which matters, because that byte has to be
-// readable without waiting for bytes a client may not send until it has been
-// answered.
+// SOCKS5 UDP ASSOCIATE (RFC 1928) over a yamux stream to the exit, which sends from one
+// UDP socket. A first byte other than 0x05 marks the relay stream.
 package skysocks
 
 import (
@@ -53,19 +34,16 @@ const (
 	// largest frame this relay will read or write.
 	maxDatagram = 65535
 
-	// udpIdleTimeout ends an association nothing has used. The control
-	// connection closing is the RFC's own signal and is watched too, but a
-	// client that vanishes without closing would otherwise hold an exit
-	// socket forever.
+	// udpIdleTimeout ends an unused association, or a client that vanishes without closing
+	// would hold an exit socket forever.
 	udpIdleTimeout = 5 * time.Minute
 
 	// udpLookupsMax is how many datagrams of one association wait for a name.
 	udpLookupsMax = 64
 )
 
-// udpMagic marks a yamux stream as a datagram relay. Its first byte is not
-// 0x05, which is what makes one byte enough to tell the two stream kinds
-// apart.
+// udpMagic marks a datagram relay stream. Its first byte is not 0x05, so one byte tells
+// the two stream kinds apart.
 var udpMagic = [4]byte{'S', 'K', 'U', 'D'}
 
 // errNotUDPRelay reports a stream whose first byte is not the relay magic.
@@ -221,17 +199,10 @@ func socksReply(status byte, bind *net.UDPAddr) []byte {
 	return append(out, port[:]...)
 }
 
-// -----------------------------------------------------------------------
 // client side
-// -----------------------------------------------------------------------
 
-// serveUDPAssociate answers a UDP ASSOCIATE from the application and relays
-// its datagrams over stream until either end goes away.
-//
-// It runs to completion; the caller closes conn and stream afterwards. The
-// exit is asked first and its answer gates the reply to the application, so an
-// exit too old to relay datagrams produces a clean "command not supported"
-// rather than an association that silently swallows every packet.
+// serveUDPAssociate relays datagrams until either end closes, and the caller closes conn
+// and stream. An exit too old to relay gives "command not supported".
 func (c *Client) serveUDPAssociate(conn, stream net.Conn) {
 	if err := openUDPRelay(stream); err != nil {
 		c.udpDebugf("UDP ASSOCIATE refused by the exit: %v", err)
@@ -351,9 +322,7 @@ func (c *Client) udpDebugf(format string, args ...any) {
 	}
 }
 
-// -----------------------------------------------------------------------
 // exit side
-// -----------------------------------------------------------------------
 
 // readUDPRelayPreamble consumes the rest of a relay preamble after its first
 // byte has been read and matched, and acknowledges it.
@@ -377,12 +346,8 @@ func readUDPRelayPreamble(stream net.Conn) error {
 	return nil
 }
 
-// serveUDPRelay is the exit end of an association: it sends each framed
-// datagram to the address its header names and frames the replies back.
-//
-// One unconnected socket serves every target, which is how an ordinary SOCKS5
-// relay works: the header names a destination per datagram, and the source
-// address of a reply is what the application matches it against.
+// serveUDPRelay is the exit end. One unconnected socket serves every target, and the app
+// matches replies by source address.
 func serveUDPRelay(stream net.Conn, appCl *app.Client) {
 	pc, err := net.ListenUDP("udp", &net.UDPAddr{})
 	if err != nil {
@@ -418,9 +383,7 @@ func serveUDPRelay(stream net.Conn, appCl *app.Client) {
 				continue
 			}
 			if h.frag != 0 {
-				// Fragmented datagrams are optional in RFC 1928
-				// and are not reassembled here, as in every
-				// other relay worth naming.
+				// RFC 1928 makes fragments optional, and they are not reassembled here.
 				continue
 			}
 			send := func() {

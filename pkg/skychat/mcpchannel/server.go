@@ -1,12 +1,7 @@
 // Package mcpchannel pkg/skychat/mcpchannel/server.go c3-app-chat
 //
-// mcpchannel serves skychat to Claude Code as an MCP channel on stdio.
-//
-// Inbound group and DM messages become notifications/claude/channel events
-// pushed into the Claude session; the reply, history and groups tools answer
-// through the visor. Everything goes through the visor API, so the same server
-// works against the local visor or a remote one over --via.
-// Channel protocol: https://code.claude.com/docs/en/channels-reference
+// Serves skychat to Claude Code as an MCP channel on stdio through the visor API, local or
+// --via. https://code.claude.com/docs/en/channels-reference
 package mcpchannel
 
 import (

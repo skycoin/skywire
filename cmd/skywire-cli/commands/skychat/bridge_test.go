@@ -140,9 +140,8 @@ func TestBridgeGroupFiles(t *testing.T) {
 	}
 }
 
-// TestBridgeFileFetchWaitsForWholeFile: skychat serves a file it is still
-// receiving as an empty body. The bridge used to upload that empty file to
-// Telegram, which refused it, so the picture was never relayed.
+// TestBridgeFileFetchWaitsForWholeFile checks that a file still being received, served as an
+// empty body, is not uploaded to Telegram.
 func TestBridgeFileFetchWaitsForWholeFile(t *testing.T) {
 	prev := bridgeFilePollInterval
 	bridgeFilePollInterval = time.Millisecond
@@ -169,10 +168,8 @@ func (v *bridgeProfileVisor) ProfileFetch(cipher.PubKey) (visorapi.Profile, erro
 
 func (v *bridgeProfileVisor) Close() error { return nil }
 
-// TestBridgeProfileNameResetsDeadClient: after the visor RPC connection
-// shut down, every name lookup failed and Telegram showed members by their
-// short key. A shut-down connection is dropped so the next lookup redials,
-// and a peer that is only offline keeps the connection.
+// TestBridgeProfileNameResetsDeadClient checks that a shut-down RPC conn is dropped so lookups
+// redial, while an offline peer keeps the conn.
 func TestBridgeProfileNameResetsDeadClient(t *testing.T) {
 	key, _ := cipher.GenerateKeyPair()
 	pk := key.Hex()

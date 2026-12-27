@@ -1,9 +1,7 @@
 // Package xfer pkg/skychat/xfer/accessors_test.go c3-app-chat
 //
-// AddListener — the late-binding hook. Serve takes the listeners available at
-// startup; the skynet one only exists once the visor's networker registers, so
-// it joins afterwards through here. A nil listener is a no-op so the caller
-// doesn't have to branch on whether skynet came up.
+// AddListener adds listeners that appear after Serve starts, such as skynet. A nil one is
+// a no-op.
 package xfer
 
 import (

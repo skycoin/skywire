@@ -1,9 +1,7 @@
 // Package commands cmd/apps/skychat/commands/group_delete_test.go c4-app-chat
 //
-// Coverage for group "delete for everyone": the tombstone envelope, the
-// DELETE /group/<id>/message endpoint (publishes a tombstone + prunes the
-// leaf), and the group-history filtering that hides a deleted message (and the
-// tombstone itself) for reloading clients / new joiners.
+// Tests for group "delete for everyone", covering the envelope, the DELETE endpoint and the
+// history filtering.
 package commands
 
 import (

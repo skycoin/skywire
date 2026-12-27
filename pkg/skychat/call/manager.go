@@ -16,22 +16,16 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// RingTimeout is how long an unanswered inbound call rings, and therefore the
-// longest a caller can be kept waiting for an answer. Exported because the
-// caller's own budget has to be derived from it rather than guessed: the two
-// were independent 30s and 45s constants, so a caller gave up fifteen seconds
-// before the callee stopped ringing — the phone went on ringing for a call
-// nobody was on the other end of any more.
+// RingTimeout is how long an unanswered inbound call rings. Callers must derive their own
+// budget from it, or they give up while the callee still rings.
 const RingTimeout = ringTimeout
 
 // ringTimeout bounds how long an unanswered inbound call rings before it's
 // auto-declined (in ManualAnswer mode).
 const ringTimeout = 45 * time.Second
 
-// Config wires a Manager. Dial + the listeners are supplied by the runtime
-// (native visor or wasm) so this package stays transport-agnostic (KG7): both a
-// dmsg client and a skynet networker satisfy them, and voice signals on the SAME
-// port over both.
+// Config wires a Manager. The runtime supplies Dial and listeners, dmsg or skynet, with
+// voice on the same port over both.
 type Config struct {
 	LocalPK cipher.PubKey
 	// Dial opens a stream to peer:port over an available skywire network.
@@ -43,24 +37,18 @@ type Config struct {
 	// Codec is the template codec, used for the codec NAME in signaling. Defaults
 	// to the PCM passthrough.
 	Codec Codec
-	// NewCodec builds a fresh codec per session. A stateful codec (Opus keeps
-	// encoder/decoder state) MUST NOT be shared across concurrent calls, so each
-	// session gets its own. Defaults to returning the (stateless) Codec.
+	// NewCodec builds a codec per session, since stateful codecs like Opus must not be shared.
+	// It defaults to returning Codec.
 	NewCodec func() Codec
-	// NewSource / NewSink build the mic / speaker for a call. Default to
-	// SilentSource / NullSink (headless) so the control+media plane runs without
-	// audio hardware; a real audio backend swaps these in.
+	// NewSource and NewSink build a call's mic and speaker, defaulting to SilentSource and
+	// NullSink.
 	NewSource func() Source
 	NewSink   func() Sink
-	// OnIncoming decides whether to accept an inbound invite IMMEDIATELY (used in
-	// auto-answer mode). nil => decline all (voice off). A headless/test peer
-	// returns true to auto-answer. Ignored when ManualAnswer is set.
+	// OnIncoming decides at once whether to accept an invite, nil declining all. It is ignored
+	// with ManualAnswer.
 	OnIncoming func(inv Sig) bool
-	// ManualAnswer, when true, makes an inbound invite RING (park, pending) until
-	// Answer(callID) or Decline(callID) — never auto-accepting. This is the mode
-	// used once real mic capture is enabled, so a visor never streams its
-	// microphone to a caller without an explicit answer. Ring (optional) is
-	// notified when a call starts ringing.
+	// ManualAnswer makes invites ring until Answer or Decline, so the mic never streams without
+	// an explicit answer. Ring, if set, is notified.
 	ManualAnswer bool
 	Ring         func(inv Sig)
 	// Visualize, when true, taps each call's sent/received PCM into a small ring
@@ -90,11 +78,8 @@ type Manager struct {
 	taps    map[string]*callTap
 	// devices records whether each live call opened a real mic and speaker.
 	devices map[string]DeviceStatus
-	// dialing holds calls THIS visor is placing, from the moment an id
-	// exists until the peer answers or the invite fails. Without it a call
-	// being dialed is invisible: it is in neither Incoming (that is the
-	// callee's list) nor Active (that starts at "answered"), so a UI had
-	// nothing to show for the ten seconds a caller most wants feedback.
+	// dialing holds calls this visor is placing until answered or failed, since they are in
+	// neither Incoming nor Active.
 	dialing map[string]*dialingCall
 	// ownTone is the ringback tone this endpoint plays to its callers; nil
 	// for none. tones holds the ones peers we called play, by peer.
@@ -189,9 +174,8 @@ func NewManager(cfg Config) *Manager {
 	return m
 }
 
-// Serve accepts inbound call signaling on the given listeners — pass BOTH the
-// dmsg listener and the skynet listener bound to SignalPort so callers reach us
-// over whichever network is up. Blocks until ctx is done.
+// Serve accepts call signaling on the listeners, so pass both dmsg and skynet ones on
+// SignalPort. It blocks until ctx is done.
 func (m *Manager) Serve(ctx context.Context, listeners ...net.Listener) {
 	m.sig.Serve(ctx, listeners...)
 }
@@ -202,11 +186,8 @@ func (m *Manager) AddListener(ctx context.Context, lis net.Listener) {
 	m.sig.AddListener(ctx, lis)
 }
 
-// beginDial registers an outbound call before its invite goes out, so the very
-// first poll of a UI already sees it — and, more to the point, has an id to
-// cancel it with. Returns the id, the cancellable dial context, and the
-// cleanup that deregisters it — unless it ended with an outcome to show, which
-// then lingers on its own timer (see endDial).
+// beginDial registers an outbound call before the invite so it can be canceled. It returns
+// the id, dial context and cleanup, which keeps an ended outcome (see endDial).
 func (m *Manager) beginDial(ctx context.Context, peer cipher.PubKey) (string, context.Context, func()) {
 	callID := newCallID()
 	dctx, cancel := context.WithCancel(ctx) //nolint:gosec // cancel is called by the returned func
@@ -223,33 +204,16 @@ func (m *Manager) beginDial(ctx context.Context, peer cipher.PubKey) (string, co
 	}
 }
 
-// Call places an outbound call to peer and BLOCKS until it is answered,
-// declined, or the ring budget elapses. For a caller that waits — the CLI.
-// Anything answering an HTTP request wants [Dial].
+// Call places a call to peer and blocks until answered, declined or out of ring budget, for
+// callers such as the CLI. HTTP handlers should use Dial.
 func (m *Manager) Call(ctx context.Context, peer cipher.PubKey) (*Session, error) {
 	callID, dctx, done := m.beginDial(ctx, peer)
 	defer done()
 	return m.dial(dctx, callID, peer)
 }
 
-// Dial places an outbound call and returns its id straight away, leaving the
-// invite to complete in the background.
-//
-// This is what a UI needs. A call's id is the only handle on it — hanging up
-// takes one — and until the callee answers, that id exists nowhere else: the
-// call is in no active list and no ringing list. A caller that only learns the
-// id when the call CONNECTS therefore cannot call off a call that is still
-// ringing, which is the one moment anyone wants to.
-//
-// It also has to not block. The two HTTP surfaces that place calls both cap a
-// request well below the ring — skychat's own server at a 10s write timeout,
-// the hypervisor's /api at 30s — so a handler that waited out a 55s ring could
-// never deliver its answer to anyone. The caller saw a failed request for a
-// call that was ringing perfectly well.
-//
-// It takes a budget rather than a context because it owns the call's whole
-// lifetime: there is no request to tie it to, and tying it to one would end
-// the call when the request did.
+// Dial returns the call id at once, so a ringing call can be canceled. It takes a budget,
+// not a request context, as HTTP write timeouts are shorter than the ring.
 func (m *Manager) Dial(peer cipher.PubKey, budget time.Duration) string {
 	ctx, cancel := context.WithTimeout(context.Background(), budget) //nolint:gosec // canceled by the goroutine below
 	callID, dctx, done := m.beginDial(ctx, peer)
@@ -287,9 +251,7 @@ func (m *Manager) dial(ctx context.Context, callID string, peer cipher.PubKey) (
 		return nil, fmt.Errorf("voice: call not accepted: %s", reason)
 	}
 	sess := m.startSession(callID, peer, conn, ssrcFromPK(m.cfg.LocalPK))
-	// This side placed the call, so this side re-dials when the transport
-	// under it dies; the callee waits to be re-dialed. See resumeOutbound.
-	// Only with a peer that can take the re-dial — see Sig.Resume.
+	// The caller re-dials a broken transport, only with a peer that takes it. See Sig.Resume.
 	if reply.Resume {
 		sess.SetResume(func(rctx context.Context, id string) (net.Conn, error) {
 			return m.resumeOutbound(rctx, id, peer)
@@ -297,17 +259,13 @@ func (m *Manager) dial(ctx context.Context, callID string, peer cipher.PubKey) (
 	} else {
 		m.log.WithField("call", callID).Debug("voice: the peer predates call resumption; a broken transport ends the call")
 	}
-	// The session runs independently of the (possibly short) invite ctx — it
-	// ends when the conn closes (Hangup or the peer hanging up), not when the
-	// caller's dial deadline elapses.
+	// The session outlives the short invite ctx and ends when the conn closes.
 	go func() { sess.Run(context.Background()); m.dropCall(callID) }() //nolint:gosec // session outlives the invite/request ctx by design
 	return sess, nil
 }
 
-// handleInvite is the callee side. In auto-answer mode it decides immediately
-// via OnIncoming; in ManualAnswer mode it RINGS (parks the conn) until an
-// explicit Answer/Decline or the ring timeout. On accept it replies SigAccept
-// and starts a media Session over the same conn.
+// handleInvite is the callee side. It decides by OnIncoming, or rings with ManualAnswer, and
+// on accept runs a media Session on the same conn.
 func (m *Manager) handleInvite(inv Sig, conn net.Conn) {
 	if !m.isFromPeer(inv.FromPK, inv, conn) {
 		m.log.WithField("claimed", inv.FromPK.Hex()).WithField("call", inv.CallID).Warn("voice: refused a call under another key")
@@ -334,13 +292,9 @@ func (m *Manager) handleInvite(inv Sig, conn net.Conn) {
 		return
 	}
 	if m.cfg.ManualAnswer {
-		// Watched, so that a caller hanging up mid-ring stops the ring here
-		// and now instead of leaving it to run out the timeout. Everything
-		// downstream reads through the watch — see ringWatch.
+		// Watch the conn so a caller hanging up mid ring stops the ring. Read through the watch.
 		w := watchRing(conn)
-		// A caller that asked is told we are ringing, once we are — after
-		// the call is registered, so the ringback tone it may then ask for
-		// is already servable.
+		// Send ringing only after the call is registered, so the ringback tone can be served.
 		var ringSent <-chan struct{}
 		announce := func() {}
 		if inv.Progress {
@@ -378,9 +332,8 @@ func (m *Manager) handleInvite(inv Sig, conn net.Conn) {
 	m.accept(inv, conn)
 }
 
-// busyWithOtherPeer reports whether a call with anyone but peer is answered,
-// ringing or being dialed. The same peer is let through, since its new invite
-// is a redial of the call it is already on (or glare) and busy would refuse it.
+// busyWithOtherPeer reports a call with anyone but peer. The same peer is let through, as
+// its new invite is a redial or glare.
 func (m *Manager) busyWithOtherPeer(peer cipher.PubKey) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -402,9 +355,8 @@ func (m *Manager) busyWithOtherPeer(peer cipher.PubKey) bool {
 	return false
 }
 
-// SetApproval turns approval on or off and replaces the callers it lets in.
-// With it on, any other caller is declined without ringing. Skychat owns the
-// setting (its message approval) and hands it over.
+// SetApproval sets approval and the accepted callers, and with it on others are declined
+// without ringing. Skychat owns the setting.
 func (m *Manager) SetApproval(on bool, accepted []cipher.PubKey) {
 	set := make(map[cipher.PubKey]bool, len(accepted))
 	for _, pk := range accepted {
@@ -514,12 +466,8 @@ const (
 	ringAbandoned
 )
 
-// ringAndWait parks the invite as a ringing call and blocks until it's
-// answered, declined, abandoned by the caller, or the ring timeout fires.
-//
-// gone is the caller-hung-up signal from the call's ringWatch. It is what
-// makes a ring end when the call does rather than when the timeout says so.
-// announce runs once the call is ringing; it must not block.
+// ringAndWait parks an invite until answered, declined, abandoned (gone) or timed out.
+// announce runs once it rings and must not block.
 func (m *Manager) ringAndWait(inv Sig, gone <-chan struct{}, announce func()) ringOutcome {
 	rc := &ringingCall{inv: inv, decided: make(chan bool, 1)}
 	m.mu.Lock()
@@ -565,9 +513,8 @@ func (m *Manager) accept(inv Sig, conn net.Conn) {
 		return
 	}
 	sess := m.startSession(inv.CallID, inv.FromPK, conn, ssrcFromPK(m.cfg.LocalPK))
-	// We answered, so we wait to be re-dialed rather than dialing — only one
-	// side may, or a broken transport becomes two replacements. Only when the
-	// caller will re-dial at all — see Sig.Resume.
+	// We answered, so wait to be re-dialed, since two dialers make two replacements. Only if
+	// the caller resumes (see Sig.Resume).
 	if inv.Resume {
 		sess.SetAwaitResume()
 	} else {
@@ -596,9 +543,8 @@ func (m *Manager) decide(callID string, ok bool) error {
 	return nil
 }
 
-// Dialing returns the calls this visor is placing and that have not been
-// answered yet, with how far each has got — and, for DialOutcomeLinger after
-// one ended unanswered, how it ended (State.Ended()).
+// Dialing returns unanswered outbound calls and their progress, and for DialOutcomeLinger
+// those that ended unanswered (State.Ended()).
 func (m *Manager) Dialing() []Dial {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -676,10 +622,7 @@ func (m *Manager) dropCall(callID string) {
 	m.mu.Unlock()
 	if sess != nil {
 		sess.Close()
-		// With the reason, because "call ended" on its own is what a report
-		// of calls dropping by themselves has to be diagnosed from, and it
-		// says nothing: a peer hanging up and a transport collapsing under a
-		// live call produced the identical line.
+		// Log the reason, or a peer hangup and a transport collapse look the same.
 		reason := sess.EndReason()
 		if reason == "" {
 			reason = "hung up here"
@@ -688,9 +631,8 @@ func (m *Manager) dropCall(callID string) {
 	}
 }
 
-// Hangup ends an active call by id: a farewell on its media conn and then the
-// close, so the peer ends the call at once rather than trying to reconnect
-// (see byeFrame).
+// Hangup ends an active call, sending a farewell before closing so the peer does not try to
+// reconnect (see byeFrame).
 func (m *Manager) Hangup(callID string) error {
 	m.mu.Lock()
 	sess := m.calls[callID]
@@ -700,10 +642,8 @@ func (m *Manager) Hangup(callID string) error {
 		sess.Close()
 		return nil
 	}
-	// Still ringing at the other end: there is no session to close, so
-	// canceling the invite IS the hang-up. Without this the caller could
-	// only wait out the dial timeout. On a call that already ended
-	// unanswered it is the UI dismissing the outcome it has shown.
+	// Still ringing, so canceling the invite is the hangup. On an ended call it dismisses the
+	// shown outcome.
 	if dial != nil {
 		dial.cancel()
 		m.mu.Lock()
@@ -716,9 +656,8 @@ func (m *Manager) Hangup(callID string) error {
 	return errors.New("voice: no such call")
 }
 
-// SetMute toggles the mic (send) and speaker (playback) mute state of an active
-// call. mic=true silences what the peer hears from us; speaker=true silences
-// what we hear from the peer ("mute the caller").
+// SetMute sets a call's mute state. mic silences what the peer hears, speaker silences what
+// we hear.
 func (m *Manager) SetMute(callID string, mic, speaker bool) error {
 	m.mu.Lock()
 	sess := m.calls[callID]

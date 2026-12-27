@@ -8,9 +8,8 @@ import (
 	"github.com/skycoin/skycoin/src/cipher"
 )
 
-// Bounds of the per-Root deltas a Container remembers. A delta lists the
-// objects that were new to this node when it saved or filled a Root, so a
-// peer can hand them to a subscriber in one reply instead of one per request.
+// Bounds of the per-Root deltas kept, which list objects new to this node so a peer can
+// send them to a subscriber in one reply.
 const (
 	DeltaRoots     = 4       // deltas kept per head
 	DeltaMaxKeys   = 512     // keys kept per delta, the first ones in walk order
@@ -64,10 +63,8 @@ func (d *deltaStore) dropLocked(keys []cipher.SHA256) {
 	d.total -= len(keys)
 }
 
-// recentElsewhere returns a check whether a key is in a delta of a head
-// other than pk/nonce: an object this node got lately for another feed,
-// which subscribers of this one may lack. Deltas of the head itself do not
-// count, or each delta would carry the previous ones on forever.
+// recentElsewhere reports whether a key is in another head's delta. The head's own
+// deltas do not count, or each delta would carry the previous ones forever.
 func (d *deltaStore) recentElsewhere(pk cipher.PubKey, nonce uint64) func(cipher.SHA256) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -158,9 +155,8 @@ func (c *Container) RecordDelta(pk cipher.PubKey, nonce, seq uint64, keys []ciph
 	d.changed = make(chan struct{})
 }
 
-// DeltaKeys returns the keys of the deltas of the Roots pk/nonce/since..upto,
-// newest Root first, without duplicates and at most limit of them. The bool
-// reports whether the delta of upto itself is known.
+// DeltaKeys returns unique delta keys of Roots since..upto, newest first, up to limit.
+// The bool reports whether upto's own delta is known.
 func (c *Container) DeltaKeys(pk cipher.PubKey, nonce, since, upto uint64, limit int) ([]cipher.SHA256, bool) {
 	d := &c.deltas
 	d.mu.Lock()

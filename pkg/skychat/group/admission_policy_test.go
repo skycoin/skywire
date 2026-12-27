@@ -1,6 +1,6 @@
 // Package group pkg/skychat/group/admission_policy_test.go c3-app-chat
-// tests for the Record-level admission + moderation predicates: group
-// kind, derived policies, the posting-permission precedence, and the
+//
+// Tests for the Record admission and moderation predicates, posting precedence and the
 // legacy-record migration.
 package group
 
@@ -35,10 +35,8 @@ func TestKindDerivedPolicies(t *testing.T) {
 	}
 }
 
-// A record written before Kind existed carries only Mode. Its admission
-// policy must become whatever an operator would have assumed that Mode
-// meant, so upgrading a visor doesn't silently open a private group or
-// gate a public one.
+// A record without Kind must get the admission policy its Mode implied, so an upgrade
+// does not silently open a private group or gate a public one.
 func TestEnsureKindMigratesLegacyRecords(t *testing.T) {
 	tests := []struct {
 		mode Mode
@@ -67,10 +65,8 @@ func TestEnsureKindMigratesLegacyRecords(t *testing.T) {
 	}
 }
 
-// JoinPolicy must answer correctly even on a record that skipped
-// EnsureKind — a test fixture, or any future read path that forgets it.
-// Falling through to the open default there would silently un-gate a
-// private group.
+// JoinPolicy must be right on a record that skipped EnsureKind, or it would fall through
+// to the open default and un-gate a private group.
 func TestJoinPolicyWithoutNormalization(t *testing.T) {
 	r := Record{Mode: ModePrivate} // Kind deliberately empty
 	if got := r.JoinPolicy(); got != JoinApproval {
@@ -89,9 +85,8 @@ func TestPostPolicyTracksReadOnly(t *testing.T) {
 	}
 }
 
-// CanPost's precedence is load-bearing: the reason string is shown to
-// the operator, and the session-side reader gate mirrors this order, so
-// the two must agree on which restriction wins.
+// CanPost's precedence matters because its reason is shown to the operator and the
+// session's reader gate mirrors this order.
 func TestCanPostPrecedence(t *testing.T) {
 	founder, _ := cipher.GenerateKeyPair()
 	admin, _ := cipher.GenerateKeyPair()

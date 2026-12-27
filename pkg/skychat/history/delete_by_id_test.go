@@ -2,11 +2,7 @@
 
 // Package history pkg/skychat/history/delete_by_id_test.go c3-app-chat — DeleteByID across both backends.
 //
-// DeleteByID is the durable half of delete-for-everyone: without it a
-// retracted message survives in the store and reappears the next time a
-// client hydrates from history instead of its local cache. Both backends
-// are exercised through the same table so they can't drift; the file
-// carries the !js tag only because BoltStore does.
+// Tests DeleteByID, without which a deleted message returns from history, on both backends.
 package history
 
 import (
@@ -59,9 +55,8 @@ func TestDeleteByID_RemovesOnlyTheNamedMessage(t *testing.T) {
 	})
 }
 
-// An inbound message is stored under the same peer bucket as an outbound
-// one, so a delete arriving from the peer must reach their message too —
-// that direction is the one OnDelete drives.
+// TestDeleteByID_DeletesInboundMessages checks that a peer's delete reaches their message,
+// which OnDelete relies on.
 func TestDeleteByID_DeletesInboundMessages(t *testing.T) {
 	peer := "03def" + strings.Repeat("0", 61)
 	withStore(t, func(t *testing.T, s Store) {
@@ -109,9 +104,8 @@ func TestDeleteByID_MatchesAnOlderFileRowByFileID(t *testing.T) {
 	})
 }
 
-// A delete can name a message this side never persisted (persistence was
-// off when it arrived, or the record aged out). That's a miss, not an
-// error — the live tombstone still applies.
+// TestDeleteByID_UnknownIDIsNotAnError checks that deleting a never-persisted message is a
+// miss, not an error.
 func TestDeleteByID_UnknownIDIsNotAnError(t *testing.T) {
 	peer := "03aaa" + strings.Repeat("0", 61)
 	withStore(t, func(t *testing.T, s Store) {
@@ -173,9 +167,7 @@ func TestDeleteByID_RejectsEmptyPeerAndIgnoresEmptyID(t *testing.T) {
 	})
 }
 
-// The delete must outlive the process: a message dropped from the bolt file
-// stays gone when the store is reopened, which is exactly the reload path
-// that used to resurrect it.
+// TestDeleteByID_BoltSurvivesReopen checks that a deleted message stays gone after reopen.
 func TestDeleteByID_BoltSurvivesReopen(t *testing.T) {
 	peer := "03ccc" + strings.Repeat("0", 61)
 	dir := t.TempDir()

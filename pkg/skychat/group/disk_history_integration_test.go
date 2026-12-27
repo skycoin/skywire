@@ -1,12 +1,7 @@
 // Package group pkg/skychat/group/disk_history_integration_test.go c3-app-chat
 //
-// A group's history lives in the on-disk CXO store, and only a bounded
-// window of it in memory. A member that joins late gets the whole history
-// streamed from the owner's store, and an owner restart reads none of it
-// back into memory.
-//
-// GROUP_HISTORY_N raises the message count for a memory measurement; the
-// test then logs live heap at each step.
+// Tests that history lives in the on-disk CXO store with only a window in memory.
+// GROUP_HISTORY_N raises the message count for a memory measurement.
 package group
 
 import (

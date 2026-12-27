@@ -1,26 +1,7 @@
 // Package commands cmd/apps/skychat/commands/tcp_direct_loops_test.go c4-app-chat
 //
-// Coverage for the TCP-direct transport loops, which were the last of the
-// lifecycle set still at 0%: runTCPListen, acceptTCPConn, runTCPPeerDialers,
-// peerDialLoop and startTCPDirect.
-//
-// Unlike the dmsg/skynet paths these need no mesh at all — they are real TCP
-// plus a noise-XK handshake, so the tests run both ends on 127.0.0.1 and drive
-// actual encrypted frames through the production accept path into the shared
-// DM controller.
-//
-// The load-bearing assertion is the WHITELIST GATE in acceptTCPConn. Its
-// semantics are deliberately inverted from what "whitelist" suggests — an
-// EMPTY list means OPEN (accept any authenticated peer), matching the skywire
-// convention, while a NON-EMPTY list restricts. Getting that backwards either
-// locks every operator out or silently serves the world, and neither shows up
-// until someone is already exposed, so both directions are pinned here.
-//
-// Goroutine/cleanup note: these loops read the package-level chatCtrl. Every
-// test that reaches chatCtrl.Serve waits until the conn is actually cached
-// (Connected takes the controller's mutex, which orders that read before the
-// harness restores the global) or joins the goroutine it owns. Canceling and
-// hoping is not enough for the race detector — see lifecycle_test.go.
+// TCP-direct loop tests on 127.0.0.1. Empty whitelist means open. Tests reaching Serve must
+// wait for the cached conn or join, since loops read chatCtrl.
 package commands
 
 import (
@@ -106,9 +87,8 @@ func waitListening(t *testing.T, addr string) {
 	t.Fatalf("nothing listening on %s after 5s", addr)
 }
 
-// waitConnCached polls until the controller has cached a conn for pk. The
-// Connected read takes the controller's mutex, which is what orders the
-// goroutine's chatCtrl access before this test's cleanup.
+// waitConnCached polls until a conn for pk is cached. Connected takes the controller's mutex,
+// which orders chatCtrl access before cleanup.
 func waitConnCached(t *testing.T, pk cipher.PubKey) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
@@ -197,9 +177,8 @@ func TestRunTCPListen_ServesWhitelistedPeer(t *testing.T) {
 	}
 }
 
-// TestRunTCPListen_RejectsNonWhitelistedPeer — a NON-EMPTY whitelist restricts.
-// The peer still completes the noise handshake (it is authenticated), then the
-// gate drops it: no cached conn, and the socket is closed under it.
+// TestRunTCPListen_RejectsNonWhitelistedPeer checks that a non-whitelisted peer completes the
+// handshake and is then dropped.
 func TestRunTCPListen_RejectsNonWhitelistedPeer(t *testing.T) {
 	withTCPEnv(t)
 	srvPK, srvSK := cipher.GenerateKeyPair()
@@ -215,9 +194,7 @@ func TestRunTCPListen_RejectsNonWhitelistedPeer(t *testing.T) {
 	}
 	defer func() { _ = conn.Close() }() //nolint:errcheck
 
-	// The server hangs up rather than serving. A read TIMEOUT would mean the
-	// conn was left open (i.e. we were served after all), so the error has to
-	// be a real close, not a deadline.
+	// The error must be a real close, as a timeout would mean we were served.
 	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second)) //nolint:errcheck
 	_, rerr := message.ReadFrame(conn)
 	if rerr == nil {
@@ -232,10 +209,8 @@ func TestRunTCPListen_RejectsNonWhitelistedPeer(t *testing.T) {
 	}
 }
 
-// TestRunTCPListen_EmptyWhitelistIsOpen pins the inverted semantics: an empty
-// list is OPEN (any authenticated peer), matching skynet's Server.useWL and the
-// CXO treestore's nil-allowlist. Reading it as "deny all" would lock out every
-// operator who set --tcp-listen without --tcp-whitelist.
+// TestRunTCPListen_EmptyWhitelistIsOpen checks that an empty list is open, or --tcp-listen
+// without --tcp-whitelist would lock everyone out.
 func TestRunTCPListen_EmptyWhitelistIsOpen(t *testing.T) {
 	withTCPEnv(t)
 	srvPK, srvSK := cipher.GenerateKeyPair()
@@ -263,9 +238,8 @@ func TestRunTCPListen_BindFailureReturnsError(t *testing.T) {
 	}
 }
 
-// TestRunTCPListen_ContextCancelIsCleanShutdown — cancel must close the
-// listener and return nil, not surface the resulting "use of closed network
-// connection" as a failure.
+// TestRunTCPListen_ContextCancelIsCleanShutdown checks that cancel closes the listener and
+// returns nil.
 func TestRunTCPListen_ContextCancelIsCleanShutdown(t *testing.T) {
 	withTCPEnv(t)
 	pk, sk := cipher.GenerateKeyPair()
@@ -340,9 +314,8 @@ func noiseEchoServer(t *testing.T, pk cipher.PubKey, sk cipher.SecKey) (addr str
 	return lis.Addr().String(), ch
 }
 
-// TestPeerDialLoop_ConnectsAndRedialsAfterDisconnect — a dropped peer must be
-// picked back up. Backoff resets on a successful dial, so the redial after a
-// disconnect is immediate rather than waiting out the previous window.
+// TestPeerDialLoop_ConnectsAndRedialsAfterDisconnect checks that a dropped peer is redialed at
+// once, since a successful dial resets the backoff.
 func TestPeerDialLoop_ConnectsAndRedialsAfterDisconnect(t *testing.T) {
 	withTCPEnv(t)
 	srvPK, srvSK := cipher.GenerateKeyPair()
@@ -450,9 +423,8 @@ func TestStartTCPDirect_DisabledIsNoOp(t *testing.T) {
 	}
 }
 
-// TestStartTCPDirect_RequiresIdentity — TCP-direct pins peers by PK, so an
-// ephemeral key would defeat the trust model. Enabling it without an identity
-// must fail loudly at startup rather than silently generating one.
+// TestStartTCPDirect_RequiresIdentity checks that enabling TCP-direct with no identity fails
+// at startup instead of generating a key.
 func TestStartTCPDirect_RequiresIdentity(t *testing.T) {
 	withTCPEnv(t)
 	tcpListen = freeTCPAddr(t)

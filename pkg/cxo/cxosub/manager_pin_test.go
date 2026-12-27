@@ -1,6 +1,4 @@
-// pkg/cxo/cxosub/manager_pin_test.go — verifies Pin keeps a feed's CXO
-// subscription up continuously so route calculation never triggers a
-// grace-teardown-and-rehandshake cycle on the transport snapshot.
+// Checks that Pin keeps a feed subscribed, so route calculation does not re-handshake.
 
 package cxosub
 
@@ -58,11 +56,8 @@ func feedHasStopTimer(m *Manager, fk Feed) bool {
 	return ok && f != nil && f.stopTimer != nil
 }
 
-// Every feed that carries a large, deep tree must get the longer first-Root
-// wait. tpd-metrics is the network-wide per-transport aggregate — by far the
-// largest feed published — and it was left on the 10s default, so its first
-// sync timed out before the tree could arrive and the feed never populated.
-// That is the same failure the sd-services timeout was widened to fix.
+// TestLargeFeedsGetTheLongerFirstSyncTimeout checks that large deep feeds get the longer
+// wait, or they time out before the tree arrives and never fill.
 func TestLargeFeedsGetTheLongerFirstSyncTimeout(t *testing.T) {
 	for _, f := range []Feed{FeedTPDAllTransports, FeedSDServices, FeedTPDMetrics} {
 		if got := FeedFirstSyncTimeout(f); got != largeFeedFirstSyncTimeout {

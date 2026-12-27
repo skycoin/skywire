@@ -1,8 +1,7 @@
 // Package commands cmd/apps/skychat/commands/filecrypt_group_test.go c4-app-chat
 //
-// The end-to-end shape of a group attachment: published sealed, stored
-// sealed, served decrypted to the local UI, and refused rather than served
-// as ciphertext when this visor has no key for it.
+// End to end tests of a group attachment, sealed when published and stored, decrypted for the
+// local UI and refused when there is no key.
 package commands
 
 import (
@@ -19,9 +18,8 @@ import (
 	"github.com/skycoin/skywire/pkg/skychat/group"
 )
 
-// THE property. Before this, the served copy on the sender's disk — and
-// therefore the copy every member pulled through file-backfill — was the
-// file itself, in the clear, next to a chat history whose text was sealed.
+// TestGroupAttachmentIsSealedOnDiskAndServedDecrypted checks that the served copy, which other
+// members pull through backfill, is not in the clear.
 func TestGroupAttachmentIsSealedOnDiskAndServedDecrypted(t *testing.T) {
 	key := testFileKey(0x77)
 	fake := &groupAPI{fileKey: key}
@@ -79,9 +77,8 @@ func TestGroupAttachmentIsSealedOnDiskAndServedDecrypted(t *testing.T) {
 	}
 }
 
-// A visor that holds no key for the group — one that left, or that never
-// received the epoch the file was sealed under — must be told so, not
-// handed ciphertext that renders as a broken image.
+// TestGroupAttachmentWithoutAKeyIsRefusedNotServed checks that a visor with no key for the
+// group is told so and is not handed ciphertext.
 func TestGroupAttachmentWithoutAKeyIsRefusedNotServed(t *testing.T) {
 	key := testFileKey(0x88)
 	fake := &groupAPI{fileKey: key}
@@ -111,9 +108,8 @@ func TestGroupAttachmentWithoutAKeyIsRefusedNotServed(t *testing.T) {
 	}
 }
 
-// A public group has no key at all: its attachments are stored and served
-// exactly as before, which is the same call the group makes about message
-// bodies.
+// TestPublicGroupAttachmentStaysPlaintext checks that a public group, which has no key, stores
+// and serves attachments in the clear.
 func TestPublicGroupAttachmentStaysPlaintext(t *testing.T) {
 	fake := &groupAPI{} // no key → plaintext group
 	withFakePairRPC(t, fake)
@@ -145,10 +141,8 @@ func TestPublicGroupAttachmentStaysPlaintext(t *testing.T) {
 	}
 }
 
-// Rotation behavior, which is where a per-file key could have gone wrong
-// in two opposite directions: an attachment shared before a re-key must
-// stay readable for the members who lived through it, and must NOT become
-// readable to a joiner that was handed only the current key.
+// TestGroupAttachmentAcrossAKeyRotation checks that a file sealed before a re-key stays
+// readable to old members and not to a joiner given only the current key.
 func TestGroupAttachmentAcrossAKeyRotation(t *testing.T) {
 	gid := uuid.NewString()
 	fileID := "file-rot-1"
@@ -200,9 +194,8 @@ func TestGroupAttachmentAcrossAKeyRotation(t *testing.T) {
 	}
 }
 
-// The receiver's copy keeps the SENDER's original filename — there is no id
-// in it anywhere. Serving it has to work anyway, which is the whole reason
-// the container carries its own group + file id.
+// TestReceivedGroupAttachmentIsServedByHeaderNotFilename checks that a received copy, whose
+// name carries no id, is served using the ids in its container.
 func TestReceivedGroupAttachmentIsServedByHeaderNotFilename(t *testing.T) {
 	key := testFileKey(0x99)
 	fake := &groupAPI{fileKey: key}

@@ -1,9 +1,7 @@
 // Package commands cmd/apps/skychat/commands/mute.go c4-app-chat
 //
-// Notification settings kept on the visor: notifications on or off, and the
-// muted conversations. The host-OS path (osnotify.go) honors them, so a mute
-// set from the hypervisor UI survives a reload and holds while no browser
-// that can notify is attached.
+// Notification settings kept on the visor, so a mute survives a reload and holds with no
+// browser attached. osnotify.go honors them.
 package commands
 
 import (
@@ -37,9 +35,8 @@ func currentMute() muteState {
 	return muteState{Enabled: muteStore.Enabled(), Muted: muteStore.List()}
 }
 
-// notifySettingsHandler: GET the state; POST {"enabled": bool} turns
-// notifications on or off, {"key": "<pk or group id>", "muted": bool} mutes
-// or unmutes one conversation.
+// notifySettingsHandler serves GET for the state and POST {"enabled"} or {"key", "muted"} to
+// change it.
 func notifySettingsHandler(w http.ResponseWriter, r *http.Request) {
 	if muteStore == nil {
 		http.Error(w, "notification settings unavailable", http.StatusServiceUnavailable)

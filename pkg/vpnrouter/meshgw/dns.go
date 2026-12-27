@@ -5,10 +5,8 @@ import (
 	"github.com/miekg/dns"
 )
 
-// InstallDNS registers `.dmsg` and `.skynet` zone handlers on the router's DNS
-// mux so queries for those names resolve to leased synthetic IPs. Everything
-// else is left to the mux's existing handlers (the router's normal DNS). With a
-// local dial set, `.skywire` answers status.skywire as well.
+// InstallDNS registers `.dmsg` and `.skynet` handlers answering with synthetic IPs. With a
+// local dial set, `.skywire` answers status.skywire too.
 func (g *Gateway) InstallDNS(mux *dns.ServeMux) {
 	mux.HandleFunc("dmsg.", g.dnsHandler("dmsg"))
 	mux.HandleFunc("skynet.", g.dnsHandler("skynet"))

@@ -1,9 +1,9 @@
 //go:build !js
 
 // Package idxdb pkg/cxo/data/idxdb/drive.go c2-net-cxo
-// The bbolt-backed on-disk index DB. Excluded from js/wasm (bbolt does not build
-// there); the js build gets stub constructors in drive_js.go and uses
-// NewMemeoryDB via skyobject's InMemoryDB path instead.
+//
+// The bbolt-backed on-disk index DB. bbolt does not build on js/wasm, which uses the
+// stubs in drive_js.go and the in-memory index.
 package idxdb
 
 import (
@@ -33,24 +33,13 @@ type driveDB struct {
 
 // DriveOptions tune the on-disk IdxDB. Zero values use safe defaults.
 type DriveOptions struct {
-	// NoSync skips the fdatasync call at the end of each bbolt
-	// transaction commit. Trades durability for an order-of-magnitude
-	// reduction in disk write traffic.
-	//
-	// Appropriate when the underlying data is rebuildable on the next
-	// process restart — for the CXO index this means the publisher's
-	// in-memory tree (which republishes on every BatchWindow tick) is
-	// the source of truth, and the on-disk index is a cache that
-	// reconstructs from peer sync or republish if torn at crash time.
-	//
-	// Leave false (the default) for IdxDB instances that must survive
-	// a hard crash with byte-exact contents.
+	// NoSync skips fdatasync, trading durability for far fewer writes. Use it only when the
+	// index can be rebuilt after a restart, as the CXO index can.
 	NoSync bool
 }
 
-// NewDriveIdxDB creates data.IdxDB instance that
-// keeps its data on drive. Uses safe defaults; for caller-tuned
-// behavior use NewDriveIdxDBWithOptions.
+// NewDriveIdxDB creates an on-disk data.IdxDB with safe defaults. For tuning use
+// NewDriveIdxDBWithOptions.
 func NewDriveIdxDB(fileName string) (idx data.IdxDB, err error) {
 	return NewDriveIdxDBWithOptions(fileName, DriveOptions{})
 }
@@ -64,23 +53,12 @@ func NewDriveIdxDBWithOptions(fileName string, opts DriveOptions) (idx data.IdxD
 	_, err = os.Stat(fileName)
 	created = errors.Is(err, fs.ErrNotExist) // set the created var
 
-	// Probe-and-repair before the real open. RepairIfCorrupt returns
-	// nil when the file is absent, healthy, or successfully renamed
-	// aside as ".corrupt.<unix-ts>" — in the latter case the bolt.Open
-	// below proceeds to create a fresh empty IdxDB. This guards the
-	// caller against a panic-on-commit later (bbolt's "circular
-	// dependency" assertion fires in an internal batch goroutine and
-	// is not recoverable from caller code). Treating index corruption
-	// as recreate-empty is safe: the IdxDB is a cache of CXO index
-	// metadata that is rebuilt from peer sync / publisher republish
-	// on the next subscription cycle.
+	// Repair before opening, since bbolt can panic unrecoverably at commit. A corrupt index
+	// is renamed aside and recreated, and peers rebuild it.
 	if rErr := bbolthealth.RepairIfCorrupt(fileName); rErr != nil {
 		return nil, fmt.Errorf("idxdb: integrity-check %s: %w", fileName, rErr)
 	}
-	// If the repair just moved the file aside, the stat above became
-	// stale — re-evaluate so the "created" branch fires for the fresh
-	// open below. (Cheap; bypasses unnecessary work when the file was
-	// actually healthy.)
+	// If the repair moved the file aside, the earlier stat is stale, so check again.
 	if !created {
 		if _, statErr := os.Stat(fileName); errors.Is(statErr, fs.ErrNotExist) {
 			created = true

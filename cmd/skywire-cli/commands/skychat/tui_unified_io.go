@@ -1,12 +1,7 @@
 // Package cliskychat cmd/skywire-cli/commands/skychat/tui_unified_io.go c4-vis-cli
 //
-// IO helpers for the unified TUI. Wraps the chat-app's /history/peers
-// HTTP endpoint and the visor's group RPC surface so the screen
-// model can stay focused on the view shape.
-//
-// Group poll auto-reconnects on RPC connection drops using the
-// quiet-client pattern from #2516, so a visor halt/restart during a
-// long TUI session doesn't spam the chat history with reconnect noise.
+// IO helpers for the unified TUI over the chat-app's /history/peers and the group RPCs.
+// Group polling reconnects quietly, so a visor restart does not spam the history.
 
 package cliskychat
 
@@ -27,10 +22,8 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
-// fetchHistoryPeers calls the chat-app's /history/peers endpoint and
-// returns the de-duplicated list of PKs we have any 1:1 history with.
-// Quiet when persistence is disabled (returns an empty list, no
-// error) so a fresh visor with no persistence doesn't surface noise.
+// fetchHistoryPeers returns the PKs with any 1:1 history. It returns an empty list and
+// no error when persistence is disabled.
 func fetchHistoryPeers(addr string) ([]string, error) {
 	url := fmt.Sprintf("http://%s/history/peers", addr)
 	hc := &http.Client{Transport: chatTransport, Timeout: 5 * time.Second}
@@ -64,9 +57,8 @@ func fetchHistoryPeers(addr string) ([]string, error) {
 	return out, nil
 }
 
-// localVisorPKFromStatus reads /status to learn the local visor PK
-// (without an RPC round-trip). Returns "" on any failure — only used
-// as a sanity filter, not load-bearing.
+// localVisorPKFromStatus reads the local visor PK from /status, or "" on failure.
+// It is only a sanity filter.
 func localVisorPKFromStatus(addr string) string {
 	url := fmt.Sprintf("http://%s/status", addr)
 	hc := &http.Client{Transport: chatTransport, Timeout: 1 * time.Second}
@@ -84,9 +76,8 @@ func localVisorPKFromStatus(addr string) string {
 	return s.VisorPK
 }
 
-// fetchGroupList queries the visor RPC for the operator's known
-// groups. Quietly returns an empty slice if grouping is disabled or
-// the RPC dial fails — picker still renders DMs.
+// fetchGroupList returns the known groups, or an empty slice if grouping is disabled or
+// the RPC dial fails, so the picker still renders DMs.
 func fetchGroupList() ([]visorapi.GroupInfo, error) {
 	c, err := clirpc.ClientQuiet(nil)
 	if err != nil {
@@ -95,10 +86,8 @@ func fetchGroupList() ([]visorapi.GroupInfo, error) {
 	return c.GroupList()
 }
 
-// loadPickerInline is the synchronous version of unifiedModel.loadPicker
-// — used after mutations (join, create) when the model needs an
-// immediate refresh before the next Init cycle. Returns the entries
-// + DM-load error + group-load error as strings (concat'd for display).
+// loadPickerInline is the synchronous loadPicker, for an immediate refresh after a join
+// or create. It returns the entries, the DM error and the group error.
 func loadPickerInline() ([]pickerEntry, string, string) {
 	var entries []pickerEntry
 	dmErr := ""
@@ -139,17 +128,14 @@ func loadPickerInline() ([]pickerEntry, string, string) {
 	return entries, dmErr, groupErr
 }
 
-// defaultAddrForRefresh returns the package-level httpAddr — used by
-// the inline refresh path because tea.Msg producers don't have a
-// closure over the model's addr field. httpAddr is set by the chat
-// cmd's PersistentFlags wiring at startup.
+// defaultAddrForRefresh returns the package-level httpAddr, since tea.Msg producers
+// cannot reach the model's addr field.
 func defaultAddrForRefresh() string {
 	return httpAddr
 }
 
-// groupSendRPC publishes a message to a group via the visor's RPC.
-// Mirrors the standalone `skychat group send` CLI but returns the
-// error directly so the TUI can render it in-pane.
+// groupSendRPC publishes a group message over the visor RPC and returns the error so the
+// TUI can show it.
 func groupSendRPC(groupID, text string) error {
 	if strings.TrimSpace(groupID) == "" {
 		return errors.New("group id required")
@@ -161,10 +147,8 @@ func groupSendRPC(groupID, text string) error {
 	return c.GroupSend(visorapi.GroupSendArgs{ID: groupID, Text: text})
 }
 
-// groupJoinRPC accepts an invite token and joins the group via RPC.
-// Token is the base64url-encoded payload (the part after the
-// "skychat:invite:" prefix the CLI prints, OR the full string —
-// stripped here).
+// groupJoinRPC joins a group from an invite token, with or without the "skychat:invite:"
+// prefix.
 func groupJoinRPC(invite string) error {
 	invite = strings.TrimSpace(invite)
 	invite = strings.TrimPrefix(invite, "skychat:invite:")
@@ -179,9 +163,8 @@ func groupJoinRPC(invite string) error {
 	return err
 }
 
-// groupCreateRPC creates a public group with the given name (owner =
-// local visor). Returns nil on success; the caller refreshes the
-// picker to pick up the new entry.
+// groupCreateRPC creates a public group owned by the local visor. The caller refreshes
+// the picker.
 func groupCreateRPC(name string) error {
 	name = strings.TrimSpace(name)
 	if name == "" {
@@ -198,11 +181,8 @@ func groupCreateRPC(name string) error {
 	return err
 }
 
-// runGroupPollLoop pumps inbound group messages onto inCh until ctx
-// is canceled. Implements the same auto-reconnect pattern as the
-// standalone `group listen` command — silent on the reconnect path
-// (only the model sees structured errors via errCh), exponential
-// backoff capped at 30s.
+// runGroupPollLoop pumps group messages onto inCh until ctx is canceled, reconnecting
+// with backoff capped at 30s. Errors go only to errCh.
 func runGroupPollLoop(ctx context.Context, inCh chan<- groupTUIMsg, errCh chan<- error) {
 	const (
 		pollInterval = 1 * time.Second

@@ -15,10 +15,8 @@ import (
 	"github.com/0magnet/yamux"
 )
 
-// rsFakeExit is a minimal SOCKS5 server over yamux that ignores the requested
-// destination and always splices to backendAddr — so a test browser CONNECTing to
-// "example.com:80" reaches a local range-capable backend. It stands in for the
-// skysocks exit server without any mesh.
+// rsFakeExit is a SOCKS5 server over yamux that ignores the destination and splices to
+// backendAddr, standing in for the skysocks exit without a mesh.
 func rsFakeExit(t *testing.T, conn net.Conn, backendAddr string) {
 	t.Helper()
 	sess, err := yamux.Server(conn, yamux.DefaultConfig())

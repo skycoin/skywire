@@ -15,9 +15,8 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
-// pairPollFake stands in for the visor RPC: a fixed inbox window and a fixed
-// pair listing. Built on visorAPIShim so it satisfies visorapi.API without
-// implementing the rest; only the two methods the poller calls are live.
+// pairPollFake is a fake visor RPC with a fixed inbox and pair list. Only the poller's two
+// methods work.
 type pairPollFake struct {
 	visorAPIShim
 	msgs  []visorapi.PairMessage
@@ -101,9 +100,8 @@ func TestPairPollSkipsRevokedPeers(t *testing.T) {
 	}
 }
 
-// TestRevokedPairSetOnlyListsRevoked: the filter key is the record's status,
-// not presence in the listing — revoked records are kept for audit and DO
-// appear in PairList, which is precisely how they used to pass for live.
+// TestRevokedPairSetOnlyListsRevoked checks that the filter uses the record's status, since
+// revoked records are kept for audit and still appear in PairList.
 func TestRevokedPairSetOnlyListsRevoked(t *testing.T) {
 	revoked, _ := cipher.GenerateKeyPair()
 	active, _ := cipher.GenerateKeyPair()
@@ -130,9 +128,8 @@ func TestRevokedPairSetEmptyWithoutRPC(t *testing.T) {
 	}
 }
 
-// TestPairPollKeepsMessagesOnce: a pair message lands in the history, does not
-// come back after the user deleted it, and a peer whose clock is ahead does
-// not hide the messages of others.
+// TestPairPollKeepsMessagesOnce checks that a pair message is stored once, stays deleted, and
+// that a peer with a fast clock does not hide others' messages.
 func TestPairPollKeepsMessagesOnce(t *testing.T) {
 	withChatLog(t)
 	restoreHistoryStore(t)

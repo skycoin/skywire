@@ -116,9 +116,8 @@ func (c *captureSink) Write(pcm []int16) (int, error) {
 }
 func (c *captureSink) count() int { c.mu.Lock(); defer c.mu.Unlock(); return len(c.frames) }
 
-// TestCallDeliversAudio runs a full call A->B in memory and asserts B receives
-// decoded audio frames — the whole control (invite/accept) + media (RTP over a
-// skywire-shaped net.Conn) plane, end to end.
+// TestCallDeliversAudio runs a full call from A to B in memory and asserts B receives
+// decoded audio frames.
 func TestCallDeliversAudio(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
@@ -204,12 +203,8 @@ func (s *blockingSource) Read([]int16) (int, error) {
 }
 func (s *blockingSource) Close() error { s.once.Do(func() { close(s.closed) }); return nil }
 
-// TestHangupWithBlockedSourceDropsCall is a regression test: when the sendLoop
-// is parked inside a blocking Source.Read (e.g. a mic with no frames — the wasm
-// case with the audio proxy not started), Hangup must still tear the session
-// down and drop it from Active(). Session.Close closes the source so the
-// blocked Read unblocks, sendLoop exits, Run's wg.Wait returns, and dropCall
-// fires. Without that, the call leaked in the manager forever.
+// TestHangupWithBlockedSourceDropsCall checks that Hangup drops the call while sendLoop is
+// blocked in Source.Read, because Session.Close closes the source.
 func TestHangupWithBlockedSourceDropsCall(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -416,13 +411,8 @@ func TestCallAudioTap(t *testing.T) {
 	}
 }
 
-// TestCallerHangupStopsTheRing: a caller who hangs up mid-ring stops the ring
-// THEN, not when the ring timeout runs out.
-//
-// This is the bug it exists for: the callee had no reader on the signaling
-// conn until it answered, so a cancel — which arrives on that conn — went
-// unseen and the callee kept ringing for whatever was left of the 45s, the
-// twenty-to-thirty seconds of ringtone reported after a caller hung up.
+// TestCallerHangupStopsTheRing checks that a hangup mid-ring stops the ring at once, not
+// at the ring timeout. The callee must read the signaling conn while ringing.
 func TestCallerHangupStopsTheRing(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -473,11 +463,8 @@ func TestCallerHangupStopsTheRing(t *testing.T) {
 	}
 }
 
-// TestManualAnswerDeliversAudio answers a RINGING call and asserts audio still
-// arrives — the ring watch reads the signaling conn that becomes the media
-// conn, so the bytes it took while watching have to reach the session intact.
-// Lose the handover and the first RTP frame is eaten and every later one is
-// mis-framed, which is a call that connects and is silent.
+// TestManualAnswerDeliversAudio checks that bytes the ring watch read reach the session.
+// Otherwise the RTP stream is mis-framed and the call is silent.
 func TestManualAnswerDeliversAudio(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

@@ -2,8 +2,8 @@
 
 // Package vpn pkg/vpn/firewall_iptables_linux.go c3-app-vpn
 //
-// The default firewall backend, on the iptables command. The nftables one
-// (firewall_nftfw_linux.go) replaces it under the `nftfw` build tag.
+// The default iptables firewall backend, replaced by firewall_nftfw_linux.go under the
+// `nftfw` build tag.
 package vpn
 
 import (
