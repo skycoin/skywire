@@ -76,6 +76,9 @@ func writeSettledVisorBW(src visorBWSource, histDir string, now time.Time, log *
 		if haveVisorBW(file) {
 			return true // already written from the feed
 		}
+		if !undistributed(histDir, day.Date) {
+			return true // paid, or being paid
+		}
 		if day.Date != yesterday && fileExists(filepath.Join(histDir, day.Date+"_stats.txt")) {
 			return true // already rewarded; its numbers stay as they were
 		}

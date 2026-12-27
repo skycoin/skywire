@@ -68,6 +68,12 @@ func (x *XpubIndex) MaxIndex(xpub string) (uint32, bool) {
 // Assign returns the index to pay xpub at for date. A date keeps the index it was
 // first given. A new one is past every assigned index and every address used reports as seen.
 func (x *XpubIndex) Assign(xpub, date string, used func(addr string) (bool, error)) (uint32, error) {
+	// Another process may have assigned since the record was read.
+	kept, err := LoadXpubIndex(x.path)
+	if err != nil {
+		return 0, err
+	}
+	x.m = kept.m
 	k := xpubKey(xpub)
 	if i, ok := x.m[k][date]; ok {
 		return i, nil

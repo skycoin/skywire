@@ -34,9 +34,12 @@ import (
 	"github.com/skycoin/skywire/pkg/httputil"
 )
 
-// maxSurveyBytes caps a pushed survey. A real node-info survey is a few KB; this
+// maxSurveyBytes caps a pushed survey. Most are a few KB, the largest seen had 53 KB; this
 // bounds a misbehaving/hostile sender.
-const maxSurveyBytes = 512 * 1024
+const maxSurveyBytes = 256 * 1024
+
+// maxSurveys caps the visors with a stored survey, since a key costs nothing.
+var maxSurveys = 20000
 
 // surveyPushMinVersion, when non-empty, is the minimum skywire version a pushed
 // survey may report to be stored (reward version-eligibility gate). Empty = accept
@@ -99,6 +102,12 @@ func registerSurveyIngestRoutes(r1 *http.ServeMux, wd string) {
 		// Store under the AUTHENTICATED pk, atomically (tmp + rename) so a concurrent
 		// reader/calc never sees a half-written survey.
 		pkDir := filepath.Join(surveyDir, remotePK.Hex())
+		if !fileExists(pkDir) {
+			if stored, _ := os.ReadDir(surveyDir); len(stored) >= maxSurveys { //nolint:errcheck // no directory has none
+				httputil.WriteJSON(w, r, http.StatusServiceUnavailable, map[string]any{"error": "too many surveys"})
+				return
+			}
+		}
 		if err := os.MkdirAll(pkDir, 0750); err != nil { //nolint:gosec // remotePK is the dmsg-authenticated sender
 			httputil.WriteJSON(w, r, http.StatusInternalServerError, map[string]any{"error": "store"})
 			return

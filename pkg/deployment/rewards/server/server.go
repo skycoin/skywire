@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -202,8 +201,8 @@ func buildRouter() http.Handler {
 			flush(w)
 			w.Write([]byte(navlinks)) //nolint:errcheck,gosec
 			flush(w)
-			tpstats, _ := script.Exec("skywire cli tp tree -s").Bytes() //nolint:errcheck,gosec
-			w.Write(ansihtml.ConvertToHTML(tpstats))                    //nolint:errcheck,gosec
+			tpstats, _ := sharedOutput("tp tree -s", script.Exec("skywire cli tp tree -s").Bytes) //nolint:errcheck
+			w.Write(ansihtml.ConvertToHTML(tpstats))                                              //nolint:errcheck,gosec
 			flush(w)
 			w.Write([]byte(htmlend)) //nolint:errcheck,gosec
 			flush(w)
@@ -220,11 +219,12 @@ func buildRouter() http.Handler {
 			flush(w)
 			w.Write([]byte(navlinks)) //nolint:errcheck,gosec
 			flush(w)
-			tpstats, _ := script.Exec("skywire cli tp tree -s").Match("Count of transports:").Replace("Count of transports: ", "").Replace("\n", "").String() //nolint:errcheck,gosec
-			tpcount, _ := strconv.Atoi(tpstats)                                                                                                               //nolint:errcheck,gosec
+			counts, _ := sharedOutput("tp tree -s", script.Exec("skywire cli tp tree -s").Bytes)                                                    //nolint:errcheck
+			tpstats, _ := script.Echo(string(counts)).Match("Count of transports:").Replace("Count of transports: ", "").Replace("\n", "").String() //nolint:errcheck,gosec
+			tpcount, _ := strconv.Atoi(tpstats)                                                                                                     //nolint:errcheck,gosec
 			if tpcount < 400 {
-				tpTree, _ := script.Exec("skywire cli tp tree").Bytes() //nolint:errcheck,gosec
-				w.Write(ansihtml.ConvertToHTML(tpTree))                 //nolint:errcheck,gosec
+				tpTree, _ := sharedOutput("tp tree", script.Exec("skywire cli tp tree").Bytes) //nolint:errcheck
+				w.Write(ansihtml.ConvertToHTML(tpTree))                                        //nolint:errcheck,gosec
 				flush(w)
 			} else {
 				w.Write([]byte(fmt.Sprintf("Transport count: %v exceeds server resources to map", tpcount))) //nolint:errcheck,gosec,staticcheck
@@ -319,34 +319,10 @@ func buildRouter() http.Handler {
 			}
 			flush(w)
 
-			// Initial line count
-			initialLineCount, _ := script.File(wd + `/` + "skywire-cli-log.txt").CountLines() //nolint:errcheck,gosec
-			// Read and print the initial lines
-			initialContent, _ := script.File(wd + `/` + "skywire-cli-log.txt").First(initialLineCount).Bytes() //nolint:errcheck,gosec
-			w.Write(ansihtml.ConvertToHTML(initialContent))                                                    //nolint:errcheck,gosec
-			flush(w)
-			for {
-				select {
-				case <-r.Context().Done():
-					return
-				default:
-				}
-				// Sleep for a short duration
-				time.Sleep(100 * time.Millisecond)
-				// Get the current line count
-				currentLineCount, _ := script.File(wd + `/` + "skywire-cli-log.txt").CountLines() //nolint:errcheck,gosec
-				// Check if there are new lines
-				if currentLineCount > initialLineCount {
-					newContent, _ := script.File(wd + `/` + "skywire-cli-log.txt").Last(currentLineCount - initialLineCount).Bytes() //nolint:errcheck,gosec
-					initialLineCount = currentLineCount
-					w.Write(ansihtml.ConvertToHTML(newContent)) //nolint:errcheck,gosec
-					flush(w)
-				}
-				finished, _ := script.File(wd + `/` + "skywire-cli-log.txt").Last(1).MatchRegexp(regexp.MustCompile(".*finished.*")).String() //nolint:errcheck,gosec
-				if finished != "" {
-					break
-				}
-			}
+			followLog(r.Context(), filepath.Join(wd, "skywire-cli-log.txt"), time.Second, 10*time.Minute, func(lines []byte) {
+				w.Write(ansihtml.ConvertToHTML(lines)) //nolint:errcheck,gosec
+				flush(w)
+			})
 
 			w.Write([]byte(htmltoplink)) //nolint:errcheck,gosec
 			flush(w)
@@ -427,7 +403,7 @@ func buildRouter() http.Handler {
 			flush(w)
 			w.Write([]byte("<p style='margin:6px 0;'>View: <a href='/log-collection/tree'>flat list</a> &middot; <b>detail tree (per-PK health.json + version inline)</b></p>\n")) //nolint:errcheck,gosec
 			flush(w)
-			st, err := runSkywireCLI("log", "st", "-d", logBackupsDir(), "-r")
+			st, err := sharedOutput("log st -r", func() ([]byte, error) { return runSkywireCLI("log", "st", "-d", logBackupsDir(), "-r") })
 			if err != nil {
 				log.WithError(err).Error()
 				w.Write([]byte(err.Error())) //nolint:errcheck,gosec
@@ -440,7 +416,7 @@ func buildRouter() http.Handler {
 			flush(w)
 		})
 
-		r1.HandleFunc("GET /log-collection/tree/{pk}", func(w http.ResponseWriter, r *http.Request) {
+		r1.HandleFunc("GET /log-collection/tree/{pk}", heavyPage(4, func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Server", "")
 			if r.PathValue("pk") == "" {
 				w.WriteHeader(http.StatusBadRequest)
@@ -494,9 +470,9 @@ func buildRouter() http.Handler {
 			flush(w)
 			w.Write([]byte(htmlend)) //nolint:errcheck,gosec
 			flush(w)
-		})
+		}))
 
-		r1.HandleFunc("GET /log-collection/tplogs", func(w http.ResponseWriter, r *http.Request) {
+		r1.HandleFunc("GET /log-collection/tplogs", heavyPage(1, func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Server", "")
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.WriteHeader(http.StatusOK)
@@ -514,20 +490,20 @@ func buildRouter() http.Handler {
 			if err != nil {
 				fmt.Fprintf(w, "<p style='color:red'>Error fetching TPD data: %v</p>", err) //nolint:errcheck,gosec
 				// Fallback to shell-out
-				tp, _ := runSkywireCLI("log", "tp", "-d", logBackupsDir()) //nolint:errcheck
-				fmt.Fprintf(w, "%s\n", ansihtml.ConvertToHTML(tp))         //nolint:errcheck,gosec
+				tp, _ := sharedOutput("log tp", func() ([]byte, error) { return runSkywireCLI("log", "tp", "-d", logBackupsDir()) }) //nolint:errcheck
+				fmt.Fprintf(w, "%s\n", ansihtml.ConvertToHTML(tp))                                                                   //nolint:errcheck,gosec
 			} else {
 				renderTPDBandwidthTable(w, tpdData, tpdSrc)
 			}
 			io.WriteString(w, htmltoplink+htmlend) //nolint:errcheck,gosec
-		})
+		}))
 
 		r1.HandleFunc("GET /stats/ut", func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Server", "")
 			w.Header().Set("Transfer-Encoding", "chunked")
 			w.Header().Set("Content-Type", "text/plain")
 			flush(w)
-			utstats, err := script.Exec(`skywire cli ut -t`).String()
+			utstats, err := sharedOutput("ut -t", script.Exec(`skywire cli ut -t`).Bytes)
 			if err != nil {
 				w.WriteHeader(http.StatusInternalServerError)
 				log.Println(err.Error())
@@ -584,9 +560,9 @@ func buildRouter() http.Handler {
 			// Uptime Tracker Version Stats
 			l += "<h2><a href='/stats/ut'>Uptime Tracker Version Statistics</a></h2>"
 			l += "<pre>"
-			utstats, err := script.Exec(`skywire cli ut -t`).String()
+			utstats, err := sharedOutput("ut -t", script.Exec(`skywire cli ut -t`).Bytes)
 			if err == nil {
-				l += utstats
+				l += string(utstats)
 			} else {
 				l += "Error fetching uptime tracker stats"
 			}
@@ -903,6 +879,10 @@ func buildRouter() http.Handler {
 					val, _ = script.File(statsFile).Match("Skycoin Per GB (Pool 2): ").Replace("Skycoin Per GB (Pool 2): ", "").String() //nolint:errcheck,gosec
 					skycoinpershare2 = strings.TrimSpace(val)
 					pool2Label = " SKY/GB"
+					if skycoinpershare2 == "" {
+						val, _ = script.File(statsFile).Match(pool2WeightLine).Replace(pool2WeightLine, "").String() //nolint:errcheck,gosec
+						skycoinpershare2, pool2Label = strings.TrimSpace(val), " SKY/weight"
+					}
 				} else {
 					// Legacy mode: try single-pool first, then two-arch-pool
 					skycoinpershare, _ := script.File(statsFile).Match("Skycoin Per Share: ").Replace("Skycoin Per Share: ", "").String() //nolint:errcheck,gosec
@@ -1613,7 +1593,11 @@ func buildRouter() http.Handler {
 					pool1, _ := script.File(statsFile).Match("Skycoin Per Share (Pool 1): ").Replace("Skycoin Per Share (Pool 1): ", "").String() //nolint:errcheck,gosec
 					rdata.One, _ = strconv.ParseFloat(strings.TrimRight(pool1, "\n"), 64)                                                         //nolint:errcheck
 					pool2, _ := script.File(statsFile).Match("Skycoin Per GB (Pool 2): ").Replace("Skycoin Per GB (Pool 2): ", "").String()       //nolint:errcheck,gosec
-					rdata.Two, _ = strconv.ParseFloat(strings.TrimRight(pool2, "\n"), 64)                                                         //nolint:errcheck
+					if strings.TrimSpace(pool2) == "" {
+						pool2, _ = script.File(statsFile).Match(pool2WeightLine).Replace(pool2WeightLine, "").String() //nolint:errcheck,gosec
+						rdata.Unit2 = "SKY/weight"
+					}
+					rdata.Two, _ = strconv.ParseFloat(strings.TrimRight(pool2, "\n"), 64) //nolint:errcheck
 				} else {
 					skycoinpershare, err := script.File(statsFile).Match("Skycoin Per Share: ").Replace("Skycoin Per Share: ", "").String()
 					if err != nil {

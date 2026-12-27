@@ -186,6 +186,9 @@ func collectAll(o rewardOpts, c cycleConfig) {
 		set("no-fetch", "true")
 	}
 	set("backup-dir", o.surveyPath)
+	if c.pruneBelow == "auto" {
+		c.pruneBelow = cleanupMinVersion(o)
+	}
 	set("prune-below-version", c.pruneBelow)
 	clilog.RootCmd.Run(clilog.RootCmd, nil)
 
@@ -196,12 +199,40 @@ func collectAll(o rewardOpts, c cycleConfig) {
 	}
 }
 
-// fetchAndSaveUT writes what the reward script gets from
-// `cli ut tpd --since <date> --until <date> --cache-dir hist/`: the date's
-// uptimes as "<pk> <date> <pct>" lines in hist/<date>_ut.txt, the whole
-// answer in hist/uptimes.json, and the date's slice of it in hist/<date>_ut.json.
-func fetchAndSaveUT(flags *pflag.FlagSet, date, histDir string) error {
-	entries, err := cliuptime.FetchEntries(flags, deployment.Prod.TransportDiscovery, "v3", nil, histDir, 5)
+// cleanupMinVersion is the version minimum of the oldest calculated day not yet paid,
+// so the cleanup keeps the surveys that day still needs. "" keeps every survey.
+func cleanupMinVersion(o rewardOpts) string {
+	oldest := o.date
+	entries, _ := os.ReadDir(o.histDir) //nolint:errcheck // no directory has no days
+	for _, e := range entries {
+		date, calculated := strings.CutSuffix(e.Name(), "_rewardtxn0.csv")
+		if !calculated || date >= oldest {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(o.histDir, date+".txt")); err != nil {
+			oldest = date
+		}
+	}
+	day, err := time.Parse("2006-01-02", oldest)
+	if err != nil {
+		return ""
+	}
+	return rewardMinVersion(o.histDir, day)
+}
+
+// fetchAndSaveUT writes date's uptimes to <date>_ut.txt and <date>_ut.json and the whole answer to
+// uptimes.json. final asks the discovery first, as the visor's copy may be from before the close.
+func fetchAndSaveUT(flags *pflag.FlagSet, date, histDir string, final bool) error {
+	fetch := func(direct bool) ([]uptimestats.VisorSummary, error) {
+		defer func(old bool) { clirpc.NoCXO = old }(clirpc.NoCXO)
+		clirpc.NoCXO = clirpc.NoCXO || direct
+		return cliuptime.FetchEntries(flags, deployment.Prod.TransportDiscovery, "v3", nil, histDir, 5)
+	}
+	entries, err := fetch(final)
+	if err != nil && final {
+		log.WithError(err).Warn("The transport discovery did not answer; taking the uptimes the visor has")
+		entries, err = fetch(false)
+	}
 	if err != nil {
 		return err
 	}
