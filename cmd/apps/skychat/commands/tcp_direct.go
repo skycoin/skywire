@@ -290,6 +290,12 @@ func peerDialLoop(
 		// loop and redial.
 		chatCtrl.Serve(tdc)
 		appLog("skychat: tcp-peer disconnected from %s@%s", rPK, addr)
+		// A peer that accepts and hangs up at once is not dialed in a tight loop.
+		select {
+		case <-time.After(tcpReconnectMin):
+		case <-ctx.Done():
+			return
+		}
 	}
 }
 

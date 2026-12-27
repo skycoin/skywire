@@ -85,3 +85,16 @@ func TestSendFileID_ParkedWhenUnreachable(t *testing.T) {
 		t.Error("plain text taken as an offer")
 	}
 }
+
+// A file held back at first gets its link once it was fetched.
+func TestRefileHeld(t *testing.T) {
+	old := historyStore
+	t.Cleanup(func() { historyStore = old })
+	historyStore = newTempStore(t, history.Limits{})
+	peer, _ := cipher.GenerateKeyPair()
+	holdInbound(peer, xfer.Offer{ID: "h1", Name: "h.txt", Size: 3}, false)
+	refileOffered(peer, "h1", "/files/h.txt")
+	if m := storedFile(peer, "h1"); m == nil || m.FileStatus != "received" || m.FileURL != "/files/h.txt" {
+		t.Errorf("held file after the fetch = %+v", m)
+	}
+}

@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/skychat/xfer"
@@ -199,5 +200,25 @@ func TestRequestFileHandler_Validation(t *testing.T) {
 	h(rr, httptest.NewRequest(http.MethodPost, "/request-file", strings.NewReader(body)))
 	if rr.Code != http.StatusServiceUnavailable {
 		t.Errorf("standalone: code=%d, want 503", rr.Code)
+	}
+}
+
+// A pull is asked again after a while, since a peer without the file is silent.
+// The file is still taken when it comes late.
+func TestFileRequestRecentExpires(t *testing.T) {
+	pk, _ := cipher.GenerateKeyPair()
+	markFileRequested("fid-old", pk)
+	defer clearRequestedFile("fid-old")
+	if !fileRequestRecent("fid-old", pk) {
+		t.Fatal("a new request must count as recent")
+	}
+	requestedFilesMu.Lock()
+	requestedFiles["fid-old"] = fileRequest{from: pk, at: time.Now().Add(-fileRequestRepeat)}
+	requestedFilesMu.Unlock()
+	if fileRequestRecent("fid-old", pk) {
+		t.Error("an old request must be asked again")
+	}
+	if !isRequestedFile("fid-old", pk) {
+		t.Error("a late file must still be taken")
 	}
 }

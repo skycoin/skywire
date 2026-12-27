@@ -52,12 +52,22 @@ type fileReqMsg struct {
 // policy admit a requested file even from an unestablished peer.
 var (
 	requestedFilesMu sync.Mutex
-	requestedFiles   = map[string]cipher.PubKey{}
+	requestedFiles   = map[string]fileRequest{}
 )
+
+// fileRequest is a file asked of a peer, and when.
+type fileRequest struct {
+	from cipher.PubKey
+	at   time.Time
+}
+
+// fileRequestRepeat is how long a pull waits before it asks again, since a
+// peer that does not hold the file says nothing.
+const fileRequestRepeat = 5 * time.Minute
 
 func markFileRequested(fileID string, from cipher.PubKey) {
 	requestedFilesMu.Lock()
-	requestedFiles[fileID] = from
+	requestedFiles[fileID] = fileRequest{from: from, at: time.Now()}
 	requestedFilesMu.Unlock()
 }
 
@@ -67,7 +77,15 @@ func isRequestedFile(fileID string, from cipher.PubKey) bool {
 	requestedFilesMu.Lock()
 	defer requestedFilesMu.Unlock()
 	want, ok := requestedFiles[fileID]
-	return ok && want == from
+	return ok && want.from == from
+}
+
+// fileRequestRecent reports whether from was asked for the file lately.
+func fileRequestRecent(fileID string, from cipher.PubKey) bool {
+	requestedFilesMu.Lock()
+	defer requestedFilesMu.Unlock()
+	want, ok := requestedFiles[fileID]
+	return ok && want.from == from && time.Since(want.at) < fileRequestRepeat
 }
 
 func clearRequestedFile(fileID string) {
@@ -329,7 +347,7 @@ func pullGroupMedia(sender cipher.PubKey, meta groupFileMeta) bool {
 	if appCl != nil && sender == appCl.Config().VisorPK {
 		return false
 	}
-	if _, held := findFileByID(meta.ID, meta.Name); held || isRequestedFile(meta.ID, sender) {
+	if _, held := findFileByID(meta.ID, meta.Name); held || fileRequestRecent(meta.ID, sender) {
 		return false
 	}
 	markFileRequested(meta.ID, sender)

@@ -170,11 +170,15 @@ func (c *Controller) unpark(ctx context.Context) (int, error) {
 	return filed, nil
 }
 
-// seen reports whether the chat message in frame is already in peer's history.
+// seen reports whether the chat message in frame already arrived from peer,
+// also when it was deleted since.
 func (c *Controller) seen(peer cipher.PubKey, frame []byte) bool {
 	env, ok := message.ParseEnvelope(frame)
 	if !ok || env.Type != message.TypeMsg || env.ID == "" || c.cfg.Store == nil {
 		return false
+	}
+	if seen, err := c.cfg.Store.Seen(peer.Hex(), env.ID); err == nil && seen {
+		return true
 	}
 	msgs, err := c.cfg.Store.ListByPeer(peer.Hex(), seenWindow)
 	if err != nil {

@@ -335,25 +335,27 @@ func ReceiveLimited(ctx context.Context, from cipher.PubKey, conn net.Conn, acce
 		_ = sendReceipt(conn, offer.ID, false, cerr.Error()) //nolint:errcheck
 		return offer, cerr
 	}
-	if cerr := dst.Close(); cerr != nil {
-		_ = sendReceipt(conn, offer.ID, false, cerr.Error()) //nolint:errcheck
-		return offer, fmt.Errorf("xfer: close destination: %w", cerr)
-	}
-
 	tf, err := message.ReadFrame(conn)
 	if err != nil {
+		closeFailed(dst)
 		_ = sendReceipt(conn, offer.ID, false, "no trailer") //nolint:errcheck
 		return offer, fmt.Errorf("xfer: read trailer: %w", err)
 	}
 	var tr trailer
 	if err := json.Unmarshal(tf, &tr); err != nil {
+		closeFailed(dst)
 		_ = sendReceipt(conn, offer.ID, false, "bad trailer") //nolint:errcheck
 		return offer, fmt.Errorf("xfer: decode trailer: %w", err)
 	}
 	got := hex.EncodeToString(h.Sum(nil))
 	if got != tr.SHA256 {
+		closeFailed(dst)
 		_ = sendReceipt(conn, offer.ID, false, "checksum mismatch") //nolint:errcheck
 		return offer, fmt.Errorf("xfer: checksum mismatch: got %s want %s", got, tr.SHA256)
+	}
+	if cerr := dst.Close(); cerr != nil {
+		_ = sendReceipt(conn, offer.ID, false, cerr.Error()) //nolint:errcheck
+		return offer, fmt.Errorf("xfer: close destination: %w", cerr)
 	}
 
 	if err := sendReceipt(conn, offer.ID, true, ""); err != nil {

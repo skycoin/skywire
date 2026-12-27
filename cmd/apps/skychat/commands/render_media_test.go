@@ -8,7 +8,9 @@
 package commands
 
 import (
+	"encoding/binary"
 	"encoding/json"
+	"hash/crc32"
 	"image"
 	"image/color"
 	"image/png"
@@ -16,6 +18,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -253,5 +256,24 @@ func TestCopyFile(t *testing.T) {
 	}
 	if err := copyFile(filepath.Join(dir, "missing"), dst); err == nil {
 		t.Error("copyFile should error on a missing source")
+	}
+}
+
+// A tiny PNG that claims huge dimensions is refused before it is decoded.
+func TestMakeThumbnailRefusesHugeDimensions(t *testing.T) {
+	path := writeTestPNG(t, 2, 2)
+	b, err := os.ReadFile(path) //nolint:gosec
+	if err != nil {
+		t.Fatal(err)
+	}
+	// IHDR holds the width and height at 16 and 20, and its checksum at 29.
+	binary.BigEndian.PutUint32(b[16:], 30000)
+	binary.BigEndian.PutUint32(b[20:], 30000)
+	binary.BigEndian.PutUint32(b[29:], crc32.ChecksumIEEE(b[12:29]))
+	if err := os.WriteFile(path, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := makeThumbnail(path, 640); err == nil || !strings.Contains(err.Error(), "too large") {
+		t.Errorf("err = %v, want too large", err)
 	}
 }

@@ -665,11 +665,10 @@ func (h *sseHub) subscribeEvents(channels map[string]bool, since uint64) (<-chan
 	if channels == nil {
 		channels = defaultEventChannels()
 	}
-	sub := &eventSub{ch: make(chan chatEvent, eventSubBufSize), channels: channels}
 	h.mu.Lock()
+	var replay []chatEvent
 	if h.eventsLen > 0 {
 		start := (h.eventsHead - h.eventsLen + len(h.events)) % len(h.events)
-	replay:
 		for i := 0; i < h.eventsLen; i++ {
 			ev := h.events[(start+i)%len(h.events)]
 			if ev.Seq <= since {
@@ -681,12 +680,14 @@ func (h *sseHub) subscribeEvents(channels map[string]bool, since uint64) (<-chan
 			if time.Since(ev.TS) > eventTTL {
 				continue
 			}
-			select {
-			case sub.ch <- ev:
-			default:
-				break replay // buffer full; remainder recoverable via ?since=
-			}
+			replay = append(replay, ev)
 		}
+	}
+	// Room for the whole replay. An event left out of it would never be asked
+	// for, since the next live one moves the client's cursor past it.
+	sub := &eventSub{ch: make(chan chatEvent, eventSubBufSize+len(replay)), channels: channels}
+	for _, ev := range replay {
+		sub.ch <- ev
 	}
 	h.eventSubs[sub] = struct{}{}
 	h.mu.Unlock()

@@ -5,7 +5,9 @@ package dm
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"net"
 	"sync"
 	"testing"
@@ -543,5 +545,19 @@ func TestController_OutEventNamesTheConnsNetwork(t *testing.T) {
 	out := waitFor(t, recB, func(e Event) bool { return e.Dir == "out" && e.Text == "reply" })
 	if out.Network != string(appnet.TypeTCPDirect) {
 		t.Errorf("outbound event network = %q, want %q", out.Network, appnet.TypeTCPDirect)
+	}
+}
+
+// evict closes the conn, so its read loop ends and no later frame follows a
+// half written one.
+func TestController_EvictCloses(t *testing.T) {
+	a, b := net.Pipe()
+	defer func() { _ = b.Close() }() //nolint:errcheck
+	c, pk := New(Config{}), mustPK(t)
+	conn := message.NewConn(a)
+	c.conns[pk] = conn
+	c.evict(pk, conn)
+	if _, err := conn.ReadFrame(); !errors.Is(err, io.ErrClosedPipe) || c.Conns() != 0 {
+		t.Errorf("read after evict = %v with %d conns, want a closed one and 0", err, c.Conns())
 	}
 }

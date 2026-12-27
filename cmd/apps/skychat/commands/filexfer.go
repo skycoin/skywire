@@ -1112,15 +1112,34 @@ func makeThumbnail(srcPath string, maxDim int) (image.Image, error) { //nolint:u
 	// the UI already knows how to fall back from.
 	if rs, err := openAttachment(srcPath); err == nil {
 		defer func() { _ = rs.Close() }() //nolint:errcheck
-		img, dErr := imaging.Decode(rs, imaging.AutoOrientation(true))
-		if dErr != nil {
-			return nil, dErr
-		}
-		return imaging.Fit(img, maxDim, maxDim, imaging.Lanczos), nil
+		return thumbnailDecode(rs, maxDim, true)
 	} else if !errors.Is(err, errNotSealed) {
 		return nil, err
 	}
-	img, err := imaging.Open(srcPath)
+	f, err := os.Open(srcPath) //nolint:gosec // rooted in the downloads dir by the handler
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }() //nolint:errcheck
+	return thumbnailDecode(f, maxDim, false)
+}
+
+// thumbnailMaxPixels bounds a decode. A small file can claim any dimensions,
+// and four bytes a pixel would take the visor's memory.
+const thumbnailMaxPixels = 100_000_000
+
+func thumbnailDecode(rs io.ReadSeeker, maxDim int, orient bool) (image.Image, error) {
+	cfg, _, err := image.DecodeConfig(rs)
+	if err != nil {
+		return nil, err
+	}
+	if int64(cfg.Width)*int64(cfg.Height) > thumbnailMaxPixels {
+		return nil, fmt.Errorf("image of %dx%d pixels is too large", cfg.Width, cfg.Height)
+	}
+	if _, err := rs.Seek(0, io.SeekStart); err != nil {
+		return nil, err
+	}
+	img, err := imaging.Decode(rs, imaging.AutoOrientation(orient))
 	if err != nil {
 		return nil, err
 	}
