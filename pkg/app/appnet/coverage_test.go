@@ -244,8 +244,8 @@ func TestRawTCPForwarding(t *testing.T) {
 }
 
 func TestNewRawTCPForwardConnListenError(t *testing.T) {
-	// Occupy a port, then ask the forwarder to bind the same one → the
-	// net.Listen failure is surfaced as an error.
+	// Occupy a port on every interface and ask for the same. macOS and Windows allow a
+	// listener on 127.0.0.1 next to it, so the forward is a shared one.
 	busy, err := net.Listen("tcp", ":0") //nolint
 	require.NoError(t, err)
 	defer busy.Close() //nolint:errcheck
@@ -256,7 +256,7 @@ func TestNewRawTCPForwardConnListenError(t *testing.T) {
 
 	_, remoteB := net.Pipe()
 	defer remoteB.Close() //nolint:errcheck
-	_, err = NewRawTCPForwardConn(logging.MustGetLogger("fwd-err"), "skynet", remoteB, nil, 1, port, false)
+	_, err = NewRawTCPForwardConn(logging.MustGetLogger("fwd-err"), "skynet", remoteB, nil, 1, port, true)
 	require.Error(t, err)
 }
 
