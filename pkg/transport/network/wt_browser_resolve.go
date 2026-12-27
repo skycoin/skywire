@@ -1,9 +1,8 @@
-//go:build js && wasm && !tinygo
+//go:build js && wasm
 
 // Package network pkg/transport/network/wt_browser_resolve.go c2-net-transport
 //
-// AR-resolved WT dial for the std-Go browser build, so a tab needs no table entry, which
-// still wins. TinyGo stays table only.
+// AR-resolved WT dial for a browser tab, so it needs no table entry, which still wins.
 package network
 
 import (

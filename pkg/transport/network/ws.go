@@ -27,8 +27,8 @@ type wsClient struct {
 	// sharedListener, if set, is the unified port's HTTP virtual listener for the WS server,
 	// untagged as net.Listener.
 	sharedListener net.Listener
-	// ar is the addrresolver.APIClient, `any` for TinyGo. Native uses it to dial peers not in the
-	// table via their stcpr address. Nil in browsers.
+	// ar is the addrresolver.APIClient. It finds peers that are not in the table by their stcpr
+	// address. It may be nil.
 	ar any
 	// wsLis is the running *wsListener (native only), so ServeHTTP can pass it handshakes from a
 	// foreign HTTP server.

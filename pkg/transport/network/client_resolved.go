@@ -1,7 +1,6 @@
 // Package network pkg/transport/network/client_resolved.go c2-net-transport
 //
-// Address resolver carriers (stcpr, sudph, quic), !tinygo only. TinyGo gets a
-// makeResolvedClient stub in client_tinygo.go.
+// Carriers that need the address resolver: stcpr, sudph and quic.
 package network
 
 import (
