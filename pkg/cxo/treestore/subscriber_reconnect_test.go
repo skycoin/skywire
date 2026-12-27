@@ -82,6 +82,22 @@ func TestReconnectWatchdog_SkipsWhenNoActivityEver(t *testing.T) {
 	}
 }
 
+// A kicked re-Connect that failed used to wait for the quiet threshold. The
+// new conn can be closed under it, right after the old one was dropped.
+func TestReconnectWatchdog_RetriesAfterFailedKick(t *testing.T) {
+	s := newReconnectTestSubscriber(t) // every Connect fails
+	s.reconnectKick = make(chan struct{}, 1)
+	go s.runReconnectWatchdogWith(time.Hour, time.Hour)
+	defer close(s.reconnectStop)
+
+	kickWatchdog(s)
+	waitFor(t, 10*time.Second, "a retry after the failed kick", func() bool { return s.reconnectAttempts.Load() >= 3 })
+	time.Sleep(5 * time.Second)
+	if got := s.reconnectAttempts.Load(); got != 1+reconnectKickRetries {
+		t.Fatalf("attempts = %d, want the kick and %d retries", got, reconnectKickRetries)
+	}
+}
+
 func TestReconnectWatchdog_SkipsWhenRecent(t *testing.T) {
 	// lastUpdateNs recent (within threshold) — feed is healthy, no
 	// reconnect needed.
