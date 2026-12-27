@@ -903,6 +903,7 @@ func RunSkychat(ctx context.Context, args []string) error {
 	groupDelivered = groupDeliveryLogOpen(groupDeliveryLogPath())
 	openPinStore(pinStorePath())
 	openDeleteOutbox(deleteOutboxPath())
+	pendingInvitesOpen(identityStatePath(stateDir(), identityScope(), "skychat-pair-invites.json"))
 
 	if persistEnabled {
 		if err := openHistoryStore(); err != nil {

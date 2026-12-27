@@ -562,18 +562,13 @@ type Session struct {
 	// counter is per-Session because it's per-publisher-feed; cross-
 	// visor convergence happens in the reconciler via ParentSeq.
 	//
-	// Not persisted: on restart the counter resets to zero, which
-	// is fine — the publisher rehydrates its tree (#2651) and the
-	// next mutation lands at roster/00001 (or wherever the highest
-	// existing seq + 1 is, once the rehydrate path observes it).
-	// Subscribers dedup via the canonical-bytes signature, so a
-	// post-restart seq collision is at worst a no-op replay.
-	rosterSeq atomic.Uint64
-	adminSeq  atomic.Uint64
+	// They continue from the stored feed after a restart, see gossipSeq.
+	rosterSeq gossipSeq
+	adminSeq  gossipSeq
 	// modSeq is the same counter for ModerationPathPrefix/<seq>.
-	modSeq atomic.Uint64
+	modSeq gossipSeq
 	// keySeq is the same counter for KeyPathPrefix/<seq>.
-	keySeq atomic.Uint64
+	keySeq gossipSeq
 
 	// msgsSealed counts messages this session has published under the
 	// CURRENT group key — the volume half of the key-rotation policy in
@@ -846,6 +841,7 @@ func openOwner(cfg Config, log *logging.Logger) (*Session, error) {
 		peerUpdateCount:   make(map[cipher.PubKey]*atomic.Uint64),
 		dedup:             newRecentSet(inboxDedupCap),
 	}
+	s.gossipSeqResume()
 	pub.OnRecovered(s.onRecovered)
 
 	// Per-member subscribers: each non-owner-self member publishes
@@ -1035,6 +1031,7 @@ func openMember(cfg Config, log *logging.Logger) (*Session, error) {
 		peerUpdateCount:   make(map[cipher.PubKey]*atomic.Uint64),
 		dedup:             newRecentSet(inboxDedupCap),
 	}
+	s.gossipSeqResume()
 	pub.OnRecovered(s.onRecovered)
 
 	// Admin-aggregator topology (post-#2685 signed leaves):
@@ -2106,17 +2103,16 @@ func (s *Session) SetAdminRoster(admins []cipher.PubKey) ([]cipher.PubKey, error
 // (s.pub != nil) — sessions opened in a degenerate state (no DMSG)
 // have nil publishers and return an error here.
 func (s *Session) PublishRosterMutation(op RosterOp, peerPK cipher.PubKey, parentSeq uint64) (uint64, error) {
-	return s.publishRosterMutationAt(op, peerPK, parentSeq, time.Now().UTC())
+	return s.publishRosterMutationAt(op, peerPK, parentSeq, time.Now().UTC(), false)
 }
 
 // publishRosterMutationAt is PublishRosterMutation with an explicit
 // issue time. The re-assertion path (BroadcastRoster) uses it to date
 // echoes of old decisions correctly — see assertionTimeLocked.
-func (s *Session) publishRosterMutationAt(op RosterOp, peerPK cipher.PubKey, parentSeq uint64, at time.Time) (uint64, error) {
+func (s *Session) publishRosterMutationAt(op RosterOp, peerPK cipher.PubKey, parentSeq uint64, at time.Time, repeat bool) (uint64, error) {
 	if s == nil || s.pub == nil {
 		return 0, errors.New("group: PublishRosterMutation: no live publisher")
 	}
-	seq := s.rosterSeq.Add(1)
 	m := RosterMutation{
 		GroupID:   uuid.MustParse(s.cfg.Record.ID),
 		Op:        op,
@@ -2137,7 +2133,7 @@ func (s *Session) publishRosterMutationAt(op RosterOp, peerPK cipher.PubKey, par
 	if body, err = s.sealGossipBody(body); err != nil {
 		return 0, fmt.Errorf("group: PublishRosterMutation: seal: %w", err)
 	}
-	path := fmt.Sprintf("%s/%05d", RosterPathPrefix, seq)
+	path, seq := s.rosterSeq.next(RosterPathPrefix, repeat)
 	if err := s.pub.Put(path, body); err != nil {
 		return 0, fmt.Errorf("group: PublishRosterMutation: Put %s: %w", path, err)
 	}
@@ -2150,16 +2146,15 @@ func (s *Session) publishRosterMutationAt(op RosterOp, peerPK cipher.PubKey, par
 // and semantics as PublishRosterMutation, scoped to the admin-feed
 // path (AdminPathPrefix/<seq>) and using s.adminSeq.
 func (s *Session) PublishAdminMutation(op AdminOp, peerPK cipher.PubKey, parentSeq uint64) (uint64, error) {
-	return s.publishAdminMutationAt(op, peerPK, parentSeq, time.Now().UTC())
+	return s.publishAdminMutationAt(op, peerPK, parentSeq, time.Now().UTC(), false)
 }
 
 // publishAdminMutationAt is PublishAdminMutation with an explicit issue
 // time, for the re-assertion path.
-func (s *Session) publishAdminMutationAt(op AdminOp, peerPK cipher.PubKey, parentSeq uint64, at time.Time) (uint64, error) {
+func (s *Session) publishAdminMutationAt(op AdminOp, peerPK cipher.PubKey, parentSeq uint64, at time.Time, repeat bool) (uint64, error) {
 	if s == nil || s.pub == nil {
 		return 0, errors.New("group: PublishAdminMutation: no live publisher")
 	}
-	seq := s.adminSeq.Add(1)
 	m := AdminMutation{
 		GroupID:   uuid.MustParse(s.cfg.Record.ID),
 		Op:        op,
@@ -2177,7 +2172,7 @@ func (s *Session) publishAdminMutationAt(op AdminOp, peerPK cipher.PubKey, paren
 	if body, err = s.sealGossipBody(body); err != nil {
 		return 0, fmt.Errorf("group: PublishAdminMutation: seal: %w", err)
 	}
-	path := fmt.Sprintf("%s/%05d", AdminPathPrefix, seq)
+	path, seq := s.adminSeq.next(AdminPathPrefix, repeat)
 	if err := s.pub.Put(path, body); err != nil {
 		return 0, fmt.Errorf("group: PublishAdminMutation: Put %s: %w", path, err)
 	}

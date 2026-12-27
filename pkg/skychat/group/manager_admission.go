@@ -520,12 +520,14 @@ func (m *Manager) RemoveMember(id string, pk cipher.PubKey) (Record, error) {
 	if !containsPK(r.Members, pk) {
 		return r, nil // already gone — idempotent
 	}
-	r.Members = removePK(r.Members, pk)
-	// A removed peer keeping admin authority could re-add itself on the
-	// next gossip round, so the eviction has to take the authority too.
-	r.Admins = removePK(r.Admins, pk)
-	r.EnsureFounderInAdmins()
-	if err := m.store.Put(r); err != nil {
+	r, err = m.store.change(id, func(r *Record) {
+		r.Members = removePK(r.Members, pk)
+		// A removed peer keeping admin authority could re-add itself on the
+		// next gossip round, so the eviction has to take the authority too.
+		r.Admins = removePK(r.Admins, pk)
+		r.EnsureFounderInAdmins()
+	})
+	if err != nil {
 		return Record{}, fmt.Errorf("group: RemoveMember: store: %w", err)
 	}
 	m.applyRosterToSession(id, r, pk)
@@ -673,9 +675,11 @@ func (m *Manager) SetJoinPoW(id string, bits uint8) (Record, error) {
 	if bits > MaxJoinPoWBits {
 		return Record{}, fmt.Errorf("group: SetJoinPoW: %d bits exceeds the %d-bit cap; a higher price would burn a joiner's CPU for minutes", bits, MaxJoinPoWBits)
 	}
-	r.JoinPoWBits = bits
-	r.JoinPoWConfigured = true
-	if err := m.store.Put(r); err != nil {
+	r, err = m.store.change(id, func(r *Record) {
+		r.JoinPoWBits = bits
+		r.JoinPoWConfigured = true
+	})
+	if err != nil {
 		return Record{}, fmt.Errorf("group: SetJoinPoW: store: %w", err)
 	}
 	m.log.WithField("id", id).WithField("bits", bits).Info("group: join proof-of-work difficulty set")
@@ -764,11 +768,13 @@ func (m *Manager) moderate(id string, pk cipher.PubKey, op ModOp, what string, m
 	if !op.isGroupScoped() && pk == (cipher.PubKey{}) {
 		return Record{}, fmt.Errorf("group: %s: peer pk required", what)
 	}
-	if !mutate(&r) {
-		return r, nil // idempotent no-op
-	}
-	if err := m.store.Put(r); err != nil {
+	var changed bool
+	r, err = m.store.change(id, func(r *Record) { changed = mutate(r) })
+	if err != nil {
 		return Record{}, fmt.Errorf("group: %s: store: %w", what, err)
+	}
+	if !changed {
+		return r, nil // idempotent no-op
 	}
 
 	m.mu.RLock()
@@ -832,6 +838,7 @@ func (m *Manager) requestJoin(inv Invite, note string, askAgain bool) (Record, e
 		return Record{}, errors.New("group: RequestJoin: refusing to join own group")
 	}
 	m.stopLeaving(inv.ID)
+	var held *Record
 	if existing, ok, err := m.store.Get(inv.ID); err == nil && ok && existing.Status == StatusActive {
 		return existing, nil // already in — idempotent
 	} else if err == nil && ok && existing.Status == StatusRevoked {
@@ -839,6 +846,8 @@ func (m *Manager) requestJoin(inv Invite, note string, askAgain bool) (Record, e
 		if err := m.store.Delete(inv.ID); err != nil {
 			return Record{}, fmt.Errorf("group: RequestJoin: clear revoked record: %w", err)
 		}
+	} else if err == nil && ok && !existing.Status.Terminal() {
+		held = &existing
 	}
 	targets := inv.AdmissionTargets(m.myPK)
 	if len(targets) == 0 {
@@ -852,7 +861,7 @@ func (m *Manager) requestJoin(inv Invite, note string, askAgain bool) (Record, e
 		if errors.Is(err, ErrJoinNoResponse) {
 			m.log.WithField("id", inv.ID).
 				Info("group: join: no admission response; falling back to legacy direct-subscribe join")
-			return m.legacyJoin(inv)
+			return m.legacyJoin(inv, held)
 		}
 		if !joinUnreachable(err) {
 			return Record{}, err
@@ -865,6 +874,7 @@ func (m *Manager) requestJoin(inv Invite, note string, askAgain bool) (Record, e
 			return Record{}, err
 		}
 		r := m.recordFromInvite(inv, JoinResponseMsg{})
+		r.keysKeep(held)
 		r.Status = StatusAwaitingApproval
 		if err := m.store.Put(r); err != nil {
 			return Record{}, fmt.Errorf("group: RequestJoin: store: %w", err)
@@ -886,6 +896,7 @@ func (m *Manager) requestJoin(inv Invite, note string, askAgain bool) (Record, e
 
 	case JoinStatusPending:
 		r := m.recordFromInvite(inv, resp)
+		r.keysKeep(held)
 		r.Status = StatusAwaitingApproval
 		if err := m.store.Put(r); err != nil {
 			return Record{}, fmt.Errorf("group: RequestJoin: store: %w", err)
@@ -894,6 +905,7 @@ func (m *Manager) requestJoin(inv Invite, note string, askAgain bool) (Record, e
 
 	case JoinStatusAdmitted:
 		r := m.recordFromInvite(inv, resp)
+		r.keysKeep(held)
 		r.Status = StatusPending
 		if r.Encrypted() && len(r.AESKey) != 32 {
 			return Record{}, fmt.Errorf("group: RequestJoin: admitted to an encrypted group without a key")
@@ -901,7 +913,7 @@ func (m *Manager) requestJoin(inv Invite, note string, askAgain bool) (Record, e
 		if err := m.store.Put(r); err != nil {
 			return Record{}, fmt.Errorf("group: RequestJoin: store: %w", err)
 		}
-		return m.openAdmitted(r)
+		return m.openAdmitted(r, held != nil)
 	}
 	return Record{}, fmt.Errorf("group: RequestJoin: unexpected status %q", resp.Status)
 }
@@ -973,15 +985,14 @@ func joinedKind(inv Invite, resp JoinResponseMsg) Kind {
 	return kindForMode(inv.Mode)
 }
 
-// openAdmitted brings up the session for a freshly-admitted member and
-// flips the record active. Mirrors the tail of the legacy Join: a
-// connect that doesn't complete in the join budget is NOT fatal, because
-// the reconnect watchdog attaches the feed in the background and the
-// room should appear immediately.
-func (m *Manager) openAdmitted(r Record) (Record, error) {
+// openAdmitted opens the session of an admitted member. A slow connect is not
+// fatal, and held keeps the record of a group known before when the open fails.
+func (m *Manager) openAdmitted(r Record, held bool) (Record, error) {
 	sess, err := m.openLocked(r)
 	if err != nil {
-		_ = m.store.Delete(r.ID) //nolint:errcheck
+		if !held {
+			_ = m.store.Delete(r.ID) //nolint:errcheck
+		}
 		return Record{}, err
 	}
 	joinCtx, cancel := context.WithTimeout(context.Background(), reconnectAttemptTimeout)
@@ -1009,7 +1020,7 @@ func (m *Manager) openAdmitted(r Record) (Record, error) {
 // try to subscribe directly. Works only when an admin already ran
 // AddMember for this PK out of band, which was the sole way to join
 // before this feature existed.
-func (m *Manager) legacyJoin(inv Invite) (Record, error) {
+func (m *Manager) legacyJoin(inv Invite, held *Record) (Record, error) {
 	if inv.Mode == ModePrivate && len(inv.AESKey) != 32 {
 		return Record{}, errors.New("group: join: private group invite carries no key and the group did not answer the join request")
 	}
@@ -1027,12 +1038,15 @@ func (m *Manager) legacyJoin(inv Invite) (Record, error) {
 		CreatedAt: time.Now().UTC(),
 		JoinedAt:  time.Now().UTC(),
 	}
+	r.keysKeep(held)
 	if err := m.store.Put(r); err != nil {
 		return Record{}, fmt.Errorf("group: Join: store: %w", err)
 	}
 	sess, err := m.openLocked(r)
 	if err != nil {
-		_ = m.store.Delete(r.ID) //nolint:errcheck
+		if held == nil {
+			_ = m.store.Delete(r.ID) //nolint:errcheck
+		}
 		return Record{}, err
 	}
 	joinCtx, cancel := context.WithTimeout(context.Background(), reconnectAttemptTimeout)
@@ -1136,7 +1150,7 @@ func (m *Manager) applyJoinResponse(r Record, resp JoinResponseMsg) {
 		if err := m.store.Put(admitted); err != nil {
 			return
 		}
-		if _, err := m.openAdmitted(admitted); err != nil {
+		if _, err := m.openAdmitted(admitted, true); err != nil {
 			m.log.WithError(err).WithField("id", r.ID).
 				Warn("group: join: approved but session open failed")
 		} else {

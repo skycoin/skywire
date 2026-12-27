@@ -270,7 +270,7 @@ func TestMakeThumbnailRefusesHugeDimensions(t *testing.T) {
 	binary.BigEndian.PutUint32(b[16:], 30000)
 	binary.BigEndian.PutUint32(b[20:], 30000)
 	binary.BigEndian.PutUint32(b[29:], crc32.ChecksumIEEE(b[12:29]))
-	if err := os.WriteFile(path, b, 0o600); err != nil {
+	if err := os.WriteFile(path, b, 0o600); err != nil { //nolint:gosec // a test file
 		t.Fatal(err)
 	}
 	if _, err := makeThumbnail(path, 640); err == nil || !strings.Contains(err.Error(), "too large") {

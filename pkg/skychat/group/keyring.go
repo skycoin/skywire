@@ -102,6 +102,19 @@ func (k KeyState) applyTo(r *Record) {
 	r.KeyRing = copyKeyRing(k.KeyRing)
 }
 
+// keysKeep takes over the keys of the record held before a rejoin, so
+// messages from before it stay readable.
+func (r *Record) keysKeep(held *Record) {
+	if held == nil || len(held.AESKey) != 32 {
+		return
+	}
+	epoch, key := r.KeyEpoch, r.AESKey
+	r.AESKey, r.KeyEpoch, r.KeyIssuedAt = held.AESKey, held.KeyEpoch, held.KeyIssuedAt
+	r.KeyRing = copyKeyRing(held.KeyRing)
+	now := time.Now()
+	r.installKey(epoch, key, now, now)
+}
+
 func copyKeyRing(in []GroupKey) []GroupKey {
 	if len(in) == 0 {
 		return nil

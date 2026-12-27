@@ -277,12 +277,12 @@ func (s *Session) CanPostLocally() (bool, string) {
 //
 // Same shape as PublishRosterMutation / PublishAdminMutation.
 func (s *Session) PublishModMutation(op ModOp, peerPK cipher.PubKey, parentSeq uint64) (uint64, error) {
-	return s.publishModMutationAt(op, peerPK, parentSeq, time.Now().UTC())
+	return s.publishModMutationAt(op, peerPK, parentSeq, time.Now().UTC(), false)
 }
 
 // publishModMutationAt is PublishModMutation with an explicit issue
 // time, for the re-assertion path (BroadcastModeration).
-func (s *Session) publishModMutationAt(op ModOp, peerPK cipher.PubKey, parentSeq uint64, at time.Time) (uint64, error) {
+func (s *Session) publishModMutationAt(op ModOp, peerPK cipher.PubKey, parentSeq uint64, at time.Time, repeat bool) (uint64, error) {
 	if s == nil || s.pub == nil {
 		return 0, errors.New("group: PublishModMutation: no live publisher")
 	}
@@ -290,7 +290,6 @@ func (s *Session) publishModMutationAt(op ModOp, peerPK cipher.PubKey, parentSeq
 	if err != nil {
 		return 0, fmt.Errorf("group: PublishModMutation: group id %q: %w", s.cfg.Record.ID, err)
 	}
-	seq := s.modSeq.Add(1)
 	m := ModerationMutation{
 		GroupID:   gid,
 		Op:        op,
@@ -311,7 +310,7 @@ func (s *Session) publishModMutationAt(op ModOp, peerPK cipher.PubKey, parentSeq
 	if body, err = s.sealGossipBody(body); err != nil {
 		return 0, fmt.Errorf("group: PublishModMutation: seal: %w", err)
 	}
-	path := fmt.Sprintf("%s/%05d", ModerationPathPrefix, seq)
+	path, seq := s.modSeq.next(ModerationPathPrefix, repeat)
 	if err := s.pub.Put(path, body); err != nil {
 		return 0, fmt.Errorf("group: PublishModMutation: Put %s: %w", path, err)
 	}
@@ -592,13 +591,13 @@ func (s *Session) BroadcastModeration() {
 	s.membersMu.RUnlock()
 
 	for _, pk := range st.Banned {
-		if _, err := s.publishModMutationAt(ModOpBan, pk, 0, modAt[pk]); err != nil {
+		if _, err := s.publishModMutationAt(ModOpBan, pk, 0, modAt[pk], true); err != nil {
 			s.log.WithError(err).WithField("peer", pk.String()).
 				Debug("group: BroadcastModeration: ban publish failed")
 		}
 	}
 	for _, pk := range st.Muted {
-		if _, err := s.publishModMutationAt(ModOpMute, pk, 0, modAt[pk]); err != nil {
+		if _, err := s.publishModMutationAt(ModOpMute, pk, 0, modAt[pk], true); err != nil {
 			s.log.WithError(err).WithField("peer", pk.String()).
 				Debug("group: BroadcastModeration: mute publish failed")
 		}
@@ -608,7 +607,7 @@ func (s *Session) BroadcastModeration() {
 	// joiners but would race a concurrent admin's ModOpReadOnly on
 	// resume, flipping a deliberately quieted room back open.
 	if st.ReadOnly {
-		if _, err := s.publishModMutationAt(ModOpReadOnly, cipher.PubKey{}, 0, groupAt); err != nil {
+		if _, err := s.publishModMutationAt(ModOpReadOnly, cipher.PubKey{}, 0, groupAt, true); err != nil {
 			s.log.WithError(err).Debug("group: BroadcastModeration: read-only publish failed")
 		}
 	}
@@ -617,7 +616,7 @@ func (s *Session) BroadcastModeration() {
 	// broadcasting the "on" op would be a no-op for fresh joiners while
 	// racing another admin's genuine "off" on resume.
 	if st.PeerBackfillDisabled {
-		if _, err := s.publishModMutationAt(ModOpPeerBackfillOff, cipher.PubKey{}, 0, groupAt); err != nil {
+		if _, err := s.publishModMutationAt(ModOpPeerBackfillOff, cipher.PubKey{}, 0, groupAt, true); err != nil {
 			s.log.WithError(err).Debug("group: BroadcastModeration: peer-backfill publish failed")
 		}
 	}

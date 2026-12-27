@@ -37,7 +37,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -111,8 +113,7 @@ const (
 )
 
 // pendingInvite is one inbound pair-invite that the user hasn't yet
-// acted on. Stored in skychat memory only; lost on restart (a peer
-// can re-invite if the connection is re-established).
+// acted on, kept in a file because the peer was already told it arrived.
 type pendingInvite struct {
 	PeerPK     cipher.PubKey `json:"peer_pk"`
 	ReceivedAt time.Time     `json:"received_at"`
@@ -121,7 +122,45 @@ type pendingInvite struct {
 var (
 	pendingInvitesMu sync.Mutex
 	pendingInvites   = map[cipher.PubKey]pendingInvite{}
+	// pendingInvitesPath is empty until pendingInvitesOpen, which saves nothing.
+	pendingInvitesPath string
 )
+
+// pendingInvitesOpen reads the invites kept at path and saves changes there.
+func pendingInvitesOpen(path string) {
+	pendingInvitesMu.Lock()
+	defer pendingInvitesMu.Unlock()
+	pendingInvitesPath = path
+	blob, err := os.ReadFile(path) //nolint:gosec // path is our own state file
+	if err != nil {
+		return
+	}
+	var kept []pendingInvite
+	if err := json.Unmarshal(blob, &kept); err != nil {
+		appLog("Pairing: %s unreadable, starting without pending invites: %v", path, err)
+		return
+	}
+	for _, inv := range kept {
+		pendingInvites[inv.PeerPK] = inv
+	}
+}
+
+func pendingInvitesSaveLocked() {
+	if pendingInvitesPath == "" {
+		return
+	}
+	blob, err := json.Marshal(slices.Collect(maps.Values(pendingInvites)))
+	tmp := pendingInvitesPath + ".tmp"
+	if err == nil {
+		err = os.WriteFile(tmp, blob, 0o600)
+	}
+	if err == nil {
+		err = os.Rename(tmp, pendingInvitesPath)
+	}
+	if err != nil {
+		appLog("Pairing: save pending invites: %v", err)
+	}
+}
 
 // pendingPut records a fresh invite. Idempotent — re-invites from the
 // same peer just bump the timestamp. Reports whether this was the first
@@ -133,6 +172,7 @@ func pendingPut(peerPK cipher.PubKey) bool {
 	defer pendingInvitesMu.Unlock()
 	_, existed := pendingInvites[peerPK]
 	pendingInvites[peerPK] = pendingInvite{PeerPK: peerPK, ReceivedAt: time.Now().UTC()}
+	pendingInvitesSaveLocked()
 	return !existed
 }
 
@@ -140,6 +180,7 @@ func pendingPut(peerPK cipher.PubKey) bool {
 func pendingDelete(peerPK cipher.PubKey) {
 	pendingInvitesMu.Lock()
 	delete(pendingInvites, peerPK)
+	pendingInvitesSaveLocked()
 	pendingInvitesMu.Unlock()
 }
 

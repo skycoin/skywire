@@ -127,7 +127,13 @@ func TestPairSendDeleteRoundTrip(t *testing.T) {
 	require.Equal(t, id, received.MsgID(),
 		"the id A minted and the id B derives must match")
 
+	path, ok := messageLeafPath(id)
+	require.True(t, ok)
+	_, held := rig.pairA.pub.Get(path)
+	require.True(t, held)
 	require.NoError(t, rig.pairA.SendDelete(id))
+	_, held = rig.pairA.pub.Get(path)
+	require.False(t, held, "the deleted message is still on the feed")
 
 	require.True(t, recB.waitFor(30*time.Second, func(msgs []Message) bool {
 		for _, m := range msgs {
