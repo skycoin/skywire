@@ -76,10 +76,18 @@ Settings that the visor copies to `skywire.conf` include:
 - the hypervisor switches and its addresses
 - the resolving proxies: enabled, bind address and upstream
 - autostart of the built-in apps, such as skychat, skysocks and vpn-server
+- app settings that have a variable: the whitelists of vpn-server and skysocks,
+  `--secure` and `--netifc` of vpn-server, the server key of vpn-client and
+  skysocks-client, the VPN killswitch, and the settings of skychat,
+  skycoin-web, skycoin-daemon and vpn-router
+
+The WiFi passphrase of vpn-router is not copied, because every user of the
+machine can usually read `skywire.conf`. If `VPNROUTERPASSPHRASE` is set
+there, change it there.
 
 `config gen -r`, which autoconfig runs, also carries state over from the old
 JSON when no SKYENV variable sets it. That covers the secret key, the launcher
-apps (`auto_start`, `args`, `env`, `launcher_mode`, `restart_policy` and the
+apps (`auto_start`, `args`, `env`, `launcher_mode`, `restart_policy`, `routing_policy` and the
 apps you added), `routing.router_settings`, `launcher.app_settings`,
 `dmsg.protocol`, `dmsg.carriers`, `persistent_transports`, `pty_fs_mounts` and
 `embedded_services`.

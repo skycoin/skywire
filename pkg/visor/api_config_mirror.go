@@ -245,7 +245,7 @@ func (v *Visor) mirrorToSkyenv(flags [][2]string) {
 	for _, f := range flags {
 		e, err := autoconfigcmd.EditFor(f[0], f[1])
 		if err != nil {
-			v.log.WithError(err).Warn("no skywire.conf variable for a config field")
+			v.log.WithError(err).Warn("could not save a live change to skywire.conf; the next autoconfig run may undo it")
 			continue
 		}
 		edits = append(edits, e)
@@ -296,6 +296,9 @@ func (v *Visor) markSkyenvSaved(changes []visorapi.ConfigFieldChange) {
 	}
 	values := v.mirroredValues()
 	for i, c := range changes {
+		if markAppArgsSaved(&changes[i]) {
+			continue
+		}
 		fv, ok := values[c.Path]
 		if !ok {
 			if at := strings.LastIndexAny(c.Path, ".["); at > 0 {
@@ -344,6 +347,7 @@ func (v *Visor) mirroredValues() map[string][2]string {
 			out["launcher.apps["+name+"].user"] = [2]string{flag, app.User}
 		}
 	}
+	appArgsMirrored(v.conf, out)
 	return out
 }
 

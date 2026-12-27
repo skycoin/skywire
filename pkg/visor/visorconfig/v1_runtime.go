@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/skycoin/skywire/pkg/app/appserver"
@@ -427,18 +428,47 @@ func appArgFlagName(arg string) (name string, inline, flag bool) {
 // AppArgValue returns the value of the string flag name in an app's args, in
 // any form. A repeated flag gives its last value, as the app's flag parser does.
 func AppArgValue(args []string, name string) string {
+	values := AppArgValues(args, name)
+	if len(values) == 0 {
+		return ""
+	}
+	return values[len(values)-1]
+}
+
+// AppArgValues returns every value given to the flag name, in order.
+func AppArgValues(args []string, name string) []string {
 	name = strings.TrimLeft(name, "-")
-	value := ""
+	var values []string
 	for i := 0; i < len(args); i++ {
 		n, inline, flag := appArgFlagName(args[i])
 		if !flag || n != name {
 			continue
 		}
 		if inline {
-			_, value, _ = strings.Cut(args[i], "=")
+			_, value, _ := strings.Cut(args[i], "=")
+			values = append(values, value)
 		} else if i+1 < len(args) {
-			value = args[i+1]
 			i++
+			values = append(values, args[i])
+		}
+	}
+	return values
+}
+
+// AppArgBool returns the value of the boolean flag name in an app's args, or its default when
+// it is absent. The last one wins, as in the app's flag parser.
+func AppArgBool(args []string, name string) bool {
+	name = strings.TrimLeft(name, "-")
+	value := appArgDefaultTrue[name]
+	for _, arg := range args {
+		n, inline, flag := appArgFlagName(arg)
+		if !flag || n != name {
+			continue
+		}
+		value = true
+		if inline {
+			_, text, _ := strings.Cut(arg, "=")
+			value, _ = strconv.ParseBool(text) //nolint:errcheck // the app refuses it too
 		}
 	}
 	return value

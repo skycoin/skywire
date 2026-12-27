@@ -38,3 +38,22 @@ func TestAppArgValue(t *testing.T) {
 	require.Equal(t, "", AppArgValue([]string{"--killswitch", "--srv"}, "srv"))
 	require.Equal(t, "", AppArgValue([]string{"srv", "a"}, "srv"))
 }
+
+func TestAppArgBool(t *testing.T) {
+	for _, c := range []struct {
+		args []string
+		name string
+		want bool
+	}{
+		{nil, "--killswitch", false},
+		{nil, "--secure", true},
+		{[]string{"--killswitch"}, "--killswitch", true},
+		{[]string{"--killswitch", "--killswitch=false"}, "--killswitch", false},
+		{[]string{"--secure=false"}, "secure", false},
+		{[]string{"-secure"}, "--secure", true},
+	} {
+		if got := AppArgBool(c.args, c.name); got != c.want {
+			t.Errorf("AppArgBool(%v, %s) = %v", c.args, c.name, got)
+		}
+	}
+}
