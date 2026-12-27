@@ -3,7 +3,6 @@ package store
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"math/bits"
 	"strconv"
@@ -128,35 +127,26 @@ func (s *redisStore) versionLatest(ctx context.Context, pkHex string, now time.T
 	return ""
 }
 
-// getDailyUptime computes the last 7 days of uptime percentages for a visor.
+// getDailyUptime returns the share of the 5-minute slots of each of the last 7 days
+// in which the visor reported.
 func (s *redisStore) getDailyUptime(ctx context.Context, pkHex string, now time.Time) (map[string]string, error) {
 	daily := make(map[string]string)
-	cmds := make([]*redis.StringCmd, uptimeHistoryDays)
+	cmds := make([]*redis.IntCmd, uptimeHistoryDays)
 	pipe := s.client.Pipeline()
 	for i := range cmds {
-		cmds[i] = pipe.HGet(ctx, uptimeKey(pkHex, now.AddDate(0, 0, -i).Format("2006-01-02")), "count")
+		cmds[i] = pipe.BitCount(ctx, uptimeTimelineKey(pkHex, now.AddDate(0, 0, -i).Format("2006-01-02")), nil)
 	}
 	_, _ = pipe.Exec(ctx) //nolint:errcheck // per-command results below
 
 	for i, cmd := range cmds {
 		date := now.AddDate(0, 0, -i).Format("2006-01-02")
-		countStr, err := cmd.Result()
-		if errors.Is(err, redis.Nil) {
-			continue
-		}
+		slots, err := cmd.Result()
 		if err != nil {
 			return nil, err
 		}
-		count, err := strconv.ParseFloat(countStr, 64)
-		if err != nil {
-			continue
+		if slots > 0 {
+			daily[date] = fmt.Sprintf("%.2f", float64(slots)/timelineSlots*100)
 		}
-
-		pct := (count / expectedVisorHeartbeatsPerDay) * 100
-		if pct > 100 {
-			pct = 100
-		}
-		daily[date] = fmt.Sprintf("%.2f", pct)
 	}
 
 	return daily, nil

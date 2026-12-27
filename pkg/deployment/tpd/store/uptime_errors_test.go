@@ -26,9 +26,9 @@ func TestUptimesOfAStoreThatFails(t *testing.T) {
 	require.Len(t, sums[0].Daily, 1)
 	require.Len(t, sums[0].Timeline, 1)
 
-	key := uptimeKey(pk.Hex(), time.Now().UTC().Format("2006-01-02"))
+	key := uptimeTimelineKey(pk.Hex(), time.Now().UTC().Format("2006-01-02"))
 	require.NoError(t, s.client.Del(ctx, key).Err())
-	require.NoError(t, s.client.Set(ctx, key, "x", time.Minute).Err()) // HGET fails on it
+	require.NoError(t, s.client.HSet(ctx, key, "x", 1).Err()) // BITCOUNT fails on it
 	_, err = s.GetAllVisorSummaries(ctx, true, false)
 	require.Error(t, err)
 }

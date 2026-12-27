@@ -197,7 +197,7 @@ Rewards Cutoff date for updating 06-10-2026
 
 ### Uptime
 
-Each visor heartbeats every 5 minutes; the heartbeats (and transport registrations) populate the same underlying uptime data that feeds the rewards pipeline.
+The day (UTC) is divided into 288 slots of 5 minutes. A slot counts when the visor reported at least once in it, and the uptime of the day is the share of its slots that count. 75% is 216 slots, or 18 hours. Reporting more often does not raise it.
 
 The rewards system reads from the **transport-discovery integrated uptime tracker**. The same data shape is served by three deployment services:
 
@@ -281,6 +281,8 @@ The deployment your visor is running on can be verified by comparing the service
 ```
 cat /opt/skywire/skywire.json
 ```
+
+The visor reports its services in the survey. A visor whose dmsg discovery, transport discovery, address resolver, route finder or service discovery is not the production one gets no reward. The same applies when all production keys were removed from the route setup nodes, the transport setup nodes or the survey whitelist.
 
 The service configuration will be automatically updated any time a config is generated or regenerated.
 
