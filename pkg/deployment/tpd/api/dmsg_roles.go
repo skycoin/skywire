@@ -47,6 +47,10 @@ func (api *API) SetDmsgDiscovery(client *http.Client, url string) {
 	api.dmsgRoles.Store(&dmsgRoles{client: client, base: "http://" + strings.TrimPrefix(url, "dmsg://")})
 }
 
+// readRetryAfter is how long a failed read for a page waits before the next, so that
+// views of the page do not queue up behind it.
+const readRetryAfter = time.Minute
+
 // serverRoles returns each dmsg server visor's role by key, from a copy at
 // most dmsgRolesEvery old. It is empty when dmsg discovery is not known.
 func (api *API) serverRoles(ctx context.Context) map[string]string {
@@ -59,9 +63,10 @@ func (api *API) serverRoles(ctx context.Context) map[string]string {
 	if roles, ok := d.rolesFromFeed(); ok {
 		return roles
 	}
-	if d.roles != nil && time.Since(d.at) < dmsgRolesEvery {
+	if time.Since(d.at) < dmsgRolesEvery {
 		return d.roles
 	}
+	d.at = time.Now().Add(readRetryAfter - dmsgRolesEvery)
 	ctx, cancel := context.WithTimeout(ctx, dmsgRolesTimeout)
 	defer cancel()
 	var servers []struct {

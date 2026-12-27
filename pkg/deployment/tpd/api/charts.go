@@ -193,6 +193,7 @@ func (c *tpdCharts) dailyAggregate(ctx context.Context, st store.Store) []store.
 	if time.Since(c.dailyAt) < dailyChartTTL {
 		return c.daily
 	}
+	c.dailyAt = time.Now().Add(readRetryAfter - dailyChartTTL)
 	resp, err := st.GetNetworkMetrics(ctx, store.MetricsQuery{Days: statsDailyDays, Live: "all", Bandwidth: true, Latency: true})
 	if err != nil || resp == nil {
 		return c.daily

@@ -67,6 +67,44 @@ func (s *redisStore) writeLeafFile(date string, parts [][]byte) error {
 	return os.Rename(tmp.Name(), s.leafFile(date))
 }
 
+// visorBWFile holds a settled day of per-visor bandwidth as it was published.
+func (s *redisStore) visorBWFile(date string) string {
+	return filepath.Join(s.leafArchive, date+".visorbw")
+}
+
+// SaveVisorBWDay keeps a published day of per-visor bandwidth, so that a restart does not
+// work it out again with the addresses of a later day.
+func (s *redisStore) SaveVisorBWDay(date string, body []byte) error {
+	if s.leafArchive == "" {
+		return nil
+	}
+	if err := os.MkdirAll(s.leafArchive, 0o750); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(s.leafArchive, date+".tmp-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name()) //nolint:errcheck
+	_, err = tmp.Write(body)
+	if err = errors.Join(err, tmp.Sync(), tmp.Close()); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), s.visorBWFile(date))
+}
+
+// LoadVisorBWDay returns a day SaveVisorBWDay kept, or nil.
+func (s *redisStore) LoadVisorBWDay(date string) []byte {
+	if s.leafArchive == "" {
+		return nil
+	}
+	body, err := os.ReadFile(s.visorBWFile(date))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		s.log.WithError(err).WithField("date", date).Warn("could not read a saved day of per-visor bandwidth")
+	}
+	return body
+}
+
 // readLeafFile returns a day's archived parts, or nil when there is none.
 func (s *redisStore) readLeafFile(date string) ([][]byte, error) {
 	f, err := os.Open(s.leafFile(date))

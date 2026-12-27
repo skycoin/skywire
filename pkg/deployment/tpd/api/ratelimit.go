@@ -2,6 +2,7 @@
 package api
 
 import (
+	"net"
 	"net/http"
 	"sync"
 	"time"
@@ -114,6 +115,9 @@ func (rl *PubKeyRateLimiter) Middleware() func(http.Handler) http.Handler {
 			key := pubkey
 			if key == "" {
 				key = r.RemoteAddr
+				if host, _, err := net.SplitHostPort(key); err == nil {
+					key = host // the port changes with each connection
+				}
 			}
 
 			if !rl.Allow(key) {

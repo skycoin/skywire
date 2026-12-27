@@ -92,6 +92,9 @@ type API struct {
 	// polls from the same visor into a single Redis round-trip.
 	edgeRespCache *edgeRespCache
 
+	// wholeNetwork admits one request at a time that reads every visor or transport.
+	wholeNetwork chan struct{}
+
 	uptimesCache   []store.VisorSummary
 	uptimesV2Cache []store.VisorSummary
 	uptimesMu      sync.RWMutex
@@ -141,6 +144,7 @@ func New(log logging.FieldLogger, s store.Store, nonceStore httpauth.NonceStore,
 		DmsgServers:                 []string{},
 		backupPath:                  backupPath,
 		edgeRespCache:               newEdgeRespCache(edgeRespCacheTTL),
+		wholeNetwork:                make(chan struct{}, 1),
 	}
 
 	r := httputil.NewRouter()
@@ -428,7 +432,7 @@ func (api *API) refreshUptimesCache(ctx context.Context, logger logging.FieldLog
 	uptimesV2, err := api.store.GetAllVisorSummaries(ctx, true, false)
 	if err != nil {
 		logger.WithError(err).Error("failed to refresh uptimes v2 cache")
-		uptimesV2 = uptimes // fall back to v1
+		return // the last copy stays, since one without days would cost visors their reward
 	}
 	api.uptimesMu.Lock()
 	api.uptimesCache = uptimes
