@@ -65,11 +65,22 @@ func init() {
 	logCmd.Flags().StringVar(&clirpc.Addr, "rpc", clirpc.DefaultRPCAddr, "RPC server address (env: SKYWIRE_RPC)")
 }
 
+// collectFailed is the outcome of the last Run of logCmd.
+var collectFailed bool
+
 var logCmd = &cobra.Command{
 	Use:   "log",
 	Short: "Survey & transport-log collection",
 	Long:  fmt.Sprintf("Fetch health, survey, and transport logging from visors which are online in the TPD-integrated uptime tracker\n%[1]s/uptimes?v=v3\n%[1]s/uptimes?v=v3&visors=<pk1>;<pk2>;<pk3>", deployment.Prod.TransportDiscovery),
+	// The rewards cycle calls Run itself and goes on after a failed collection, so
+	// only the command line, which also calls PostRun, exits 1.
+	PostRun: func(*cobra.Command, []string) {
+		if collectFailed {
+			cmdutil.Exit(1)
+		}
+	},
 	Run: func(cmd *cobra.Command, _ []string) {
+		collectFailed = true
 		log := logging.MustGetLogger("log-collecting")
 		fver, err := version.NewVersion("v1.3.17")
 		if err != nil {
@@ -84,14 +95,37 @@ var logCmd = &cobra.Command{
 				log.Infof("Reward min-version floor: %s (auto, 14-day)", pruneBelowVer)
 			}
 			cleanupDirectory(log, backupDir, maxAgeDays, pruneBelowVer)
+			collectFailed = false
+			return
+		}
+
+		// The reward calc does not check the version again, so this collect and prune floor is
+		// the only version gate. auto means the latest release published at least 14 days ago.
+		if minv == "auto" || pruneBelowVer == "auto" {
+			floor := minVersionFloor(log)
+			if minv == "auto" {
+				minv = floor
+			}
+			if pruneBelowVer == "auto" {
+				pruneBelowVer = floor
+			}
+			log.Infof("Reward min-version floor: %s (auto, 14-day)", floor)
+		}
+		minimumVersion, err := version.NewVersion(minv)
+		if err != nil && !allVisors {
+			log.WithError(err).Errorf("Invalid --minv %q", minv)
 			return
 		}
 
 		ctx, cancel := cmdutil.SignalContext(context.Background(), log)
 		defer cancel()
+		var finished atomic.Bool
+		defer finished.Store(true) // before the cancel
 		go func() {
 			<-ctx.Done()
-			cancel()
+			if finished.Load() {
+				return
+			}
 			cmdutil.Exit(1)
 		}()
 
@@ -165,20 +199,6 @@ var logCmd = &cobra.Command{
 			uptimes[i], uptimes[j] = uptimes[j], uptimes[i]
 		})
 
-		// The reward calc does not check the version again, so this collect and prune floor is
-		// the only version gate. auto means the latest release published at least 14 days ago.
-		if minv == "auto" || pruneBelowVer == "auto" {
-			floor := minVersionFloor(log)
-			if minv == "auto" {
-				minv = floor
-			}
-			if pruneBelowVer == "auto" {
-				pruneBelowVer = floor
-			}
-			log.Infof("Reward min-version floor: %s (auto, 14-day)", floor)
-		}
-
-		minimumVersion, _ := version.NewVersion(minv) //nolint:errcheck
 		incVerList := strings.Split(incVer, ",")
 
 		start := time.Now()
@@ -358,6 +378,7 @@ var logCmd = &cobra.Command{
 		}
 
 		log.Infof("Total Process Duration: %s", time.Since(start))
+		collectFailed = false
 	},
 }
 
@@ -496,16 +517,30 @@ func dmsgToProxyURL(dmsgURL string) string {
 
 func download(ctx context.Context, log *logging.Logger, httpC http.Client, targetPath, fileName, pubkey string, maxSize int64) error {
 	target := visorURL(pubkey, targetPath)
-	//nolint:errcheck,gosec
-	file, _ := os.Create(pubkey + "/" + fileName)
-	//nolint:errcheck
-	defer file.Close()
-
-	if err := downloadDmsg(ctx, log, &httpC, file, target, maxSize); err != nil {
+	err := fileStagedWrite(filepath.Join(pubkey, fileName), func(w io.Writer) error {
+		return downloadDmsg(ctx, log, &httpC, w, target, maxSize)
+	})
+	if err != nil {
 		log.WithError(err).Errorf("The %s for visor %s not available", fileName, pubkey)
+	}
+	return err
+}
+
+// fileStagedWrite fills path through a file beside it, so a failed write leaves
+// the old one as it was.
+func fileStagedWrite(path string, write func(io.Writer) error) error {
+	staged := path + ".part"
+	f, err := os.Create(staged) //nolint:gosec
+	if err != nil {
 		return err
 	}
-	return nil
+	if err = errors.Join(write(f), f.Close()); err == nil {
+		err = os.Rename(staged, path)
+	}
+	if err != nil {
+		_ = os.Remove(staged) //nolint:errcheck
+	}
+	return err
 }
 
 // downloadDmsg downloads a file from the given URL into 'w'.
@@ -525,9 +560,17 @@ func downloadDmsg(ctx context.Context, log logging.FieldLogger, httpC *http.Clie
 	if maxSize > 0 && resp.ContentLength > maxSize*1024 {
 		return fmt.Errorf("requested file size is more than allowed size: %d KB > %d KB", (resp.ContentLength / 1024), maxSize)
 	}
-	n, err := CancellableCopy(ctx, w, resp.Body, resp.ContentLength)
+	body := io.Reader(resp.Body)
+	if maxSize > 0 {
+		// A chunked answer declares no length. One byte over the limit shows it.
+		body = io.LimitReader(resp.Body, maxSize*1024+1)
+	}
+	n, err := CancellableCopy(ctx, w, io.NopCloser(body), resp.ContentLength)
 	if err != nil {
 		return fmt.Errorf("download failed at %d/%dB: %w", n, resp.ContentLength, err)
+	}
+	if maxSize > 0 && n > maxSize*1024 {
+		return fmt.Errorf("file is larger than the allowed %d KB", maxSize)
 	}
 	return nil
 }
@@ -569,6 +612,10 @@ func (pw *ProgressWriter) Write(p []byte) (int, error) {
 
 	current := pw.Current.Add(int64(n))
 	total := pw.Total
+	if total <= 0 {
+		cmdutil.Printf("Downloading: %dB\r", current)
+		return n, nil
+	}
 	pc := fmt.Sprintf("%d%%", current*100/total)
 	cmdutil.Printf("Downloading: %d/%dB (%s)", current, total, pc)
 	if current != total {
@@ -679,6 +726,13 @@ func syncToBackup(log *logging.Logger, src, dst string) {
 		}
 		if err := copyFile(s, d); err != nil {
 			log.WithError(err).Warnf("sync-to-backup: copy %s -> %s", s, d)
+			continue
+		}
+		if e.Name() == "health.json" {
+			// The reward site shows this time as the last answer of the visor.
+			if fi, err := e.Info(); err == nil {
+				_ = os.Chtimes(d, fi.ModTime(), fi.ModTime()) //nolint:errcheck
+			}
 		}
 	}
 }
@@ -689,16 +743,11 @@ func copyFile(src, dst string) error {
 	if err != nil {
 		return err
 	}
-	defer in.Close()           //nolint:errcheck
-	out, err := os.Create(dst) //nolint:gosec
-	if err != nil {
+	defer in.Close() //nolint:errcheck
+	return fileStagedWrite(dst, func(w io.Writer) error {
+		_, err := io.Copy(w, in)
 		return err
-	}
-	if _, err := io.Copy(out, in); err != nil {
-		_ = out.Close() //nolint:errcheck
-		return err
-	}
-	return out.Close()
+	})
 }
 
 // cleanupDirectory cleans up dir. With minVersion set it also removes surveys below that
@@ -773,6 +822,12 @@ func cleanupDirectory(log *logging.Logger, dir string, maxAgeDays int, minVersio
 					shouldRemove = true
 					reason = "skywire_version below " + minVersion
 				}
+			}
+
+			// A download that was cut off
+			if strings.HasSuffix(file.Name(), ".part") {
+				shouldRemove = true
+				reason = "unfinished download"
 			}
 
 			// Check for HTTP 404 error files (typically 18-19 bytes)

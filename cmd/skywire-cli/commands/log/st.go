@@ -105,9 +105,9 @@ func makeTree() {
 				if utFileInfoErr != nil || utDataErr != nil {
 					continue
 				}
-				pkUt, err := script.Echo(utData).JQ(".[] | select(.pk == \"" + dirNode + "\")  | {on, daily: (.daily  | with_entries(select(.key == (\"" + time.Now().Format("2006-01-02") + "\", \"" + time.Now().AddDate(0, 0, -1).Format("2006-01-02") + "\"))))}").String()
+				pkUt, err := script.Echo(utData).JQ(".[] | select(.pk == \"" + dirNode + "\")  | {on, daily: (.daily  | with_entries(select(.key == (\"" + time.Now().UTC().Format("2006-01-02") + "\", \"" + time.Now().UTC().AddDate(0, 0, -1).Format("2006-01-02") + "\"))))}").String()
 				if err != nil && !hideErr {
-					log.Printf(" script.Echo(utData).JQ(\".[] | select(.pk == \""+dirNode+"\") | .daily | with_entries(select(.key == (\""+time.Now().Format("2006-01-02")+"\", \""+time.Now().AddDate(0, 0, -1).Format("2006-01-02")+"\")))\").String()  error: %v\n", err)
+					log.Printf(" script.Echo(utData).JQ(\".[] | select(.pk == \""+dirNode+"\") | .daily | with_entries(select(.key == (\""+time.Now().UTC().Format("2006-01-02")+"\", \""+time.Now().UTC().AddDate(0, 0, -1).Format("2006-01-02")+"\")))\").String()  error: %v\n", err)
 				}
 				pkOnline, err := script.Echo(pkUt).JQ(".on").String()
 				if err != nil && !hideErr {

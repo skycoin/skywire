@@ -5,6 +5,7 @@ package clilog
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -38,7 +39,7 @@ its pty whitelist.`,
 		if len(args) == 2 {
 			// args[1] is appended verbatim; operators can include
 			// query strings (?since=...) or sub-paths (/uptime/...).
-			if args[1][0] != '/' {
+			if !strings.HasPrefix(args[1], "/") {
 				path += "/"
 			}
 			path += args[1]

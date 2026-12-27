@@ -2,7 +2,9 @@
 package clireward
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"os"
 	"strings"
@@ -225,14 +227,6 @@ var rewardCmd = &cobra.Command{
 		if output == "" {
 			output = visorconfig.PackageConfig().LocalPath + "/" + skyenv.RewardFile
 		}
-		if deleteFile {
-			_, err := os.Stat(output)
-			if err != nil {
-				out1 := "reward file does not exist - reward address not set\n"
-				internal.PrintOutput(cmd.Flags(), out1, out1)
-				cmdutil.Exit(0)
-			}
-		}
 		//using the rpc of the running visor avoids needing sudo permissions
 		client, clienterr := clirpc.Client(cmd.Flags())
 		if clienterr != nil {
@@ -240,19 +234,18 @@ var rewardCmd = &cobra.Command{
 		}
 
 		if deleteFile {
+			var visor rewardAddressDeleter
 			if clienterr == nil {
-				err := client.DeleteRewardAddress()
-				if err != nil {
-					internal.PrintError(cmd.Flags(), err)
-				}
+				visor = client
 			}
-			if clienterr != nil {
-				err := os.Remove(rewardFile)
-				if err != nil {
-					internal.PrintError(cmd.Flags(), err)
-				}
+			set, err := rewardAddressDelete(visor, output)
+			if err != nil {
+				internal.PrintFatalError(cmd.Flags(), err)
 			}
-			cmdutil.Exit(0)
+			if !set {
+				out := "reward address not set\n"
+				internal.PrintOutput(cmd.Flags(), out, out)
+			}
 			return
 		}
 		//print reward address and exit
@@ -279,12 +272,13 @@ var rewardCmd = &cobra.Command{
 		}
 		//set reward address from first argument
 		if len(args) > 0 {
-			if args[0] != "" {
-				rewardAddress = args[0]
+			if args[0] == "" {
+				internal.PrintFatalError(cmd.Flags(), errors.New("the reward address is empty"))
 			}
+			rewardAddress = args[0]
 		}
 		// If no address provided and no -a flag, print current address and exit
-		if rewardAddress == "" && len(args) == 0 {
+		if rewardAddress == "" {
 			// Try RPC first
 			if clienterr == nil {
 				rwdAdd, err := client.GetRewardAddress()
@@ -303,9 +297,6 @@ var rewardCmd = &cobra.Command{
 			}
 			cmdutil.Println("No reward address set. Use: skywire cli reward <address|xpub>")
 			cmdutil.Exit(0)
-		}
-		if rewardAddress == "" {
-			rewardAddress = defaultRewardAddress
 		}
 		//remove any newline from rewardAddress string
 		rewardAddress = strings.TrimSuffix(rewardAddress, "\n")
@@ -367,6 +358,29 @@ var rewardCmd = &cobra.Command{
 			readRewardFile(cmd.Flags())
 		}
 	},
+}
+
+// rewardAddressDeleter is the part of the visor RPC that rewardAddressDelete uses.
+type rewardAddressDeleter interface {
+	GetRewardAddress() (string, error)
+	DeleteRewardAddress() error
+}
+
+// rewardAddressDelete removes the address from the visor, or without one (nil)
+// from file. set is false when there was none.
+func rewardAddressDelete(visor rewardAddressDeleter, file string) (set bool, err error) {
+	if visor != nil {
+		addr, err := visor.GetRewardAddress()
+		if err == nil && addr == "" {
+			return false, nil
+		}
+		return true, visor.DeleteRewardAddress()
+	}
+	err = os.Remove(file)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	return true, err
 }
 
 // collectBulkPKs resolves the target set for a bulk reward operation.
@@ -443,6 +457,9 @@ func applyBulkRewardAddress(flags *pflag.FlagSet, client visorapi.API, pks []str
 	}
 	humanOut := strings.Join(humanLines, "\n") + "\n" + rewardAddressesText(addr)
 	internal.PrintOutput(flags, results, humanOut)
+	if failures > 0 {
+		cmdutil.Exit(1)
+	}
 }
 
 func readRewardFile(cmdFlags *pflag.FlagSet) {
