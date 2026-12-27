@@ -40,7 +40,7 @@ func TestShellVariablesReachSkywire(t *testing.T) {
 			}))
 		require.NoError(t, err)
 		require.NoError(t, r.Run(context.Background(), file))
-		return strings.Count(out.String(), "45678")
+		return strings.Count(out.String(), ` 45678`) // as a number, since a random key can hold the digits
 	}
 	require.Zero(t, sh(gen))
 	require.Equal(t, 1, sh("SKYENV=$CONF "+gen))

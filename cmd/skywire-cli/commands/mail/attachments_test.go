@@ -11,7 +11,7 @@ import (
 
 func TestAttachmentNames(t *testing.T) {
 	for name, want := range map[string]string{
-		".bashrc": "bashrc", "../../etc/passwd": "passwd", `C:\a\b.txt`: "b.txt", "": "attachment", "..": "attachment", "/": "attachment", "a.b": "a.b",
+		".bashrc": "bashrc", "../../etc/passwd": "passwd", `C:\a\b.txt`: "b.txt", "": "attachment", "..": "attachment", "/": "attachment", "a.b": "a.b", "C:b.txt": "C_b.txt",
 	} {
 		require.Equal(t, want, safeName(name), name)
 	}
