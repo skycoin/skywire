@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -354,3 +355,48 @@ type dummyAddr struct{}
 
 func (dummyAddr) Network() string { return "mem" }
 func (dummyAddr) String() string  { return "mem" }
+
+type abortable struct {
+	nopWriteCloser
+	aborted *bool
+}
+
+func (a abortable) Abort() error { *a.aborted = true; return nil }
+
+// A body that does not match its checksum is thrown away.
+func TestReceiveBadChecksumAborts(t *testing.T) {
+	a, b := net.Pipe()
+	defer func() { _ = a.Close() }() //nolint:errcheck
+	from, _ := cipher.GenerateKeyPair()
+	aborted := false
+	done := make(chan error, 1)
+	go func() {
+		_, err := Receive(context.Background(), from, b, func(cipher.PubKey, Offer) (io.WriteCloser, bool) {
+			return abortable{nopWriteCloser{&bytes.Buffer{}}, &aborted}, true
+		})
+		done <- err
+	}()
+	write := func(v any) {
+		p, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := message.WriteFrame(a, p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(Offer{ID: "t1", Name: "x", Size: 3})
+	if _, err := message.ReadFrame(a); err != nil { // the accept
+		t.Fatal(err)
+	}
+	if _, err := a.Write([]byte("abc")); err != nil {
+		t.Fatal(err)
+	}
+	write(trailer{SHA256: "00"})
+	if _, err := message.ReadFrame(a); err != nil { // the receipt
+		t.Fatal(err)
+	}
+	if err := <-done; err == nil || !aborted {
+		t.Errorf("err = %v, aborted = %v, want an error and an abort", err, aborted)
+	}
+}

@@ -512,8 +512,31 @@ func (p *Pair) SendDelete(id string) error {
 	if id == "" {
 		return errors.New("pairing: SendDelete: empty id")
 	}
-	_, err := p.publish(Message{Type: MessageTypeDelete, ID: id})
-	return err
+	if _, err := p.publish(Message{Type: MessageTypeDelete, ID: id}); err != nil {
+		return err
+	}
+	path, ok := messageLeafPath(id)
+	if !ok {
+		return nil
+	}
+	if err := p.pub.Delete(path); err != nil {
+		return fmt.Errorf("pairing: SendDelete: %w", err)
+	}
+	return nil
+}
+
+// messageLeafPath returns the feed path of the message a MsgID names.
+func messageLeafPath(id string) (string, bool) {
+	ts, seq, ok := strings.Cut(id, "-")
+	if !ok {
+		return "", false
+	}
+	for _, n := range []string{ts, seq} {
+		if _, err := strconv.ParseUint(n, 10, 64); err != nil {
+			return "", false
+		}
+	}
+	return MessagePathPrefix + "/" + ts + "/" + seq, true
 }
 
 // publish stamps msg with the current time, seals it and puts it on the

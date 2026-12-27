@@ -228,17 +228,26 @@ func (s *BoltStore) ListByPeer(peer string, limit int) ([]Message, error) {
 	return out, err
 }
 
+// Seen implements Store.
+func (s *BoltStore) Seen(peer, id string) (bool, error) {
+	if peer == "" || id == "" {
+		return false, ErrEmptyPeer
+	}
+	var seen bool
+	err := s.db.View(func(tx *bolt.Tx) error {
+		b := tx.Bucket([]byte(seenBucket)).Bucket([]byte(peer))
+		seen = b != nil && b.Get([]byte(id)) != nil
+		return nil
+	})
+	return seen, err
+}
+
 // MarkSeen implements Store.
 func (s *BoltStore) MarkSeen(peer, id string) (bool, error) {
 	if peer == "" || id == "" {
 		return false, ErrEmptyPeer
 	}
-	var before bool
-	err := s.db.View(func(tx *bolt.Tx) error {
-		b := tx.Bucket([]byte(seenBucket)).Bucket([]byte(peer))
-		before = b != nil && b.Get([]byte(id)) != nil
-		return nil
-	})
+	before, err := s.Seen(peer, id)
 	if before || err != nil {
 		return before, err
 	}

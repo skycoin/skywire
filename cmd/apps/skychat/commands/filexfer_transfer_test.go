@@ -110,7 +110,7 @@ func withXferEnv(t *testing.T) {
 
 func clearRequestedFiles() {
 	requestedFilesMu.Lock()
-	requestedFiles = map[string]cipher.PubKey{}
+	requestedFiles = map[string]fileRequest{}
 	requestedFilesMu.Unlock()
 }
 

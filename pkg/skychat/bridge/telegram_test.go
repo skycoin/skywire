@@ -785,3 +785,19 @@ func TestTelegramSkipsResyncedHistory(t *testing.T) {
 		t.Errorf("telegram got %q, want %q", got, want)
 	}
 }
+
+func TestTelegramFastClockDoesNotSilenceOthers(t *testing.T) {
+	b, err := TelegramNew(TelegramConfig{
+		API: &TelegramAPI{Token: testToken}, ChatID: testChatID, Group: &fakeGroup{},
+		StatePath: filepath.Join(t.TempDir(), "state.json"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	b.skychatAccept(GroupMessage{TimestampNs: now.Add(48 * time.Hour).UnixNano(), SenderPK: testPeerPK, Body: "ahead"})
+	b.skychatAccept(GroupMessage{TimestampNs: now.UnixNano(), SenderPK: testPeerPK, Body: "on time"})
+	if q := b.State().ToTelegram; len(q) != 2 {
+		t.Fatalf("queue = %+v, want both messages", q)
+	}
+}

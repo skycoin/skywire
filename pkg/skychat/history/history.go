@@ -158,6 +158,9 @@ type Store interface {
 	// was noted before. The notes outlive the messages.
 	MarkSeen(peer, id string) (bool, error)
 
+	// Seen reports whether MarkSeen noted message id of peer.
+	Seen(peer, id string) (bool, error)
+
 	// Peers returns the set of peer PKs that have any stored messages.
 	Peers() ([]string, error)
 

@@ -470,3 +470,30 @@ func TestChannel_SendersAllowlist(t *testing.T) {
 		t.Fatalf("want only the allowed sender, got %v", n)
 	}
 }
+
+func TestChannel_FastClockDoesNotSilenceOthers(t *testing.T) {
+	f := newFakeVisor()
+	c := mcpClientStart(t, testConfig(f, ""))
+	time.Sleep(50 * time.Millisecond)
+	f.groupPost(testPK(1), "from the future", time.Now().Add(time.Hour))
+	if _, ok := c.notification(3 * time.Second); !ok {
+		t.Fatal("the message with a clock ahead was dropped")
+	}
+	f.groupPost(testPK(2), "on time", time.Now())
+	if n, ok := c.notification(3 * time.Second); !ok || n["content"] != "on time" {
+		t.Fatalf("notification = %v, %v", n, ok)
+	}
+}
+
+// A group that was still pending when the list was read is looked up again.
+func TestGroupWantedAfterApproval(t *testing.T) {
+	conf := testConfig(newFakeVisor(), "")
+	in := &inbound{
+		s:            &Server{conf: conf, groupLink: &visorLink{dial: conf.VisorDial}},
+		groupNames:   map[string]string{testGroupID: "Skywire"},
+		groupsActive: map[string]bool{testGroupID: false},
+	}
+	if _, ok := in.groupWanted(testGroupID); !ok {
+		t.Fatal("the approved group is still ignored")
+	}
+}

@@ -548,8 +548,12 @@ func (m *Manager) AddMember(id string, pk cipher.PubKey) (Record, error) {
 		// roster must also find when it came back. See handleLeave.
 		sess.noteLocalMutation(familyRoster, pk, time.Now().UTC())
 	}
-	r.Members = append(r.Members, pk)
-	if err := m.store.Put(r); err != nil {
+	r, err = m.store.change(id, func(r *Record) {
+		if !slices.Contains(r.Members, pk) {
+			r.Members = append(r.Members, pk)
+		}
+	})
+	if err != nil {
 		return Record{}, fmt.Errorf("group: AddMember: store: %w", err)
 	}
 	if live {
@@ -608,9 +612,13 @@ func (m *Manager) PromoteAdmin(id string, pk cipher.PubKey) (Record, error) {
 	if r.AdministeredBy(pk) {
 		return r, nil // already admin (founder OR explicit) — idempotent
 	}
-	r.Admins = append(r.Admins, pk)
-	r.EnsureFounderInAdmins()
-	if err := m.store.Put(r); err != nil {
+	r, err = m.store.change(id, func(r *Record) {
+		if !slices.Contains(r.Admins, pk) {
+			r.Admins = append(r.Admins, pk)
+		}
+		r.EnsureFounderInAdmins()
+	})
+	if err != nil {
 		return Record{}, fmt.Errorf("group: PromoteAdmin: store: %w", err)
 	}
 	// Federated gossip emit (step 2 of #2636 RFC). See AddMember
@@ -669,21 +677,14 @@ func (m *Manager) DemoteAdmin(id string, pk cipher.PubKey) (Record, error) {
 	if r.FoundedBy(pk) {
 		return Record{}, errors.New("group: DemoteAdmin: cannot demote the founder")
 	}
-	out := r.Admins[:0]
-	mutated := false
-	for _, a := range r.Admins {
-		if a == pk {
-			mutated = true
-			continue
-		}
-		out = append(out, a)
-	}
-	if !mutated {
+	if !slices.Contains(r.Admins, pk) {
 		return r, nil // nothing to do — pk wasn't in the explicit Admins slice
 	}
-	r.Admins = out
-	r.EnsureFounderInAdmins()
-	if err := m.store.Put(r); err != nil {
+	r, err = m.store.change(id, func(r *Record) {
+		r.Admins = removePK(r.Admins, pk)
+		r.EnsureFounderInAdmins()
+	})
+	if err != nil {
 		return Record{}, fmt.Errorf("group: DemoteAdmin: store: %w", err)
 	}
 	// Federated gossip emit (step 2 of #2636 RFC). See PromoteAdmin.
@@ -1646,6 +1647,14 @@ func inviteAdmins(r Record, issuer cipher.PubKey) []cipher.PubKey {
 // openLocked is the shared "open and remember" helper. Caller does
 // not need to hold m.mu — this method acquires it.
 func (m *Manager) openLocked(r Record) (*Session, error) {
+	// A second session would fight the first for the port and the feed files.
+	m.mu.Lock()
+	open, live := m.sessions[r.ID]
+	delete(m.sessions, r.ID)
+	m.mu.Unlock()
+	if live {
+		_ = open.Close() //nolint:errcheck
+	}
 	m.onMessageMu.RLock()
 	h := m.onMessage
 	m.onMessageMu.RUnlock()

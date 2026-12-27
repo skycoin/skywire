@@ -121,7 +121,7 @@ func storedFile(peer cipher.PubKey, id string) *history.Message {
 // received file, at the offer's time, so the file survives a reload.
 func refileOffered(peer cipher.PubKey, id, fileURL string) {
 	m := storedFile(peer, id)
-	if m == nil || m.FileStatus != fileStatusOffered {
+	if m == nil || (m.FileStatus != fileStatusOffered && m.FileStatus != fileStatusHeld) {
 		return
 	}
 	got := *m

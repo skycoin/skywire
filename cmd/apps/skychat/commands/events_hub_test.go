@@ -111,3 +111,17 @@ func contains(s, sub string) bool {
 	}
 	return false
 }
+
+// A replay longer than the live buffer is delivered whole.
+func TestSubscribeEventsReplaysAll(t *testing.T) {
+	h := newSSEHub()
+	const n = eventSubBufSize + 50
+	for range n {
+		h.publishEvent(chatEvent{Channel: channelDM, TS: time.Now(), Text: "x"})
+	}
+	ch, unsub := h.subscribeEvents(nil, 0)
+	defer unsub()
+	if len(ch) != n {
+		t.Errorf("replayed %d events, want %d", len(ch), n)
+	}
+}

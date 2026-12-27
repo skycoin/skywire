@@ -224,8 +224,8 @@ func (m *Manager) SetListed(id string, listed bool) (Record, error) {
 	if r.Listed == listed {
 		return r, nil
 	}
-	r.Listed = listed
-	if err := m.store.Put(r); err != nil {
+	r, err = m.store.change(id, func(r *Record) { r.Listed = listed })
+	if err != nil {
 		return Record{}, fmt.Errorf("group: SetListed: store: %w", err)
 	}
 	m.log.WithField("id", id).WithField("listed", listed).

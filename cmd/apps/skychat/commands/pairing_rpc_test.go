@@ -233,3 +233,19 @@ func TestPairRPCGet_FollowsInProcessVisorRestart(t *testing.T) {
 		t.Errorf("held generation %d, registered %d", pairRPCLocalGen, visorapi.LocalAPIGeneration())
 	}
 }
+
+// A timed out call may still be carried out by the visor, so one that sends
+// is not made again. One that only reads is.
+func TestPairRPCDoTimeoutRepeat(t *testing.T) {
+	for op, want := range map[string]int{"GroupSend": 1, "GroupList": 2} {
+		calls := 0
+		err := pairRPCDo(op,
+			func() visorapi.API { return &sentinelAPI{id: 1} },
+			func(string) visorapi.API { return &sentinelAPI{id: 2} },
+			func(visorapi.API) error { calls++; return context.DeadlineExceeded },
+		)
+		if !errors.Is(err, context.DeadlineExceeded) || calls != want {
+			t.Errorf("%s: %d calls (%v), want %d", op, calls, err, want)
+		}
+	}
+}

@@ -86,6 +86,13 @@ func (s *MemStore) MarkSeen(peer, id string) (bool, error) {
 	return before, nil
 }
 
+// Seen implements Store.
+func (s *MemStore) Seen(peer, id string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.seen[peer+"\x00"+id], nil
+}
+
 // ListByPeer implements Store.
 func (s *MemStore) ListByPeer(peer string, limit int) ([]Message, error) {
 	s.mu.Lock()

@@ -140,8 +140,7 @@ func (s *Session) rotateKeyAt(recipients []cipher.PubKey, at time.Time) (uint64,
 	if err != nil {
 		return 0, fmt.Errorf("group: RotateKey: marshal: %w", err)
 	}
-	seq := s.keySeq.Add(1)
-	path := fmt.Sprintf("%s/%05d", KeyPathPrefix, seq)
+	path, _ := s.keySeq.next(KeyPathPrefix, false)
 	if err := s.pub.Put(path, body); err != nil {
 		return 0, fmt.Errorf("group: RotateKey: Put %s: %w", path, err)
 	}

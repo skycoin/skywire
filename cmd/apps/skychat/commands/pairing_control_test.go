@@ -9,6 +9,7 @@ package commands
 import (
 	"context"
 	"encoding/json"
+	"path/filepath"
 	"testing"
 
 	"github.com/skycoin/skywire/pkg/cipher"
@@ -230,5 +231,26 @@ func TestHandlePairControlFrame_SameIDOnce(t *testing.T) {
 	handlePairControlFrame(context.Background(), peer, again)
 	if len(fake.removed) != 2 {
 		t.Errorf("a new id should take effect, PairRemove ran %d times", len(fake.removed))
+	}
+}
+
+func TestPendingInvitesSurviveRestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "invites.json")
+	kept, dropped := mustPK(t), mustPK(t)
+	t.Cleanup(func() {
+		pendingInvitesOpen("")
+		pendingDelete(kept)
+	})
+	pendingInvitesOpen(path)
+	pendingPut(kept)
+	pendingPut(dropped)
+	pendingDelete(dropped)
+
+	pendingInvitesMu.Lock()
+	clear(pendingInvites)
+	pendingInvitesMu.Unlock()
+	pendingInvitesOpen(path)
+	if !pendingHas(kept) || pendingHas(dropped) {
+		t.Fatalf("after a restart: kept %v, dropped %v", pendingHas(kept), pendingHas(dropped))
 	}
 }

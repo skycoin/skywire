@@ -396,6 +396,9 @@ func (b *Telegram) skychatAccept(m GroupMessage) {
 		}
 		b.state.SkychatSeen = append([]string(nil), b.state.SkychatSeen[len(b.state.SkychatSeen)-seenLimit:]...)
 	}
+	// A sender whose clock runs ahead must not make the others look too old.
+	now := time.Now().UnixNano()
+	b.state.SkychatSinceNs = min(b.state.SkychatSinceNs, now)
 	if since := b.state.SkychatSinceNs; since > 0 && m.TimestampNs < since-int64(backfillGrace) {
 		// History a member synced again, already relayed or too old to post now.
 		b.log.Debugf("skipping skychat message ts=%d from %s, older than the cursor", m.TimestampNs, m.SenderPK)
@@ -403,7 +406,7 @@ func (b *Telegram) skychatAccept(m GroupMessage) {
 		return
 	}
 	if m.TimestampNs > b.state.SkychatSinceNs {
-		b.state.SkychatSinceNs = m.TimestampNs
+		b.state.SkychatSinceNs = min(m.TimestampNs, now)
 	}
 	if b.echoLocked(m) {
 		b.saveLocked()

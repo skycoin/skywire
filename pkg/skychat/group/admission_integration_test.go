@@ -429,3 +429,24 @@ func waitMember(t *testing.T, n *groupNode, id string, pred func(Record) bool, m
 	}
 	t.Fatal(msg)
 }
+
+// A member waiting for its owner may join again: the open session is closed
+// first, or the second one would find its port and files taken.
+func TestAdmission_RejoinClosesOpenSession(t *testing.T) {
+	a, b := newGroupEnv(t)
+	rec, err := a.mgr.Create("open room", KindPublic, nil)
+	require.NoError(t, err)
+	inv := inviteFor(t, a, rec.ID)
+	_, err = b.mgr.Join(inv)
+	require.NoError(t, err)
+	b.mgr.mu.RLock()
+	first := b.mgr.sessions[rec.ID]
+	b.mgr.mu.RUnlock()
+	require.NotNil(t, first)
+	require.NoError(t, b.store.SetStatus(rec.ID, StatusPending))
+
+	joined, err := b.mgr.RequestJoin(inv, "")
+	require.NoError(t, err)
+	require.Equal(t, StatusActive, joined.Status)
+	require.True(t, first.closed.Load(), "the first session stayed open")
+}

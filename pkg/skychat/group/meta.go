@@ -166,9 +166,10 @@ func (m *Manager) SetAvatar(id string, avatar []byte) (Record, error) {
 	if bytes.Equal(r.Avatar, avatar) && r.AvatarMime == mime {
 		return r, nil
 	}
-	r.Avatar = append([]byte(nil), avatar...)
-	r.AvatarMime = mime
-	if err := m.store.Put(r); err != nil {
+	r, err = m.store.change(id, func(r *Record) {
+		r.Avatar, r.AvatarMime = append([]byte(nil), avatar...), mime
+	})
+	if err != nil {
 		return Record{}, fmt.Errorf("group: set avatar: store: %w", err)
 	}
 	m.log.WithField("id", id).WithField("bytes", len(avatar)).Info("group: avatar changed")
@@ -239,7 +240,11 @@ func (m *Manager) RefreshMeta(ctx context.Context, id string) (Record, bool, err
 	if !changed {
 		return r, false, nil
 	}
-	if err := m.store.Put(r); err != nil {
+	name := r.Name
+	r, err = m.store.change(id, func(r *Record) {
+		r.Name, r.Avatar, r.AvatarMime = name, avatar, mime
+	})
+	if err != nil {
 		return Record{}, false, fmt.Errorf("group: refresh meta: store: %w", err)
 	}
 	m.log.WithField("id", id).WithField("name", r.Name).

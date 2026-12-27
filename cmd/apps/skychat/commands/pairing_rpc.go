@@ -195,7 +195,17 @@ func pairRPCDo(op string,
 	if cli == nil {
 		return errPairRPCUnavailable
 	}
+	if errors.Is(err, context.DeadlineExceeded) && pairRPCOnce[op] {
+		return err
+	}
 	return fn(cli)
+}
+
+// pairRPCOnce holds the calls not repeated after a timeout, since the visor
+// may still be carrying out the first one.
+var pairRPCOnce = map[string]bool{
+	"GroupSend": true, "GroupCreate": true, "GroupJoin": true, "GroupInvite": true,
+	"GroupRotateKey": true, "PairSend": true, "VoiceDial": true,
 }
 
 // startPairRPCWatchdog runs a background loop that periodically

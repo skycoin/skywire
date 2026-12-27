@@ -200,6 +200,7 @@ func (in *inbound) groupStart(msgs []visorapi.GroupMessage) {
 	in.mu.Lock()
 	defer in.mu.Unlock()
 	arrived := time.Now()
+	defer in.groupNewestClamp()
 	for _, m := range msgs {
 		if m.Arrived.After(in.state.GroupArrived) {
 			in.state.GroupArrived = m.Arrived
@@ -223,6 +224,14 @@ func (in *inbound) groupStart(msgs []visorapi.GroupMessage) {
 	in.stateSave()
 }
 
+// groupNewestClamp keeps the mark at or before now. A sender whose clock runs
+// ahead would otherwise make every other message look too old.
+func (in *inbound) groupNewestClamp() {
+	if now := time.Now(); in.state.GroupNewest.After(now) {
+		in.state.GroupNewest = now
+	}
+}
+
 func groupMessageKey(m visorapi.GroupMessage) string {
 	return m.GroupID + "/" + m.SenderPK.Hex() + "/" + strconv.FormatInt(m.TS.UnixNano(), 10)
 }
@@ -237,6 +246,7 @@ func (in *inbound) groupDeliver(msgs []visorapi.GroupMessage) {
 	}
 	var out []pending
 	in.mu.Lock()
+	in.groupNewestClamp()
 	for _, m := range msgs {
 		if m.Arrived.After(in.state.GroupArrived) {
 			in.state.GroupArrived = m.Arrived
@@ -251,6 +261,7 @@ func (in *inbound) groupDeliver(msgs []visorapi.GroupMessage) {
 		in.state.GroupSeen[key] = m.TS.UnixNano()
 		if m.TS.After(in.state.GroupNewest) {
 			in.state.GroupNewest = m.TS
+			in.groupNewestClamp()
 		}
 		if in.sentEcho(m.GroupID, m.Text) {
 			continue
@@ -302,13 +313,13 @@ func seenPrune(seen map[string]int64, newest time.Time) {
 }
 
 // groupWanted reports whether messages from id are delivered, with the
-// group's name. The joined-group list is refreshed when an unknown id shows up.
+// group's name. The joined-group list is read again for an id that is not active.
 func (in *inbound) groupWanted(id string) (string, bool) {
 	in.groupsMu.Lock()
-	name, known := in.groupNames[id]
+	name, active := in.groupNames[id], in.groupsActive[id]
 	stale := time.Since(in.groupsFetched) > groupListAge
 	in.groupsMu.Unlock()
-	if !known && stale {
+	if !active && stale {
 		in.groupsRefresh()
 		in.groupsMu.Lock()
 		name = in.groupNames[id]

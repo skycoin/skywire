@@ -328,7 +328,7 @@ func (s *Session) BroadcastRoster() {
 		if pk == self {
 			continue
 		}
-		if _, err := s.publishRosterMutationAt(RosterOpAdd, pk, 0, memberAt[pk]); err != nil {
+		if _, err := s.publishRosterMutationAt(RosterOpAdd, pk, 0, memberAt[pk], true); err != nil {
 			s.log.WithError(err).WithField("peer", pk.String()).
 				Debug("group: BroadcastRoster: roster add publish failed")
 		}
@@ -337,7 +337,7 @@ func (s *Session) BroadcastRoster() {
 		if pk == self || pk == owner {
 			continue // owner is an implicit admin; self needs no promotion
 		}
-		if _, err := s.publishAdminMutationAt(AdminOpPromote, pk, 0, adminAt[pk]); err != nil {
+		if _, err := s.publishAdminMutationAt(AdminOpPromote, pk, 0, adminAt[pk], true); err != nil {
 			s.log.WithError(err).WithField("peer", pk.String()).
 				Debug("group: BroadcastRoster: admin promote publish failed")
 		}

@@ -426,13 +426,16 @@ func (c *Controller) readConn(conn *message.Conn) {
 		c.mu.Unlock()
 		_ = conn.Close() //nolint:errcheck
 	}()
+	// Without a deadline a peer that stops reading holds the write lock, and
+	// every later send to it waits.
+	ack := func(b []byte) error { return conn.WriteFrameDeadline(b, writeTimeout) }
 	for {
 		payload, err := conn.ReadFrame()
 		if err != nil {
 			c.bump(func(s *Stats) { s.InboundDrops++ })
 			return
 		}
-		c.handleFrame(peer, string(raddr.Net), payload, time.Now().UTC(), conn.WriteFrame)
+		c.handleFrame(peer, string(raddr.Net), payload, time.Now().UTC(), ack)
 	}
 }
 
@@ -477,6 +480,11 @@ func (c *Controller) handleFrame(peer cipher.PubKey, network string, payload []b
 		Peer: peerHex, From: peerHex, Outgoing: false,
 		Text: text, Timestamp: at, ID: msgID, ReplyTo: replyTo,
 	})
+	if c.cfg.Store != nil && msgID != "" {
+		if _, err := c.cfg.Store.MarkSeen(peerHex, msgID); err != nil {
+			c.log("skychat/dm: note message %s of %s: %v", msgID, peerHex, err)
+		}
+	}
 	c.emit(Event{
 		ID: msgID, Dir: "in", Peer: peerHex, Network: network,
 		Text: text, ReplyTo: replyTo, TS: at,
@@ -728,12 +736,14 @@ func (c *Controller) SendRead(ctx context.Context, pk cipher.PubKey, id string) 
 	return c.SendRaw(ctx, pk, b)
 }
 
+// evict closes conn and forgets it.
 func (c *Controller) evict(pk cipher.PubKey, conn *message.Conn) {
 	c.mu.Lock()
 	if c.conns[pk] == conn {
 		delete(c.conns, pk)
 	}
 	c.mu.Unlock()
+	_ = conn.Close() //nolint:errcheck // the failed write may have left half a frame
 }
 
 // Conns returns the number of cached peer connections (for status probes).

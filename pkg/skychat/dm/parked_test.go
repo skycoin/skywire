@@ -365,3 +365,25 @@ func TestController_ParkText(t *testing.T) {
 		t.Errorf("ParkText recorded %+v", e)
 	}
 }
+
+// A message that arrived live and was deleted does not come back from the
+// copy parked for it.
+func TestController_DeletedMessageStaysDeleted(t *testing.T) {
+	box, pkA, pkB := newInbox(t), mustPK(t), mustPK(t)
+	store := boltStore(t)
+	c := New(Config{Client: &memClient{newMemHub(), pkB}, Store: store, Parker: inboxParker{box, pkB}})
+	frame, err := (message.Envelope{Type: message.TypeMsg, ID: "m1", Body: "hi"}).Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.handleFrame(pkA, "dmsg", frame, time.Now(), func([]byte) error { return nil }) {
+		t.Fatal("the live message did not surface")
+	}
+	if ok, err := store.DeleteByID(pkA.Hex(), "m1"); !ok || err != nil {
+		t.Fatalf("delete = %v, %v", ok, err)
+	}
+	box.put(pkA, pkB, frame, time.Now())
+	if n := c.Unpark(context.Background()); n != 0 {
+		t.Errorf("the parked copy surfaced %d times", n)
+	}
+}
