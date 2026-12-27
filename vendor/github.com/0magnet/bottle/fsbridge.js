@@ -165,7 +165,7 @@
 						const w = Atomics.waitAsync(ctl, REQ, served);
 						if (w.async) {
 							const r = await w.value;
-							if (r === 'timed-out') continue;
+							if (r === 'timed-out' || Atomics.load(ctl, REQ) === served) continue; // a late notify of a request already served
 						}
 					}
 					if (stopped) return;

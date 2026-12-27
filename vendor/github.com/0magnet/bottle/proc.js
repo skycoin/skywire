@@ -874,7 +874,8 @@ self.onmessage = async (ev) => {
       }
       return rawRead(fd, buf, offset, length, position, cb);
     };
-    if (m.procPort) installProc(m.procPort, m.vnet);
+    // A vnet that the loader brought stays: it can listen, the dialer cannot.
+    if (m.procPort) installProc(m.procPort, m.vnet && !globalThis.vnet);
 
     const go = new Go();
     go.argv = m.argv.slice();
