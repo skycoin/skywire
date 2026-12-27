@@ -6,6 +6,58 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
+## 1.3.144
+
+**Important security fixes. Please update now.** Details follow in a later release.
+
+Operators:
+
+- A value written in skywire.conf now always wins at the next autoconfig. Check the file
+  if it has `MINHOPS`, `CASCADE`, `VPNSEVERSECURE` or `VPNKS`. Until now false was read
+  as true for the last two. `ISHYPERVISOR=false` turns the hypervisor off. (#6848, #6849, #6866)
+- `hypervisor.dmsg_ui_port` is removed. Use
+  `skywire cli serve add <port> --to 8000 --whitelist <pk>` instead. (#6847)
+- Uptime counts the time of the day a visor was up, and more reports do not raise it.
+  75% is 18 hours of the UTC day. Rewards need a visor on the production deployment. (#6870)
+- Commands that hid a failure now exit 1, for example `svc health` with a service down and
+  `tp rm --remote`. `ut --min 75` includes exactly 75. (#6874)
+- A transport setup node answers HTTP only on its own host. Use dmsg from elsewhere. (#6871)
+- Reward system: when a send ends without a clear answer, look for the transaction id in
+  the `.txt.pending` file of that day before you send again. (#6859)
+
+### Added
+
+- macOS: the installer runs `skywire autoconfig`, as on Linux. (#6848)
+- VPN: the killswitch blocks IPv6 too, on Linux. (#6871)
+- Proxy: `relay.quiet_timeout` sets how long a quiet plain HTTP reply may take. (#6856)
+
+### Changed
+
+- App logs keep their newest 20000 lines. (#6871)
+- The Transports tab opens with one day and needs about 20 MB for it instead of 641 MB. (#6851, #6871)
+- A terminal closes when its user logs out, and a forwarded connection when its key is removed. (#6847)
+- The documentation was checked against the program and corrected. (#6849)
+
+### Fixed
+
+- VPN server: `--secure false` works in skywire.conf and autoconfig, so clients can reach the local network. (#6866, #6875)
+- VPN server: a restart keeps the forwarding rules, and only its own firewall rules are removed. (#6855)
+- VPN client and router: routes and DNS settings come back after a reconnect or a crash. (#6855)
+- Proxy: long quiet replies, requests after an upload and split downloads are no longer cut or damaged. (#6856)
+- Apps start, stop and restart in every case, and an app told to stop stays stopped. (#6868)
+- Apps that run more than once in a visor no longer share their options. (#6874)
+- `config gen`, `vpn server start`, `proxy server start`, `serve add` and `resolver` change only what was given. (#6866)
+- Entries for the skycoin daemon start, they had options it does not know. (#6866)
+- `halt` always ends, and reading a feed can no longer block all of them. (#6851)
+- Skychat groups: roster changes, bans, keys and invites are not lost at a restart. (#6854)
+- Skychat: a deleted message does not come back, and a damaged file is not kept. (#6854)
+- CXO: stored objects are not removed while in use, and a failed publish is tried again. (#6857)
+- Command line: downloads replace a file only when complete, live views survive a restart of the visor, and errors go to stderr. (#6874)
+- `tp rm` reports an ID that no transport has. (#6875)
+- Deployment services: a fault of the store no longer shortens uptimes or bandwidth, traffic is counted once, and visors that vanished leave the feeds. (#6860, #6861, #6863)
+- Deployment services come back after a suspend or restart of their visor. (#6862)
+- Rewards: a day is paid once, and a missed day is calculated later. (#6859, #6864)
+
 ## 1.3.143
 
 **Important security fixes. Please update now.** Details follow in a later release.
