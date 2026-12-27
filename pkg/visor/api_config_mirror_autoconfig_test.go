@@ -102,7 +102,7 @@ var skyenvProbes = map[string]skyenvProbe{
 	"TPSETUPPKS":            {value: "('" + probePK + "')"},
 	"TRANSPORTPORT":         {value: "7777"},
 	"VISORISPUBLIC":         {value: "true"},
-	"VPNKS":                 {value: "'false'"},
+	"VPNKS":                 {value: "'true'"},
 	"VPNROUTER":             {value: "true", needs: []string{"VPNROUTER=false"}},
 	"VPNROUTERBAND":         {value: "'5'", needs: []string{"VPNROUTER=true", "VPNROUTERWIFI=true"}},
 	"VPNROUTERCHANNEL":      {value: "36", needs: []string{"VPNROUTER=true", "VPNROUTERWIFI=true"}},

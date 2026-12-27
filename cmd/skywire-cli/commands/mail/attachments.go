@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"mime"
 	"os"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -77,7 +78,8 @@ func attachmentWrite(path string, data []byte, overwrite bool) error {
 // safeName keeps only the last element of a name a sender chose, without leading dots, so
 // an attachment is no hidden file and stays inside the current directory.
 func safeName(name string) string {
-	name = strings.TrimLeft(filepath.Base(strings.ReplaceAll(name, "\\", "/")), ".")
+	name = strings.TrimLeft(path.Base(strings.ReplaceAll(name, "\\", "/")), ".")
+	name = strings.ReplaceAll(name, ":", "_") // names a drive or a stream on Windows
 	if name == "" || name == "/" {
 		return "attachment"
 	}
