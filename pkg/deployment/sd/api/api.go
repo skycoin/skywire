@@ -73,7 +73,7 @@ type API struct {
 	geoFromIP                   geo.LocationDetails
 	startedAt                   time.Time
 	dmsgAddr                    string
-	DmsgServers                 []string
+	DmsgServers                 httputil.DmsgServerList
 
 	// uptimes caches are refreshed every uptimesCacheDelay.
 	uptimesCache   []store.VisorSummary
@@ -95,7 +95,7 @@ type API struct {
 	// failed to bind or DMSG isn't enabled; the calling sites
 	// null-check via pub == nil so the HTTP path always works
 	// regardless.
-	cxoPublisher *ServicesCXOPublisher
+	cxoPublisher atomic.Pointer[ServicesCXOPublisher]
 
 	// chartsPage is set once StartCharts runs; until then / answers 404.
 	chartsPage atomic.Pointer[charts.Page]
@@ -115,7 +115,7 @@ func (a *API) SetDHTMirror(m interface {
 // disable. Wired by cmd/svc/service-discovery/commands/root.go after
 // the publisher is built; no-op until then.
 func (a *API) SetServicesCXOPublisher(p *ServicesCXOPublisher) {
-	a.cxoPublisher = p
+	a.cxoPublisher.Store(p)
 }
 
 // WarmCXOFromStore pre-populates the CXO publisher's tree from the
@@ -130,7 +130,7 @@ func (a *API) SetServicesCXOPublisher(p *ServicesCXOPublisher) {
 // publisher's queue. Caller should run this once after
 // SetServicesCXOPublisher and before declaring SD ready to serve.
 func (a *API) WarmCXOFromStore(ctx context.Context) int {
-	if a == nil || a.cxoPublisher == nil {
+	if a == nil || a.cxoPublisher.Load() == nil {
 		return 0
 	}
 	types := []string{
@@ -138,18 +138,18 @@ func (a *API) WarmCXOFromStore(ctx context.Context) int {
 		servicedisc.ServiceTypeVPN,
 		servicedisc.ServiceTypeProxy,
 		servicedisc.ServiceTypeSkysocks,
+		servicedisc.ServiceTypeCoin,
 	}
 	var n int
 	for _, sType := range types {
+		readAt := time.Now()
 		services, herr := a.db.Services(ctx, sType, "", "")
 		if herr != nil {
 			a.log.WithField("type", sType).WithError(herr).Warn("CXO warm: failed to list services from store")
 			continue
 		}
-		for i := range services {
-			a.cxoPublisher.PutEntry(&services[i])
-			n++
-		}
+		a.cxoPublisher.Load().ReplaceType(sType, services, readAt)
+		n += len(services)
 	}
 	if n > 0 {
 		// Debug, not Info: this now runs on a periodic republish ticker
@@ -225,7 +225,6 @@ func New(log logging.FieldLogger, db store.Store, nonceDB httpauth.NonceStore,
 		geoFromIP:                   geo.MakeIPDetails(log, geoipURL),
 		startedAt:                   time.Now(),
 		dmsgAddr:                    dmsgAddr,
-		DmsgServers:                 []string{},
 	}
 	api.Handler = api.newRouter()
 	return api
@@ -445,7 +444,7 @@ func (a *API) getEntry(w http.ResponseWriter, r *http.Request) {
 		a.writeError(w, r, sErr.HTTPStatus, sErr.Err)
 		return
 	}
-	httputil.WriteJSON(w, r, http.StatusOK, service)
+	httputil.WriteJSON(w, r, http.StatusOK, service.Public())
 }
 
 /*
@@ -494,6 +493,10 @@ func (a *API) postEntry(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if !servicedisc.ServiceTypeKnown(se.Type) {
+		a.writeError(w, r, http.StatusBadRequest, "unknown service type")
+		return
+	}
 	if se.Type == servicedisc.ServiceTypeVPN || se.Type == servicedisc.ServiceTypeSkysocks {
 		if se.Version == "" {
 			a.log.Error(ErrVisorVersionIsTooOld.Error())
@@ -535,7 +538,7 @@ func (a *API) postEntry(w http.ResponseWriter, r *http.Request) {
 	a.mirrorVisorServices(r.Context(), se.Addr.PubKey())
 	// CXO mirror — best-effort, no-op if the publisher failed to
 	// start (no DMSG).
-	a.cxoPublisher.PutEntry(&se)
+	a.cxoPublisher.Load().PutEntry(&se)
 
 	httputil.WriteJSON(w, r, http.StatusOK, &se)
 }
@@ -569,7 +572,7 @@ func (a *API) delEntry(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.mirrorVisorServices(r.Context(), serviceAddr.PubKey())
-	a.cxoPublisher.DelEntry(sType, serviceAddr.PubKey())
+	a.cxoPublisher.Load().DelEntry(sType, serviceAddr.PubKey())
 	httputil.WriteJSON(w, r, http.StatusOK, true)
 }
 
@@ -607,7 +610,7 @@ func (a *API) deregisterEntry(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		a.mirrorVisorServices(r.Context(), key)
-		a.cxoPublisher.DelEntry(sType, key)
+		a.cxoPublisher.Load().DelEntry(sType, key)
 	}
 	a.log.WithFields(logging.Fields{"Number of Keys": len(keys), "Keys": keys, "Type": sType}).Info("Deregistration process completed.")
 	httputil.WriteJSON(w, r, http.StatusOK, true)
@@ -670,7 +673,7 @@ func (a *API) getUptimesV3(w http.ResponseWriter, r *http.Request, visorsParam s
 		all = []store.VisorSummary{}
 	}
 
-	filtered := all
+	filtered := slices.Clone(all) // the timelines go into this copy, not into the cache
 	if visorsParam != "" {
 		filtered = filterByPKs(all, visorsParam)
 	}
@@ -754,7 +757,7 @@ func (a *API) health(w http.ResponseWriter, r *http.Request) {
 		BuildInfo:   info,
 		StartedAt:   a.startedAt,
 		DmsgAddr:    a.dmsgAddr,
-		DmsgServers: a.DmsgServers,
+		DmsgServers: a.DmsgServers.Load(),
 	})
 }
 

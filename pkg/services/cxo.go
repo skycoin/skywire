@@ -3,6 +3,7 @@ package services
 
 import (
 	"context"
+	"slices"
 	"sync"
 
 	"github.com/skycoin/skywire/pkg/cipher"
@@ -112,12 +113,15 @@ func (s *CXOSet) AddPublisher(ctx context.Context, log *logging.Logger, name str
 		}()
 	}
 	s.mu.Lock()
+	// A resume starts the same feeds again.
+	s.pubs = slices.DeleteFunc(s.pubs, func(p cxoPub) bool { return p.name == name && p.port == port })
 	s.pubs = append(s.pubs, rec)
 	s.mu.Unlock()
 }
 
 func (s *CXOSet) add(a cxoAgg) {
 	s.mu.Lock()
+	s.aggs = slices.DeleteFunc(s.aggs, func(x cxoAgg) bool { return x.name == a.name && x.port == a.port })
 	s.aggs = append(s.aggs, a)
 	s.mu.Unlock()
 }

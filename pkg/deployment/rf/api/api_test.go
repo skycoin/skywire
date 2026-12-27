@@ -160,10 +160,7 @@ func TestGetPairedRoutes_SharedSourceReusesGraph(t *testing.T) {
 	}
 }
 
-// With no opts, minHops and maxHops both default to 0 (covers the
-// grr.Opts == nil branch and graphDepth defaulting to 10). Note: because
-// maxHops stays 0, GetRoute filters out any real (>=1 hop) route, so a direct
-// edge yields 404 rather than 200 — this documents the current behavior.
+// Without options any length up to the limit is searched.
 func TestGetPairedRoutes_NilOpts(t *testing.T) {
 	src, dst := newPK(t), newPK(t)
 	s := newFakeStore()
@@ -171,8 +168,27 @@ func TestGetPairedRoutes_NilOpts(t *testing.T) {
 	api := newTestAPI(s)
 
 	rec := postRoutes(t, api, rfclient.FindRoutesRequest{Edges: []routing.PathEdges{{src, dst}}})
-	if rec.Code != http.StatusNotFound {
-		t.Fatalf("status = %d, want 404 (nil opts => maxHops 0 => no route matches); body: %s", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body: %s", rec.Code, rec.Body.String())
+	}
+}
+
+// A request cannot ask for a longer search or for more pairs than the limits.
+func TestGetPairedRoutes_Limits(t *testing.T) {
+	src, dst := newPK(t), newPK(t)
+	s := newFakeStore()
+	s.saveEntry(src, dst)
+	api := newTestAPI(s)
+	edges := []routing.PathEdges{{src, dst}}
+	rec := postRoutes(t, api, rfclient.FindRoutesRequest{Edges: edges, Opts: &rfclient.RouteOptions{MinHops: 1, MaxHops: 60000}})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d; body: %s", rec.Code, rec.Body.String())
+	}
+	for len(edges) <= maxEdges {
+		edges = append(edges, edges[0])
+	}
+	if rec = postRoutes(t, api, rfclient.FindRoutesRequest{Edges: edges}); rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400", rec.Code)
 	}
 }
 

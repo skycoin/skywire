@@ -70,9 +70,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/cxo/cxoutils"
@@ -113,6 +115,8 @@ type ServicesCXOPublisher struct {
 	// the single worker goroutine (run), so it needs no lock; the encode of
 	// a type's batched leaf reads only from here.
 	state map[string]map[cipher.PubKey][]byte
+	// putAt is when each entry was last registered. Worker-only, like state.
+	putAt map[string]map[cipher.PubKey]time.Time
 
 	mu        sync.Mutex
 	lastError error
@@ -148,6 +152,7 @@ func StartServicesCXOPublisher(_ context.Context, dmsgC *dmsg.Client, sk cipher.
 		events: make(chan func(), publishQueueDepth),
 		done:   make(chan struct{}),
 		state:  make(map[string]map[cipher.PubKey][]byte),
+		putAt:  make(map[string]map[cipher.PubKey]time.Time),
 	}
 	p.wg.Add(1)
 	go p.run()
@@ -248,15 +253,19 @@ func (p *ServicesCXOPublisher) PutEntry(svc *servicedisc.Service) {
 	// caller's CPU pays for this either way; doing it pre-queue
 	// also means a bad entry is rejected synchronously instead of
 	// silently after a queue hop.
-	body, err := json.Marshal(svc)
+	body, err := json.Marshal(svc.Public())
 	if err != nil {
 		p.log.WithError(err).Debug("Failed to marshal service entry leaf")
 		p.recordError(err)
 		return
 	}
 	svcType := svc.Type
-	pk := svc.Addr.PubKey()
+	pk, now := svc.Addr.PubKey(), time.Now()
 	p.submit(func() {
+		if p.putAt[svcType] == nil {
+			p.putAt[svcType] = make(map[cipher.PubKey]time.Time)
+		}
+		p.putAt[svcType][pk] = now
 		// Heartbeat short-circuit: a re-register whose marshaled Service
 		// is byte-identical to what we already hold changes nothing a
 		// subscriber sees, so skip the re-encode entirely.
@@ -264,6 +273,37 @@ func (p *ServicesCXOPublisher) PutEntry(svc *servicedisc.Service) {
 			return
 		}
 		p.stateSet(svcType, pk, body)
+		p.flushType(svcType)
+	})
+}
+
+// ReplaceType makes services, read from the store at readAt, the whole set of a type, so
+// that expired ones leave the feed. Entries registered since readAt stay.
+func (p *ServicesCXOPublisher) ReplaceType(svcType string, services []servicedisc.Service, readAt time.Time) {
+	if p == nil || p.pub == nil {
+		return
+	}
+	bodies := make(map[cipher.PubKey][]byte, len(services))
+	for i := range services {
+		body, err := json.Marshal(services[i].Public())
+		if err != nil {
+			p.recordError(err)
+			return
+		}
+		bodies[services[i].Addr.PubKey()] = body
+	}
+	p.submit(func() {
+		for pk, at := range p.putAt[svcType] {
+			if at.Before(readAt) {
+				delete(p.putAt[svcType], pk)
+			} else if body := p.state[svcType][pk]; body != nil {
+				bodies[pk] = body
+			}
+		}
+		if maps.EqualFunc(p.state[svcType], bodies, bytes.Equal) {
+			return
+		}
+		p.state[svcType] = bodies
 		p.flushType(svcType)
 	})
 }

@@ -589,7 +589,7 @@ func (api *API) health(w http.ResponseWriter, r *http.Request) {
 		BuildInfo:   info,
 		StartedAt:   api.startedAt,
 		DmsgAddr:    api.dmsgAddr,
-		DmsgServers: api.DmsgServers,
+		DmsgServers: api.DmsgServers.Load(),
 	})
 }
 

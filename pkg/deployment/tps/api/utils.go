@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"time"
 
 	rpc "github.com/0magnet/gobrpc"
 
@@ -28,13 +29,21 @@ func (api *API) visorResponse(w http.ResponseWriter, r *http.Request, pk cipher.
 	httputil.WriteJSON(w, r, http.StatusOK, result)
 }
 
+// visorCallTimeout bounds one call to a visor, which may have to dial a transport.
+const visorCallTimeout = time.Minute
+
 func (api *API) callVisorRPC(ctx context.Context, pk cipher.PubKey, method string, req, result any) error {
 	port := skyenv.DmsgTransportSetupPort
 	conn, err := api.dmsgC.Dial(ctx, dmsg.Addr{PK: pk, Port: port})
 	if err != nil {
 		return fmt.Errorf("error dialing remote visor: %w", err)
 	}
+	if err := conn.SetDeadline(time.Now().Add(visorCallTimeout)); err != nil {
+		conn.Close() //nolint:errcheck,gosec
+		return err
+	}
 	client := rpc.NewClient(conn)
+	defer client.Close() //nolint:errcheck
 
 	err = client.Call(method, req, result)
 	if errors.Is(err, io.EOF) {

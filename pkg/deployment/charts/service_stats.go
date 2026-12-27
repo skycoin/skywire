@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"regexp"
 	"runtime"
 	"runtime/metrics"
 	"slices"
@@ -134,17 +135,27 @@ func (s *ServiceStats) Handler(next http.Handler) http.Handler {
 		rw := &countingWriter{ResponseWriter: w, status: http.StatusOK}
 		start := time.Now()
 		next.ServeHTTP(rw, r)
-		pattern := *routePattern
-		if pattern == "" {
-			pattern = firstSegment(r.URL.Path)
+		endpoint := r.Method + " " + *routePattern
+		if *routePattern == "" {
+			endpoint = r.Method + " " + firstSegment(r.URL.Path)
+			if rw.status >= http.StatusBadRequest {
+				endpoint = "unknown path"
+			}
 		}
-		s.record(r.Method+" "+pattern, callerVersion(r), rw.status, rw.n, time.Since(start))
+		s.record(endpoint, callerVersion(r), rw.status, rw.n, time.Since(start))
 	})
 }
 
 func (s *ServiceStats) record(endpoint, version string, status int, n int64, took time.Duration) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if _, ok := s.reqs[endpoint]; !ok && len(s.reqs) >= maxNamesPerSample {
+		endpoint = "other"
+	}
+	version = VersionLabel(version)
+	if _, ok := s.vers[version]; !ok && len(s.vers) >= maxNamesPerSample {
+		version = "other"
+	}
 	s.reqs[endpoint]++
 	s.vers[version]++
 	s.codes[strconv.Itoa(status/100)+"xx"]++
@@ -152,6 +163,20 @@ func (s *ServiceStats) record(endpoint, version string, status int, n int64, too
 	if len(s.timings) < maxTimings {
 		s.timings = append(s.timings, float64(took)/float64(time.Millisecond))
 	}
+}
+
+// maxNamesPerSample bounds the endpoints and the versions of one sample. Callers choose
+// both, and the samples are kept for a year.
+const maxNamesPerSample = 100
+
+var versionPattern = regexp.MustCompile(`^(v?[0-9]+\.[0-9]+[0-9A-Za-z.+_-]*|none|unknown)$`)
+
+// VersionLabel is the version as a chart names it, "other" for what is no version.
+func VersionLabel(version string) string {
+	if len(version) > 64 || !versionPattern.MatchString(version) {
+		return "other"
+	}
+	return version
 }
 
 func firstSegment(p string) string {

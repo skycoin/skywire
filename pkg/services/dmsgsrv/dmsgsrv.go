@@ -555,7 +555,7 @@ func (s *service) serveRouteSetup(ctx context.Context, dmsgC *dmsg.Client) {
 	defer lis.Close() //nolint:errcheck
 
 	snLog.WithField("dmsg_port", skyenv.DmsgSetupPort).Info("Route setup-node listening")
-	serveSetupConns(ctx, lis, router.WrapDmsgClient(dmsgC), snLog)
+	serveSetupConns(ctx, lis, router.WrapDmsgClient(dmsgC), setupFirstRequestWithin, snLog)
 }
 
 // maxConcurrentSetups bounds the setup requests served at once.
@@ -565,10 +565,28 @@ const maxConcurrentSetups = 20
 // so a peer that sends nothing cannot hold a slot past it.
 const setupConnTimeout = 2 * time.Minute
 
+// setupFirstRequestWithin is how long a peer may hold a slot before it asks for anything.
+const setupFirstRequestWithin = 10 * time.Second
+
+// setupConn gives a conn its full time once the first request arrives.
+type setupConn struct {
+	net.Conn
+	asked bool
+}
+
+func (c *setupConn) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	if n > 0 && !c.asked {
+		c.asked = true
+		c.SetDeadline(time.Now().Add(setupConnTimeout + 10*time.Second)) //nolint:errcheck,gosec
+	}
+	return n, err
+}
+
 // serveSetupConns serves each accepted conn on its own goroutine, at most
 // maxConcurrentSetups at once. A full set of slots stops the accepting, so
 // the listener's backlog absorbs a burst instead of parked goroutines.
-func serveSetupConns(ctx context.Context, lis net.Listener, dialer network.Dialer, snLog *logging.Logger) {
+func serveSetupConns(ctx context.Context, lis net.Listener, dialer network.Dialer, firstRequestWithin time.Duration, snLog *logging.Logger) {
 	sem := make(chan struct{}, maxConcurrentSetups)
 	setupMetrics := setupmetrics.NewEmpty()
 
@@ -616,9 +634,9 @@ func serveSetupConns(ctx context.Context, lis net.Listener, dialer network.Diale
 
 		go func() {
 			defer func() { <-sem }()
-			defer conn.Close()                                                  //nolint:errcheck
-			conn.SetDeadline(time.Now().Add(setupConnTimeout + 10*time.Second)) //nolint:errcheck,gosec
-			rpcS.ServeConn(conn)
+			defer conn.Close()                                   //nolint:errcheck
+			conn.SetDeadline(time.Now().Add(firstRequestWithin)) //nolint:errcheck,gosec
+			rpcS.ServeConn(&setupConn{Conn: conn})
 		}()
 	}
 }

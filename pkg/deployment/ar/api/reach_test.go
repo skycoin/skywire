@@ -148,6 +148,23 @@ func TestReachBookMovedAddressVoidsVerdict(t *testing.T) {
 	require.Empty(t, record(b, pk).Open, "the old address's verdict must not carry over")
 }
 
+// One move is probed at once, a visor that names one port after another is not.
+func TestReachBookDoesNotFollowPortAfterPort(t *testing.T) {
+	b, fp := newTestBook(t, nil)
+	pk, _ := cipher.GenerateKeyPair()
+	for i, port := range []string{"1", "2", "3", "4", "5"} {
+		b.noteBind(types.STCPR, pk, addrresolver.VisorData{RemoteAddr: "203.0.113.9", Port: port})
+		if i < 2 {
+			require.Equal(t, "203.0.113.9:"+port, waitProbe(t, fp))
+		}
+	}
+	select {
+	case target := <-fp.called:
+		t.Fatalf("probed %s", target)
+	case <-time.After(100 * time.Millisecond):
+	}
+}
+
 func TestReachBookLiveDeclAndSweep(t *testing.T) {
 	b, _ := newTestBook(t, nil)
 	pk, _ := cipher.GenerateKeyPair()

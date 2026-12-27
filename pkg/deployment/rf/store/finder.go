@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/routing"
@@ -100,6 +101,9 @@ type routeEntry struct {
 	err    error
 }
 
+// sharedSearchTimeout bounds a search that several callers may wait for.
+const sharedSearchTimeout = 30 * time.Second
+
 // GetRouteWeighted returns up to `number` routes source→destination, memoized
 // per Graph. The exhaustive BFS over the (dense) transport graph is expensive
 // — seconds per request for well-connected pairs — and the fleet re-asks for
@@ -115,10 +119,16 @@ func (g *Graph) GetRouteWeighted(ctx context.Context, source, destination cipher
 	if number <= 0 {
 		number = 1
 	}
+	if ctx.Err() != nil {
+		return nil, ErrContextClosed
+	}
 	key := routeKey{source, destination, minLen, maxLen, number, byLatency}
 	ei, _ := g.routeMemo.LoadOrStore(key, &routeEntry{})
 	e := ei.(*routeEntry)
 	e.once.Do(func() {
+		// Others may wait for this search, so it goes on when the caller leaves.
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sharedSearchTimeout)
+		defer cancel()
 		e.routes, e.err = g.computeRouteWeighted(ctx, source, destination, minLen, maxLen, number, byLatency)
 		if e.err != nil {
 			// Don't cache failures — a later request (or a warmer graph)

@@ -214,3 +214,23 @@ func (p Service) String() string {
 	sString, _ := json.Marshal(serviceMap) // nolint:errcheck
 	return string(sString)
 }
+
+// ServiceTypeKnown reports whether t is a type that service discovery keeps.
+func ServiceTypeKnown(t string) bool {
+	switch t {
+	case ServiceTypeSkysocks, ServiceTypeProxy, ServiceTypeVPN, ServiceTypeVisor, ServiceTypeCoin:
+		return true
+	}
+	return false
+}
+
+// Public is the entry as others may see it, without the LAN addresses unless the visor
+// chose to show them.
+func (s *Service) Public() *Service {
+	public := *s
+	if !s.DisplayNodeIP {
+		public.LocalIPs = nil
+	}
+	public.DisplayNodeIP = false
+	return &public
+}

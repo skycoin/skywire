@@ -2,10 +2,12 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -30,9 +32,6 @@ type API struct {
 	// the actual current addresses of each known dmsg-server PK rather
 	// than the addresses baked into services-config.json at build time.
 	servicesMu sync.RWMutex
-
-	dmsghttpConf   httputil.DMSGHTTPConf
-	dmsghttpConfTs time.Time
 
 	closeOnce sync.Once
 	closeC    chan struct{}
@@ -94,12 +93,11 @@ func New(log *logging.Logger, conf Config, domain, dmsgAddr string) *API {
 	}
 
 	api := &API{
-		log:            log,
-		startedAt:      time.Now(),
-		services:       &svcs,
-		dmsghttpConfTs: time.Now().Add(-5 * time.Minute),
-		closeC:         make(chan struct{}),
-		dmsgAddr:       dmsgAddr,
+		log:       log,
+		startedAt: time.Now(),
+		services:  &svcs,
+		closeC:    make(chan struct{}),
+		dmsgAddr:  dmsgAddr,
 	}
 
 	r := httputil.NewRouter()
@@ -159,7 +157,7 @@ func (a *API) refreshDmsgServers() {
 	a.servicesMu.RLock()
 	dmsgdURL := a.services.DmsgDiscovery
 	a.servicesMu.RUnlock()
-	if dmsgdURL == "" {
+	if !strings.HasPrefix(dmsgdURL, "http://") && !strings.HasPrefix(dmsgdURL, "https://") { // only over plain HTTP
 		return
 	}
 	live := fetchDMSGServers(dmsgdURL)
@@ -207,21 +205,14 @@ func (a *API) Services() deployment.Services {
 }
 
 func (a *API) dmsghttp(w http.ResponseWriter, r *http.Request) {
-	if time.Now().Add(-5 * time.Minute).After(a.dmsghttpConfTs) {
-		a.dmsghttpConf = a.dmsghttpConfGen()
-		a.dmsghttpConfTs = time.Now()
-	}
-	httputil.WriteJSON(w, r, http.StatusOK, a.dmsghttpConf)
+	httputil.WriteJSON(w, r, http.StatusOK, a.dmsghttpConfGen())
 }
 
 func (a *API) dmsghttpConfGen() httputil.DMSGHTTPConf {
 	a.servicesMu.RLock()
 	defer a.servicesMu.RUnlock()
 	// Deployment services are dmsg-only: serve the dmsg:// service addresses
-	// straight from the embedded config (services-config.json's *_dmsg fields —
-	// the single source of truth), with no runtime clearnet health-probe. The
-	// bootstrap server list is the in-memory DmsgServers (embedded, kept current
-	// by refreshDmsgServers).
+	// straight from the embedded config (services-config.json's *_dmsg fields).
 	var dmsghttpConf httputil.DMSGHTTPConf
 	for _, s := range a.services.DmsgServers {
 		var e httputil.DMSGServersConf
@@ -239,11 +230,21 @@ func (a *API) dmsghttpConfGen() httputil.DMSGHTTPConf {
 
 func fetchDMSGServers(url string) []httputil.DMSGServersConf {
 	var dmsgServersList []httputil.DMSGServersConf
-	resp, err := http.Get(fmt.Sprintf("%s/dmsg-discovery/all_servers", url))
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/dmsg-discovery/all_servers", url), nil)
 	if err != nil {
 		return dmsgServersList
 	}
-	body, err := io.ReadAll(resp.Body)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return dmsgServersList
+	}
+	defer resp.Body.Close() //nolint:errcheck
+	if resp.StatusCode != http.StatusOK {
+		return dmsgServersList
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
 		return dmsgServersList
 	}

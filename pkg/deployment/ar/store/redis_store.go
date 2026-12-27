@@ -243,12 +243,20 @@ func (s *redisStore) getAllFromIndex(ctx context.Context, netType types.Type) ([
 		// this runs, and the cleanup is bounded (single SREM with a
 		// small stale slice).
 		go func() { //nolint:gosec // intentional bg ctx, see comment above
-			s.client.SRem(context.Background(), idx, stale...) //nolint:errcheck
+			removeExpiredScript.Run(context.Background(), s.client, []string{idx}, append([]any{fmt.Sprintf("%s:%s:", serviceName, netType)}, stale...)...) //nolint:errcheck
 		}()
 	}
 
 	return live, nil
 }
+
+// removeExpiredScript takes the members whose key is still gone out of the index. A visor
+// may have bound again since they were found stale.
+var removeExpiredScript = redis.NewScript(`
+for i = 2, #ARGV do
+  if redis.call('EXISTS', ARGV[1] .. ARGV[i]) == 0 then redis.call('SREM', KEYS[1], ARGV[i]) end
+end
+return 0`)
 
 func getKey(kind string, pk cipher.PubKey) string {
 	return fmt.Sprintf("%s:%s:%s", serviceName, kind, pk.String())

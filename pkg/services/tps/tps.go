@@ -107,20 +107,21 @@ func (s *service) Run(ctx context.Context) error {
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
+	served := make(chan error, 1)
 	go func() {
 		logger.Info("Starting dmsg RPC listener")
-		if err := tpsAPI.ServeDmsg(runCtx); err != nil {
-			if runCtx.Err() == nil {
-				logger.WithError(err).Error("Dmsg server error")
-			}
+		err := tpsAPI.ServeDmsg(runCtx)
+		if runCtx.Err() != nil {
+			err = nil
 		}
+		served <- err
+		cancel()
 	}()
 
 	// Visors and `skywire cli tp --remote` use the dmsg RPC; port 0 leaves
 	// out the old plain-HTTP admin API.
 	if conf.Port == 0 {
-		<-runCtx.Done()
-		return nil
+		return <-served
 	}
 
 	srv := &http.Server{
@@ -156,6 +157,5 @@ func (s *service) Run(ctx context.Context) error {
 		}
 	}()
 
-	<-runCtx.Done()
-	return nil
+	return <-served
 }

@@ -166,15 +166,8 @@ func newHandlerAPI() *API {
 		log:       testLogger(),
 		startedAt: time.Now(),
 		services:  &svcs,
-		// Seed the cache timestamp comfortably past the 5m window so the first
-		// /dmsghttp call always regenerates. Using exactly -5m sits on the
-		// staleness boundary (now()-5m vs confTs), which the coarse Windows
-		// clock resolves as equal — skipping the first generation and breaking
-		// both the content and the cache-hit assertions in
-		// TestDmsghttp_GeneratesThenCaches.
-		dmsghttpConfTs: time.Now().Add(-10 * time.Minute),
-		closeC:         make(chan struct{}),
-		dmsgAddr:       "dmsg://test:0",
+		closeC:    make(chan struct{}),
+		dmsgAddr:  "dmsg://test:0",
 	}
 }
 
@@ -232,7 +225,7 @@ func dmsgServingHandler(dmsgAddr, serverStatic, serverAddr string) func(*http.Re
 	}
 }
 
-func TestDmsghttp_GeneratesThenCaches(t *testing.T) {
+func TestDmsghttp_Generates(t *testing.T) {
 	// dmsghttpConfGen serves the dmsg:// service addresses straight from the
 	// embedded config's *_dmsg fields and the in-memory DmsgServers list, with
 	// no runtime health-probe, so seed both directly on the services config.
@@ -244,12 +237,11 @@ func TestDmsghttp_GeneratesThenCaches(t *testing.T) {
 		DmsgServers:         []deployment.DmsgServerEntry{server},
 	}
 	a := &API{
-		log:            testLogger(),
-		startedAt:      time.Now(),
-		services:       &svcs,
-		dmsghttpConfTs: time.Now().Add(-10 * time.Minute),
-		closeC:         make(chan struct{}),
-		dmsgAddr:       "dmsg://test:0",
+		log:       testLogger(),
+		startedAt: time.Now(),
+		services:  &svcs,
+		closeC:    make(chan struct{}),
+		dmsgAddr:  "dmsg://test:0",
 	}
 
 	rec := httptest.NewRecorder()
@@ -268,21 +260,6 @@ func TestDmsghttp_GeneratesThenCaches(t *testing.T) {
 		t.Errorf("DMSGServers = %+v, want one entry with address 1.1.1.1:8080", conf.DMSGServers)
 	}
 
-	// Second call within the 5m window must serve the cache: mutate the source
-	// config, and the response must still be the original cached conf.
-	cachedTs := a.dmsghttpConfTs
-	svcs.AddressResolverDmsg = "dmsg://changed:0"
-	rec2 := httptest.NewRecorder()
-	a.dmsghttp(rec2, httptest.NewRequest(http.MethodGet, "/dmsghttp", nil))
-	if rec2.Code != http.StatusOK {
-		t.Fatalf("cached call status = %d, want 200", rec2.Code)
-	}
-	if !a.dmsghttpConfTs.Equal(cachedTs) {
-		t.Error("dmsghttpConfTs changed on a cached call; cache was not used")
-	}
-	if !bytes.Equal(rec.Body.Bytes(), rec2.Body.Bytes()) {
-		t.Error("cached response differs from generated response")
-	}
 }
 
 // --- refreshDmsgServers ---

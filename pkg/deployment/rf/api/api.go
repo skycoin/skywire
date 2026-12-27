@@ -4,6 +4,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"sync/atomic"
@@ -31,6 +32,13 @@ const maxNumberOfRoutes = 3
 // with the count). Sized comfortably above any realistic mux degree.
 const routesCeiling = 20
 
+// Limits of one request, which anybody may send.
+const (
+	maxHopsSearched = 10
+	maxEdges        = 100
+	requestTimeout  = time.Minute
+)
+
 // API represents the api of the route-finder service.
 type API struct {
 	// Stats, when set, adds the process and traffic charts to the status page.
@@ -42,7 +50,7 @@ type API struct {
 	graphCache                  *routeFinder.GraphCache
 	startedAt                   time.Time
 	dmsgAddr                    string
-	DmsgServers                 []string
+	DmsgServers                 httputil.DmsgServerList
 
 	stats      requestStats
 	chartsPage atomic.Pointer[charts.Page]
@@ -63,7 +71,6 @@ func New(s store.Store, logger logging.FieldLogger, enableMetrics bool, dmsgAddr
 		graphCache:                  routeFinder.NewGraphCache(s, routeFinder.DefaultCacheRefresh, logger),
 		startedAt:                   time.Now(),
 		dmsgAddr:                    dmsgAddr,
-		DmsgServers:                 []string{},
 	}
 	r := httputil.NewRouter()
 
@@ -146,22 +153,26 @@ func (a *API) getPairedRoutes(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 
-	var minHops, maxHops int
+	if len(grr.Edges) > maxEdges {
+		a.handleError(w, r, http.StatusBadRequest, fmt.Errorf("%d routes asked, at most %d are answered", len(grr.Edges), maxEdges))
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), requestTimeout)
+	defer cancel()
+
+	maxHops := maxHopsSearched
+	var minHops int
 	numRoutes := maxNumberOfRoutes
 	if grr.Opts != nil {
-		minHops = int(grr.Opts.MinHops)
-		maxHops = int(grr.Opts.MaxHops)
+		minHops = min(int(grr.Opts.MinHops), maxHopsSearched)
+		if grr.Opts.MaxHops > 0 {
+			maxHops = min(int(grr.Opts.MaxHops), maxHopsSearched)
+		}
 		// Honor the caller's requested route count (mux degree +
 		// headroom), bounded by routesCeiling. Zero keeps the default.
 		if grr.Opts.NumRoutes > 0 {
 			numRoutes = min(int(grr.Opts.NumRoutes), routesCeiling)
 		}
-	}
-
-	// Limit graph exploration depth to prevent OOM on large networks.
-	graphDepth := maxHops
-	if graphDepth <= 0 || graphDepth > 10 {
-		graphDepth = 10
 	}
 
 	// Prefer the shared, background-refreshed full graph — every source reuses the
@@ -181,7 +192,7 @@ func (a *API) getPairedRoutes(w http.ResponseWriter, r *http.Request) {
 			graphs[srcPK] = fullGraph
 			continue
 		}
-		graph, err := routeFinder.NewGraphWithDepth(r.Context(), a.store, srcPK, graphDepth)
+		graph, err := routeFinder.NewGraphWithDepth(ctx, a.store, srcPK, maxHops)
 		if err != nil {
 			if err == store.ErrTransportNotFound {
 				a.stats.miss()
@@ -207,7 +218,7 @@ func (a *API) getPairedRoutes(w http.ResponseWriter, r *http.Request) {
 		// returning lowest-total-latency routes (with a per-hop penalty for
 		// unmeasured edges) costs nothing extra and replaces the old
 		// shortest-hop-but-arbitrary ordering.
-		forwardRoutes, err := graph.GetRouteWeighted(r.Context(), srcPK, dstPK, minHops, maxHops, numRoutes, true)
+		forwardRoutes, err := graph.GetRouteWeighted(ctx, srcPK, dstPK, minHops, maxHops, numRoutes, true)
 		if err != nil {
 			a.stats.miss()
 			a.handleError(w, r, http.StatusNotFound, err)
@@ -237,7 +248,7 @@ func (a *API) health(w http.ResponseWriter, r *http.Request) {
 		BuildInfo:   info,
 		StartedAt:   a.startedAt,
 		DmsgAddr:    a.dmsgAddr,
-		DmsgServers: a.DmsgServers,
+		DmsgServers: a.DmsgServers.Load(),
 	})
 }
 

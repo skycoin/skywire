@@ -102,6 +102,9 @@ type cached struct {
 
 const cacheFor = time.Minute
 
+// renderTimeout bounds one rendering.
+const renderTimeout = 30 * time.Second
+
 // ServeHTTP renders the page for ?range=, from a copy at most a minute old.
 func (p *Page) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	serveRendered(w, r, p.render, p.Log)
@@ -119,7 +122,10 @@ func serveRendered(w http.ResponseWriter, r *http.Request, render func(context.C
 			rg = x
 		}
 	}
-	c, err := render(r.Context(), rg)
+	// The page is kept for everybody, so it is finished even when this reader leaves.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), renderTimeout)
+	defer cancel()
+	c, err := render(ctx, rg)
 	if err != nil {
 		if log != nil {
 			log.WithError(err).WithField("range", rg.Name).Warn("charts page render failed")

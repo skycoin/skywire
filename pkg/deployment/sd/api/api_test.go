@@ -300,7 +300,7 @@ func TestAPI_GetService(t *testing.T) {
 func TestAPI_UpdateService(t *testing.T) {
 	service := servicedisc.Service{
 		Addr: servicedisc.SWAddr{},
-		Type: "type",
+		Type: servicedisc.ServiceTypeProxy,
 	}
 
 	serviceBytes, err := json.Marshal(&service)
