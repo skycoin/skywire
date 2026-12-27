@@ -61,6 +61,16 @@ func (f ServiceFilter) Matching(body string) ([]servicedisc.Service, error) {
 	return matching, nil
 }
 
+// Listed returns the matching services that are online, as the plain list does, or only the
+// offline ones, or all. A service looked up by key is returned whatever its status.
+func (f ServiceFilter) Listed(body string, offline, all bool, uptimes func() string) ([]servicedisc.Service, error) {
+	list, err := f.Matching(body)
+	if err != nil || (!offline && (all || f.PK != "")) {
+		return list, err
+	}
+	return ServicesByStatus(list, uptimes(), !offline)
+}
+
 // ServicesByStatus keeps the services whose visor is online, or offline, by
 // the answer of the uptime tracker.
 func ServicesByStatus(list []servicedisc.Service, uptimes string, online bool) ([]servicedisc.Service, error) {

@@ -698,7 +698,7 @@ func init() {
 	listCmd.Flags().StringVarP(&sdURL, "sdurl", "a", dep.ServiceDiscovery, "service discovery url")
 	listCmd.Flags().StringVarP(&utURL, "uturl", "w", dep.TransportDiscovery, "TPD-integrated uptime tracker url")
 	listCmd.Flags().BoolVarP(&rawData, "raw", "r", false, "print raw json data")
-	listCmd.Flags().BoolVarP(&noFilterOnline, "noton", "o", false, "do not filter by online status in UT")
+	listCmd.Flags().BoolVarP(&noFilterOnline, "noton", "o", false, "list the offline servers too")
 	listCmd.Flags().StringVar(&cacheDirSD, "cds", cacheDirPath(dep.ServiceDiscovery), "SD cache dir (\"\" to disable)")
 	listCmd.Flags().StringVar(&cacheDirUT, "cdu", cacheDirPath(dep.TransportDiscovery), "UT cache dir (\"\" to disable)")
 	listCmd.Flags().IntVarP(&cacheFilesAge, "cfa", "m", 5, "update cache files if older than n minutes")
@@ -739,13 +739,8 @@ var listCmd = &cobra.Command{
 		// --- If JSON output requested ---
 		if jsonOutput {
 			filter := internal.ServiceFilter{PK: pk, Country: country, Version: version, MinVersion: minVersion, MaxVersion: maxVersion}
-			list, err := filter.Matching(sds)
+			list, err := filter.Listed(sds, showOffline, noFilterOnline, fetchUptimes)
 			internal.Catch(cmd.Flags(), err)
-			// The plain list has always held the offline servers too.
-			if showOffline || (stats && !noFilterOnline) {
-				list, err = internal.ServicesByStatus(list, fetchUptimes(), !showOffline)
-				internal.Catch(cmd.Flags(), err)
-			}
 			if stats {
 				internal.PrintOutput(cmd.Flags(), struct {
 					Count int `json:"count"`

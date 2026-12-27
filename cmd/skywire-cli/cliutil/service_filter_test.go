@@ -50,3 +50,35 @@ func TestServiceFilter(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{two}, keys(offline))
 }
+
+// The JSON list shows the servers that the plain list shows.
+func TestServicesListed(t *testing.T) {
+	const up = "02a49bc0aa1b5b78f638e9189be4ed095bac5d6839c828465a8350f80ac07629c0"
+	const down = "03717576ada5b1744e395c66c2bb11cea73b0e23d0dcd54422139b1a7f12e962c4"
+	body := `[{"address":"` + up + `:3"},{"address":"` + down + `:3"}]`
+	for name, tc := range map[string]struct {
+		filter       ServiceFilter
+		offline, all bool
+		want         []string
+		asked        bool
+	}{
+		"default":           {want: []string{up}, asked: true},
+		"noton":             {all: true, want: []string{up, down}},
+		"offline":           {offline: true, want: []string{down}, asked: true},
+		"offline and noton": {offline: true, all: true, want: []string{down}, asked: true},
+		"by key":            {filter: ServiceFilter{PK: down}, want: []string{down}},
+	} {
+		asked := false
+		list, err := tc.filter.Listed(body, tc.offline, tc.all, func() string {
+			asked = true
+			return `[{"pk":"` + up + `","on":true},{"pk":"` + down + `","on":false}]`
+		})
+		require.NoError(t, err, name)
+		keys := []string{}
+		for _, svc := range list {
+			keys = append(keys, svc.Addr.PubKey().String())
+		}
+		require.Equal(t, tc.want, keys, name)
+		require.Equal(t, tc.asked, asked, name)
+	}
+}

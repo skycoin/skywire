@@ -25,7 +25,8 @@ skywire cli proxy list      # public keys of visors running a skysocks server (f
 skywire cli proxy test      # test each: has-transport? + an HTTP request through it; shows reachability + latency
 ```
 
-`proxy list` prints `<public-key> <country> <version>` per server. `proxy test`
+`proxy list` prints `<public-key> <country> <version>` per online server, and
+`--json` gives the same servers. `--noton` adds the offline ones. `proxy test`
 ranks them by response latency; useful flags:
 
 - `--connect` — just open transports to all online proxies (no HTTP test).

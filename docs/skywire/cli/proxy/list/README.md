@@ -25,7 +25,7 @@ skywire cli proxy list
       --json             print output in json
       --maxv string      filter by maximum version (<=)
       --minv string      filter by minimum version (>=)
-  -o, --noton            do not filter by online status in UT
+  -o, --noton            list the offline servers too
       --offline          show only offline servers (red)
   -k, --pk string        check proxy service discovery for public key
   -r, --raw              print raw json data
