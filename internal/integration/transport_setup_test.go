@@ -30,9 +30,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// transportSetupAPI is the transport-setup service's HTTP API base URL. Plain
-// HTTP on TCP :80 (docker/integration/transport-setup.json "port": 80).
-const transportSetupAPI = "http://transport-setup:80"
+// transportSetupAPI is the HTTP API of the setup node, called inside visor-s because it
+// listens on that host only. docker/integration/transport-setup.json sets the port.
+const transportSetupAPI = "http://127.0.0.1:80"
 
 // tpsTransport mirrors the JSON of pkg/transport/setup.TransportResponse (the
 // shape returned by POST /add and each element of GET /{pk}/transports). The
@@ -73,12 +73,12 @@ func TestEnv_TransportSetup(t *testing.T) {
 	// listTransports fetches visor pk's transports through the API. Returns the
 	// parsed list and whether the call cleanly succeeded (exit 0 + valid JSON).
 	listTransports := func(pk string) ([]tpsTransport, bool) {
-		res, err := env.execResult(fmt.Sprintf("curl -s -S -m 20 %s/%s/transports", transportSetupAPI, pk))
-		if err != nil || res.ExitCode != 0 {
+		res, err := env.ExecInContainerByName(fmt.Sprintf("curl -s -S -m 20 %s/%s/transports", transportSetupAPI, pk), visorS)
+		if err != nil {
 			return nil, false
 		}
 		var tps []tpsTransport
-		if json.Unmarshal([]byte(res.Stdout()), &tps) != nil {
+		if json.Unmarshal([]byte(res), &tps) != nil {
 			return nil, false
 		}
 		return tps, true
@@ -105,11 +105,11 @@ func TestEnv_TransportSetup(t *testing.T) {
 	var created tpsTransport
 	var last string
 	require.Eventually(t, func() bool {
-		res, err := env.execResult(addCmd)
-		if err != nil || res.ExitCode != 0 {
+		res, err := env.ExecInContainerByName(addCmd, visorS)
+		if err != nil {
 			return false
 		}
-		last = res.Stdout()
+		last = res
 		if json.Unmarshal([]byte(last), &created) != nil {
 			return false
 		}
@@ -137,10 +137,9 @@ func TestEnv_TransportSetup(t *testing.T) {
 	// POST /remove drives the visor's TransportGateway.RemoveTransport directly
 	// (the local HTTP path; remote dmsg removal is blocked by the gateway).
 	rmBody := fmt.Sprintf(`{"from":"%s","id":"%s"}`, pkA, created.ID)
-	rmRes, err := env.execResult(fmt.Sprintf("curl -s -S -m 20 -X POST -d %s %s/remove", rmBody, transportSetupAPI))
+	rmRes, err := env.ExecInContainerByName(fmt.Sprintf("curl -s -S -m 20 -X POST -d %s %s/remove", rmBody, transportSetupAPI), visorS)
 	require.NoError(t, err)
-	require.Equal(t, 0, rmRes.ExitCode, "remove curl failed: %s", rmRes.Stderr())
-	require.Contains(t, rmRes.Stdout(), "true", "transport-setup /remove should report Result:true; got %.150q", rmRes.Stdout())
+	require.Contains(t, rmRes, "true", "transport-setup /remove should report Result:true; got %.150q", rmRes)
 	t.Logf("transport-setup removed transport %s", created.ID)
 
 	t.Logf("TestEnv_TransportSetup completed in %v", time.Since(start).Round(time.Second))

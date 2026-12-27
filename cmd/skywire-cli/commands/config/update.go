@@ -80,7 +80,7 @@ func init() {
 	updateCmd.AddCommand(vpnServerUpdateCmd)
 	vpnServerUpdateCmd.Flags().SortFlags = false
 	vpnServerUpdateCmd.Flags().StringVarP(&addVPNServerWhitelist, "whitelist", "w", "", "comma-separated public keys allowed to connect (empty = allow all)")
-	vpnServerUpdateCmd.Flags().StringVar(&setVPNServerSecure, "secure", "", "change secure mode status of vpn-server")
+	vpnServerUpdateCmd.Flags().StringVar(&setVPNServerSecure, "secure", "", "true (default) keeps vpn clients out of the local network of the vpn server, false lets them reach it")
 	vpnServerUpdateCmd.Flags().StringVar(&setVPNServerAutostart, "autostart", "", "change autostart of vpn-server")
 	vpnServerUpdateCmd.Flags().StringVar(&setVPNServerNetIfc, "netifc", "", "set default network interface")
 	vpnServerUpdateCmd.Flags().BoolVarP(&resetVPNServer, "reset", "r", false, "reset vpn-server configurations")

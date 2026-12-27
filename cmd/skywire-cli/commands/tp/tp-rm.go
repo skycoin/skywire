@@ -133,6 +133,9 @@ var rmTpCmd = &cobra.Command{
 			if err != nil {
 				cmdutil.Exit(1)
 			}
+			// The visor accepts any ID, so a mistyped one would look removed.
+			_, err := rpcClient.Transport(tID)
+			internal.Catch(cmd.Flags(), err)
 			internal.Catch(cmd.Flags(), rpcClient.RemoveTransport(tID))
 			internal.PrintOutput(cmd.Flags(), "OK", "OK\n")
 		} else {

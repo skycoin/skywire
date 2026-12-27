@@ -56,3 +56,20 @@ skywire cli visor app arg killswitch vpn-client true
 
 [client.md](../vpn/client.md) covers the client in full, and
 [the server page](../vpn/README.md) covers running a server.
+
+## Reaching the devices at home
+
+A VPN server keeps its clients out of its own local network by default. To reach the
+devices at home from outside, set up the server on a Linux machine there, let only your
+own keys in, and turn that protection off:
+
+    sudo skywire autoconfig --vpnserver --vpnwl <pk>,<pk> --secure false
+
+Do not leave out `--vpnwl`. Without it anybody on the network can use the server and
+reach the devices at home. Releases up to v1.3.143 ignore `--secure false`. There, also
+run `skywire cli visor app arg secure vpn-server false` and
+`skywire cli visor app restart vpn-server`.
+
+A device at home then answers at its normal address, as long as the network the client
+is in uses other addresses. For one or two services a port forward is enough, see
+[skynet](skynet.md).

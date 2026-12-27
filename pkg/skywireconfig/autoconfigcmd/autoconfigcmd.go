@@ -437,7 +437,7 @@ func New(v *Values) *cobra.Command {
 	cmd.Flags().StringVar(&v.VpnKillSw, "killsw", "", "vpn client killswitch — writes VPNKS in skywire.conf")
 	cmd.Flags().StringVar(&v.AddVpn, "addvpn", "", "vpn server public key for vpn client — writes ADDVPNPK in skywire.conf")
 	cmd.Flags().StringVar(&v.VpnWl, "vpnwl", "", "vpn server whitelist PKs, comma-separated (empty = allow all) — writes VPNSERVERWL in skywire.conf")
-	cmd.Flags().StringVar(&v.VpnSecure, "secure", "", "vpn server secure-mode status — writes VPNSEVERSECURE in skywire.conf (env var name has a typo upstream)")
+	cmd.Flags().StringVar(&v.VpnSecure, "secure", "", "true (default) keeps vpn clients out of the server's local network, false lets them reach it — writes VPNSEVERSECURE in skywire.conf (spelled that way)")
 	cmd.Flags().StringVar(&v.VpnNetIfc, "netifc", "", "vpn server network interface — writes VPNSEVERNETIFC in skywire.conf (env var name has a typo upstream)")
 
 	// --- Proxy ---

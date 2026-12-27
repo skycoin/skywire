@@ -107,7 +107,7 @@ skywire cli config gen
       --killsw string                        vpn client killswitch
       --addvpn string                        set vpn server public key for vpn client
       --vpnwl string                         vpn server whitelist (comma separated; empty allows all)
-      --secure string                        change secure mode status of vpn server
+      --secure string                        true (default) keeps vpn clients out of the local network of the vpn server, false lets them reach it
       --netifc string                        VPN Server network interface (detected: eno1)
       --proxyclientpk string                 set server public key for proxy client
       --startproxyclient                     autostart proxy client

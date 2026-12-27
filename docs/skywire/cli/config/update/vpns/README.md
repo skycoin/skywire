@@ -14,7 +14,7 @@ skywire cli config update vpns
 
 ```
   -w, --whitelist string   comma-separated public keys allowed to connect (empty = allow all)
-      --secure string      change secure mode status of vpn-server
+      --secure string      true (default) keeps vpn clients out of the local network of the vpn server, false lets them reach it
       --autostart string   change autostart of vpn-server
       --netifc string      set default network interface
   -r, --reset              reset vpn-server configurations
