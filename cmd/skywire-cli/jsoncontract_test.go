@@ -1,18 +1,7 @@
 package main
 
-// The CLI's JSON output is an API. Callers pipe it into jq, the e2e suite
-// unmarshals it, and other programs depend on the field names. This file is the
-// guard on three ways that API used to rot silently.
-//
-// Each check names what it found and how to fix it, because the failure it
-// prevents is not a crash — it is a command that quietly prints prose to a
-// caller expecting JSON, or two declarations of one shape drifting apart. Both
-// happened: `skywire cli tp` emitted a different document depending on which
-// code path ran, because the shape was declared twice inside function bodies.
-//
-// Every check carries an allowlist of the cases that are legitimately exempt,
-// each with a reason. Shrinking those lists is the work; the numbers they
-// report are the progress.
+// Guards the CLI's JSON output as an API. Allowlisted exemptions carry a reason and
+// should only shrink.
 
 import (
 	"go/ast"
@@ -27,16 +16,12 @@ import (
 	"testing"
 )
 
-// scanDirs are the trees searched for commands. pkg/flags is here because
-// commands can be defined outside cmd/skywire-cli/commands and were invisible
-// to these checks when they were: `tree` was added there and shipped ignoring
-// --json, which is exactly what this file exists to prevent.
+// scanDirs are the trees searched for commands. pkg/flags is included because commands
+// such as `tree` are defined there.
 var scanDirs = []string{"commands", "../../pkg/flags"}
 
-// streamingCommands print continuously, interactively, or as a byte stream, so
-// there is no single document for --json to shape. Anything added here needs a
-// reason that survives the question "could this have emitted a JSON summary
-// instead?".
+// streamingCommands print continuously or as a byte stream, so --json has no document.
+// Add one only if it could not emit a JSON summary instead.
 var streamingCommands = map[string]string{
 	"commands/gotop/root.go":                        "a full-screen TUI; there is no document to emit",
 	"commands/visor/ping/mux_bandwidth_tui_impl.go": "a live bandwidth TUI",
@@ -64,21 +49,14 @@ var streamingCommands = map[string]string{
 	"commands/proxy/log.go":                         "stream of route and transport events",
 }
 
-// localJSONFlags are commands that declare their own --json instead of using
-// the persistent one from the root. Two variables for one concept: a command
-// reading its own package-level bool cannot see the root's flag, so behavior
-// depends on where the user put the word.
-// pendingJSON is debt, not exemption: each of these prints without
-// consulting --json and should be converted to a typed output in
-// pkg/cliout/<group>. The list only shrinks — report() fails on an entry
-// that no longer applies, so a fix must delete its line.
+// pendingJSON lists commands that ignore --json and need a pkg/cliout type. It only
+// shrinks, since report fails on stale entries.
 var pendingJSON = map[string]string{}
 
 var localJSONFlags = map[string]string{}
 
-// funcLocalShapes are output structs declared inside a function body. They
-// cannot be imported, so every other consumer — the e2e suite above all —
-// retypes them by hand and the compiler never compares the copies.
+// funcLocalShapes are output structs declared in function bodies, which consumers must
+// retype by hand with no compiler check.
 var funcLocalShapes = map[string]string{}
 
 // TestNoLocalJSONFlag fails on a command that registers its own --json.
@@ -124,13 +102,7 @@ func TestNoFunctionLocalOutputShape(t *testing.T) {
 			if !ok || fn.Body == nil {
 				continue
 			}
-			// Only shapes that are actually PRINTED. A json-tagged struct
-			// declared in a function is just as often the other direction —
-			// tp.go decodes the uptime tracker and service discovery into
-			// local types, and those describe someone else's API, not this
-			// command's output. Moving them to pkg/cliout would be a
-			// mislabelling, so the rule is "reaches the printer", not "has
-			// json tags".
+			// Only printed shapes count. A json-tagged struct may just decode another API's response.
 			printed := printedTypes(fn)
 			ast.Inspect(fn.Body, func(n ast.Node) bool {
 				ts, ok := n.(*ast.TypeSpec)
@@ -174,9 +146,7 @@ func TestEveryPrintingCommandHonoursJSON(t *testing.T) {
 			switch {
 			case (pkg.Name == "fmt" || pkg.Name == "cmdutil") && strings.HasPrefix(sel.Sel.Name, "Print"):
 				prints = true
-			// Any use of the printer counts, including Fprint — a command whose
-			// output is ALWAYS a document (survey) reaches for that one, since it
-			// has no human rendering to choose between.
+			// Fprint counts too, as a command that always outputs a document, like survey, uses it.
 			case sel.Sel.Name == "PrintOutput",
 				pkg.Name == "cliout" && (sel.Sel.Name == "Print" || sel.Sel.Name == "Fprint"),
 				sel.Sel.Name == "JSONMode":
@@ -230,9 +200,8 @@ func posLine(fset *token.FileSet, p token.Pos) string {
 	return strconv.Itoa(fset.Position(p).Line)
 }
 
-// report fails with everything found that is not allowlisted, and — just as
-// importantly — with anything allowlisted that no longer needs to be, so the
-// lists cannot outlive the problems they describe.
+// report fails on anything found but not allowlisted, and on allowlist entries no longer
+// needed.
 func report(t *testing.T, found []string, allow map[string]string, problem, fix string) {
 	t.Helper()
 	var unexpected []string
@@ -262,12 +231,8 @@ func report(t *testing.T, found []string, allow map[string]string, problem, fix 
 	}
 }
 
-// printedTypes returns the names of struct types declared in fn whose values
-// are handed to the printer — i.e. the ones that ARE this command's output.
-//
-// It works by name because that is all the AST gives without type checking:
-// find the local variables declared as T or []T, then see whether any of them
-// is an argument to PrintOutput/cliout.Print. A decode-only type never is.
+// printedTypes returns struct types declared in fn that reach PrintOutput or
+// cliout.Print. It matches by name since there is no type checking.
 func printedTypes(fn *ast.FuncDecl) map[string]bool {
 	varOfType := map[string]string{} // variable name -> struct type name
 	ast.Inspect(fn.Body, func(n ast.Node) bool {

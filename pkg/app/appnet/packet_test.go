@@ -1,11 +1,4 @@
-// Package appnet pkg/app/appnet/packet_test.go tests for the
-// UDP/datagram app-API surface. Stage 5 of #2607.
-//
-// Stage 5 ships the API; the route-setup integration that actually
-// constructs a working DatagramPacketConn lands in a follow-up PR.
-// Tests here cover (a) the interface contract, (b) the
-// PacketNetworker opt-in / not-supported error path, and (c) the
-// top-level DialPacket / DialPacketContext entry points.
+// Package appnet tests the datagram app API (#2607).
 
 package appnet
 
@@ -41,9 +34,8 @@ func (s *stubPacketConn) MaxPayload() int                           { return s.m
 func (s *stubPacketConn) InboundDropped() uint64                    { return s.inboundDropped.Load() }
 func (s *stubPacketConn) AEADAuthFailures() uint64                  { return s.aeadAuthFailures.Load() }
 
-// fakePacketNetworker satisfies the base Networker contract AND the
-// PacketNetworker opt-in. Pure local-test stub — no real network
-// activity.
+// fakePacketNetworker is a stub that satisfies both Networker and PacketNetworker, with
+// no network activity.
 type fakePacketNetworker struct {
 	dialPacketCalls int
 	dialPacketAddr  Addr
@@ -150,10 +142,8 @@ func TestDialPacketNoNetworkerForTypeErrors(t *testing.T) {
 }
 
 func TestDatagramPacketConnInterfaceSurface(t *testing.T) {
-	// Ensure DatagramPacketConn includes net.PacketConn (callers
-	// can pass a DatagramPacketConn anywhere a net.PacketConn is
-	// expected — e.g. into libraries that don't yet know about
-	// MaxPayload / InboundDropped).
+	// DatagramPacketConn must include net.PacketConn, so libraries that only know that
+	// interface can use it.
 	var conn DatagramPacketConn = &stubPacketConn{maxPayload: 65511}
 	var _ net.PacketConn = conn
 

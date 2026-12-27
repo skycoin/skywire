@@ -1,9 +1,7 @@
 // Package cliskycoin cmd/skywire-cli/commands/skycoin/root.go c4-vis-cli
-// skycoin-daemon and skycoin-web instances on a running visor. The
-// underlying primitives — AddApp, SetAppEnv, SetAutoStart, StartApp,
-// StopApp — are exposed as `skywire cli visor app *` subcommands;
-// these wrappers chain the common workflows so operators don't have
-// to script them by hand.
+//
+// skycoin-daemon and skycoin-web instances on a running visor. These wrappers chain the
+// `cli visor app` commands for the common workflows.
 package cliskycoin
 
 import (

@@ -1,9 +1,7 @@
 // Package commands cmd/apps/skycoin-web/commands/skycoin-web.go c4-app-wallet
 //
-// skycoin-web as an internal launcher app, the same on a native visor and in a
-// browser tab. It runs the vendored wallet server in-process and publishes its
-// handler to the launcher registry, where the hypervisor serves it under
-// /wallet/. A port opens only when the app's args name one.
+// skycoin-web as an internal launcher app. It runs the vendored wallet server in-process,
+// served by the hypervisor under /wallet/, and opens a port only when the args name one.
 package commands
 
 import (
@@ -24,12 +22,8 @@ import (
 	"github.com/skycoin/skywire/pkg/skyenv"
 )
 
-// RootCmd is the `skywire app skycoin` command group. skycoin-web mounts under
-// it as `skywire app skycoin web`, matching the other visor apps under
-// `skywire app <name>` (skychat, skysocks, vpn, …). The name is left
-// unhyphenated ("skycoin web", not "skycoin-web") so future skycoin apps —
-// `skywire app skycoin daemon`, `skywire app skycoin explorer` — can hang off
-// the same group without a rename.
+// RootCmd is the `skywire app skycoin` group. The name has no hyphen ("skycoin web") so that
+// later apps such as `skycoin daemon` can join it without a rename.
 var RootCmd = &cobra.Command{
 	Use:   "skycoin",
 	Short: "skycoin apps",
@@ -52,10 +46,8 @@ func init() {
 // ClearHTTPHandler's comparison cannot take.
 type mounted struct{ http.Handler }
 
-// publisher returns a Mount for one run. It puts that run's handler in the
-// launcher registry and takes out only that one, so the old run of a restart,
-// stopping after the new one has started, cannot remove its successor.
-// skycoin-web defers Mount(nil) by value, so each run keeps its own.
+// publisher returns a Mount for one run that removes only that run's handler, so an old run
+// stopping late cannot remove its successor. Each run defers Mount(nil).
 func publisher() func(http.Handler) {
 	var mine *mounted
 	return func(h http.Handler) {
@@ -70,12 +62,8 @@ func publisher() func(http.Handler) {
 	}
 }
 
-// RunSkycoinWeb runs the vendored skycoin-web thin-client wallet server
-// in-process, cancellable via ctx (the launcher cancels ctx to stop the
-// app; the upstream serve(ctx) shuts its http.Server down gracefully).
-// args come from the app's AppConfig.Args; any leading positional launch
-// tokens (the external "skycoin web" / "app skycoin-web" prefix) are
-// stripped so only the skycoin-web flags reach its cobra command.
+// RunSkycoinWeb runs the vendored wallet server in-process until ctx is canceled. Leading
+// positional launch tokens in args ("skycoin web", "app skycoin-web") are stripped.
 func RunSkycoinWeb(ctx context.Context, args []string) error {
 	// The app client completes the launcher's in-process handshake and carries
 	// the status, as the embedded dmsgweb app does.
@@ -109,11 +97,8 @@ func runWallet(ctx context.Context, args []string) error {
 	return cmd.RunE(cmd, cmd.Flags().Args())
 }
 
-// parseFresh parses args as if fs had never been parsed. The command is a
-// package global, so a restart would otherwise keep the last run's values.
-// A slice flag that was set once appends to whatever it holds, default
-// included, so slices start empty and get their default back only if args
-// leave them unset.
+// parseFresh parses args as if fs had never been parsed, since the command is a package
+// global. Slice flags start empty, because a set one appends to what it holds.
 func parseFresh(fs *pflag.FlagSet, args []string) error {
 	fs.VisitAll(func(f *pflag.Flag) {
 		if s, ok := f.Value.(pflag.SliceValue); ok {

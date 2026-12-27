@@ -1,12 +1,5 @@
-// Package commands cmd/svc/route-finder/commands/root_test.go unit tests for
-// the testable surface of the route-finder root command — the JSON example
-// helpers, buildConfig (flags + --config overlay), mergeFile, the command
-// metadata/flags, and Execute's help path. The tiny RootCmd.Run closure boots a
-// redis/dmsg-serving node and is not unit-testable.
-//
-// The standard "testing" package is imported as gotesting because the command
-// declares a package-level `testing bool` flag var that would otherwise shadow
-// the import.
+// Package commands tests the route-finder root command, without its Run closure.
+// "testing" is imported as gotesting because a package flag var is named `testing`.
 package commands
 
 import (

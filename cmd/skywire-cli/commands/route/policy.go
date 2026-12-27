@@ -1,8 +1,7 @@
 // Package cliroute cmd/skywire-cli/commands/route/policy.go c4-vis-cli
-// operator tooling for the skylark routing-policy DSL
-// (RFC #2882). `skywire cli route policy test` previews what a
-// script would decide for a synthetic dial; `bench` runs the
-// script 1M times and reports per-call latency.
+//
+// Operator tooling for the Starlark routing-policy DSL (RFC #2882). `route policy test`
+// previews a decision for a synthetic dial and `bench` times the script.
 package cliroute
 
 import (
@@ -33,13 +32,8 @@ type policyTestEngine interface {
 	Decide(ctx context.Context, rctx policy.RoutingContext, candidates []policy.Candidate) (policy.RouteSpec, error)
 }
 
-// loadPolicyEngine dispatches by file extension — ".wasm" loads the
-// WASM backend (pkg/router/policy/wasm), anything else loads Starlark —
-// mirroring the visor's SetAppRoutingPolicy dispatch so `route policy
-// test` previews the SAME backend the visor would actually run. Before
-// this, both subcommands fed the file to the Starlark evaluator
-// unconditionally, so testing a .wasm policy failed with "missing
-// decide_route function" (the wasm bytes don't parse as Starlark).
+// loadPolicyEngine picks the backend by extension (".wasm" is WASM, else Starlark),
+// matching the visor's SetAppRoutingPolicy so tests use the backend the visor runs.
 func loadPolicyEngine(path string, src []byte, clock fixedClock) (policyTestEngine, error) {
 	logger := func(format string, args ...any) {
 		cmdutil.Eprintf("[policy log] "+format+"\n", args...)
@@ -49,10 +43,8 @@ func loadPolicyEngine(path string, src []byte, clock fixedClock) (policyTestEngi
 			policywasm.WithClock(clock),
 			policywasm.WithLogger(logger),
 		}
-		// A "preset:<name>.wasm" path selects a preset out of the
-		// combined bundle — stamp the name so the module dispatches to
-		// it. A plain @file.wasm path is a single-preset module and
-		// gets no stamp.
+		// A "preset:<name>.wasm" path picks a preset from the combined bundle, so stamp the name.
+		// A plain @file.wasm is a single-preset module and gets no stamp.
 		if name, ok := strings.CutPrefix(path, "preset:"); ok {
 			opts = append(opts, policywasm.WithPreset(strings.TrimSuffix(name, ".wasm")))
 		}
@@ -91,9 +83,8 @@ func init() {
 		"number of evaluations to run")
 }
 
-// presetSummary returns the first non-empty comment line of a preset's
-// source — its human-readable one-liner. Empty when the preset is unknown
-// or has no leading comment.
+// presetSummary returns the first non-empty comment line of a preset's source, or "" if
+// the preset is unknown or has none.
 func presetSummary(name string) string {
 	src, ok := presets.Source(name)
 	if !ok {
@@ -176,26 +167,21 @@ var policyShowCmd = &cobra.Command{
 	},
 }
 
-// resolvePolicySource returns (path, source) for whichever of --preset or
-// --script the operator supplied, preferring --preset. The returned path is
-// a display/dispatch label (preset:<name> is treated as Starlark). Errors
-// when neither or both are given.
+// resolvePolicySource returns (path, source) for --preset or --script, preferring
+// --preset. It errors when neither or both are given.
 func resolvePolicySource() (string, []byte, error) {
 	switch {
 	case policyPresetName != "" && policyScriptPath != "":
 		return "", nil, errors.New("pass only one of --preset or --script")
 	case policyPresetName != "":
-		// Prefer Starlark on a name collision (there are none today),
-		// then fall back to a compiled WASM preset. The returned path's
-		// extension (.star / .wasm) is what loadPolicyEngine dispatches
-		// on, so the right backend evaluates the module.
+		// Prefer Starlark on a name collision, then a WASM preset. The path extension decides the
+		// backend in loadPolicyEngine.
 		if src, ok := presets.Source(policyPresetName); ok {
 			return "preset:" + policyPresetName + ".star", []byte(src), nil
 		}
 		if wasmpresets.Has(policyPresetName) {
-			// The combined bundle carries every preset; the ".wasm"
-			// path dispatches to the wasm backend and the "preset:"
-			// prefix tells loadPolicyEngine which name to stamp.
+			// The bundle carries every preset. ".wasm" selects the wasm backend and "preset:" tells
+			// loadPolicyEngine which name to stamp.
 			return "preset:" + policyPresetName + ".wasm", wasmpresets.Bundle(), nil
 		}
 		return "", nil, fmt.Errorf("unknown preset %q; available: %s", policyPresetName, strings.Join(allPresetNames(), ", "))
@@ -257,9 +243,7 @@ values.`,
 			return err
 		}
 		var candidates []policy.Candidate
-		// Clock fixed to the dial's `now` (or system time if
-		// unset) so the test result is deterministic regardless
-		// of when the operator runs the command.
+		// Fix the clock to the dial's `now` (or system time) so the result is deterministic.
 		clock := fixedClock{t: rctx.Now}
 		eval, err := loadPolicyEngine(path, src, clock)
 		if err != nil {
@@ -339,10 +323,8 @@ type dialJSON struct {
 	Now    string `json:"now"`
 	Friday bool   `json:"friday,omitempty"` // convenience for "set now to a Friday at the given hour"
 	Hour   int    `json:"hour,omitempty"`
-	// Candidates omitted: this is a preview tool; candidates are
-	// modeled separately. Operators who want to test with a
-	// specific candidate set should call the bench command which
-	// uses empty candidates.
+	// Candidates are omitted because this is a preview. Use bench, which uses empty
+	// candidates, to test a specific candidate set.
 }
 
 func (d dialJSON) toContext() (policy.RoutingContext, error) {
@@ -404,10 +386,7 @@ func specToJSON(s policy.RouteSpec) specJSON {
 	}
 }
 
-// percentile returns the p-th percentile of an unsorted sample.
-// Simple sort-then-index; for our N (100k) this is well under a
-// second even on ARM. We could use quickselect for tighter loops
-// but the CLI tool runs once.
+// percentile returns the p-th percentile of an unsorted sample by sorting and indexing.
 func percentile(samples []time.Duration, p int) time.Duration {
 	if len(samples) == 0 {
 		return 0

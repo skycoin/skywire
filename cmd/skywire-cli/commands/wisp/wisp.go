@@ -1,17 +1,7 @@
 // Package cliwisp cmd/skywire-cli/commands/wisp/wisp.go c4-vis-cli
 //
-// `skywire cli wisp` — both ends of the Wisp protocol.
-//
-// Wisp multiplexes TCP and UDP sockets over one WebSocket. Browser-based Linux
-// emulators use it as the egress for a guest NIC: the page runs the guest's
-// TCP/IP stack itself and asks its Wisp backend to open connections by name.
-//
-//	serve   provide a Wisp backend, carrying its streams over skywire
-//	client  consume someone else's Wisp backend, as a local SOCKS5 proxy
-//
-// The two compose: `client --proxy` reaches a remote backend over a skywire
-// route, so a Wisp endpoint published by one visor is usable from another
-// without either being on the clearnet.
+// `cli wisp` is both ends of Wisp, TCP and UDP multiplexed over one WebSocket (serve and
+// client). `client --proxy` reaches a backend over skywire.
 package cliwisp
 
 import (

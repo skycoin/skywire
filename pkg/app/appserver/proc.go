@@ -80,9 +80,8 @@ type Proc struct {
 	m       ProcManager
 	appName string
 
-	// notifyHub routes notifications this app publishes (see Notify). Set by
-	// procManager at construction; nil on a bare &Proc{} and wherever the
-	// visor was built without a hub, in which case notifications drop.
+	// notifyHub routes the app's notifications. It is nil on a bare &Proc{} or a visor with
+	// no hub, and then they are dropped.
 	notifyHub NotificationHub
 
 	startTimeMx sync.RWMutex
@@ -123,10 +122,8 @@ func NewProc(mLog *logging.MasterLogger, conf appcommon.ProcConfig, disc appdisc
 	var stderr io.ReadCloser
 
 	if conf.EffectiveRunMode() != appcommon.RunModeExternal && (conf.ProcUser != "" || conf.ProcGroup != "") {
-		// In-process apps can't drop privileges per-goroutine — the
-		// runtime moves them between OS threads, and setuid is
-		// process-wide anyway. Surface the misconfiguration so the
-		// operator knows the User/Group they set is being ignored.
+		// In-process apps cannot drop privileges, since setuid is process-wide, so warn that
+		// User/Group are ignored.
 		mLog.PackageLogger(moduleName).
 			Warnf("AppConfig.User/Group ignored for in-process app %q; switch to external launcher mode if you need the privilege drop",
 				conf.AppName)
@@ -185,9 +182,8 @@ func (p *Proc) StartTime() (time.Time, bool) {
 	return p.startTime, true
 }
 
-// InjectConn introduces the connection to the Proc after it is started.
-// Only the first call will return true.
-// It also prepares the RPC gateway.
+// InjectConn gives the started Proc its connection and prepares the RPC gateway. Only the
+// first call returns true.
 func (p *Proc) InjectConn(conn net.Conn) bool {
 	ok := false
 
@@ -335,10 +331,8 @@ func (p *Proc) startInProcess() error {
 
 	appConn, serverConn := net.Pipe()
 	appcommon.RegisterInProcessConn(p.conf.ProcKey, appConn)
-	// …and the logger beside it: an in-process app has no stderr pipe for
-	// attachCmdLogs to read, so without this its app.Client logs onto the
-	// visor's console only — never into the app's log store or
-	// local/log/skywire.log, where a failure is looked for afterwards.
+	// Register the logger too, or an in-process app, with no stderr pipe, never reaches the
+	// app log store or local/log/skywire.log.
 	appcommon.RegisterInProcessLogger(p.conf.ProcKey, p.log)
 
 	// Acquire lock to serialize env var access for internal apps
@@ -358,9 +352,8 @@ func (p *Proc) startInProcess() error {
 	runReturned := make(chan struct{})
 	var runErr error // read it after runReturned is closed
 	go func() {
-		// Internal apps use their isolated logger directly via p.log
-		// Do NOT replace global os.Stdout/os.Stderr as it causes race conditions
-		// when multiple internal apps run concurrently
+		// Do not replace os.Stdout or os.Stderr, which races between concurrent internal apps.
+		// They log through p.log.
 
 		defer func() {
 			if r := recover(); r != nil {
@@ -459,14 +452,12 @@ func (p *Proc) ended() {
 	_ = p.m.Stop(p.appName)                //nolint:errcheck
 }
 
-// runFuncStopGrace bounds how long Stop waits for an in-process app's RunFunc
-// to return once its context is canceled. An app that ignores the context
-// cannot be killed, so the wait gives up and warns.
+// runFuncStopGrace bounds how long Stop waits for an in-process RunFunc to return. An app
+// that ignores its context cannot be killed.
 const runFuncStopGrace = 10 * time.Second
 
-// runFuncAwaitReturn holds Stop and Wait until RunFunc has returned, as an
-// external app's process has exited by then. Returning earlier let a stopped
-// app go on writing to its work dir, or a restart run beside the old one.
+// runFuncAwaitReturn holds Stop and Wait until RunFunc returns, or a stopped app could
+// still write to its work dir or run beside a restart.
 func (p *Proc) runFuncAwaitReturn(runReturned <-chan struct{}) bool {
 	timer := time.NewTimer(runFuncStopGrace)
 	defer timer.Stop()
@@ -551,24 +542,8 @@ func (p *Proc) SetDetailedStatus(status string) {
 		p.readyOnce.Do(func() { close(p.readyCh) })
 	}
 
-	// "Starting" is never something an app reports about itself once it is up:
-	// it is the optimistic marker the hypervisor's app handler writes straight
-	// after StartApp, so the UI dot turns amber for the gap between "launched"
-	// and "the app said it is running".
-	//
-	// Against a REMOTE visor those two calls are a full RPC round-trip apart,
-	// and an in-process app on the other end (skychat on a phone) reaches its
-	// own "Running" inside that gap. The marker then lands last and pins the
-	// app at "Starting" for the rest of the proc's life, because nothing ever
-	// re-reports "Running" — the app says it exactly once, at startup.
-	// Restarting the app from the same remote UI loses the same race again;
-	// only restarting the visor cleared it, because autostart never goes
-	// through that handler.
-	//
-	// So: once this proc has reported ready, a "Starting" is stale by
-	// construction. Drop it. Statuses an app legitimately falls back to after
-	// running — "Connecting", "Connection failed, reconnecting" — are not
-	// "Starting" and are unaffected.
+	// A "Starting" marker from the hypervisor can arrive after a remote app reported
+	// "Running", which it says only once. Drop it, or the app stays at "Starting".
 	if status == AppDetailedStatusStarting && p.reportedReady() {
 		return
 	}
@@ -580,10 +555,8 @@ func (p *Proc) SetDetailedStatus(status string) {
 	p.status = status
 }
 
-// reportedReady reports whether the app behind this proc has already announced
-// itself as running — readyCh is closed by the first "Running" status and a
-// restart builds a fresh Proc, so this is scoped to one app run. Nil-channel
-// safe: a bare &Proc{} reads as not ready.
+// reportedReady reports whether this app run has announced "Running". It is nil-channel
+// safe, so a bare &Proc{} reads as not ready.
 func (p *Proc) reportedReady() bool {
 	select {
 	case <-p.readyCh:
@@ -615,13 +588,8 @@ func (p *Proc) DetailedStatus() string {
 	return p.status
 }
 
-// Notify forwards a notification the app published to the visor's notification
-// hub, which decides which sink (if any) can actually reach the user.
-//
-// Best-effort and total-no-op safe: the hub is nil on a bare &Proc{} (unit
-// tests) and on the browser wasm-visor, and a nil hub simply drops. The App
-// field is re-stamped from this proc's own config so the hub always attributes
-// the event correctly even if the caller left it empty or lied.
+// Notify forwards an app notification to the visor's hub, re-stamping App from the proc's
+// config. A nil hub drops it.
 func (p *Proc) Notify(n NotifyReq) {
 	if p.notifyHub == nil {
 		return
@@ -630,10 +598,8 @@ func (p *Proc) Notify(n NotifyReq) {
 	p.notifyHub.Publish(n)
 }
 
-// SetOTP sets the proc's current one-time code. Apps that gate their own UI
-// publish it here so an operator can read it from the (authenticated)
-// hypervisor app list. Deliberately not logged — app logs are retrievable over
-// the API and may be shipped off-box.
+// SetOTP sets the proc's one-time code for the hypervisor app list. It is not logged,
+// because app logs can be fetched over the API.
 func (p *Proc) SetOTP(otp string) {
 	p.otpMx.Lock()
 	defer p.otpMx.Unlock()
@@ -789,13 +755,8 @@ func storeLog(log *logging.MasterLogger, localPath string) {
 	}
 }
 
-// newAppLogHook builds the file hook for the app log at path.
-//
-// One writer, deliberately. This once had a lumberjack.Logger per level, all
-// over this same file. Rotation is per writer, so whichever level first
-// crossed MaxSize renamed the file while the others kept writing to the
-// renamed, then reaped, inode, and the INFO, WARN and ERROR lines were lost.
-// One writer keeps every level on a single rotating file.
+// newAppLogHook uses one writer for all levels. Separate lumberjack writers on one file
+// lose lines when one of them rotates it.
 func newAppLogHook(path string) logging.Hook {
 	return logging.NewFormatterHook(&lumberjack.Logger{
 		Filename:   path,

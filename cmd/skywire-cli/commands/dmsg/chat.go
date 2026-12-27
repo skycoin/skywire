@@ -1,29 +1,7 @@
 // Package clidmsg cmd/skywire-cli/commands/dmsg/chat.go c4-vis-cli
-// dmsg-only chat. Run when the local visor is down (or absent) so
-// operators can still reach a support channel.
 //
-// The visor-app skychat (cmd/apps/skychat) uses the visor's identity
-// and the visor's dmsg.Client — its main strength is sharing the same
-// PK operators publish in service-discovery, but the cost is "if the
-// visor is broken, skychat is broken too." This command sidesteps
-// that: it stands up its OWN dmsg.Client with a separate secret key,
-// listens on a dmsg port for inbound chat, and dials peers directly
-// over dmsg for outbound. No visor RPC, no route-finder, no skynet.
-//
-// Wire format mirrors the visor-app skychat post PR #2504:
-//
-//	[4-byte BE length][JSON envelope]
-//
-// where the JSON shape is {"sender","message","ts","network"}. Two
-// skywire dmsg chat instances can talk to each other; cross-talk
-// with visor-app skychat works if the visor-app side is also on the
-// post-#2504 framed protocol.
-//
-// Why a TUI rather than send/listen subcommands like dmsgcurl: the
-// expected use is interactive — an operator opens it, types a few
-// messages back and forth with support, closes it. send/listen
-// would force the operator to manage two terminal windows. Same
-// reasoning as `skywire cli skychat chat`.
+// dmsg-only chat for when the local visor is down. It uses its own key and dmsg client, with
+// the framed JSON wire of the visor-app skychat (#2504).
 package clidmsg
 
 import (
@@ -46,18 +24,10 @@ import (
 )
 
 const (
-	// chatDmsgPort is the dmsg port `skywire dmsg chat` listens on
-	// by default. 9001 sits well clear of the visor's reserved
-	// system ports (everything <300 plus the 80/100/136 cluster)
-	// AND outside the visor app routing-port range, so two
-	// standalone instances and a visor with skychat can coexist
-	// on the same dmsg-discovery without port collisions. Operator
-	// can override with --port.
+	// chatDmsgPort is the default listen port, clear of the visor's reserved ports and app port
+	// range so both can coexist. --port overrides it.
 	chatDmsgPort = uint16(9001)
-	// chatMaxFrameSize bounds claimed-length sanity on the read
-	// side. 64 KiB matches the visor-app skychat ceiling so a
-	// peer running either implementation can write the largest
-	// frame the other accepts.
+	// chatMaxFrameSize bounds the claimed frame length, matching visor-app skychat's limit.
 	chatMaxFrameSize = 64 * 1024
 )
 
@@ -112,9 +82,7 @@ Ctrl+C / Esc to quit.`,
 			}
 		}
 
-		// Resolve identity. If --sk wasn't passed, generate a fresh
-		// keypair — gives the operator a working session but a
-		// rolling PK. Stable PK requires --sk on every call.
+		// Without --sk the PK is new on each run.
 		myPK, mySK := resolveChatIdentity(sk)
 		if !cmd.Flags().Changed("sk") && os.Getenv("DMSG_SK") == "" {
 			cmdutil.Eprintf("WARN: ephemeral identity. Your PK is %s — peers can't reach you across sessions. Use --sk or DMSG_SK= for a stable identity.\n\n",
@@ -135,18 +103,13 @@ Ctrl+C / Esc to quit.`,
 		ctx, cancel := cmdutil.SignalContext(context.Background(), log)
 		defer cancel()
 
-		// Start dmsg client. startDmsgClient (curl.go) returns a
-		// usable client + close hook; ConnectMultiple is implicit
-		// inside the Serve / Ready dance.
 		dmsgC, closeDmsg, err := startDmsgClient(ctx, log, myPK, mySK)
 		if err != nil {
 			return fmt.Errorf("dmsg client: %w", err)
 		}
 		defer closeDmsg()
 
-		// Listen for inbound chat. Each accepted stream gets its own
-		// reader goroutine; messages funnel into the shared inCh
-		// which the TUI drains via tea.Cmd.
+		// Each stream has its own reader, feeding inCh, which the TUI drains through tea.Cmd.
 		listener, err := dmsgC.Listen(chatPort)
 		if err != nil {
 			return fmt.Errorf("dmsg listen :%d: %w", chatPort, err)
@@ -164,11 +127,7 @@ Ctrl+C / Esc to quit.`,
 	},
 }
 
-// resolveChatIdentity returns the (PK, SK) the standalone client
-// runs as. If skFlag derives a valid PK, that pair is used;
-// otherwise a fresh keypair is generated. The signature returns an
-// error slot deliberately empty — kept on the API in case a future
-// SK-from-file path needs to surface I/O failures.
+// resolveChatIdentity returns the pair of skFlag if it is valid, else a fresh one.
 func resolveChatIdentity(skFlag cipher.SecKey) (cipher.PubKey, cipher.SecKey) {
 	pk, err := skFlag.PubKey()
 	if err == nil {
@@ -233,9 +192,7 @@ func readInbound(ctx context.Context, c net.Conn, log *logging.Logger, out chan<
 	}
 }
 
-// readFrame reads one length-prefixed message. Mirrors the visor-app
-// skychat framed wire (#2504) so peers from either implementation
-// interop.
+// readFrame reads one length-prefixed message in the visor-app skychat wire format (#2504).
 func readFrame(c net.Conn) ([]byte, error) {
 	var hdr [4]byte
 	if _, err := io.ReadFull(c, hdr[:]); err != nil {
@@ -268,12 +225,7 @@ func writeFrame(c net.Conn, payload []byte) error {
 	return err
 }
 
-// ============================== TUI ==============================
-//
-// Split pane: scrolling history on top, an input to compose
-// at the bottom. Parallel to cmd/skywire-cli/commands/skychat/chat.go
-// but talks dmsg.Client.DialStream directly instead of POSTing to a
-// local skychat HTTP server.
+// The TUI is like skychat's chat.go but uses DialStream, not a local HTTP server.
 
 type chatRow struct {
 	When   time.Time

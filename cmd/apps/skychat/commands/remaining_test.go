@@ -1,7 +1,7 @@
 // Package commands cmd/apps/skychat/commands/remaining_test.go c4-app-chat
 //
-// Remaining handler tests. Execute and RunSkychat past flag parsing are not covered, being
-// left to the native e2e lane (internal/nativee2e).
+// Remaining handler tests. Execute and RunSkychat past flag parsing are left to the native
+// e2e lane (internal/nativee2e).
 package commands
 
 import (

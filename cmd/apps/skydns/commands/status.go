@@ -18,10 +18,8 @@ import (
 	"github.com/skycoin/skywire/pkg/vpnrouter/meshgw"
 )
 
-// statusDialer reaches the visor's status pages through its own resolving
-// proxy, as a browser pointed at the proxy's SOCKS5 port does. The resolvers
-// are looked up on each page fetch: this app can start before the visor has
-// published them, and asking once at start left the names unanswered.
+// statusDialer reaches the visor's status pages through its own resolving proxy. It looks up
+// resolvers on each fetch, as this app can start before the visor has published them.
 func statusDialer(appCl *app.Client, log logging.FieldLogger) meshgw.LocalDial {
 	if appCl == nil {
 		return nil

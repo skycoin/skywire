@@ -13,9 +13,8 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
-// VisorKey returns the public key that s is, or the key of the visor that s
-// names. A name is a contact or the hostname of a visor attached to the
-// hypervisor of the local visor. A key always wins over a name.
+// VisorKey returns s as a public key, or the key of the visor it names (a contact or a
+// hypervisor-attached visor's hostname). A key always wins over a name.
 func VisorKey(cmdFlags *pflag.FlagSet, s string) (cipher.PubKey, error) {
 	s = strings.TrimSpace(s)
 	var pk cipher.PubKey

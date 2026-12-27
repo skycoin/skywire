@@ -13,14 +13,8 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
 
-// routing.router_settings, routing.router_app_settings and top-level
-// app_settings are written by the VISOR, not by config gen:
-// they are where `cli route settings` / `cli proxy settings` persist the
-// live knob catalog (#5042/#5043) so a sweep survives a restart. config
-// gen has no flag for any of them, so a regen that rebuilt Routing and
-// Launcher from the defaults silently reset every knob an operator had
-// set — and `skywire autoconfig` regenerates on every run, so the reset
-// landed on every package update and (now) every dev-loop restart.
+// TestRegenPreservesVisorPersistedSettings checks that a regen keeps router_settings,
+// router_app_settings and app_settings, which only the visor writes (#5042, #5043).
 func TestRegenPreservesVisorPersistedSettings(t *testing.T) {
 	restoreRegen, restoreOld, restoreConf := regenerate, oldConfCache, conf
 	t.Cleanup(func() { regenerate, oldConfCache, conf = restoreRegen, restoreOld, restoreConf })

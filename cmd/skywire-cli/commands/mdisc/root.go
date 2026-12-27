@@ -35,10 +35,8 @@ func cacheDirPath(serviceURL string) string {
 	return filepath.Join(os.TempDir(), u.Host)
 }
 
-// cacheFile returns the full cache file path for a given URL.
-// If cacheDir is empty, returns "" (disables caching).
-// Creates the cache directory if it doesn't exist.
-// Generates simple, descriptive filenames (e.g., "entries.json").
+// cacheFile returns the cache file path for a URL and creates the directory. An empty
+// cacheDir disables caching and returns "".
 func cacheFile(cacheDir, fullURL string) string {
 	if cacheDir == "" {
 		return ""
@@ -97,9 +95,7 @@ func init() {
 	RootCmd.AddCommand(
 		entryCmd,
 		availableServersCmd,
-		// The DMSG-Discovery /uptimes endpoint is consumed via
-		// `skywire cli ut mdisc` for consistency with the other
-		// uptime-data sources. See cmd/skywire-cli/commands/ut/mdisc.go.
+		// Read the DMSG discovery /uptimes with `skywire cli ut mdisc` (commands/ut/mdisc.go).
 	)
 	// --url / --cdd / --cfa are persistent so every subcommand (entry,
 	// servers, check) honors them, not just the bare `mdisc` entries listing.
@@ -152,11 +148,7 @@ Resolves over RPC -> dmsg -> HTTP, so a dmsg:// --url works too.`,
 		pk := internal.ParsePK(cmd.Flags(), "visor-public-key", args[0])
 		masterLogger.SetLevel(logging.InfoLevel)
 
-		// Use the RPC → DMSG → HTTP fallback chain so this works for
-		// mdURL values with dmsg:// scheme too, not just http(s)://.
-		// The raw response is a JSON-encoded disc.Entry so we decode
-		// it directly rather than routing through disc.NewHTTP's
-		// http.Client (which can't dial dmsg URLs).
+		// Use the RPC, DMSG, HTTP chain and decode here, since disc.NewHTTP cannot dial dmsg URLs.
 		url := fmt.Sprintf("%s/dmsg-discovery/entry/%s", mdURL, pk.Hex())
 		body, err := clirpc.FetchServiceURL(cmd.Flags(), url)
 		internal.Catch(cmd.Flags(), err)
@@ -183,10 +175,7 @@ every server runs the default 2048 max; a server with a custom max_sessions
 would be off by the difference. A pv-t-style readout: most-loaded first.`,
 	Run: func(cmd *cobra.Command, _ []string) {
 		masterLogger.SetLevel(logging.InfoLevel)
-		// all_servers (not available_servers): a fully-loaded server drops out
-		// of available_servers, but it's exactly the one worth seeing in a load
-		// view. fetchAllServersAny is the same dmsg://-or-https scheme-aware
-		// cached fetch `mdisc check` uses.
+		// Use all_servers, since available_servers drops fully loaded ones, which matter for load.
 		entries, err := fetchAllServersAny(cmd, mdURL)
 		internal.Catch(cmd.Flags(), err)
 		printAvailableServers(cmd.Flags(), entries)

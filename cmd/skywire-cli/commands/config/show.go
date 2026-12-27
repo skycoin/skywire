@@ -37,9 +37,7 @@ Use --path to print just the config file path.`,
 	Args: cobra.MaximumNArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
 		if showPath {
-			// Ask the running visor for the path it actually loaded.
-			// Falls back to the default install path only when no visor
-			// is reachable (CLI invoked without a running visor).
+			// Ask the running visor for its config path, else use the default install path.
 			path := configPathDefault()
 			rpcClient, err := clirpc.Client(cmd.Flags())
 			if err == nil {
@@ -75,18 +73,14 @@ Use --path to print just the config file path.`,
 			return
 		}
 
-		// Drop the secret key. GetRuntimeConfig already redacts it, but the
-		// file fallback above reads skywire-config.json verbatim and would
-		// otherwise print the visor's identity secret to the terminal.
+		// Drop the secret key, since the file fallback reads it verbatim.
 		if m, ok := v.(map[string]any); ok {
 			delete(m, "sk")
 			// Secret seeds left in configs by develop builds of the removed PQ binding.
 			delete(m, "pq_seeds")
 		}
 
-		// Apply jq filter if provided. Collect results so --json emits a
-		// single array (when multiple) or the lone value, matching how
-		// jq itself behaves with -c off.
+		// Collect jq results so --json gives one value or one array.
 		if len(args) > 0 && args[0] != "" {
 			query, err := gojq.Parse(args[0])
 			if err != nil {

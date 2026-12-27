@@ -1,19 +1,7 @@
 // Package clivisor cmd/skywire-cli/commands/visor/goroutines.go c4-vis-cli
-// fetches and summarizes the visor's pprof goroutine dump. Replaces
-// the manual `curl + awk + grep` ritual for diagnosing visor hangs
-// (RPC timing out, transport.Manager deadlocks, syncMu pile-ups,
-// etc.).
 //
-// Three views:
-//
-//   - summary (default): counts per state, top stack heads, lock
-//     waiter summary, a likely-holder heuristic for tm.mx-style
-//     RWMutex pile-ups.
-//   - --full:          dump the raw pprof text to stdout (or --out).
-//   - --filter <re>:   only goroutines whose stack body matches the
-//     regex; combined with --full this slices a huge
-//     dump down to "show me only ManagedTransport
-//     readLoops" sized output.
+// Fetches and summarizes the visor's pprof goroutine dump to diagnose hangs, as a
+// summary, --full raw text or --filter by stack regex.
 package clivisor
 
 import (
@@ -142,10 +130,7 @@ Examples:
 	},
 }
 
-// fetchPprofGoroutines pulls the debug=2 goroutine dump (one stack
-// per goroutine, plain text). Wrapped here so the same code path
-// works for both this command and any future caller (e.g. an
-// auto-diagnose-on-RPC-hang helper).
+// fetchPprofGoroutines gets the debug=2 goroutine dump as plain text.
 func fetchPprofGoroutines(ctx context.Context, addr string) (string, error) {
 	url := fmt.Sprintf("http://%s/debug/pprof/goroutine?debug=2", strings.TrimPrefix(addr, "http://"))
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
@@ -170,9 +155,8 @@ func fetchPprofGoroutines(ctx context.Context, addr string) (string, error) {
 	return string(body), nil
 }
 
-// goroutine is one parsed entry from the pprof dump. The header gives
-// us the goroutine ID + state (e.g. "sync.RWMutex.RLock, 5 minutes"),
-// stack is the rest of the block until the blank line separator.
+// goroutine is one parsed dump entry, with ID and state from the header and the stack up
+// to the blank line.
 type goroutine struct {
 	ID    string // numeric, kept as string since we never math on it
 	State string // "running", "select, 5 minutes", "sync.RWMutex.RLock", ...
@@ -215,10 +199,7 @@ func parseGoroutineDump(raw string) ([]goroutine, error) {
 	return out, nil
 }
 
-// topFrame extracts the first stack frame whose path isn't in the Go
-// runtime/sync — that's the function the goroutine is "in" from the
-// project's perspective. Falls back to the literal first frame if
-// nothing else matches.
+// topFrame returns the first frame outside Go runtime and sync, else the first frame.
 func topFrame(stack string) string {
 	lines := strings.Split(stack, "\n")
 	for _, line := range lines {
@@ -247,15 +228,10 @@ func topFrame(stack string) string {
 	return "(empty)"
 }
 
-// shortenFrame strips the function-argument list and module-path
-// prefix so the bucket key is readable. "github.com/skycoin/skywire/
-// pkg/transport.(*Manager).WalkTransports(0x...)" → "transport.
-// (*Manager).WalkTransports".
+// shortenFrame strips the call arguments and module path so the bucket key is readable.
 func shortenFrame(line string) string {
 	if i := strings.Index(line, "("); i > 0 {
-		// Keep one paren-prefixed receiver token but drop the call args.
-		// Easiest: find the last `(` that's the call args (after the
-		// receiver) and trim.
+		// Drop the call args but keep a parenthesized receiver.
 		depth := 0
 		for j := 0; j < len(line); j++ {
 			if line[j] == '(' {
@@ -303,9 +279,8 @@ func renderGoroutines(grs []goroutine) string {
 	return b.String()
 }
 
-// buildSummary produces the human-readable default view: total
-// counts, per-state distribution, top stack-head buckets, and the
-// lock-waiter analysis.
+// buildSummary builds the default view with counts, state distribution, top stack heads
+// and lock waiters.
 func buildSummary(grs []goroutine, topN int, showLocks bool) string {
 	var b strings.Builder
 
@@ -382,9 +357,8 @@ func buildSummary(grs []goroutine, topN int, showLocks bool) string {
 	return b.String()
 }
 
-// splitStateAge separates "select, 5 minutes" into ("select", 5,
-// true). When the state has no duration tag (e.g. "running"), returns
-// (state, 0, false).
+// splitStateAge splits "select, 5 minutes" into ("select", 5, true), or returns (state,
+// 0, false) without a duration.
 func splitStateAge(state string) (string, int, bool) {
 	if before, after, ok := strings.Cut(state, ","); ok {
 		head := strings.TrimSpace(before)
@@ -398,19 +372,13 @@ func splitStateAge(state string) (string, int, bool) {
 	return state, 0, false
 }
 
-// lockSummary partitions goroutines blocked on sync.RWMutex.{R,}Lock
-// + sync.Mutex.Lock by the immediate caller frame, so the operator
-// can see "X waiters on Y caller" buckets — and, more importantly,
-// candidate lock holders: goroutines that are NOT blocked on a lock
-// but whose stack mentions the same package (heuristic, but usually
-// enough to find a hung critical section).
+// lockSummary groups goroutines blocked on mutex locks by caller, and heuristically lists
+// unblocked goroutines in the same package as likely holders.
 func lockSummary(grs []goroutine) string {
 	rlockBuckets := map[string]*bucket{}
 	lockBuckets := map[string]*bucket{}
 
-	// Caller-frame regex: line after the sync.(*RWMutex).RLock /
-	// .Lock entry is the immediate caller — that's the function
-	// blocked waiting for the lock.
+	// The line after the RLock or Lock frame is the caller that is blocked.
 	rlockCallerRe := regexp.MustCompile(`sync\.\(\*RWMutex\)\.RLock\(\.\.\.\)\n\s*\S+\n([^\n]+)`)
 	mlockCallerRe := regexp.MustCompile(`sync\.\(\*RWMutex\)\.Lock\(0x[0-9a-f]+\?\)\n\s*\S+\n([^\n]+)|sync\.\(\*Mutex\)\.Lock\(\.\.\.\)\n\s*\S+\n([^\n]+)`)
 

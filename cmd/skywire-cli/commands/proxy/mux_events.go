@@ -63,11 +63,8 @@ Examples:
 	},
 }
 
-// muxEventGroup is the CLI-side mirror of the slice of visor.MuxRouteGroupInfo
-// this command reads — only the identity of each group and its events. Like
-// every other mirror here, the json tags are the stable contract; unlike
-// muxRouteGroupInfo (which drops `events`, see its doc), this one keeps them,
-// which is the whole point of the command.
+// muxEventGroup mirrors each group's identity and events from visor.MuxRouteGroupInfo.
+// Unlike muxRouteGroupInfo it keeps `events`.
 type muxEventGroup struct {
 	Desc struct {
 		DstPK   string `json:"dst_pk"`

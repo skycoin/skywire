@@ -1,5 +1,5 @@
-// Package integration_test provides end-to-end tests for all skywire services.
-// These tests require a running Docker environment with all skywire services.
+// Package integration_test provides end-to-end tests for all skywire services. They
+// require a running Docker environment with all services.
 //
 //go:build !no_ci
 
@@ -62,9 +62,8 @@ func NewEnv() *TestEnv {
 		cli:      cli,
 		intraNet: "docker_intra",
 		serviceNames: []string{
-			// visor-s is the deployment host: one visor that is also the
-			// dmsg server and runs every deployment service in its process
-			// under the service's own key, as the production hosts do.
+			// visor-s is the deployment host, one visor that is also the dmsg server and runs every
+			// deployment service under the service's own key, as production does.
 			"/visor-s",
 		},
 		visorNames: []string{
@@ -111,24 +110,8 @@ func (env *TestEnv) VisorAppLs(visor string) ([]AppState, error) {
 	return apps, nil
 }
 
-// VerifyAppRunning waits for an app to reach "running" and fails the test if it
-// does not get there within waitForVisorApp's bounded budget.
-//
-// Starting an app is asynchronous. `visor app start` and `cli proxy start`
-// return once the launcher has spawned the process, but the launcher only
-// promotes an app out of "starting" once its proc reports a connection summary
-// or a "Running" detailed status — that is, after the app has dialed its server
-// and the route is up (see AppLauncher.AppState in pkg/app/launcher). An app
-// that reconnects (skysocks-client runs with --reconnect) also drops back to
-// "starting" for the duration of each dial-retry loop.
-//
-// Sampling the status once and asserting it equals "running" therefore races the
-// app and loses intermittently — most visibly for skysocks-client over a
-// multi-hop route, where the extra route-finder query and rule install widen the
-// window. Poll instead, reusing the same bounded wait the rest of this package
-// uses, and still fail if the app never gets there.
-//
-// For apps with HTTP endpoints (like skychat), it also verifies the endpoint is ready.
+// VerifyAppRunning polls until the app is "running", because start returns early and a
+// reconnecting app drops back to "starting". It also checks HTTP endpoints like skychat.
 func (env *TestEnv) VerifyAppRunning(t *testing.T, visor, appName string) {
 	t.Helper()
 
@@ -399,14 +382,8 @@ func (env *TestEnv) VisorTpLs(visor string) ([]*visorapi.TransportSummary, error
 }
 
 func (env *TestEnv) VisorTpID(visor string, tpID uuid.UUID) (*visorapi.TransportSummary, error) {
-	// Use the --id / -i flag, not a positional. The old `tp id <uuid>`
-	// positional syntax silently fell through to the parent tp command
-	// and returned the entire transport list (tests passed by checking
-	// only that the first entry's remote matched the expected PK).
-	// Now that `tp id` is a proper subcommand that computes deterministic
-	// transport IDs from a key pair, the old positional form is invalid
-	// ("unknown flag: --rpc"). Use the supported flag form to look up a
-	// transport by ID.
+	// Use the --id flag to look up a transport by ID. `tp id` is now a subcommand that
+	// computes transport IDs from a key pair.
 	cmd := fmt.Sprintf("/release/skywire cli --rpc %v:3435 tp -i %v --json", visor, tpID)
 	output, err := env.visorTpExec(cmd)
 	if err != nil {
@@ -483,9 +460,7 @@ func (env *TestEnv) VisorTpRm(visor string, tpID uuid.UUID) (string, error) {
 	return env.ExecJSONReturnString(cmd)
 }
 
-// visorTpExec runs a tp CLI command and requires at least one transport in
-// the JSON output. Used for commands like tp add / tp id where the caller
-// expects a specific transport to be returned.
+// visorTpExec runs a tp CLI command and requires at least one transport in the output.
 func (env *TestEnv) visorTpExec(cmd string) ([]*visorapi.TransportSummary, error) {
 	out, err := env.visorTpExecAllowEmpty(cmd)
 	if err != nil {
@@ -497,9 +472,7 @@ func (env *TestEnv) visorTpExec(cmd string) ([]*visorapi.TransportSummary, error
 	return out, nil
 }
 
-// visorTpExecAllowEmpty runs a tp CLI command and tolerates an empty output
-// list. Used for tp list / tp discover style commands where zero results is
-// a valid state.
+// visorTpExecAllowEmpty runs a tp CLI command where zero results is a valid state.
 func (env *TestEnv) visorTpExecAllowEmpty(cmd string) ([]*visorapi.TransportSummary, error) {
 	var summaries []*visorapi.TransportSummary
 	if err := env.ExecJSON(cmd, &summaries); err != nil {
@@ -509,12 +482,8 @@ func (env *TestEnv) visorTpExecAllowEmpty(cmd string) ([]*visorapi.TransportSumm
 }
 
 func (env *TestEnv) VPNList(visor string) ([]servicedisc.Service, error) {
-	// Query service-discovery directly over HTTP. `skywire cli vpn list` can't
-	// fetch a plain-HTTP --sdurl after #3100 — from the test runner its fetch
-	// chain (RPC-over-DMSG → direct-DMSG) has no mapping for the http:// URL and
-	// returns null. The raw /api/services endpoint returns the same
-	// []servicedisc.Service JSON. Mirrors the mdisc→curl switch used elsewhere.
-	// (visor param retained for call-site symmetry; the SD view is deployment-wide.)
+	// Query service-discovery over HTTP, because `cli vpn list` returns null for a plain
+	// http --sdurl from the test runner (#3100). The SD view is deployment-wide.
 	_ = visor
 	cmd := "curl -s http://service-discovery:9091/api/services?type=vpn"
 	var services []servicedisc.Service
@@ -571,9 +540,8 @@ func (env *TestEnv) VPNStart(app AppToRun, serverPk string) (string, error) {
 		// Use timeout version to prevent indefinite hangs
 		err := env.ExecJSONWithTimeout(cmd, &startResult, vpnStartTimeout)
 
-		// A prior attempt may have already started the app (e.g. attempt 1
-		// timed out but the launcher kept the proc). Treat "app already
-		// started" as success once we confirm it's running — mirrors StartApp.
+		// A prior attempt may have started the app already, so treat "app already started" as
+		// success once it is confirmed running.
 		if err != nil && err.Error() == "app already started" {
 			env.logger.Warnf("VPN start reported 'already started' on attempt %d, verifying it's running...", attempt)
 			if verifyErr := env.waitForVisorApp(app); verifyErr == nil {
@@ -742,9 +710,8 @@ func (env *TestEnv) TestVisorAddTp(t *testing.T, tp Transport) *TestEnv {
 		}
 
 	case "dmsg":
-		// DMSG transports need BOTH visors connected to DMSG servers.
-		// First check the visor's actual DMSG state (avoids stale discovery entry issues),
-		// then verify the discovery entry exists (needed for the remote side to find us).
+		// DMSG transports need both visors on DMSG servers. Check the visor's own state first,
+		// then the discovery entry that the remote side needs to find it.
 		for _, visor := range []string{tp.FromVisorHostName, tp.ToVisorHostName} {
 			t.Logf("DMSG: waiting for %s to connect to DMSG servers", visor)
 			if err := env.WaitForVisorDmsgReady(visor, 60*time.Second); err != nil {
@@ -812,11 +779,8 @@ func (env *TestEnv) GatherVisorPKs(visors []string) *TestEnv {
 	env.visorPKs = map[string]string{}
 
 	for _, visor := range visors {
-		// Ensure the visor's RPC is up before querying its PK. Any visor can come
-		// up well after the others (visor-b, the hypervisor, needs a DMSG session
-		// before it reports healthy), and a bare VisorPK call would otherwise
-		// panic with "connection refused" and abort the whole test binary.
-		// WaitForVisorReady returns as soon as the container reports healthy.
+		// Wait for the visor's RPC before asking its PK. A visor can come up late, and a bare
+		// VisorPK call would panic and abort the whole test binary.
 		if err := env.WaitForVisorReady(visor, 180*time.Second); err != nil {
 			env.logger.Warnf("GatherVisorPKs: %s not ready after wait: %v", visor, err)
 		}
@@ -876,14 +840,8 @@ func (env *TestEnv) ExecJSON(cmd string, output any) error {
 
 	stdoutStr := result.Stdout()
 
-	// CLI commands emit structured errors as JSON on STDERR (not
-	// stdout), e.g. `{"error": "app already started"}`, while
-	// stdout stays empty. The previous implementation only parsed
-	// stdout, so the caller saw "unexpected end of JSON input"
-	// instead of the actual reason — masking known-handled cases
-	// like "app already started" that have explicit recovery
-	// paths upstream. Promote a JSON-shaped stderr error to a
-	// real error so callers can branch on err.Error().
+	// CLI errors are JSON on stderr with stdout empty, so turn them into real errors that
+	// callers can branch on with err.Error().
 	if strings.TrimSpace(stdoutStr) == "" {
 		if stderrStr := strings.TrimSpace(result.Stderr()); stderrStr != "" {
 			var probe struct {
@@ -927,21 +885,8 @@ func (env *TestEnv) ExecInContainerByName(cmd string, containerName string) (str
 	return env.ExecInContainerByID(cmd, container.ID)
 }
 
-// ExecInContainerByID runs cmd in a container and returns its combined output.
-//
-// A non-zero exit is an error. It did not used to be: the exit code was read
-// and dropped, so every `require.NoError` on a command run through here was a
-// no-op — a `cli proxy start` that timed out and exited 1 read as success, and
-// the test carried on to assert against a state the command had failed to
-// reach. That is how TestMultiHopRoute's real failure stayed hidden behind a
-// status assertion. One caller had already noticed and reached past this helper
-// to the lower-level Exec "so we can check ExitCode" (see
-// checkServiceReachableOverDmsg); that workaround is no longer needed.
-//
-// The output is returned alongside the error, not swallowed with it, because a
-// failed command's output is the diagnosis. Callers that legitimately do not
-// care — best-effort cleanup, probes whose failure is a valid answer — discard
-// the error explicitly, which now reads as a decision rather than an oversight.
+// ExecInContainerByID returns the command's combined output, and an error on non-zero
+// exit. The output is returned with the error because it is the diagnosis.
 func (env *TestEnv) ExecInContainerByID(cmd string, containerID string) (string, error) {
 	result, err := Exec(env.ctx, env.cli, containerID, strings.Split(cmd, " "))
 	if err != nil {
@@ -1183,9 +1128,8 @@ func (env *TestEnv) ContainerRestart(serviceName ...string) error {
 	return nil
 }
 
-// WaitForContainerHealthy waits for a container to reach "healthy" status if it has a
-// healthcheck configured, or "running" state otherwise. It uses docker inspect so it
-// does not rely on polling application-level RPC endpoints.
+// WaitForContainerHealthy waits with docker inspect for "healthy", or for "running" if
+// the container has no healthcheck.
 func (env *TestEnv) WaitForContainerHealthy(containerName string, timeout time.Duration) error {
 	svc, ok := env.containers[containerName]
 	if !ok {
@@ -1229,9 +1173,8 @@ func (env *TestEnv) WaitForContainerHealthy(containerName string, timeout time.D
 	return fmt.Errorf("WaitForContainerHealthy: %s did not become healthy within %v", containerName, timeout)
 }
 
-// WaitForVisorDmsgReady waits for a visor to have at least one connected DMSG server.
-// This checks the visor's actual DMSG state, not the discovery entry, so it's not
-// affected by stale discovery entries after restarts.
+// WaitForVisorDmsgReady waits for a connected DMSG server using the visor's own state,
+// so stale discovery entries after restarts do not affect it.
 func (env *TestEnv) WaitForVisorDmsgReady(visor string, timeout time.Duration) error {
 	deadline := time.Now().Add(timeout)
 	checkInterval := 3 * time.Second
@@ -1260,10 +1203,8 @@ func (env *TestEnv) WaitForVisorDmsgReady(visor string, timeout time.Duration) e
 	return fmt.Errorf("visor %s did not connect to any DMSG servers within %v", visor, timeout)
 }
 
-// FirstDmsgServerPK returns the PK of a DMSG server the visor is connected to.
-// We ask the visor (via RPC) rather than curling /dmsg-discovery/available_servers
-// because that endpoint is remote-filtered and returns a 404 object to an
-// anonymous HTTP client with no dmsg identity.
+// FirstDmsgServerPK returns a connected DMSG server's PK from the visor's RPC, because
+// /dmsg-discovery/available_servers returns 404 to anonymous clients.
 func (env *TestEnv) FirstDmsgServerPK(visor string, timeout time.Duration) (string, error) {
 	deadline := time.Now().Add(timeout)
 	cmd := fmt.Sprintf("/release/skywire cli --rpc %s:3435 visor dmsg-servers --json", visor)
@@ -1280,10 +1221,8 @@ func (env *TestEnv) FirstDmsgServerPK(visor string, timeout time.Duration) (stri
 	return "", fmt.Errorf("visor %s reported no DMSG servers within %v", visor, timeout)
 }
 
-// SetVisorMinHops sets routing.min_hops on a running visor at runtime via the
-// route CLI (no restart, not persisted). Forcing min_hops >= 2 makes route
-// calculation skip a direct 1-hop transport even when one exists (e.g. one
-// created by public_autoconnect), so a multi-hop path is used.
+// SetVisorMinHops sets routing.min_hops at runtime, not persisted. A value of 2 or more
+// skips a direct transport so that a multi-hop path is used.
 func (env *TestEnv) SetVisorMinHops(visor string, n int) error {
 	cmd := fmt.Sprintf("/release/skywire cli route minhops %d --rpc %s:3435", n, visor)
 	out, err := env.Exec(cmd)
@@ -1293,10 +1232,8 @@ func (env *TestEnv) SetVisorMinHops(visor string, n int) error {
 	return nil
 }
 
-// WaitForServiceDmsgReachable verifies a service is reachable via DMSG by issuing
-// `dmsg curl` through visor-a's RPC (i.e. its already-connected dmsg client). A
-// standalone client spawned in the test runner can't bootstrap discovery over
-// dmsg in this deployment, so we reuse a running visor's client instead.
+// WaitForServiceDmsgReachable runs `dmsg curl` through visor-a's RPC, because a
+// standalone client cannot bootstrap discovery over dmsg in this deployment.
 func (env *TestEnv) WaitForServiceDmsgReachable(serviceName, dmsgURL string, timeout time.Duration) error {
 	deadline := time.Now().Add(timeout)
 	checkInterval := 5 * time.Second
@@ -1304,16 +1241,8 @@ func (env *TestEnv) WaitForServiceDmsgReachable(serviceName, dmsgURL string, tim
 	env.logger.Infof("Checking DMSG reachability of %s at %s", serviceName, dmsgURL)
 
 	for time.Now().Before(deadline) {
-		// Route the dmsg curl through visor-a's established dmsg client (its RPC)
-		// instead of spawning a standalone client here. The -Z/UseHTTP path FATALs
-		// (no plain-HTTP discovery URL in this dmsg-only deployment), and a cold
-		// standalone client using self-hosted discovery can't dial dmsg-discovery
-		// over dmsg either ("dmsg error 202 - cannot connect to delegated server").
-		// An already-connected visor reaches services fine. Matches
-		// checkVisorSelfHealthOverDmsg. Uses the lower-level Exec rather than
-		// execResult, which caps at 30s. (It also predates env.Exec reporting a
-		// non-zero exit as an error; that half of the reason is gone, but the
-		// timeout one stands, and the loop wants the code rather than an error.)
+		// Use visor-a's dmsg client, as a cold standalone client cannot reach discovery here.
+		// Exec is used instead of execResult because execResult caps at 30s.
 		cmd := fmt.Sprintf("/release/skywire cli --rpc %s:3435 dmsg curl %s", visorA, dmsgURL)
 		result, err := Exec(env.ctx, env.cli, env.testRunnerID, strings.Split(cmd, " "))
 		if err == nil && result.ExitCode == 0 {
@@ -1330,13 +1259,11 @@ func (env *TestEnv) WaitForServiceDmsgReachable(serviceName, dmsgURL string, tim
 	return fmt.Errorf("service %s not reachable via DMSG at %s within %v", serviceName, dmsgURL, timeout)
 }
 
-// CheckServicesDmsgReachable verifies that key services are reachable via DMSG.
-// Called once before running tests that depend on DMSG connectivity.
-// Uses SKYDEPLOY (set in docker-compose) to get the test deployment DMSG addresses.
+// CheckServicesDmsgReachable checks that key services are reachable over DMSG. Call it
+// once before tests that depend on DMSG. Addresses come from SKYDEPLOY.
 func (env *TestEnv) CheckServicesDmsgReachable(timeout time.Duration) error {
-	// These DMSG URLs correspond to the services in docker/integration/services-config.json.
-	// The e2e-test container has SKYDEPLOY set, so skywire dmsg curl resolves them automatically.
-	// We check /health on each to verify end-to-end DMSG connectivity.
+	// These URLs match docker/integration/services-config.json. /health is checked on each
+	// to verify end-to-end DMSG connectivity.
 	services := []struct {
 		name string
 		url  string
@@ -1355,62 +1282,27 @@ func (env *TestEnv) CheckServicesDmsgReachable(timeout time.Duration) error {
 }
 
 const (
-	// dmsgClientPublishInterval mirrors the client cadence set in dmsg.Config.Ensure.
-	// This is how often the update loop WAKES; whether it publishes on a given
-	// wake is decided by the interval below.
+	// dmsgClientPublishInterval mirrors the client cadence set in dmsg.Config.Ensure, which
+	// is how often the update loop wakes.
 	dmsgClientPublishInterval = dmsg.DefaultUpdateInterval * 5
 
-	// dmsgClientStretchedPublishInterval mirrors dmsg's unexported
-	// cxoHealthyUpdateInterval. While a client's registration-over-CXO
-	// keepalive is healthy, a re-registration that would change nothing
-	// stretches to this spacing instead of the wake cadence above — the HTTP
-	// re-PUT then exists only to keep the entry under its TTL, because the CXO
-	// mirror is what actually carries liveness. Keep in step with
-	// EntityCommon.effectiveUpdateInterval.
+	// dmsgClientStretchedPublishInterval mirrors dmsg's cxoHealthyUpdateInterval. Keep in
+	// step with EntityCommon.effectiveUpdateInterval.
 	dmsgClientStretchedPublishInterval = 30 * time.Minute
 
-	// dmsgEntryMaxAge bounds how old a client's discovery entry may be and
-	// still count as "this visor is registered". A dmsg client publishes as
-	// soon as its first session is up and then re-publishes only when its
-	// delegated-server set changes or the interval above comes round, so a
-	// healthy, settled visor's entry is routinely tens of minutes old — its age
-	// says nothing about whether the visor is reachable. The bound exists
-	// solely to reject an entry left behind by a visor that is no longer
-	// running, so it tracks the LONGEST spacing the client may leave between
-	// publishes, plus one wake interval of slack for an attempt that failed and
-	// backed off.
-	//
-	// It must also stay under the dmsg-discovery client-entry TTL (60m): past
-	// that, discovery drops the entry itself and there is nothing left to judge
-	// the age of.
-	//
-	// This bound has now been wrong twice, in the same direction, for the same
-	// reason — the product stretched its cadence and the constant here did not
-	// follow. First it was a flat 60s, matching the cadence back when clients
-	// inherited the SERVER's DefaultUpdateInterval; once clients moved to their
-	// own 5-minute cadence that rejected a good entry for four minutes out of
-	// every five. Then it was 2x the 5-minute cadence, which the CXO keepalive
-	// stretch turned into a rejection for twenty minutes out of every thirty:
-	// a settled visor's entry simply stops advancing, and every test gated on
-	// this helper fails as "not found in DMSG discovery" against a deployment
-	// that is registered and working. If the effective interval moves again,
-	// this is the line that has to move with it.
+	// dmsgEntryMaxAge must cover the longest client publish spacing and stay under the 60m
+	// discovery TTL. Change it whenever the effective publish interval changes.
 	dmsgEntryMaxAge = dmsgClientStretchedPublishInterval + dmsgClientPublishInterval
 )
 
-// WaitForDmsgDiscoveryEntry waits for a visor's entry to appear in DMSG discovery
-// with delegated servers, published recently enough to belong to the running
-// visor rather than to a dead predecessor.
-//
-// Callers that have just restarted a visor and need proof of a re-registration
-// want WaitForFreshDmsgDiscoveryEntry, which pins the cutoff to the restart.
+// WaitForDmsgDiscoveryEntry waits for a recent entry with delegated servers. After a
+// visor restart use WaitForFreshDmsgDiscoveryEntry.
 func (env *TestEnv) WaitForDmsgDiscoveryEntry(visor string, timeout time.Duration) error {
 	return env.waitForDmsgDiscoveryEntryAfter(visor, timeout, time.Now().Add(-dmsgEntryMaxAge))
 }
 
-// WaitForFreshDmsgDiscoveryEntry waits for a registration published after
-// `since` — the moment the visor was restarted — so a stale entry carried over
-// from the previous process can never satisfy the wait.
+// WaitForFreshDmsgDiscoveryEntry waits for a registration published after `since`, the
+// restart time, so a stale entry from the old process cannot pass.
 func (env *TestEnv) WaitForFreshDmsgDiscoveryEntry(visor string, timeout time.Duration, since time.Time) error {
 	return env.waitForDmsgDiscoveryEntryAfter(visor, timeout, since)
 }
@@ -1429,13 +1321,8 @@ func (env *TestEnv) waitForDmsgDiscoveryEntryAfter(visor string, timeout time.Du
 	checkInterval := 3 * time.Second
 
 	for time.Now().Before(deadline) {
-		// Query DMSG discovery directly over HTTP for this visor's entry.
-		// We curl the discovery endpoint rather than `skywire cli mdisc
-		// entry` because the CLI fetch chain (RPC-over-DMSG → direct-DMSG)
-		// can't serve a plain http:// discovery URL from the test runner:
-		// it has no local visor RPC, and #3100 dropped the plain-HTTP
-		// fallback. The raw endpoint returns the JSON-encoded disc.Entry,
-		// which is exactly what TestDmsgDiscoveryQuery already relies on.
+		// Curl the discovery entry, because `cli mdisc entry` cannot use a plain http:// URL
+		// from the test runner (#3100).
 		cmd := fmt.Sprintf("curl -s %s/dmsg-discovery/entry/%s", dmsgDiscoveryURL, pk)
 
 		type dmsgClient struct {
@@ -1486,14 +1373,8 @@ func (env *TestEnv) waitForDmsgDiscoveryEntryAfter(visor string, timeout time.Du
 	return fmt.Errorf("visor %s did not appear in DMSG discovery with delegated servers within %v", visor, timeout)
 }
 
-// SendSkyMessage posts a skychat message from senderNode to recipientNode.
-// On failure it retries up to maxRetries times with exponential backoff.
-// The retry budget is intentionally tight — a full diagnostic pass only
-// runs on terminal failure, not between retries, because diagnostic
-// passes execute 50+ docker-exec CLI calls and can take 30-60s each. A
-// test that sends many messages (e.g. TestEnv_SendSkyMessage_second
-// sends 8) cannot afford 3+ diagnostics per failing send or it blows
-// through the 45-minute CI budget well before the assertion fires.
+// SendSkyMessage posts a skychat message and retries with backoff. Diagnostics run only
+// on final failure, because a pass takes 30-60s and would blow the CI budget.
 func (env *TestEnv) SendSkyMessage(senderNode, recipientNode, message string) (resp *http.Response, err error) {
 	url := fmt.Sprintf("http://%v:8001/message", senderNode)
 	msgData := map[string]string{
@@ -1510,23 +1391,11 @@ func (env *TestEnv) SendSkyMessage(senderNode, recipientNode, message string) (r
 		Timeout: 15 * time.Second,
 	}
 
-	// 2 attempts with a short backoff between them. No diagnostic pass
-	// on the inter-retry sleep — the diagnostic dump only runs once,
-	// on terminal failure, so CI logs still capture the state but
-	// the normal retry budget stays bounded.
+	// Keep the retry budget small. Diagnostics run only on terminal failure.
 	const maxRetries = 2
 	for i := range maxRetries {
-		// Use a distinct name for the request so the `:=` here doesn't
-		// shadow the outer named-return `err` — pre-fix, the inner
-		// `req, err :=` short-declared a local err that shadowed the
-		// named return, then `resp, err = hc.Do(req)` assigned to the
-		// shadowed local. The terminal `return nil, err` at the end
-		// of the function then returned the outer named-return err
-		// which was still nil — leaving the test with (nil, nil) and
-		// a misleading "returned nil response" failure instead of
-		// the actual hc.Do error. Use a separate `reqErr` to keep
-		// the request-build error path explicit and uncoupled from
-		// the do-loop's err.
+		// Use reqErr so that `:=` does not shadow the named return err, which would make the
+		// function return (nil, nil) on a failed request.
 		req, reqErr := http.NewRequest(http.MethodPost, url, bytes.NewBuffer(data))
 		if reqErr != nil {
 			return nil, reqErr
@@ -1646,9 +1515,8 @@ type TPDEntry struct {
 	Edge2 string `json:"edge2"`
 }
 
-// QueryTPDByPK queries transport discovery for all transports involving a public key.
-// This queries TPD directly via HTTP to see what transports are registered,
-// which may differ from the visor's local transport state.
+// QueryTPDByPK asks TPD over HTTP for a PK's transports, which may differ from the
+// visor's local state.
 func (env *TestEnv) QueryTPDByPK(pk string) ([]TPDEntry, error) {
 	// Query transport discovery via HTTP directly
 	url := "http://transport-discovery:9094/all-transports"
@@ -1799,10 +1667,7 @@ func (env *TestEnv) ExecJSONWithTimeout(cmd string, output any, timeout time.Dur
 
 	stdoutStr := result.Stdout()
 
-	// CLI commands emit structured errors as JSON on STDERR (not stdout),
-	// e.g. `{"error": "app already started"}`, while stdout stays empty.
-	// Promote a JSON-shaped stderr error to a real error so callers can
-	// branch on err.Error() instead of seeing "unexpected end of JSON input".
+	// CLI errors are JSON on stderr with stdout empty, so turn them into real errors.
 	// Mirrors ExecJSON.
 	if strings.TrimSpace(stdoutStr) == "" {
 		if stderrStr := strings.TrimSpace(result.Stderr()); stderrStr != "" {
@@ -1823,9 +1688,8 @@ func (env *TestEnv) ExecJSONWithTimeout(cmd string, output any, timeout time.Dur
 	return err
 }
 
-// truncatePK is a no-op identity left in place for compatibility with
-// existing call sites in this test file; PKs are emitted in full so
-// integration-test diagnostic logs stay greppable.
+// truncatePK returns the PK unchanged for existing callers, so that test logs stay
+// greppable.
 func truncatePK(pk string) string {
 	return pk
 }
@@ -1838,19 +1702,15 @@ func truncateID(id string) string {
 	return id[:8] + "..."
 }
 
-// WaitForVisorReady waits until a visor is ready to serve requests. It checks
-// Docker health status first: if the container has a healthcheck (visor-a/b/c do),
-// it waits for the "healthy" status which already verifies both RPC readiness and
-// a dmsg session count > 0. Only when Docker health is not available does it fall
-// back to manual polling of the RPC endpoint and dmsg sessions command.
+// WaitForVisorReady waits for Docker "healthy", which covers RPC and a dmsg session.
+// Without a healthcheck it polls the RPC and the dmsg sessions command.
 func (env *TestEnv) WaitForVisorReady(visor string, timeout time.Duration) error {
 	start := time.Now()
 
 	env.logger.Infof("WaitForVisorReady: waiting for %s (timeout: %v)", visor, timeout)
 
-	// Phase 0: check Docker health status if the container has a healthcheck.
-	// The visor healthcheck already verifies RPC + dmsg sessions > 0, so if the
-	// container reaches "healthy" we can return immediately.
+	// If the container has a healthcheck, "healthy" already covers RPC and dmsg sessions,
+	// so return at once.
 	if svc, ok := env.containers[visor]; ok {
 		inspect, inspErr := env.cli.ContainerInspect(env.ctx, svc.ID)
 		if inspErr == nil && inspect.State.Health != nil {

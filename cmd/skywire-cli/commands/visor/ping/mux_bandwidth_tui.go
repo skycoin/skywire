@@ -1,15 +1,7 @@
 // Package ping cmd/skywire-cli/commands/visor/ping/mux_bandwidth_tui.go c4-vis-cli
-// Interactive TUI consumer of the StreamMuxBandwidth gRPC RPC.
 //
-// Operator-visible: `cli visor ping mux-bw-tui <pk>` runs the same
-// multiplexed-route bandwidth test as `mux-bw` but presents it as a
-// live dashboard instead of NDJSON: per-route status row,
-// throughput sparkline, RTT-probe sparkline (when --probe-rtt is
-// set), and a scrollable events log.
-//
-// Identical flags to `mux-bw`; the only difference is rendering.
-// Both subcommands ride the same server-side RPC handler, so a
-// change at the server lands in both.
+// `mux-bw-tui` is the live dashboard version of `mux-bw`, with identical flags and the
+// same server-side RPC.
 package ping
 
 import (
@@ -19,9 +11,7 @@ import (
 )
 
 func init() {
-	// All flags mirror `mux-bw` exactly — the variables are
-	// shared across files in this package so the TUI command picks
-	// up the same defaults / parser as the NDJSON command.
+	// Flags mirror `mux-bw` and share its package variables.
 	muxBandwidthTUICmd.Flags().IntVarP(&muxBwRoutes, "routes", "r", 1,
 		"number of parallel route connections (1 = baseline single route)")
 	muxBandwidthTUICmd.Flags().DurationVarP(&muxBwDuration, "duration", "d", 30*time.Second,

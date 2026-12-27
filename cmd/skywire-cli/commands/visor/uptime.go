@@ -1,8 +1,7 @@
 // Package clivisor cmd/skywire-cli/commands/visor/uptime.go c4-vis-cli
-// the visor's own session-history (started_at, last_seen, version per
-// process incarnation) recorded by pkg/serviceuptime. Pulls data via
-// the visor RPC's UptimeHistory method, so works whether or not the
-// visor's logserver is reachable from the CLI host.
+//
+// The visor's own session history from pkg/serviceuptime, read by the UptimeHistory RPC,
+// so it needs no logserver access.
 package clivisor
 
 import (

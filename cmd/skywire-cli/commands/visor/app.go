@@ -41,14 +41,8 @@ var lsAppsLive bool
 var startAppRoutingPolicy string
 
 func init() {
-	// cobra.EnableCommandSorting used to be set to false here, which
-	// globally disabled alphabetical sorting for every command in the
-	// process. That prevented the root `skywire cli` help from
-	// rendering its command groups in a predictable order (commands
-	// showed up in insertion order instead). The workflow-ordered
-	// subcommands this flag protected (ls/start/stop/…) are still
-	// readable when sorted alphabetically, so the global flag is left
-	// at its default (true) and groups render alphabetically.
+	// Command sorting stays on (the default) so the root help renders command groups in a
+	// predictable order.
 	RootCmd.AddCommand(appCmd)
 	appCmd.AddCommand(
 		lsAppsCmd,
@@ -86,9 +80,8 @@ func init() {
 	startAppCmd.Flags().BoolVar(&useInternal, "internal", false, "force internal launcher")
 	startAppCmd.Flags().BoolVar(&useExternal, "external", false, "force external launcher")
 	startAppCmd.MarkFlagsMutuallyExclusive("internal", "external")
-	// Generic routing-session flags — the same ones `cli proxy start` / `cli vpn
-	// start` expose, lifted onto the generic surface so ANY app can use them.
-	// Applied (only when passed) before the app starts, matching proxy/vpn.
+	// The routing-session flags of `proxy start` and `vpn start`, for any app. Applied only
+	// when passed, before the app starts.
 	startAppCmd.Flags().BoolVar(&appExistingTP, "existing-tp", false, "only use existing transports, don't create new ones")
 	startAppCmd.Flags().BoolVar(&appLocalRoute, "local-route", false, "calculate routes locally instead of using the route finder")
 	startAppCmd.Flags().StringVar(&appMuxMode, "mux-mode", "auto", "mux weight mode: auto (latency-based) or equal (round-robin)")
@@ -151,9 +144,7 @@ type appLsState struct {
 	DetailedStatus string `json:"detailed_status"`
 }
 
-// formatAppList returns both the JSON-friendly per-app rows and the
-// rendered tab-aligned text block. Shared between the one-shot ls
-// path and the --live watcher so they stay in lockstep.
+// formatAppList returns the JSON rows and the text table, shared by ls and --live.
 func formatAppList(states []*appserver.AppState) ([]appLsState, string) {
 	var b bytes.Buffer
 	w := tabwriter.NewWriter(&b, 0, 0, 5, ' ', tabwriter.TabIndent)
@@ -213,22 +204,14 @@ var startAppCmd = &cobra.Command{
 			launcherMode = "external"
 		}
 
-		// Install the per-app routing policy *before* the app
-		// starts. SetAppRoutingPolicy returns immediately once
-		// the engine is registered, so by the time StartApp
-		// returns, the very first dial the app makes already
-		// runs through the new policy. Passing "" / "none" still
-		// fires — that's how the operator clears a previously-
-		// installed runtime override.
+		// Set the routing policy before start so the first dial uses it. "" or "none" still fires
+		// to clear an earlier override.
 		if cmd.Flags().Changed("routing-policy") {
 			internal.Catch(cmd.Flags(), rpcClient.SetAppRoutingPolicy(args[0], startAppRoutingPolicy))
 		}
 
-		// Generic routing-session options — apply each only when the operator
-		// passed it, so a bare `visor app start <name>` doesn't silently flip
-		// visor-wide routing preferences. The shared helper applies the SAME
-		// sequence + quirks (mux sentinel, min-hops guard) as `cli proxy start`
-		// / `cli vpn start`, so the three surfaces can't drift.
+		// Apply only the routing options passed, so app start does not flip visor-wide settings.
+		// The shared helper matches proxy and vpn start.
 		o := clirpc.RoutingSessionOpts{}
 		if cmd.Flags().Changed("existing-tp") {
 			o.ExistingTP = &appExistingTP
@@ -403,9 +386,8 @@ without dropping to a config edit.`,
 	},
 }
 
-// splitKV splits "KEY=VALUE" — returns key, value, true on success.
-// Empty value is allowed (means "delete this key" at the SetAppEnv
-// layer); empty key is rejected.
+// splitKV splits "KEY=VALUE". An empty value means delete the key, an empty key is
+// rejected.
 func splitKV(s string) (string, string, bool) {
 	for i := 0; i < len(s); i++ {
 		if s[i] == '=' {
@@ -531,10 +513,7 @@ var setAppRoutingPolicyCmd = &cobra.Command{
 	},
 }
 
-// setAppPKCmd wires the SetAppPK RPC into the generic app surface — the one
-// capability `cli proxy`/`cli vpn start <pk>` had that `cli visor app` lacked.
-// Sets the remote server/exit PK for any app (skysocks-client's --srv, vpn-
-// client's server key, etc.) without hand-editing args.
+// setAppPKCmd exposes SetAppPK to set the remote server or exit key of any app.
 var setAppPKCmd = &cobra.Command{
 	Use:   "pk <name> <public-key>",
 	Short: "Set an app's remote server/exit public key",
@@ -571,9 +550,8 @@ var restartAppCmd = &cobra.Command{
 	},
 }
 
-// connsAppCmd wires the GetAppConnectionsSummary RPC (previously CLI-unreachable)
-// into the generic app surface, giving proxy/vpn/any app a per-connection
-// bytes/latency summary neither `cli proxy` nor `cli vpn` exposed.
+// connsAppCmd exposes GetAppConnectionsSummary, a per-connection bytes and latency
+// summary for any app.
 var connsAppCmd = &cobra.Command{
 	Use:   "conns <name>",
 	Short: "Show an app's connection summary (bytes, latency)",

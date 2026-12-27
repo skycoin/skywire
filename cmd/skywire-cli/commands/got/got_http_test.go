@@ -1,6 +1,5 @@
-// Package cligot cmd/skywire-cli/commands/got/got_http_test.go exercises the dl / req / head command Run
-// closures over a local httptest server (the HTTP path, no visor needed) and
-// the skywire-scheme funcs' no-visor error paths.
+// Package cligot tests dl, req and head over a local httptest server, and the skywire scheme
+// funcs' errors with no visor.
 package cligot
 
 import (
@@ -141,9 +140,7 @@ func TestSkywireFuncs_NoVisor(t *testing.T) {
 	url := "skynet://" + pk.Hex() + ":80/health"
 	cmd := &cobra.Command{}
 
-	// Each parses the URL successfully, then fails at the RPC dial because
-	// no visor is running — exercising parse + header build + the
-	// requestSkywire client-error path.
+	// The URL parses and the RPC dial fails with no visor, covering the client error path.
 	require.Error(t, downloadSkywire(cmd, url))
 	require.Error(t, requestSkywireCmd(cmd, "GET", url))
 	require.Error(t, headSkywire(cmd, url))

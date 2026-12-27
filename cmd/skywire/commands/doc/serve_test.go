@@ -10,10 +10,8 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// TestRelRoot. Every nav href is built from this, and the failure it exists to
-// prevent is silent: an href one level off still renders, it just navigates
-// somewhere else. The docs site shipped with absolute hrefs and every one of
-// them left the desk — clicking "prose" reached GitHub's "Site not found".
+// TestRelRoot guards the nav hrefs, since one level off still renders but navigates
+// elsewhere.
 func TestRelRoot(t *testing.T) {
 	for _, c := range []struct{ url, want string }{
 		{"/", "./"},
@@ -29,10 +27,8 @@ func TestRelRoot(t *testing.T) {
 	}
 }
 
-// TestCommandURLAcceptsFileLayout. render() emits links in the FILE layout,
-// README.md and all, so the server has to answer at that URL — and it must be
-// that URL, not the bare command, or the relative links on the page resolve
-// one level too high (from /cli, "dmsg/README.md" is /dmsg/README.md).
+// TestCommandURLAcceptsFileLayout checks the server answers README.md URLs, or relative
+// links resolve one level too high.
 func TestCommandURLAcceptsFileLayout(t *testing.T) {
 	root := &cobra.Command{Use: "skywire"}
 	root.AddCommand(&cobra.Command{Use: "cli", Short: "cli", Run: func(*cobra.Command, []string) {}})
@@ -46,10 +42,8 @@ func TestCommandURLAcceptsFileLayout(t *testing.T) {
 	}
 }
 
-// TestNoAbsoluteNavHrefs. The server has no idea what prefix it is mounted
-// under — through the vnet service worker it is /<base>/vnet/<port>/, stripped
-// before the request arrives. A single leading-slash href puts the reader back
-// on the host origin.
+// TestNoAbsoluteNavHrefs checks no href starts with "/", which would leave a prefixed
+// mount for the host origin.
 func TestNoAbsoluteNavHrefs(t *testing.T) {
 	root := &cobra.Command{Use: "skywire"}
 	root.AddCommand(&cobra.Command{Use: "cli", Short: "cli", Run: func(*cobra.Command, []string) {}})
@@ -63,10 +57,8 @@ func TestNoAbsoluteNavHrefs(t *testing.T) {
 	}
 }
 
-// TestTitleIsEscaped. A prose page's title is the file name taken off the
-// request path — request-controlled, even though the file must exist in the
-// embedded FS to get this far. It lands inside <title>, so it is escaped;
-// CodeQL flagged the unescaped version as a reflected-XSS sink.
+// TestTitleIsEscaped checks the request-derived title is escaped in <title> (CodeQL
+// reflected XSS).
 func TestTitleIsEscaped(t *testing.T) {
 	rec := httptest.NewRecorder()
 	writeHTML(rec, "/prose/x.md", `</title><script>alert(1)</script>`, []byte("body"))

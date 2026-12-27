@@ -1,7 +1,7 @@
 // Package commands cmd/apps/skychat/commands/filelimit.go c4-app-chat
 //
-// Limits on received files. An offer over --max-file-size or --max-files-total is refused
-// before any byte is read, and nothing on disk is removed to make room.
+// An offer over --max-file-size or --max-files-total is refused before any byte is read.
+// Nothing on disk is removed to make room.
 package commands
 
 import (

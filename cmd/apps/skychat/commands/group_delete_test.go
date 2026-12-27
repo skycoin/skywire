@@ -1,7 +1,7 @@
 // Package commands cmd/apps/skychat/commands/group_delete_test.go c4-app-chat
 //
-// Tests for group "delete for everyone", covering the envelope, the DELETE endpoint and the
-// history filtering.
+// Tests group "delete for everyone", covering the envelope, the DELETE endpoint and history
+// filtering.
 package commands
 
 import (

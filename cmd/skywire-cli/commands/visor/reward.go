@@ -29,9 +29,8 @@ var (
 	rewardAll  bool
 )
 
-// rewardHistory is the reward-system response for one visor: the daily
-// payout history the command renders. Promoted from an anonymous struct
-// so --json / --jq / --shape can route through the shared output layer.
+// rewardHistory is the reward system's daily payout response for one visor, named so
+// --json, --jq and --shape work.
 type rewardHistory struct {
 	PK      string             `json:"pk"`
 	Days    int                `json:"days"`
@@ -120,9 +119,7 @@ func fetchAndDisplayReward(cmd *cobra.Command, rpcClient visorapi.API, rewardDms
 
 	var result rewardHistory
 	if err := json.Unmarshal(resp.Body, &result); err != nil {
-		// --json / --jq / --shape still get something structured: emit the
-		// raw body as a string value so the pipe stays parseable; the human
-		// path can't render an unparseable body, so report it.
+		// Machine modes emit the unparseable body as a string so the pipe stays valid JSON.
 		if cliout.MachineMode(cmd) {
 			if pErr := cliout.Print(cmd, string(resp.Body)); pErr != nil {
 				logger.Fatal(pErr)

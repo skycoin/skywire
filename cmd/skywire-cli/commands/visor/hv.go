@@ -140,10 +140,8 @@ func HypervisorPort(cmdFlags *pflag.FlagSet) string {
 	if err != nil {
 		return visorconfig.HTTPAddr()
 	}
-	// ports["hypervisor"] is a PortDetail struct; format only its Port
-	// field. Using the whole struct with %s renders "{8000 TCP}", which
-	// leaked into URLs as "http://127.0.0.1:{8000 TCP}/" for `hv ui`,
-	// `vpn ui`, and `vpn url`.
+	// ports["hypervisor"] is a PortDetail struct, so format only its Port or URLs get
+	// "{8000 TCP}".
 	hp := ports["hypervisor"].Port
 	if hp == "" {
 		return visorconfig.HTTPAddr()
@@ -243,9 +241,8 @@ var hvStatusCmd = &cobra.Command{
 			internal.PrintOutput(cmd.Flags(), map[string]any{"enabled": false}, "disabled\n")
 			return
 		}
-		// The two listeners: the dashboard on hypervisor.addr, the desk on
-		// hypervisor.desk_addr — both from the ports report, which is what
-		// the visor actually bound, not what a config file says.
+		// Dashboard is hypervisor.addr and desk is hypervisor.desk_addr, both from the ports
+		// report of what was actually bound, not the config.
 		out := map[string]any{"enabled": true, "ui_serving": rpcClient.HypervisorUIServing()}
 		human := "enabled\n"
 		if ports, perr := rpcClient.Ports(); perr == nil {
@@ -410,9 +407,8 @@ from an env-var or a process-substitution.`,
 	},
 }
 
-// hvLsHeader returns the table header, appending the resource columns when
-// showLoad is set. A function (not a const) so flat- and tree-mode share one
-// definition that tracks the --load flag.
+// hvLsHeader returns the table header, adding resource columns when showLoad is set, for
+// both flat and tree mode.
 func hvLsHeader(showLoad bool) string {
 	h := "PK\tLABEL\tVERSION\tUPTIME\tTP\tAPPS\tIP\tCC\tSTATUS"
 	if showLoad {
@@ -421,10 +417,8 @@ func hvLsHeader(showLoad bool) string {
 	return h
 }
 
-// fmtLoadCells renders the LOAD / MEM% / DISK% cells for a visor. LOAD is the
-// 1-minute average over the core count ("9.43/4") so saturation is obvious at a
-// glance; a value >= cores means the run queue is backed up. "-" when the visor
-// reported no load snapshot (older binary, or the metric was unavailable).
+// fmtLoadCells renders LOAD (1-minute load over cores), MEM% and DISK%, or "-" when the
+// visor reported no load snapshot.
 func fmtLoadCells(e visorapi.HVVisorEntry) string {
 	if e.Load == nil {
 		return "-\t-\t-"
@@ -436,10 +430,8 @@ func fmtLoadCells(e visorapi.HVVisorEntry) string {
 	return fmt.Sprintf("%s\t%.0f%%\t%.0f%%", loadCell, e.Load.MemUsedPercent, e.Load.DiskUsedPercent)
 }
 
-// formatHVVisorRow writes a single visor row to the tabwriter with optional
-// row-indent prefix. Centralized so the flat-mode and tree-mode renderings
-// stay in lockstep (same columns, same width, same null sentinels). When
-// showLoad is set it appends the LOAD / MEM% / DISK% cells.
+// formatHVVisorRow writes one visor row, shared by flat and tree mode so columns stay
+// identical.
 func formatHVVisorRow(tw *tabwriter.Writer, e visorapi.HVVisorEntry, indent string, showLoad bool) {
 	pk := e.PK.String()
 	status := "ok"
@@ -535,9 +527,7 @@ For the legacy single flat-table output (e.g. for scripts), pass --flat.`,
 		var buf strings.Builder
 		for sectionIdx, section := range tree.Sections {
 			if sectionIdx > 0 {
-				// Print breadcrumb chain for sub-hypervisors —
-				// ascii-tree style so the structure is obvious in
-				// plain terminals without needing UTF-8 box chars.
+				// Print the sub-hypervisor breadcrumb as an ASCII tree, without UTF-8 box chars.
 				buf.WriteString("\n")
 				for chainIdx, chainPK := range section.ViaChain {
 					prefix := strings.Repeat("    ", chainIdx)
@@ -567,10 +557,7 @@ For the legacy single flat-table output (e.g. for scripts), pass --flat.`,
 	},
 }
 
-// hvTreeCmd is retained as a deprecated alias for backwards compatibility —
-// `hv ls` now does the same thing by default. Tagged Hidden=true so it
-// doesn't clutter `hv --help` but still works when scripts or muscle memory
-// call it.
+// hvTreeCmd is a hidden deprecated alias of `hv ls`, kept for old scripts.
 var hvTreeCmd = &cobra.Command{
 	Use:    "tree",
 	Short:  "Alias for `hv ls` (deprecated; use `hv ls` instead)",

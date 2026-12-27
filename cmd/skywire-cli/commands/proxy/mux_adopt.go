@@ -1,14 +1,7 @@
 // Package skysocksc cmd/skywire-cli/commands/proxy/mux_adopt.go c4-vis-cli
 //
-// `proxy mux adopt` — spend a STANDBY tunnel by moving its whole built route
-// chain into an ACTIVE tunnel as one more packet-level mux leg, in place, with
-// no setup-node dial.
-//
-// The pool already holds warm tunnels for stream-level failover; this makes the
-// same tunnel worth something to the multiplexer without re-dialing anything:
-// both edges rewrite the chain's single consume rule, the descriptorless
-// intermediate hops are untouched, and the standby tunnel's own group closes.
-// See docs/design/leg-rehome.md.
+// `proxy mux adopt` moves a standby tunnel's route chain into an active tunnel as a mux leg,
+// with no setup node dial (docs/design/leg-rehome.md).
 package skysocksc
 
 import (

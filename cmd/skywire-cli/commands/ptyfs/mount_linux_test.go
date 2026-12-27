@@ -44,10 +44,8 @@ func TestMountOwnerLookup(t *testing.T) {
 	require.Error(t, err)
 }
 
-// TestMountLocalUserOwnsFiles mounts a local sftp server and checks who owns
-// the mounted files: the user running the mount, or --local-user. The
-// --local-user case needs root for allow_other, so run the whole test in a
-// user namespace too: unshare -rm go test -run LocalUserOwnsFiles
+// TestMountLocalUserOwnsFiles checks mounted file ownership. The --local-user case needs
+// root, so run it with: unshare -rm go test -run LocalUserOwnsFiles
 func TestMountLocalUserOwnsFiles(t *testing.T) {
 	if _, err := os.Stat("/dev/fuse"); err != nil {
 		t.Skip("no /dev/fuse")
@@ -141,9 +139,8 @@ func TestFillAttrFromFileInfoLinkCount(t *testing.T) {
 	}
 }
 
-// sftpPeerDial returns a dial to an in-process sftp server over handlers, or
-// the host filesystem when handlers is nil. While muted is set, the peer's
-// answers are dropped, as from a peer that stopped answering.
+// sftpPeerDial dials an in-process sftp server over handlers, or the host filesystem if nil.
+// While muted is set the answers are dropped.
 func sftpPeerDial(t *testing.T, handlers *sftp.Handlers, muted *atomic.Bool, dials *atomic.Int32) func() (io.ReadWriteCloser, error) {
 	return func() (io.ReadWriteCloser, error) {
 		dials.Add(1)
@@ -268,9 +265,8 @@ func (l sftpListDenied) RealPath(p string) (string, error) {
 // remoteRootAndroidFiles is an Android app's own files, its working folder.
 const remoteRootAndroidFiles = "/data/user/0/com.skycoin.skywire.term/files"
 
-// TestRemoteRootFallback checks that a mount of "/" on a peer that may not
-// list it starts at the peer's shared storage, as on Android, else at its
-// working folder.
+// TestRemoteRootFallback checks that a "/" mount the peer may not list starts at its shared
+// storage, else its working folder.
 func TestRemoteRootFallback(t *testing.T) {
 	for _, tc := range []struct {
 		name         string
@@ -305,9 +301,8 @@ func TestRemoteRootFallback(t *testing.T) {
 	}
 }
 
-// TestSftpHandleWriteSendsChunksAtOnce checks that one FUSE write sends all
-// its sftp chunks before the first answer, so it costs one round trip and not
-// one per 32 KiB packet. The peer's answers are held until it has them all.
+// TestSftpHandleWriteSendsChunksAtOnce checks that one FUSE write sends all sftp chunks
+// before the first answer, costing one round trip.
 func TestSftpHandleWriteSendsChunksAtOnce(t *testing.T) {
 	remote := t.TempDir()
 	var sent atomic.Int64
@@ -427,10 +422,8 @@ func mountFuseSkip(t *testing.T) {
 	}
 }
 
-// TestRunMountBusyUnmounts checks that ending a mount that a process still
-// has open takes it off the mount table, so the dir can be mounted again.
-// Before, the plain unmount failed as busy and left a mount that answered
-// every request with EIO.
+// TestRunMountBusyUnmounts checks that ending a mount still open by a process removes it
+// from the mount table, so dir can be mounted again.
 func TestRunMountBusyUnmounts(t *testing.T) {
 	mountFuseSkip(t)
 	remote := t.TempDir()

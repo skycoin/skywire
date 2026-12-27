@@ -6,15 +6,8 @@ import (
 	"strings"
 )
 
-// ValidBinaryName reports whether name is a binary the launcher may
-// register for an app. The launch path is
-// filepath.Join(lc.BinPath, name) (launcher.go ProcConfig
-// BinaryLoc), so a name carrying ".." or an absolute path resolves
-// outside bin_path and runs a binary from anywhere the visor's user
-// may execute. The app-add RPCs must not be able to register one. A
-// leading slash counts as absolute on every platform: on Windows it
-// would join inside bin_path, but it names a drive root all the same
-// and reads as one.
+// ValidBinaryName reports whether name may be registered. ".." or an absolute path, a
+// leading slash included, would run a binary outside bin_path.
 func ValidBinaryName(name string) bool {
 	name = filepath.ToSlash(name)
 	if name == "" || filepath.IsAbs(name) || strings.HasPrefix(name, "/") {

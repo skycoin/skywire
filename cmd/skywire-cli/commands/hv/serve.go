@@ -100,11 +100,8 @@ page never asks anyone to type a secret key.`,
 			}
 			wasmhv.WasmExecTinyGoJS = js
 		}
-		// Hosted mode (a browse-origin bootstrap addr is set → Caddy fronts
-		// *.<suffix>) with no explicit suffix sources the browse-origin domain
-		// from the embedded deployment config instead of hardcoding it, so the
-		// domain lives in exactly one place (services-config.json). Local mode
-		// (no --browse-origin) keeps the .mesh.localhost default.
+		// Hosted mode with no suffix takes the browse-origin domain from the deployment config
+		// (services-config.json). Local mode keeps .mesh.localhost.
 		browseSuffix := serveBrowseSuffix
 		if browseSuffix == "" && serveBrowseOrigin != "" {
 			browseSuffix = deployment.Prod.BrowseOriginSuffix

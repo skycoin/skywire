@@ -29,9 +29,8 @@ func TestDmsgServerHealth(t *testing.T) {
 		require.NoError(t, env.WaitForVisorReady(v, 60*time.Second), "%s not ready", v)
 	}
 
-	// Get a DMSG server's PK from the visor's connected servers (RPC). The
-	// /dmsg-discovery/available_servers endpoint is remote-filtered and returns
-	// a 404 object to an anonymous curl, so query the visor instead.
+	// Ask the visor for a connected server's PK. /dmsg-discovery/available_servers is
+	// remote-filtered and returns 404 to an anonymous curl.
 	serverPK, err := env.FirstDmsgServerPK(visorB, 60*time.Second)
 	require.NoError(t, err, "Could not determine a DMSG server PK")
 	require.NotEmpty(t, serverPK, "Server PK should not be empty")
@@ -39,9 +38,8 @@ func TestDmsgServerHealth(t *testing.T) {
 	dmsgURL := fmt.Sprintf("dmsg://%s:%d/health", serverPK, dmsgHTTPPort)
 	t.Logf("Fetching DMSG server health from %s", dmsgURL)
 
-	// `--loglvl debug` interleaves dmsg log lines with the response
-	// body on stdout, breaking json.Unmarshal. Use the default log
-	// level so only the JSON body is captured.
+	// Keep the default log level, because --loglvl debug mixes log lines into the response
+	// on stdout and breaks json.Unmarshal.
 	healthCmd := fmt.Sprintf("/release/skywire dmsg curl %s", dmsgURL)
 	var healthResult ExecResult
 	for attempt := 1; attempt <= 2; attempt++ {
@@ -56,10 +54,8 @@ func TestDmsgServerHealth(t *testing.T) {
 		t.Fatalf("DMSG server health not reachable: %v", err)
 	}
 
-	// dmsg curl may still append a trailing line (timestamp from
-	// the dmsg client's progress logger that goes to stdout, not
-	// stderr). Extract just the leading JSON object — accept
-	// whatever comes after as harmless noise.
+	// dmsg curl may append a progress logger line on stdout, so parse only the leading
+	// JSON object.
 	stdout := strings.TrimSpace(healthResult.Stdout())
 	require.NotEmpty(t, stdout, "Health response should not be empty")
 	jsonOnly := stdout
@@ -87,10 +83,8 @@ func TestDmsgCurlHelp(t *testing.T) {
 	require.Contains(t, stdout, "dmsg", "Help output should mention dmsg")
 }
 
-// TestDmsgDiscoveryQuery tests that the discovery service is queryable and
-// returns registered entries. We hit /dmsg-discovery/entries (a plain array of
-// PKs) rather than /available_servers, which is remote-filtered and returns a
-// 404 object to an anonymous HTTP client with no dmsg identity.
+// TestDmsgDiscoveryQuery queries /dmsg-discovery/entries, because /available_servers
+// returns 404 to an HTTP client with no dmsg identity.
 func TestDmsgDiscoveryQuery(t *testing.T) {
 	env := NewEnv().GatherContainersInfo()
 
@@ -108,11 +102,8 @@ func TestDmsgDiscoveryQuery(t *testing.T) {
 	t.Logf("Discovery returned %d entr(ies)", len(entries))
 }
 
-// TestDmsgCurl tests fetching visor-a's /health endpoint over DMSG using
-// the visor's own dmsg client via RPC (default mode for dmsg curl).
-// This is a true end-to-end DMSG connectivity test:
-//
-//	test runner (visor-b) -> dmsg-server -> visor-a log server
+// TestDmsgCurl fetches visor-a's /health over DMSG with the runner visor's dmsg client,
+// through the dmsg server.
 func TestDmsgCurl(t *testing.T) {
 	env := NewEnv().GatherContainersInfo()
 
@@ -213,14 +204,8 @@ func TestDmsgCurlIndex(t *testing.T) {
 	t.Logf("Index page from visor-a over DMSG: %s", truncate(stdout, 300))
 }
 
-// TestDmsgDirect tests fetching visor-a's /health endpoint over DMSG using
-// a standalone dmsg client (--sk flag) instead of the visor's RPC.
-// This validates that a fresh dmsg client can connect through the E2E
-// discovery and server infrastructure.
-//
-// Note: The standalone client in dmsg curl currently hardcodes production
-// discovery, so this test uses the dmsg web resolve mode (-t) with the local
-// discovery (-U) to achieve the same direct-client behavior.
+// TestDmsgDirect fetches visor-a's /health with a standalone client (--sk). It uses dmsg
+// web resolve mode with -U, because dmsg curl hardcodes production discovery.
 func TestDmsgDirect(t *testing.T) {
 	env := NewEnv().GatherContainersInfo()
 
@@ -237,17 +222,13 @@ func TestDmsgDirect(t *testing.T) {
 	pkA := env.visorPKs[visorA]
 	require.NotEmpty(t, pkA, "visor-a PK should not be empty")
 
-	// Start dmsg web in resolve mode: it opens a local TCP port that proxies
-	// to a specific dmsg address. We use -t <pk>:<dmsg_port> to resolve
-	// visor-a's log server onto a local port, then curl it with regular HTTP.
+	// dmsg web in resolve mode proxies a local TCP port to visor-a's log server, which is
+	// then curled with plain HTTP.
 	localPort := 18086
 	resolveAddr := fmt.Sprintf("%s:%d", pkA, dmsgHTTPPort)
 
-	// Start dmsg web with resolve mode in background.
-	// SKYDEPLOY provides the correct discovery URL automatically.
-	// -s: standalone secret key (not using visor RPC)
-	// -t: resolve dmsg address to local port
-	// -p: local port to serve on
+	// Run dmsg web in the background with a standalone key (-s). -t is the dmsg address,
+	// -p the local port, and SKYDEPLOY supplies the discovery URL.
 	startCmd := fmt.Sprintf(
 		"nohup /release/skywire dmsg web -s %s -t %s -p %d -l debug > /tmp/dmsg-web-direct.log 2>&1 &",
 		testDmsgClientSK, resolveAddr, localPort)

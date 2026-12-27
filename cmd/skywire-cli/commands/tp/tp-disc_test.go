@@ -15,9 +15,8 @@ func mkEntry(a, b cipher.PubKey, t string) *transport.Entry {
 	return &transport.Entry{Edges: [2]cipher.PubKey{a, b}, Type: types.Type(t)}
 }
 
-// TestAggregateVisorTransports covers the per-key summary aggregation behind
-// `tp disc -s --pk <pk>`: transports where pk is one of the two edges are
-// counted by type, and the distinct PEER visors (the other edge) are collected.
+// TestAggregateVisorTransports covers the per-key summary, counting by type and
+// collecting distinct peers.
 func TestAggregateVisorTransports(t *testing.T) {
 	me, _ := cipher.GenerateKeyPair()
 	p1, _ := cipher.GenerateKeyPair()
@@ -47,9 +46,8 @@ func TestAggregateVisorTransportsEmpty(t *testing.T) {
 	require.Empty(t, peers)
 }
 
-// TestCollectKeysByTypeNetworkWide covers `tp disc --type <type>`: both edges
-// of every transport of the requested type are collected, de-duplicated and
-// sorted; other types are ignored.
+// TestCollectKeysByTypeNetworkWide checks both edges of the requested type are collected,
+// unique and sorted, and other types ignored.
 func TestCollectKeysByTypeNetworkWide(t *testing.T) {
 	a, _ := cipher.GenerateKeyPair()
 	b, _ := cipher.GenerateKeyPair()

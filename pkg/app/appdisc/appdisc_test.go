@@ -17,10 +17,8 @@ import (
 	"github.com/skycoin/skywire/pkg/skyenv"
 )
 
-// Shared fake service-discovery server and keypair for the whole test binary.
-// servicedisc caches its auth client as a package-level singleton keyed on the
-// first (DiscAddr, PK) it sees, so every test that triggers Register/DeleteEntry
-// must go through the SAME server and key — hence the shared state here.
+// The fake SD server and key are shared by all tests, because servicedisc caches one
+// auth client keyed on the first (DiscAddr, PK) it sees.
 var (
 	sdServer  *httptest.Server
 	sdPostN   atomic.Int64
@@ -73,9 +71,8 @@ func liveClient() *servicedisc.HTTPClient {
 // --- emptyUpdater ---
 
 func TestEmptyUpdater(t *testing.T) {
-	// emptyUpdater is a no-op Updater; just confirm it satisfies the interface
-	// and its methods don't panic. (Go's cover tool doesn't mark empty {}
-	// bodies, so these stay at 0% regardless.)
+	// emptyUpdater is a no-op Updater, so only check that it satisfies the interface and its
+	// methods do not panic.
 	var u Updater = &emptyUpdater{}
 	u.Start()
 	u.Stop()
@@ -192,11 +189,8 @@ func TestNewServiceUpdater_DefaultInterval(t *testing.T) {
 	}
 }
 
-// waitPostsQuiet blocks until no register POST has been observed for a whole
-// `quiet` window and returns the settled count. Callers use it after Pause() to
-// let an already-in-flight registration land before they start measuring; if
-// POSTs keep arriving the pause is not holding, so failing to go quiet is
-// itself the assertion.
+// waitPostsQuiet waits for a whole `quiet` window with no register POST and returns the
+// count. Failing to go quiet means Pause is not holding.
 func waitPostsQuiet(t *testing.T, quiet time.Duration) int64 {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)
@@ -247,11 +241,8 @@ func TestServiceUpdater_PauseResume(t *testing.T) {
 	u.Start()
 	defer u.Stop()
 
-	// Start() fires the initial client.Register in a goroutine (it must not block
-	// the visor init path), so its POST lands at an arbitrary point. Wait for it
-	// before sampling the counter below — otherwise it can arrive during the
-	// paused window and be miscounted as a heartbeat, failing the test spuriously.
-	// This asserts nothing about pause; it only pins down the starting count.
+	// Start registers in a goroutine, so wait for that POST before sampling the counter, or
+	// it is miscounted as a heartbeat during pause.
 	regDeadline := time.Now().Add(2 * time.Second)
 	for sdPostN.Load() == beforeStart && time.Now().Before(regDeadline) {
 		time.Sleep(5 * time.Millisecond)
@@ -263,10 +254,8 @@ func TestServiceUpdater_PauseResume(t *testing.T) {
 	}
 	u.Pause() // idempotent: second call is a no-op
 
-	// Start() fires its initial registration in a goroutine, so a POST can
-	// still be on the wire when Pause() flips the flag. Wait for the counter
-	// to settle before snapshotting — sampling it while that registration is
-	// in flight miscounts it as a paused heartbeat.
+	// The initial registration can still be in flight when Pause flips the flag, so wait for
+	// the counter to settle.
 	postsAfterPause := waitPostsQuiet(t, 100*time.Millisecond)
 
 	// While paused, heartbeat ticks must not POST; give the loop time to skip.
@@ -324,9 +313,8 @@ func TestPublicVisorUpdater_TimeoutDeregisters(t *testing.T) {
 	ml := testLog()
 	u := NewPublicVisorUpdater(&ml, newServiceUpdater(&ml, liveClient(), time.Hour), 20*time.Millisecond, 0, nil)
 
-	// deregister() runs on the monitor goroutine; observe it via the race-free
-	// DELETE counter (inner.Stop deletes the entry), not by reading
-	// deregisteredFor concurrently.
+	// deregister runs on the monitor goroutine, so watch the DELETE counter instead of
+	// reading deregisteredFor, which would race.
 	delBefore := sdDeleteN.Load()
 	u.Start()
 

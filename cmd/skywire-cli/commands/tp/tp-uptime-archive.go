@@ -1,7 +1,7 @@
 // Package clitp cmd/skywire-cli/commands/tp/tp-uptime-archive.go c4-vis-cli
 //
-// `skywire cli tp uptime archive` reads the per-transport uptime timelines
-// TPD archives to disk once a day has settled.
+// `skywire cli tp uptime archive` reads the per-transport uptime timelines TPD archives
+// to disk once a day has settled.
 package clitp
 
 import (

@@ -81,9 +81,7 @@ func (l *AppLauncher) ResetConfig(conf AppLauncherConfig) {
 	}
 	l.apps = apps
 
-	// we shouldn't change directories of apps, it causes
-	// all kinds of troubles and also doesn't make sense.
-	// So, just changing individual fields
+	// Update individual fields only, because changing app directories causes trouble.
 	l.conf.VisorPK = conf.VisorPK
 	l.conf.Apps = conf.Apps
 	l.conf.ServerAddr = conf.ServerAddr
@@ -213,9 +211,8 @@ func (l *AppLauncher) AppState(name string) (*appserver.AppState, bool) {
 	if proc, ok := l.procM.ProcByName(ac.Name); ok {
 		procStatus := proc.DetailedStatus()
 		connSummary := proc.ConnectionsSummary()
-		// Runtime-only, and independent of the status branching below: an app
-		// publishes this so an operator can read it from the hypervisor app
-		// list to log into that app's own UI.
+		// Runtime only. An operator reads the OTP from the hypervisor app list to log in to the
+		// app's UI.
 		state.OTP = proc.OTP()
 		for network, peers := range proc.ConnectionPeers() {
 			if state.ConnectionNetworks == nil {
@@ -231,14 +228,8 @@ func (l *AppLauncher) AppState(name string) (*appserver.AppState, bool) {
 			state.Status = appserver.AppStatusRunning
 			state.DetailedStatus = procStatus
 		} else if proc.Running() && isRawProcessApp(ac) {
-			// Raw external apps (skycoin-daemon, skycoin-web — cobra
-			// subcommands of the skywire binary that don't speak the
-			// appserver IPC) never call SetDetailedStatus("Running")
-			// and never get a ConnectionsSummary, so the two checks
-			// above can't promote them out of "Starting". Trust the
-			// IsRunning bit (set by the proc launcher when the child
-			// successfully exec'd and Wait() hasn't returned) for
-			// these — same semantics as systemd's Type=simple.
+			// Raw external apps (skycoin-daemon, skycoin-web) never report "Running" or a
+			// ConnectionsSummary, so trust IsRunning, like systemd's Type=simple.
 			state.Status = appserver.AppStatusRunning
 			state.DetailedStatus = appserver.AppDetailedStatusRunning
 		} else if savedError != "" {
@@ -250,9 +241,8 @@ func (l *AppLauncher) AppState(name string) (*appserver.AppState, bool) {
 		}
 		switch procStatus {
 		case appserver.AppDetailedStatusVPNConnecting, appserver.AppDetailedStatusStarting, appserver.AppDetailedStatusReconnecting:
-			// Don't downgrade raw-process apps that we just promoted
-			// to Running above — IsRunning() is the source of truth
-			// for them since they never call SetDetailedStatus.
+			// Do not downgrade raw-process apps promoted to Running above, since they never call
+			// SetDetailedStatus.
 			if !(proc.Running() && isRawProcessApp(ac)) {
 				state.Status = appserver.AppStatusStarting
 				state.DetailedStatus = procStatus
@@ -272,11 +262,7 @@ func (l *AppLauncher) AppStates() []*appserver.AppState {
 	}
 	l.mx.Unlock()
 
-	// Stable, deterministic order. l.apps is a map, so ranging it returns a
-	// random order on every call — which made the hypervisor UI's apps list
-	// reshuffle on each poll (rows "moving around" and flickering in/out as the
-	// *ngFor re-rendered). Sorting by name pins the order for every consumer
-	// (UI + `cli visor app ls`).
+	// l.apps is a map, so sort by name to keep the order stable for the UI and the CLI.
 	slices.Sort(names)
 
 	var states []*appserver.AppState
@@ -332,12 +318,8 @@ func (l *AppLauncher) startAppWithMode(cmd string, args, envs []string, launcher
 		ac.Args = args
 	}
 
-	// Override launcher mode if specified. The string form matches
-	// appcommon.RunMode for the typed constants — at the RPC boundary
-	// this still arrives as a string so we compare against the named
-	// constants rather than introducing a new conversion.
-	// Without an explicit mode the app's saved preference applies, so autostart
-	// and a plain start honor what the operator chose.
+	// launcherMode overrides the app's saved preference. Without it the preference applies,
+	// so autostart honors the operator's choice.
 	if launcherMode == "" {
 		launcherMode = ac.LauncherMode
 	}
@@ -384,10 +366,8 @@ func (l *AppLauncher) startAppWithMode(cmd string, args, envs []string, launcher
 		log.WithError(err).Warn("Failed to persist pid.")
 	}
 
-	// Spawn the auto-restart watcher when the AppConfig declares a
-	// non-Never policy. The watcher blocks on the proc's exit and
-	// re-Starts if the policy demands. Costs one goroutine per
-	// running app; harmless for Never-policy apps (immediate return).
+	// Watch for exit and restart if the policy is not Never, at one goroutine per running
+	// app.
 	if rp := appcommon.RestartPolicy(ac.RestartPolicy); rp != appcommon.RestartNever {
 		proc, _ := l.procM.ProcByName(cmd)
 		go l.watchAndRestart(cmd, proc, args, envs, launcherMode, rp)
@@ -396,17 +376,8 @@ func (l *AppLauncher) startAppWithMode(cmd string, args, envs []string, launcher
 	return nil
 }
 
-// StopApp stops running app.
-//
-// For apps with RestartPolicy=Always, the stop is followed
-// immediately by an auto-restart — operator-initiated stop is a
-// no-op semantically on critical apps (pty, etc.) so a stray click
-// can't lock an operator out of remote management. The path to
-// actually disable an Always-policy app is to remove its config
-// entry and restart the visor. RestartPolicy enforcement for
-// crash recovery (Always + OnFailure) lives in watchAndRestart;
-// that watcher leaves an app alone that was told to stop, so Always is
-// handled here.
+// StopApp stops a running app. A RestartPolicy=Always app is restarted at once, so a
+// stray stop cannot lock an operator out. To disable it, remove it and restart.
 func (l *AppLauncher) StopApp(name string) (*appserver.Proc, error) {
 	log := l.log.WithField("func", "StopApp").WithField("app_name", name)
 
@@ -423,10 +394,7 @@ func (l *AppLauncher) StopApp(name string) (*appserver.Proc, error) {
 		return nil, ErrAppNotRunning
 	}
 
-	// Capture the AppConfig before the stop so we can re-Start with
-	// the same args/envs/launcher-mode. l.apps[name] still has the
-	// entry — apps[] is the operator's config-driven set; only
-	// procM.procs is mutated by Stop.
+	// Capture the AppConfig before the stop, to re-Start with the same args, envs and mode.
 	l.mx.Lock()
 	ac, configured := l.apps[name]
 	envs := l.extraEnvs[name]
@@ -439,10 +407,8 @@ func (l *AppLauncher) StopApp(name string) (*appserver.Proc, error) {
 
 	if configured && appcommon.RestartPolicy(ac.RestartPolicy) == appcommon.RestartAlways {
 		log.Info("RestartPolicy=Always: auto-restarting after operator stop (lockout safety)")
-		// Spawn the restart so the RPC caller's StopApp returns
-		// promptly. The 1s backoff matches watchAndRestart's so
-		// observers see consistent restart timing regardless of
-		// which code path triggered it.
+		// Restart in a goroutine so StopApp returns promptly. The 1s backoff matches
+		// watchAndRestart.
 		go func() {
 			time.Sleep(restartBackoff)
 			if err := l.StartApp(name, ac.Args, envs); err != nil {
@@ -492,14 +458,8 @@ func makeProcConfig(lc AppLauncherConfig, ac appserver.AppConfig, envs []string)
 		workDir = filepath.Join(lc.LocalPath, ac.Name)
 	}
 
-	// Determine the effective HOME for this proc: the target user's
-	// home dir when the AppConfig pins User, else inherit the visor's.
-	// Used to (a) tilde-expand args / env values like
-	// `--wallet-dir ~/.skycoin/wallets` (exec doesn't run a shell, so
-	// ~/ stays literal otherwise — the binary then looks in a directory
-	// called "~" and fails to find anything) and (b) inject HOME into
-	// the proc's env so binaries that read $HOME directly (most do)
-	// see the operator-user's home, not _skywire's.
+	// The proc's HOME is the pinned User's home, else the visor's. It expands ~ in args and
+	// env, as exec runs no shell, and is injected as HOME.
 	procHome := ""
 	if ac.User != "" {
 		if u, err := user.Lookup(ac.User); err == nil {
@@ -517,10 +477,8 @@ func makeProcConfig(lc AppLauncherConfig, ac appserver.AppConfig, envs []string)
 	mergedEnvs := append([]string(nil), envs...)
 	mergedEnvs = append(mergedEnvs, ac.Env...)
 	mergedEnvs = expandHomeAllEnv(mergedEnvs, procHome)
-	// Auto-inject HOME for credential-dropped procs unless the operator
-	// already set one explicitly. Without this, exec'd binaries running
-	// as a different UID inherit the visor's HOME and write to the
-	// wrong directory (e.g. _skywire's home instead of the operator's).
+	// Inject HOME unless the operator set it, or a proc under another UID writes to the
+	// visor's home.
 	if procHome != "" && !envHasKey(mergedEnvs, "HOME") {
 		mergedEnvs = append(mergedEnvs, "HOME="+procHome)
 	}
@@ -540,10 +498,8 @@ func makeProcConfig(lc AppLauncherConfig, ac appserver.AppConfig, envs []string)
 		ProcGroup:   ac.Group,
 	}
 
-	// Try to find internal app function:
-	// 1. If Binary is empty, look up by Name (e.g., "skynet")
-	// 2. If Binary is set, look up by Binary name (e.g., "skynet-3435" with Binary="skynet")
-	// This allows multiple instances (skynet-3435, skynet-8080) to use the same internal function.
+	// Look up the in-process func by Binary, or by Name if Binary is empty, so instances like
+	// skynet-3435 share one.
 	if ac.Binary == "" {
 		if runFunc, found := GetApp(ac.Name); found {
 			procConf.RunFunc = runFunc
@@ -557,17 +513,11 @@ func makeProcConfig(lc AppLauncherConfig, ac appserver.AppConfig, envs []string)
 		}
 	}
 
-	// Record the dispatch mode explicitly so downstream consumers
-	// (proc.go, RPC introspection, future supervision) don't have to
-	// re-derive it from RunFunc presence.
+	// Record the dispatch mode explicitly so consumers need not derive it from RunFunc.
 	if procConf.RunFunc != nil {
 		procConf.RunMode = appcommon.RunModeInternal
-		// In-tree apps carry an "app <name>" command prefix in Args — the
-		// external-launch form (e.g. `skywire app skysocks-client --srv …`).
-		// An in-process RunFunc is handed Args directly and wants only the
-		// flags; the leading "app <name>" positionals otherwise break parsing
-		// of bare bool flags (pflag treats them as positionals and stops
-		// honoring later bare flags) and leave stray args on the func.
+		// Strip the "app <name>" prefix for in-process apps. pflag treats it as positionals and
+		// stops honoring later bare bool flags.
 		if a := procConf.ProcArgs; len(a) >= 2 && a[0] == "app" {
 			procConf.ProcArgs = a[2:]
 		}
@@ -575,20 +525,15 @@ func makeProcConfig(lc AppLauncherConfig, ac appserver.AppConfig, envs []string)
 		procConf.RunMode = appcommon.RunModeExternal
 	}
 
-	// Carry the AppConfig's restart policy through to the proc. The
-	// launcher's watchAndRestart goroutine consults this field after
-	// the proc exits to decide whether to re-Start.
+	// Carry the restart policy to the proc, which watchAndRestart reads after exit.
 	procConf.Restart = appcommon.RestartPolicy(ac.RestartPolicy)
 
 	err := ensureDir(&procConf.ProcWorkDir)
 	return procConf, err
 }
 
-// expandHome replaces a leading "~/" or bare "~" in a path-shaped
-// string with the given home directory. Other forms like "~user/..."
-// are intentionally left alone — they're rare in app args and would
-// require a username lookup the launcher shouldn't do per-arg.
-// Returns s unchanged if home is empty (nothing to expand to).
+// expandHome replaces a leading "~/" or bare "~" with home. "~user/..." is left alone,
+// and s is unchanged if home is empty.
 func expandHome(s, home string) string {
 	if home == "" {
 		return s
@@ -615,10 +560,7 @@ func expandHomeAll(args []string, home string) []string {
 	return out
 }
 
-// expandHomeAllEnv runs expandHome on the value side of each
-// KEY=VALUE entry. Common case: SKYCOINWEBWALLET=~/.skycoin/wallets
-// in the on-disk config should reach the proc as
-// HOME-resolved /home/.../.skycoin/wallets. Empty home → no-op.
+// expandHomeAllEnv runs expandHome on the value of each KEY=VALUE entry.
 func expandHomeAllEnv(env []string, home string) []string {
 	if home == "" || len(env) == 0 {
 		return env
@@ -636,9 +578,8 @@ func expandHomeAllEnv(env []string, home string) []string {
 	return out
 }
 
-// envHasKey checks whether KEY=… is present in the env slice.
-// Used by makeProcConfig to avoid clobbering an explicit HOME
-// override the operator set in the AppConfig.
+// envHasKey reports whether env has KEY=, so an operator's explicit HOME is not
+// overwritten.
 func envHasKey(env []string, key string) bool {
 	prefix := key + "="
 	for _, kv := range env {
@@ -649,19 +590,8 @@ func envHasKey(env []string, key string) bool {
 	return false
 }
 
-// isRawProcessApp reports whether the named app is a "raw" external
-// process — one that doesn't speak the visor's appserver IPC, never
-// connects an RPC gateway, and therefore never calls
-// SetDetailedStatus("Running") or reports a ConnectionsSummary.
-//
-// Concretely this covers cobra subcommands of the skywire binary
-// like 'skywire skycoin daemon' and 'skywire skycoin web' — they run
-// as ordinary child processes with their own log/output streams; the
-// visor knows they're alive only because Wait() hasn't returned.
-//
-// In-process apps (registered via launcher.RegisterApp by name or
-// binary) AND in-tree external apps invoked via 'skywire app <name>'
-// both DO speak the IPC and are excluded.
+// isRawProcessApp reports whether the app speaks no appserver IPC, such as
+// 'skywire skycoin daemon'. In-process and 'skywire app <name>' apps do speak it.
 func isRawProcessApp(ac appserver.AppConfig) bool {
 	// In-process registry hit by name → not raw.
 	if _, found := GetApp(ac.Name); found {
@@ -696,9 +626,7 @@ func ensureDir(path *string) error {
 	return nil
 }
 
-/*
-	<<< PID management >>>
-*/
+// <<< PID management >>>
 
 func (l *AppLauncher) pidFile() (*os.File, error) {
 	return os.OpenFile(filepath.Join(l.conf.LocalPath, appsPIDFileName), os.O_RDWR|os.O_CREATE, 0600) //nolint:gosec
@@ -794,8 +722,7 @@ func (l *AppLauncher) killHangingProc(appName string, pid int, startMark string)
 	log.Info("Killed hanging child process that ran previously with this visor.")
 }
 
-// externalize turns a proc config for an in-process app into one that runs
-// this binary as "<exe> app <name> <args>", where the app gets its own
+// externalize makes an in-process app's config run "<exe> app <name> <args>" as its own
 // process, for example to pick up the binary's file capabilities.
 func externalize(pc *appcommon.ProcConfig, name string) error {
 	// "skywire app skysocks" and "skywire app skynet" only group the server and the client.

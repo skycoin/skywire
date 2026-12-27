@@ -84,9 +84,8 @@ func TestTelemetryInstBpsFromDelta(t *testing.T) {
 	}
 }
 
-// TestTelemetryHotSwapEvents: a warm-standby hot-swap (leg 2 active→standby,
-// leg 3 standby→active between polls) emits a demoted+promoted pair and marks
-// the legs' gate_state accordingly — the gate-5 no-dip swap made observable.
+// TestTelemetryHotSwapEvents checks that a warm standby swap between polls emits a demoted
+// and promoted pair and sets each leg's gate_state.
 func TestTelemetryHotSwapEvents(t *testing.T) {
 	mt := newMuxTelemetry("skysocks-client")
 	t0 := time.Unix(1000, 0)

@@ -1,24 +1,7 @@
 // Package ping cmd/skywire-cli/commands/visor/ping/tree.go c4-vis-cli
-// interactive TUI for `cli visor ping tree`.
 //
-// History: this command used to host a ~2300-line client-side BFS
-// + concurrency-limited ping orchestrator + state machine. That code
-// had several structural problems on visors with hundreds of
-// transports: default concurrency=2 capped throughput at ~4 pings/
-// minute (so level 1 of a 500-transport visor took >2 hours and
-// level 2 never started), the renderer hid pending entries (making
-// progress invisible), and the TUI's /dev/tty
-// requirement made the tool undriveable from CI or coding agents.
-//
-// #2732 moved the BFS server-side as the StreamPingTree gRPC RPC.
-// This file now consumes that stream and renders it with the same
-// TUI shape — header, stats line, scrollable tree
-// viewport, footer — that operators were already familiar with.
-//
-// The NDJSON-driven sibling lives in tree_stream.go (`cli visor ping
-// tree-stream`); it feeds the same events to stdout for treeprobe +
-// CI consumers. Both subcommands ride the same server-side BFS
-// implementation, so a fix at the server lands in both.
+// Interactive TUI for `cli visor ping tree`, consuming the server-side StreamPingTree BFS
+// (#2732) like tree_stream.go.
 package ping
 
 import (
@@ -27,17 +10,10 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// ---------------------------------------------------------------------------
 // Flags
-// ---------------------------------------------------------------------------
 
-// pingTreeFlags is the subset of PingTreeRequest fields that operators
-// commonly override. Server-side defaults (in normalizePingTreeRequest)
-// kick in when a flag is zero. Flags that controlled client-side BFS
-// state machinery in the old implementation (--concurrency, --continuous,
-// --max-age, --remove-tp, --remake-tp, etc.) are dropped: concurrency is
-// a server-side knob now, continuous-rerun is dead weight for a one-
-// shot measurement tool, and transport mutations belong in cli tp.
+// pingTreeFlags are the commonly overridden PingTreeRequest fields. Zero means the server
+// default (normalizePingTreeRequest).
 type pingTreeFlags struct {
 	MaxLevel     int
 	Hops         int
@@ -93,9 +69,7 @@ func init() {
 	RootCmd.AddCommand(pingTreeCmd)
 }
 
-// ---------------------------------------------------------------------------
 // Cobra command
-// ---------------------------------------------------------------------------
 
 var pingTreeCmd = &cobra.Command{
 	Use:   "tree",

@@ -2,9 +2,8 @@
 
 // Package cliptyfs cmd/skywire-cli/commands/ptyfs/bridge.go c4-vis-cli
 //
-// The via-visor dial: the local visor opens the stream to the peer's pty
-// port as itself, over dmsg or a skynet route, and the CLI runs the sftp
-// subsystem handshake over it.
+// The local visor opens the stream to the peer's pty port as itself, over dmsg or skynet,
+// and the CLI does the sftp handshake over it.
 package cliptyfs
 
 import (

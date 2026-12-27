@@ -1,20 +1,7 @@
 // Package cliuptime cmd/skywire-cli/cliuptime/cliuptime.go c4-vis-cli
-// the discovery-integrated /uptimes endpoints. Each consumer CLI
-// (skywire cli ut {sd,mdisc,tpd}) wires it in with a per-service
-// default URL; filter semantics and output shapes are identical.
 //
-// Two verbs are provided:
-//
-//	<parent>          — per-day percentage table (textual)
-//	<parent> graph    — shaded-block timeline graph (visual)
-//
-// Keeping them separate lets the table command stay minimal (just
-// percentages) while the graph command concentrates all the
-// display-mode flags (per-day / single-line / rolling window).
-//
-// Keep this thin — the HTTP fetch and filter logic live in
-// pkg/uptimestats so the hypervisor UI / RPC layer can eventually
-// render the same data without going through a CLI subprocess.
+// the discovery-integrated /uptimes endpoints, with a table verb and a `graph` verb. Keep it
+// thin, since fetch and filter logic live in pkg/uptimestats for reuse without the CLI.
 package cliuptime
 
 import (
@@ -53,9 +40,8 @@ type Config struct {
 	Long  string
 }
 
-// dateRange describes which daily columns the table mode should show.
-// Date strings use the server's YYYY-MM-DD format throughout; no
-// timezone rewriting happens client-side.
+// dateRange describes which daily columns table mode shows. Dates are the server's
+// YYYY-MM-DD strings, with no timezone rewriting on the client.
 type dateRange struct {
 	days  int    // 0 = only the single latest date per visor
 	since string // inclusive lower bound (YYYY-MM-DD)
@@ -74,9 +60,7 @@ func NewCmd(cfg Config) *cobra.Command {
 	return cmd
 }
 
-// newTableCmd builds the textual per-day percentage table command.
-// Intentionally free of any graph-rendering flags so the flag set
-// stays readable — visual modes live on `graph`.
+// newTableCmd builds the per-day percentage table command. Graph flags stay on `graph`.
 func newTableCmd(cfg Config) *cobra.Command {
 	var (
 		baseURL     string
@@ -128,10 +112,8 @@ func newTableCmd(cfg Config) *cobra.Command {
 	}
 
 	cmd.Flags().StringVar(&baseURL, "url", cfg.DefaultURL, "discovery base URL")
-	// Default to v3: the deployment's CXO feed mirrors the v3&days=30
-	// response, so v3 queries hit the CXO cache. v2 (and v1) always
-	// CXO-miss and fall back to live dmsg, which produces transient
-	// "dmsg 202" errors. v1/v2 remain selectable for the older shapes.
+	// Default to v3, which the CXO cache mirrors. v1 and v2 always miss it and fall back to live
+	// dmsg, which gives transient "dmsg 202" errors.
 	cmd.Flags().StringVarP(&versionStr, "v", "v", "v3", "response version (v1|v2|v3)")
 	cmd.Flags().StringVarP(&pkFilter, "pk", "k", "", "only show PKs matching this substring")
 	cmd.Flags().StringSliceVar(&visorFilter, "visors", nil, "server-side filter: only return these PKs (comma-separated)")
@@ -153,16 +135,8 @@ func newTableCmd(cfg Config) *cobra.Command {
 	return cmd
 }
 
-// newGraphCmd builds the `<parent> graph` subcommand. Always fetches
-// v3 since only v3 carries the per-5-minute bitmaps. Three modes:
-//
-//	(default)     single-line bar per visor across the selected days
-//	--per-day     one row per day per visor (old -T default)
-//	--hours N     rolling window crossing day boundaries
-//
-// Output is deliberately compact by default: `<pk>  <graph>`. `-v`
-// expands it with version / online state / range. Flags that apply
-// only to the graph view (hours, per-day, single-line) live here.
+// newGraphCmd builds `<parent> graph`, with one bar per visor, --per-day or --hours N. It
+// always fetches v3, since only v3 has the 5-minute bitmaps.
 func newGraphCmd(cfg Config) *cobra.Command {
 	var (
 		baseURL     string
@@ -202,11 +176,7 @@ and --per-day modes; --hours ignores them.`,
 			}
 			filtered := applyFilters(entries, onlineOnly, pkFilter, versionEq, minVersion, 0)
 			notListedNote(c, pkFilter, visorFilter, entries)
-			// --shuffle: render in random row order. Useful for the
-			// "is the visual structure I'm seeing PK-correlated?" test
-			// — if banding patterns travel with the rows under shuffle,
-			// they're real visor-uptime patterns; if they break apart,
-			// the eye was just chunking runs in a high-density set.
+			// Random row order tests whether visible banding follows the rows or is only in the eye.
 			if shuffle && len(filtered) > 1 {
 				seed := shuffleSeed
 				if seed == 0 {
@@ -255,10 +225,7 @@ and --per-day modes; --hours ignores them.`,
 	cmd.Flags().BoolVar(&shuffle, "shuffle", false, "render rows in random order (test: do visual banding patterns travel with the rows or with PK-sort?)")
 	cmd.Flags().Int64Var(&shuffleSeed, "shuffle-seed", 0, "seed for --shuffle; 0 = time-based (different every run)")
 	clirpc.RegisterFetchFlags(cmd)
-	// Graph's default date range differs from table's: the user
-	// typically wants the full available history when drawing a
-	// trend. Flip the default to --all when the daily-scope flags
-	// are otherwise untouched, via cobra's PreRun.
+	// graph defaults to --all, unlike the table, when no date range flag is set.
 	cmd.PreRun = func(_ *cobra.Command, _ []string) {
 		if dr.days == 0 && dr.since == "" && dr.until == "" && !dr.all {
 			dr.all = true
@@ -267,12 +234,8 @@ and --per-day modes; --hours ignores them.`,
 	return cmd
 }
 
-// FetchEntries builds the /uptimes URL and hands it off to
-// clirpc.FetchCachedService so we share the RPC → DMSG → HTTP
-// fallback chain + disk cache with every other uptime-consuming CLI
-// command. Never use uptimestats.Client.VisorUptimes from CLI — it
-// bypasses the cache and can trip the deployment services' rate
-// limits when users iterate on flag combos.
+// FetchEntries fetches /uptimes through clirpc.FetchCachedService. Never use VisorUptimes
+// from the CLI, as it skips the cache and can trip the services' rate limits.
 func FetchEntries(flags *pflag.FlagSet, baseURL, version string, visors []string, cacheDir string, cacheAge int) ([]uptimestats.VisorSummary, error) {
 	pks, err := parsePKs(visors)
 	if err != nil {
@@ -291,10 +254,8 @@ func FetchEntries(flags *pflag.FlagSet, baseURL, version string, visors []string
 	return out, nil
 }
 
-// buildUptimesURL constructs the full GET URL with v=<version> and
-// optional visors=<pk1;pk2;...> query params. Shared between the
-// fetch path (as the URL to request) and the cache path (as a key
-// component) so the two can never drift.
+// buildUptimesURL builds the GET URL with v and optional visors params. The fetch and the
+// cache key both use it so they cannot drift.
 func buildUptimesURL(baseURL, version string, pks []cipher.PubKey) string {
 	u := strings.TrimRight(baseURL, "/") + "/uptimes"
 	q := url.Values{}
@@ -314,11 +275,8 @@ func buildUptimesURL(baseURL, version string, pks []cipher.PubKey) string {
 	return u
 }
 
-// cacheFilePath returns the on-disk cache path for this URL, or ""
-// when caching is disabled. The filename encodes the version because
-// v2 and v3 payloads are different shapes, and the visor-filter hash
-// so different --visors selections get their own cache file rather
-// than stomping each other.
+// cacheFilePath returns the cache path for this URL, or "" if caching is off. The name holds
+// the version and visor filter hash, so different payloads do not overwrite each other.
 func cacheFilePath(cacheDir, baseURL, version string, pks []cipher.PubKey) string {
 	if cacheDir == "" {
 		return ""
@@ -344,10 +302,8 @@ func cacheFilePath(cacheDir, baseURL, version string, pks []cipher.PubKey) strin
 	return filepath.Join(cacheDir, name+".json")
 }
 
-// defaultCacheDir mirrors the ~/.cache-style directory helpers used
-// by the pre-existing `skywire cli ut`, `cli sd`, etc. — one
-// subdirectory per discovery host under os.TempDir so cache files
-// from different environments don't mix.
+// defaultCacheDir gives one directory per discovery host under os.TempDir, so environments
+// do not mix.
 func defaultCacheDir(baseURL string) string {
 	if baseURL == "" {
 		return ""
@@ -391,9 +347,8 @@ func parsePKs(raw []string) ([]cipher.PubKey, error) {
 	return out, nil
 }
 
-// collectDates walks every entry's Daily (or Timeline) map and
-// returns the sorted union of dates, filtered by the date range
-// selector.
+// collectDates returns the sorted union of dates in every entry's Daily or Timeline map that
+// fall in the date range.
 func collectDates(entries []uptimestats.VisorSummary, dr dateRange) []string {
 	seen := make(map[string]struct{})
 	for _, e := range entries {
@@ -507,9 +462,8 @@ func printVersions(entries []uptimestats.VisorSummary) {
 	}
 }
 
-// printTimelines renders v3 bitmaps with one row per day per visor
-// (aka --per-day). Verbose prepends a per-visor header line with
-// version + state; non-verbose just prints date + blocks + pct.
+// printTimelines renders v3 bitmaps with one row per day per visor (--per-day). Verbose adds
+// a header line per visor.
 func printTimelines(entries []uptimestats.VisorSummary, dr dateRange, verbose, preserveOrder bool) {
 	if len(entries) == 0 {
 		return
@@ -565,9 +519,8 @@ func printTimelines(entries []uptimestats.VisorSummary, dr dateRange, verbose, p
 	}
 }
 
-// printSingleLineTimelines is the default `graph` output: each visor
-// on exactly one line as "<pk> <concatenated bar>". Verbose adds a
-// range header line above.
+// printSingleLineTimelines is the default `graph` output, one "<pk> <bar>" line per visor.
+// Verbose adds a range header.
 func printSingleLineTimelines(entries []uptimestats.VisorSummary, dr dateRange, verbose, preserveOrder bool) {
 	if len(entries) == 0 {
 		return
@@ -581,12 +534,8 @@ func printSingleLineTimelines(entries []uptimestats.VisorSummary, dr dateRange, 
 		sorted = sortByPK(entries)
 	}
 
-	// Build all bars first so we can compute the global leading-
-	// space trim. When uptime tracking was deployed partway through
-	// the earliest day in the dataset, EVERY visor's bar starts with
-	// the same block of spaces. Trimming that shared prefix avoids
-	// wasting a quarter of the terminal width on a period where no
-	// data existed for anyone.
+	// Build all bars first to trim the leading spaces they all share, from before tracking
+	// began.
 	bars := make([]string, len(sorted))
 	for i, e := range sorted {
 		var bar strings.Builder
@@ -645,9 +594,8 @@ func printSingleLineTimelines(entries []uptimestats.VisorSummary, dr dateRange, 
 	}
 }
 
-// printRollingTimelines draws the last N hours ending at now as one
-// bar per visor. Verbose adds a tick-label row above; non-verbose is
-// strictly `<pk> <bar>` to stay grep-friendly.
+// printRollingTimelines draws the last N hours as one bar per visor. Verbose adds a tick
+// row, and otherwise output is only `<pk> <bar>` so it stays easy to grep.
 func printRollingTimelines(entries []uptimestats.VisorSummary, hoursBack int, verbose, preserveOrder bool) {
 	if len(entries) == 0 || hoursBack <= 0 {
 		return
@@ -662,9 +610,7 @@ func printRollingTimelines(entries []uptimestats.VisorSummary, hoursBack int, ve
 	if verbose {
 		cmdutil.Printf("# last %dh ending %s  (tick labels below)\n",
 			hoursBack, now.Format(time.RFC3339))
-		// A single label row at the top so it's not repeated per
-		// visor. Indent to line up under the first block column; PK
-		// is 64 chars + 1 space = 65.
+		// One label row on top. The 65 column indent is a 64 character PK plus a space.
 		cmdutil.Printf("%s %s\n", strings.Repeat(" ", 64), rollingLabels(hoursBack))
 	}
 
@@ -704,9 +650,8 @@ func onlineWord(online bool) string {
 	return "offline"
 }
 
-// rollingLabels builds the tick-mark row above a rolling-window bar.
-// Step is max(labelWidth+1, N/8) so labels never overlap regardless
-// of window size.
+// rollingLabels builds the tick row for a rolling bar. The step is max(labelWidth+1, N/8) so
+// labels never overlap.
 func rollingLabels(hoursBack int) string {
 	if hoursBack <= 0 {
 		return ""
@@ -737,10 +682,7 @@ func rollingLabels(hoursBack int) string {
 	return strings.TrimRight(string(buf), " ")
 }
 
-// The glyph mapping and the bar builders now live in pkg/uptimestats
-// (timeline.go). They are pure functions of the timeline map and had a
-// second consumer copy-pasting them; a third — the reward server's
-// statistics panel — is what moved them beside the type they read.
+// The glyph mapping and bar builders are in pkg/uptimestats (timeline.go).
 
 func fatal(c *cobra.Command, err error) {
 	fmt.Fprintf(c.ErrOrStderr(), "error: %v\n", err) //nolint:errcheck,gosec

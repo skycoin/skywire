@@ -89,12 +89,7 @@ Example URLs:
 		if logLvl != "" {
 			if lvl, err := logging.LevelFromString(logLvl); err == nil {
 				logging.SetLevel(lvl)
-				// --loglvl=debug|trace implies --verbose unless the
-				// user explicitly opted out. Mirrors the standalone
-				// 'skywire dmsg curl' which prints dmsg-layer chatter
-				// at debug level natively — when the request is
-				// proxied through the visor, we want the same
-				// experience by default.
+				// --loglvl=debug or trace implies --verbose unless --verbose was set explicitly.
 				if !cmd.Flags().Changed("verbose") && lvl >= logging.DebugLevel {
 					curlVerbose = true
 				}
@@ -128,9 +123,7 @@ Example URLs:
 		// Check if we're using standalone mode (--sk flag provided) or visor mode
 		pk, skErr := sk.PubKey()
 		if skErr != nil {
-			// --wt forces the standalone WebTransport path, which bootstraps
-			// its own dmsg client — it needs a client identity, so require --sk
-			// rather than silently falling back to the visor's TCP dmsg client.
+			// --wt is standalone and needs its own identity, so require --sk and do not fall back.
 			if curlWT {
 				return fmt.Errorf("dmsg curl --wt requires a standalone client identity: pass --sk <hex> (the visor's dmsg client does not use the WebTransport carrier)")
 			}
@@ -144,17 +137,8 @@ Example URLs:
 	},
 }
 
-// curlViaVisor performs the curl request using the visor's dmsg client via RPC.
-//
-// net/rpc.Call is synchronous and ignores context, so a slow visor-side
-// dial — which is exactly what happens when the target DMSG peer is
-// unreachable, the visor sits in DialStream until its 15s server-side
-// HTTP timeout — would leave the CLI unresponsive to ctrl+c. We
-// dispatch the RPC in a goroutine and select against ctx.Done() so
-// SIGINT / per-attempt timeout cancels the wait promptly. The RPC
-// itself still runs to completion on the visor (we can't actually
-// abort net/rpc); ctrl+c just lets the CLI exit cleanly while the
-// visor side cleans itself up via its own timeout.
+// curlViaVisor curls through the visor's dmsg client. net/rpc ignores ctx, so the call runs
+// in a goroutine and ctrl+c returns while the visor finishes on its own timeout.
 func curlViaVisor(cmd *cobra.Command, ctx context.Context, log *logging.Logger, dmsgURL string) error {
 	rpcClient, err := rpcClient(cmd)
 	if err != nil {
@@ -162,11 +146,7 @@ func curlViaVisor(cmd *cobra.Command, ctx context.Context, log *logging.Logger, 
 	}
 	defer rpcClient.Close() //nolint:errcheck
 
-	// --verbose: open a gRPC log stream filtered to dmsg-layer modules
-	// BEFORE the request fires so we capture the full DialStream lifecycle
-	// (lookup → server delegate → handshake → http roundtrip). The
-	// helper handles the subscribe-handshake race. Canceling ctx (SIGINT)
-	// tears the stream down.
+	// Open the log stream before the request so --verbose sees the whole DialStream lifecycle.
 	var verboseStream *clirpc.VerboseStream
 	if curlVerbose {
 		vs, vErr := clirpc.OpenVerbose(ctx, clirpc.AddrOr(rpcAddr), clirpc.VerboseFilter{
@@ -224,9 +204,7 @@ func curlViaVisor(cmd *cobra.Command, ctx context.Context, log *logging.Logger, 
 			log.Debugf("Attempt %d/%d...", i+1, curlTries)
 		}
 
-		// Run the RPC in a goroutine so SIGINT / ctx cancellation
-		// can interrupt the wait. The visor's server-side handler
-		// has its own 15s HTTP timeout, so it returns regardless.
+		// Run the RPC in a goroutine so ctx can end the wait. The visor times out after 15s anyway.
 		type result struct {
 			resp *visorapi.DmsgHTTPResponse
 			err  error
@@ -271,9 +249,7 @@ func curlViaVisor(cmd *cobra.Command, ctx context.Context, log *logging.Logger, 
 
 // curlStandalone performs the curl request using a standalone dmsg client
 func curlStandalone(ctx context.Context, log *logging.Logger, pk cipher.PubKey, sk cipher.SecKey, parsedURL *url.URL) error {
-	// Start dmsg client. --wt forces a WebTransport-only client (its
-	// server session rides dmsg-over-WebTransport with no TCP fallback);
-	// otherwise the default embedded-server bootstrap is used.
+	// --wt forces a WebTransport-only client with no TCP fallback.
 	var (
 		dmsgC     *dmsg.Client
 		closeDmsg func()
@@ -385,12 +361,8 @@ func curlStatusError(status int, body io.Reader) error {
 
 // startDmsgClient starts a standalone dmsg client
 func startDmsgClient(ctx context.Context, log *logging.Logger, pk cipher.PubKey, sk cipher.SecKey) (*dmsg.Client, func(), error) {
-	// --attach: ride the local visor's relay instead of dialing servers. It
-	// comes first because it is mutually exclusive with everything below —
-	// an attached client has no server session and no discovery entry, and
-	// seeding it with the embedded prod server set would only give the serve
-	// loop somewhere else to go if the socket were briefly unavailable, which
-	// is precisely the fallback an operator chooses --attach to prevent.
+	// --attach comes first as it excludes the rest. Seeding server entries would give the client
+	// a fallback that --attach is meant to prevent.
 	if attachSocket != "" {
 		network, addr := dmsgclient.AttachTarget(attachSocket)
 		c, stop, _, err := dmsgclient.StartDmsgLocalRelay(ctx, log, pk, sk, network, addr)
@@ -460,9 +432,8 @@ func dmsgStartWithin(ctx context.Context, timeout time.Duration, start func(cont
 	return c, func() { stop(); cancel() }, nil
 }
 
-// startDmsgClientWT starts a standalone dmsg client whose server session is
-// dialed over WebTransport only. The discovery entries carry the WebTransport
-// address and certificate hash, the embedded servers do not.
+// startDmsgClientWT starts a client whose server session is WebTransport only. Only
+// discovery entries, not the embedded servers, carry its address and certificate hash.
 func startDmsgClientWT(ctx context.Context, log *logging.Logger, pk cipher.PubKey, sk cipher.SecKey, discURL string) (*dmsg.Client, func(), error) {
 	if discURL == "" {
 		discURL = deployment.Prod.DmsgDiscovery

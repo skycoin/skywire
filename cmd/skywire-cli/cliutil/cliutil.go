@@ -32,9 +32,8 @@ func Catch(cmdFlags *pflag.FlagSet, err error) {
 	}
 }
 
-// PrintFatalError prints errors for skywire-cli commands packages.
-// In --json mode the JSON error is written to stderr (so success
-// output on stdout stays parseable), then the process exits 1.
+// PrintFatalError prints an error and exits 1. In --json mode the JSON error goes to stderr,
+// so success output on stdout stays parseable.
 //
 //nolint:errcheck
 func PrintFatalError(cmdFlags *pflag.FlagSet, err error) {
@@ -61,8 +60,7 @@ func rpcError(err error) error {
 	return fmt.Errorf("Failed to connect to visor RPC or RPC method not found; is skywire running?: %v", err)
 }
 
-// PrintError prints errors for skywire-cli commands packages.
-// JSON mode writes to stderr; non-JSON path uses the package logger.
+// PrintError prints an error, as JSON to stderr in --json mode and by the logger otherwise.
 //
 //nolint:errcheck
 func PrintError(cmdFlags *pflag.FlagSet, err error) {
@@ -93,32 +91,19 @@ func ParseUUID(cmdFlags *pflag.FlagSet, name, v string) uuid.UUID {
 	return id
 }
 
-// CLIOutput is the legacy success-envelope shape kept around so external
-// callers that imported the type don't break. New code should not
-// construct it; PrintOutput emits raw JSON values directly.
+// CLIOutput is the legacy success envelope, kept for external callers that import it. New
+// code must not build it, since PrintOutput emits raw JSON values.
 type CLIOutput struct {
 	Output any    `json:"output,omitempty"`
 	Err    string `json:"error,omitempty"`
 }
 
-// PrintOutput prints the value as raw JSON (no `{"output": ...}`
-// envelope) in --json mode, or the human text otherwise.
-//
-// Migrated from the legacy CLIOutput envelope: previously the JSON
-// path emitted `{"output": <value>}`, which forced every consumer
-// through `jq '.output...'`. Now consumers pipe `jq '...'` directly
-// against the value — matching gh, kubectl, and stripe.
-//
-// Errors continue to go through PrintFatalError / PrintError, which
-// emit `{"error": "..."}` to stderr — so a successful pipe sees only
-// values, and an interrupted pipe sees only errors.
+// PrintOutput prints the value as raw JSON with no envelope in --json mode, or the human
+// text. Errors go to stderr through PrintError, so a pipe sees only values.
 //
 //nolint:errcheck
 func PrintOutput(cmdFlags *pflag.FlagSet, outputJSON, output any) {
-	// --shape / --jq are handled by the canonical cliout package so this
-	// legacy helper and cliout.Print behave identically. Flags are read off
-	// the passed set (they are registered persistently on the root, so they
-	// are present as inherited flags here).
+	// cliout handles --shape and --jq so this helper and cliout.Print behave the same.
 	if shape, _ := cmdFlags.GetBool(cliout.ShapeFlag); shape {
 		if outputJSON == nil {
 			return
@@ -159,8 +144,7 @@ func PrintOutput(cmdFlags *pflag.FlagSet, outputJSON, output any) {
 	}
 }
 
-// writeJSONError emits a JSON-encoded error to w, matching the shape
-// `{"error": "..."}` and including a trailing newline.
+// writeJSONError writes `{"error": "..."}` and a newline to w.
 //
 //nolint:errcheck
 func writeJSONError(w io.Writer, err error) {
@@ -175,22 +159,11 @@ func writeJSONError(w io.Writer, err error) {
 	fmt.Fprint(w, string(b)+"\n")
 }
 
-// GetData was a direct-HTTP fetch+cache helper that has been removed.
-// Callers now use clirpc.FetchCachedServiceURL which routes the fetch
-// through the visor RPC → DMSG direct → HTTP fallback chain, so it
-// honors whatever transport the visor is actually configured to use.
+// GetData was removed. Use clirpc.FetchCachedServiceURL, which tries visor RPC, then direct
+// dmsg, then HTTP, and so honors the visor's configured transport.
 
-// CheckDirectViaScheme rejects a remote-visor target passed to a subcommand
-// whose own --via means a direct dial instead.
-//
-// The root command has a persistent --via that proxies the RPC to a remote
-// visor (dmsg://<pk> or skynet://<pk>). Four subcommands define a local --via
-// with an incompatible meaning — skychat send, dmsg probe, dmsg pty start and
-// dmsg pty exec dial tcp://<pk>@host:port directly, and proxy test takes a
-// bare PK to route a 2-hop test through. A local flag shadows the persistent
-// one, so on those commands the remote-visor form is not merely wrong, it is
-// unreachable. Without this the value is parsed as a host and the failure
-// surfaces much later as an opaque dial error.
+// CheckDirectViaScheme rejects a dmsg:// or skynet:// visor target on commands whose local
+// --via shadows the root one and means a direct dial, which would fail later and unclearly.
 func CheckDirectViaScheme(cmdFlags *pflag.FlagSet, value, want string) {
 	if value == "" {
 		return
@@ -204,20 +177,8 @@ func CheckDirectViaScheme(cmdFlags *pflag.FlagSet, value, want string) {
 	}
 }
 
-// PrintPipe renders a bitfield/script pipeline through PrintOutput so the
-// global --json / --jq / --shape flags apply to it.
-//
-// Commands that build their output with a script pipeline used to end it in
-// .Stdout(), writing straight past the printer. The flags were then accepted
-// and silently ignored: `cli pv --jq length` printed the list of keys, and
-// --shape printed the list too. Nothing in --help distinguished those commands
-// from the ones that honor the contract, so the only way to find out was to
-// pipe the result somewhere and notice it was not JSON.
-//
-// The JSON form is the pipeline's non-empty output lines as an array of
-// strings, which is what a caller filtering a list command actually wants
-// (`--jq length` counts them). The human form is the text exactly as the
-// pipeline produced it, so default output is unchanged.
+// PrintPipe runs a script pipeline through PrintOutput so --json, --jq and --shape apply.
+// JSON is an array of non-empty lines, and human output is the pipeline text unchanged.
 func PrintPipe(cmdFlags *pflag.FlagSet, p *script.Pipe) {
 	out, err := p.String()
 	if err != nil {
@@ -232,11 +193,8 @@ func PrintPipe(cmdFlags *pflag.FlagSet, p *script.Pipe) {
 	PrintOutput(cmdFlags, lines, out)
 }
 
-// PrintRawJSON renders an already-serialized JSON document through PrintOutput
-// so --jq / --shape can address its real structure rather than its text.
-//
-// Used by the --raw branches of the discovery commands, which previously
-// colorized the document and wrote it straight to stdout.
+// PrintRawJSON renders a serialized JSON document through PrintOutput, so --jq and --shape
+// address its structure and not its text.
 func PrintRawJSON(cmdFlags *pflag.FlagSet, raw, human string) {
 	if raw == "" {
 		PrintOutput(cmdFlags, nil, human)

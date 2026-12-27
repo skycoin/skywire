@@ -1,18 +1,9 @@
 //go:build linux && !android
 
 // Package cliptyfs cmd/skywire-cli/commands/ptyfs/mount_linux.go c4-vis-cli
-// FUSE mount + unmount for the ptyfs subsystem. Maps each FUSE op
-// onto the matching github.com/pkg/sftp call.
 //
-// Layering: dmsgpty-tcp noise stream  →  sftp.Client  →  sftpNode
-// (fs.InodeEmbedder)  →  hanwen/go-fuse server  →  kernel.
-//
-// Scope for v1: rw mount of the remote process's filesystem view as
-// seen by the host's user (no chroot, no per-mount allowlist) — same
-// gating model as the interactive pty subsystem. Symlinks are
-// followed via Readlink; xattrs / fifos / sockets / devices are not
-// exposed (the standard ptyfs feature set; we can extend in a
-// follow-up if a use case shows up).
+// FUSE mount over sftp on a noise stream, read-write as the host's user with no chroot.
+// xattrs, fifos, sockets and devices are not exposed.
 package cliptyfs
 
 import (
@@ -179,10 +170,8 @@ start (auto, dmsg or skynet only). List or remove saved mounts with
 		ctx, cancel := cmdutil.SignalContext(cmd.Context(), nil)
 		defer cancel()
 
-		// --visor-key is canonical; --no-visor-key is the hidden opt-out
-		// alias. --visor-key wins when both are set. Consulted only on
-		// the direct-TCP path — the dmsg paths never borrow the visor key
-		// (a second client on the visor's PK collides in dmsg discovery).
+		// --visor-key wins over --no-visor-key. Only direct TCP uses it, since a second dmsg client
+		// on the visor's PK collides.
 		useVisorKey := ptyfsVisorKey
 		if !cmd.Flags().Changed("visor-key") && cmd.Flags().Changed("no-visor-key") {
 			useVisorKey = !ptyfsNoVisor
@@ -211,9 +200,7 @@ start (auto, dmsg or skynet only). List or remove saved mounts with
 				if eff == internal.TransportSkynet {
 					return fmt.Errorf("ptyfs: --standalone dials over dmsg; skynet goes through the local visor")
 				}
-				// dmsg-standalone: ephemeral dmsg client. NEVER the visor
-				// SK here — a second client registering the visor's PK
-				// collides with the running visor in dmsg discovery.
+				// Never use the visor SK here, since a second client on its PK collides in dmsg discovery.
 				rPK, err := parseBarePK(rest)
 				if err != nil {
 					return err
@@ -230,9 +217,7 @@ start (auto, dmsg or skynet only). List or remove saved mounts with
 				return runMount(ctx, dial, rPK, mountpoint, fmt.Sprintf("%s (dmsg-standalone)", rPK), mountFlagOptions())
 			}
 
-			// via-visor: the LOCAL visor opens the stream to the peer's
-			// pty port (22) as itself, over dmsg or a skynet route. No CLI
-			// key needs whitelisting and there's no discovery collision.
+			// The local visor dials as itself, so no CLI key needs whitelisting.
 			rPK, err := parseBarePK(rest)
 			if err != nil {
 				return err
@@ -353,12 +338,8 @@ func MountRun(ctx context.Context, m visorconfig.PtyFsMount, dial func() (net.Co
 	return runMount(ctx, sftpDial, m.PK, m.Dir, fmt.Sprintf("%s (visor)", m.PK), mo)
 }
 
-// runMount wires an already-open sftp-subsystem stream → sftp.Client →
-// FUSE mount and blocks until ctx fires (Ctrl-C). The caller dialed +
-// ran the sftp-subsystem handshake (one of the three transport modes);
-// rwc is positioned at the start of the sftp byte protocol. display is
-// a human label for the mounted-confirmation line. On exit it unmounts
-// cleanly via Server.Unmount() before returning.
+// runMount mounts an sftp stream, already past its handshake, and blocks until ctx ends,
+// then unmounts. display labels the confirmation line.
 func runMount(
 	ctx context.Context,
 	dial func() (io.ReadWriteCloser, error),
@@ -414,9 +395,7 @@ func runMount(
 	sr.mu.Unlock()
 	cmdutil.Eprintf("ptyfs: mounted %s -> %s%s (remote-root=%s)\n", mountpoint, display, mountTransportSuffix(transport), root.root.remoteRoot) //nolint:errcheck
 
-	// Either the caller's ctx fires (Ctrl-C) or the kernel unmounts
-	// out from under us (e.g. external `fusermount -u`). Wait for
-	// either + tear down cleanly.
+	// Wait for ctx or an outside unmount (such as `fusermount -u`), then tear down.
 	done := make(chan struct{})
 	go func() {
 		server.Wait()
@@ -449,9 +428,8 @@ func runMount(
 // mountStaleProbeWait bounds the stat of a mountpoint whose server may hang.
 const mountStaleProbeWait = 2 * time.Second
 
-// mountStaleClear lazily unmounts a mount left at dir by a server that is
-// gone (ENOTCONN) or by a pty fs mount that no longer answers (EIO), so dir
-// can be mounted again. A pty fs mount at dir that still answers is an error.
+// mountStaleClear lazily unmounts a dead mount at dir (ENOTCONN or EIO). A pty fs mount that
+// still answers is an error.
 func mountStaleClear(dir string) error {
 	statErr := mountStatProbe(dir)
 	listed := mountInfoPtyfsListed(dir)
@@ -561,9 +539,8 @@ func mountDetach(dir string) error {
 	return nil
 }
 
-// mountpoint_remote_default keeps the explicit "/" default obvious in
-// runMount; if the user passes a relative remote-root we still serve
-// that path verbatim (sftp resolves it relative to the user's home).
+// mountpoint_remote_default defaults to "/". A relative root is served as is, and sftp
+// resolves it against the home dir.
 func mountpoint_remote_default(p string) string {
 	if p == "" {
 		return "/"
@@ -571,11 +548,8 @@ func mountpoint_remote_default(p string) string {
 	return p
 }
 
-// startPTYFSDmsgClient brings up an ephemeral dmsg client for the
-// dmsg-standalone mount mode, mirroring the dmsg curl helper. Returns
-// the client + a stop func; the caller defers stop. The pk/sk are a
-// throwaway or --sk-pinned identity — NOT the visor's, which would
-// collide with the running visor in dmsg discovery.
+// startPTYFSDmsgClient starts an ephemeral dmsg client, never with the visor's identity,
+// which would collide in discovery. The caller defers the stop func.
 func startPTYFSDmsgClient(ctx context.Context, pk cipher.PubKey, sk cipher.SecKey) (*dmsg.Client, func(), error) {
 	log := logging.MustGetLogger("ptyfs-dmsg")
 	// Bootstrap with the embedded prod server set + dmsg-only Entry()
@@ -598,15 +572,12 @@ func startPTYFSDmsgClient(ctx context.Context, pk cipher.PubKey, sk cipher.SecKe
 	return bootstrap.Client, bootstrap.Close, nil
 }
 
-// sftpAnswerTimeout is how long a request may wait while the peer sends
-// nothing at all. The session is then dropped and dialed again, so a peer
-// that went silent gives an error rather than a file operation that never
-// returns.
+// sftpAnswerTimeout is how long the peer may stay silent before the session is dropped and
+// redialed, so file operations do not hang.
 var sftpAnswerTimeout = 30 * time.Second
 
-// sftpRoot is the per-mount state shared by every sftpNode in the tree: the
-// sftp session, redialed when it drops, and the remote root node paths are
-// rooted at.
+// sftpRoot is the per-mount state shared by all nodes, the sftp session (redialed when it
+// drops) and the remote root.
 type sftpRoot struct {
 	dial       func() (io.ReadWriteCloser, error)
 	remoteRoot string
@@ -679,10 +650,8 @@ func (r *sftpRoot) session() (*sftp.Client, int, error) {
 	return c, r.gen, nil
 }
 
-// sftpClientOptions sends the chunks of one FUSE write at once, as the
-// client already does for reads, so a write costs one round trip rather
-// than one per 32 KiB packet. WriteAt still returns only when every chunk
-// is acknowledged, and reports the first failed offset.
+// sftpClientOptions sends one write's chunks at once, so it costs one round trip. WriteAt
+// still waits for every ack and reports the first failed offset.
 func sftpClientOptions() []sftp.ClientOption {
 	return []sftp.ClientOption{sftp.UseConcurrentWrites(true)}
 }
@@ -715,9 +684,8 @@ func mountTransportSuffix(transport string) string {
 	return " over " + transport
 }
 
-// silenceWatch drops session gen when the peer sends nothing for
-// sftpAnswerTimeout, which fails the requests waiting on it. The caller runs
-// the returned stop when its request is done.
+// silenceWatch drops session gen after sftpAnswerTimeout of silence, failing its requests.
+// Call the returned stop when the request is done.
 func (r *sftpRoot) silenceWatch(gen int) (stop func()) {
 	r.mu.Lock()
 	received, current := r.received, r.gen
@@ -754,9 +722,8 @@ func (r *sftpRoot) silenceWatch(gen int) (stop func()) {
 // folder its Files app shows.
 const remoteRootAndroidShared = "/storage/emulated/0"
 
-// remoteRootFallback moves a mount of "/" when the peer may not list "/", as
-// an Android app may not: to the peer's shared storage, else, when the app
-// may not read that either, to the peer's working folder, the app's own files.
+// remoteRootFallback moves a "/" mount that the peer may not list, as on Android, to its
+// shared storage, else to its working folder.
 func (r *sftpRoot) remoteRootFallback() {
 	if r.remoteRoot != "/" {
 		return
@@ -1062,12 +1029,8 @@ func (n *sftpNode) Open(_ context.Context, flags uint32) (fs.FileHandle, uint32,
 func (n *sftpNode) Create(ctx context.Context, name string, flags uint32, mode uint32, out *fuse.EntryOut) (*fs.Inode, fs.FileHandle, uint32, syscall.Errno) {
 	rel := n.childRelPath(name)
 	abs := path.Join(n.root.remoteRoot, rel)
-	// Caller's flags already carry the access mode (O_RDONLY/O_WRONLY/
-	// O_RDWR in the low 2 bits) and likely O_TRUNC; we only need to
-	// ensure O_CREATE is on. Forcing O_RDWR alongside an existing
-	// O_WRONLY would OR access-mode bits 1|2=3, which is undefined.
-	// pkg/sftp's OpenFile takes no mode arg — Chmod afterwards applies
-	// the requested perms.
+	// Only add O_CREATE, since forcing O_RDWR onto O_WRONLY gives an undefined access mode.
+	// Chmod sets the perms after.
 	h, err := n.root.openFile(abs, int(flags)|os.O_CREATE)
 	if err != nil {
 		return nil, nil, 0, sftpToErrno(err)
@@ -1189,9 +1152,8 @@ func (n *sftpNode) Setattr(_ context.Context, fh fs.FileHandle, in *fuse.SetAttr
 	return 0
 }
 
-// sftpHandle is the FileHandle backing one Open/Create. When the session it
-// was opened on is lost, it reopens the file on the new one: FUSE reads and
-// writes carry their own offsets, so nothing else needs restoring.
+// sftpHandle backs one open file and reopens it when its session is lost, as FUSE reads and
+// writes carry their offsets.
 type sftpHandle struct {
 	root  *sftpRoot
 	path  string // guarded by root.handlesMu, a rename changes it
@@ -1310,10 +1272,7 @@ func (h *sftpHandle) Flush(_ context.Context) syscall.Errno {
 	return sftpToErrno(h.wb.Flush())
 }
 
-// sftpToErrno maps an sftp.Client error to the closest syscall.Errno
-// the kernel expects. The sftp library wraps the SSH-FX status codes
-// into *sftp.StatusError; we keep the mapping narrow and fall back
-// to EIO for the unfamiliar cases.
+// sftpToErrno maps an sftp error to the closest errno, falling back to EIO.
 func sftpToErrno(err error) syscall.Errno {
 	if err == nil {
 		return 0
@@ -1330,16 +1289,12 @@ func sftpToErrno(err error) syscall.Errno {
 	if errors.Is(err, os.ErrExist) {
 		return syscall.EEXIST
 	}
-	// sftp.ErrSshFxNoSuchFile / similar are unwrapped via os.Is* above
-	// in current pkg/sftp; everything else surfaces as EIO so the
-	// shell tooling shows a clear "I/O error" rather than masking the
-	// failure as ENOENT.
+	// Unknown errors give EIO so a failure is not hidden as ENOENT.
 	return syscall.EIO
 }
 
-// MountClear lazily unmounts a pty fs mount still listed at dir after the
-// visor stopped its server (visor.Options.PtyFsMountClear). Any other mount
-// at dir is left alone.
+// MountClear lazily unmounts a pty fs mount left at dir after its server stopped
+// (visor.Options.PtyFsMountClear). It leaves other mounts alone.
 func MountClear(dir string) error {
 	return mountClearFrom(dir, mountInfoPtyfsListed, mountDetach)
 }

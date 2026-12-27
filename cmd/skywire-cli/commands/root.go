@@ -53,9 +53,7 @@ import (
 	"github.com/skycoin/skywire/pkg/flags"
 )
 
-// Command groups for the root help output. Each GroupID must match
-// the string assigned to a subcommand's GroupID below. Cobra sorts
-// commands alphabetically within each group automatically.
+// Command groups for the root help. Each GroupID must match the one assigned below.
 const (
 	groupConfig    = "config"
 	groupVisor     = "visor"
@@ -77,9 +75,7 @@ func init() {
 		&cobra.Group{ID: groupUtil, Title: "Utilities:"},
 	)
 
-	// Assign each subcommand to its group. Keeping this as an explicit
-	// table rather than editing every subpackage's RootCmd keeps the
-	// group taxonomy in one place and makes it trivial to re-shuffle.
+	// Groups are assigned in one table here rather than in each subpackage.
 	cliconfig.RootCmd.GroupID = groupConfig
 
 	clivisor.RootCmd.GroupID = groupVisor
@@ -121,10 +117,8 @@ func init() {
 	cliversion.RootCmd.GroupID = groupUtil
 	clirelease.RootCmd.GroupID = groupUtil
 
-	// Install flag-aware `help` command (supports -r/-t/-d). Covers
-	// the case where `skywire cli` is invoked as a subcommand of the
-	// combined `skywire` binary; the standalone `skywire-cli` binary
-	// installs it separately via its own main.InitFlags call.
+	// Install the `help` command with -r/-t/-d for `skywire cli`. The standalone binary does it
+	// in main.InitFlags.
 	flags.InstallHelp(RootCmd)
 
 	RootCmd.AddCommand(
@@ -166,9 +160,7 @@ func init() {
 		cliversion.RootCmd,
 		clirelease.RootCmd,
 
-		// Top-level shortcuts: high-traffic verbs reachable without
-		// the `visor` middle word. Long forms keep working at
-		// `cli visor pk`, `cli visor info`, `cli visor halt`.
+		// Top-level shortcuts for common verbs. The `cli visor` forms still work.
 		pkCmd,
 		statusCmd,
 		haltCmd,
@@ -179,27 +171,15 @@ func init() {
 	RootCmd.PersistentFlags().IntVar(&clirpc.Timeout, "timeout", 30, "RPC timeout in seconds (0 = unlimited)")
 	RootCmd.PersistentFlags().MarkHidden("timeout") //nolint:errcheck,gosec
 
-	// --via runs the command against a REMOTE visor while still
-	// using --rpc as the local endpoint. The local visor proxies
-	// the call to <pk>:
-	//   --via dmsg://<pk>   — local visor opens a dmsg stream and
-	//                         bridges bytes; CLI runs net/rpc on
-	//                         the bridged conn.
-	//   --via skynet://<pk> — local visor proxies via
-	//                         TransportRPCCall (route ID 0).
-	//   --via hv://<pk>     — local visor, as hypervisor, tunnels over
-	//                         the RPC conn it holds to managed visor <pk>.
-	// Blank by default — every command behaves exactly as before
-	// when --via isn't set.
+	// --via runs the command on a remote visor through the local one, by dmsg://, skynet:// or
+	// hv://<pk>. Blank changes nothing.
 	RootCmd.PersistentFlags().StringVar(&clirpc.Via, "via", "", "remote visor target — `auto://<pk>` (skynet, then dmsg after 5s), `dmsg://<pk>`, `skynet://<pk>` or `hv://<pk>` (a visor attached to the local hypervisor)")
 
 	// --all reveals hidden flags and subcommands
 	RootCmd.Flags().BoolVar(&cliShowAll, "all", false, "show all flags and subcommands (including hidden)")
 	RootCmd.Flags().MarkHidden("all") //nolint:errcheck,gosec
 
-	// `--help --json` describes the command (name, path, flags, subtree) as a
-	// machine-readable value instead of human help. Shared with the top-level
-	// binary via cliout so every command under either root supports it.
+	// `--help --json` describes the command as a machine-readable value.
 	cliout.SetJSONHelp(RootCmd)
 }
 
@@ -220,21 +200,10 @@ var RootCmd = &cobra.Command{
 	DisableSuggestions:    true,
 	DisableFlagsInUseLine: true,
 	Version:               buildinfo.Version(),
-	// Reject leftover positional args (i.e. an unknown subcommand).
-	// The standalone `skywire-cli` binary already errors on
-	// `skywire-cli bogus` because cobra's legacyArgs does subcommand
-	// checking for a parent-less root. Under the combined `skywire`
-	// binary `cli` has a parent, so legacyArgs lets the unknown arg
-	// through, and cobra's `!Runnable()` check fires BEFORE arg
-	// validation — so a non-runnable `cli` returns ErrHelp and prints
-	// the ASCII banner instead of an error. Making `cli` runnable (RunE
-	// below) means ValidateArgs runs first; NoArgs then rejects the
-	// stray arg, so `skywire cli bogus` errors cleanly like standalone.
+	// NoArgs rejects unknown subcommands. Under `skywire`, this works only because `cli` is
+	// runnable (RunE below), else cobra prints help first.
 	Args: cobra.NoArgs,
-	// Runnable so cobra reaches arg validation instead of short-
-	// circuiting to ErrHelp (see Args note). With no args this just
-	// prints help — the same output the previous not-runnable ErrHelp
-	// path produced for a bare `cli` / `skywire cli`.
+	// Runnable so cobra validates args (see Args above). With no args it prints help.
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		return cmd.Help()
 	},

@@ -74,10 +74,7 @@ var daemonListCmd = &cobra.Command{
 		states, err := rpcClient.Apps()
 		internal.Catch(cmd.Flags(), err)
 
-		// daemonEntry is the --json / --jq shape: one row per daemon
-		// instance. Collected alongside the human table so scripted
-		// consumers get structured data instead of the empty object the
-		// prior `nil` argument produced.
+		// daemonEntry is the --json and --jq shape, one row per daemon instance.
 		type daemonEntry struct {
 			Name      string `json:"name"`
 			AutoStart bool   `json:"auto_start"`
@@ -203,9 +200,8 @@ var daemonStopCmd = &cobra.Command{
 	},
 }
 
-// isDaemon reports whether an app name belongs to the skycoin-daemon
-// family — either the canonical single-instance name or a
-// multi-instance "skycoin-daemon-<...>" suffix.
+// isDaemon reports whether an app name is a skycoin-daemon instance, either the canonical
+// name or a "skycoin-daemon-<...>" suffix.
 func isDaemon(name string) bool {
 	return name == skyenv.SkycoinDaemonName ||
 		strings.HasPrefix(name, skyenv.SkycoinDaemonName+"-")

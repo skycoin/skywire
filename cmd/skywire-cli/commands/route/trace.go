@@ -1,20 +1,7 @@
 // Package cliroute cmd/skywire-cli/commands/route/trace.go c4-vis-cli
-// `skywire cli route trace <pk>` — per-hop latency printout for the
-// route to a destination visor. Equivalent to Unix traceroute,
-// scoped to the skywire route-finder graph.
 //
-// Why a dedicated command vs. `cli visor ping`:
-//   - `visor ping` is end-to-end. It can't tell an operator WHERE
-//     in a 4-hop route the latency is coming from.
-//   - `visor ping tree` is a TUI for an interactive sweep
-//     of public visors. Not scripting-friendly, not per-hop.
-//   - `route find` shows the forward path's PK list but no
-//     measurements.
-//
-// trace stitches them: fetch the route from the route-finder (or
-// local DHT), then ping each intermediate visor in that route
-// over dmsg (so the intermediate's own visor RPC isn't required),
-// and report a hop-by-hop table.
+// `route trace <pk>` prints per-hop latency along a route, pinging each intermediate over
+// dmsg so its own visor RPC is not needed.
 package cliroute
 
 import (
@@ -54,9 +41,7 @@ func init() {
 	traceCmd.Flags().SortFlags = false
 	traceCmd.Flags().Uint16VarP(&traceMinHops, "min", "n", 1, "minimum hops requested from route finder")
 	traceCmd.Flags().Uint16VarP(&traceMaxHops, "max", "x", 5, "maximum hops requested from route finder")
-	// Hidden long-form aliases; keep the hop-bound vocabulary identical to
-	// `route find` / `route calc` while leaving --min/--max as the spelling
-	// shown in help.
+	// Hidden long-form aliases matching `route find` and `route calc`.
 	traceCmd.Flags().Uint16Var(&traceMinHops, "min-hops", 1, "minimum hops (alias for --min)")
 	traceCmd.Flags().Uint16Var(&traceMaxHops, "max-hops", 5, "maximum hops (alias for --max)")
 	traceCmd.Flags().MarkHidden("min-hops") //nolint:errcheck,gosec
@@ -135,9 +120,7 @@ Output:
 			internal.PrintFatalError(cmd.Flags(), fmt.Errorf("no route found %s -> %s", srcPK, dstPK))
 		}
 
-		// Each Hop.To is the visor at the END of that hop. Walking
-		// hops in order gives us the sequence of intermediate +
-		// destination visors. The local visor is implicit at hop 0.
+		// Each Hop.To is the visor at the end of that hop. The local visor is implicit at hop 0.
 		intermediates := make([]cipher.PubKey, 0, len(hops))
 		for _, h := range hops {
 			intermediates = append(intermediates, h.To)
@@ -183,19 +166,11 @@ Output:
 	},
 }
 
-// traceHopResult is the per-hop record returned in --json output.
-// Exit-friendly: Error is empty on success and carries the failure
-// reason on failure.
+// traceHopResult is the per-hop record in --json output. Error is empty on success.
 type traceHopResult = cliroute.TraceHop
 
-// fetchForwardRoute calls the route finder for src→dst, returning
-// the first forward path. Failure-exits the CLI on any error —
-// trace without a known route has nothing to report.
-//
-// Routes the /routes POST over the local visor's DmsgHTTP RPC when a
-// dmsg twin exists for traceRfURL (production default — the visor
-// already has the route-finder PK seeded). Operator-supplied
-// non-deployment route-finder URLs fall back to the plain-HTTP rfclient.
+// fetchForwardRoute returns the first forward path, exiting on any error. It uses the
+// visor's DmsgHTTP RPC if the RF URL has a dmsg twin, else plain HTTP.
 func fetchForwardRoute(cmd *cobra.Command, rpcClient visorapi.API, srcPK, dstPK cipher.PubKey) []routing.Hop {
 	forward := [2]cipher.PubKey{srcPK, dstPK}
 	ctx, cancel := context.WithTimeout(context.Background(), traceTimeout)
@@ -224,12 +199,8 @@ func fetchForwardRoute(cmd *cobra.Command, rpcClient visorapi.API, srcPK, dstPK 
 	return candidates[0]
 }
 
-// findRoutesViaDmsgRPC POSTs /routes to the route-finder over the
-// visor's DmsgHTTP RPC (which rides the visor's already-established
-// dmsg sessions — no per-call dmsg bootstrap). Matches the wire shape
-// rfclient.apiClient.FindRoutes builds inline; kept as a tight inline
-// helper rather than a sibling client in pkg/rfclient because the
-// DmsgHTTP RPC dependency is CLI-scoped.
+// findRoutesViaDmsgRPC POSTs /routes over the visor's DmsgHTTP RPC, using the same wire
+// shape as rfclient's FindRoutes.
 func findRoutesViaDmsgRPC(ctx context.Context, rc visorapi.API, dmsgRfURL string, edge [2]cipher.PubKey) ([]routing.Hop, error) {
 	reqBody := &rfclient.FindRoutesRequest{
 		Edges: []routing.PathEdges{edge},
@@ -266,11 +237,8 @@ func findRoutesViaDmsgRPC(ctx context.Context, rc visorapi.API, dmsgRfURL string
 	return candidates[0], nil
 }
 
-// bestOfDmsgPings runs N single-shot dmsg pings to pk and returns
-// the lowest observed RTT. We use the best (not mean) because dmsg
-// can spike on a single sample; the per-hop indicator the operator
-// cares about is the floor, not the average. Caller already
-// provides --count for re-sample.
+// bestOfDmsgPings returns the lowest of N dmsg ping RTTs, not the mean, since dmsg can
+// spike on single samples.
 func bestOfDmsgPings(rc visorapi.API, pk cipher.PubKey, samples int) (time.Duration, error) {
 	if err := rc.DialDmsgPing(pk); err != nil {
 		return 0, fmt.Errorf("dmsg dial: %w", err)

@@ -15,38 +15,19 @@ import (
 // FlagName is the flag that opens the browser.
 const FlagName = "tui"
 
-// running guards against the browser re-entering itself.
-//
-// The right-hand pane is cobra's own help, captured by calling the command's
-// help function — which is this one. Without the guard, drawing the first
-// frame would open a second browser, and that one a third.
+// running stops the browser from re-entering itself, since the right pane calls the help
+// function, which is this one.
 var running bool
 
-// Install adds --tui to root and makes it open the browser instead of printing
-// help.
-//
-// Hooking help rather than adding a command covers both spellings for free:
-// `skywire --tui` reaches it because the root command prints its help when it
-// is run with no arguments, and `skywire cli visor --help --tui` reaches it
-// because that is a help call too — and arrives with the command the user
-// named, which is where the browser opens.
-//
-// Call last, after anything else that wraps help. This decides whether help is
-// shown interactively at all, so it belongs outside the wrappers that decide
-// what shown help looks like.
+// Install adds --tui to root by hooking help, which covers `--tui` and `--help --tui`.
+// Call it last, after anything else that wraps help.
 func Install(root *cobra.Command) {
 	var enabled bool
 	root.PersistentFlags().BoolVar(&enabled, FlagName, false,
 		"browse commands and help interactively")
 
-	// Every command, not just the root. Cobra looks the help function up on
-	// the parent only when a command has none of its own, and skywire-cli's
-	// root installs one for --json — so relying on inheritance would leave
-	// `skywire cli ... --help --tui` printing help instead of opening.
-	//
-	// Children before parents: wrapping a command captures whatever help
-	// function it has at that moment, and one with none of its own reports its
-	// parent's, so parent-first would wrap the parent's new wrapper again.
+	// Wrap every command (some set their own help), children before parents, or a parent's
+	// wrapper gets wrapped again.
 	eachDeepestFirst(root, func(c *cobra.Command) {
 		def := c.HelpFunc()
 		c.SetHelpFunc(func(c *cobra.Command, args []string) {

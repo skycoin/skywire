@@ -156,20 +156,12 @@ func init() {
 	// Network and deployment flags
 	skyenvArrayVarP(genConfigCmd.Flags(), &serviceConfURL, "url", "a", fmt.Sprintf("${SVCCONFADDR[@]-%s}", serviceConfURL), "services conf url\n\r")
 	gHiddenFlags = append(gHiddenFlags, "url")
-	// Deployment services are dmsg-only. --dmsghttp is the (default) behavior and
-	// kept as a hidden no-op for back-compat; the former --http / --dual modes are
-	// gone — plain HTTP to deployment services is no longer supported.
+	// Deployment services are dmsg-only. --dmsghttp is the default, kept as a hidden no-op.
 	skyenvBoolVarP(genConfigCmd.Flags(), &dmsgHTTP, "dmsghttp", "d", "${DMSGHTTP:-false}", "use only dmsg for skywire services, no http (this is the default)")
 	gHiddenFlags = append(gHiddenFlags, "dmsghttp")
 	skyenvStringVarP(genConfigCmd.Flags(), &dmsgHTTPPath, "dmsgconf", "D", "${DMSGCONF}", "dmsghttp config path")
 	gHiddenFlags = append(gHiddenFlags, "dmsgconf")
-	// Note: the historical `BESTPROTO=true` knob was a China-only
-	// dmsghttp-fallback path that fired only when ipinfo.io reported
-	// country=CN. The default dmsghttp+http fallback in service
-	// resolution covers that case everywhere now, so the knob is
-	// vestigial and removed in this revision. Operators who actually
-	// need the China-only behavior should set DMSGHTTP=true +
-	// DISABLEPUBLICAUTOCONN=true directly.
+	// For China-only fallback behavior set DMSGHTTP=true and DISABLEPUBLICAUTOCONN=true.
 	genConfigCmd.Flags().BoolVar(&noFetch, "nofetch", false, "do not fetch the services from the service conf url")
 	gHiddenFlags = append(gHiddenFlags, "nofetch")
 	// SvcConfName integration not wired in.
@@ -191,10 +183,8 @@ func init() {
 	gHiddenFlags = append(gHiddenFlags, "stcpr")
 	skyenvIntVar(genConfigCmd.Flags(), &sudphPort, "sudph", "${SUDPHPORT:-0}", "udp transport listening port (0 = random / shared master port)")
 	gHiddenFlags = append(gHiddenFlags, "sudph")
-	// Unified master transport port: one number carrying every transport type
-	// (stcpr+WS on <port>/tcp, quic+sudph+wt+webrtc on <port>/udp, demuxed by
-	// protocol). Per-type ports above override it. Visible because this is the
-	// recommended way to expose a public visor behind a single firewall rule.
+	// One port for every transport type (stcpr and WS on tcp, the rest on udp), so a public
+	// visor needs one firewall rule. Per-type ports above override it.
 	skyenvIntVar(genConfigCmd.Flags(), &transportPort, "transport-port", "${TRANSPORTPORT:-0}", "shared master transport port for all transport types (0 = per-type ports)")
 	skyenvIntVar(genConfigCmd.Flags(), &genMinHops, "min-hops", "${MINHOPS:-1}", "minimum hops per route (1 allows a direct route, 2 puts one visor in between, 0 turns routing off)")
 	skyenvIntVar(genConfigCmd.Flags(), &arTransportLimit, "ar-transport-limit", "${ARTRANSPORTLIMIT:-0}", "address-resolver registration: >=0 = register (default), <0 = never register (no inbound direct transports); only the sign matters")
@@ -343,10 +333,8 @@ func init() {
 	skyenvBoolVar(genConfigCmd.Flags(), &proxyServerEnable, "serveproxy", "${PROXYSERVER:-true}", "autostart proxy server")
 	skyenvArrayVar(genConfigCmd.Flags(), &proxyServerWhitelist, "proxywl", "${PROXYSERVERWL[@]}", "proxy server whitelist (comma separated; empty allows all)")
 
-	// Embedded resolving-proxy flags. Browsers point a single SOCKS5
-	// at the dmsgweb listener and `.dmsg` / `.skynet` URLs resolve.
-	// When both are enabled, the runtime auto-chains dmsgweb's
-	// upstream → skynetweb so one entry covers both TLDs.
+	// Browsers use the dmsgweb SOCKS5 port for .dmsg and .skynet. With both enabled, dmsgweb's
+	// upstream is chained to skynetweb.
 	skyenvBoolVar(genConfigCmd.Flags(), &enableDmsgWeb, "dmsgweb", "${DMSGWEB:-false}", "enable embedded .dmsg resolving SOCKS5 proxy on 127.0.0.1:4445")
 	skyenvStringVar(genConfigCmd.Flags(), &dmsgWebSecretKey, "dmsgweb-sk", "${DMSGWEBSK}", "run the embedded resolver under THIS secret key instead of the visor's, attached in-process (for a key a deployment already knows, e.g. a survey whitelist)")
 	skyenvBoolVar(genConfigCmd.Flags(), &enableSkynetWeb, "skynetweb", "${SKYNETWEB:-false}", "enable embedded .skynet resolving SOCKS5 proxy on 127.0.0.1:4446")
@@ -362,15 +350,12 @@ func init() {
 	skyenvStringVar(genConfigCmd.Flags(), &resolverCA, "resolver-ca", "${RESOLVERCA}", "directory with ca.crt and ca.key from \"skywire cli resolver ca gen\": both resolvers terminate HTTPS for .dmsg and .skynet with it (browsers must trust ca.crt)")
 	skyenvBoolVar(genConfigCmd.Flags(), &skyDNSEnable, "skydns", fmt.Sprintf("${SKYDNS:-%t}", skyDNSDefault()), "autostart skydns: .dmsg and .skynet names for every program on this host (on by default where systemd-resolved runs and the config is made as root; elsewhere it needs CAP_NET_ADMIN and edits /etc/resolv.conf)")
 	gHiddenFlags = append(gHiddenFlags, "skynetweb-addr")
-	// Additional resolving proxies beyond the two above — each its own port,
-	// bind address and (for a dmsg one) its own dmsg identity. The two
-	// singular blocks stay the primaries; this only adds.
+	// Extra resolving proxies, each with its own port, bind address and, for dmsg, identity.
 	skyenvArrayVar(genConfigCmd.Flags(), &extraResolvers, "resolvers", "${RESOLVERS[@]}", "additional resolving proxies; CSV of <kind>:<port>[;name=|addr=|suffix=|sk=|upstream=|chain=|alias=]")
 	gHiddenFlags = append(gHiddenFlags, "resolvers")
 
-	// Browse-origin flags: the loopback real-origin browse proxy also serves the
-	// warning-free HTTPS proxy-status pages (status-<surface>.<suffix>) when a real
-	// wildcard cert for *.<suffix> is supplied. Enabled by default (loopback-only).
+	// The loopback browse proxy also serves HTTPS status-<surface>.<suffix> pages when a real
+	// wildcard cert for *.<suffix> is given. It is on by default.
 	skyenvBoolVar(genConfigCmd.Flags(), &noBrowseOrigin, "no-browse-origin", "${NOBROWSEORIGIN:-false}", "do not serve the loopback real-origin browse proxy / HTTPS proxy-status pages (status-<surface>.<suffix>)")
 	skyenvStringVar(genConfigCmd.Flags(), &browseOriginSuffix, "browse-suffix", "${BROWSESUFFIX}", fmt.Sprintf("browse-origin domain suffix (leading dot) for the loopback browse proxy + HTTPS proxy-status pages. Empty = deployment default (%q)", deployment.Prod.BrowseOriginSuffix))
 	skyenvStringVar(genConfigCmd.Flags(), &browseOriginTLSCert, "browse-tls-cert", "${BROWSETLSCERT}", "PEM cert for the browse-origin listener — a real wildcard cert for *.<browse-suffix> so status-<surface>.<suffix> loads over warning-free HTTPS. Requires --browse-tls-key; empty = plain HTTP on loopback")
@@ -384,17 +369,11 @@ func init() {
 	gHiddenFlags = append(gHiddenFlags, "chataddr")
 	skyenvBoolVar(genConfigCmd.Flags(), &skychatPairEnable, "servechatpair", "${SKYCHATPAIR:-true}", "skychat pair RPC channel (required for group chat)")
 	gHiddenFlags = append(gHiddenFlags, "servechatpair")
-	// Visible, unlike the other two: it is the one skychat knob that takes
-	// something away (the local UI on --chataddr), so an operator has to be
-	// able to find it without reading the source.
+	// Visible because it takes away the local UI on --chataddr, so operators must find it.
 	skyenvBoolVar(genConfigCmd.Flags(), &skychatPortless, "chatportless", "${SKYCHATPORTLESS:-false}", "run skychat with no TCP port; reach its UI only through the hypervisor")
 
-	// Skycoin embedded apps. Default-off for both — operator opts in
-	// per-app via these flags or via SKYENV. The wallet's user-drop
-	// (SKYCOINWEBUSER) is the security-critical knob: the wallet
-	// touches the operator's ~/.skycoin/wallets dir, so when the
-	// visor itself runs as _skywire the wallet should be configured
-	// to drop to the operator's UID.
+	// Skycoin apps are off by default. SKYCOINWEBUSER is security critical, as the wallet uses
+	// ~/.skycoin/wallets and should run as the operator when the visor is _skywire.
 	skyenvBoolVar(genConfigCmd.Flags(), &skycoinDaemonEnable, "skycoind", "${SKYCOIND:-false}", "autostart skycoin daemon (legacy single instance)")
 	skyenvStringVar(genConfigCmd.Flags(), &skycoinDaemonFiber, "skycoindfiber", "${SKYCOIND_FIBER_TOML}", "legacy FIBER_TOML path (single instance)")
 	gHiddenFlags = append(gHiddenFlags, "skycoindfiber")
@@ -402,12 +381,8 @@ func init() {
 	gHiddenFlags = append(gHiddenFlags, "skycoindapi")
 	skyenvStringVar(genConfigCmd.Flags(), &skycoinDaemonUser, "skycoindUSER", "${SKYCOIND_USER}", "skycoin daemon UID (applies to every instance)")
 	gHiddenFlags = append(gHiddenFlags, "skycoindUSER")
-	// Multi-instance: SKYCOIND_INSTANCES is a bash array. Entries
-	// are either the literal "skycoin" (built-in defaults, no
-	// FIBER_TOML override) or a path to a fiber.toml. scriptExecArray
-	// expands ${VAR[@]} into a CSV string here; gen splits on commas
-	// at render time and emits one AppConfig per entry with auto-
-	// allocated --port (base 6420 +2N) and --data-dir.
+	// Each SKYCOIND_INSTANCES entry is "skycoin" or a fiber.toml path, and gets its own app with
+	// an allocated --port (base 6420, step 2) and --data-dir.
 	skyenvArrayVar(genConfigCmd.Flags(), &skycoinDaemonInstances, "skycoindinstances", "${SKYCOIND_INSTANCES[@]}", "skycoin daemon instances (comma separated; skycoin or fiber.toml path)")
 	gHiddenFlags = append(gHiddenFlags, "skycoindinstances")
 	skyenvStringVar(genConfigCmd.Flags(), &skycoinDaemonFlags, "skycoindflags", "${SKYCOIND_FLAGS}", "extra flags appended to every skycoin daemon (port and data dir auto allocated)")
@@ -421,17 +396,10 @@ func init() {
 		swOn, swAddr, swWallet = "true", skycoinWebNoPort, skyenv.SkywirePath+"/wallets"
 	}
 	skyenvBoolVar(genConfigCmd.Flags(), &skycoinWebEnable, "skycoinweb", "${SKYCOINWEB:-"+swOn+"}", "autostart skycoin web wallet (thin client)")
-	// 8002 to avoid colliding with skychat's default at 127.0.0.1:8001.
-	// Both apps' upstream defaults happen to be 8001; skychat got there
-	// first in skywire so skycoin-web shifts up by one. Operator can
-	// override via SKYCOINWEBADDR or the universal settings panel.
+	// 8002 because skychat already uses the shared upstream default, 127.0.0.1:8001.
 	skyenvStringVar(genConfigCmd.Flags(), &skycoinWebAddr, "skycoinwebaddr", "${SKYCOINWEBADDR:-"+swAddr+"}", "skycoin web bind address (host:port), or "+skycoinWebNoPort+" for no port")
 	gHiddenFlags = append(gHiddenFlags, "skycoinwebaddr")
-	// SKYCOINWEBNODES is a bash array (multiple node URLs supported
-	// — one per fibercoin the wallet is meant to multi-coin-browse).
-	// scriptExecArray expands ${VAR[@]} into a CSV string here; we
-	// re-split on commas at AppConfig render time and emit repeated
-	// --node-url flags as skycoin-web's StringArrayVar expects.
+	// The bash array arrives as CSV, which is later split into repeated --node-url flags.
 	skyenvArrayVar(genConfigCmd.Flags(), &skycoinWebNodeURLs, "skycoinwebnodes", "${SKYCOINWEBNODES[@]}", "node URLs the skycoin web wallet talks to (comma separated)")
 	gHiddenFlags = append(gHiddenFlags, "skycoinwebnodes")
 	skyenvStringVar(genConfigCmd.Flags(), &skycoinWebWalletDir, "skycoinwebwallet", "${SKYCOINWEBWALLET:-"+swWallet+"}", "skycoin web wallet dir override")
@@ -492,18 +460,8 @@ func init() {
 	skyenvStringVar(genConfigCmd.Flags(), &cliAddr, "cliaddr", "${CLIADDR}", "CLI RPC address (e.g. 0.0.0.0:3435 for Docker)")
 	gHiddenFlags = append(gHiddenFlags, "cliaddr")
 
-	// Embedded LAN/WAN DMSG server. Always on whenever ISHYPERVISOR=true
-	// — "I'm a hypervisor" implies "I provide DMSG to my managed
-	// visors". The previous LANDMSG=true toggle was redundant in the
-	// 99% case (operators set it precisely because they had also set
-	// ISHYPERVISOR=true) and confusing in the 1% case (HA pair where
-	// the use case for one-but-not-the-other turned out to be
-	// imaginary — running two LAN-DMSG servers across two hypervisors
-	// is fine, managed visors just see two relay options).
-	//
-	// Operators who actually want hypervisor-without-LAN-DMSG can
-	// hand-edit /opt/skywire/skywire.json to drop the
-	// hypervisor.lan_dmsg_server.enable boolean.
+	// The embedded DMSG server is always on for a hypervisor. To run without it, remove
+	// hypervisor.lan_dmsg_server.enable from the config by hand.
 	skyenvIntVar(genConfigCmd.Flags(), &lanDmsgPort, "lan-dmsg-port", "${LANDMSGPORT:-0}", "embedded DMSG server TCP port (0 = OS-assigned at runtime; pin via LANDMSGPORT for stable WAN reachability)")
 	gHiddenFlags = append(gHiddenFlags, "lan-dmsg-port")
 	skyenvStringVar(genConfigCmd.Flags(), &lanDmsgPublicAddress, "lan-dmsg-public", "${LANDMSGPUBLIC}", "embedded DMSG server WAN-reachable address (host:port; requires port-forward)")
@@ -574,12 +532,8 @@ var genConfigCmd = &cobra.Command{
 	}(),
 	PreRun: func(cmd *cobra.Command, _ []string) {
 		log := logger
-		// Every SKYENV-derived flag default was evaluated when this
-		// package registered its flags, which can be long before the
-		// env file is the one the caller means: on js/wasm `skywire
-		// autoconfig` re-enters `config gen` in this same process,
-		// after init. No flag names the env file, so here — before
-		// anything reads a flag — is where its path is final.
+		// Flag defaults were read at registration, maybe from another env file (js autoconfig
+		// re-runs config gen in process), so set the path here before any flag is read.
 		skyenvfile = resolveSkyenvFile()
 		refreshSkyenvDefaults(cmd.Flags())
 		genFlags = cmd.Flags()
@@ -609,21 +563,8 @@ var genConfigCmd = &cobra.Command{
 			internal.Catch(cmd.Flags(), cmd.Help())
 			cmdutil.Exit(0)
 		}
-		// Re-resolve ${OUTPUT} before anything reads `output`.
-		//
-		// ${OUTPUT} is the advertised default of gen's -o, but it cannot
-		// be trusted to still be in `output` by the time PreRun runs: the
-		// variable is package-level and SHARED with `config update`,
-		// whose own -o registration (PersistentFlags, default "") runs
-		// later in the package's init order and overwrites whatever
-		// gen's registration put there. The -o help text still shows the
-		// skyenv value, so the clobber is invisible — which is why
-		// `SKYENV=<file> cli config gen -r` appeared to ignore the env
-		// file entirely: it wrote a cwd-relative skywire-config.json (or,
-		// with -u/-p, the mode path) while the operator inspected the
-		// OUTPUT file and found it untouched, with is_public false and no
-		// hypervisors. Resolve it here, where the flag set knows whether
-		// -o was actually passed on the command line.
+		// `output` is shared with `config update`, whose later registration resets it to "", so
+		// resolve ${OUTPUT} here, where we know whether -o was passed.
 		output = resolveGenOutput(cmd.Flags().Changed("out"), output, scriptExecString("${OUTPUT}"))
 
 		//set default output filename
@@ -654,11 +595,8 @@ var genConfigCmd = &cobra.Command{
 		if usrEnv && !cmd.Flags().Changed("ishv") {
 			hypervisor = true
 		}
-		// Browser visor defaults: the resolving-proxy chain + the proxy
-		// client ARE the page's clearnet path (the nested browser chains
-		// dmsgweb :4445 → skynetweb :4446 → skysocks-client :1080 on the
-		// virtual loopback), so they default ON under js — explicit flags
-		// still win either way.
+		// Under js the resolving proxies and proxy client are the page's clearnet path, so they are
+		// on by default. Explicit flags still win.
 		if skyenv.OS == "js" {
 			if !cmd.Flags().Changed("dmsgweb") {
 				enableDmsgWeb = true
@@ -669,12 +607,8 @@ var genConfigCmd = &cobra.Command{
 			if !cmd.Flags().Changed("startproxyclient") {
 				enableProxyClientAutostart = true
 			}
-			// Route setup: a browser visor is not dmsg-reachable (no discovery
-			// entry once it rides its host's relay), so the legacy path — the
-			// setup node dialing the SOURCE back over dmsg to install its rules —
-			// cannot work for it. The source-driven cascade installs the source's
-			// rules locally and signs via the RSN over the source's own outbound
-			// dmsg, so it is the default under js. --cascade=false still wins.
+			// A browser visor is not dmsg-reachable, so the setup node cannot dial it back. Cascade
+			// route setup is therefore the default under js, and --cascade=false still wins.
 			if !cmd.Flags().Changed("cascade") {
 				cascadeRouteSetup = true
 			}
@@ -733,18 +667,7 @@ var genConfigCmd = &cobra.Command{
 					}
 					owner = strings.TrimSpace(owner)
 					rootOwner = strings.TrimSpace(rootOwner)
-					// The package case (-p, /opt/skywire owned by the
-					// 'skywire' sysusers user) intentionally has root
-					// writing into a non-root-owned directory — the
-					// daemon either runs as root or `skywire autoconfig`
-					// chowns the install to SKYWIRE_USER afterwards.
-					// The old unconditional warn fired on every
-					// `sudo skywire autoconfig`, masquerading
-					// expected behavior as a problem. Suppress it for
-					// the explicit -p case and add the actual path to
-					// the message for the cases where it really is a
-					// surprise (e.g. `sudo config gen` defaulting to
-					// /home/$user/skywire-config.json).
+					// With -p, root writing into a dir owned by 'skywire' is expected, so do not warn.
 					if (owner != rootOwner) && root && !pkgEnv {
 						log.Warnf("writing config as root to %s (owned by %q, not root); pass -p for the package path or -o to choose explicitly", confPath, owner)
 					}
@@ -854,10 +777,8 @@ func logIfNotStdout(log *logging.Logger, err error, msg string) {
 	}
 }
 
-// fetchServiceConfig fetches service endpoints with the following priority:
-//  1. DMSG — short-lived dmsghttp client using embedded servers (private, no DNS)
-//  2. HTTP — plain HTTP to config service URL (current behavior)
-//  3. Embedded — deployment.ServicesJSON (hardcoded defaults)
+// fetchServiceConfig gets service endpoints over DMSG using embedded servers, then plain
+// HTTP from the config service, then the embedded deployment.ServicesJSON.
 func fetchServiceConfig(log *logging.Logger) {
 	var err error
 	// A host held to its own dmsg servers must not reach the public ones here.
@@ -866,10 +787,7 @@ func fetchServiceConfig(log *logging.Logger) {
 		if fetchServiceConfigDmsg(log) {
 			return
 		}
-		// Fall back to HTTP. A dmsg:// conf URL has no plain-HTTP form —
-		// net/http rejects it with "unsupported protocol scheme" — so skip
-		// straight to the embedded config rather than logging a bogus fetch
-		// failure.
+		// A dmsg:// conf URL has no plain HTTP form, so go straight to the embedded config.
 		if strings.HasPrefix(serviceConfURL, "dmsg://") {
 			if !stdout {
 				log.Warnf("Could not reach %s over dmsg; falling back on embedded config", serviceConfURL)
@@ -951,9 +869,7 @@ func fetchServiceConfig(log *logging.Logger) {
 func fetchServiceConfigDmsg(log *logging.Logger) bool {
 	embeddedConf := deployment.Prod
 
-	// An explicit dmsg:// --url overrides the embedded conf-service address.
-	// Without this the flag was silently ignored on the DMSG path and only
-	// reached the (now dead for a dmsg-only deployment) plain-HTTP fallback.
+	// An explicit dmsg:// --url overrides the embedded conf service address.
 	if strings.HasPrefix(serviceConfURL, "dmsg://") {
 		embeddedConf.ConfDmsg = serviceConfURL
 	}
@@ -967,9 +883,7 @@ func fetchServiceConfigDmsg(log *logging.Logger) bool {
 		log.Infof("Fetching service endpoints via DMSG from %s", embeddedConf.ConfDmsg)
 	}
 
-	// Bootstrap a short-lived DMSG client using embedded servers.
-	// Use a discard logger in stdout mode to prevent DMSG client logs
-	// from polluting the JSON output.
+	// Use a discard logger in stdout mode so DMSG logs do not pollute the JSON output.
 	ctx, cancel := context.WithTimeout(context.Background(), servicesFetchTimeout)
 	defer cancel()
 
@@ -991,16 +905,8 @@ func fetchServiceConfigDmsg(log *logging.Logger) bool {
 	}
 	defer dmsgBoot.Close()
 
-	// Pre-seed the conf service's PK in the dmsg client's entry cache.
-	// The conf service runs as a direct client (it doesn't register in
-	// the HTTP discovery), so dmsgC.DialStream's default disc lookup
-	// fails with "entry is not found in discovery" — which is harmless
-	// (the FallbackRoundTripper below recovers via plain HTTP) but
-	// loud during a fresh apt install where every postinst log line
-	// is operator-visible. Seeding the entry tells DialStream the conf
-	// service is reachable via every embedded DMSG server as a
-	// delegated relay, mirroring the visor-side
-	// `seedDmsgServiceEntries` pattern in pkg/visor/init_dmsg.go.
+	// The conf service is not in dmsg discovery, so seed its entry with every embedded server as
+	// a relay to avoid loud "entry is not found" errors, as pkg/visor/init_dmsg.go does.
 	if confPK := dmsg.ExtractPKFromDmsgAddr(embeddedConf.ConfDmsg); confPK != "" {
 		var pkObj cipher.PubKey
 		if err := pkObj.UnmarshalText([]byte(confPK)); err == nil {
@@ -1015,9 +921,8 @@ func fetchServiceConfigDmsg(log *logging.Logger) bool {
 		}
 	}
 
-	// Make HTTP request through DMSG transport using FallbackRoundTripper.
-	// This tries each connected DMSG server directly, bypassing discovery
-	// lookup (conf service uses a direct client, not registered in discovery).
+	// FallbackRoundTripper tries each connected DMSG server directly, since the conf service is
+	// not registered in discovery.
 	dmsgHTTPClient := &http.Client{
 		Transport: dmsgclient.NewFallbackRoundTripper(ctx, []*dmsg.Client{dmsgBoot.Client}),
 		Timeout:   servicesFetchTimeout,
@@ -1068,10 +973,8 @@ func loadServicesFromFile(log *logging.Logger) {
 	services = servicesConfig.Prod
 }
 
-// resolveGenOutput picks the path `config gen` writes. An -o passed on
-// the command line always wins; otherwise ${OUTPUT} from the skyenv
-// file, when that file set one; otherwise whatever the caller already
-// had, which the mode (-p/-u) default resolves downstream.
+// resolveGenOutput picks the path `config gen` writes. A command line -o wins, then
+// ${OUTPUT} from skyenv, then current, which the -p/-u default resolves later.
 func resolveGenOutput(changed bool, current, skyenvOutput string) string {
 	if changed || skyenvOutput == "" {
 		return current
@@ -1109,13 +1012,8 @@ func readExistingConfig(log *logging.Logger) {
 				}
 				_, sk = cipher.GenerateKeyPair()
 			} else {
-				// An explicitly supplied key wins over the one already in the
-				// config: --sk, or SK in skywire.conf, which the flag default
-				// reads. Taking oldConf.SK unconditionally made SK look like it
-				// pinned the visor's identity while silently doing nothing,
-				// because autoconfig regenerates on every run and handed the old
-				// key straight back. Unset leaves sk null, so the overwhelmingly
-				// common case still keeps the existing identity.
+				// --sk or SK in skywire.conf wins over the old config's key, since autoconfig regenerates on
+				// every run. Unset keeps the existing identity.
 				if sk.Null() {
 					sk = oldConf.SK
 				}
@@ -1227,31 +1125,13 @@ func keepLANDmsgServer(built *visorconfig.LANDmsgServerConf) *visorconfig.LANDms
 	return &kept
 }
 
-// mergeExistingApps makes a regenerate non-destructive to the launcher apps.
-// Without it, `config gen -r` rebuilds the apps list from the current defaults,
-// which both adds newly-introduced apps AND silently drops any app the operator
-// added by hand (plus resetting their per-app toggles). This reconciles the
-// freshly-built default list against the previous config so that:
-//
-//   - operator-toggled fields on apps present in both (AutoStart, Args,
-//     LauncherMode, RestartPolicy) are restored from the old entry — so a regen
-//     doesn't reset e.g. a skysocks-client's --srv or an app you enabled
-//     (an autostart set in skywire.conf or by flag still wins, #6184);
-//   - custom apps present only in the old config are carried over verbatim; and
-//   - brand-new default apps (added since the old config was written) still
-//     appear.
-//
-// Structural/versioned fields (Binary, Port) always come from the freshly-built
-// defaults. No-op when not regenerating or when the old config had no apps.
+// mergeExistingApps keeps a regen from dropping custom apps or resetting per-app settings
+// (#6184). Binary and Port always come from the new defaults, and new default apps appear.
 func mergeExistingApps(log *logging.Logger) {
 	if !regenerate || oldConfCache == nil {
 		return
 	}
-	// app_settings is written by the VISOR, not by config gen: it is where
-	// `skywire cli proxy settings k=v` persists the live app knobs so they
-	// survive a restart. Nothing on the gen side can reconstruct it, so a
-	// regen that rebuilds the config from defaults silently resets every
-	// knob the operator set. Carry it over.
+	// The visor writes app_settings and config gen cannot rebuild it, so carry it over.
 	if len(oldConfCache.AppSettings) > 0 {
 		conf.AppSettings = oldConfCache.AppSettings
 	}
@@ -1392,10 +1272,8 @@ func declaredAutostarts() map[string]bool {
 	return out
 }
 
-// noServerAppsOn turns off vpn-server and skysocks autostart on js. A browser
-// tab can neither forward IP nor dial raw TCP, so either server there only
-// errors or accepts clients it cannot serve. It runs after mergeExistingApps
-// because a regen would otherwise restore the old config's autostart.
+// noServerAppsOn turns off vpn-server and skysocks autostart on js, where a tab cannot serve
+// them. It must run after mergeExistingApps, which would restore the autostart.
 func noServerAppsOn(goos string, apps []appserver.AppConfig) {
 	if goos != "js" {
 		return
@@ -1407,10 +1285,8 @@ func noServerAppsOn(goos string, apps []appserver.AppConfig) {
 	}
 }
 
-// configureDMSGHTTP loads dmsghttp server list when dmsg URLs are needed.
-// Deployment services are dmsg-only; the DMSG fields are already in the services
-// struct from services-config.json. The separate dmsghttp-config.json path is
-// retained for backward compatibility and custom deployment overrides.
+// configureDMSGHTTP loads the dmsghttp server list when dmsg URLs are needed. The separate
+// dmsghttp-config.json path is kept for compatibility and custom overrides.
 func configureDMSGHTTP(log *logging.Logger, outerErr error) {
 	_ = outerErr
 	{
@@ -1484,43 +1360,22 @@ func configureServices(log *logging.Logger) {
 	}
 }
 
-// serviceProjectionJQ returns the JQ filter to project the generated
-// visor config into a service-specific config shape. Returns empty
-// string when no projection flag is set, so writeConfigOutput emits
-// the regular visor config. The projections deliberately mirror the
-// existing fields the target service already accepts — they don't
-// invent new schema, only rearrange the visor config's keys.
-//
-// Mutually-exclusive flags: only the FIRST set flag wins, in
-// precedence order sn → dmsgsrv → disc. The CLI rejects multiple
-// flags upstream of this helper, but the precedence here keeps
-// behavior deterministic if that check is ever bypassed.
+// serviceProjectionJQ returns the JQ filter that reshapes the visor config into a service's
+// config, or "" if no flag is set. The first set wins, in order sn, dmsgsrv, disc.
 func serviceProjectionJQ() string {
 	switch {
 	case snConfig:
 		return "{public_key: .pk, secret_key: .sk, dmsg: {discovery: .dmsg.discovery, discovery_dmsg: .dmsg.discovery_dmsg, sessions_count: .dmsg.sessions_count, servers: .dmsg.servers}, transport_discovery: (.transport.discovery_dmsg // .transport.discovery), log_level: .log_level}"
 	case dmsgSrvConfig:
-		// Project to a dmsg-server config. The output `dmsg` block
-		// mirrors the visor's `dmsg` block shape — same fields,
-		// `discovery` / `discovery_dmsg` / `servers` / `sessions_count`
-		// carried straight over. Single-deployment shape (object form)
-		// by default; users with multi-deployment requirements hand-
-		// edit the `dmsg` field into an array of the same per-element
-		// shape. `public_address` lives at the top level (one external
-		// address for the single TCP listener); the per-deployment
-		// override `advertised_address` inside `dmsg[i]` is only set
-		// when the multi-network NAT case requires it.
+		// The dmsg-server `dmsg` block has the visor's shape, and public_address is top level. For
+		// several deployments the operator edits `dmsg` into an array by hand.
 		return "{public_key: .pk, secret_key: .sk, dmsg: {discovery: .dmsg.discovery, discovery_dmsg: .dmsg.discovery_dmsg, sessions_count: .dmsg.sessions_count, servers: .dmsg.servers}, public_address: \"\", local_address: \":8081\", health_endpoint_address: \":8082\", log_level: .log_level, max_sessions: 2048}"
 	case dmsgDiscConfig:
-		// Project to a dmsg-discovery config. Keys map onto the
-		// Config struct in cmd/dmsg/dmsg-discovery/commands/config.go.
-		// dmsg_servers is the static transit set (replaces the
-		// runtime read of deployment.Prod.DmsgServers).
+		// Keys map to Config in cmd/dmsg/dmsg-discovery/commands/config.go. dmsg_servers is the
+		// static transit set.
 		return "{public_key: .pk, secret_key: .sk, addr: \":9090\", redis: \"redis://localhost:6379\", dmsg_port: 80, mode: \"dual\", dmsg_servers: .dmsg.servers, log_level: .log_level}"
 	case tpdConfig:
-		// Project to a transport-discovery config. The `dmsg` block
-		// matches the shape used by every other service in this
-		// family so operators see one schema everywhere.
+		// The `dmsg` block has the same shape as in the other services, so operators see one schema.
 		return "{public_key: .pk, secret_key: .sk, addr: \":9091\", redis: \"redis://localhost:6379\", redis_pool_size: 10, entry_timeout: 300000000000, log_level: .log_level, tag: \"transport_discovery\", mode: \"dual\", store_data_path: \"/var/lib/skywire/tpd/bandwidth\", uptime_db: \"/var/lib/skywire/tpd/uptime.db\", dmsg: {discovery: .dmsg.discovery, discovery_dmsg: .dmsg.discovery_dmsg, sessions_count: .dmsg.sessions_count, servers: .dmsg.servers}}"
 	case sdConfig:
 		// Project to a service-discovery config. Same `dmsg` shape.
@@ -1603,26 +1458,19 @@ func configureRouting() {
 		MinHops:            minHopsValue(),
 		CalculateRoutes:    enableCalculateRoutes,
 		MuxFEC:             enableMuxFEC,
-		// Default routing policy: "none" (a single route, no mux). The adaptive
-		// composite preset is still maturing — it is not yet reliable under load —
-		// so it is NOT the shipped default. Operators opt in explicitly by setting
-		// POLICYPERDIAL in /etc/skywire.conf (or --policy, or a per-app launcher
-		// routing_policy); an explicit skywire.conf value is always honored and
-		// wins over this default (see the resolve logic below).
+		// Default routing policy is "none" (one route, no mux) because the adaptive preset is not
+		// yet reliable under load. An explicit skywire.conf value wins.
 		PolicyPerDial: "none",
-		// Cascade route setup is opt-in (--cascade) on native builds until enough
-		// of the network runs the cascade handler (#3843 gates 1/3/4 passed; the
-		// former "multihop data-plane bug" was #3085). Default ON under js: see the
-		// browser-defaults block above.
+		// Cascade route setup is opt-in (--cascade) on native builds until enough of the network
+		// runs its handler (#3843). It is on by default under js.
 		EnableCascadeRouteSetup: cascadeRouteSetup,
 	}
 
 	if policyPerDial != "" {
 		conf.Routing.PolicyPerDial = policyPerDial
 	} else {
-		// No explicit policy set in /etc/skywire.conf (POLICYPERDIAL) or via
-		// --policy: default to "none" (a single route, no mux). The adaptive
-		// preset is still maturing under load, so it is opt-in until it's solid.
+		// With no explicit policy use "none", since the adaptive preset is still unsteady under
+		// load.
 		conf.Routing.PolicyPerDial = "none"
 	}
 
@@ -1636,42 +1484,25 @@ func configureRouting() {
 		if oldConfCache.Routing.EnableCascadeRouteSetup && !genValueDeclared("cascade", "CASCADE") {
 			conf.Routing.EnableCascadeRouteSetup = true
 		}
-		// routing.router_settings / router_app_settings are the visor's
-		// own persistence for `skywire cli route settings k=v` — the
-		// knob catalog that replaced the 17 router constants. config gen
-		// has no flag for any of them and cannot regenerate them, so a
-		// regen that dropped the maps would reset a live sweep to the
-		// binary's compiled-in defaults on the next restart. Same
-		// contract as launcher.app_settings in mergeExistingApps.
-		// Explicitly regen-gated (unlike MinHops above, which is reached
-		// only on a regen anyway): these maps are visor-written state, so
-		// a fresh generate must never inherit them.
+		// The visor writes these maps from `cli route settings`, so a regen must keep them. A fresh
+		// generate must never inherit them.
 		if regenerate && len(oldConfCache.Routing.RouterSettings) > 0 {
 			conf.Routing.RouterSettings = oldConfCache.Routing.RouterSettings
 		}
 		if regenerate && len(oldConfCache.Routing.RouterAppSettings) > 0 {
 			conf.Routing.RouterAppSettings = oldConfCache.Routing.RouterAppSettings
 		}
-		// routing.transport_preference is the third of the same kind: the
-		// visor writes it from `cli tp preference`, config gen has no flag
-		// for it, and a regen was silently reverting the order.
+		// The visor writes transport_preference from `cli tp preference`, so a regen must keep it.
 		if regenerate && len(oldConfCache.Routing.TransportPreference) > 0 {
 			conf.Routing.TransportPreference = oldConfCache.Routing.TransportPreference
 		}
-		// Per-dial routing policy is deliberately NOT preserved from the old JSON
-		// across regen: /etc/skywire.conf (POLICYPERDIAL), surfaced above as
-		// policyPerDial, is the single source of truth. An explicit skywire.conf
-		// value is honored (handled above); otherwise regen adopts the current
-		// default ("none"), so a config that only ever carried the previous
-		// adaptive default flips to none instead of pinning a stale default. A
-		// deliberate choice must live in POLICYPERDIAL (or be re-applied to the
-		// JSON after each regen).
+		// Routing policy is deliberately not kept from the old JSON. POLICYPERDIAL in skywire.conf
+		// is the only source of truth, so an old default does not stay pinned.
 	}
 }
 
-// configureLauncher sets up the app launcher, dmsgpty, STCP, UI server,
-// log server, and other base config fields. It also applies dmsghttp
-// overrides if enabled.
+// configureLauncher sets up the app launcher, dmsgpty, STCP, UI server, log server and other
+// base fields, and applies dmsghttp overrides if enabled.
 func configureLauncher(log *logging.Logger) {
 	_ = log
 	localPath := skyenv.LocalPath
@@ -1787,17 +1618,8 @@ func configureLauncher(log *logging.Logger) {
 		conf.Stats = &visorconfig.Stats{Disabled: noStats, RetentionDays: statsRetention}
 	}
 
-	// Configure service URLs based on connection mode:
-	// --dmsghttp: DMSG-only (overwrite HTTP URLs with DMSG URLs)
-	// --http: HTTP-only (no DMSG fields, default HTTP URLs kept)
-	// Service-URL mode: dmsg-only by DEFAULT (dmsg:// URLs in the primary
-	// fields, no http). --dual keeps the http URLs with dmsg in the _dmsg
-	// fallback fields. --http (isHTTPOnly) skips the dmsg fields entirely.
-	// --dmsghttp forces dmsg-only (== the default) for backward compatibility.
-	// Deployment services are dmsg-only: the dmsg:// service URLs go straight into
-	// the primary config fields. (Plain-HTTP to deployment services is no longer
-	// supported — the former --http / --dual modes are gone.) The dmsg URLs come
-	// from services-config.json's *_dmsg fields, the single source of truth.
+	// Deployment services are dmsg-only, so the dmsg:// URLs from services-config.json's *_dmsg
+	// fields go straight into the primary fields.
 	if services.DmsgEndpointsSet() {
 		conf.Dmsg.Servers = deployment.DmsgServerEntriesToDisc(services.DmsgServers)
 		conf.Dmsg.Discovery = services.DmsgDiscoveryDmsg
@@ -1828,17 +1650,13 @@ func configureLauncher(log *logging.Logger) {
 		}
 	}
 
-	// Fold a standalone dmsg server into this visor: DMSGSERVERCONF names the
-	// dmsg-server config file the separate unit used to run from. That server
-	// keeps its OWN key and its own ports.
+	// DMSGSERVERCONF folds a standalone dmsg server into this visor. It keeps its own key and
+	// ports.
 	if dmsgServerConf != "" {
 		conf.Dmsg.Server = &dmsgc.DmsgServerConfig{Enabled: true, ConfigPath: dmsgServerConf}
 	} else if dmsgServerOwnKey {
-		// DMSGSERVER runs the server on the VISOR's key instead, so the host has
-		// one identity and one discovery entry carrying both roles. Leaving
-		// LocalAddress empty shares the visor's transport port, so no second
-		// port is opened and none has to be forwarded — which also means
-		// TRANSPORTPORT should be pinned to a port that is actually reachable.
+		// DMSGSERVER runs the server on the visor key. An empty LocalAddress shares the transport
+		// port, so TRANSPORTPORT should be pinned to a reachable port.
 		conf.Dmsg.Server = &dmsgc.DmsgServerConfig{
 			Enabled:       true,
 			PublicAddress: dmsgServerPublicAddr,
@@ -1849,15 +1667,8 @@ func configureLauncher(log *logging.Logger) {
 		}
 	}
 
-	// Local dmsg relay acceptor. The unix socket is served by default and needs
-	// no config, but it is created with the VISOR's uid at 0600 — so on a
-	// packaged install (visor as root) a service running as any other user
-	// cannot open it, and socket_mode does not help because the group is the
-	// visor's. DMSGRELAYADDR gives those services a loopback TCP acceptor
-	// instead, where the gate is the key allowlist rather than file
-	// permissions. Without these knobs the block could only be hand-edited into
-	// the json, and the next autoconfig would drop it — the same trap
-	// dmsg.server hit before DMSGSERVER existed.
+	// The relay's unix socket is 0600 for the visor's user, so DMSGRELAYADDR gives services of
+	// other users a loopback TCP acceptor gated by a key allowlist.
 	if noDmsgRelay {
 		off := false
 		conf.Dmsg.LocalRelay = &dmsgc.DmsgLocalRelayConfig{Enabled: &off}
@@ -1876,10 +1687,7 @@ func configureLauncher(log *logging.Logger) {
 		conf.Dmsg.LocalRelay = relay
 	}
 
-	// Configure the skycoin-web wallet. Only emit a block when the operator
-	// asked for something — an unconditional block would add noise to every
-	// generated config AND freeze today's defaults into the file, so a later
-	// change to those defaults would not reach existing configs.
+	// Emit a wallet block only if asked, so today's defaults are not frozen into the file.
 	if noWallet || walletCustody != "" {
 		switch walletCustody {
 		case "", visorconfig.WalletCustodyBrowser, visorconfig.WalletCustodyDisk, visorconfig.WalletCustodyRemote:
@@ -1919,17 +1727,12 @@ func configureLauncher(log *logging.Logger) {
 	}
 }
 
-// configureHypervisor sets up hypervisor PKs, dmsgpty whitelist, survey
-// whitelist, and package/user-specific config paths.
-// wsPeers is --ws-peer: peers reached over a WebSocket transport at an address
-// the operator names, "<pk>@<ws(s)://…>". It is the unresolved WS dial — as stcp
-// is to stcpr — for a peer whose address is already known and never published:
-// the desk a hypervisor serves reaches that hypervisor at its own origin.
+// wsPeers is --ws-peer, "<pk>@<ws(s)://…>", a WebSocket peer at a known address that is
+// never published, such as a hypervisor reached at its own origin by the desk it serves.
 var wsPeers string
 
-// keepPersistentTransports carries over on a regen the transports set from the
-// dashboard or "config set", and the pty fs mounts. WebSocket transports come
-// from WSPEERS, so they are not kept.
+// keepPersistentTransports carries over on a regen the transports set from the dashboard or
+// "config set" and the pty fs mounts. WebSocket ones come from WSPEERS and are not kept.
 func keepPersistentTransports() {
 	if !regenerate || oldConfCache == nil {
 		return
@@ -1942,9 +1745,8 @@ func keepPersistentTransports() {
 	conf.PtyFsMounts = oldConfCache.PtyFsMounts
 }
 
-// keepUserKeys carries the operator's own survey, route setup and transport
-// setup keys over a regenerate. They are set with config set and have no
-// skywire.conf variable, unlike the deployment lists beside them.
+// keepUserKeys carries the operator's survey, route setup and transport setup keys over a
+// regen. They have no skywire.conf variable.
 func keepUserKeys() {
 	if !regenerate || oldConfCache == nil {
 		return
@@ -1984,9 +1786,8 @@ func keepNetworkWatch() {
 	}
 }
 
-// configureWSPeers pins each --ws-peer in transport.ws_table (the dialer
-// consults the table before the address resolver) and lists it as a persistent
-// transport, so the visor opens it at boot and re-dials it when it drops.
+// configureWSPeers pins each --ws-peer in transport.ws_table, read before the address
+// resolver, and makes it a persistent transport that is opened at boot and re-dialed.
 func configureWSPeers(log *logging.Logger) {
 	if strings.TrimSpace(wsPeers) == "" {
 		return
@@ -2043,9 +1844,7 @@ func configureHypervisor(log *logging.Logger) {
 			}
 		}
 	}
-	// Local hypervisor setting
-	// Always include hypervisor config (for runtime enable/disable).
-	// The Enable field controls whether it auto-starts.
+	// Always include the hypervisor config so it can be enabled at runtime. Enable is autostart.
 	{
 		config := visorconfig.GenerateWorkDirConfig()
 		config.Enable = hypervisor
@@ -2056,27 +1855,10 @@ func configureHypervisor(log *logging.Logger) {
 		if hvHTTPAddr != "" {
 			config.HTTPAddr = hvHTTPAddr
 		}
-		// Embedded LAN/WAN DMSG server. Implicit-on whenever this
-		// visor is also a hypervisor — the hypervisor's
-		// responsibility to its managed visors implies it provides
-		// the DMSG relay. Operators who want a hypervisor WITHOUT
-		// the embedded server can drop the
-		// `hypervisor.lan_dmsg_server.enable` boolean in
-		// /opt/skywire/skywire.json post-gen; that path is
-		// expected to be vanishingly rare so it's not exposed via
-		// a config-gen flag.
+		// A hypervisor gets the embedded DMSG server. It has no config gen flag to turn it off.
 		if hypervisor {
-			// Generate the LAN DMSG server keypair eagerly. The struct's
-			// `pk`/`sk` json tags use `omitempty` but encoding/json does
-			// NOT treat a zero-valued fixed-size byte array as empty, so
-			// without explicit keys here the marshaled config emits
-			// `"sk": "0000...0000"`. Re-reading that config back fails
-			// because cipher.SecKey.UnmarshalText calls SecKeyFromHex →
-			// NewSecKey → secp256k1.VerifySeckey which rejects all-zero
-			// keys with ErrInvalidSecKey. The lan-dmsg server needs a
-			// stable keypair anyway (the type's docstring even says it's
-			// persisted across restarts), so generating it at gen time
-			// is the cleanest path.
+			// Generate the LAN DMSG keypair now, since omitempty keeps a zero key array and reading an
+			// all-zero sk back fails with ErrInvalidSecKey.
 			lanPK, lanSK := cipher.GenerateKeyPair()
 			config.LANDmsgServer = keepLANDmsgServer(&visorconfig.LANDmsgServerConf{
 				Enable:        true,
@@ -2130,13 +1912,8 @@ func configureHypervisor(log *logging.Logger) {
 	}
 }
 
-// buildCoinNodes parses the --coin-nodes CSV (${COIN_NODES[@]}) into
-// visorconfig.CoinNodeConfig entries. Each spec is "<local_addr>" or
-// "<local_addr>@<dmsg_port>", where local_addr is the node's HTTP API on this
-// host (host:port). When the dmsg port is omitted it defaults to local_addr's
-// TCP port — so "127.0.0.1:6420" is advertised on dmsg port 6420. Whitelist is
-// not expressible via the flag (public read-mostly coin APIs are the common
-// case); edit the config directly to restrict peers. Returns nil for empty.
+// buildCoinNodes parses --coin-nodes entries "<local_addr>[@<dmsg_port>]", with the dmsg
+// port defaulting to local_addr's port. A whitelist must be added in the config by hand.
 func buildCoinNodes() ([]visorconfig.CoinNodeConfig, error) {
 	specs := splitCSV(coinNodes)
 	if len(specs) == 0 {
@@ -2170,44 +1947,14 @@ func buildCoinNodes() ([]visorconfig.CoinNodeConfig, error) {
 	return out, nil
 }
 
-// buildSkycoinDaemonApps emits the AppConfig slice for skycoin-daemon
-// instances based on the SKYCOIND_* knobs.
-//
-// Two paths:
-//
-//   - Multi-instance: SKYCOIND_INSTANCES is non-empty. Each entry is
-//     either the literal "skycoin" (built-in defaults, no FIBER_TOML)
-//     or a path to a fiber.toml. Emits one AppConfig per entry with
-//     auto-allocated --port (base 6420, step +2) and --data-dir.
-//     SKYCOIND_FLAGS is appended to every instance's args (and
-//     validated to not redefine --port or --data-dir, which the
-//     auto-allocator owns). SKYCOIND_FIBER_TOML / SKYCOIND_API_SETS
-//     are silently ignored on this path — they're the legacy single-
-//     instance knobs.
-//
-//   - Legacy single-instance: SKYCOIND_INSTANCES empty. Emits the
-//     historical single AppConfig with skyenv.SkycoinDaemonName, args
-//     from --skycoindapi, env from --skycoindfiber. AutoStart driven
-//     by --skycoind. Always emitted (even when --skycoind=false) so
-//     operators can toggle autostart at runtime via the Apps tab.
-//
-// Returns an error on flag-validation failure; the caller should
-// surface it to log.Fatal so config-gen aborts cleanly.
+// buildSkycoinDaemonApps emits one app per SKYCOIND_INSTANCES entry, else one legacy daemon.
+// With instances, SKYCOIND_FLAGS must not set --port or --data-dir.
 func buildSkycoinDaemonApps() ([]appserver.AppConfig, error) {
 	insts := splitCSV(skycoinDaemonInstances)
 
 	if len(insts) == 0 {
-		// Legacy single-instance path — emit the daemon entry
-		// regardless of SKYCOIND so the Apps tab can flip it on.
-		// Default flags expose the full GUI API surface (so the
-		// thin-client wallet has everything it needs to talk to
-		// this daemon) and run at debug log level (this is dev
-		// territory — terse default-skycoin logging hides
-		// problems). Operator can override via the universal
-		// settings panel or --skycoindapi for the GUI flag alone.
-		// Port and data-dir are deliberately omitted: skycoin's
-		// own defaults (6420 + ~/.skycoin) are sensible for the
-		// single-instance case.
+		// Emit the single daemon even if SKYCOIND is off so the Apps tab can enable it. Port and
+		// data-dir are left to skycoin's defaults (6420 and ~/.skycoin).
 		apiSets := "--enable-all-api-sets=true"
 		if skycoinDaemonAPISets != "" {
 			apiSets = "--enable-api-sets=" + skycoinDaemonAPISets
@@ -2261,11 +2008,7 @@ func buildSkycoinDaemonApps() ([]appserver.AppConfig, error) {
 		port := basePort + i*portStep
 		dataDir := filepath.Join(conf.LocalPath, appName)
 
-		// Multi-instance: --port and --data-dir MUST differ per
-		// instance so they're auto-allocated regardless. The same
-		// "open the GUI API + log debug" defaults the single-
-		// instance path uses apply here too. SKYCOIND_FLAGS
-		// layers on top.
+		// --port and --data-dir must differ per instance. SKYCOIND_FLAGS layers on the defaults.
 		args := []string{"skycoin", "daemon",
 			"--web-interface-port", fmt.Sprintf("%d", port),
 			"--data-dir", dataDir,
@@ -2279,9 +2022,7 @@ func buildSkycoinDaemonApps() ([]appserver.AppConfig, error) {
 			env = append(env, "FIBER_TOML="+fiberPath)
 		}
 
-		// Skywire app port: keep stepping by 1 from the legacy
-		// SkycoinDaemonPort so multiple instances each have a
-		// unique slot inside the visor's app-port space.
+		// Step the app port by 1 from SkycoinDaemonPort so each instance has its own.
 		appPort := routing.Port(int(skyenv.SkycoinDaemonPort) + i)
 
 		out = append(out, appserver.AppConfig{
@@ -2297,11 +2038,8 @@ func buildSkycoinDaemonApps() ([]appserver.AppConfig, error) {
 	return out, nil
 }
 
-// parseDaemonInstance maps a SKYCOIND_INSTANCES entry to an
-// (instance-name, fiber.toml-path) pair. The literal "skycoin"
-// produces ("skycoin", "") — built-in defaults. Any other value is
-// treated as a fiber.toml path; the name is the basename without
-// the .toml suffix.
+// parseDaemonInstance maps an entry to a name and fiber.toml path. "skycoin" means built-in
+// defaults, and anything else is a path named by its basename without .toml.
 func parseDaemonInstance(raw string) (string, string, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -2331,9 +2069,7 @@ func splitCSV(s string) []string {
 	return out
 }
 
-// splitDaemonFlags applies a tiny shell-like tokenizer to the
-// SKYCOIND_FLAGS string so values quoted with " ... " stay intact.
-// Wraps the same parser used for the on-disk config file.
+// splitDaemonFlags tokenizes SKYCOIND_FLAGS like a shell, keeping quoted values intact.
 func splitDaemonFlags(s string) ([]string, error) {
 	s = strings.TrimSpace(s)
 	if s == "" {
@@ -2342,12 +2078,8 @@ func splitDaemonFlags(s string) ([]string, error) {
 	return visorconfig.SplitArgs(s)
 }
 
-// skychatExternalArgs builds the launcher Args slice for the skychat
-// app under external-apps mode (apps run as separate `skywire app`
-// invocations). When pair is true the chat-app gets --pair-enable,
-// which opens its pair-RPC channel to the visor and is required for
-// group chat (#2580 federated send, #2585 admin mirror feeds) to
-// actually propagate messages.
+// skychatExternalArgs builds the Args for skychat in external-apps mode. pair adds
+// --pair-enable, which group chat needs to propagate messages (#2580, #2585).
 func skychatExternalArgs(addr string, pair bool) []string {
 	args := []string{"app", "skychat", "--addr", addr}
 	if pair {
@@ -2356,20 +2088,8 @@ func skychatExternalArgs(addr string, pair bool) []string {
 	return args
 }
 
-// skychatInternalArgs builds the launcher Args for skychat under the (default)
-// internal-apps mode: apps run inside the visor process. The external-mode
-// "app skychat" prefix is dropped (the launcher routes by app Name); the
-// --addr it binds is the same one the external form uses, so the local UI,
-// `skywire cli skychat`, and `skywire cli visor doctor` all find skychat in
-// the same place whichever mode the config was generated in.
-//
-// Running in-process does not require giving up the port: skychat publishes
-// its mux to the visor's control surface either way, so the hypervisor keeps
-// its no-loopback path to the same handler this listener serves.
-//
-// portless drops the listener entirely — no TCP port, hypervisor-only access.
-// Opt-in, because "the app is running but nothing answers on its address" is
-// a surprising default to hand someone.
+// skychatInternalArgs builds the Args for internal skychat, without the "app skychat" prefix
+// but with the same --addr. portless drops the listener, leaving hypervisor-only access.
 func skychatInternalArgs(addr string, pair, portless bool) []string {
 	args := []string{"--addr", addr}
 	if portless {
@@ -2385,11 +2105,8 @@ func skychatInternalArgs(addr string, pair, portless bool) []string {
 // served only by the hypervisor, under /wallet/.
 const skycoinWebNoPort = "none"
 
-// skycoinWebFlags builds the skycoin-web flags shared by the external-launch
-// form (`skywire app skycoin web <flags>`) and the internal launcher app
-// (RunSkycoinWeb, handed the flags directly), so it launches the same way on a
-// native visor and in a browser tab. An external process cannot be served by
-// the hypervisor, so it keeps a port even when SKYCOINWEBADDR says none.
+// skycoinWebFlags builds the flags for external and internal skycoin-web. An external
+// process keeps a port even if SKYCOINWEBADDR says none, as the hypervisor cannot serve it.
 func skycoinWebFlags(external bool) (flags []string) {
 	addr := skycoinWebAddr
 	if addr == skycoinWebNoPort && external {
@@ -2405,10 +2122,8 @@ func skycoinWebFlags(external bool) (flags []string) {
 	}
 	nodeURLs := skycoinWebNodeURLs
 	if strings.TrimSpace(nodeURLs) == "" && (enableDmsgWeb || enableSkynetWeb) {
-		// No explicit SKYCOINWEBNODES and a resolving proxy is enabled →
-		// default to the deployment skycoin node over the mesh (same PK:port
-		// as services-config.json prod.skycoin_node_dmsg and the wasm
-		// wallet's defaultCoinNode; here as an http URL the proxy resolves).
+		// With no SKYCOINWEBNODES and a resolving proxy on, default to the deployment's skycoin node
+		// over the mesh, as in services-config.json prod.skycoin_node_dmsg.
 		nodeURLs = "http://039a6d1e3c237f5f05b78ec19e9f31a007f84835d7ef1e812876102281d1db74c1.dmsg:6420"
 	}
 	for u := range strings.SplitSeq(nodeURLs, ",") {
@@ -2458,24 +2173,13 @@ func configureApps(log *logging.Logger) {
 				Binary:    "skywire",
 				AutoStart: skychatEnable,
 				Port:      routing.Port(skyenv.SkychatPort),
-				// --pair-enable opens the chat-app ↔ visor pair-RPC
-				// channel that group chat needs for the per-partner
-				// CXO feeds (#2580 federated send + #2585 admin mirror)
-				// and for `cli skychat group history` to work. Without
-				// it the chat-app's /status reports
-				// `groups_error: pair-rpc-disabled` and group SSE events
-				// don't reach listeners. Default-on via SKYCHATPAIR
-				// (overridable in /etc/skywire.conf).
+				// --pair-enable opens pair-RPC to the visor, which group chat and `cli skychat group
+				// history` need (#2580, #2585). SKYCHATPAIR sets it, on by default.
 				Args: skychatExternalArgs(chatAddr, skychatPairEnable),
 			},
 			{
-				// RestartPolicy on-failure so a crashed skysocks server self-recovers
-				// instead of leaving a ZOMBIE exit: still advertised in SD and still
-				// accepting route setup at the router, but with no app on port 3 to
-				// complete the handshake — every client then times out on it. Without
-				// this a single crash strands the exit until the operator restarts the
-				// visor. (A clean operator stop still respects intent — on-failure only
-				// relaunches on a non-nil exit error.)
+				// Restart on failure, or a crashed skysocks server stays advertised in SD while every client
+				// times out on it. A clean operator stop is still respected.
 				Name:          skyenv.SkysocksName,
 				Binary:        "skywire",
 				AutoStart:     proxyServerEnable,
@@ -2502,9 +2206,8 @@ func configureApps(log *logging.Logger) {
 				RestartPolicy: string(appcommon.RestartOnFailure),
 			},
 			{
-				// Local LAN/WiFi gateway that NATs downstream clients into the
-				// vpn-client tunnel. Off by default; enabled via --servevpnrouter
-				// (VPNROUTER) and needs a downstream interface (--vpnrouter-lan-ifc).
+				// LAN/WiFi gateway that NATs clients into the vpn-client tunnel. Off by default, enabled by
+				// --servevpnrouter (VPNROUTER), and needs --vpnrouter-lan-ifc.
 				Name:      skyenv.VPNRouterName,
 				Binary:    "skywire",
 				AutoStart: vpnRouterEnable,
@@ -2532,32 +2235,20 @@ func configureApps(log *logging.Logger) {
 				Binary:    "skywire",
 				AutoStart: false,
 				Port:      routing.Port(skyenv.SkydexClientPort),
-				// --market-port is sourced from the same constant as the market
-				// app's routing Port above, so the client always dials where the
-				// market listens (single source of truth).
+				// --market-port uses the market app's port constant, so the client dials where it listens.
 				Args: []string{"app", "skydex-client", "--addr", skyenv.SkydexClientAddr, "--market-port", strconv.Itoa(int(skyenv.SkydexMarketPort))},
 			},
 		}
-		// Skycoin daemon — full node, syncs the chain locally. May
-		// emit one entry (legacy single-instance) or N (one per
-		// SKYCOIND_INSTANCES entry). Each multi-instance entry gets
-		// auto-allocated --port + --data-dir and a FIBER_TOML env
-		// when the entry is a fiber.toml path.
+		// Skycoin full node, as one entry or one per SKYCOIND_INSTANCES entry with its own --port,
+		// --data-dir and FIBER_TOML.
 		daemons, derr := buildSkycoinDaemonApps()
 		if derr != nil {
 			log.WithError(derr).Fatal("invalid skycoin daemon configuration")
 		}
 		apps = append(apps, daemons...)
 
-		// Skycoin thin-client web wallet. AutoStart driven by
-		// SKYCOINWEB. SKYCOINWEBNODES is a CSV → repeated
-		// --node-url flags so the wallet can multi-coin-browse
-		// (default skycoin + fibercoins). The User= field lets
-		// the wallet drop to the operator's UID so the wallet dir
-		// is writable even when the visor itself runs as _skywire.
-		// External-launch form: `skywire app skycoin web <flags>` (Binary=skywire),
-		// under the same `skywire app <name>` namespace as the other apps.
-		// Opt-in — the default is the internal launcher app in the else branch.
+		// Opt-in external wallet (`skywire app skycoin web`). User drops to the operator's UID so
+		// the wallet dir is writable when the visor runs as _skywire.
 		webFlags := skycoinWebFlags(true)
 		webArgs := append([]string{"app", "skycoin", "web"}, webFlags...)
 		apps = append(apps, appserver.AppConfig{
@@ -2584,11 +2275,7 @@ func configureApps(log *logging.Logger) {
 				Name:      skyenv.SkychatName,
 				AutoStart: skychatEnable,
 				Port:      routing.Port(skyenv.SkychatPort),
-				// --pair-enable opens chat-app ↔ visor pair-RPC for
-				// group chat. See the external-apps branch above for
-				// the rationale; mirrored here so internal-apps
-				// generated configs behave the same — as is --addr,
-				// so skychat answers on the same place in both modes.
+				// --pair-enable and --addr match the external-apps branch, so both modes behave the same.
 				Args: skychatInternalArgs(chatAddr, skychatPairEnable, skychatPortless),
 			},
 			{
@@ -2610,9 +2297,8 @@ func configureApps(log *logging.Logger) {
 				Port:      routing.Port(skyenv.VPNServerPort),
 			},
 			{
-				// Local LAN/WiFi gateway that NATs downstream clients into the
-				// vpn-client tunnel. Off by default; enabled via --servevpnrouter
-				// (VPNROUTER) with a downstream interface (--vpnrouter-lan-ifc).
+				// LAN/WiFi gateway that NATs clients into the vpn-client tunnel. Off by default, enabled by
+				// --servevpnrouter (VPNROUTER) with --vpnrouter-lan-ifc.
 				Name:      skyenv.VPNRouterName,
 				AutoStart: vpnRouterEnable,
 				Args:      vpnRouterArgs(nil),
@@ -2639,23 +2325,8 @@ func configureApps(log *logging.Logger) {
 				Port: routing.Port(skyenv.SkydexClientPort),
 			},
 			{
-				// skycoin-web thin-client wallet as an INTERNAL app — Binary
-				// empty → RunSkycoinWeb (cmd/apps/skycoin-web/commands). This
-				// is the default; the same internal path serves it on the wasm
-				// visor. External (`skywire skycoin web`) is the opt-in above.
-				//
-				// IMPORTANT — User= is a NO-OP for an internal app. Internal
-				// apps run IN the visor process (RunModeInternal AppFunc), so
-				// there is no child process to setuid: on a root visor (common,
-				// for VPN + root pty) an internal skycoin-web IS root, and any
-				// wallet dir it writes lands under root's HOME
-				// (/root/.skycoin/wallets). To actually drop to SKYCOINWEBUSER
-				// and write wallets under that user's HOME, run skycoin-web
-				// EXTERNAL (the --external-apps branch above), which the
-				// launcher spawns as a separate process and can setuid. The
-				// default (no --wallet-dir) sidesteps this entirely: skycoin-web
-				// runs web-only, wallets live in browser storage — same as the
-				// wasm visor.
+				// Default internal wallet. User= does nothing here, so on a root visor a wallet dir lands
+				// under /root. Only external mode can drop to SKYCOINWEBUSER.
 				Name:      skyenv.SkycoinWebName,
 				AutoStart: skycoinWebEnable,
 				Port:      routing.Port(skyenv.SkycoinWebPort),
@@ -2665,21 +2336,16 @@ func configureApps(log *logging.Logger) {
 		}
 	}
 
-	// Fibercoin node discovery (servicedisc.ServiceTypeCoin). Independent
-	// of the apps mode above — the node runs on its own; the visor only
-	// forwards + advertises it. See pkg/visor/init_coinnode.go.
+	// Fibercoin node discovery (ServiceTypeCoin). The node runs on its own and the visor only
+	// forwards and advertises it (pkg/visor/init_coinnode.go).
 	coinNodeCfgs, cnErr := buildCoinNodes()
 	if cnErr != nil {
 		log.WithError(cnErr).Fatal("invalid coin-nodes configuration")
 	}
 	conf.CoinNodes = coinNodeCfgs
 
-	// On regen, fold the previous config's apps back in so a regenerate
-	// updates-in-place instead of wiping the operator's setup: custom apps
-	// (added by hand) survive, and the operator's per-app toggles are kept —
-	// while brand-new default apps (added since the old config was written)
-	// still appear. Runs before --disable-apps so an explicit disable still
-	// wins over a preserved entry.
+	// Merge the old apps so a regen keeps custom apps and toggles. This runs before
+	// --disable-apps so an explicit disable still wins.
 	mergeExistingApps(log)
 
 	// Disable apps --disable-apps flag
@@ -2766,10 +2432,7 @@ func configureApps(log *logging.Logger) {
 		for i, app := range conf.Launcher.Apps {
 			if app.Name == "skysocks-client" {
 				conf.Launcher.Apps[i].AutoStart = true
-				// An autostarted proxy client is meant to stay connected:
-				// reconnect in-process (serving the status page during the gap)
-				// instead of exiting on total collapse and paying a full proc
-				// restart + re-dial per RestartOnFailure cycle.
+				// An autostarted proxy client reconnects in process instead of restarting on total collapse.
 				reconnect := slices.Contains(conf.Launcher.Apps[i].Args, "--reconnect")
 				if !reconnect {
 					conf.Launcher.Apps[i].Args = append(conf.Launcher.Apps[i].Args, "--reconnect")
@@ -2786,25 +2449,16 @@ func configureApps(log *logging.Logger) {
 		if enableAuth {
 			conf.Hypervisor.EnableAuth = true
 		}
-		// First run: the UI password gate is on unless the operator said
-		// --disable-auth. A regen keeps whatever the existing config has (the
-		// reset stays `skywire cli visor hv passwd --force`, on the board). Not
-		// in a browser tab: its visor keeps no users.db across reloads, so a
-		// forced gate there would demand a new password every load.
+		// On first run the UI password gate is on unless --disable-auth. Not under js, where no
+		// users.db survives a reload and every load would demand a new password.
 		if !regenerate && !disableAuth && skyenv.OS != "js" {
 			conf.Hypervisor.EnableAuth = true
 		}
-		// A regen keeps the gate as the existing config has it — the default
-		// config is rebuilt from scratch and would otherwise reset an operator's
-		// --noauth to the platform default on every autoconfig run.
+		// A regen keeps the old gate, or every autoconfig would reset an operator's --noauth.
 		if regenerate && !disableAuth && !enableAuth && oldConfCache != nil && oldConfCache.Hypervisor != nil {
 			conf.Hypervisor.EnableAuth = oldConfCache.Hypervisor.EnableAuth
 		}
-		// HVAUTH in skywire.conf is the declarative answer, so it outranks
-		// the regen-retain above: an operator who writes it there means it
-		// to survive a config rebuild, which is the whole point of the conf
-		// file. Explicit --auth/--noauth on the command line still wins, and
-		// an unset HVAUTH changes nothing.
+		// HVAUTH in skywire.conf outranks the value kept on regen. --auth and --noauth still win.
 		if !disableAuth && !enableAuth {
 			applyHVAuthEnv(log)
 		}
@@ -2820,11 +2474,8 @@ func configureApps(log *logging.Logger) {
 	}
 }
 
-// configureResolvingProxies populates the dmsg_web / skynet_web
-// blocks when --dmsgweb / --skynetweb is set. The visor auto-starts
-// each block at boot when Enable=true and (when both are enabled)
-// auto-chains dmsgweb → skynetweb so a browser pointed at port 4445
-// covers both .dmsg and .skynet traffic.
+// configureResolvingProxies fills dmsg_web and skynet_web for --dmsgweb and --skynetweb.
+// With both on, dmsgweb chains to skynetweb so port 4445 covers .dmsg and .skynet.
 func configureResolvingProxies(log *logging.Logger) {
 	if enableDmsgWeb {
 		conf.DmsgWeb = &visorconfig.DmsgWebConfig{
@@ -2832,12 +2483,8 @@ func configureResolvingProxies(log *logging.Logger) {
 			UpstreamSOCKS: dmsgWebUpstreamSOCKS,
 			ProxyAddr:     dmsgWebProxyAddr,
 		}
-		// A key the deployment already knows — the survey whitelist is the
-		// motivating one — cannot rotate, so the resolver has to answer under
-		// it. Attaching in-process keeps that identity without a second full
-		// dmsg client: one session, no discovery entry. Without this knob the
-		// key could only be hand-written into the json, and the next autoconfig
-		// would drop it.
+		// A key the deployment knows, such as for the survey whitelist, cannot rotate, so the
+		// resolver answers under it in process without a second full dmsg client.
 		if dmsgWebSecretKey != "" {
 			var sk cipher.SecKey
 			if err := sk.Set(dmsgWebSecretKey); err != nil {
@@ -2894,15 +2541,8 @@ func configureResolvingProxies(log *logging.Logger) {
 	configureBrowseOrigin()
 }
 
-// configureExtraResolvers turns the --resolvers CSV (${RESOLVERS[@]}) into the
-// `resolvers` config list, then validates the WHOLE resolver set — the two
-// primaries included — before the config is written.
-//
-// Validating here rather than only in the visor is the point of doing it at
-// all: a port conflict produced by a skywire.conf edit is an operator typo,
-// and the moment to say so is while the operator is still looking at the
-// terminal that made it. Discovering it later means reading a visor log to
-// find out why a proxy that says "running" answers nothing.
+// configureExtraResolvers parses --resolvers and validates the whole resolver set, so a port
+// conflict is reported when the config is made and not only in a visor log.
 func configureExtraResolvers(log *logging.Logger) {
 	if strings.TrimSpace(extraResolvers) != "" {
 		rs, err := visorconfig.ParseResolverSpecs(extraResolvers)
@@ -2916,19 +2556,8 @@ func configureExtraResolvers(log *logging.Logger) {
 	}
 }
 
-// configureBrowseOrigin enables, by default, the loopback "real-origin" browse
-// proxy (pkg/visor/meshproxy.go). Its meshStatusHandler serves the proxy-status
-// pages at status-<surface>.<suffix> (e.g. status-skysocks.theskywirenetwork.net) —
-// the native counterpart of the wasm visor's browse origin. Suffix defaults to
-// the deployment's browse_origin_suffix (".theskywirenetwork.net"), matching the wasm
-// surface, so a real single-level wildcard cert *.<suffix> covers the status
-// hosts. TLS activates on that loopback listener ONLY when the operator supplies
-// --browse-tls-cert/--browse-tls-key (the wildcard PRIVATE KEY is a deployment
-// secret and cannot ship in config-gen defaults); until then the listener serves
-// plain HTTP on loopback. There is deliberately NO self-signed fallback: a
-// self-signed cert would defeat the whole point (warning-free HTTPS via a real
-// cert) — the self-signed-leaf path stays on the .skynet TLS-MITM surface
-// (SkynetWebConfig.TLSMITM). Opt out with --no-browse-origin.
+// configureBrowseOrigin enables the loopback browse proxy (pkg/visor/meshproxy.go). TLS
+// needs --browse-tls-cert and key, else it is plain HTTP, never self-signed.
 func configureBrowseOrigin() {
 	if noBrowseOrigin {
 		return
@@ -3078,9 +2707,8 @@ func getInterfaceNames() string { //nolint Note: pending implementation for conf
 	return strings.Join(interfaceNames, ", ")
 }
 
-// Which SKYENV variable each `config gen` flag controls. applyFlagsToConf
-// uses them to uncomment the matching template line; FlagArgsForSkyenv walks
-// them the other way, from a variable to the flag that sets it.
+// Which SKYENV variable each `config gen` flag controls, used by applyFlagsToConf and in
+// reverse by FlagArgsForSkyenv.
 var (
 	// Boolean flags: the line the flag turns on.
 	flagToEnv = map[string]string{
@@ -3096,10 +2724,7 @@ var (
 		"no-direct-transports":      "NODIRECTTRANSPORTS=true",
 		"no-dmsg-server-transports": "NODMSGSERVERTRANSPORTS=true",
 		"pty-rpc-exec":              "PTYRPCEXEC=true",
-		// The resolving proxies. Missing from this map, `config gen --dmsgweb`
-		// left DMSGWEB commented in the conf it emitted, so a later run from
-		// that conf produced a config with no dmsg_web block at all. The proxy
-		// chain was silently off; found live with nothing on 4445 or 4446.
+		// A flag missing here stays commented in the emitted conf, and a later run drops it.
 		"dmsgweb":         "DMSGWEB=true",
 		"skynetweb":       "SKYNETWEB=true",
 		"skydns":          "SKYDNS=true",
@@ -3121,9 +2746,8 @@ var (
 		"timeout":     "SHUTDOWNTIMEOUT",
 		"rewardaddr":  "REWARDSKYADDR",
 		"alert-email": "ALERTEMAIL",
-		// The resolvers' string knobs, for the same reason as the two bools
-		// above: an upstream or a bind address that cannot round-trip is a
-		// chain that comes back up pointing somewhere else, or nowhere.
+		// The resolver strings must round-trip too, or the proxy chain comes back pointing
+		// elsewhere.
 		"dmsgweb-upstream":      "DMSGWEBUPSTREAM",
 		"skynetweb-upstream":    "SKYNETWEBUPSTREAM",
 		"dmsgweb-addr":          "DMSGWEBADDR",
@@ -3153,10 +2777,8 @@ var (
 		"autoconn-max-total":  "AUTOCONNMAXTOTAL",
 		"autoconn-site-links": "AUTOCONNSITELINKS",
 	}
-	// Array-shaped flags: bash-array lines KEY=('a' 'b' 'c'), taken
-	// comma-separated on the CLI (`--hvpks PK1,PK2`) — split, trimmed, empties
-	// dropped, single-quoted. Mirrors how SkyenvArray decodes them: round-trip
-	// safe.
+	// Comma-separated array flags become bash arrays KEY=('a' 'b'), split, trimmed, without
+	// empties and single-quoted, to mirror how SkyenvArray decodes them.
 	arrayFlagToEnv = map[string]string{
 		"hvpks":           "HYPERVISORPKS",
 		"dmsgpty":         "DMSGPTYPKS",
@@ -3173,16 +2795,8 @@ var (
 	}
 )
 
-// FlagArgsForSkyenv returns the `config gen` arguments that set what the
-// SKYENV line key=value would — value in the plain form autoconfig holds
-// before it quotes it for the file: "true"/"false", a string, a number, or a
-// comma-separated list. ok is false when no flag controls key.
-//
-// It exists for a caller that has just EDITED the SKYENV file and re-enters
-// `config gen` in the same process (the browser build has no subprocess):
-// gen reads the file into its flag DEFAULTS at init, so an edit made after
-// that is invisible to it unless passed explicitly. A subprocess would have
-// re-read the file; passing the flags gives both paths the same result.
+// FlagArgsForSkyenv returns the `config gen` args for SKYENV key=value, or ok false. Callers
+// that edit the file and re-enter gen in process need it, as defaults were read at init.
 func FlagArgsForSkyenv(key, value string) (args []string, ok bool) {
 	for flag, line := range flagToEnv {
 		if k, _, _ := strings.Cut(line, "="); k == key {
@@ -3199,9 +2813,8 @@ func FlagArgsForSkyenv(key, value string) (args []string, ok bool) {
 	return nil, false
 }
 
-// applyFlagsToConf uncomments settings in the conf template that correspond
-// to flags passed on the command line. This makes -q/-Q output reflect the
-// user's intent (e.g., `config gen -iq` uncomments ISHYPERVISOR=true).
+// applyFlagsToConf uncomments the conf template lines for flags passed on the command line,
+// so -q/-Q output reflects them.
 func applyFlagsToConf(conf string, cmd *cobra.Command) string {
 	lines := strings.Split(conf, "\n")
 	for i, line := range lines {
@@ -3245,9 +2858,7 @@ func applyFlagsToConf(conf string, cmd *cobra.Command) string {
 			if val == "" {
 				continue
 			}
-			// Match either the empty template form (#KEY=('')) or a
-			// previously-set non-empty form (#KEY=('foo')) so re-runs
-			// of -q with new flag values overwrite the prior line.
+			// Match the empty form and a previously set one, so a rerun of -q overwrites the line.
 			commentedKey := "#" + envKey + "="
 			if !strings.HasPrefix(trimmed, commentedKey) {
 				continue
@@ -3280,12 +2891,8 @@ func applyHVAuthEnv(log *logging.Logger) {
 	}
 }
 
-// hvAuthFromEnv interprets the HVAUTH value from skywire.conf. ok is
-// false when HVAUTH is unset or is not a recognized boolean — the
-// caller leaves the gate untouched in both cases, and warns in the
-// second. Anything other than these spellings is a typo in the conf
-// rather than an instruction, and silently picking a side there would
-// either expose an unauthenticated UI or lock an operator out.
+// hvAuthFromEnv parses HVAUTH. ok is false if unset or not a known boolean, and the gate is
+// then left alone, since guessing could expose the UI or lock the operator out.
 func hvAuthFromEnv(s string) (value, ok bool) {
 	switch strings.ToLower(strings.TrimSpace(s)) {
 	case "true", "1", "yes":
@@ -3297,12 +2904,8 @@ func hvAuthFromEnv(s string) (value, ok bool) {
 	}
 }
 
-// flagDigits reads an integer-shaped flag as the digits it was set to.
-//
-// GetInt is typed and fails on a flag declared as any other integer kind —
-// a uint, say — returning 0 with the error dropped, so the conf got
-// KEY=0 no matter what the operator passed. A flag's own string value is
-// already the number, whatever width or signedness it was declared with.
+// flagDigits reads an integer flag's string value. GetInt fails on other integer kinds such
+// as uint, which would write KEY=0.
 func flagDigits(cmd *cobra.Command, name string) string {
 	if f := cmd.Flags().Lookup(name); f != nil {
 		return f.Value.String()
@@ -3327,9 +2930,8 @@ func setFlag(args []string, flag, val string) []string {
 	return append(out, flag, val)
 }
 
-// skyDNSDefault turns skydns on where it only takes the mesh zones: Linux with
-// systemd-resolved, and a config made as root, as the packages run the visor.
-// Elsewhere it would rewrite /etc/resolv.conf, so SKYDNS=true opts in there.
+// skyDNSDefault turns skydns on for a root-made config on Linux with systemd-resolved, where
+// it only takes the mesh zones. Elsewhere it rewrites /etc/resolv.conf, so opt in.
 func skyDNSDefault() bool {
 	return runtime.GOOS == "linux" && os.Geteuid() == 0 && vpn.SkyDNSSplitDNS()
 }

@@ -1,7 +1,7 @@
 // Package commands cmd/apps/skychat/commands/filecrypt_group_test.go c4-app-chat
 //
-// End to end tests of a group attachment, sealed when published and stored, decrypted for the
-// local UI and refused when there is no key.
+// End to end tests of a group attachment, sealed when published and stored, decrypted for
+// the local UI and refused when there is no key.
 package commands
 
 import (

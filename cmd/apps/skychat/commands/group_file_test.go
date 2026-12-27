@@ -1,6 +1,6 @@
 // Package commands cmd/apps/skychat/commands/group_file_test.go c4-app-chat
 //
-// Tests for group file sharing, covering the envelope, read-side enrichment, publish and
+// Tests group file sharing, covering the envelope, read-side enrichment, publish and
 // /group/<id>/history.
 package commands
 

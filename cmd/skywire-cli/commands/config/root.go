@@ -158,42 +158,23 @@ var (
 	hvUIDisable                bool
 	skychatEnable              bool
 	skychatAddr                string
-	// skychatPairEnable adds --pair-enable to the skychat app args
-	// in the generated config. Defaults to true; toggle via SKYCHATPAIR
-	// in /etc/skywire.conf or --servechatpair=false on the CLI. The
-	// pair-RPC channel is required for group chat (#2580 federated send
-	// and #2585 admin mirror) to actually propagate messages, so this
-	// should rarely be off in practice.
+	// skychatPairEnable adds --pair-enable to skychat, on by default (SKYCHATPAIR or
+	// --servechatpair). Group chat needs it to propagate messages (#2580, #2585).
 	skychatPairEnable bool
-	// skychatPortless drops --chataddr from the generated internal-apps
-	// config and emits --portless instead: skychat then binds no TCP port
-	// and its UI is reachable only through the hypervisor's control
-	// surface. Off by default — a chat app whose window you cannot open
-	// without the hypervisor is a deployment choice, not a starting point.
-	// Toggle via SKYCHATPORTLESS in /etc/skywire.conf or --chatportless.
-	// Ignored under --extapps, where skychat is a separate process and has
-	// nothing in-process to publish to.
+	// skychatPortless makes internal skychat bind no TCP port, reachable only through the
+	// hypervisor (SKYCHATPORTLESS or --chatportless). It is ignored under --extapps.
 	skychatPortless bool
-	// Skycoin embedded apps — daemon (full node) + web (thin-client
-	// wallet). Default-off for both. SkycoinWebUser drops the wallet
-	// process to a different UID via the launcher's per-app
-	// credential field; left empty means the wallet runs as the
-	// visor's own UID.
+	// Skycoin daemon and web wallet are off by default. An empty SkycoinWebUser runs the wallet
+	// as the visor's own UID.
 	skycoinDaemonEnable  bool
 	skycoinDaemonFiber   string // legacy single-instance FIBER_TOML — superseded by skycoinDaemonInstances when that's non-empty
 	skycoinDaemonAPISets string // legacy single-instance API sets — superseded by skycoinDaemonFlags when that's non-empty
 	skycoinDaemonUser    string
-	// skycoinDaemonInstances is the new multi-instance knob. Each
-	// entry is either the literal "skycoin" (built-in defaults, no
-	// FIBER_TOML override) or a path to a fiber.toml. Each entry
-	// produces one skycoin-daemon-<name> AppConfig with auto-
-	// allocated --web-interface-port and --data-dir; <name> = "skycoin" for the
-	// literal, basename-without-.toml for paths.
+	// skycoinDaemonInstances entries are "skycoin" or a fiber.toml path, each giving a
+	// skycoin-daemon-<name> app with its own --web-interface-port and --data-dir.
 	skycoinDaemonInstances string
-	// skycoinDaemonFlags are extra flags appended to every
-	// instance's args (e.g. "--enable-api-sets READ,STATUS").
-	// The ports and --data-dir differ per instance and
-	// must not appear here — gen errors out if they do.
+	// skycoinDaemonFlags are appended to every instance. The ports and --data-dir differ per
+	// instance, and gen errors if they appear here.
 	skycoinDaemonFlags  string
 	skycoinWebEnable    bool
 	skycoinWebAddr      string
@@ -201,12 +182,8 @@ var (
 	skycoinWebWalletDir string
 	skycoinWebElectrum  string // --btc-electrum-url; empty leaves skycoin-web on its built-in list
 	skycoinWebUser      string
-	// coinNodes advertises already-running fibercoin nodes over dmsg +
-	// service-discovery (servicedisc.ServiceTypeCoin). CSV of
-	// "<local_addr>[@<dmsg_port>]" specs; each becomes a
-	// visorconfig.CoinNodeConfig the visor forwards + health-gates. The
-	// node runs INDEPENDENTLY (it need not be a skywire-managed daemon
-	// app), so this is orthogonal to SKYCOIND. Driven by ${COIN_NODES[@]}.
+	// coinNodes is a CSV of "<local_addr>[@<dmsg_port>]" for running fibercoin nodes to
+	// advertise (${COIN_NODES[@]}). It is independent of SKYCOIND.
 	coinNodes                string
 	rewardSkyAddr            string
 	alertEmail               string
@@ -217,12 +194,8 @@ var (
 	publicVisorRegTimeout    string
 	publicVisorMaxTransports int
 	cliAddr                  string
-	// Hypervisor-embedded DMSG server (LAN/WAN). Operator-set knobs:
-	// port and an optional public address advertised to remote
-	// visors. Port should be pinned for stable WAN reachability since
-	// the OS-assigned port (when 0) changes on every restart. The
-	// "enable" boolean is implicit — the LAN-DMSG server is always
-	// on whenever ISHYPERVISOR=true.
+	// lanDmsgPort and the optional public address configure the hypervisor's DMSG server. Pin
+	// the port for WAN reachability, since 0 changes on every restart.
 	lanDmsgPort          int
 	lanDmsgPublicAddress string
 	dmsgServerConf       string
@@ -257,12 +230,8 @@ func scriptExecArray(s string) string  { return cmdutil.SkyenvArray(s, skyenvfil
 func scriptExecInt(s string) int       { return cmdutil.SkyenvInt(s, skyenvfile) }
 func parseDefault(s string) string     { return cmdutil.SkyenvDefault(s) } //nolint:unused
 
-// vpnRouterArgs builds the vpn-router launcher args from the config-gen knobs,
-// so every supported topology — ethernet-out or WiFi-out (hostapd AP), with an
-// optional custom subnet — is configurable via skywire.conf / `config gen`,
-// not just the downstream interface. prefix is the invocation prefix
-// (["app","vpn-router"] for the external app entry, nil for the internal one).
-// Empty knobs are omitted so the app's own defaults apply.
+// vpnRouterArgs builds the vpn-router args from the config gen knobs, after prefix, which is
+// nil for the internal app. Empty knobs are left to the app's defaults.
 func vpnRouterArgs(prefix []string) []string {
 	args := append([]string{}, prefix...)
 	if vpnRouterLanIfc != "" {

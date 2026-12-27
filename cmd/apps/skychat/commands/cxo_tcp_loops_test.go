@@ -1,7 +1,7 @@
 // Package commands cmd/apps/skychat/commands/cxo_tcp_loops_test.go c4-app-chat
 //
-// Tests for the CXO-over-TCP loops against a real peer publisher on 127.0.0.1. A malformed
-// --cxo-peer must be skipped, and a failed first dial must be retried and be cancelable.
+// Tests the CXO-over-TCP loops against a real peer publisher on 127.0.0.1. A bad --cxo-peer
+// must be skipped, and a failed first dial must be retried and be cancelable.
 package commands
 
 import (

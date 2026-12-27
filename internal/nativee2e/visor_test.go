@@ -10,9 +10,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestVisorConnectivity asserts both native visors booted, hold a dmsg session,
-// and registered in the (in-memory) dmsg discovery — i.e. the core visor runtime
-// works on this OS with no Docker.
+// TestVisorConnectivity checks that both visors hold a dmsg session and are registered
+// in the in-memory dmsg discovery.
 func TestVisorConnectivity(t *testing.T) {
 	for name, rpc := range map[string]string{"visorA": rpcA, "visorB": rpcB} {
 		pk := visorPK(t, rpc)
@@ -37,9 +36,7 @@ func TestVisorConnectivity(t *testing.T) {
 	}
 }
 
-// TestHypervisorPing checks the visor's embedded hypervisor HTTP API is serving
-// (visorA has it enabled with auth off). Confirms the hypervisor runtime works
-// natively — the client control-plane surface.
+// TestHypervisorPing checks that visorA's hypervisor HTTP API is serving, with auth off.
 func TestHypervisorPing(t *testing.T) {
 	var body string
 	require.Eventually(t, func() bool {

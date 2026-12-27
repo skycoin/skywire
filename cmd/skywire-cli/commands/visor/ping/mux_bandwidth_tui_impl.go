@@ -1,7 +1,6 @@
 // Package ping cmd/skywire-cli/commands/visor/ping/mux_bandwidth_tui_impl.go c4-vis-cli
 //
-// The screen of `visor ping mux-bw-tui`; the command spec stays in
-// mux_bandwidth_tui.go.
+// The screen of `visor ping mux-bw-tui`. The command spec is in mux_bandwidth_tui.go.
 package ping
 
 import (
@@ -87,9 +86,7 @@ func runMuxBandwidthTUI(cmd *cobra.Command, args []string) {
 	}
 }
 
-// ---------------------------------------------------------------------------
 // Stream consumer
-// ---------------------------------------------------------------------------
 
 func muxBwConsumeStream(stream rpcgrpc.PingService_StreamMuxBandwidthClient, m *muxBwTUIModel, changed func()) {
 	for {
@@ -107,9 +104,7 @@ func muxBwConsumeStream(stream rpcgrpc.PingService_StreamMuxBandwidthClient, m *
 	}
 }
 
-// ---------------------------------------------------------------------------
 // Model
-// ---------------------------------------------------------------------------
 
 const (
 	muxBwSparkWidth   = 60
@@ -136,10 +131,8 @@ type muxBwEvent struct {
 
 type muxBwTUIModel struct {
 	targetPK string
-	// req is held by pointer because rpcgrpc.MuxBandwidthRequest
-	// embeds a protoimpl.MessageState that contains a sync.Mutex —
-	// passing/storing by value triggers go vet's copylocks check.
-	// The TUI never mutates the request, only reads its fields.
+	// req is a pointer because MuxBandwidthRequest contains a sync.Mutex and copying it fails
+	// go vet copylocks. It is read only.
 	req *rpcgrpc.MuxBandwidthRequest
 
 	mu sync.RWMutex
@@ -197,9 +190,7 @@ func (m *muxBwTUIModel) finish(err error) {
 	m.streamErr = err
 }
 
-// ---------------------------------------------------------------------------
 // Event application
-// ---------------------------------------------------------------------------
 
 func (m *muxBwTUIModel) applyEvent(ev *rpcgrpc.MuxBandwidthEvent) {
 	m.mu.Lock()
@@ -279,10 +270,7 @@ func (m *muxBwTUIModel) applyEvent(ev *rpcgrpc.MuxBandwidthEvent) {
 
 	case *rpcgrpc.MuxBandwidthEvent_RouteFailure:
 		f := p.RouteFailure
-		// Mark the route as no-longer-pumping in the per-route
-		// state so the operator sees R3 transition out of
-		// "established" status with an explicit reason rather
-		// than silently dropping from active_routes.
+		// Mark the route as stopped with a reason, so it does not just drop out of active_routes.
 		if int(f.RouteIndex) >= 0 && int(f.RouteIndex) < len(m.routes) {
 			m.routes[f.RouteIndex].failed = true
 			m.routes[f.RouteIndex].established = false
@@ -315,9 +303,7 @@ func appendCapped[T any](s []T, v T, max int) []T {
 	return s
 }
 
-// ---------------------------------------------------------------------------
 // Render
-// ---------------------------------------------------------------------------
 
 func (m *muxBwTUIModel) hint() string {
 	m.mu.RLock()
@@ -514,15 +500,12 @@ func (m *muxBwTUIModel) renderDone() string {
 	return out
 }
 
-// ---------------------------------------------------------------------------
 // Helpers
-// ---------------------------------------------------------------------------
 
 var sparkRunes = []rune{'▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'}
 
-// sparkline maps the last `width` values to single-row Unicode block
-// glyphs scaled to the max value in the window. Returns a fixed-width
-// string; pads with spaces when fewer than `width` samples exist.
+// sparkline draws the last width values as block glyphs scaled to their max, space-padded
+// to a fixed width.
 func sparkline(values []float64, width int) string {
 	if len(values) == 0 {
 		return strings.Repeat(" ", width)

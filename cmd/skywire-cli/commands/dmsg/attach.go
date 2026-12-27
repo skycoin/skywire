@@ -1,24 +1,7 @@
 // Package clidmsg cmd/skywire-cli/commands/dmsg/attach.go c4-vis-cli
-// `skywire cli dmsg attach` — inspect and exercise a local visor's dmsg relay
-// acceptor (pkg/visor/init_dmsg_relay_local.go).
 //
-// Attaching is how a standalone dmsg process stops holding dmsg server sessions
-// WITHOUT changing its key: it gets one session, to the visor beside it, over a
-// unix socket, and its streams are forwarded over that visor's sessions and
-// transports. This command is the two checks an operator needs before trusting
-// that path:
-//
-//	skywire cli dmsg attach                 # what is on the other end of the socket?
-//	skywire cli dmsg attach --sk <key>      # would MY key be admitted?
-//
-// The first needs no identity at all — it reads the acceptor's hello and hangs
-// up — which is deliberate: verifying a socket must not mint a key, and a
-// deployment that has paid for hundreds of throwaway identities does not need
-// another source of them.
-//
-// The end-to-end path with real traffic is the --attach flag on the standalone
-// tools: `skywire cli dmsg curl --attach <socket> dmsg://<pk>:80/...` fetches
-// over the visor's sessions under the caller's own key.
+// `skywire cli dmsg attach` checks a local visor's dmsg relay acceptor, and with --sk
+// whether a key is admitted. Without --sk it only reads the hello and mints no key.
 package clidmsg
 
 import (
@@ -37,10 +20,8 @@ import (
 )
 
 var (
-	// attachSocket is the shared --attach value: a unix socket path, or
-	// "tcp://host:port" for a visor serving the loopback listener. Read by
-	// startDmsgClient (curl.go) so every standalone subcommand that bootstraps
-	// its own client can run attached instead.
+	// attachSocket is --attach, a unix socket path or "tcp://host:port". startDmsgClient reads
+	// it so every standalone subcommand can run attached.
 	attachSocket string
 	attachDial   string
 )
@@ -56,10 +37,8 @@ func init() {
 	RootCmd.AddCommand(attachCmd)
 }
 
-// defaultAttachSocket is where a visor with `dmsg.local_relay.socket` unset
-// binds its acceptor. Kept in step with pkg/visor's
-// defaultLocalRelaySocketName; a wrong guess here costs one clear "no such
-// file" and not a misdial, so it is not worth an RPC round-trip to the visor.
+// defaultAttachSocket is the visor's socket when `dmsg.local_relay.socket` is unset. Keep it
+// in step with defaultLocalRelaySocketName in pkg/visor.
 func defaultAttachSocket() string {
 	return filepath.Join(skyenv.LocalPath, "dmsg_relay.sock")
 }

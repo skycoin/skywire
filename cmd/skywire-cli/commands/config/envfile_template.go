@@ -1,32 +1,15 @@
 // Package cliconfig cmd/skywire-cli/commands/config/envfile_template.go c4-vis-cli
 //
-// The SKYENV template as a value other commands can write, rather than only
-// something `config gen -q/-Q` prints.
-//
-// On a packaged install the template reaches /etc/skywire.conf through the
-// install hook — the deb/arch packages run
-// `[[ ! -f /etc/skywire.conf ]] && skywire cli config gen -pqQ /etc/skywire.conf`
-// once and never touch it again, so operator edits survive every upgrade.
-// Installs with no such hook (a `go install`, a release binary unpacked by
-// hand, the browser visor) never get the file, and then every knob in it is
-// invisible: the operator has nothing to edit and `skywire autoconfig --<flag>`
-// fails because skyenvfile.Update can only edit a file that exists.
-//
-// Exporting the template lets `skywire autoconfig` create it on the same
-// generate-once-if-absent terms, so those installs behave like a packaged one.
+// Lets `skywire autoconfig` write the SKYENV template once if it is missing, since installs
+// with no package hook never get /etc/skywire.conf and then have nothing to edit.
 package cliconfig
 
 import (
 	"strings"
 )
 
-// EnvFileTemplate returns the annotated SKYENV template for this OS with the
-// install-mode line uncommented — PKGENV for package paths, USRENV for
-// userspace — which is the one choice the file cannot be silent about: it
-// decides where every other path resolves.
-//
-// Everything else is left commented at its documented default, exactly as
-// `config gen -Q` writes it, so the file reads as a menu of what can be set.
+// EnvFileTemplate returns the SKYENV template for this OS with only PKGENV or USRENV
+// uncommented, which decides where every other path resolves.
 func EnvFileTemplate(pkgEnv bool) string {
 	tpl := envfileTemplate
 	key := "PKGENV"
@@ -36,10 +19,8 @@ func EnvFileTemplate(pkgEnv bool) string {
 	return uncommentLine(tpl, "#"+key+"=")
 }
 
-// uncommentLine strips the leading '#' from the first line whose trimmed form
-// starts with prefix. Returns the template unchanged when no line matches, so
-// a template edit that renames a key degrades to "nothing uncommented" rather
-// than to corrupted output.
+// uncommentLine strips the leading '#' from the first line starting with prefix. If none
+// matches, the template is returned unchanged and not corrupted.
 func uncommentLine(tpl, prefix string) string {
 	lines := strings.Split(tpl, "\n")
 	for i, line := range lines {

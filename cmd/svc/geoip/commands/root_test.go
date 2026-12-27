@@ -1,12 +1,5 @@
-// Package commands cmd/svc/geoip/commands/root_test.go unit tests for the
-// geoip root command — the JSON example helpers, the exported wrappers
-// (EmbeddedGeoIP / LookupIP), lookupIP against the embedded GeoLite2 DB,
-// ipFromRequest header/remote-addr precedence, the HTTP API server
-// (startAPIServer driven end-to-end and shut down via SIGTERM), the command
-// metadata/flags, and the CLI Run path (subprocess) plus Execute's --help.
-//
-// !mobile: these tests exercise the embedded GeoLite2 DB, which the `mobile`
-// build variant strips (pkg/geoip/geoip_embedded_mobile.go).
+// Package commands tests the geoip root command. It is !mobile because it needs the
+// embedded GeoLite2 DB, which the mobile build strips.
 
 //go:build !mobile
 
@@ -106,11 +99,8 @@ func TestIPFromRequest(t *testing.T) {
 
 // ---- startAPIServer --------------------------------------------------------
 
-// TestStartAPIServer boots the real HTTP server on a loopback port, exercises
-// the handler branches, then triggers graceful shutdown via SIGTERM. Sending
-// SIGTERM is safe because startAPIServer's signal.Notify (already run by the
-// time the server answers requests) diverts it to the stop channel instead of
-// terminating the test process.
+// TestStartAPIServer runs the real HTTP server and stops it with SIGTERM, which is safe
+// because startAPIServer's signal.Notify keeps it from killing the test process.
 func TestStartAPIServer(t *testing.T) {
 	db, err := geoip.OpenEmbedded()
 	require.NoError(t, err)
@@ -164,9 +154,8 @@ func TestStartAPIServer(t *testing.T) {
 		require.Equal(t, http.StatusOK, resp.StatusCode) // 127.0.0.1 resolves without error
 	})
 
-	// Graceful shutdown. os.Process.Signal is portable — it compiles on Windows
-	// (where this svc package is lint-typechecked but not run), and on Unix it
-	// delivers SIGTERM exactly like syscall.Kill.
+	// os.Process.Signal also compiles on Windows, where this package is linted but not run,
+	// and on Unix it delivers SIGTERM like syscall.Kill.
 	proc, err := os.FindProcess(os.Getpid())
 	require.NoError(t, err)
 	require.NoError(t, proc.Signal(syscall.SIGTERM))
@@ -197,9 +186,8 @@ func TestExecute_Help(t *testing.T) {
 	require.NotPanics(t, Execute)
 }
 
-// TestRun_CLI drives the RootCmd.Run closure in-process on the CLI lookup path
-// (embedded DB, no api mode, valid IP arg). It runs end to end — open embedded
-// DB, lookup, JSON-encode to stdout — and returns normally without os.Exit.
+// TestRun_CLI runs the CLI lookup path of RootCmd.Run in-process, which returns without
+// calling os.Exit.
 func TestRun_CLI(t *testing.T) {
 	orig := os.Stdout
 	r, w, err := os.Pipe()

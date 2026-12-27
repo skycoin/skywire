@@ -1,16 +1,7 @@
 // Package clivisor cmd/skywire-cli/commands/visor/doctor.go c4-vis-cli
-// visor doctor` rolls a healthy-or-not verdict + the underlying
-// signals into one command. Today an operator answers "is this
-// visor healthy?" by running five commands (visor info, tp ls, rg
-// ls, dmsg diag, svc health) and reading skychat /status separately
-// — doctor collapses that into a single output with a GREEN /
-// YELLOW / RED top-line verdict and the per-subsystem breakdown.
 //
-// No new visor RPC surface — composes existing Summary + the
-// chat-app's HTTP /status endpoint. Skychat is queried best-effort:
-// when the app isn't running or the address is wrong, doctor still
-// returns the visor-side verdict and notes the skychat probe error
-// in the JSON output.
+// `visor doctor` gives a GREEN, YELLOW or RED verdict from Summary and the chat-app's
+// /status. Skychat is best-effort.
 package clivisor
 
 import (
@@ -50,10 +41,7 @@ func init() {
 	RootCmd.AddCommand(doctorCmd)
 }
 
-// doctorReport is the JSON output shape. Stable so scripts can rely
-// on the field names. Verdict is the bottom-line classification an
-// operator alarming-pipeline can key on (RED → page, YELLOW →
-// dashboard amber, GREEN → silent).
+// doctorReport is the JSON output, stable for scripts. Alerting can key on Verdict.
 type doctorReport struct {
 	Verdict string   `json:"verdict"`
 	Reasons []string `json:"reasons"`
@@ -135,9 +123,7 @@ gate on doctor without parsing the output.`,
 	},
 }
 
-// runDoctor performs the probes and computes the verdict. Returns
-// the full report unconditionally (even on RED) so the caller has
-// something to print.
+// runDoctor runs the probes and returns the full report even on RED.
 func runDoctor(cmd *cobra.Command) doctorReport {
 	r := doctorReport{Verdict: verdictGreen}
 
@@ -156,9 +142,8 @@ func runDoctor(cmd *cobra.Command) doctorReport {
 	return r
 }
 
-// probeVisor populates r.Visor from the Summary + StartupComplete
-// RPC calls. Reachability errors at this layer escalate the verdict
-// to RED; degraded subsystems escalate to YELLOW.
+// probeVisor fills r.Visor from Summary and StartupComplete. Unreachable is RED, degraded
+// subsystems are YELLOW.
 func probeVisor(r *doctorReport, rc visorapi.API) {
 	summary, err := rc.Summary()
 	if err != nil {
@@ -193,8 +178,7 @@ func probeVisor(r *doctorReport, rc visorapi.API) {
 		"autoconnect_health":      r.Visor.AutoconnectHealth,
 		"transportability_health": r.Visor.TransportabilityHealth,
 	} {
-		// Empty string means "not surfaced by this visor build" —
-		// not a degraded state. We only flag explicit non-healthy
+		// Empty means this visor build does not report it, so flag only explicit unhealthy
 		// values.
 		if val != "" && !isHealthyValue(val) {
 			bumpVerdict(r, verdictYellow, label+"="+val)
@@ -205,9 +189,8 @@ func probeVisor(r *doctorReport, rc visorapi.API) {
 	}
 }
 
-// probeSkychat fetches /status from the chat-app. The chat-app is
-// independent of the visor — failure here is YELLOW (degraded
-// agent-coordination path), not RED (visor still works).
+// probeSkychat fetches the chat-app's /status. It is independent of the visor, so failure
+// is YELLOW, not RED.
 func probeSkychat(r *doctorReport) {
 	r.Skychat = &doctorSkychatBlock{}
 	client := &http.Client{Timeout: doctorSkychatHTTP}
@@ -257,13 +240,8 @@ func probeSkychat(r *doctorReport) {
 	r.Skychat.GroupsCount = len(raw.Groups)
 	r.Skychat.GroupsError = raw.GroupsError
 
-	// Only ESCALATE on counters that signal current-or-recent
-	// degradation. inbound_drop_count is a cumulative since-startup
-	// number that includes normal peer-disconnect ReadFrame errors;
-	// a non-zero value isn't a fault signal on its own, just an
-	// informational stat. outbound_fail_count and sse_drop_count
-	// both represent data the caller / listener will have NOT
-	// received — those are real degradation evidence.
+	// Escalate only on outbound_fail_count and sse_drop_count, which mean lost data.
+	// inbound_drop_count includes normal disconnect errors.
 	if raw.OutboundFailCount > 0 {
 		bumpVerdict(r, verdictYellow,
 			fmt.Sprintf("skychat outbound_fail_count=%d (data loss surfaced to caller)", raw.OutboundFailCount))
@@ -281,9 +259,8 @@ func probeSkychat(r *doctorReport) {
 	}
 }
 
-// bumpVerdict promotes the report's verdict to at least target.
-// RED outranks YELLOW outranks GREEN. Each reason is appended once;
-// duplicates are a non-issue here since callers don't repeat.
+// bumpVerdict raises the verdict to at least target (RED over YELLOW over GREEN) and adds
+// the reason.
 func bumpVerdict(r *doctorReport, target string, reason string) {
 	r.Reasons = append(r.Reasons, reason)
 	switch r.Verdict {
@@ -296,15 +273,10 @@ func bumpVerdict(r *doctorReport, target string, reason string) {
 	}
 }
 
-// isHealthyValue is the central rule for what counts as a "healthy"
-// per-subsystem string. The visor today emits "healthy" on success
-// and various values ("connecting", "unhealthy", error strings) on
-// failure. Whitelist "healthy" and treat everything else as degraded.
+// isHealthyValue treats only "healthy" as healthy. Anything else is degraded.
 func isHealthyValue(v string) bool { return v == "healthy" }
 
-// formatDoctorHuman renders the report as human-friendly text.
-// Top-line verdict + a single block per subsystem. Designed for
-// terminal eyeballs, not for parsing.
+// formatDoctorHuman renders the report as text for people, not for parsing.
 func formatDoctorHuman(r doctorReport) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Verdict: %s\n", r.Verdict)

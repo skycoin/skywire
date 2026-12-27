@@ -120,13 +120,8 @@ func TestRestart(t *testing.T) {
 		// is inherently timing-sensitive in Docker CI
 		t.Skipf("Skipping restart messaging test after all retries failed: %s", lastError)
 	}
-	// Known issue: visor containers do not restart cleanly (process state not fully reset).
-	// after a restart
-	// t.Run("Init messaging env. Restart visors", func(t *testing.T) {
-	// 	require.NoError(t, env.ContainerRestart(visorA, visorB, visorC))
-	// 	time.Sleep(RestartDelay)
-	// 	checkMessage(t, visorA, visorC)
-	// })
+	// Known issue: visor containers do not restart cleanly, as process state is not fully
+	// reset. So no subtest restarts all three visors at once.
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -144,9 +139,8 @@ func TestRestart(t *testing.T) {
 			restartedAt := time.Now()
 			require.NoError(t, env.ContainerRestart(tc.restartList...))
 
-			// Wait for DMSG to be ready on all restarted visors. The cutoff is the
-			// restart itself: anything published before that belongs to the process
-			// we just killed, however recent it looks.
+			// Wait for DMSG on the restarted visors. The cutoff is the restart, because older entries
+			// belong to the killed process.
 			for _, visor := range tc.restartList {
 				t.Logf("Waiting for DMSG to be ready on %s", visor)
 				if err := env.WaitForFreshDmsgDiscoveryEntry(visor, 30*time.Second, restartedAt); err != nil {

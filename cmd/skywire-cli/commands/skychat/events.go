@@ -1,7 +1,7 @@
 // Package cliskychat cmd/skywire-cli/commands/skychat/events.go c4-vis-cli
 //
-// NDJSON stream of chat events from the chat app's GET /events SSE endpoint. On reconnect
-// the CLI resends --since=<last seq> so no events are missed, and dedupes by id.
+// NDJSON chat events from GET /events (SSE). On reconnect the CLI resends --since=<last
+// seq> so none are missed, and dedupes by id.
 package cliskychat
 
 import (

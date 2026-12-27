@@ -132,9 +132,8 @@ func TestStdioCaptureSlowTab(t *testing.T) {
 
 const stdioCaptureCrashChildEnv = "SKYWIRE_STDIO_CAPTURE_CRASH_CHILD"
 
-// TestStdioCaptureCrash crashes a child whose fd 2 is captured, with a
-// traceback larger than a pipe holds. It must exit, and its traceback must
-// reach the stderr it started with.
+// TestStdioCaptureCrash crashes a child with a traceback bigger than a pipe. It must exit
+// and the traceback must reach its original stderr.
 func TestStdioCaptureCrash(t *testing.T) {
 	var stderr bytes.Buffer
 	cmd := exec.Command(os.Args[0], "-test.run=^TestStdioCaptureCrashChild$") //nolint:gosec

@@ -14,38 +14,23 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// skychat HTTP addresses — must match the `--addr` args wired into the
-// skychat app entries in testdata/visorA.json (:8001) and visorB.json
-// (:8011). Distinct ports because both visors run as host processes on
-// the same loopback host.
+// These skychat HTTP addresses must match the `--addr` args in testdata/visorA.json and
+// visorB.json. The ports differ because both visors share one host.
 const (
 	skychatAddrA = "127.0.0.1:8001"
 	skychatAddrB = "127.0.0.1:8011"
 )
 
-// TestSkychatSendReceive drives a real skychat DM across two host-process
-// visors, natively (no Docker):
-//
-//   - visor-A's chat-app sends a DM to visor-B over dmsg with a unique
-//     marker and --wait, so the CLI blocks for visor-B's chat-ack. An
-//     "Acked by <pk>" print means visor-B's chat-app actually RECEIVED
-//     and processed the message — a genuine send→receive assertion, not
-//     just sender-side HTTP 200.
-//   - As a second, independent proof, the marker must show up in
-//     visor-B's durable /history (both chat-apps run with --persist).
-//
-// dmsg is used (not skynet) so the DM needs no pre-added route/transport
-// — the dmsg session between the two visors carries it directly.
+// TestSkychatSendReceive sends a DM over dmsg with --wait and also checks visor-B's
+// /history. dmsg needs no pre-added route or transport.
 func TestSkychatSendReceive(t *testing.T) {
 	// On the windows runner visor B's skychat app starts but never serves its
 	// HTTP surface (#5391 CI). darwin and linux cover the send and receive path.
 	if runtime.GOOS == "windows" {
 		t.Skip("skychat on the windows runner never serves on its --addr; covered by darwin and linux")
 	}
-	// skychat is auto_start:false in the configs (like skysocks-client /
-	// vpn-client) so it stays off the visor's fragile cold-start dmsg
-	// window. Start it explicitly now that both visors + the network are
-	// up, then wait for each chat-app's HTTP surface.
+	// skychat is auto_start:false, to stay off the visor's cold-start dmsg window, so start
+	// it now and wait for each HTTP surface.
 	startSkychat(t, rpcA)
 	startSkychat(t, rpcB)
 	requireChatAppReady(t, skychatAddrA, rpcA, "visorA")
@@ -89,10 +74,8 @@ func TestSkychatSendReceive(t *testing.T) {
 	t.Logf("marker present in visor-B history — receipt confirmed independently")
 }
 
-// startSkychat launches the (auto_start:false) skychat app on a visor via
-// its RPC. A benign "already started" is fine — requireChatAppReady is the
-// real gate. Retries a couple of times since a just-ready visor's app
-// proc-manager can briefly reject the start on a cold deployment.
+// startSkychat starts skychat through the visor's RPC. "already started" is fine, and it
+// retries because a cold proc-manager can reject the start.
 func startSkychat(t *testing.T, rpc string) {
 	t.Helper()
 	for attempt := 1; attempt <= 3; attempt++ {
@@ -105,15 +88,11 @@ func startSkychat(t *testing.T, rpc string) {
 	}
 }
 
-// requireChatAppReady polls the skychat app's /status (via `cli skychat
-// status`) until it answers, so the send doesn't race app startup. On
-// timeout it dumps the app's launcher status + the visor log tail so a
-// startup failure is diagnosable (the harness wipes the workdir on exit).
+// requireChatAppReady polls skychat's /status until it answers. On timeout it dumps the
+// launcher status and visor log tail.
 func requireChatAppReady(t *testing.T, addr, rpc, logName string) {
 	t.Helper()
-	// Generous window: on a marginally-ready visor (cold dmsg deployment),
-	// the app-launcher can be slow to spawn skychat. The HTTP bind itself
-	// is near-instant once launched, so this only covers launch latency.
+	// The window is generous because a cold visor can be slow to spawn skychat.
 	deadline := time.Now().Add(120 * time.Second)
 	var lastErr error
 	var lastOut string
@@ -135,10 +114,8 @@ func requireChatAppReady(t *testing.T, addr, rpc, logName string) {
 	t.Fatalf("skychat app never became reachable at %s", addr)
 }
 
-// visorLogGrep returns the last n lines of a visor's log that contain sub —
-// used to surface an app's own output (e.g. "[skychat]") from under the
-// visor's dmsg DEBUG churn, which otherwise floods the plain tail and buries
-// the app's real startup/exit reason.
+// visorLogGrep returns the last n log lines containing sub, to find an app's own output
+// under the visor's dmsg debug churn.
 func visorLogGrep(name, sub string, n int) string {
 	b, err := os.ReadFile(filepath.Join(env.work, name+".log"))
 	if err != nil {
@@ -159,10 +136,8 @@ func visorLogGrep(name, sub string, n int) string {
 	return strings.Join(hits, "\n")
 }
 
-// visorLogTail returns the last n lines of a visor's log in the harness
-// workdir (which still exists during the test; teardown removes it). Runs of
-// lines carrying the same message (differing only by their leading timestamp)
-// are collapsed to "…(×N)" so a hot log-spam loop can't bury the real error.
+// visorLogTail returns the last n lines of a visor's log, collapsing repeated messages
+// so that log spam cannot bury the real error.
 func visorLogTail(name string, n int) string {
 	b, err := os.ReadFile(filepath.Join(env.work, name+".log"))
 	if err != nil {

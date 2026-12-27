@@ -1,7 +1,7 @@
 // Package cliptyfs cmd/skywire-cli/commands/ptyfs/mounts.go c4-vis-cli
 //
-// The saved mounts in pty_fs_mounts, which the visor mounts at start and
-// keeps mounted. `mount --persist` adds one and `mounts` lists or removes them.
+// The saved mounts in pty_fs_mounts, which the visor mounts at start and keeps mounted.
+// `mount --persist` adds one and `mounts` lists or removes them.
 package cliptyfs
 
 import (

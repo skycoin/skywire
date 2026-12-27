@@ -2,10 +2,8 @@
 
 // Package cliptyfs cmd/skywire-cli/commands/ptyfs/mount_android.go c4-vis-cli
 //
-// An Android app cannot mount with FUSE. Here a mount is a root of the
-// app's document provider instead, which the Files app and the system
-// document picker show as a storage location. Documents serves them; the
-// app's platform bridge answers the system's calls from it.
+// Android apps cannot use FUSE, so a mount is a root of the app's document provider, shown
+// in the Files app and document picker.
 package cliptyfs
 
 import (
@@ -137,9 +135,8 @@ var umountCmd = &cobra.Command{
 	},
 }
 
-// MountRun serves m as a document provider root for the visor
-// (visor.Options.PtyFsMountRun). dial opens the visor's own stream to the
-// peer's pty port.
+// MountRun serves m as a document provider root for the visor (visor.Options.PtyFsMountRun).
+// dial opens the stream to the peer's pty port.
 func MountRun(ctx context.Context, m visorconfig.PtyFsMount, dial func() (net.Conn, error)) error {
 	sftpDial := func() (io.ReadWriteCloser, error) {
 		conn, err := dial()

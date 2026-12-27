@@ -1,7 +1,7 @@
 // Package cliskychat cmd/skywire-cli/commands/skychat/verbose.go c4-vis-cli
 //
-// A minimal copy of the chat-app's /status counters, used by `send --verbose` to show
-// which layer absorbed a failure. Importing the chat-app would pull in its dependencies.
+// A minimal copy of the chat-app's /status counters for `send --verbose`, to avoid
+// importing the chat-app and its dependencies.
 package cliskychat
 
 import (

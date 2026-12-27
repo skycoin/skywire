@@ -1,7 +1,7 @@
 // Package commands cmd/apps/skychat/commands/history_wiring_test.go c4-app-chat
 //
-// Tests for persistence wiring without a visor. They toggle package globals, so each snapshots
-// and restores them.
+// Tests persistence wiring without a visor. The tests toggle package globals, so each one
+// snapshots and restores them.
 package commands
 
 import (

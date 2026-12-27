@@ -1,9 +1,5 @@
-// Package ping — coverage_test.go: exercises the non-RPC surface of the
-// ping subcommands: the human/NDJSON formatters, the per-run stats
-// aggregators, the event classifiers, and the two TUI models
-// (mux-bandwidth and ping-tree) driven through applyEvent and the renderers
-// with synthetic rpcgrpc events. The cobra RunE bodies and the gRPC
-// stream consumers (which need a live visor) are not covered here.
+// Tests the non-RPC parts of ping (formatters, stats, classifiers, TUI models). Cobra
+// RunE and gRPC consumers need a live visor.
 package ping
 
 import (

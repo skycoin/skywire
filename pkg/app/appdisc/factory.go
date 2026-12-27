@@ -12,13 +12,8 @@ import (
 
 // Note: HeartbeatInterval default is skyenv.ServiceDiscUpdateInterval (90 seconds)
 
-// Factory creates appdisc.Updater instances based on the app name.
-//
-// The updater constructors (VisorUpdater/PublicVisorUpdater/AppUpdater) build
-// service-discovery HTTP clients and so live in factory_native.go
-// (//go:build !tinygo); on the TinyGo js/wasm target factory_tinygo.go hands
-// out emptyUpdater. Client is typed `any` (an *http.Client on native) so this
-// shared struct definition stays net/http-free.
+// Factory creates appdisc.Updater instances by app name. Client is typed `any` so this
+// shared struct stays free of net/http.
 type Factory struct {
 	Log            logging.FieldLogger
 	MLog           *logging.MasterLogger
@@ -33,17 +28,11 @@ type Factory struct {
 	PublicIPFunc      func() string
 	HeartbeatInterval time.Duration // Interval for service discovery heartbeats
 	Geo               any           // *geo.LocationData on native builds; visor geolocation in service entries
-	// GeoFunc, when set, is a `func() *geo.LocationData` that returns the visor's
-	// CURRENT geolocation. It is preferred over Geo so a heartbeat picks up the
-	// geo once the async public-IP/geo lookup finishes — Geo alone was a nil
-	// snapshot captured at init (before that lookup), which dropped country from
-	// every registration that lost the race.
+	// GeoFunc, when set, is a `func() *geo.LocationData`. It is preferred over Geo, which
+	// can be nil if captured before the async geo lookup finished.
 	GeoFunc any
-	// EntrySink, when set, is a `servicedisc.EntrySink` handed to every
-	// service-discovery client this factory builds, so the visor's
-	// SD-registration-over-CXO publisher sees the exact entries the SD
-	// accepted. Typed `any` for the same reason as Client/Geo: pkg/servicedisc
-	// pulls net/http, which this shared struct must not.
+	// EntrySink, when set, is a `servicedisc.EntrySink` for every SD client, so registration
+	// over CXO sees the accepted entries. It is `any` to keep net/http out.
 	EntrySink any
 }
 

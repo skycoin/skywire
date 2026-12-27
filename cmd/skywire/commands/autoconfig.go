@@ -1,36 +1,7 @@
 // Package commands cmd/skywire/commands/autoconfig.go c4-vis-cli
 //
-// `skywire autoconfig` is the single entry point operators use to
-// (re)generate the visor config and (re)start the service. The shape
-// of the output — paths, owner, systemd unit — is driven entirely by
-// the SKYENV file (default /etc/skywire.conf, with one level of
-// SKYENV= redirect honored by pkg/cmdutil/skyenv).
-//
-// Identity model:
-//
-//	PKGENV=true  → /opt/skywire/* paths, system-level systemd unit.
-//	               When SKYWIRE_USER=name is also set in the file,
-//	               autoconfig writes a drop-in pinning User= and
-//	               chowns /opt/skywire/* to that user, so the visor
-//	               runs as them.
-//
-//	USRENV=true  → $HOME-based paths, user-level systemd unit
-//	               (`systemctl --user`).
-//
-//	neither set  → euid==0 falls back to PKGENV behavior, otherwise
-//	               USRENV. This preserves the legacy "root install"
-//	               flow for operators who haven't migrated.
-//
-//	OUTPUT=path  → overrides the config path either mode picked, and
-//	               is passed on as `cli config gen -o <path>`. A
-//	               relative path resolves against the CURRENT WORKING
-//	               DIRECTORY (what `config gen -o` does), which is how
-//	               a repo-local dev loop keeps ./skywire-config.json in
-//	               sync with ./skywire.conf. The unit (system vs
-//	               --user) still comes from PKGENV/USRENV.
-//
-// The only env var autoconfig itself reads is SKYENV (the path to
-// the env file). Everything else lives inside that file.
+// `skywire autoconfig` regenerates the config and restarts the service, driven by the
+// SKYENV file (default /etc/skywire.conf). PKGENV, USRENV and OUTPUT set paths.
 package commands
 
 import (
@@ -70,27 +41,19 @@ const (
 	colorBold   = "\033[1m"
 )
 
-// systemdDropIn is where autoconfig writes a per-install User= /
-// Group= override. systemd merges *.conf files in this directory
-// over the package-shipped unit; touching the unit file directly
-// would be clobbered by the next package upgrade.
+// systemdDropIn is the User=/Group= override. Editing the packaged unit instead would be
+// overwritten on upgrade.
 const systemdDropIn = "/etc/systemd/system/skywire.service.d/skywire-user.conf"
 
 // deploymentDropIn sets SKYDEPLOY on the visor unit.
 var deploymentDropIn = "/etc/systemd/system/skywire.service.d/skywire-deployment.conf"
 
-// autoconfigVals holds the runtime values of the autoconfig flags.
-// Lives at package level so the Run function can read them; the
-// pkg/skywireconfig/autoconfigcmd factory wires the bindings.
+// autoconfigVals holds the flag values, bound by the autoconfigcmd factory.
 var autoconfigVals autoconfigcmd.Values
 
 func init() {
 	autoconfigCmd = autoconfigcmd.New(&autoconfigVals)
-	// Preserved from the pre-factory inlined version. The factory
-	// produces a generic, non-hidden command; the binary makes it
-	// hidden so it doesn't pollute the top-level help listing
-	// (operators reach it via the autoconfig package install
-	// step, not via interactive discovery).
+	// Hide the factory's command from top-level help. Package installs run it.
 	autoconfigCmd.Hidden = true
 	autoconfigCmd.Run = autoconfigRun
 	help := autoconfigCmd.HelpFunc()
@@ -101,9 +64,8 @@ func init() {
 	RootCmd.AddCommand(autoconfigCmd)
 }
 
-// showSkyenvDefaults puts the values in the skywire.conf autoconfig would edit
-// in place of the flag defaults, for --help only. A flag left out keeps that
-// value, since only the flags passed are written.
+// showSkyenvDefaults shows the skywire.conf values as flag defaults in --help only. Only
+// passed flags are written.
 func showSkyenvDefaults(c *cobra.Command) {
 	path := skyenvfile.Path()
 	vals, err := skyenvfile.Values(path)
@@ -125,17 +87,8 @@ func showSkyenvDefaults(c *cobra.Command) {
 	c.Long += "\n\nDefaults shown are the values in " + path + "; a flag you leave out keeps its value."
 }
 
-// collectSkyenvEdits walks the autoSet* flags and assembles the list
-// of edits to apply to /etc/skywire.conf. Only flags the operator
-// actually passed are included — un-passed flags leave the
-// corresponding lines untouched.
-//
-// The flag → SKYENV mapping is authoritatively defined in
-// pkg/skywireconfig/autoconfigcmd.EnvMap(); for the actual
-// VALUES we read from autoconfigVals via tiny switch helpers.
-// Keeping the mapping there means the WASM consumer (apt-repo
-// install page) and this Run-path agree on which env var each
-// flag writes.
+// collectSkyenvEdits lists edits for only the passed flags. The flag to SKYENV mapping is
+// autoconfigcmd.EnvMap(), shared with the WASM install page.
 func collectSkyenvEdits(cmd *cobra.Command) []skyenvEdit {
 	var edits []skyenvEdit
 
@@ -309,9 +262,8 @@ func collectSkyenvEdits(cmd *cobra.Command) []skyenvEdit {
 	return edits
 }
 
-// resolvedConfig captures the answers autoconfig derives from the
-// skyenv file once, so every step downstream agrees on which paths
-// and which systemd unit to operate on.
+// resolvedConfig holds what is derived from the skyenv file once, so all steps agree on
+// paths and unit.
 type resolvedConfig struct {
 	skyenvPath  string // resolved env file path (after SKYENV= redirect)
 	usrEnv      bool
@@ -324,26 +276,19 @@ type resolvedConfig struct {
 	configPath  string // resolved skywire.json path
 	useUserUnit bool   // true = `systemctl --user`, false = system unit
 	noRestart   bool   // --no-restart: apply config but skip the service restart (pty-safe)
-	// outputSet records that ${OUTPUT} in the skyenv file — not the
-	// PKGENV/USRENV default — decided configPath. generateConfig then
-	// pins `cli config gen -o <configPath>` instead of -p/-u.
+	// outputSet means ${OUTPUT} chose configPath, so generateConfig passes -o instead of -p
+	// or -u.
 	outputSet bool
-	// skyenvMissing is true when SKYENV names a file that does not
-	// exist. The parser treats a missing env file as "no variables
-	// set", so every value silently falls back to its flag default —
-	// the single most confusing way for autoconfig to go wrong.
+	// skyenvMissing means SKYENV names a nonexistent file, which would silently fall back to
+	// all flag defaults.
 	skyenvMissing bool
 }
 
-// autoconfigCmd is constructed in init() via the autoconfigcmd factory
-// so the flag set is shared with WASM consumers (apt-repo install
-// page). Use, Short, Long, and flag bindings all come from the
-// factory; this file only contributes Hidden=true and the Run body.
+// autoconfigCmd is built in init() by the autoconfigcmd factory, sharing flags with WASM
+// consumers. This file only adds Hidden and Run.
 var autoconfigCmd *cobra.Command
 
-// autoconfigRun is the Run function attached to autoconfigCmd in
-// init(). Extracted from the pre-factory inline closure so the
-// init body stays small.
+// autoconfigRun is the Run function of autoconfigCmd.
 func autoconfigRun(cmd *cobra.Command, args []string) {
 	if cmdutil.Getenv("NOAUTOCONFIG") == "true" {
 		cmdutil.Println("autoconfiguration disabled. to configure and start skywire run: skywire autoconfig")
@@ -360,22 +305,8 @@ func autoconfigRun(cmd *cobra.Command, args []string) {
 		target = defaultSkyenvPath()
 	}
 
-	// Create the SKYENV file from the template when it is absent, on the
-	// same terms the deb/arch install hook uses:
-	//
-	//	[[ ! -f /etc/skywire.conf ]] && skywire cli config gen -pqQ /etc/skywire.conf
-	//
-	// It is generate-once-if-absent and NEVER an overwrite, so operator
-	// edits survive every later run. Installs with no packaging hook — a
-	// `go install`, a release binary unpacked by hand, the browser visor —
-	// otherwise never get the file at all: every knob in it is invisible
-	// because there is nothing to read, and `--<flag>` below dies because
-	// skyenvfile.Update can only edit a file that already exists.
-	//
-	// A failure here is NOT fatal: an unwritable /etc is a perfectly
-	// ordinary unprivileged run, and autoconfig still generates a config
-	// from flags and defaults exactly as it did before. Only an edit that
-	// was actually requested still fails loudly, below.
+	// Create the SKYENV file from the template only if absent, never overwriting, since flag
+	// edits need an existing file. Failure is not fatal.
 	if skyenvMistyped(pre) {
 		cmdutil.Printf("%s>>> FATAL:%s SKYENV=%s does not exist, and %s does\n", colorRed, colorReset, cmdutil.Getenv("SKYENV"), pre.configPath)
 		cmdutil.Printf("            going on would replace that config with one made of defaults\n")
@@ -389,12 +320,8 @@ func autoconfigRun(cmd *cobra.Command, args []string) {
 		pre = resolveConfig()
 	}
 
-	// Apply any operator-requested skywire.conf edits before
-	// the rest of autoconfig sources the file. Each `--flag`
-	// rewrites the corresponding env line in place (uncomment +
-	// new value), preserving every other line. The subsequent
-	// `cli config gen` invocation reads the updated file via
-	// SKYENV so the new values take effect on the same run.
+	// Apply flag edits to skywire.conf first, so the later `config gen` reads them on this
+	// same run.
 	edits := collectSkyenvEdits(cmd)
 	if len(edits) > 0 {
 		if err := updateSkyenvFile(target, edits); err != nil {
@@ -423,10 +350,8 @@ func autoconfigRun(cmd *cobra.Command, args []string) {
 
 	resolved := resolveConfig()
 
-	// SKYENV names a file that isn't there. The skyenv parser reports a
-	// missing file as "no variables set", so continuing would write a
-	// config built entirely from flag defaults — no SK, no hypervisors,
-	// is_public false — over whatever the operator already had. Stop.
+	// Stop on a missing SKYENV file, or a config of flag defaults (no SK, no hypervisors)
+	// would overwrite the operator's.
 	if resolved.skyenvMissing {
 		cmdutil.Printf("%s>>> FATAL:%s SKYENV=%s does not exist\n", colorRed, colorReset, cmdutil.Getenv("SKYENV"))
 		cmdutil.Printf("            a missing skyenv file reads as empty, so every value would fall back to its default\n")
@@ -468,21 +393,8 @@ func autoconfigRun(cmd *cobra.Command, args []string) {
 	}
 	msg3(fmt.Sprintf("%sSkywire%s configuration updated\nconfig path: %s%s%s", colorBlue, colorReset, colorPurple, resolved.configPath, colorReset))
 
-	// PKGENV mode: keep the systemd drop-in in sync with
-	// SKYWIRE_USER. When SKYWIRE_USER is set, write a drop-in
-	// pinning User= and chown the install to that user. When it's
-	// unset (or the operator switched away from it), tear down a
-	// previously-written drop-in so the unit reverts to running
-	// as root — otherwise the stale `User=<old_user>` would
-	// either fail CHDIR (if that user no longer has access to
-	// the install) or fail the visor's `--pkg requires root`
-	// pre-run check (because the drop-in still pins a non-root
-	// User= even though the operator's policy changed).
-	//
-	// Only meaningful when invoked as root: chowning root-owned
-	// files and writing under /etc/systemd/system/ both need it.
-	// When run as the target user already, we skip both branches
-	// and let the operator manage them out of band.
+	// As root in PKGENV mode, sync the drop-in with SKYWIRE_USER, removing it when unset, so
+	// a stale User= cannot break the service.
 	if runtime.GOOS == "linux" && !resolved.usrEnv && os.Geteuid() == 0 {
 		daemonReload := false
 		switch {
@@ -502,10 +414,7 @@ func autoconfigRun(cmd *cobra.Command, args []string) {
 				cmdutil.Printf("%sWarning:%s chown %s failed: %v\n", colorYellow, colorReset, skyenv.SkywirePath, err)
 			}
 		default:
-			// SKYWIRE_USER unset → ensure no stale drop-in is
-			// present that would still pin the unit to a
-			// non-root user. Idempotent: silent when there's
-			// nothing to remove.
+			// With SKYWIRE_USER unset, remove any stale drop-in. Silent if there is none.
 			if _, statErr := os.Stat(systemdDropIn); statErr == nil {
 				if err := os.Remove(systemdDropIn); err != nil {
 					cmdutil.Printf("%sWarning:%s could not remove stale drop-in %s: %v\n", colorYellow, colorReset, systemdDropIn, err)
@@ -528,12 +437,8 @@ func autoconfigRun(cmd *cobra.Command, args []string) {
 		}
 	}
 
-	// SKYBIAN auto-start: legacy appliance bootstrap. Limited to
-	// PKGENV mode; user-mode appliances aren't a thing.
-	// Linux-only — Windows service registration is the Phase 2
-	// piece of the autoconfig parity project (see project memory
-	// project_windows_autoconfig_parity.md). For now Windows
-	// operators run `skywire visor` directly after autoconfig.
+	// SKYBIAN auto-start for Linux appliances, PKGENV mode only. Windows operators run
+	// `skywire visor` themselves for now.
 	if runtime.GOOS == "linux" && !resolved.useUserUnit && cmdutil.Getenv("SKYBIAN") == "true" {
 		msg3("Enabling skywire service and starting...")
 		systemctlRun("enable", "--now", "skywire.service")
@@ -541,9 +446,8 @@ func autoconfigRun(cmd *cobra.Command, args []string) {
 
 	restartOrPrompt(resolved)
 
-	// Public key — read from the freshly-generated config rather
-	// than spawning another `skywire cli visor pk` (which would
-	// race against a still-restarting visor RPC port).
+	// Read the key from the new config, not `cli visor pk`, which would race a restarting
+	// visor's RPC.
 	conf, err := visorconfig.ReadFile(resolved.configPath)
 	pubkey := ""
 	if err == nil && conf != nil {
@@ -557,9 +461,8 @@ func autoconfigRun(cmd *cobra.Command, args []string) {
 	hypervisor := conf != nil && conf.Hypervisor != nil && conf.Hypervisor.Enable
 
 	if hypervisor {
-		// Derive the UI port from the config rather than hardcoding :8000 —
-		// the platform default differs (js binds :8001) and the operator may
-		// have overridden hypervisor.http_addr.
+		// Take the UI port from config, since defaults differ (js uses :8001) and it may be
+		// overridden.
 		hvAddr := visorconfig.HTTPAddr()
 		if conf.Hypervisor != nil && conf.Hypervisor.HTTPAddr != "" {
 			hvAddr = conf.Hypervisor.HTTPAddr
@@ -610,11 +513,8 @@ func autoconfigRun(cmd *cobra.Command, args []string) {
 		printWelcome(pubkey, hypervisor)
 	}
 
-	// Platform-specific final step. Native: no-op (the service restart
-	// already happened in restartOrPrompt, asynchronously). js/wasm:
-	// starts the visor in the FOREGROUND — the browser has no init
-	// system, so autoconfig itself becomes the visor process, exactly
-	// like running `skywire visor -c <path>` in the terminal.
+	// No-op natively (restartOrPrompt already restarted). On js/wasm there is no init system,
+	// so this becomes the foreground visor.
 	finishAutoconfig(resolved)
 }
 
@@ -631,9 +531,8 @@ func skyenvMistyped(r resolvedConfig) bool {
 	return err == nil
 }
 
-// resolveConfig reads the skyenv file and translates it to the
-// concrete answers downstream code needs. Falls back gracefully to
-// the legacy PKGENV-on-root behavior when the file is silent.
+// resolveConfig reads the skyenv file into concrete paths and units, falling back to
+// PKGENV for root when the file is silent.
 func resolveConfig() resolvedConfig {
 	r := resolvedConfig{}
 	r.noRestart = autoconfigVals.NoRestart
@@ -644,14 +543,8 @@ func resolveConfig() resolvedConfig {
 			r.skyenvPath = candidate
 		}
 	} else {
-		// An explicit SKYENV is an assertion that THIS file holds the
-		// settings. Absolutize it so the `cli config gen` subprocess
-		// resolves the same file regardless of its own working
-		// directory, and record a miss so the caller can fail loudly
-		// instead of silently generating an all-defaults config.
-		// SKYENV is an operator-supplied path by design — naming the
-		// env file is the whole point of the variable, and the parser
-		// below reads it either way. This only checks whether it exists.
+		// Make an explicit SKYENV absolute for the `config gen` subprocess and record a miss so
+		// the caller fails loudly.
 		if _, err := os.Stat(r.skyenvPath); err != nil { //nolint:gosec
 			r.skyenvMissing = true
 		} else if abs, err := filepath.Abs(r.skyenvPath); err == nil {
@@ -665,9 +558,8 @@ func resolveConfig() resolvedConfig {
 	r.deployment = cmdutil.SkyenvString("${DEPLOYMENT:-}", r.skyenvPath)
 	r.skydeploy = cmdutil.SkyenvString("${SKYDEPLOY:-}", r.skyenvPath)
 
-	// Implicit fallback when neither flag is set in the env file:
-	// root → package mode, otherwise user mode. Mirrors what the
-	// `config gen` defaults already produce.
+	// With neither PKGENV nor USRENV set, root means package mode, else user mode, matching
+	// `config gen`.
 	if !r.pkgEnv && !r.usrEnv {
 		if os.Geteuid() == 0 {
 			r.pkgEnv = true
@@ -685,18 +577,8 @@ func resolveConfig() resolvedConfig {
 		r.useUserUnit = false
 	}
 
-	// ${OUTPUT} in the skyenv file overrides the mode-derived path.
-	// `cli config gen` already reads OUTPUT as the default for -o, so
-	// without this autoconfig generated into OUTPUT while stat-checking,
-	// reporting and (on the next run) reading the PKGENV/USRENV path —
-	// the same class of divergence the -p/-u propagation fixed.
-	//
-	// A relative OUTPUT resolves against the CURRENT WORKING DIRECTORY,
-	// not the skyenv file's directory. That is what `cli config gen -o`
-	// itself does (its PreRun runs filepath.Abs on the value), and
-	// autoconfig's whole job here is to agree with the generator. It is
-	// also what the repo-local dev loop wants: it cds to the repo root
-	// and OUTPUT='./skywire-config.json' is the visor's config there.
+	// ${OUTPUT} overrides the mode path. A relative one resolves against the cwd, not the
+	// skyenv dir, to agree with `config gen -o`.
 	if out := cmdutil.SkyenvString("${OUTPUT}", r.skyenvPath); out != "" {
 		r.outputSet = true
 		r.configPath = out
@@ -709,27 +591,8 @@ func resolveConfig() resolvedConfig {
 	return r
 }
 
-// generateConfig invokes `skywire cli config gen` with regen +
-// hide flags. -p/-u is propagated from the autoconfig-resolved mode
-// so cli config gen writes to the SAME absolute config path that
-// autoconfig resolved.
-//
-// History: an earlier version intentionally OMITTED -p/-u under the
-// theory that cli config gen would re-derive PKGENV/USRENV from the
-// SKYENV file via scriptExecBool. That theory only holds when
-// PKGENV=true (or USRENV=true) is set explicitly in /etc/skywire.conf.
-// In the common operator case where neither key is set,
-// resolveConfig auto-elects pkgEnv via `os.Geteuid() == 0`, but cli
-// config gen — running as a separate process — sees both flags
-// default to false, falls through to the relative-path branch in
-// PreRun (`confPath = skyenv.ConfigName`), and writes
-// `skywire-config.json` to the autoconfig invoker's cwd (typically
-// /root/). The pre-existing `/opt/skywire/skywire.json` stayed
-// untouched, autoconfig's downstream `os.Stat` check passed against
-// the stale file, the visor restarted on its old config, and
-// `cli config show .hypervisors` returned `[]` even though
-// HYPERVISORPKS / ISHYPERVISOR were set in the env file. Propagating
-// -p/-u from resolvedConfig closes the gap.
+// generateConfig runs `cli config gen`, passing -p/-u from r. Without them a subprocess
+// may write to the cwd, leaving the real config stale.
 func generateConfig(r resolvedConfig, hvArg string, edits []skyenvEdit) error {
 	args, printableArgs := buildGenArgs(r, hvArg, edits)
 
@@ -742,36 +605,18 @@ func generateConfig(r resolvedConfig, hvArg string, edits []skyenvEdit) error {
 	return execConfigGen(r, args)
 }
 
-// buildGenArgs assembles the `cli config gen` invocation. Split out of
-// generateConfig so the flag choices — above all which write-target flag
-// is pinned — are unit-testable without spawning a subprocess. Returns
-// (args actually passed, args shown to the operator).
+// buildGenArgs assembles the `config gen` args, returning (passed, shown), separate so
+// the flag choices are testable without a subprocess.
 func buildGenArgs(r resolvedConfig, hvArg string, edits []skyenvEdit) (args, printableArgs []string) {
-	// printableArgs is what we PRINT for the operator to copy-paste.
-	// Intentionally omits -w (we suppress the noisy fetch logs
-	// ourselves). If the install fails, the operator can paste this
-	// exact line and see the full debug logging that we hid.
+	// printableArgs is the line shown to copy-paste. It omits -w so a rerun shows full debug
+	// logs.
 	printableArgs = []string{"cli", "config", "gen", "-r"}
 
-	// args is what we ACTUALLY pass. -w suppresses the success-path
-	// JSON dump (echoing the SK + every service URL on every install
-	// is noisy and a perceived secret-leak risk on shared terminals).
+	// Pass -w to suppress the JSON dump, which would echo the SK on shared terminals.
 	args = []string{"cli", "config", "gen", "-r", "-w"}
 
-	// Pin the write target to the path autoconfig resolved.
-	//
-	// ${OUTPUT} set in the skyenv file → -o <absolute path>. -p/-u are
-	// deliberately NOT passed alongside it: gen only consults them when
-	// -o is unset, and -u additionally forces the local hypervisor on,
-	// which would silently override ISHYPERVISOR=false.
-	//
-	// Otherwise pin the mode autoconfig resolved. Without this, cli
-	// config gen's own scriptExecBool defaults (`${PKGENV:-false}` /
-	// `${USRENV:-false}`) silently mis-resolve to false when the env
-	// file doesn't set those keys explicitly, and gen writes to a
-	// cwd-relative path instead of the absolute /opt/skywire/skywire.json
-	// (PKGENV) or ~/skywire-config.json (USRENV) that autoconfig already
-	// stat-checks downstream.
+	// Pin the path with -o for ${OUTPUT}, without -p/-u as -u forces the hypervisor on.
+	// Otherwise pin the mode, or gen writes to a cwd-relative path.
 	switch {
 	case r.outputSet:
 		args = append(args, "-o", r.configPath)
@@ -798,12 +643,8 @@ func buildGenArgs(r resolvedConfig, hvArg string, edits []skyenvEdit) (args, pri
 			printableArgs = append(printableArgs, flag)
 			break
 		}
-		// New install? Default to enabling the local hypervisor.
-		// An EXISTING config keeps whatever it has: regen rewrites the
-		// whole file, so without re-asserting -i here a hypervisor that
-		// was only ever enabled by this same implicit default (no
-		// ISHYPERVISOR=true in the env file) would silently lose its UI
-		// on the next autoconfig run.
+		// New installs enable the local hypervisor. Existing configs keep theirs, or regen would
+		// silently drop a UI enabled only by this default.
 		if _, err := os.Stat(r.configPath); errors.Is(err, fs.ErrNotExist) {
 			args = append(args, "-i")
 			printableArgs = append(printableArgs, "-i")
@@ -816,20 +657,14 @@ func buildGenArgs(r resolvedConfig, hvArg string, edits []skyenvEdit) (args, pri
 		printableArgs = append(printableArgs, "-j", hvArg)
 	}
 
-	// Platform-specific gen args (js appends --nofetch: the browser
-	// can't reach the services-config URL cross-origin, and the
-	// embedded fallback is what the fetch failure path would land on
-	// anyway — skip the stall).
+	// Platform gen args (js adds --nofetch, since the services URL is unreachable
+	// cross-origin).
 	extra := extraGenArgs()
 	args = append(args, extra...)
 	printableArgs = append(printableArgs, extra...)
 
-	// Every edit just written to the SKYENV file, as the gen flag that sets
-	// the same thing. gen reads that file into its flag DEFAULTS when the
-	// program starts; in a subprocess that is after the edit, in the browser
-	// build (which re-enters gen in this process) it is before, and the edit
-	// would be lost. Explicit flags make both paths read the same. Keys that
-	// the arguments above already carry are left to them.
+	// Pass each SKYENV edit as a gen flag too, since the browser build re-enters gen in
+	// process after the file defaults were already read.
 	for _, e := range edits {
 		switch e.Key {
 		case "PKGENV", "USRENV", "ISHYPERVISOR", "HYPERVISORPKS":
@@ -863,26 +698,15 @@ func systemctlRun(args ...string) {
 // skywire.service, which then runs with that user's own group.
 func writeSystemdDropIn(username string) error {
 	content := fmt.Sprintf("# Managed by `skywire autoconfig`. Edits will be overwritten.\n[Service]\nUser=%s\n", username)
-	// Systemd drop-in dir + file are intentionally world-readable.
-	// systemctl reads these as root regardless, but the operator may
-	// also want to inspect them without sudo.
+	// The drop-in dir and file are world-readable on purpose, so operators can inspect them.
 	if err := os.MkdirAll(filepath.Dir(systemdDropIn), 0o755); err != nil { //nolint:gosec
 		return err
 	}
 	return pathutil.FileReplace(systemdDropIn, []byte(content), 0o644)
 }
 
-// chownInstall recursively chowns the package install path to the
-// configured user. Skipped silently if the user doesn't exist
-// (common during a partial install where postinstall hasn't created
-// the user yet); the operator sees a warning instead.
-//
-// Windows: POSIX uid/gid don't translate. SKYWIRE_USER on Windows is
-// resolved at Service install time by setting the service's run-as
-// account, not by chmodding files — see project memory
-// project_windows_autoconfig_parity.md Phase 2 for the ServiceInstall
-// integration. Returns nil here so the caller's "Warning: chown
-// failed" branch doesn't fire for a no-op.
+// chownInstall chowns the install path to the user, warning if the user does not exist.
+// On Windows it is a no-op returning nil.
 func chownInstall(username string) error {
 	if runtime.GOOS == "windows" {
 		return nil
@@ -894,9 +718,7 @@ func chownInstall(username string) error {
 	uid, _ := strconv.Atoi(u.Uid) //nolint:errcheck
 	gid, _ := strconv.Atoi(u.Gid) //nolint:errcheck
 	root := skyenv.SkywirePath
-	// Walk root is the package install path (e.g. /opt/skywire) under
-	// our control; symlink-TOCTOU isn't a realistic threat for an
-	// install-time chown of paths the package itself just laid down.
+	// The root is our own install path, so symlink TOCTOU is not a realistic threat.
 	return filepath.WalkDir(root, func(path string, _ fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -945,9 +767,8 @@ func msg3(msg string) {
 	cmdutil.Printf("%s -->%s%s %s%s\n", colorBlue, colorReset, colorBold, msg, colorReset)
 }
 
-// isLoopbackHost reports whether a listen host serves this machine only.
-// hypervisorUIHost reads the hypervisor's listen address: the host to open it
-// at on this machine, and whether it listens on every interface or loopback only.
+// hypervisorUIHost returns the host to open the hypervisor at from a listen address, and
+// whether it listens on all interfaces or loopback only.
 func hypervisorUIHost(addr string) (localHost string, allInterfaces, loopback bool) {
 	host, _, err := net.SplitHostPort(addr)
 	if err != nil {

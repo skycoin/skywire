@@ -24,10 +24,8 @@ func saveEndpointFetchState(t *testing.T) {
 	})
 }
 
-// TestFetchServiceConfigFallsBackToEmbedded asserts that the "falling back on
-// embedded config" log line corresponds to an actual fallback: `services` must
-// come out populated. The old visorconfig.Fetch logged that message and then
-// returned a nil *Services, which segfaulted its caller.
+// TestFetchServiceConfigFallsBackToEmbedded checks that the fallback really fills
+// `services`, since a nil result segfaulted the caller.
 func TestFetchServiceConfigFallsBackToEmbedded(t *testing.T) {
 	saveEndpointFetchState(t)
 
@@ -43,9 +41,8 @@ func TestFetchServiceConfigFallsBackToEmbedded(t *testing.T) {
 	require.NotEmpty(t, services.AddressResolverDmsg)
 }
 
-// TestApplyServiceEndpointsNoPanicOnEmptyFetch is the direct regression for the
-// nil-dereference at update.go:128: a fetch that yields nothing must leave the
-// config untouched rather than crash the CLI.
+// TestApplyServiceEndpointsNoPanicOnEmptyFetch checks that an empty fetch leaves the config
+// untouched and does not crash.
 func TestApplyServiceEndpointsNoPanicOnEmptyFetch(t *testing.T) {
 	saveEndpointFetchState(t)
 	services = visorconfig.Services{}
@@ -68,10 +65,8 @@ func TestApplyServiceEndpointsNoPanicOnEmptyFetch(t *testing.T) {
 	require.Equal(t, "dmsg://keep-sd:80", conf.Launcher.ServiceDisc)
 }
 
-// TestApplyServiceEndpointsPreservesUnrelatedState checks that -a updates the
-// endpoints and nothing else. The previous implementation replaced conf.Dmsg /
-// conf.Transport / conf.Routing / conf.Launcher wholesale, silently discarding
-// launcher apps, transport ports, dmsg session count and min-hops.
+// TestApplyServiceEndpointsPreservesUnrelatedState checks that -a changes only endpoints and
+// keeps apps, transport ports, dmsg session count and min-hops.
 func TestApplyServiceEndpointsPreservesUnrelatedState(t *testing.T) {
 	saveEndpointFetchState(t)
 	services = deployment.Prod

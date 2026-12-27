@@ -2,12 +2,8 @@
 
 // Package cliptyfs cmd/skywire-cli/commands/ptyfs/mount_js.go c4-vis-cli
 //
-// In a browser visor there is no FUSE: the filesystem every program on the
-// page shares is bottle's jsfs, and jsfs.mount hands a subtree of it to a
-// provider. mount serves that subtree from the peer's sftp subsystem, reached
-// through the local visor like the Linux via-visor path. Every provider call
-// answers from a goroutine, never from the callback, so the page is never
-// held while a request crosses the network.
+// A browser visor has no FUSE, so jsfs.mount serves a subtree from the peer's sftp. Provider
+// calls answer from a goroutine, never the callback, so the page is not held.
 package cliptyfs
 
 import (
@@ -474,9 +470,8 @@ func (m *browserMount) provider(onUnmount func()) (js.Value, func()) {
 	}
 }
 
-// open opens rel with jsfs's (Linux-valued) open flags. A directory gets a
-// handle with no sftp file: sftp cannot open one, and Go reads a directory
-// through readdir on its path anyway.
+// open opens rel with Linux-valued jsfs flags. A directory gets no sftp file, since sftp
+// cannot open one.
 func (m *browserMount) open(rel string, flags int) (any, error) {
 	p := m.remote(rel)
 	const (

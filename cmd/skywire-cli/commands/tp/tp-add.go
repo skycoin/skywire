@@ -77,9 +77,7 @@ var addTpCmd = &cobra.Command{
 		unspecified, the visor tries each type in preference order, with the
 		dmsg relay last-resort. Use --remote <visor-pk> to instead request the
 		transport on a REMOTE visor via the Transport Setup Node (TPS).`,
-	// Require at least one public key, but allow it to arrive via -r/--rpk
-	// or --remote instead of positionally (so `tp add -r <pk>` works rather
-	// than erroring "requires at least 1 arg").
+	// Require a public key, but accept it via -r/--rpk or --remote instead of positionally.
 	Args: func(_ *cobra.Command, args []string) error {
 		if len(args) == 0 && rpk == "" {
 			return fmt.Errorf("requires at least one remote public key (positional, or via -r/--rpk)")
@@ -91,10 +89,8 @@ var addTpCmd = &cobra.Command{
 		if retries < 1 {
 			internal.PrintFatalError(cmd.Flags(), fmt.Errorf("--retries must be at least 1, not %d", retries))
 		}
-		// Validate against the canonical type set (types.Known()) rather than a
-		// hard-coded subset, so newly-added types (squic, webrtc, ws, wt) are
-		// accepted without editing the CLI. The visor still validates and may
-		// refuse a type it can't dial (e.g. ws/wt without an endpoint).
+		// Validate against types.Known() so new types need no CLI change. The visor may still
+		// refuse a type it cannot dial.
 		if transportType != "" && !types.Valid(types.Type(transportType)) {
 			logger.Fatalf("Invalid transport type %q; valid types: %v", transportType, types.Known())
 		}
@@ -119,10 +115,8 @@ var addTpCmd = &cobra.Command{
 			internal.PrintFatalError(cmd.Flags(), err)
 		}
 
-		// --verbose: subscribe to transport-layer logs for the
-		// duration of this command. AddTransport routinely hangs in
-		// the underlying dial when a peer is unreachable; this lights
-		// up the actual handshake / AR / dmsg sequence in real time.
+		// --verbose streams transport-layer logs, since AddTransport often hangs dialing an
+		// unreachable peer.
 		if addVerbose {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
@@ -313,14 +307,8 @@ var addTpCmd = &cobra.Command{
 				cmdutil.Printf("[%d/%d] Adding transport to %s...\n", i+1, len(pks), pk.String())
 			}
 
-			// (Removed pre-creation dmsg port 136 probe. Direct transports
-			// don't need port 136 — that's the route-setup await port,
-			// only consulted when something routes THROUGH a visor — and
-			// the probe was returning false negatives in practice (stale
-			// dmsg-discovery cache picking a delegated server the target
-			// no longer holds, even when the destination is reachable
-			// via other servers). For an explicit reachability check use
-			// `skywire cli dmsg probe <pk> 136`.)
+			// No dmsg port 136 pre-probe, as direct transports do not need it and it gave false
+			// negatives. Use `cli dmsg probe <pk> 136` for that.
 
 			var tp *visorapi.TransportSummary
 			var tpErr error
@@ -348,14 +336,8 @@ var addTpCmd = &cobra.Command{
 					continue
 				}
 			} else {
-				// No transport type specified — try every type in the visor's
-				// preference order (STCPR > QUIC > SUDPH > STCP > WEBRTC > WS > WT >
-				// DMSG), so the DMSG relay is genuinely last-resort instead of the
-				// third thing tried. AddTransport fails fast for a type the visor
-				// can't create or the peer won't accept, so unreachable types just
-				// fall through to the next. Mirrors the router's EnsureBestTransport
-				// auto-creation policy. (Previously this only tried stcpr/sudph/dmsg,
-				// over-using dmsg on NAT'd visors and skipping webrtc/ws/wt/quic/stcp.)
+				// With no type, try all types in preference order so the DMSG relay is last resort,
+				// mirroring the router's EnsureBestTransport.
 				transportTypes := types.PreferenceOrder()
 
 			typeLoop:
@@ -397,10 +379,7 @@ var addTpCmd = &cobra.Command{
 		}
 
 		if jsonOut {
-			// If EVERY attempt failed, surface the error in the JSON output
-			// so callers (tests, scripts, the UI) can see why. Previously
-			// we'd return {"output": []} with exit 1, which left the caller
-			// guessing what went wrong.
+			// If every attempt failed, put the error in the JSON output so callers can see why.
 			if failCount > 0 && successCount == 0 && lastErr != nil {
 				internal.PrintFatalError(cmd.Flags(),
 					fmt.Errorf("tp add failed for all %d target(s): %w", failCount, lastErr))

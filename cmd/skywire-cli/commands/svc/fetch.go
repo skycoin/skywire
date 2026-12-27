@@ -16,11 +16,8 @@ import (
 	"github.com/skycoin/skywire/pkg/serviceuptime"
 )
 
-// Deployment-selection state, shared by every svc subcommand. Registered
-// as persistent flags on RootCmd (see registerDeploymentFlags) so the
-// whole `svc` tree can point at a non-prod deployment consistently —
-// matching what `sd` / `ut` already offer. All default empty / prod so
-// existing invocations behave exactly as before.
+// Deployment-selection state shared by all svc subcommands, registered as persistent
+// flags on RootCmd. All default to empty or prod.
 var (
 	svcTPDURL   string
 	svcDmsgdURL string
@@ -33,10 +30,8 @@ func svcDeployment() deployment.Services {
 	return deployment.Prod
 }
 
-// baseURLFor resolves the deployment base URL for a svc service key,
-// honoring the per-service --tpdurl / --dmsgdurl / --arurl
-// overrides. An explicit override always wins; otherwise the selected
-// deployment's URL is used.
+// baseURLFor returns the base URL for a svc service key. --tpdurl, --dmsgdurl and --arurl
+// override the selected deployment.
 func baseURLFor(service string) string {
 	dep := svcDeployment()
 	switch service {
@@ -59,19 +54,15 @@ func baseURLFor(service string) string {
 	return ""
 }
 
-// registerDeploymentFlags installs the deployment-selection + fetch-chain
-// flags on RootCmd's persistent set, so every svc subcommand inherits one
-// consistent vocabulary (--tpdurl/--dmsgdurl/--arurl, and the
-// --no-cxo/--no-rpc/--no-dmsg/--sk/--config fetch-chain controls).
+// registerDeploymentFlags adds the deployment and fetch-chain flags to RootCmd's
+// persistent set, so all svc subcommands inherit them.
 func registerDeploymentFlags() {
 	pf := RootCmd.PersistentFlags()
 	pf.StringVar(&svcTPDURL, "tpdurl", "", "override the transport-discovery base URL (used by tpd)")
 	pf.StringVar(&svcDmsgdURL, "dmsgdurl", "", "override the dmsg-discovery base URL (used by dmsgd)")
 	pf.StringVar(&svcARURL, "arurl", "", "override the address-resolver base URL (used by ar)")
-	// Fetch-chain controls (--no-cxo/--no-rpc/--no-dmsg/--sk/--config) so
-	// svc can steer the CXO→RPC→DMSG fetch chain like the other groups.
-	// Registered on a throwaway command then merged into the persistent
-	// set, since clirpc.RegisterFetchFlags targets cmd.Flags().
+	// RegisterFetchFlags targets cmd.Flags(), so register on a throwaway command and merge
+	// into the persistent set.
 	fetchFlags := &cobra.Command{}
 	clirpc.RegisterFetchFlags(fetchFlags)
 	pf.AddFlagSet(fetchFlags.Flags())
@@ -100,9 +91,8 @@ func fetchDirectly() func() {
 	return func() { clirpc.NoRPC, clirpc.NoCXO = noRPC, noCXO }
 }
 
-// fetchViaVisorOrDirect fetches data from a service, preferring visor RPC.
-// The direct/HTTP fallback base URL is resolved from the service key via
-// baseURLFor, so the per-service URL overrides apply.
+// fetchViaVisorOrDirect fetches from a service, preferring visor RPC. The fallback URL
+// comes from baseURLFor, so overrides apply.
 func fetchViaVisorOrDirect(cmd *cobra.Command, service, path string) ([]byte, error) {
 	noVisor := directQuery
 	if !directQuery {
@@ -123,9 +113,8 @@ func fetchViaVisorOrDirect(cmd *cobra.Command, service, path string) ([]byte, er
 	return clirpc.FetchServiceURL(cmd.Flags(), url)
 }
 
-// emitPretty renders a raw JSON response. --json / --jq / --shape are
-// routed through the flag-aware cliout printer so they work uniformly;
-// the default human view stays pretty-indented JSON (unchanged).
+// emitPretty prints a raw JSON response indented, or via cliout for --json, --jq and
+// --shape.
 func emitPretty(cmd *cobra.Command, data []byte) {
 	var v any
 	if err := json.Unmarshal(data, &v); err != nil {
@@ -432,11 +421,8 @@ uses a CLI-owned client. Output honors --json.`,
 	},
 }
 
-// tpdUptimeCmd renders TPD's own session history (one row per process
-// incarnation, version-tagged) — recorded by pkg/serviceuptime in the
-// service's local bbolt store. Gaps between sessions = TPD was actually
-// down. Sessions shorter than --restart-loop-threshold get tagged so
-// an operator can spot a TPD that's bouncing.
+// tpdUptimeCmd shows TPD's session history from pkg/serviceuptime. Gaps mean TPD was
+// down, and sessions under --restart-loop-threshold are tagged.
 var tpdUptimeCmd = &cobra.Command{
 	Use:   "uptime",
 	Short: "TPD session history (version-tagged, with restart-loop / down-window detection)",
@@ -458,11 +444,8 @@ sessions show as "(down: <duration>)"; sessions shorter than
 		}
 		data, err := fetchViaVisorOrDirect(cmd, "tpd", path)
 		if err != nil {
-			// A 503 here means the TPD is up but has no session recorder
-			// enabled (pkg/serviceuptime not wired on this deployment's
-			// build), or the endpoint predates it. That's an expected,
-			// operator-actionable state — not a CLI failure — so report it
-			// plainly instead of dumping a raw RPC/HTTP error + exit 1.
+			// 503 or 404 means TPD is up without a session recorder, an expected state, so report it
+			// plainly instead of failing.
 			if strings.Contains(err.Error(), "503") || strings.Contains(err.Error(), "404") {
 				fmt.Fprintln(cmd.ErrOrStderr(), "svc tpd uptime: the transport-discovery reports no session history (HTTP 503/404 from /uptime/sessions).") //nolint:errcheck
 				fmt.Fprintln(cmd.ErrOrStderr(), "This deployment's TPD build does not record its own session history (pkg/serviceuptime not enabled).")     //nolint:errcheck
@@ -472,9 +455,7 @@ sessions show as "(down: <duration>)"; sessions shorter than
 		}
 		var sessions []serviceuptime.SessionRecord
 		if jErr := json.Unmarshal(data, &sessions); jErr != nil {
-			// Service responded but with something other than a session
-			// list — most likely a 503 (recorder not configured) or an
-			// older binary without /uptime. Surface the raw body.
+			// The reply is not a session list, likely 503 or an older binary, so print the raw body.
 			emitPretty(cmd, data)
 			return
 		}

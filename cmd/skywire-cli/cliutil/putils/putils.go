@@ -3,10 +3,8 @@ package putils
 
 import "github.com/skycoin/skywire/cmd/skywire-cli/cliutil/pterm"
 
-// TreeFromLeveledList converts a LeveledList into a nested TreeNode, matching
-// putils.TreeFromLeveledList: the first item is expected at level 0 and
-// becomes a child of the returned root; deeper levels nest under the nearest
-// shallower predecessor (jumps clamp to parent+1).
+// TreeFromLeveledList builds a TreeNode tree like putils. The first item is expected at
+// level 0, under the returned root, and level jumps clamp to parent+1.
 func TreeFromLeveledList(items pterm.LeveledList) pterm.TreeNode {
 	root := &pterm.TreeNode{}
 	// stack[i] points at the last node emitted at level i.

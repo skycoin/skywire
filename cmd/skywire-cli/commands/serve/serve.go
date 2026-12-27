@@ -1,24 +1,7 @@
 // Package cliserve cmd/skywire-cli/commands/serve/serve.go c4-vis-cli
 //
-// `skywire cli serve` — register a localhost port to be served on the
-// network over .skynet / .dmsg. Replaces the older `skywire cli
-// skynet port {add,ls,rm}` tree:
-//
-//	skynet port ls          →  serve
-//	skynet port add <p> --proxy-addr <a>  →  serve add <p> --to <a>
-//	skynet port add <p> --local-port <l>  →  serve add <p> --to <l>
-//	skynet port rm <p>      →  serve rm <p>
-//
-// The single --to flag accepts either a full host:port (`127.0.0.1:9883`,
-// `192.168.1.20:5432`) or just a port (`9883`, treated as `localhost:9883`).
-// The visor side chooses HTTP reverse-proxy vs raw TCP forwarding based
-// on the network port (port 80 → reverse proxy through the dmsghttp
-// logserver; everything else → raw TCP via the skynet/dmsg forwarders).
-// On non-port-80 targets, host:port targets that resolve elsewhere on the
-// network forward there too — useful for exposing a LAN service via skynet
-// without running it on the visor host.
-//
-// The previous static-file helper is retained at `cli util serve`.
+// `skywire cli serve` registers a localhost or host:port target to serve over .skynet and
+// .dmsg. Port 80 is HTTP reverse-proxied, other ports are raw TCP.
 package cliserve
 
 import (
@@ -157,13 +140,8 @@ Examples:
 			VisorPages:    serveVisorPages,
 		}
 
-		// Resolve --to into the right field. The visor schema has two
-		// targets: ProxyAddr (an arbitrary host:port — port 80 uses the
-		// HTTP reverse-proxy on the logserver, every other port uses
-		// raw TCP) and LocalPort (legacy localhost-only short form).
-		// --to accepts either "host:port" or just a port. We use
-		// ProxyAddr whenever the user specifies a host, and LocalPort
-		// when only a port is given.
+		// --to takes "host:port" or a port. A given host goes in ProxyAddr, a bare port in
+		// LocalPort (the legacy localhost-only form).
 		if serveVisorPages && (serveTo != "" || port == 80) {
 			internal.PrintFatalError(cmd.Flags(), fmt.Errorf("--visor-pages takes no --to, and port 80 has them already"))
 		}
@@ -192,16 +170,8 @@ Examples:
 				}
 				fp.ProxyAddr = fmt.Sprintf("%s:%d", host, p)
 			case host == "":
-				// Only fall back to the LocalPort short form when no
-				// host was given. Any explicit host — including
-				// "localhost" and "127.0.0.1" — is preserved verbatim
-				// in ProxyAddr so the visor's net.Dial uses exactly
-				// what the user typed and doesn't go through DNS
-				// resolution at dial time (where the saved LocalPort
-				// short form would reconstruct "localhost:port" and
-				// Go's Happy Eyeballs picks v4 vs v6 based on system
-				// config, sometimes landing on a different listener
-				// than the user intended).
+				// Any explicit host, even "localhost", stays in ProxyAddr, because rebuilding it from
+				// LocalPort could dial v4 or v6 and reach a different listener.
 				fp.LocalPort = p
 			default:
 				fp.ProxyAddr = fmt.Sprintf("%s:%d", host, p)
@@ -265,11 +235,8 @@ func whitelistParse(list string) ([]cipher.PubKey, error) {
 	return keys, nil
 }
 
-// serveWhitelistCmd updates a registered port's PK whitelist in
-// place via UpdateForwardedPort, preserving every other field
-// (label, description, skynet/dmsg toggles, landing-page visibility).
-// Without this, changing a whitelist would require remove + re-add,
-// which interrupts active connections and loses metadata.
+// serveWhitelistCmd updates a port's PK whitelist via UpdateForwardedPort, keeping other
+// fields. Remove and re-add would drop connections and metadata.
 var serveWhitelistCmd = &cobra.Command{
 	Use:   "whitelist <port> <pks-or-clear>",
 	Short: "Set/replace/clear the PK whitelist on an already-registered port",
@@ -295,9 +262,7 @@ Examples:
 		if err != nil {
 			internal.PrintFatalError(cmd.Flags(), err)
 		}
-		// Fetch the current entry so we update in place rather than
-		// reset every other field. Update with a partial would clobber
-		// label/desc/skynet/dmsg/landing-page metadata.
+		// Fetch the current entry first, since a partial update would clobber the other fields.
 		ports, err := rpcClient.ListForwardedPorts()
 		if err != nil {
 			internal.PrintFatalError(cmd.Flags(), err)
@@ -316,11 +281,8 @@ Examples:
 		spec := strings.TrimSpace(args[1])
 		switch strings.ToLower(spec) {
 		case "clear", "none", "":
-			// Clearing a populated whitelist reopens the port to every
-			// authenticated peer. That is a widening of access with no
-			// other signal to the operator, so require intent — but only
-			// when there is something to lose, so clearing an already
-			// open port stays scriptable.
+			// Clearing a non-empty whitelist opens the port to every authenticated peer, so require
+			// --force for that.
 			if len(fp.Whitelist) > 0 && !whitelistForce {
 				internal.PrintFatalError(cmd.Flags(), fmt.Errorf(
 					"port %d is restricted to %d key(s); clearing reopens it to all authenticated peers — pass --force to confirm",
@@ -382,9 +344,7 @@ var servePortRmCmd = &cobra.Command{
 	},
 }
 
-// splitTo accepts either "host:port" or "port" (where the bare port
-// resolves to localhost). Returns the parsed host (may be empty when
-// the input was port-only) and port.
+// splitTo parses "host:port" or "port". The host is empty for a bare port.
 func splitTo(s string) (string, int, error) {
 	if !strings.Contains(s, ":") {
 		p, err := strconv.Atoi(s)

@@ -153,9 +153,8 @@ func contactNames(appCl *app.Client) skynetweb.NameLookup {
 	}
 }
 
-// caMinter loads the CA in dir for HTTPS to mesh names. An empty dir means
-// plain HTTP only. A CA that cannot be loaded is an error, not a quiet
-// fallback, since https:// links would then fail for no visible reason.
+// caMinter loads the CA in dir for HTTPS to mesh names. An empty dir means plain HTTP only.
+// A CA that fails to load is an error, or https:// links would fail for no clear reason.
 func caMinter(dir string) (skynetca.LeafMinter, error) {
 	if dir == "" {
 		return nil, nil

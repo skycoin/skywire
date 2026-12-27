@@ -1,24 +1,7 @@
 // Package clirpc cmd/skywire-cli/commands/rpc/verbose.go c4-vis-cli
 //
-// Verbose log-streaming helper for cli commands that block on a
-// visor-side RPC and want to surface what the visor is doing in
-// real time.
-//
-// Two APIs:
-//
-//   - OpenVerbose returns a *VerboseStream the caller drives by hand.
-//     Use this when the calling command needs to interleave the
-//     stream with its own RPCs (proxy start / vpn start: subscribe,
-//     start app, poll for Running, wait on ctx.Done, stop app).
-//
-//   - WithVerbose wraps a single bounded operation. Use this for the
-//     RPC-and-done shape (dmsg curl, skynet curl, tp add, dmsg probe).
-//     Callers in this form don't need to know the stream exists
-//     when --verbose is off — the helper short-circuits.
-//
-// Both wait for a subscribe-handshake sentinel before the wrapped
-// action runs so the first ~50ms of visor activity isn't lost to the
-// stream-handshake race.
+// Verbose log streaming for blocking CLI commands. Use OpenVerbose to drive the stream by
+// hand or WithVerbose to wrap one operation. Both wait for the subscribe sentinel.
 package clirpc
 
 import (
@@ -48,9 +31,8 @@ type VerboseFilter struct {
 	Level string
 }
 
-// VerboseStream is a live subscription to the visor's master logger.
-// Entries are formatted and written to stderr by a goroutine until
-// ctx is canceled or Close is called.
+// VerboseStream is a live subscription to the visor's master logger, written to stderr
+// until ctx is canceled or Close is called.
 type VerboseStream struct {
 	grpc       *rpcgrpc.PingClient
 	cancel     context.CancelFunc
@@ -58,23 +40,14 @@ type VerboseStream struct {
 	done       chan struct{}
 }
 
-// OpenVerbose dials the visor's gRPC endpoint and starts streaming
-// matching entries to stderr. Returns immediately; caller calls
-// WaitSubscribed before the action they want to observe, and Close
-// when done.
-//
-// Either filter.AppName or filter.Modules must be non-empty.
-//
-// rpcAddr is typically clirpc.AddrOfRun(); the gRPC server is multiplexed
-// onto the same port as the standard RPC server via cmux.
+// OpenVerbose streams matching entries to stderr. Call WaitSubscribed before the observed
+// action and Close after. filter.AppName or filter.Modules must be set.
 func OpenVerbose(ctx context.Context, rpcAddr string, filter VerboseFilter) (*VerboseStream, error) {
 	return OpenVerboseTo(ctx, rpcAddr, filter, cmdutil.Stderr())
 }
 
-// OpenVerboseTo is OpenVerbose with an explicit destination writer for
-// the formatted entries. `proxy start --verbose` streams to stderr (via
-// OpenVerbose); `cli proxy log` streams to stdout so the log is the
-// command's primary output. Behavior is otherwise identical.
+// OpenVerboseTo is OpenVerbose with an explicit writer, used by `cli proxy log` to stream
+// to stdout.
 func OpenVerboseTo(ctx context.Context, rpcAddr string, filter VerboseFilter, w io.Writer) (*VerboseStream, error) {
 	if filter.AppName == "" && len(filter.Modules) == 0 {
 		return nil, errors.New("verbose: filter requires AppName or Modules")
@@ -109,10 +82,8 @@ func OpenVerboseTo(ctx context.Context, rpcAddr string, filter VerboseFilter, w 
 	return v, nil
 }
 
-// WaitSubscribed blocks until the server confirms the subscription
-// is live (the Subscribed sentinel was received) or timeout fires.
-// Returns context.DeadlineExceeded on timeout — callers usually
-// proceed anyway, since the stream may still attach mid-action.
+// WaitSubscribed blocks until the server confirms the subscription or the timeout fires.
+// Callers usually proceed on DeadlineExceeded, as the stream may attach late.
 func (v *VerboseStream) WaitSubscribed(ctx context.Context, timeout time.Duration) error {
 	select {
 	case <-v.subscribed:
@@ -131,11 +102,8 @@ func (v *VerboseStream) Close() {
 	<-v.done
 }
 
-// verboseFormatter mirrors the visor's MasterLogger text formatter so
-// streamed entries render identically to entries written locally on
-// the visor. ForceFormatting=true keeps the output stable when stderr
-// isn't a terminal (e.g. piped to a file); colors follow the terminal
-// detection in formatter.init.
+// verboseFormatter mirrors the visor's MasterLogger formatter. ForceFormatting keeps
+// output stable when stderr is not a terminal.
 var verboseFormatter = &logging.TextFormatter{
 	FullTimestamp:      true,
 	AlwaysQuoteStrings: true,
@@ -144,10 +112,7 @@ var verboseFormatter = &logging.TextFormatter{
 	TimestampFormat:    "2006-01-02T15:04:05.0000Z07:00",
 }
 
-// emitEntry writes one log line to w in the visor's MasterLogger
-// format so cli `--verbose` output is byte-identical to what the
-// visor would print locally for the same entry: bracketed timestamp,
-// level, [module]: prefix, message, then key=value fields.
+// emitEntry writes one entry to w in the visor's MasterLogger format.
 func emitEntry(w io.Writer, e *rpcgrpc.AppLogEntry) {
 	level, err := logging.LevelFromString(e.Level)
 	if err != nil {

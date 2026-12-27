@@ -20,18 +20,13 @@ var (
 	ErrManagerClosed = errors.New("id manager is closed")
 )
 
-// Manager manages allows to store and retrieve arbitrary values
-// associated with the `uint16` key in a thread-safe manner.
-// Provides method to generate key.
+// Manager stores and retrieves values by `uint16` key, thread-safely, and generates keys.
 type Manager struct {
 	values map[uint16]any
 	mx     sync.RWMutex
 	lstID  uint16
-	// closed is set by CloseAll. The manager belongs to one app proc, and
-	// CloseAll runs at that proc's teardown, so nothing may be stored
-	// afterwards: a dial that was still in flight when the app stopped used
-	// to complete into a dead manager and its conn — a route group with its
-	// keep-alive loop running — was never closed by anything again.
+	// closed is set by CloseAll at proc teardown. Nothing may be stored after, or an
+	// in-flight dial's conn is never closed.
 	closed bool
 
 	di *DeltaInformer // optional
@@ -193,10 +188,8 @@ func (m *Manager) CloseAll() {
 	for k, v := range m.values {
 		c, ok := v.(io.Closer)
 		if !ok {
-			// Reserved-but-unset slots (v == nil) go too. Leaving them behind
-			// kept the id reserved, so an in-flight dial completing after this
-			// point still passed Set's "id is not reserved" check and stored a
-			// live conn in a manager that is never walked again.
+			// Delete reserved but unset slots too, or an in-flight dial can still Set a live conn in
+			// a manager that is never walked again.
 			delete(m.values, k)
 			continue
 		}

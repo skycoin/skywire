@@ -1,12 +1,7 @@
 // Package cliconfig cmd/skywire-cli/commands/config/gen_skychat_test.go c4-vis-cli
 //
-// What skychat is launched with, pinned.
-//
-// These args decide whether `skywire cli skychat`, `skywire cli visor
-// doctor`, the browser at 127.0.0.1:8001 and the docker e2e suite can reach
-// the chat app at all, and none of those failures surface as a build error —
-// they surface as "the UI is blank" a long way downstream. Nothing else in
-// the repo asserts on them.
+// Pins skychat's launch args. A wrong one breaks the CLI, doctor, browser and e2e access to
+// the app with no build error, and nothing else asserts on them.
 package cliconfig
 
 import (
@@ -16,19 +11,14 @@ import (
 
 func join(args []string) string { return strings.Join(args, " ") }
 
-// The default is a bound port. An internally-launched skychat must answer on
-// the same address an externally-launched one does — the launch mode is an
-// implementation detail of where the code runs, not a promise about where the
-// app can be found.
+// The default is a bound port, so internal skychat answers on the same address as external.
 func TestSkychatInternalArgsBindTheConfiguredAddrByDefault(t *testing.T) {
 	got := skychatInternalArgs("127.0.0.1:8001", false, false)
 	if want := "--addr 127.0.0.1:8001"; join(got) != want {
 		t.Fatalf("args = %q, want %q", join(got), want)
 	}
 
-	// The docker e2e configs reach each other by container name, so the
-	// all-interfaces form has to survive verbatim rather than being
-	// normalized to loopback here.
+	// The docker e2e configs need the all-interfaces form kept as is, not made loopback.
 	got = skychatInternalArgs("*:8001", true, false)
 	if want := "--addr *:8001 --pair-enable"; join(got) != want {
 		t.Fatalf("args = %q, want %q", join(got), want)
@@ -54,9 +44,8 @@ func TestSkychatInternalArgsPortlessDropsTheAddr(t *testing.T) {
 	}
 }
 
-// The external form keeps its "app skychat" prefix (it is a command line, not
-// launcher args) and is otherwise the same shape, which is what lets the two
-// modes agree about the address.
+// The external form keeps its "app skychat" prefix, being a command line, and otherwise
+// matches the internal one.
 func TestSkychatExternalArgsKeepTheAppPrefix(t *testing.T) {
 	got := skychatExternalArgs("127.0.0.1:8001", true)
 	if want := "app skychat --addr 127.0.0.1:8001 --pair-enable"; join(got) != want {

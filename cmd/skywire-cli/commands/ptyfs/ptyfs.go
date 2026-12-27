@@ -1,20 +1,7 @@
 // Package cliptyfs cmd/skywire-cli/commands/ptyfs/ptyfs.go c4-vis-cli
-// `skywire cli pty fs`: mount a peer visor's filesystem over the
-// skywire pty subsystem. Like the sshfs tool, but there is no SSH —
-// the transport is a noise-XK connection keyed to public keys.
 //
-// Rides the same direct-TCP pty-host entry point as `skywire cli pty
-// shell` (XK noise handshake pinning the server PK, dmsgpty_whitelist
-// gating the client PK), but instead of dispatching the pty subsystem
-// it dispatches the sftp subsystem (SftpURI). The resulting noise-
-// protected stream feeds github.com/pkg/sftp's client, which in turn
-// backs a FUSE mount via github.com/hanwen/go-fuse/v2.
-//
-// Platform note: FUSE is Linux-only here. On other platforms the
-// `mount` subcommand is registered as a stub that prints a clear
-// "Linux only" error rather than failing to compile; the rest of the
-// command surface (help text, PK parsing) is shared. Helpers that
-// only the linux mount path uses live in identity_linux.go.
+// `skywire cli pty fs` mounts a peer's filesystem, using sftp over the noise-XK pty
+// connection and FUSE, which is Linux only. Other platforms get a stub.
 package cliptyfs
 
 import (
@@ -25,9 +12,7 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
 
-// Flags shared across subcommands. These have to live in the
-// all-platforms file because init() registers them on RootCmd
-// regardless of OS, and the linux-only mount path consumes them.
+// Shared flags live in this all-platforms file because init registers them on every OS.
 var (
 	ptyfsSK        cipher.SecKey
 	ptyfsNoVisor   bool
@@ -36,9 +21,7 @@ var (
 	ptyfsVisorKey  bool
 )
 
-// RootCmd is `skywire cli pty fs`. Subcommands are registered per
-// platform: mount + umount on Linux, stubs elsewhere (see
-// mount_linux.go / mount_other.go).
+// RootCmd is `skywire cli pty fs`. Subcommands are registered per platform, stubs off Linux.
 var RootCmd = &cobra.Command{
 	Use:   "fs",
 	Short: "Mount a peer visor's filesystem over the pty subsystem (sftp + FUSE)",

@@ -7,28 +7,11 @@ import (
 	"github.com/spf13/pflag"
 )
 
-// Flag defaults that come from the SKYENV file are evaluated when the
-// flag is registered, which is this package's init phase. That is early
-// enough to be wrong: `skywire autoconfig` on js/wasm re-enters `config
-// gen` inside the SAME process (autoconfig_exec_inproc.go), so gen's
-// registrations have already run — with whatever SKYENV resolved to
-// then — before autoconfig points at the file it just wrote. Measured
-// in the browser visor: with WISP=true in /etc/skywire.conf, the
-// init-time default of --wisp was false and the generated config had no
-// wisp section, while run-time reads of the same file in the same
-// process returned the right value; a fresh standalone `config gen`
-// emitted the section. Whatever makes the init-time read stale, the
-// value a flag defaults to is only well defined once the command runs.
-//
-// So record the expression alongside the flag and re-evaluate it at run
-// time for every flag the caller did not set explicitly. Natively,
-// where SKYENV is already set at process start, both reads see the same
-// file and behavior is unchanged.
+// js autoconfig re-enters config gen in process after flag defaults were read from SKYENV.
+// So record each expression and evaluate it again at run time for flags not set.
 
-// skyenvFlagDefault is one registered flag whose default comes from the
-// SKYENV file: its name, the expression that produces it, the value
-// that expression yielded at registration time, and a re-evaluation
-// that returns the flag's string form.
+// skyenvFlagDefault is a flag defaulted from SKYENV, with its name, expression, value at
+// registration and re-evaluation as a string.
 type skyenvFlagDefault struct {
 	name    string
 	expr    string
@@ -49,13 +32,8 @@ func recordSkyenvDefault(fs *pflag.FlagSet, name, expr string, eval func() strin
 	})
 }
 
-// refreshSkyenvDefaults re-evaluates every SKYENV-derived default in fs
-// against the env file as it is NOW, and applies the result to flags
-// the caller did not set on the command line. It writes through
-// flag.Value, which is bound to the same variable the registration
-// was given, so the bound variable and cobra's view stay in agreement.
-// Changed is deliberately left alone: a refreshed default is still a
-// default, and callers test Changed to tell the two apart.
+// refreshSkyenvDefaults applies the env file's current values to flags not set on the
+// command line. It leaves Changed alone, since callers use it to tell defaults apart.
 func refreshSkyenvDefaults(fs *pflag.FlagSet) {
 	for _, d := range skyenvFlagDefaults[fs] {
 		f := fs.Lookup(d.name)

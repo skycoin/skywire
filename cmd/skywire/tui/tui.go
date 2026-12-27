@@ -2,15 +2,8 @@
 
 // Package tui cmd/skywire/tui/tui.go c4-vis-cli
 //
-// An interactive console over the skywire command line: a scrollback of
-// everything run so far, a prompt to type the next command into, and the code
-// rain falling behind both. `skywire --tui`, or `--tui` alongside any `--help`.
-//
-// The console starts on the help for the command it was opened on and runs the
-// real binary from there. A plain line is run captured — its output is folded
-// into the scrollback. A line beginning with `!` is run in the real terminal:
-// the console steps aside, hands the child the screen (so a pty exec, a live
-// plot, anything streaming or full-screen works), and resumes when it exits.
+// An interactive console with scrollback and code rain (`--tui`). Plain lines run
+// captured, `!` lines get the real terminal.
 package tui
 
 import (
@@ -40,9 +33,7 @@ import (
 // elapsed time, so a slower tick costs smoothness and not speed.
 const frameRate = 50 * time.Millisecond
 
-// promptText is the prompt on the input line and the marker each run is
-// prefixed with in the scrollback, so a command reads the same where it was
-// typed and where its output is recorded.
+// promptText is the input prompt and the marker before each run in the scrollback.
 const promptText = "skywire> "
 
 // chromeRows is everything on screen that is not the scrollback: the title, the
@@ -79,9 +70,7 @@ type model struct {
 
 // Run opens the console on focus and blocks until the user quits.
 func Run(root, focus *cobra.Command) error {
-	// Help is rendered in-process into the scrollback. coloredcobra colors via
-	// fatih/color, which disables itself when the write target isn't a
-	// terminal (our strings.Builder isn't), so clear its global NoColor.
+	// fatih/color disables itself when not writing to a terminal, so clear NoColor.
 	color.NoColor = false
 	app, err := progkit.Open()
 	if err != nil {
@@ -256,9 +245,8 @@ func (m *model) run(line string) {
 		m.append(promptText + line + "\n" + err.Error())
 		return
 	}
-	// A command path that only prints help (a group, or an explicit --help) is
-	// rendered IN-PROCESS: instant, colored, and free of cursor-control
-	// sequences. Anything runnable is run as a child.
+	// Help-only paths are rendered in process, colored and free of cursor control sequences.
+	// Anything runnable runs as a child.
 	if c := m.helpTarget(args); c != nil {
 		m.append(promptText + line + "\n" + renderHelp(c))
 		return
@@ -348,9 +336,8 @@ func (m *model) append(block string) {
 	m.mu.Unlock()
 }
 
-// wrapANSI splits s into lines no wider than w cells. Escape sequences are
-// kept and take no width, and the colors in effect at a break carry on in
-// the next line.
+// wrapANSI splits s into lines of at most w cells. Escapes take no width and colors carry
+// onto the next line.
 func wrapANSI(s string, w int) []string {
 	var out []string
 	for line := range strings.SplitSeq(s, "\n") {
@@ -442,14 +429,11 @@ func (m *model) helpTarget(args []string) *cobra.Command {
 	return nil
 }
 
-// renderHelp returns a command's help as `<cmd> --help` prints it — colored
-// (fatih/color NoColor cleared) with the rain suppressed, since the console
-// draws one continuous rain behind everything.
+// renderHelp returns a command's help as --help prints it, colored and without the rain,
+// which the console draws itself.
 func renderHelp(c *cobra.Command) string {
-	// coloredcobra reads fatih/color's global NoColor lazily at Help() time;
-	// keep it cleared so help rendered into our off-screen buffer keeps its
-	// color (Run sets this too, but a stray reset elsewhere must not silently
-	// blank a subcommand's help — cli's was rendering white before this).
+	// coloredcobra reads color.NoColor at Help() time, so clear it again in case something
+	// reset it.
 	color.NoColor = false
 	var buf strings.Builder
 	out := c.OutOrStdout()

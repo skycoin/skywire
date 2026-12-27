@@ -12,9 +12,8 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
 
-// TestRegenHonorsDeclaredAutostart: PROXYSERVER=false in skywire.conf has to
-// turn off a skysocks that the old config autostarts (#6184), and the same for
-// the other server toggles. A toggle the conf leaves out keeps the old value.
+// TestRegenHonorsDeclaredAutostart checks that a server toggle set in skywire.conf beats the
+// old config's autostart (#6184), and an omitted one keeps the old value.
 func TestRegenHonorsDeclaredAutostart(t *testing.T) {
 	restoreRegen, restoreOld, restoreConf, restoreEnv := regenerate, oldConfCache, conf, skyenvfile
 	restoreProxy, restoreVPN, restoreChat := proxyServerEnable, vpnServerEnable, skychatEnable

@@ -1,6 +1,5 @@
-// Package appcommon pkg/app/appcommon/mocks_exercise_test.go drives every
-// method of the mockery-generated MockAddr/MockConn/MockListener so the
-// generated implementations are exercised.
+// Package appcommon drives every method of the generated MockAddr, MockConn and
+// MockListener.
 package appcommon
 
 import (

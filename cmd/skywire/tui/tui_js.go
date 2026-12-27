@@ -2,10 +2,8 @@
 
 // Package tui cmd/skywire/tui/tui_js.go c4-vis-cli
 //
-// js/wasm stand-in for the interactive console. Install (install.go) already
-// degrades gracefully: when Run errors it prints the note to stderr and falls
-// back to the plain help that was asked for. The console runs each command as a
-// child process, which a browser cannot; the desk's shell is its counterpart there.
+// js/wasm stub for the console, which needs child processes. Run errors and install.go
+// falls back to plain help.
 package tui
 
 import (

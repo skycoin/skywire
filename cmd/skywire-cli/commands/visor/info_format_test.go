@@ -1,8 +1,5 @@
-// Package clivisor — cmd/skywire-cli/commands/visor/info_format_test.go:
-// table-driven tests for the AR self-registration display path. Pins
-// the rendering of dual-stack entries (#1525 Phase 4a) and the
-// pre-existing single-stack semantics that callers relied on before
-// RemoteAddrV6 was added.
+// Package clivisor table tests for AR self-registration display, dual-stack (#1525) and
+// single-stack.
 
 package clivisor
 
@@ -53,11 +50,7 @@ func TestFormatARAddr(t *testing.T) {
 		},
 		{
 			name: "v6 only with Port set — half-bound startup state",
-			// Dual-stack visor startup race: v6 bind completed before
-			// v4. Existing v4 rendering already falls back to port-
-			// only when RemoteAddr is empty but Port is set. The v6
-			// side is rendered alongside so operators can still see
-			// it IS attached even though v4 hasn't bound yet.
+			// Startup race where v6 bound first. v4 falls back to port only, and v6 is still shown.
 			in: visorapi.ARSelfEntry{
 				Type:         "stcpr",
 				RemoteAddrV6: "[2001:db8::1]:7777",
@@ -67,9 +60,7 @@ func TestFormatARAddr(t *testing.T) {
 		},
 		{
 			name: "v6 only with no Port — fully half-bound",
-			// Both RemoteAddr and Port empty on the v4 side; the v4
-			// path renders as "(unknown)" so the operator can see the
-			// v4 bind never happened, while v6 is still surfaced.
+			// Empty v4 renders as "(unknown)" so the missing v4 bind is visible, and v6 still shows.
 			in: visorapi.ARSelfEntry{
 				Type:         "stcpr",
 				RemoteAddrV6: "[2001:db8::1]:7777",
@@ -117,9 +108,7 @@ func TestPluralVisors(t *testing.T) {
 	}
 }
 
-// A latency the visor never measured must not be reported as zero. The
-// tracker keys on the visor's own PK and usually holds no entry for it, so the
-// summary carries a zero value that means "unknown", not "instant".
+// TestDmsgLatencyUnmeasured checks that an unmeasured latency is not reported as zero.
 func TestDmsgLatencyUnmeasured(t *testing.T) {
 	if got := dmsgLatency(&visorapi.Summary{}); got != "" {
 		t.Errorf("nil DmsgStats: got %q, want empty", got)

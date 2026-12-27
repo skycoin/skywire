@@ -1,32 +1,7 @@
 // Package appserver pkg/app/appserver/app_settings.go c2-vis-appsvc
 //
-// Per-app live tuning settings — the one visor→app value channel the mux bench
-// needs, built the only way the existing app RPC allows.
-//
-// The app is the RPC client and the visor the server (rpc_ingress_gateway.go),
-// so there is no way to PUSH a value into a running app. Instead the visor
-// holds a map per app name and the app PULLS it on a tick it already runs
-// (skysocks-client's keepalive loop). A version counter makes the steady state
-// an empty round-trip: the app reports the version it has applied, and the
-// gateway answers with values only when the visor's is newer.
-//
-// Two payloads travel together: the int64 map (pkg/skysocks/skysettings encodes
-// every numeric, duration, ratio, bool and enum knob into it) and a string map
-// for the LIST knobs — a set of public keys, a set of transport types — whose
-// payload does not fit an int64. One version covers both.
-//
-// The store is process-scoped but NOT cleared when an app stops: an operator
-// who set a knob meant it for the app, not for one run of its process, and the
-// bench spent a release cycle re-applying its sweep after every restart. The
-// visor persists the same map to its config (visorconfig.V1.AppSettings) and
-// restores it at boot, so `proxy settings --reset` is the one thing that
-// forgets a knob.
-//
-// Ops are the edge-triggered half of the same channel. A value is a level —
-// it says what the app should BE — and some things an operator asks for are
-// not levels at all: "cut the tunnel on port 49170" happens once. Those ride
-// the same pull as a small sequenced queue, applied in order and acked by
-// sequence, so a missed tick delays an op but never loses or repeats it.
+// Per-app live settings. The app pulls them with a version, as the visor cannot push.
+// They survive app stops, and ops are one-time actions acked by sequence.
 package appserver
 
 import (
@@ -34,10 +9,8 @@ import (
 	"sync"
 )
 
-// appSettings is the visor's per-app knob store. Values are the int64 payloads
-// of pkg/skysocks/skysettings and text the rendered list ones — the gateway
-// neither parses nor validates either, it just carries them; the app's own
-// registry ignores names it does not know.
+// appSettings is the visor's per-app knob store. The gateway carries values without
+// parsing or validating them.
 type appSettings struct {
 	mx sync.RWMutex
 	// values is the FULL intended set per app: a knob missing from it means
@@ -49,37 +22,26 @@ type appSettings struct {
 	// told us it had installed. version != applied is the CLI's "pending".
 	version map[string]uint64
 	applied map[string]uint64
-	// ops is the pending op queue per app, oldest first, and opSeq the
-	// sequence they are stamped with. An op leaves the queue once the app
-	// reports having applied its sequence.
+	// ops is the pending op queue per app, oldest first, and opSeq stamps them. An op leaves
+	// once the app reports its sequence applied.
 	ops   map[string][]AppOp
 	opSeq map[string]uint64
 }
 
-// AppOp is one edge-triggered instruction for a running app: do this once,
-// now. Kind names it, Arg carries its single parameter (the route group's port
-// for AppOpCutTunnel), Seq orders it and is what the app acks.
+// AppOp is a one-time instruction for a running app. Kind names it, Arg is its single
+// parameter and Seq orders it and is acked.
 type AppOp struct {
 	Seq  uint64 `json:"seq"`
 	Kind string `json:"kind"`
 	Arg  int64  `json:"arg,omitempty"`
 }
 
-// AppOpCutTunnel closes exactly one of the app's tunnels — the one dialed from
-// the local port in Arg, which is the port `proxy mux info` prints as the
-// route group's dst_port. The app's own pool replaces it, which is the point:
-// it is the per-tunnel teardown a bench previously had to fake by cutting the
-// host's transport.
+// AppOpCutTunnel closes the one app tunnel dialed from the local port in Arg, the
+// dst_port in `proxy mux info`. The app's pool replaces it.
 const AppOpCutTunnel = "cut-tunnel"
 
-// AppOpConsumedTunnel tells the app that one of its tunnels was SPENT, not
-// lost: the router re-homed that tunnel's whole route chain into an active
-// group as a mux leg (docs/design/leg-rehome.md), and the tunnel's own group is
-// closing as a result. Arg is the route group's port, exactly as for
-// AppOpCutTunnel. The app drops the tunnel from its pool and records
-// tunnel_consumed, WITHOUT the redial backoff reset and pool-fill arming a
-// death triggers — nobody lost this tunnel, so nothing needs replacing in a
-// hurry.
+// AppOpConsumedTunnel says a tunnel was re-homed into a mux leg
+// (docs/design/leg-rehome.md), so the app drops it without hurrying to replace it.
 const AppOpConsumedTunnel = "consumed-tunnel"
 
 func newAppSettings() *appSettings {
@@ -93,10 +55,8 @@ func newAppSettings() *appSettings {
 	}
 }
 
-// pull answers the app's poll: it records the version the app says it has
-// applied, drops the ops it has acked, and returns the current values plus the
-// version they carry. The values are nil when the app is already up to date, so
-// a steady-state poll costs an empty gob round-trip.
+// pull records the applied version, drops acked ops and returns the current values and
+// version. Values are nil when the app is up to date.
 func (s *appSettings) pull(appName string, applied, opsApplied uint64) (map[string]int64, map[string]string, []AppOp, uint64) {
 	s.mx.Lock()
 	defer s.mx.Unlock()
@@ -214,15 +174,13 @@ type AppSettingsResp struct {
 	// Version is the visor's current version for this app. The app stores it
 	// and reports it as Applied on the next poll.
 	Version uint64 `json:"version"`
-	// Values is the full intended set, or nil when Applied already matched
-	// Version (nothing to do) — NOT "reset everything", which is an empty
-	// non-nil map carried at a NEW version.
+	// Values is the full intended set, or nil when there is nothing to do. A reset is an
+	// empty non-nil map at a new version.
 	Values map[string]int64 `json:"values,omitempty"`
 	// Text is the same for the list knobs.
 	Text map[string]string `json:"text,omitempty"`
-	// Ops are the edge-triggered instructions still pending for this app,
-	// oldest first. Unlike Values they are carried on EVERY poll until the app
-	// acks their sequence, so one lost answer costs a tick, not the op.
+	// Ops are the pending instructions, oldest first. They are sent on every poll until
+	// acked, so a lost answer does not lose an op.
 	Ops []AppOp `json:"ops,omitempty"`
 	// Changed distinguishes the two nil cases above.
 	Changed bool `json:"changed"`

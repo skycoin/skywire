@@ -2,8 +2,7 @@
 
 // Package doc cmd/skywire/commands/doc/md_render_tinygo.go c4-vis-cli
 //
-// The TinyGo build carries no markdown renderer, so prose is served as its
-// escaped markdown source.
+// The TinyGo build has no markdown renderer, so prose is served as escaped markdown.
 package doc
 
 import "html"

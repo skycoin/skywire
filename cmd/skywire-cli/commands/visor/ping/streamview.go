@@ -1,8 +1,7 @@
 // Package ping cmd/skywire-cli/commands/visor/ping/streamview.go c4-vis-cli
 //
-// The screen shared by `ping tree` and `mux-bw-tui`: fixed ANSI lines on
-// top, a scrolling body fed by a gRPC stream, and a key hint. It is drawn
-// with progkit, so in websh the body is also selectable HTML text.
+// The screen shared by `ping tree` and `mux-bw-tui`, drawn with progkit so websh can
+// select the body as HTML text.
 package ping
 
 import (

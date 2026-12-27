@@ -1,7 +1,7 @@
 // Package commands cmd/apps/skychat/commands/osnotify.go c4-app-chat
 //
-// Notifications from the Go process when no capable UI is attached (SSE count plus lease). The
-// visor hub picks the sink, and --standalone posts to the host OS.
+// The Go process notifies when no capable UI is attached (SSE count plus lease). The visor
+// hub picks the sink, and --standalone posts to the host OS.
 package commands
 
 import (

@@ -1,9 +1,7 @@
 // Package appdisc pkg/app/appdisc/factory_native.go c2-vis-appsvc
 //
-// The Factory's updater constructors. They build servicedisc.HTTPClient
-// instances (net/http), so they are native-only; factory_tinygo.go provides
-// the TinyGo stubs that return emptyUpdater. Factory.Client is an *http.Client
-// recovered from the `any`-typed field here.
+// The Factory's updater constructors, native only because they use net/http.
+// factory_tinygo.go has the TinyGo stubs.
 package appdisc
 
 import (
@@ -29,18 +27,15 @@ func (f *Factory) geoData() *geo.LocationData {
 	return g
 }
 
-// geoFunc recovers the live geolocation getter stored in the `any`-typed
-// Factory.GeoFunc (nil if unset). Preferred over geoData so heartbeats pick up
-// the visor's country once its async geoip lookup completes.
+// geoFunc returns the live geolocation getter in Factory.GeoFunc, or nil. Heartbeats use
+// it to pick up the country once the async geoip lookup completes.
 func (f *Factory) geoFunc() func() *geo.LocationData {
 	fn, _ := f.GeoFunc.(func() *geo.LocationData)
 	return fn
 }
 
-// entrySink recovers the servicedisc.EntrySink stored in the `any`-typed
-// Factory.EntrySink (nil if unset). Every client this factory builds gets it,
-// so the visor's SD-registration-over-CXO feed carries the live set of entries
-// across all of its apps, not just one.
+// entrySink returns Factory.EntrySink, or nil. Every client gets it, so the CXO feed
+// holds the entries of all the visor's apps.
 func (f *Factory) entrySink() servicedisc.EntrySink {
 	s, _ := f.EntrySink.(servicedisc.EntrySink)
 	return s
@@ -73,9 +68,8 @@ func (f *Factory) VisorUpdater(port uint16) Updater {
 	)
 }
 
-// PublicVisorUpdater obtains a public visor updater with validation logic.
-// It wraps a regular service updater and monitors for external STCPR connections
-// and transport count to determine if the visor should stay registered.
+// PublicVisorUpdater returns a service updater that watches external STCPR connections
+// and the transport count to decide if the visor stays registered.
 func (f *Factory) PublicVisorUpdater(
 	port uint16,
 	registrationTimeout time.Duration,
@@ -157,9 +151,8 @@ func (f *Factory) AppUpdater(conf appcommon.ProcConfig) (Updater, bool) {
 			f.HeartbeatInterval,
 		), true
 	case skyenv.SkysocksName:
-		// An exit registration promises clearnet egress; a build that cannot
-		// deliver it (js/wasm — see canAdvertiseExit) must stay out of the
-		// pool rather than hand the fleet a zombie exit.
+		// A build that cannot give clearnet egress (see canAdvertiseExit) must not register as
+		// an exit.
 		if !canAdvertiseExit {
 			return &emptyUpdater{}, false
 		}

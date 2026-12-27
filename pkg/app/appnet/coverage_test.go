@@ -1,10 +1,4 @@
-// Package appnet — pkg/app/appnet/coverage_test.go: unit tests for the
-// parts of the package that don't need a live router/dmsg stack: the
-// Addr helpers, ErrServiceOffline, WrappedConn, the SkywireConn metric
-// accessors (no-route-group path), the dmsg networker's no-op Ping, the
-// top-level Ping* delegation/fallback logic (via the generated mock),
-// the directConn net.Conn stubs, raw-TCP forwarding, and the generated
-// MockNetworker itself.
+// Package appnet unit tests the parts that need no live router or dmsg stack.
 package appnet
 
 import (
@@ -36,9 +30,7 @@ func TestAddrAccessors(t *testing.T) {
 	require.Equal(t, pk.String()+":~", Addr{PubKey: pk}.String())
 }
 
-// TestConvertAddrMore covers the branches the existing TestConvertAddr
-// (dmsg + routing) leaves out: the appnet.Addr passthrough and the
-// unknown-type error.
+// TestConvertAddrMore covers the appnet.Addr passthrough and the unknown-type error.
 func TestConvertAddrMore(t *testing.T) {
 	pk, _ := cipher.GenerateKeyPair()
 

@@ -49,9 +49,7 @@ func RunIntegrationTestCase(t *testing.T, testCases []IntegrationTestCase) {
 		startIntegrationTestCase(t, itc)
 		resetIntegrationTestCase(t, itc)
 
-		// LEGITIMATE WAIT: Brief pacing delay between test cases. The reset
-		// function already polls for container and DMSG readiness, so this is
-		// just a small buffer to avoid Docker API rate-limiting. 1s is minimal.
+		// This is a legitimate wait. It is a small buffer against Docker API rate limits.
 		if i < len(testCases)-1 {
 			const cleanupDelay = 1 * time.Second
 			time.Sleep(cleanupDelay)
@@ -72,10 +70,7 @@ func resetIntegrationTestCase(t *testing.T, itc IntegrationTestCase) {
 		_ = env.VisorRemoveTransport(tp) //nolint:errcheck
 	}
 
-	// Other args use visor defaults; explicit values could be set here for full control.
-	// would be better to have a method to inject new app into config with default config.
-	// this way we may also have just a single generic visor config with no apps and
-	// inject apps as we need it for tests.
+	// Other args use visor defaults. Injecting apps into a generic config would be better.
 	for _, appArg := range itc.AppArgsToSet {
 		if appArg.ArgName == "netifc" || appArg.ArgName == "passcode" {
 			appArg.Val = "remove"
@@ -103,17 +98,8 @@ func resetIntegrationTestCase(t *testing.T, itc IntegrationTestCase) {
 		}
 	}
 
-	// Wait for DMSG to be ready on all restarted visors — i.e. reconnected to a
-	// DMSG server, which is the actual prerequisite for routing/transport setup.
-	//
-	// We deliberately wait on the live session (WaitForVisorDmsgReady), NOT on a
-	// freshly re-published discovery entry (WaitForDmsgDiscoveryEntry). After a
-	// restart the old entry persists at sequence N; the fresh client's re-publish
-	// hits "422 sequence not old+1" and retries on exponential backoff, so the
-	// entry refresh lags the session by ~30–55s. That fresh entry is unnecessary
-	// here: the single E2E dmsg-server means the stale entry's delegated_servers
-	// are still correct, so peers can already resolve and dial the visor. Waiting
-	// on the session instead removes ~30–55s of dead time per restarted visor.
+	// Wait for the live DMSG session, not a fresh discovery entry, which lags 30-55s after a
+	// restart. The single dmsg server keeps the old entry correct.
 	for visor := range visorsToRestart {
 		t.Logf("Waiting for DMSG to be ready on %s", visor)
 		if err := env.WaitForVisorDmsgReady(visor, 120*time.Second); err != nil {
@@ -150,10 +136,8 @@ func startIntegrationTestCase(t *testing.T, itc IntegrationTestCase) {
 			t.Logf("Starting server app %s on %s", app.AppName, app.VisorHostName)
 			env = env.StartApp(t, app, "")
 
-			// LEGITIMATE WAIT: After app shows "running", it needs to complete
-			// Accept() and register routing rules. Status changes to "running"
-			// when the process starts, but routing registration is async and
-			// there is no API to check routing rule registration completion.
+			// This is a legitimate wait. "running" precedes Accept() and routing rule registration,
+			// and no API reports when they finish.
 			const acceptDelay = 3 * time.Second
 			time.Sleep(acceptDelay)
 			t.Logf("Server app %s on %s ready", app.AppName, app.VisorHostName)
@@ -176,9 +160,7 @@ func startIntegrationTestCase(t *testing.T, itc IntegrationTestCase) {
 		}
 	}
 
-	// Wait for all apps to reach "running" status instead of a fixed delay.
-	// waitForVisorApp is already called inside StartApp, so this confirms
-	// final readiness of any client apps started above.
+	// Poll for "running" instead of sleeping, to confirm the client apps are ready.
 	for _, app := range itc.AppsToRun {
 		if app.VisorServerName != "" {
 			if err := env.waitForVisorApp(app); err != nil {

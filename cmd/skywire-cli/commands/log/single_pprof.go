@@ -1,7 +1,7 @@
 // Package clilog cmd/skywire-cli/commands/log/single_pprof.go c4-vis-cli
 //
-// `cli log pprof <pk> <profile>` writes a remote visor's raw pprof profile to stdout,
-// gated by the survey_whitelist.
+// `cli log pprof <pk> <profile>` writes a remote visor's raw pprof profile to stdout, gated
+// by the survey_whitelist.
 package clilog
 
 import (

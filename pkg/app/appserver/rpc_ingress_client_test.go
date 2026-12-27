@@ -125,10 +125,8 @@ func TestRPCIngressClient_DialWithOptions(t *testing.T) {
 		appnet.ClearNetworkers()
 		require.NoError(t, appnet.AddNetworker(appnet.TypeDmsg, n))
 
-		// muxRoutes=4 but no SkywireNetworker registered → server falls
-		// back to plain DialContext; the round-trip still succeeds and
-		// returns a valid ConnID. We're pinning the wire shape, not the
-		// router-level mux behavior (which is integration-tested).
+		// With no SkywireNetworker the server falls back to DialContext. This checks only the
+		// wire shape, not mux behavior.
 		connID, localPort, err := rpcC.DialWithOptions(DialOptionsReq{Addr: remote, MuxRoutes: 4})
 		require.NoError(t, err)
 		require.Equal(t, uint16(1), connID)
@@ -156,9 +154,7 @@ func TestRPCIngressClient_DialWithOptions(t *testing.T) {
 		appnet.ClearNetworkers()
 		require.NoError(t, appnet.AddNetworker(appnet.TypeDmsg, n))
 
-		// minHops=2 over a non-skynet networker — same fallthrough as
-		// the muxRoutes case. Pins that MinHops is wire-carried through
-		// DialOptionsReq even when the destination family ignores it.
+		// MinHops must be carried on the wire even when the destination network ignores it.
 		connID, localPort, err := rpcC.DialWithOptions(DialOptionsReq{Addr: remote, MinHops: 2})
 		require.NoError(t, err)
 		require.Equal(t, uint16(1), connID)

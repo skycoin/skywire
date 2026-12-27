@@ -499,13 +499,8 @@ func (c *closerStub) Close() error {
 	return nil
 }
 
-// TestManager_CloseAll_ClearsReservationsAndRejectsLateSet is the regression
-// test for a conn stored into a torn-down app's manager. CloseAll used to skip
-// reserved-but-unset slots (a nil value is no io.Closer), leaving the id
-// reserved, so a dial that was still in flight when the app stopped completed
-// into Set, passed the "id is not reserved" check, and parked a live conn —
-// for skysocks-client, a route group with its keep-alive loop running — where
-// nothing would ever close it again.
+// Tests that CloseAll drops reserved-but-unset slots, so a late Set from an in-flight
+// dial is rejected and its conn is not leaked.
 func TestManager_CloseAll_ClearsReservationsAndRejectsLateSet(t *testing.T) {
 	m := New()
 

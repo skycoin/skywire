@@ -1,7 +1,7 @@
 // Package commands cmd/apps/skychat/commands/reply.go c4-app-chat
 //
-// Quoted replies for DMs and groups, a JSON envelope in the body carrying the parent's sender,
-// time and preview, so old readers see text and new joiners see the quote.
+// Quoted replies for DMs and groups are a JSON envelope with the parent's sender, time and
+// preview, so old readers see text and new joiners see the quote.
 package commands
 
 import (

@@ -1,10 +1,7 @@
 // Package appdisc pkg/app/appdisc/discovery_manager_native.go c2-vis-appsvc
 //
-// The service-discovery-backed updaters. servicedisc.HTTPClient pulls net/http,
-// which does not compile on the TinyGo js/wasm target, so the serviceUpdater
-// and PublicVisorUpdater live here (native-only). The Updater interface and the
-// no-op emptyUpdater stay in discovery_manager.go; on TinyGo the Factory hands
-// out emptyUpdater (a browser visor does not register in service discovery).
+// The service-discovery updaters, native only because net/http does not compile for
+// TinyGo js/wasm. TinyGo gets emptyUpdater.
 package appdisc
 
 import (
@@ -26,13 +23,8 @@ type serviceUpdater struct {
 	cancel            context.CancelFunc
 	wg                sync.WaitGroup
 	stopOnce          sync.Once
-	// paused, when true, makes the heartbeat loop skip its Register
-	// call. Pause() additionally calls DeleteEntry once so the SD
-	// entry goes away promptly; Resume() flips the flag back and
-	// kicks an immediate re-registration. The loop itself stays
-	// alive across pause cycles — operators using PublicVisorUpdater
-	// expect transient drain (e.g. max_transports) to be reversible
-	// when the situation clears, not a permanent removal.
+	// paused makes the heartbeat loop skip Register. The loop stays alive, so a transient
+	// drain such as max_transports can be undone.
 	paused atomic.Bool
 }
 
@@ -52,16 +44,8 @@ func (u *serviceUpdater) Start() {
 	ctx, cancel := context.WithCancel(context.Background()) //nolint:gosec // cancel is stored in u.cancel and called in Stop()
 	u.cancel = cancel
 
-	// Best-effort initial registration — MUST run in the background. client.Register
-	// retries internally (netutil.Retrier with backoff), so when the SD is slow or
-	// unreachable (dmsg flake, SD restart, a dmsg-server rejecting connections) a
-	// synchronous call here blocks Start() for minutes. Start() runs on the visor
-	// INIT path (initPublicVisor), so that block stalls every init module ordered
-	// after public_visor — including the hypervisor, which then never comes up
-	// ("hypervisor configured but not initialized yet"). Firing it in a goroutine
-	// keeps init non-blocking; the heartbeat loop below is the real recovery
-	// mechanism anyway (retries every ServiceDiscUpdateInterval, 90s), and a
-	// failure here no longer disables re-registration.
+	// Register in the background, because it retries for minutes when SD is unreachable and
+	// Start runs on the visor init path, which would stall the hypervisor.
 	u.wg.Go(func() {
 		if err := u.register(ctx); err != nil {
 			u.log.WithError(err).Warn("Initial service discovery registration failed; will retry via heartbeat")
@@ -72,12 +56,8 @@ func (u *serviceUpdater) Start() {
 	go u.heartbeatLoop(ctx)
 }
 
-// register publishes the SD entry unless the updater is paused, re-checking the
-// flag once the call returns. Because Register retries internally it can still
-// be running when Pause() lands, and a late success would silently undo Pause's
-// DeleteEntry — leaving the visor published while the heartbeat loop (correctly)
-// skips it, so nothing ever removes the entry again. Deleting what we just
-// published restores the drained state.
+// register publishes unless paused, and re-checks afterwards. A slow Register that
+// succeeds after Pause would undo DeleteEntry, so it is deleted again.
 func (u *serviceUpdater) register(ctx context.Context) error {
 	if u.paused.Load() {
 		return nil
@@ -107,9 +87,7 @@ func (u *serviceUpdater) heartbeatLoop(ctx context.Context) {
 			return
 		case <-ticker.C:
 			if u.paused.Load() {
-				// Drained state — caller (e.g. PublicVisorUpdater
-				// after hitting max_transports) wants no SD entry
-				// for now. Stay alive so Resume can flip us back.
+				// Drained, so the caller wants no SD entry for now. Stay alive so Resume can flip back.
 				continue
 			}
 			if err := u.register(ctx); err != nil {
@@ -121,9 +99,8 @@ func (u *serviceUpdater) heartbeatLoop(ctx context.Context) {
 	}
 }
 
-// Pause flags the heartbeat loop to stop publishing the SD entry and
-// removes any currently-published entry. The loop itself keeps running
-// so Resume can flip the flag back without a fresh goroutine. Idempotent.
+// Pause stops the heartbeat publishing and removes the current SD entry. The loop keeps
+// running for Resume. Idempotent.
 func (u *serviceUpdater) Pause() {
 	if !u.paused.CompareAndSwap(false, true) {
 		return
@@ -135,9 +112,8 @@ func (u *serviceUpdater) Pause() {
 	}
 }
 
-// Resume flips paused off and immediately re-registers so the SD
-// entry reappears without waiting for the next heartbeat tick.
-// Idempotent. No-op if Stop has already been called (cancel is nil).
+// Resume re-registers at once without waiting for the next heartbeat. It is idempotent
+// and a no-op after Stop.
 func (u *serviceUpdater) Resume() {
 	if !u.paused.CompareAndSwap(true, false) {
 		return
@@ -168,9 +144,8 @@ func (u *serviceUpdater) Stop() {
 	})
 }
 
-// PublicVisorUpdater wraps a serviceUpdater with public visor validation logic.
-// It monitors for external STCPR connections and transport count to determine
-// if the visor should stay registered in service discovery.
+// PublicVisorUpdater wraps a serviceUpdater and watches external STCPR connections and
+// the transport count to decide if the visor stays registered.
 type PublicVisorUpdater struct {
 	inner               *serviceUpdater
 	log                 logging.FieldLogger
@@ -185,15 +160,8 @@ type PublicVisorUpdater struct {
 	wg              sync.WaitGroup
 	stopOnce        sync.Once
 	deregisteredFor string // reason for deregistration (empty if still registered)
-	// drained tracks whether we've called inner.Pause() because the
-	// transport count crossed maxTransports. While drained the SD
-	// entry is gone; the monitor loop watches for the count to drop
-	// back below the resume threshold (90% of maxTransports — small
-	// hysteresis to prevent flapping right at the boundary) and then
-	// calls inner.Resume(). Without this, hitting the cap once was a
-	// permanent removal until visor restart, and the visor's other
-	// public siblings frequently disappeared from service discovery
-	// after a single transient spike.
+	// drained is set after inner.Pause() because the count crossed maxTransports. Resume
+	// happens below 90% of it, so a transient spike is not a permanent removal.
 	drained bool
 }
 
@@ -295,9 +263,7 @@ func (u *PublicVisorUpdater) monitorLoop(ctx context.Context) {
 					u.inner.Pause()
 					u.drained = true
 				case u.drained && count < (u.maxTransports*9)/10:
-					// Hysteresis: only resume once we're meaningfully
-					// under the cap (90%). Prevents flapping when the
-					// count oscillates around maxTransports.
+					// Resume only below 90% of the cap, to prevent flapping around maxTransports.
 					u.log.Infof("Public visor transport count fell to %d/%d. Resuming service-discovery registration.", count, u.maxTransports)
 					u.inner.Resume()
 					u.drained = false

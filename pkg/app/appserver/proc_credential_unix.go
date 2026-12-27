@@ -2,12 +2,8 @@
 
 // Package appserver pkg/app/appserver/proc_credential_unix.go c2-vis-appsvc
 //
-// Sets the cmd's credentials (UID/GID) before exec on POSIX systems.
-// Looked up from the system's user database via os/user; the spawned
-// process drops to that identity via the kernel's setuid/setgid
-// during exec. Requires the visor itself to be allowed to switch
-// users — i.e. running as root, or with CAP_SETUID / CAP_SETGID
-// granted on the binary.
+// Sets the cmd's UID and GID before exec on POSIX. The visor needs root or CAP_SETUID and
+// CAP_SETGID.
 package appserver
 
 import (
@@ -19,14 +15,8 @@ import (
 	"syscall"
 )
 
-// applyProcCredentials sets cmd.SysProcAttr.Credential to the
-// resolved UID/GID for username/group. Empty username = no-op (the
-// spawned process inherits the visor's identity). When username is
-// set but group is empty, the user's primary GID is used.
-//
-// Returns an error if the user/group can't be resolved — the caller
-// should treat this as a hard fail since "couldn't drop privileges"
-// is exactly the security boundary the operator asked for.
+// applyProcCredentials sets the UID and GID for username and group (empty group uses the
+// primary GID). A lookup error must be a hard failure.
 func applyProcCredentials(cmd *exec.Cmd, username, group string) error {
 	if username == "" {
 		return nil

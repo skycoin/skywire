@@ -1,7 +1,7 @@
 // Package commands cmd/apps/skychat/commands/filecrypt_keys.go c4-app-chat
 //
-// Group attachment keys come from the visor over RPC, or from the in-process --cxo-group
-// session. They are not cached, so a retired key is never used after a rotation.
+// Group attachment keys come from the visor over RPC or the in-process --cxo-group session.
+// They are not cached, so a retired key is never used after a rotation.
 package commands
 
 import (

@@ -1,13 +1,5 @@
-// Package exchange_e2e drives a full exchange trade across a real in-process
-// dmsg mesh: the market on one dmsg identity (visor-A), a seller and a buyer on
-// two others (visor-B / visor-C). It exercises the actual wire path — dmsg
-// Noise+yamux, the exchange length-prefixed framing, the request/response
-// protocol, the server business logic, and the background-job lifecycle — end to
-// end. The blockchain is a scripted stand-in (scriptChain); swapping it for a
-// real Skycoin node + Esplora is the remaining infra-dependent step of the live
-// E2E, but everything above the chain is validated here.
-//
-// Not run under -short (the in-process dmsg mesh adds a few seconds).
+// Package exchange_e2e runs a full trade over a real in-process dmsg mesh with a scripted
+// blockchain. It is skipped under -short.
 package exchange_e2e
 
 import (
@@ -40,10 +32,8 @@ const (
 	btcBuyer  = "15rB1CxysqYZ6soyEoVpiUcz7Sb2yJwpS2"
 )
 
-// scriptChain is a jobs.Chain whose on-chain answers are armed by the test, so
-// the deposit/payment/delivery lifecycle can be driven deterministically without
-// a real node. Swap this for chain.New(...) against a real Skycoin node +
-// Esplora to complete the fully-live E2E.
+// scriptChain is a jobs.Chain whose answers the test arms. Swap in chain.New(...) with a
+// real Skycoin node and Esplora for a fully live E2E.
 type scriptChain struct {
 	mu      sync.Mutex
 	deposit bool
@@ -281,9 +271,8 @@ func waitReady(t *testing.T, c *dmsg.Client) {
 	}
 }
 
-// dialMarket dials the market's dmsg listener with a short retry (concurrent
-// dmsg handshakes can transiently fail on a loaded runner) and wraps the stream
-// in the exchange framing.
+// dialMarket dials the market with a short retry, because concurrent dmsg handshakes can
+// fail on a loaded runner.
 func dialMarket(t *testing.T, c *dmsg.Client, marketPK cipher.PubKey) *market.Conn {
 	t.Helper()
 	var lastErr error

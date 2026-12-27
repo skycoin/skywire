@@ -1,7 +1,7 @@
 // Package cliskychat cmd/skywire-cli/commands/skychat/group.go c4-vis-cli
 //
-// Operator CLI for group chat, thin wrappers over the local visor's Group RPC methods.
-// The visor owns the group.Manager, so the CLI never dials DMSG itself.
+// Group chat CLI over the visor's Group RPC. The visor owns group.Manager, so the CLI
+// never dials DMSG itself.
 package cliskychat
 
 import (

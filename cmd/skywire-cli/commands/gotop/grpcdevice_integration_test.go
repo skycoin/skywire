@@ -1,14 +1,7 @@
 //go:build !withoutgotop && !tinygo
 
-// Package cligotop cmd/skywire-cli/commands/gotop/grpcdevice_integration_test.go integration tests that
-// drive the gRPC device extension end-to-end against a real (localhost)
-// gRPC server implementing the system-stats streams. This covers the
-// Setup*/stream*/shutdown paths that the pure unit tests can't reach
-// without a live PingClient stream.
-//
-// The TUI paths (eventLoop / runDirectGotop / runGotopWithConfig) are
-// deliberately NOT exercised here: they call termui's ui.Init(), which
-// requires a real terminal and is not testable in a headless CI run.
+// Package cligotop tests the gRPC device against a localhost server. The TUI paths are not
+// tested, since ui.Init needs a real terminal.
 package cligotop
 
 import (

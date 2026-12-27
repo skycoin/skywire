@@ -1,7 +1,7 @@
 // Package cliskychat cmd/skywire-cli/commands/skychat/voice_ringback.go c4-vis-cli
 //
-// `voice dialing` shows the progress of outbound calls, and `voice ringback` manages the
-// tone callers hear while this visor rings.
+// `voice dialing` shows outbound call progress and `voice ringback` manages the tone
+// callers hear while this visor rings.
 package cliskychat
 
 import (

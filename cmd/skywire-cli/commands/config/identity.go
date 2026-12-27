@@ -1,10 +1,7 @@
 // Package cliconfig cmd/skywire-cli/commands/config/identity.go c4-vis-cli
 //
-// `skywire cli config identity` — export the keypair a config file holds, or
-// install a secret key into it. The desk's identity window drives this for a
-// browser visor (#4484 stage 5): the tab's key lives in the visor's own config
-// file in the exec worker's filesystem, which the running visor's RPC never
-// reveals (GetRuntimeConfig redacts sk), so the file is read here.
+// `skywire cli config identity` exports a config file's keypair or installs a secret key.
+// It reads the file because the visor RPC redacts sk (#4484).
 package cliconfig
 
 import (
@@ -57,9 +54,8 @@ func identityFile() string {
 	return configPathDefault()
 }
 
-// configPathDefault is the config autoconfig writes for this user: the
-// home config when not root and it exists (the Android app has no
-// /opt/skywire), else the package install's config.
+// configPathDefault is autoconfig's config for this user, the home config when not root and
+// it exists (the Android app has no /opt/skywire), else the package install's.
 func configPathDefault() string {
 	if os.Geteuid() != 0 {
 		home := filepath.Join(visorconfig.HomePath(), skyenv.ConfigName)

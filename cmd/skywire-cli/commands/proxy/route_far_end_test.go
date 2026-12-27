@@ -1,10 +1,7 @@
 // Package skysocksc cmd/skywire-cli/commands/proxy/route_far_end_test.go c4-vis-cli
 //
-// `proxy status` must name the EXIT, never this visor. A dialed route group's
-// descriptor is in the initiator orientation — the setup node hands each edge
-// the descriptor pointing AT that edge, so Dst is the LOCAL visor — and the
-// renderer used to print Desc.DstPK, i.e. the local key, as the route's
-// destination.
+// Checks `proxy status` names the exit, never this visor, since a dialed group's Dst is the
+// local visor.
 package skysocksc
 
 import (
@@ -18,9 +15,8 @@ const (
 	nullHexPK  = "000000000000000000000000000000000000000000000000000000000000000000"
 )
 
-// dialedRG is one route group as a DIALING client sees it: the local visor is
-// the descriptor's Dst, the exit its Src, and dst_port is the group's own port
-// handle (what `proxy mux set --rg` takes).
+// dialedRG is a route group as a dialing client sees it, with the local visor as Dst, the
+// exit as Src and dst_port as the group's --rg handle.
 func dialedRG(farEnd string) muxRouteGroupInfo {
 	rg := muxRouteGroupInfo{MuxEnabled: true}
 	rg.Desc.SrcPK = exitHexPK

@@ -1,25 +1,7 @@
 // Package cliutil cmd/skywire-cli/commands/util/foreach.go c4-vis-cli
-// foreach` — run a templated shell command against a list of public
-// keys (or arbitrary tokens) in parallel and print collated output
+//
+// `foreach` runs a templated shell command against a list of keys or tokens in parallel,
 // with per-target headers.
-//
-// Today operators dispatching the same probe / config check across
-// the visor fleet write a shell loop:
-//
-//	for pk in $(cat peers.txt); do
-//	  echo "=== $pk ==="
-//	  skywire cli dmsg ping --dmsg $pk
-//	done
-//
-// foreach folds that into one CLI:
-//
-//	skywire cli util foreach @peers.txt 'skywire cli dmsg ping --dmsg {pk}'
-//
-// Behaviorally equivalent to GNU parallel's most common use case
-// — but bundled with the skywire CLI so an operator on a fresh
-// box doesn't need to install parallel first, and we can layer
-// skywire-aware features (skychat alias resolution, future PK
-// validation) on top without forking parallel.
 package cliutil
 
 import (
@@ -125,9 +107,7 @@ Exit codes:
 		}
 
 		jsonMode, _ := cmd.Flags().GetBool("json") //nolint:errcheck
-		// --json emits a clean NDJSON stream; the human per-target headers
-		// would otherwise interleave with it on stdout and corrupt the
-		// output for downstream parsers. So --json implies --quiet.
+		// --json implies --quiet, or the headers would corrupt the NDJSON on stdout.
 		if jsonMode {
 			foreachQuiet = true
 		}
@@ -193,11 +173,8 @@ func foreachFlagsCheck() error {
 	return fmt.Errorf("foreach: unknown --stop-on %q (want never, first-error or first-success)", foreachStopOn)
 }
 
-// runForeach fans out the per-target work and streams headered
-// output as each subprocess completes. Capped at foreachParallel
-// concurrent processes. Results are collated in input-order for the
-// final return slice; streaming output isn't necessarily in input
-// order (it's in completion order, like xargs -P with --line-buffered).
+// runForeach runs up to foreachParallel processes. It streams output in completion order
+// but returns results in input order.
 func runForeach(ctx context.Context, targets []string, template string) []foreachResult {
 	if ctx == nil {
 		ctx = context.Background()
@@ -281,9 +258,8 @@ func runForeach(ctx context.Context, targets []string, template string) []foreac
 	return results
 }
 
-// runOne executes one templated subprocess for the given target.
-// The subprocess gets a per-call context wrapping foreachTimeout so
-// a hung command can't pin the worker forever.
+// runOne runs one templated subprocess under foreachTimeout so a hung command cannot pin
+// the worker.
 func runOne(parent context.Context, target string, idx int, template string) foreachResult {
 	r := foreachResult{Index: idx, Target: target}
 	expanded := strings.ReplaceAll(template, "{pk}", target)
@@ -327,10 +303,8 @@ func runOne(parent context.Context, target string, idx int, template string) for
 	return r
 }
 
-// expandTargets resolves the input spec into a flat list of target
-// tokens. Comma-separated entries are split; '@file' entries are
-// read line-by-line; lines starting with '#' and empty lines are
-// skipped. Whitespace around each token is trimmed.
+// expandTargets splits comma entries and reads @file entries, skipping blank and #
+// lines and trimming whitespace.
 func expandTargets(spec string) ([]string, error) {
 	out := make([]string, 0, 8)
 	for raw := range strings.SplitSeq(spec, ",") {

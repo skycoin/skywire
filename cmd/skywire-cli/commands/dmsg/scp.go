@@ -1,11 +1,7 @@
 // Package clidmsg cmd/skywire-cli/commands/dmsg/scp.go c4-vis-cli
-// `skywire cli scp` subcommand. Drives the dmsgscp client
-// against either a peer's dmsgscp Host or the local visor's
-// (loopback over its own dmsg PK).
 //
-// Direction is inferred from which argument carries a `PK:`
-// prefix. The PK is 66 hex chars — long enough that the regex
-// can't false-match a normal filename.
+// `skywire cli scp` drives the dmsgscp client against a peer's host or the local visor's.
+// The argument with a `PK:` prefix gives the direction.
 package clidmsg
 
 import (
@@ -30,10 +26,8 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
-// scpPKPathRe matches a `PK:path` argument. The PK is 66 hex characters
-// or the 53 character base32 label. The path captures
-// everything after the colon (may be empty if the caller intends
-// the rootDir itself, though our Host won't currently accept that).
+// scpPKPathRe matches `PK:path`, with a 66 hex or 53 char base32 PK. The path may be empty,
+// though our Host does not accept that yet.
 var scpPKPathRe = regexp.MustCompile(`^([a-f0-9]{66}|[a-z2-7]{53}):(.*)$`)
 
 var (
@@ -46,9 +40,8 @@ var (
 	scpRecursive  bool
 )
 
-// scpTransportAuto is the default for --transport: try the local
-// visor's VisorSCP RPC first (works for both dmsg and skynet) and
-// fall back to a standalone-dmsg dial when no visor is reachable.
+// scpTransportAuto, the default --transport, tries the visor's VisorSCP RPC and falls back
+// to standalone dmsg when no visor is reachable.
 const (
 	scpTransportAuto   = "auto"
 	scpTransportDmsg   = "dmsg"
@@ -169,10 +162,7 @@ interrupted download leaves no partial file.`,
 				}
 			}
 
-			// A `<scheme>://` prefix may ride on whichever arg carries the
-			// PK (e.g. skynet://<pk>:remote.bin). Strip it before classify;
-			// the scheme selects the transport (subject to --transport
-			// precedence). A bare <pk>:path is untouched.
+			// Strip a `<scheme>://` prefix from the PK argument. It selects the transport.
 			last := len(args) - 1
 			sources, dst, err := scpArgsKeyed(args[:last], args[last], visorKeyLookup(cmd.Flags()))
 			if err != nil {
@@ -219,15 +209,11 @@ interrupted download leaves no partial file.`,
 				return fmt.Errorf("scp: bad --transport %q (want auto|dmsg|skynet)", eff)
 			}
 
-			// The standalone-dmsg path is taken explicitly via --standalone
-			// or implicitly via --transport dmsg; auto (without --standalone)
-			// prefers the visor RPC and only falls back to standalone.
+			// --standalone or --transport dmsg goes standalone, and auto prefers the visor RPC.
 			standalonePath := scpStandalone || eff == scpTransportDmsg
 
-			// --visor-key is honest about scp's identity model: via-visor
-			// transports run under the visor's own key; the standalone dmsg
-			// path uses --sk (a second client on the visor's PK would collide
-			// in dmsg discovery). Only act when the user set it explicitly.
+			// Via-visor transports use the visor's key, and standalone uses --sk, since a second client
+			// on the visor's PK would collide in discovery.
 			if cmd.Flags().Changed("visor-key") {
 				if scpVisorKey && standalonePath {
 					return fmt.Errorf("scp: --standalone / --transport dmsg cannot borrow the visor key (dmsg discovery collision); it uses --sk / a random identity")
@@ -249,11 +235,7 @@ interrupted download leaves no partial file.`,
 				return runVisorSCP(visorapi.VisorSCPTransportSkynet, peerPK, direction, localPath, remotePath, cmd)
 			}
 
-			// Auto path (without --standalone): try the visor's RPC first.
-			// The visor's own PK is stable + already on the peer's whitelist,
-			// so we save the operator from threading --sk. Fall back to
-			// standalone dmsg when --rpc is unreachable (typical for an
-			// operator running the CLI on a host without a local visor).
+			// Try the visor first, since its PK is already whitelisted, and fall back if --rpc is down.
 			if eff == scpTransportAuto && !scpStandalone {
 				var err error
 				if tree {
@@ -275,13 +257,8 @@ interrupted download leaves no partial file.`,
 				log.WithError(err).Debug("No visor on --rpc; falling back to standalone dmsg")
 			}
 
-			// Standalone dmsg path — the CLI bootstraps its own
-			// dmsg.Client and dials peer:port directly.
-			// The signal context is long-lived (no total deadline): the dmsg client
-			// bootstrapped below rides it, and capping it would cap the whole
-			// transfer. Dial gets its own bounded context; the payload is governed by
-			// the client's idle (no-progress) timeout, so a large but progressing
-			// transfer is never cut off.
+			// ctx has no deadline, since a cap would cap the whole transfer. The dial is bounded on its
+			// own, and the client's idle timeout governs the payload.
 			ctx, cancel := cmdutil.SignalContext(context.Background(), log)
 			defer cancel()
 
@@ -336,17 +313,8 @@ interrupted download leaves no partial file.`,
 	}
 }
 
-// runVisorSCP delegates the transfer to the local visor via the
-// VisorSCP RPC. The visor opens the stream over the chosen
-// transport (dmsg or skynet) and runs the dmsgscp protocol entirely
-// inside its own process — bytes never traverse the CLI, only the
-// initial request + completion ack go over the local RPC channel.
-//
-// LocalPath is normalized to an absolute path before sending so the
-// visor (which doesn't share the CLI's cwd) reads/writes the
-// expected file.
-// errVisorUnreachable marks a VisorSCP failure where no visor answered on --rpc,
-// the only case in which auto falls back to the standalone dmsg path.
+// errVisorUnreachable means no visor answered on --rpc, the only case where auto falls back
+// to standalone dmsg.
 var errVisorUnreachable = errors.New("no visor on --rpc")
 
 func visorUnreachable(err error) bool { return errors.Is(err, errVisorUnreachable) }
@@ -425,9 +393,8 @@ const (
 	scpDirUpload
 )
 
-// classifyArgs returns (direction, peerPK, remotePath, localPath).
-// Exactly one of src/dst must carry a `PK:` prefix — both or
-// neither is rejected.
+// classifyArgs returns direction, peerPK, remotePath and localPath. Exactly one of src and
+// dst must carry a `PK:` prefix.
 func classifyArgs(src, dst string) (scpDirection, cipher.PubKey, string, string, error) {
 	srcPK, srcPath, srcHasPK := splitPKPath(src)
 	dstPK, dstPath, dstHasPK := splitPKPath(dst)
@@ -448,10 +415,7 @@ func classifyArgs(src, dst string) (scpDirection, cipher.PubKey, string, string,
 	}
 }
 
-// splitPKPath splits a `pkhex:path` argument. Returns (pk, path, true)
-// on a match, or (_, _, false) if the argument is a plain local path.
-// A leading `PK:` with the right shape is required — we don't fall
-// back to "looks like a hex string" heuristics.
+// splitPKPath splits `pkhex:path`, or returns false for a plain local path.
 func splitPKPath(s string) (cipher.PubKey, string, bool) {
 	m := scpPKPathRe.FindStringSubmatch(s)
 	if m == nil {
@@ -459,10 +423,7 @@ func splitPKPath(s string) (cipher.PubKey, string, bool) {
 	}
 	var pk cipher.PubKey
 	if err := pk.Set(m[1]); err != nil {
-		// PK validation failed — surface as "no match" rather than
-		// erroring here; the regex should have caught any bad shape
-		// but the underlying cipher.PubKey.Set may add e.g. tweak
-		// checks that the regex doesn't.
+		// PubKey.Set may check more than the regex, so treat its failure as no match.
 		return cipher.PubKey{}, "", false
 	}
 	// Strip any leading "./" the user might have typed defensively.

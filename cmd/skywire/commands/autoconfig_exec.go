@@ -2,12 +2,8 @@
 
 // Package commands cmd/skywire/commands/autoconfig_exec.go c4-vis-cli
 //
-// Native half of the autoconfig process-management seam. On a real OS
-// autoconfig delegates to subprocesses (this same binary re-invoked
-// for config gen / reward / -v) and to systemctl for the service
-// lifecycle. The js/wasm twin (autoconfig_exec_inproc.go) has neither
-// subprocesses nor an init system: it re-enters the command tree
-// in-process and starts the visor in the foreground.
+// Native autoconfig process management with subprocesses and systemctl. The js/wasm twin
+// (autoconfig_exec_inproc.go) re-enters the command tree instead.
 package commands
 
 import (
@@ -24,12 +20,8 @@ import (
 	"github.com/skycoin/skywire/pkg/cmdutil"
 )
 
-// skywireBin returns the absolute path to the running skywire binary so the
-// sub-invocations below (config gen, reward, -v) target THIS binary rather than
-// a bare "skywire" looked up on PATH. That matters on Windows: the MSI runs
-// autoconfig as a deferred CustomAction at install time, when the install dir is
-// not yet on PATH, so a bare "skywire" would not resolve. Falls back to "skywire"
-// only if os.Executable() fails (e.g. an exotic platform), preserving old behavior.
+// skywireBin returns the running binary's path, since on Windows the MSI runs autoconfig
+// before the install dir is on PATH. Falls back to "skywire".
 func skywireBin() string {
 	if exe, err := os.Executable(); err == nil && exe != "" {
 		return exe
@@ -51,17 +43,8 @@ func selfRewardAddress() ([]byte, error) {
 // extraGenArgs contributes no extra config-gen args on native builds.
 func extraGenArgs() []string { return nil }
 
-// execConfigGen runs `skywire cli config gen` as a subprocess with the
-// assembled args.
-//
-// Suppress the subprocess's stdout/stderr by default. The DMSG
-// fetch chatter ([INFO]/[DEBUG] lines) and -w's hidden JSON dump
-// both go through here and are noise on the happy path. Buffer
-// stderr; on failure flush it so the operator can see what
-// broke (missing service-config.json, bad SK, write permission
-// denied, etc.). If the operator wants the verbose path, the
-// printableArgs shown by generateConfig are the same command
-// without -w to paste into a terminal.
+// execConfigGen runs `cli config gen` as a subprocess, hiding its noisy output. Buffered
+// stderr is flushed on failure.
 func execConfigGen(r resolvedConfig, args []string) error {
 	var stderrBuf bytes.Buffer
 	cmd := exec.Command(skywireBin(), args...) //nolint:gosec
@@ -85,14 +68,8 @@ func execConfigGen(r resolvedConfig, args []string) error {
 	return nil
 }
 
-// restartOrPrompt branches on the resolved mode to pick the right
-// service-manager invocation. Linux: systemctl. Windows: defer to
-// Phase 2 — for now we just tell the operator the manual command
-// they need (`skywire visor -c <path>`) until the Windows Service
-// registration ships.
-//
-// Active unit → restart; inactive → print the start instructions.
-// Never tries to auto-enable: respects operator intent.
+// restartOrPrompt restarts an active unit via systemctl, else prints start instructions.
+// It never enables. Windows only prints the manual command.
 func restartOrPrompt(r resolvedConfig) {
 	if runtime.GOOS == "windows" {
 		msg2(fmt.Sprintf("Start skywire on Windows with (admin PowerShell):\n\t%sskywire visor -c %q%s",
@@ -112,11 +89,8 @@ func restartOrPrompt(r resolvedConfig) {
 		return
 	}
 
-	// pty-safe path: the operator asked us NOT to restart. This is for
-	// updating over the visor's own dmsgpty, where a `systemctl restart
-	// skywire` would tear down the pty session (and this very process)
-	// mid-restart. Config is already written; the operator applies it
-	// out-of-band, decoupled from the session, as the LAST step.
+	// No restart was requested, for updates over the visor's own dmsgpty, where restarting
+	// would kill this process mid-restart.
 	if r.noRestart {
 		startCmd := "systemctl start --no-block skywire-autoconfig.service"
 		if r.useUserUnit {
@@ -132,9 +106,8 @@ func restartOrPrompt(r resolvedConfig) {
 		systemctlArgs = append(systemctlArgs, "--user")
 	}
 
-	// The packaged units that run the skywire binary beside the visor keep the
-	// old binary after an update until they restart. Restart the ones already
-	// active, never start one, always as system units.
+	// Restart active companion units so they pick up a new binary. Never start one, and
+	// always treat them as system units.
 	for _, unit := range companionUnits {
 		if exec.Command("systemctl", "is-active", "--quiet", unit).Run() == nil { //nolint:gosec
 			msg3("Restarting " + unit + "…")
@@ -191,9 +164,8 @@ func launchdRestartOrPrompt(r resolvedConfig) {
 // already happened (asynchronously) in restartOrPrompt.
 func finishAutoconfig(_ resolvedConfig) {}
 
-// exportDeployment writes the services-config of the deployment the visor
-// runs beside its config, and makes it the visor's SKYDEPLOY so nothing it
-// leaves unset falls back to prod.
+// exportDeployment writes the deployment's services-config beside the visor config and
+// sets it as SKYDEPLOY, so unset values do not fall back to prod.
 func exportDeployment(r *resolvedConfig) error {
 	if r.deployment == "" {
 		return nil

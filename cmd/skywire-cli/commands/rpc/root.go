@@ -52,26 +52,12 @@ var (
 	RequestTimeout time.Duration
 	// VisorPK is the public key of the visor to connect to over dmsg
 	VisorPK string
-	// Via, when non-empty, requests proxy to a remote visor through
-	// the local visor named by --rpc. Supported schemes:
-	//   - "dmsg://<pk>" — local visor opens a dmsg stream to
-	//     <pk>:DmsgVisorRPCPort
-	//     and bridges bytes back to this CLI (multiplexed onto the
-	//     existing --rpc port via cmux + magic-byte prefix).
-	//   - "auto://<pk>" — skynet:// when the visor answers over it within
-	//     skynet.DefaultSkynetWait, else dmsg://.
-	//   - "skynet://<pk>" — local visor proxies via TransportRPCCall
-	//     (route ID 0 / VisorRPCPacket).
-	//   - "hv://<pk>" (or "hv:<pk>") — local visor, as hypervisor, tunnels
-	//     to <pk> over the RPC conn it already holds to that managed
-	//     visor, including through sub-hypervisors. No whitelist entry
-	//     for the caller is needed on <pk>.
+	// Via, when set, proxies to a remote visor through the local one. Schemes are dmsg://,
+	// auto:// (skynet else dmsg), skynet:// and hv:// (as hypervisor, no whitelist needed).
 	Via string
 )
 
-// dmsgBridgeMagic must match the visor's pkg/visor/dmsg_bridge.go
-// const of the same name. Kept as a literal here to avoid a CLI
-// import of the visor package's internal constants.
+// dmsgBridgeMagic must match the const of the same name in pkg/visor/dmsg_bridge.go.
 const dmsgBridgeMagic = "SKYBRI"
 
 // Bridge scheme bytes for BridgeConn, matching pkg/visor/rpc_bridge.go.
@@ -82,9 +68,8 @@ const (
 	BridgeSchemePortSkynet byte = 3
 )
 
-// AddrOfRun is the visor RPC address of the calling command: --rpc, else its
-// own SKYWIRE_RPC, else the default. The default of --rpc is read once for the
-// process, before a command in skywire sh has its environment.
+// AddrOfRun is the calling command's visor RPC address (--rpc, else its SKYWIRE_RPC, else
+// default), since --rpc's default is read once, before skywire sh sets the environment.
 func AddrOfRun() string { return AddrOr(Addr) }
 
 // AddrOr is flagValue, or the calling command's default when --rpc is not given.
@@ -103,43 +88,20 @@ func getDefaultRPCAddr() string {
 	return skyenv.RPCAddr
 }
 
-// Client is used by other skywire-cli commands to query a visor RPC.
-// The --rpc flag supports several schemes:
-//
-//   - "host:port" (default "localhost:3435") — direct TCP to the
-//     local visor.
-//   - "skynet://<pk>" — route the call to a REMOTE visor over a
-//     skywire transport (stcpr/sudph). The CLI dials the local
-//     visor as usual; every typed visor.API method gets transparently
-//     proxied through the local visor's TransportRPCCall. The local
-//     visor's PK must be in the remote visor's hypervisor or
-//     dmsgpty whitelist. Transport is auto-created (stcpr→sudph
-//     fallback) if one doesn't exist yet.
-//   - "dmsg://<pk>" — direct dmsg dial to the remote visor's RPC
-//     server. Currently NOT implemented (requires a server-side
-//     listener that doesn't exist yet); returns an explicit error.
-//
-// On dial failure, prints the error to stderr via internal.PrintError
-// so one-shot callers see the cause. Long-running reconnect loops
-// (group listen, skychat listen) should use ClientQuiet to suppress
-// per-retry spam.
+// Client dials the visor RPC given by --rpc (host:port, skynet://<pk>, or the
+// unimplemented dmsg://) and prints dial errors. Retry loops should use ClientQuiet.
 func Client(cmdFlags *pflag.FlagSet) (visorapi.API, error) {
 	return clientImpl(cmdFlags, false)
 }
 
-// ClientQuiet is the silent variant of Client. On dial failure it
-// returns the error WITHOUT printing to stderr. Use this from any
-// callsite that retries on failure (a noisy loop spamming the same
-// "RPC connection failed" line is worse than no message at all —
-// the caller knows the dial failed because err is non-nil).
+// ClientQuiet is Client without printing dial errors to stderr, for callers that retry.
 func ClientQuiet(cmdFlags *pflag.FlagSet) (visorapi.API, error) {
 	return clientImpl(cmdFlags, true)
 }
 
 func clientImpl(cmdFlags *pflag.FlagSet, quiet bool) (visorapi.API, error) {
-	// --via takes precedence over --rpc scheme shortcuts. Schemes
-	// on --rpc are kept as aliases for backward compat (a brief
-	// transition; remove in a later release).
+	// --via takes precedence over the scheme shortcuts on --rpc, which are kept for backward
+	// compat until a later release.
 	via := Via
 	addr := AddrOfRun()
 	switch {
@@ -184,15 +146,8 @@ func callTimeout() time.Duration {
 	return time.Duration(Timeout) * time.Second
 }
 
-// viaClient dispatches a `--via <scheme>://<pk>` request to the
-// shared bridge helper with the appropriate scheme byte.
-//
-// Both dmsg and skynet schemes ride the SAME byte-bridge mechanism
-// (the visor's rpc_bridge.go selects which stream type to open
-// based on the scheme byte we send). The CLI's rpc.Client speaks
-// straight gob to the remote's rpc.Server through the bridge —
-// no protocol translation, no JSON-vs-gob wire format issues, all
-// 167 typed visor.API methods work transparently.
+// viaClient handles `--via` over the visor's byte bridge, where rpc.Client speaks plain
+// gob to the remote server. Both dmsg and skynet use it, chosen by the scheme byte.
 func viaClient(cmdFlags *pflag.FlagSet, via string, quiet bool) (visorapi.API, error) {
 	var rest string
 	var scheme byte
@@ -217,12 +172,8 @@ func viaClient(cmdFlags *pflag.FlagSet, via string, quiet bool) (visorapi.API, e
 		return nil, fmt.Errorf("unsupported --via scheme: %q", via)
 	}
 
-	// Split <pk>[:<port>]. Port is optional; defaults to
-	// DmsgVisorRPCPort. For skynet the port byte in the bridge
-	// header is ignored (VStream has no port concept on route ID 0),
-	// but we still parse a trailing port for shape consistency —
-	// an operator passing skynet://<pk>:<port> gets the port
-	// silently discarded by the visor bridge.
+	// Split <pk>[:<port>], default DmsgVisorRPCPort. For skynet the visor ignores the port,
+	// but it is still parsed.
 	pkStr := rest
 	port := skyenv.DmsgVisorRPCPort
 	if idx := strings.Index(rest, ":"); idx >= 0 {
@@ -279,24 +230,8 @@ func viaSkynetProbe(remotePK cipher.PubKey) error {
 	return err
 }
 
-// bridgeClient dials the local visor's CLI RPC port (default
-// localhost:3435), sends the bridge magic + header (with the
-// scheme byte selecting dmsg or skynet), and returns an
-// rpc.Client running over the bridged conn. The visor opens the
-// underlying stream using its own identity — no separate CLI
-// keypair needed.
-// BridgeConn dials the local visor's CLI RPC port, sends the bridge
-// magic + header, and returns the RAW bridged conn (no rpc.Client
-// wrapper). The visor opens the underlying stream to (remotePK, port)
-// using ITS OWN identity — for scheme=0 (dmsg) that is the visor's
-// authorized dmsg client, so a peer's dmsgpty whitelist sees the
-// visor's PK (e.g. the implicitly-allowed hypervisor) rather than a
-// throwaway CLI key, and there is no dmsg-discovery PK collision.
-//
-// Callers drive whatever protocol they like over the conn and own its
-// lifecycle. `cli pty fs mount <pk>` uses this for its via-visor path
-// (port = skyenv.DmsgPtyPort, then the sftp-subsystem handshake);
-// bridgeClient uses it for the `--via` RPC path (port = visor RPC).
+// BridgeConn returns the raw conn to (remotePK, port), opened by the local visor with its
+// own identity, so peer whitelists see the visor's PK. The caller owns the conn.
 func BridgeConn(scheme byte, remotePK cipher.PubKey, port uint16) (net.Conn, error) {
 	localAddr := AddrOfRun()
 	if localAddr == "" || strings.Contains(localAddr, "://") {
@@ -308,10 +243,8 @@ func BridgeConn(scheme byte, remotePK cipher.PubKey, port uint16) (net.Conn, err
 		return nil, fmt.Errorf("bridge needs the local visor RPC at %s; dial failed: %w", localAddr, err)
 	}
 
-	// Header: 6 magic + 1 scheme + 33 PK + 2 LE port = 42 bytes.
-	// cmux on the visor side matches the magic prefix and routes
-	// the conn to the bridge handler; handler reads the remaining
-	// 36 bytes and opens the appropriate stream type.
+	// Header is 6 magic, 1 scheme, 33 PK and 2 port (LE) = 42 bytes. The visor's cmux matches
+	// the magic and routes to the bridge handler.
 	header := make([]byte, 6+1+33+2)
 	copy(header[:6], dmsgBridgeMagic)
 	header[6] = scheme
@@ -353,45 +286,24 @@ var (
 	NoRPC bool
 	// NoDmsg disables the direct DMSG HTTP step in FetchServiceURL.
 	NoDmsg bool
-	// FetchSK, when set, is the secret key to use for the direct DMSG HTTP
-	// step's ephemeral client. Otherwise the precedence in resolveFetchIdentity
-	// applies (--config -> $DMSG_SK -> $DMSGCURL_SK -> ephemeral random).
+	// FetchSK, when set, is the secret key for the direct DMSG HTTP client. Otherwise see
+	// resolveFetchIdentity.
 	FetchSK cipher.SecKey
-	// FetchConfigPath is a path to a JSON config supplying the SK and an
-	// optional dmsg-bootstrap section. Lets operators keep the SK out of
-	// shell history. See FetchConfig for the file shape.
+	// FetchConfigPath is a JSON config with the SK and optional dmsg bootstrap, keeping the
+	// SK out of shell history. See FetchConfig.
 	FetchConfigPath string
 )
 
-// FetchConfig is the minimal CLI-side identity/dmsg-bootstrap config consumed
-// by --config. The schema is compatible with a visor's skywire.json: top-level
-// "sk"/"pk" + a "dmsg" block with "discovery_dmsg" and "servers", so the same
-// file can be reused for both purposes. Extra fields in the file are ignored.
+// FetchConfig is the --config identity and dmsg bootstrap file. It is compatible with a
+// visor's skywire.json and ignores extra fields.
 type FetchConfig struct {
 	SK   cipher.SecKey    `json:"sk,omitempty"`
 	PK   cipher.PubKey    `json:"pk,omitempty"`
 	Dmsg dmsgc.DmsgConfig `json:"dmsg,omitempty"`
 }
 
-// RegisterFetchFlags adds the fetch-path flags to a command. Call this in
-// init() for any command that uses FetchServiceURL. There is no plain-HTTP
-// step — deployment services are reached over CXO/DMSG only; for ad-hoc
-// browser access, point the browser at the visor's dmsgweb resolving proxy
-// instead of relying on a clearnet hop.
-//
-// Flags:
-//
-//	--no-cxo     skip the CXO subscriber-cache step.
-//	--no-rpc     skip the visor RPC (DmsgHTTP) step; forces fall-through to the
-//	             direct DMSG step using a CLI-owned dmsg client.
-//	--no-dmsg    skip the direct DMSG HTTP step.
-//	--sk         secret key (hex) for the CLI-owned dmsg client when the direct
-//	             step runs (--no-rpc or RPC unavailable). Visible in shell
-//	             history — prefer --config for production use.
-//	--config     path to a JSON file supplying {"sk":..., "dmsg":{...}}. SK
-//	             precedence: --sk > --config > $DMSG_SK > $DMSGCURL_SK > random
-//	             ephemeral. Dmsg.Servers from the config seeds the direct
-//	             client; absent, the embedded deployment server set is used.
+// RegisterFetchFlags adds the fetch-path flags. Call it from init() of any command using
+// FetchServiceURL. There is no plain-HTTP step.
 func RegisterFetchFlags(cmd *cobra.Command) {
 	cmd.Flags().BoolVar(&NoCXO, "no-cxo", false, "skip CXO subscriber-cache step")
 	cmd.Flags().BoolVar(&NoRPC, "no-rpc", false, "skip visor RPC (DmsgHTTP) step")
@@ -402,18 +314,8 @@ func RegisterFetchFlags(cmd *cobra.Command) {
 		"path to a JSON file with the CLI's dmsg identity + bootstrap (see clirpc.FetchConfig)")
 }
 
-// resolveFetchIdentity picks the secret key and bootstrap server set the
-// direct-DMSG step will use, in this precedence:
-//
-//  1. --sk flag (flags.Changed("sk"))
-//  2. --config path: parsed as FetchConfig; SK and Dmsg.Servers taken from it
-//  3. $DMSG_SK environment variable (same convention as `dmsg curl`/`dmsg cat`)
-//  4. $DMSGCURL_SK environment variable (same convention as log-fetch helpers)
-//  5. ephemeral random key (cipher.GenerateKeyPair)
-//
-// servers comes from --config when set, else from dmsg.Prod.DmsgServers.
-// Returns (pk, sk, servers, label) — label describes the resolution path
-// for logging.
+// resolveFetchIdentity picks the direct step's SK from --sk, --config, $DMSG_SK,
+// $DMSGCURL_SK, then random. Servers come from --config, else dmsg.Prod.DmsgServers.
 func resolveFetchIdentity(flags *pflag.FlagSet) (cipher.PubKey, cipher.SecKey, []disc.Entry, string) {
 	servers := dmsg.Prod.DmsgServers
 	label := "ephemeral"
@@ -483,13 +385,8 @@ func isDmsgURL(u string) bool {
 	return len(u) >= 7 && u[:7] == "dmsg://"
 }
 
-// DmsgURLForHTTP looks up the DMSG equivalent URL for an HTTP service URL.
-// Returns empty string if no DMSG address is known for the service.
-//
-// Exported so callers outside cmd/skywire-cli/commands/rpc (notably
-// cli log) can rewrite a service URL to its dmsg-form before fetching
-// over a caller-owned dmsg.Client, avoiding a plain-HTTP hop through
-// the deployment-services HTTP edge.
+// DmsgURLForHTTP returns the DMSG URL for an HTTP service URL, or "" if unknown. It is
+// exported so callers like cli log can avoid a plain-HTTP hop.
 func DmsgURLForHTTP(httpURL string) string {
 	// Map HTTP base URLs to their DMSG counterparts from the deployment config
 	mappings := map[string]string{
@@ -508,24 +405,11 @@ func DmsgURLForHTTP(httpURL string) string {
 	return ""
 }
 
-// cxoFeedForURL maps a deployment-service HTTP/DMSG URL to the CXO
-// (feed, path) pair the visor's lazy-on-demand subscriber publishes
-// for it. Returns ok=false when no CXO mirror is configured for the
-// URL — the caller falls through to the existing RPC/DMSG/HTTP chain.
-//
-// Adding a new feed: register a publisher on the service side, a
-// matching subscriber on the visor side, and add a row here. The
-// CLI fetch chain picks it up automatically.
-//
-// Standalone uptime tracker (deployment.Prod.UptimeTracker /
-// UptimeTrackerDmsg) is intentionally absent — the service is being
-// deprecated; mirroring it over CXO would just be sunk effort.
+// cxoFeedForURL maps a service URL to its CXO (feed, path), ok=false if none. A new feed
+// needs a publisher, a visor subscriber and a row here.
 func cxoFeedForURL(rawURL string) (feed, path string, ok bool) {
-	// TPD /metrics → "tpd-metrics" feed, "metrics/days/<n>" path.
-	// The path stays the request form the visor's FetchCXO parses; the
-	// feed itself is one leaf per calendar day, so ANY window up to the
-	// published history is now CXO-eligible rather than only the three
-	// the old publisher happened to write.
+	// TPD /metrics is the "tpd-metrics" feed. It has one leaf per day, so any window within
+	// the published history is CXO-eligible.
 	if isUnderBase(rawURL, deployment.Prod.TransportDiscovery, "/metrics") ||
 		isUnderBase(rawURL, deployment.Prod.TransportDiscoveryDmsg, "/metrics") {
 		days := queryParamInt(rawURL, "days", -1)
@@ -535,21 +419,14 @@ func cxoFeedForURL(rawURL string) (feed, path string, ok bool) {
 		return "", "", false
 	}
 
-	// TPD /uptimes → "tpd-uptime" feed. The publisher writes per-day
-	// windows; the CLI's graph commands hit /uptimes?v=v3 without an
-	// explicit days param so we read the 30d bucket which always
-	// contains today's data and trims older days client-side.
+	// TPD /uptimes is the "tpd-uptime" feed. Without a days param, read the 30d bucket, which
+	// always contains today, and trim client-side.
 	if isUnderBase(rawURL, deployment.Prod.TransportDiscovery, "/uptimes") ||
 		isUnderBase(rawURL, deployment.Prod.TransportDiscoveryDmsg, "/uptimes") {
-		// Only v3 carries timeline bitmaps — v1/v2 callers don't
-		// gain anything from CXO over the existing chain since the
-		// payload is small.
+		// Only v3 carries timeline bitmaps. v1 and v2 gain nothing from CXO.
 		if v := queryParam(rawURL, "v"); v == "v3" {
-			// Honor an explicit &days=N (the publisher writes {1,7,30});
-			// default to 30 when omitted, for back-compat with the graph
-			// commands. Online-filter callers (pv/sd/proxy) pass days=1 —
-			// they read only .on, so the 30-day daily bitmap per visor is
-			// ~30x the payload they never look at.
+			// Honor &days=N (published 1, 7, 30), default 30. Online-filter callers pass days=1 to
+			// avoid fetching daily bitmaps they never read.
 			days := queryParamInt(rawURL, "days", 30)
 			if days != 1 && days != 7 && days != 30 {
 				days = 30
@@ -559,10 +436,8 @@ func cxoFeedForURL(rawURL string) (feed, path string, ok bool) {
 		return "", "", false
 	}
 
-	// SD /api/services?type=X → "sd-services" feed. The visor's
-	// CXOSubscriptionManager already maintains a materialized
-	// FeedSDServices snapshot for TabCLIServices and TabAutoconnect;
-	// the FetchCXO branch just walks it for the requested type.
+	// SD /api/services is the "sd-services" feed, read from the visor's existing
+	// FeedSDServices snapshot.
 	if isUnderBase(rawURL, deployment.Prod.ServiceDiscovery, "/api/services") ||
 		isUnderBase(rawURL, deployment.Prod.ServiceDiscoveryDmsg, "/api/services") {
 		if t := queryParam(rawURL, "type"); t != "" {
@@ -571,10 +446,8 @@ func cxoFeedForURL(rawURL string) (feed, path string, ok bool) {
 		return "", "", false
 	}
 
-	// TPD /all-transports/per-key-stats → "tpd-perkey" feed, "keys" path:
-	// the same body, from the per-key feed. Like /all-transports/stats the
-	// publisher writes only the default (self-transports included) table,
-	// so an explicit ?selfTransports= falls through to HTTP.
+	// per-key-stats is the "tpd-perkey" feed. Only the default (self-transports included)
+	// table is published, so ?selfTransports= falls through to HTTP.
 	if isUnderBase(rawURL, deployment.Prod.TransportDiscovery, "/all-transports/per-key-stats") ||
 		isUnderBase(rawURL, deployment.Prod.TransportDiscoveryDmsg, "/all-transports/per-key-stats") {
 		if queryParam(rawURL, "selfTransports") != "" {
@@ -583,13 +456,8 @@ func cxoFeedForURL(rawURL string) (feed, path string, ok bool) {
 		return "tpd-perkey", "keys", true
 	}
 
-	// TPD /all-transports/stats → "tpd-stats" feed, "network" path.
-	// isUnderBase matches base+suffix exactly, so this is a distinct
-	// endpoint from /all-transports below and the order of the two
-	// blocks does not matter. The publisher writes only the default
-	// (self-transports included) variant, so an explicit
-	// ?selfTransports= falls through to the HTTP chain rather than
-	// being answered with a body that counted a different set.
+	// /all-transports/stats is "tpd-stats" path "network". Only the default variant is
+	// published, so an explicit ?selfTransports= falls through to HTTP.
 	if isUnderBase(rawURL, deployment.Prod.TransportDiscovery, "/all-transports/stats") ||
 		isUnderBase(rawURL, deployment.Prod.TransportDiscoveryDmsg, "/all-transports/stats") {
 		if queryParam(rawURL, "selfTransports") != "" {
@@ -598,15 +466,8 @@ func cxoFeedForURL(rawURL string) (feed, path string, ok bool) {
 		return "tpd-stats", "network", true
 	}
 
-	// TPD /metric (SINGULAR — the daily aggregate) → "tpd-stats" feed,
-	// "daily" path. Distinct from /metrics above: isUnderBase matches
-	// base+suffix exactly, so "/metrics?days=30" does not match the
-	// "/metric" target.
-	//
-	// The publisher writes ONE window (statsDailyDays, currently 30). A
-	// caller asking for a shorter window would be handed more days than
-	// it asked for, so anything but the published window falls through
-	// to HTTP rather than being answered with a wider series.
+	// /metric (singular) is the daily aggregate, "tpd-stats" path "daily". Only the
+	// statsDailyDays window is published, so other windows fall through to HTTP.
 	if isUnderBase(rawURL, deployment.Prod.TransportDiscovery, "/metric") ||
 		isUnderBase(rawURL, deployment.Prod.TransportDiscoveryDmsg, "/metric") {
 		if days := queryParamInt(rawURL, "days", 30); days == 30 {
@@ -615,9 +476,8 @@ func cxoFeedForURL(rawURL string) (feed, path string, ok bool) {
 		return "", "", false
 	}
 
-	// TPD /version → "tpd-stats" feed, "versions" path. Same rule for
-	// the ?on= online filter: the publisher writes the unfiltered
-	// histogram, which is what the endpoint serves by default.
+	// /version is "tpd-stats" path "versions". Only the unfiltered histogram is published, so
+	// ?on= falls through to HTTP.
 	if isUnderBase(rawURL, deployment.Prod.TransportDiscovery, "/version") ||
 		isUnderBase(rawURL, deployment.Prod.TransportDiscoveryDmsg, "/version") {
 		if on := queryParam(rawURL, "on"); on != "" && on != "all" && on != "none" {
@@ -626,11 +486,8 @@ func cxoFeedForURL(rawURL string) (feed, path string, ok bool) {
 		return "tpd-stats", "versions", true
 	}
 
-	// TPD /all-transports → "tpd-all-transports" feed. The publisher
-	// emits two variants (with-self / without-self) on a 60s
-	// cadence; the CLI's `pv -t`, `tp tree`, and `tp viz` callers
-	// hit /all-transports without an explicit selfTransports flag,
-	// which the TPD endpoint serves as "without self".
+	// /all-transports is the "tpd-all-transports" feed. Callers send no selfTransports flag,
+	// which TPD serves as "without self".
 	if isUnderBase(rawURL, deployment.Prod.TransportDiscovery, "/all-transports") ||
 		isUnderBase(rawURL, deployment.Prod.TransportDiscoveryDmsg, "/all-transports") {
 		return "tpd-all-transports", "without-self", true
@@ -639,10 +496,8 @@ func cxoFeedForURL(rawURL string) (feed, path string, ok bool) {
 	return "", "", false
 }
 
-// isUnderBase reports whether rawURL matches `base + suffix` exactly
-// or with a query string. A trailing sub-path (e.g. /per-key-stats on
-// top of /all-transports) is a different endpoint and must not match.
-// Empty bases never match.
+// isUnderBase reports whether rawURL is exactly base+suffix, optionally with a query. A
+// sub-path is a different endpoint and empty bases never match.
 func isUnderBase(rawURL, base, suffix string) bool {
 	if base == "" {
 		return false
@@ -658,10 +513,7 @@ func isUnderBase(rawURL, base, suffix string) bool {
 	return next == '?' || next == '#'
 }
 
-// queryParam extracts a single query-string value by name. Returns
-// "" when the URL has no query, when the key is absent, or when
-// parsing fails. (Stdlib's url.Parse handles these edges; we just
-// pick out the value.)
+// queryParam returns a query value by name, or "" if absent or the URL does not parse.
 func queryParam(rawURL, name string) string {
 	idx := -1
 	for i := 0; i < len(rawURL); i++ {
@@ -752,16 +604,11 @@ func fetchViaDmsgDirect(flags *pflag.FlagSet, dmsgURL string) ([]byte, error) {
 	return body, nil
 }
 
-// DmsgDirectHTTPClient is an HTTP client for the dmsg:// host of dmsgURL that
-// needs no visor. The caller stops it.
-//
-// It holds one dmsg client per server and tries each, because a service is
-// connected to servers of its own choice and has no discovery entry.
+// DmsgDirectHTTPClient is an HTTP client for dmsgURL's host with no visor; the caller
+// stops it. It tries one dmsg client per server, as services have no discovery entry.
 func DmsgDirectHTTPClient(ctx context.Context, flags *pflag.FlagSet, dmsgURL string) (*http.Client, func(), error) {
-	// Keep the direct-client loggers quiet. They otherwise dump
-	// session-open / yamux / EOF / entry-delete chatter at debug level
-	// for every fetch, which drowns the caller's own output. Use a
-	// dedicated master logger so we don't mutate the global one.
+	// Keep these loggers quiet so debug chatter does not drown output. A dedicated master
+	// logger avoids changing the global one.
 	dmaster := logging.NewMasterLogger()
 	dmaster.SetLevel(logging.ErrorLevel)
 	dlog := dmaster.PackageLogger("cli:dmsg-fetch")
@@ -796,33 +643,8 @@ func DmsgDirectHTTPClient(ctx context.Context, flags *pflag.FlagSet, dmsgURL str
 	return &http.Client{Transport: dmsgclient.NewFallbackRoundTripper(ctx, dmsgClients)}, stop, nil
 }
 
-// FetchCachedServiceURL is a drop-in replacement for cliutil.GetData that
-// routes the fetch through FetchServiceURL (RPC → DMSG → HTTP) instead of
-// going straight to HTTP.
-//
-// Caching semantics:
-//   - If cachefile == "", caching is disabled and we fetch fresh every call.
-//     Otherwise the cachefile argument is treated as a non-empty marker for
-//     "caching enabled"; the actual storage is a single bbolt DB at
-//     pkg/clicache's DefaultPath (NOT the per-URL JSON file the legacy
-//     code used). The bbolt approach replaces the older /tmp/<host>/<endpoint>.json
-//     files which couldn't be shared across users due to umask downgrade.
-//   - If a cached entry exists and is younger than cacheFilesAge minutes,
-//     its body is returned as-is.
-//   - Otherwise we fetch via FetchServiceURL and write the response through
-//     to the bbolt cache for the next call.
-//   - On fetch failure, a stale cached entry is returned as a last resort
-//     rather than propagating an empty string — UNLESS the caller passed
-//     cacheFilesAge == 0, which signals "I want fresh data, no fallback".
-//     A loud failure is better than a silent stale response for callers
-//     that explicitly opted out of caching (e.g. nightly reward calcs
-//     that script against today's date and have no way to detect that
-//     the body they got was yesterday's).
-//   - When a stale entry IS returned, a warning is logged so callers
-//     who didn't opt out can still notice the data isn't fresh.
-//
-// Returns the response body as a string, or "" if every path failed and
-// there was no cache to fall back on. Errors are logged at debug level.
+// FetchCachedServiceURL is FetchServiceURL with a bbolt cache ("" cachefile disables). A
+// stale entry is returned on failure with a warning, unless cacheFilesAge is 0.
 func FetchCachedServiceURL(cmdFlags *pflag.FlagSet, cachefile, thisurl string, cacheFilesAge int) string {
 	body, err := FetchCachedService(cmdFlags, cachefile, thisurl, cacheFilesAge)
 	if err != nil {
@@ -834,17 +656,8 @@ func FetchCachedServiceURL(cmdFlags *pflag.FlagSet, cachefile, thisurl string, c
 // FetchCachedService is FetchCachedServiceURL with the error, for callers that
 // must not show a failed fetch as an empty network.
 func FetchCachedService(cmdFlags *pflag.FlagSet, cachefile, thisurl string, cacheFilesAge int) (string, error) {
-	// When the URL is mirrored over CXO, the visor's bbolt-backed CXO
-	// subscriber IS the cache: FetchServiceURL's step 0 reads it as a
-	// local snapshot with no round-trip and no rate-limit cost. Layering
-	// the legacy disk-cache staleness window on top of that only shadows
-	// fresh CXO data with an up-to-cacheFilesAge-minutes-old copy — the
-	// exact cause of `ut -os` reporting a stale online count while
-	// `ut tpd -os` (a differently-keyed cache entry that had expired)
-	// showed the live number. So for CXO-backed URLs, skip the clicache
-	// freshness shadow, the write-through, and the stale fallback, and
-	// read straight through. Custom `--url` targets don't match a prod
-	// feed, so they keep the disk-cache path (offline fallback intact).
+	// For CXO-backed URLs the visor's CXO subscriber is already the cache, so skip the disk
+	// cache here. It would only shadow fresh data with stale copies.
 	if _, _, cxoBacked := cxoFeedForURL(thisurl); cxoBacked {
 		body, err := FetchServiceURL(cmdFlags, thisurl)
 		if err != nil {
@@ -866,11 +679,8 @@ func FetchCachedService(cmdFlags *pflag.FlagSet, cachefile, thisurl string, cach
 	// Fetch via the RPC → DMSG → HTTP chain.
 	body, err := FetchServiceURL(cmdFlags, thisurl)
 	if err != nil {
-		// Last-ditch: return stale cache if we have one, but only when
-		// the caller hasn't explicitly opted out of caching. cacheFilesAge
-		// == 0 means "fresh only, don't lie to me with yesterday's data";
-		// honoring that here keeps --cache-age 0 semantically meaningful
-		// even when the fresh-fetch chain has failed.
+		// Return stale cache as a last resort, but never when cacheFilesAge is 0, which means
+		// fresh data only.
 		if cache != nil && cacheFilesAge > 0 {
 			if e, ok := cache.Get(thisurl); ok {
 				logger.Warnf("FetchCachedServiceURL: fresh fetch failed for %s; serving stale cache (data may be out of date)", thisurl)
@@ -889,30 +699,14 @@ func FetchCachedService(cmdFlags *pflag.FlagSet, cachefile, thisurl string, cach
 	return string(body), nil
 }
 
-// IntegratedUptimeURL builds the URL for the TPD-integrated uptime
-// tracker's visor-uptime endpoint: the transport-discovery base with
-// ?v=v3. v3 is the version cxoFeedForURL mirrors over CXO (feed
-// "tpd-uptime", path uptimes/days/30), so a fetch through
-// FetchCachedServiceURL / FetchIntegratedUptimes flows over the
-// CXO→DMSG→HTTP chain and NEVER dials the deprecated standalone uptime
-// tracker. An empty tpdBase falls back to
-// deployment.Prod.TransportDiscovery.
-//
-// v3 is a strict superset of v2: every entry still carries {pk, on,
-// version, daily}, with the per-day timeline bitmap added. Consumers
-// that only read the online flag or the daily percentages therefore
-// work against the v3 payload unchanged.
+// IntegratedUptimeURL is TPD's uptimes URL with ?v=v3, fetched over CXO/DMSG and never
+// from the deprecated uptime tracker. Empty tpdBase means prod.
 func IntegratedUptimeURL(tpdBase string) string {
 	return IntegratedUptimeURLDays(tpdBase, 30)
 }
 
-// IntegratedUptimeURLDays is IntegratedUptimeURL with an explicit uptime
-// window: days ∈ {1,7,30}, the buckets the TPD publishes (uptimes/days/<n>).
-// Callers that only read the online flag (pv / sd / proxy filtering) pass
-// days=1 — the .on flag is present in every window, so pulling the 30-day
-// daily bitmap for every visor is pure over-fetch. Daily-percentage callers
-// (the `ut` command) pass a wider window. An unknown value falls back to 30
-// in cxoFeedForURL.
+// IntegratedUptimeURLDays is IntegratedUptimeURL with days in {1,7,30}; others mean 30.
+// Online-only callers should pass 1 to avoid over-fetching.
 func IntegratedUptimeURLDays(tpdBase string, days int) string {
 	if tpdBase == "" {
 		tpdBase = deployment.Prod.TransportDiscovery
@@ -920,24 +714,14 @@ func IntegratedUptimeURLDays(tpdBase string, days int) string {
 	return fmt.Sprintf("%s/uptimes?v=v3&days=%d", strings.TrimRight(tpdBase, "/"), days)
 }
 
-// FetchIntegratedUptimes fetches the []VisorSummary v3 payload from the
-// TPD-integrated uptime tracker via the shared cached fetch chain
-// (CXO→DMSG→HTTP + disk cache). tpdBase is the transport-discovery base
-// URL (empty = prod). The returned JSON has the same {pk, on, ...}
-// shape v2 had, so existing jq filters keep working. Returns "" only
-// when every fetch path failed AND there was no cache to fall back on;
-// callers must treat "" as "no online data" and must not build JSON
-// from it (an empty string is not valid JSON).
+// FetchIntegratedUptimes returns the v3 []VisorSummary JSON via the cached chain. "" means
+// no online data and is not valid JSON.
 func FetchIntegratedUptimes(cmdFlags *pflag.FlagSet, tpdBase, cachefile string, cacheFilesAge int) string {
 	return FetchCachedServiceURL(cmdFlags, cachefile, IntegratedUptimeURL(tpdBase), cacheFilesAge)
 }
 
-// FetchIntegratedUptimesDays is FetchIntegratedUptimes with an explicit
-// uptime window (days ∈ {1,7,30}). Online-status-only callers (visor
-// list / online filters) pass days=1: the .on flag is present in every
-// window, so pulling the 30-day daily bitmap for thousands of visors is
-// pure over-fetch that bloats the payload past the RPC DmsgHTTP timeout.
-// Matches the days=1 usage in pv / sd / proxy / vpn.
+// FetchIntegratedUptimesDays is FetchIntegratedUptimes with a days window. Online-only
+// callers pass 1, since the 30-day payload can exceed the RPC DmsgHTTP timeout.
 func FetchIntegratedUptimesDays(cmdFlags *pflag.FlagSet, tpdBase, cachefile string, cacheFilesAge, days int) string {
 	return FetchCachedServiceURL(cmdFlags, cachefile, IntegratedUptimeURLDays(tpdBase, days), cacheFilesAge)
 }
@@ -947,12 +731,8 @@ var (
 	cliCache     *clicache.Cache
 )
 
-// getCLICacheIfEnabled returns the process-singleton bbolt cache iff
-// cachefile is non-empty (the historical "caching on" signal). The
-// argument's path is no longer used — the DB location is resolved
-// via clicache.DefaultPath. Returns nil when caching is disabled or
-// when the DB couldn't be opened (e.g. another CLI holds the lock);
-// callers treat nil as "no cache, fetch fresh every call".
+// getCLICacheIfEnabled returns the shared bbolt cache if cachefile is non-empty (its path
+// is unused). nil means caching is off or the DB would not open.
 func getCLICacheIfEnabled(cachefile string) *clicache.Cache {
 	if cachefile == "" {
 		return nil
@@ -973,17 +753,8 @@ func getCLICacheIfEnabled(cachefile string) *clicache.Cache {
 	return cliCache
 }
 
-// FetchServiceURL fetches a URL from a deployment service over a CXO/DMSG-only
-// chain — there is NO plain-HTTP fallback:
-//  0. CXO — read the visor's local subscriber-cache snapshot (no round-trip)
-//  1. RPC — ask the running visor to proxy the request over DMSG (DmsgHTTP RPC)
-//  2. DMSG direct — ephemeral DMSG client (only when --no-rpc)
-//
-// The plain-HTTP hop was removed deliberately: deployment services are all
-// dmsg-mapped (see DmsgURLForHTTP), the clearnet fallback was firing
-// erroneously, and there's no value in maintaining it — for ad-hoc browser
-// access to deployment data, point the browser at the visor's dmsgweb resolving
-// proxy. Steps can be disabled via --no-cxo, --no-rpc, and --no-dmsg.
+// FetchServiceURL tries the CXO cache, then visor DmsgHTTP RPC, then direct DMSG (only
+// with --no-rpc). There is no plain-HTTP fallback.
 func FetchServiceURL(cmdFlags *pflag.FlagSet, url string) ([]byte, error) {
 	if RequestTimeout <= 0 {
 		return fetchServiceSteps(cmdFlags, url)
@@ -1015,23 +786,15 @@ func fetchWithin(limit time.Duration, fetch func() ([]byte, error)) ([]byte, err
 func fetchServiceSteps(cmdFlags *pflag.FlagSet, url string) ([]byte, error) {
 	var lastErr error
 
-	// Step 0: CXO subscriber cache. When the URL maps to a feed the
-	// visor already subscribes to, the cached payload is a local
-	// memory read — no DMSG round-trip, no service round-trip. Falls
-	// through silently on miss; the visor's lazy-on-demand
-	// connect-with-cooldown keeps repeated probes from costing more
-	// than the first one when the publisher is down.
+	// Step 0 reads the CXO subscriber cache, a local read with no round-trip. A miss falls
+	// through.
 	if !NoCXO {
 		if feed, path, ok := cxoFeedForURL(url); ok {
 			if rpcClient, err := Client(cmdFlags); err == nil {
 				resp, err := rpcClient.FetchCXO(visorapi.FetchCXOArgs{Feed: feed, Path: path})
 				if err == nil && resp != nil && resp.Hit && len(resp.Body) > 0 {
-					// Trace, not Debug: the deployment-service fetch chain
-					// (CXO → RPC → DMSG) is normal plumbing, and the CLI's
-					// package logger runs at Debug by default — so a Debug
-					// here prints this on ordinary read commands (`tp tree`,
-					// `ut`, `pv`) and pollutes their stdout. Trace keeps it
-					// available under an explicit trace level.
+					// Trace, not Debug, because the CLI logger runs at Debug and would pollute stdout of
+					// ordinary read commands.
 					logger.Tracef("CXO hit for %s (feed=%s path=%s, root@%s)",
 						url, feed, path, resp.LastRootAt.Format(time.RFC3339))
 					return resp.Body, nil
@@ -1047,12 +810,8 @@ func fetchServiceSteps(cmdFlags *pflag.FlagSet, url string) ([]byte, error) {
 		}
 	}
 
-	// The visor's DmsgHTTP RPC parses req.Host as a dmsg.Addr (PK:port),
-	// so hostname-based http:// URLs like http://dmsgd.skywire.skycoin.com
-	// cannot be handled — they always fail with "invalid host address".
-	// Resolve the http URL to its dmsg:// equivalent via the deployment
-	// map before calling RPC; if no mapping exists we skip step 1 and
-	// rely on step 2/3.
+	// The visor's DmsgHTTP RPC needs a dmsg.Addr host, so map http URLs to dmsg:// first. If
+	// there is no mapping, skip step 1.
 	rpcURL := url
 	if dmsgEquiv := DmsgURLForHTTP(url); dmsgEquiv != "" {
 		rpcURL = dmsgEquiv
@@ -1084,11 +843,8 @@ func fetchServiceSteps(cmdFlags *pflag.FlagSet, url string) ([]byte, error) {
 		logger.Debugf("Skipping RPC step: no DMSG mapping for %s", url)
 	}
 
-	// Step 2: Direct DMSG HTTP (ephemeral client).
-	// Only used when visor RPC is explicitly disabled (--no-rpc).
-	// Step 1 (visor RPC) already handles DMSG access through the visor's
-	// existing sessions. Step 2 creates an ephemeral DMSG client which
-	// does discovery lookups that hang for services with server entries.
+	// Direct DMSG only with --no-rpc, since its discovery lookups hang for services that have
+	// server entries.
 	if !NoDmsg && NoRPC {
 		dmsgURL := dmsgURLOf(url)
 		if dmsgURL != "" {
@@ -1104,9 +860,7 @@ func fetchServiceSteps(cmdFlags *pflag.FlagSet, url string) ([]byte, error) {
 		}
 	}
 
-	// No plain-HTTP fallback: deployment services are reached over CXO/DMSG
-	// only. A dmsg-mapped service that fails CXO + DMSG errors below rather than
-	// dropping to clearnet.
+	// There is no plain-HTTP fallback, so a failed CXO and DMSG fetch errors below.
 
 	if lastErr != nil {
 		return nil, lastErr

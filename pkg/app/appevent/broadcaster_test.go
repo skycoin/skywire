@@ -55,15 +55,8 @@ func TestBroadcaster_Broadcast(t *testing.T) {
 		return out
 	}
 
-	// Ensure Broadcast correctly broadcasts events to the internal RPCClients.
-	// Arrange:
-	// - There is a n(C) number of RPCClients within the Broadcaster.
-	// - All the aforementioned RPCClients are subscribed to all possible event types.
-	// Act:
-	// - Broadcast n(E) number of events using Broadcaster.Broadcast.
-	// Assert:
-	// - Each of the n(C) RPCClients should receive n(E) event objects.
-	// - Received event objects should be in the order of sent.
+	// Every RPCClient subscribed to all event types must receive every broadcast event, in
+	// the order sent.
 	t.Run("broadcast_events", func(t *testing.T) {
 		// Arrange: constants.
 		const nClients = 12
@@ -92,14 +85,7 @@ func TestBroadcaster_Broadcast(t *testing.T) {
 		}
 	})
 
-	// Ensure Broadcaster only broadcasts an event to a RPCClient if the RPCClient is subscribed to the event type.
-	// Arrange:
-	// - There is a RPCClient and a Broadcaster.
-	// - The RPCClient is only subscribed to one event type.
-	// Act:
-	// - Broadcaster broadcasts all event types.
-	// Assert:
-	// - The RPCClient should have only received events that are of subscribed types.
+	// An RPCClient must receive only the event types it subscribed to.
 	t.Run("broadcast_only_subscribed_events", func(t *testing.T) {
 		// Arrange: constants/variables
 		const nEvents = 64

@@ -1,7 +1,7 @@
 // Package commands cmd/apps/skychat/commands/filexfer_handlers_test.go c4-app-chat
 //
-// Tests for the file-transfer HTTP handlers without a mesh. With appCl nil, downloadsDir is
-// not a TempDir, so tests write uniquely named files and remove them.
+// Tests the file transfer HTTP handlers without a mesh. With appCl nil, downloadsDir is not
+// a TempDir, so tests write uniquely named files and remove them.
 package commands
 
 import (

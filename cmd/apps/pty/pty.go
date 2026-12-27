@@ -1,7 +1,7 @@
 // Package main cmd/apps/pty/pty.go c3-vis-pty
-// for `skywire app pty`. Mostly a courtesy: the main use of this
-// command tree is via the unified `skywire` binary's `app pty`
-// subcommand, mounted from cmd/skywire/commands/root.go.
+//
+// for `skywire app pty`. The main use of this command tree is the `app pty` subcommand of
+// the unified `skywire` binary, mounted from cmd/skywire/commands/root.go.
 package main
 
 import (

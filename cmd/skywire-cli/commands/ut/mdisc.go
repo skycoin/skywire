@@ -1,9 +1,7 @@
 // Package cliut cmd/skywire-cli/commands/ut/mdisc.go c4-vis-cli
 //
-// `skywire cli ut mdisc` — visor uptime as reported by the
-// dmsg-discovery integrated endpoint. Uptime data is derived from
-// dmsg session activity, which makes it the most accurate "is this
-// visor actually reachable via dmsg?" source.
+// `cli ut mdisc` shows uptime from dmsg-discovery, based on dmsg session activity, the
+// best check that a visor is reachable over dmsg.
 package cliut
 
 import (

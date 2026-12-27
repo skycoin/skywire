@@ -1,7 +1,7 @@
 // Package commands cmd/apps/skychat/commands/filecrypt.go c4-app-chat
 //
-// Container for a group attachment sealed under a per-file key (see group/filekey.go). Chunked
-// AES-GCM keeps it seekable and self-describing. Name and size are not hidden.
+// Container for a group attachment sealed under a per-file key (see group/filekey.go).
+// Chunked AES-GCM keeps it seekable and self-describing. Name and size are not hidden.
 package commands
 
 import (

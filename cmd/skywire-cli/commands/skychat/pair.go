@@ -1,7 +1,7 @@
 // Package cliskychat cmd/skywire-cli/commands/skychat/pair.go c4-vis-cli
 //
-// CLI for CXO-backed 1:1 chat through the chat-app's /pair endpoints, a 2-member CXO
-// group. The endpoints exist only when the chat-app runs with --pair-enable.
+// CLI for CXO-backed 1:1 chat (a 2-member group) via /pair endpoints, which exist only
+// when the chat-app runs with --pair-enable.
 package cliskychat
 
 import (

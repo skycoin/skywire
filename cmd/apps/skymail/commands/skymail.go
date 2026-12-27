@@ -1,8 +1,7 @@
 // Package commands cmd/apps/skymail/commands/skymail.go c4-app-mail
 //
-// skymail is the visor's mailbox: SMTP on port 25 over dmsg and skynet,
-// kept in a Maildir. It reaches the network through the app client, and
-// the visor's mail API reaches it through its control surface.
+// skymail is the visor's mailbox, SMTP on port 25 over dmsg and skynet, kept in a Maildir.
+// The visor's mail API reaches it through its control surface.
 package commands
 
 import (
@@ -219,10 +218,8 @@ func serveTCP(o options, svc *skymail.Service) (*http.Server, error) {
 	return srv, nil
 }
 
-// appDialer reaches a peer's port 25 over one network and no other: the
-// address suffix is the sender's choice, so a failed route is reported,
-// not quietly replaced with dmsg. With local set it takes only a direct
-// link to a peer on the local network.
+// appDialer reaches a peer's port 25 over one network only, so a failed route is reported,
+// not replaced with dmsg. With local set it takes only a direct link on the LAN.
 type appDialer struct {
 	cl    *app.Client
 	net   appnet.Type

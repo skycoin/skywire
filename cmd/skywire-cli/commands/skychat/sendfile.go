@@ -1,7 +1,7 @@
 // Package cliskychat cmd/skywire-cli/commands/skychat/sendfile.go c4-vis-cli
 //
-// `skychat send-file` asks the running skychat app (POST /send-file) to send a local
-// file to a peer or group. The HTTP call passes only the path, the app streams the file.
+// `skychat send-file` asks the running app (POST /send-file) to send a local file. Only
+// the path goes over HTTP and the app streams the file.
 package cliskychat
 
 import (

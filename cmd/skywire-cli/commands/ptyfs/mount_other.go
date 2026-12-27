@@ -1,10 +1,8 @@
 //go:build !linux && !(js && wasm)
 
 // Package cliptyfs cmd/skywire-cli/commands/ptyfs/mount_other.go c4-vis-cli
-// non-Linux stub. The ptyfs subsystem itself is cross-platform
-// (server-side compiles everywhere), but the FUSE client only ships
-// on Linux today. macOS/Windows would need separate platform code
-// (macFUSE / WinFsp); not in v1 scope.
+//
+// non-Linux stub. The server side compiles everywhere, but the FUSE client is Linux only.
 package cliptyfs
 
 import (

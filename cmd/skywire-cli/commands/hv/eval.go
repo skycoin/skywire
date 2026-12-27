@@ -1,29 +1,7 @@
 // Package clihv cmd/skywire-cli/commands/hv/eval.go c4-vis-cli
-// `hv eval` evaluates JavaScript in a browser, over CDP or WebDriver BiDi.
 //
-// On Chromium/Brave it addresses a SPECIFIC CDP target by its
-// webSocketDebuggerUrl — so an OOPIF iframe, a worker or a second wasm instance
-// can be inspected directly, which URL-matching (cmd/hvinspect) cannot
-// disambiguate when several targets share a URL:
-//
-//	curl -s localhost:9222/json/list | jq -r '.[] | "\(.type) \(.url) \(.webSocketDebuggerUrl)"'
-//	skywire cli hv eval ws://localhost:9222/devtools/page/ABC 'typeof skywireVisor'
-//
-// On Waterfox/Firefox there is no per-target websocket to address: BiDi is one
-// endpoint and one session for the whole browser, so give the debug port and
-// the protocol is detected:
-//
-//	skywire cli hv eval --port 9223 'document.title'
-//	skywire cli hv eval --driver 127.0.0.1:9224 'document.title'
-//
-// Prefer --driver, pointed at a running `hv drive`: Firefox allows one BiDi
-// session and does not release it when a socket drops, so a session per
-// invocation is a hazard the persistent driver exists to remove. Without it
-// this releases the session on every exit path, signals included.
-//
-// This was cmd/cdpeval, a standalone binary that never shipped with skywire;
-// it lives here so it is present wherever the CLI is, alongside `hv shell`
-// (which drives the visor terminal) and `hv drive`.
+// `hv eval` evaluates JavaScript over CDP on a given target's webSocketDebuggerUrl, or over
+// BiDi by debug port. Prefer --driver, as Firefox allows only one session.
 package clihv
 
 import (
@@ -93,9 +71,7 @@ func evalRun(args []string) error {
 	expr := args[len(args)-1]
 
 	if evalDriver != "" {
-		// Silently ignoring an argument the caller passed is how a command
-		// answers confidently about the wrong thing: --driver addresses the
-		// driver's tab, which a webSocketDebuggerUrl cannot name.
+		// --driver uses the driver's tab, which a webSocketDebuggerUrl cannot name, so reject both.
 		if len(args) == 2 {
 			return fmt.Errorf("--driver and a webSocketDebuggerUrl address different browsers; give one or the other")
 		}
@@ -141,9 +117,8 @@ func evalRun(args []string) error {
 	return cdpEval(ws, expr, timeout)
 }
 
-// firstPageTarget picks a page target to evaluate in when the caller gave only
-// a port. It never opens a tab: `hv eval` is for inspecting state that is
-// already there, and a fresh tab has none of it.
+// firstPageTarget picks a page target on port. It never opens a tab, since a fresh one has
+// none of the state being inspected.
 func firstPageTarget(port string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()

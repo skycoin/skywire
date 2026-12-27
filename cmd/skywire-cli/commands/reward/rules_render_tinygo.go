@@ -2,8 +2,7 @@
 
 // Package clireward cmd/skywire-cli/commands/reward/rules_render_tinygo.go c4-vis-cli
 //
-// The TinyGo build carries no markdown renderer, so the rules are shown as
-// their markdown source.
+// The TinyGo build has no markdown renderer, so the rules are shown as markdown source.
 package clireward
 
 import "html"

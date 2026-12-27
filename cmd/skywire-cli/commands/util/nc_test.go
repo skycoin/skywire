@@ -1,7 +1,5 @@
-// Package cliutil unit tests for the nc subcommand. Exercises the
-// splice + dial/listen helpers directly so the build doesn't have to
-// produce the skywire binary first — the helpers don't depend on
-// cobra at runtime so we test them in-process.
+// Package cliutil unit tests for nc, calling the helpers in-process without building the
+// binary.
 package cliutil
 
 import (
@@ -66,10 +64,8 @@ func TestNCDialListenRoundTrip(t *testing.T) {
 	wg.Wait()
 }
 
-// TestNCProbeTCPSuccess verifies that a TCP probe against an open
-// port returns no error. We don't call ncProbeTCP directly because
-// it os.Exit(1)s on failure — instead the test reproduces the dial
-// shape so a regression in net.Dialer{Timeout} surfaces.
+// TestNCProbeTCPSuccess copies ncProbeTCP's dial, since calling it would os.Exit(1) on
+// failure.
 func TestNCProbeTCPSuccess(t *testing.T) {
 	lis, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -103,8 +99,7 @@ func TestNCProbeTCPClosed(t *testing.T) {
 	}
 }
 
-// TestNCDialTimeout fires a short -w timeout against a non-routable
-// address. The dial should fail within a small multiple of the
+// TestNCDialTimeout checks that a short -w dial to a non-routable address fails near the
 // timeout.
 func TestNCDialTimeout(t *testing.T) {
 	if testing.Short() {
@@ -164,9 +159,8 @@ func TestNCUDPSendRecv(t *testing.T) {
 	}
 }
 
-// TestNCSpliceLargePayload pushes a 1 MiB random byte stream through
-// the splice helper between two TCP pairs and verifies sha256 match.
-// Catches off-by-one buffer bugs and short-write paths.
+// TestNCSpliceLargePayload pushes 1 MiB through splice and compares sha256, to catch
+// buffer and short-write bugs.
 func TestNCSpliceLargePayload(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping large-payload test in -short mode")
@@ -247,8 +241,6 @@ func TestParseNCArgs(t *testing.T) {
 	}
 }
 
-// _ keeps the unused-import linter happy if a future edit removes a
-// usage but leaves the import (the strconv import is used by
-// parseNCArgs via the package boundary).
+// _ keeps the strconv import used.
 var _ = strconv.Atoi
 var _ = fmt.Sprintf

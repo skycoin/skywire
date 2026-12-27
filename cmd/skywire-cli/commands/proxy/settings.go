@@ -1,23 +1,7 @@
 // Package skysocksc cmd/skywire-cli/commands/proxy/settings.go c4-vis-cli
 //
-// `proxy settings` — the live tuning knobs of a RUNNING skysocks-client.
-//
-// Everything else that shapes a proxy app is either an argv flag (an app
-// restart, which re-dials every tunnel: 30-70 s of settling before a
-// measurement is valid) or a compile-time constant (a rebuild and a fleet
-// deploy). This command is the third option: the visor holds a value set per
-// app and the app pulls it on the keepalive tick it already runs, so a sweep
-// costs one tick (tunnel.probe_interval, 5 s by default) and no redeploy.
-//
-// Structurally this is `route settings` for the app side: the visor RPC pair is
-// Get/SetAppSettings, and the knob catalog — names, kinds and compiled
-// defaults — comes from pkg/skysocks/skysettings, which the app reads too.
-//
-//	skywire cli proxy settings                                  # the table
-//	skywire cli proxy settings --json                           # machine-readable
-//	skywire cli proxy settings chunk.max_bytes=8MiB pool.fill_interval=500ms
-//	skywire cli proxy settings --reset tunnel.promote_margin    # one knob back
-//	skywire cli proxy settings --reset                          # all of them
+// `proxy settings` shows and sets a running skysocks-client's knobs (pkg/skysettings) with
+// no restart. The app pulls them on its keepalive tick.
 package skysocksc
 
 import (
@@ -98,15 +82,8 @@ Examples:
 	},
 }
 
-// applySettingArgs folds `key=value` arguments (or, under reset, bare keys)
-// into the value sets the visor already holds. A reset with no keys clears
-// everything; with keys it drops exactly those.
-//
-// The LIST knobs (pool.exclude_pks, pool.require_tp_types) go into the second
-// map: their payload is a token set rather than an int64, and the split is
-// what keeps the wire honest about which is which.
-//
-// Split out of the command body so the parsing is testable without an RPC.
+// applySettingArgs folds `key=value`, or keys under reset (none means all), into the visor's
+// sets. List knobs go in the text map.
 func applySettingArgs(current map[string]int64, currentText map[string]string, args []string, reset bool) (map[string]int64, map[string]string, error) {
 	next := make(map[string]int64, len(current)+len(args))
 	maps.Copy(next, current)
@@ -168,9 +145,8 @@ func knownSetting(name string) bool {
 	return false
 }
 
-// settingsRows renders the catalog against the values the visor holds. A knob
-// the visor does not name is at its compiled default; one it names is pending
-// until the app reports a version that carries it.
+// settingsRows renders the catalog. A knob the visor does not name is at its default, and a
+// named one is pending until the app reports a version with it.
 func settingsRows(app string, vals map[string]int64, text map[string]string, version, applied uint64) cliproxy.Settings {
 	out := cliproxy.Settings{App: app, Version: version, Applied: applied}
 	for _, d := range skysettings.Catalog() {
@@ -183,9 +159,7 @@ func settingsRows(app string, vals map[string]int64, text map[string]string, ver
 			Doc:     d.Doc,
 		}
 		if d.Kind == skysettings.KindList {
-			// A list knob's default is the empty set, and its value comes from
-			// the visor's text map — never from this process's own registry,
-			// which the CLI never applies anything to.
+			// A list knob defaults to empty, and its value comes from the visor's text map.
 			row.Value, row.Default = "", ""
 			if v, ok := text[d.Name]; ok {
 				row.Value = v

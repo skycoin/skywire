@@ -1,28 +1,7 @@
 //go:build !no_ci
 
-// Package integration_test — pkg/../internal/integration/skynet_test.go: end-to-end
-// coverage for the skynet + skynet-client apps (port forwarding over the skywire
-// network).
-//
-// skynet is skywire's port-forwarding pair (the analog of skysocks/skysocks-
-// client): the `skynet` server app exposes a visor's local TCP port over the
-// network (via the visor's sky-forwarding server on skynet port 57), and the
-// `skynet-client` app dials that server by PK and forwards the remote port to a
-// local TCP port on the client visor. This closes the "skynet / skynet-client:
-// no e2e" gap from the coverage report.
-//
-// Topology:
-//
-//	visor-b (skynet-client :8099) ──STCPR route──► visor-a (skynet srv, exposes :8001 = skychat)
-//
-// Data path: curl http://127.0.0.1:8099/ on visor-b → skynet-client → skynet route
-// → visor-a's sky-forwarding server → localhost:8001 (skychat HTTP) → skychat page.
-// Getting visor-a's skychat page back proves real bytes crossed a skynet route.
-//
-// NOTE: `skynet srv start` / `skynet start` register their apps in the visor
-// config (the launcher persists app state), so this test mutates the bind-mounted
-// visor configs at runtime — harmless in CI's throwaway checkout, same as
-// skysocks' app-state persistence.
+// End-to-end test of skynet port forwarding from visor-b to visor-a. It writes app state
+// into the bind-mounted visor configs.
 package integration_test
 
 import (
@@ -36,9 +15,8 @@ import (
 	types "github.com/skycoin/skywire/pkg/transport/types"
 )
 
-// TestEnv_Skynet exposes visor-a's skychat port over skynet and reaches it from
-// visor-b through a skynet-client forward, asserting the forwarded HTTP returns
-// visor-a's skychat page.
+// TestEnv_Skynet exposes visor-a's skychat port over skynet and checks that visor-b gets
+// the skychat page through a skynet-client forward.
 func TestEnv_Skynet(t *testing.T) {
 	start := time.Now()
 	env := NewEnv().

@@ -1,7 +1,7 @@
 // Package cliskychat cmd/skywire-cli/commands/skychat/voice_spectrogram.go c4-vis-cli
 //
-// `skychat voice spectrogram` draws a live audio spectrogram (Linux only) that mirrors
-// the UI of github.com/0magnet/audioprism-go/pkg/ui/tcell.
+// `skychat voice spectrogram` draws a live audio spectrogram (Linux only), mirroring
+// github.com/0magnet/audioprism-go/pkg/ui/tcell.
 package cliskychat
 
 import (

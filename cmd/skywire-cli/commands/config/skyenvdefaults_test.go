@@ -9,11 +9,8 @@ import (
 	"github.com/spf13/pflag"
 )
 
-// TestRefreshSkyenvDefaults registers flags while the env file is
-// absent — the state the browser build's `config gen` registers in —
-// then points skyenvfile at a file that sets the variables and checks
-// that the refresh picks them up without overriding what the caller set
-// on the command line.
+// TestRefreshSkyenvDefaults registers flags with no env file, then checks a refresh picks up
+// the file's variables without overriding command line values.
 func TestRefreshSkyenvDefaults(t *testing.T) {
 	dir := t.TempDir()
 	conf := filepath.Join(dir, "skywire.conf")

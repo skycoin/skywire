@@ -35,10 +35,8 @@ func cacheDirPath(serviceURL string) string {
 	return filepath.Join(os.TempDir(), u.Host)
 }
 
-// cacheFile returns the full cache file path for a given URL.
-// If cacheDir is empty, returns "" (disables caching).
-// Creates the cache directory if it doesn't exist.
-// Generates simple, descriptive filenames (e.g., "visor.json", "uptimes.json").
+// cacheFile returns the cache file path for a URL and creates the directory. An empty
+// cacheDir returns "", which disables caching.
 func cacheFile(cacheDir, fullURL string) string {
 	if cacheDir == "" {
 		return ""
@@ -115,11 +113,8 @@ func init() {
 	RootCmd.Flags().StringVar(&clirpc.Addr, "rpc", clirpc.DefaultRPCAddr, "RPC server address (env: SKYWIRE_RPC)")
 	clirpc.RegisterFetchFlags(RootCmd)
 
-	// SD's integrated /uptimes endpoint is consumed via
-	// `skywire cli ut sd` — see cmd/skywire-cli/commands/ut/sd.go.
-	// Putting it there groups every uptime source (sd / mdisc / tpd /
-	// ut-service) under the same parent so operators can tab-complete
-	// between them without remembering which discovery hosts what.
+	// SD's integrated /uptimes is read with `cli ut sd` (ut/sd.go), grouping all uptime
+	// sources under `ut`.
 }
 
 // RootCmd contains commands that interact with service discovery
@@ -408,10 +403,8 @@ emits the combined rows as machine-readable output.`,
 			e := entries[entryIdx]
 			realTransports := e.direct() // every direct type; dmsg is a relay
 
-			// Color coding:
-			// - Red text: offline visors
-			// - White text on red background: visors not in UT
-			// - Black text on red background: online but fewer than 2 direct transports
+			// Red text is offline, white on red is not in UT, black on red is online with fewer than
+			// 2 direct transports.
 			switch {
 			case e.UTStatus == "":
 				// Not in UT: white text on red background

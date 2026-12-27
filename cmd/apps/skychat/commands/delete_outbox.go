@@ -1,7 +1,7 @@
 // Package commands cmd/apps/skychat/commands/delete_outbox.go c4-app-chat
 //
-// Deletes for everyone that the peer has not acknowledged wait here on disk and are resent
-// with backoff. Sending one twice is harmless.
+// Deletes for everyone that the peer has not acknowledged wait on disk and are resent with
+// backoff. Sending one twice is harmless.
 package commands
 
 import (

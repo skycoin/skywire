@@ -1,20 +1,7 @@
 // Package cliconfig cmd/skywire-cli/commands/config/set.go c4-vis-cli
 //
-// `skywire cli config set` — edit the RUNNING visor's config, field by field,
-// through the visor itself.
-//
-// Editing skywire-config.json by hand while a visor runs does not stick: the
-// visor re-marshals its in-memory config over the file on every setter that
-// persists, so a hand-edit is erased at the next flush (an is_public=true patch
-// typed into the file was reverted within the hour). `config update` edits the
-// FILE and has the same problem on a running visor. This command routes the
-// edit through the visor's own SetConfigFields RPC instead, so the visor's
-// flush carries the change rather than clobbering it.
-//
-// Reading a value back is `config show`, which already reads the RUNNING
-// visor's config (sk redacted) and honors the global --jq filter:
-//
-//	skywire cli config show --jq .transport.transport_port
+// `skywire cli config set` edits the running visor's config through SetConfigFields, since
+// the visor overwrites hand or `config update` edits of the file.
 package cliconfig
 
 import (
@@ -134,10 +121,8 @@ honors the global --jq filter:
 	},
 }
 
-// parseSetArgs turns `path=value` arguments into the RPC payload. The value is
-// used as JSON when it parses as JSON, and otherwise quoted into a JSON string
-// — so `log_level=debug` works without the operator shell-escaping quotes,
-// while `routing.min_hops=1` and `hypervisors=["…"]` keep their real types.
+// parseSetArgs turns `path=value` into the RPC payload. A value that parses as JSON is used
+// as is, else it is quoted, so numbers and arrays keep their types.
 func parseSetArgs(args []string) (map[string]json.RawMessage, error) {
 	out := make(map[string]json.RawMessage, len(args))
 	for _, arg := range args {

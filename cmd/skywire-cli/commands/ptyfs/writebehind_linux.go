@@ -37,9 +37,8 @@ func (r *sftpRoot) handleReleased(h *sftpHandle) {
 	delete(r.handles, h)
 }
 
-// writesDrain waits for the writes in flight on every handle open on the
-// remote path p, so the peer's size and contents include them. A failed
-// write stays with its handle, which returns it from Flush or Release.
+// writesDrain waits for writes in flight on every handle open on p, so the peer's size and
+// contents include them. A failed write is returned by Flush or Release.
 func (r *sftpRoot) writesDrain(p string) {
 	r.handlesMu.Lock()
 	var open []*sftpHandle

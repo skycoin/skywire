@@ -1,11 +1,5 @@
-// Package commands cmd/svc/transport-discovery/commands/root_test.go unit
-// tests for the testable surface of the transport-discovery root command —
-// the JSON example helpers, commaSplit, buildConfig (flags + --config overlay),
-// mergeFile, the command metadata/flags, and Execute's help path.
-//
-// The standard "testing" package is imported as gotesting because the command
-// declares a package-level `testing bool` flag var that would otherwise shadow
-// the import.
+// Package commands tests the transport-discovery root command.
+// "testing" is imported as gotesting because a package flag var is named `testing`.
 package commands
 
 import (
@@ -94,9 +88,8 @@ func TestBuildConfig_ConfigFileOverrides(t *gotesting.T) {
 	flags.Tag = "flag_tag"
 	flags.KeyFile = ""
 
-	// File overrides addr + tag + mode, leaves others. Written as raw JSON
-	// (omitting key fields) so strict-parse doesn't choke on a zero secret
-	// key serialized by json.Marshal of a Config value.
+	// This is raw JSON without key fields, because a marshaled Config has a zero secret key
+	// that strict parsing chokes on.
 	raw := []byte(`{"addr":":FILE","tag":"file_tag","mode":"dmsg"}`)
 	path := filepath.Join(t.TempDir(), "tpd.json")
 	require.NoError(t, os.WriteFile(path, raw, 0o600))
@@ -185,10 +178,8 @@ func TestExecute_Help(t *gotesting.T) {
 	require.NotPanics(t, Execute)
 }
 
-// withGlobals snapshots the named package globals and returns a restore func.
-// Only the globals listed are saved/restored, by name.
-// restoreFlags snapshots the flag globals a test mutates; call the returned
-// func to put them back.
+// restoreFlags snapshots the flag globals a test mutates. Call the returned func to
+// put them back.
 func restoreFlags() func() {
 	savedFlags, savedWhitelist := flags, whitelistKeys
 	return func() { flags, whitelistKeys = savedFlags, savedWhitelist }

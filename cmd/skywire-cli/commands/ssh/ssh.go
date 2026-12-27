@@ -1,17 +1,7 @@
 // Package clissh cmd/skywire-cli/commands/ssh/ssh.go c4-vis-cli
-// the OpenSSH-equivalent client over skywire identity.
 //
-// Maps onto the existing pty.CLI direct-TCP path (PR #2559/#2560):
-// XK noise handshake pins the server PK, the server side authorizes
-// the client PK against the dmsgpty whitelist (= authorized_keys
-// equivalent), and the resulting stream runs the dmsgpty
-// mux — interactive shell or one-shot exec, your pick.
-//
-// This is a thin alias over `cli pty exec/start --via tcp://...`
-// with the destination spelled `<pk>@<host>:<port>` (matching ssh's
-// `user@host:port` muscle memory) and the visor's SK auto-loaded by
-// default (--no-visor-key opts out). The underlying machinery lives
-// in pkg/pty/cli_tcp.go.
+// An OpenSSH-like client over skywire identity, an alias over `cli pty exec/start --via
+// tcp://` with `<pk>@<host>:<port>` and the visor SK by default (pkg/pty/cli_tcp.go).
 package clissh
 
 import (
@@ -30,12 +20,8 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
 
-// sshDestRE matches both bare `<pk>@<host>:<port>` and the more
-// explicit `tcp://<pk>@<host>:<port>` forms. The pk is 66-char hex;
-// the address part is anything net.Dial will accept (`host:port`,
-// `[v6]:port`, IPv4 with port). The address must contain a colon —
-// the default port belongs in the URL, not implicit in this layer,
-// to keep parsing unambiguous against IPv6 addresses.
+// sshDestRE matches `<pk>@<host>:<port>`, optionally with tcp://. The address needs a
+// colon, which keeps IPv6 parsing unambiguous.
 var sshDestRE = regexp.MustCompile(`^(?:tcp://)?([a-f0-9]{66}|[a-z2-7]{53})@(.+:[^:]+)$`)
 
 // Flags (package-level so cobra can wire them once).
@@ -78,9 +64,8 @@ func init() {
 	_ = RootCmd.Flags().MarkHidden("no-visor-key") //nolint:errcheck
 }
 
-// RootCmd is the `skywire cli pty shell` command — OpenSSH-equivalent client
-// over skywire identity. Registered separately under skywire-cli's
-// root alongside the `sshd` server command.
+// RootCmd is the `skywire cli pty shell` command, an OpenSSH-like client over skywire
+// identity, registered alongside the `sshd` server command.
 var RootCmd = &cobra.Command{
 	Use:   "ssh <pk>@<host>[:<port>] [-- <command> [args...]]",
 	Short: "Open a remote shell or exec a command on a peer visor",
@@ -136,9 +121,8 @@ ssh-shaped alias over that path.`,
 			return err
 		}
 
-		// A tcp:// scheme on the destination is stripped and accepted;
-		// dmsg:// / skynet:// are rejected — pty shell is direct-TCP
-		// only. --transport auto|tcp map to the same TCP path.
+		// A tcp:// scheme is stripped. dmsg:// and skynet:// are rejected because pty shell is
+		// direct TCP only.
 		scheme, rest := internal.SplitTargetScheme(dest)
 		eff, err := internal.ResolveTransport(sshTransport, cmd.Flags().Changed("transport"), scheme)
 		if err != nil {
@@ -206,11 +190,8 @@ ssh-shaped alias over that path.`,
 	},
 }
 
-// parseSSHDestination splits `<pk>@<host>:<port>` (with optional
-// `tcp://` prefix) into the remote PK and the dial-target address.
-// The PK must be canonical 66-hex; addr is passed through to
-// net.Dial verbatim. Any error message includes the offending
-// destination string for operator readability.
+// parseSSHDestination splits `<pk>@<host>:<port>` (optional tcp://) into a 66-hex PK and
+// an address passed to net.Dial as is.
 func parseSSHDestination(dest string) (cipher.PubKey, string, error) {
 	m := sshDestRE.FindStringSubmatch(dest)
 	if m == nil {
@@ -223,10 +204,8 @@ func parseSSHDestination(dest string) (cipher.PubKey, string, error) {
 	return pk, m[2], nil
 }
 
-// injectDefaultPort splices a port into the destination if the user
-// gave only `<pk>@<host>`. IPv6 literals must already carry their own
-// `:port` because there's no unambiguous insertion point — we only
-// inject when there's no `:` after the `@` boundary at all.
+// injectDefaultPort adds a port to a `<pk>@<host>` destination. It only does so when
+// nothing after "@" has a ":", since IPv6 has no clear insertion point.
 func injectDefaultPort(dest, defPort string) string {
 	// Match the @-boundary; everything after must contain a colon to be
 	// considered well-formed. If it does not, append :defPort.
@@ -249,18 +228,8 @@ func injectDefaultPort(dest, defPort string) string {
 	return dest + ":" + defPort
 }
 
-// resolveSSHIdentity loads the client SK with this precedence:
-//  1. --sk flag, when explicitly set (non-zero).
-//  2. DMSGPTY_SK env var, when --sk is unset.
-//  3. The local visor's SK from skywire-config.json, when
-//     useVisorKey is true (the default — matches the user-friendly
-//     "no separate identity to manage" feel of ssh + key agent).
-//  4. A fresh random keypair, when none of the above resolved.
-//
-// Mirrors resolveTCPIdentity in cmd/skywire-cli/commands/dmsg/pty.go
-// but defaults useVisorKey true (the existing --via-visor flag was
-// opt-in; for the ssh-shaped command the visor-borrow default is the
-// right discoverability choice).
+// resolveSSHIdentity takes the SK from --sk, then DMSGPTY_SK, then the visor config (if
+// useVisorKey, the default), else a random keypair.
 func resolveSSHIdentity(skFlag cipher.SecKey, useVisorKey bool) (cipher.PubKey, cipher.SecKey) {
 	var zero cipher.SecKey
 	sk := skFlag
@@ -294,11 +263,8 @@ func resolveSSHIdentity(skFlag cipher.SecKey, useVisorKey bool) (cipher.PubKey, 
 	return pk, sk
 }
 
-// reportSSHExec is the exec-mode result-renderer. Mirrors
-// reportExecResult in cmd/skywire-cli/commands/dmsg/pty.go but lives
-// here so this command can stand alone if dmsg/pty.go is ever split
-// into a separate binary. Local exit code mirrors the remote
-// command's exit code (0 / N / 124 timeout / 1 RPC error).
+// reportSSHExec renders exec results like dmsg/pty.go's reportExecResult. The local exit
+// code is the remote's (124 on timeout, 1 on RPC error).
 func reportSSHExec(cmd *cobra.Command, resp *pty.CommandExecResult) {
 	if len(resp.Stdout) > 0 {
 		_, _ = cmd.OutOrStdout().Write(resp.Stdout) //nolint:errcheck

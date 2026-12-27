@@ -1,18 +1,7 @@
 // Package clivisor cmd/skywire-cli/commands/visor/pair.go c4-vis-cli
 //
-// `skywire cli visor pair` — drive the visor's chat-pair feed
-// manager from the CLI. Handy for testing the pairing pipeline
-// without running the skychat app, and for scripted setups where
-// pairs are bootstrapped from config (e.g. seed-pair lists in
-// integration tests).
-//
-// Each subcommand wraps one Visor.Pair* RPC method:
-//
-//	pair add <peer-pk>          → PairAdd
-//	pair ls                     → PairList
-//	pair rm <peer-pk>           → PairRemove
-//	pair send <peer-pk> <text>  → PairSend
-//	pair poll [--since <RFC3339>] → PairPoll
+// `cli visor pair` drives the visor's chat-pair feeds through the Pair* RPCs, for testing
+// and scripted setup without the skychat app.
 package clivisor
 
 import (

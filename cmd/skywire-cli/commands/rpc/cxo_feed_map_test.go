@@ -7,11 +7,8 @@ import (
 	"github.com/skycoin/skywire/deployment"
 )
 
-// TestCXOFeedForURLStats locks in the tpd-stats rows. The two
-// aggregates are the only TPD endpoints a chart needs, so the mapping
-// has to route them to CXO — and has to NOT route the parameterized
-// variants the publisher does not write, which would otherwise be
-// answered with numbers computed over a different set.
+// TestCXOFeedForURLStats checks that the two tpd-stats aggregates map to CXO and that
+// parameterized variants the publisher does not write do not.
 func TestCXOFeedForURLStats(t *testing.T) {
 	tpd := deployment.Prod.TransportDiscovery
 	tpdDmsg := deployment.Prod.TransportDiscoveryDmsg

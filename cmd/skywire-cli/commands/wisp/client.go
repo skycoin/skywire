@@ -1,14 +1,7 @@
 // Package cliwisp cmd/skywire-cli/commands/wisp/client.go c4-vis-cli
 //
-// `skywire cli wisp client` — the consuming end: dial someone else's Wisp
-// backend and present it locally as a SOCKS5 proxy, so anything that speaks
-// SOCKS5 (a browser, curl, a whole network namespace) egresses through it.
-//
-// --proxy is what makes this interesting on a mesh. The WebSocket handshake
-// itself is dialed through a SOCKS5 proxy, so pointing --proxy at the local
-// skysocks-client puts the Wisp session on a route to an exit: the backend is
-// reached over skywire, and the backend's own egress is wherever it chose.
-// Neither end has to be on the clearnet for the two to meet.
+// `cli wisp client` exposes a remote Wisp backend as a local SOCKS5 proxy. --proxy dials
+// the WebSocket through skysocks-client so it can go over skywire.
 package cliwisp
 
 import (
@@ -101,10 +94,8 @@ Examples:
 			internal.PrintFatalError(cmd.Flags(), err)
 		}
 
-		// Dial once up front so a typo or a dead backend shows now
-		// rather than on the first connection through the proxy. A
-		// failure here is not fatal: a route to the backend may still
-		// be coming up, and the lazy redial will find it.
+		// Dial once up front to surface typos or a dead backend. Failure is not fatal because the
+		// route may still be coming up.
 		var status string
 		ctx, cancel := context.WithTimeout(cmd.Context(), 30*time.Second)
 		c, err := sess.get(ctx)
@@ -135,11 +126,8 @@ Examples:
 	},
 }
 
-// session holds the current Wisp session and redials it on demand.
-//
-// Redialing lazily rather than from a supervisor goroutine keeps a dead
-// backend from being hammered while nothing is asking for it, and means the
-// first connection after the backend returns is the one that revives it.
+// session holds the Wisp session and redials lazily, so a dead backend is not hammered
+// while idle.
 type session struct {
 	cfg wisp.ClientConfig
 	log *logging.Logger

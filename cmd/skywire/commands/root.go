@@ -62,23 +62,14 @@ func init() {
 		vpnPairCmd,
 		skynetPairCmd,
 	)
-	// coloredcobra styling on every subcommand root that has its own
-	// subcommand tree. The top-level skywire binary calls InitFlags on its
-	// own RootCmd (in main()), but cc.Init doesn't recurse — without
-	// InitStyle here, `skywire cli` renders without colors because cc.Init
-	// was never run on scli.RootCmd.
-	//
-	// The flag-aware `help` that used to be installed here command by
-	// command now comes from InstallHelpTree in Execute, which covers the
-	// whole tree rather than these roots.
+	// Apply coloredcobra to each subtree root, since cc.Init does not recurse and `skywire
+	// cli` would render without colors.
 	for _, sub := range []*cobra.Command{scli.RootCmd, dmsg.RootCmd, visor.RootCmd, cxo.RootCmd} {
 		flags.InitStyle(sub)
 	}
 
-	// cliutil is NOT added at this level — accessible via
-	// `skywire cli util`. Adding it here forced a GroupID mirror
-	// that leaked into the cli's own help layout. The top-level
-	// menu stays flat (not enough subcommands to justify groups).
+	// cliutil is left to `skywire cli util`, as adding it here needs a GroupID mirror that
+	// leaks into the cli help layout.
 	RootCmd.AddCommand(
 		visor.RootCmd,
 		scli.RootCmd,
@@ -89,55 +80,37 @@ func init() {
 		hostbridge.RootCmd,
 	)
 
-	// --json / --jq / --shape and the `--help --json` machine description on the
-	// top-level binary root, so they work on top-level commands (e.g.
-	// `skywire tree --json`, `skywire --help --json`) — not only under
-	// `skywire cli`, whose subtree registers them on its own root as well.
+	// Register --json, --jq, --shape and `--help --json` on the binary root so top-level
+	// commands have them too.
 	cliout.RegisterOutputFlags(RootCmd)
 	cliout.SetJSONHelp(RootCmd)
 
 	visor.RootCmd.Long = calvin.AsciiFont("skywire-visor")
 	dmsg.RootCmd.Use = "dmsg"
-	// The standalone `dmsg pty <cli|host|ui>` subtree stays in code
-	// (the standalone dmsg binary still exposes it), but it's
-	// redundant when imported into skywire — the canonical operator
-	// surface here is `skywire app pty <mode>`. Hide it so help
-	// output funnels operators to the unified path; the old path
-	// still resolves when invoked directly for back-compat with
-	// existing operator scripts.
+	// Hide `dmsg pty` since `skywire app pty` is the surface here. The old path still works
+	// for existing scripts.
 	dmsg.DmsgptyCmd.Hidden = true
-	// The standalone `dmsg probe` stays mounted and callable, but is hidden
-	// from the bundled skywire binary's help — the canonical, richer surface
-	// here is `skywire cli dmsg probe` (which adds visor-RPC + skynet modes).
-	// The standalone dmsg binary still advertises it.
+	// Hide `dmsg probe` because `skywire cli dmsg probe` is richer. It stays callable.
 	dmsgprobe.RootCmd.Hidden = true
 
 	scli.RootCmd.Use = "cli"
 	visor.RootCmd.Use = "visor"
-	// vpn pair (server + client) collapsed under
-	// `skywire app vpn {serve,client}`. Legacy direct invocations
-	// stay mounted but Hidden — no Use rename needed (no collision
-	// with the new "vpn" pair name).
+	// vpn server and client are now `app vpn {serve,client}`. Legacy commands stay mounted
+	// but hidden.
 	vpns.RootCmd.Use = "vpn-server"
 	vpns.RootCmd.Hidden = true
 	vpnc.RootCmd.Use = "vpn-client"
 	vpnc.RootCmd.Hidden = true
 	vpnr.RootCmd.Use = "vpn-router"
 	vpnr.RootCmd.Hidden = true
-	// skysocks pair (server + client) is collapsed under
-	// `skywire app skysocks {serve,client}`. The legacy direct
-	// invocations stay mounted but Hidden so operator scripts
-	// hitting the old paths keep working; `skywire app --help`
-	// only advertises the new unified path.
+	// skysocks is now `app skysocks {serve,client}`. Legacy commands stay hidden so operator
+	// scripts keep working.
 	ssc.RootCmd.Use = "skysocks-client"
 	ssc.RootCmd.Hidden = true
 	ss.RootCmd.Use = "skysocks-srv"
 	ss.RootCmd.Hidden = true
 	sc.RootCmd.Use = "skychat"
-	// skynet pair (server + client) collapsed under
-	// `skywire app skynet {srv,client}`. Legacy direct invocations
-	// stay mounted but Hidden — names already use the -srv / -client
-	// suffix so no collision with the new "skynet" pair name.
+	// skynet is now `app skynet {srv,client}`. Legacy commands stay mounted but hidden.
 	sn.RootCmd.Use = "skynet-srv"
 	sn.RootCmd.Hidden = true
 	snc.RootCmd.Use = "skynet-client"
@@ -223,20 +196,8 @@ var appsCmd = &cobra.Command{
 
 // Execute executes root CLI command.
 func Execute() {
-	// Help presentation is wired here rather than in each binary's main so the
-	// root skywire.go stays a thin wrapper (identical to cmd/skycoin-skywire).
-	// At Execute time every subcommand is in the tree (all init()s have run,
-	// including the top-level binary adding skycoin), which InitRain and
-	// tui.Install both require ("last, once every subcommand is in the tree").
-	//
-	//   InstallHelpTree — `help` as a real command at every level, not just
-	//                 on the roots, so its -r/-t/-d modes work anywhere.
-	//   InitRain   — print help over a still frame of the Matrix code rain.
-	//   tui.Install — --tui opens the interactive console (alt-screen, animated
-	//                 rain) instead of printing help.
-	//
-	// InstallHelpTree goes first: the other two wrap help functions, and the
-	// commands it adds should be wrapped along with the rest.
+	// Wire help last, once all subcommands exist, as InitRain and tui.Install require.
+	// InstallHelpTree goes first so its commands get wrapped too.
 	flags.InstallHelpTree(RootCmd)
 	flags.InitRain(RootCmd)
 	tui.Install(RootCmd)

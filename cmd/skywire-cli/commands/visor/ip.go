@@ -26,13 +26,8 @@ var ipCmd = &cobra.Command{
 		mLog.SetLevel(logging.PanicLevel)
 		logger := mLog.PackageLogger("visor_ip_information")
 
-		// The visor already resolved its public IP + NAT type via STUN at
-		// startup (for SUDPH/STCPR + the address resolver) and holds it in its
-		// Overview. Just ask the running visor for what it already knows —
-		// re-running STUN here would be redundant work and could even disagree
-		// with the visor's own view. Only when no visor is reachable do we fall
-		// back to a standalone STUN round (embedded default servers, the only
-		// option without a visor config to read).
+		// Ask the running visor for its STUN-resolved IP and NAT type, so results agree. Only
+		// without a visor, run STUN with the embedded servers.
 		if rpcClient, err := clirpc.Client(cmd.Flags()); err == nil {
 			if ov, err := rpcClient.Overview(); err == nil {
 				internal.PrintOutput(cmd.Flags(), ov.PublicIP,
@@ -41,9 +36,8 @@ var ipCmd = &cobra.Command{
 			}
 		}
 
-		// Standalone fallback: no visor reachable, so run STUN ourselves. No HTTP
-		// hop through ip.skycoin.com / conf.skywire.skycoin.com — STUN's mapped
-		// address IS the public IP, and the server list ships in the binary.
+		// With no visor, run STUN ourselves. Its mapped address is the public IP, so no HTTP
+		// lookup is needed.
 		sc := network.GetStunDetails(deployment.Prod.StunServers, logger)
 		var ip string
 		if sc.PublicIP != nil {

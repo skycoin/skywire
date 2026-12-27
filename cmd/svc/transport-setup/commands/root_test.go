@@ -1,8 +1,5 @@
-// Package commands cmd/svc/transport-setup/commands/root_test.go unit tests
-// for the transport-setup command tree — the JSON example helpers, the command
-// metadata/flags wired up in init(), the add/rm/list subcommand happy paths
-// (driven against an httptest server), and Execute's help path. The RootCmd.Run
-// closure boots a dmsg-serving node and is not unit-testable.
+// Package commands tests the transport-setup command tree. The RootCmd.Run closure boots
+// a dmsg-serving node and is not unit-tested.
 package commands
 
 import (
@@ -20,12 +17,8 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 )
 
-// TestMain swaps http.DefaultClient for one that never pools connections. The
-// add/rm/list subcommands route HTTP through bitfield/script, which uses
-// http.DefaultClient; with the default pooling transport, a connection to an
-// already-closed prior test server gets reused under repeated (-count) runs and
-// fails with "connection refused". DisableKeepAlives forces a fresh dial every
-// request, making the subcommand tests deterministic.
+// TestMain swaps in an http.DefaultClient without keep-alives, because under -count a
+// pooled connection to a closed test server fails with "connection refused".
 func TestMain(m *testing.M) {
 	orig := http.DefaultClient
 	http.DefaultClient = &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
@@ -75,13 +68,8 @@ func TestExecute_Help(t *testing.T) {
 	require.NotPanics(t, Execute)
 }
 
-// newServer starts an httptest server hardened against the bitfield/script
-// package's use of the shared http.DefaultClient/DefaultTransport, which pools
-// keep-alive connections. Across repeated (-count) runs a pooled connection to
-// an already-closed prior test server could be reused, surfacing as a flaky
-// "connection refused". We disable server keep-alives AND evict the default
-// transport's idle connections before the test runs and after the server closes
-// so no stale connection ever survives between tests.
+// newServer starts an httptest server with keep-alives off and idle connections evicted,
+// so bitfield/script's shared http.DefaultClient never reuses a stale connection.
 func newServer(t *testing.T, h http.HandlerFunc) *httptest.Server {
 	t.Helper()
 	closeIdle()
@@ -101,10 +89,8 @@ func closeIdle() {
 	}
 }
 
-// silenceStdout points os.Stdout at /dev/null for the duration of the test so
-// the subcommands' fmt.Printf output doesn't pollute test logs. A stable file
-// (not an os.Pipe) is used deliberately — pipe churn races with the HTTP
-// transport's file descriptors under repeated (-count) runs.
+// silenceStdout points os.Stdout at /dev/null for the test. It is a file, not an os.Pipe,
+// because pipe churn races with the HTTP transport's file descriptors.
 func silenceStdout(t *testing.T) {
 	t.Helper()
 	orig := os.Stdout

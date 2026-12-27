@@ -1,23 +1,7 @@
 //go:build !no_ci
 
-// Package integration_test — pkg/../internal/integration/transport_setup_test.go:
-// end-to-end coverage for the transport-setup service HTTP API
-// (pkg/deployment/tps/api), which the coverage report flagged as having zero
-// unit or e2e coverage.
-//
-// transport-setup is the operator-facing service that manages transports on
-// REMOTE visors: its HTTP API (`POST /add`, `POST /remove`, `GET /{pk}/transports`)
-// dials the target visor over dmsg (DmsgTransportSetupPort) and drives that
-// visor's TransportGateway RPC. In the deployment it runs inside
-// visor-s with its HTTP API on TCP :80 (transport-setup.json `port`),
-// reachable from the test-runner as http://transport-setup:80 (extra_hosts →
-// 174.0.0.17). The managed visors trust the transport-setup PK via their
-// `transport_setup` config, so the RPC is authorized.
-//
-// This drives the real HTTP API against the live fleet: list a visor's transports
-// (read path), create an stcpr transport visor-a→visor-c through the API, confirm
-// it appears in the listing, then remove it — exercising the full
-// HTTP → dmsg → visor-RPC round trip that no other test covered.
+// End-to-end test of the transport-setup HTTP API, which manages transports on remote
+// visors over dmsg. It listens at http://transport-setup:80.
 package integration_test
 
 import (
@@ -34,9 +18,8 @@ import (
 // listens on that host only. docker/integration/transport-setup.json sets the port.
 const transportSetupAPI = "http://127.0.0.1:80"
 
-// tpsTransport mirrors the JSON of pkg/transport/setup.TransportResponse (the
-// shape returned by POST /add and each element of GET /{pk}/transports). The
-// fields have no json tags, so the keys are the Go field names (capitalized).
+// tpsTransport mirrors pkg/transport/setup.TransportResponse, which has no json tags, so
+// the keys are the capitalized Go field names.
 type tpsTransport struct {
 	ID     string `json:"ID"`
 	Local  string `json:"Local"`
@@ -84,9 +67,7 @@ func TestEnv_TransportSetup(t *testing.T) {
 		return tps, true
 	}
 
-	// --- 1. Read path: GET /{pk}/transports ------------------------------------
-	// Proves the API dials visor-a over dmsg and returns its TransportGateway
-	// listing. Retry to absorb the service's dmsg-session / visor-RPC settling.
+	// Read path. Retry while the service's dmsg session and the visor RPC settle.
 	t.Run("list", func(t *testing.T) {
 		require.Eventually(t, func() bool {
 			_, ok := listTransports(pkA)
@@ -95,10 +76,7 @@ func TestEnv_TransportSetup(t *testing.T) {
 			"transport-setup GET /%s/transports never returned a valid transport list (is the service up on :80?)", pkA)
 	})
 
-	// --- 2. Create path: POST /add (visor-a → visor-c, stcpr) ------------------
-	// The API dials visor-a and drives its TransportGateway.AddTransport. stcpr is
-	// the reliable transport type on the directly-reachable Docker network.
-	// SaveTransport is idempotent, so this tolerates a pre-existing transport.
+	// Create path. SaveTransport is idempotent, so a transport that already exists is fine.
 	body := fmt.Sprintf(`{"from":"%s","to":"%s","type":"stcpr"}`, pkA, pkC)
 	addCmd := fmt.Sprintf("curl -s -S -m 25 -X POST -d %s %s/add", body, transportSetupAPI)
 
@@ -133,9 +111,7 @@ func TestEnv_TransportSetup(t *testing.T) {
 	}
 	require.Truef(t, found, "created transport %s not present in transport-setup listing for visor-a", created.ID)
 
-	// --- 4. Remove it through the API ------------------------------------------
-	// POST /remove drives the visor's TransportGateway.RemoveTransport directly
-	// (the local HTTP path; remote dmsg removal is blocked by the gateway).
+	// Remove over the local HTTP path, as the gateway blocks remote dmsg removal.
 	rmBody := fmt.Sprintf(`{"from":"%s","id":"%s"}`, pkA, created.ID)
 	rmRes, err := env.ExecInContainerByName(fmt.Sprintf("curl -s -S -m 20 -X POST -d %s %s/remove", rmBody, transportSetupAPI), visorS)
 	require.NoError(t, err)

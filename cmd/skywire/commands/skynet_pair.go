@@ -1,16 +1,7 @@
 // Package commands cmd/skywire/commands/skynet_pair.go c4-vis-cli
-// `skywire app skynet {srv,client}` parent that thin-wraps the
-// existing skynet-srv / skynet-client RootCmds.
 //
-// Same pattern as skysocks_pair.go (#2873) and vpn_pair.go (#2874).
-// Subcommand names are `srv` and `client` (matching the legacy
-// app-name suffixes) rather than `serve` and `client` — operators
-// already think of these as "skynet srv" / "skynet client" since
-// the existing standalone names follow that convention.
-//
-// Launcher app-name registry is unchanged: config.json's `apps[]`
-// entries still reference "skynet" / "skynet-client" and the
-// launcher's GetApp() lookup hits the same RunFuncs.
+// `skywire app skynet {srv,client}` wraps the skynet-srv and skynet-client commands.
+// config.json app names "skynet" and "skynet-client" are unchanged.
 package commands
 
 import (

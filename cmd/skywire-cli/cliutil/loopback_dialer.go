@@ -12,10 +12,8 @@ import (
 // loopbackDialTimeout bounds one dial of a SOCKS5 proxy the CLI talks to.
 const loopbackDialTimeout = 30 * time.Second
 
-// LoopbackDialer is the forward dialer for reaching a local SOCKS5 proxy. It
-// dials through vnet, so inside a browser tab 127.0.0.1:<port> reaches the
-// in-tab visor's listener (proxy.Direct would use the host network and be
-// refused); on native builds it is net.DialTimeout.
+// LoopbackDialer dials a local SOCKS5 proxy through vnet, so a browser tab reaches the
+// in-tab visor, which proxy.Direct cannot. On native builds it is net.DialTimeout.
 var LoopbackDialer loopbackDialer
 
 type loopbackDialer struct{}

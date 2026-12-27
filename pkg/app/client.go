@@ -52,13 +52,8 @@ func NewClient(eventSubs *appevent.Subscriber) *Client {
 	}
 	// Add app name to logger for identification (uses _module key for bracket display)
 	var appLog logging.FieldLogger = log.WithField("_module", conf.AppName)
-	// An in-process app is a goroutine of the visor, so the logger above is the
-	// visor's console and nothing else: no stderr pipe exists for the proc
-	// manager to read back into the app's log store and local/log/skywire.log.
-	// The proc manager publishes that collected logger under our ProcKey
-	// (appcommon.RegisterInProcessLogger) precisely so this line can take it;
-	// external apps find nothing here and keep logging to stderr, which the
-	// proc manager reads.
+	// An in-process app has no stderr pipe, so take the logger the proc manager published
+	// under our ProcKey. External apps find none and use stderr.
 	if plog := appcommon.GetInProcessLogger(conf.ProcKey); plog != nil {
 		appLog = plog
 	}
@@ -101,10 +96,8 @@ func (c *Client) SetDetailedStatus(status string) error {
 	return c.rpcC.SetDetailedStatus(status)
 }
 
-// SetOTP publishes the app's current one-time code within the visor, where it
-// surfaces on the (auth-gated) hypervisor app list. Apps that gate their own
-// web UI use this so an operator can read the code out-of-band instead of the
-// app needing a password of its own.
+// SetOTP publishes the app's one-time code to the visor, where an operator reads it on
+// the auth-gated hypervisor app list.
 func (c *Client) SetOTP(otp string) error {
 	return c.rpcC.SetOTP(otp)
 }
@@ -124,15 +117,8 @@ func (c *Client) SetAppPort(appPort routing.Port) error {
 	return c.rpcC.SetAppPort(appPort)
 }
 
-// NoteMuxEvent records a TUNNEL event this app decided — a standby tunnel
-// promoted into the active set, an active one parked back into standby, a dead
-// one retired — on the route group the app dialed from localPort, and re-labels
-// that group's tunnel role ("active" / "standby"; "" leaves it alone).
-//
-// The app is the only end that knows which of its tunnels carries streams, and
-// the router is the only end that knows the route behind one and owns the event
-// ring `visor state --select diag` reads. localPort — the port handed back by
-// the dial — is the one name both ends share.
+// NoteMuxEvent records a tunnel event on the route group dialed from localPort and
+// re-labels its role. An empty role leaves it unchanged.
 func (c *Client) NoteMuxEvent(localPort routing.Port, event, reason, role string) error {
 	return c.rpcC.NoteMuxEvent(appserver.NoteMuxEventReq{
 		LocalPort: localPort,
@@ -142,17 +128,8 @@ func (c *Client) NoteMuxEvent(localPort routing.Port, event, reason, role string
 	})
 }
 
-// GrowMuxFromPool asks the visor to widen the tunnel this app dialed from
-// localPort by legs packet-level mux legs, built on the routes of this app's
-// own STANDBY tunnels to the same exit rather than discovered from scratch.
-// minHops floors the hop count of a leg the pool cannot cover and the
-// route-finder has to plan (0 = the visor's own floor). Returns how many legs
-// were actually added — fewer than asked is normal and not an error: the
-// topology may simply not offer that many disjoint first hops.
-//
-// The division of knowledge is the same one NoteMuxEvent rests on: the app
-// knows which tunnel it wants wider and how many of its tunnels are parked, and
-// only the visor knows the routes behind them.
+// GrowMuxFromPool widens the tunnel dialed from localPort with legs from standby tunnels
+// and returns how many were added. Fewer than asked is not an error.
 func (c *Client) GrowMuxFromPool(localPort routing.Port, legs, minHops int) (int, error) {
 	return c.rpcC.GrowMux(appserver.GrowMuxReq{
 		LocalPort: localPort,
@@ -161,26 +138,14 @@ func (c *Client) GrowMuxFromPool(localPort routing.Port, legs, minHops int) (int
 	})
 }
 
-// ProxyStatus fetches the visor-built rich read-only status snapshot for this
-// app (per-leg mux telemetry, recent logs, route/transport events). An app that
-// serves its own reserved status host (skysocks-client's status.skysocks)
-// renders this so the page shows the same rich view as the visor-side resolving
-// proxies. An empty snapshot (no error) means the visor had no data; the caller
-// then falls back to its own local view.
+// ProxyStatus fetches the visor's status snapshot for this app. An empty one with no
+// error means the caller uses its own view.
 func (c *Client) ProxyStatus() (proxystatus.Snapshot, error) {
 	return c.rpcC.ProxyStatus()
 }
 
-// LocalServices lists the in-process services this app can reach on its own
-// visor, each with the hostname suffixes it answers for — the resolving
-// proxies. Dialing one is an ordinary Dial to the visor's own PK on the
-// service's port, which the visor serves over a pipe instead of a route, so an
-// app hands a .skynet or .dmsg name to the resolver without a second SOCKS hop
-// on localhost.
-//
-// A nil receiver (an app running standalone, with no visor) reports nothing
-// rather than failing, so a caller can treat "no visor" and "no resolvers" the
-// same way.
+// LocalServices lists the in-process services this app can dial on its visor's own PK.
+// A nil receiver (standalone app) returns none.
 func (c *Client) LocalServices() ([]appnet.LocalService, error) {
 	if c == nil || c.rpcC == nil {
 		return nil, nil
@@ -239,13 +204,8 @@ func (c *Client) MailAck(refs []appserver.ParkedRef) error {
 	return c.rpcC.MailAck(refs)
 }
 
-// SetStatusOrLog sets the detailed status and logs the error if any.
-// Status transitions are best-effort — the app keeps running even if
-// the visor can't be notified, so callers don't have to handle the
-// error path. A nil receiver is a no-op so apps that can run in
-// standalone mode (skychat) don't have to guard each call site.
-// Replaces the setAppStatus helper that every app previously defined
-// locally.
+// SetStatusOrLog sets the detailed status and logs any error. It is best-effort, and a
+// nil receiver is a no-op for standalone apps.
 func (c *Client) SetStatusOrLog(status appserver.AppDetailedStatus) {
 	if c == nil {
 		return
@@ -255,9 +215,7 @@ func (c *Client) SetStatusOrLog(status appserver.AppDetailedStatus) {
 	}
 }
 
-// SetOTPOrLog publishes the app's one-time code, logging (without the code
-// itself) if the visor can't be reached. Best-effort and nil-safe like
-// SetStatusOrLog, so apps running standalone don't have to guard call sites.
+// SetOTPOrLog publishes the one-time code and logs failure without the code. Nil-safe.
 func (c *Client) SetOTPOrLog(otp string) {
 	if c == nil {
 		return
@@ -267,22 +225,14 @@ func (c *Client) SetOTPOrLog(otp string) {
 	}
 }
 
-// Notify publishes a user-facing notification to the visor's notification hub,
-// which decides which sink can actually reach the user (an attached UI, a
-// subscribed host app such as the Android service, the host-OS notification
-// center, or nowhere at all on a headless visor).
-//
-// The app decides *whether* to notify — it alone knows what is muted or already
-// on screen; the visor decides *where*. The visor stamps the App field from the
-// calling proc's identity, so callers leave it empty.
+// Notify publishes a notification to the visor, which decides where it lands. The visor
+// stamps App, so leave it empty.
 func (c *Client) Notify(n appserver.NotifyReq) error {
 	return c.rpcC.Notify(n)
 }
 
-// NotifyOrLog publishes a notification, logging (without the body — it is
-// routinely untrusted peer text) if the visor can't be reached. Best-effort and
-// nil-safe like SetStatusOrLog, so apps that can run standalone don't have to
-// guard each call site.
+// NotifyOrLog publishes a notification and logs failure without the untrusted body. It is
+// nil-safe.
 func (c *Client) NotifyOrLog(title, body, tag string) {
 	if c == nil {
 		return
@@ -292,10 +242,8 @@ func (c *Client) NotifyOrLog(title, body, tag string) {
 	}
 }
 
-// SetErrorOrLog records an app error in the visor and logs the
-// failure to record (not the original error — that's already in
-// appErr). Best-effort and nil-safe like SetStatusOrLog. Replaces
-// the setAppError helper that every app previously defined locally.
+// SetErrorOrLog records an app error in the visor and logs a failure to record it.
+// Nil-safe.
 func (c *Client) SetErrorOrLog(appErr error) {
 	if c == nil {
 		return
@@ -305,9 +253,7 @@ func (c *Client) SetErrorOrLog(appErr error) {
 	}
 }
 
-// SetAppPortOrLog sets the routing port and logs the error if any.
-// Best-effort and nil-safe like SetStatusOrLog. Replaces the
-// setAppPort helper that every app previously defined locally.
+// SetAppPortOrLog sets the routing port and logs any error. Nil-safe.
 func (c *Client) SetAppPortOrLog(port routing.Port) {
 	if c == nil {
 		return
@@ -322,30 +268,14 @@ func (c *Client) Dial(remote appnet.Addr) (net.Conn, error) {
 	return c.dial(remote, nil)
 }
 
-// DialWithOptions dials remote with the per-call dial options opts
-// carries — mux route counts (symmetric and per-direction), min-hops
-// (symmetric and per-direction), the `--direct` transport-only
-// shortcut, multi-tunnel diversification and its disjoint requirement,
-// and the tunnel role label. See appserver.DialOptionsReq for what
-// each field means to the router.
-//
-// An opts with nothing explicit set is semantically equivalent to
-// Dial. Apps requesting these dial shapes (skynet-client's --routes /
-// --min-hops / --forward-mux …, skysocks-client's tunnels) call this
-// instead of Dial; non-mux callers keep using Dial unchanged.
-//
-// opts.Addr is filled in from remote, so a caller never has to state
-// the destination twice.
+// DialWithOptions dials remote with per-call options (see appserver.DialOptionsReq).
+// opts.Addr is filled from remote, and Dial suits non-mux callers.
 func (c *Client) DialWithOptions(remote appnet.Addr, opts appserver.DialOptionsReq) (net.Conn, error) {
 	return c.dial(remote, &opts)
 }
 
-// dial is the common body for Dial + DialWithOptions. With no opts (or
-// nothing explicit set in them) it invokes the original rpcC.Dial path,
-// preserving the existing wire shape for non-mux callers; any explicit
-// value, 1 included (the gateway treats MuxRoutes=1 as "form a route
-// group"), sends the DialWithOptions request so the server-side knows to
-// take the SkywireNetworker per-call-opts path.
+// dial uses rpcC.Dial when nothing explicit is set. Any explicit value, 1 included, sends
+// DialWithOptions.
 func (c *Client) dial(remote appnet.Addr, opts *appserver.DialOptionsReq) (net.Conn, error) {
 	var (
 		connID    uint16
@@ -480,17 +410,8 @@ func (c *Client) Close() {
 	}
 }
 
-// AppSettings polls the visor for this app's live tuning knobs, reporting the
-// version the app currently has installed so a steady-state poll costs an empty
-// round-trip. Returns the full intended set and the version it carries; a knob
-// absent from the set is at its compiled default.
-//
-// This is the only visor->app VALUE channel: the ingress gateway is ingress
-// only (the app is the RPC client), so a running app is reconfigured by asking,
-// not by being told. See pkg/app/appserver/app_settings.go.
-// The list knobs travel in their own map (text) and the edge-triggered ops
-// beside both; opsApplied is the highest op sequence this app has carried out,
-// which is how an op leaves the visor's queue.
+// AppSettings polls for this app's live knobs with the applied version and highest op
+// done. A knob absent from the set is at its default.
 func (c *Client) AppSettings(applied, opsApplied uint64) (map[string]int64, map[string]string, []appserver.AppOp, uint64, error) {
 	resp, err := c.rpcC.AppSettings(appserver.AppSettingsReq{Applied: applied, OpsApplied: opsApplied})
 	if err != nil {

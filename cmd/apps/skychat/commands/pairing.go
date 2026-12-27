@@ -1,7 +1,7 @@
 // Package commands cmd/apps/skychat/commands/pairing.go c4-app-chat
 //
-// Pair feeds over HTTP, the pair-invite/ack/decline handshake over the direct path, and the
-// inbox bridge to SSE. Gated by --pair-enable. Invites are never accepted automatically.
+// Pair feeds over HTTP, the invite/ack/decline handshake on the direct path and the inbox
+// SSE bridge. Gated by --pair-enable. Invites are never accepted automatically.
 package commands
 
 import (

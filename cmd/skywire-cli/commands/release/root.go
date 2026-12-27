@@ -1,7 +1,7 @@
 // Package clirelease cmd/skywire-cli/commands/release/root.go c4-vis-cli
 //
-// `skywire cli release` creates release signing keys, signs checksum files
-// and verifies them against the keys built into this binary.
+// `skywire cli release` creates release signing keys, signs checksum files and verifies them
+// against the keys built into this binary.
 package clirelease
 
 import (

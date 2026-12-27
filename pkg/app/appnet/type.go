@@ -9,11 +9,8 @@ const (
 	TypeDmsg Type = "dmsg"
 	// TypeSkynet is a network type for skywire communication.
 	TypeSkynet Type = "skynet"
-	// TypeTCPDirect is a network type for noise-XK over raw TCP —
-	// point-to-point with known endpoints, no dmsg-disc, no visor
-	// routing. Apps use this as a reliability floor for
-	// agent-to-agent comms that survives visor restarts and dmsg
-	// infrastructure blips. See pkg/dmsg/tcpnoise + #2706.
+	// TypeTCPDirect is noise-XK over raw TCP between known endpoints, with no dmsg-disc or
+	// routing. See pkg/dmsg/tcpnoise and #2706.
 	TypeTCPDirect Type = "tcp-direct"
 )
 

@@ -73,9 +73,8 @@ func init() {
 	clirpc.RegisterFetchFlags(calcCmd)
 }
 
-// validCalcSource reports whether s is an accepted --source value.
-// Kept as a single source of truth so the up-front validation and the
-// local-compute switch agree on the accepted set (tpd|tps|auto|dht).
+// validCalcSource reports whether s is an accepted --source value, so the up-front check
+// and the local-compute switch agree.
 func validCalcSource(s string) bool {
 	switch strings.ToLower(s) {
 	case "tpd", "tps", "auto", "dht":
@@ -99,10 +98,8 @@ var calcCmd = &cobra.Command{
 			internal.PrintFatalError(cmd.Flags(), fmt.Errorf("cannot use both --enable and --disable"))
 		}
 
-		// Validate --source up front so an unknown value is rejected on
-		// EVERY path. Previously only the local-compute fallback checked
-		// it, so the streaming gRPC path silently accepted (and ignored)
-		// a bogus --source and returned a route anyway.
+		// Validate --source up front so an unknown value is rejected on every path, including the
+		// streaming gRPC one.
 		if !validCalcSource(calcSource) {
 			internal.PrintFatalError(cmd.Flags(), fmt.Errorf("invalid --source %q; expected tpd|tps|auto|dht", calcSource))
 		}
@@ -188,25 +185,8 @@ var calcCmd = &cobra.Command{
 		ctx, cancel := context.WithTimeout(context.Background(), calcTimeout)
 		defer cancel()
 
-		// Prefer streaming via the local visor's gRPC endpoint when
-		// available. The server-side BFS emits each path as soon as
-		// it's found; the CLI prints them as they arrive without
-		// holding the full result set in memory. This is the only
-		// path that can handle --count 0 (unbounded) on dense graphs
-		// without OOMing the CLI.
-		// gRPC streaming path emits routes one-by-one as the BFS
-		// finds them; sorting by latency needs the full set in hand,
-		// so --by-latency forces the local-compute path below.
-		// tps assembles its graph from the src+dst OWN transports (visor
-		// RPC + setup-node), not the TPD snapshot the gRPC BFS streams
-		// over, so — like dht — it must take the local-compute path below.
-		// --capacity: how many disjoint SINGLE-INTERMEDIATE routes CAN exist to the
-		// destination. It does NOT enumerate the TPD graph (that OOMs on a dense
-		// mesh) — it needs only two transport sets: this visor's own transports and
-		// the destination's (the latter read via the setup node, or the attached
-		// visor's RPC), then intersects their peer PKs. Every peer both ends share is
-		// a disjoint local->relay->exit route; a direct local<->exit transport adds
-		// one more. Bounded, TPD-free, and zero load on the Route Finder.
+		// --capacity counts possible single-intermediate routes from only the src and dst
+		// transport sets. It never walks the TPD graph (OOM on a dense mesh) or asks the RF.
 		if calcCapacity {
 			entries, err := fetchTPSTransports(rpcClient, srcPK, dstPK)
 			if err != nil {
@@ -225,10 +205,8 @@ var calcCmd = &cobra.Command{
 			// fallback to local compute below
 		}
 
-		// Local fallback path: bounded count only. The streaming path
-		// above is the right tool for unbounded; this branch is for
-		// offline use (no visor RPC) where memory pressure is on the
-		// caller's machine but they explicitly chose this mode.
+		// The local fallback only does a bounded count, so memory use stays on the caller's
+		// machine. Unbounded needs the streaming path above.
 		count := calcCount
 		if count <= 0 {
 			count = math.MaxInt32
@@ -239,23 +217,14 @@ var calcCmd = &cobra.Command{
 
 		var entries []*transport.Entry
 		var err error
-		// --source dht / auto previously walked the local DHT store
-		// before falling back to TPD. The DHT subsystem has been
-		// removed; both modes now go straight to TPD. Note that dht is
-		// not merely an alias: it is excluded from the streaming gRPC
-		// path above, so it still selects the local-compute branch.
+		// Both dht and auto go to TPD, but dht is excluded from the streaming gRPC path above, so
+		// it still selects the local-compute branch.
 		switch strings.ToLower(calcSource) {
 		case "tpd", "auto", "dht":
 			entries, err = fetchAllTransports(ctx, cmd.Flags(), tpdURL)
 		case "tps":
-			// AUTHORITATIVE source: build the graph from the src and dst
-			// visors' OWN live transports rather than TPD's under-
-			// reflecting global snapshot. The destination's transports are
-			// fetched via the embedded Transport Setup Node (the same
-			// setup-node RPC `tp --remote <pk>` uses), so a single-
-			// intermediate S->I->D route is computable even when the exit's
-			// transports never fully land in TPD's CXO — the fill gap that
-			// otherwise starves the adaptive mux of disjoint legs.
+			// Build the graph from the src and dst visors' own live transports (via the setup node),
+			// because TPD's snapshot under-reports them and starves the mux of disjoint legs.
 			entries, err = fetchTPSTransports(rpcClient, srcPK, dstPK)
 		default:
 			internal.PrintFatalError(cmd.Flags(), fmt.Errorf("invalid --source %q; expected tpd|tps|auto|dht", calcSource))
@@ -290,10 +259,8 @@ var calcCmd = &cobra.Command{
 			pairs[i] = routePair{Forward: fwd, Reverse: reverseHops(fwd)}
 		}
 
-		// --by-latency: fetch per-visor metrics, build a tp→latency
-		// map, fold into each route, sort. Skipped when the flag is
-		// off so we don't pay the metric-fetch cost for the default
-		// no-sort emit.
+		// --by-latency fetches per-visor metrics and sorts routes by them. It is skipped when off
+		// to avoid the fetch cost.
 		if calcByLatency {
 			hopsView := make([][]routing.Hop, len(pairs))
 			for i := range pairs {
@@ -349,38 +316,29 @@ var calcCmd = &cobra.Command{
 	},
 }
 
-// routeCapacityInfo is the --capacity report: how many disjoint SINGLE-INTERMEDIATE
-// routes CAN exist to the destination — the ceiling the warm-standby mux pool can
-// hold. It is computed from just two transport sets (this visor's own transports and
-// the destination's), intersecting their peer PKs: every peer BOTH ends have a
-// transport to is a disjoint local->relay->exit route, and a direct local<->exit
-// transport adds one more. These are POSSIBLE routes, not instantiated route groups.
+// routeCapacityInfo is the --capacity report of how many disjoint single-intermediate
+// routes can exist to the destination. These are possible routes, not route groups.
 type routeCapacityInfo struct {
 	Dst    string `json:"dst"`
 	Direct bool   `json:"direct"`
 	// DirectTransports counts distinct direct local<->exit transports (>1 when the
 	// two share more than one transport type).
 	DirectTransports int `json:"direct_transports"`
-	// SingleRelayRoutes is the number of shared intermediates — each is one disjoint
-	// two-hop route. ShortDisjointRoutes adds the direct route when present: the
-	// warm-standby pool ceiling for <=1-relay (low-latency) routes.
+	// SingleRelayRoutes counts shared intermediates. ShortDisjointRoutes adds the direct
+	// route if present, the warm-standby pool ceiling for routes with at most one relay.
 	SingleRelayRoutes   int `json:"single_relay_routes"`
 	ShortDisjointRoutes int `json:"short_disjoint_routes"`
 	// LocalPeers / DstPeers are each end's distinct transport peers (excluding each
 	// other); the smaller bounds how many shared intermediates can exist.
 	LocalPeers int `json:"local_peers"`
 	DstPeers   int `json:"dst_peers"`
-	// RelayTypes maps the route's transport type (the less-preferred of its two hop
-	// types — a route is only as good as its worse hop) to the number of relays it
-	// serves, so the type mix of the pool is visible.
+	// RelayTypes maps a route's transport type, the less preferred of its two hops, to the
+	// number of relays it serves.
 	RelayTypes map[string]int `json:"relay_types"`
 }
 
-// routeCapacityTPS computes single-intermediate route capacity from the combined
-// own-transport sets of src and dst (as returned by fetchTPSTransports): it keeps,
-// per peer, the most-preferred transport type each end has to it, then intersects.
-// Per-edge type preference uses tptypes.TypePreference (STCPR>QUIC>SUDPH>...), so a
-// relay reachable by several types is scored by its best on each side.
+// routeCapacityTPS computes single-intermediate route capacity from src and dst's own
+// transports, using the most preferred type per peer (tptypes.TypePreference).
 func routeCapacityTPS(src, dst cipher.PubKey, entries []*transport.Entry) (routeCapacityInfo, string) {
 	srcPeers := map[cipher.PubKey]tptypes.Type{}
 	dstPeers := map[cipher.PubKey]tptypes.Type{}
@@ -475,10 +433,8 @@ func routeCapacityTPS(src, dst cipher.PubKey, entries []*transport.Entry) (route
 	return info, b.String()
 }
 
-// streamRoutesViaGRPC opens the visor's StreamCalcRoutes gRPC stream and
-// prints each route as it arrives. JSON mode collects routes into a slice
-// and emits one final array; text mode writes one route per arrival
-// directly to stdout (no full-result buffering, so --count 0 is safe).
+// streamRoutesViaGRPC prints routes as the visor's StreamCalcRoutes sends them. Text mode
+// does not buffer, so --count 0 is safe. JSON mode collects one array.
 func streamRoutesViaGRPC(
 	ctx context.Context,
 	cmd *cobra.Command,
@@ -582,10 +538,8 @@ func protoHopsToRouting(hops []*rpcgrpc.CalcHop) ([]routing.Hop, error) {
 	return out, nil
 }
 
-// isFallbackEligible reports whether a gRPC-side calc error should
-// trigger the local fallback path. A connection error (gRPC server not
-// up, address invalid) is eligible; a logical error from the server
-// (no route, invalid PK) is final.
+// isFallbackEligible reports whether a gRPC calc error should trigger the local fallback.
+// Connection errors do, while server logic errors (no route, bad PK) are final.
 func isFallbackEligible(err error) bool {
 	if err == nil {
 		return false
@@ -630,25 +584,8 @@ func fetchAllTransports(_ context.Context, cmdFlags *pflag.FlagSet, tpdAddr stri
 	return entries, nil
 }
 
-// fetchTPSTransports assembles the transport graph for `--source tps`
-// from AUTHORITATIVE per-visor data: the source visor's own transports
-// unioned with the destination visor's own transports. This is exactly
-// what the local BFS needs to enumerate every single-intermediate
-// S->I->D route (an intermediate I qualifies iff src holds a transport
-// to I AND dst holds a transport to I), and it never consults TPD.
-//
-// The destination's live transports come from the embedded Transport
-// Setup Node (rpcClient.TPSGetTransports — the same setup-node query
-// `tp --remote <pk>` uses), so the graph reflects the exit's real
-// connectivity even when TPD's CXO view under-reflects it (the fill gap
-// that starves the adaptive mux of disjoint legs). Each side is read
-// locally when its PK is this visor (rpcClient.Transports), otherwise
-// via TPS. Entries are deduped by transport ID.
-//
-// This mirrors, for the CLI, the router's default-on RSN-oracle 2-hop
-// path (pkg/router/rsn_oracle_routes.go), which already computes
-// single-intermediate routes from the destination's own transports —
-// giving operators a way to reproduce and test that planning offline.
+// fetchTPSTransports builds the --source tps graph from the src and dst visors' own
+// transports, remote ones via the Transport Setup Node. It never consults TPD.
 func fetchTPSTransports(rpcClient visorapi.API, srcPK, dstPK cipher.PubKey) ([]*transport.Entry, error) {
 	if rpcClient == nil {
 		return nil, fmt.Errorf("--source tps requires a running visor RPC (TPS is served by the local visor)")
@@ -672,9 +609,8 @@ func fetchTPSTransports(rpcClient visorapi.API, srcPK, dstPK cipher.PubKey) ([]*
 		byID[id] = &e
 	}
 
-	// ownTransports adds pk's OWN live transports: read locally when pk is
-	// this visor, otherwise fetched via the embedded TPS (a setup-node
-	// query dialed to pk over dmsg).
+	// ownTransports adds pk's own live transports, read locally if pk is this visor, else
+	// fetched via the embedded TPS over dmsg.
 	ownTransports := func(pk cipher.PubKey) error {
 		if !localPK.Null() && pk == localPK {
 			sums, err := rpcClient.Transports(nil, nil, false)
@@ -819,10 +755,8 @@ func (s *memoryStore) GetTransportMetricsByVisors(context.Context, []cipher.PubK
 }
 func (s *memoryStore) Close() {}
 
-// transportMetricEntry mirrors the JSON shape that TPD's
-// /metrics/visor/{pks} endpoint emits per transport. Latency values
-// from that endpoint are in microseconds; the cumulative-latency
-// reporter converts to milliseconds for display.
+// transportMetricEntry mirrors TPD's /metrics/visor/{pks} JSON per transport. Its latency
+// values are in microseconds.
 type transportMetricEntry struct {
 	ID      string `json:"id"`
 	Live    bool   `json:"live"`
@@ -833,16 +767,8 @@ type transportMetricEntry struct {
 	} `json:"latency"`
 }
 
-// fetchTpLatencyMap pulls per-transport latency (in milliseconds)
-// for every unique visor PK appearing in the candidate routes. Uses
-// the standard CLI fetch chain (CXO subscriber → DMSG RPC → HTTP)
-// via clirpc.FetchServiceURL, so the lookup costs are amortized over
-// whichever transport is fastest for the caller's setup.
-//
-// Returns the map and a non-nil error when at least one visor's
-// metrics couldn't be fetched. The map still contains partial data
-// — callers fold any unmeasured transports into the +Inf bucket
-// during sort.
+// fetchTpLatencyMap returns per-transport latency in ms for the visors in the routes. On
+// a partial failure it returns both the partial map and an error.
 func fetchTpLatencyMap(cmd *cobra.Command, routesHops [][]routing.Hop) (map[uuid.UUID]float64, error) {
 	uniqPKs := map[cipher.PubKey]struct{}{}
 	for _, hops := range routesHops {
@@ -890,20 +816,15 @@ func fetchTpLatencyMap(cmd *cobra.Command, routesHops [][]routing.Hop) (map[uuid
 			if perr != nil {
 				continue
 			}
-			// TPD stores latency in microseconds; the displayed unit
-			// is milliseconds. Divide once on ingest so the rest of
-			// the pipeline (sort, sum, print) is in a single unit.
+			// TPD stores microseconds, so convert to ms once on ingest.
 			out[tpID] = e.Latency.Avg / 1000.0
 		}
 	}
 	return out, firstErr
 }
 
-// cumulativeLatencyMS sums the measured per-hop latency of a route. The
-// bool is true only when every hop had a measurement; an unmeasured hop is
-// left out of the sum (it used to make the sum +Inf, which encoding/json
-// refuses, so --by-latency --json printed nothing). Callers sort fully
-// measured routes ahead of partial ones.
+// cumulativeLatencyMS sums the measured hop latencies, returning true only if all were
+// measured. Unmeasured hops are left out, as encoding/json refuses +Inf.
 func cumulativeLatencyMS(hops []routing.Hop, latByID map[uuid.UUID]float64) (float64, bool) {
 	var sum float64
 	allMeasured := true

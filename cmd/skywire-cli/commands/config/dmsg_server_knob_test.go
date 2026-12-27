@@ -21,9 +21,8 @@ func applyDmsgServer(confPath string, ownKey bool, public string) *dmsgc.DmsgSer
 	return nil
 }
 
-// The two modes are distinct and must not be confused: a config-path server
-// keeps its own key and its own ports, while the own-key server shares the
-// visor's identity and, with no local address, its transport port.
+// A config-path server keeps its own key and ports. The own-key server uses the visor's
+// identity and, with no local address, its transport port.
 func TestDmsgServerModes(t *testing.T) {
 	require.Nil(t, applyDmsgServer("", false, ""), "off by default")
 

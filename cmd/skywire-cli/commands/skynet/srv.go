@@ -208,12 +208,8 @@ Examples:
 
 			stopped, failed := 0, 0
 			for _, state := range states {
-				// Match by Binary so custom-named srv instances are
-				// included AND skynet-client apps (which also start
-				// with "skynet-") are excluded. Same fix as the status
-				// listing — and important here because a bulk `srv
-				// stop` was previously also stopping any running
-				// skynet-client apps under default naming.
+				// Match by Binary to include custom-named srv instances and exclude skynet-client apps,
+				// so a bulk `srv stop` does not stop clients.
 				if state.Binary == skynetBinaryName && state.Status == appserver.AppStatusRunning {
 					if err := rpcClient.StopApp(state.Name); err != nil {
 						failed++
@@ -279,13 +275,8 @@ Examples:
 		found := false
 
 		for _, state := range states {
-			// Match by Binary field so the listing finds custom-
-			// named srv instances started with `cli skynet srv start
-			// --name X`. Also tightens against false positives — the
-			// name-prefix "skynet-" matched any app starting with
-			// that string (including skynet-client clients started
-			// with default naming), surfacing CLIENT apps in the SRV
-			// status output.
+			// Match by Binary, since the "skynet-" name prefix also matches skynet-client apps and
+			// misses custom names.
 			skynetServer := state.Binary == skynetBinaryName
 			matchesFilter := filterName == "" || state.Name == filterName
 

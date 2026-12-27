@@ -1,34 +1,7 @@
 // Package skysocksc cmd/skywire-cli/commands/proxy/mux_ops.go c4-vis-cli
 //
-// Runtime mux reconfiguration commands. The visor exposes
-// AddMuxRoute / RemoveMuxRoute / SetMuxMode RPCs already; these
-// commands surface them so users can reconfigure an active proxy
-// session without stopping and restarting.
-//
-// Workflow:
-//
-//	skywire cli proxy mux info                          # see current legs
-//	skywire cli route calc <peer-pk> --json | \
-//	    skywire cli proxy mux add                       # add a leg over piped route
-//	skywire cli proxy mux rm <tp-id>                    # drop a leg by first-hop tp
-//	skywire cli proxy mux mode auto|equal               # change scheduler
-//
-// mux add reads a {forward, reverse} hop list (JSON) from stdin or
-// from --route <file>. The shape matches what 'cli route calc
-// --json' emits, so the natural pipeline is calc | mux add. When
-// stdin or the file holds an array of routes ('route calc --count N'),
-// mux add uses the first; pre-filter with jq if you want a specific
-// one. The visor refuses to attach a leg that starts on a transport
-// already in the rg.
-//
-// When the named app has multiple concurrent rg's (e.g. one per
-// active SOCKS5 client connection on skysocks-client), use --rg
-// <src-port> to pick which one. 'mux info' prints the src_port
-// for every rg so you can copy it across.
-//
-// Combined with 'mux info --watch' in a second terminal, this gives
-// you the basic interactive loop for exploring mux behavior at
-// runtime.
+// Commands that reconfigure a running proxy's mux legs and mode through the visor's RPCs.
+// `mux add` takes a route from 'route calc --json', and --rg picks the route group.
 package skysocksc
 
 import (
@@ -149,20 +122,8 @@ Examples:
 	},
 }
 
-// muxWidthKnob sets (or reads) one of the two PER-APP mux width knobs.
-//
-// Per-app is the point. Both used to drive a process-global atomic in the
-// routing policy preset, so pinning the legs of the proxy under test pinned
-// them on every other app's route groups too — the paired reference dialing
-// beside it included, which made a legs sweep something a bench could only
-// record rather than avoid. The value now lives in the app's own knob set
-// (mux.cap / mux.width, `proxy settings`) and the visor's dial path reads the
-// owning app's before it dials.
-//
-// --visor-wide is the old behavior, kept because it is still the right one for
-// the adaptive engine's own floor and ceiling: it sets the process-global
-// value every app WITHOUT an override of its own inherits, live, on the next
-// tick of every adaptive route group.
+// muxWidthKnob sets or reads a per-app mux width knob (mux.cap or mux.width). --visor-wide
+// sets the global that apps without their own override inherit.
 func muxWidthKnob(cmd *cobra.Command, args []string, op, knob string) {
 	rpcClient, err := clirpc.Client(cmd.Flags())
 	if err != nil {
@@ -311,10 +272,8 @@ type routePair struct {
 	Reverse []routing.Hop `json:"reverse"`
 }
 
-// readRoutePair reads JSON from src (file path, "-" for stdin) and
-// returns the first {forward, reverse} pair. Accepts either a single
-// object or an array (uses [0]) so 'route calc --count N --json'
-// pipes work without jq filtering.
+// readRoutePair reads a {forward, reverse} JSON pair from a file or "-", taking the first of
+// an array.
 func readRoutePair(src string) (routePair, error) {
 	var rd io.Reader
 	if src == "" || src == "-" {
@@ -551,13 +510,8 @@ func primaryLegTpID(rg muxRouteGroupInfo) (uuid.UUID, error) {
 	return id, nil
 }
 
-// muxSwitchWaitReady polls until the leg carried over newTpID is present and
-// alive (its rules confirmed end-to-end), or timeout elapses. This is what
-// keeps the switch seamless: the old primary is not retired until the new leg
-// is established and can carry the stream. It need not be out of warm-standby —
-// retiring the old primary promotes the survivor into the active primary slot;
-// requiring non-standby here would deadlock, since the adaptive policy parks a
-// freshly-added leg in the warm pool until load widens the active set.
+// muxSwitchWaitReady waits until the new leg is alive before the old primary is retired.
+// Do not require non-standby, or it deadlocks on a warm pool leg.
 func muxSwitchWaitReady(rpcClient visorapi.API, newTpID uuid.UUID, timeout time.Duration) error {
 	deadline := time.Now().Add(timeout)
 	want := newTpID.String()

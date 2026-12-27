@@ -23,9 +23,8 @@ func init() {
 	rmTpCmd.Flags().BoolVarP(&removeAll, "all", "a", false, "remove all transports")
 	rmTpCmd.Flags().StringVarP(&tpID, "id", "i", "", "transport ID to remove (may also be given positionally: tp rm <id>)")
 	rmTpCmd.Flags().StringSliceVar(&rmRemoteVisors, "remote", nil, "remove transport on remote visor(s) via embedded TPS (comma-separated PKs)")
-	// --tp is the historical spelling for the remote transport ID(s); keep it
-	// working as a hidden alias but steer users to the standard -i/--id
-	// (comma-separated when removing several on a remote via --remote).
+	// --tp is a hidden historical alias for the remote transport IDs. The standard flag is
+	// -i/--id.
 	rmTpCmd.Flags().StringSliceVar(&rmRemoteTransports, "tp", nil, "transport ID(s) to remove on remote visor (comma-separated, use with --remote)")
 	_ = rmTpCmd.Flags().MarkHidden("tp") //nolint:errcheck
 	rmTpCmd.Flags().StringVar(&clirpc.Addr, "rpc", clirpc.DefaultRPCAddr, "RPC server address (env: SKYWIRE_RPC)")

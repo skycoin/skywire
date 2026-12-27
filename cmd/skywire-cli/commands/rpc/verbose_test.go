@@ -1,6 +1,5 @@
-// Package clirpc cmd/skywire-cli/commands/rpc/verbose_test.go unit tests for the verbose log-stream
-// helpers — emitEntry formatting, the OpenVerbose filter guard,
-// and the WaitSubscribed select arms — without a live gRPC server.
+// Package clirpc unit tests for the verbose log-stream helpers, without a live gRPC
+// server.
 package clirpc
 
 import (
@@ -56,9 +55,8 @@ func TestOpenVerbose_EmptyFilterErrors(t *testing.T) {
 }
 
 func TestOpenVerbose_ValidFilterCanceledCtx(t *testing.T) {
-	// gRPC NewClient is lazy, so OpenVerbose succeeds even against a dead
-	// address; the streaming goroutine fails fast on the canceled context
-	// and Close unwinds it.
+	// gRPC NewClient is lazy, so OpenVerbose succeeds against a dead address and the
+	// goroutine fails fast on the canceled context.
 	v, err := OpenVerbose(canceledCtx(), "127.0.0.1:1", VerboseFilter{AppName: "vpn"})
 	require.NoError(t, err)
 	require.NotNil(t, v)

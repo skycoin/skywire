@@ -5,9 +5,8 @@ import (
 	"testing"
 )
 
-// TestParseMuxPlotOverrides pins the `--override key=value` parser that feeds
-// the routing-policy CLIOverrides the conditional presets read (avoid_geo /
-// trusted_pks / business_hours).
+// TestParseMuxPlotOverrides checks the `--override key=value` parser that feeds the routing
+// policy's CLIOverrides.
 func TestParseMuxPlotOverrides(t *testing.T) {
 	t.Run("nil for no flags leaves presets on defaults", func(t *testing.T) {
 		m, err := parseMuxPlotOverrides(nil)

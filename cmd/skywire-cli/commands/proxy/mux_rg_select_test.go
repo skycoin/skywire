@@ -6,9 +6,8 @@ import (
 	"testing"
 )
 
-// mkRG builds a route-group snapshot the way the visor reports one: the app's
-// fixed src_port (3 for skysocks-client) plus the group's own ephemeral
-// dst_port — the value `mux info` prints as the rg's port.
+// mkRG builds a route group snapshot as the visor reports it, with fixed src_port 3 and the
+// group's own dst_port.
 func mkRG(dstPort int, tp string) muxRouteGroupInfo {
 	var rg muxRouteGroupInfo
 	rg.Desc.SrcPort = 3
@@ -17,9 +16,8 @@ func mkRG(dstPort int, tp string) muxRouteGroupInfo {
 	return rg
 }
 
-// TestSelectAutoRGByDstPort: with `proxy start --tunnels N` the app holds N
-// route groups that all share src_port=3, so --rg must select by the group's
-// own dst_port. 0 stays ambiguous while more than one group is up.
+// TestSelectAutoRGByDstPort checks --rg selects by dst_port, since all tunnels share
+// src_port=3, and 0 is ambiguous with more than one group.
 func TestSelectAutoRGByDstPort(t *testing.T) {
 	const (
 		tpA = "11111111-1111-1111-1111-111111111111"

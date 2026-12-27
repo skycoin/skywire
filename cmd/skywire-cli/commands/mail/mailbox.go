@@ -1,8 +1,7 @@
 // Package climail cmd/skywire-cli/commands/mail/mailbox.go c4-vis-cli
 //
-// `skywire cli mail inbox|sent|outbox|read|send|retry|rm|whitelist`, the
-// visor's own mailbox (pkg/skymail): mail to <anything>@<base32-pk>.skynet
-// or .dmsg, delivered straight to the recipient visor's port 25.
+// `skywire cli mail inbox|send|...` is the visor's mailbox (pkg/skymail). Mail to
+// <anything>@<base32-pk>.skynet or .dmsg goes straight to the recipient visor's port 25.
 package climail
 
 import (

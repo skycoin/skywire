@@ -1,7 +1,7 @@
 // Package commands cmd/apps/skychat/commands/tcp_direct_loops_test.go c4-app-chat
 //
-// TCP-direct loop tests on 127.0.0.1. Empty whitelist means open. Tests reaching Serve must
-// wait for the cached conn or join, since loops read chatCtrl.
+// TCP-direct loop tests on 127.0.0.1. An empty whitelist means open. Tests reaching Serve
+// must wait for the cached conn or join, since loops read chatCtrl.
 package commands
 
 import (

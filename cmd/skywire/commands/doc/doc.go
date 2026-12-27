@@ -1,30 +1,7 @@
 // Package doc cmd/skywire/commands/doc/doc.go c4-vis-cli
-// subcommand that walks the cobra tree rooted at the umbrella `skywire`
-// binary and emits one markdown page per command under docs/skywire/
-// mirroring the cobra command hierarchy.
 //
-// Why this exists: the cmd/{skywire,skywire-cli,skycoin-skywire,svc,
-// dmsg}/README.md files used to be hand-maintained. They drifted, they
-// leaked the build-host's reward address, and they triplicated each
-// other (skywire and skycoin-skywire each re-embedded the full cli
-// subtree). This generator replaces all of that with a single source-
-// of-truth: the live cobra tree.
-//
-// Output shape:
-//
-//	docs/skywire/README.md                  — `skywire` help
-//	docs/skywire/cli/README.md              — `skywire cli` help + links to children
-//	docs/skywire/cli/dmsg/README.md         — `skywire cli dmsg` help + links
-//	docs/skywire/cli/dmsg/cat/README.md     — `skywire cli dmsg cat` help
-//	docs/skywire/cli/dmsg/cat/listen/README.md
-//
-// Each page links upward to its parent and downward to its children, so
-// readers can navigate the tree without an external index.
-//
-// Sanitization: see sanitize() below — replaces any xpub-prefixed
-// extended key with the Skycoin genesis address. The all-zeros
-// cipher.SecKey sentinel is left untouched (it's the literal default
-// rendered for SecKey flags and conveys "no key supplied" semantics).
+// Generates one markdown page per command under docs/skywire/ from the live cobra tree.
+// sanitize() replaces xpubs with the genesis address.
 package doc
 
 import (
@@ -74,9 +51,7 @@ func init() {
 		"when --capture fails for a command, omit the explanatory note instead of including 'Sample output unavailable: ...'")
 }
 
-// RootCmd is mounted by cmd/skywire/commands/root.go. Hidden — users
-// who run `make generate` (or who know the command exists) will see it
-// in --help with `--all` flag, but it's not part of the published CLI.
+// RootCmd is the hidden `doc` command, mounted by cmd/skywire/commands/root.go.
 var RootCmd = &cobra.Command{
 	Use:    "doc",
 	Short:  "Regenerate docs/skywire/ from the live cobra tree",
@@ -99,10 +74,8 @@ Run from the repo root so the default --out path resolves:
 	DisableSuggestions:    true,
 	DisableFlagsInUseLine: true,
 	Run: func(cmd *cobra.Command, _ []string) {
-		// Compute what to scrub from the running binary's buildinfo
-		// (version, commit, build date). sanitize() walks this list per
-		// string. Done at Run time, not init, so a future test can
-		// override via go test -ldflags.
+		// Compute the buildinfo strings to scrub at Run time, not init, so tests can override
+		// them with -ldflags.
 		initBuildInfoReplacements()
 
 		// The doc subcommand walks the *root* — skip itself plus the
@@ -140,9 +113,8 @@ Run from the repo root so the default --out path resolves:
 	},
 }
 
-// page captures everything needed to render one command's README. We
-// snapshot the parts of cobra.Command we want at collection time so the
-// render step is pure-string and trivially testable.
+// page holds what is needed to render one command's README, keeping rendering pure and
+// testable.
 type page struct {
 	// segs is the path of command names from root, e.g. ["cli","dmsg","cat"]
 	// for `skywire cli dmsg cat`. Empty segs == root command page.
@@ -156,10 +128,8 @@ type page struct {
 	global   string // InheritedFlags().FlagUsages()
 	children []childRef
 
-	// capture is populated only when --capture is set AND segs match an
-	// entry in captureAllowlist. captureErr non-empty means we tried and
-	// failed (e.g., visor unreachable) — render embeds the explanatory
-	// note unless --capture-skip-note suppresses it.
+	// capture is set only with --capture and an allowlisted command. captureErr means it
+	// failed and render notes it unless --capture-skip-note.
 	capture    string
 	captureErr string
 }
@@ -183,10 +153,8 @@ func (p page) title() string {
 	return strings.Join(append([]string{"skywire"}, p.segs...), " ")
 }
 
-// collect walks the cobra tree depth-first, recording one page per
-// non-hidden command. Skips the `completion` command (always emitted by
-// cobra, never doc-worthy) and the `doc` command itself (would recurse
-// the page being generated for it).
+// collect walks the tree depth-first, one page per visible command, skipping `completion`
+// and `doc` itself (which would recurse).
 func collect(cmd *cobra.Command, segs []string, out *[]page) {
 	if !cmd.IsAvailableCommand() && cmd.Name() != cmd.Root().Name() {
 		return
@@ -223,30 +191,17 @@ func collect(cmd *cobra.Command, segs []string, out *[]page) {
 	}
 }
 
-// captureSpec describes one allowlisted command we'll run when
-// --capture is set. argv is everything AFTER the binary path; the
-// generator invokes `os.Args[0]` (whichever skywire it was launched as)
-// so the capture matches the running binary, not whatever's on PATH.
+// captureSpec is one allowlisted command run for --capture. It runs os.Args[0], so output
+// matches the running binary.
 type captureSpec struct {
 	argv  []string
 	extra []string // optional extras (typically --json or limit flags) — folded into argv at exec
-	// maxLines overrides the global --max-lines for this command. Use
-	// it for commands whose output is rich enough to want a deeper
-	// sample (e.g. `cli tp` showing the transport table) or shallow
-	// enough that a small cap reads naturally (e.g. `cli visor ver`).
-	// Zero falls back to the global --max-lines.
+	// maxLines overrides --max-lines for this command. Zero uses the global value.
 	maxLines int
 }
 
-// captureAllowlist maps "cli dmsg sessions" (the space-joined cobra
-// path under the root) to the args we pass to the binary. Keep this
-// conservative: only commands that print state, take no required args,
-// and complete quickly. State-changing commands (config gen, route
-// add, etc.) are NEVER in this list.
-//
-// `cli config show` is deliberately NOT in this list — it would emit
-// the local visor's config including dmsgpty whitelists and
-// hypervisor PKs that could be deployment-specific.
+// captureAllowlist maps cobra paths to args. Only add fast, read-only commands without
+// required args, and never `cli config show`, which leaks deployment keys.
 var captureAllowlist = map[string]captureSpec{
 	// Local visor state — short, single-shot.
 	"cli visor info":         {argv: []string{"cli", "visor", "info"}, maxLines: 40},
@@ -260,17 +215,11 @@ var captureAllowlist = map[string]captureSpec{
 	"cli visor user":         {argv: []string{"cli", "visor", "user"}, maxLines: 4},
 	"cli visor proxies":      {argv: []string{"cli", "visor", "proxies"}, maxLines: 30},
 
-	// Transports — the local visor's transport table is the showcase
-	// example for `cli tp`. 30 lines covers ~25 transports + header,
-	// enough to make the columns / types obvious without dumping the
-	// whole production-server table (700+ rows on the deployment
-	// visor).
+	// 30 lines shows the columns without the whole transport table.
 	"cli tp":           {argv: []string{"cli", "tp"}, maxLines: 30},
 	"cli tp metrics":   {argv: []string{"cli", "tp", "metrics"}, maxLines: 20},
 	"cli tp tpd-stats": {argv: []string{"cli", "tp", "tpd-stats"}, maxLines: 40},
-	// --metrics: aggregate only (1 row), instead of the default which
-	// fetches every transport from TPD and runs into ~30s+ on a
-	// production-scale deployment.
+	// --metrics is one aggregate row. The default fetches all of TPD and takes about 30s.
 	"cli tp uptime":    {argv: []string{"cli", "tp", "uptime", "--metrics"}, maxLines: 20},
 	"cli tp net-stats": {argv: []string{"cli", "tp", "net-stats"}, maxLines: 20},
 
@@ -302,12 +251,8 @@ var captureAllowlist = map[string]captureSpec{
 	"cli reward rules": {argv: []string{"cli", "reward", "rules"}, maxLines: 50},
 }
 
-// runCapture invokes the spec and returns (stdout-truncated, errMsg).
-// errMsg is empty on success; otherwise it's a short reason — used by
-// render to embed an explanatory note instead of fake output. We use
-// os.Args[0] so the capture matches the running binary; falls back to
-// PATH lookup of "skywire" if argv[0] is something else (e.g., during
-// `go run`).
+// runCapture returns (truncated stdout, errMsg). It runs os.Args[0], else "skywire" from
+// PATH (e.g. under `go run`).
 func runCapture(spec captureSpec) (string, string) {
 	binPath := os.Args[0]
 	if !strings.HasSuffix(binPath, "skywire") {
@@ -346,9 +291,7 @@ func runCapture(spec captureSpec) (string, string) {
 	return truncateLines(stdout.String(), lim), ""
 }
 
-// truncateLines caps captured output at n lines. When truncation
-// happens the cut is marked so readers know they're seeing a slice
-// rather than the full state.
+// truncateLines caps output at n lines and marks the cut.
 func truncateLines(s string, n int) string {
 	if n <= 0 {
 		return s
@@ -360,18 +303,8 @@ func truncateLines(s string, n int) string {
 	return strings.Join(lines[:n], "\n") + fmt.Sprintf("\n... (%d more lines)\n", len(lines)-n)
 }
 
-// visibleChildren returns the subcommands we want to document, sorted
-// for determinism. Mirrors collect's skip rules so the rendered
-// "Subcommands:" list matches what actually gets generated.
-// flagUsagesIncludingHidden returns the same output as
-// pflag.FlagSet.FlagUsages() but does NOT skip flags marked Hidden.
-// Several skywire commands (notably `skywire visor` and `skywire cli
-// config gen`) mark most of their flags hidden by default and only
-// expose them when the operator passes `--all` — so the plain
-// `--help` output is a usability filter, not a complete reference.
-// The docs are a reference, not a CLI session, and must show
-// everything; this helper flips the Hidden bit while we render, then
-// restores it so the rest of the command still behaves correctly.
+// flagUsageColumn serves flagUsagesIncludingHidden, which also lists Hidden flags that
+// FlagUsages skips, since the docs must show every flag.
 var flagUsageColumn = regexp.MustCompile(`^ +-.*? {3,}`)
 
 // flagUsagesPlainBool takes the "[=true|false]" that pflag adds to each switch
@@ -433,17 +366,13 @@ func visibleChildren(cmd *cobra.Command) []*cobra.Command {
 	return out
 }
 
-// render writes the markdown for one page. Pure string output — no I/O
-// other than the writer — so it can be unit-tested by feeding a
-// hand-built page through it.
+// render writes one page's markdown with no other I/O, so it is testable.
 func render(w io.Writer, p page) error {
 	var b strings.Builder
 
 	fmt.Fprintf(&b, "# %s\n\n", p.title())
 
-	// Breadcrumb back to the parent. The root page has no breadcrumb;
-	// every other page links to ../README.md (since each command lives
-	// in its own dir).
+	// Every page but the root links to its parent at ../README.md.
 	if len(p.segs) > 0 {
 		parentTitle := strings.Join(append([]string{"skywire"}, p.segs[:len(p.segs)-1]...), " ")
 		fmt.Fprintf(&b, "[← %s](../README.md)\n\n", parentTitle)
@@ -455,14 +384,8 @@ func render(w io.Writer, p page) error {
 	}
 	if desc != "" {
 		desc = sanitize(strings.TrimSpace(desc))
-		// Long descriptions that contain Unicode box-drawing or ANSI
-		// color escapes are preformatted text (calvin.AsciiFont banners,
-		// colorized example JSON from svc command Longs, etc.) and only
-		// render correctly inside a code fence — without it, markdown
-		// renderers reflow whitespace and the banner collapses or the
-		// example JSON loses its alignment. Detect either marker and
-		// fence the whole block. Plain-prose Longs (most CLI commands)
-		// pass through unfenced so links and emphasis still render.
+		// Fence Longs with box-drawing or ANSI (preformatted), or markdown reflows them. Plain
+		// prose stays unfenced so links render.
 		if needsCodeFence(desc) {
 			b.WriteString("```\n")
 			b.WriteString(desc)
@@ -482,9 +405,7 @@ func render(w io.Writer, p page) error {
 	if len(p.children) > 0 {
 		b.WriteString("## Subcommands\n\n")
 		for _, c := range p.children {
-			// Link to the child's directory (which contains README.md).
-			// `name/` resolves to `name/README.md` on every markdown
-			// renderer we care about (GitHub, gitiles, mkdocs, etc.).
+			// `name/` resolves to name/README.md on the markdown renderers we care about.
 			fmt.Fprintf(&b, "- [%s](%s/README.md) — %s\n", c.name, c.name, sanitize(strings.TrimSpace(c.short)))
 		}
 		b.WriteString("\n")
@@ -524,13 +445,8 @@ func render(w io.Writer, p page) error {
 	return err
 }
 
-// needsCodeFence returns true if s contains characters that markdown
-// will not render correctly outside of a code block: Unicode box-
-// drawing glyphs (the calvin.AsciiFont banners every cobra root and
-// some subcommands prepend to their Long) or ANSI color escapes (the
-// svc command Longs colorize their example JSON with tidwall/pretty
-// at init time, and those bytes survive into the Long string we
-// capture from cobra).
+// needsCodeFence reports whether s has box-drawing glyphs or ANSI escapes, which
+// markdown renders wrong outside a code block.
 func needsCodeFence(s string) bool {
 	for _, r := range s {
 		// Box Drawing block: U+2500..U+257F.
@@ -546,33 +462,16 @@ func needsCodeFence(s string) bool {
 	return false
 }
 
-// ansiRE matches ANSI CSI sequences (ESC '[' params 'm' — Select
-// Graphic Rendition, used for terminal colors). The svc command
-// Longs colorize their example JSON via tidwall/pretty at init time,
-// and we capture those Long strings byte-for-byte from cobra — the
-// escape sequences would render as literal "^[[1m{^[[0m" garbage in
-// any markdown viewer. We strip them so the underlying text is
-// readable; the loss of color is fine in a plain-text doc.
+// ansiRE matches ANSI CSI sequences, stripped because svc Longs colorize JSON and the
+// escapes render as garbage.
 var ansiRE = regexp.MustCompile(`\x1b\[[0-9;]*[a-zA-Z]`)
 
-// xpubRE matches Skycoin/HD-wallet extended public keys. Skywire's
-// reward command prints whatever the operator has configured, so a
-// generator running on an operator's box would otherwise leak their
-// reward address into the docs (which is exactly what happened with
-// cmd/skywire-cli/README.md before this generator existed).
+// xpubRE matches HD-wallet extended public keys, so the operator's reward address does
+// not leak into the docs.
 var xpubRE = regexp.MustCompile(`xpub6[A-HJ-NP-Za-km-z1-9]{100,}`)
 
-// buildInfoReplacements is the per-build set of literal strings to
-// scrub. Computed once at Run-time from the running binary's buildinfo
-// so we only replace what THIS build emits — stable example values
-// hardcoded in source (like svc service-discovery's `"version": "v1.3.29"`
-// or its `"started_at": "2024-01-15T10:00:00Z"`) are left alone because
-// they don't equal the current buildinfo values.
-//
-// Each entry is {needle, placeholder}. Order matters when one needle is
-// a substring of another — longer / more-specific patterns must come
-// first, otherwise the shorter match consumes the bytes the longer one
-// would have matched.
+// buildInfoReplacements are {needle, placeholder} pairs for this build's buildinfo. Put
+// longer needles first when one contains another.
 var buildInfoReplacements [][2]string
 
 func initBuildInfoReplacements() {
@@ -586,14 +485,8 @@ func initBuildInfoReplacements() {
 	add(bi.Version, "<version>")
 	add(bi.Commit, "<commit>")
 	add(bi.Date, "<build-date>")
-	// DBIVersion is the RAW debug.BuildInfo.Main.Version with its full
-	// "vX.Y.Z-N.<14-digit-ts>-<commit>+dirty" form intact (the parsed
-	// form in Version() strips ts/commit). The umbrella root command's
-	// Long uses DBIVersion directly, so without scrubbing the raw form
-	// the root README.md leaks the full versioned string. Order matters
-	// here — DBIVersion is a superset of Version, so add it FIRST so a
-	// substring match doesn't replace the prefix early and leave the
-	// tail behind.
+	// Scrub the raw DBIVersion, which the root Long uses. Add it before Version, its
+	// substring, or the tail is left behind.
 	if dbi := buildinfo.DBIVersion(); dbi != "" && dbi != bi.Version {
 		buildInfoReplacements = append([][2]string{{dbi, "<version>"}}, buildInfoReplacements...)
 	}
@@ -602,20 +495,10 @@ func initBuildInfoReplacements() {
 	if len(bi.Commit) > 12 {
 		add(bi.Commit[:12], "<commit>")
 	}
-	// A dev-tree build carries a "+dirty" suffix in version-derived
-	// strings (e.g. HTTP user-agent flag defaults). After the commit
-	// replacements above it survives as "<commit>+dirty"; collapse it
-	// so the published default doesn't depend on the generator's tree
-	// state. No-op on a clean build.
+	// Collapse "<commit>+dirty" so dev-tree builds give the same output.
 	buildInfoReplacements = append(buildInfoReplacements, [2]string{"<commit>+dirty", "<commit>"})
-	// Host-identity scrubbing: several flag defaults are computed from
-	// the generating machine's environment (os.Getwd for reward/login
-	// data dirs, os.UserHomeDir for user-space paths, the OS username
-	// for `rewards systemd --user`). Replace them with stable
-	// placeholders so the generated pages don't leak — and don't churn
-	// with — whoever ran `make doc-gen` last. Longer needles first so
-	// the home-dir path (which contains the username) is consumed
-	// before the bare username.
+	// Scrub host values (cwd, home dir, username) from flag defaults. Longer needles first,
+	// since the home path contains the username.
 	if wd, err := os.Getwd(); err == nil && len(wd) > 1 {
 		add(wd, "<working-dir>")
 	}
@@ -627,16 +510,12 @@ func initBuildInfoReplacements() {
 	}
 }
 
-// skycoinGenesisAddr is the well-known address of the first Skycoin
-// block. We substitute it for any real xpub the generator encounters so
-// example output stays valid (the reward command needs SOME address-
-// shaped string in its output) without leaking the build host's key.
+// skycoinGenesisAddr replaces any real xpub, so example output stays valid without
+// leaking a key.
 const skycoinGenesisAddr = "2jBbGxZRGoQG1mqhPBnXnLTxK6oxsTf8os6"
 
-// sanitize is applied to every piece of captured/embedded command
-// content before it's written to disk. Keep this monotonically additive
-// — anything we strip here was unsafe or commit-dependent to publish at
-// least once.
+// sanitize scrubs captured content before writing. Only add to it, since everything
+// stripped was unsafe or commit-dependent to publish.
 func sanitize(s string) string {
 	s = ansiRE.ReplaceAllString(s, "")
 	s = xpubRE.ReplaceAllString(s, skycoinGenesisAddr)

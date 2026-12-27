@@ -1,21 +1,7 @@
 //go:build !no_ci
 
-// Package integration_test — pkg/../internal/integration/stcp_test.go: end-to-end
-// DATA-ROUTE coverage for the STCP (skywire-tcp) transport.
-//
-// The other transport e2e tests (and the STCP leg of TestEnv_Tp) only assert a
-// transport can be created — a "type check". STCP is the one transport with no
-// address resolver: it dials a statically-supplied TCP endpoint (the peer's
-// skywire-tcp.listening_address, :7777) — so this test goes further and proves
-// real application data actually ROUTES over an STCP transport end to end.
-//
-// STCP has the lowest preference among the direct transports (STCPR > QUIC >
-// SUDPH > STCP), so if any stcpr transport to the peer exists the router would use
-// that instead. We therefore remove all transports first (autoconnect does not
-// re-add stcpr between the test visors), add ONLY an STCP transport A→B, push
-// several skychat messages A→B, and assert the STCP transport's own sent-byte
-// counter grew well past its keepalive baseline — i.e. the payload demonstrably
-// crossed the STCP link, since no other A↔B path existed.
+// End-to-end test that data routes over STCP. STCP has no address resolver and the lowest
+// preference, so all other transports are removed first.
 package integration_test
 
 import (
@@ -31,18 +17,12 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
-// stcpTpView is the CLI transport view. It is the CLI's own output type,
-// imported rather than restated: this file used to declare a private copy of
-// the field names, which the compiler never compared against what the CLI
-// actually emits — so a renamed field would have unmarshaled to zero here and
-// asserted on it, instead of failing to build. The RPC TransportSummary is not
-// usable for this: it nests the byte counters under an omitted "log", while the
-// CLI emits them at the top level, which is precisely what these tests read.
+// stcpTpView is the CLI's own transport type, so a renamed field fails to build. The RPC
+// TransportSummary nests the byte counters under an omitted "log".
 type stcpTpView = clitp.Transport
 
-// VisorTpAddSTCP adds an STCP transport from visor to pk, dialing the given
-// ip:port (or host:port). STCP has no address resolver, so the peer's TCP
-// endpoint must be supplied explicitly via --addr.
+// VisorTpAddSTCP adds an STCP transport from visor to pk. STCP has no address resolver,
+// so the peer's TCP address must be passed with --addr.
 func (env *TestEnv) VisorTpAddSTCP(visor, pk, addr string) (*visorapi.TransportSummary, error) {
 	cmd := fmt.Sprintf("/release/skywire cli --rpc %v:3435 tp add %s --type stcp --addr %s --json", visor, pk, addr)
 	out, err := env.visorTpExec(cmd)
@@ -66,9 +46,8 @@ func (env *TestEnv) visorTpView(visor, id string) (stcpTpView, error) {
 	return out[0], nil
 }
 
-// TestEnv_STCPDataRoute establishes an STCP transport visor-a→visor-b as the ONLY
-// path between them, routes skychat application data over it, and proves the data
-// crossed the STCP link via the transport's byte counters.
+// TestEnv_STCPDataRoute routes skychat data over STCP as the only path from visor-a to
+// visor-b and checks the transport's byte counters.
 func TestEnv_STCPDataRoute(t *testing.T) {
 	start := time.Now()
 	env := NewEnv().
@@ -92,9 +71,8 @@ func TestEnv_STCPDataRoute(t *testing.T) {
 	env.VerifyAppRunning(t, visorA, "skychat")
 	env.VerifyAppRunning(t, visorB, "skychat")
 
-	// Force STCP to be the only A↔B path: STCP is the lowest-preference direct
-	// transport, so a lingering stcpr would win route selection. Autoconnect does
-	// not re-create stcpr between the test visors, so a clean slate stays clean.
+	// STCP must be the only path, or a lingering stcpr would win. Autoconnect does not
+	// re-create stcpr between the test visors.
 	require.NoError(t, env.RemoveAllTransports(visorA, visorB, visorC))
 	time.Sleep(3 * time.Second)
 
@@ -134,10 +112,8 @@ func TestEnv_STCPDataRoute(t *testing.T) {
 		}
 	}
 
-	// Prove the app data traversed the STCP transport: its sent-byte counter must
-	// grow well beyond the keepalive baseline. STCP is the only A↔B transport, so
-	// there is no other path the traffic could have taken. (6×256B payloads +
-	// noise framing ≫ 1000 bytes; keepalive contributes only a handful.)
+	// The sent-byte counter must grow well past the keepalive baseline, which proves the
+	// data crossed STCP.
 	var after stcpTpView
 	require.Eventually(t, func() bool {
 		after, err = env.visorTpView(visorA, stcpTp.ID.String())

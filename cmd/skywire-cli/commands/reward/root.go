@@ -71,15 +71,10 @@ func init() {
 		rewardCmd.Flags().MarkHidden(j) //nolint:errcheck,gosec
 	}
 
-	// Compute the dynamic Long text (which dials the visor RPC to show the
-	// currently-set reward address) lazily — only when help for this command
-	// is actually requested. Evaluating it in the command literal ran the RPC
-	// dial on every single skywire-cli invocation, unrelated commands included.
+	// Build the Long text lazily, since it dials the visor RPC and would run on every command.
 	defaultHelpFunc := rewardCmd.HelpFunc()
 	rewardCmd.SetHelpFunc(func(c *cobra.Command, a []string) {
-		// The help func is inherited by subcommands; only recompute the
-		// dynamic Long for the reward command itself, or we'd clobber the
-		// Long of 'reward lookup' / 'reward rules' with the address string.
+		// Subcommands inherit the help func, so change only rewardCmd's Long.
 		if c == rewardCmd {
 			c.Long = longText()
 		}
@@ -307,11 +302,8 @@ var rewardCmd = &cobra.Command{
 		}
 		single := !xpub
 
-		// Bulk path: apply this address to multiple visors via the
-		// hypervisor's HVSetRewardAddress RPC. Triggered by --pks
-		// pk1,pk2 (explicit list) or --all-visors (every hypervisor-
-		// managed visor). Both require a running hypervisor — without
-		// RPC we have no way to reach remote visors.
+		// --pks or --all-visors applies the address through HVSetRewardAddress, so it needs a
+		// running hypervisor.
 		if bulkPKsCSV != "" || bulkAllVisors {
 			if clienterr != nil {
 				internal.PrintFatalError(cmd.Flags(),
@@ -413,10 +405,8 @@ func collectBulkPKs(client visorapi.API, csv string, allVisors bool) ([]string, 
 	return pks, nil
 }
 
-// applyBulkRewardAddress sets `addr` on each PK via HVSetRewardAddress.
-// Per-visor result is printed (PK + outcome) and failures are recorded
-// but don't abort the loop — operators usually want the rest of the
-// fleet updated even if one visor is unreachable.
+// applyBulkRewardAddress sets addr on each PK, printing each result. A failure does not stop
+// the loop.
 func applyBulkRewardAddress(flags *pflag.FlagSet, client visorapi.API, pks []string, addr string, single bool) {
 	setFn := client.HVSetRewardAddress
 	if single {

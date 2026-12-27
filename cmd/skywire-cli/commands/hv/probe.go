@@ -1,27 +1,7 @@
 // Package clihv cmd/skywire-cli/commands/hv/probe.go c4-vis-cli
-// `hv probe` watches one page load and streams what the page reports: console
-// output, uncaught exceptions, renderer crashes and load progress.
 //
-// It exists because "the tab is not answering" is not a diagnosis. A busy main
-// thread, a page with no execution context, a stalled navigation and a crashed
-// renderer all look identical from outside — `hv eval` simply returns nothing
-// for every one of them, and guessing which it is has cost several wrong
-// diagnoses. Watching the event stream during a load tells them apart, and it
-// is how the orphaned-SharedWorker bug was found: the page logged its fallback
-// at 45.7s, which named the failing wait exactly.
-//
-//	skywire cli hv probe --navigate http://127.0.0.1:7998/ --seconds 90
-//	skywire cli hv probe --ws ws://localhost:9222/devtools/page/ABC --eval 'typeof skywireVisor'
-//	skywire cli hv probe --port 9223 --navigate https://127.0.0.1:8443/ --seconds 30
-//
-// With no --ws it opens a fresh tab, which is usually what you want: a reused
-// tab carries the state of whatever ran in it before.
-//
-// Waterfox/Firefox speaks WebDriver BiDi rather than CDP and is detected by
-// --port; the stream is the same shape, minus the renderer-crash event, which
-// BiDi has no equivalent for. Prefer --driver against a running `hv drive`
-// when the browser will be probed more than once — see bidi.go on why a
-// session per invocation is a hazard there.
+// `hv probe` streams one page load's console, exceptions, crashes and progress, to tell why
+// a tab does not answer. Without --ws it opens a fresh tab.
 package clihv
 
 import (
@@ -181,13 +161,7 @@ func probeRun() error {
 		if wantID != 0 && m.ID == wantID {
 			evalResult, gotResult = string(m.Result), true
 			cmdutil.Printf("%s result %s\n", at(), evalResult)
-			// Normally the result is the end of the watch. But a fault
-			// gate has to outlive it: an exception thrown from a timer or
-			// a promise lands after the expression that scheduled it has
-			// already returned, so returning here would report success
-			// for a page that faults a moment later. With --fail-on-fault
-			// the watch runs its full --seconds and the window is the
-			// observation period.
+			// A late timer or promise exception must count, so --fail-on-fault watches all --seconds.
 			if !probeFailOnFault {
 				return probeVerdict(faults, evalResult, gotResult)
 			}
@@ -196,10 +170,8 @@ func probeRun() error {
 	return probeVerdict(faults, evalResult, gotResult)
 }
 
-// probeFault names a page-level failure worth failing a CI run over. Console
-// noise is deliberately not one: pages log errors they have already handled,
-// so gating on it would make the check useless. An uncaught exception or a
-// dead renderer is unambiguous.
+// probeFault names an uncaught exception or dead renderer. Console noise is not a fault,
+// since pages log errors they handled.
 func probeFault(m probeMsg) string {
 	switch m.Method {
 	case "Runtime.exceptionThrown":
@@ -214,9 +186,8 @@ func probeFault(m probeMsg) string {
 	return ""
 }
 
-// probeVerdict converts the watch into an exit status. Without --expect or
-// --fail-on-fault it always succeeds, so the default diagnostic behavior of
-// this command is unchanged; both flags are opt-in for scripted use.
+// probeVerdict turns the watch into an exit status. It always succeeds without --expect or
+// --fail-on-fault.
 func probeVerdict(faults []string, result string, gotResult bool) error {
 	if probeExpect != "" {
 		if !gotResult {

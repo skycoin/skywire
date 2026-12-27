@@ -1,24 +1,7 @@
 //go:build !no_ci
 
-// Package integration_test — pkg/../internal/integration/dmsghttp_test.go: end-to-end
-// coverage for dmsghttp (the HTTP-over-dmsg client/server library,
-// pkg/dmsg/dmsghttp).
-//
-// dmsghttp is what lets skywire services serve their HTTP API over dmsg
-// (dmsghttp.ListenAndServe on dmsg://<pk>:80) and lets visors consume them via an
-// http.RoundTripper that dials dmsg streams (dmsghttp.MakeHTTPTransport). This
-// closes the "dmsghttp: no e2e" gap from the coverage report by driving BOTH sides
-// of the real library:
-//   - server: the deployment address-resolver serves /health over dmsg via
-//     dmsghttp.ListenAndServe (pkg/svcmode → pkg/dmsg/dmsghttp).
-//   - client: `skywire cli dmsg curl` fetches it through the running visor's own
-//     dmsg client, via the visor DmsgHTTP RPC → dmsghttp RoundTripper.
-//
-// This differs from the dmsgweb e2e (which tunnels HTTP through the embedded
-// SOCKS5 resolver): here the request rides the dmsghttp RoundTripper directly,
-// with no SOCKS5 and no proxy. Because `cli dmsg curl` (without --sk) reuses the
-// visor's already-stable dmsg client, it needs no standalone dmsg bootstrap and no
-// config change.
+// End-to-end test of dmsghttp. `cli dmsg curl` uses the visor's dmsg client to fetch the
+// address-resolver's /health, with no SOCKS5 proxy in between.
 package integration_test
 
 import (
@@ -30,9 +13,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestEnv_DmsgHTTP fetches the address-resolver's /health over dmsg with
-// `cli dmsg curl` and asserts the response is the AR's own health JSON — proving
-// the dmsghttp client (via the visor RPC) reached the AR's dmsghttp server.
+// TestEnv_DmsgHTTP fetches the address-resolver's /health with `cli dmsg curl` and
+// checks that the response is the AR's own health JSON.
 func TestEnv_DmsgHTTP(t *testing.T) {
 	start := time.Now()
 	env := NewEnv().
@@ -52,9 +34,8 @@ func TestEnv_DmsgHTTP(t *testing.T) {
 		require.NoError(t, err, "Visor %s not found in DMSG discovery", visor)
 	}
 
-	// `cli dmsg curl <dmsg://pk:80/path>` with NO --sk goes through the visor's
-	// DmsgHTTP RPC → the visor's dmsg client → dmsghttp RoundTripper. Port 80 is
-	// the services' dmsghttp port; /health is served by the AR's dmsghttp handler.
+	// Without --sk, `cli dmsg curl` goes through the visor's DmsgHTTP RPC. Port 80 is the
+	// services' dmsghttp port.
 	url := fmt.Sprintf("dmsg://%s:80/health", arPK)
 	cmd := fmt.Sprintf("/release/skywire cli --rpc %s:3435 dmsg curl %s", visorB, url)
 

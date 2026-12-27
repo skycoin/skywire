@@ -18,24 +18,8 @@ import (
 	internal "github.com/skycoin/skywire/cmd/skywire-cli/cliutil"
 )
 
-// This is the per-leg telemetry harness for the WASM-routing-policy rig. It
-// polls RouteGroupMuxInfo (the same rg.snapshotLegs() the policy on_tick ABI
-// sees, so the harness and the policy read ONE source) and emits, on one clock:
-//
-//   - a "sample" record per route group each tick, carrying every live leg's
-//     {route_index, intermediate_pk, transport_kind, inst_send_bps,
-//     inst_recv_bps, rtt_ms, retransmits, gate_state, alive}; and
-//   - leg-lifecycle event records (established / promoted / demoted / failed /
-//     dropped) derived by diffing this tick's leg set against the last.
-//
-// gate_state is "standby" for a warm standby leg (rules kept, not sending) and
-// "active" otherwise — so a warm-standby hot-swap shows as a demoted+promoted
-// pair with no throughput dip on the sample series. Lifecycle events share the
-// sample's timestamp, so a chart can render them as markers on the leg's line.
-//
-// Events are derived by polling, so their resolution is the sample interval: a
-// leg that appears and vanishes within one tick is not observed. gate_state
-// transitions and drops persist, so a ≥1 Hz poll catches them on the next tick.
+// Per-leg telemetry harness that polls RouteGroupMuxInfo, as the policy on_tick reads, and
+// emits samples and leg events. A leg living less than one tick is missed.
 
 // muxTeleLeg is one live leg in a sample record.
 type muxTeleLeg struct {
@@ -77,9 +61,8 @@ type muxTeleLegState struct {
 	transportKind  string
 }
 
-// muxTelemetry holds the previous poll's per-leg state so a poll can compute
-// inst bps and emit lifecycle events. Zero value (via newMuxTelemetry) is
-// ready; the first poll seeds state and emits an "established" per leg.
+// muxTelemetry holds the last poll's leg state for bps and lifecycle events. Make it with
+// newMuxTelemetry, and the first poll emits "established" per leg.
 type muxTelemetry struct {
 	app  string
 	prev map[string]muxTeleLegState
@@ -90,9 +73,8 @@ func newMuxTelemetry(app string) *muxTelemetry {
 	return &muxTelemetry{app: app, prev: map[string]muxTeleLegState{}}
 }
 
-// muxTeleKey is the stable cross-poll identity of a leg: rg descriptor + leg
-// index (transports are appended, never re-ordered, so index is stable for the
-// rg's life).
+// muxTeleKey identifies a leg across polls by rg descriptor and index, which is stable since
+// transports are only appended.
 func muxTeleKey(rgKey string, index int) string {
 	return fmt.Sprintf("%s#%d", rgKey, index)
 }
@@ -101,11 +83,8 @@ func rgDescKey(rg muxRouteGroupInfo) string {
 	return fmt.Sprintf("%s:%d>%s:%d", rg.Desc.SrcPK, rg.Desc.SrcPort, rg.Desc.DstPK, rg.Desc.DstPort)
 }
 
-// build turns one poll into its NDJSON records and advances the tracker. It is
-// deterministic in (rgs, now) given the tracker's prior state, so it is unit
-// testable without a live visor. Records are ordered: for each rg, lifecycle
-// events (sorted by index) first, then that rg's sample; finally "dropped"
-// events for legs that were present last poll but absent now.
+// build turns one poll into NDJSON records, deterministic in (rgs, now) so it tests without
+// a visor. Per rg come events then the sample, and "dropped" events come last.
 func (mt *muxTelemetry) build(rgs []muxRouteGroupInfo, now time.Time) []muxTeleRecord {
 	ts := now.UTC().Format(time.RFC3339Nano)
 	elapsed := now.Sub(mt.at).Seconds()
@@ -154,9 +133,7 @@ func (mt *muxTelemetry) build(rgs []muxRouteGroupInfo, now time.Time) []muxTeleR
 				Alive:          leg.Alive,
 			})
 
-			// Lifecycle events by diff against last poll. On the first poll a
-			// leg is "established" (session start); thereafter only genuine
-			// transitions fire.
+			// A leg is "established" on the first poll, and later only real transitions fire.
 			if !hadPrev {
 				events = append(events, mt.event("established", ts, rgKey, leg))
 			} else {
@@ -217,11 +194,8 @@ func (mt *muxTelemetry) event(kind, ts, rgKey string, leg muxLegInfo) muxTeleRec
 	}
 }
 
-// runMuxTelemetry drives the per-leg telemetry harness: poll RouteGroupMuxInfo
-// on a fixed interval and write each poll's NDJSON records to the sink until
-// ctrl+c or --duration elapses. poll returns the raw RPC value, which we
-// round-trip through JSON into the CLI mirror struct (the JSON tags are the
-// stable contract), so the emitter never imports the visor type.
+// runMuxTelemetry writes each poll's NDJSON records until ctrl+c or --duration. The RPC
+// value goes through JSON into the CLI mirror, so the visor type is not imported.
 func runMuxTelemetry(cmd *cobra.Command, poll func() (any, error)) {
 	interval := muxInfoWatch
 	if interval <= 0 {

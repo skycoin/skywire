@@ -1,8 +1,7 @@
 // Package cliresolver cmd/skywire-cli/commands/resolver/route.go c4-vis-cli
 //
-// `skywire cli resolver route` — per-domain upstreams for the resolving
-// proxies. Both primaries get the same rules, so the answer does not depend on
-// which layer of the dmsgweb → skynetweb chain a request leaves from.
+// `skywire cli resolver route` sets per-domain upstreams on both proxies, so it does not
+// matter which layer of the dmsgweb to skynetweb chain a request leaves from.
 package cliresolver
 
 import (

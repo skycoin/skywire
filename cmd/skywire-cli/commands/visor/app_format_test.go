@@ -1,12 +1,5 @@
-// Package clivisor cmd/skywire-cli/commands/visor/app_format_test.go
-//
-// Pins the formatAppList AppStatus → display-string mapping. Pre-fix
-// the switch had cases only for Running and Errored, so an app in
-// AppStatusStarting state rendered as the default "stopped" — the
-// operator-visible symptom that surfaced during the 2026-05-21
-// skynet port-forwarding investigation as `cli visor app ls` showing
-// "stopped" rows whose DetailedStatus was "Starting", inconsistent
-// and confusing.
+// Package clivisor tests of the formatAppList status-to-string mapping, so a Starting app
+// does not show as "stopped".
 
 package clivisor
 
@@ -54,10 +47,7 @@ func TestFormatAppList_RendersEveryAppStatus(t *testing.T) {
 }
 
 func TestFormatAppList_UnknownStatusFallsBackToStopped(t *testing.T) {
-	// An unrecognized AppStatus (e.g., a future variant that hasn't
-	// been added to the switch yet) should fall back to "stopped" —
-	// safer default than blowing up. Pin the fallback so a future
-	// refactor doesn't accidentally panic on an unknown int.
+	// An unknown AppStatus should fall back to "stopped" rather than panic.
 	states := []*appserver.AppState{
 		{
 			Name: "test", Port: 1,

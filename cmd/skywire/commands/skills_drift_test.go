@@ -24,10 +24,8 @@ var (
 	skillWord    = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 )
 
-// TestSkillsMatchCommandTree checks the agent skills in .claude/skills
-// against the real cobra tree. Every `skywire ...` command in backticks or
-// in a code block must resolve to a command, and every flag written with it
-// must exist on that command.
+// TestSkillsMatchCommandTree checks every `skywire ...` command and flag in
+// .claude/skills exists in the cobra tree.
 func TestSkillsMatchCommandTree(t *testing.T) {
 	files, err := filepath.Glob("../../../.claude/skills/*/SKILL.md")
 	if err != nil || len(files) == 0 {
@@ -169,9 +167,8 @@ var skillWildcard = regexp.MustCompile(`--[a-z0-9-]+\*`)
 
 var skillLongFlag = regexp.MustCompile(`(?:^|[\s(\x60])--([a-z][a-z0-9-]+)`)
 
-// TestSkillFlagsExistSomewhere is a coarser check than the one above. A flag
-// written in a span or code block, even without its command, must exist on
-// at least one command, unless it belongs to a tool the skills mention.
+// TestSkillFlagsExistSomewhere checks that each flag in skill code, even without a
+// command, exists on some command or belongs to a mentioned tool.
 func TestSkillFlagsExistSomewhere(t *testing.T) {
 	files, err := filepath.Glob("../../../.claude/skills/*/SKILL.md")
 	if err != nil || len(files) == 0 {

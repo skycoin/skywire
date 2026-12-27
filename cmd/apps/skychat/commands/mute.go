@@ -1,6 +1,6 @@
 // Package commands cmd/apps/skychat/commands/mute.go c4-app-chat
 //
-// Notification settings kept on the visor, so a mute survives a reload and holds with no
+// Notification settings are kept on the visor, so a mute survives a reload and holds with no
 // browser attached. osnotify.go honors them.
 package commands
 

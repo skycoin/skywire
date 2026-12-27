@@ -25,9 +25,8 @@ const stdioCaptureQueue = 512
 // process's own stderr.
 const stdioCaptureStopWait = 2 * time.Second
 
-// stdioCapture moves the process's fd 1 and 2 onto pipes it reads, and shows
-// what arrives there in the oldest open tab: output no in-process run claims,
-// such as yamux's to os.Stderr or a library's through the standard logger.
+// stdioCapture pipes fd 1 and 2 into the oldest open tab, for output no in-process run
+// claims, such as yamux or the standard logger.
 type stdioCapture struct {
 	stdoutFD, stderrFD int      // the process's own, dup'd
 	stderr             *os.File // on stderrFD, where output goes with no tab
@@ -41,12 +40,8 @@ type stdioCapture struct {
 	tabs []*os.File // open tabs' terminals, the first tab first
 }
 
-// stdioCaptureStart moves fd 1 and 2 onto pipes the returned capture reads.
-//
-// The pipe on fd 2 does not block its writers. A crash freezes the reader
-// while the runtime writes the traceback to fd 2 and then to the crash output,
-// so a full blocking pipe would hang the dying process. os.Stderr becomes a
-// pollable file on that pipe, so Go code still waits rather than drops.
+// stdioCaptureStart pipes fd 1 and 2 into the capture. fd 2 must not block, or a crash,
+// which freezes the reader, would hang while writing its traceback.
 func stdioCaptureStart() (*stdioCapture, error) {
 	c := &stdioCapture{stdoutFD: -1, stderrFD: -1, queue: make(chan []byte, stdioCaptureQueue), done: make(chan struct{})}
 	var outPipe, errPipe [2]int

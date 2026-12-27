@@ -58,9 +58,8 @@ func init() {
 	startCmd.Flags().BoolVar(&useExternal, "external", false, "force external launcher")
 	startCmd.Flags().StringVarP(&clientName, "name", "n", "", "custom name for this client instance (default: skynet-client-<local-port>)")
 	startCmd.Flags().IntVar(&startRoutes, "routes", 0, "number of parallel skynet mux routes (0 or 1 = single route)")
-	// --mux is the cross-group spelling for the same parallel-route count
-	// (`proxy start --mux`). Bound to the same var as --routes; hidden to keep
-	// --routes primary on this command. Passing both = last parsed wins.
+	// --mux is a hidden alias of --routes, matching `proxy start --mux`. They share a var, so
+	// the last one parsed wins.
 	startCmd.Flags().IntVar(&startRoutes, "mux", 0, "alias for --routes (parallel route count)")
 	startCmd.Flags().MarkHidden("mux") //nolint:errcheck,gosec
 	startCmd.Flags().IntVar(&startMinHops, "min-hops", 0, "minimum hops per route (1 allows a direct route, 2 puts one visor in between, 0 uses the visor's setting)")
@@ -156,11 +155,8 @@ skynet status shows how many connections each path holds.`,
 			arguments["appPort"] = clientAppPort
 		}
 
-		// Forward a routing flag whenever the operator EXPLICITLY set it — even to
-		// 1 — so a per-app override (e.g. --routes 1 / --min-hops 1 to force a
-		// single/direct route out from under a visor-global mux_routes/min_hops>1)
-		// actually reaches the app. Unset flags are omitted → the app inherits the
-		// visor-global default.
+		// Forward a routing flag whenever explicitly set, even to 1, so a per-app override can
+		// beat a visor-global default above 1.
 		if cmd.Flags().Changed("routes") || cmd.Flags().Changed("mux") {
 			arguments["--routes"] = fmt.Sprintf("%d", startRoutes)
 		}
@@ -205,9 +201,8 @@ skynet status shows how many connections each path holds.`,
 			internal.PrintFatalError(cmd.Flags(), fmt.Errorf("failed to configure %s: %w", appName, err))
 		}
 
-		// Install the per-app routing policy BEFORE start, so the forward's
-		// mesh route is dialed under it (parity with proxy start). Only touch
-		// it when the operator passed --routing-policy.
+		// Install the routing policy before start so the route is dialed under it, only if
+		// --routing-policy was passed.
 		if cmd.Flags().Changed("routing-policy") {
 			if perr := rpcClient.SetAppRoutingPolicy(appName, startRoutingPol); perr != nil {
 				internal.PrintFatalError(cmd.Flags(), fmt.Errorf("failed to set routing policy on %s: %w", appName, perr))
@@ -370,9 +365,8 @@ Examples:
 			Port      routing.Port `json:"port"`
 			Args      []string     `json:"args,omitempty"`
 			Details   string       `json:"details,omitempty"`
-			// Connections counts the open connections by network: one per
-			// dmsg connection, one per skynet route group (which carries
-			// every skynet connection of the forward).
+			// Connections counts open connections by network, one per dmsg connection and one per
+			// skynet route group, which carries all skynet connections of the forward.
 			Connections map[string]int `json:"connections,omitempty"`
 		}
 
@@ -380,14 +374,8 @@ Examples:
 		found := false
 
 		for _, state := range states {
-			// Match by Binary field — AddApp sets AppConfig.Binary
-			// to the literal binary name regardless of the operator-
-			// provided --name. The legacy name-prefix match missed
-			// any client started with `cli skynet start --name X`
-			// where X doesn't start with "skynet-client-" — so the
-			// status listing claimed "No skynet clients configured"
-			// while `cli visor app ls` clearly showed a running
-			// skynet-client app under the operator's chosen name.
+			// Match by Binary, which AddApp sets regardless of --name, since a name prefix would miss
+			// custom-named clients.
 			skynetClient := state.Binary == skynetClientBinaryName
 			matchesFilter := filterName == "" || state.Name == filterName
 

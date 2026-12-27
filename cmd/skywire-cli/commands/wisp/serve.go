@@ -1,13 +1,7 @@
 // Package cliwisp cmd/skywire-cli/commands/wisp/serve.go c4-vis-cli
 //
-// `skywire cli wisp serve` — provide a Wisp backend, carrying every stream it
-// is asked for over skywire.
-//
-// LinuxOnTab (linuxontab.com) reads its backend from a query parameter, so no
-// change to the page is needed:
-//
-//	skywire cli wisp serve
-//	# then open https://next.linuxontab.com/?wisp=ws://127.0.0.1:6001/wisp
+// `cli wisp serve` provides a Wisp backend carrying streams over skywire, usable by
+// LinuxOnTab with ?wisp=ws://127.0.0.1:6001/wisp.
 package cliwisp
 
 import (

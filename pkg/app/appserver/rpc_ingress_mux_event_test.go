@@ -49,10 +49,8 @@ func muxEventGateway(t *testing.T) *RPCIngressGateway {
 	return rpc
 }
 
-// The router's tunnel-event lookup is by PORT ALONE and spans every app on the
-// visor, so the gateway must prove the port is the calling app's own. Without
-// this any app process could re-stamp another app's tunnel role and write
-// events attributed to the victim's app name.
+// The router looks up tunnel events by port alone, so the gateway must reject a port the
+// calling app does not own.
 func TestNoteMuxEvent_RejectsAPortThisAppDoesNotOwn(t *testing.T) {
 	const own = muxEventTunnelPort
 	rpc := muxEventGateway(t)
@@ -129,12 +127,8 @@ func TestNoteMuxEvent_TruncatesTheReason(t *testing.T) {
 	}, nil))
 }
 
-// The snub pair (tunnel_snubbed / tunnel_unsnubbed) was reported by the client
-// from the day the snub landed and rejected here from the same day: the
-// whitelist listed only promoted/parked/retired, so every snub came back
-// "NoteMuxEvent: unknown event" and the one mechanism that re-issues a tunnel's
-// whole outstanding chunk set left no trace in the router's ring, in `visor
-// state`, or in a bench run's mux_events.
+// The gateway must accept tunnel_snubbed and tunnel_unsnubbed, or snubs leave no trace in
+// the router's ring or `visor state`.
 func TestNoteMuxEvent_AcceptsTheSnubPair(t *testing.T) {
 	const own = muxEventTunnelPort
 	rpc := muxEventGateway(t)
@@ -142,9 +136,7 @@ func TestNoteMuxEvent_AcceptsTheSnubPair(t *testing.T) {
 	require.True(t, validTunnelEvent(router.MuxEventTunnelSnubbed))
 	require.True(t, validTunnelEvent(router.MuxEventTunnelUnsnubbed))
 
-	// A snub also re-labels the tunnel's role, and "snubbed" rides the same
-	// field active/standby do — rejecting the role would have dropped the event
-	// just as silently as rejecting the kind.
+	// The "snubbed" role must be accepted too, or the event is dropped.
 	require.NoError(t, rpc.NoteMuxEvent(&NoteMuxEventReq{
 		LocalPort: own,
 		Event:     router.MuxEventTunnelSnubbed,

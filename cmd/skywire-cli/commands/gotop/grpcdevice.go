@@ -14,9 +14,8 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/rpcgrpc"
 )
 
-// grpcDevice is a gotop device extension that fetches stats from a remote visor via gRPC.
-// It replaces gotop's local gopsutil devices, so the widgets show only what
-// the visor reports.
+// grpcDevice is a gotop device that reads stats from a remote visor over gRPC. It replaces
+// the local gopsutil devices, so widgets show only what the visor reports.
 type grpcDevice struct {
 	client *rpcgrpc.PingClient
 	ctx    context.Context
@@ -239,9 +238,7 @@ func (g *grpcDevice) updateTemp(temps map[string]int) map[string]error {
 		return nil
 	}
 
-	// Use the sensor keys directly from the remote system
-	// These won't match local sensor names (different hardware),
-	// but that's expected - we're showing remote temps, not local ones
+	// Use the remote sensor keys, which need not match local hardware names.
 	for _, t := range g.stats.Temps {
 		temps[t.SensorKey] = int(t.Temperature)
 	}
@@ -249,9 +246,8 @@ func (g *grpcDevice) updateTemp(temps map[string]int) map[string]error {
 	return nil
 }
 
-// register makes g the only CPU, memory and temperature device. Registered next
-// to the local gopsutil ones, a remote visor's readings only overwrote the local
-// ones they shared a name with, so cores and sensors it lacked stayed local.
+// register makes g the only CPU, memory and temperature device, or local readings would stay
+// for the cores and sensors the remote visor lacks.
 func (g *grpcDevice) register() {
 	devices.ClearCPU()
 	devices.ClearMem()

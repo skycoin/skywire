@@ -27,11 +27,8 @@ type embeddedState struct {
 	} `json:"services"`
 }
 
-// TestEnv_EmbeddedServicesCXO: visor-s runs every deployment service in its
-// process under the service's own key, as the production hosts do.
-// Registration reaches transport-discovery, the address resolver and
-// service discovery over CXO, so each one's aggregator must be running and
-// subscribed to the visors' feeds.
+// TestEnv_EmbeddedServicesCXO checks that the CXO aggregators of TPD, AR and SD in
+// visor-s run and are subscribed to the visors' feeds, as registration uses CXO.
 func TestEnv_EmbeddedServicesCXO(t *testing.T) {
 	env := NewEnv().GatherContainersInfo()
 	cmd := fmt.Sprintf("/release/skywire cli visor --rpc %s:3435 state --select services --json", visorS)

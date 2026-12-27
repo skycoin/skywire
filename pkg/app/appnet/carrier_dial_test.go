@@ -22,17 +22,8 @@ func TestCarrierDialContext(t *testing.T) {
 	require.True(t, CarrierDial(ctx))
 }
 
-// min_hops is a property of TRAFFIC — it keeps an intermediate from learning
-// the true source and destination. A carrier dial's destination IS the peer
-// that will carry the session, which terminates it and therefore knows whose
-// it is, so hops hide nothing from the only party positioned to learn
-// anything. What they cost is the bootstrap: an ineligible carrier dial falls
-// through to route setup, reached over the dmsg it is replacing.
-//
-// A per-dial value cannot express the exemption — EffectiveMinHops takes the
-// MAX of the global floor and any per-dial number, so a lower one is ignored.
-// This pins that the carrier flag bypasses the test outright, and that it does
-// NOT override an explicit per-dial mux request.
+// A carrier dial is exempt from min_hops, since its destination terminates the session
+// and hops hide nothing. It does not override an explicit per-dial mux.
 func TestCarrierDialExemptFromMinHops(t *testing.T) {
 	// stubRouter reports 1; wrap it so this one reports a privacy-configured 3.
 	r := &SkywireNetworker{r: minHopsThree{}}

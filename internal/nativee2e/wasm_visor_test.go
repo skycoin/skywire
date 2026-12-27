@@ -17,9 +17,8 @@ import (
 // wasmVisorPK is the key in testdata/visorW.json.
 const wasmVisorPK = "0228fa105cf0988b1be1056d581a40fa67af37312e9fafc9da6a7bb8055160a967"
 
-// TestWasmVisor runs the js/wasm build of the visor, the one a browser tab
-// runs, under Node against the native deployment. It has no sockets, so it
-// reaches the dmsg server over WebSocket only (dmsg carriers ["ws"]).
+// TestWasmVisor runs the js/wasm visor under Node against the native deployment. It has
+// no sockets, so it reaches the dmsg server over WebSocket only.
 func TestWasmVisor(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("the wasm visor e2e is only verified on linux")

@@ -159,9 +159,8 @@ type mapKey struct {
 	Role string        `json:"role"`
 }
 
-// collectHVMap asks every visor in tree, at once, what it runs, or only the
-// visors in only when it is not empty. A visor listed under several
-// hypervisors is shown under the first.
+// collectHVMap asks every visor in tree (or only those in only, if set) what it runs. One
+// under several hypervisors is shown under the first.
 func collectHVMap(local visorapi.API, tree visorapi.HVVisorTree, only map[cipher.PubKey]bool) hvMap {
 	var m hvMap
 	if len(tree.Sections) == 0 {

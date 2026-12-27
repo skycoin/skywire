@@ -72,11 +72,8 @@ func TestMain(m *testing.M) {
 }
 
 func TestWAN(t *testing.T) {
-	// Sanity check: e2e-test container has WAN reachability.
-	// Bumped past HTTPTimeout's 5s and retried because the first
-	// DNS resolve + TLS handshake on a cold container can blow past
-	// 5s on a contended runner — the test isn't measuring latency,
-	// only verifying connectivity is possible.
+	// Check that the e2e-test container has WAN access. The long timeout and retries cover
+	// slow first DNS and TLS on a cold, contended runner.
 	client := &http.Client{
 		Timeout: 30 * time.Second,
 	}
@@ -96,9 +93,8 @@ func TestWAN(t *testing.T) {
 }
 
 func TestNewEnv(t *testing.T) {
-	// Wait for all containers to reach "running" state.
-	// Services have cascading healthcheck dependencies (redis → tpd → dmsg-disc → dmsg-server → setup-node)
-	// which can take 60-90s in CI. Allow generous time for the full chain.
+	// Service healthchecks cascade (redis, tpd, dmsg-disc, dmsg-server, setup-node), which
+	// can take 60-90s in CI, so the wait is generous.
 	const maxWait = 180 * time.Second
 	const pollInterval = 5 * time.Second
 
@@ -170,9 +166,8 @@ func TestNewEnv(t *testing.T) {
 	}
 }
 
-// TestServicesDmsgReachable verifies that key services are reachable via DMSG
-// from the e2e-test container. This validates the full DMSG path before running
-// tests that depend on it, providing clear diagnostics on connectivity failures.
+// TestServicesDmsgReachable checks that key services are reachable over DMSG from the
+// e2e-test container, to diagnose connectivity before tests that depend on it.
 func TestServicesDmsgReachable(t *testing.T) {
 	env := NewEnv().GatherContainersInfo()
 	err := env.CheckServicesDmsgReachable(120 * time.Second)
@@ -336,11 +331,8 @@ func TestEnv_VisorAddTp_second(t *testing.T) {
 	}
 }
 
-// TestEnv_SendSkyMessage tests single-hop skychat messaging over a DMSG transport.
-// Uses a direct A↔B transport (single hop, no routing through intermediary).
-// DMSG transports must NOT be used in multi-hop routes because the DMSG server
-// is an unaccounted intermediary — multi-hop DMSG routes transit the same server
-// multiple times, which breaks routing rules.
+// TestEnv_SendSkyMessage tests skychat over one direct DMSG transport. Multi-hop DMSG
+// routes cross the same dmsg server several times, which breaks routing rules.
 func TestEnv_SendSkyMessage(t *testing.T) {
 	env := NewEnv().
 		GatherContainersInfo().
@@ -387,11 +379,8 @@ func TestEnv_SendSkyMessage(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// TestEnv_SendSkyMessage_second tests bidirectional single-hop messaging.
-// Uses fail-fast semantics: if any single send errors, the test stops
-// rather than hammering the retry envelope through the remaining 7
-// messages (which at ~60s per retry round previously consumed the
-// entire 45-minute CI budget on a single regression).
+// TestEnv_SendSkyMessage_second tests two-way single-hop messaging. It stops at the first
+// failed send, so retries cannot use up the whole CI budget.
 func TestEnv_SendSkyMessage_second(t *testing.T) {
 	env := NewEnv().
 		GatherContainersInfo().
@@ -491,9 +480,8 @@ func TestEnv_Tp(t *testing.T) {
 	env := NewEnv().GatherContainersInfo().
 		GatherVisorPKs([]string{visorA, visorB, visorC})
 
-	// Wait for DMSG discovery entries for all visors before creating transports
-	// This ensures visors are registered with delegated servers.
-	// 120s timeout: the single DMSG server in E2E can be slow to accept sessions.
+	// Wait for every visor's DMSG discovery entry before creating transports. The timeout is
+	// long because the single E2E dmsg server can be slow to accept sessions.
 	for _, visor := range []string{visorA, visorB, visorC} {
 		err := env.WaitForDmsgDiscoveryEntry(visor, 120*time.Second)
 		if err != nil {
@@ -519,12 +507,8 @@ func TestEnv_Tp(t *testing.T) {
 				// Use retry logic for transport creation (up to 3 attempts)
 				addTpSum, err := env.VisorTpAddWithRetry(visorB, pk, tpType, 3)
 				if err != nil {
-					// DMSG multi-hop-through-server transports remain flaky in Docker E2E
-					// (the DMSG server is an unaccounted intermediary), so keep them a soft
-					// skip. SUDPH now works: the deployment AR advertises a udp_address
-					// (docker/integration/visorS.jq → public_udp_addr), so STUN/hole
-					// punching completes — it is enforced like the other UDP transports.
-					// A dedicated hard-assert lives in TestEnv_SUDPHTransport (sudph_test.go).
+					// DMSG multi-hop through the server is flaky in Docker E2E, so only DMSG is soft skipped.
+					// SUDPH is enforced, since the AR advertises a udp_address for hole punching.
 					if tpType == types.DMSG {
 						t.Logf("Skipping %s transport test: %v (expected in Docker environment)", tpType, err)
 						continue
@@ -550,7 +534,4 @@ func TestEnv_Tp(t *testing.T) {
 	}
 }
 
-// Multi-hop routing is covered end-to-end by TestMultiHopRoute in
-// multihop_test.go, which forces skysocks traffic through an intermediary visor
-// and asserts both legs carry it. (The former commented-out TestEnv_Route only
-// poked the add-rule CLI with fabricated transport UUIDs and routed no traffic.)
+// TestMultiHopRoute in multihop_test.go covers multi-hop routing end to end.

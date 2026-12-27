@@ -1,25 +1,7 @@
 // Package doc cmd/skywire/commands/doc/serve.go c4-vis-cli
-// `skywire doc serve` — the documentation, served by the thing it documents.
 //
-// Two sources, one site:
-//
-//	/            the cobra tree, walked live by collect() — zero embedded
-//	             bytes, and it cannot drift from the binary because it IS the
-//	             binary's command tree
-//	/prose/…     the hand-written markdown embedded by package docs
-//
-// Why this exists rather than a link to the docs site: in the browser visor
-// the nested browser has no transport until someone starts a visor, so a
-// clearnet fetch of the docs strands on a placeholder (measured live). Served
-// on the virtual loopback this is a same-origin /vnet/<port>/ URL, which
-// netscrape's DirectLoader already claims for NATIVE rendering — so the docs
-// render with no visor running, no transport in the path, and the reader can
-// keep a terminal beside them.
-//
-// It emits HTML, not markdown. Browsers do not render markdown — a native
-// `skywire doc serve` is meant to be opened in an ordinary browser, and making
-// netscrape grow a private content type would make these docs readable only
-// inside skywire.
+// `skywire doc serve` serves the live cobra tree at / and the embedded prose at /prose/
+// as HTML, so docs render in the browser visor with no transport.
 package doc
 
 import (
@@ -75,10 +57,8 @@ natively, with no visor and no transport needed.
 	SilenceUsage:          true,
 	DisableFlagsInUseLine: true,
 	RunE: func(cmd *cobra.Command, _ []string) error {
-		// bottle/vnet, not net: a real socket natively, the page port table under
-		// js. Binding with net directly would serve fine on a workstation and
-		// bind nothing reachable in the browser — where the desk needs to open
-		// this at /vnet/<port>/, which is the case the command exists for.
+		// Use vnet, not net, so under js it binds the page port table the desk opens at
+		// /vnet/<port>/.
 		ln, err := vnet.Listen("tcp", serveAddr)
 		if err != nil {
 			return fmt.Errorf("doc serve: listen %s: %w", serveAddr, err)
@@ -95,9 +75,8 @@ natively, with no visor and no transport needed.
 	},
 }
 
-// docHandler builds the site. The cobra tree is walked once per request
-// rather than cached: it is cheap, and a served page that disagrees with the
-// binary would defeat the point of generating it.
+// docHandler builds the site. It walks the cobra tree per request so pages never disagree
+// with the binary.
 func docHandler(root *cobra.Command) http.Handler {
 	mux := http.NewServeMux()
 
@@ -122,27 +101,17 @@ func docHandler(root *cobra.Command) http.Handler {
 			writeHTML(w, r.URL.Path, "prose", proseIndex())
 			return
 		}
-		// docs/skywire/ is the GENERATED CLI reference checked into the repo,
-		// so prose links into it ("../skywire/cli/config/README.md") are right
-		// on GitHub and were dead here: that tree is not embedded, because this
-		// server generates the same pages from the live cobra tree at /.
-		// Send the reader to the generated page instead of a 404. Relative, not
-		// absolute — the site is served under a base path on the docs site and
-		// on the desk's virtual loopback alike (see relRoot).
+		// Prose links into docs/skywire/ (not embedded) redirect to the generated page. Keep it
+		// relative, since the site is served under a base path.
 		if rest, ok := strings.CutPrefix(name, "skywire/"); ok {
-			// Resolve against the real command tree and redirect to the page
-			// that MATCHED, never to the requested string. A prose link naming
-			// a command that no longer exists is then a 404 here rather than a
-			// redirect into one — and the Location header is built from the
-			// cobra tree, so nothing off the request reaches it.
+			// Redirect to the matched command page, never the requested string, so dead links 404 and
+			// no request input reaches Location.
 			want := strings.Trim(strings.TrimSuffix(strings.Trim(rest, "/"), "README.md"), "/")
 			pages := pagesCollect()
 			for i := range pages {
 				if strings.Join(pages[i].segs, "/") == want {
-					// nolint G710: neither half of this Location can leave the site.
-					// relRoot returns "./" or a run of "../" and nothing else; the
-					// tail is the matched page's own segments off the cobra tree.
-					// The analysis sees r.URL.Path reach relRoot and stops there.
+					// G710 is safe here. relRoot gives only "./" or "../" and the tail is from the cobra tree,
+					// so the redirect stays on site.
 					http.Redirect(w, r, relRoot(r.URL.Path)+path.Join( //nolint:gosec
 						append(append([]string{}, pages[i].segs...), "README.md")...),
 						http.StatusFound)
@@ -176,15 +145,8 @@ func docHandler(root *cobra.Command) http.Handler {
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		pages := pagesCollect()
 
-		// URL path -> page. page.path() is the FILE layout ("cli/dmsg/cat/
-		// README.md") and the links render() emits use it verbatim, so the URL
-		// carries the README.md too. Trimming it here means the file layout IS
-		// the URL layout, and the file generator's contract stays untouched.
-		//
-		// It also makes every command a DIRECTORY as far as the browser is
-		// concerned, which is what lets those relative links resolve: from
-		// /cli/README.md a link to dmsg/README.md is /cli/dmsg/README.md.
-		// Without the suffix the same link would land at /dmsg/README.md.
+		// URLs use the file layout with README.md, so each command is a directory to the browser
+		// and relative links resolve.
 		want := strings.Trim(strings.TrimSuffix(strings.Trim(r.URL.Path, "/"), "README.md"), "/")
 		for i := range pages {
 			if strings.Join(pages[i].segs, "/") == want {
@@ -203,12 +165,8 @@ func docHandler(root *cobra.Command) http.Handler {
 	return mux
 }
 
-// proseTitle reads the first markdown heading of a doc, which is what a
-// reader recognizes — "Skywire Deployment on Kubernetes" rather than
-// KUBERNETES_DEPLOYMENT.md. Falls back to the file name when a doc opens
-// with something else, so a missing heading costs a nicer label and not the
-// entry itself. Reads only the head of the file: the title is in the first
-// few lines or it is not there.
+// proseTitle returns a doc's first heading, else the file name. It reads only the head of
+// the file.
 func proseTitle(fsys fs.FS, p string) string {
 	f, err := fsys.Open(p)
 	if err != nil {
@@ -228,37 +186,24 @@ func proseTitle(fsys fs.FS, p string) string {
 	return path.Base(p)
 }
 
-// Section labels for the prose that sits at the top of docs/ with no directory
-// of its own. They are labels, not paths: each link still points at the file
-// where it actually lives, so nothing moves and no existing link breaks.
+// Section labels for top-level docs. Links still point where the files are, so nothing
+// moves.
 const (
 	secReference = "reference"
 	secRFC       = "rfcs and proposals"
 	secHistory   = "history"
 )
 
-// statusLine matches the standing-status marker these docs open with, in the
-// spellings actually in use: "Status: draft", "**Status:** Draft", the same
-// inside a blockquote, and the bare "**Retired (stage 4 of #4484).**".
+// statusLine matches the status marker these docs open with, such as "Status: draft" or
+// "**Retired (...)**", in a quote or not.
 var statusLine = regexp.MustCompile(`(?i)^>?\s*\*{0,2}(status|retired)\b`)
 
 // rfcName matches prose whose file name says it is a proposal rather than a
 // description of what the code does. Both spellings are in use.
 var rfcName = regexp.MustCompile("[-_]rfc[.]md$")
 
-// proseSection decides which bucket a top-level doc belongs in.
-//
-// It asks the DOCUMENT, not the file name. The file name was the whole of the
-// rule, and it was wrong for a quarter of these: a proposal that never got an
-// -rfc suffix read as reference, and three proposals that shipped kept
-// announcing themselves as proposals long after the code landed — one of them
-// (warm_standby_legs_rfc.md) while ten files in pkg/router cite it as their
-// design reference. A doc that has been retired is worse than either, because
-// "reference" is exactly where a reader looking for current behavior goes.
-//
-// Twelve of these docs already declare a status in their opening lines, which
-// is both more accurate and maintained by whoever changes the status. The file
-// name stays the fallback for the ones that do not.
+// proseSection picks a top-level doc's section from its status line, with the file name
+// as fallback, since names are often wrong.
 func proseSection(fsys fs.FS, p string) string {
 	f, err := fsys.Open(p)
 	if err == nil {
@@ -290,15 +235,7 @@ func proseSection(fsys fs.FS, p string) string {
 	return secReference
 }
 
-// proseIndex lists the embedded prose, grouped by the directory it lives in
-// and titled by its first heading.
-//
-// It was a flat alphabetical list of file names, on the reasoning that the
-// whole set fits on one page and a reader knows the name of the file they
-// want. That holds for someone who already knows; for everyone else a
-// hundred entries reading apps-overview.md through vpn-server.md is a
-// directory listing, not documentation — and this is the page the desk shows
-// in its browser, where it stands in for a full docs site.
+// proseIndex lists the embedded prose grouped by directory and titled by first heading.
 func proseIndex() []byte {
 	fsys := skydocs.Prose()
 	bySection := map[string][]string{}
@@ -309,17 +246,8 @@ func proseIndex() []byte {
 		}
 		sec := path.Dir(p)
 		if sec == "." {
-			// The top level holds a third of the prose — 33 files against
-			// ~68 in sections — so leaving it as one unlabeled run put all
-			// of them in a single wall above everything else. That is the
-			// shape that still read as a directory listing even after the
-			// per-directory grouping.
-			//
-			// A proposal, a description of what the code does, and a record
-			// of something that was removed are three different things to a
-			// reader looking for one of them. proseSection asks the document
-			// which it is; that beats a curated list, which would go stale
-			// the first time someone adds a file.
+			// Split the many top-level docs into sections by proseSection, which asks each document
+			// and so does not go stale like a curated list.
 			sec = proseSection(fsys, p)
 		}
 		if _, seen := bySection[sec]; !seen {
@@ -328,9 +256,7 @@ func proseIndex() []byte {
 		bySection[sec] = append(bySection[sec], p)
 		return nil
 	})
-	// Alphabetical, which files the three status buckets among the directory
-	// sections. No bucket is privileged: the top level is labeled sections like
-	// any other rather than an unlabeled run.
+	// Sort alphabetically, so the status buckets sit among the directory sections.
 	slices.Sort(sections)
 	var b strings.Builder
 	b.WriteString("<h1>prose</h1>")
@@ -349,18 +275,14 @@ func proseIndex() []byte {
 		}
 		b.WriteString("</ul>")
 	}
-	// The walk cannot fail over an embedded FS, but a truncated index that
-	// says nothing is the one outcome worth ruling out: a reader would take
-	// a short list for the whole of the prose.
+	// Say so if the walk fails, or a truncated index would look complete.
 	if walkErr != nil {
 		fmt.Fprintf(&b, "<p>index incomplete: %s</p>", html.EscapeString(walkErr.Error()))
 	}
 	return []byte(b.String())
 }
 
-// docPage is the whole document, hoisted to a constant so the Fprintf that
-// emits it is one line — a raw string spanning ten lines leaves nowhere to
-// put the directive that says why its error is dropped.
+// docPage is a constant so the Fprintf fits one line with its nolint directive.
 const docPage = `<!doctype html><meta charset=utf-8>
 <meta name=viewport content="width=device-width,initial-scale=1">
 <title>%s</title><style>
@@ -373,20 +295,11 @@ nav{margin-bottom:2em;font-size:13px}
 </style><nav><a href="%[2]s">command reference</a> · <a href="%[2]sprose/">prose</a></nav>
 %[3]s`
 
-// relRoot is the path back to the site root FROM the directory the given URL
-// path lives in — "" at the root, "../" one down, and so on.
-//
-// The nav has to be spelled relatively because this server does not know
-// where it is mounted. In the browser visor it is reached through the vnet
-// service worker at /<base>/vnet/<port>/, a prefix stripped long before the
-// request arrives, so an absolute href="/prose/" leaves the desk entirely:
-// on the docs site it resolved to https://skycoin.github.io/prose/ and got
-// GitHub's "Site not found" page. Measured by clicking it.
+// relRoot returns the relative path to the site root. Hrefs must be relative because the
+// mount prefix (e.g. /<base>/vnet/<port>/) is unknown.
 func relRoot(urlPath string) string {
-	// A browser resolves a relative href against the URL's DIRECTORY, which is
-	// the URL itself when it ends in a slash and its parent when it does not.
-	// Getting this wrong by one level is the whole bug being fixed, so it is
-	// spelled out rather than folded into path.Dir.
+	// A browser resolves relative hrefs against the URL's directory, which is the URL itself
+	// only with a trailing slash. path.Dir would get this wrong.
 	base := urlPath
 	if !strings.HasSuffix(base, "/") {
 		base = path.Dir(base)
@@ -397,33 +310,16 @@ func relRoot(urlPath string) string {
 	return strings.Repeat("../", strings.Count(base, "/")+1)
 }
 
-// writeHTML wraps rendered markdown in a minimal document. No external assets:
-// this is served on a loopback with no transport behind it, so a stylesheet
-// from a CDN would simply never arrive.
-//
-// The title is ESCAPED: for a prose page it is the file name taken off the
-// request path, so it is request-controlled even though the file has to exist
-// in the embedded FS for the handler to get this far. relRoot needs no
-// escaping — it only ever returns "./" or a repetition of "../", never any
-// part of the input — and the body is goldmark output, already HTML.
+// writeHTML wraps markdown in a page with no external assets. The title is escaped since
+// it can come from the request path.
 func writeHTML(w http.ResponseWriter, urlPath, title string, body []byte) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	// A dropped error, deliberately: a write failure here is the client
-	// hanging up mid-page. There is no second channel to report it on and
-	// nothing to retry.
+	// A write error means the client hung up, so there is nothing to do.
 	fmt.Fprintf(w, docPage, html.EscapeString(title), relRoot(urlPath), body) //nolint:errcheck,gosec
 }
 
-// proseDirIndex lists one directory of the embedded prose.
-//
-// The prose links at directories — "see the [guides](guides/)" — because that
-// is what resolves on GitHub, where a directory listing is a page. Here it was
-// a 404: the handler could serve a file and nothing else, so every such link
-// was dead. Listing the directory makes the same href mean the same thing in
-// both places.
-//
-// Returns nil when the directory holds no prose, which the caller turns into
-// the 404 it would have been anyway.
+// proseDirIndex lists one prose directory, so directory links work as on GitHub. It
+// returns nil (404) if there is no prose.
 func proseDirIndex(dir string) []byte {
 	fsys := skydocs.Prose()
 	entries, err := fs.ReadDir(fsys, dir)
@@ -461,34 +357,14 @@ func proseDirIndex(dir string) []byte {
 	return []byte(b.String())
 }
 
-// siteChrome names embedded markdown that is not prose but MkDocs site
-// furniture, and must not be served here.
-//
-// docs/ feeds two pipelines: this server, and the MkDocs build behind
-// skycoin.github.io/skywire (mkdocs.yml, scripts/docs-prepare.sh). index.md is
-// the MkDocs HOME PAGE, and it belongs to that one alone. It is written in
-// mkdocs-material syntax — ":material-rocket-launch:", "<div class='grid
-// cards' markdown>", "!!! note" — none of which goldmark knows, so it rendered
-// here as literal punctuation. And every one of its section links (guides/,
-// specs/, rewards/, graph/) is an MkDocs nav route: two of those trees are
-// staged into docs/ by docs-prepare.sh at build time, gitignored and never
-// embedded, so they could not resolve here however the handler was written.
-//
-// Serving it was showing the desk's reader a broken copy of a page that is
-// correct on the site it was written for. The prose index and the command
-// reference are this server's own front door.
+// siteChrome reports markdown that is MkDocs furniture, not prose. index.md uses
+// mkdocs-material syntax and routes that cannot resolve here.
 func siteChrome(p string) bool { return p == "index.md" }
 
 // SiteChrome is siteChrome for the link check, which lives in the package that
 // assembles the command tree.
 func SiteChrome(p string) bool { return siteChrome(p) }
 
-// Handler is docHandler for callers outside this package: the site this
-// command serves, built against the command tree given.
-//
-// It exists so the link check can run where the REAL tree is assembled.
-// Prose links into the generated reference ("../skywire/cli/config/README.md")
-// are resolved against that tree, so a test holding only a stub root cannot
-// tell a dead link from a command it was never given — and this package cannot
-// import the root itself, which imports this one.
+// Handler is docHandler for other packages, so the link check can use the real command
+// tree, which this package cannot import.
 func Handler(root *cobra.Command) http.Handler { return docHandler(root) }

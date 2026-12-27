@@ -1,17 +1,7 @@
 //go:build livenet
 
-// Guided, full two-party live trade over a real in-process dmsg mesh against a
-// real Skycoin node + Esplora. Unlike TestSkydexTradeOverDmsg (scripted chain),
-// this wires the REAL chain backend and pauses for a human to make the on-chain
-// SKY deposit and LTC payment manually, polling the market's jobs until each step
-// settles. It reuses the mesh/helpers from e2e_test.go.
-//
-//	E2E_NODE_URL=https://node.skycoin.com \
-//	E2E_ESCROW_SEED='...' E2E_ESCROW_ADDR=C3xi... \
-//	E2E_SELLER_SKY=22Nn... E2E_SELLER_LTC=ltc1... \
-//	E2E_BUYER_SKY=uV99... E2E_BUYER_LTC=ltc1... \
-//	E2E_AMOUNT_SKY=0.5 E2E_PRICE_LTC=0.001 \
-//	go test -tags livenet -run TestLiveSkydexTrade -v -timeout 40m ./internal/skydex-e2e/
+// A live two-party trade on a real Skycoin node and Esplora, where a human makes the
+// deposits. Run with -tags livenet -run TestLiveSkydexTrade and the E2E_* env vars.
 package exchange_e2e
 
 import (
@@ -58,9 +48,8 @@ func TestLiveSkydexTrade(t *testing.T) {
 	if err != nil {
 		t.Fatalf("E2E_PRICE_LTC: %v", err)
 	}
-	// Confirmation depth for the run. Default 1 so the test doesn't stall waiting
-	// for a second Skycoin block (Skycoin mints blocks only on activity); raise via
-	// E2E_CONFIRMATIONS for a stricter run.
+	// The default of 1 confirmation avoids waiting for a second Skycoin block, which is only
+	// minted on activity. Raise it with E2E_CONFIRMATIONS.
 	confs, err := strconv.Atoi(getenv("E2E_CONFIRMATIONS", "1"))
 	if err != nil || confs < 1 {
 		t.Fatalf("E2E_CONFIRMATIONS: %v", err)
@@ -171,9 +160,8 @@ func TestLiveSkydexTrade(t *testing.T) {
 	})
 	t.Log("  ✓ DEPOSIT CONFIRMED — the listing is now a live product.")
 
-	// --- buyer registers, sees the product, buys ---
-	// Dial the buyer only now — its connection would otherwise sit idle through the
-	// deposit wait and be dropped by the market's session idle-timeout.
+	// Dial the buyer only now, or the market would drop its idle connection during the
+	// deposit wait.
 	buyer := dialMarket(t, dmsgBuyer, pkMarket)
 	mustOK(t, buyer, protocol.TypeRegister, protocol.RegisterRequest{WalletSKY: buyerSKY, WalletLTC: buyerLTC})
 	var products protocol.GetProductsResponse

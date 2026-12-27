@@ -27,10 +27,8 @@ const (
 	probeIP = "1.1.1.1"
 )
 
-// TestVPN is a phased test that shares a single environment setup across
-// multiple verification steps. This avoids redundant container restarts
-// between transport-type tests (DMSG, STCPR, SUDPH) and only restarts
-// when testing disruption scenarios (server stop, transport deletion).
+// TestVPN runs phases on one shared environment and restarts containers only for the
+// disruption cases (server stop, transport deletion).
 func TestVPN(t *testing.T) {
 	// Setup: one environment for all phases
 	env := NewEnv().
@@ -207,10 +205,8 @@ func TestVPN(t *testing.T) {
 		// Verify traffic no longer goes through VPN server
 		firstHop, err := getFirstTracerouteHop(probeIP, env)
 		if err != nil {
-			// Failing to trace a route at all is the outcome under test: with
-			// the killswitch set and the server restarted, traffic must not
-			// flow. The shape of that failure is not the assertion — traceroute
-			// may exit non-zero, or run and yield no parsable hop.
+			// A failed trace is the expected outcome, because traffic must not flow with the
+			// killswitch set and the server restarted.
 			t.Logf("traceroute did not complete, which is the expected outcome: %v", err)
 		} else {
 			require.NotEqual(t, serverTUNIP, firstHop.String())
@@ -288,20 +284,15 @@ func TestVPN(t *testing.T) {
 func testHostIsReachable(t *testing.T, env *TestEnv, targetURL string, wantRespCode int) {
 	code, err := getHTTPRespStatusCodeViaCURLInContainer(env, visorVPNClient, targetURL)
 	if err != nil {
-		// Reaching an external host requires the VPN exit node to have public
-		// internet egress. The isolated e2e docker network has none, so the
-		// host is simply unreachable — an environment limitation, not a VPN
-		// failure. testTrafficGoesThroughVPN already proves the tunnel routes
-		// traffic (traceroute first hop == VPN server TUN IP), so skip here
-		// rather than fail when there's no egress.
+		// The e2e network has no internet egress, so skip rather than fail.
+		// testTrafficGoesThroughVPN already proves the tunnel routes traffic.
 		t.Skipf("Skipping host-reachable check: %s not reachable from VPN client (no internet egress in this environment): %v", targetURL, err)
 	}
 	require.Equal(t, wantRespCode, code)
 }
 
-// testResolverRoutedAroundTunnel checks the client holds a host route to the
-// address resolver's UDP address, so its sudph session does not ride the
-// tunnel. The visor names the resolver by dmsg:// only, which carries no IP.
+// testResolverRoutedAroundTunnel checks for a host route to the address resolver's UDP
+// address, so sudph does not use the tunnel. The dmsg:// name carries no IP.
 func testResolverRoutedAroundTunnel(t *testing.T, env *TestEnv) {
 	out, err := env.ExecInContainerByID(`curl -s --max-time 10 http://address-resolver:9093/health`, env.containers[visorVPNClient].ID)
 	require.NoError(t, err)

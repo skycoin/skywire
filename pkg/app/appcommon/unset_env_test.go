@@ -31,9 +31,8 @@ func TestUnsetInternalAppEnvWaitsForStart(t *testing.T) {
 	require.False(t, set)
 }
 
-// A restarted app sets the same vars as the instance it replaces. The old
-// instance exiting afterwards must not remove them (DMSG_SRV_COUNT for the
-// vpn-client, which then refused to start).
+// An old instance exiting after a restart must not remove the vars that the new one set,
+// such as DMSG_SRV_COUNT, without which vpn-client refuses to start.
 func TestUnsetInternalAppEnvKeepsNewerInstance(t *testing.T) {
 	t.Setenv("SKYWIRE_TEST_RESTART", "")
 	require.NoError(t, os.Unsetenv("SKYWIRE_TEST_RESTART"))
@@ -48,9 +47,8 @@ func TestUnsetInternalAppEnvKeepsNewerInstance(t *testing.T) {
 	require.False(t, set)
 }
 
-// A var the process already had, like the HOME the launcher passes to every
-// app, survives an app exiting. On Android an unset HOME sends the next
-// os.UserHomeDir to /sdcard.
+// A var the process already had, like HOME, must survive an app exiting. On Android an
+// unset HOME sends os.UserHomeDir to /sdcard.
 func TestUnsetInternalAppEnvKeepsProcessVars(t *testing.T) {
 	t.Setenv("SKYWIRE_TEST_HOME", "/home/visor")
 	t.Setenv("SKYWIRE_TEST_APPVAR", "")

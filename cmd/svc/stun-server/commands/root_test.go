@@ -1,10 +1,5 @@
-// Package commands cmd/svc/stun-server/commands/root_test.go unit tests for
-// the stun-server root command. Covers the registered flags and their
-// defaults, the command metadata, Execute's --help path, and the RootCmd.Run
-// closure. Run ends in logger.Fatal (os.Exit) when stun.New(...).Run returns
-// an error, and its success path would bind four UDP sockets on two distinct
-// IPs, so the closure is exercised in a subprocess where the Fatal exit is
-// observable without binding real sockets.
+// Package commands tests the stun-server root command. The Run closure is run in a
+// subprocess, so its Fatal exit is observable without binding real sockets.
 package commands
 
 import (
@@ -53,10 +48,8 @@ func TestExecute_Help(t *testing.T) {
 
 // ---- RootCmd.Run via subprocess --------------------------------------------
 
-// TestRun_Subprocess executes the Run closure in a child process. With both
-// IPs empty, stun.New(...).Run returns the "required" error and the closure
-// calls logger.Fatal, exiting non-zero — covering the closure end to end
-// without binding UDP sockets.
+// TestRun_Subprocess runs the Run closure in a child process with both IPs empty, so
+// stun.New(...).Run fails and logger.Fatal exits without binding UDP sockets.
 func TestRun_Subprocess(t *testing.T) {
 	if os.Getenv("STUN_RUN_SUBPROCESS") == "1" {
 		RootCmd.SetArgs([]string{}) // defaults: empty primary/secondary IPs

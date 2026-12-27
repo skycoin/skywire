@@ -28,9 +28,8 @@ func testLogger() logging.FieldLogger {
 	return l
 }
 
-// newTestLauncher builds an AppLauncher wired to a MockProcManager and a
-// fresh temp dir for BinPath/LocalPath, without going through NewLauncher
-// (which mutates global networker state). apps is keyed by name.
+// newTestLauncher builds an AppLauncher with a mock ProcManager and temp dirs, avoiding
+// NewLauncher, which mutates global networker state.
 func newTestLauncher(t *testing.T, procM appserver.ProcManager, apps ...appserver.AppConfig) *AppLauncher {
 	t.Helper()
 
@@ -600,9 +599,8 @@ func TestNewLauncher(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// TestInTreeAppRunsExternalWhenAsked: forcing external used to set the binary
-// to the app's name, which the registry then matched, so the app ran in
-// process anyway. A saved launcher_mode was ignored too, autostart included.
+// TestInTreeAppRunsExternalWhenAsked checks that forced external mode and a saved
+// launcher_mode run the app as a separate process, autostart included.
 func TestInTreeAppRunsExternalWhenAsked(t *testing.T) {
 	RegisterApp("intree-test", func(context.Context, []string) error { return nil })
 	exe, err := os.Executable()
@@ -635,9 +633,8 @@ func TestInTreeAppRunsExternalWhenAsked(t *testing.T) {
 	require.Equal(t, exe, pc.BinaryLoc)
 }
 
-// TestStopAppWaitsForRunFunc: StopApp of an in-process app returns once its
-// RunFunc has returned, as it does for an external app's process. It used to
-// return at the cancel, while the app went on writing to its work dir.
+// TestStopAppWaitsForRunFunc checks that StopApp returns only once RunFunc has returned,
+// so the app no longer writes to its work dir.
 func TestStopAppWaitsForRunFunc(t *testing.T) {
 	var returned atomic.Bool
 	RegisterApp("stop-waits-test", func(ctx context.Context, _ []string) error {
@@ -673,9 +670,8 @@ func TestStopAppWaitsForRunFunc(t *testing.T) {
 	require.True(t, returned.Load(), "StopApp returned while RunFunc was still running")
 }
 
-// TestPIDFileSkipsInProcessApps checks that an in-process app, whose pid is
-// 0, is neither saved nor killed: os.FindProcess(0) crashes the Android app
-// before Android 12.
+// TestPIDFileSkipsInProcessApps checks that pid 0 is neither saved nor killed, as
+// os.FindProcess(0) crashes the Android app before Android 12.
 func TestPIDFileSkipsInProcessApps(t *testing.T) {
 	l := &AppLauncher{conf: AppLauncherConfig{LocalPath: t.TempDir()}, log: testLogger()}
 	pidPath := filepath.Join(l.conf.LocalPath, appsPIDFileName)

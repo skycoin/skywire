@@ -1,34 +1,7 @@
 // Package commands cmd/apps/pty/commands/pty.go c3-vis-pty
-// `skywire app pty <mode>` command tree.
 //
-// The pty (pseudoterminal) subsystem has four operational modes:
-//
-//   - visor   visor-hosted Internal app. Started by the launcher;
-//     not exposed here. (See RFC #2775 Phase 3.3.)
-//   - dmsg    standalone process with a dmsg listener (own keys,
-//     own dmsg client). Can also enable a TCP listener via
-//     --tcplisten; --no-dmsg makes it TCP-only.
-//   - tcp     standalone TCP-only (ssh equivalent). Convenience
-//     wrapper that forces --no-dmsg on `dmsg`; --addr is required
-//     and seeds --tcplisten.
-//   - http    HTTP/WebSocket bridge — serves a real PTY in a
-//     browser via the pty.UI machinery. Bridges to a running
-//     mode-1/2/3 pty server via --hnet + --haddr.
-//
-// Plus an `exec` subcommand that dials a remote pty server and
-// runs a command (the old `dmsgpty-cli` flow), with `whitelist`
-// management subcommands underneath it.
-//
-// Code layout: each mode here is a **thin delegating wrapper** —
-// disables flag parsing and forwards all args (including --help)
-// to the underlying `cmd/dmsg/pty-{host,ui,cli}/` RootCmd via
-// SetArgs + Execute. The dmsg subcommand tree continues to mount
-// those RootCmds as `dmsg pty <cli|host|ui>` (the standalone dmsg
-// binary needs that surface intact); the skywire-binary import
-// hides the dmsg-pty group so help output funnels operators here.
-// The package-level code identifiers (`pkg/dmsg/dmsgpty/`,
-// `conf.Pty`, etc.) are unchanged — deeper rename is a
-// follow-up PR.
+// `skywire app pty <mode>` command tree with visor, dmsg, tcp and http modes. Each mode
+// delegates to a cmd/dmsg/pty-{host,ui,cli} RootCmd, also mounted as `dmsg pty` (RFC #2775).
 package commands
 
 import (
@@ -92,17 +65,8 @@ func init() {
 	)
 }
 
-// newDelegateCmd builds a thin wrapper cobra.Command whose RunE
-// parses flags onto the supplied target's flagset and invokes the
-// target's Run/RunE directly. The wrapper avoids re-entering
-// cobra's dispatcher (which would resolve os.Args back through
-// itself and recurse to a stack overflow — the original shape used
-// target.SetArgs+Execute and hit this bug as soon as both wrapper
-// and target shared an ancestor in the cobra tree).
-//
-// --help intercept fires before ParseFlags so the target's own
-// help text is what operators see, not cobra's flag-help shortcut
-// error path.
+// newDelegateCmd wraps target and calls its Run/RunE, since SetArgs+Execute recurses until
+// the stack overflows. --help is caught before ParseFlags so target's own help shows.
 func newDelegateCmd(use, short string, target *cobra.Command) *cobra.Command {
 	return &cobra.Command{
 		Use:                   use,
@@ -159,12 +123,8 @@ func delegateRun(target *cobra.Command, args []string) error {
 	return nil
 }
 
-// newTCPCmd builds the `tcp` mode wrapper. Unlike newDelegateCmd
-// it parses its own flags so we can require --addr; the resulting
-// flag combo (--no-dmsg + --tcplisten <addr>) is injected onto
-// the dmsg-host RootCmd. Operators get a discoverable subcommand
-// for the ssh-equivalent deployment shape without having to know
-// the underlying flag combination.
+// newTCPCmd builds the `tcp` mode wrapper. It parses its own flags to require --addr, then
+// passes --no-dmsg and --tcplisten <addr> to the dmsg-host RootCmd.
 func newTCPCmd(target *cobra.Command) *cobra.Command {
 	var addr, conf string
 	cmd := &cobra.Command{
@@ -198,11 +158,8 @@ without a config file.`,
 	return cmd
 }
 
-// Execute is the standalone-binary entry point. Used by
-// cmd/apps/pty/pty.go when the app is invoked as a separate
-// binary; the main `skywire app pty` path goes through the
-// top-level Execute in cmd/skywire/commands/root.go and doesn't
-// call this.
+// Execute is the entry point of the standalone binary (cmd/apps/pty/pty.go). `skywire app
+// pty` goes through the Execute in cmd/skywire/commands/root.go and does not call this.
 func Execute() {
 	cmdutil.RunRoot(RootCmd)
 }

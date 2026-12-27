@@ -1,13 +1,7 @@
 // Package cligot cmd/skywire-cli/commands/got/got_skywire.go c4-vis-cli
 //
-// `got` accepts http(s) URLs natively (chunked downloads, SOCKS5
-// proxy support) and additionally accepts skynet://<pk>:<port>/path
-// and dmsg://<pk>:<port>/path. The skywire schemes are routed
-// through the local visor's RPC (SkynetHTTP / DmsgHTTP), so they
-// require a running visor on the configured RPC address; the
-// HTTP path runs without one. Falls back to no chunking on the
-// skywire side — the visor RPC returns the full body in a single
-// response, so range-based concurrency doesn't apply.
+// `got` also takes skynet:// and dmsg:// URLs, sent through the visor's RPC, so they need a
+// running visor. They have no chunking, as the whole body comes in one response.
 package cligot
 
 import (
@@ -30,9 +24,7 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
-// isSkywireURL reports whether the URL uses one of the visor-routed
-// schemes (skynet:// or dmsg://). Trims whitespace defensively so
-// shell-quoted args with stray spaces still match.
+// isSkywireURL reports whether the URL is skynet:// or dmsg://, ignoring stray spaces.
 func isSkywireURL(rawURL string) bool {
 	u := strings.TrimSpace(rawURL)
 	return strings.HasPrefix(u, "skynet://") || strings.HasPrefix(u, "dmsg://")
@@ -47,10 +39,8 @@ type skywireTarget struct {
 	path   string
 }
 
-// parseSkywireURL splits a skynet:// or dmsg:// URL into its parts.
-// Accepts skynet://<pk>:<port>/path, skynet://<pk>/path (port 80
-// default), with an optional ".skynet"/".dmsg" host suffix that
-// some users carry over from the address-bar form.
+// parseSkywireURL splits a skynet:// or dmsg:// URL. The port defaults to 80, and a
+// ".skynet" or ".dmsg" host suffix is allowed.
 func parseSkywireURL(rawURL string) (skywireTarget, error) {
 	rawURL = strings.TrimSpace(rawURL)
 	var scheme string
@@ -154,11 +144,8 @@ func requestSkywire(cmd *cobra.Command, target skywireTarget, method string, hdr
 	}
 }
 
-// downloadSkywire fetches the URL via the visor RPC and writes the
-// response body to a file or stdout. Mirrors the HTTP `dl` UX: -o
-// names the output file, otherwise derive from the URL path; "-"
-// writes to stdout. No chunking — the RPC returns the full body
-// in one response.
+// downloadSkywire fetches via the visor RPC into -o, a name from the URL path, or stdout for
+// "-". There is no chunking.
 func downloadSkywire(cmd *cobra.Command, rawURL string) error {
 	target, err := parseSkywireURL(rawURL)
 	if err != nil {
@@ -202,9 +189,8 @@ func downloadSkywire(cmd *cobra.Command, rawURL string) error {
 	return nil
 }
 
-// requestSkywireCmd is the skywire equivalent of `got req`. Reads
-// the body the same way (string, or @filename), supports custom
-// headers, writes the response body to stdout or -o.
+// requestSkywireCmd is `got req` for skywire URLs, with a body string or @filename, custom
+// headers, and output to stdout or -o.
 func requestSkywireCmd(cmd *cobra.Command, method, rawURL string) error {
 	target, err := parseSkywireURL(rawURL)
 	if err != nil {
@@ -260,10 +246,7 @@ func requestSkywireCmd(cmd *cobra.Command, method, rawURL string) error {
 	return nil
 }
 
-// headSkywire emulates a HEAD request — the visor RPC has no HEAD
-// method, so we issue a GET and only print headers. The response
-// body is discarded. Good enough for "what does this endpoint say
-// about itself" use cases.
+// headSkywire emulates HEAD with a GET that prints only headers, since the RPC has no HEAD.
 func headSkywire(cmd *cobra.Command, rawURL string) error {
 	target, err := parseSkywireURL(rawURL)
 	if err != nil {
@@ -305,8 +288,5 @@ func buildHeaderMap(raw []string) (map[string]string, error) {
 	return out, nil
 }
 
-// _ exists so context import survives if all other usages get
-// pruned by future edits — context was used by the visor curl's
-// signal-cancellation pattern; reintroduce it if we wire ctx into
-// requestSkywire (currently sync via net/rpc).
+// _ keeps the context import for when requestSkywire takes a ctx.
 var _ = context.Background

@@ -25,10 +25,8 @@ import (
 var (
 	// ErrPortAlreadyBound is being returned when the desired port is already bound to.
 	ErrPortAlreadyBound = errors.New("port already bound")
-	// ErrClosedConn is being returned when we are listening on a closed connection.
-	// Wraps net.ErrClosed so generic accept loops that check the standard
-	// sentinel (e.g. dmsgctrl.ServeListener) recognize this as terminal
-	// instead of spin-logging on shutdown.
+	// ErrClosedConn is returned when listening on a closed connection. It wraps
+	// net.ErrClosed so accept loops treat it as terminal.
 	ErrClosedConn = fmt.Errorf("listening on closed connection: %w", net.ErrClosed)
 )
 
@@ -39,23 +37,16 @@ type SkywireNetworker struct {
 	porter    *netutil.Porter
 	isServing atomic.Int32
 
-	// appDirectMux carries direct-transport app dials (route ID 0).
-	// When non-nil, Dial tries it first before falling back to
-	// route-setup-mediated DialRoutes. Server-side: an accept loop
-	// dispatches inbound streams by destination port to whichever
-	// listener registered with porter. Set via SetAppDirectMux at
-	// visor init time; never changes thereafter.
+	// appDirectMux carries direct-transport app dials (route ID 0), tried before route
+	// setup. It is set once by SetAppDirectMux at visor init.
 	appDirectMux *transport.VStreamMux
-	// appDirectAccepting is set on the first SetAppDirectMux call so
-	// repeated calls (or late mux replacement) don't spawn duplicate
-	// accept goroutines.
+	// appDirectAccepting stops repeated SetAppDirectMux calls from starting duplicate accept
+	// goroutines.
 	appDirectAccepting atomic.Int32
 }
 
-// directDialHandshakeTimeout bounds how long we'll wait for the
-// destination visor to ack the port handshake on a direct dial.
-// Direct dials should be near-instant (no setup-node round trip);
-// 5s is generous and surfaces hung-server problems quickly.
+// directDialHandshakeTimeout bounds the wait for the peer to ack a direct dial's port
+// handshake.
 const directDialHandshakeTimeout = 5 * time.Second
 
 // NewSkywireNetworker constructs skywire networker.
@@ -67,10 +58,8 @@ func NewSkywireNetworker(l logging.FieldLogger, r router.Router) Networker {
 	}
 }
 
-// Router returns the router this networker dials through. Exposed for the
-// app-server ingress paths that must reach the router for something other than
-// a dial — reporting an app-decided tunnel event onto the router's mux-event
-// ring — which resolve the networker exactly the way dialWithMuxRoutes does.
+// Router returns the router this networker dials through, for app-server ingress paths
+// that need it for more than a dial.
 func (r *SkywireNetworker) Router() router.Router { return r.r }
 
 // Dial dials remote `addr` via `skynet`.
@@ -83,16 +72,8 @@ func (r *SkywireNetworker) DialContext(ctx context.Context, addr Addr) (conn net
 	return r.DialContextWithOptions(ctx, addr, nil)
 }
 
-// DialContextWithOptions dials remote `addr` via `skynet` with context and custom dial options.
-//
-// Tries the direct-transport path first when the visor has an
-// AppDirectMux configured: opens a vstream over an existing direct
-// transport to addr.PubKey and writes a 2-byte port header to the
-// remote's accept loop. No setup-node, no rule installation, no
-// handshake-await — just the transport's own framing. Falls back to
-// the legacy route-setup-mediated DialRoutes path when there's no
-// direct transport, or when the direct dial fails (e.g. remote
-// doesn't expose the mux yet — older build).
+// DialContextWithOptions dials addr via skynet. It tries a direct vstream on an existing
+// transport first and falls back to route setup.
 func (r *SkywireNetworker) DialContextWithOptions(ctx context.Context, addr Addr, opts *router.DialOptions) (conn net.Conn, err error) {
 	localPort, freePort, err := r.porter.ReserveEphemeral(ctx, nil)
 	if err != nil {
@@ -109,9 +90,7 @@ func (r *SkywireNetworker) DialContextWithOptions(ctx context.Context, addr Addr
 	if opts == nil {
 		opts = router.DefaultDialOptions()
 	}
-	// If the caller threaded an app name on the context (e.g.
-	// RPCIngressGateway.Dial), surface it on opts so router-side
-	// rg-scoped logs get tagged with app_name=<n>.
+	// Put the app name from the context on opts, so router-side logs are tagged with it.
 	if opts.AppName == "" {
 		opts.AppName = AppNameFromContext(ctx)
 	}
@@ -124,25 +103,8 @@ func (r *SkywireNetworker) DialContextWithOptions(ctx context.Context, addr Addr
 		return &SkywireConn{Conn: directConn, freePort: freePort}, nil
 	}
 
-	// Only take the direct shortcut when the caller expressed NO routing
-	// preference: min-hops <= 1 AND no explicit mux request. opts.MinHops > 1
-	// means the caller wants intermediates (direct is 0 hops).
-	//
-	// opts.MuxRoutes is now purely per-dial. An explicit --mux N means "form a
-	// route group", so the shortcut is skipped; unset means "take the fast
-	// path". There is no visor-global mux_routes any more: as a global it only
-	// ever removed the fast path from every dial on the visor, including the
-	// --direct ones that exist to avoid route setup entirely, which is the
-	// opposite of a routing preference. Route count is a property of one dial.
-	//
-	// min_hops stays global, because it IS a visor-wide property: enough hops
-	// keeps an intermediate from learning the true source and destination
-	// rather than just its neighbors. That is why min-hops is read through the
-	// router — opts.MinHops == 0 means "inherit Config.MinHops", so testing
-	// opts alone let a VPN client configured for min_hops=3 take this shortcut
-	// and get a single direct hop, bypassing the privacy constraint before
-	// route setup was ever reached. A session CARRIER dial is the one thing it
-	// does not apply to; see appnet.WithCarrierDial.
+	// Take the direct shortcut only with min-hops <= 1 and no per-dial mux. min_hops is read
+	// through the router, as opts.MinHops 0 means inherit. Carrier dials are exempt.
 	if r.directShortcutEligible(opts, CarrierDial(ctx)) {
 		if directConn, ok := r.tryDirectDial(addr, opts.AppName); ok {
 			return &SkywireConn{
@@ -168,9 +130,8 @@ func (r *SkywireNetworker) DialContextWithOptions(ctx context.Context, addr Addr
 // link and is not on this visor's local network.
 var ErrNoLocalLink = errors.New("no direct link to a peer on the local network")
 
-// dialLocal is the 0-hop direct dial over a transport to a peer on the local
-// network, which it makes when there is none. It honors min-hops like the
-// shortcut, so a visor set to route through others never takes it.
+// dialLocal dials directly to a peer on the local network, making the transport if there
+// is none. It honors min-hops like the shortcut.
 func (r *SkywireNetworker) dialLocal(ctx context.Context, addr Addr, opts *router.DialOptions) (net.Conn, error) {
 	if r.appDirectMux == nil || !r.directShortcutEligible(opts, CarrierDial(ctx)) {
 		return nil, ErrNoLocalLink
@@ -185,43 +146,23 @@ func (r *SkywireNetworker) dialLocal(ctx context.Context, addr Addr, opts *route
 	return conn, nil
 }
 
-// directShortcutEligible reports whether a dial with these opts may take the
-// 0-hop AppDirectMux shortcut (bypassing route-group setup). It is eligible
-// only when the caller expressed NO routing preference:
-//
-//   - min-hops <= 1 (the caller isn't demanding intermediates), AND
-//   - opts.MuxRoutes == 0 (UNSET — "take the fast path"). An explicit per-dial
-//     `--mux N` means "form a route group, even a single-route one", so it
-//     skips the shortcut. This is per-dial only; there is no visor-global
-//     mux_routes.
-//   - carrier == false. A session-carrier dial is exempt from min_hops
-//     entirely (appnet.WithCarrierDial): its destination is the peer that will
-//     carry the session, which knows whose it is regardless, so hops buy no
-//     privacy and cost the bootstrap.
+// directShortcutEligible reports whether a dial may skip route setup: carrier dials, or
+// min-hops <= 1 with opts.MuxRoutes unset (0).
 func (r *SkywireNetworker) directShortcutEligible(opts *router.DialOptions, carrier bool) bool {
 	// An adoption re-points an existing route group; there is no shortcut to it.
 	if opts.MuxRoutes != 0 || opts.AdoptReservePort != 0 {
 		return false
 	}
-	// Not expressible as a per-dial min-hops value: EffectiveMinHops takes the
-	// MAX of the visor-global floor and any per-dial number, so a lower one is
-	// ignored.
+	// EffectiveMinHops takes the max of the global and per-dial values, so this exemption
+	// cannot be a lower per-dial value.
 	if carrier {
 		return true
 	}
 	return r.r.EffectiveMinHops(opts) <= 1
 }
 
-// DialPacketContext implements PacketNetworker — it opens a faithful-UDP
-// (#2607) datagram conn to addr. The dial goes through route setup with
-// Datagram intent, which builds a DatagramRouteGroup sibling over the
-// reliable route; the returned conn wraps that sibling and keeps the
-// reliable route alive (closing the packet conn tears the route down and
-// frees the local port).
-//
-// The remote port must also be in datagram mode (the accept side must
-// have called RegisterDatagramPort) or the dial fails — both ends opt in
-// locally, there is no wire negotiation.
+// DialPacketContext opens a datagram conn (#2607) over route setup. The remote port must
+// have called RegisterDatagramPort, as there is no wire negotiation.
 func (r *SkywireNetworker) DialPacketContext(ctx context.Context, addr Addr) (_ DatagramPacketConn, err error) {
 	localPort, freePort, err := r.porter.ReserveEphemeral(ctx, nil)
 	if err != nil {
@@ -235,11 +176,8 @@ func (r *SkywireNetworker) DialPacketContext(ctx context.Context, addr Addr) (_ 
 
 	opts := router.DefaultDialOptions()
 	opts.AppName = AppNameFromContext(ctx)
-	// Datagram routes go through route setup (the sibling is built in
-	// saveRouteGroupRules). The AppDirectMux shortcut + mux fan-out are
-	// not supported for datagrams yet, so don't take the direct path and
-	// leave MuxRoutes at its single-route default. DialRoutesDatagram
-	// forces opts.Datagram = true.
+	// Datagrams need route setup and do not support the direct path or mux fan-out yet, so
+	// MuxRoutes stays unset.
 
 	reliable, dg, err := r.r.DialRoutesDatagram(ctx, addr.PubKey, routing.Port(localPort), addr.Port, opts)
 	if err != nil {
@@ -253,11 +191,8 @@ func (r *SkywireNetworker) DialPacketContext(ctx context.Context, addr Addr) (_ 
 	}, nil
 }
 
-// skywirePacketConn is the faithful-UDP conn handed to apps via
-// DialPacket. It IS the DatagramRouteGroup (ReadFrom/WriteTo/MaxPayload/
-// InboundDropped/AEADAuthFailures all promoted) but owns two extra
-// resources whose lifetimes are tied to it: the reliable route the
-// sibling rides on, and the reserved local port.
+// skywirePacketConn is the DatagramRouteGroup handed to apps. It also owns the reliable
+// route it rides on and the reserved local port.
 type skywirePacketConn struct {
 	*router.DatagramRouteGroup
 	reliable  net.Conn
@@ -265,9 +200,8 @@ type skywirePacketConn struct {
 	closeOnce sync.Once
 }
 
-// Close tears the whole datagram conn down: the sibling, then the
-// reliable route (whose ClosePacket reaps the peer's sibling too), then
-// the local port. Idempotent.
+// Close tears down the sibling, then the reliable route (which reaps the peer's sibling),
+// then the local port. Idempotent.
 func (c *skywirePacketConn) Close() error {
 	var err error
 	c.closeOnce.Do(func() {
@@ -287,12 +221,8 @@ func (c *skywirePacketConn) Close() error {
 // datagram contract after overriding Close.
 var _ DatagramPacketConn = (*skywirePacketConn)(nil)
 
-// tryDirectDial attempts to dial `addr` via the AppDirectMux. Returns
-// (conn, true) on success or (nil, false) on any failure — the caller
-// then falls back to the route-setup path. Any error is logged at
-// debug level since the fallback is the load-bearing path; we don't
-// want to surface a noisy error every time direct happens not to be
-// available.
+// tryDirectDial dials addr over the AppDirectMux and returns false on any failure, so
+// the caller falls back to route setup. Errors are only debug logged.
 func (r *SkywireNetworker) tryDirectDial(addr Addr, appName string) (net.Conn, bool) {
 	mux := r.appDirectMux
 	if mux == nil {
@@ -308,22 +238,8 @@ func (r *SkywireNetworker) tryDirectDial(addr Addr, appName string) (net.Conn, b
 	return r.finishDirectDial(stream, addr)
 }
 
-// finishDirectDial completes the port-handshake portion of a direct
-// vstream dial. Split out from tryDirectDial so the ping path
-// (tryDirectPingDial) can pin to a specific transport via
-// DialByTransportID and then reuse the same handshake.
-//
-// Wire protocol on the stream:
-//
-//	client → server: 2-byte BE destination port
-//	server → client: 1 ack byte (0x00 = listener found,
-//	                              0x01 = no listener on that port)
-//
-// The ack lets us detect "older remote without AppDirect support"
-// — those visors silently ignore unrecognized packet types, so the
-// SYN is dropped on their side and our ack read times out. Either
-// way, on no-ack we close and let the caller fall through to the
-// route-setup path.
+// finishDirectDial sends the 2-byte BE port and reads an ack (0x00 listener, 0x01 none).
+// Older remotes send no ack, so the caller falls back.
 func (r *SkywireNetworker) finishDirectDial(stream *transport.VStream, addr Addr) (net.Conn, bool) {
 	hdr := make([]byte, 2)
 	binary.BigEndian.PutUint16(hdr, uint16(addr.Port))
@@ -356,11 +272,8 @@ func (r *SkywireNetworker) finishDirectDial(stream *transport.VStream, addr Addr
 	return &directConn{VStream: stream, remote: addr.PubKey}, true
 }
 
-// readWithTimeout reads len(buf) bytes from r within d, since
-// VStream doesn't natively support read deadlines. Goroutine leaks
-// on timeout are bounded — the caller closes the stream after a
-// timeout, which causes the in-flight Read to return io.EOF and
-// the goroutine to exit.
+// readWithTimeout reads len(buf) bytes within d, as VStream has no read deadline. The
+// caller must close the stream on timeout so the read goroutine exits.
 func readWithTimeout(rdr io.Reader, buf []byte, d time.Duration) error {
 	ch := make(chan error, 1)
 	go func() {
@@ -375,10 +288,8 @@ func readWithTimeout(rdr io.Reader, buf []byte, d time.Duration) error {
 	}
 }
 
-// directConn wraps a transport vstream as a net.Conn for the app
-// layer. VStream itself provides Read / Write / Close / deadlines;
-// directConn fills in the addresses. Apps that introspect LocalAddr / RemoteAddr only do
-// so on route-based conns, so the addr stubs are minimal.
+// directConn wraps a transport vstream as a net.Conn. Its addresses are minimal stubs,
+// as apps only inspect them on route-based conns.
 type directConn struct {
 	*transport.VStream
 	remote cipher.PubKey
@@ -388,11 +299,8 @@ func (c *directConn) LocalAddr() net.Addr     { return Addr{Net: TypeSkynet} }
 func (c *directConn) RemoteAddr() net.Addr    { return Addr{Net: TypeSkynet, PubKey: c.remote} }
 func (c *directConn) RemotePK() cipher.PubKey { return c.remote }
 
-// SetAppDirectMux installs the visor's AppDirectMux on this
-// networker and starts the accept loop that dispatches inbound
-// direct-dial streams to listeners by destination port. Safe to call
-// once at visor init; repeated calls are no-ops after the loop is
-// running.
+// SetAppDirectMux installs the AppDirectMux and starts the accept loop for direct dials.
+// Repeated calls are no-ops.
 func (r *SkywireNetworker) SetAppDirectMux(mux *transport.VStreamMux) {
 	r.appDirectMux = mux
 	if mux == nil {
@@ -404,11 +312,8 @@ func (r *SkywireNetworker) SetAppDirectMux(mux *transport.VStreamMux) {
 	go r.serveDirectMux(mux)
 }
 
-// serveDirectMux runs the inbound accept loop for direct-dial
-// vstreams. For each accepted stream, reads the 2-byte destination
-// port, looks up the corresponding listener via the porter, and
-// hands the connection in. Streams whose port has no listener are
-// closed.
+// serveDirectMux accepts direct-dial vstreams and hands each to the listener for its
+// 2-byte destination port, closing those with none.
 func (r *SkywireNetworker) serveDirectMux(mux *transport.VStreamMux) {
 	log := r.log.WithField("loop", "direct-app-mux")
 	log.Info("Direct app-dial accept loop started")
@@ -422,16 +327,13 @@ func (r *SkywireNetworker) serveDirectMux(mux *transport.VStreamMux) {
 	}
 }
 
-// handleDirectStream reads the port header, finds the matching
-// listener, and feeds the conn in. Errors are logged at debug; on
-// any failure the stream is closed.
+// handleDirectStream reads the port header and feeds the conn to its listener, closing
+// the stream on any failure.
 func (r *SkywireNetworker) handleDirectStream(stream *transport.VStream) {
 	log := r.log.WithField("remote", stream.RemotePK().String())
 	hdr := make([]byte, 2)
-	// Bound the port-header read with our own goroutine timer since
-	// VStream doesn't support read deadlines. Worst case a stuck
-	// client just leaks one goroutine; a misbehaving peer can't
-	// stall us further since we close the stream below.
+	// VStream has no read deadline, so time the header read here. A stuck peer leaks at most
+	// one goroutine, and the stream is closed below.
 	done := make(chan error, 1)
 	go func() {
 		_, err := io.ReadFull(stream, hdr)
@@ -453,9 +355,8 @@ func (r *SkywireNetworker) handleDirectStream(stream *transport.VStream) {
 	lisIfc, ok := r.porter.PortValue(port)
 	if !ok {
 		log.WithField("port", port).Debug("Direct app-dial: no listener for port")
-		// Send 0x01 NACK so the dialer doesn't time out waiting for
-		// an ack that never comes; lets it fall through to the
-		// route-setup path immediately.
+		// Send a 0x01 NACK so the dialer falls back to route setup at once instead of timing
+		// out.
 		_, _ = stream.Write([]byte{0x01}) //nolint:errcheck
 		stream.Close()                    //nolint:errcheck,gosec
 		return
@@ -474,11 +375,8 @@ func (r *SkywireNetworker) handleDirectStream(stream *transport.VStream) {
 		return
 	}
 	conn := &directConn{VStream: stream, remote: stream.RemotePK()}
-	// putConn channels the conn into the listener's accept queue;
-	// SkywireNetworker.serve isn't used on this path because we
-	// already know the destination port (no LocalAddr lookup needed).
-	// Accept will detect the pre-wrapped SkywireConn and skip the
-	// nrg type-assert that the route-based path needs.
+	// putConn queues the conn on the listener. Accept sees it is already a SkywireConn and
+	// skips the nrg type assert.
 	lis.putConn(&SkywireConn{Conn: conn})
 	log.WithField("port", port).Debug("Direct app-dial: handed to listener")
 }
@@ -493,19 +391,8 @@ func (r *SkywireNetworker) PingContext(ctx context.Context, pk cipher.PubKey, ad
 	return r.PingContextWithOpts(ctx, pk, addr, nil)
 }
 
-// PingContextWithOpts dials remote `addr` via `skynet` with context and custom dial options.
-//
-// Direct-transport bypass: when an AppDirectMux is configured and
-// either (a) opts.TransportID names a transport to the peer or
-// (b) any non-DMSG transport to the peer exists, try a vstream
-// over that transport BEFORE falling back to the RSN-mediated
-// PingRoute. Same mechanism that DialContextWithOptions uses for
-// regular app dials. Cuts ping setup time from ~1-7s (RSN
-// round-trip over dmsg) down to ~10ms (transport handshake only)
-// — the difference shows up directly in `ping tree`'s setup-phase
-// column when the operator and peer are both direct-transport
-// reachable. Falls back transparently on no-direct-transport,
-// no-mux, or older-peer-doesn't-support-AppDirect.
+// PingContextWithOpts dials addr via skynet, trying a direct vstream first when a
+// transport allows it, which cuts setup from seconds to about 10ms.
 func (r *SkywireNetworker) PingContextWithOpts(ctx context.Context, pk cipher.PubKey, addr Addr, opts *router.DialOptions) (net.Conn, error) {
 	localPort, freePort, err := r.porter.ReserveEphemeral(ctx, nil)
 	if err != nil {
@@ -523,15 +410,8 @@ func (r *SkywireNetworker) PingContextWithOpts(ctx context.Context, pk cipher.Pu
 		opts = router.DefaultDialOptions()
 	}
 
-	// Skip the direct-vstream shortcut when the caller has demanded a
-	// multi-hop path (mux-bw --min-hops 2, etc.). Without this guard
-	// the direct dial sneaks past router.DialRoutes' MinHops
-	// enforcement, defeating the constraint silently. Also note:
-	// the direct path returns a SkywireConn with nrg=nil, which
-	// makes RouteHopDetails() come back empty — so anything that
-	// later inspects the chosen path (mux-bw's MuxRouteEstablished
-	// .Hops field, ping tree's per-row hop list) would see no
-	// hops. Forcing the route-setup path keeps both pieces honest.
+	// Skip the direct path when more than one hop is demanded. It would bypass MinHops and
+	// report no hops to callers that inspect the path.
 	if opts.MinHops <= 1 {
 		if directConn, ok := r.tryDirectPingDial(addr, opts); ok {
 			return &SkywireConn{
@@ -553,16 +433,8 @@ func (r *SkywireNetworker) PingContextWithOpts(ctx context.Context, pk cipher.Pu
 	}, nil
 }
 
-// tryDirectPingDial is the ping-flavor of tryDirectDial. When the
-// caller has a specific transport in mind (opts.TransportID, set
-// by `ping tree` measurements), pins the vstream to that transport
-// — matters because the caller is trying to measure the latency
-// of *that exact* transport, not "any direct one." When
-// opts.TransportID is unset, picks any non-DMSG transport to the
-// peer, same as the regular app-dial path.
-//
-// The port handshake and ack semantics are identical to
-// tryDirectDial — see that function's comment for the wire protocol.
+// tryDirectPingDial is tryDirectDial for pings. opts.TransportID pins that exact
+// transport, since its latency is being measured.
 func (r *SkywireNetworker) tryDirectPingDial(addr Addr, opts *router.DialOptions) (net.Conn, bool) {
 	mux := r.appDirectMux
 	if mux == nil {
@@ -629,15 +501,8 @@ func (r *SkywireNetworker) ListenContext(ctx context.Context, addr Addr) (net.Li
 func (r *SkywireNetworker) serveRouteGroup(ctx context.Context) error {
 	log := r.log.WithField("func", "serveRouteGroup")
 
-	// Exponential backoff between successive non-fatal accept failures, reset on
-	// success. AcceptRoutes returns as soon as the setup node delivers an inbound
-	// route-setup; when those arrive back-to-back and each fails the noise
-	// handshake (a stale route, or a peer only reachable over a flaky webrtc/swtr
-	// transport — the common case on a NAT'd browser wasm visor), the old bare
-	// `continue` spun this loop with no pause, pegging the single-threaded wasm
-	// runtime's scheduler (observed on the in-tab visor: bursts of findRunnable/
-	// checkTimers churn while route-setups churned against a slow route finder).
-	// Same proven pattern as net/http.Server.Serve's Accept-error backoff.
+	// Back off between failing accepts, reset on success, or back-to-back failed handshakes
+	// busy-spin the loop (as net/http.Server.Serve does).
 	const backoffMin, backoffMax = 5 * time.Millisecond, time.Second
 	backoff := time.Duration(0)
 
@@ -651,9 +516,8 @@ func (r *SkywireNetworker) serveRouteGroup(ctx context.Context) error {
 				log.WithError(err).Debug("Stopped accepting routes.")
 				return err
 			}
-			// Non-fatal error (e.g., missing transport for a stale route).
-			// Log and continue accepting — don't kill the accept loop — but back
-			// off so a persistently-failing stream of accepts can't busy-spin.
+			// A non-fatal error, such as a stale route, must not kill the accept loop. Back off so
+			// repeated failures cannot busy-spin.
 			if backoff == 0 {
 				backoff = backoffMin
 			} else if backoff *= 2; backoff > backoffMax {
@@ -729,10 +593,8 @@ type skywireListener struct {
 	once       sync.Once
 }
 
-// Accept accepts incoming connection. If the conn is already a
-// *SkywireConn (direct app-dial path pre-wrapped it), pass it
-// through; otherwise it's a route-group conn that still needs the
-// NoiseRouteGroup wrap.
+// Accept passes through a conn already wrapped as *SkywireConn by the direct path, and
+// wraps route-group conns with NoiseRouteGroup.
 func (l *skywireListener) Accept() (net.Conn, error) {
 	var conn net.Conn
 	select {

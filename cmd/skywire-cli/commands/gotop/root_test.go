@@ -1,8 +1,7 @@
 //go:build !withoutgotop && !tinygo
 
-// Package cligotop cmd/skywire-cli/commands/gotop/root_test.go unit tests for the gotop CLI's pure
-// formatting helpers, the in-memory log capture, the text-mode stats
-// renderer, and the gRPC device data-transform methods.
+// Package cligotop tests the formatting helpers, log capture, text stats renderer and gRPC
+// device data transforms.
 package cligotop
 
 import (

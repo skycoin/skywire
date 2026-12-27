@@ -1,7 +1,7 @@
 // Package commands cmd/apps/skychat/commands/filebackfill.go c4-app-chat
 //
-// File backfill. File bytes are not replicated like messages, so a member asks the holder with
-// a file-request envelope and auto-accepts the copy re-sent under the original id.
+// File bytes are not replicated like messages, so a member asks the holder with a
+// file-request envelope and auto-accepts the copy re-sent under the original id.
 package commands
 
 import (

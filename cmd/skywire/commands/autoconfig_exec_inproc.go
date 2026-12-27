@@ -2,29 +2,8 @@
 
 // Package commands cmd/skywire/commands/autoconfig_exec_inproc.go c4-vis-cli
 //
-// js/wasm half of the autoconfig process-management seam, used on Android too,
-// where an app cannot exec its own binary. The browser
-// has no subprocesses and no init system, so the native strategy —
-// re-invoke this binary for config gen and hand the visor to systemd —
-// doesn't translate. Instead:
-//
-//   - config gen re-enters the command tree IN-PROCESS (same cobra
-//     root, fresh args), which behaves identically because the gen
-//     command keeps no state autoconfig depends on;
-//   - the version and reward-address lookups read their sources
-//     directly (same binary, same virtual filesystem);
-//   - finishAutoconfig starts the visor in the FOREGROUND as the
-//     very last step, after the summary prints. That is the browser
-//     equivalent of the systemd restart: the terminal that ran
-//     `skywire autoconfig` becomes the visor's terminal, with the
-//     same logging an operator would see from `skywire visor -c …`
-//     on Linux. A second terminal (fresh wasm instance) reaches it
-//     over the virtual loopback with `skywire cli`.
-//
-// The SKYENV file (/etc/skywire.conf) is honored exactly as on
-// Linux: pkg/cmdutil's pure-Go parser sources it from the virtual
-// filesystem, and the page seeds it with PKGENV=true the way the
-// Linux packages ship it.
+// js/wasm and Android process management with no subprocesses or init system. It runs
+// config gen in-process and then the visor in the foreground.
 package commands
 
 import (
@@ -57,9 +36,8 @@ func selfRewardAddress() ([]byte, error) {
 	return []byte(strings.TrimSpace(string(b))), nil
 }
 
-// extraGenArgs appends --nofetch under js: the services-config URL is
-// not reachable cross-origin from a browser page, and the fetch
-// failure path lands on the embedded defaults anyway — skip the stall.
+// extraGenArgs adds --nofetch under js, since the services-config URL is unreachable
+// cross-origin and the embedded defaults are used anyway.
 func extraGenArgs() []string {
 	if runtime.GOOS != "js" {
 		return nil
@@ -67,10 +45,8 @@ func extraGenArgs() []string {
 	return []string{"--nofetch"}
 }
 
-// execConfigGen re-enters the command tree in-process with the
-// assembled `cli config gen` args. The run is given SKYENV so gen
-// sources the same env file autoconfig resolved (subprocess parity
-// with the native path, which passes it via cmd.Env).
+// execConfigGen runs `cli config gen` in-process with SKYENV set to the resolved env
+// file, as the native path does with cmd.Env.
 func execConfigGen(r resolvedConfig, args []string) error {
 	// There is no environment to set SKYDEPLOY in, and gen and the visor run in
 	// this process, so load the deployment here for both.
@@ -87,9 +63,8 @@ func execConfigGen(r resolvedConfig, args []string) error {
 	return nil
 }
 
-// runInProcess runs args on RootCmd through cmdutil.Run, as the shell does.
-// Setting RootCmd's args directly races any command another tab is starting.
-// The run has the environment autoconfig has, with SKYENV naming its file.
+// runInProcess runs args on RootCmd via cmdutil.Run, since setting RootCmd's args races
+// commands other tabs start. SKYENV names autoconfig's file.
 func runInProcess(r resolvedConfig, args []string) int {
 	env := cmdutil.Environ()
 	if r.skyenvPath != "" {
@@ -98,10 +73,8 @@ func runInProcess(r resolvedConfig, args []string) int {
 	return cmdutil.RunEnv(cmdutil.Context(), env, RootCmd, args, cmdutil.Stdin(), cmdutil.Stdout(), cmdutil.Stderr())
 }
 
-// restartOrPrompt under js only explains what happens next — the
-// actual start is deferred to finishAutoconfig so the summary
-// (public key, hypervisor URL, reward address) prints BEFORE the
-// visor takes over the terminal.
+// restartOrPrompt under js only explains the next step. The visor starts in
+// finishAutoconfig, after the summary prints.
 func restartOrPrompt(r resolvedConfig) {
 	if r.noRestart {
 		msg2(fmt.Sprintf("Config applied WITHOUT starting the visor (--no-restart).\n\tStart it with:\n\t%sskywire visor -c %s%s",
@@ -115,9 +88,7 @@ func restartOrPrompt(r resolvedConfig) {
 	msg3("No init system in " + where + ". The visor starts in the foreground after this summary.")
 }
 
-// finishAutoconfig starts the visor in the foreground. This call does
-// not return until the visor exits (halt or fatal error) — exactly
-// like typing `skywire visor -c <path>` as the next command.
+// finishAutoconfig starts the visor in the foreground and returns only when it exits.
 func finishAutoconfig(r resolvedConfig) {
 	if r.noRestart {
 		return

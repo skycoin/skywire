@@ -15,9 +15,8 @@ import (
 	"github.com/skycoin/skywire/pkg/skyenv"
 )
 
-// TestParseFreshIsARestart parses as three runs would. A run keeps nothing from
-// the one before, a repeated slice flag replaces its default instead of adding
-// to it, and an unset one gets its default back.
+// TestParseFreshIsARestart checks that a run keeps nothing from the one before, a slice flag
+// replaces its default, and an unset one gets its default back.
 func TestParseFreshIsARestart(t *testing.T) {
 	fs := skycoinweb.RootCmd.Flags()
 	strs := func(name string) []string {

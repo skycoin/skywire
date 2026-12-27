@@ -76,9 +76,8 @@ func readAheadTestRead(t *testing.T, h *sftpHandle, off int64) []byte {
 	return b
 }
 
-// TestSftpHandleReadAheadSequential checks that sequential reads, including
-// the kernel's two readahead requests arriving swapped, return the file and
-// that the handle asks the peer for more than the reader took.
+// TestSftpHandleReadAheadSequential checks sequential reads, even with two swapped readahead
+// requests, return the file and that the handle reads ahead.
 func TestSftpHandleReadAheadSequential(t *testing.T) {
 	const size = 5<<20 + 12345
 	const piece = readAheadTestPiece

@@ -84,9 +84,8 @@ Examples:
   skywire cli visor state --watch 1s --select mux --jq '.mux_route_groups'
   skywire cli visor state --via dmsg://<pk> --jq '.routing_policy'  # a remote visor`,
 	Run: func(cmd *cobra.Command, _ []string) {
-		// --shape only needs the schema, not live data: print the skeleton of a
-		// zero snapshot without an RPC round-trip, so it works offline / against
-		// a visor that predates this call.
+		// --shape needs only the schema, so print a zero snapshot without RPC. It works offline
+		// and against older visors.
 		if shape, err := cmd.Flags().GetBool(cliout.ShapeFlag); err == nil && shape {
 			internal.PrintOutput(cmd.Flags(), &visorapi.StateSnapshot{}, stateHumanMessage)
 			return
@@ -94,9 +93,8 @@ Examples:
 
 		fields := parseSelect(stateSelect)
 
-		// fetch pulls one snapshot: the projected RPC when --select is set
-		// (server builds only those subtrees), otherwise the full snapshot so
-		// behavior against an older visor is unchanged.
+		// With --select use the projected RPC, else the full snapshot so older visors behave the
+		// same.
 		fetch := func(visor visorapi.API) (*visorapi.StateSnapshot, error) {
 			if len(fields) > 0 {
 				return visor.StateSnapshotProjected(fields)
@@ -164,11 +162,8 @@ func parseSelect(s string) []string {
 	return out
 }
 
-// watchState streams one snapshot per tick as NDJSON to stdout until an
-// interrupt. It emits immediately, then every stateWatch interval. --jq filters
-// each tick to one compact line; otherwise the whole snapshot is one compact
-// line. A per-tick fetch error goes to stderr and the stream continues, so a
-// transient RPC hiccup does not end the watch.
+// watchState streams one NDJSON snapshot per tick until interrupted. A fetch error goes
+// to stderr and the stream continues.
 func watchState(cmd *cobra.Command, fetch func() (*visorapi.StateSnapshot, error)) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -188,9 +183,8 @@ func watchState(cmd *cobra.Command, fetch func() (*visorapi.StateSnapshot, error
 	streamTicks(ctx, stateWatch, emit)
 }
 
-// streamTicks emits immediately, then calls emit every interval until ctx is
-// canceled (Ctrl-C). Extracted so the tick loop is unit-testable without a live
-// RPC or a real signal.
+// streamTicks calls emit at once and every interval until ctx is canceled. Separate so it
+// is testable without RPC or signals.
 func streamTicks(ctx context.Context, interval time.Duration, emit func()) {
 	emit()
 	ticker := time.NewTicker(interval)
@@ -205,9 +199,8 @@ func streamTicks(ctx context.Context, interval time.Duration, emit func()) {
 	}
 }
 
-// writeNDJSON marshals snap as one NDJSON line (or, when jqFilter is set, one
-// compact line per jq result). It is deliberately banner/ANSI-free so the output
-// pipes cleanly into a chart or Monitor.
+// writeNDJSON writes snap as one line (or one per jq result), with no banner or ANSI so
+// it pipes cleanly.
 func writeNDJSON(w io.Writer, snap *visorapi.StateSnapshot, jqFilter string) error {
 	b, err := json.Marshal(snap)
 	if err != nil {

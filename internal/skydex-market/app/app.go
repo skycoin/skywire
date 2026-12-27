@@ -67,9 +67,8 @@ func (c *Client) SetStatusOrLog(status appserver.AppDetailedStatus) {
 	}
 }
 
-// SetOTPOrLog publishes the operator-panel one-time code to the visor, where
-// it surfaces on the hypervisor's app list. Nil-safe like the helpers above so
-// the market still runs standalone (no visor), just without a published code.
+// SetOTPOrLog publishes the operator-panel one-time code to the visor's app list. It is
+// nil-safe so the market runs standalone.
 func (c *Client) SetOTPOrLog(otp string) {
 	if c.Client != nil {
 		c.Client.SetOTPOrLog(otp)

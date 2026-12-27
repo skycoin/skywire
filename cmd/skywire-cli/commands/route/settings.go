@@ -300,9 +300,8 @@ func mustBytes(cmd *cobra.Command, raw string) int64 {
 	return v
 }
 
-// knobDetail turns the RPC's knob rows into the map the JSON output carries:
-// per knob the compiled default, whether it was explicitly set, and what the
-// visor config holds — the persisted-vs-live comparison.
+// knobDetail maps the RPC knob rows to the JSON output, with each knob's default, whether
+// it was set, and the visor config value.
 func knobDetail(rows []visorapi.RouterKnob) map[string]cliroute.Knob {
 	if len(rows) == 0 {
 		return nil

@@ -1,13 +1,7 @@
 // Package cliroute cmd/skywire-cli/commands/route/settings_dial.go c4-vis-cli
 //
-// `skywire cli route settings dial` — the DIAL-TIME half of the router's
-// runtime knobs: the route-ranking priors, how many candidates a dial asks the
-// finder for, the warm-plan cache shape, the dead-route young-death window, the
-// dial-time tunnel width and the operator's prefer-these-peers list.
-//
-// It is a subcommand of `route settings` rather than more flags on it because
-// the two sets answer different questions and a caller parsing --json should
-// get one document per question, not a merged one.
+// `route settings dial` covers the dial-time router knobs. It is a subcommand so --json
+// gets one document per question.
 package cliroute
 
 import (
@@ -120,9 +114,7 @@ Examples:
 			if cmd.Flags().Changed("unknown-hop-penalty-ms") {
 				next.UnknownHopPenaltyMs = dialUnknownHop
 			}
-			// The two scales carry an explicit "given" bit: 0 is a meaningful
-			// value for them (it drops the term from the score), so it cannot
-			// double as "unset".
+			// The two scales carry a "given" bit because 0 is meaningful (it drops the score term).
 			if cmd.Flags().Changed("dial-type-prior-scale") {
 				next.TypePriorScale, next.TypePriorScaleSet = dialTypeScale, true
 			}

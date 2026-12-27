@@ -9,10 +9,8 @@ import (
 	"testing"
 )
 
-// The overlay is read while watching several machines at once, so the hostname
-// has to come FIRST — the version is usually identical across them and answers
-// a different question. A host with no resolvable name falls back to the bare
-// version rather than printing a placeholder that reads like a machine name.
+// TestGotopLabelLeadsWithHostname checks the hostname comes first, as it tells machines
+// apart, and an unresolvable one leaves only the version.
 func TestGotopLabelLeadsWithHostname(t *testing.T) {
 	got := gotopLabel()
 	if got == "" {

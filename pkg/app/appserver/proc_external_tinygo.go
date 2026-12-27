@@ -2,11 +2,8 @@
 
 // Package appserver pkg/app/appserver/proc_external_tinygo.go c2-vis-appsvc
 //
-// TinyGo (browser/wasm) stubs for the external (OS-subprocess) app launch path.
-// A browser visor runs apps in-process (appcommon.RunModeInternal) — it cannot
-// fork processes — so os/exec and the golang-ipc Windows IPC server (both of
-// which fail to compile here) are absent and every external operation is a
-// fail-closed no-op. See proc_external_native.go for the real implementations.
+// TinyGo stubs for the external app launch path. A browser visor cannot fork, so every
+// external operation is a fail-closed no-op.
 package appserver
 
 import (

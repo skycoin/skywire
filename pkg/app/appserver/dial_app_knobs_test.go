@@ -30,11 +30,8 @@ func TestApplyAppMuxKnobsIsPerApp(t *testing.T) {
 	applyAppMuxKnobs(m, "skysocks-client-2", other)
 	require.Equal(t, 1, other.MuxRoutes, "another app inherits the visor-wide value")
 
-	// MuxRoutes 0 asks for the AppDirect shortcut, which is what
-	// skysocks-client's first-tunnel fallback dials with once the route group
-	// could not be built. A width must NOT widen it back into a group dial, or
-	// the fallback re-runs the dial that just failed and the session stops
-	// instead of degrading.
+	// MuxRoutes 0 asks for the direct shortcut used by skysocks-client's fallback, so a
+	// width must not turn it back into a group dial.
 	shortcut := &DialOptionsReq{}
 	applyAppMuxKnobs(m, "skysocks-client", shortcut)
 	require.Zero(t, shortcut.MuxRoutes, "the shortcut dial keeps its shortcut")

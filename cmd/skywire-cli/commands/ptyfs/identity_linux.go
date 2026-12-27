@@ -1,11 +1,9 @@
 //go:build linux && !android
 
 // Package cliptyfs cmd/skywire-cli/commands/ptyfs/identity_linux.go c4-vis-cli
-// destination parsing + identity loading helpers used by the linux
-// mount path. Gated to linux because the only consumer is
-// mount_linux.go; non-linux builds get stub subcommands that don't
-// need this surface, so leaving these here unguarded would flag as
-// unused on darwin/windows.
+//
+// destination parsing and identity loading for the Linux mount path. Linux only, or they
+// would be flagged as unused on other platforms.
 package cliptyfs
 
 import (
@@ -18,10 +16,8 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
 
-// ptyfsDestRE matches both `<pk>@<host>:<port>` and the more explicit
-// `tcp://<pk>@<host>:<port>` form, identical to clissh's destination
-// shape. Kept as a separate copy here so cli ptyfs can stand alone if
-// cli pty shell is ever split out.
+// ptyfsDestRE matches `[tcp://]<pk>@<host>:<port>`, kept as a copy so ptyfs stays
+// standalone.
 var ptyfsDestRE = regexp.MustCompile(`^(?:tcp://)?([a-f0-9]{66}|[a-z2-7]{53})@(.+:[^:]+)$`)
 
 // parsePTYFSDestination splits `<pk>@<host>:<port>` (with optional
@@ -38,9 +34,7 @@ func parsePTYFSDestination(dest string) (cipher.PubKey, string, error) {
 	return pk, m[2], nil
 }
 
-// injectDefaultPort splices a port into the destination if the user
-// gave only `<pk>@<host>`. IPv6 literals must already carry their own
-// `:port`.
+// injectDefaultPort adds a port to `<pk>@<host>`. IPv6 literals must carry their own.
 func injectDefaultPort(dest, defPort string) string {
 	at := -1
 	for i := 0; i < len(dest); i++ {
@@ -61,9 +55,8 @@ func injectDefaultPort(dest, defPort string) string {
 	return dest + ":" + defPort
 }
 
-// resolvePTYFSIdentity loads the client SK with the same precedence
-// as resolveSSHIdentity in cmd/skywire-cli/commands/ssh: explicit
-// --sk > DMSGPTY_SK env > visor SK (when useVisorKey) > random.
+// resolvePTYFSIdentity picks --sk, else DMSGPTY_SK, else the visor SK if useVisorKey, else a
+// random key.
 func resolvePTYFSIdentity(skFlag cipher.SecKey, useVisorKey bool) (cipher.PubKey, cipher.SecKey) {
 	var zero cipher.SecKey
 	sk := skFlag

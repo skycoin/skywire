@@ -16,14 +16,8 @@ import (
 	"golang.org/x/net/proxy"
 )
 
-// TestSkysocksClient drives the skysocks proxy end to end on this OS:
-//   - create a dmsg transport from the client visor (A) to the server visor (B),
-//   - start skysocks-client on A pointed at B (`proxy start`),
-//   - issue an HTTP GET through the SOCKS5 listener and assert it egresses from B
-//     (returns the in-network transport-discovery /health).
-//
-// This exercises skysocks-client — a proxy CLIENT app end users run on
-// macOS/Windows — over a real skywire route, natively (no Docker).
+// TestSkysocksClient runs skysocks-client on visor A through B over a dmsg transport and
+// checks that an HTTP GET egresses from B.
 func TestSkysocksClient(t *testing.T) {
 	pkB := visorPK(t, rpcB)
 

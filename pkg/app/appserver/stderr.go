@@ -9,9 +9,8 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// printStdErr reads app stderr and logs non-suppressed lines as errors.
-// Suppressed messages (see getIgnoreErrs) are harmless OS/library noise
-// that cannot be eliminated at source (iptables lock, rpc shutdown, etc).
+// printStdErr logs app stderr lines as errors, skipping the harmless OS and library noise
+// listed by getIgnoreErrs.
 func printStdErr(stderr io.ReadCloser, errorLog *logging.Entry) {
 	cmdStderr := bufio.NewScanner(stderr)
 	iErrs := getIgnoreErrs()

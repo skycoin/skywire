@@ -12,9 +12,7 @@ import (
 )
 
 func init() {
-	// Every diag subcommand talks to the local visor over RPC, so
-	// each takes --rpc (bound to the shared clirpc.Addr) for parity
-	// with the other visor-RPC dmsg commands.
+	// diag subcommands use the local visor RPC, so each takes --rpc.
 	for _, c := range []*cobra.Command{porterStatsCmd, porterResetCmd, porterDiagCmd, reconnectCmd} {
 		c.Flags().SortFlags = false
 		c.Flags().StringVar(&clirpc.Addr, "rpc", clirpc.DefaultRPCAddr,

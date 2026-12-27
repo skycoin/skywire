@@ -1,8 +1,6 @@
-/*
-cmd/skywire/skywire.go
-skywire
-*/
 // Package main cmd/skywire/skywire.go c4-vis-cli
+//
+// The main package of the skywire binary.
 package main
 
 import (

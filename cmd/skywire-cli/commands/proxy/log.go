@@ -51,9 +51,7 @@ and leaves the running proxy untouched.
 		}
 		defer rpcClient.Close() //nolint:errcheck,gosec
 
-		// Recent history first (the "same as the status page" view): the
-		// per-app ring already holds the route setup / mux lines even if
-		// nothing new is happening on an established session.
+		// Show recent history first, so an idle session still shows its route setup and mux lines.
 		recent, err := rpcClient.RecentAppLog(clientName, logLevel)
 		if err != nil {
 			internal.PrintFatalError(cmd.Flags(), fmt.Errorf("failed to fetch recent app log: %w", err))
@@ -69,10 +67,7 @@ and leaves the running proxy untouched.
 			return
 		}
 
-		// Follow mode: attach the live gRPC stream (the SAME mechanism
-		// `proxy start --verbose` uses) scoped to this app's session, to
-		// stdout. We do NOT touch the app — ctrl+c just cancels ctx and
-		// detaches.
+		// Follow attaches the live gRPC stream for this app. It does not touch the app.
 		ctx, cancel := cmdutil.SignalContext(context.Background(), logging.Discard())
 		defer cancel()
 

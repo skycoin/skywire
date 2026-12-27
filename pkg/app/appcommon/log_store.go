@@ -12,13 +12,8 @@ const (
 	timeLayout = time.RFC3339Nano
 )
 
-// NewProcLogger returns a new proc logger.
-// It creates an isolated MasterLogger for the app to prevent log cross-contamination
-// between multiple apps that would occur if they shared the same logger with multiple hooks.
-//
-// The backing LogStore is selected per build by newProcLogStore: a bbolt store
-// on native builds (log_store_native.go), an in-memory store on TinyGo
-// (log_store_js.go), where bbolt does not compile.
+// NewProcLogger returns an isolated MasterLogger per app, so apps do not cross-log. The
+// store is bbolt on native builds and in memory on TinyGo.
 func NewProcLogger(conf ProcConfig, mLog *logging.MasterLogger) (appLog *logging.MasterLogger, db LogStore) {
 	db, storeErr := newProcLogStore(conf)
 	if storeErr != nil {
@@ -26,15 +21,8 @@ func NewProcLogger(conf ProcConfig, mLog *logging.MasterLogger) (appLog *logging
 		db = newMemLogStore()
 	}
 
-	// Create isolated MasterLogger for this app instead of reusing shared one.
-	// This prevents hooks from one app affecting logs from other apps —
-	// specifically the per-app LogStore. We copy the essential settings (Out,
-	// Formatter, Level) from the parent logger to ensure consistent behavior,
-	// and re-attach the parent's existing hooks (e.g. the runtime logstore + the
-	// gRPC log Broadcaster used by 'cli proxy start --verbose') so cross-cutting
-	// observers see every app's logs. The per-app store is then layered on top —
-	// it's still scoped to this AppName, so isolation at the storage layer is
-	// preserved.
+	// A separate logger keeps one app's LogStore hook off other apps. The parent's settings
+	// and hooks are copied so cross-cutting observers still see every app.
 	appLog = logging.NewMasterLogger()
 	appLog.SetLevel(mLog.GetLevel())
 	appLog.Out = mLog.Out
@@ -66,9 +54,8 @@ type LogStore interface {
 	// Store saves given log in db
 	Store(t time.Time, s string) error
 
-	// LogSince returns the logs since given timestamp. For optimal performance,
-	// the timestamp should exist in the store (you can get it from previous logs),
-	// otherwise the DB will be sequentially iterated until finding entries older than given timestamp
+	// LogSince returns logs since t. It is fast when the timestamp exists in the store, and
+	// otherwise iterates the DB until it finds older entries.
 	LogsSince(t time.Time) ([]string, error)
 
 	Fire(entry *logging.Entry) error

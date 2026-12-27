@@ -1,21 +1,7 @@
 //go:build !no_ci
 
-// Package integration_test — pkg/../internal/integration/sudph_test.go: end-to-end
-// coverage for the SUDPH (sudph) skywire transport, i.e. STUN-assisted UDP hole
-// punching, across real visor containers.
-//
-// SUDPH is the one transport that genuinely exercises NAT traversal: each visor
-// discovers its public UDP address via STUN, registers it with the address
-// resolver, and A↔B connect by simultaneously punching a UDP hole coordinated
-// through the AR's UDP rendezvous. This was previously impossible in the Docker
-// e2e because the deployment's address-resolver did not advertise a udp_address
-// in /health (dmsg-only AR) — so every visor logged "SUDPH unavailable" and the
-// SUDPH leg of TestEnv_Tp always skipped.
-//
-// The deployment AR now advertises public_udp_addr (docker/integration/visorS.jq),
-// so /health carries udp_address, visors bind SUDPH and register their
-// STUN-discovered address, and the hole punch completes over the directly-reachable
-// Docker network. This test asserts that path works end to end.
+// End-to-end test of the SUDPH transport (UDP hole punching). It needs the deployment AR
+// to advertise public_udp_addr (docker/integration/visorS.jq).
 package integration_test
 
 import (
@@ -27,19 +13,16 @@ import (
 	types "github.com/skycoin/skywire/pkg/transport/types"
 )
 
-// TestEnv_SUDPHTransport creates a SUDPH transport from visor-b to visor-a and
-// visor-c — driving STUN discovery + AR registration + UDP hole punching —
-// asserts the transport is established with the correct type and remote PK,
-// confirms it is visible in the transport list, then tears it down.
+// TestEnv_SUDPHTransport creates SUDPH transports from visor-b to visor-a and visor-c,
+// checks type, remote PK and listing, then removes them.
 func TestEnv_SUDPHTransport(t *testing.T) {
 	start := time.Now()
 	env := NewEnv().
 		GatherContainersInfo().
 		GatherVisorPKs([]string{visorA, visorB, visorC})
 
-	// Wait for DMSG discovery entries: SUDPH registration and hole-punch
-	// coordination ride the address resolver, reached over dmsg, so every visor
-	// must be registered and reachable before a transport can be added.
+	// Wait for DMSG discovery entries, because SUDPH coordination uses the address resolver
+	// over dmsg.
 	for _, visor := range []string{visorA, visorB, visorC} {
 		err := env.WaitForDmsgDiscoveryEntry(visor, 120*time.Second)
 		if err != nil {
@@ -51,9 +34,8 @@ func TestEnv_SUDPHTransport(t *testing.T) {
 		require.NoError(t, err, "Visor %s not found in DMSG discovery", visor)
 	}
 
-	// SUDPH needs the STUN-discovered address bound and registered with the AR
-	// (BindSUDPH), which happens asynchronously after the AR handshake; the retry
-	// envelope (5 attempts, growing delay) absorbs that startup lag.
+	// The STUN address is bound and registered with the AR asynchronously, so the retries
+	// absorb that startup lag.
 	const maxRetries = 5
 
 	for _, remote := range []string{visorA, visorC} {
@@ -61,9 +43,7 @@ func TestEnv_SUDPHTransport(t *testing.T) {
 
 		addTpSum, err := env.VisorTpAddWithRetry(visorB, pk, types.SUDPH, maxRetries)
 		if err != nil {
-			// With the AR advertising udp_address, SUDPH is expected to work on the
-			// directly-reachable Docker network — a failure now is a real regression,
-			// so dump both ends' logs (incl. their SUDPH availability lines).
+			// SUDPH should work here, so a failure is a real regression. Dump both ends' logs.
 			t.Logf("Failed to create SUDPH transport from %s to %s: %v", visorB, remote, err)
 			for _, v := range []string{visorB, remote} {
 				if logs, logErr := env.ReadLog(v); logErr == nil {

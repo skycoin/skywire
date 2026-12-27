@@ -1,12 +1,7 @@
 // Package skysocksc cmd/skywire-cli/commands/proxy/mux_weights.go c4-vis-cli
 //
-// `skywire cli proxy mux weights` — the operator's per-leg send-weight
-// override on one route group.
-//
-// The router has had WeightModeExplicit and SetExplicitWeights since the
-// selector was written, with no way to reach either: the only caller was a
-// routing-policy distribution, so an operator wanting "70% of the send on this
-// leg" had to write a policy. This is the direct form.
+// `skywire cli proxy mux weights` sets the per-leg send weights of one route group by hand,
+// without writing a routing policy.
 package skysocksc
 
 import (
@@ -106,9 +101,8 @@ func muxWeightsOut(app string, v router.MuxWeightsView) cliproxy.MuxWeights {
 	return out
 }
 
-// parseLegWeights parses "<tp-id>=<weight>,<tp-id>=<weight>". Transport ids are
-// validated visor-side against the group's actual legs, so this only has to
-// reject shapes that are not assignments and weights that are not numbers.
+// parseLegWeights parses "<tp-id>=<weight>,...". It only checks the shape and numbers, and
+// the visor validates the transport ids.
 func parseLegWeights(raw string) (map[string]float64, error) {
 	out := make(map[string]float64)
 	for part := range strings.SplitSeq(raw, ",") {

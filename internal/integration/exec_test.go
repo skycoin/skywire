@@ -35,10 +35,8 @@ func (res *ExecResult) Combined() string {
 	return res.outBuffer.String() + res.errBuffer.String()
 }
 
-// Exec executes a command inside a container, returning the result
-// containing stdout, stderr, and exit code. Note:
-//   - this is a synchronous operation;
-//   - cmd stdin is closed.
+// Exec runs a command in a container and returns stdout, stderr and the exit code.
+// It is synchronous and the command's stdin is closed.
 func Exec(ctx context.Context, cli client.APIClient, id string, cmd []string) (ExecResult, error) {
 	// prepare exec
 	execConfig := container.ExecOptions{

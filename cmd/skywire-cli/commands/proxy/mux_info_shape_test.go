@@ -1,10 +1,6 @@
 // Package skysocksc cmd/skywire-cli/commands/proxy/mux_info_shape_test.go c4-vis-cli
 //
-// The `proxy mux info` header, where a session's SHAPE and its move history
-// are read. Both halves regressed live on 2026-09-23: the header printed
-// "shape=4x1(mux.shape)" for a session holding 1,2,1,1, and it never printed
-// last= or moves[] at all, because the visor was keying the move ledger on an
-// app name that is empty unless that app has an override of its own.
+// Tests the `proxy mux info` header's session shape and move history.
 package skysocksc
 
 import (

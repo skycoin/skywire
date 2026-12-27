@@ -8,11 +8,8 @@ import (
 	"github.com/skycoin/skywire/pkg/app/appcommon"
 )
 
-// TestDeregister_UnknownKey_NoPanic is a regression test for a visor-crash
-// nil-deref: Deregister with a key absent from procsByKey returned a nil
-// *Proc, and the subsequent proc.appName dereference panicked — taking down
-// the whole visor. Reachable via a duplicate/stale DeregisterApp during
-// deploy churn. It must now return ErrNoSuchApp instead of panicking.
+// TestDeregister_UnknownKey_NoPanic checks that an unknown key returns ErrNoSuchApp, as
+// a nil *Proc dereference would crash the visor.
 func TestDeregister_UnknownKey_NoPanic(t *testing.T) {
 	m := &procManager{
 		procsByKey: make(map[appcommon.ProcKey]*Proc),

@@ -1,7 +1,7 @@
 // Package commands cmd/apps/skychat/commands/filexfer.go c4-app-chat
 //
-// File sharing over pkg/skychat/xfer on its own stream, so large files never block chat. Files
-// from established peers and group members are auto-accepted.
+// File sharing over pkg/skychat/xfer on its own stream, so large files never block chat.
+// Files from established peers and group members are auto-accepted.
 package commands
 
 import (

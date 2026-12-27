@@ -227,9 +227,7 @@ func TestRPCIngressGateway_DialWithOptions(t *testing.T) {
 		require.NoError(t, rpc.DialWithOptions(req, &resp))
 		require.Equal(t, uint16(1), resp.ConnID)
 		require.Equal(t, localPort, resp.LocalPort)
-		// Confirms the type-assertion guard works: with no *SkywireNetworker
-		// registered we silently degrade to plain DialContext rather than
-		// erroring; the mux-routes hint is dropped.
+		// With no *SkywireNetworker the mux hint is dropped and it degrades to DialContext.
 		n.AssertExpectations(t)
 	})
 
@@ -275,10 +273,8 @@ func TestRPCIngressGateway_DialWithOptions(t *testing.T) {
 
 		rpc := NewRPCGateway(l, nil)
 
-		// Asymmetric: only ReverseMinHops set. The non-skywire networker
-		// can't honor per-direction opts; falls through to DialContext.
-		// Pins that the DialWithOptions path accepts the new fields
-		// on the wire and routes them to the right server-side helper.
+		// A non-skywire networker cannot honor per-direction options. This checks that the new
+		// fields are accepted on the wire and fall through to DialContext.
 		var resp DialResp
 		req := &DialOptionsReq{Addr: dialAddr, ReverseMinHops: 2}
 		require.NoError(t, rpc.DialWithOptions(req, &resp))

@@ -1,22 +1,7 @@
 //go:build !no_ci
 
-// Package integration_test — pkg/../internal/integration/wt_test.go: end-to-end
-// coverage for the WebTransport (swtr) skywire transport across real visor
-// containers.
-//
-// Like QUIC, WT previously had unit-level coverage only (pkg/transport/network/
-// wt_native_test.go and pkg/dmsg/dmsg/wt_test.go). This closes the "WT: no e2e"
-// gap from the coverage report by driving the production dial path — CLI
-// `tp add --type swtr` → address-resolver lookup (ResolveWT: endpoint URL + pinned
-// cert hash) → real HTTP/3-over-QUIC WebTransport handshake → transport
-// establishment — between two live visors on the Docker network.
-//
-// WT binds its own UDP port and registers BOTH the endpoint and the self-signed
-// cert's SHA-256 hash with the address resolver (BindWT); a dialing peer resolves
-// that record and pins the cert exactly as a browser would (see wt.go Dial /
-// wt_native.go). It dials the AR-published address directly with no STUN gate, so
-// on the directly-reachable Docker network it behaves like STCPR/QUIC and is
-// expected to succeed (unlike SUDPH, which needs hole-punching).
+// End-to-end test of the WebTransport (swtr) transport. The dialer pins the cert hash
+// registered with the AR. No STUN is needed, so it is expected to succeed.
 package integration_test
 
 import (
@@ -28,19 +13,16 @@ import (
 	types "github.com/skycoin/skywire/pkg/transport/types"
 )
 
-// TestEnv_WTTransport creates a WebTransport (swtr) transport from visor-b to
-// visor-a and visor-c, asserts the transport is established with the correct type
-// and remote PK, confirms it is visible in the transport list, then tears it down.
+// TestEnv_WTTransport creates swtr transports from visor-b to visor-a and visor-c,
+// checks type, remote PK and listing, then removes them.
 func TestEnv_WTTransport(t *testing.T) {
 	start := time.Now()
 	env := NewEnv().
 		GatherContainersInfo().
 		GatherVisorPKs([]string{visorA, visorB, visorC})
 
-	// Wait for DMSG discovery entries so every visor is registered and its
-	// address-resolver client is live — WT dial-by-PK resolves the remote's
-	// endpoint + cert hash through the AR (BindWT), so the peers must be
-	// discoverable before a transport can be added. Mirrors TestEnv_Tp.
+	// Wait for DMSG discovery entries, because WT dial-by-PK resolves the endpoint and cert
+	// hash through the address resolver.
 	for _, visor := range []string{visorA, visorB, visorC} {
 		err := env.WaitForDmsgDiscoveryEntry(visor, 120*time.Second)
 		if err != nil {
@@ -52,10 +34,8 @@ func TestEnv_WTTransport(t *testing.T) {
 		require.NoError(t, err, "Visor %s not found in DMSG discovery", visor)
 	}
 
-	// WT registers its bound UDP port + cert hash with the address resolver
-	// asynchronously (initWTClient → BindWT, best-effort with backoff), so the
-	// endpoint may not be resolvable the instant the visor is up. The retry
-	// envelope below (5 attempts with increasing delay) absorbs that startup lag.
+	// WT registers its port and cert hash asynchronously, so the retries below absorb that
+	// startup lag.
 	const maxRetries = 5
 
 	for _, remote := range []string{visorA, visorC} {
@@ -63,9 +43,8 @@ func TestEnv_WTTransport(t *testing.T) {
 
 		addTpSum, err := env.VisorTpAddWithRetry(visorB, pk, types.WT, maxRetries)
 		if err != nil {
-			// WT is expected to work on the directly-reachable Docker network
-			// (no hole-punch needed), so a failure is a real regression — dump
-			// both ends' logs to make it diagnosable rather than swallowing it.
+			// WT should work on this network, so a failure is a real regression. Dump both ends'
+			// logs.
 			t.Logf("Failed to create WT transport from %s to %s: %v", visorB, remote, err)
 			for _, v := range []string{visorB, remote} {
 				if logs, logErr := env.ReadLog(v); logErr == nil {

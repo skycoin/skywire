@@ -5,9 +5,8 @@ import (
 	"time"
 )
 
-// TestLoadtestSample pins the slice accounting: goodput = bytes*8/sliceSeconds,
-// and a zero-byte slice is a gap (so a stalled read is unambiguous, never
-// smeared into a neighboring slice).
+// TestLoadtestSample checks goodput is bytes*8 over slice seconds and a zero-byte slice is a
+// gap.
 func TestLoadtestSample(t *testing.T) {
 	// 1 MB in a 0.5s slice → 16 Mbps, not a gap.
 	r := loadtestSample(2*time.Second, 1_000_000, 0.5, false, "")

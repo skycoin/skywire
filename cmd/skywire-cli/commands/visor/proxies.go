@@ -1,14 +1,7 @@
 // Package clivisor cmd/skywire-cli/commands/visor/proxies.go c4-vis-cli
 //
-// `skywire cli visor proxies` — status command for the visor-hosted
-// resolving proxies (dmsgweb, skynetweb). Two subcommands:
-//
-//	proxies          status + stats table (or --json)
-//	proxies set      toggle a resolver on/off at runtime
-//
-// No enable/disable is persisted to disk — runtime state only. That
-// keeps the CLI useful for "try this setting" experiments without
-// touching the on-disk config.
+// `cli visor proxies` shows and toggles the resolving proxies (dmsgweb, skynetweb). `set`
+// changes runtime state only, never persisted.
 package clivisor
 
 import (

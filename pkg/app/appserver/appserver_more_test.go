@@ -1,7 +1,5 @@
-// Package appserver pkg/app/appserver/appserver_more_test.go additional unit
-// tests broadening coverage of the small helpers (errors, app_state, stderr),
-// the Proc getters/setters and NewProc constructor, and the procManager
-// lifecycle methods.
+// Package appserver tests the small helpers, Proc getters, setters and NewProc, and the
+// procManager lifecycle.
 package appserver
 
 import (
@@ -50,9 +48,8 @@ func TestAppStatus_String(t *testing.T) {
 func TestContainsAndIgnoreErrs(t *testing.T) {
 	iErrs := getIgnoreErrs()
 	require.NotEmpty(t, iErrs)
-	// "rpc.Serve: accept:accept" is in the suppression list on every platform
-	// (the iptables/RTNETLINK entries are unix-only — see stderr_unix.go vs
-	// stderr_windows.go), so assert against it to keep this test cross-platform.
+	// "rpc.Serve: accept:accept" is suppressed on every platform, unlike the unix-only
+	// iptables entries, so this test stays cross-platform.
 	require.True(t, contains(iErrs, "rpc.Serve: accept:accept tcp4 127.0.0.1:59664: use of closed network connection"))
 	require.False(t, contains(iErrs, "some genuinely unexpected error"))
 }
@@ -118,12 +115,8 @@ func TestProc_SetDetailedStatus_RunningClosesReady(t *testing.T) {
 	require.NotPanics(t, func() { p.SetDetailedStatus(AppDetailedStatusRunning) })
 }
 
-// The hypervisor's app handler writes an optimistic "Starting" straight after
-// StartApp. Against a remote visor those are two RPCs a round-trip apart, and
-// an in-process app on the far end reports its own "Running" inside that gap —
-// so the marker arrives last. It must not pin the app at "Starting", because
-// an app announces "Running" exactly once and nothing would ever undo it: the
-// dot stayed amber until the whole visor was restarted.
+// A late "Starting" after the app reported "Running" must be dropped, because an app
+// announces "Running" only once and would stay stuck at "Starting".
 func TestProc_SetDetailedStatus_LateStartingMarkerIsDropped(t *testing.T) {
 	p := &Proc{readyCh: make(chan struct{}, 1), log: logging.MustGetLogger("proc-test")}
 
@@ -142,9 +135,7 @@ func TestProc_SetDetailedStatus_LateStartingMarkerIsDropped(t *testing.T) {
 	require.Equal(t, AppDetailedStatusStopped, p.DetailedStatus())
 }
 
-// The ordinary case — the marker arrives before the app has said anything —
-// is what paints the dot amber while the app comes up, and must still work.
-// A restart builds a fresh Proc, so readiness never carries across runs.
+// A "Starting" marker that arrives before the app says anything must still apply.
 func TestProc_SetDetailedStatus_EarlyStartingMarkerApplies(t *testing.T) {
 	p := &Proc{readyCh: make(chan struct{}, 1), log: logging.MustGetLogger("proc-test")}
 

@@ -32,9 +32,8 @@ var (
 	discType  string
 )
 
-// pkLocalSentinel is the NoOptDefVal for --pk: a bare `-p` (the flag present
-// with no value) resolves to the LOCAL visor's public key via the visor RPC.
-// It is a placeholder no real (hex) public key can collide with.
+// pkLocalSentinel is the NoOptDefVal of --pk, so a bare -p means the local visor's key.
+// No real hex key can collide with it.
 const pkLocalSentinel = "local"
 
 func init() {
@@ -48,9 +47,7 @@ func init() {
 	discTpCmd.Flags().StringVarP(&discType, "type", "t", "", "list the public keys involved in transports of the given type (e.g. stcpr, sudph, dmsg)")
 	discTpCmd.Flags().StringVar(&tpdURL, "tpdurl", deployment.Prod.TransportDiscovery, "transport discovery url")
 	discTpCmd.Flags().BoolVar(&tpdHTTP, "http", false, "skip the structured visor RPC and query transport discovery via the fetch chain (CXO→DmsgHTTP→DMSG)")
-	// Wire the common fetch-path flags (--no-cxo/--no-rpc/--no-dmsg) so this
-	// command honors them like every other deployment-service fetch.
-	// FetchServiceURL (used in the fallback below) reads them.
+	// Register the common fetch flags, which FetchServiceURL reads in the fallback below.
 	clirpc.RegisterFetchFlags(discTpCmd)
 }
 
@@ -78,23 +75,19 @@ Examples:
 	Run: func(cmd *cobra.Command, args []string) {
 		// Reclaim a space-separated --pk value before anything reads tpPK.
 		adoptSpacedPKArg(args)
-		// A bare `-p` (or `--pk` with an empty value) means "the local visor
-		// pk" — resolve the sentinel to the real hex pk once here so every
-		// path below (discovery, per-key stats, keys-by-type) sees a real key.
+		// Resolve a bare -p to the local visor's hex key once, so every path below sees a real
+		// key.
 		resolveLocalPKSentinel(cmd)
 
-		// --type: list the unique public keys involved in transports of a
-		// given type. Standalone it is network-wide; with --pk it is that
-		// visor's peers on that type. Independent of --id.
+		// --type lists the unique keys in transports of a type, network-wide or, with --pk, that
+		// visor's peers. Independent of --id.
 		if discType != "" {
 			printKeysByType(cmd, tpdURL, discType, tpPK)
 			return
 		}
 
-		// --stats: transport summary from Transport Discovery. Without --pk
-		// this is the network-wide aggregate (computed server-side via
-		// GET /all-transports/stats when available). With --pk it is the same
-		// shape of summary computed over just that visor's transports.
+		// --stats summarizes transports from TPD, network-wide (GET /all-transports/stats) or for
+		// one visor with --pk.
 		if discStats {
 			if tpPK == "" {
 				printNetworkTransportSummary(cmd, tpdURL)
@@ -120,10 +113,8 @@ Examples:
 			internal.Catch(cmd.Flags(), tppk.Set(tpPK))
 		}
 
-		// Skip the structured visor RPC when --http is set, or when --no-rpc
-		// disables the visor RPC step entirely (consistent with the common
-		// fetch chain). In both cases we fall through to FetchServiceURL, which
-		// itself honors --no-cxo/--no-rpc/--no-dmsg.
+		// --http or --no-rpc skips the structured visor RPC and uses FetchServiceURL, which
+		// honors --no-cxo, --no-rpc and --no-dmsg.
 		useHTTPQuery := tpdHTTP || clirpc.NoRPC
 
 		// Try RPC first unless HTTP query is requested
@@ -173,23 +164,8 @@ Examples:
 	},
 }
 
-// resolveLocalPKSentinel turns a bare `-p` (tpPK == pkLocalSentinel) into the
-// local visor's hex public key via the visor RPC. It is a no-op when --pk was
-// given an explicit value or omitted entirely. Resolving the local pk requires
-// the visor RPC (there is no other source of "this visor's" key), so a bare
-// `-p` combined with --no-rpc is a fatal error.
-// adoptSpacedPKArg recovers the value of a space-separated `--pk <key>`.
-//
-// --pk carries a NoOptDefVal so that a bare `-p` can mean "the local visor".
-// The price pflag charges for that is that the flag then binds ONLY the
-// `--pk=<value>` form: in `--pk <value>` the flag takes its NoOptDefVal and
-// the value is split off as a positional argument, which this command used to
-// discard. So `tp disc --pk <someone-else>` reported the LOCAL visor's
-// transports under the requested key's name — a plausible wrong answer, which
-// is worse than an error, and both spaced forms are in the examples above.
-//
-// Adopt that stray argument when it parses as a public key. A non-key
-// argument is left alone so the bare `-p` meaning still holds.
+// adoptSpacedPKArg adopts a positional public key as --pk, since with NoOptDefVal pflag
+// binds only --pk=<value> and `--pk <key>` would report the local visor.
 func adoptSpacedPKArg(args []string) {
 	if tpPK != pkLocalSentinel || len(args) == 0 {
 		return
@@ -218,10 +194,8 @@ func resolveLocalPKSentinel(cmd *cobra.Command) {
 	tpPK = overview.PubKey.Hex()
 }
 
-// fetchAllTransportEntries fetches and decodes the full /all-transports list
-// from Transport Discovery via FetchServiceURL (DmsgHTTP → plain HTTP, honoring
-// --no-cxo/--no-rpc/--no-dmsg). It is the shared fetch behind the by-ID,
-// by-edge, per-key-stats and keys-by-type paths.
+// fetchAllTransportEntries fetches and decodes /all-transports via FetchServiceURL, for
+// the by-ID, by-edge, per-key and keys-by-type paths.
 func fetchAllTransportEntries(cmdFlags *pflag.FlagSet, baseURL string) ([]*transport.Entry, error) {
 	url := fmt.Sprintf("%s/all-transports", baseURL)
 	body, err := clirpc.FetchServiceURL(cmdFlags, url)
@@ -298,9 +272,8 @@ func PrintTransportEntries(cmdFlags *pflag.FlagSet, entries ...*transport.Entry)
 	internal.PrintOutput(cmdFlags, outputEntries, b.String())
 }
 
-// visorNetStatsOutput is the JSON/text payload for `tp disc -s --pk <pk>` (the
-// per-visor transport summary from Transport Discovery). It mirrors
-// netStatsOutput's shape but names the visor and reports its unique peer count.
+// visorNetStatsOutput is the payload of `tp disc -s --pk <pk>`, like netStatsOutput plus
+// the visor and its unique peer count.
 type visorNetStatsOutput struct {
 	PK           string         `json:"pk"`
 	Total        int            `json:"total_transports"`
@@ -308,10 +281,8 @@ type visorNetStatsOutput struct {
 	UniqueVisors int            `json:"unique_visors"`
 }
 
-// aggregateVisorTransports counts a single visor's transports by type and
-// collects the set of distinct peer visors (the other edge of each transport).
-// entries are expected to already be that visor's transports (both edges), as
-// returned by getTransportsByEdge.
+// aggregateVisorTransports counts one visor's transports by type and collects distinct
+// peers. entries must already be that visor's (as from getTransportsByEdge).
 func aggregateVisorTransports(entries []*transport.Entry, pk cipher.PubKey) (byType map[string]int, peers map[cipher.PubKey]struct{}) {
 	byType = make(map[string]int)
 	peers = make(map[cipher.PubKey]struct{})
@@ -326,10 +297,8 @@ func aggregateVisorTransports(entries []*transport.Entry, pk cipher.PubKey) (byT
 	return byType, peers
 }
 
-// printVisorTransportSummary fetches one visor's transports from Transport
-// Discovery (reusing the by-edge fetch) and prints the same shape of summary as
-// the network-wide `tp disc -s`, but computed only over that visor's
-// transports. It is the shared implementation behind `tp disc -s --pk <pk>`.
+// printVisorTransportSummary prints the `tp disc -s --pk <pk>` summary over one visor's
+// transports from Transport Discovery.
 func printVisorTransportSummary(cmd *cobra.Command, baseURL, pkStr string) {
 	var pk cipher.PubKey
 	internal.Catch(cmd.Flags(), pk.Set(pkStr))
@@ -362,9 +331,8 @@ func printVisorTransportSummary(cmd *cobra.Command, baseURL, pkStr string) {
 	internal.PrintOutput(cmd.Flags(), vs, b.String())
 }
 
-// keysByTypeOutput is the JSON/text payload for `tp disc --type <type>`: the
-// distinct public keys involved in transports of that type. When scoped to a
-// single visor (--pk), PK names the visor and PKs are its peers on that type.
+// keysByTypeOutput is the payload of `tp disc --type <type>`. With --pk, PK is the visor
+// and PKs are its peers on that type.
 type keysByTypeOutput struct {
 	Type  string   `json:"type"`
 	PK    string   `json:"pk,omitempty"`
@@ -372,10 +340,8 @@ type keysByTypeOutput struct {
 	PKs   []string `json:"pks"`
 }
 
-// collectKeysByType returns the sorted, de-duplicated hex public keys involved
-// in transports of tpType. When filtered is set, only transports touching
-// filter are considered and only the PEER edge (the other end) is collected —
-// i.e. filter's peers on that transport type.
+// collectKeysByType returns the sorted unique keys in transports of tpType. With
+// filtered, only filter's peers are collected.
 func collectKeysByType(entries []*transport.Entry, tpType string, filter cipher.PubKey, filtered bool) []string {
 	set := make(map[cipher.PubKey]struct{})
 	for _, e := range entries {
@@ -402,9 +368,8 @@ func collectKeysByType(entries []*transport.Entry, tpType string, filter cipher.
 	return pks
 }
 
-// printKeysByType fetches /all-transports, filters to transports of the given
-// type, and prints the distinct public keys involved — network-wide, or (when
-// pkFilter is set) the peers of that visor on the given type.
+// printKeysByType prints the distinct keys in transports of a type, network-wide or the
+// peers of pkFilter.
 func printKeysByType(cmd *cobra.Command, baseURL, tpType, pkFilter string) {
 	entries, err := fetchAllTransportEntries(cmd.Flags(), baseURL)
 	internal.Catch(cmd.Flags(), err)

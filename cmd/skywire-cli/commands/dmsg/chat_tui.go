@@ -1,8 +1,7 @@
 // Package clidmsg cmd/skywire-cli/commands/dmsg/chat_tui.go c4-vis-cli
 //
-// The screen of `cli dmsg chat`, drawn with progkit: the conversation, a line
-// to type into, and the recipient to pick first when none was given. In websh
-// the line is a real text field and the conversation selectable text.
+// The progkit screen of `cli dmsg chat`, with a recipient picker when none was given. In
+// websh the input is a real text field and the conversation selectable.
 package clidmsg
 
 import (
@@ -47,9 +46,8 @@ type chatModel struct {
 	view  *progkit.Text
 	input *progkit.Input
 
-	// peerConnMu guards reuse of an open outbound stream to the pinned
-	// recipient. Re-dialing per message is correct but burns dmsg session
-	// capacity for a conversation of any length.
+	// peerConnMu guards reuse of the outbound stream, since a dial per message wastes dmsg
+	// session capacity.
 	peerConnMu sync.Mutex
 	peerConn   net.Conn
 }
@@ -256,19 +254,15 @@ func (m *chatModel) sendOne(body string) error {
 		return fmt.Errorf("marshal: %w", err)
 	}
 	if err := writeFrame(c, payload); err != nil {
-		// Stream may have died; drop the cached conn so the next
-		// send re-dials. Don't bury the error; surface it on the
-		// failure row.
+		// The stream may be dead, so drop it to re-dial next send and show the error.
 		m.closePeerConn()
 		return fmt.Errorf("write: %w", err)
 	}
 	return nil
 }
 
-// ensurePeerConn returns an open framed stream to the pinned
-// recipient, dialing one if needed. Cached between calls — closed
-// when sendOne sees a write error so a half-dead conn doesn't
-// persist.
+// ensurePeerConn returns the cached stream to the recipient or dials one. sendOne closes it
+// on a write error.
 func (m *chatModel) ensurePeerConn(rpk cipher.PubKey) (net.Conn, error) {
 	m.peerConnMu.Lock()
 	defer m.peerConnMu.Unlock()

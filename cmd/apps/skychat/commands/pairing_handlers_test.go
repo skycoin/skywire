@@ -1,6 +1,6 @@
 // Package commands cmd/apps/skychat/commands/pairing_handlers_test.go c4-app-chat
 //
-// Tests for the /pair handlers with a fake RPC and wire. POST /pair and accept succeed despite
+// Tests the /pair handlers with a fake RPC and wire. POST /pair and accept succeed despite
 // delivery or mark errors, but a failed PairAdd keeps the invite pending.
 package commands
 

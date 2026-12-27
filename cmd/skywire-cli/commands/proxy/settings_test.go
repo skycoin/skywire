@@ -64,9 +64,8 @@ func TestSettingsRowsState(t *testing.T) {
 	}
 }
 
-// A LIST knob is parsed into the text map, validated on the way in, and
-// rendered from what the visor holds rather than from this process's own
-// registry — the CLI never applies a setting to itself.
+// TestApplySettingArgsListKnobs checks list knobs go to the text map, are validated and show
+// the visor's values, as the CLI never applies settings to itself.
 func TestApplySettingArgsListKnobs(t *testing.T) {
 	const pk = "0281a102c82820e811368c8d028cf11b1a985043b726b1bcdb8fce89b27384b2cb"
 

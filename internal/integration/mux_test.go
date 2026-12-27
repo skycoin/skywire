@@ -14,33 +14,8 @@ import (
 	types "github.com/skycoin/skywire/pkg/transport/types"
 )
 
-// TestMux tests route multiplexing with STCPR-only transports.
-//
-// DMSG transports must NOT participate in mux or multi-hop. The router
-// (pkg/router/router_dial.go:695-707) explicitly skips mux setup when the
-// primary route uses a DMSG transport, and every mux-route fetch passes
-// ExcludeDMSG: true. So a real mux test must use only non-DMSG transport
-// types — and to be exercised in Docker E2E (where SUDPH is unavailable),
-// that means STCPR exclusively.
-//
-// Topology — triangle so route-finder has two distinct STCPR-only paths:
-//
-//	visor-c ───────── direct STCPR ─────────► visor-a
-//	     \                                       ↑
-//	      \─ STCPR ──► visor-b ─── STCPR ────────┘
-//
-// With mux=2, skysocks-client establishes two parallel route groups:
-//
-//   - primary  : c → a (1 hop, via the direct c↔a transport)
-//   - alternate: c → b → a (2 hops, via the c↔b and b↔a transports)
-//
-// Traffic generated through the proxy is then expected to land on:
-//
-//   - client side : c↔a direct transport AND c↔b transport
-//   - server side : a↔c direct transport AND a↔b transport
-//
-// Both the per-leg bandwidth check (no leg can be zero) and the proxy
-// requests succeeding are required for the test to pass.
+// TestMux tests mux=2 over a c-a and c-b-a STCPR triangle. DMSG transports cannot mux
+// (pkg/router/router_dial.go), and SUDPH is unavailable in Docker E2E.
 func TestMux(t *testing.T) {
 	tt := []IntegrationTestCase{
 		{
@@ -53,18 +28,12 @@ func TestMux(t *testing.T) {
 					VisorServerName: "",
 					LauncherMode:    "internal",
 				},
-				// skysocks-client is started manually inside the test
-				// body via `proxy start --mux 2`, so the framework's
-				// generic StartApp path is not used here. Listing the
-				// client app here would force a non-mux start before
-				// the test could set MuxRoutes.
+				// skysocks-client is started by hand with `proxy start --mux 2`. Listing it here would
+				// force a non-mux start before MuxRoutes is set.
 			},
 			AppArgsToSet: []AppArg{},
 			TransportsToAdd: []Transport{
-				// Triangle of STCPR transports: c↔a direct + the
-				// two-leg via-b alternative. Order doesn't matter
-				// for the topology, only that all three exist before
-				// the client dials.
+				// All three transports must exist before the client dials. Their order does not matter.
 				{
 					FromVisorHostName: visorC,
 					ToVisorHostName:   visorA,
@@ -88,11 +57,8 @@ func TestMux(t *testing.T) {
 	RunIntegrationTestCase(t, tt)
 }
 
-// muxClientStartTimeoutSec bounds how long `proxy start --mux 2` waits
-// for skysocks-client to reach Running. The CLI polls every 1s; 90s is
-// generous enough to absorb both route-setup phases (primary + mux) on
-// a 2-core CI runner without giving up before the alternate route's
-// route-finder query and 2-hop rule installs complete.
+// muxClientStartTimeoutSec bounds the `proxy start --mux 2` wait, long enough for both
+// primary and mux route setup on a 2-core CI runner.
 const muxClientStartTimeoutSec = 90
 
 func testMuxOverStcprTriangle(t *testing.T, env *TestEnv) {
@@ -121,19 +87,8 @@ func testMuxOverStcprTriangle(t *testing.T, env *TestEnv) {
 	t.Logf("direct  c↔a transport: %s", directTP)
 	t.Logf("bridge  c↔b transport: %s", bridgeTP)
 
-	// Start skysocks-client with mux=2. `proxy start` first calls
-	// sets the --srv arg on the app and launches it under --internal
-	// mode. The CLI polls until the app reaches Running or terminates
-	// with an error and exits.
-	// `proxy start --pk` is the CLI flag for "server public key" (set
-	// up via DoCustomSetting → app's --srv arg internally); the CLI
-	// itself doesn't take --srv.
-	//
-	// The route count is NOT pinned at start any more: `--mux N` used to
-	// set a visor-wide mux_routes, which is the wrong shape for something
-	// that depends on load and on which transports exist between these two
-	// visors right now. Start the session, then reshape the live route
-	// group to two legs with the runtime mux control.
+	// The CLI flag for the server public key is --pk, not --srv. The route count is not set
+	// at start, and the live route group is reshaped with mux control instead.
 	startCmd := fmt.Sprintf(
 		"/release/skywire cli proxy start --rpc %s:3435 --pk %s --addr %s --internal --timeout %d",
 		visorC, serverPK, proxyListenAddr, muxClientStartTimeoutSec,
@@ -147,12 +102,8 @@ func testMuxOverStcprTriangle(t *testing.T, env *TestEnv) {
 	require.NoErrorf(t, widthErr, "proxy mux width 2 failed: %s", widthOut)
 	t.Logf("proxy mux width 2 output: %s", widthOut)
 
-	// `proxy mux width` is a PERSISTED live knob: the visor writes it to
-	// app_settings in its config, so it outlives both the app and the visor
-	// restart the framework's reset performs. Leaving it set hands every later
-	// test on visor-c a two-leg skysocks-client — TestSkysocks documents itself
-	// as a single-route proxy and would silently be something else. Drop it
-	// here so the tests stay independent of each other's order.
+	// `proxy mux width` is persisted in the visor config, so drop it here or later tests on
+	// visor-c get a two-leg skysocks-client.
 	defer func() {
 		resetCmd := fmt.Sprintf("/release/skywire cli proxy settings --reset --rpc %s:3435", visorC)
 		resetOut, resetErr := env.Exec(resetCmd)
@@ -165,9 +116,7 @@ func testMuxOverStcprTriangle(t *testing.T, env *TestEnv) {
 
 	env.VerifyAppRunning(t, visorC, skyenv.SkysocksClientName)
 
-	// Generate proxy traffic. Each request rides whichever route
-	// the mux scheduler picks; over ~20 requests both routes should
-	// see at least one connection apiece.
+	// Over about 20 requests both routes should see at least one connection each.
 	proxyClient, err := env.NewProxyClient(visorC, "", "")
 	require.NoError(t, err, "Failed to create SOCKS5 proxy client")
 
@@ -183,33 +132,18 @@ func testMuxOverStcprTriangle(t *testing.T, env *TestEnv) {
 		if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusNotFound {
 			successCount++
 		}
-		// LEGITIMATE WAIT: Brief pacing between requests to spread
-		// traffic across keep-alive cycles and avoid funneling the
-		// whole burst onto a single connection.
+		// This is a legitimate wait. Pacing keeps the whole burst off a single connection.
 		time.Sleep(100 * time.Millisecond)
 	}
 	t.Logf("%d/%d proxy requests succeeded", successCount, requestCount)
-	// Soft-check: data-plane mux on STCPR-only triangle topology is
-	// known to currently fail keepalive after ~80s
-	// (maxConsecutiveWriteFailures=5 × keepalive interval), causing
-	// skysocks-client to drop. That's a router/mux-keepalive bug
-	// separate from this test's setup-side coverage. Log it for
-	// visibility but don't fail the test on it — TestMux still
-	// validates that:
-	//   - the triangle topology was provisioned correctly
-	//   - SetMuxRoutes(2) RPC succeeded
-	//   - skysocks-client reached Running with mux=2 (i.e., both
-	//     route groups were set up)
-	// TODO: re-enable strict traffic assertion once the mux keepalive
-	// /scheduler bug is fixed.
+	// Soft check, because mux keepalive on this topology fails after about 80s and drops
+	// skysocks-client. TODO: make the traffic assertion strict once that is fixed.
 	if successCount == 0 {
 		t.Logf("WARN: zero proxy requests succeeded — known mux-keepalive issue, not a test failure")
 	}
 
-	// Bandwidth counters are updated asynchronously by the keepalive
-	// loop; poll briefly so the assertion below isn't a tight race
-	// against rule update. waitForNonZeroBandwidth checks the c↔a
-	// transport specifically.
+	// Bandwidth counters update asynchronously with keepalive, so poll briefly to avoid a
+	// race. This checks only the c-a transport.
 	if !env.waitForNonZeroBandwidth(visorC, serverPK, 10*time.Second) {
 		t.Log("Warning: no direct-transport bandwidth recorded yet; proceeding")
 	}
@@ -222,10 +156,7 @@ func testMuxOverStcprTriangle(t *testing.T, env *TestEnv) {
 		SentBytes uint64 `json:"sent_bytes,omitempty"`
 	}
 
-	// Client side — both legs (c↔a direct AND c↔b bridge) must
-	// show non-zero bytes. If only one leg has traffic, mux did
-	// not establish or the scheduler funneled everything to one
-	// route — either way it's a failure.
+	// Both client legs, c-a direct and c-b, must carry bytes, or mux did not establish.
 	var clientTPs []tpWithBW
 	require.NoError(t,
 		env.ExecJSON(
@@ -250,9 +181,7 @@ func testMuxOverStcprTriangle(t *testing.T, env *TestEnv) {
 	}
 	t.Logf("CLIENT  c↔a direct: sent+recv=%d bytes", clientDirectBW)
 	t.Logf("CLIENT  c↔b bridge: sent+recv=%d bytes", clientBridgeBW)
-	// Soft-check: see TODO above re mux-keepalive bug. When the
-	// scheduler/keepalive issue is resolved, these should become
-	// require.Greater calls again.
+	// Soft check for the mux keepalive bug noted above. Use require.Greater once it is fixed.
 	if clientDirectBW == 0 {
 		t.Logf("WARN: client direct c↔a transport carried no bytes")
 	}
