@@ -493,6 +493,7 @@ func (r *router) saveRouteGroupRules(ctx context.Context, rules routing.EdgeRule
 	// put ready nrg and remove raw rg, we won't need it anymore
 	r.rgsNs[rules.Desc] = nrg
 	delete(r.rgsRaw, rules.Desc)
+	closeEarly := rg.closeEarly
 	r.mx.Unlock()
 
 	// Drain aux legs buffered while the group was initializing (#80). No-op on the initiator.
@@ -501,6 +502,12 @@ func (r *router) saveRouteGroupRules(ctx context.Context, rules routing.EdgeRule
 	// Build the faithful-UDP sibling from the reliable session's secret (#2607). Best-effort.
 	if datagram {
 		r.buildDatagramSibling(rules, nsConf, nrg.Conn, tp)
+	}
+
+	for _, packet := range closeEarly {
+		if err := r.handleClosePacket(ctx, packet); err != nil {
+			log.WithError(err).Debug("Failed to handle a close that came during the setup")
+		}
 	}
 
 	return nrg, nil

@@ -203,6 +203,9 @@ func (r *router) handleClosePacket(ctx context.Context, packet routing.Packet) e
 
 	// Endpoint (consume rule).
 	desc := rule.RouteDescriptor()
+	if r.closeEarlyKeep(desc, packet) {
+		return nil
+	}
 	nrg, ok := r.noiseRouteGroup(desc)
 	if !ok {
 		r.rt.DelRules([]routing.RouteID{routeID})
