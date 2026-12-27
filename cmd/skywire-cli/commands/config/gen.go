@@ -330,7 +330,7 @@ func init() {
 	skyenvStringVar(genConfigCmd.Flags(), &addVPNClientSrv, "addvpn", "${ADDVPNPK}", "set vpn server public key for vpn client")
 	gHiddenFlags = append(gHiddenFlags, "addvpn")
 	skyenvArrayVar(genConfigCmd.Flags(), &addVPNServerWhitelist, "vpnwl", "${VPNSERVERWL[@]}", "vpn server whitelist (comma separated; empty allows all)")
-	skyenvStringVar(genConfigCmd.Flags(), &setVPNServerSecure, "secure", "${VPNSEVERSECURE}", "change secure mode status of vpn server")
+	skyenvStringVar(genConfigCmd.Flags(), &setVPNServerSecure, "secure", "${VPNSEVERSECURE}", "true (default) keeps vpn clients out of the local network of the vpn server, false lets them reach it")
 	gHiddenFlags = append(gHiddenFlags, "secure")
 	skyenvStringVar(genConfigCmd.Flags(), &setVPNServerNetIfc, "netifc", "${VPNSEVERNETIFC}", "VPN Server network interface (detected: "+getInterfaceNames()+")")
 	gHiddenFlags = append(gHiddenFlags, "netifc")

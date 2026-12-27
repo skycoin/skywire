@@ -430,7 +430,7 @@ const envfileTemplate = `#
 #--	Whitelist public keys for the vpn server (empty = allow all)
 #VPNSERVERWL=('')
 
-#--	Change secure mode status of vpn server
+#--	Keep VPN clients out of the local network of the VPN server. false lets them reach it
 #VPNSEVERSECURE=''
 
 #--	Set VPN Server network interface - i.e. eth0

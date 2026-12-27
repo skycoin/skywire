@@ -208,7 +208,7 @@ set. Uncomment a line to use it.
 | `VPNKS` | `true` | Set VPN client killswitch |
 | `ADDVPNPK` | `''` | Set vpn server public key for the vpn client to use |
 | `VPNSERVERWL` | `('')` | Whitelist public keys for the vpn server (empty = allow all) |
-| `VPNSEVERSECURE` | `''` | Change secure mode status of vpn server |
+| `VPNSEVERSECURE` | `''` | Keep VPN clients out of the local network of the VPN server. `false` lets them reach it |
 | `VPNSEVERNETIFC` | `''` | Set VPN Server network interface - i.e. eth0 |
 
 ### Skycoin embedded apps
