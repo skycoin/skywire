@@ -41,6 +41,9 @@ func RouteReplaceDev(string, string) error { return errUnsupported }
 // ReplaceDefaultRouteDev is unsupported off Linux.
 func ReplaceDefaultRouteDev(string, int) error { return errUnsupported }
 
+// UnreachableDefaultRoute is unsupported off Linux.
+func UnreachableDefaultRoute(int) error { return errUnsupported }
+
 // FlushTable is unsupported off Linux.
 func FlushTable(int) error { return errUnsupported }
 
@@ -55,9 +58,3 @@ func GetIPv4Forwarding() (string, error) { return "", errUnsupported }
 
 // SetIPv4Forwarding is unsupported off Linux.
 func SetIPv4Forwarding(string) error { return errUnsupported }
-
-// GetIPv6Forwarding is unsupported off Linux.
-func GetIPv6Forwarding() (string, error) { return "", errUnsupported }
-
-// SetIPv6Forwarding is unsupported off Linux.
-func SetIPv6Forwarding(string) error { return errUnsupported }

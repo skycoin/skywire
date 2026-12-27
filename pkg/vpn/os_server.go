@@ -45,18 +45,8 @@ func GetIPv4ForwardingValue() (string, error) {
 	return "", errServerMethodsNotSupported
 }
 
-// GetIPv6ForwardingValue gets current value of IPv6 forwarding.
-func GetIPv6ForwardingValue() (string, error) {
-	return "", errServerMethodsNotSupported
-}
-
 // SetIPv4ForwardingValue sets `val` value of IPv4 forwarding.
 func SetIPv4ForwardingValue(_ logging.FieldLogger, _ string) error {
-	return errServerMethodsNotSupported
-}
-
-// SetIPv6ForwardingValue sets `val` value of IPv6 forwarding.
-func SetIPv6ForwardingValue(_ string) error {
 	return errServerMethodsNotSupported
 }
 
@@ -65,14 +55,9 @@ func EnableIPv4Forwarding(_ logging.FieldLogger) error {
 	return errServerMethodsNotSupported
 }
 
-// EnableIPv6Forwarding enables IPv6 forwarding.
-func EnableIPv6Forwarding() error {
-	return errServerMethodsNotSupported
-}
-
 // EnableIPMasquerading enables IP masquerading for the interface with name `ifcName`.
-func EnableIPMasquerading(_ logging.FieldLogger, _ string) error {
-	return errServerMethodsNotSupported
+func EnableIPMasquerading(_ logging.FieldLogger, _ string) (bool, error) {
+	return false, errServerMethodsNotSupported
 }
 
 // DisableIPMasquerading disables IP masquerading for the interface with name `ifcName`.

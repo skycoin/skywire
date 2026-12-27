@@ -131,7 +131,7 @@ func RunMeshGatewayOnly(ctx context.Context, cfg MeshGatewayConfig, log logging.
 		}
 	}()
 
-	fw, err := newFirewall(log)
+	fw, err := newFirewall(log, "MESHGW")
 	if err != nil {
 		return fmt.Errorf("mesh gateway: firewall backend: %w", err)
 	}

@@ -505,7 +505,11 @@ func (c *Client) serveConn(conn net.Conn) error {
 		// interface doesn't get its values immediately. Reason is unknown,
 		// all credits go to Microsoft. Delay may be different, this one is
 		// fairly large to cover not really performant systems.
-		time.Sleep(13 * time.Second)
+		select {
+		case <-c.closeC:
+			return errors.New("client got closed")
+		case <-time.After(13 * time.Second):
+		}
 	}
 
 	c.logger().Infof("TUN %s all set", tunIP)
@@ -668,6 +672,7 @@ func (c *Client) routeTrafficThroughTUN(tunGateway netip.Addr, newRoute bool) er
 			return err
 		}
 		if err := c.AddRoute(ipv4SecondHalfAddr, tunGateway.String()); err != nil {
+			_ = c.DeleteRoute(ipv4FirstHalfAddr, tunGateway.String()) //nolint:errcheck
 			return err
 		}
 	} else {
@@ -1053,18 +1058,20 @@ func (c *Client) RepinDirectRoutes() (netip.Addr, bool, error) {
 	}
 	c.directIPSMu.Lock()
 	defer c.directIPSMu.Unlock()
-	if gw == c.defaultGateway {
-		return gw, false, nil
+	changed := gw != c.defaultGateway
+	if changed {
+		for _, ip := range c.directIPs {
+			_ = c.delDirect(ip) //nolint:errcheck
+		}
+		c.defaultGateway = gw
 	}
-	for _, ip := range c.directIPs {
-		_ = c.delDirect(ip) //nolint:errcheck
-	}
-	c.defaultGateway = gw
+	// Also with the same gateway: the kernel drops the routes of a link that
+	// goes down, and they are not back when it returns.
 	var errs []error
 	for _, ip := range c.directIPs {
 		if err := c.addDirect(ip); err != nil {
 			errs = append(errs, err)
 		}
 	}
-	return gw, true, errors.Join(errs...)
+	return gw, changed, errors.Join(errs...)
 }

@@ -22,6 +22,7 @@ var errIPTablesMissing = errors.New("iptables is not installed: install the ipta
 const (
 	getIPTablesForwardPolicyCMD    = "iptables -L | grep \"Chain FORWARD\" | tr -d '()' | awk '{print $4}'"
 	setIPTablesForwardPolicyCMDFmt = "iptables --policy FORWARD %s"
+	checkIPMasqueradingCMDFmt      = "iptables -t nat -C POSTROUTING -o %s -j MASQUERADE"
 	enableIPMasqueradingCMDFmt     = "iptables -t nat -A POSTROUTING -o %s -j MASQUERADE"
 	disableIPMasqueradingCMDFmt    = "iptables -t nat -D POSTROUTING -o %s -j MASQUERADE"
 	blockTUNToLocalNetCMDFmt       = "iptables -I FORWARD -i %s -d 192.168.0.0/16,172.16.0.0/12,10.0.0.0/8 -j DROP && iptables -I INPUT -i %s -d 192.168.0.0/16,172.16.0.0/12,10.0.0.0/8 -j DROP"
@@ -74,25 +75,9 @@ func GetIPv4ForwardingValue() (string, error) {
 	return netctl.GetIPv4Forwarding()
 }
 
-// GetIPv6ForwardingValue gets current value of IPv6 forwarding (via /proc).
-func GetIPv6ForwardingValue() (string, error) {
-	return netctl.GetIPv6Forwarding()
-}
-
 // SetIPv4ForwardingValue sets `val` value of IPv4 forwarding (via /proc).
 func SetIPv4ForwardingValue(_ logging.FieldLogger, val string) error {
 	if err := netctl.SetIPv4Forwarding(val); err != nil {
-		if errors.Is(err, unix.EPERM) || errors.Is(err, unix.EACCES) {
-			return errPermissionDenied
-		}
-		return err
-	}
-	return nil
-}
-
-// SetIPv6ForwardingValue sets `val` value of IPv6 forwarding (via /proc).
-func SetIPv6ForwardingValue(val string) error {
-	if err := netctl.SetIPv6Forwarding(val); err != nil {
 		if errors.Is(err, unix.EPERM) || errors.Is(err, unix.EACCES) {
 			return errPermissionDenied
 		}
@@ -106,15 +91,14 @@ func EnableIPv4Forwarding(log logging.FieldLogger) error {
 	return SetIPv4ForwardingValue(log, "1")
 }
 
-// EnableIPv6Forwarding enables IPv6 forwarding.
-func EnableIPv6Forwarding() error {
-	return SetIPv6ForwardingValue("1")
-}
-
 // EnableIPMasquerading enables IP masquerading for the interface with name `ifcName`.
-func EnableIPMasquerading(_ logging.FieldLogger, ifcName string) error {
-	cmd := fmt.Sprintf(enableIPMasqueradingCMDFmt, ifcName)
-	return osutil.RunElevated("sh", "-c", cmd)
+// It reports false when the host had the same rule already, which is not ours to remove.
+func EnableIPMasquerading(_ logging.FieldLogger, ifcName string) (bool, error) {
+	if osutil.RunElevated("sh", "-c", fmt.Sprintf(checkIPMasqueradingCMDFmt, ifcName)) == nil {
+		return false, nil
+	}
+	err := osutil.RunElevated("sh", "-c", fmt.Sprintf(enableIPMasqueradingCMDFmt, ifcName))
+	return err == nil, err
 }
 
 // DisableIPMasquerading disables IP masquerading for the interface with name `ifcName`.

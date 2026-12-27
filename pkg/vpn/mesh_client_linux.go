@@ -14,7 +14,6 @@ import (
 
 	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/skydns"
-	"github.com/skycoin/skywire/pkg/util/osutil"
 	"github.com/skycoin/skywire/pkg/vpnrouter/meshgw"
 )
 
@@ -35,7 +34,7 @@ type meshClientGateway struct {
 	proxy net.Listener
 	dnsU  *miekgdns.Server
 	dnsT  *miekgdns.Server
-	rules [][]string // nat/OUTPUT argv sets we added (for teardown)
+	chain iptablesChain
 }
 
 // meshResolverUpstreams mirrors the fixed upstreams pkg/vpnrouter/router7/dns
@@ -129,45 +128,42 @@ func startMeshClientGateway(ctx context.Context, cfg ClientConfig, log logging.F
 // the resolver's own upstreams exempted to avoid a loop) and synthetic-pool TCP
 // → the transparent proxy.
 func (m *meshClientGateway) installRules(pool string, dnsPort, proxyPort int) error {
+	m.chain = iptablesChain{table: "nat", hook: "OUTPUT", name: "SKYWIRE-MESH-OUTPUT"}
+	if err := m.chain.create(); err != nil {
+		return fmt.Errorf("mesh gateway: create the nat chain: %w", err)
+	}
 	var rules [][]string
 	// Exempt the resolver's upstream queries FIRST (RETURN before the REDIRECT).
 	for _, up := range meshResolverUpstreams {
 		for _, proto := range []string{"udp", "tcp"} {
-			rules = append(rules, []string{
-				"-t", "nat", "-A", "OUTPUT", "-p", proto, "-d", up, "--dport", "53", "-j", "RETURN",
-			})
+			rules = append(rules, []string{"-p", proto, "-d", up, "--dport", "53", "-j", "RETURN"})
 		}
 	}
 	// Redirect all other DNS to the loopback resolver.
 	for _, proto := range []string{"udp", "tcp"} {
-		rules = append(rules, []string{
-			"-t", "nat", "-A", "OUTPUT", "-p", proto, "--dport", "53",
-			"-j", "REDIRECT", "--to-ports", strconv.Itoa(dnsPort),
-		})
+		rules = append(rules, []string{"-p", proto, "--dport", "53", "-j", "REDIRECT", "--to-ports", strconv.Itoa(dnsPort)})
 	}
 	// Redirect synthetic-pool TCP to the transparent proxy.
-	rules = append(rules, []string{
-		"-t", "nat", "-A", "OUTPUT", "-p", "tcp", "-d", pool,
-		"-j", "REDIRECT", "--to-ports", strconv.Itoa(proxyPort),
-	})
+	rules = append(rules, []string{"-p", "tcp", "-d", pool, "-j", "REDIRECT", "--to-ports", strconv.Itoa(proxyPort)})
 	for _, rule := range rules {
-		if err := osutil.RunElevated("iptables", rule...); err != nil {
+		if err := m.chain.add(rule...); err != nil {
 			return fmt.Errorf("mesh gateway OUTPUT rule %v: %w", rule, err)
 		}
-		m.rules = append(m.rules, rule)
+	}
+	if err := m.chain.call(); err != nil {
+		return fmt.Errorf("mesh gateway: call the nat chain: %w", err)
 	}
 	return nil
 }
 
 // stop tears down the nat rules and closes the resolver + proxy. Best-effort.
 func (m *meshClientGateway) stop() {
-	for _, rule := range m.rules {
-		del := append([]string{"-t", "nat", "-D"}, rule[3:]...) // rule[3:] starts at "OUTPUT"
-		if err := osutil.RunElevated("iptables", del...); err != nil {
-			m.log.WithError(err).Warnf("mesh gateway teardown: remove rule %v", rule)
+	if m.chain.name != "" {
+		if err := m.chain.remove(); err != nil {
+			m.log.WithError(err).Warn("mesh gateway teardown: remove the nat chain")
 		}
+		m.chain = iptablesChain{}
 	}
-	m.rules = nil
 	if m.dnsU != nil {
 		_ = m.dnsU.Shutdown() //nolint:errcheck
 	}

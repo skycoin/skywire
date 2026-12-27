@@ -33,7 +33,6 @@ import (
 
 const (
 	sysctlIPv4Forwarding = "net.inet.ip.forwarding"
-	sysctlIPv6Forwarding = "net.inet6.ip6.forwarding"
 	pfConfPath           = "/etc/pf.conf"
 )
 
@@ -62,22 +61,13 @@ var (
 // GetIPv4ForwardingValue gets current value of IPv4 forwarding.
 func GetIPv4ForwardingValue() (string, error) { return getSysctl(sysctlIPv4Forwarding) }
 
-// GetIPv6ForwardingValue gets current value of IPv6 forwarding.
-func GetIPv6ForwardingValue() (string, error) { return getSysctl(sysctlIPv6Forwarding) }
-
 // SetIPv4ForwardingValue sets `val` value of IPv4 forwarding.
 func SetIPv4ForwardingValue(_ logging.FieldLogger, val string) error {
 	return setSysctl(sysctlIPv4Forwarding, val)
 }
 
-// SetIPv6ForwardingValue sets `val` value of IPv6 forwarding.
-func SetIPv6ForwardingValue(val string) error { return setSysctl(sysctlIPv6Forwarding, val) }
-
 // EnableIPv4Forwarding enables IPv4 forwarding.
 func EnableIPv4Forwarding(log logging.FieldLogger) error { return SetIPv4ForwardingValue(log, "1") }
-
-// EnableIPv6Forwarding enables IPv6 forwarding.
-func EnableIPv6Forwarding() error { return SetIPv6ForwardingValue("1") }
 
 func getSysctl(key string) (string, error) {
 	out, err := osutil.RunWithResult("sysctl", "-n", key)
@@ -93,7 +83,7 @@ func setSysctl(key, val string) error {
 
 // EnableIPMasquerading enables IP masquerading for outgoing traffic on `ifcName`
 // by loading a pf nat ruleset and enabling pf.
-func EnableIPMasquerading(log logging.FieldLogger, ifcName string) error {
+func EnableIPMasquerading(log logging.FieldLogger, ifcName string) (bool, error) {
 	pfMu.Lock()
 	defer pfMu.Unlock()
 
@@ -103,16 +93,16 @@ func EnableIPMasquerading(log logging.FieldLogger, ifcName string) error {
 	if err := loadPFRuleset(fmt.Sprintf(pfRulesetFmt, ifcName)); err != nil {
 		log.WithError(err).Warn("pf full ruleset load failed, trying minimal nat-only ruleset")
 		if err := loadPFRuleset(fmt.Sprintf(pfRulesetMinimalFmt, ifcName)); err != nil {
-			return fmt.Errorf("loading pf nat ruleset: %w", err)
+			return false, fmt.Errorf("loading pf nat ruleset: %w", err)
 		}
 	}
 
 	// -E enables pf and is reference-counted, so it does not error if pf is
 	// already enabled (unlike -e).
 	if err := osutil.RunElevated("pfctl", "-E"); err != nil {
-		return fmt.Errorf("enabling pf: %w", err)
+		return false, fmt.Errorf("enabling pf: %w", err)
 	}
-	return nil
+	return true, nil
 }
 
 // DisableIPMasquerading restores the default pf ruleset and, if pf was not

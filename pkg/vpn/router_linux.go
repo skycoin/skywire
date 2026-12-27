@@ -67,16 +67,46 @@ func NewRouter(cfg RouterConfig, log logging.FieldLogger) (*Router, error) {
 // everything back down. It returns the setup error (after best-effort teardown)
 // or nil on clean shutdown.
 func (r *Router) Run(ctx context.Context) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	if err := r.setup(ctx); err != nil {
+		cancel() // teardown waits for the daemons this ends
 		r.teardown()
 		return err
 	}
 	r.log.Infof("vpn-router up: %s (%s) → %s; clients get %s via DHCP",
 		r.cfg.LANInterface, r.variant(), r.tunIfc, r.cfg.Subnet)
-	<-ctx.Done()
+	r.tunFollow(ctx)
 	r.log.Info("vpn-router shutting down")
 	r.teardown()
 	return nil
+}
+
+// tunFollowInterval is how often the default route of the clients is checked.
+const tunFollowInterval = 2 * time.Second
+
+// tunFollow puts the default route back after vpn-client made its TUN again,
+// until ctx ends. The kernel drops the route together with the old TUN.
+func (r *Router) tunFollow(ctx context.Context) {
+	t := time.NewTicker(tunFollowInterval)
+	defer t.Stop()
+	up := true
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		err := netctl.ReplaceDefaultRouteDev(r.tunIfc, lanPolicyTable)
+		if up == (err == nil) {
+			continue
+		}
+		if up = err == nil; up {
+			r.log.Infof("%s is back, clients go through it again", r.tunIfc)
+		} else {
+			r.log.WithError(err).Warnf("%s is gone, clients have no internet until it is back", r.tunIfc)
+		}
+	}
 }
 
 func (r *Router) variant() string {
@@ -101,7 +131,7 @@ func (r *Router) setup(ctx context.Context) error {
 
 	// Firewall backend (iptables by default; nftables under -tags nftfw). Built
 	// before the mesh gateway + NAT, which install rules through it.
-	fw, err := newFirewall(r.log)
+	fw, err := newFirewall(r.log, "ROUTER")
 	if err != nil {
 		return fmt.Errorf("firewall backend: %w", err)
 	}
@@ -306,6 +336,11 @@ func (r *Router) setupNAT() error {
 func (r *Router) setupPolicyRouting() error {
 	lan := r.cfg.LANInterface
 
+	// Without this the clients would use the main table, outside the VPN,
+	// whenever the tun is gone.
+	if err := netctl.UnreachableDefaultRoute(lanPolicyTable); err != nil {
+		return fmt.Errorf("policy route (unreachable, table %d): %w", lanPolicyTable, err)
+	}
 	// default route via the tun device in our private table.
 	if err := netctl.ReplaceDefaultRouteDev(r.tunIfc, lanPolicyTable); err != nil {
 		return fmt.Errorf("policy route (default dev %s table %d): %w", r.tunIfc, lanPolicyTable, err)
