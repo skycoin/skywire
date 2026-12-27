@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	neturl "net/url"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -228,7 +229,7 @@ var pairPollCmd = &cobra.Command{
 		}
 		url := fmt.Sprintf("http://%s/pair/inbox?limit=%d", httpAddr, pairPollLimit)
 		if pairPollSince != "" {
-			url += "&since=" + pairPollSince
+			url += "&since=" + neturl.QueryEscape(pairPollSince)
 		}
 		hc := &http.Client{Transport: chatTransport, Timeout: 5 * time.Second}
 		resp, err := hc.Get(url) //nolint:gosec
@@ -254,7 +255,7 @@ var pairPollCmd = &cobra.Command{
 				b, _ := json.Marshal(m)           //nolint:errcheck
 				_, _ = out.Write(append(b, '\n')) //nolint:errcheck
 			} else {
-				fmt.Fprintf(out, "%s [%s] %s\n", m.TS.UTC().Format(time.RFC3339), m.Peer, m.Text) //nolint:errcheck
+				fmt.Fprintf(out, "%s [%s] %s\n", m.TS.UTC().Format(time.RFC3339), m.Peer, internal.TerminalText(m.Text)) //nolint:errcheck
 			}
 		}
 	},

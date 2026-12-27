@@ -39,8 +39,13 @@ func TestEscapeForOneLine(t *testing.T) {
 			want: `done\n`,
 		},
 		{
+			name: "control characters",
+			in:   "a\x1b[2J\nb\a",
+			want: "a\uFFFD[2J\\nb\uFFFD",
+		},
+		{
 			// Input with nothing to escape must come back byte for byte, with no Builder allocation.
-			name: "tab and control chars left alone",
+			name: "tab left alone",
 			in:   "col1\tcol2",
 			want: "col1\tcol2",
 		},

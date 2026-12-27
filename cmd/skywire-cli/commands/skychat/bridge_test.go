@@ -183,3 +183,21 @@ func TestBridgeProfileNameResetsDeadClient(t *testing.T) {
 		t.Fatalf("a shut-down connection was kept: err %v", err)
 	}
 }
+
+// TestBridgeFileFetchOtherFileOfSameName checks that another file with the
+// same plain name is not posted in place of the attachment.
+func TestBridgeFileFetchOtherFileOfSameName(t *testing.T) {
+	v := &bridgeFilesVisor{held: map[string]string{"cat.jpg": "another cat", "cat-f3.jpg": "cat"}, requested: map[string]string{}}
+	g := &bridgeGroupRPC{groupID: "g1", api: v}
+	var out bytes.Buffer
+	if err := g.FileFetch(context.Background(), bridge.GroupFile{ID: "f3", Name: "cat.jpg", Size: 3}, 100, &out); err != nil || out.String() != "cat" {
+		t.Fatalf("fetched %q, %v", out.String(), err)
+	}
+	delete(v.held, "cat-f3.jpg")
+	out.Reset()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if err := g.FileFetch(ctx, bridge.GroupFile{ID: "f3", Name: "cat.jpg", Size: 3}, 100, &out); err == nil {
+		t.Fatalf("took another file: %q", out.String())
+	}
+}

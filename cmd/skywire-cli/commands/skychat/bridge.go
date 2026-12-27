@@ -400,9 +400,16 @@ var bridgeFilePollInterval = 2 * time.Second
 // FileFetch reads an attachment from skychat's /files/, under findFileByID's names. A file not
 // held is requested from its sender with /request-file.
 func (g *bridgeGroupRPC) FileFetch(ctx context.Context, f bridge.GroupFile, limit int64, dst io.Writer) error {
+	plain := bridge.MediaFileName(f.Name)
+	ext := filepath.Ext(plain)
 	names := []string{f.ID + strings.ToLower(filepath.Ext(f.Name))}
-	if n := bridge.MediaFileName(f.Name); n != "" {
-		names = append(names, n)
+	if plain != "" {
+		names = append(names, strings.TrimSuffix(plain, ext)+"-"+f.ID+ext)
+		// An older skychat saved it under its plain name, which other files can
+		// have too, so only the exact size is taken.
+		if f.Size > 0 {
+			names = append(names, plain)
+		}
 	}
 	requested := false
 	for {
@@ -419,6 +426,9 @@ func (g *bridgeGroupRPC) FileFetch(ctx context.Context, f bridge.GroupFile, limi
 				// skychat serves a file it is still receiving, short or empty,
 				// so a body under the posted size has not arrived yet.
 				if len(out.Body) == 0 || int64(len(out.Body)) < f.Size {
+					continue
+				}
+				if n == plain && int64(len(out.Body)) != f.Size {
 					continue
 				}
 				_, err := dst.Write(out.Body)

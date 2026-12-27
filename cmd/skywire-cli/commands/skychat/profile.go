@@ -113,7 +113,7 @@ func profileText(p visorapi.Profile) string {
 	if p.Avatar != "" {
 		pic = fmt.Sprintf("%d bytes as a data URI", len(p.Avatar))
 	}
-	return fmt.Sprintf("pk:      %s\nname:    %s\npicture: %s\n", p.PK.Hex(), p.Name, pic)
+	return fmt.Sprintf("pk:      %s\nname:    %s\npicture: %s\n", p.PK.Hex(), internal.TerminalText(p.Name), pic)
 }
 
 func profileFlagsSetup() {

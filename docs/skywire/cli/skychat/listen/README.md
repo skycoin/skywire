@@ -11,7 +11,9 @@ Output modes (mutually exclusive — passing both --raw and --json
 errors out):
   text (default): one line per event, format "[sender[/net]] body" for
     inbound messages, "[>sender[/net]] body" for outbound mirrors and
-    other non-inbound directions; reconnect errors to stderr.
+    other non-inbound directions; reconnect errors to stderr. With
+    --persist on the chat app, the stored messages come first, as
+    "[history <time> sender[/net]] body".
     Embedded newlines and carriage returns in the body are escaped to
     the literal two-character sequences \n / \r so every event is
     exactly ONE line of stdout. This is the mode agents and log-line
@@ -25,7 +27,8 @@ errors out):
     JSON's native string encoding (\n, \r, etc are escaped by the JSON
     encoder), so this mode is also one-line-per-event. Event types:
     {"type":"banner",...}    once at startup (addr + filter context)
-    {"type":"msg",...}       a message; fields: ts, from, net, body, dir
+    {"type":"msg",...}       a message; fields: ts, from, net, body, dir,
+                             and "history":true on a stored one
     {"type":"reconnect",...} SSE stream is being re-opened; fields: ts, err, delay_ms
     {"type":"error",...}     unparseable / unexpected; fields: ts, err
     Errors do NOT go to stderr in JSON mode — every signal is on stdout

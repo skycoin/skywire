@@ -6,16 +6,15 @@ package cliskychat
 
 import (
 	"strings"
+
+	internal "github.com/skycoin/skywire/cmd/skywire-cli/cliutil"
 )
 
-// escapeForOneLine writes newlines and carriage returns as literal `\n` and `\r`.
-// Backslashes are escaped first, so the result is reversible.
+// escapeForOneLine writes backslashes, newlines and carriage returns as `\\`, `\n` and `\r`,
+// which is reversible, and replaces other control characters.
 func escapeForOneLine(s string) string {
-	if s == "" {
-		return s
-	}
 	if !strings.ContainsAny(s, "\\\n\r") {
-		return s
+		return internal.TerminalText(s)
 	}
 	var b strings.Builder
 	b.Grow(len(s))
@@ -31,5 +30,5 @@ func escapeForOneLine(s string) string {
 			b.WriteRune(r)
 		}
 	}
-	return b.String()
+	return internal.TerminalText(b.String())
 }
