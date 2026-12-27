@@ -244,6 +244,8 @@ type RouteGroup struct {
 	remoteClosed     chan struct{}
 	closed           chan struct{}
 	closeHold        closeHold
+	// closeEarly is the closes that came before the group was set up, guarded by router.mx.
+	closeEarly []routing.Packet
 	// intakeDone closes when the intake worker has delivered what came before the close.
 	intakeDone chan struct{}
 	// rotateNow runs on_tick at once after a leg death. It is buffered and sent non-blocking,

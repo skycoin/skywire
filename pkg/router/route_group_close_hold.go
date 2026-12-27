@@ -4,6 +4,7 @@
 package router
 
 import (
+	"bytes"
 	"sync"
 	"time"
 
@@ -89,4 +90,22 @@ func (rg *RouteGroup) closeHoldEnd() {
 	if finish != nil {
 		finish()
 	}
+}
+
+// closeEarlyMax bounds what a peer can make this visor keep.
+const closeEarlyMax = 16
+
+// closeEarlyKeep keeps a close for a group that is still being set up. Dropping it would
+// leave this side waiting for a peer that has gone.
+func (r *router) closeEarlyKeep(desc routing.RouteDescriptor, packet routing.Packet) bool {
+	r.mx.Lock()
+	defer r.mx.Unlock()
+	rg := r.rgsRaw[desc]
+	if rg == nil {
+		return false
+	}
+	if len(rg.closeEarly) < closeEarlyMax {
+		rg.closeEarly = append(rg.closeEarly, bytes.Clone(packet))
+	}
+	return true
 }
