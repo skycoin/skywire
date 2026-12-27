@@ -108,10 +108,9 @@ func TestSubscriber_Close(t *testing.T) {
 
 	require.NoError(t, s.Close())
 
-	// Close nils out the subscription map (without flipping a closed flag),
-	// so a subsequent push simply finds no channel for the type and is a
-	// no-op returning nil rather than delivering anywhere.
-	require.NoError(t, PushEvent(s, NewEvent(TCPDial, TCPDialData{})))
+	require.ErrorIs(t, PushEvent(s, NewEvent(TCPDial, TCPDialData{})), ErrSubscriptionsClosed)
+	require.ErrorIs(t, s.Close(), ErrSubscriptionsClosed)
+	require.NotPanics(t, func() { s.OnTCPDial(func(TCPDialData) {}) })
 }
 
 // ---- rpc.go ----------------------------------------------------------------

@@ -1,15 +1,7 @@
-//go:build js
-
-// Package appcommon pkg/app/appcommon/log_store_tinygo.go c2-vis-appsvc
-//
-// In-memory LogStore for the TinyGo js/wasm target, where bbolt (the native
-// backing store in log_store_native.go) does not compile. App log history is
-// local telemetry; a browser visor keeps a bounded ring in memory. The shared
-// interface + NewProcLogger are in log_store.go.
+// Package appcommon pkg/app/appcommon/log_store_memory.go c2-vis-appsvc
 package appcommon
 
 import (
-	"fmt"
 	"io"
 	"strings"
 	"sync"
@@ -18,14 +10,9 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// maxMemLogs bounds the in-memory ring so a long-lived browser app can't grow
-// its log buffer without limit. Oldest entries are dropped first.
+// maxMemLogs bounds the in-memory ring so a long-lived app cannot grow it without limit.
+// The oldest entries are dropped first.
 const maxMemLogs = 4096
-
-// newProcLogStore is the TinyGo (in-memory) backing store for NewProcLogger.
-func newProcLogStore(_ ProcConfig) (LogStore, error) {
-	return newMemLogStore(), nil
-}
 
 type memLogEntry struct {
 	t time.Time
@@ -106,9 +93,3 @@ func (m *memLogStore) Levels() []logging.Level { return logging.AllLevels }
 
 // Flush implements LogStore.
 func (m *memLogStore) Flush() error { return nil }
-
-// LogStoreFileOpen fails here: a browser visor keeps app logs only in memory,
-// and they go with the app.
-func LogStoreFileOpen(_, appName string) (LogStore, error) {
-	return nil, fmt.Errorf("the logs of %s ended with it: a browser visor keeps no log file", appName)
-}

@@ -38,6 +38,9 @@ func isExitError(_ error) bool { return false }
 // startWindowsIPCServer is a no-op on TinyGo (no golang-ipc).
 func (p *Proc) startWindowsIPCServer() error { return nil }
 
+// kill is a no-op on TinyGo (no external process to kill).
+func (p *Proc) kill() {}
+
 // signalStop is a no-op on TinyGo (no external process to signal).
 func (p *Proc) signalStop() error { return nil }
 

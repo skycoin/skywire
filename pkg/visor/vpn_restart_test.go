@@ -50,7 +50,7 @@ func TestFunctionalVPNClientRestartKeepsEnv(t *testing.T) {
 	}, nil, nil, pm)
 	require.NoError(t, err)
 
-	v := &Visor{conf: conf, log: log, appL: appL, procM: pm, tpM: &transport.Manager{}}
+	v := &Visor{ctx: t.Context(), conf: conf, log: log, appL: appL, procM: pm, tpM: &transport.Manager{}}
 	require.NoError(t, v.RestartApp(skyenv.VPNClientName))
 	require.Contains(t, started.ProcEnvs, vpn.TPDiscAddrEnvKey+"="+tpd,
 		"the restarted vpn-client was not given the vpn env")

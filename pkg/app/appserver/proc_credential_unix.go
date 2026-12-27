@@ -12,6 +12,7 @@ package appserver
 
 import (
 	"fmt"
+	"os"
 	"os/exec"
 	"os/user"
 	"strconv"
@@ -57,16 +58,18 @@ func applyProcCredentials(cmd *exec.Cmd, username, group string) error {
 	if cmd.SysProcAttr == nil {
 		cmd.SysProcAttr = &syscall.SysProcAttr{}
 	}
-	cmd.SysProcAttr.Credential = &syscall.Credential{
-		Uid: uint32(uid),
-		Gid: uint32(gid),
-		// NoSetGroups=true — don't try to set supplementary groups
-		// from the user's group memberships. setgroups(2) requires
-		// CAP_SETGID even when not changing the list, and the
-		// "additional groups" surface tends to surprise operators
-		// more than it helps. Set the primary group; that's enough
-		// for filesystem ownership.
-		NoSetGroups: true,
+	credential := &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid)}
+	if os.Geteuid() != 0 {
+		// setgroups(2) needs a right that a visor without root lacks.
+		credential.NoSetGroups = true
+	} else if groups, err := u.GroupIds(); err == nil {
+		// Without this the app keeps the groups of root.
+		for _, group := range groups {
+			if id, err := strconv.ParseUint(group, 10, 32); err == nil {
+				credential.Groups = append(credential.Groups, uint32(id))
+			}
+		}
 	}
+	cmd.SysProcAttr.Credential = credential
 	return nil
 }

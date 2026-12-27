@@ -4,7 +4,7 @@
 //
 // The bbolt-backed LogStore. bbolt does not compile on the TinyGo js/wasm
 // target, so this file is native-only; the in-memory TinyGo store lives in
-// log_store_tinygo.go. The shared interface + NewProcLogger are in log_store.go.
+// log_store_js.go. The shared interface + NewProcLogger are in log_store.go.
 package appcommon
 
 import (
@@ -20,7 +20,6 @@ import (
 	"time"
 
 	"github.com/0magnet/bbolt"
-	bboltErrors "github.com/0magnet/bbolt/errors"
 
 	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/util/bbolthealth"
@@ -50,7 +49,7 @@ func logFileLock(path string) *sync.Mutex {
 }
 
 // NewBBoltLogStore returns a bbolt implementation of an app log store.
-func NewBBoltLogStore(path, appName string) (_ LogStore, err error) {
+func NewBBoltLogStore(path, appName string) (LogStore, error) {
 	mx := logFileLock(path)
 	mx.Lock()
 	defer mx.Unlock()
@@ -62,34 +61,49 @@ func NewBBoltLogStore(path, appName string) (_ LogStore, err error) {
 	if err := bbolthealth.RepairIfCorrupt(path); err != nil {
 		return nil, fmt.Errorf("appcommon: integrity-check %s: %w", path, err)
 	}
-	db, err := bbolt.Open(path, 0606, nil)
-	if err != nil {
+	store := &bBoltLogStore{dbpath: path, bucket: []byte(appName), mx: mx}
+	if err := store.bucketUpdate(func(*bbolt.Bucket) error { return nil }); err != nil {
 		return nil, err
 	}
+	// Older versions made the file readable for everybody.
+	_ = os.Chmod(path, 0600) //nolint:errcheck
+	return store, nil
+}
 
-	defer func() {
-		cErr := db.Close()
-		err = cErr
-	}()
+// logFileWait is how long to wait for another process that has the log file open.
+const logFileWait = 5 * time.Second
 
-	b := []byte(appName)
-	err = db.Update(func(tx *bbolt.Tx) error {
-		if _, err := tx.CreateBucketIfNotExists(b); err != nil {
+// open opens the log file. Call it with the lock held.
+func (l *bBoltLogStore) open() (*bbolt.DB, error) {
+	opts := *bbolt.DefaultOptions
+	opts.Timeout = logFileWait
+	return bbolt.Open(l.dbpath, 0600, &opts)
+}
+
+// bucketUpdate runs change on the app's bucket, which is made if missing. Call it with the
+// lock held.
+func (l *bBoltLogStore) bucketUpdate(change func(b *bbolt.Bucket) error) error {
+	db, err := l.open()
+	if err != nil {
+		return err
+	}
+	return errors.Join(db.Update(func(tx *bbolt.Tx) error {
+		b, err := tx.CreateBucketIfNotExists(l.bucket)
+		if err != nil {
 			return fmt.Errorf("failed to create bucket: %w", err)
 		}
+		return change(b)
+	}), db.Close())
+}
 
-		return nil
-	})
-
-	if err != nil && !errors.Is(err, bboltErrors.ErrBucketExists) {
-		return nil, err
+// linePut stores line under its time. Lines of the same time get a counter behind it, which
+// keeps their order.
+func linePut(b *bbolt.Bucket, lineTime string, line []byte) error {
+	key := []byte(lineTime)
+	for i := 1; b.Get(key) != nil; i++ {
+		key = fmt.Appendf(nil, "%s#%03d", lineTime, i)
 	}
-
-	return &bBoltLogStore{
-		dbpath: path,
-		bucket: b,
-		mx:     mx,
-	}, nil
+	return b.Put(key, line)
 }
 
 // Write implements io.Writer
@@ -102,90 +116,53 @@ func (l *bBoltLogStore) Write(p []byte) (n int, err error) {
 		return 0, io.ErrShortBuffer
 	}
 
-	db, err := bbolt.Open(l.dbpath, 0600, nil)
-	if err != nil {
-		return 0, err
-	}
-
-	defer func() {
-		if closeErr := db.Close(); err == nil {
-			err = closeErr
-		}
-	}()
-
 	// time in RFC3339Nano is between the bytes 1 and 36. This will change if other time layout is in use
-	t := p[1 : 1+len(timeLayout)]
-
-	err = db.Update(func(tx *bbolt.Tx) error {
-		b := tx.Bucket(l.bucket)
-		return b.Put(t, p)
-	})
-
-	if err != nil {
+	t := string(p[1 : 1+len(timeLayout)])
+	if err := l.bucketUpdate(func(b *bbolt.Bucket) error { return linePut(b, t, p) }); err != nil {
 		return 0, err
 	}
-
 	return len(p), nil
 }
 
 // Store implements LogStore
-func (l *bBoltLogStore) Store(t time.Time, s string) (err error) {
+func (l *bBoltLogStore) Store(t time.Time, s string) error {
 	l.mx.Lock()
 	defer l.mx.Unlock()
 
-	db, err := bbolt.Open(l.dbpath, 0600, nil)
-	if err != nil {
-		return err
-	}
-
-	defer func() {
-		cErr := db.Close()
-		err = cErr
-	}()
-
-	parsedTime := []byte(t.In(time.Local).Format(timeLayout))
-
-	return db.Update(func(tx *bbolt.Tx) error {
-		b := tx.Bucket(l.bucket)
-		return b.Put(parsedTime, []byte(s))
-	})
+	lineTime := t.In(time.Local).Format(timeLayout)
+	return l.bucketUpdate(func(b *bbolt.Bucket) error { return linePut(b, lineTime, []byte(s)) })
 }
 
-// LogSince implements LogStore
-func (l *bBoltLogStore) LogsSince(t time.Time) (logs []string, err error) {
+// LogsSince implements LogStore. A line of exactly that time is left out.
+func (l *bBoltLogStore) LogsSince(t time.Time) ([]string, error) {
 	l.mx.Lock()
 	defer l.mx.Unlock()
 
-	db, err := bbolt.Open(l.dbpath, 0600, nil)
+	db, err := l.open()
 	if err != nil {
 		return nil, err
 	}
 
-	defer func() {
-		cErr := db.Close()
-		err = cErr
-	}()
-
-	logs = make([]string, 0)
-
+	logs := make([]string, 0)
 	err = db.View(func(tx *bbolt.Tx) error {
 		b := tx.Bucket(l.bucket)
-		// The keys are the local time text the log lines start with, so a
-		// time sent in another zone has to be spelled the same way.
-		parsedTime := []byte(t.In(time.Local).Format(timeLayout))
-		c := b.Cursor()
-
-		v := b.Get(parsedTime)
-		if v == nil {
-			logs = iterateFromBeginning(c, parsedTime)
+		if b == nil {
 			return nil
 		}
-		c.Seek(parsedTime)
-		logs = iterateFromKey(c)
+		// The keys are the local time text the log lines start with, so a
+		// time sent in another zone has to be spelled the same way.
+		since := []byte(t.In(time.Local).Format(timeLayout))
+		c := b.Cursor()
+		k, v := c.Seek(since)
+		if bytes.Equal(k, since) {
+			k, v = c.Next()
+		}
+		for ; k != nil; k, v = c.Next() {
+			logs = append(logs, string(v))
+		}
 		return nil
 	})
-
-	return logs, err
+	return logs, errors.Join(err, db.Close())
 }
 
 func (l *bBoltLogStore) Fire(entry *logging.Entry) error {
@@ -204,36 +181,9 @@ func (l *bBoltLogStore) Fire(entry *logging.Entry) error {
 		return io.ErrShortBuffer
 	}
 
-	db, err := bbolt.Open(l.dbpath, 0600, nil)
-	if err != nil {
-		return err
-	}
-
-	defer func() {
-		if closeErr := db.Close(); err == nil {
-			err = closeErr
-		}
-	}()
-
 	// time in RFC3339Nano is between the bytes 1 and 36. This will change if other time layout is in use
 	t, _, _ := strings.Cut(str[1:1+len(timeLayout)], "]")
-	err = db.Update(func(tx *bbolt.Tx) error {
-		b := tx.Bucket(l.bucket)
-		if b == nil {
-			// Bucket doesn't exist, create it
-			var createErr error
-			b, createErr = tx.CreateBucketIfNotExists(l.bucket)
-			if createErr != nil {
-				return createErr
-			}
-		}
-		return b.Put([]byte(t), []byte(str))
-	})
-
-	if err != nil {
-		return err
-	}
-	return nil
+	return l.bucketUpdate(func(b *bbolt.Bucket) error { return linePut(b, t, []byte(str)) })
 }
 
 func (l *bBoltLogStore) Levels() []logging.Level {
@@ -242,30 +192,6 @@ func (l *bBoltLogStore) Levels() []logging.Level {
 
 func (l *bBoltLogStore) Flush() error {
 	return nil
-}
-
-func iterateFromKey(c *bbolt.Cursor) []string {
-	logs := make([]string, 0)
-
-	for k, v := c.Next(); k != nil; k, v = c.Next() {
-		logs = append(logs, string(v))
-	}
-
-	return logs
-}
-
-func iterateFromBeginning(c *bbolt.Cursor, parsedTime []byte) []string {
-	logs := make([]string, 0)
-
-	for k, v := c.First(); k != nil; k, v = c.Next() {
-		if bytes.Compare(k, parsedTime) < 0 {
-			continue
-		}
-
-		logs = append(logs, string(v))
-	}
-
-	return logs
 }
 
 // LogStoreFileOpen opens the log store an app left at path, so its logs can

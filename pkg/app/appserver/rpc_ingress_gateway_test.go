@@ -148,6 +148,8 @@ func testRPCIngressGatewayDialErrorWrappingConn(t *testing.T, l *logging.Logger,
 	remoteAddr, localAddr := &appcommon.MockAddr{}, &appcommon.MockAddr{}
 
 	dialConn := &appcommon.MockConn{}
+	dialConn.On("Close").Return(nil).Once()
+	defer func() { dialConn.AssertCalled(t, "Close") }()
 
 	dialConn.On("LocalAddr").Return(localAddr)
 	dialConn.On("RemoteAddr").Return(remoteAddr)
@@ -470,6 +472,8 @@ func testRPCIngressGatewayAcceptErrorWrappingConn(t *testing.T, l *logging.Logge
 	remoteAddr, localAddr := &appcommon.MockAddr{}, &appcommon.MockAddr{}
 
 	acceptConn := &appcommon.MockConn{}
+	acceptConn.On("Close").Return(nil).Once()
+	defer func() { acceptConn.AssertCalled(t, "Close") }()
 
 	acceptConn.On("LocalAddr").Return(localAddr)
 	acceptConn.On("RemoteAddr").Return(remoteAddr)

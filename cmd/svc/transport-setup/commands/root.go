@@ -5,9 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/0magnet/calvin"
 	"github.com/bitfield/script"
@@ -143,6 +145,12 @@ Generate Keys:
 	},
 }
 
+// tpsnRequest starts a request to the transport setup node. It dials the visor over dmsg,
+// which can take a while.
+func tpsnRequest() *script.Pipe {
+	return script.NewPipe().WithHTTPClient(&http.Client{Timeout: 2 * time.Minute})
+}
+
 var addTPCmd = &cobra.Command{
 	Use:                   "add",
 	Short:                 "add transport to remote visor",
@@ -172,7 +180,7 @@ var addTPCmd = &cobra.Command{
 		if err != nil {
 			cmdutil.Fatalf("Error occurred: %v\n", err)
 		}
-		res, err := script.Echo(string(addtpJSON)).Post(tpsnAddr + "/add").String()
+		res, err := tpsnRequest().Echo(string(addtpJSON)).Post(tpsnAddr + "/add").String()
 		if err != nil {
 			cmdutil.Fatalf("Error occurred: %v\n", err)
 		}
@@ -209,7 +217,7 @@ var rmTPCmd = &cobra.Command{
 		if err != nil {
 			cmdutil.Fatalf("Error occurred: %v\n", err)
 		}
-		res, err := script.Echo(string(rmtpJSON)).Post(tpsnAddr + "/remove").String()
+		res, err := tpsnRequest().Echo(string(rmtpJSON)).Post(tpsnAddr + "/remove").String()
 		if err != nil {
 			cmdutil.Fatalf("Error occurred: %v\n", err)
 		}
@@ -229,7 +237,10 @@ var listTPCmd = &cobra.Command{
 	DisableSuggestions:    true,
 	DisableFlagsInUseLine: true,
 	Run: func(_ *cobra.Command, _ []string) {
-		res, err := script.Get(tpsnAddr + "/" + fromPK + "/transports").String()
+		if err := pk1.Set(fromPK); err != nil {
+			cmdutil.Fatalf("invalid public key: %v\n", err)
+		}
+		res, err := tpsnRequest().Get(tpsnAddr + "/" + fromPK + "/transports").String()
 		if err != nil {
 			cmdutil.Fatal("something unexpected happened: ", err, res)
 		}

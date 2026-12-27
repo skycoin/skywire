@@ -3,6 +3,9 @@ package appevent
 
 import (
 	"context"
+	"errors"
+	"maps"
+	"slices"
 	"sync"
 	"time"
 
@@ -15,7 +18,7 @@ type Broadcaster struct {
 	timeout time.Duration
 
 	log     logging.FieldLogger
-	clients map[RPCClient]chan error
+	clients map[RPCClient]int // the events in a row each client did not answer in time
 	closed  bool
 	mx      sync.Mutex
 }
@@ -28,7 +31,7 @@ func NewBroadcaster(log logging.FieldLogger, timeout time.Duration) *Broadcaster
 	return &Broadcaster{
 		timeout: timeout,
 		log:     log,
-		clients: make(map[RPCClient]chan error),
+		clients: make(map[RPCClient]int),
 		closed:  false,
 	}
 }
@@ -37,61 +40,71 @@ func NewBroadcaster(log logging.FieldLogger, timeout time.Duration) *Broadcaster
 func (mc *Broadcaster) AddClient(c RPCClient) {
 	mc.mx.Lock()
 	if !mc.closed {
-		mc.clients[c] = make(chan error, 1)
+		mc.clients[c] = 0
 	}
 	mc.mx.Unlock()
 }
 
-// Broadcast broadcasts an event to all subscribed channels of all rpc gateways.
+// eventsMissedMax is how many events in a row a client may leave unanswered before it is
+// dropped. A single slow answer must not cost an app all later events.
+const eventsMissedMax = 10
+
+// Broadcast sends an event to all clients that subscribed to its type, and waits for them.
 func (mc *Broadcaster) Broadcast(ctx context.Context, e *Event) error {
 	if mc.timeout != 0 {
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithDeadline(ctx, time.Now().Add(mc.timeout))
+		ctx, cancel = context.WithTimeout(ctx, mc.timeout)
 		defer cancel()
 	}
 
 	mc.mx.Lock()
-	defer mc.mx.Unlock()
-
 	if mc.closed {
+		mc.mx.Unlock()
 		return ErrSubscriptionsClosed
 	}
+	clients := slices.Collect(maps.Keys(mc.clients))
+	mc.mx.Unlock()
 
-	if len(mc.clients) == 0 {
-		return nil
-	}
-
-	// Notify all clients of event (if client is subscribed to the event type).
-	for client, errCh := range mc.clients {
-		go notifyClient(ctx, e, client, errCh)
-	}
-
-	// Delete inactive clients and associated error channels.
-	for client, errCh := range mc.clients {
-		if err := <-errCh; err != nil {
-			if err.Error() != "connection is shut down" {
-				mc.log.
-					WithError(err).
-					WithField("close_error", client.Close()).
-					WithField("hello", client.Hello().String()).
-					Warn("Events RPC client closed due to error.")
-			}
-
-			delete(mc.clients, client)
-			close(errCh)
+	// Not under the lock, so that one slow app does not hold up the events of the others.
+	var wg sync.WaitGroup
+	for _, client := range clients {
+		if client.Hello().AllowsEventType(e.Type) {
+			wg.Go(func() { mc.clientNotified(client, client.Notify(ctx, e)) })
 		}
 	}
-
+	wg.Wait()
 	return nil
 }
 
-// notifyClient notifies a client of a given event if client is subscribed to the event type of the event.
-func notifyClient(ctx context.Context, e *Event, client RPCClient, errCh chan error) {
-	var err error
-	if client.Hello().AllowsEventType(e.Type) {
-		err = client.Notify(ctx, e)
+// clientNotified drops a client whose connection ended or that stopped answering.
+func (mc *Broadcaster) clientNotified(client RPCClient, err error) {
+	mc.mx.Lock()
+	defer mc.mx.Unlock()
+
+	missed, ok := mc.clients[client]
+	if !ok {
+		return
 	}
-	errCh <- err
+	if err == nil {
+		mc.clients[client] = 0
+		return
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		if missed++; missed < eventsMissedMax {
+			mc.clients[client] = missed
+			return
+		}
+	}
+
+	delete(mc.clients, client)
+	closeErr := client.Close()
+	if err.Error() != "connection is shut down" {
+		mc.log.
+			WithError(err).
+			WithField("close_error", closeErr).
+			WithField("hello", client.Hello().String()).
+			Warn("Events RPC client closed due to error.")
+	}
 }
 
 // Close implements io.Closer
@@ -104,9 +117,6 @@ func (mc *Broadcaster) Close() error {
 	}
 	mc.closed = true
 
-	for c, errCh := range mc.clients {
-		close(errCh)
-		delete(mc.clients, c)
-	}
+	clear(mc.clients)
 	return nil
 }

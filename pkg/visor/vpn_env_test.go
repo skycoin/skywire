@@ -68,7 +68,7 @@ func (wsAddr) String() string  { return "websocket/unknown-addr" }
 func TestVPNEnvMakerRoutesTheResolverUDPAddress(t *testing.T) {
 	env := func(ar string, udp func() string) map[string]string {
 		conf := &visorconfig.V1{Transport: &visorconfig.Transport{AddressResolver: ar}}
-		envs, err := vpnEnvMaker(conf, nil, nil, nil, udp)()
+		envs, err := vpnEnvMaker(t.Context(), conf, nil, nil, nil, udp)()
 		require.NoError(t, err)
 		out := map[string]string{}
 		for _, kv := range envs {

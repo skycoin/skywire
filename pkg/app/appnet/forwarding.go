@@ -8,6 +8,7 @@ import (
 	"maps"
 	"net"
 	"sync"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -104,7 +105,7 @@ func NewRawTCPForwardConn(log *logging.Logger, network string, firstConn net.Con
 
 // Serve starts accepting local connections and forwarding them to the remote skywire connection
 func (f *RawTCPForwardConn) Serve() {
-	f.log.Debugf("Raw TCP forwarding: listening on localhost:%v -> remote:%v", f.LocalPort, f.RemotePort)
+	f.log.Debugf("Raw TCP forwarding: listening on port %v -> remote:%v", f.LocalPort, f.RemotePort)
 
 	go func() {
 		for {
@@ -119,6 +120,11 @@ func (f *RawTCPForwardConn) Serve() {
 					return
 				}
 				f.log.WithError(err).Warn("Failed to accept local connection, continuing")
+				select {
+				case <-f.closeChan:
+					return
+				case <-time.After(200 * time.Millisecond): // too many open files lasts a while
+				}
 				continue
 			}
 

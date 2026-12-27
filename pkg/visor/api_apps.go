@@ -108,7 +108,9 @@ func (v *Visor) StartAppWithMode(appName, launcherMode string) error {
 		if v.tpM == nil {
 			return ErrTrpMangerNotAvailable
 		}
-		maker := vpnEnvMaker(v.conf, v.dmsgC, v.dmsgDC, v.tpM.TransportRemoteAddrs(), v.arUDPAddress)
+		ctx, cancel := context.WithTimeout(v.ctx, vpnEnvWait)
+		defer cancel()
+		maker := vpnEnvMaker(ctx, v.conf, v.dmsgC, v.dmsgDC, v.tpM.TransportRemoteAddrs, v.arUDPAddress)
 		envs, err = maker()
 		if err != nil {
 			return err
@@ -417,6 +419,9 @@ func (v *Visor) KillApp(appName string) error {
 	return ErrProcNotAvailable
 }
 
+// vpnEnvWait is how long a start by hand waits for a dmsg server.
+const vpnEnvWait = 30 * time.Second
+
 // StartVPNClient implements API.
 func (v *Visor) StartVPNClient(pk cipher.PubKey) error {
 	return v.StartVPNClientWithMode(pk, "")
@@ -441,7 +446,9 @@ func (v *Visor) StartVPNClientWithMode(pk cipher.PubKey, launcherMode string) er
 		if app.Name == skyenv.VPNClientName {
 			// The args are set in the config and in memory, then passed to StartAppWithMode.
 			v.conf.Launcher.Apps[index].Args = []string{"app", "vpn-client", "--srv", pk.Hex()}
-			maker := vpnEnvMaker(v.conf, v.dmsgC, v.dmsgDC, v.tpM.TransportRemoteAddrs(), v.arUDPAddress)
+			ctx, cancel := context.WithTimeout(v.ctx, vpnEnvWait)
+			defer cancel()
+			maker := vpnEnvMaker(ctx, v.conf, v.dmsgC, v.dmsgDC, v.tpM.TransportRemoteAddrs, v.arUDPAddress)
 			envs, err = maker()
 			if err != nil {
 				return err

@@ -18,13 +18,13 @@ const (
 //
 // The backing LogStore is selected per build by newProcLogStore: a bbolt store
 // on native builds (log_store_native.go), an in-memory store on TinyGo
-// (log_store_tinygo.go), where bbolt does not compile.
+// (log_store_js.go), where bbolt does not compile.
 func NewProcLogger(conf ProcConfig, mLog *logging.MasterLogger) (appLog *logging.MasterLogger, db LogStore) {
-	store, err := newProcLogStore(conf)
-	if err != nil {
-		panic(err)
+	db, storeErr := newProcLogStore(conf)
+	if storeErr != nil {
+		// A full disk or a damaged file must not keep the app from starting.
+		db = newMemLogStore()
 	}
-	db = store
 
 	// Create isolated MasterLogger for this app instead of reusing shared one.
 	// This prevents hooks from one app affecting logs from other apps —
@@ -41,12 +41,13 @@ func NewProcLogger(conf ProcConfig, mLog *logging.MasterLogger) (appLog *logging
 	if mLog.Formatter != nil {
 		appLog.Formatter = mLog.Formatter
 	}
-	for _, hooks := range mLog.Hooks {
-		for _, h := range hooks {
-			appLog.AddHook(h)
-		}
+	for _, h := range mLog.HookList() {
+		appLog.AddHook(h)
 	}
 	appLog.AddHook(db)
+	if storeErr != nil {
+		appLog.WithError(storeErr).Warnf("The log file of %s cannot be used, its lines are kept in memory only", conf.AppName)
+	}
 
 	return appLog, db
 }

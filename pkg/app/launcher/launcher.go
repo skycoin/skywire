@@ -45,6 +45,12 @@ type AppLauncher struct {
 	procM appserver.ProcManager
 	apps  map[string]appserver.AppConfig
 	mx    sync.Mutex
+
+	// restarts holds the apps that end by themselves, see restart.go.
+	restarts map[string]*appRestart
+	// extraEnvs is the env each app was last started with besides its config, such as the
+	// addresses the VPN has to route around.
+	extraEnvs map[string][]string
 }
 
 // AppLauncherConfig configures the launcher.
@@ -147,38 +153,44 @@ type EnvMaker func() ([]string, error)
 // EnvMap is a mapping from application name to environment maker function
 type EnvMap map[string]EnvMaker
 
-// AutoStart auto-starts marked apps.
-func (l *AppLauncher) AutoStart(envMap EnvMap) error {
-	if envMap == nil {
-		envMap = make(EnvMap)
-	}
+// AutoStart starts the marked apps. Those in envMap start in the background, as their env may
+// have to wait for the network, which must not hold up the others.
+func (l *AppLauncher) AutoStart(envMap EnvMap) {
 	log := l.log.WithField("func", "AutoStart")
-
-	l.mx.Lock()
-	defer l.mx.Unlock()
-
-	for name, ac := range l.apps {
-		if !ac.AutoStart {
-			continue
-		}
+	start := func(name string, args []string, makeEnvs EnvMaker) {
 		var envs []string
-		if makeEnvs, ok := envMap[name]; ok {
-			var err error
+		var err error
+		if makeEnvs != nil {
 			envs, err = makeEnvs()
-			if err != nil {
-				return fmt.Errorf("error running %s: %w", name, err)
-			}
 		}
-		if err := l.startApp(name, ac.Args, envs); err != nil {
+		if err == nil {
+			err = l.StartApp(name, args, envs)
+		}
+		if err != nil {
 			log.WithError(err).
 				WithField("app_name", name).
-				WithField("args", ac.Args).
+				WithField("args", args).
 				WithField("envs", envs).
 				Warn("Failed to start app.")
 		}
 	}
 
-	return nil
+	l.mx.Lock()
+	marked := make([]appserver.AppConfig, 0, len(l.apps))
+	for _, ac := range l.apps {
+		if ac.AutoStart {
+			marked = append(marked, ac)
+		}
+	}
+	l.mx.Unlock()
+
+	for _, ac := range marked {
+		if makeEnvs, ok := envMap[ac.Name]; ok {
+			go start(ac.Name, ac.Args, makeEnvs)
+			continue
+		}
+		start(ac.Name, ac.Args, nil)
+	}
 }
 
 // AppState returns a single app state of given name.
@@ -287,6 +299,7 @@ func (l *AppLauncher) StartAppWithMode(cmd string, args, envs []string, launcher
 	l.mx.Lock()
 	defer l.mx.Unlock()
 
+	l.restartCancel(cmd)
 	return l.startAppWithMode(cmd, args, envs, launcherMode)
 }
 
@@ -304,10 +317,6 @@ func (l *AppLauncher) DeregisterApp(procKey appcommon.ProcKey) error {
 	defer l.mx.Unlock()
 
 	return l.procM.Deregister(procKey)
-}
-
-func (l *AppLauncher) startApp(cmd string, args, envs []string) error {
-	return l.startAppWithMode(cmd, args, envs, "")
 }
 
 func (l *AppLauncher) startAppWithMode(cmd string, args, envs []string, launcherMode string) error {
@@ -367,6 +376,10 @@ func (l *AppLauncher) startAppWithMode(cmd string, args, envs []string, launcher
 	if err != nil {
 		return err
 	}
+	if l.extraEnvs == nil {
+		l.extraEnvs = make(map[string][]string)
+	}
+	l.extraEnvs[cmd] = envs
 	if err := l.persistPID(cmd, pid); err != nil {
 		log.WithError(err).Warn("Failed to persist pid.")
 	}
@@ -376,74 +389,12 @@ func (l *AppLauncher) startAppWithMode(cmd string, args, envs []string, launcher
 	// re-Starts if the policy demands. Costs one goroutine per
 	// running app; harmless for Never-policy apps (immediate return).
 	if rp := appcommon.RestartPolicy(ac.RestartPolicy); rp != appcommon.RestartNever {
-		go l.watchAndRestart(cmd, args, envs, launcherMode, rp)
+		proc, _ := l.procM.ProcByName(cmd)
+		go l.watchAndRestart(cmd, proc, args, envs, launcherMode, rp)
 	}
 
 	return nil
 }
-
-// watchAndRestart blocks on a proc's exit, then re-Starts it if the
-// supplied RestartPolicy demands. Used by RestartPolicy=Always
-// (critical apps like pty, where operator-initiated stop must not
-// permanently disable the proc) and RestartPolicy=OnFailure (apps
-// that should come back after a crash).
-//
-// Backoff is a fixed 1s — not exponential — because the proc is
-// expected to be either healthy (rare restart) or permanently
-// broken (operator notices in the logs and intervenes). Tight loops
-// burn cycles but don't accumulate state; the visor's app logger
-// surfaces the restart events.
-//
-// Quietly returns when the proc was already de-registered from the
-// proc manager — Wait surfaces ErrNoSuchApp in two distinct cases
-// we have to treat differently:
-//
-//  1. Operator stop via StopApp — handled at the source in StopApp
-//     itself (Always-policy apps re-Start there). We don't want to
-//     double-restart, so this watcher bails on ErrNoSuchApp.
-//  2. Visor shutdown via ProcManager.Close — same observable
-//     signal, but the launcher is going away too; bailing is
-//     correct.
-//
-// The watcher's remaining job is crash recovery: a proc exited
-// without anyone calling StopApp. In that case Wait surfaces the
-// proc's exit error, not ErrNoSuchApp, and the watcher restarts
-// per policy.
-func (l *AppLauncher) watchAndRestart(name string, args, envs []string, launcherMode string, policy appcommon.RestartPolicy) {
-	log := l.log.WithField("func", "watchAndRestart").
-		WithField("app_name", name).
-		WithField("policy", string(policy))
-
-	exitErr := l.procM.Wait(name)
-
-	// Operator stop OR visor shutdown — handled elsewhere. Don't
-	// double-restart and don't fight a visor halt.
-	if errors.Is(exitErr, appserver.ErrNoSuchApp) {
-		log.Debug("proc de-registered before exit; not restarting (operator-stop or visor-shutdown path)")
-		return
-	}
-
-	shouldRestart := policy == appcommon.RestartAlways ||
-		(policy == appcommon.RestartOnFailure && exitErr != nil)
-	if !shouldRestart {
-		return
-	}
-
-	log.WithError(exitErr).Info("proc exited unexpectedly; auto-restarting per RestartPolicy")
-	time.Sleep(restartBackoff)
-
-	if err := l.StartAppWithMode(name, args, envs, launcherMode); err != nil {
-		log.WithError(err).Error("auto-restart failed")
-	}
-}
-
-// restartBackoff is the fixed delay between a proc exit and its
-// policy-driven restart. Fixed (not exponential) because tight
-// restart loops happen on permanently-broken procs and we'd rather
-// the operator see the log flood than have the loop slow down and
-// hide the issue. 1s is generous enough that one or two test
-// restarts during operator workflows aren't perceptible.
-const restartBackoff = time.Second
 
 // StopApp stops running app.
 //
@@ -454,15 +405,21 @@ const restartBackoff = time.Second
 // actually disable an Always-policy app is to remove its config
 // entry and restart the visor. RestartPolicy enforcement for
 // crash recovery (Always + OnFailure) lives in watchAndRestart;
-// that watcher can't reliably distinguish operator-initiated stop
-// from a clean exit because procM.Stop de-registers the proc
-// before Wait observes the exit, surfacing ErrNoSuchApp in both
-// paths — so we handle Always here at the source of truth instead.
+// that watcher leaves an app alone that was told to stop, so Always is
+// handled here.
 func (l *AppLauncher) StopApp(name string) (*appserver.Proc, error) {
 	log := l.log.WithField("func", "StopApp").WithField("app_name", name)
 
+	l.mx.Lock()
+	pending := l.restartCancel(name)
+	l.mx.Unlock()
+
 	proc, ok := l.procM.ProcByName(name)
 	if !ok {
+		if pending {
+			// It had ended and was about to start again.
+			return nil, nil //nolint:nilnil
+		}
 		return nil, ErrAppNotRunning
 	}
 
@@ -472,6 +429,7 @@ func (l *AppLauncher) StopApp(name string) (*appserver.Proc, error) {
 	// procM.procs is mutated by Stop.
 	l.mx.Lock()
 	ac, configured := l.apps[name]
+	envs := l.extraEnvs[name]
 	l.mx.Unlock()
 
 	if err := l.procM.Stop(name); err != nil {
@@ -487,7 +445,7 @@ func (l *AppLauncher) StopApp(name string) (*appserver.Proc, error) {
 		// which code path triggered it.
 		go func() {
 			time.Sleep(restartBackoff)
-			if err := l.StartApp(name, ac.Args, nil); err != nil {
+			if err := l.StartApp(name, ac.Args, envs); err != nil {
 				log.WithError(err).Error("Always-policy auto-restart failed")
 			}
 		}()
@@ -496,16 +454,14 @@ func (l *AppLauncher) StopApp(name string) (*appserver.Proc, error) {
 	return proc, nil
 }
 
-// KillApp stop an app, by its name | We use it on stop apps during its running steps by cli.
+// KillApp ends an app, also one that hangs while it starts. An app that does not run is no
+// error.
 func (l *AppLauncher) KillApp(name string) error {
-	log := l.log.WithField("func", "KillApp").WithField("app_name", name)
-
-	if err := l.killApp(name); err != nil {
-		log.WithError(err).Warn("Failed to kill app.")
-		return err
+	_, err := l.StopApp(name) //nolint:errcheck // checked below
+	if errors.Is(err, ErrAppNotRunning) || errors.Is(err, appserver.ErrNoSuchApp) {
+		return nil
 	}
-
-	return nil
+	return err
 }
 
 // RestartApp restarts a running app.
@@ -513,12 +469,15 @@ func (l *AppLauncher) RestartApp(name, binary string) error {
 	l.log.WithField("func", "RestartApp").WithField("app_name", name).
 		Info("Restarting app...")
 
-	proc, err := l.StopApp(name)
-	if err != nil {
+	l.mx.Lock()
+	envs := l.extraEnvs[name]
+	l.mx.Unlock()
+
+	if _, err := l.StopApp(name); err != nil { //nolint:errcheck // checked here
 		return fmt.Errorf("failed to stop %s: %w", name, err)
 	}
 
-	if err := l.StartApp(binary, nil, procCmdEnv(proc)); err != nil {
+	if err := l.StartApp(binary, nil, envs); err != nil {
 		return fmt.Errorf("failed to start %s: %w", name, err)
 	}
 
@@ -742,7 +701,7 @@ func ensureDir(path *string) error {
 */
 
 func (l *AppLauncher) pidFile() (*os.File, error) {
-	return os.OpenFile(filepath.Join(l.conf.LocalPath, appsPIDFileName), os.O_RDWR|os.O_CREATE, 0606) //nolint:gosec
+	return os.OpenFile(filepath.Join(l.conf.LocalPath, appsPIDFileName), os.O_RDWR|os.O_CREATE, 0600) //nolint:gosec
 }
 
 func (l *AppLauncher) persistPID(appName string, pid appcommon.ProcID) error {
@@ -766,7 +725,7 @@ func (l *AppLauncher) persistPID(appName string, pid appcommon.ProcID) error {
 		log.WithError(err).Warn("Failed to close PID file.")
 	}
 
-	data := fmt.Sprintf("%s %d\n", appName, pid)
+	data := fmt.Sprintf("%s %d %s\n", appName, pid, procStartMark(int(pid)))
 	if err := pathutil.AtomicAppendToFile(pidFName, []byte(data)); err != nil {
 		log.WithError(err).Warn("Failed to save PID to file.")
 	}
@@ -786,20 +745,18 @@ func (l *AppLauncher) killHangingProcesses() error {
 
 	scan := bufio.NewScanner(pidF)
 	for scan.Scan() {
-		appInfo := strings.Split(scan.Text(), " ")
-		if len(appInfo) != 2 {
-			err := errors.New("line should be: [app name] [pid]")
-			log.WithError(err).Warn("skipping malformed pid-file line")
+		// The name may hold spaces, the pid and the start mark do not.
+		line := strings.Fields(scan.Text())
+		if len(line) < 3 {
+			// Files of older versions have no start mark, and their pid may be cut short.
 			continue
 		}
-
-		pid, err := strconv.Atoi(appInfo[1])
+		pid, err := strconv.Atoi(line[len(line)-2])
 		if err != nil {
 			log.WithError(err).Warnf("skipping malformed pid-file line: %q", scan.Text())
 			continue
 		}
-
-		l.killHangingProc(appInfo[0], pid)
+		l.killHangingProc(strings.Join(line[:len(line)-2], " "), pid, line[len(line)-1])
 	}
 	if err = pidF.Close(); err != nil {
 		log.WithError(err).Error("Failed to close file")
@@ -813,10 +770,11 @@ func (l *AppLauncher) killHangingProcesses() error {
 	return nil
 }
 
-func (l *AppLauncher) killHangingProc(appName string, pid int) {
-	if pid <= 0 {
-		// Older pid files list in-process apps as 0. os.FindProcess(0) checks
-		// pidfd first, which kills the whole app before Android 12.
+// killHangingProc kills the process an earlier run of the visor started, unless its pid belongs
+// to another process by now.
+func (l *AppLauncher) killHangingProc(appName string, pid int, startMark string) {
+	// os.FindProcess(0) checks pidfd first, which kills the whole app before Android 12.
+	if pid <= 0 || procStartMark(pid) != startMark {
 		return
 	}
 	log := l.log.WithField("app_name", appName).WithField("pid", pid)
@@ -836,68 +794,15 @@ func (l *AppLauncher) killHangingProc(appName string, pid int) {
 	log.Info("Killed hanging child process that ran previously with this visor.")
 }
 
-func (l *AppLauncher) killApp(appName string) error {
-	log := l.log.WithField("func", "killApp")
-
-	pidF, err := l.pidFile()
-	if err != nil {
-		return err
-	}
-	defer func() {
-		if err := pidF.Close(); err != nil {
-			log.WithError(err).Error("Failed to close file")
-		}
-	}()
-	filename := pidF.Name()
-	log = log.WithField("pid_file", filename)
-
-	scan := bufio.NewScanner(pidF)
-	for scan.Scan() {
-		appInfo := strings.Split(scan.Text(), " ")
-		if len(appInfo) != 2 {
-			err := errors.New("line should be: [app name] [pid]")
-			log.WithError(err).Warn("skipping malformed pid-file line")
-			continue
-		}
-
-		pid, err := strconv.Atoi(appInfo[1])
-		if err != nil {
-			log.WithError(err).Warnf("skipping malformed pid-file line: %q", scan.Text())
-			continue
-		}
-		if appInfo[0] == appName {
-			l.killArbitraryProc(appInfo[0], pid)
-		}
-	}
-
-	return nil
-}
-
-func (l *AppLauncher) killArbitraryProc(appName string, pid int) {
-	if pid <= 0 {
-		return // an in-process app; see killHangingProc
-	}
-	log := l.log.WithField("app_name", appName).WithField("pid", pid)
-
-	p, err := os.FindProcess(pid)
-	if err != nil {
-		if runtime.GOOS != "windows" {
-			log.Info("Process not found.")
-		}
-		return
-	}
-
-	err = p.Signal(syscall.SIGKILL)
-	if err != nil {
-		return
-	}
-	log.Info("Killed process.")
-}
-
 // externalize turns a proc config for an in-process app into one that runs
 // this binary as "<exe> app <name> <args>", where the app gets its own
 // process, for example to pick up the binary's file capabilities.
 func externalize(pc *appcommon.ProcConfig, name string) error {
+	// "skywire app skysocks" and "skywire app skynet" only group the server and the client.
+	switch name {
+	case "skysocks", "skynet":
+		name += "-srv"
+	}
 	exe, err := os.Executable()
 	if err != nil {
 		return fmt.Errorf("run %s as its own process: %w", name, err)

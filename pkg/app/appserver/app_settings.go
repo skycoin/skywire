@@ -151,6 +151,13 @@ func (s *appSettings) set(appName string, vals map[string]int64, text map[string
 	return s.version[appName]
 }
 
+// opsClear drops the pending ops of an app that starts anew. They name tunnels of its last run.
+func (s *appSettings) opsClear(appName string) {
+	s.mx.Lock()
+	defer s.mx.Unlock()
+	delete(s.ops, appName)
+}
+
 // queueOp appends one op for appName and returns its sequence.
 func (s *appSettings) queueOp(appName, kind string, arg int64) uint64 {
 	s.mx.Lock()

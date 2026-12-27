@@ -376,21 +376,17 @@ func readWithTimeout(rdr io.Reader, buf []byte, d time.Duration) error {
 }
 
 // directConn wraps a transport vstream as a net.Conn for the app
-// layer. VStream itself provides Read / Write / Close / RemotePK;
-// directConn fills in the remaining net.Conn surface (addrs +
-// deadlines). Apps that introspect LocalAddr / RemoteAddr only do
+// layer. VStream itself provides Read / Write / Close / deadlines;
+// directConn fills in the addresses. Apps that introspect LocalAddr / RemoteAddr only do
 // so on route-based conns, so the addr stubs are minimal.
 type directConn struct {
 	*transport.VStream
 	remote cipher.PubKey
 }
 
-func (c *directConn) LocalAddr() net.Addr                { return Addr{Net: TypeSkynet} }
-func (c *directConn) RemoteAddr() net.Addr               { return Addr{Net: TypeSkynet, PubKey: c.remote} }
-func (c *directConn) SetDeadline(_ time.Time) error      { return nil }
-func (c *directConn) SetReadDeadline(_ time.Time) error  { return nil }
-func (c *directConn) SetWriteDeadline(_ time.Time) error { return nil }
-func (c *directConn) RemotePK() cipher.PubKey            { return c.remote }
+func (c *directConn) LocalAddr() net.Addr     { return Addr{Net: TypeSkynet} }
+func (c *directConn) RemoteAddr() net.Addr    { return Addr{Net: TypeSkynet, PubKey: c.remote} }
+func (c *directConn) RemotePK() cipher.PubKey { return c.remote }
 
 // SetAppDirectMux installs the visor's AppDirectMux on this
 // networker and starts the accept loop that dispatches inbound

@@ -44,7 +44,7 @@ func TestRootRun_Public(t *testing.T) {
 	resetFlags(t)
 	publicFlag, localFlag, dockerFlag = true, false, false
 
-	out := captureStdout(t, func() { RootCmd.Run(RootCmd, nil) })
+	out := captureStdout(t, func() { require.NoError(t, RootCmd.RunE(RootCmd, nil)) })
 	require.True(t, json.Valid([]byte(out)), "public env should be valid JSON")
 }
 
@@ -52,7 +52,7 @@ func TestRootRun_Local(t *testing.T) {
 	resetFlags(t)
 	publicFlag, localFlag, dockerFlag = false, true, false
 
-	out := captureStdout(t, func() { RootCmd.Run(RootCmd, nil) })
+	out := captureStdout(t, func() { require.NoError(t, RootCmd.RunE(RootCmd, nil)) })
 	require.True(t, json.Valid([]byte(out)), "local env should be valid JSON")
 }
 
@@ -61,7 +61,7 @@ func TestRootRun_Docker(t *testing.T) {
 	publicFlag, localFlag, dockerFlag = false, false, true
 	dockerNetwork = "TESTNET"
 
-	out := captureStdout(t, func() { RootCmd.Run(RootCmd, nil) })
+	out := captureStdout(t, func() { require.NoError(t, RootCmd.RunE(RootCmd, nil)) })
 	require.True(t, json.Valid([]byte(out)), "docker env should be valid JSON")
 	require.Contains(t, out, "TESTNET")
 }
@@ -70,9 +70,7 @@ func TestRootRun_NoFlag(t *testing.T) {
 	resetFlags(t)
 	publicFlag, localFlag, dockerFlag = false, false, false
 
-	// No flag selected → switch falls through, nothing printed.
-	out := captureStdout(t, func() { RootCmd.Run(RootCmd, nil) })
-	require.Empty(t, out)
+	captureStdout(t, func() { require.Error(t, RootCmd.RunE(RootCmd, nil)) })
 }
 
 // ---- subcommand Run closures -----------------------------------------------
@@ -97,7 +95,7 @@ func TestSubcommandRun(t *testing.T) {
 
 func TestRootCmd_Metadata(t *testing.T) {
 	require.Equal(t, "skywire environment generator", RootCmd.Short)
-	require.NotNil(t, RootCmd.Run)
+	require.NotNil(t, RootCmd.RunE)
 
 	got := map[string]bool{}
 	for _, sub := range RootCmd.Commands() {

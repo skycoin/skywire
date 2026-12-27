@@ -115,7 +115,7 @@ Usage:
 		}
 		var setupConf router.SetupConfig
 		if err := json.Unmarshal(raw, &setupConf); err != nil {
-			logger.WithField("raw", string(raw)).Fatalf("Failed to decode config: %s", err)
+			logger.Fatalf("Failed to decode config: %s", err)
 		}
 
 		cfg := &sn.Config{
@@ -162,7 +162,8 @@ var checkHealthCmd = &cobra.Command{
 		// plain-HTTP egress to dmsg-discovery (Caddy fronting was
 		// retired in #3174's wake; HTTP is 404 in prod). Embedded
 		// dmsg-server set seeds the initial bootstrap.
-		ctx := context.Background()
+		ctx, cancelAll := context.WithTimeout(context.Background(), time.Minute)
+		defer cancelAll()
 		bootstrap, err := dmsgboot.BootstrapDmsg(ctx, log, pk, sk,
 			dmsg.Prod.DmsgServers, "", dmsg.DiscAddr(), "")
 		if err != nil {

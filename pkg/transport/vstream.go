@@ -9,10 +9,12 @@ import (
 	"cmp"
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"math"
 	"net"
+	"os"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -25,6 +27,7 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/routing"
 	types "github.com/skycoin/skywire/pkg/transport/types"
+	"github.com/skycoin/skywire/pkg/util/deadline"
 )
 
 // VStream header constants.
@@ -473,8 +476,60 @@ type VStream struct {
 	closed    chan struct{}
 	once      sync.Once
 	mux       *VStreamMux
+
+	readDeadline  streamDeadline
+	writeDeadline streamDeadline
 	// e2e is set on a relayed stream once its Noise handshake is done.
 	e2e *noise.ReadWriter
+}
+
+// streamDeadline is a deadline that is made when it is first set. Most streams never set one.
+type streamDeadline struct {
+	mx   sync.Mutex
+	pipe *deadline.PipeDeadline
+}
+
+func (d *streamDeadline) set(t time.Time) {
+	d.mx.Lock()
+	defer d.mx.Unlock()
+	if d.pipe == nil {
+		pipe := deadline.MakePipeDeadline()
+		d.pipe = &pipe
+	}
+	d.pipe.Set(t)
+}
+
+// passed returns a channel that is closed once the deadline has passed.
+func (d *streamDeadline) passed() <-chan struct{} {
+	d.mx.Lock()
+	defer d.mx.Unlock()
+	if d.pipe == nil {
+		pipe := deadline.MakePipeDeadline()
+		d.pipe = &pipe
+	}
+	return d.pipe.Wait()
+}
+
+// SetDeadline implements net.Conn.
+func (s *VStream) SetDeadline(t time.Time) error {
+	return errors.Join(s.SetReadDeadline(t), s.SetWriteDeadline(t))
+}
+
+// SetReadDeadline implements net.Conn. It also ends a Read that is waiting.
+func (s *VStream) SetReadDeadline(t time.Time) error {
+	if s != nil {
+		s.readDeadline.set(t)
+	}
+	return nil
+}
+
+// SetWriteDeadline implements net.Conn. It is checked before each frame, since a frame cut
+// short would break the transport for the other streams.
+func (s *VStream) SetWriteDeadline(t time.Time) error {
+	if s != nil {
+		s.writeDeadline.set(t)
+	}
+	return nil
 }
 
 // Read implements io.Reader. A relayed stream is read through its end to end
@@ -488,6 +543,12 @@ func (s *VStream) Read(p []byte) (int, error) {
 
 // readRaw reads the frames as they arrived. Handles partial reads correctly.
 func (s *VStream) readRaw(p []byte) (int, error) {
+	passed := s.readDeadline.passed()
+	select {
+	case <-passed:
+		return 0, os.ErrDeadlineExceeded
+	default:
+	}
 	// Return leftover data from previous read first.
 	if len(s.readLeft) > 0 {
 		n := copy(p, s.readLeft)
@@ -501,6 +562,8 @@ func (s *VStream) readRaw(p []byte) (int, error) {
 		}
 		select {
 		case <-s.rq.ready:
+		case <-passed:
+			return 0, os.ErrDeadlineExceeded
 		case <-s.closed:
 			// Deliver frames queued before the FIN before returning EOF.
 			if data, ok := s.rq.pop(); ok {
@@ -536,7 +599,13 @@ func (s *VStream) Write(p []byte) (int, error) {
 
 func (s *VStream) writeRaw(p []byte) (int, error) {
 	n := 0
+	passed := s.writeDeadline.passed()
 	for len(p) > 0 {
+		select {
+		case <-passed:
+			return n, os.ErrDeadlineExceeded
+		default:
+		}
 		chunk := p
 		if len(chunk) > vstreamMaxData {
 			chunk = p[:vstreamMaxData]

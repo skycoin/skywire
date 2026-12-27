@@ -135,9 +135,7 @@ func TestProcConfig_FlagHelpers(t *testing.T) {
 	require.False(t, c.ContainsFlag("missing"))
 
 	require.Equal(t, "abc", c.ArgVal("srv"))
-	// ArgVal returns the following arg regardless of '=' fusion, so a
-	// matched "--passcode=xyz" yields the next token ("plain").
-	require.Equal(t, "plain", c.ArgVal("passcode"))
+	require.Equal(t, "xyz", c.ArgVal("passcode"))
 	require.Equal(t, "", c.ArgVal("missing"))
 }
 

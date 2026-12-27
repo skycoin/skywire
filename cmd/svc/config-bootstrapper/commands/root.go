@@ -123,6 +123,13 @@ HTTP Endpoints:
 	DisableFlagsInUseLine: true,
 	Version:               buildinfo.Version(),
 	Run: func(_ *cobra.Command, _ []string) {
+		var listenErr error
+		defer func() {
+			if listenErr != nil {
+				cmdutil.Exit(1) // after the cleanup, so that a service manager restarts it
+			}
+		}()
+
 		if _, err := buildinfo.Get().WriteTo(cmdutil.Stdout()); err != nil {
 			log.Printf("Failed to output build info: %v", err)
 		}
@@ -190,8 +197,8 @@ HTTP Endpoints:
 
 		select {
 		case <-ctx.Done():
-		case err := <-h.Errors():
-			logger.WithError(err).Error("listener failed")
+		case listenErr = <-h.Errors():
+			logger.WithError(listenErr).Error("listener failed")
 			cancel()
 		}
 

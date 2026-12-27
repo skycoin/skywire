@@ -73,11 +73,11 @@ func TestProcManager_Pop(t *testing.T) {
 	require.Equal(t, err, ErrNoSuchApp)
 	require.Nil(t, app)
 
-	m.procs[appName] = nil
+	m.procs[appName] = &Proc{appName: appName}
 
 	app, err = m.pop(appName)
 	require.NoError(t, err)
-	require.Nil(t, app)
+	require.NotNil(t, app)
 
 	_, ok = m.procs[appName]
 	require.False(t, ok)

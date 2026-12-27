@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"path/filepath"
 	"runtime"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -58,6 +60,22 @@ type Proc struct {
 	conn     net.Conn
 	connCh   chan struct{}
 	connOnce sync.Once
+	// served is closed when the app's connection has ended.
+	served chan struct{}
+
+	// registered marks an app that somebody else started. released is closed once its
+	// connections and listeners are closed.
+	registered bool
+	released   chan struct{}
+
+	// stopRequested is set when the app was told to stop, so its end is no crash.
+	stopRequested atomic.Bool
+	stopGrace     time.Duration // externalStopGrace, shorter in tests
+
+	discMx      sync.Mutex
+	discStopped bool
+
+	ipcServerOnce sync.Once
 
 	m       ProcManager
 	appName string
@@ -138,6 +156,9 @@ func NewProc(mLog *logging.MasterLogger, conf appcommon.ProcConfig, disc appdisc
 		m:         m,
 		appName:   appName,
 		readyCh:   make(chan struct{}, 1),
+		served:    make(chan struct{}),
+		released:  make(chan struct{}),
+		stopGrace: externalStopGrace,
 		cmdStderr: stderr,
 	}
 
@@ -185,18 +206,106 @@ func (p *Proc) InjectConn(conn net.Conn) bool {
 	return ok
 }
 
-// AwaitConn waits for the connection.
+// AwaitConn waits for the connection. It reports false when the wait ended without one.
 func (p *Proc) AwaitConn() bool {
 	<-p.connCh
+	if p.conn == nil {
+		return false
+	}
 	rpcS := rpc.NewServer()
 	if err := registerIngressRPC(rpcS, p.conf.ProcKey.String(), p.rpcGW); err != nil {
 		panic(err)
 	}
 
-	go rpcS.ServeConn(p.conn)
+	go rpcS.ServeConn(&endNotifyConn{Conn: p.conn, ended: p.served})
 
 	p.log.Debug("Associated and serving proc conn.")
 	return true
+}
+
+// endNotifyConn closes ended at its first read error. ServeConn itself only returns after all
+// pending calls, and a waiting Accept has no end until the listeners are closed.
+type endNotifyConn struct {
+	net.Conn
+	ended chan struct{}
+	once  sync.Once
+}
+
+func (c *endNotifyConn) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	if err != nil {
+		c.once.Do(func() { close(c.ended) })
+	}
+	return n, err
+}
+
+// connected reports whether the app ever connected. A registered app that disconnects is
+// taken out of the manager.
+func (p *Proc) connected() bool {
+	p.rpcGWMu.Lock()
+	defer p.rpcGWMu.Unlock()
+	return p.rpcGW != nil
+}
+
+// serveRegistered serves an app that somebody else started until it disconnects or is
+// stopped, then frees its ports.
+func (p *Proc) serveRegistered() {
+	if p.AwaitConn() {
+		<-p.served
+		p.connsClose()
+	}
+	p.discStop()
+	close(p.released)
+	if pm, ok := p.m.(*procManager); ok {
+		pm.mx.Lock()
+		pm.procRemove(p)
+		pm.mx.Unlock()
+	}
+}
+
+// connsClose closes the app's own connection and all it opened through the visor.
+func (p *Proc) connsClose() {
+	if err := p.conn.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+		p.log.WithError(err).Warn("Closing proc conn returned unexpected error.")
+	}
+	p.rpcGW.cm.CloseAll()
+	p.rpcGW.lm.CloseAll()
+}
+
+// StopRequested reports whether the app was told to stop, by the operator or by the end of
+// the visor.
+func (p *Proc) StopRequested() bool { return p.stopRequested.Load() }
+
+// discStart lists the app in service discovery, unless it was stopped already.
+func (p *Proc) discStart() {
+	p.discMx.Lock()
+	defer p.discMx.Unlock()
+	if !p.discStopped {
+		p.disc.Start()
+	}
+}
+
+func (p *Proc) discStop() {
+	p.discMx.Lock()
+	defer p.discMx.Unlock()
+	p.discStopped = true
+	p.disc.Stop()
+}
+
+// discStartWhenReady lists the app once it reports that it runs.
+func (p *Proc) discStartWhenReady() {
+	select {
+	case <-p.readyCh:
+		p.discStart()
+	case <-p.appCtx.Done():
+	}
+}
+
+// ipcServerDone ends the wait for the Windows IPC server, also when there will be none.
+func (p *Proc) ipcServerDone() {
+	if runtime.GOOS == "windows" {
+		p.ipcServerOnce.Do(p.ipcServerWg.Done)
+	}
 }
 
 // Start starts the application.
@@ -239,7 +348,15 @@ func (p *Proc) startInProcess() error {
 	envs := p.conf.Envs()
 	appcommon.SetInternalAppEnv(p.conf.ProcKey, envs)
 
+	// An app that returns or is stopped before it connected would leave the handshake below
+	// waiting on the pipe for good.
+	context.AfterFunc(p.appCtx, func() {
+		_ = serverConn.Close() //nolint:errcheck
+		_ = appConn.Close()    //nolint:errcheck
+	})
+
 	runReturned := make(chan struct{})
+	var runErr error // read it after runReturned is closed
 	go func() {
 		// Internal apps use their isolated logger directly via p.log
 		// Do NOT replace global os.Stdout/os.Stderr as it causes race conditions
@@ -247,35 +364,26 @@ func (p *Proc) startInProcess() error {
 
 		defer func() {
 			if r := recover(); r != nil {
-				p.errMx.Lock()
-				p.err = fmt.Sprintf("app panic: %v", r)
-				p.errMx.Unlock()
+				runErr = fmt.Errorf("app panic: %v", r)
+				p.SetError(runErr.Error())
 				p.log.Errorf("App %s panicked: %v", p.conf.AppName, r)
 			}
 
+			// The return of RunFunc is what the exit is for an external app. Cancel before the
+			// env is unset, since that waits for the start lock the start may still hold.
+			p.appCancelCtx()
 			appcommon.UnsetInternalAppEnv(p.conf.ProcKey, envs)
-
-			// An in-process app exiting on its own (RunFunc returned or
-			// panicked) is the equivalent of an external app's process
-			// exiting. Cancel appCtx so the lifecycle goroutine runs its
-			// teardown (conn.Close + cm/lm.CloseAll), which closes the app's
-			// appnet listeners and frees their porter ports. Without this an
-			// app that reserves a port and then errors (e.g. "port already
-			// bound") leaks that reservation, so it can never be restarted on
-			// the same port. The external path already gets this via cmd.Wait.
-			if p.appCancelCtx != nil {
-				p.appCancelCtx()
-			}
 			close(runReturned)
 		}()
 
 		p.log.Debug("Calling app RunFunc")
-		err := runFunc(p.appCtx, p.conf.ProcArgs)
-		if err != nil {
-			p.errMx.Lock()
-			p.err = err.Error()
-			p.errMx.Unlock()
-			p.log.WithError(err).Error("App RunFunc returned error")
+		runErr = runFunc(p.appCtx, p.conf.ProcArgs)
+		if p.StopRequested() && errors.Is(runErr, context.Canceled) {
+			runErr = nil
+		}
+		if runErr != nil {
+			p.SetError(runErr.Error())
+			p.log.WithError(runErr).Error("App RunFunc returned error")
 		} else {
 			p.log.Debug("App RunFunc returned normally")
 		}
@@ -285,6 +393,8 @@ func (p *Proc) startInProcess() error {
 	select {
 	case <-configReadDone:
 		// App has read its config, safe to release lock
+	case <-p.appCtx.Done():
+		// App ended without reading it
 	case <-time.After(30 * time.Second):
 		p.log.Warn("Timeout waiting for app to read config, releasing lock anyway")
 	}
@@ -297,92 +407,43 @@ func (p *Proc) startInProcess() error {
 			p.ended()
 		}()
 
+		defer p.waitMx.Unlock()
+		defer func() {
+			p.appCancelCtx()
+			if p.runFuncAwaitReturn(runReturned) && !p.StopRequested() {
+				p.waitErr = runErr
+			}
+		}()
+		defer p.ipcServerDone()
+
 		pm, ok := p.m.(*procManager)
 		if !ok {
-			_ = serverConn.Close() //nolint:errcheck
-			_ = appConn.Close()    //nolint:errcheck
-			p.appCancelCtx()
-			p.waitMx.Unlock()
 			p.log.Error("Failed to cast ProcManager to procManager.")
 			return
 		}
-
 		hello, err := appevent.DoRespHandshake(pm.eb, serverConn)
 		if err != nil {
-			_ = serverConn.Close() //nolint:errcheck
-			_ = appConn.Close()    //nolint:errcheck
-			p.appCancelCtx()
-			p.waitMx.Unlock()
 			p.log.WithError(err).Error("Failed to do handshake with in-process app.")
 			return
 		}
-
 		if hello.ProcKey != p.conf.ProcKey {
-			_ = serverConn.Close() //nolint:errcheck
-			_ = appConn.Close()    //nolint:errcheck
-			p.appCancelCtx()
-			p.waitMx.Unlock()
 			p.log.Error("In-process app hello ProcKey mismatch.")
 			return
 		}
-
-		if !p.InjectConn(serverConn) {
-			_ = serverConn.Close() //nolint:errcheck
-			_ = appConn.Close()    //nolint:errcheck
-			p.appCancelCtx()
-			p.waitMx.Unlock()
+		if !p.InjectConn(serverConn) || !p.AwaitConn() {
 			return
 		}
 
-		select {
-		case _, ok := <-p.connCh:
-			if !ok {
-				p.appCancelCtx()
-				p.waitMx.Unlock()
-				return
-			}
-		case <-time.After(ProcStartTimeout):
-			p.waitErr = fmt.Errorf("app failed to connect within %s", ProcStartTimeout)
-			p.waitMx.Unlock()
-			p.connOnce.Do(func() { close(p.connCh) })
-			return
-		}
-
-		if ok := p.AwaitConn(); !ok {
-			p.appCancelCtx()
-			p.waitMx.Unlock()
-			return
-		}
-
-		go func() {
-			select {
-			case <-p.readyCh:
-				p.disc.Start()
-			case <-p.appCtx.Done():
-				// Torn down before the app reported Running — don't start
-				// discovery for a now-dead app; just exit instead of leaking
-				// this goroutine blocked on readyCh forever.
-			}
-		}()
-		defer p.disc.Stop()
+		go p.discStartWhenReady()
+		defer p.discStop()
 
 		if err := p.startWindowsIPCServer(); err != nil {
-			p.appCancelCtx()
-			p.waitMx.Unlock()
-			p.ipcServerWg.Done()
+			p.log.WithError(err).Error("Failed to start the IPC server.")
 			return
 		}
 
 		<-p.appCtx.Done()
-
-		if err := p.conn.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
-			p.log.WithError(err).Warn("Closing proc conn returned unexpected error.")
-		}
-		p.rpcGW.cm.CloseAll()
-		p.rpcGW.lm.CloseAll()
-		p.runFuncAwaitReturn(runReturned)
-
-		p.waitMx.Unlock()
+		p.connsClose()
 	}()
 
 	return nil
@@ -406,18 +467,32 @@ const runFuncStopGrace = 10 * time.Second
 // runFuncAwaitReturn holds Stop and Wait until RunFunc has returned, as an
 // external app's process has exited by then. Returning earlier let a stopped
 // app go on writing to its work dir, or a restart run beside the old one.
-func (p *Proc) runFuncAwaitReturn(runReturned <-chan struct{}) {
+func (p *Proc) runFuncAwaitReturn(runReturned <-chan struct{}) bool {
 	timer := time.NewTimer(runFuncStopGrace)
 	defer timer.Stop()
 	select {
 	case <-runReturned:
+		return true
 	case <-timer.C:
 		p.log.Warnf("App RunFunc did not return within %s of the stop", runFuncStopGrace)
+		return false
 	}
 }
 
+// externalStopGrace is how long an external app may take to end before it is killed. A
+// coin daemon needs some seconds to close its database.
+const externalStopGrace = 20 * time.Second
+
 // Stop stops the application.
 func (p *Proc) Stop() error {
+	if p.registered {
+		p.connOnce.Do(func() { close(p.connCh) })
+		if p.conn != nil {
+			_ = p.conn.Close() //nolint:errcheck
+		}
+		<-p.released
+		return nil
+	}
 	if p.isRunning.Load() == 0 {
 		return errProcNotStarted
 	}
@@ -426,13 +501,16 @@ func (p *Proc) Stop() error {
 		p.appCancelCtx()
 	}
 
+	kill := time.AfterFunc(p.stopGrace, p.kill)
+	defer kill.Stop()
+
 	// External app: deliver the stop signal (SIGINT / IPC shutdown). No-op for
 	// in-process apps and on TinyGo (see proc_external_*.go).
 	if err := p.signalStop(); err != nil {
 		return err
 	}
 
-	p.disc.Stop()
+	p.discStop()
 
 	p.waitMx.Lock()
 	defer func() {
@@ -689,10 +767,26 @@ func (p *Proc) ConnectionsSummary() []ConnectionSummary {
 	return summaries
 }
 
-// storeLog attaches the app's file log hook at <local_path>/log/skywire.log.
+// logFileHooks holds the hook of each log file. Two writers on one file rotate it apart, and
+// the lines of one of them are lost.
+var logFileHooks sync.Map
+
+// LogFileHook returns the one hook that writes the text log at path.
+func LogFileHook(path string) logging.Hook {
+	if abs, err := filepath.Abs(path); err == nil {
+		path = abs
+	}
+	hook, _ := logFileHooks.LoadOrStore(path, newAppLogHook(path))
+	return hook.(logging.Hook)
+}
+
+// storeLog attaches the app's file log hook at <local_path>/log/skywire.log, unless it came
+// with the visor's hooks.
 func storeLog(log *logging.MasterLogger, localPath string) {
-	path := localPath + "/log/skywire.log"
-	log.Hooks.Add(newAppLogHook(path))
+	hook := LogFileHook(filepath.Join(localPath, "log", "skywire.log"))
+	if !slices.Contains(log.HookList(), hook) {
+		log.AddHook(hook)
+	}
 }
 
 // newAppLogHook builds the file hook for the app log at path.
