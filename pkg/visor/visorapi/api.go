@@ -389,7 +389,7 @@ type Forwarding interface {
 	DialUDPForward(remotePK cipher.PubKey, remotePort, localPort int) error
 	StopUDPForward(localPort int) error
 	ListUDPForwards() ([]int, error)
-	ConnectRawTCP(network string, remotePK cipher.PubKey, remotePort, localPort int) (uuid.UUID, error)
+	ConnectRawTCP(network string, remotePK cipher.PubKey, remotePort, localPort int, shared bool) (uuid.UUID, error)
 	DisconnectRawTCP(id uuid.UUID) error
 	ListRawTCP() (map[uuid.UUID]*appnet.RawTCPForwardConn, error)
 }

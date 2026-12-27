@@ -53,6 +53,14 @@ Stop a client:
 skywire cli skynet stop --name skynet-client-9000
 ```
 
+## Connecting from the hypervisor UI
+
+The Skynet page of the hypervisor UI also maps a remote port to a local one.
+The local port answers only on the visor's own machine, unless you tick "Share
+with the local network". The list shows which ports are shared. Ports mapped
+by a version older than this setting stay shared. An older visor always
+shares the port, and the UI says so.
+
 ## When skynet routes fail: dmsg fallback
 
 A skynet route needs a transport between the visors or through others. When

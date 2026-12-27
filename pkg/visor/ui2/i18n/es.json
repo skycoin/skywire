@@ -1119,7 +1119,12 @@
     },
     "skynet": {
       "model-key-file": "Archivo de clave del modelo, en lugar de un destino (necesita lista blanca)",
-      "model-key-service": "servicio de clave del modelo"
+      "model-key-service": "servicio de clave del modelo",
+      "share-lan": "Compartir con la red local",
+      "open-to": "Abierto a",
+      "open-to-lan": "Red local",
+      "open-to-machine": "Solo la máquina del visor",
+      "shared-old-visor": "Conectado, pero este visor es demasiado antiguo para mantener privado el puerto. La red local puede acceder a él. Actualiza el visor o desconecta."
     }
   }
 }

@@ -398,6 +398,7 @@ func (p *visorStatusProvider) fillSkynetLayer(snap *proxystatus.Snapshot) {
 				Network:    c.Network,
 				LocalPort:  c.LocalPort,
 				RemotePort: c.RemotePort,
+				LocalOnly:  c.LocalOnly,
 			})
 		}
 		slices.SortFunc(snap.Conns, func(a, b proxystatus.Conn) int {

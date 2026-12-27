@@ -205,7 +205,7 @@ func TestRawTCPForwarding(t *testing.T) {
 	remoteA, remoteB := net.Pipe()
 
 	// localPort 0 → OS-assigned free port; empty network defaults to skynet.
-	fwd, err := NewRawTCPForwardConn(log, "", remoteB, nil, 8080, 0)
+	fwd, err := NewRawTCPForwardConn(log, "", remoteB, nil, 8080, 0, false)
 	require.NoError(t, err)
 	require.Equal(t, "skynet", fwd.Network)
 
@@ -256,7 +256,7 @@ func TestNewRawTCPForwardConnListenError(t *testing.T) {
 
 	_, remoteB := net.Pipe()
 	defer remoteB.Close() //nolint:errcheck
-	_, err = NewRawTCPForwardConn(logging.MustGetLogger("fwd-err"), "skynet", remoteB, nil, 1, port)
+	_, err = NewRawTCPForwardConn(logging.MustGetLogger("fwd-err"), "skynet", remoteB, nil, 1, port, false)
 	require.Error(t, err)
 }
 

@@ -281,6 +281,8 @@ type Conn struct {
 	Network    string `json:"network,omitempty"`
 	LocalPort  int    `json:"local_port,omitempty"`
 	RemotePort int    `json:"remote_port,omitempty"`
+	// LocalOnly is false when the local network can open LocalPort too.
+	LocalOnly bool `json:"local_only"`
 }
 
 // RangeSplit is the live range-split summary for the skysocks surface. It is

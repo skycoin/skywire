@@ -77,6 +77,7 @@ func (hv *Hypervisor) postSkynetConnect() http.HandlerFunc {
 			RemotePK   cipher.PubKey `json:"remote_pk"`
 			RemotePort int           `json:"remote_port"`
 			LocalPort  int           `json:"local_port"`
+			Shared     bool          `json:"shared"`
 		}
 		if err := httputil.ReadJSON(r, &reqBody); err != nil {
 			if err != io.EOF {
@@ -85,7 +86,7 @@ func (hv *Hypervisor) postSkynetConnect() http.HandlerFunc {
 			httputil.WriteJSON(w, r, http.StatusBadRequest, usermanager.ErrMalformedRequest)
 			return
 		}
-		id, err := ctx.API.ConnectRawTCP(reqBody.Network, reqBody.RemotePK, reqBody.RemotePort, reqBody.LocalPort)
+		id, err := ctx.API.ConnectRawTCP(reqBody.Network, reqBody.RemotePK, reqBody.RemotePort, reqBody.LocalPort, reqBody.Shared)
 		if err != nil {
 			httputil.WriteJSON(w, r, http.StatusInternalServerError, err)
 			return

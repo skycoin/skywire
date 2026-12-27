@@ -118,6 +118,7 @@ func TestRenderSkynetLayerSections(t *testing.T) {
 		},
 		Conns: []Conn{
 			{ID: "3f2b1c00-0000-4000-8000-000000000001", Network: "skynet", LocalPort: 3000, RemotePort: 8080},
+			{ID: "3f2b1c00-0000-4000-8000-000000000002", Network: "skynet", LocalPort: 3001, RemotePort: 8081, LocalOnly: true},
 		},
 	}
 	page := string(Render(snap))
@@ -125,7 +126,7 @@ func TestRenderSkynetLayerSections(t *testing.T) {
 		"proxy layer", "up 45s", "127.0.0.1:4446",
 		"skysocks-client · running", "127.0.0.1:1080",
 		"forwarded ports", "8080", "3000", "web",
-		"active forwarded conns", "3f2b1c00-0000-4000-8000-000000000001",
+		"active forwarded conns", "<td>local network</td>", "<td>this machine</td>", "3f2b1c00-0000-4000-8000-000000000001",
 		"No active route group", // skynet CAN have a route group; it just has none now
 	} {
 		if !strings.Contains(page, want) {

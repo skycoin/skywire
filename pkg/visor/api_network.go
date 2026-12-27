@@ -153,8 +153,8 @@ func (v *Visor) refreshWebsiteHandler(log *logging.Logger) {
 }
 
 // ConnectRawTCP implements API, forwarding a local TCP port over "skynet" (default) or
-// "dmsg". It returns the ID for DisconnectRawTCP.
-func (v *Visor) ConnectRawTCP(network string, remotePK cipher.PubKey, remotePort, localPort int) (uuid.UUID, error) {
+// "dmsg". shared opens the port to the local network. It returns the ID for DisconnectRawTCP.
+func (v *Visor) ConnectRawTCP(network string, remotePK cipher.PubKey, remotePort, localPort int, shared bool) (uuid.UUID, error) {
 	if !isPortAvailable(v.log, localPort) {
 		return uuid.UUID{}, fmt.Errorf(":%v local port already in use", localPort)
 	}
@@ -171,13 +171,13 @@ func (v *Visor) ConnectRawTCP(network string, remotePK cipher.PubKey, remotePort
 	if err != nil {
 		return uuid.UUID{}, err
 	}
-	forwardConn, err := appnet.NewRawTCPForwardConn(v.log, network, first, dial, remotePort, localPort)
+	forwardConn, err := appnet.NewRawTCPForwardConn(v.log, network, first, dial, remotePort, localPort, shared)
 	if err != nil {
 		_ = first.Close() //nolint:errcheck
 		return uuid.UUID{}, err
 	}
 	forwardConn.Serve()
-	saved := rawTCPForward{Network: network, RemotePK: remotePK, RemotePort: remotePort, LocalPort: localPort}
+	saved := rawTCPForward{Network: network, RemotePK: remotePK, RemotePort: remotePort, LocalPort: localPort, LocalOnly: !shared}
 	if err := v.rawTCPForwards.add(saved); err != nil {
 		v.log.WithError(err).Warn("Failed to save the forward, it will be gone after a restart")
 	}
