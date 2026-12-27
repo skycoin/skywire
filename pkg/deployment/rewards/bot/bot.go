@@ -50,7 +50,11 @@ func Run(ctx context.Context, token string, chatID int64, txFile string) error {
 		return scrub(err)
 	}
 
-	return watch(ctx, txFile, 2*time.Second, func(msg string) error {
+	txids, err := transactionIDs(txFile)
+	if err != nil {
+		return err
+	}
+	return watch(ctx, txFile, len(txids), 2*time.Second, func(msg string) error {
 		_, err := b.Send(&tele.Chat{ID: chatID}, msg)
 		return scrub(err)
 	})
@@ -62,20 +66,18 @@ const maxRetryWait = time.Hour
 // maxMessageRunes is Telegram's limit for one message.
 const maxMessageRunes = 4096
 
-// watch sends one message for each line added to txFile. After an error it waits longer each time.
-func watch(ctx context.Context, txFile string, every time.Duration, send func(string) error) error {
-	txids, err := transactionIDs(txFile)
-	if err != nil {
-		return err
-	}
-	sent, wait := len(txids), every
+// watch sends one message for each line of txFile after the first sent ones. After an
+// error it waits longer each time.
+func watch(ctx context.Context, txFile string, sent int, every time.Duration, send func(string) error) error {
+	wait := every
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
 		case <-time.After(wait):
 		}
-		if txids, err = transactionIDs(txFile); err == nil {
+		txids, err := transactionIDs(txFile)
+		if err == nil {
 			sent = min(sent, len(txids))
 			for sent < len(txids) && err == nil {
 				if err = announce(filepath.Join(filepath.Dir(txFile), "hist"), txids[sent], send); err == nil {

@@ -22,7 +22,7 @@ func TestWatchAnnouncesEachPayout(t *testing.T) {
 	}
 	require.NoError(t, os.Mkdir(filepath.Join(dir, "hist"), 0o750))
 	txFile := filepath.Join(dir, "transactions0.txt")
-	write("transactions0.txt", "old\n")
+	write("transactions0.txt", "old\n\naaa\nbbb\n")
 	for day, txid := range map[string]string{"2026-12-20": "aaa", "2026-12-21": "bbb"} {
 		write("hist/"+day+".txt", txid+"\n")
 		write("hist/"+day+"_stats.txt", "date: "+day+"\n"+strings.Repeat("ü", 5000))
@@ -31,8 +31,7 @@ func TestWatchAnnouncesEachPayout(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	fails := 1
-	time.AfterFunc(20*time.Millisecond, func() { write("transactions0.txt", "old\n\naaa\nbbb\n") })
-	require.NoError(t, watch(ctx, txFile, 5*time.Millisecond, func(msg string) error {
+	require.NoError(t, watch(ctx, txFile, 1, 5*time.Millisecond, func(msg string) error {
 		if fails > 0 {
 			fails--
 			return errors.New("not now")

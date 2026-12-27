@@ -186,6 +186,7 @@ func TestHandOffWaitsForAHelperThatIsAway(t *testing.T) {
 	hn.n.setDown(hn.h, false)
 	require.NoError(t, hn.a.mb.Retry(""))
 	waitFor(t, "handed once H is back", func() bool { return hn.h.mb.Queued() == 1 })
+	waitFor(t, "A records it", func() bool { return len(queueOf(t, hn.a)[0].Queue.Handed) > 0 })
 	require.Equal(t, []string{hn.h.pk.Hex()}, queueOf(t, hn.a)[0].Queue.Handed)
 
 	// Survives a restart: the reopened Outbox does not hand it over again.
