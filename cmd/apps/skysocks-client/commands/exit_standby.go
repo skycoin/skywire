@@ -132,7 +132,12 @@ func (s *exitStandby) dispatch(ctx context.Context, front net.Listener) {
 	for {
 		conn, err := front.Accept()
 		if err != nil {
-			return
+			if ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
+				return
+			}
+			// Too many open files, for one. It passes.
+			time.Sleep(100 * time.Millisecond)
+			continue
 		}
 		go func() {
 			// A target can close between the lookup and the hand-over, while

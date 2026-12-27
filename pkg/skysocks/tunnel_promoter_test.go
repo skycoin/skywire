@@ -52,7 +52,7 @@ func newClosingPeerSession(t *testing.T) *yamux.Session {
 // reads), each with a distinct local port so a switch can be attributed.
 func promoterClient(t *testing.T, activeRTT, standbyRTT float64) (*Client, *yamux.Session, *yamux.Session, func()) {
 	t.Helper()
-	c := &Client{closeC: make(chan struct{}), streams: map[uint32]streamMeta{}}
+	c := &Client{closeC: make(chan struct{}), streams: map[streamKey]streamMeta{}}
 	c.recvStamp = map[*yamux.Session]*tunnelMeter{}
 	c.standby = map[*yamux.Session]bool{}
 	now := time.Now()
@@ -738,7 +738,7 @@ func TestPromoter_MeasuredTunnelsDoNotPingPong(t *testing.T) {
 // goodput last moved; a zero duration means it never has.
 func auditionClient(t *testing.T, rtts []float64, measuredAgo []time.Duration) (*Client, []*yamux.Session) {
 	t.Helper()
-	c := &Client{closeC: make(chan struct{}), streams: map[uint32]streamMeta{}}
+	c := &Client{closeC: make(chan struct{}), streams: map[streamKey]streamMeta{}}
 	c.recvStamp = map[*yamux.Session]*tunnelMeter{}
 	c.standby = map[*yamux.Session]bool{}
 	now := time.Now()

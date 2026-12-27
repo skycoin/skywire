@@ -2,6 +2,7 @@ package commands
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -14,7 +15,9 @@ import (
 	"time"
 
 	"github.com/0magnet/yamux"
+	"github.com/stretchr/testify/require"
 
+	"github.com/skycoin/skywire/pkg/app/appnet"
 	"github.com/skycoin/skywire/pkg/app/appserver"
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/logging"
@@ -262,4 +265,60 @@ func TestExitStandby_StalledExitHandsOverOnAFailedStream(t *testing.T) {
 		t.Fatalf("fetch after the hand-over = %q, %v", body, err)
 	}
 	t.Logf("spare serving %v after the failed stream", time.Since(failedAt))
+}
+
+// acceptErrorListener fails its first Accept, as with too many open files.
+type acceptErrorListener struct {
+	net.Listener
+	failed atomic.Bool
+}
+
+func (l *acceptErrorListener) Accept() (net.Conn, error) {
+	if !l.failed.Swap(true) {
+		return nil, errors.New("too many open files")
+	}
+	return l.Listener.Accept()
+}
+
+func TestExitStandby_AcceptErrorPasses(t *testing.T) {
+	inner, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer inner.Close() //nolint:errcheck
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	idle := newConnQueueListener()
+	s := &exitStandby{idle: idle}
+	go s.dispatch(ctx, &acceptErrorListener{Listener: inner})
+	c, err := net.Dial("tcp", inner.Addr().String())
+	require.NoError(t, err)
+	defer c.Close() //nolint:errcheck
+	got := make(chan struct{})
+	go func() {
+		if conn, err := idle.Accept(); err == nil {
+			_ = conn.Close() //nolint:errcheck
+			close(got)
+		}
+	}()
+	select {
+	case <-got:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no connection is accepted after one accept error")
+	}
+}
+
+func TestDialWithinEndsAndClosesTheLateConn(t *testing.T) {
+	ours, theirs := net.Pipe()
+	release := make(chan struct{})
+	dial := dialWithin(func(appnet.Addr) (net.Conn, error) {
+		<-release
+		return ours, nil
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	_, err := dial(ctx, appnet.Addr{})
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	close(release)
+	require.NoError(t, theirs.SetReadDeadline(time.Now().Add(5*time.Second)))
+	_, err = theirs.Read(make([]byte, 1))
+	require.ErrorIs(t, err, io.EOF)
 }

@@ -340,6 +340,7 @@ func RunSkysocksClient(ctx context.Context, args []string) error {
 	if runtime.GOOS != "windows" {
 		termCh := make(chan os.Signal, 1)
 		signal.Notify(termCh, os.Interrupt)
+		defer signal.Stop(termCh)
 		go func() {
 			select {
 			case <-termCh:
@@ -547,7 +548,7 @@ func dialServer(ctx context.Context, cfg *clientConfig, appCl *app.Client, pk ci
 	// "tunnels" were N streams on one direct transport with no route group
 	// anywhere (measured live 2026-09-16: --tunnels 2, 0 route groups).
 	dialWith := func(group bool) func(context.Context, appnet.Addr) (net.Conn, error) {
-		return func(_ context.Context, a appnet.Addr) (net.Conn, error) {
+		return dialWithin(func(a appnet.Addr) (net.Conn, error) {
 			if a.Net == netType && (cfg.direct || diversify || group) {
 				mux := 0
 				if group {
@@ -580,7 +581,7 @@ func dialServer(ctx context.Context, cfg *clientConfig, appCl *app.Client, pk ci
 				})
 			}
 			return appCl.Dial(a)
-		}
+		})
 	}
 	nets := []appnet.Type{netType}
 	if cfg.dmsgFallback {
@@ -640,6 +641,33 @@ func dialServer(ctx context.Context, cfg *clientConfig, appCl *app.Client, pk ci
 	}
 
 	return conn, nil
+}
+
+// dialWithin gives a dial that takes no context the limit of one. A connection that
+// arrives after it is closed.
+func dialWithin(dial func(appnet.Addr) (net.Conn, error)) func(context.Context, appnet.Addr) (net.Conn, error) {
+	type result struct {
+		conn net.Conn
+		err  error
+	}
+	return func(ctx context.Context, a appnet.Addr) (net.Conn, error) {
+		done := make(chan result, 1)
+		go func() {
+			conn, err := dial(a)
+			done <- result{conn, err}
+		}()
+		select {
+		case r := <-done:
+			return r.conn, r.err
+		case <-ctx.Done():
+			go func() {
+				if r := <-done; r.conn != nil {
+					_ = r.conn.Close() //nolint:errcheck
+				}
+			}()
+			return nil, ctx.Err()
+		}
+	}
 }
 
 func setAppErr(appCl *app.Client, log logging.FieldLogger, err error) {

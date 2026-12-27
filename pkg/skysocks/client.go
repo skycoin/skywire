@@ -144,7 +144,7 @@ type Client struct {
 	// splice loop reads through (handleStream), so they are true per-stream totals;
 	// the rate is an EWMA differenced from them in streamSnapshot at page cadence.
 	streamsMu sync.Mutex
-	streams   map[uint32]streamMeta
+	streams   map[streamKey]streamMeta
 
 	// accept counts what the SOCKS accept path did before a connection ever
 	// becomes a row in streams — see accept_stats.go.
@@ -414,6 +414,12 @@ func DialTunnelRole(tunnels int, routed, standby bool) string {
 		return TunnelRoleActive
 	}
 	return ""
+}
+
+// streamKey names an open stream. Every tunnel counts its ids from the same start.
+type streamKey struct {
+	tunnel *yamux.Session
+	id     uint32
 }
 
 // streamMeta is the per-stream detail the status page surfaces for an open
@@ -991,7 +997,7 @@ func NewClient(conn net.Conn, appCl *app.Client) (*Client, error) {
 		appCl:         appCl,
 		closeC:        make(chan struct{}),
 		keepAliveDone: make(chan struct{}),
-		streams:       make(map[uint32]streamMeta),
+		streams:       make(map[streamKey]streamMeta),
 		// One tunnel is the default target: with N==1 the sole tunnel's death is
 		// total collapse (handled by the app's --reconnect), so N==1 never
 		// re-dials — byte-identical to the pre-aggregation build. NewMultiClient
@@ -2756,7 +2762,10 @@ func (c *Client) sessionKeepAliveLoop() {
 			// A ping completed (possibly late). Clear its in-flight guard and, if it
 			// ponged, mark the tunnel alive as of now — this is what lets a wedge that
 			// clears after the probe deadline keep the tunnel from being retired.
-			inFlight[r.s] = false
+			if _, known := lastPong[r.s]; !known {
+				continue // retired while the ping was out
+			}
+			delete(inFlight, r.s)
 			probes.result(r.s, r.ok)
 			if r.ok {
 				lastPong[r.s] = time.Now()
@@ -2813,7 +2822,7 @@ func (c *Client) sessionKeepAliveLoop() {
 				}(s)
 			}
 		case s := <-rttDoneC:
-			rttInFlight[s] = false
+			delete(rttInFlight, s)
 		case <-poolTicker.C:
 			c.maybePoolFill()
 		case <-promoteTicker.C:
@@ -2884,6 +2893,14 @@ func (c *Client) sessionKeepAliveLoop() {
 					// the next stream has somewhere live to go immediately
 					// rather than after a fresh route setup.
 					c.retireTunnel(s, fmt.Sprintf("liveness: probe failed and no bytes for %v", silent))
+					delete(lastPong, s)
+					delete(inFlight, s)
+					probes.forget(s)
+				}
+			}
+			current := c.snapshotSessions()
+			for s := range lastPong {
+				if !slices.Contains(current, s) {
 					delete(lastPong, s)
 					delete(inFlight, s)
 					probes.forget(s)
@@ -2965,9 +2982,10 @@ func (c *Client) handleStream(conn, stream net.Conn, br browserRequest) {
 	// sent/up. Wrapping the stream itself catches both the plain splice and the
 	// range-split path, which read/write this same conn.
 	if id, ok := streamID(stream); ok {
-		up, down := c.addStream(id, target)
+		key := streamKey{tunnel: sessionOf(stream), id: id}
+		up, down := c.addStream(key, target)
 		stream = &countingConn{Conn: stream, rd: down, wr: up}
-		defer c.removeStream(id)
+		defer c.removeStream(key)
 	}
 
 	// Transparent HTTP range-splitting: a plain GET to a range-capable :80 origin is
@@ -3393,21 +3411,21 @@ func representativeRouteRTT(legs []proxystatus.Leg) float64 {
 // status page reads. addStream returns the up/down byte counters for the new
 // stream so the caller can wire them into a countingConn on the yamux stream;
 // the splice loop then meters every byte through them.
-func (c *Client) addStream(id uint32, target string) (up, down *atomic.Uint64) {
+func (c *Client) addStream(key streamKey, target string) (up, down *atomic.Uint64) {
 	up, down = new(atomic.Uint64), new(atomic.Uint64)
 	now := time.Now()
 	c.streamsMu.Lock()
 	if c.streams == nil {
-		c.streams = make(map[uint32]streamMeta)
+		c.streams = make(map[streamKey]streamMeta)
 	}
-	c.streams[id] = streamMeta{target: target, since: now, sent: up, recv: down, lastSample: now}
+	c.streams[key] = streamMeta{target: target, since: now, sent: up, recv: down, lastSample: now}
 	c.streamsMu.Unlock()
 	return up, down
 }
 
-func (c *Client) removeStream(id uint32) {
+func (c *Client) removeStream(key streamKey) {
 	c.streamsMu.Lock()
-	delete(c.streams, id)
+	delete(c.streams, key)
 	c.streamsMu.Unlock()
 }
 
@@ -3446,7 +3464,7 @@ func (c *Client) streamSnapshot() []proxystatus.Stream {
 	}
 	now := time.Now()
 	out := make([]proxystatus.Stream, 0, len(c.streams))
-	for id, m := range c.streams {
+	for key, m := range c.streams {
 		var curSent, curRecv uint64
 		if m.sent != nil {
 			curSent = m.sent.Load()
@@ -3466,10 +3484,10 @@ func (c *Client) streamSnapshot() []proxystatus.Stream {
 				m.downRate = rateEWMAAlpha*downInst + (1-rateEWMAAlpha)*m.downRate
 			}
 			m.lastSent, m.lastRecv, m.lastSample = curSent, curRecv, now
-			c.streams[id] = m
+			c.streams[key] = m
 		}
 		out = append(out, proxystatus.Stream{
-			ID:          id,
+			ID:          key.id,
 			Target:      m.target,
 			AgeMS:       now.Sub(m.since).Milliseconds(),
 			SentBytes:   curSent,
@@ -3479,7 +3497,7 @@ func (c *Client) streamSnapshot() []proxystatus.Stream {
 		})
 	}
 	slices.SortFunc(out, func(a, b proxystatus.Stream) int {
-		return cmp.Compare(a.ID, b.ID)
+		return cmp.Or(cmp.Compare(a.ID, b.ID), cmp.Compare(b.AgeMS, a.AgeMS))
 	})
 	return out
 }

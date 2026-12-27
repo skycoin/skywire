@@ -54,7 +54,7 @@ const failoverActiveRTT = 30
 // a promote can be attributed. Ports are 1000+i in session order.
 func failoverClient(t *testing.T, standbyRTT ...float64) (*Client, []*yamux.Session, func()) {
 	t.Helper()
-	c := &Client{closeC: make(chan struct{}), streams: map[uint32]streamMeta{}}
+	c := &Client{closeC: make(chan struct{}), streams: map[streamKey]streamMeta{}}
 	c.recvStamp = map[*yamux.Session]*tunnelMeter{}
 	c.standby = map[*yamux.Session]bool{}
 	closers := make([]func(), 0, 1+len(standbyRTT))

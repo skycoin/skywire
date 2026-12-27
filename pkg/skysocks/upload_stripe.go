@@ -33,6 +33,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/textproto"
@@ -225,6 +226,7 @@ func (p *uploadProbeCache) put(key string, e uploadProbeEntry) {
 	if p.m == nil {
 		p.m = make(map[string]uploadProbeEntry)
 	}
+	maps.DeleteFunc(p.m, func(_ string, old uploadProbeEntry) bool { return time.Since(old.at) > setUploadProbeTTL() })
 	e.at = time.Now()
 	p.m[key] = e
 }
@@ -247,8 +249,10 @@ func (c *Client) startUploadProbe(u *uploadCandidate) <-chan uploadProbeEntry {
 		return res
 	}
 	go func() {
-		e := c.probeChunkedUpload(u)
-		c.rs.uploadProbes.put(key, e)
+		e, answered := c.probeChunkedUpload(u)
+		if answered {
+			c.rs.uploadProbes.put(key, e)
+		}
 		res <- e
 	}()
 	return res
@@ -265,14 +269,12 @@ func (c *Client) uploadProbeResult(res <-chan uploadProbeEntry) uploadProbeEntry
 	}
 }
 
-// probeChunkedUpload issues HEAD against the upload's own request-URI and reads
-// the one header that may turn striping on, plus the reorder window the origin
-// says it will hold — what keeps us from offering more out-of-order bytes than
-// it can take.
-func (c *Client) probeChunkedUpload(u *uploadCandidate) (e uploadProbeEntry) {
-	sess, st, err := c.openChunkStream(pickLone)
+// probeChunkedUpload asks the origin with a HEAD whether it takes chunks, and how
+// many it holds. answered is false when a tunnel failed, which says nothing.
+func (c *Client) probeChunkedUpload(u *uploadCandidate) (e uploadProbeEntry, answered bool) {
+	sess, st, err := c.openChunkStream()
 	if err != nil {
-		return e
+		return e, false
 	}
 	defer st.Close() //nolint:errcheck,gosec
 	g := c.guardTunnel(sess, st)
@@ -280,21 +282,21 @@ func (c *Client) probeChunkedUpload(u *uploadCandidate) (e uploadProbeEntry) {
 
 	_ = st.SetDeadline(time.Now().Add(rsProbeTimeout)) //nolint:errcheck
 	if err := c.exitConnectPipelined(st, u.host, c.rangePlainPort(), buildUploadHead(u.req, http.MethodHead, u.req.URL.RequestURI(), 0, "")); err != nil {
-		return e
+		return e, !errors.Is(g.err(err), errSessionClosed)
 	}
 	resp, err := http.ReadResponse(bufio.NewReader(st), &http.Request{Method: http.MethodHead})
 	if err != nil {
-		return e
+		return e, !errors.Is(g.err(err), errSessionClosed)
 	}
 	defer resp.Body.Close() //nolint:errcheck
 	if resp.StatusCode/100 != 2 {
-		return e
+		return e, true
 	}
 	e.ok = strings.Contains(strings.ToLower(resp.Header.Get("X-Chunked-Upload")), "bytes")
 	if w, err := strconv.ParseInt(resp.Header.Get("X-Upload-Window"), 10, 64); err == nil && w > 0 {
 		e.window = w
 	}
-	return e
+	return e, true
 }
 
 // buildUploadHead reconstructs the browser's request head for one chunk: the
@@ -1000,13 +1002,11 @@ func (s *uploadStripe) putChunk(start, end int64, buf []byte) (ack chunkAck, err
 	// others on the same tunnel rides on it rather than being timed on its own.
 	m := s.c.meterOf(sess)
 	werr := make(chan error, 1)
+	wait := &uploadAckWait{st: ackDeadline}
 	go func() {
 		e := writeChunkBody(meteredWrite{Conn: st, m: m}, buf, setUploadIdleTimeout())
-		if e == nil {
-			// The chunk is out; the ack's own window starts now.
-			_ = ackDeadline.SetReadDeadline(time.Now().Add(setUploadAckTimeout())) //nolint:errcheck
-		}
 		werr <- e
+		wait.bodyDone(e)
 	}()
 
 	// A handshake that fails is an ordinary failed attempt: end the writer, join
@@ -1015,7 +1015,7 @@ func (s *uploadStripe) putChunk(start, end int64, buf []byte) (ack chunkAck, err
 		endBodyWriter(st, werr)
 		return ack, err
 	}
-	_ = ackDeadline.SetReadDeadline(time.Now().Add(setUploadAckTimeout())) //nolint:errcheck
+	wait.connected()
 
 	resp, rerr := http.ReadResponse(bufio.NewReader(st), &http.Request{Method: http.MethodPut})
 	if rerr != nil {
@@ -1140,7 +1140,7 @@ func refusalReason(body []byte) string {
 // fetchFinal asks the sink for the object's completion record, for the case
 // where the completing chunk's ack was lost with its tunnel.
 func (s *uploadStripe) fetchFinal() ([]byte, error) {
-	sess, st, err := s.c.openChunkStream(pickLone)
+	sess, st, err := s.c.openChunkStream()
 	if err != nil {
 		return nil, err
 	}
@@ -1195,6 +1195,33 @@ func serializeResponse(resp *http.Response, body []byte) []byte {
 	return append([]byte(b.String()), body...)
 }
 
+// uploadAckWait gives the ack its time from the moment the body is out. Until then
+// the body's own idle limit ends an attempt that does not move.
+type uploadAckWait struct {
+	st   readDeadliner
+	mu   sync.Mutex
+	done bool
+}
+
+func (w *uploadAckWait) connected() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if !w.done {
+		_ = w.st.SetReadDeadline(time.Time{}) //nolint:errcheck
+	}
+}
+
+func (w *uploadAckWait) bodyDone(err error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.done = true
+	until := time.Now()
+	if err == nil {
+		until = until.Add(setUploadAckTimeout())
+	}
+	_ = w.st.SetReadDeadline(until) //nolint:errcheck
+}
+
 // writeChunkBody writes a chunk in slices under a ROLLING write deadline: a slow
 // but moving tunnel finishes however long it takes, a stalled one fails inside
 // one window. A single deadline over a whole 4 MiB chunk would fail every chunk
@@ -1245,7 +1272,7 @@ func (c *Client) spliceReplayable(conn, stream net.Conn, u *uploadCandidate) {
 			return
 		}
 		var st net.Conn
-		if sess, st, err = c.openChunkStream(pickLone); err != nil {
+		if sess, st, err = c.openChunkStream(); err != nil {
 			return
 		}
 		if err := c.exitConnectPipelined(st, u.host, c.rangePlainPort(), u.head); err != nil {
@@ -1352,9 +1379,33 @@ func (c *Client) relayUploadOnce(conn net.Conn, sess *yamux.Session, stream net.
 		if _, werr := io.WriteString(conn, line); werr != nil {
 			return true, sawInterim, werr
 		}
-		_, cerr := io.Copy(conn, br)
-		return true, sawInterim, cerr
+		if n := br.Buffered(); n > 0 {
+			held, _ := br.Peek(n) //nolint:errcheck // exactly what is buffered
+			if _, werr := conn.Write(held); werr != nil {
+				return true, sawInterim, werr
+			}
+		}
+		// The browser may use the connection for its next request.
+		c.spliceFrom(&uploadFollowUp{sent: up, conn: conn}, conn, stream)
+		return true, sawInterim, nil
 	}
+}
+
+// uploadFollowUp reads what the browser sends after an upload. The body has its own
+// reader until sent is closed.
+type uploadFollowUp struct {
+	sent <-chan struct{}
+	conn net.Conn
+	next bool
+}
+
+func (u *uploadFollowUp) Read(p []byte) (int, error) {
+	if !u.next {
+		<-u.sent
+		_ = u.conn.SetReadDeadline(time.Time{}) //nolint:errcheck
+		u.next = true
+	}
+	return u.conn.Read(p)
 }
 
 // sessionOf digs the yamux session out of an exit stream, through whatever

@@ -47,7 +47,7 @@ func newTestTunnelConn(t *testing.T) (net.Conn, func()) {
 func newPoolClient(t *testing.T, max int) (*Client, func()) {
 	t.Helper()
 	conn, closeConn := newTestTunnelConn(t)
-	c := &Client{closeC: make(chan struct{}), streams: map[uint32]streamMeta{}}
+	c := &Client{closeC: make(chan struct{}), streams: map[streamKey]streamMeta{}}
 	require.NoError(t, c.AddTunnel(conn))
 	c.SetTunnelTarget(1)
 	c.SetStandbyPool(max)

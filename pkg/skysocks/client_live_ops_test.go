@@ -24,7 +24,7 @@ func liveOpsClient(t *testing.T, standbys int) *Client {
 
 	c := &Client{
 		closeC:    make(chan struct{}),
-		streams:   map[uint32]streamMeta{},
+		streams:   map[streamKey]streamMeta{},
 		sessions:  []*yamux.Session{active},
 		recvStamp: map[*yamux.Session]*tunnelMeter{active: {rttMs: 50, port: 49170}},
 		standby:   map[*yamux.Session]bool{},

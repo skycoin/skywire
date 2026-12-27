@@ -28,7 +28,6 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"net"
 	"net/http"
@@ -165,6 +164,8 @@ func (c *Client) serveHTTPSRangeSplit(conn, stream net.Conn, target string) {
 		Certificates: []tls.Certificate{*leaf},
 		MinVersion:   tls.VersionTLS12,
 	})
+	_ = conn.SetDeadline(time.Now().Add(rsProbeTimeout))   //nolint:errcheck
+	_ = stream.SetDeadline(time.Now().Add(rsProbeTimeout)) //nolint:errcheck
 	if err := btls.Handshake(); err != nil {
 		closeBoth(btls, stream)
 		return
@@ -177,6 +178,7 @@ func (c *Client) serveHTTPSRangeSplit(conn, stream net.Conn, target string) {
 		closeBoth(btls, otls)
 		return
 	}
+	clearDeadlines(conn, stream)
 
 	// 4. Read the browser's first plaintext request. Non-HTTP or non-splittable
 	//    traffic becomes a plaintext MITM splice, replaying what we read to the origin.
@@ -208,6 +210,7 @@ func (c *Client) httpsRangeSplitDrive(btls, otls net.Conn, req *http.Request, re
 		closeBoth(btls, otls)
 		return
 	}
+	_ = otls.SetReadDeadline(time.Now().Add(setRelayQuietTimeout())) //nolint:errcheck
 	br := bufio.NewReader(otls)
 	statusLine, err := br.ReadString('\n')
 	if err != nil {
@@ -217,12 +220,9 @@ func (c *Client) httpsRangeSplitDrive(btls, otls net.Conn, req *http.Request, re
 	if statusCode(statusLine) != 206 {
 		// Origin ignored Range (200) or returned redirect/error: relay verbatim so the
 		// browser sees exactly what its unmodified GET would have produced.
-		_, _ = btls.Write([]byte(statusLine)) //nolint:errcheck
-		if n := br.Buffered(); n > 0 {
-			b, _ := br.Peek(n)   //nolint:errcheck // peeking exactly Buffered() bytes never errors
-			_, _ = btls.Write(b) //nolint:errcheck
+		if err := relayResponse(btls, otls, br, statusLine, req, setRelayQuietTimeout()); err != nil && c.appCl != nil {
+			c.appCl.Log().Debugf("https range-split: %s relay: %v", host, err)
 		}
-		_, _ = io.Copy(btls, otls) //nolint:errcheck
 		closeBoth(btls, otls)
 		return
 	}
@@ -233,9 +233,11 @@ func (c *Client) httpsRangeSplitDrive(btls, otls net.Conn, req *http.Request, re
 		closeBoth(btls, otls)
 		return
 	}
-	total, okTotal := parseContentRangeTotal(hdr.Get("Content-Range"))
-	if !okTotal || total <= 0 {
-		closeBoth(btls, otls)
+	clearDeadlines(otls)
+	total, usable := c.probeReplyTotal(hdr)
+	if !usable {
+		otls.Close() //nolint:errcheck,gosec
+		c.spliceWhole(btls, host, 443, reqHead)
 		return
 	}
 	validator := ifRangeValidator(hdr)
@@ -275,7 +277,9 @@ func (c *Client) httpsRangeSplitDrive(btls, otls net.Conn, req *http.Request, re
 	}
 
 	// chunk0 body straight from the probe response.
-	if _, err := io.CopyN(btls, br, chunk0Len); err != nil {
+	if err := firstChunkRelay(btls, br, otls, chunk0Len, func(start, end int64) ([]byte, error) {
+		return c.fetchChunkTLSRetry(req, host, validator, start, end, chunkPlacement{})
+	}); err != nil {
 		if pending != nil {
 			pending.abort()
 			c.rsActive.Add(-1)
@@ -300,15 +304,9 @@ func (c *Client) httpsRangeSplitDrive(btls, otls net.Conn, req *http.Request, re
 // fetchChunkTLSRetry fetches one byte range over a fresh TLS-to-origin stream,
 // redialing on churn — the HTTPS analog of fetchChunkRetry.
 func (c *Client) fetchChunkTLSRetry(req *http.Request, host, validator string, start, end int64, p chunkPlacement) ([]byte, error) {
-	var err error
-	for range rsChunkRetries {
-		var buf []byte
-		buf, err = c.fetchChunkTLS(req, host, validator, start, end, p)
-		if err == nil {
-			return buf, nil
-		}
-	}
-	return nil, err
+	return retryCounted(func() ([]byte, error) {
+		return c.fetchChunkTLS(req, host, validator, start, end, p)
+	}, setChunkRetryBudget(), rsChunkRetryBackoff, rsChunkRetryBackoffMax, &c.rsBackoffs)
 }
 
 // fetchChunkTLS opens a new exit stream, SOCKS5-CONNECTs to host:443, wraps it in a
@@ -320,7 +318,7 @@ func (c *Client) fetchChunkTLS(req *http.Request, host, validator string, start,
 	if err != nil {
 		return nil, err
 	}
-	// A TLS chunk is all-or-nothing (io.ReadFull below), so the reservation is
+	// A TLS chunk is all-or-nothing, so the reservation is
 	// either kept whole or released whole.
 	defer func() {
 		if err != nil {
@@ -353,8 +351,12 @@ func (c *Client) fetchChunkTLS(req *http.Request, host, validator string, start,
 	if resp.StatusCode != http.StatusPartialContent {
 		return nil, fmt.Errorf("chunk %d-%d: status %d (validator changed?)", start, end, resp.StatusCode)
 	}
+	if !contentRangeMatches(textproto.MIMEHeader(resp.Header), start, end) {
+		return nil, fmt.Errorf("chunk %d-%d: the origin sent %q", start, end, resp.Header.Get("Content-Range"))
+	}
 	buf := make([]byte, end-start+1)
-	if _, err := io.ReadFull(resp.Body, buf); err != nil {
+	// The deadline above covers the handshake. The body has one that moves with it.
+	if _, err := readChunkBody(g.deadliner(st, p.lost), resp.Body, buf, setChunkIdleTimeout()); err != nil {
 		return nil, err
 	}
 	return buf, nil
@@ -393,6 +395,9 @@ func (c *Client) streamTailTLSOnce(w net.Conn, req *http.Request, host, validato
 	defer resp.Body.Close() //nolint:errcheck
 	if resp.StatusCode != http.StatusPartialContent {
 		return 0, fmt.Errorf("tail %d-%d: status %d (validator changed?)", start, total-1, resp.StatusCode)
+	}
+	if !contentRangeMatches(textproto.MIMEHeader(resp.Header), start, total-1) {
+		return 0, fmt.Errorf("tail %d-%d: the origin sent %q", start, total-1, resp.Header.Get("Content-Range"))
 	}
 	return copyWithIdleTimeout(w, resp.Body, st, total-start, rsRescueIdleTimeout)
 }

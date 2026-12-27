@@ -93,10 +93,10 @@ func TestRangeSplitRelayEndsAtChunkedTerminator(t *testing.T) {
 }
 
 // A reply with no length ends only at EOF, which this exit never sends: the relay
-// still delivers it and is ended by chunk.idle_timeout rather than held forever.
+// still delivers it and is ended by relay.quiet_timeout rather than held forever.
 func TestRangeSplitRelayWithoutLengthIsIdleBounded(t *testing.T) {
 	t.Cleanup(func() { skysettings.Reset() })
-	skysettings.Apply(map[string]int64{skysettings.ChunkIdleTimeout: int64(300 * time.Millisecond)})
+	skysettings.Apply(map[string]int64{skysettings.RelayQuietTimeout: int64(300 * time.Millisecond)})
 	reply := "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nread until close"
 	got, took := rsRelayed(t, rsStuckOrigin(t, reply), 5*time.Second)
 	if string(got) != reply {

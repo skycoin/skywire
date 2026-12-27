@@ -29,8 +29,10 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/skycoin/skywire/pkg/app"
@@ -56,6 +58,9 @@ const (
 	// client that vanishes without closing would otherwise hold an exit
 	// socket forever.
 	udpIdleTimeout = 5 * time.Minute
+
+	// udpLookupsMax is how many datagrams of one association wait for a name.
+	udpLookupsMax = 64
 )
 
 // udpMagic marks a yamux stream as a datagram relay. Its first byte is not
@@ -69,7 +74,7 @@ var errNotUDPRelay = errors.New("skysocks: not a UDP relay stream")
 // writeUDPFrame writes one length-prefixed datagram.
 func writeUDPFrame(w io.Writer, b []byte) error {
 	if len(b) > maxDatagram {
-		return fmt.Errorf("skysocks: datagram of %d bytes exceeds %d", len(b), maxDatagram)
+		return fmt.Errorf("%w: %d bytes", errDatagramTooLarge, len(b))
 	}
 	var hdr [2]byte
 	binary.BigEndian.PutUint16(hdr[:], uint16(len(b))) //nolint:gosec // bounded by maxDatagram just above
@@ -77,6 +82,46 @@ func writeUDPFrame(w io.Writer, b []byte) error {
 		return err
 	}
 	return nil
+}
+
+var errDatagramTooLarge = fmt.Errorf("skysocks: datagram over %d bytes", maxDatagram)
+
+// udpIdle ends an association when neither direction carried anything for limit.
+type udpIdle struct {
+	limit time.Duration
+	used  atomic.Int64
+}
+
+func newUDPIdle(limit time.Duration) *udpIdle {
+	i := &udpIdle{limit: limit}
+	i.touch()
+	return i
+}
+
+func (i *udpIdle) touch() { i.used.Store(time.Now().UnixNano()) }
+
+func (i *udpIdle) end() time.Time { return time.Unix(0, i.used.Load()).Add(i.limit) }
+
+// receive hands every datagram of pc to frame, until pc fails or the association
+// is idle. A datagram that is too large is dropped, as a network would.
+func (i *udpIdle) receive(pc *net.UDPConn, frame func(b []byte, from *net.UDPAddr) error) error {
+	buf := make([]byte, maxDatagram)
+	for {
+		if err := pc.SetReadDeadline(i.end()); err != nil {
+			return err
+		}
+		n, from, err := pc.ReadFromUDP(buf)
+		if errors.Is(err, os.ErrDeadlineExceeded) && time.Now().Before(i.end()) {
+			continue // the other direction was in use
+		}
+		if err != nil {
+			return err
+		}
+		i.touch()
+		if err := frame(buf[:n], from); err != nil && !errors.Is(err, errDatagramTooLarge) {
+			return err
+		}
+	}
 }
 
 // readUDPFrame reads one length-prefixed datagram.
@@ -225,6 +270,7 @@ func (c *Client) serveUDPAssociate(conn, stream net.Conn) {
 		io.Copy(io.Discard, conn) //nolint:errcheck,gosec // reading only to see the close
 	}()
 
+	idle := newUDPIdle(udpIdleTimeout)
 	// peer is the application's datagram address, pinned to the first
 	// sender so a reply cannot be delivered to something else on the host.
 	var (
@@ -234,15 +280,7 @@ func (c *Client) serveUDPAssociate(conn, stream net.Conn) {
 
 	go func() {
 		defer stop()
-		buf := make([]byte, maxDatagram)
-		for {
-			if err := pc.SetReadDeadline(time.Now().Add(udpIdleTimeout)); err != nil {
-				return
-			}
-			n, from, err := pc.ReadFromUDP(buf)
-			if err != nil {
-				return
-			}
+		_ = idle.receive(pc, func(b []byte, from *net.UDPAddr) error { //nolint:errcheck // any end is the end
 			peerMu.Lock()
 			if peer == nil {
 				peer = from
@@ -250,13 +288,10 @@ func (c *Client) serveUDPAssociate(conn, stream net.Conn) {
 			expected := peer.String() == from.String()
 			peerMu.Unlock()
 			if !expected {
-				// Not the application this association belongs to.
-				continue
+				return nil // not the application this association belongs to
 			}
-			if err := writeUDPFrame(stream, buf[:n]); err != nil {
-				return
-			}
-		}
+			return writeUDPFrame(stream, b)
+		})
 	}()
 
 	go func() {
@@ -266,6 +301,7 @@ func (c *Client) serveUDPAssociate(conn, stream net.Conn) {
 			if err != nil {
 				return
 			}
+			idle.touch()
 			peerMu.Lock()
 			to := peer
 			peerMu.Unlock()
@@ -354,6 +390,8 @@ func serveUDPRelay(stream net.Conn, appCl *app.Client) {
 		return
 	}
 	defer pc.Close() //nolint:errcheck,gosec // tearing down the relay
+	idle := newUDPIdle(udpIdleTimeout)
+	lookups := make(chan struct{}, udpLookupsMax)
 
 	done := make(chan struct{})
 	var once sync.Once
@@ -361,19 +399,9 @@ func serveUDPRelay(stream net.Conn, appCl *app.Client) {
 
 	go func() {
 		defer stop()
-		buf := make([]byte, maxDatagram)
-		for {
-			if err := pc.SetReadDeadline(time.Now().Add(udpIdleTimeout)); err != nil {
-				return
-			}
-			n, from, err := pc.ReadFromUDP(buf)
-			if err != nil {
-				return
-			}
-			if err := writeUDPFrame(stream, encodeUDPHeader(from, buf[:n])); err != nil {
-				return
-			}
-		}
+		_ = idle.receive(pc, func(b []byte, from *net.UDPAddr) error { //nolint:errcheck // any end is the end
+			return writeUDPFrame(stream, encodeUDPHeader(from, b))
+		})
 	}()
 
 	go func() {
@@ -383,6 +411,7 @@ func serveUDPRelay(stream net.Conn, appCl *app.Client) {
 			if err != nil {
 				return
 			}
+			idle.touch()
 			h, err := parseUDPHeader(b)
 			if err != nil {
 				exitDebugf(appCl, "UDP relay dropped a datagram: %v", err)
@@ -394,14 +423,29 @@ func serveUDPRelay(stream net.Conn, appCl *app.Client) {
 				// other relay worth naming.
 				continue
 			}
-			addr, err := net.ResolveUDPAddr("udp", net.JoinHostPort(h.host, strconv.Itoa(int(h.port))))
-			if err != nil {
-				exitDebugf(appCl, "UDP relay could not resolve %s: %v", h.host, err)
+			send := func() {
+				addr, err := net.ResolveUDPAddr("udp", net.JoinHostPort(h.host, strconv.Itoa(int(h.port))))
+				if err != nil {
+					exitDebugf(appCl, "UDP relay could not resolve %s: %v", h.host, err)
+					return
+				}
+				if _, err := pc.WriteToUDP(b[h.body:], addr); err != nil {
+					exitDebugf(appCl, "UDP relay could not send to %s: %v", addr, err)
+				}
+			}
+			if net.ParseIP(h.host) != nil {
+				send()
 				continue
 			}
-			if _, err := pc.WriteToUDP(b[h.body:], addr); err != nil {
-				exitDebugf(appCl, "UDP relay could not send to %s: %v", addr, err)
-				continue
+			// A name that resolves slowly must not hold up the other datagrams.
+			select {
+			case lookups <- struct{}{}:
+				go func() {
+					defer func() { <-lookups }()
+					send()
+				}()
+			default:
+				exitDebugf(appCl, "UDP relay dropped a datagram for %s: too many lookups", h.host)
 			}
 		}
 	}()
