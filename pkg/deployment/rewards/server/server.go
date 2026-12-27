@@ -1235,9 +1235,9 @@ func buildRouter() http.Handler {
 					}
 					var toserve string
 					for _, line := range l2 {
-						thispk, _ := script.Echo(line).Column(2).String() //nolint:errcheck,gosec
-						reason, _ := script.Echo(line).Column(3).String() //nolint:errcheck,gosec
-						toserve += fmt.Sprintf("%s%s\n", strings.TrimRight(strings.TrimRight(thispk, "\n"), "\r"), strings.TrimRight(strings.TrimRight(strings.TrimRight(reason, "\n"), "\r"), ","))
+						if parts := strings.SplitN(line, ", ", 4); len(parts) > 2 {
+							toserve += parts[1] + "," + ineligibleReasonPublic(parts[2]) + "\n"
+						}
 					}
 					w.Header().Set("Content-Type", "text/plain")
 					w.Header().Set("X-Robots-Tag", "noindex, follow")
@@ -1256,6 +1256,10 @@ func buildRouter() http.Handler {
 						return
 					}
 					var toserve string
+					skyCol := 4
+					if len(l2) > 0 && strings.Contains(l2[0], "Bandwidth (bytes)") {
+						skyCol = 5 // the bandwidth stands before it
+					}
 					for i, line := range l2 {
 						if i == 0 {
 							continue
@@ -1274,9 +1278,9 @@ func buildRouter() http.Handler {
 							flush(w)
 							return
 						}
-						sky, err := script.Echo(line).Column(4).String()
+						sky, err := script.Echo(line).Column(skyCol).String()
 						if err != nil {
-							cmdutil.Println("non nil script.Echo(line).Column(4).String() error")
+							cmdutil.Println("non nil script.Echo(line).Column(skyCol).String() error")
 							w.WriteHeader(http.StatusNotFound)
 							flush(w)
 							return

@@ -105,14 +105,9 @@ func registerSurveyIngestRoutes(r1 *http.ServeMux, wd string) {
 		}
 		dst := filepath.Join(pkDir, "node-info.json")
 		old, _ := os.ReadFile(dst) //nolint:errcheck,gosec // no old survey reads as none
-		tmp := dst + ".tmp"
-		if err := os.WriteFile(tmp, body, 0644); err != nil { //nolint:gosec // survey is world-readable like the pulled ones
+		// World-readable, like the surveys that are fetched.
+		if err := writeFileAtomic(dst, body, 0o644); err != nil {
 			httputil.WriteJSON(w, r, http.StatusInternalServerError, map[string]any{"error": "write"})
-			return
-		}
-		if err := os.Rename(tmp, dst); err != nil { //nolint:gosec // dst is under the sender PK directory
-			_ = os.Remove(tmp) //nolint:errcheck,gosec // tmp is under the sender PK directory
-			httputil.WriteJSON(w, r, http.StatusInternalServerError, map[string]any{"error": "commit"})
 			return
 		}
 		if s := currentScheduler(); s != nil {

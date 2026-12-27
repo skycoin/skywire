@@ -104,7 +104,7 @@ func TestSendPayoutPaysTheCSV(t *testing.T) {
 	dir := raceHist(t, "5.000999", "3.123456")
 	sent := 0
 	day, txid, err := sendPayout(dir, raceTxn(t, dir), raceHash(t, dir), func() (string, error) { sent++; return "txid", nil })
-	if err != nil || day != raceDay || txid != "txid" || sent != 1 {
+	if err != nil || day != raceDay || len(txid) != 65 || sent != 1 {
 		t.Fatalf("day %q txid %q sent %d: %v", day, txid, sent, err)
 	}
 	if undistributed(dir, raceDay) {

@@ -9,7 +9,9 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
+	"time"
 
 	"github.com/skycoin/skywire/pkg/deployment/rewards"
 )
@@ -31,9 +33,26 @@ var payoutAddressSpent = func(addr string) (bool, error) {
 // be written to the day's marker file.
 var errUnrecorded = errors.New("transaction broadcast but not recorded")
 
-// broadcastAndRecord reserves the day's marker file, broadcasts, then records
-// the transaction id. A marker that cannot be reserved stops the broadcast.
-func broadcastAndRecord(marker string, broadcast func() (string, error)) (string, error) {
+// errBroadcastUnclear marks a send whose transaction may have gone out all the same.
+var errBroadcastUnclear = errors.New("it is not known whether the transaction went out")
+
+// payoutTxnKnown asks the skycoin node for a transaction. A variable so tests can
+// stand in for the node.
+var payoutTxnKnown = func(txid string) (bool, error) {
+	node := skycoinNode
+	if node == "" {
+		node = "http://127.0.0.1:6420"
+	}
+	return rewards.NodeTransactionKnown(node)(txid)
+}
+
+// broadcastRefused matches the answers after which a transaction surely did not go
+// out. The node gives 400 for one it does not accept and 503 when it has no peers.
+var broadcastRefused = regexp.MustCompile("400 Bad Request|503 Service Unavailable|connection refused")
+
+// broadcastAndRecord writes txid to the day's pending marker, broadcasts, then makes
+// that the paid marker. The day is free again only after a clear refusal.
+func broadcastAndRecord(marker, txid string, broadcast func() (string, error)) (string, error) {
 	pending := marker + ".pending"
 	f, err := os.OpenFile(pending, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644) //nolint:gosec
 	if errors.Is(err, os.ErrExist) {
@@ -42,22 +61,59 @@ func broadcastAndRecord(marker string, broadcast func() (string, error)) (string
 	if err != nil {
 		return "", fmt.Errorf("reserve the marker file: %w", err)
 	}
-	txid, err := broadcast()
-	if err != nil {
-		_ = f.Close()          //nolint:errcheck
-		_ = os.Remove(pending) //nolint:errcheck
-		return txid, err
+	_, err = f.WriteString(txid + "\n")
+	if err = errors.Join(err, f.Sync(), f.Close()); err != nil {
+		return "", errors.Join(fmt.Errorf("reserve the marker file: %w", err), os.Remove(pending))
 	}
-	if _, err = f.WriteString(txid); err == nil {
-		err = f.Close()
+	if out, err := broadcast(); err != nil {
+		known, kerr := payoutTxnKnown(txid)
+		switch {
+		case kerr == nil && known:
+			log.Warnf("broadcast of %s ended with an error, but the node has it: %v", txid, err)
+		case broadcastRefused.MatchString(out + err.Error()):
+			_ = os.Remove(pending) //nolint:errcheck
+			return out, err
+		default:
+			return out, fmt.Errorf("%w: %v", errBroadcastUnclear, err)
+		}
 	}
-	if err == nil {
-		err = os.Rename(pending, marker)
-	}
-	if err != nil {
+	if err := os.Rename(pending, marker); err != nil {
 		return txid, fmt.Errorf("%w: %v", errUnrecorded, err)
 	}
-	return txid, nil
+	return txid + "\n", nil // a line of transactions0.txt
+}
+
+// pendingSettle makes an unfinished send of day a paid one when the node has its
+// transaction.
+func pendingSettle(histDir, day string) bool {
+	marker := filepath.Join(histDir, day+".txt")
+	b, err := os.ReadFile(marker + ".pending") //nolint:gosec
+	txid := strings.TrimSpace(string(b))
+	if err != nil || txid == "" {
+		return false
+	}
+	if known, err := payoutTxnKnown(txid); err != nil || !known {
+		return false
+	}
+	if err := os.Rename(marker+".pending", marker); err != nil {
+		return false
+	}
+	log.Warnf("the node has transaction %s of the unfinished send for %s, so the day is paid", txid, day)
+	return true
+}
+
+// errPayoutOpen refuses a day whose uptimes and bandwidth are not final yet.
+var errPayoutOpen = errors.New("the day is not closed yet")
+
+// payoutClosed reports whether day was final long enough ago for its last
+// calculation to have started. That one then holds the run lock.
+func payoutClosed(day string, now time.Time) bool {
+	t, err := time.Parse("2006-01-02", day)
+	delay := DefaultDayCloseDelay
+	if s := currentScheduler(); s != nil {
+		delay = orDefault(s.DayCloseDelay, delay)
+	}
+	return err != nil || now.After(t.Add(24*time.Hour+delay+time.Minute))
 }
 
 // errPayoutPending is returned while a day's <day>.txt.pending marker exists:
@@ -98,11 +154,14 @@ func nextPayout(histDir string) (day string, csv []byte, err error) {
 		return "", nil, err
 	}
 	for _, d := range dates {
-		if noTxid(histDir, d) && payoutPending(histDir, d) {
-			return d, nil, fmt.Errorf("%w: %s.txt.pending exists. Check the chain for the transaction, then remove the file or write the transaction id to %s.txt", errPayoutPending, d, d)
+		if noTxid(histDir, d) && payoutPending(histDir, d) && !pendingSettle(histDir, d) {
+			return d, nil, fmt.Errorf("%w: %s.txt.pending exists. Check the chain for the transaction in it, then remove the file or write the transaction id to %s.txt", errPayoutPending, d, d)
 		}
 		if !undistributed(histDir, d) {
 			continue
+		}
+		if !payoutClosed(d, time.Now()) {
+			return d, nil, errPayoutOpen
 		}
 		txn, err := os.ReadFile(filepath.Join(histDir, d+"_rewardtxn0.csv")) //nolint:gosec
 		if err != nil {
@@ -202,7 +261,15 @@ func sendPayout(histDir, rawTxn, csvHash string, broadcast func() (string, error
 			log.Warnf("reward transaction for %s refused: %v", day, err)
 			return &payoutError{http.StatusConflict, "reward transaction for " + day + " does not pay the payout csv exactly:\n\n" + err.Error(), err}
 		}
-		txid, err = broadcastAndRecord(filepath.Join(histDir, day+".txt"), broadcast)
+		id, err := rewards.TransactionID(rawTxn)
+		if err != nil {
+			return &payoutError{http.StatusBadRequest, err.Error(), err}
+		}
+		txid, err = broadcastAndRecord(filepath.Join(histDir, day+".txt"), id, broadcast)
+		if errors.Is(err, errBroadcastUnclear) {
+			log.Errorf("reward transaction %s for %s: %v", id, day, err)
+			return &payoutError{http.StatusInternalServerError, "THE TRANSACTION MAY HAVE BEEN BROADCAST. Do not build another one for " + day + ".\n\nLook for transaction " + id + " on the chain. The day counts as paid by itself once the node has it. If it never appears, remove " + filepath.Join(histDir, day+".txt.pending") + " and send again.\n\n" + txid + "\n\nerror:\n\n" + err.Error(), err}
+		}
 		if errors.Is(err, errUnrecorded) {
 			log.Errorf("reward transaction %s for %s was broadcast but not recorded: %v", strings.TrimSpace(txid), day, err)
 			return &payoutError{http.StatusInternalServerError, "THE TRANSACTION WAS BROADCAST. Do not send it again.\n\nWrite this transaction id to " + filepath.Join(histDir, day+".txt") + " by hand:\n\n" + txid + "\n\nerror:\n\n" + err.Error(), err}

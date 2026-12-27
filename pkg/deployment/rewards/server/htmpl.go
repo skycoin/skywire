@@ -3,7 +3,9 @@ package rewardsserver
 
 import (
 	"bytes"
+	"html"
 	htmpl "html/template"
+	"net"
 	"net/http"
 	"os"
 	"strings"
@@ -170,6 +172,15 @@ func currentMinVersion() string {
 	return v
 }
 
+// ineligibleReasonPublic hides the IP address that files of days before 2026-12-27 give
+// as the reason for a survey without a UUID.
+func ineligibleReasonPublic(reason string) string {
+	if net.ParseIP(strings.TrimSpace(reason)) != nil {
+		return "No UUID"
+	}
+	return reason
+}
+
 // ineligibleReasonLink renders an ineligibility reason as a link
 // into the matching mainnet-rules anchor on the front page,
 // so visitors can click through to the rule that classified them
@@ -177,6 +188,7 @@ func currentMinVersion() string {
 // a mapping for. Anchors are the heading ids of
 // rewards/mainnet_rules.md.
 func ineligibleReasonLink(reason string) string {
+	reason = ineligibleReasonPublic(reason)
 	r := strings.TrimSpace(reason)
 	anchor := ""
 	switch r {
@@ -188,7 +200,7 @@ func ineligibleReasonLink(reason string) string {
 		anchor = "survey"
 	}
 	if anchor == "" {
-		return reason
+		return html.EscapeString(reason) // a visor can put its own text here
 	}
 	return `<a href="/#` + anchor + `">` + reason + `</a>`
 }
