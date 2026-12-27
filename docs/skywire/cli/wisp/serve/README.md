@@ -17,6 +17,10 @@ guest resolve names without running its own unbound, and every other port is
 refused rather than quietly leaked to the clearnet. With --direct, real UDP
 sockets are used and nothing is refused.
 
+A browser lets every website connect to a server on this computer. Only pages
+from this computer and the websites given with --origin are accepted. Programs
+that are not a browser need no --origin.
+
 Examples:
   skywire cli wisp serve                             # ws://127.0.0.1:6001/wisp over skywire
   skywire cli wisp serve --addr 0.0.0.0:6001         # serve a LAN, e.g. from a NAS
@@ -24,6 +28,7 @@ Examples:
   skywire cli wisp serve --socks 127.0.0.1:9050      # some other SOCKS5 proxy
 
   # LinuxOnTab reads its backend from a query parameter:
+  skywire cli wisp serve --origin https://next.linuxontab.com
   https://next.linuxontab.com/?wisp=ws://127.0.0.1:6001/wisp
 
 ## Usage
@@ -39,6 +44,7 @@ skywire cli wisp serve
   -b, --buffer uint32      per-stream client→server buffer, in packets (default 128)
       --dial-timeout int   dial timeout in seconds (default 30)
       --direct             dial the host's own network instead of --socks; nothing is carried over skywire
+      --origin strings     website that may connect from a browser, such as https://next.linuxontab.com, or * for all
   -p, --path string        websocket path (default "/wisp")
   -s, --socks string       SOCKS5 proxy to carry streams over — the local skysocks-client by default (default "127.0.0.1:1080")
       --tls-cert string    TLS certificate — serve wss:// instead of ws://

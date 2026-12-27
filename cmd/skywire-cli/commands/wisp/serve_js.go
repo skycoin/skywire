@@ -2,7 +2,7 @@
 
 // Package cliwisp cmd/skywire-cli/commands/wisp/serve_js.go c4-vis-cli
 //
-// Serves Wisp in a tab over virtual loopback (vnet.dial). --path and --tls-* are ignored,
+// Serves Wisp in a tab over virtual loopback (vnet.dial). --path, --origin and --tls-* are ignored,
 // not rejected, so native command lines still work.
 package cliwisp
 
