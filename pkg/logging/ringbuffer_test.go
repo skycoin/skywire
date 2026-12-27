@@ -3,8 +3,10 @@
 package logging
 
 import (
+	"context"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestRingBuffer_RetainsRecentAndBounds(t *testing.T) {
@@ -41,5 +43,30 @@ func TestRingBuffer_RetainsRecentAndBounds(t *testing.T) {
 	}
 	if string(rb.Bytes()) == string(cp) && len(cp) > 0 {
 		t.Fatal("Bytes() did not return a copy")
+	}
+}
+
+func TestRingBufferHookedUntilItsContextEnds(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	rb := RingBufferHooked(ctx, "")
+	MustGetLogger("ring").Info("first")
+	if !strings.Contains(string(rb.Bytes()), "first") {
+		t.Fatal("the line is missing")
+	}
+	cancel()
+	hooks := func() (n int) {
+		log.mu.Lock()
+		defer log.mu.Unlock()
+		for _, h := range log.Hooks[InfoLevel] {
+			if w, ok := h.(*WriteHook); ok && w.w == rb {
+				n++
+			}
+		}
+		return n
+	}
+	for deadline := time.Now().Add(5 * time.Second); hooks() != 0; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the hook stayed")
+		}
 	}
 }

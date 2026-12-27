@@ -172,7 +172,7 @@ func (s *service) build(ctx context.Context, logger *logging.Logger, dmsgAddr st
 		return nil, fmt.Errorf("transport-discovery: init nonce store: %w", err)
 	}
 
-	metricsutil.ServeHTTPMetrics(logger, cfg.MetricsAddr)
+	metricsutil.ServeHTTPMetrics(ctx, logger, cfg.MetricsAddr)
 
 	var m tpdiscmetrics.Metrics
 	if cfg.MetricsAddr == "" {
@@ -206,7 +206,7 @@ func (s *service) build(ctx context.Context, logger *logging.Logger, dmsgAddr st
 	logger.Infof("Transport entry timeout: %v", cfg.EntryTimeout)
 
 	go tpdAPI.RunBackgroundTasks(ctx, logger)
-	if cs, err := s.chartStore(storeCfg); err != nil {
+	if cs, err := s.chartStore(ctx, storeCfg); err != nil {
 		logger.WithError(err).Warn("charts unavailable")
 	} else {
 		tpdAPI.Stats = s.stats
@@ -428,11 +428,11 @@ func (s *service) AggregatorPorts() []uint16 {
 }
 
 // chartStore keeps the chart samples next to the transports.
-func (s *service) chartStore(sc storeconfig.Config) (charts.Store, error) {
+func (s *service) chartStore(ctx context.Context, sc storeconfig.Config) (charts.Store, error) {
 	if sc.Type != storeconfig.Redis {
 		return charts.NewMemoryStore(), nil
 	}
-	return charts.NewRedisStore(sc.URL, sc.Password, redisPrefix)
+	return charts.NewRedisStore(ctx, sc.URL, sc.Password, redisPrefix)
 }
 
 // dmsgdFeed holds dmsg discovery's clients-by-server feed for the marking of

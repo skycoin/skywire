@@ -195,7 +195,7 @@ func (s *service) Run(ctx context.Context) error {
 	} else {
 		m = metrics.NewVictoriaMetrics()
 	}
-	metricsutil.ServeHTTPMetrics(log, s.cfg.MetricsAddr)
+	metricsutil.ServeHTTPMetrics(ctx, log, s.cfg.MetricsAddr)
 
 	r := httputil.NewRouter()
 	r.Use(httputil.RequestID)
@@ -520,8 +520,7 @@ func (s *service) serveDmsgSurfaces(
 
 	// Fold pprof + /debug/log onto the main dmsg :80 (survey-gated) instead of a
 	// separate :81 listener. The ring buffer captures recent global-logger output.
-	rb := logging.NewRingBuffer(0)
-	logging.AddHook(logging.NewWriteHookLevel(rb, logging.HookLevel(cfg.LogHookLevel, logging.DefaultHookLevel)))
+	rb := logging.RingBufferHooked(ctx, cfg.LogHookLevel)
 	handler := dmsghttp.WithDebug(healthMux, deployment.Prod.SurveyWhitelist, rb.Bytes)
 	go func() {
 		if err := dmsghttp.ListenAndServe(ctx, cfg.SecKey, handler, dClient,

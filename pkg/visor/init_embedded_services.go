@@ -143,6 +143,9 @@ func (v *Visor) runOwnKeyService(ctx context.Context, es *embeddedService) {
 			services.NeighborsSetFor(svc, visorNeighbors{v})
 			es.mu.Lock()
 			es.running, es.startErr, es.current, es.cancel = true, nil, svc, cancel
+			if es.stopped { // asked while the service was built
+				cancel()
+			}
 			es.mu.Unlock()
 			es.log.WithField("pk", es.ownPK).Info("Embedded service started on its own")
 			v.hostService(es)
@@ -213,7 +216,7 @@ func (v *Visor) EmbeddedServiceControl(name, action string) error {
 		}
 		es.stopped = false
 	case "restart":
-		es.stopped, es.restartNow = false, true
+		es.stopped, es.restartNow = false, es.cancel != nil
 	default:
 		return fmt.Errorf("unknown action %q: want stop, start or restart", action)
 	}
@@ -239,13 +242,21 @@ func initOwnKeyServices(ctx context.Context, v *Visor, _ *logging.Logger) error 
 		if !es.standalone {
 			continue
 		}
+		// A resume comes here again. The runner of before ends with the context of before.
+		ended := make(chan struct{})
 		es.mu.Lock()
-		started := es.started
-		es.started = true
+		before := es.ended
+		es.ended = ended
 		es.mu.Unlock()
-		if !started { // a resume runs the modules again
-			go v.runOwnKeyService(ctx, es)
-		}
+		go func() {
+			defer close(ended)
+			if before != nil {
+				<-before
+			}
+			if ctx.Err() == nil {
+				v.runOwnKeyService(ctx, es)
+			}
+		}()
 	}
 	return nil
 }

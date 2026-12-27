@@ -3,6 +3,7 @@ package logging
 
 import (
 	"bytes"
+	"context"
 	"sync"
 )
 
@@ -25,6 +26,16 @@ type RingBuffer struct {
 	start int    // index of the oldest retained byte
 	size  int    // number of valid bytes held (0..max)
 	max   int
+}
+
+// RingBufferHooked returns a RingBuffer that keeps the global logger's lines, from level
+// (DefaultHookLevel when empty) up, until ctx ends.
+func RingBufferHooked(ctx context.Context, level string) *RingBuffer {
+	rb := NewRingBuffer(0)
+	hook := NewWriteHookLevel(rb, HookLevel(level, DefaultHookLevel))
+	AddHook(hook)
+	context.AfterFunc(ctx, func() { log.RemoveHook(hook) })
+	return rb
 }
 
 // NewRingBuffer returns a RingBuffer holding up to maxBytes (DefaultRingBufferBytes

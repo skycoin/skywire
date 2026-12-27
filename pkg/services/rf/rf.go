@@ -118,7 +118,7 @@ func (s *service) build(ctx context.Context, logger *logging.Logger, dmsgAddr st
 		return nil, nil, fmt.Errorf("route-finder: init store: %w", err)
 	}
 
-	metricsutil.ServeHTTPMetrics(logger, cfg.MetricsAddr)
+	metricsutil.ServeHTTPMetrics(ctx, logger, cfg.MetricsAddr)
 
 	enableMetrics := cfg.MetricsAddr != ""
 	rfAPI := api.New(transportStore, logger, enableMetrics, dmsgAddr)
@@ -150,7 +150,7 @@ func (s *service) Embed(ctx context.Context, host services.Host) (http.Handler, 
 		sn = &api.SetupNodes{PKs: s.cfg.setupNodes(), Port: dmsg.DefaultDmsgHTTPPort,
 			Client: &http.Client{Transport: dmsghttp.MakeHTTPTransport(ctx, host.DmsgClient)}}
 	}
-	rfAPI.StartCharts(ctx, services.OpenChartsStore(s.cfg.StoreConfig(), "route-finder", logger), sn, logger)
+	rfAPI.StartCharts(ctx, services.OpenChartsStore(ctx, s.cfg.StoreConfig(), "route-finder", logger), sn, logger)
 	go func() {
 		<-ctx.Done()
 		closeStore()
@@ -197,7 +197,7 @@ func (s *service) Run(ctx context.Context) error {
 			Client: &http.Client{Transport: dmsghttp.MakeHTTPTransport(runCtx, h.DmsgClient)}}
 	}
 	rfAPI.Stats = s.stats
-	rfAPI.StartCharts(runCtx, services.OpenChartsStore(cfg.StoreConfig(), "route-finder", logger), sn, logger)
+	rfAPI.StartCharts(runCtx, services.OpenChartsStore(runCtx, cfg.StoreConfig(), "route-finder", logger), sn, logger)
 	services.ServeCharts(runCtx, cfg.ChartsAddr, rfAPI.ChartsPage, logger)
 
 	return services.Wait(runCtx, h, logger)

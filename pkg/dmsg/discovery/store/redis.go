@@ -72,6 +72,7 @@ func newRedis(ctx context.Context, url, password string, timeout time.Duration, 
 	}
 
 	client := redis.NewClient(opt)
+	context.AfterFunc(ctx, func() { client.Close() }) //nolint:errcheck,gosec
 
 	err = netutil.NewRetrier(log, netutil.DefaultInitBackoff, netutil.DefaultMaxBackoff, 10, netutil.DefaultFactor).Do(ctx, func() error {
 		_, err = client.Ping(ctx).Result()

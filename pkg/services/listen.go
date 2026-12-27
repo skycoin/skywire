@@ -144,11 +144,11 @@ func Wait(ctx context.Context, h *svcmode.Handle, log *logging.Logger) error {
 
 // OpenChartsStore keeps chart samples in the service's redis under prefix, or
 // in memory when the store is not redis or redis is unavailable.
-func OpenChartsStore(sc storeconfig.Config, prefix string, log *logging.Logger) charts.Store {
+func OpenChartsStore(ctx context.Context, sc storeconfig.Config, prefix string, log *logging.Logger) charts.Store {
 	if sc.Type != storeconfig.Redis {
 		return charts.NewMemoryStore()
 	}
-	st, err := charts.NewRedisStore(sc.URL, sc.Password, prefix)
+	st, err := charts.NewRedisStore(ctx, sc.URL, sc.Password, prefix)
 	if err != nil {
 		log.WithError(err).Warn("charts: redis unavailable, keeping samples in memory")
 		return charts.NewMemoryStore()

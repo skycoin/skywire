@@ -202,7 +202,7 @@ func (sn *Node) Serve(ctx context.Context, m setupmetrics.Metrics) error {
 	log.WithField("dmsg_port", dmsgPort).Info("Starting listener.")
 	lis, err := sn.dmsgC.Listen(skyenv.DmsgSetupPort)
 	if err != nil {
-		return fmt.Errorf("failed to listen on dmsg port %d: %v", skyenv.DmsgSetupPort, lis)
+		return fmt.Errorf("failed to listen on dmsg port %d: %w", skyenv.DmsgSetupPort, err)
 	}
 	go func() {
 		<-ctx.Done()

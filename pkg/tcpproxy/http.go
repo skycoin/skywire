@@ -2,6 +2,7 @@
 package tcpproxy
 
 import (
+	"context"
 	"net"
 	"net/http"
 	"time"
@@ -9,16 +10,25 @@ import (
 	proxyproto "github.com/pires/go-proxyproto"
 )
 
-// ListenAndServe starts http server with tcp proxy support
-func ListenAndServe(addr string, handler http.Handler) error {
-	srv := &http.Server{
+// closeWait is how long requests in progress may still run once ctx has ended.
+const closeWait = 3 * time.Second
+
+// ListenAndServe serves handler on addr, accepting the PROXY header, until ctx ends. The
+// listener is closed when it returns.
+func ListenAndServe(ctx context.Context, addr string, handler http.Handler) error {
+	return Serve(ctx, &http.Server{
 		Addr:              addr,
 		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      60 * time.Second,
 		IdleTimeout:       120 * time.Second,
-	}
+	})
+}
+
+// Serve is ListenAndServe for a server with its own timeouts. It returns nil when ctx ended.
+func Serve(ctx context.Context, srv *http.Server) error {
+	addr := srv.Addr
 	if addr == "" {
 		addr = ":http"
 	}
@@ -28,7 +38,21 @@ func ListenAndServe(addr string, handler http.Handler) error {
 	}
 	proxyListener := &proxyproto.Listener{Listener: ln, ConnPolicy: optionalProxyHeader}
 	defer proxyListener.Close() // nolint:errcheck
-	return srv.Serve(proxyListener)
+	closed := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		defer close(closed)
+		waitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), closeWait)
+		defer cancel()
+		if srv.Shutdown(waitCtx) != nil {
+			srv.Close() //nolint:errcheck,gosec
+		}
+	})
+	err = srv.Serve(proxyListener)
+	if !stop() {
+		<-closed
+		return nil
+	}
+	return err
 }
 
 // optionalProxyHeader restores go-proxyproto's pre-v0.15 lenient default (USE):
