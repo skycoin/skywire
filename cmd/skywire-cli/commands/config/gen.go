@@ -1226,6 +1226,9 @@ func mergeExistingApps(log *logging.Logger) {
 		if prev.RestartPolicy != "" {
 			conf.Launcher.Apps[i].RestartPolicy = prev.RestartPolicy
 		}
+		if prev.RoutingPolicy != "" {
+			conf.Launcher.Apps[i].RoutingPolicy = prev.RoutingPolicy
+		}
 	}
 	var carried []string
 	for _, a := range old {
