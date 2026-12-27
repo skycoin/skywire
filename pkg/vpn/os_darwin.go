@@ -6,6 +6,7 @@ package vpn
 import (
 	"errors"
 	"fmt"
+	"net/netip"
 	"strconv"
 	"strings"
 
@@ -32,13 +33,16 @@ func (c *Client) SetupTUN(ifcName, ipCIDR, gateway string, mtu int) error {
 
 // SetupDNS trying to set DNS server
 func (c *Client) SetupDNS() {
-	defaultDNSByte, err := osutil.RunWithResult("networksetup", "-getdnsservers", "Wi-Fi")
-	if err != nil {
-		c.logger().WithError(err).Warn("Failed to get current DNS servers")
+	// Once: after a reconnect the current value is the one set below.
+	if c.defaultSystemDNS == "" {
+		current, err := osutil.RunWithResult("networksetup", "-getdnsservers", "Wi-Fi")
+		if err != nil {
+			c.logger().WithError(err).Warn("Failed to get current DNS servers")
+		}
+		c.defaultSystemDNS = strings.Join(dnsServersParse(string(current)), " ")
 	}
-	c.defaultSystemDNS = string(defaultDNSByte)
 
-	err = osutil.Run("networksetup", "-setdnsservers", "Wi-Fi", c.cfg.DNSAddr)
+	err := osutil.Run("networksetup", "-setdnsservers", "Wi-Fi", c.cfg.DNSAddr)
 	if err != nil {
 		c.logger().WithError(err).Warn("Failed to setup DNS. Continue with machine default DNS setting")
 	} else {
@@ -46,10 +50,25 @@ func (c *Client) SetupDNS() {
 	}
 }
 
+// dnsServersParse reads the output of networksetup -getdnsservers. That is one
+// address a line, or a sentence when none is set, which networksetup calls Empty.
+func dnsServersParse(out string) []string {
+	var servers []string
+	for line := range strings.Lines(out) {
+		if ip, err := netip.ParseAddr(strings.TrimSpace(line)); err == nil {
+			servers = append(servers, ip.String())
+		}
+	}
+	if len(servers) == 0 {
+		return []string{"Empty"}
+	}
+	return servers
+}
+
 // RevertDNS trying to revert DNS values same as before starting vpn-client if it changed
 func (c *Client) RevertDNS() {
 	if c.cfg.DNSAddr != "" {
-		if err := osutil.Run("networksetup", "-setdnsservers", "Wi-Fi", c.defaultSystemDNS); err != nil {
+		if err := osutil.Run("networksetup", append([]string{"-setdnsservers", "Wi-Fi"}, strings.Fields(c.defaultSystemDNS)...)...); err != nil {
 			c.logger().WithError(err).Warn("Failed to revert DNS")
 		} else {
 			c.logger().Infof("System DNS value reverted back to %s", c.defaultSystemDNS)

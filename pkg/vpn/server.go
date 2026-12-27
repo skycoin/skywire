@@ -30,11 +30,17 @@ type Server struct {
 	defaultNetworkInterface    string
 	defaultNetworkInterfaceIPs []net.IP
 	ipv4ForwardingVal          string
-	ipv6ForwardingVal          string
 	iptablesForwardPolicy      string
 	appCl                      *app.Client
 	whitelist                  map[cipher.PubKey]struct{}
 	useWL                      bool
+
+	closeC     chan struct{}
+	closeOnce  sync.Once
+	sessions   map[net.Conn]struct{} // guarded by lisMx
+	sessionsWg sync.WaitGroup
+	hostMx     sync.Mutex
+	hostUndo   []func() // guarded by hostMx
 }
 
 // NewServer creates VPN server instance.
@@ -53,6 +59,8 @@ func NewServer(cfg ServerConfig, appCl *app.Client) (*Server, error) {
 		appCl:     appCl,
 		whitelist: wlMap,
 		useWL:     len(cfg.Whitelist) > 0,
+		closeC:    make(chan struct{}),
+		sessions:  make(map[net.Conn]struct{}),
 	}
 	if s.log == nil {
 		s.log = logging.MustGetLogger("vpn_server")
@@ -93,12 +101,8 @@ func NewServer(cfg ServerConfig, appCl *app.Client) (*Server, error) {
 	if err != nil {
 		return nil, fmt.Errorf("error getting IPv4 forwarding value: %w", err)
 	}
-	ipv6ForwardingVal, err := GetIPv6ForwardingValue()
-	if err != nil {
-		return nil, fmt.Errorf("error getting IPv6 forwarding value")
-	}
 
-	s.log.Infof("Old IP forwarding values: IPv4: %s, IPv6: %s", ipv4ForwardingVal, ipv6ForwardingVal)
+	s.log.Infof("Old IPv4 forwarding value: %s", ipv4ForwardingVal)
 
 	iptablesForwardPolicy, err := GetIPTablesForwardPolicy()
 	if err != nil {
@@ -110,150 +114,90 @@ func NewServer(cfg ServerConfig, appCl *app.Client) (*Server, error) {
 	s.defaultNetworkInterface = defaultNetworkIfc
 	s.defaultNetworkInterfaceIPs = defaultNetworkIfcIPs
 	s.ipv4ForwardingVal = ipv4ForwardingVal
-	s.ipv6ForwardingVal = ipv6ForwardingVal
 	s.iptablesForwardPolicy = iptablesForwardPolicy
 
 	return s, nil
 }
 
-// Serve accepts connections from `l` and serves them.
+// Serve accepts connections from l until Close, and serves them.
 func (s *Server) Serve(l net.Listener) error {
 	serveErr := errors.New("already serving")
-	s.serveOnce.Do(func() {
-		s.setAppStatus(appserver.AppDetailedStatusStarting)
-		if err := EnableIPv4Forwarding(s.log); err != nil {
-			serveErr = fmt.Errorf("error enabling IPv4 forwarding: %w", err)
-			return
-		}
-		s.log.Info("Set IPv4 forwarding = 1")
-		defer func() {
-			s.revertIPv4ForwardingValue()
-		}()
-
-		if err := EnableIPv6Forwarding(); err != nil {
-			serveErr = fmt.Errorf("error enabling IPv6 forwarding: %w", err)
-			return
-		}
-		s.log.Info("Set IPv6 forwarding = 1")
-		defer func() {
-			s.revertIPv6ForwardingValue()
-		}()
-
-		if err := EnableIPMasquerading(s.log, s.defaultNetworkInterface); err != nil {
-			serveErr = fmt.Errorf("error enabling IP masquerading for %s: %w", s.defaultNetworkInterface, err)
-			return
-		}
-
-		s.log.Info("Enabled IP masquerading")
-
-		defer func() {
-			s.disableIPMasquerading()
-		}()
-
-		if err := SetIPTablesForwardAcceptPolicy(); err != nil {
-			serveErr = fmt.Errorf("error settings iptables forward policy to ACCEPT")
-			return
-		}
-		s.log.Info("Set iptables forward policy to ACCEPT")
-
-		defer func() {
-			s.restoreIPTablesForwardPolicy()
-		}()
-
-		s.lisMx.Lock()
-		s.lis = l
-		s.lisMx.Unlock()
-		s.setAppStatus(appserver.AppDetailedStatusRunning)
-		// Accept off the local listener parameter, not s.lis.
-		// Close() sets `s.lis = nil` after closing it, and the
-		// previous code dereferenced `s.lis.Accept()` without
-		// holding s.lisMx — so any non-net.ErrClosed accept error
-		// (e.g. a dmsg listener returning "io: read/write on
-		// closed pipe" mid-shutdown) routed to `continue`, and the
-		// next iteration nil-deref'd s.lis. The local `l` always
-		// points at the listener that was passed in; closing it
-		// elsewhere is fine, calling .Accept() on a closed
-		// listener returns an error rather than panicking.
-		for {
-			conn, err := l.Accept()
-			if err != nil {
-				if errors.Is(err, net.ErrClosed) {
-					return
-				}
-				// Best-effort match for transport-level shutdowns
-				// that a wrapped listener may surface as a
-				// non-net.ErrClosed error (e.g. dmsg's
-				// "use of closed network connection" /
-				// "io: read/write on closed pipe"). Treat any
-				// accept error after Close() as terminal.
-				s.lisMx.Lock()
-				closed := s.lis == nil
-				s.lisMx.Unlock()
-				if closed {
-					return
-				}
-				s.log.WithError(err).Warn("Failed to accept VPN client connection, continuing")
-				continue
-			}
-
-			go s.serveConn(conn)
-		}
-	})
-
-	s.setAppError(serveErr)
+	s.serveOnce.Do(func() { serveErr = s.serve(l) })
+	if serveErr != nil {
+		s.setAppError(serveErr)
+	}
 	return serveErr
 }
 
-// Close shuts server down.
-func (s *Server) Close() error {
+func (s *Server) serve(l net.Listener) error {
+	s.setAppStatus(appserver.AppDetailedStatusStarting)
+	defer s.hostRestore()
+	if err := s.hostSetup(); err != nil {
+		if s.closed() {
+			_ = l.Close() //nolint:errcheck
+			return nil
+		}
+		return err
+	}
+
 	s.lisMx.Lock()
-	defer s.lisMx.Unlock()
-
-	s.revertIPv4ForwardingValue()
-	s.revertIPv6ForwardingValue()
-	s.disableIPMasquerading()
-	s.restoreIPTablesForwardPolicy()
-
-	if s.lis == nil {
+	s.lis = l
+	closed := s.closed()
+	s.lisMx.Unlock()
+	if closed {
+		_ = l.Close() //nolint:errcheck
 		return nil
 	}
+	s.setAppStatus(appserver.AppDetailedStatusRunning)
 
-	err := s.lis.Close()
-	s.lis = nil
+	backoff := acceptBackoffMin
+	for {
+		conn, err := l.Accept()
+		if err != nil {
+			// A wrapped listener may report its close as some other error.
+			if errors.Is(err, net.ErrClosed) || s.closed() {
+				return nil
+			}
+			s.log.WithError(err).Warnf("Failed to accept VPN client connection, trying again in %s", backoff)
+			select {
+			case <-s.closeC:
+				return nil
+			case <-time.After(backoff):
+			}
+			backoff = min(2*backoff, acceptBackoffMax)
+			continue
+		}
+		backoff = acceptBackoffMin
+		if !s.sessionAdd(conn) {
+			s.closeConn(conn)
+			return nil
+		}
+		go func() {
+			defer s.sessionRemove(conn)
+			s.serveConn(conn)
+		}()
+	}
+}
 
+const (
+	acceptBackoffMin = 100 * time.Millisecond
+	acceptBackoffMax = 5 * time.Second
+)
+
+// Close ends the sessions and puts the settings of the host back.
+func (s *Server) Close() error {
+	var err error
+	s.closeOnce.Do(func() {
+		s.lisMx.Lock()
+		close(s.closeC)
+		if s.lis != nil {
+			err = s.lis.Close()
+		}
+		s.lisMx.Unlock()
+		s.sessionsClose()
+		s.hostRestore()
+	})
 	return err
-}
-
-func (s *Server) revertIPv4ForwardingValue() {
-	if err := SetIPv4ForwardingValue(s.log, s.ipv4ForwardingVal); err != nil {
-		s.log.WithError(err).Error("Error reverting IPv4 forwarding")
-	} else {
-		s.log.Infof("Set IPv4 forwarding = %s", s.ipv4ForwardingVal)
-	}
-}
-
-func (s *Server) revertIPv6ForwardingValue() {
-	if err := SetIPv6ForwardingValue(s.ipv6ForwardingVal); err != nil {
-		s.log.WithError(err).Error("Error reverting IPv6 forwarding")
-	} else {
-		s.log.Infof("Set IPv6 forwarding = %s", s.ipv6ForwardingVal)
-	}
-}
-
-func (s *Server) disableIPMasquerading() {
-	if err := DisableIPMasquerading(s.log, s.defaultNetworkInterface); err != nil {
-		s.log.WithError(err).Errorf("Error disabling IP masquerading for %s", s.defaultNetworkInterface)
-	} else {
-		s.log.Infof("Disabled IP masquerading for %s", s.defaultNetworkInterface)
-	}
-}
-
-func (s *Server) restoreIPTablesForwardPolicy() {
-	if err := SetIPTablesForwardPolicy(s.iptablesForwardPolicy); err != nil {
-		s.log.WithError(err).Errorf("Error restoring iptables forward policy to %s", s.iptablesForwardPolicy)
-	} else {
-		s.log.Infof("Restored iptables forward policy to %s", s.iptablesForwardPolicy)
-	}
 }
 
 func (s *Server) closeConn(conn net.Conn) {

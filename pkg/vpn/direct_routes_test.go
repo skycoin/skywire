@@ -63,8 +63,9 @@ type gwTable struct {
 	gone   bool              // the old routes vanished with their interface
 }
 
-func repinClient(t *testing.T, gw string, ips ...string) (*Client, *gwTable) {
+func repinClient(t *testing.T, ips ...string) (*Client, *gwTable) {
 	t.Helper()
+	const gw = "192.168.1.1"
 	c := &Client{closeC: make(chan struct{}), defaultGateway: netip.MustParseAddr(gw)}
 	tb := &gwTable{c: c, routes: map[string]string{}}
 	for _, ip := range ips {
@@ -93,7 +94,7 @@ func repinClient(t *testing.T, gw string, ips ...string) (*Client, *gwTable) {
 }
 
 func TestRepinMovesEveryRouteToTheNewGateway(t *testing.T) {
-	c, tb := repinClient(t, "192.168.1.1", "203.0.113.10", "198.51.100.20")
+	c, tb := repinClient(t, "203.0.113.10", "198.51.100.20")
 	c.gatewayFn = func() (netip.Addr, error) { return netip.MustParseAddr("10.64.0.1"), nil }
 
 	gw, changed, err := c.RepinDirectRoutes()
@@ -116,7 +117,7 @@ func TestRepinMovesEveryRouteToTheNewGateway(t *testing.T) {
 // The old interface took its routes with it: the deletes fail, the adds
 // still happen, and one failed add is reported without stopping the rest.
 func TestRepinSurvivesVanishedRoutesAndReportsFailures(t *testing.T) {
-	c, tb := repinClient(t, "192.168.1.1", "203.0.113.10", "198.51.100.20")
+	c, tb := repinClient(t, "203.0.113.10", "198.51.100.20")
 	tb.gone = true
 	tb.failOn = "203.0.113.10"
 	c.gatewayFn = func() (netip.Addr, error) { return netip.MustParseAddr("172.20.10.1"), nil }
@@ -128,7 +129,7 @@ func TestRepinSurvivesVanishedRoutesAndReportsFailures(t *testing.T) {
 }
 
 func TestRepinNeedsAGateway(t *testing.T) {
-	c, tb := repinClient(t, "192.168.1.1", "203.0.113.10")
+	c, tb := repinClient(t, "203.0.113.10")
 	c.gatewayFn = func() (netip.Addr, error) { return netip.Addr{}, errors.New("no route") }
 	_, _, err := c.RepinDirectRoutes()
 	require.Error(t, err)
@@ -173,4 +174,16 @@ func TestDirectRoutesUndoneOnFailure(t *testing.T) {
 	}
 	require.ErrorIs(t, c.setupDirectRoutes(), failing)
 	require.Empty(t, rr.installed)
+}
+
+// After a reconnect to the same network the gateway is the same but the kernel
+// dropped the routes with the link.
+func TestRepinPutsRoutesBackOnTheSameGateway(t *testing.T) {
+	c, tb := repinClient(t, "203.0.113.10")
+	c.gatewayFn = func() (netip.Addr, error) { return netip.MustParseAddr("192.168.1.1"), nil }
+	clear(tb.routes)
+	_, changed, err := c.RepinDirectRoutes()
+	require.NoError(t, err)
+	require.False(t, changed)
+	require.Equal(t, map[string]string{"203.0.113.10": "192.168.1.1"}, tb.routes)
 }

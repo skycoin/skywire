@@ -2,62 +2,70 @@
 
 // Package vpn pkg/vpn/firewall_iptables_linux.go c3-app-vpn
 //
-// The default firewall backend: iptables shell-outs, identical to what the
-// router has always done. Each installed rule's full argv is recorded so
-// teardown can remove it with the matching `-D`. This is the fleet path; the
-// pure-Go nftables backend (firewall_nftfw_linux.go) replaces it only under the
-// `nftfw` build tag.
+// The default firewall backend, on the iptables command. The nftables one
+// (firewall_nftfw_linux.go) replaces it under the `nftfw` build tag.
 package vpn
 
 import (
 	"net"
-	"slices"
 	"strconv"
-	"strings"
 
 	"github.com/skycoin/skywire/pkg/logging"
-	"github.com/skycoin/skywire/pkg/util/osutil"
 )
 
 type iptablesFirewall struct {
-	log   logging.FieldLogger
-	added [][]string // full iptables argv (incl. -t <table> -A <chain>) per rule
+	log    logging.FieldLogger
+	name   string
+	chains map[iptablesChain]bool // those in use
 }
 
-// newFirewall builds the iptables backend. It never fails (rules are added
-// lazily); errors surface per-operation.
-func newFirewall(log logging.FieldLogger) (firewall, error) {
-	return &iptablesFirewall{log: log}, nil
-}
-
-// run installs one rule and records its argv for teardown.
-func (f *iptablesFirewall) run(argv []string) error {
-	if err := osutil.RunElevated("iptables", argv...); err != nil {
-		return err
+// newFirewall builds the iptables backend for the user called name, and removes
+// what a killed run of it left. Rules are added later and report their own errors.
+func newFirewall(log logging.FieldLogger, name string) (firewall, error) {
+	f := &iptablesFirewall{log: log, name: name, chains: make(map[iptablesChain]bool)}
+	for _, c := range []iptablesChain{
+		f.chain("nat", "POSTROUTING"), f.chain("nat", "PREROUTING"), f.chain("nat", "OUTPUT"),
+		f.chain("filter", "FORWARD"), f.chain("mangle", "FORWARD"),
+	} {
+		_ = c.remove() //nolint:errcheck // usually there is none
 	}
-	f.added = append(f.added, argv)
-	return nil
+	return f, nil
+}
+
+func (f *iptablesFirewall) chain(table, hook string) iptablesChain {
+	return iptablesChain{table: table, hook: hook, name: "SKYWIRE-" + f.name + "-" + hook}
+}
+
+func (f *iptablesFirewall) add(table, hook string, rule ...string) error {
+	c := f.chain(table, hook)
+	if !f.chains[c] {
+		if err := c.create(); err != nil {
+			return err
+		}
+		f.chains[c] = true
+		if err := c.call(); err != nil {
+			return err
+		}
+	}
+	return c.add(rule...)
 }
 
 func (f *iptablesFirewall) masquerade(oif string) error {
-	return f.run([]string{"-t", "nat", "-A", "POSTROUTING", "-o", oif, "-j", "MASQUERADE"})
+	return f.add("nat", "POSTROUTING", "-o", oif, "-j", "MASQUERADE")
 }
 
 func (f *iptablesFirewall) forwardAccept(iif, oif string, stateful bool) error {
-	argv := []string{"-A", "FORWARD", "-i", iif, "-o", oif}
+	rule := []string{"-i", iif, "-o", oif}
 	if stateful {
-		argv = append(argv, "-m", "state", "--state", "RELATED,ESTABLISHED")
+		rule = append(rule, "-m", "state", "--state", "RELATED,ESTABLISHED")
 	}
-	argv = append(argv, "-j", "ACCEPT")
-	return f.run(argv)
+	return f.add("filter", "FORWARD", append(rule, "-j", "ACCEPT")...)
 }
 
 func (f *iptablesFirewall) clampMSS(oif string) error {
-	return f.run([]string{
-		"-t", "mangle", "-A", "FORWARD", "-o", oif,
+	return f.add("mangle", "FORWARD", "-o", oif,
 		"-p", "tcp", "-m", "tcp", "--tcp-flags", "SYN,RST", "SYN",
-		"-j", "TCPMSS", "--clamp-mss-to-pmtu",
-	})
+		"-j", "TCPMSS", "--clamp-mss-to-pmtu")
 }
 
 func (f *iptablesFirewall) redirectTCP(hook fwHook, iif string, dst *net.IPNet, toPort uint16) error {
@@ -65,34 +73,19 @@ func (f *iptablesFirewall) redirectTCP(hook fwHook, iif string, dst *net.IPNet, 
 	if hook == fwOutput {
 		chain = "OUTPUT"
 	}
-	argv := []string{"-t", "nat", "-A", chain}
+	var rule []string
 	if iif != "" {
-		argv = append(argv, "-i", iif)
+		rule = append(rule, "-i", iif)
 	}
-	argv = append(argv, "-d", dst.String(), "-p", "tcp",
-		"-j", "REDIRECT", "--to-ports", strconv.Itoa(int(toPort)))
-	return f.run(argv)
+	return f.add("nat", chain, append(rule, "-d", dst.String(), "-p", "tcp",
+		"-j", "REDIRECT", "--to-ports", strconv.Itoa(int(toPort)))...)
 }
 
-// teardown removes each rule (newest first) by flipping its `-A` to `-D`.
 func (f *iptablesFirewall) teardown() {
-	for _, v := range slices.Backward(f.added) {
-		del := deleteArgv(v)
-		if err := osutil.RunElevated("iptables", del...); err != nil {
-			f.log.WithError(err).Warnf("firewall teardown: remove %s", strings.Join(v, " "))
+	for c := range f.chains {
+		if err := c.remove(); err != nil {
+			f.log.WithError(err).Warnf("firewall teardown: remove chain %s", c.name)
 		}
 	}
-	f.added = nil
-}
-
-// deleteArgv returns argv with the first "-A"/"-I" token replaced by "-D".
-func deleteArgv(argv []string) []string {
-	out := append([]string(nil), argv...)
-	for i, tok := range out {
-		if tok == "-A" || tok == "-I" {
-			out[i] = "-D"
-			break
-		}
-	}
-	return out
+	clear(f.chains)
 }

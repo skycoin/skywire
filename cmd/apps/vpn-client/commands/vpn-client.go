@@ -377,8 +377,12 @@ func RunVPNClient(ctx context.Context, args []string) error {
 		}
 
 		go func() {
-			<-osSigs
-			vpnClient.Close()
+			defer signal.Stop(osSigs)
+			select {
+			case <-osSigs:
+				vpnClient.Close()
+			case <-done:
+			}
 		}()
 	} else {
 		ipcClient, err := ipc.StartClient(skyenv.VPNClientName, nil)

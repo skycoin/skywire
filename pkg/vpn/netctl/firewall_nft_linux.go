@@ -37,14 +37,18 @@ type NFTFirewall struct {
 	mangleFwd   *nftables.Chain // filter, mangle priority — TCPMSS clamp
 }
 
-// NewNFTFirewall builds the skywire table + base chains and commits them.
-func NewNFTFirewall() (*NFTFirewall, error) {
+// NewNFTFirewall builds the table called name with its base chains and commits
+// them. A table a killed run left behind is replaced.
+func NewNFTFirewall(name string) (*NFTFirewall, error) {
 	c, err := nftables.New()
 	if err != nil {
 		return nil, fmt.Errorf("netctl: nftables conn: %w", err)
 	}
 	fw := &NFTFirewall{c: c}
-	fw.table = c.AddTable(&nftables.Table{Family: nftables.TableFamilyIPv4, Name: "skywire"})
+	table := &nftables.Table{Family: nftables.TableFamilyIPv4, Name: name}
+	c.AddTable(table) // so the delete below always finds one
+	c.DelTable(table)
+	fw.table = c.AddTable(table)
 	fw.postrouting = c.AddChain(&nftables.Chain{
 		Name: "postrouting", Table: fw.table, Type: nftables.ChainTypeNAT,
 		Hooknum: nftables.ChainHookPostrouting, Priority: nftables.ChainPriorityNATSource,

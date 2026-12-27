@@ -4,12 +4,13 @@
 //
 // The `nftfw` firewall backend: delegates to netctl.NFTFirewall (pure-Go
 // nftables). Selected only under the `nftfw` build tag — the gokrazy appliance
-// image, which ships no iptables binary. All rules land in a single `skywire`
-// nftables table; teardown drops the table.
+// image, which ships no iptables binary. All rules land in one nftables table per
+// user; teardown drops it.
 package vpn
 
 import (
 	"net"
+	"strings"
 
 	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/vpn/netctl"
@@ -20,9 +21,9 @@ type nftFirewall struct {
 	fw  *netctl.NFTFirewall
 }
 
-// newFirewall builds the skywire nftables table + base chains.
-func newFirewall(log logging.FieldLogger) (firewall, error) {
-	fw, err := netctl.NewNFTFirewall()
+// newFirewall builds the nftables table of the user called name.
+func newFirewall(log logging.FieldLogger, name string) (firewall, error) {
+	fw, err := netctl.NewNFTFirewall("skywire-" + strings.ToLower(name))
 	if err != nil {
 		return nil, err
 	}

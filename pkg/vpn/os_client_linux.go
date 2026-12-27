@@ -191,14 +191,15 @@ func (c *Client) ChangeRoute(ip, gateway string) error {
 	return netctl.RouteReplaceViaGateway(ip, gateway)
 }
 
-// AddRoute adds route to `ip` with `netmask` through the `gateway` to the OS routing table.
+// AddRoute routes `ip` through the `gateway`, also when a run that crashed on
+// another network left a route to it.
 func (c *Client) AddRoute(ip, gateway string) error {
 	if err := c.setSysPrivileges(); err != nil {
 		c.logger().WithError(err).Error("Failed to setup system privileges for AddRoute")
 		return err
 	}
 	defer c.releaseSysPrivileges()
-	return mapRouteAddErr(netctl.RouteAddViaGateway(ip, gateway))
+	return mapRouteAddErr(netctl.RouteReplaceViaGateway(ip, gateway))
 }
 
 // DeleteRoute removes route to `ip` with `netmask` through the `gateway` from the OS routing table.

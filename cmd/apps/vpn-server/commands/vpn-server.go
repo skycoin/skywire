@@ -124,6 +124,7 @@ func RunVPNServer(ctx context.Context, args []string) error {
 	for _, sig := range sigs {
 		signal.Notify(osSigs, sig)
 	}
+	defer signal.Stop(osSigs)
 
 	l, err := appCl.Listen(netType, port)
 	if err != nil {
@@ -168,7 +169,7 @@ func RunVPNServer(ctx context.Context, args []string) error {
 		}
 	}()
 
-	errCh := make(chan error)
+	errCh := make(chan error, 1)
 	go func() {
 		if err := srv.Serve(l); err != nil {
 			errCh <- err

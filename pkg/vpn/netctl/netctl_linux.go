@@ -22,6 +22,7 @@ import (
 	"strings"
 
 	"github.com/vishvananda/netlink"
+	"golang.org/x/sys/unix"
 )
 
 // linkByName resolves an interface to its netlink handle.
@@ -244,6 +245,21 @@ func ReplaceDefaultRouteDev(ifName string, table int) error {
 	return nil
 }
 
+// UnreachableDefaultRoute makes table refuse what no better route of it takes,
+// instead of leaving that to the next table.
+func UnreachableDefaultRoute(table int) error {
+	route := &netlink.Route{
+		Table:    table,
+		Type:     unix.RTN_UNREACHABLE,
+		Priority: 1 << 30,
+		Dst:      &net.IPNet{IP: net.IPv4zero, Mask: net.CIDRMask(0, 32)},
+	}
+	if err := netlink.RouteReplace(route); err != nil {
+		return fmt.Errorf("netctl: unreachable default route table %d: %w", table, err)
+	}
+	return nil
+}
+
 // FlushTable removes every route from a routing table
 // (≡ `ip route flush table <t>`).
 func FlushTable(table int) error {
@@ -287,7 +303,6 @@ func DelRuleIif(ifName string, table int) error {
 
 const (
 	ipv4ForwardPath = "/proc/sys/net/ipv4/ip_forward"
-	ipv6ForwardPath = "/proc/sys/net/ipv6/conf/all/forwarding"
 )
 
 func readForward(path string) (string, error) {
@@ -310,9 +325,3 @@ func GetIPv4Forwarding() (string, error) { return readForward(ipv4ForwardPath) }
 
 // SetIPv4Forwarding writes net.ipv4.ip_forward (≡ `sysctl -w ...`).
 func SetIPv4Forwarding(val string) error { return writeForward(ipv4ForwardPath, val) }
-
-// GetIPv6Forwarding reads net.ipv6.conf.all.forwarding.
-func GetIPv6Forwarding() (string, error) { return readForward(ipv6ForwardPath) }
-
-// SetIPv6Forwarding writes net.ipv6.conf.all.forwarding.
-func SetIPv6Forwarding(val string) error { return writeForward(ipv6ForwardPath, val) }

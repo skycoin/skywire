@@ -27,7 +27,7 @@ func TestNFTFirewall(t *testing.T) {
 		t.Skipf("not in a writable net namespace (run under `unshare -rn`): %v", err)
 	}
 
-	fw, err := NewNFTFirewall()
+	fw, err := NewNFTFirewall("skywire")
 	if err != nil {
 		t.Fatalf("new firewall: %v", err)
 	}
