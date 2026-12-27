@@ -36,6 +36,9 @@ func init() {
 	services.Register("test-own-key", func(json.RawMessage, *logging.Logger) (services.Service, error) {
 		return flakyOwnKeyService{}, nil
 	})
+	services.Register("test-resume", func(json.RawMessage, *logging.Logger) (services.Service, error) {
+		return resumeOwnKeyService{}, nil
+	})
 }
 
 // A block with a key of its own runs as its own service, not mounted, under
@@ -164,4 +167,42 @@ func TestOwnKeyServicesReportsUnknownType(t *testing.T) {
 	v := &Visor{conf: &visorconfig.V1{Common: common, EmbeddedServices: []services.Block{b}}}
 	err := initOwnKeyServices(context.Background(), v, logging.MustGetLogger("test"))
 	require.ErrorContains(t, err, `unknown type "no-such-service"`)
+}
+
+// resumeRuns counts the running services of the resume test and the starts, apart from
+// the other tests, whose services may still be ending.
+var resumeRuns struct{ starts, now, most atomic.Int32 }
+
+type resumeOwnKeyService struct{}
+
+func (resumeOwnKeyService) Run(ctx context.Context) error {
+	resumeRuns.starts.Add(1)
+	if n := resumeRuns.now.Add(1); n > resumeRuns.most.Load() {
+		resumeRuns.most.Store(n)
+	}
+	defer resumeRuns.now.Add(-1)
+	<-ctx.Done()
+	time.Sleep(20 * time.Millisecond)
+	return nil
+}
+
+// A resume starts the services again after the suspend ended them, one runner at a time.
+func TestEmbeddedServiceRunsAgainAfterResume(t *testing.T) {
+	resumeRuns.starts.Store(0)
+	var b services.Block
+	require.NoError(t, json.Unmarshal([]byte(`{"type":"test-resume","name":"svc"}`), &b))
+	visorPK, visorSK := cipher.GenerateKeyPair()
+	common := &visorconfig.Common{PK: visorPK, SK: visorSK}
+	common.SetLogger(logging.NewMasterLogger())
+	v := &Visor{conf: &visorconfig.V1{Common: common, EmbeddedServices: []services.Block{b}}}
+	running := func() bool { return v.embeddedServiceStates()[0].Running }
+
+	for i := range int32(3) {
+		ctx, suspend := context.WithCancel(t.Context())
+		require.NoError(t, initOwnKeyServices(ctx, v, logging.MustGetLogger("test")))
+		require.Eventually(t, func() bool { return resumeRuns.starts.Load() == 1+i && running() }, 5*time.Second, time.Millisecond)
+		suspend()
+	}
+	require.Eventually(t, func() bool { return !running() }, 5*time.Second, time.Millisecond)
+	require.EqualValues(t, 1, resumeRuns.most.Load(), "never two at once")
 }

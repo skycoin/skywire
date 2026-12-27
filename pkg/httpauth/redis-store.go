@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"strconv"
 	"time"
 
@@ -38,8 +37,10 @@ func newRedisStore(ctx context.Context, addr, password, prefix string) (*redisSt
 
 	redisCl := redis.NewClient(opt)
 	if err := redisCl.Ping(ctx).Err(); err != nil {
-		log.Fatalf("Failed to connect to Redis cluster: %v", err)
+		redisCl.Close() //nolint:errcheck,gosec
+		return nil, fmt.Errorf("connect to redis: %w", err)
 	}
+	context.AfterFunc(ctx, func() { redisCl.Close() }) //nolint:errcheck,gosec
 
 	store := &redisStore{
 		client: redisCl,

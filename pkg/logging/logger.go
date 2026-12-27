@@ -183,6 +183,15 @@ func (logger *MasterLogger) AddHook(hook Hook) {
 	logger.mu.Unlock()
 }
 
+// RemoveHook takes a hook added with AddHook away again.
+func (logger *MasterLogger) RemoveHook(hook Hook) {
+	logger.mu.Lock()
+	defer logger.mu.Unlock()
+	for level, hooks := range logger.Hooks {
+		logger.Hooks[level] = slices.DeleteFunc(slices.Clone(hooks), func(h Hook) bool { return h == hook })
+	}
+}
+
 // ReplaceHooks installs hooks and returns the previous set.
 func (logger *MasterLogger) ReplaceHooks(hooks LevelHooks) LevelHooks {
 	logger.mu.Lock()

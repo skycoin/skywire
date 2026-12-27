@@ -1,6 +1,7 @@
 package tcpproxy
 
 import (
+	"context"
 	"io"
 	"net"
 	"net/http"
@@ -41,7 +42,7 @@ func TestListenAndServe_ListenError(t *testing.T) {
 	require.NoError(t, err)
 	defer occupied.Close() //nolint:errcheck
 
-	err = ListenAndServe(occupied.Addr().String(), http.NotFoundHandler())
+	err = ListenAndServe(t.Context(), occupied.Addr().String(), http.NotFoundHandler())
 	require.Error(t, err) // address already in use
 }
 
@@ -55,7 +56,7 @@ func TestListenAndServe_ServesRequests(t *testing.T) {
 
 	srvErr := make(chan error, 1)
 	go func() {
-		srvErr <- ListenAndServe(addr, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		srvErr <- ListenAndServe(t.Context(), addr, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			_, _ = w.Write([]byte("ok")) //nolint
 		}))
 	}()
@@ -78,4 +79,20 @@ func TestListenAndServe_ServesRequests(t *testing.T) {
 	body, err := io.ReadAll(resp.Body)
 	require.NoError(t, err)
 	require.Equal(t, "ok", string(body))
+}
+
+// The port is free as soon as ListenAndServe returns, also with a client still connected.
+func TestListenAndServeEndsWithItsContext(t *testing.T) {
+	addr := "127.0.0.1:" + strconv.Itoa(freePort(t))
+	for range 2 {
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan error, 1)
+		go func() { done <- ListenAndServe(ctx, addr, http.NotFoundHandler()) }()
+		waitForListen(t, addr)
+		resp, err := http.Get("http://" + addr) //nolint:gosec
+		require.NoError(t, err)
+		require.NoError(t, resp.Body.Close())
+		cancel()
+		require.NoError(t, <-done)
+	}
 }

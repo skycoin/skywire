@@ -182,7 +182,7 @@ func TestConnectConfiguredServers_CtxCanceled(t *testing.T) {
 func TestListenAndServe_BindError(t *testing.T) {
 	// An unbindable address makes net.Listen fail, so listenAndServe returns
 	// the error instead of blocking on Serve.
-	err := listenAndServe("256.256.256.256:0", api.New(testLog(), store.NewMock(), metrics.NewEmpty(), true, false, false, "", "", 0))
+	err := listenAndServe(context.Background(), "256.256.256.256:0", api.New(testLog(), store.NewMock(), metrics.NewEmpty(), true, false, false, "", "", 0))
 	require.Error(t, err)
 }
 
@@ -194,9 +194,7 @@ func TestListenAndServe_Serves(t *testing.T) {
 	require.NoError(t, ln.Close())
 
 	a := api.New(testLog(), store.NewMock(), metrics.NewEmpty(), true, false, false, "", "", 0)
-	// listenAndServe blocks on Serve; it has no shutdown hook, so the
-	// goroutine is intentionally left running until the test binary exits.
-	go func() { _ = listenAndServe(fmt.Sprintf("127.0.0.1:%d", port), a) }() //nolint
+	go func() { _ = listenAndServe(t.Context(), fmt.Sprintf("127.0.0.1:%d", port), a) }() //nolint
 
 	url := fmt.Sprintf("http://127.0.0.1:%d/health", port)
 	require.Eventually(t, func() bool {

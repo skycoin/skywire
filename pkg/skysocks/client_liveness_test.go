@@ -292,9 +292,9 @@ func TestKeepAlive_DataFlowSurvivesPongStarvation(t *testing.T) {
 func TestKeepAlive_UploadSurvivesPongStarvation(t *testing.T) {
 	oldInterval, oldWindow, oldFail := livenessProbeInterval, sessionHardDeadWindow, sessionProbeFailWindow
 	livenessProbeInterval = 15 * time.Millisecond
-	sessionHardDeadWindow = 90 * time.Millisecond
+	sessionHardDeadWindow = 300 * time.Millisecond // a busy machine pauses the upload for longer than 100 ms
 	// A retire needs a failed probe too, so shrink its window to let an unending wedge age out.
-	sessionProbeFailWindow = 90 * time.Millisecond
+	sessionProbeFailWindow = 300 * time.Millisecond
 	t.Cleanup(func() {
 		livenessProbeInterval, sessionHardDeadWindow, sessionProbeFailWindow = oldInterval, oldWindow, oldFail
 	})

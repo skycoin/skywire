@@ -49,6 +49,7 @@ func newRedisStore(ctx context.Context, addr, password string, poolSize int, ttl
 	opt.WriteTimeout = 5 * time.Second
 
 	redisCl := redis.NewClient(opt)
+	context.AfterFunc(ctx, func() { redisCl.Close() }) //nolint:errcheck,gosec
 
 	err = netutil.NewRetrier(logger, netutil.DefaultInitBackoff, netutil.DefaultMaxBackoff, 10, netutil.DefaultFactor).Do(ctx, func() error {
 		_, err = redisCl.Ping(ctx).Result()

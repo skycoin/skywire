@@ -3,6 +3,7 @@
 package metricsutil
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -79,8 +80,12 @@ func ServePProf(log logging.FieldLogger, addr, serviceName string) {
 	}()
 }
 
-// ServeHTTPMetrics starts serving metrics on a given `addr`.
-func ServeHTTPMetrics(log logging.FieldLogger, addr string) {
+// metricsBindRetry is the pause between tries to listen, as an earlier run of the same
+// service may still be closing.
+var metricsBindRetry = 5 * time.Second
+
+// ServeHTTPMetrics serves metrics on addr until ctx ends. A failure is only logged.
+func ServeHTTPMetrics(ctx context.Context, log logging.FieldLogger, addr string) {
 	if addr == "" {
 		return
 	}
@@ -96,6 +101,23 @@ func ServeHTTPMetrics(log logging.FieldLogger, addr string) {
 
 	log.WithField("addr", addr).Info("Serving metrics.")
 	go func() {
-		log.Fatal(http.ListenAndServe(addr, r)) //nolint:gosec
+		for {
+			err := metricsServe(ctx, addr, r)
+			if ctx.Err() != nil {
+				return
+			}
+			log.WithError(err).WithField("addr", addr).Warn("Metrics not served, trying again.")
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(metricsBindRetry):
+			}
+		}
 	}()
+}
+
+func metricsServe(ctx context.Context, addr string, h http.Handler) error {
+	srv := &http.Server{Addr: addr, Handler: h, ReadHeaderTimeout: 10 * time.Second}
+	defer context.AfterFunc(ctx, func() { srv.Close() })() //nolint:errcheck,gosec
+	return srv.ListenAndServe()
 }

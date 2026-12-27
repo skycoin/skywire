@@ -17,7 +17,7 @@ func TestRedisStore(t *testing.T) {
 		t.Skip("SKYWIRE_TEST_REDIS unset; no redis to test against")
 	}
 	ctx := context.Background()
-	st, err := NewRedisStore(url, "", "charts-test")
+	st, err := NewRedisStore(t.Context(), url, "", "charts-test")
 	require.NoError(t, err)
 	b := st.(*store).b.(*redisBackend)
 	clean := func() {

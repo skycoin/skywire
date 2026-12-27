@@ -65,8 +65,9 @@ type store struct {
 // NewMemoryStore returns a Store that lives in process memory.
 func NewMemoryStore() Store { return &store{b: &memBackend{}} }
 
-// NewRedisStore returns a Store kept under prefix in the redis at url.
-func NewRedisStore(url, password, prefix string) (Store, error) {
+// NewRedisStore returns a Store kept under prefix in the redis at url, connected
+// until ctx ends.
+func NewRedisStore(ctx context.Context, url, password, prefix string) (Store, error) {
 	opt, err := redis.ParseURL(url)
 	if err != nil {
 		return nil, err
@@ -75,7 +76,9 @@ func NewRedisStore(url, password, prefix string) (Store, error) {
 		opt.Password = password
 	}
 	opt.PoolSize = 2
-	return &store{b: &redisBackend{c: redis.NewClient(opt), prefix: prefix + ":charts"}}, nil
+	client := redis.NewClient(opt)
+	context.AfterFunc(ctx, func() { client.Close() }) //nolint:errcheck,gosec
+	return &store{b: &redisBackend{c: client, prefix: prefix + ":charts"}}, nil
 }
 
 func (st *store) Add(ctx context.Context, s Sample) error {

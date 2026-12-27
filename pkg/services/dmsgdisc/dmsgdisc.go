@@ -21,14 +21,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
 	"os"
 	"strings"
 	"sync/atomic"
 	"time"
-
-	proxyproto "github.com/pires/go-proxyproto"
 
 	"github.com/skycoin/skywire/deployment"
 	"github.com/skycoin/skywire/pkg/cipher"
@@ -46,6 +43,7 @@ import (
 	"github.com/skycoin/skywire/pkg/services"
 	"github.com/skycoin/skywire/pkg/skyenv"
 	"github.com/skycoin/skywire/pkg/svcmode"
+	"github.com/skycoin/skywire/pkg/tcpproxy"
 )
 
 // Type is the registry key used in services.json blocks.
@@ -114,7 +112,7 @@ func (s *service) Run(ctx context.Context) error {
 
 	defer cfg.StartPprof(log)()
 
-	metricsutil.ServeHTTPMetrics(log, cfg.MetricsAddr)
+	metricsutil.ServeHTTPMetrics(ctx, log, cfg.MetricsAddr)
 
 	db, err := openStore(ctx, cfg, log)
 	if err != nil {
@@ -166,7 +164,7 @@ func (s *service) Run(ctx context.Context) error {
 
 	go a.RunBackgroundTasks(runCtx, log)
 	a.Stats = s.stats
-	a.StartCharts(runCtx, chartStore(cfg, log), log)
+	a.StartCharts(runCtx, chartStore(runCtx, cfg, log), log)
 	if cfg.ChartsAddr != "" {
 		log.WithField("addr", cfg.ChartsAddr).Info("Serving the charts page...")
 		go func() {
@@ -181,8 +179,11 @@ func (s *service) Run(ctx context.Context) error {
 		addr = ":9090"
 	}
 	log.WithField("addr", addr).Info("Serving discovery API...")
+	served := make(chan struct{})
+	defer func() { cancel(); <-served }() // a restart needs the port
 	go func() {
-		if listenErr := listenAndServe(addr, s.stats.Handler(a)); listenErr != nil {
+		defer close(served)
+		if listenErr := listenAndServe(runCtx, addr, s.stats.Handler(a)); listenErr != nil {
 			log.Errorf("ListenAndServe: %v", listenErr)
 			cancel()
 		}
@@ -275,8 +276,7 @@ func (s *service) runDMSG(
 	wl := cfg.SurveyKeys()
 	// Fold pprof + /debug/log onto the main dmsg :80 (survey-gated) instead of a
 	// separate :81 listener. The ring buffer captures recent global-logger output.
-	rb := logging.NewRingBuffer(0)
-	logging.AddHook(logging.NewWriteHookLevel(rb, logging.HookLevel(cfg.LogHookLevel, logging.DefaultHookLevel)))
+	rb := logging.RingBufferHooked(ctx, cfg.LogHookLevel)
 	s.stats.CountDmsg(dmsgDC)
 	a.SetServerHealthClient(&http.Client{Transport: dmsghttp.MakeHTTPTransport(ctx, dmsgDC), Timeout: serverHealthFetchTimeout})
 	s.stats.NamePort(dmsg.DefaultDmsgHTTPPort, "http")
@@ -533,39 +533,20 @@ func filterServersByType(in []*disc.Entry, dmsgServerType string) []*disc.Entry 
 	return out
 }
 
-func listenAndServe(addr string, handler http.Handler) error {
-	srv := &http.Server{
+func listenAndServe(ctx context.Context, addr string, handler http.Handler) error {
+	return tcpproxy.Serve(ctx, &http.Server{
 		Addr:              addr,
 		Handler:           handler,
 		ReadTimeout:       3 * time.Second,
 		WriteTimeout:      3 * time.Second,
 		IdleTimeout:       30 * time.Second,
 		ReadHeaderTimeout: 3 * time.Second,
-	}
-	if addr == "" {
-		addr = ":http"
-	}
-	ln, err := net.Listen("tcp", addr)
-	if err != nil {
-		return err
-	}
-	proxyListener := &proxyproto.Listener{Listener: ln, ConnPolicy: optionalProxyHeader}
-	defer proxyListener.Close() //nolint:errcheck
-	return srv.Serve(proxyListener)
-}
-
-// optionalProxyHeader restores go-proxyproto's pre-v0.15 lenient default (USE):
-// honor a PROXY header when an upstream proxy sends one, but ALSO accept
-// connections that arrive without one (direct clients, health checks, dmsg
-// Noise handshakes). v0.15 changed the zero-value default to REQUIRE, which
-// rejects every header-less connection with ErrNoProxyProtocol.
-func optionalProxyHeader(proxyproto.ConnPolicyOptions) (proxyproto.Policy, error) {
-	return proxyproto.USE, nil
+	})
 }
 
 // chartStore keeps the chart samples in the discovery's redis, or in memory
 // where the discovery itself runs without one.
-func chartStore(cfg *Config, log *logging.Logger) charts.Store {
+func chartStore(ctx context.Context, cfg *Config, log *logging.Logger) charts.Store {
 	if cfg.Testing && cfg.Redis == "" {
 		return charts.NewMemoryStore()
 	}
@@ -573,7 +554,7 @@ func chartStore(cfg *Config, log *logging.Logger) charts.Store {
 	if url == "" {
 		url = store.DefaultURL
 	}
-	st, err := charts.NewRedisStore(url, os.Getenv(RedisPasswordEnvName), "dmsg-discovery")
+	st, err := charts.NewRedisStore(ctx, url, os.Getenv(RedisPasswordEnvName), "dmsg-discovery")
 	if err != nil {
 		log.WithError(err).Warn("charts: redis unavailable, keeping samples in memory")
 		return charts.NewMemoryStore()

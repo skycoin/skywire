@@ -39,6 +39,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/skycoin/skywire/pkg/cipher"
@@ -226,11 +227,8 @@ type Handle struct {
 // their main loop alongside <-ctx.Done().
 func (h *Handle) Errors() <-chan error { return h.errCh }
 
-// Close stops the dmsg bootstrap and its listeners. Safe to call
-// multiple times. The http listener stops when the context passed to
-// Start is canceled — svcmode does not own a separate http.Server
-// instance because tcpproxy.ListenAndServe is not cancellable on its
-// own; callers rely on process exit.
+// Close stops the dmsg client and the listeners, and waits until the HTTP port is free.
+// It may be called more than once.
 func (h *Handle) Close() {
 	if h.closeOnce != nil {
 		h.closeOnce()
@@ -299,6 +297,8 @@ func Start(ctx context.Context, cfg Config) (*Handle, error) {
 		errCh: make(chan error, 2),
 	}
 	closedCh := make(chan struct{})
+	ctx, cancel := context.WithCancel(ctx)
+	var httpDone sync.WaitGroup
 	h.closeOnce = func() {
 		select {
 		case <-closedCh:
@@ -306,6 +306,8 @@ func Start(ctx context.Context, cfg Config) (*Handle, error) {
 		default:
 			close(closedCh)
 		}
+		cancel()
+		httpDone.Wait()
 		if h.boot != nil && h.boot.Close != nil {
 			h.boot.Close()
 		}
@@ -319,6 +321,7 @@ func Start(ctx context.Context, cfg Config) (*Handle, error) {
 		boot, err := dmsgboot.BootstrapDmsg(ctx, cfg.Log, cfg.PK, cfg.SK,
 			cfg.EmbeddedDmsgServers, cfg.DmsgDiscovery, cfg.DmsgDiscoveryDmsg, cfg.DmsgServerType)
 		if err != nil {
+			cancel()
 			return nil, fmt.Errorf("svcmode: dmsg bootstrap: %w", err)
 		}
 		h.boot = boot
@@ -336,8 +339,7 @@ func Start(ctx context.Context, cfg Config) (*Handle, error) {
 				// instead of a separate :81 listener. The ring buffer captures
 				// recent log output (the service uses the global logger via
 				// MustGetLogger) so /debug/log needs no disk file.
-				rb := logging.NewRingBuffer(0)
-				logging.AddHook(logging.NewWriteHookLevel(rb, logging.HookLevel(cfg.LogHookLevel, logging.DefaultHookLevel)))
+				rb := logging.RingBufferHooked(ctx, cfg.LogHookLevel)
 				handler = dmsghttp.WithDebug(cfg.Handler, cfg.SurveyWhitelist, rb.Bytes)
 				cfg.Log.Info("svcmode: debug (pprof + /debug/log) served on dmsg :80, survey-gated")
 			}
@@ -361,14 +363,14 @@ func Start(ctx context.Context, cfg Config) (*Handle, error) {
 
 	if cfg.Mode.IncludesHTTP() {
 		cfg.Log.Infof("svcmode: http listener on %s", cfg.HTTPAddr)
-		go func() {
-			if err := tcpproxy.ListenAndServe(cfg.HTTPAddr, cfg.Handler); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		httpDone.Go(func() {
+			if err := tcpproxy.ListenAndServe(ctx, cfg.HTTPAddr, cfg.Handler); err != nil && !errors.Is(err, http.ErrServerClosed) {
 				select {
 				case h.errCh <- fmt.Errorf("http: %w", err):
 				default:
 				}
 			}
-		}()
+		})
 	}
 
 	return h, nil

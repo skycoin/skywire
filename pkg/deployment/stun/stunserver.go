@@ -69,13 +69,23 @@ func (s *Server) Start(ctx context.Context) error {
 		{s.SecondaryIP, s.AltPort, &s.conn22},
 	}
 
+	closeOpened := func() {
+		for _, sd := range sockets {
+			if *sd.conn != nil {
+				_ = (*sd.conn).Close() //nolint:errcheck
+				*sd.conn = nil
+			}
+		}
+	}
 	for _, sd := range sockets {
 		addr, err := net.ResolveUDPAddr("udp4", fmt.Sprintf("%s:%d", sd.ip, sd.port))
 		if err != nil {
+			closeOpened()
 			return fmt.Errorf("resolve %s:%d: %w", sd.ip, sd.port, err)
 		}
 		conn, err := net.ListenUDP("udp4", addr)
 		if err != nil {
+			closeOpened()
 			return fmt.Errorf("listen %s:%d: %w", sd.ip, sd.port, err)
 		}
 		*sd.conn = conn

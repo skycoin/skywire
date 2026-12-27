@@ -105,6 +105,7 @@ func (s *service) build(ctx context.Context, log *logging.Logger, dmsgAddr strin
 		if db, err = store.NewStore(ctx, redisClient, log, cfg.EntryTimeout.Std()); err != nil {
 			return nil, fmt.Errorf("service-discovery: init store: %w", err)
 		}
+		context.AfterFunc(ctx, func() { db.Close() }) //nolint:errcheck,gosec
 	}
 	log.Printf("Service entry timeout: %v", cfg.EntryTimeout)
 
@@ -123,7 +124,7 @@ func (s *service) build(ctx context.Context, log *logging.Logger, dmsgAddr strin
 		return nil, fmt.Errorf("service-discovery: init nonce store: %w", err)
 	}
 
-	metricsutil.ServeHTTPMetrics(log, cfg.MetricsAddr)
+	metricsutil.ServeHTTPMetrics(ctx, log, cfg.MetricsAddr)
 
 	var m sdmetrics.Metrics
 	if cfg.MetricsAddr == "" {
@@ -149,7 +150,7 @@ func (s *service) build(ctx context.Context, log *logging.Logger, dmsgAddr strin
 
 	go sdAPI.RunBackgroundTasks(ctx, log)
 	sdAPI.Stats = s.stats
-	sdAPI.StartCharts(ctx, s.chartStore(storeType, redisURL, log), log)
+	sdAPI.StartCharts(ctx, s.chartStore(ctx, storeType, redisURL, log), log)
 	return sdAPI, nil
 }
 
@@ -283,11 +284,11 @@ func (s *service) AggregatorPorts() []uint16 {
 }
 
 // chartStore keeps the chart samples next to the service entries.
-func (s *service) chartStore(t storeconfig.Type, redisURL string, log *logging.Logger) charts.Store {
+func (s *service) chartStore(ctx context.Context, t storeconfig.Type, redisURL string, log *logging.Logger) charts.Store {
 	if t != storeconfig.Redis {
 		return charts.NewMemoryStore()
 	}
-	st, err := charts.NewRedisStore(redisURL, storeconfig.RedisPassword(), redisPrefix)
+	st, err := charts.NewRedisStore(ctx, redisURL, storeconfig.RedisPassword(), redisPrefix)
 	if err != nil {
 		log.WithError(err).Warn("charts: redis unavailable, keeping samples in memory")
 		return charts.NewMemoryStore()

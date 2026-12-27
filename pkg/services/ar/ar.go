@@ -106,7 +106,7 @@ func (s *service) build(ctx context.Context, logger *logging.Logger, dmsgAddr st
 		return nil, fmt.Errorf("address-resolver: init nonce store: %w", err)
 	}
 
-	metricsutil.ServeHTTPMetrics(logger, cfg.MetricsAddr)
+	metricsutil.ServeHTTPMetrics(ctx, logger, cfg.MetricsAddr)
 
 	var m armetrics.Metrics
 	if cfg.MetricsAddr == "" {
@@ -131,7 +131,7 @@ func (s *service) build(ctx context.Context, logger *logging.Logger, dmsgAddr st
 
 	go arAPI.ListenUDP(udpListener)
 	arAPI.Stats = s.stats
-	arAPI.StartCharts(ctx, services.OpenChartsStore(storeConfig, redisPrefix, logger), logger)
+	arAPI.StartCharts(ctx, services.OpenChartsStore(ctx, storeConfig, redisPrefix, logger), logger)
 	logger.Infof("UDP listener (SUDPH) on %s", udpAddr)
 
 	return &built{api: arAPI, store: transportStore, close: func() {

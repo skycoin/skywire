@@ -151,11 +151,12 @@ func (s *service) Run(ctx context.Context) error {
 		}
 		return fmt.Errorf("setup-node: create node: %w", err)
 	}
+	defer sn.Close() //nolint:errcheck
 
 	collector := setupmetrics.NewCollector(setupmetrics.CollectorConfig{})
 	if cfg.MetricsAddr != "" {
 		_ = setupmetrics.NewVictoriaMetrics()
-		metricsutil.ServeHTTPMetrics(log, cfg.MetricsAddr)
+		metricsutil.ServeHTTPMetrics(ctx, log, cfg.MetricsAddr)
 	}
 
 	runCtx, cancel := context.WithCancel(ctx)
@@ -164,7 +165,7 @@ func (s *service) Run(ctx context.Context) error {
 	// Cascade route-setup transport manager: STCPR transports labeled
 	// "setup" reach visors directly, enabling route setup without DMSG.
 	if conf.Transport != nil && conf.Cascade != nil {
-		s.startCascade(runCtx, conf, sn, log, mLog)
+		defer s.startCascade(runCtx, conf, sn, log, mLog)()
 	}
 
 	// DMSG HTTP /health and /stats served via the setup-node's own
@@ -178,13 +179,14 @@ func (s *service) Run(ctx context.Context) error {
 	return nil
 }
 
+// startCascade returns what closes the transport manager, whose port a restart needs.
 func (s *service) startCascade(
 	ctx context.Context,
 	conf *router.SetupConfig,
 	sn *router.Node,
 	log *logging.Logger,
 	mLog *logging.MasterLogger,
-) {
+) (stop func()) {
 	tpLabel := transport.LabelSetup
 	if conf.Transport.DefaultLabel != "" {
 		tpLabel = transport.Label(conf.Transport.DefaultLabel)
@@ -257,14 +259,14 @@ func (s *service) startCascade(
 	tpM, tpErr := transport.NewManager(log, arC, eb, &tpMConf, factory)
 	if tpErr != nil {
 		log.WithError(tpErr).Warn("Failed to create transport manager — cascade disabled")
-		return
+		return func() {}
 	}
 	tpM.InitClient(ctx, types.STCPR, 0)
 	log.WithField("stcpr_addr", conf.Transport.STCPRAddr).
 		WithField("label", tpLabel).
 		Info("RSN transport manager started (STCPR)")
 	sn.InitCascade(conf, tpM)
-	_ = tpLabel
+	return tpM.Close
 }
 
 func (s *service) startDMSGHealth(
@@ -298,8 +300,7 @@ func (s *service) startDMSGHealth(
 	// whitelist above. The ring buffer captures route-setup logs (the
 	// router logs via the global logger) so /debug/log needs no disk file —
 	// e.g. the live id-reservation failures behind the /stats counters.
-	rb := logging.NewRingBuffer(0)
-	logging.AddHook(logging.NewWriteHookLevel(rb, logging.HookLevel(conf.LogHookLevel, logging.DefaultHookLevel)))
+	rb := logging.RingBufferHooked(ctx, conf.LogHookLevel)
 	handler := dmsghttp.WithDebug(mux, deployment.Prod.SurveyWhitelist, rb.Bytes)
 	go func() {
 		if err := dmsghttp.ListenAndServe(ctx, conf.SK, handler, nil,
