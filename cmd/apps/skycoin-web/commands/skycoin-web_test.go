@@ -67,9 +67,9 @@ func TestRunSkycoinWebRunsOnlyTheWallet(t *testing.T) {
 // must leave the new handler in place.
 func TestPublisherKeepsSuccessor(t *testing.T) {
 	oldRun, newRun := publisher(), publisher()
-	oldRun(http.NotFoundHandler())
-	newRun(http.NotFoundHandler())
-	current := launcher.GetHTTPHandler(skyenv.SkycoinWebName)
+	oldRun(http.NewServeMux())
+	current := http.NewServeMux()
+	newRun(current)
 
 	oldRun(nil)
 	require.Same(t, current, launcher.GetHTTPHandler(skyenv.SkycoinWebName))

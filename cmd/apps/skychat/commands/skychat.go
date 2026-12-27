@@ -915,10 +915,9 @@ func RunSkychat(ctx context.Context, args []string) error {
 	startPresenceLoop(ctx)
 
 	// Register the mux for the hypervisor's in-process proxy, even with a TCP port, to avoid its
-	// write deadline. The clear on exit is identity-checked so a restart is safe.
+	// write deadline. On exit only this registration goes, so a restart is safe.
 	handler := handlerUntil(ctx, mux)
-	launcher.RegisterHTTPHandler(skyenv.SkychatName, handler)
-	defer launcher.ClearHTTPHandler(skyenv.SkychatName, handler)
+	defer launcher.RegisterHTTPHandler(skyenv.SkychatName, handler)()
 
 	// Portless mode opens no TCP port, so the registration above is the only way in.
 	if portless {

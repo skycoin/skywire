@@ -46,16 +46,17 @@ func TestHTTPHandlerRegistry(t *testing.T) {
 		t.Fatalf("body = %q, want %q", got, want)
 	}
 
-	// Re-registration overwrites (an app restart re-publishes).
-	RegisterHTTPHandler(name, http.NewServeMux())
+	// A restarted app registers again. The stop of its old run leaves the new handler.
+	serve := http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})
+	removeOld := RegisterHTTPHandler(name, serve)
+	removeNew := RegisterHTTPHandler(name, serve)
+	removeOld()
 	if GetHTTPHandler(name) == nil {
-		t.Fatal("expected handler after re-registration")
+		t.Fatal("the stop of the old run removed the handler of the new one")
 	}
-
-	// nil clears (shutdown).
-	RegisterHTTPHandler(name, nil)
-	if h := GetHTTPHandler(name); h != nil {
-		t.Fatalf("expected handler cleared after nil registration, got %v", h)
+	removeNew()
+	if GetHTTPHandler(name) != nil {
+		t.Fatal("the handler is still there after its run ended")
 	}
 }
 

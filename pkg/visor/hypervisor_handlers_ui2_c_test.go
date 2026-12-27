@@ -284,8 +284,7 @@ func TestUI2WalletHostsSkycoinWeb(t *testing.T) {
 	require.NotContains(t, body, `src="wallet/web/"`)
 	require.NotContains(t, body, `#/wallet`, "no link to the Angular wallet")
 
-	launcher.RegisterHTTPHandler(skyenv.SkycoinWebName, http.NotFoundHandler())
-	t.Cleanup(func() { launcher.RegisterHTTPHandler(skyenv.SkycoinWebName, nil) })
+	t.Cleanup(launcher.RegisterHTTPHandler(skyenv.SkycoinWebName, http.NotFoundHandler()))
 	_, body = ui2Do(t, ui2Req(t, http.MethodGet, base+"/wallet", "", ""))
 	require.Contains(t, body, `src="wallet/web/"`)
 	require.NotContains(t, body, `src="wallet/pages/"`)

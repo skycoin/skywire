@@ -42,23 +42,16 @@ func init() {
 	}
 }
 
-// mounted gives the handler an identity. The wallet's handler is a func, which
-// ClearHTTPHandler's comparison cannot take.
-type mounted struct{ http.Handler }
-
 // publisher returns a Mount for one run that removes only that run's handler, so an old run
 // stopping late cannot remove its successor. Each run defers Mount(nil).
 func publisher() func(http.Handler) {
-	var mine *mounted
+	remove := func() {}
 	return func(h http.Handler) {
 		if h == nil {
-			if mine != nil {
-				launcher.ClearHTTPHandler(skyenv.SkycoinWebName, mine)
-			}
+			remove()
 			return
 		}
-		mine = &mounted{h}
-		launcher.RegisterHTTPHandler(skyenv.SkycoinWebName, mine)
+		remove = launcher.RegisterHTTPHandler(skyenv.SkycoinWebName, h)
 	}
 }
 
