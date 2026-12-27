@@ -107,7 +107,7 @@ func dialWebTransportJS(ctx context.Context, url string, certHashHex ...string) 
 
 	wt := ctor.New(url, opts)
 
-	// Honour ctx during the ready/open handshakes by racing a watcher that
+	// Honor ctx during the ready/open handshakes by racing a watcher that
 	// closes the transport on cancellation (which rejects the pending promises).
 	watchDone := make(chan struct{})
 	defer close(watchDone)
@@ -145,8 +145,14 @@ func dialWebTransportJS(ctx context.Context, url string, certHashHex ...string) 
 	return c, nil
 }
 
-// wtConnJS adapts a WebTransport stream to net.Conn. A pump goroutine buffers reads, and
-// Write awaits writer.write for backpressure.
+// wtWriteQueueMax is how many bytes may wait for the browser before Write blocks.
+const wtWriteQueueMax = 256 << 10
+
+// wtCloseFlush bounds how long Close waits for queued bytes.
+const wtCloseFlush = 2 * time.Second
+
+// wtConnJS adapts a WebTransport stream to net.Conn. One pump goroutine buffers reads, and
+// another writes what Write queued, since a promise per packet is slow.
 type wtConnJS struct {
 	wt     js.Value
 	reader js.Value
@@ -162,6 +168,8 @@ type wtConnJS struct {
 	closeErr  error
 	rDeadline time.Time
 	wDeadline time.Time
+	out       []byte // queued by Write, not yet given to the browser
+	writing   bool   // writePump runs
 }
 
 // readPump loops reader.read() and appends inbound bytes until done/error/close.
@@ -245,35 +253,92 @@ func (c *wtConnJS) Read(p []byte) (int, error) {
 	}
 }
 
+// Write queues p. It blocks while the queue is full, up to the write deadline. A write that
+// stalls in the browser past the deadline fails the connection.
 func (c *wtConnJS) Write(p []byte) (int, error) {
-	c.mu.Lock()
-	if c.closed {
-		err := c.closeErr
-		c.mu.Unlock()
-		if err == nil {
-			err = net.ErrClosed
+	for {
+		c.mu.Lock()
+		if c.closed {
+			err := c.closeErr
+			c.mu.Unlock()
+			if err == nil {
+				err = net.ErrClosed
+			}
+			return 0, err
 		}
-		return 0, err
-	}
-	deadline := c.wDeadline
-	c.mu.Unlock()
+		deadline := c.wDeadline
+		if !deadline.IsZero() && !time.Now().Before(deadline) {
+			c.mu.Unlock()
+			return 0, wsTimeoutError{}
+		}
+		if len(c.out) < wtWriteQueueMax {
+			c.out = append(c.out, p...)
+			if !c.writing {
+				c.writing = true
+				go c.writePump()
+			}
+			c.mu.Unlock()
+			return len(p), nil
+		}
+		notify := c.notify
+		c.mu.Unlock()
 
+		if deadline.IsZero() {
+			<-notify
+			continue
+		}
+		t := time.NewTimer(time.Until(deadline))
+		select {
+		case <-notify:
+		case <-t.C:
+		}
+		t.Stop()
+	}
+}
+
+// writePump hands the queued bytes to the browser until none are left.
+func (c *wtConnJS) writePump() {
+	for {
+		c.mu.Lock()
+		b := c.out
+		if len(b) == 0 {
+			c.writing = false
+			c.wake()
+			c.mu.Unlock()
+			return
+		}
+		c.out = nil
+		deadline := c.wDeadline
+		c.wake()
+		c.mu.Unlock()
+
+		if err := c.writeAwait(b, deadline); err != nil {
+			c.mu.Lock()
+			c.out, c.writing = nil, false
+			c.wake()
+			c.mu.Unlock()
+			c.fail(err)
+			return
+		}
+	}
+}
+
+// writeAwait writes b and waits until the browser took it.
+func (c *wtConnJS) writeAwait(b []byte, deadline time.Time) error {
 	stop, timedOut, err := c.armWriteDeadline(deadline)
 	if err != nil {
-		return 0, err
+		return err
 	}
 	defer stop()
-
-	u8 := js.Global().Get("Uint8Array").New(len(p))
-	js.CopyBytesToJS(u8, p)
+	u8 := js.Global().Get("Uint8Array").New(len(b))
+	js.CopyBytesToJS(u8, b)
 	if _, err := awaitJS(c.writer.Call("write", u8)); err != nil {
 		if timedOut() {
-			err = wsTimeoutError{}
+			return wsTimeoutError{}
 		}
-		c.fail(err)
-		return 0, err
+		return err
 	}
-	return len(p), nil
+	return nil
 }
 
 // armWriteDeadline aborts the writer once deadline passes, which rejects a write
@@ -301,7 +366,7 @@ func (c *wtConnJS) armWriteDeadline(deadline time.Time) (stop func(), timedOut f
 }
 
 func (c *wtConnJS) Close() error {
-	defer c.released.Do(func() { c.wt.Call("close") })
+	defer c.released.Do(func() { go c.closeFlushed() })
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()
@@ -314,6 +379,26 @@ func (c *wtConnJS) Close() error {
 	c.wake()
 	c.mu.Unlock()
 	return nil
+}
+
+// closeFlushed closes the browser's object after the queued bytes went out.
+func (c *wtConnJS) closeFlushed() {
+	t := time.NewTimer(wtCloseFlush)
+	defer t.Stop()
+	for expired := false; !expired; {
+		c.mu.Lock()
+		writing, notify := c.writing, c.notify
+		c.mu.Unlock()
+		if !writing {
+			break
+		}
+		select {
+		case <-notify:
+		case <-t.C:
+			expired = true
+		}
+	}
+	c.wt.Call("close")
 }
 
 func (c *wtConnJS) LocalAddr() net.Addr  { return c.addr }
