@@ -1,34 +1,7 @@
 // Package group pkg/skychat/group/session.go c3-app-chat
-// lifecycle for one live group, parallel to pairing.Pair.
 //
-// One Session per (group, role) pair on each visor:
-//
-//   - Owner role: hosts a treestore.Publisher with
-//     SubscriberAllowlist set to every member's PK. Send writes
-//     leaves under "msgs/<ts-nano>/<seq>" which subscribers pick up.
-//     No subscriber on this side — owner doesn't need to "hear
-//     themselves back" since Send fans out locally via the skychat
-//     hub before publishing.
-//
-//   - Member role: hosts a treestore.Subscriber connected to the
-//     owner's group feed on the deterministic port from Record.Port.
-//     No publisher in D1. Outgoing messages (when wired into
-//     skychat) go to the owner via the existing 1:1 pair-control
-//     wire with a group_id tag; owner relays into the feed.
-//
-// Encryption: if the record's Mode is ModePrivate, AES-256-GCM
-// envelope wraps the message body before Put and unwraps on
-// receive. If ModePublic, the body is plaintext JSON. This is the
-// only divergence from pairing.Pair — pairing always encrypts via
-// the ECDH-derived per-pair key.
-//
-// Phase 2 (project memo project_windows_autoconfig_parity refers
-// only to the Windows track; this is the group-chat track) shifts
-// to distributed publishers so the owner is no longer a SPOF: each
-// member publishes their own message feed, subscribers follow the
-// owner's membership feed and every member's message feed. The
-// Session type as written here is forward-compatible — Phase 2
-// just spins up multiple Sessions per group, one per remote member.
+// Lifecycle of one live group session, one per (group, role). Each member publishes its own
+// feed and follows others. ModePrivate bodies are AES-256-GCM sealed.
 package group
 
 import (
@@ -62,26 +35,17 @@ import (
 	"github.com/skycoin/skywire/pkg/skychat/message"
 )
 
-// cryptoRandRead aliases crypto/rand.Read so newRelayMsgID reads
-// 8 bytes of entropy without re-importing the package's name at
-// each call site.
+// cryptoRandRead aliases crypto/rand.Read for newRelayMsgID.
 var cryptoRandRead = cryptoRand.Read
 
-// errSessionClosed reports that a peer-sub reconciliation
-// (SetAllowlist / SetAdminRoster) arrived after teardown nil'd
-// s.peerSubs. Callers treat both functions as best-effort and log at
-// Debug, which is the right level for a closed session: there is
-// nothing left to reconcile.
+// errSessionClosed reports a peer-sub reconcile after teardown nil'd s.peerSubs.
+// Callers log it at Debug, as there is nothing left to reconcile.
 var errSessionClosed = errors.New("group: session closed")
 
-// MessagePathPrefix is the prefix used for message leaves within a
-// group feed. Matches the pairing analog so an operator who
-// understands one understands both.
+// MessagePathPrefix is the path prefix of message leaves in a group feed, as in pairing.
 const MessagePathPrefix = "msgs"
 
-// messagePath is where a message leaf goes: msgs/<sender>/<YYYYMM>/<DD>/<ts>/<seq>
-// in UTC. The month and day levels keep every tree node small, so a publish
-// re-encodes and a fill fetches one day, not the sender's whole history.
+// messagePath is msgs/<sender>/<YYYYMM>/<DD>/<ts>/<seq> in UTC, so a fill fetches one day.
 // Older visors wrote msgs/<sender>/<ts>/<seq>, and readers take both.
 func messagePath(sender cipher.PubKey, ts time.Time, seq uint64) string {
 	ts = ts.UTC()
@@ -89,65 +53,26 @@ func messagePath(sender cipher.PubKey, ts time.Time, seq uint64) string {
 		strconv.FormatInt(ts.UnixNano(), 10) + "/" + strconv.FormatUint(seq, 10)
 }
 
-// heartbeatPath is the one leaf a publisher's heartbeats overwrite. It sits
-// under msgs/ because that is what older members subscribe to and count as
-// liveness.
+// heartbeatPath is the one leaf heartbeats overwrite. It is under msgs/ because older
+// members subscribe there and count it as liveness.
 func heartbeatPath(sender cipher.PubKey) string {
 	return MessagePathPrefix + "/" + sender.Hex() + "/heartbeat"
 }
 
-// MirrorPathPrefix WAS the prefix admins used to re-publish observed
-// peer leaves as a redundancy strategy for offline senders (#2584).
-// The publish-on-receive loop + dual-prefix peerSubs subscription
-// it required doubled the per-peer subscription count in any
-// group with admins. During the 2026-05-16/17 reliability runs the
-// extra subscriptions accounted for the bulk of the failure-mode
-// surface: each subscriber's state machine multiplied the chances
-// some path was wedged at any moment.
-//
-// Removed in this PR. The offline-sender use case the mirroring
-// was meant to address is now covered by per-peer history replay
-// on reconnect (#2659) — a re-attaching subscriber walks the
-// publisher's CXO tree from SinceTimestampNs and gets every leaf
-// the publisher still has, no admin redundancy needed.
-//
-// The const stays exported so legacy on-disk data referencing the
-// prefix parses cleanly. Current peerSubs no longer subscribe to
-// it and no one publishes under it; leaves left on legacy
-// publishers go unread until publisher restart clears them.
-//
-// Deprecated: not used by current code; removal scheduled after
-// legacy-publisher TTL elapses.
+// MirrorPathPrefix is the old admin re-publish prefix, kept so legacy data parses.
+// Deprecated: unused by current code, remove after the legacy-publisher TTL elapses.
 const MirrorPathPrefix = "mirror"
 
-// RosterPathPrefix is the prefix used for signed roster-mutation
-// envelopes within a group feed (cross-visor admin/roster gossip —
-// RFC at docs/skychat_group_gossip_rfc.md, types in gossip.go).
-// Every roster mutation issued by an admin lands at
-// "<RosterPathPrefix>/<seq>" on that admin's own publisher feed;
-// other members' subscribers pick it up and apply through the
-// reconciler (PR-3 of the gossip impl).
+// RosterPathPrefix is the prefix of signed roster mutations, at "<prefix>/<seq>" on the
+// issuing admin's feed. See docs/skychat_group_gossip_rfc.md.
 const RosterPathPrefix = "roster"
 
-// AdminPathPrefix is the parallel prefix for signed admin-mutation
-// envelopes (promote / demote). Same per-feed seq scheme as
-// RosterPathPrefix.
+// AdminPathPrefix is the prefix of signed promote and demote mutations, with the same seq
+// scheme as RosterPathPrefix.
 const AdminPathPrefix = "admin"
 
-// dedupKey reduces a leaf path to its content-identity suffix —
-// the canonical "<senderPK>/<ts>/<seq>" tail. Pre-#2584-removal
-// this also collapsed mirror/ copies into the same key so
-// admin-mirrored duplicates of a primary leaf delivered once;
-// with admin mirroring gone there's no cross-prefix duplicate to
-// collapse, but the function stays as defense-in-depth for any
-// future cross-source duplicate path (e.g. a leaf observed via
-// both a direct peerSub and a legacy s.sub during the D4
-// transition window) and to keep the recentSet hot for the inbox-
-// replay path.
-//
-// Returns "" for paths NOT under MessagePathPrefix — non-message
-// subtrees (heartbeats, roster/admin gossip envelopes) shouldn't
-// participate in the inbox dedup window.
+// dedupKey returns the "<senderPK>/<ts>/<seq>" tail of a message path for inbox dedup.
+// It returns "" for non-message paths, which must not join the dedup window.
 func dedupKey(path string) string {
 	prefix := MessagePathPrefix + "/"
 	if strings.HasPrefix(path, prefix) {
@@ -156,37 +81,12 @@ func dedupKey(path string) string {
 	return ""
 }
 
-// inboxDedupCap bounds the per-session recent-message-set used to
-// suppress duplicate deliveries when the same source message
-// arrives via multiple paths (the original sender's msgs/<...> AND
-// one or more admin mirrors of the same leaf). Sized for typical
-// chat-app workloads: ~10msg/min from each of 30 members for ~30
-// minutes fits comfortably; bursts past it lose dedup only for the
-// oldest entries, which are vanishingly unlikely to re-appear at
-// that point. The cap is per-Session, so a visor with N groups uses
-// N * inboxDedupCap entries in the worst case — still trivially
-// small (~64KB at N=30, 32-byte keys).
+// inboxDedupCap bounds the per-session set that suppresses duplicate deliveries of one
+// message arriving by several paths.
 const inboxDedupCap = 1024
 
-// recentSet is a fixed-capacity FIFO membership cache. Add returns
-// true the first time a key is observed, false on every subsequent
-// observation while the key is still in the window. Eviction is
-// strict insertion-order — adequate for the dedup use case because
-// duplicates of a given source leaf arrive within seconds of each
-// other (N admins all observe the same source on their peerSubs at
-// roughly the same time and re-publish under MirrorPathPrefix),
-// not minutes apart, so the FIFO window comfortably covers the
-// duplicate-arrival burst.
-//
-// Not LRU: an LRU would re-promote a key on every duplicate Add,
-// keeping hot but useless dedup entries alive. FIFO bounds the
-// memory and naturally ages out entries even when the same source
-// leaf keeps re-appearing (which it shouldn't, but we don't want
-// pathological inputs to defeat the bound).
-//
-// Concurrency: protected by an internal mutex because peerSubs each
-// run their own update goroutine and may call Add concurrently for
-// the same Session.
+// recentSet is a fixed-capacity FIFO set, not LRU, so duplicates do not keep keys alive.
+// It is mutex-guarded since peerSubs call Add concurrently.
 type recentSet struct {
 	mu    sync.Mutex
 	cap   int
@@ -209,11 +109,8 @@ func (r *recentSet) Has(key string) bool {
 	return ok
 }
 
-// Add inserts key and returns true if it was not already present.
-// Returns false (without re-inserting) when key is a duplicate
-// within the current window. Empty keys are always treated as new
-// (returns true) — callers should skip Add entirely for paths that
-// shouldn't dedup (non-message subtrees).
+// Add inserts key and reports whether it was new in the window. An empty key is always new,
+// so callers should skip Add for paths that must not dedup.
 func (r *recentSet) Add(key string) bool {
 	if key == "" {
 		return true
@@ -233,45 +130,29 @@ func (r *recentSet) Add(key string) bool {
 	return true
 }
 
-// MessageHandler is invoked on every newly-arrived group message
-// after decryption (for private groups). Called from the
-// subscriber's update goroutine; implementations must not block.
-//
-// The senderPK is the member who published the message (extracted
-// from the decoded Message.SenderPK field, not from the CXO leaf
-// path, so a malicious owner who relays from another member can't
-// spoof attribution beyond what the sender's signature already
-// gates).
+// MessageHandler is called for each new message, after decryption, from the subscriber
+// goroutine, so it must not block. senderPK is Message.SenderPK, not from the leaf path.
 type MessageHandler func(groupID string, senderPK cipher.PubKey, msg Message)
 
-// Config bundles the inputs Session.Open needs. Mirrors
-// pairing.Config where it makes sense; Record + Role replace the
-// PeerPK-shaped fields.
+// Config is the input to Session.Open, like pairing.Config with Record and Role in place of
+// the PeerPK fields.
 type Config struct {
 	// MyPK / MySK identify this visor.
 	MyPK cipher.PubKey
 	MySK cipher.SecKey
 
-	// Record is the persisted group state. The session inherits ID,
-	// OwnerPK, Port, Mode, AESKey, Members, and Role from it. The
-	// caller must have already loaded this from group.Store.
+	// Record is the persisted group state, already loaded from group.Store by the caller.
 	Record Record
 
 	// DmsgC is the shared DMSG client.
 	DmsgC *dmsg.Client
 
-	// DataDir is the per-visor parent directory for CXO state. Each
-	// Session carves its own group/<id>/ subtree inside it. Ignored (and
-	// may be empty) when InMemoryDB is set.
+	// DataDir is the per-visor parent of CXO state, with a group/<id>/ subtree per Session.
+	// It is ignored when InMemoryDB is set.
 	DataDir string
 
-	// InMemoryDB runs the session's CXO tree entirely in memory, with no
-	// DataDir / filesystem access. Required for the browser (js/wasm) visor,
-	// which has no disk. The native-TCP standalone path already forces this
-	// internally (see newPublisher); this flag extends it to the dmsg path so a
-	// wasm visor can be a full federated group member — it publishes its own
-	// feed in memory and subscribes to peers over dmsg, and the network retains
-	// whatever it published (state resets on tab reload; re-subscribe replays).
+	// InMemoryDB keeps the CXO tree in memory, as the js/wasm visor has no disk. State resets on
+	// tab reload and re-subscribing replays it.
 	InMemoryDB bool
 
 	// Logger is optional; nil falls back to a tag-based default.
@@ -280,57 +161,28 @@ type Config struct {
 	// BatchWindow forwards to the publisher (see treestore.PubConfig).
 	BatchWindow time.Duration
 
-	// HeartbeatInterval, when > 0, makes owner-role sessions emit a
-	// periodic no-op heartbeat probe into the group feed. Members
-	// observe the heartbeats via onUpdate, which bumps lastInboundNs
-	// (the unified liveness signal) just as a real message would.
-	// Heartbeats are what keep SubscriberAlive true on quiet groups
-	// where no chat traffic flows for long stretches. Zero disables
-	// heartbeat emission entirely (useful for tests and for
-	// deployments that want to opt out of the ~1KB/min/group wire
-	// cost). Recommended production value: 30s.
+	// HeartbeatInterval, if > 0, publishes a heartbeat so quiet groups keep SubscriberAlive
+	// true. Zero disables it. 30s is recommended.
 	HeartbeatInterval time.Duration
 
-	// TCPListenAddr selects native-TCP transport instead of dmsg: when
-	// DmsgC is nil and this is set, the session's CXO publisher listens
-	// here over the node's built-in TCP transport (no dmsg/discovery).
-	// Used by the standalone skychat --cxo group mode.
+	// TCPListenAddr selects native TCP when DmsgC is nil, as in standalone skychat --cxo mode.
 	TCPListenAddr string
 
-	// PeerAddrs maps a peer PK to its "host:port" for the TCP path
-	// (dmsg resolves PK->addr via discovery; native TCP has none, so the
-	// caller supplies addresses). Consulted by the per-peer dial loop in
-	// TCP mode; ignored under dmsg.
+	// PeerAddrs maps a peer PK to "host:port" for the TCP path, which has no discovery.
+	// It is ignored under dmsg.
 	PeerAddrs map[cipher.PubKey]string
 
-	// PeerFanout is how many non-admin peers a non-admin member follows
-	// beyond the admins — the local resource limit on the replication
-	// factor. Zero takes defaultPeerFanout; negative disables the fanout
-	// on this visor regardless of the group's own setting.
-	//
-	// Two switches govern this, deliberately: the GROUP decides whether
-	// backfill-from-any-member is allowed at all (Record.PeerBackfill-
-	// Disabled, an admin decision that converges to everyone), and each
-	// visor decides how much of it to pay for. Neither can force the
-	// other's hand.
+	// PeerFanout is how many non-admins a non-admin follows. 0 means the default and negative
+	// disables it here. Record.PeerBackfillDisabled turns it off for the whole group.
 	PeerFanout int
 
-	// MemoryMessages is how many published messages of the session's own
-	// feed stay in memory when the CXO store is on disk; the rest are read
-	// back from the store. Zero takes DefaultMemoryMessages, negative keeps
-	// the whole feed in memory.
+	// MemoryMessages is how many of its own messages stay in memory when the store is on disk.
+	// 0 means DefaultMemoryMessages, and negative keeps the whole feed.
 	MemoryMessages int
 }
 
-// peerFanout resolves the configured fanout, applying the default.
-//
-// POINTER receiver, and it matters. Config embeds Record, which is shared
-// mutable state guarded by Session.membersMu — so a value receiver copied
-// the whole Config on every call, reading every field of that Record. That
-// made `s.cfg.peerFanout()` a read of the roster, the moderation lists and
-// the key ring, racing every reconciler that writes them. -race found six
-// separate pairs from this one call. The method itself touches a single
-// int; taking the address is what keeps it that way.
+// peerFanout returns the fanout with the default applied. Keep the POINTER receiver, as a
+// value receiver copies Record and races the reconcilers under Session.membersMu.
 func (cfg *Config) peerFanout() int {
 	if cfg.PeerFanout == 0 {
 		return defaultPeerFanout
@@ -341,60 +193,26 @@ func (cfg *Config) peerFanout() int {
 	return cfg.PeerFanout
 }
 
-// Session is one live group as this visor knows it — either as the
-// owner (publisher) or as a member (subscriber). Safe for concurrent
-// use after Open returns; Send / Close may be called from any
-// goroutine.
+// Session is one live group as owner or member. It is safe for concurrent use after Open,
+// and Send and Close may be called from any goroutine.
 type Session struct {
 	cfg  Config
 	port uint16
 
-	// pub is set on EVERY role. Pre-D1 it was owner-only with members
-	// using a throwaway publisher purely to host their subscriber's
-	// CXO node. Post-D1 every Session writes its own messages to its
-	// own publisher (sender attribution survives via the path prefix
-	// that includes Session.MyPK; see publishAs). Members' publishers
-	// have an allowlist of Record.Members so other peers can subscribe
-	// to them; owners' publishers also serve the group config / heartbeat
-	// channel (still on the same Publisher; differentiated by path
-	// prefix at the leaf level).
+	// pub is set on every role. Each session publishes its own messages here, and members
+	// allowlist Record.Members so that peers can subscribe.
 	pub *treestore.Publisher
-	// sub is the legacy single subscriber pointed at the OWNER's feed.
-	// Still used during D1 for backward-compat with old owners that
-	// haven't migrated to a per-PK config feed; subsumed by peerSubs
-	// once D4's migration path lands and the relay flow is fully
-	// retired in D5. Member role only; nil on owner sessions.
+	// sub is the legacy subscriber to the OWNER's feed, kept for old owners.
+	// Member role only, nil on owner sessions.
 	sub *treestore.Subscriber
 
-	// peerSubs holds one CXO subscriber per OTHER member of the group
-	// (every member-PK in Record.Members that isn't this Session's
-	// MyPK). Both owner and member roles populate this map — owner
-	// follows every member's per-PK message feed, members follow every
-	// other member's. Allows a member to publish messages locally
-	// without going through the owner relay, and other members
-	// observe the leaves directly via their own subscriber.
-	//
-	// Lifecycle: openOwner / openMember populate this map at Open
-	// time. Connect dials each entry. SetAllowlist (D2) adds/removes
-	// entries as the group's member set changes. Close tears all
-	// entries down.
-	//
-	// Guarded by peerSubsMu since SetAllowlist mutates while
-	// onUpdate / Send concurrently read.
+	// peerSubs has one CXO subscriber per other followed member. Connect dials them and
+	// SetAllowlist changes them. Guarded by peerSubsMu.
 	peerSubsMu sync.RWMutex
 	peerSubs   map[cipher.PubKey]*treestore.Subscriber
 
-	// relayDmsg / relaySkynet are set on the owner side: parallel
-	// listeners on Record.Port+1 over dmsg AND over the skywire
-	// router (appnet.TypeSkynet). Members dial whichever they have
-	// available, write a framed RelayMessage envelope, and the
-	// owner-side handler re-publishes into the CXO feed with the
-	// original sender's PK attributed (see acceptRelay). Same port
-	// on both transports — the principle that every visor port
-	// served on dmsg is also served on skynet at the same port.
-	// relaySkynet is bound asynchronously since the SkywireNetworker
-	// usually registers later in init than the group manager starts.
-	// Either listener may be nil if its transport never came up.
+	// relayDmsg and relaySkynet listen on Record.Port+1. skynet is bound later, once the
+	// SkywireNetworker registers, and either may be nil.
 	relayDmsg   net.Listener
 	relaySkynet net.Listener
 	relayMu     sync.Mutex // guards relaySkynet assignment from the binder goroutine
@@ -405,26 +223,20 @@ type Session struct {
 	// seq disambiguates messages with the same nanosecond timestamp.
 	seq atomic.Uint64
 
-	// membersMu guards live updates to the owner-side member
-	// allowlist used by isMember (the relay-side gate). Open seeds
-	// it from cfg.Record.Members; SetAllowlist replaces it. The
-	// CXO subscriber-side allowlist on pub is a separate state
-	// living in publisher.allowState — kept in sync but accessed
-	// through different code paths, so both need updating.
+	// membersMu guards the live member list that isMember reads. It is separate from the
+	// publisher's subscriber allowlist, so both need updating.
 	membersMu sync.RWMutex
 	members   []cipher.PubKey
 
 	handler MessageHandler
-	// onRosterChange is invoked with a snapshot of the reconciled members +
-	// admins after applyRosterLeaf/applyAdminLeaf mutate the roster, so the
-	// manager can persist the converged Record. See SetRosterChangeHandler.
+	// onRosterChange gets the reconciled members and admins so the manager can persist them.
+	// See SetRosterChangeHandler.
 	onRosterChange func(members, admins []cipher.PubKey)
 	// onRemoved is invoked when an admin removes this visor from the group.
 	// See SetRemovedHandler.
 	onRemoved func()
-	// onModChange is invoked with a snapshot of the converged moderation
-	// state after applyModLeaf mutates it, so the manager can persist it.
-	// Parallel to onRosterChange. See SetModChangeHandler.
+	// onModChange gets the converged moderation state so the manager can persist it.
+	// See SetModChangeHandler.
 	onModChange func(ModState)
 	// onMessageRemoved runs after a message remove record is applied. See
 	// SetMessageRemovedHandler.
@@ -432,52 +244,21 @@ type Session struct {
 	// onInfoChange runs after a rename record is applied. See
 	// SetInfoChangeHandler.
 	onInfoChange func(name string, at time.Time)
-	// onKeyChange is invoked with the converged key state after a
-	// rotation is applied or issued. Parallel to onModChange, but not
-	// best-effort decoration: losing a rotation across a restart leaves
-	// this visor unable to read the group. See SetKeyChangeHandler.
+	// onKeyChange gets the key state after a rotation. Losing one across a restart leaves this
+	// visor unable to read, see SetKeyChangeHandler.
 	onKeyChange func(KeyState)
-	// onJoinRequest decides an inbound join request. Installed by the
-	// Manager, which owns both the admission policy and the store the
-	// pending queue lives in; the session only authenticates the
-	// requester and moves bytes. nil means this session has no
-	// admission authority (e.g. the native-TCP standalone path, which
-	// has no Manager) and every request is refused.
+	// onJoinRequest decides join requests and is set by the Manager. nil, as on the native TCP
+	// path, refuses every request.
 	onJoinRequest JoinRequestHandler
 	// onLeave removes a member that asked to leave. See SetLeaveHandler.
 	onLeave LeaveHandler
 	log     *logging.Logger
 
-	// lastInboundNs is the unified liveness signal for this session,
-	// in unix-nanoseconds. Set on every observable inbound event —
-	// onUpdate firing on the CXO subscriber (member side) and the
-	// owner-self-echo wrapper observing publishAs (owner side). Both
-	// heartbeats and real chat messages bump it; the distinction
-	// stops mattering here because any leaf arrival is positive
-	// proof the subscriber is currently attached and pulling.
-	//
-	// Pre-refactor (#2530..#2534) this role was split across four
-	// fields — Session.subAlive (Connect/Close), Session.lastHeartbeatNs
-	// (heartbeat-only), Record.LastMessageAt (chat-only persisted),
-	// Record.Status (configuration state pulling double duty as health).
-	// They kept disagreeing in subtle ways and each fix patched ONE
-	// pairwise disagreement; the holistic answer is a single signal
-	// computed not stored, with the persisted LastMessageAt kept as
-	// a coarse-grained crash-recovery seed.
-	//
-	// Initialized from Record.LastMessageAt on session Open so a
-	// freshly-resumed session doesn't appear instantly stale before
-	// the first new inbound arrives. Zero only if no traffic has
-	// ever been seen for this group.
-	//
-	// Atomic so the chat-app's /status hot path can read without any
-	// session-level mutex.
+	// lastInboundNs is the single liveness signal in unix ns, bumped by any inbound event and
+	// seeded from Record.LastMessageAt at Open. Atomic for the lock-free /status path.
 	lastInboundNs atomic.Int64
 
-	// closed is set true on Close so SubscriberAlive can short-
-	// circuit to false for torn-down sessions without consulting
-	// lastInbound timing. Owner-role sessions ignore this — they're
-	// always alive while the publisher is running.
+	// closed makes SubscriberAlive false after Close. Owner sessions ignore it.
 	closed atomic.Bool
 	// closeOnce / closeErr make Close concurrency-safe and idempotent.
 	closeOnce sync.Once
@@ -488,80 +269,23 @@ type Session struct {
 	heartbeatCancel context.CancelFunc
 	heartbeatWG     sync.WaitGroup
 
-	// dedup tracks the recent set of (sender, ts, seq) suffixes
-	// observed across every peerSub. Used by onUpdate +
-	// ReplayHistoryThrough to suppress duplicate deliveries when the
-	// same source leaf arrives via the primary msgs/<...> path AND
-	// one or more admin mirror/<...> copies. Capacity is bounded
-	// (inboxDedupCap) so a pathological input can't grow the map.
-	// Initialized to a non-nil empty set at Open; never replaced.
+	// dedup holds recently seen (sender, ts, seq) keys across all peerSubs, bounded by
+	// inboxDedupCap. Set at Open and never replaced.
 	dedup *recentSet
 
-	// peerLastInboundNs is the per-peerSub liveness signal. Each entry
-	// is bumped (to time.Now().UnixNano()) on every observable inbound
-	// event from THAT specific peer's onUpdate fan-out, including a
-	// successful per-peer Connect (which is positive evidence the
-	// peerSub is attached).
-	//
-	// Why per-peer in addition to the session-level lastInboundNs:
-	// detectStaleAndReconnect uses peer-granular liveness to decide
-	// which peerSubs to reconnect. The session-level signal aggregates
-	// across all peers, so one chatty peer keeps the session "fresh"
-	// indefinitely and masks a silent peer's failed peerSub from the
-	// reconnect machinery. The per-peer map closes that gap — staleness
-	// is detected and a reconnect is kicked per peerSub, independent of
-	// how active the others are.
-	//
-	// Key set is populated alongside Session.peerSubs: every time a
-	// peerSub is created (newSession/openMember/openOwner/SetAllowlist),
-	// a parallel atomic.Int64 is added here. Removed in SetAllowlist
-	// when peerSubs[pk] is deleted. Guarded by Session.peerSubsMu (the
-	// same lock that protects peerSubs) — readers grab a snapshot under
-	// RLock and access the *atomic.Int64 entries lock-free.
+	// peerLastInboundNs is liveness per peerSub, so a chatty peer cannot hide a dead one.
+	// Entries follow peerSubs, and peerSubsMu guards the map.
 	peerLastInboundNs map[cipher.PubKey]*atomic.Int64
 
-	// peerUpdateCount is the per-peerSub count of OnUpdate callbacks
-	// observed with events>0 (matches the seam that bumps
-	// peerLastInboundNs). Parallel to peerLastInboundNs in lifetime
-	// and locking: added in SetAllowlist when a peerSub is created,
-	// removed when the peerSub is deleted, guarded by peerSubsMu.
-	//
-	// Operator-facing surface exposed via Manager.PeerUpdateCount and
-	// downstream in pkg/visor.GroupInfo.PeerUpdateCount. The delta
-	// against pkg/visor.GroupInfo.DeliverCount localizes drops: an
-	// individual peer with UpdateCount near zero while DeliverCount
-	// advances is the peerSub-not-firing case (a CXO subscriber
-	// handshake / Conn-level failure); UpdateCount sum approaching
-	// DeliverCount means all peer-subscribers fire but later layers
-	// (sub channel, gRPC stream) drop.
+	// peerUpdateCount counts OnUpdate calls with events per peerSub, to locate dropped
+	// messages. It lives and is guarded like peerLastInboundNs.
 	peerUpdateCount map[cipher.PubKey]*atomic.Uint64
 
-	// subLastInboundNs is the per-s.sub liveness signal — the legacy
-	// owner-feed subscriber's counterpart to peerLastInboundNs. Bumped
-	// on every inbound UpdateEvent fanout via the legacy subscriber and
-	// on every successful s.sub.Connect. Member-role only; stays zero
-	// on owner sessions where s.sub is nil.
-	//
-	// Why separate from peerLastInboundNs: s.sub is the D1 single-
-	// subscriber legacy field tracked outside the peerSubs map (its
-	// merge into peerSubs is the deferred D4 cleanup). The per-peerSub
-	// liveness machinery from #2606 only covers peerSubs entries, so
-	// without this signal a wedged s.sub goes silently dead and
-	// detectStaleAndReconnect has nothing to fire on. After a chat-app
-	// or visor restart that doesn't re-run Open, the per-peerSub
-	// reconnects fire for everything in peerSubs but s.sub stays in
-	// whatever attached/dead state it landed in.
+	// subLastInboundNs is the liveness signal of the legacy s.sub, which is outside peerSubs.
+	// Without it a wedged s.sub is never reconnected. Member role only.
 	subLastInboundNs atomic.Int64
 
-	// rosterSeq and adminSeq are the per-feed monotonic sequence
-	// counters appended to gossip-mutation leaf paths
-	// (RosterPathPrefix/<seq>, AdminPathPrefix/<seq>). Initialized
-	// to zero; first mutation publishes at seq=1. Atomic.Add()
-	// returns the post-increment value, so each PublishRoster /
-	// PublishAdmin call gets a fresh seq via a single CAS. The
-	// counter is per-Session because it's per-publisher-feed; cross-
-	// visor convergence happens in the reconciler via ParentSeq.
-	//
+	// rosterSeq and adminSeq number gossip leaves on this publisher's feed, starting at 1.
 	// They continue from the stored feed after a restart, see gossipSeq.
 	rosterSeq gossipSeq
 	adminSeq  gossipSeq
@@ -570,98 +294,46 @@ type Session struct {
 	// keySeq is the same counter for KeyPathPrefix/<seq>.
 	keySeq gossipSeq
 
-	// msgsSealed counts messages this session has published under the
-	// CURRENT group key — the volume half of the key-rotation policy in
-	// key_policy.go. Bumped by publishAs on every encrypted body, reset
-	// to zero by installKeyLocal whenever a new key actually takes
-	// effect.
-	//
-	// Deliberately local rather than persisted or gossiped: it drives
-	// "have I, this admin, sealed enough under this key", and a count
-	// that reset on restart errs toward rotating LATER than due, never
-	// earlier. The age half of the policy is the one that has to survive
-	// restarts, and it does — it reads Record.KeyIssuedAt off the store.
+	// msgsSealed counts messages sealed under the current key, for key rotation. It is not
+	// persisted, so a restart only delays rotation, and the age rule still holds.
 	msgsSealed atomic.Uint64
 
-	// Live moderation state, guarded by membersMu alongside members
-	// because every enforcement decision reads them together and a
-	// second lock would just create an ordering hazard. Seeded from
-	// cfg.Record at Open, replaced by applyModLeaf / SetModeration.
+	// Live moderation state, guarded by membersMu like members to avoid a lock ordering hazard.
 	banned   []cipher.PubKey
 	muted    []cipher.PubKey
 	readOnly bool
-	// mutedSince / readOnlySince make the mute and read-only gates
-	// forward-only — see Record.MutedSince for why retroactive
-	// enforcement would be wrong. Keyed by hex PK to match the
-	// persisted Record shape.
+	// mutedSince and readOnlySince make those gates forward-only, see Record.MutedSince.
+	// They are keyed by hex PK.
 	mutedSince    map[string]time.Time
 	readOnlySince time.Time
 
-	// mutationSeen is the replay guard's live watermark set, seeded from
-	// cfg.Record.MutationSeen and guarded by membersMu alongside the
-	// state it protects. onMutationSeen persists it.
+	// mutationSeen is the replay guard's watermarks, guarded by membersMu and persisted by
+	// onMutationSeen.
 	mutationSeen   map[string]time.Time
 	onMutationSeen func(map[string]time.Time)
 
-	// deferredGossip parks sealed governance leaves that arrived before
-	// the key that opens them, replayed by drainDeferredGossip on the
-	// next key install. Its own mutex rather than membersMu: the drain
-	// hands each leaf back to a reconciler that takes membersMu itself,
-	// so sharing the lock would deadlock on the first replay. See
-	// gossip_seal.go.
+	// deferredGossip holds sealed leaves that arrived before their key. It has its own mutex
+	// because replaying takes membersMu, which would deadlock. See gossip_seal.go.
 	deferredGossipMu sync.Mutex
 	deferredGossip   []deferredGossipLeaf
 
 	unread unreadLeaves
 }
 
-// subscriberStaleThreshold is defined in manager.go (it's used by
-// both Session.SubscriberAlive and Manager.detectStaleAndReconnect
-// so it sits in the package-level const block there).
+// subscriberStaleThreshold is defined in manager.go.
 
-// HeartbeatMarker is the fixed body of an owner-emitted heartbeat
-// message. Subscribers detect it by exact-match on Message.Text and
-// DO NOT bubble the message up to the user handler / inbox —
-// heartbeats are wire noise, not chat. The liveness side effect
-// (bumping lastInboundNs) happens unconditionally at the top of
-// onUpdate, before the heartbeat filter runs.
-//
-// Picked to be (a) unambiguous (operator typing this verbatim into a
-// chat input would be a deliberate spoof, and the sender PK check
-// still requires it to come from the owner) and (b) recognizable in
-// logs / pcap dumps without decoding the JSON envelope around it.
+// HeartbeatMarker is the body of owner heartbeats. They count as liveness but never reach
+// the handler or inbox.
 const HeartbeatMarker = "__skychat_group_heartbeat__"
 
-// Heartbeat returns true for messages that are owner-emitted
-// heartbeat probes rather than chat content. Exposed so the visor's
-// inbox layer (pkg/visor/group.go) can filter heartbeats from the
-// poll ring without re-importing the constant in two places.
+// Heartbeat reports whether msg is a heartbeat probe, so the inbox layer can filter it.
 func Heartbeat(msg Message) bool { return msg.Text == HeartbeatMarker }
 
-// relayPortOffset is the dmsg-port delta from the group's CXO
-// publish port to the relay-submission listener. Members dial
-// Owner.PK:(Record.Port + relayPortOffset) to submit messages.
-// Keeping it as a single +1 reuses the existing "owner owns
-// Record.Port, members own Record.Port+1 on their side" pattern
-// without introducing a third port slot.
+// relayPortOffset is the delta from the CXO publish port to the relay listener.
 const relayPortOffset uint16 = 1
 
-// RelayMessage is the on-the-wire envelope a member sends to the
-// owner's relay listener. The owner validates SenderPK against the
-// group's Members allowlist, then re-publishes into the CXO feed
-// using SenderPK so the attribution survives the relay hop.
-//
-// MsgID, when set by the member, requests a RelayAck reply on the
-// same stream after the owner's publishAs succeeds. Pre-#group-
-// relay-ack members didn't set it; pre-#group-relay-ack owners
-// don't reply. Both directions are backward-compatible: a missing
-// MsgID just skips the ack roundtrip, a missing ack reply just
-// times out cleanly on the member's read.
-//
-// Note: this envelope is not encrypted on its own; for ModePrivate
-// groups, the owner AES-GCM-seals the Text before publishing to
-// the feed (same shape as a direct owner Send). The dmsg session
-// gives transport encryption between the member and the owner.
+// RelayMessage is a member's submission to the owner's relay, unencrypted apart from the
+// transport. A MsgID asks for a RelayAck, and either side may lack ack support.
 type RelayMessage struct {
 	SenderPK cipher.PubKey `json:"sender_pk"`
 	Text     string        `json:"text"`
@@ -669,48 +341,24 @@ type RelayMessage struct {
 	MsgID    string        `json:"msg_id,omitempty"`
 }
 
-// RelayAck is the owner's reply to a RelayMessage with MsgID set.
-// Written on the same stream after the owner's publishAs has
-// returned successfully — i.e. the owner has committed the leaf to
-// the CXO feed. The member receives RelayAck as positive
-// confirmation that the message reached the feed (not just that
-// the relay stream accepted the bytes).
-//
-// On the wire: same length-prefixed framing as RelayMessage, JSON
-// body with {ack: true, msg_id: <echoed>}. The Ack=true sentinel
-// distinguishes a RelayAck from any future stream-bound envelope
-// type the relay protocol may grow.
+// RelayAck is the owner's reply, on the same framing, once publishAs has committed the leaf.
+// Ack=true tells it apart from future relay envelopes.
 type RelayAck struct {
 	Ack   bool   `json:"ack"`
 	MsgID string `json:"msg_id,omitempty"`
 }
 
-// relayAckReadTimeout caps how long the member waits for the
-// owner's RelayAck before giving up. Sized for "owner publishAs
-// completes in a normal CXO commit window" — bbolt-backed
-// publishers typically commit in tens of ms, but a cold-cache
-// commit or a slow disk can stretch. 5s is generous enough to
-// avoid spurious timeouts on healthy owners while still surfacing
-// a dead-owner case promptly.
+// relayAckReadTimeout caps the member's wait for a RelayAck, long enough for a slow commit.
 const relayAckReadTimeout = 5 * time.Second
 
-// Open constructs the session's CXO node and brings up the role-
-// appropriate publisher OR subscriber. For owner role, the
-// publisher's SubscriberAllowlist is set to every member PK in the
-// record. For member role, the subscriber is created attached to a
-// fresh CXO node and waits for Connect to dial the owner.
-// newPublisher builds the session's CXO publisher over the configured
-// transport: DMSG when cfg.DmsgC is set, otherwise the CXO node's
-// native TCP transport on cfg.TCPListenAddr (no dmsg/discovery).
+// newPublisher builds the session's CXO publisher over dmsg if cfg.DmsgC is set, else over
+// native TCP on cfg.TCPListenAddr.
 func (cfg *Config) newPublisher(pc treestore.PubConfig) (*treestore.Publisher, error) {
 	if cfg.storeOnDisk() {
 		pc.MemoryEntries = cfg.memoryEntries()
 	}
 	if cfg.InMemoryDB {
-		// Browser (js/wasm) visor: no filesystem. Run the CXO tree in memory —
-		// content-addressed and republished from the in-memory tree, same as the
-		// native-TCP path below. Applies to the dmsg transport too so a wasm
-		// visor can be a full federated member.
+		// The browser visor has no filesystem, so keep the CXO tree in memory, also over dmsg.
 		pc.InMemoryDB = true
 	}
 	// Chat is interactive: publish a lone message at once, coalesce bursts.
@@ -718,13 +366,8 @@ func (cfg *Config) newPublisher(pc treestore.PubConfig) (*treestore.Publisher, e
 	if cfg.DmsgC != nil {
 		return treestore.NewWithDMSG(cfg.DmsgC, cfg.MySK, pc)
 	}
-	// Native-TCP / standalone: use the in-memory CXDS. A live standalone
-	// chat session needs no on-disk persistence (the publisher
-	// republishes from its in-memory tree on restart), and the
-	// disk-backed store on this path failed to establish the feed head —
-	// subscribers got "no such head" and could never fill the Root. The
-	// flat --cxo path uses InMemoryDB and works; match it here. (Bonus:
-	// no DataDir on disk, so no work-dir/binary path collision.)
+	// Use the in-memory CXDS on native TCP. The disk store failed to set up the feed head, and
+	// subscribers got "no such head".
 	pc.InMemoryDB = true
 	return treestore.NewWithTCP(cfg.TCPListenAddr, cfg.MySK, pc)
 }
@@ -751,9 +394,8 @@ func (cfg *Config) memoryEntries() int {
 	return 2 * cfg.MemoryMessages
 }
 
-// subConfig is the treestore config of every subscriber the session opens.
-// On disk a subscriber keeps no copy of the peer's feed and diffs each Root
-// against the last one in the store.
+// subConfig is the config of every subscriber. On disk it keeps no copy of the peer's feed
+// and diffs each Root against the last stored one.
 func (cfg *Config) subConfig(log *logging.Logger) treestore.SubConfig {
 	return treestore.SubConfig{Logger: log, StoreBacked: cfg.storeOnDisk()}
 }
@@ -809,9 +451,7 @@ func openOwner(cfg Config, log *logging.Logger) (*Session, error) {
 		DataDir:             filepath.Join(cfg.DataDir, "group", cfg.Record.ID),
 		DmsgPort:            cfg.Record.Port,
 		SubscriberAllowlist: append([]cipher.PubKey(nil), cfg.Record.Members...),
-		// Group message CXDS is content-addressed; subscribers
-		// re-sync from the publisher's in-memory tree on reconnect.
-		// Losing a torn batch at crash time is acceptable.
+		// Content is re-synced on reconnect, so losing a torn batch in a crash is acceptable.
 		NoSyncCXDS: true,
 		KeepRoots:  feedKeepRoots,
 	})
@@ -819,11 +459,8 @@ func openOwner(cfg Config, log *logging.Logger) (*Session, error) {
 		return nil, fmt.Errorf("group: Open owner: build publisher: %w", err)
 	}
 
-	// Relay listeners: dmsg + skynet on the +1 port. Members dial
-	// whichever transport they prefer (skynet first, dmsg fallback).
-	// Failures on either side are non-fatal — the group is still
-	// usable for owner-broadcast even if neither listener comes up;
-	// only the worst case (both fail) disables member-side send.
+	// Relay listeners on the +1 port over dmsg and skynet. A failure is not fatal, and only
+	// both failing disables member-side send.
 	relayPort := cfg.Record.Port + relayPortOffset
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Session{
@@ -844,27 +481,8 @@ func openOwner(cfg Config, log *logging.Logger) (*Session, error) {
 	s.gossipSeqResume()
 	pub.OnRecovered(s.onRecovered)
 
-	// Per-member subscribers: each non-owner-self member publishes
-	// their own message feed at memberPK:Record.Port. Owner follows
-	// every member's feed directly so the relay-hop becomes
-	// vestigial. Subs are created here but not Connect'd; Connect
-	// dials them all on the operator-controlled timing.
-	//
-	// Subscribed prefixes: msgs/ (the peer's own sends) AND mirror/
-	// (admin-relayed copies of OTHER peers' sends, present when this
-	// peer is itself an admin). Consuming both means an owner that's
-	// offline doesn't take the group with it — any admin's mirror
-	// of the offline member's leaves keeps the message reachable.
-	// onUpdate's dedup set collapses the (primary + N mirror copies)
-	// fan-in to a single delivery per source leaf.
-	//
-	// Admin-aggregator note (#2685 signed leaves): owners are
-	// always admins by the AdministeredBy contract, so they always sit on
-	// the "subscribe to every member" side of the new topology.
-	// The non-admin filtering applied in openMember does not apply
-	// here — see openMember for the role-conditional rule, and
-	// SetAdminRoster for the dynamic re-evaluation on PromoteAdmin
-	// / DemoteAdmin.
+	// The owner follows every member's feed directly. Subs are created here and Connect dials
+	// them. Owners are always admins, so no non-admin filtering applies.
 	for _, peerPK := range cfg.Record.Members {
 		if peerPK == cfg.MyPK {
 			continue
@@ -883,11 +501,7 @@ func openOwner(cfg Config, log *logging.Logger) (*Session, error) {
 	}
 	s.startRelayListeners(relayPort)
 
-	// Heartbeat emission. Publishes a tiny no-op message to the feed
-	// every HeartbeatInterval so members can detect a silently-stalled
-	// CXO subscriber as "haven't seen a heartbeat in N intervals"
-	// independent of whether real chat traffic is flowing. Zero
-	// interval disables (useful for tests + low-overhead deployments).
+	// Heartbeats let members detect a silently stalled subscriber. Zero interval disables them.
 	if cfg.HeartbeatInterval > 0 {
 		hbCtx, hbCancel := context.WithCancel(context.Background())
 		s.heartbeatCancel = hbCancel
@@ -897,28 +511,8 @@ func openOwner(cfg Config, log *logging.Logger) (*Session, error) {
 	return s, nil
 }
 
-// startRelayListeners binds the dmsg + skynet listeners on the relay
-// port and starts accepting. Shared by both roles; the caller must have
-// initialized relayCtx / relayCancel.
-//
-// Two different jobs arrive on this port, and which of them a session
-// serves depends on its role (handleRelay dispatches):
-//
-//   - Chat submission (RelayMessage) — the owner-centric fallback the
-//     federated peerSubs mesh made vestigial. Owner sessions only.
-//   - Join requests — served by EVERY session, because admission is no
-//     longer the founder's job alone. An invite can name any admin, and
-//     an admin's session is a member session like any other; without a
-//     listener here, naming them in a link would point join requests at
-//     a closed port. Non-admins answer JoinStatusUnavailable, which
-//     costs the requester one round trip and moves it to the next name
-//     — and it means a member promoted to admin can start admitting
-//     immediately, with no session reopen.
-//
-// Both listeners depend on dmsg + the visor's skynet app context, so
-// native-TCP standalone mode (DmsgC == nil) binds neither. Failures are
-// non-fatal: a group with no relay listener is still readable and still
-// sends over the mesh; it just can't be joined through this visor.
+// startRelayListeners needs relayCtx set. Every role serves join requests, only owners take
+// chat submissions, and native TCP mode binds nothing.
 func (s *Session) startRelayListeners(relayPort uint16) {
 	if s.cfg.DmsgC == nil {
 		return
@@ -935,18 +529,8 @@ func (s *Session) startRelayListeners(relayPort uint16) {
 	go s.bindRelaySkynet(relayPort)
 }
 
-// runHeartbeatLoop is the owner-side periodic heartbeat publisher.
-// Emits a HeartbeatMarker message every interval until ctx is
-// canceled (Close path). The publishAs call goes through the normal
-// owner write path, which means heartbeats also exercise the
-// publisher's batch + CXO save machinery — a healthy probe that
-// implicitly catches publisher-side wedges too.
-//
-// Failures are debug-logged and the loop continues. A persistent
-// publisher problem will show up as both "publishAs heartbeat
-// failed" repeated in the log AND members' Session.LastInbound()
-// going stale (driving subscriber_alive=false in /status); the
-// latter is the operator-facing signal.
+// runHeartbeatLoop publishes HeartbeatMarker every interval until ctx ends. It goes through
+// publishAs, so it also exercises the publisher. Errors are only logged.
 func (s *Session) runHeartbeatLoop(ctx context.Context, interval time.Duration) {
 	defer s.heartbeatWG.Done()
 	t := time.NewTicker(interval)
@@ -967,40 +551,17 @@ func (s *Session) runHeartbeatLoop(ctx context.Context, interval time.Duration) 
 	}
 }
 
-// openMember creates a subscriber. The connect-to-owner step is
-// deferred to Connect so the caller controls ordering (e.g. after
-// the local Record is persisted, before announcing membership to
-// other apps).
+// openMember creates a member session. Dialing is left to Connect so the caller controls
+// when it happens.
 func openMember(cfg Config, log *logging.Logger) (*Session, error) {
-	// Member needs a CXO node to host the subscriber on. We build a
-	// throwaway publisher with an empty allowlist (no one subscribes
-	// to a member's per-group feed in D1) just to get a node. Phase
-	// 2 turns this into a real per-member outbox feed.
-	// Member's throwaway local CXO node uses Record.Port — the SAME
-	// port number the owner's publisher binds on the owner's visor.
-	// Two visors can both bind the same DMSG port number; the port is
-	// per-PK. The DMSGFactory in CXO uses one port for both Listen
-	// AND outbound Dial (see cxo/node/transport/dmsg.go:89), so the
-	// subscriber's ConnectPK to the owner dials at the same port —
-	// which MUST be Record.Port to hit the owner's CXO publisher, not
-	// the relay listener (which is at Record.Port+1).
-	//
-	// Local collision risk: theoretical only — happens if the same
-	// visor is also publisher of a different group on the SAME
-	// Record.Port (~1/65535 birthday collision per-pair across
-	// groups). When it does happen, bind fails with a clear "address
-	// in use" error; not silent corruption.
+	// The member's CXO node must use Record.Port, because CXO dials from the listen port and
+	// ConnectPK must reach the owner's publisher, not the relay at Port+1.
 	pub, err := cfg.newPublisher(treestore.PubConfig{
 		BatchWindow: cfg.BatchWindow,
 		Logger:      log,
 		DataDir:     filepath.Join(cfg.DataDir, "group", cfg.Record.ID, "member"),
 		DmsgPort:    cfg.Record.Port,
-		// D1: every group member publishes their own message feed,
-		// and the rest of the group subscribes to it directly
-		// (bypassing the owner-relay hop). Allowlist is the full
-		// member set so peers can subscribe. Pre-D1 this was empty
-		// (the member's publisher existed only to host the
-		// subscriber's CXO node; no one ever subscribed to it).
+		// Every member publishes its own feed, so the allowlist is the full member set.
 		SubscriberAllowlist: append([]cipher.PubKey(nil), cfg.Record.Members...),
 		// Member-side throwaway node — pure cache, no durability
 		// requirement at all.
@@ -1034,32 +595,8 @@ func openMember(cfg Config, log *logging.Logger) (*Session, error) {
 	s.gossipSeqResume()
 	pub.OnRecovered(s.onRecovered)
 
-	// Admin-aggregator topology (post-#2685 signed leaves):
-	//
-	//   - If THIS visor is an admin (owner OR in Record.Admins), it is
-	//     an input-pipe + republisher: subscribe to every OTHER
-	//     member's feed so we observe every signed leaf and can
-	//     republish it onto our own canonical feed for the
-	//     non-admin members that follow us.
-	//
-	//   - If THIS visor is NOT an admin, subscribe ONLY to admin
-	//     members' canonical feeds. The admins republish every
-	//     signed leaf verbatim, so following them is sufficient to
-	//     see all messages — without paying the quadratic N×N
-	//     subscription cost. Verification is unchanged: Session
-	//     onUpdate runs the leaf-signature check on every leaf
-	//     regardless of which feed it came from, so an admin
-	//     republishing a tampered leaf would be rejected with the
-	//     same error path as a direct peer leaf.
-	//
-	// The legacy `sub` field above stays wired for the owner-relay
-	// fallback path; it subscribes to OwnerPK specifically (the
-	// founder is always an admin by AdministeredBy contract), so non-admin
-	// members are always covered for the owner's republished view
-	// even before peerSubs to other admins finish Connect.
-	// desiredPeerSubsForRole encodes the admin-aggregator rule;
-	// see its docstring. Iterating the pure-function output keeps
-	// the openMember vs SetAdminRoster behavior in lockstep.
+	// Admins follow everyone and republish leaves, and non-admins follow admins plus a ring.
+	// desiredPeerSubsForRole keeps this and SetAdminRoster in step.
 	desired := desiredPeerSubsForRole(cfg.Record, cfg.MyPK, cfg.peerFanout())
 	for peerPK := range desired {
 		ps, err := treestore.NewSubscriberOnNode(pub.Node(), peerPK, cfg.subConfig(log))
@@ -1068,46 +605,25 @@ func openMember(cfg Config, log *logging.Logger) (*Session, error) {
 				Warn("group: member peer-sub create failed; will still receive owner-relayed messages")
 			continue
 		}
-		// Subscribe to both primary (peer's own sends) AND mirror
-		// (admin-relayed copies of other members' sends) — see the
-		// openOwner equivalent for the full rationale.
+		// Subscribe to the same prefixes as openOwner does.
 		ps.SetPrefixes(subscribedPrefixes())
 		s.peerUpdateCount[peerPK] = new(atomic.Uint64)
 		s.peerLastInboundNs[peerPK] = new(atomic.Int64)
 		ps.OnUpdate(s.makePeerOnUpdate(peerPK))
 		s.peerSubs[peerPK] = ps
 	}
-	// Seed lastInboundNs from the persisted LastMessageAt so a
-	// resumed session doesn't look instantly stale before the first
-	// new inbound arrives. Zero LastMessageAt (brand-new join, no
-	// traffic yet) seeds zero — SubscriberAlive will report false
-	// until Connect succeeds or the first inbound lands, both of
-	// which bump the timestamp.
+	// Seed lastInboundNs from LastMessageAt so a resumed session does not look stale at once.
 	if !cfg.Record.LastMessageAt.IsZero() {
 		s.lastInboundNs.Store(cfg.Record.LastMessageAt.UnixNano())
 	}
 	sub.OnUpdate(s.makeLegacySubOnUpdate())
-	// Members listen on the relay port too — for join requests only (see
-	// startRelayListeners). This is what lets an invite name an admin
-	// other than the founder and have that name mean something.
+	// Members listen on the relay port for join requests only, so an invite can name any admin.
 	s.startRelayListeners(cfg.Record.Port + relayPortOffset)
 	return s, nil
 }
 
-// Connect dials the owner's CXO node and starts the subscribe
-// handshake. Owner sessions are a no-op (they don't subscribe to
-// themselves). Idempotent: returns nil if already connected.
-//
-// On success, bumps lastInboundNs to now — Connect itself is
-// positive evidence the subscriber side is healthy, so the
-// liveness window starts ticking from here rather than from "no
-// inbound yet". On error, lastInboundNs stays at whatever it was
-// (seeded from Record.LastMessageAt at Open) and the Manager's
-// background reconnect loop keeps retrying.
-// connectSub dials a subscriber over the session's transport and waits
-// for its first Root: native TCP (by the peer's PeerAddrs "host:port")
-// in TCP mode, else dmsg (by PK via discovery). Used by Connect and the
-// reconnect paths for the legacy owner sub and every peerSub.
+// connectSub dials a subscriber, over native TCP by PeerAddrs or else over dmsg by PK,
+// and waits for its first Root.
 func (s *Session) connectSub(ctx context.Context, sub *treestore.Subscriber, pk cipher.PubKey) error {
 	if s.cfg.DmsgC == nil { // native-TCP mode
 		addr := s.cfg.PeerAddrs[pk]
@@ -1119,17 +635,14 @@ func (s *Session) connectSub(ctx context.Context, sub *treestore.Subscriber, pk 
 	return sub.ConnectAndWaitForRoot(ctx, pk)
 }
 
-// isSubscribeRejected reports whether err is a treestore subscribe
-// rejection — the publisher's allowlist refused this PK — as opposed to a
-// transient dmsg dial/handshake failure. A rejection is actionable (the
-// joiner must be admitted by the owner) and so should fail a join; a
-// transient failure should not, since the reconnect watchdog retries.
-// Matched on the treestore sentinel's message (errSubscribeRejected is
-// unexported there) which propagates verbatim through the wrap chain.
+// isSubscribeRejected reports an allowlist rejection, which should fail a join, unlike a
+// transient dial error. It matches the unexported treestore error by message.
 func isSubscribeRejected(err error) bool {
 	return err != nil && strings.Contains(err.Error(), "subscribe rejected")
 }
 
+// Connect dials the owner's CXO node and subscribes. It does nothing for an owner or
+// when already connected, and a success restarts the liveness window.
 func (s *Session) Connect(ctx context.Context) error {
 	if ctx == nil {
 		ctx = context.Background()
@@ -1137,22 +650,8 @@ func (s *Session) Connect(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	// Owner-feed subscriber (legacy path) — only set on member sessions.
-	// Failure here is fatal for the member's read path TODAY since
-	// peerSubs may not be enough until every visor migrates. Once D4
-	// retires the relay/owner-feed flow we'll relax this to "any sub
-	// succeeded" semantics.
-	//
-	// pkg/cxo/treestore.Subscriber.Connect is NOT context-aware
-	// internally (it eventually calls dmsg.Client.ConnectPK which
-	// blocks on network IO without a ctx hook). To honor our outer
-	// deadline we wrap each Connect call in a goroutine and select
-	// on ctx — the goroutine's underlying dial may still run to
-	// completion in the background, but it won't block the outer
-	// caller past ctx's deadline. Post-T2a (ctx-through-ConnectPK)
-	// the underlying dmsg dial also honors ctx, so a canceled
-	// Connect actually aborts the dial rather than leaking a
-	// goroutine that runs to completion before discarding its result.
+	// The legacy owner-feed subscriber, member sessions only. Connect is wrapped so that it
+	// cannot block past ctx's deadline.
 	var legacyErr error
 	if s.sub != nil {
 		done := make(chan error, 1)
@@ -1162,46 +661,18 @@ func (s *Session) Connect(ctx context.Context) error {
 			return ctx.Err()
 		case err := <-done:
 			if err != nil {
-				// Remember it, but keep going. This used to return here,
-				// which made the OWNER's reachability a precondition for
-				// attaching to anyone: a member whose owner was offline
-				// never dialed a single peer sub from this path, and only
-				// recovered through the manager's per-peer loop after
-				// subscriberStaleThreshold (100s) of silence.
-				//
-				// That was defensible while the owner feed was the only
-				// read path. With peer backfill it is not — any member can
-				// serve the room — so this is the "any sub succeeded"
-				// relaxation the D4 note anticipated. A subscribe REJECTION
-				// is still surfaced below, since that means the group
-				// refused us rather than being unreachable.
+				// Keep going, or an offline owner would block every peer sub. A subscribe rejection is
+				// still surfaced below.
 				legacyErr = fmt.Errorf("group: Connect: %w", err)
 				s.log.WithError(err).Debug("group: Connect: legacy owner-feed sub failed; continuing to peer subs")
 			} else {
-				// Bump per-s.sub liveness: a successful Connect is positive
-				// evidence the legacy owner-feed subscriber is attached, even
-				// before the first inbound leaf arrives. A failed one is not,
-				// and must leave the feed stale so the loop retries it.
+				// Only a successful Connect marks s.sub live. A failure must leave it stale for a retry.
 				s.subLastInboundNs.Store(time.Now().UnixNano())
 			}
 		}
 	}
-	// D1 per-PK peer subscribers. Best-effort: if a single peer's
-	// publisher isn't reachable yet (e.g. they restarted), that one
-	// connect fails silently and the reconnect loop retries. Don't
-	// fail the whole Connect — partial connectivity is better than
-	// none, and at least the owner-feed legacy path is up.
-	//
-	// We track the count of successful peer Connects so the
-	// lastInboundNs bump below only fires when there's actual
-	// evidence at least one subscriber is now attached. Pre-fix
-	// behavior was to bump unconditionally — that masked the case
-	// where every per-peer Connect failed, because the bump made
-	// the session look fresh for the next subscriberStaleThreshold
-	// (100s) and the reconnect loop skipped it. Result: silent
-	// indefinite failure to recover, since tryReconnect treats a
-	// nil-error Connect as "subscribe restored" and clears the
-	// failure state, so the backoff schedule never engages either.
+	// Peer connects are best effort. Successes are counted so that freshness is not faked when
+	// every one failed, which would stop the reconnect loop from retrying.
 	s.peerSubsMu.RLock()
 	peers := make(map[cipher.PubKey]*treestore.Subscriber, len(s.peerSubs))
 	maps.Copy(peers, s.peerSubs)
@@ -1219,10 +690,7 @@ func (s *Session) Connect(ctx context.Context) error {
 		go func() { done <- s.connectSub(ctx, psLocal, pkLocal) }()
 		select {
 		case <-ctx.Done():
-			// Outer deadline fired mid-Connect. The goroutine will
-			// eventually return; the buffered channel keeps it from
-			// leaking memory. We stop iterating remaining peers so
-			// the reconnect tick honors the deadline.
+			// ctx ended mid-Connect. The buffered channel lets the goroutine finish.
 			return ctx.Err()
 		case err := <-done:
 			if err != nil {
@@ -1232,10 +700,7 @@ func (s *Session) Connect(ctx context.Context) error {
 			}
 		}
 		peerSuccessCount++
-		// Bump per-peer lastInbound on every successful per-peer
-		// Connect. detectStaleAndReconnect uses this peer-granular
-		// signal so a silent peer's failed peerSub gets retried even
-		// when other peers keep the session-wide lastInbound fresh.
+		// Bump per-peer lastInbound so a silent peer is retried even when others are active.
 		s.peerSubsMu.RLock()
 		a := s.peerLastInboundNs[pk]
 		s.peerSubsMu.RUnlock()
@@ -1243,18 +708,8 @@ func (s *Session) Connect(ctx context.Context) error {
 			a.Store(now)
 		}
 	}
-	// Only declare the session "fresh" (bump lastInboundNs) if SOME
-	// subscriber side actually connected. Member-role sessions also
-	// have the legacy s.sub path, which was already required to
-	// succeed above; reaching this point means s.sub is healthy if
-	// it exists, so member sessions bump unconditionally. Owner-role
-	// sessions have only peerSubs — for them, "fresh" requires at
-	// least one peer attached, otherwise the next reconnect tick
-	// should re-enter the reconnect path instead of being masked by
-	// a phantom freshness window.
-	// A subscribe rejection is the group refusing us, not a transport
-	// problem: surface it even when peer subs attached, so the join path's
-	// isSubscribeRejected guard keeps working.
+	// Bump the session only if something connected. A subscribe rejection is surfaced even then,
+	// so that the join path's isSubscribeRejected check works.
 	if legacyErr != nil && isSubscribeRejected(legacyErr) {
 		return legacyErr
 	}
@@ -1267,24 +722,12 @@ func (s *Session) Connect(ctx context.Context) error {
 	if legacyErr != nil {
 		return legacyErr
 	}
-	// Owner-role with zero peer connections succeeded: surface the
-	// failure so tryReconnect's failure-count machinery engages.
-	// The exponential backoff (10 → 30 fail-count thresholds) was
-	// designed to age out permanently-unreachable groups without
-	// hammering the network; pre-fix it never engaged on owner-role
-	// because Connect always returned nil.
+	// An owner with no reachable peers must return an error, or tryReconnect never backs off.
 	return fmt.Errorf("group: Connect: 0/%d peer-subs reachable", len(peers))
 }
 
-// LastInbound returns the time at which this session most recently
-// observed any inbound CXO event — a chat leaf, an owner heartbeat,
-// or any other update. Zero if no traffic has ever been seen AND
-// Record.LastMessageAt was zero at Open (so the seed yielded zero).
-//
-// Used by Manager.detectStaleAndReconnect to identify subscribers
-// that have silently stopped pulling from the owner, and by
-// SubscriberAlive to compute the liveness boolean operators see
-// in /status.
+// LastInbound returns when any inbound CXO event was last seen, or zero if never.
+// detectStaleAndReconnect and SubscriberAlive use it.
 func (s *Session) LastInbound() time.Time {
 	ns := s.lastInboundNs.Load()
 	if ns == 0 {
@@ -1293,16 +736,8 @@ func (s *Session) LastInbound() time.Time {
 	return time.Unix(0, ns).UTC()
 }
 
-// LegacySubLastInbound returns the time the legacy s.sub owner-feed
-// subscriber most recently observed an inbound CXO event (or a
-// successful Connect). Zero time on owner sessions (s.sub is nil),
-// freshly-opened member sessions that haven't yet had their first
-// Connect succeed, and torn-down sessions.
-//
-// Used by Manager.detectStaleAndReconnect to spot a wedged owner-feed
-// subscriber independently of the per-peerSub liveness map (#2606).
-// s.sub lives outside that map by design (deferred D4 cleanup), so it
-// needs its own staleness signal.
+// LegacySubLastInbound returns when the legacy s.sub last saw an event or connected.
+// It is zero on owner sessions, and needed because s.sub is outside peerSubs.
 func (s *Session) LegacySubLastInbound() time.Time {
 	if s.sub == nil {
 		return time.Time{}
@@ -1314,28 +749,14 @@ func (s *Session) LegacySubLastInbound() time.Time {
 	return time.Unix(0, ns).UTC()
 }
 
-// LegacySubPresent reports whether this session carries an attached
-// legacy s.sub owner-feed subscriber. True only for member-role
-// sessions where openMember successfully created the legacy
-// subscriber; false on owner sessions and on member sessions whose
-// s.sub was torn down by Close.
-//
-// Used by detectStaleAndReconnect to skip the legacy-sub stale check
-// on sessions that have no legacy subscriber to begin with.
+// LegacySubPresent reports whether a legacy s.sub exists, so the stale check can skip
+// sessions without one.
 func (s *Session) LegacySubPresent() bool {
 	return s.sub != nil
 }
 
-// PeerLastInbound returns the per-peerSub last-inbound timestamp for
-// the given peer PK. Zero time = no inbound ever observed from that
-// peer (peerSub is either never-connected or silent since startup).
-// Returns zero time if pk isn't a known peer of this session.
-//
-// Used by Manager.detectStaleAndReconnect to detect a silent peer's
-// failed peerSub even when other peers in the session are chatty
-// enough to keep the session-level LastInbound() fresh. Pre-this-
-// method the reconnect machinery only saw the session aggregate and
-// silently-failing peerSubs stayed in that state indefinitely.
+// PeerLastInbound returns when this peer's sub last saw inbound, or zero if never or if pk
+// is unknown. It finds dead peerSubs that the session-wide signal hides.
 func (s *Session) PeerLastInbound(pk cipher.PubKey) time.Time {
 	s.peerSubsMu.RLock()
 	a, ok := s.peerLastInboundNs[pk]
@@ -1350,12 +771,7 @@ func (s *Session) PeerLastInbound(pk cipher.PubKey) time.Time {
 	return time.Unix(0, ns).UTC()
 }
 
-// PeerPKs returns the set of peer PKs this session has a peerSub for
-// (i.e., every group member other than self that this visor follows).
-// The slice is a snapshot — safe to iterate after the function returns
-// without holding the session's internal lock. Sorted for determinism
-// so callers iterating the slice produce stable behavior (mostly
-// helpful in tests and structured-log output).
+// PeerPKs returns a sorted snapshot of the peers this session has a peerSub for.
 func (s *Session) PeerPKs() []cipher.PubKey {
 	s.peerSubsMu.RLock()
 	defer s.peerSubsMu.RUnlock()
@@ -1363,41 +779,15 @@ func (s *Session) PeerPKs() []cipher.PubKey {
 	for k := range s.peerSubs {
 		out = append(out, k)
 	}
-	// Sort by hex form for determinism; cipher.PubKey doesn't have a
-	// natural ordering otherwise. The ~5 byte allocations per call are
-	// trivial vs. the reconnect machinery's work.
+	// Sort by hex, since cipher.PubKey has no natural order.
 	slices.SortFunc(out, func(a, b cipher.PubKey) int {
 		return cmp.Compare(a.Hex(), b.Hex())
 	})
 	return out
 }
 
-// ReconnectPeer re-runs Connect on a single peerSub. Counterpart to
-// Session.Connect which retries every peer in one shot. The
-// detectStaleAndReconnect loop uses this for per-peer recovery so a
-// stale silent peer doesn't trigger redundant Connect retries on
-// already-healthy peers (and the per-peer success/failure attribution
-// keeps the manager's backoff state cleaner).
-//
-// On success: bumps the peer's per-peer lastInbound timestamp.
-// Connect is positive evidence the peerSub is attached, so the
-// liveness window for THIS peer restarts here.
-//
-// On failure: returns the underlying Subscriber.Connect error
-// verbatim; caller decides whether to log, retry, or apply backoff.
-// peerLastInboundNs is NOT bumped, so the staleness signal stays
-// honest.
-//
-// No-op + nil error if pk isn't a known peer of this session.
-//
-// Honors the provided context: if ctx fires before the underlying
-// Subscriber.Connect returns, ReconnectPeer returns ctx.Err()
-// promptly. The Subscriber.Connect goroutine continues to run in
-// the background (since treestore.Subscriber isn't yet ctx-aware
-// internally — see Session.Connect's comment for the longer-term
-// fix) but the buffered done channel prevents goroutine leakage:
-// the goroutine completes and exits cleanly when the network IO
-// finishes.
+// ReconnectPeer re-runs Connect on one peerSub and bumps its lastInbound only on success.
+// An unknown pk is a no-op. It returns ctx.Err() if ctx ends first.
 func (s *Session) ReconnectPeer(ctx context.Context, pk cipher.PubKey) error {
 	if ctx == nil {
 		ctx = context.Background()
@@ -1428,29 +818,8 @@ func (s *Session) ReconnectPeer(ctx context.Context, pk cipher.PubKey) error {
 	return nil
 }
 
-// ReconnectLegacySub re-runs Connect on the legacy s.sub owner-feed
-// subscriber. Mirrors ReconnectPeer's shape but targets the s.sub
-// field rather than a peerSubs entry. No-op + nil error on owner-
-// role sessions and on sessions where s.sub is nil.
-//
-// On success: bumps both subLastInboundNs and the session-wide
-// lastInboundNs. Connect itself is positive evidence the legacy
-// subscriber is attached even before the first inbound leaf arrives,
-// and on member sessions s.sub being healthy is sufficient to
-// declare the session as a whole healthy — same rationale as
-// Session.Connect's bump-on-success path. Skipping the session-wide
-// bump would leave subscriber_alive=false after a successful
-// reconnect until the next heartbeat or chat message arrives, which
-// is the symptom this fix is meant to remove.
-//
-// On failure: returns Subscriber.Connect's error verbatim;
-// neither timestamp is bumped so the next detectStaleAndReconnect
-// tick still sees the session as stale and tries again.
-//
-// Honors the provided context: ctx cancellation returns ctx.Err()
-// promptly, with the same goroutine-leak protection used by Connect
-// + ReconnectPeer (buffered done channel, treestore.Subscriber is
-// not yet ctx-aware internally).
+// ReconnectLegacySub re-runs Connect on s.sub, a no-op if nil. Success bumps both liveness
+// timestamps, or subscriber_alive would stay false until the next inbound.
 func (s *Session) ReconnectLegacySub(ctx context.Context) error {
 	if ctx == nil {
 		ctx = context.Background()
@@ -1477,15 +846,8 @@ func (s *Session) ReconnectLegacySub(ctx context.Context) error {
 	return nil
 }
 
-// makePeerOnUpdate wraps Session.onUpdate with per-peer lastInbound
-// bookkeeping. Each peerSub gets its own wrapper at registration time
-// (in newSession/openOwner/openMember/SetAllowlist) so onUpdate-firing
-// preserves per-peer attribution that the treestore.UpdateCallback
-// signature otherwise discards.
-//
-// The peer's atomic.Int64 is captured by closure; the wrapper is
-// safe-for-concurrent-use because atomic.Int64.Store handles
-// concurrency itself.
+// makePeerOnUpdate wraps onUpdate with per-peer lastInbound bookkeeping, since
+// treestore.UpdateCallback does not say which peer fired.
 func (s *Session) makePeerOnUpdate(pk cipher.PubKey) treestore.UpdateCallback {
 	return func(events []treestore.UpdateEvent) {
 		if len(events) > 0 {
@@ -1504,13 +866,8 @@ func (s *Session) makePeerOnUpdate(pk cipher.PubKey) treestore.UpdateCallback {
 	}
 }
 
-// PeerUpdateCounts returns a snapshot of the per-peer OnUpdate-callback
-// count map. Counts are monotonic across the session's lifetime;
-// readers may compare deltas across two snapshots to measure inbound
-// activity per peer over an interval.
-//
-// Empty map for owner-role sessions (no peerSubs). The returned map
-// is a copy — the caller can read it without holding peerSubsMu.
+// PeerUpdateCounts returns a copy of the monotonic per-peer OnUpdate counts.
+// It is empty on owner sessions.
 func (s *Session) PeerUpdateCounts() map[cipher.PubKey]uint64 {
 	s.peerSubsMu.RLock()
 	defer s.peerSubsMu.RUnlock()
@@ -1526,16 +883,8 @@ func (s *Session) PeerUpdateCounts() map[cipher.PubKey]uint64 {
 	return out
 }
 
-// makeLegacySubOnUpdate wraps Session.onUpdate with s.sub-specific
-// lastInbound bookkeeping. Mirrors makePeerOnUpdate's shape for the
-// legacy D1 owner-feed subscriber that lives outside the peerSubs map.
-//
-// Registered in place of the raw s.onUpdate on s.sub in openMember so
-// the per-s.sub staleness signal (subLastInboundNs) is bumped exactly
-// when an inbound CXO event arrives via the legacy path. Without this
-// wrapper, detectStaleAndReconnect has no way to tell s.sub apart from
-// the peerSubs and a wedged s.sub stays dead until the operator does
-// leave + rejoin.
+// makeLegacySubOnUpdate wraps onUpdate to bump subLastInboundNs, or a wedged s.sub could
+// not be told from the peerSubs.
 func (s *Session) makeLegacySubOnUpdate() treestore.UpdateCallback {
 	return func(events []treestore.UpdateEvent) {
 		if len(events) > 0 {
@@ -1545,32 +894,8 @@ func (s *Session) makeLegacySubOnUpdate() treestore.UpdateCallback {
 	}
 }
 
-// SubscriberAlive reports whether the subscriber side of this
-// session is currently live. Surfaced through the chat-app's
-// /status endpoint as the per-group `subscriber_alive` field so
-// operators can spot a member session whose Connect failed silently
-// or whose subscriber has been torn down.
-//
-// Semantics — computed, not stored:
-//   - Owner-role sessions: always true (no subscriber to track; the
-//     publisher side is owned by this visor and there's nothing to
-//     "lose connection" to).
-//   - Member-role sessions, after Close: false (the session has been
-//     explicitly torn down; the underlying CXO subscriber is gone).
-//   - Member-role sessions, no inbound ever: false (we never had
-//     evidence the subscriber attached).
-//   - Member-role sessions, any prior inbound: true iff the last
-//     inbound is within subscriberStaleThreshold. Stale beyond that
-//     and the Manager's detectStaleAndReconnect loop will kick a
-//     reconnect; the flag stays false until the next inbound (or a
-//     successful Connect()) refreshes lastInboundNs.
-//
-// The unification was previously four-flagged (subAlive bool +
-// lastHeartbeatNs + LastMessageAt + Status's health semantics).
-// Each pair of those could disagree, and we patched the
-// disagreements one by one (#2530, #2532, #2533, #2534). The fix
-// here removes the disagreement class entirely: there is ONE
-// timestamp, and aliveness is a pure function of it.
+// SubscriberAlive is computed, not stored. Owners are always true. Members are true only if
+// not closed and the last inbound is within subscriberStaleThreshold.
 func (s *Session) SubscriberAlive() bool {
 	if s.sub == nil {
 		return true // owner role
@@ -1597,50 +922,23 @@ func (s *Session) SetMessageHandler(h MessageHandler) {
 	s.handler = h
 }
 
-// Send publishes a chat message. Owner-side only: members must
-// SubmitToOwner instead. Returns an error if invoked on a
-// member-role session.
-//
-// For ModePrivate groups, the body is AES-256-GCM-sealed before
-// being stored as the leaf value. The path itself (timestamp +
-// seq) stays plaintext.
+// Send publishes a chat message, AES-256-GCM sealed for ModePrivate. The path stays
+// plaintext.
 func (s *Session) Send(text string) error {
 	if s.pub == nil {
 		return errors.New("group: Send: session has no publisher")
 	}
-	// Local moderation gate. Publishing anyway would "work" — the leaf
-	// lands on our own feed — while every reader silently dropped it,
-	// so the operator would watch their messages vanish with no
-	// explanation. Fail loudly here instead, with the reason the UI
-	// shows verbatim.
-	//
-	// Heartbeats go through publishAs directly and are not subject to
-	// this: a quieted group must still report liveness.
+	// Gate locally, or readers would drop the message with no explanation. Heartbeats bypass
+	// this through publishAs, since a quieted group must still report liveness.
 	if ok, why := s.CanPostText(text); !ok {
 		return fmt.Errorf("%w: %s", ErrPostNotPermitted, why)
 	}
-	// D1: every role publishes via its own publisher. Pre-D1 this was
-	// owner-only and members went through SubmitToOwner → relay-listener
-	// → owner re-publish. SubmitToOwner is retained for backward-compat
-	// with non-migrated owners; D5 retires it.
+	// Every role publishes on its own publisher. SubmitToOwner remains for old owners.
 	return s.publishAs(s.cfg.MyPK, text, time.Now().UTC())
 }
 
-// Unsend deletes a message this session previously published, identified
-// by its timestamp (UnixNano — the value carried in the delivered
-// Message.TS, so the UI already has it). Only leaves on THIS session's
-// own feed can be removed — a publisher controls only its own feed — so
-// unsend is inherently sender-scoped and needs no extra authority check.
-//
-// PrunePrefix wipes the <ts> subtree, i.e. the single leaf at that
-// timestamp (seq lives one level below ts), under both the day layout of
-// messagePath and the older msgs/<myPK>/<ts> one. CXO's snapshot-diff
-// replication then reports the removal to every subscriber (see
-// treestore TestSubscriberApplySnapshotReportsDeletes), so the message is
-// genuinely deleted from members' replicas — not merely hidden locally.
-// The unavoidable caveat is inherent to any federated store: a member
-// that is offline forever, or a modified client that archived the bytes,
-// cannot be forced to forget.
+// Unsend deletes this session's own message at tsNano from the feed and so from subscriber
+// replicas. It cannot reach members offline forever or clients that archived it.
 func (s *Session) Unsend(tsNano int64) error {
 	if s.pub == nil {
 		return errors.New("group: Unsend: session has no publisher")
@@ -1653,41 +951,8 @@ func (s *Session) Unsend(tsNano int64) error {
 	return s.pub.PrunePrefix(prefix)
 }
 
-// SetAllowlist updates the publisher's subscriber allowlist AND the
-// relay-gate's view of the member set, both live. Used when an invite is
-// issued or a member is removed.
-// Returns the list of peers whose peerSubs were torn down — the
-// caller (Manager) is responsible for clearing any state keyed by
-// (group ID, peer PK), e.g. the per-peer reconnect backoff map.
-//
-// Two gates that both need refreshing:
-//
-//   - publisher's CXO subscriber allowlist (s.pub.SetAllowlist) —
-//     gates who can SUBSCRIBE to the CXO feed.
-//   - relay-side isMember check (s.members) — gates who the relay
-//     listener accepts framed RelayMessage envelopes from.
-//
-// Pre-fix, only the publisher side was refreshed; s.members was
-// frozen at Open from cfg.Record.Members. A member added AFTER Open
-// could subscribe to the feed (publisher accepted them), but their
-// SubmitToOwner frames hit the relay listener and got rejected with
-// "sender not in allowlist" because isMember walked the stale list.
-// Visible symptom: member sends silently dropped on the owner; the
-// member's local Record.Members showing the original allowlist while
-// the owner had since added more peers.
-// Roles: EVERY session has a publisher whose allowlist is the member set
-// (openMember sets it too, so peers can subscribe to a member's own feed),
-// so both roles refresh it here. This used to be owner-only, which froze a
-// member's allowlist at Open — a peer added afterwards was refused by that
-// member's publisher forever, so it could never be followed. Invisible
-// while only admins were followed and admins existed from create time;
-// fatal for peer backfill, and already a latent bug for an admin promoted
-// later.
-//
-// The peer-sub reconciliation below is still owner-shaped ("follow every
-// member"), so it stays gated on role. Member sessions get their
-// subscription set from SetAdminRoster, which applyRosterLeaf calls
-// alongside this.
+// SetAllowlist updates both the publisher allowlist and the relay's member set, on every
+// role. It returns evicted peers so the caller can clear (group, peer) state.
 func (s *Session) SetAllowlist(members []cipher.PubKey) ([]cipher.PubKey, error) {
 	if s.pub == nil {
 		return nil, errors.New("group: SetAllowlist: session has no publisher")
@@ -1705,9 +970,7 @@ func (s *Session) SetAllowlist(members []cipher.PubKey) ([]cipher.PubKey, error)
 		return nil, nil
 	}
 
-	// D1: keep the owner's per-PK peer-sub map in sync with the new
-	// allowlist. Add subscribers for newly-added members; close and
-	// drop subscribers for removed members. Excludes self.
+	// Keep the owner's peer subs in step with the new allowlist, excluding self.
 	desired := make(map[cipher.PubKey]struct{}, len(snap))
 	for _, pk := range snap {
 		if pk == s.cfg.MyPK {
@@ -1715,23 +978,12 @@ func (s *Session) SetAllowlist(members []cipher.PubKey) ([]cipher.PubKey, error)
 		}
 		desired[pk] = struct{}{}
 	}
-	// evicted tracks peers whose peerSubs we just tore down; returned
-	// to the caller so Manager state keyed by (id, peerPK) — the
-	// per-peer reconnect backoff map in particular — can be cleaned
-	// up alongside the session-side eviction. Without this, evicted
-	// peers' backoff state could outlive its peerSub: harmless if
-	// the peer is never re-added (the entry just consumes a few bytes
-	// until session close), confusing if the same peer is later
-	// re-added because the stale backoff window suppresses reconnect
-	// attempts to a fresh peerSub.
+	// evicted is returned so the Manager can clear backoff state, or a re-added peer would
+	// inherit a stale window.
 	var evicted []cipher.PubKey
 	s.peerSubsMu.Lock()
 	if s.peerSubs == nil {
-		// Close() nils the map under this same lock, so a nil map IS the
-		// teardown signal (see teardown's peer-sub block). Bail before the
-		// add loop below: assigning there panics with "assignment to entry
-		// in nil map", and any subscriber created would attach to an
-		// already-closed node and never be closed.
+		// A nil map means Close ran. Bail, or the add loop panics and leaks subscribers.
 		s.peerSubsMu.Unlock()
 		return nil, errSessionClosed
 	}
@@ -1770,10 +1022,8 @@ func (s *Session) SetAllowlist(members []cipher.PubKey) ([]cipher.PubKey, error)
 	return evicted, nil
 }
 
-// peerSubDialDelay holds back the first dial to a newly added peer. A member
-// admitted by its own join request opens its session and dials us right after
-// the answer, and when our dial overlapped it in CI both connects waited out
-// the full timeout. Started later, ours reuses the member's conn.
+// peerSubDialDelay delays the first dial to a new peer. Our dial overlapping the joiner's
+// made both connects time out, and later ours reuses its conn.
 const peerSubDialDelay = 5 * time.Second
 
 // peerSubsDial connects each new peer subscriber on its own goroutine, so an
@@ -1814,39 +1064,12 @@ func (s *Session) peerSubsDial(added map[cipher.PubKey]*treestore.Subscriber, ca
 	}
 }
 
-// defaultPeerFanout is how many non-admin peers a non-admin member
-// follows on top of the admins.
-//
-// Why more than zero. Under the original admin-aggregator rule a
-// non-admin followed admins ONLY, so every leaf in the group had to
-// travel through an admin's feed to reach it: no admin online meant no
-// history, no backfill, and no message between two non-admins even when
-// both were up. Availability was pinned to a role rather than to the
-// number of visors present, and in the common single-admin group that is
-// one point of failure for reading.
-//
-// Why not full mesh. Following everyone restores N² subscriptions, which
-// is precisely the cost the aggregator topology existed to avoid. Two
-// successors is a replication factor: content reaches a non-admin if ANY
-// of its two ring neighbors or any admin is online, and the ring is
-// connected, so leaves still propagate group-wide transitively.
-//
-// Two, not one, because a single successor makes availability depend on
-// one specific peer; two tolerates either of them being offline. Raise it
-// (Config.PeerFanout) for a group that expects most members offline most
-// of the time; set it to a negative value to restore the admin-only
-// topology exactly.
+// defaultPeerFanout is how many non-admins a non-admin follows besides the admins, so the
+// group stays readable with no admin online. Two tolerates one peer offline.
 const defaultPeerFanout = 2
 
-// ringSuccessors picks up to k peers deterministically from candidates,
-// as the k entries following self on the hex-sorted ring (wrapping).
-//
-// Deterministic from the roster alone, so every visor computes the same
-// topology with no coordination and re-computes it identically after a
-// roster change. Successor-on-a-ring rather than random choice gives an
-// even in-degree — each candidate is followed by about k others, with no
-// hotspot — and a ring is connected, which is what makes transitive
-// propagation between non-admins hold rather than leaving islands.
+// ringSuccessors picks the k candidates after self on the hex-sorted ring. All visors agree
+// without coordination, load is even and the graph stays connected.
 func ringSuccessors(candidates []cipher.PubKey, self cipher.PubKey, k int) []cipher.PubKey {
 	if k <= 0 || len(candidates) == 0 {
 		return nil
@@ -1858,9 +1081,7 @@ func ringSuccessors(candidates []cipher.PubKey, self cipher.PubKey, k int) []cip
 	if k >= len(sorted) {
 		return sorted
 	}
-	// Self is not in candidates, so this is the insertion point — our
-	// position on the ring — and the k entries from there are our
-	// successors.
+	// Self is not in candidates, so the insertion point is our place on the ring.
 	selfHex := self.Hex()
 	start := sort.Search(len(sorted), func(i int) bool { return sorted[i].Hex() >= selfHex })
 	out := make([]cipher.PubKey, 0, k)
@@ -1870,19 +1091,8 @@ func ringSuccessors(candidates []cipher.PubKey, self cipher.PubKey, k int) []cip
 	return out
 }
 
-// shouldMirrorLeaves reports whether this session republishes other
-// members' verified leaves onto its own feed.
-//
-// Admins always do — they are followed by every non-admin, so their
-// mirror is the guaranteed path and it predates this setting. Everyone
-// else does when the group allows backfill from any member AND this visor
-// is willing to pay the fanout. Both conditions matter: mirroring for
-// nobody's benefit would be pure disk cost, and a visor that follows
-// peers but refuses to be followed would take availability without
-// contributing it.
-// Read under membersMu: both predicates are value-receiver methods on the
-// shared Record, so each copies the whole struct — and this runs on every
-// per-peer subscriber goroutine while the reconcilers mutate that Record.
+// shouldMirrorLeaves is true for admins, and for members when backfill is on and fanout is
+// nonzero. It reads under membersMu since the predicates copy the whole Record.
 func (s *Session) shouldMirrorLeaves() bool {
 	s.membersMu.RLock()
 	defer s.membersMu.RUnlock()
@@ -1892,38 +1102,8 @@ func (s *Session) shouldMirrorLeaves() bool {
 	return s.cfg.Record.PeerBackfillEnabled() && s.cfg.peerFanout() > 0
 }
 
-// desiredPeerSubsForRole computes the set of peer PKs this visor should
-// hold per-peer CXO subscriptions for:
-//
-//	desired = { pk in r.Members : pk != myPK AND (r.AdministeredBy(myPK) OR r.AdministeredBy(pk)) }
-//	          ∪ ringSuccessors(non-admin members, myPK, fanout)   // non-admins only
-//
-// Admins follow every member (input pipe + mirror). A non-admin follows
-// every admin — the guaranteed path, since an admin's feed carries a
-// verbatim mirror of the whole room — PLUS `fanout` other non-admins, so
-// the group stays readable when no admin is up. See defaultPeerFanout for
-// why the second term exists and why it is bounded.
-//
-// A CHANNEL collapses all of that to "follow the admins", for both roles:
-//
-//	desired = { pk in r.Admins : pk != myPK }
-//
-// A non-admin in a channel cannot publish, so a subscription to its feed
-// can never carry a message — and PeerBackfillEnabled is false for a
-// channel, so it carries no mirrored history either. Following members
-// there is not a small waste but the difference between a channel that
-// works and one that does not: under the group rule an admin of a
-// 10,000-subscriber channel would open 10,000 CXO subscriptions to feeds
-// that are guaranteed to stay empty. Subscriber cost stays O(admins)
-// regardless of how large the audience gets, which is the only shape a
-// broadcast medium can have.
-//
-// The legacy s.sub subscription to OwnerPK is independent of this set;
-// non-admins always have the owner covered via s.sub plus (transitively)
-// via owner-as-admin membership here.
-//
-// Pure function: no Session state, no CXO. Used at openMember and
-// SetAdminRoster so the rule has one source of truth.
+// desiredPeerSubsForRole returns the peers to subscribe to. Admins follow all, others admins
+// plus a fanout ring. In a channel everyone follows only admins. Pure.
 func desiredPeerSubsForRole(r Record, myPK cipher.PubKey, fanout int) map[cipher.PubKey]struct{} {
 	if r.Channel() {
 		out := make(map[cipher.PubKey]struct{}, len(r.Admins)+1)
@@ -1935,9 +1115,7 @@ func desiredPeerSubsForRole(r Record, myPK cipher.PubKey, fanout int) map[cipher
 		return out
 	}
 	iAmAdmin := r.AdministeredBy(myPK)
-	// The group's own setting is the ceiling. An admin turning backfill off
-	// means "members must not carry each other's history", and a member
-	// that kept following its neighbors would keep doing exactly that.
+	// The group setting is the ceiling. With backfill off members must not follow each other.
 	if !r.PeerBackfillEnabled() {
 		fanout = 0
 	}
@@ -1963,66 +1141,18 @@ func desiredPeerSubsForRole(r Record, myPK cipher.PubKey, fanout int) map[cipher
 	return out
 }
 
-// SetAdminRoster re-evaluates this session's peerSubs against a new
-// admin set under the admin-aggregator topology (#2685). Idempotent
-// add/remove of per-peer subscriptions to match the rule:
-//
-//	desired_set = { pk in Members : pk != MyPK AND (iAmAdmin OR pk in Admins) }
-//
-// Hooks Manager.PromoteAdmin / Manager.DemoteAdmin: when a peer's
-// admin status flips, the live session's input topology must follow
-// or the peer's leaves stop reaching non-admin members. Mirrors
-// SetAllowlist's structure (compute desired, drop removed, add new)
-// and returns the evicted peers so the caller can clean
-// (groupID, peerPK)-keyed state (per-peer reconnect backoff, etc.).
-//
-// admins is the new admin set; cfg.Record.Members is read live so the
-// member-set side of the desired computation reflects whatever the
-// most recent SetAllowlist landed. Founder admin status is implicit
-// — the AdministeredBy check uses the union of the founder PK and Admins.
-//
-// Owner-role sessions: this is a no-op because openOwner already
-// subscribes to every non-self member (owners are always admins by
-// AdministeredBy contract, so the rule degenerates to "subscribe to all").
-// Member-role admin status can change at runtime; that's the case
-// this function handles.
-//
-// Errors: returns (evicted, error). Connect failures on newly-added
-// peers are logged at Debug and the entry stays in peerSubs — the
-// background reconnect loop picks them up on the next tick. Returns
-// an error only if the session has no node to attach subs to (a
-// torn-down session) or the receiver is nil; per-peer subscriber
-// creation errors are logged + skipped, matching SetAllowlist's
-// best-effort contract.
+// SetAdminRoster re-evaluates peerSubs for a new admin set (#2685) and returns evicted
+// peers for state cleanup. No-op on owners. Errors only for a nil or closed session.
 func (s *Session) SetAdminRoster(admins []cipher.PubKey) ([]cipher.PubKey, error) {
 	if s == nil || s.pub == nil {
 		return nil, errors.New("group: SetAdminRoster: nil session or no publisher attached")
 	}
-	// Cache the snapshot under cfg.Record.Admins so iAmAdmin /
-	// AdministeredBy checks elsewhere (publish path, openOwner doc, etc.)
-	// see the new view too. Founder PK stays where it is on
-	// cfg.Record.OwnerPK; AdministeredBy's union semantics handle it.
-	//
-	// membersMu covers BOTH the write and the Record copy below, and it
-	// has to. cfg.Record is shared mutable state — every reconciler
-	// mutates it under this lock, and the gossip-seal path reads it (via
-	// DecryptionKeys, whose value receiver copies the whole struct) on
-	// every governance leaf. Writing Admins here unguarded was a real
-	// data race, caught by -race on Windows CI: read in
-	// Session.decryptionKeys, previous write on this line.
-	//
-	// Only the memory work is inside the lock. Everything below —
-	// closing and opening peer subscribers, which dials — stays outside
-	// it, because holding membersMu across a dial would stall every
-	// reconciler for the dial timeout.
+	// membersMu must cover both this write and the Record copy, as other code reads Record.
+	// Keep dialing outside the lock, or every reconciler stalls.
 	adminSnap := append([]cipher.PubKey(nil), admins...)
 	s.membersMu.Lock()
 	s.cfg.Record.Admins = adminSnap
-	// Splice the live member snapshot into a temporary Record for the
-	// pure helper: s.members is the owner-role live set, and on a
-	// member-role session it is nil, where cfg.Record.Members is the
-	// authority. The copy is taken here so the helper works on a stable
-	// view rather than reading shared state field by field.
+	// s.members is the owner's live set and nil on members, which use cfg.Record.Members.
 	r := s.cfg.Record
 	if s.members != nil {
 		r.Members = append([]cipher.PubKey(nil), s.members...)
@@ -2035,17 +1165,11 @@ func (s *Session) SetAdminRoster(admins []cipher.PubKey) ([]cipher.PubKey, error
 	var evicted []cipher.PubKey
 	s.peerSubsMu.Lock()
 	if s.peerSubs == nil {
-		// Session closed concurrently — see the identical guard in
-		// SetAllowlist. This is the one CI actually caught: a CXO fill
-		// callback (Subscriber.applySnapshot → onUpdate → applyModLeaf)
-		// landed on a session whose teardown had already nil'd the map,
-		// and the add loop below panicked on the nil-map assignment.
+		// The session closed concurrently. Adding to the nil map would panic, as in SetAllowlist.
 		s.peerSubsMu.Unlock()
 		return nil, errSessionClosed
 	}
-	// Drop peers no longer desired — close their subs while still
-	// holding the lock so a racing Connect doesn't pick up a
-	// half-torn sub (same pattern as SetAllowlist).
+	// Close dropped subs under the lock so a racing Connect cannot use a half-closed one.
 	for pk, ps := range s.peerSubs {
 		if _, keep := desired[pk]; !keep {
 			_ = ps.Close() //nolint:errcheck,gosec
@@ -2079,36 +1203,14 @@ func (s *Session) SetAdminRoster(admins []cipher.PubKey) ([]cipher.PubKey, error
 	return evicted, nil
 }
 
-// PublishRosterMutation signs op+peerPK as a RosterMutation envelope
-// (per docs/skychat_group_gossip_rfc.md) and writes it to this
-// session's publisher under RosterPathPrefix/<seq>. Subscribers on
-// other visors observe the leaf via their normal OnUpdate path; the
-// reconciler (step 3 of the gossip impl) decodes, verifies, and
-// applies.
-//
-// Caller is responsible for ensuring this visor has roster authority
-// to issue the mutation (Manager.AddMember already gates on
-// r.AdministeredBy(myPK) before calling this). The envelope's IssuerPK is
-// always this session's MyPK; signature uses MySK.
-//
-// parentSeq is the highest roster-mutation seq THIS issuer has
-// observed before issuing — used by the reconciler to void mutations
-// from a since-demoted admin. Callers that don't track parent_seq
-// can pass 0; the reconciler treats parent_seq=0 as "no causal
-// constraint" and applies the mutation if signature + admin-set
-// gate pass.
-//
-// Returns the seq the mutation was published at (>=1), or an error
-// if signing or Put fails. The session must have a live publisher
-// (s.pub != nil) — sessions opened in a degenerate state (no DMSG)
-// have nil publishers and return an error here.
+// PublishRosterMutation signs and writes a mutation under RosterPathPrefix/<seq>. The caller
+// must check roster authority. parentSeq 0 means no causal limit. It returns the seq.
 func (s *Session) PublishRosterMutation(op RosterOp, peerPK cipher.PubKey, parentSeq uint64) (uint64, error) {
 	return s.publishRosterMutationAt(op, peerPK, parentSeq, time.Now().UTC(), false)
 }
 
-// publishRosterMutationAt is PublishRosterMutation with an explicit
-// issue time. The re-assertion path (BroadcastRoster) uses it to date
-// echoes of old decisions correctly — see assertionTimeLocked.
+// publishRosterMutationAt is PublishRosterMutation with a given issue time, for dating
+// re-assertions, see assertionTimeLocked.
 func (s *Session) publishRosterMutationAt(op RosterOp, peerPK cipher.PubKey, parentSeq uint64, at time.Time, repeat bool) (uint64, error) {
 	if s == nil || s.pub == nil {
 		return 0, errors.New("group: PublishRosterMutation: no live publisher")
@@ -2127,9 +1229,7 @@ func (s *Session) publishRosterMutationAt(op RosterOp, peerPK cipher.PubKey, par
 	if err != nil {
 		return 0, fmt.Errorf("group: PublishRosterMutation: marshal: %w", err)
 	}
-	// Encrypted group: the envelope goes onto the feed sealed, so the
-	// membership history is no more readable than the messages. No-op for
-	// a plaintext group. See gossip_seal.go.
+	// On an encrypted group the envelope is sealed, so membership history is as private as chat.
 	if body, err = s.sealGossipBody(body); err != nil {
 		return 0, fmt.Errorf("group: PublishRosterMutation: seal: %w", err)
 	}
@@ -2141,10 +1241,8 @@ func (s *Session) publishRosterMutationAt(op RosterOp, peerPK cipher.PubKey, par
 	return seq, nil
 }
 
-// PublishAdminMutation is the parallel emitter for AdminMutation —
-// promote / demote of a peer's admin authority. Same envelope shape
-// and semantics as PublishRosterMutation, scoped to the admin-feed
-// path (AdminPathPrefix/<seq>) and using s.adminSeq.
+// PublishAdminMutation is PublishRosterMutation for promote and demote, under
+// AdminPathPrefix/<seq> with s.adminSeq.
 func (s *Session) PublishAdminMutation(op AdminOp, peerPK cipher.PubKey, parentSeq uint64) (uint64, error) {
 	return s.publishAdminMutationAt(op, peerPK, parentSeq, time.Now().UTC(), false)
 }
@@ -2180,14 +1278,8 @@ func (s *Session) publishAdminMutationAt(op AdminOp, peerPK cipher.PubKey, paren
 	return seq, nil
 }
 
-// Close tears down the subscriber + publisher (and the underlying CXO node,
-// owned by the publisher).
-//
-// Safe to call concurrently and repeatedly: the body runs exactly once and
-// later callers get the same error. Without the Once, two closers race on the
-// s.pub / s.sub / relay fields (read-then-write with no lock) — reachable
-// whenever a ctx-done teardown goroutine and an explicit Close both fire, e.g.
-// the native-TCP group path in commands.startCXOGroup.
+// Close tears down the subscriber, publisher and CXO node. It runs once and is safe to call
+// concurrently, and later callers get the same error.
 func (s *Session) Close() error {
 	s.closeOnce.Do(func() { s.closeErr = s.doClose() })
 	return s.closeErr
@@ -2195,11 +1287,7 @@ func (s *Session) Close() error {
 
 func (s *Session) doClose() error {
 	var firstErr error
-	// Mark closed first so any concurrent /status read sees the
-	// session as dead even if Close races with a long Subscriber.Close.
-	// SubscriberAlive short-circuits to false on this flag for
-	// member-role sessions, so we don't have to also rewind
-	// lastInboundNs.
+	// Mark closed first so a concurrent /status read sees a dead session.
 	s.closed.Store(true)
 	// Stop the owner-side heartbeat emitter (if running). No-op on
 	// member sessions or when HeartbeatInterval=0 at Open time.
@@ -2210,19 +1298,8 @@ func (s *Session) doClose() error {
 	if s.relayCancel != nil {
 		s.relayCancel()
 	}
-	// NOTE on the fields below: teardown deliberately does NOT nil s.relayDmsg,
-	// s.sub or s.pub. Those writes were the old idempotency mechanism, which
-	// closeOnce now provides — and they are unguarded, so each one raced every
-	// concurrent reader of the field. The one CI caught: openLocked spawns a
-	// delayed BroadcastRoster goroutine that reads s.pub, so creating or
-	// joining a group and tearing it down inside rosterBroadcastDelay raced
-	// `s.pub = nil` here. Closing the handles is what matters; leaving the
-	// pointers in place lets readers keep their nil-checks and get an error
-	// from the closed handle instead of racing a write.
-	//
-	// Dropping the s.sub nil also fixes SubscriberAlive: it short-circuits
-	// `s.sub == nil` to true (owner role), so a CLOSED member session used to
-	// report subscriber_alive=true. It now falls through to the closed flag.
+	// Do NOT nil s.relayDmsg, s.sub or s.pub. Readers are unguarded and would race, and a nil
+	// s.sub would read as owner role in SubscriberAlive.
 	if s.relayDmsg != nil {
 		if err := s.relayDmsg.Close(); err != nil && firstErr == nil {
 			firstErr = err
@@ -2243,11 +1320,8 @@ func (s *Session) doClose() error {
 			firstErr = err
 		}
 	}
-	// D1 per-PK peer subscribers — close before the local publisher so
-	// the subscribers' Disconnect frames flush through pub.Node() while
-	// the node is still alive. Iterate over a snapshot under the lock,
-	// then nil-out the map outside the loop so a concurrent SetAllowlist
-	// can't observe a half-torn-down state.
+	// Close peer subs before the publisher so their Disconnect frames flush while the node is
+	// alive.
 	s.peerSubsMu.Lock()
 	peers := s.peerSubs
 	s.peerSubs = nil
@@ -2266,12 +1340,8 @@ func (s *Session) doClose() error {
 	return firstErr
 }
 
-// acceptRelayOn accepts member-relay streams from one listener (dmsg
-// or skynet) in a loop until Close is called. Each accepted stream
-// gets its own short-lived goroutine that reads one framed
-// RelayMessage, validates the sender against the group's allowlist,
-// publishes to the CXO feed with the sender's PK attributed, and
-// closes the stream. The `transport` label is for diagnostic logs.
+// acceptRelayOn serves member relay streams from one listener until Close, one goroutine
+// per stream. transport only labels logs.
 func (s *Session) acceptRelayOn(lis net.Listener, transport string) {
 	defer s.relayWG.Done()
 	for {
@@ -2292,17 +1362,8 @@ func (s *Session) acceptRelayOn(lis net.Listener, transport string) {
 	}
 }
 
-// bindRelaySkynet waits for the appnet SkywireNetworker to register
-// (which happens during initRouter, typically after the group manager
-// starts) and then binds a skynet listener on the relay port. Runs in
-// a single goroutine for the life of the Session and exits when the
-// relayCtx is canceled.
-//
-// Why deferred binding: the visor's init order brings up dmsg before
-// the router. A Session that opens while dmsg is up but skynet isn't
-// would otherwise miss the skynet listener forever. Polling with
-// backoff is simple and bounded — once the networker is up, we bind
-// once and switch to the same accept-loop shape as the dmsg side.
+// bindRelaySkynet waits for the SkywireNetworker, which registers after dmsg is up, then
+// binds and accepts. It exits when relayCtx is canceled.
 func (s *Session) bindRelaySkynet(port uint16) {
 	defer s.relayWG.Done()
 	addr := appnet.Addr{
@@ -2346,19 +1407,15 @@ func (s *Session) bindRelaySkynet(port uint16) {
 	s.acceptRelayOn(lis, "skynet")
 }
 
-// handleRelay reads one RelayMessage from c, validates the sender,
-// and re-publishes via the same Send path the owner uses for its
-// own messages — with sender attribution from the relay envelope
-// instead of the owner's PK.
+// handleRelay reads one RelayMessage, validates the sender and publishes it under the
+// sender's PK.
 func (s *Session) handleRelay(c net.Conn) {
 	payload, err := message.ReadFirstFrame(c)
 	if err != nil {
 		s.log.WithError(err).Debug("group: relay read")
 		return
 	}
-	// Frame dispatch. Chat submissions carry no "kind" field, so an
-	// empty kind is the legacy RelayMessage path and stays byte-for-byte
-	// compatible with members running older builds.
+	// An empty kind is the legacy RelayMessage, which keeps older members compatible.
 	var probe relayFrameProbe
 	if err := json.Unmarshal(payload, &probe); err == nil && probe.Kind == frameKindJoinRequest {
 		s.handleJoinRequest(c, payload)
@@ -2368,14 +1425,8 @@ func (s *Session) handleRelay(c net.Conn) {
 		s.handleLeave(c, payload)
 		return
 	}
-	// Chat submission is the owner's job. Member sessions bind this port
-	// to answer join requests, and republishing someone else's text onto
-	// a member's own feed is not something any honest peer asks for:
-	// members submit to Record.OwnerPK (SubmitToOwner) and nowhere else.
-	// The leaf would fail signature verification everywhere anyway —
-	// publishAs signs with THIS session's key over a foreign SenderPK —
-	// so serving it would only burn feed space on a leaf every reader
-	// drops.
+	// Only owners take chat submissions. A member signing another PK's text would produce a
+	// leaf that every reader rejects.
 	if s.cfg.Record.Role != RoleOwner {
 		s.log.Debug("group: relay rejected: this session serves join requests only")
 		return
@@ -2399,11 +1450,7 @@ func (s *Session) handleRelay(c net.Conn) {
 			Warn("group: relay rejected: sender not in allowlist")
 		return
 	}
-	// A relayed submission is a post like any other, so it answers to
-	// the same moderation state as a direct publish. Without this a
-	// muted member could route around their restriction by falling back
-	// to the relay path, and the owner would sign the leaf onto its own
-	// feed — where readers accept it, because the owner is an admin.
+	// Relayed posts obey moderation too, or a muted member could bypass it through the owner.
 	if ok, why := s.senderAllowedToPost(rm.SenderPK, rm.TS); !ok {
 		s.log.WithField("sender", rm.SenderPK.Hex()).WithField("reason", why).
 			Warn("group: relay rejected: sender restricted")
@@ -2421,14 +1468,8 @@ func (s *Session) handleRelay(c net.Conn) {
 		s.log.WithError(err).Debug("group: relay publish")
 		return
 	}
-	// Send a RelayAck back so the member can distinguish "I wrote
-	// bytes" from "owner committed the leaf to the CXO feed". Only
-	// when the member set MsgID — empty MsgID is a pre-ack member
-	// who can't parse the response, so writing one would be wasted
-	// bytes and risk confusing the read side. Best-effort: a failed
-	// ack write doesn't roll back the publish (the message IS in
-	// the feed), but the member will see ErrRelayNoAck and can
-	// decide policy.
+	// Ack only if MsgID is set, since older members cannot parse one. A failed ack write does
+	// not undo the publish.
 	if rm.MsgID != "" {
 		ack := RelayAck{Ack: true, MsgID: rm.MsgID}
 		body, err := json.Marshal(ack)
@@ -2442,36 +1483,16 @@ func (s *Session) handleRelay(c net.Conn) {
 	}
 }
 
-// isMember returns whether pk appears in the group's Members
-// allowlist. Owner is implicitly a member (uniqueWithSelf put them
-// there at Create time) so an owner-side echo through the relay
-// also validates cleanly.
-//
-// Reads the live s.members list (seeded from cfg.Record.Members at
-// Open, refreshed by SetAllowlist on AddMember/RemoveMember). The
-// stale cfg.Record.Members snapshot is not consulted here — that's
-// the bug 02f9aa58 caught: a peer added AFTER Open would otherwise
-// be silently rejected at the relay gate while passing the CXO
-// subscriber-side allowlist gate.
+// isMember reports whether pk is in the live s.members, not the stale cfg.Record.Members,
+// which would reject peers added after Open.
 func (s *Session) isMember(pk cipher.PubKey) bool {
 	s.membersMu.RLock()
 	defer s.membersMu.RUnlock()
 	return slices.Contains(s.members, pk)
 }
 
-// publishAs is the shared write path used by:
-//   - owner-direct Send / heartbeat (owner publishes as itself)
-//   - member-direct Send (D1 — member publishes as itself on its own feed)
-//   - owner-side relay re-publish (legacy handleRelay path during D5
-//     migration window — owner publishes as the relayed sender on the
-//     OWNER's feed for backward-compat with subscribers that haven't
-//     migrated to per-PK subscriptions yet)
-//
-// Sender attribution is parametric: each caller passes the PK that
-// should appear as the message author. publishAs writes to THIS
-// session's own publisher (s.pub) regardless of senderPK — every
-// session has a publisher in D1, and a member writing to its own
-// publisher with senderPK=cfg.MyPK is the normal D1 path.
+// publishAs is the shared write path for own sends, heartbeats and owner relays. It writes
+// to this session's publisher whatever senderPK is.
 func (s *Session) publishAs(senderPK cipher.PubKey, text string, ts time.Time) error {
 	if s.pub == nil {
 		return errors.New("group: publish: session has no publisher")
@@ -2481,9 +1502,7 @@ func (s *Session) publishAs(senderPK cipher.PubKey, text string, ts time.Time) e
 	case ModePublic:
 		msg.Text = text
 	case ModePrivate:
-		// Read the key under the lock: a rotation can land between two
-		// sends, and encrypting under a half-swapped key would produce a
-		// body nobody can open.
+		// Read the key under the lock, since a rotation can land between sends.
 		s.membersMu.RLock()
 		key := append([]byte(nil), s.encryptionKeyLocked()...)
 		s.membersMu.RUnlock()
@@ -2494,24 +1513,8 @@ func (s *Session) publishAs(senderPK cipher.PubKey, text string, ts time.Time) e
 		msg.Ciphertext = ct
 		msg.Nonce = nonce
 	}
-	// Sign with this session's SK. publishAs accepts a parametric
-	// senderPK (the relay path needs to publish as someone else),
-	// but the SIGNATURE is always over (senderPK, msg) with this
-	// session's SK — i.e., the signer asserts "I, this session,
-	// republished this Message and I take responsibility for it".
-	// In the steady-state federated case where senderPK == MyPK, the
-	// signature is the original author's own signature.
-	//
-	// The relay path (handleRelay → owner publishes member's text)
-	// produces a signature where senderPK != MyPK; subscribers
-	// verifying see a signature that DOESN'T bind to the claimed
-	// SenderPK and reject the leaf. This is intentional: post-D1
-	// federated send is the norm, and the legacy relay path is a
-	// pre-D1 fallback. A signed legacy-relay leaf would let the
-	// owner forge messages as any member. Forcing relay leaves to
-	// fail Verify pushes operators toward the federated path; we
-	// can add a separate "owner-asserts-by-relay" envelope type
-	// later if the legacy path needs to survive past TTL.
+	// Always signed with our SK. A relayed leaf with senderPK != MyPK therefore fails Verify,
+	// on purpose, or the owner could forge messages as any member.
 	if err := SignMessage(&msg, s.cfg.MySK); err != nil {
 		return fmt.Errorf("group: publishAs: sign: %w", err)
 	}
@@ -2520,15 +1523,7 @@ func (s *Session) publishAs(senderPK cipher.PubKey, text string, ts time.Time) e
 		return fmt.Errorf("group: publishAs: marshal: %w", err)
 	}
 	seq := s.seq.Add(1)
-	// D1: include senderPK hex in the leaf path so messages from
-	// different publishers attributed to different senders never
-	// collide on the same (ts, seq) suffix. Pre-D1 every leaf was
-	// authored by the owner so a single seq counter was sufficient;
-	// post-D1 each publisher has its own counter and they MUST be
-	// disambiguated on the path. The receiver's onUpdate doesn't
-	// parse the path (attribution comes from the JSON body), so the
-	// senderPK segment is purely a uniqueness key on the storage
-	// side.
+	// The senderPK in the path only keeps each publisher's seq counter from colliding.
 	path := messagePath(senderPK, ts, seq)
 	if text == HeartbeatMarker {
 		// One leaf per publisher, overwritten: a heartbeat every 30 s would
@@ -2538,55 +1533,14 @@ func (s *Session) publishAs(senderPK cipher.PubKey, text string, ts time.Time) e
 	if err := s.pub.Put(path, body); err != nil {
 		return fmt.Errorf("group: publishAs: put %q: %w", path, err)
 	}
-	// Count only what the current key actually sealed, and only after
-	// the leaf lands: a failed Put sealed nothing that anyone can read,
-	// so charging it against the key's volume budget would rotate early
-	// for no reason.
-	//
-	// Heartbeats are excluded even though they go through this same
-	// path. They are liveness probes on a fixed timer, so counting them
-	// would make the volume threshold a second, much noisier AGE
-	// threshold — an idle group would rotate every DefaultKeyMaxMessages
-	// × HeartbeatInterval regardless of whether anyone said anything.
+	// Count only landed leaves the key sealed, and not heartbeats, or idle groups would rotate
+	// on a timer.
 	if len(msg.Ciphertext) > 0 && text != HeartbeatMarker {
 		s.msgsSealed.Add(1)
 	}
 
-	// Owner-side local echo: deliver to the local handler so the
-	// owner's own inbox sees their sends. The original design assumed
-	// the owner doesn't need to "hear themselves back" because the
-	// skychat hub fans out locally before publishing — but that's
-	// not how the visor-level group inbox path works. Without a
-	// self-echo, `skywire cli skychat group listen` shows nothing
-	// when the owner is the only participant, which is misleading
-	// during testing (looks like the publish failed silently).
-	//
-	// We deliver the plaintext Message regardless of ModePrivate —
-	// the local handler should see the same content the (decoded)
-	// subscriber path would surface, not the encrypted bytes.
-	// Filter heartbeat self-echoes out of the handler delivery —
-	// they are wire-level liveness probes, not chat content.
-	//
-	// Critically: do NOT bump lastInboundNs here. Pre-#2595 this
-	// bump was harmless because detectStaleAndReconnect skipped
-	// owner-role sessions entirely (the "useful symmetry" the prior
-	// comment claimed didn't actually drive any behavior). Post-
-	// #2595 the reconnect loop covers owner-role peerSubs too, and
-	// the owner's OWN heartbeat (every 30s by default) bumping
-	// lastInboundNs keeps every owner session permanently
-	// "fresh" — staleness threshold (100s) is never crossed,
-	// reconnect never fires, peer-publisher restarts are never
-	// recovered from. The bump made reconnect a no-op for owners
-	// since #2595 landed.
-	//
-	// lastInboundNs is the **inbound** liveness signal — it should
-	// only advance on observable inbound events from PEERS. Local
-	// heartbeat emission is an outbound write; it proves the
-	// publisher is healthy enough to publish but says nothing about
-	// whether peer subscribers are attached or peer publishers are
-	// reachable. Conflating the two masked the peerSub reachability
-	// problem that #2600's Connect-error-on-zero-success aimed to
-	// surface.
+	// Echo our sends to the local handler, except heartbeats. Do NOT bump lastInboundNs, or our
+	// heartbeat keeps the session fresh and reconnect never fires.
 	if text == HeartbeatMarker {
 		return nil
 	}
@@ -2600,19 +1554,8 @@ func (s *Session) publishAs(senderPK cipher.PubKey, text string, ts time.Time) e
 	return nil
 }
 
-// SubmitToOwner is the member-side outbound path: dial the owner's
-// relay listener, write a framed RelayMessage, close. The owner's
-// acceptRelay handler validates + republishes. Returns an error if
-// invoked on an owner-role session (owners use Send directly) or
-// if neither transport can reach the owner.
-//
-// Transport selection: skynet first (so groups work over arbitrary
-// skywire transports including stcpr/sudph), dmsg fallback if the
-// networker isn't registered yet or the skynet dial fails. The dmsg
-// path is the bootstrap-time fallback and the failure recovery for
-// peers whose router can't currently reach the owner. Matches the
-// general principle that every visor port served on dmsg is also
-// served on skynet — and clients prefer skynet but tolerate dmsg.
+// SubmitToOwner sends through the owner's relay, skynet first and dmsg as fallback.
+// It errors on owner sessions or if neither reaches the owner.
 func (s *Session) SubmitToOwner(ctx context.Context, text string) error {
 	if s.cfg.Record.Role != RoleMember {
 		return errors.New("group: SubmitToOwner: only member-role sessions submit via relay")
@@ -2638,10 +1581,7 @@ func (s *Session) SubmitToOwner(ctx context.Context, text string) error {
 		if ackErr == nil {
 			return nil
 		}
-		// A noAck error is a non-fatal: the bytes were written but
-		// the owner didn't reply (pre-#group-relay-ack binary, or
-		// owner's publishAs is slow). Surface as a soft error the
-		// caller can choose to treat as "delivered but unconfirmed."
+		// Not fatal. The bytes were written but not confirmed, so the caller may treat it as sent.
 		if errors.Is(ackErr, ErrRelayNoAck) {
 			return ackErr
 		}
@@ -2666,19 +1606,12 @@ func (s *Session) SubmitToOwner(ctx context.Context, text string) error {
 	return nil
 }
 
-// ErrRelayNoAck signals that the relay message bytes were written
-// successfully but no RelayAck arrived within relayAckReadTimeout
-// (or the owner is on a pre-ack binary). Caller can treat this as
-// "delivered to the owner's wire but not confirmed-published" —
-// e.g. surface to the operator as "sent (unconfirmed)" rather than
-// either a clean success or a hard failure.
+// ErrRelayNoAck means the bytes were written but no ack came in time, so report it as sent
+// but unconfirmed.
 var ErrRelayNoAck = errors.New("group: relay: no ack within timeout (owner pre-ack or slow publish)")
 
-// writeAndReadAck writes the framed body to conn and, if msgID is
-// non-empty, attempts to read a framed RelayAck within
-// relayAckReadTimeout. Returns nil on confirmed ack, ErrRelayNoAck
-// on missing/timeout-out ack but successful write, or a wrapped
-// error on write failure.
+// writeAndReadAck writes the frame and, if msgID is set, waits for the ack. It returns
+// ErrRelayNoAck on a missing ack after a good write.
 func writeAndReadAck(c net.Conn, body []byte, msgID string) error {
 	if err := message.WriteFrame(c, body); err != nil {
 		return fmt.Errorf("write: %w", err)
@@ -2686,9 +1619,7 @@ func writeAndReadAck(c net.Conn, body []byte, msgID string) error {
 	if msgID == "" {
 		return nil
 	}
-	// Read-deadline scope: deadline applies only to this read, not
-	// to any future use of the conn. Caller closes the conn anyway,
-	// so we don't bother resetting the deadline on exit.
+	// The deadline is not reset because the caller closes the conn.
 	if dl, ok := c.(interface{ SetReadDeadline(time.Time) error }); ok {
 		_ = dl.SetReadDeadline(time.Now().Add(relayAckReadTimeout)) //nolint:errcheck
 	}
@@ -2706,19 +1637,14 @@ func writeAndReadAck(c net.Conn, body []byte, msgID string) error {
 	return nil
 }
 
-// newRelayMsgID returns a hex-encoded 64-bit random identifier for
-// pairing a RelayMessage with its RelayAck. Cheap to generate, big
-// enough to make collisions across a session's relay traffic
-// astronomically unlikely.
+// newRelayMsgID returns a random 64-bit hex ID that pairs a RelayMessage with its ack.
 func newRelayMsgID() string {
 	var buf [8]byte
 	_, _ = cryptoRandRead(buf[:]) //nolint:errcheck // best-effort; tail of buf still random-enough for an id
 	return fmt.Sprintf("%016x", binary.BigEndian.Uint64(buf[:]))
 }
 
-// dialSkynetRelay attempts the skynet dial with a 15s deadline.
-// Returns an error if the networker isn't registered, or the dial
-// itself fails. Caller is expected to fall back to dmsg.
+// dialSkynetRelay dials over skynet with a 15s deadline. The caller falls back to dmsg.
 func dialSkynetRelay(ctx context.Context, addr appnet.Addr) (net.Conn, error) {
 	if _, err := appnet.ResolveNetworker(appnet.TypeSkynet); err != nil {
 		return nil, err
@@ -2728,29 +1654,10 @@ func dialSkynetRelay(ctx context.Context, addr appnet.Addr) (net.Conn, error) {
 	return appnet.DialContext(dialCtx, addr)
 }
 
-// Relay framing now uses the shared skychat wire codec (pkg/skychat/message):
-// message.ReadFrame / message.WriteFrame — the same length-prefixed layout the
-// member's relay write and the owner's relay read have always used, minus the
-// third private copy this file used to carry.
+// Relay framing uses message.ReadFrame and message.WriteFrame from pkg/skychat/message.
 
-// ReplayHistoryThrough pumps the last `cap` messages from every
-// publisher/subscriber tree this session can reach through the
-// given handler. Empty or uninitialized sessions are no-ops.
-//
-// Sources walked:
-//   - the local publisher (s.pub) — own sends, and when this visor
-//     mirrors (shouldMirrorLeaves) a verbatim copy of every leaf it took
-//     from the others, which makes it the only source needed
-//   - otherwise also the legacy owner-feed subscriber (s.sub) and every
-//     per-PK peer subscriber (s.peerSubs)
-//
-// The trees live on disk when the store does, so the walk keeps only the
-// newest `cap` messages it has seen rather than the whole history. They
-// are ordered by Message.TS, since paths sort by sender first.
-//
-// Best-effort: per-leaf decode / decrypt failures are silently
-// skipped (consistent with onUpdate's policy — a torn leaf
-// shouldn't block the rest of replay).
+// ReplayHistoryThrough passes the newest cap messages, ordered by TS, to handler. A
+// mirroring session reads only its own feed. Bad leaves are skipped.
 func (s *Session) ReplayHistoryThrough(handler MessageHandler, cap int) {
 	if handler == nil || cap <= 0 {
 		return
@@ -2863,29 +1770,14 @@ func (h *replayHeap) Pop() any {
 	return last
 }
 
-// onUpdate is the subscriber callback for member-role sessions.
-// Decodes each leaf, decrypts if private, and dispatches via the
-// registered handler. Tolerates undecodable leaves (e.g. future
-// metadata under a different prefix, or a tampered ciphertext) by
-// silently dropping them with a debug log.
-//
-// Bumps lastInboundNs once per non-empty events batch — the
-// callback firing is itself proof the subscriber is attached and
-// pulling, regardless of whether the events decode, decrypt, or
-// turn out to be heartbeats. This is the unified liveness signal
-// that replaces the four-flag tangle (subAlive bool +
-// lastHeartbeatNs + LastMessageAt + Status's health semantics).
-// onUpdate takes the source PK of the feed the events came off, so the
-// signature check can tell which feed a leaf arrived on. The owner-feed
-// subscriber passes Record.OwnerPK (makeLegacySubOnUpdate), every peer
-// subscriber passes its own PK (makePeerOnUpdate).
+// onUpdate decodes, decrypts and dispatches leaves from sourcePK's feed. Any non-empty
+// batch counts as liveness. Undecodable leaves are dropped.
 func (s *Session) onUpdate(events []treestore.UpdateEvent, sourcePK cipher.PubKey) {
 	s.applyUpdates(events, false, sourcePK)
 }
 
-// onRecovered takes the leaves a restored visor got back from a peer. Its own
-// posts count here, since it holds no copy and no local echo will come. The
-// recovered feed is this session's own publisher feed, so the source is MyPK.
+// onRecovered takes leaves restored from a peer. Own posts count here because no local echo
+// will come, so the source is MyPK.
 func (s *Session) onRecovered(events []treestore.UpdateEvent) {
 	s.applyUpdates(events, true, s.cfg.MyPK)
 }
@@ -2894,28 +1786,8 @@ func (s *Session) applyUpdates(events []treestore.UpdateEvent, ownToo bool, sour
 	if len(events) > 0 {
 		s.lastInboundNs.Store(time.Now().UnixNano())
 	}
-	// Admin-mirror side-effect removed: pre-simplification, admins
-	// re-published every observed leaf under MirrorPathPrefix so an
-	// offline original-sender wouldn't take the message with them.
-	// In practice the redundancy doubled the per-peer subscription
-	// count (each peer fanned out to msgs/ AND mirror/ prefixes) and
-	// added a publish-on-receive feedback loop that obscured the
-	// failure-mode picture during reliability runs. The same
-	// offline-sender use case is now covered by per-peer history
-	// replay on reconnect (#2659): when a member re-attaches, the
-	// per-peer subscriber walks the publisher's CXO tree from
-	// SinceTimestampNs and gets every leaf the publisher still has,
-	// without needing a separate admin-driven mirror.
-	// Receive-side roster/admin reconciler (#3426): apply signed membership +
-	// admin mutations issued by current admins so late joiners converge to the
-	// real roster. Runs before the handler gate so it works even on sessions
-	// with no message handler installed.
-	// Key rotations go first, ahead of the other three families and ahead
-	// of the message loop below: the rotation that lets us read the rest
-	// of this batch may have arrived IN this batch, and both message
-	// bodies and (since gossip_seal.go) governance envelopes are sealed
-	// under it. Leaves that arrive in a different batch than their key
-	// are handled by the parking lot, not by this ordering.
+	// Key rotations go first, because this same batch may need the new key to open its bodies
+	// and governance envelopes. Roster and admin gossip applies even with no handler.
 	for _, ev := range events {
 		if ev.Value == nil {
 			continue
@@ -2934,9 +1806,8 @@ func (s *Session) applyUpdates(events []treestore.UpdateEvent, ownToo bool, sour
 		case strings.HasPrefix(ev.Path, AdminPathPrefix+"/"):
 			s.applyAdminLeaf(ev.Value)
 		case strings.HasPrefix(ev.Path, removalPathPrefix+"/"), strings.HasPrefix(ev.Path, pinPathPrefix+"/"):
-			// Mirrored verbatim like a message, so the record spreads
-			// as far as the message did. The issuer's signature is
-			// what readers check, not ours.
+			// Mirrored verbatim so the record spreads as far as the message. Readers check the issuer's
+			// signature.
 			if s.modLeafApply(ev.Value) && s.pub != nil && s.shouldMirrorLeaves() {
 				if err := s.pub.Put(ev.Path, ev.Value); err != nil {
 					s.log.WithError(err).WithField("path", ev.Path).Debug("group: mirroring a message remove record failed")
@@ -2958,16 +1829,8 @@ func (s *Session) applyUpdates(events []treestore.UpdateEvent, ownToo bool, sour
 		if isGossipPath(ev.Path) {
 			continue
 		}
-		// Cross-source dedup: collapse the (primary + N mirror copies)
-		// fan-in to one delivery per source leaf. The dedup key is the
-		// canonical path suffix shared by msgs/X/Y/Z and mirror/X/Y/Z,
-		// so whichever copy arrives first wins; subsequent copies are
-		// skipped silently. recentSet.Add returns false for already-
-		// seen keys. dedupKey returns "" for non-message subtrees,
-		// which recentSet.Add treats as always-new — those flow through
-		// to handler invocation as before (heartbeats / config / etc.).
-		// A leaf counts as seen only once it has passed every check below, so a
-		// bad or unreadable copy does not hide the real one.
+		// Dedup by path suffix. A leaf counts as seen only after passing every check, so a bad copy
+		// does not hide the real one.
 		key := dedupKey(ev.Path)
 		if key != "" && s.dedup.Has(key) {
 			continue
@@ -2978,22 +1841,8 @@ func (s *Session) applyUpdates(events []treestore.UpdateEvent, ownToo bool, sour
 				Debug("group: ignoring undecodable leaf")
 			continue
 		}
-		// Verify the leaf's signature against the claimed SenderPK.
-		// Admin-aggregator republishes are accepted iff the original
-		// author's signature still verifies — admins can omit but not
-		// alter. Any VerifyMessage error is a strict reject, with one
-		// fallback: an unsigned leaf (Signature == cipher.Sig{},
-		// ErrLeafUnsignedLegacy) is accepted only when the feed it
-		// arrived on belongs to the member it names. Only the feed
-		// owner's key signs that feed's roots, so a self-named
-		// unsigned leaf is the owner's own pre-signing history, while
-		// an unsigned leaf naming anyone else is unattributable —
-		// accepting it let any group member post as another member or
-		// as an admin, past mute and posting permissions. Rejected
-		// leaves are dropped at debug log because an honest admin
-		// shouldn't be republishing leaves that don't verify and we
-		// don't want a noisy log surface for what's effectively an
-		// attack signal.
+		// Reject unverified leaves. An unsigned one is accepted only on the named sender's own
+		// feed, or any member could post as someone else.
 		if err := VerifyMessage(msg); err != nil {
 			if errors.Is(err, ErrLeafUnsignedLegacy) && msg.SenderPK == sourcePK {
 				s.log.WithField("path", ev.Path).WithField("sender_pk", msg.SenderPK.String()).
@@ -3006,20 +1855,8 @@ func (s *Session) applyUpdates(events []treestore.UpdateEvent, ownToo bool, sour
 				continue
 			}
 		}
-		// Moderation gate (reader-side enforcement). Runs AFTER the
-		// signature check — msg.SenderPK is only an authenticated
-		// author once VerifyMessage has passed, and gating on an
-		// unverified claim would let anyone silence a member by
-		// forging leaves in their name.
-		//
-		// Placed BEFORE the admin republish below on purpose: an admin
-		// must not launder a muted member's leaf onto its own canonical
-		// feed, because non-admin members follow admin feeds and would
-		// then render exactly what the mute was supposed to suppress.
-		//
-		// Heartbeats bypass the gate — they're per-publisher liveness
-		// probes, and dropping them would make a muted-but-present
-		// member look offline to the stale-subscriber watchdog.
+		// Moderation gate, after the signature check so the sender is authentic, and before the
+		// republish so muted leaves are not mirrored. Heartbeats bypass it for liveness.
 		if !Heartbeat(msg) {
 			if ok, why := s.senderAllowedToPost(msg.SenderPK, msg.TS); !ok {
 				s.log.WithField("path", ev.Path).WithField("sender_pk", msg.SenderPK.String()).
@@ -3044,48 +1881,8 @@ func (s *Session) applyUpdates(events []treestore.UpdateEvent, ownToo bool, sour
 			}
 		}
 
-		// Peer mirror: write the verified leaf VERBATIM (same path, same
-		// body bytes) onto this session's own publisher feed, so this
-		// visor can serve it to anyone following us when the original
-		// author's publisher is offline. This is what makes a copy of the
-		// room exist in more than one place.
-		//
-		// It used to be admins only, which made availability a property of
-		// a role: no admin online meant no history and no message between
-		// two non-admins, even with both of them up. Any member can serve
-		// now — a mirror is the AUTHOR's signed leaf byte-for-byte, and
-		// every reader re-verifies it (above), so a mirroring peer is
-		// never trusted, only convenient. An admin can turn this back off
-		// for the whole group; see Record.PeerBackfillDisabled.
-		//
-		// Gating:
-		//   - VerifyMessage above succeeded (or was the unsigned-legacy
-		//     owner-feed fallback) — a mirror must not launder forged
-		//     input. A bad signature already continued out of the loop.
-		//     Note the mirrored copy itself may no longer pass on the
-		//     reader's side: an unsigned legacy leaf mirrors only to
-		//     feeds whose owner is not its sender, and those readers
-		//     reject it. Legacy history has to be read from its
-		//     author's own feed; mirrors never launder it.
-		//   - The moderation gate above already dropped muted / banned
-		//     authors, so a mirror cannot resurrect suppressed content.
-		//   - s.pub != nil — degraded sessions (e.g. the test fixture
-		//     with no publisher) skip cleanly instead of panicking.
-		//   - msg.SenderPK != s.cfg.MyPK — our own publishAs already
-		//     wrote this leaf on our publisher at this path; a second
-		//     Put is a content-equal no-op but skip the round-trip.
-		//   - !Heartbeat(msg) — heartbeats are per-publisher liveness
-		//     probes; subscribers get liveness from our OWN heartbeats,
-		//     so mirroring someone else's would be misleading as well as
-		//     wasteful.
-		//   - dedup.Add returned true above — this is what stops a mirror
-		//     storm. The second copy of a leaf to reach us (via another
-		//     peer's mirror) is already in the dedup set, so it is never
-		//     re-published: each visor mirrors each leaf at most once.
-		//
-		// Failures are debug-logged, not propagated. The mirror is
-		// opportunistic redundancy — the user-facing inbox fan-out below
-		// MUST NOT be gated on the Put succeeding.
+		// Mirror the verified leaf verbatim for backfill, except our own and heartbeats. dedup
+		// limits this to once per visor, and a failed Put must not block delivery.
 		var (
 			plain   []byte
 			openErr error
@@ -3121,19 +1918,11 @@ func (s *Session) applyUpdates(events []treestore.UpdateEvent, ownToo bool, sour
 			msg.Ciphertext = nil
 			msg.Nonce = nil
 		}
-		// Heartbeat probe from the owner: lastInboundNs is already
-		// bumped above (event count > 0). Don't bubble heartbeats
-		// up to the user handler — they're wire-level liveness
-		// probes, not chat content.
+		// Heartbeats already counted as liveness above and are not chat, so do not deliver them.
 		if Heartbeat(msg) {
 			continue
 		}
-		// Don't deliver our OWN messages back to us. A non-admin member reads an
-		// admin's canonical feed, and the admin republishes every verified leaf
-		// verbatim — INCLUDING this member's own sends — so without this guard a
-		// member sees its own message echoed back after sending. The UI shows
-		// local sends optimistically, so the round-tripped copy is a duplicate.
-		// (Owner-role self-echo is delivered separately from publishAs, not here.)
+		// Skip our own messages, which admins republish back to us. The UI already shows them.
 		if msg.SenderPK == s.cfg.MyPK && !ownToo {
 			continue
 		}

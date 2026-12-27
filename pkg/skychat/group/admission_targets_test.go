@@ -1,9 +1,7 @@
 // Package group pkg/skychat/group/admission_targets_test.go c3-app-chat
 //
-// Unit coverage for the multi-admin admission fan-out's pure half: which
-// PKs a joiner will ask, in what order, and what the invite carries to
-// tell it. The wire half (a founder-less group that still admits) needs a
-// transport and lives in admission_integration_test.go.
+// Unit tests for which PKs a joiner asks, in what order, and what the invite carries. The
+// wire half is in admission_integration_test.go.
 package group
 
 import (
@@ -28,9 +26,7 @@ func TestAdmissionOrder(t *testing.T) {
 		}
 	}
 
-	// Zero keys, duplicates (across lists as well as within one) and self
-	// are all dropped: an invite naming us is normal, and dialing our own
-	// relay would waste a round trip on an answer we hold locally.
+	// Zero keys, duplicates within and across lists, and self are all dropped.
 	got = admissionOrder(founder, self, []cipher.PubKey{{}, b, self, founder}, []cipher.PubKey{b, c})
 	want = []cipher.PubKey{founder, b, c}
 	if len(got) != len(want) {
@@ -121,9 +117,8 @@ func TestInviteAdmins(t *testing.T) {
 		t.Fatalf("founder-issued: got %v, want [%s %s]", got, b, c)
 	}
 
-	// Issued by a non-founder admin: that admin comes first. It is
-	// demonstrably alive, it is the one likely to be watching for the
-	// request, and being first means it is never what the cap trims.
+	// A non-founder issuer goes first, since it is alive and likely watching, and being first
+	// keeps the cap from trimming it.
 	got = inviteAdmins(r, b)
 	if len(got) != 2 || got[0] != b || got[1] != c {
 		t.Fatalf("admin-issued: got %v, want [%s %s]", got, b, c)

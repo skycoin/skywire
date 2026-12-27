@@ -14,9 +14,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// newRedialConn returns a fresh net.Conn whose peer runs a yamux server draining
-// accepted streams, so AddTunnel wraps it into a live (non-closed) session. The
-// cleanup tears both ends down. This is what a re-dial callback hands back.
+// newRedialConn returns a conn to a yamux server, as a re-dial callback would, with a
+// cleanup.
 func newRedialConn(t *testing.T) (net.Conn, func()) {
 	t.Helper()
 	a, b := net.Pipe()
@@ -36,9 +35,8 @@ func newRedialConn(t *testing.T) (net.Conn, func()) {
 	return a, func() { _ = a.Close(); _ = b.Close() } //nolint:errcheck
 }
 
-// A Client at target N with one dead tunnel re-dials exactly one replacement,
-// restoring the live count to N, and the in-flight guard prevents a second
-// concurrent re-dial while the first is running.
+// TestMaybeRedial_ReplacesDeadTunnelOnce checks that one dead tunnel gives exactly one
+// re-dial, even if called again while it runs.
 func TestMaybeRedial_ReplacesDeadTunnelOnce(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		live, cleanupLive := newTestSession(t)
@@ -53,9 +51,7 @@ func TestMaybeRedial_ReplacesDeadTunnelOnce(t *testing.T) {
 			target:   2,
 		}
 
-		// The re-dial callback blocks until released, so we can observe the
-		// single-flight guard: a second maybeRedial while the first is in flight must
-		// NOT invoke the callback again.
+		// The callback blocks until released, to observe the single-flight guard.
 		var calls atomic.Int32
 		release := make(chan struct{})
 		var replacement net.Conn

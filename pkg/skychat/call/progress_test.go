@@ -73,9 +73,7 @@ func awaitRing(t *testing.T, rang chan Sig) Sig {
 	return Sig{}
 }
 
-// TestDialReportsRingingThenDeclined: a caller sees the callee start ringing,
-// and after a decline sees that it was declined — the two things the old
-// single "calling…" could not say.
+// TestDialReportsRingingThenDeclined checks the caller sees ringing, then declined.
 func TestDialReportsRingingThenDeclined(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -113,9 +111,7 @@ func TestDialReportsRingingThenDeclined(t *testing.T) {
 	}
 }
 
-// TestDialAnsweredLeavesTheList: a call that connects is the active list's
-// from then on, not the dialing list's — outcome lingering is for calls that
-// did not connect.
+// TestDialAnsweredLeavesTheList checks a connected call moves to active and does not linger.
 func TestDialAnsweredLeavesTheList(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -152,9 +148,7 @@ func TestDialOffline(t *testing.T) {
 	}
 }
 
-// TestCallerHangupIsNoOutcome: a caller who hangs up mid-ring gets nothing
-// listed afterwards — the UI that hung up has moved on, and an "outcome" of
-// its own cancel would only resurface as a stale banner.
+// TestCallerHangupIsNoOutcome checks a caller's own hangup leaves nothing listed.
 func TestCallerHangupIsNoOutcome(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -169,9 +163,8 @@ func TestCallerHangupIsNoOutcome(t *testing.T) {
 	waitDial(t, mgrA, callID, 2*time.Second, "gone after hangup", func(_ Dial, ok bool) bool { return !ok })
 }
 
-// TestOldCalleeStaysCalling: a callee that predates SigRinging never says it
-// is ringing, so the caller shows "calling" — the invite got there — rather
-// than being stuck at "connecting".
+// TestOldCalleeStaysCalling checks a callee without SigRinging shows "calling", not
+// "connecting".
 func TestOldCalleeStaysCalling(t *testing.T) {
 	pkA, _ := cipher.GenerateKeyPair()
 	pkB, _ := cipher.GenerateKeyPair()
@@ -193,9 +186,8 @@ func TestOldCalleeStaysCalling(t *testing.T) {
 	_ = mgrA.Hangup(callID) //nolint:errcheck
 }
 
-// TestOldCallerGetsNoRinging: an invite that did not ask for progress gets no
-// SigRinging. A caller that predates it would read one as the reply and end
-// the call on it.
+// TestOldCallerGetsNoRinging checks no SigRinging is sent unasked, since old callers would
+// take it as the reply.
 func TestOldCallerGetsNoRinging(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -229,9 +221,8 @@ func TestOldCallerGetsNoRinging(t *testing.T) {
 	}
 }
 
-// TestRingbackToneReachesTheCaller: the callee's own tone is fetched while it
-// rings and handed to the caller's UI — and the next call to the same peer
-// plays it from the cache instead of fetching it again.
+// TestRingbackToneReachesTheCaller checks the tone is fetched while ringing and the next
+// call plays it from cache.
 func TestRingbackToneReachesTheCaller(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()

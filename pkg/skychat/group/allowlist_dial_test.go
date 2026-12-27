@@ -11,9 +11,8 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// TestSetAllowlist_UnreachableMemberDoesNotBlock adds a member whose CXO
-// address accepts and then never answers. SetAllowlist and the peerSubsMu
-// readers behind group info and the reconnect loop must not wait for it.
+// TestSetAllowlist_UnreachableMemberDoesNotBlock checks that SetAllowlist and peerSubsMu
+// readers do not wait on a member whose CXO address accepts but never answers.
 func TestSetAllowlist_UnreachableMemberDoesNotBlock(t *testing.T) {
 	silent, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

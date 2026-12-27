@@ -1,7 +1,6 @@
 // Package transport pkg/cxo/node/transport/dmsg.go c2-net-cxo
-// dmsg.go implements a CXO transport factory over DMSG connections,
-// allowing CXO nodes to communicate via skywire's DMSG network
-// instead of raw TCP.
+//
+// A CXO transport factory over skywire's DMSG network instead of raw TCP.
 package transport
 
 import (
@@ -15,27 +14,17 @@ import (
 	"github.com/skycoin/skywire/pkg/skyenv"
 )
 
-// DefaultCXOPort is the default DMSG port for CXO connections.
-// Sourced from skyenv so the port allocation is visible in the same
-// table as DmsgHypervisorPort (46), DmsgTransportSetupPort (47), etc.
-//
-// Was previously the literal 46, which clashed with DmsgHypervisorPort:
-// whichever module called dmsgC.Listen first won, and on a hypervisor-
-// enabled visor the CXO publisher's Listen typically fired before the
-// hypervisor's, so hypervisor-RPC-over-DMSG silently failed with
-// "port already occupied" and remote visors stopped showing up.
+// DefaultCXOPort is the DMSG port for CXO, taken from skyenv so it cannot clash with
+// other ports such as DmsgHypervisorPort.
 const DefaultCXOPort = skyenv.DmsgCXOPort
 
-// DMSGFactory creates and manages CXO connections over DMSG.
-// It implements the same interface as TCPFactory but uses DMSG
-// streams as the underlying transport.
+// DMSGFactory creates and manages CXO connections over DMSG streams, with the same
+// interface as TCPFactory.
 type DMSGFactory struct {
 	AcceptedCallback func(conn *Connection)
 
-	// MaxPendingAccepts caps in-flight AcceptedCallback invocations.
-	// Zero (default) leaves accepts unbounded for backwards compatibility;
-	// set it from the Node's MaxPendingConnections to apply backpressure
-	// to the dmsg listener queue when handshake processing falls behind.
+	// MaxPendingAccepts caps in-flight AcceptedCallback calls, to backpressure the listener.
+	// Zero means unbounded.
 	MaxPendingAccepts int
 
 	// Dial, when set, replaces the dmsg dial in Connect: a visor sets it to
@@ -88,11 +77,8 @@ func (f *DMSGFactory) Address() string {
 	return ""
 }
 
-// Connect dials a remote CXO node over DMSG by public key. ctx is
-// passed straight to dmsg.Client.Dial — a canceled or expired ctx
-// aborts the dial and returns ctx.Err() (wrapped). Callers that
-// don't need cancellation can pass context.Background(); the
-// (*DMSG).ConnectPK wrapper threads its caller's ctx through here.
+// Connect dials a CXO node over DMSG by public key. A canceled or expired ctx aborts the
+// dial.
 func (f *DMSGFactory) Connect(ctx context.Context, remotePK cipher.PubKey) (*Connection, error) {
 	addr := dmsg.Addr{PK: remotePK, Port: f.port}
 	dial := f.dmsgC.Dial
@@ -125,10 +111,8 @@ func (f *DMSGFactory) acceptLoop(lis net.Listener) {
 	// reading it without the lock is safe.
 	sem := f.sem
 	for {
-		// Block before Accept when the in-flight callback queue is full,
-		// so the dmsg listener applies backpressure to the remote rather
-		// than the Node piling up handshake goroutines (and their
-		// per-conn buffers + read/write loops) on a contended mutex.
+		// Block before Accept when the callback queue is full, to push back on the remote
+		// instead of piling up handshake goroutines.
 		if sem != nil {
 			sem <- struct{}{}
 		}

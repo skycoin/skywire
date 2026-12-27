@@ -1,21 +1,7 @@
 // Package skysocks pkg/skysocks/tunnel_depth.go c4-app-proxy — the per-tunnel queue depth,
-// sized from the bandwidth-delay product.
 //
-// chunk.per_tunnel (2) and upload.concurrency (4) are FIXED queue depths,
-// chosen when every tunnel was assumed alike. They are not: the campaign rig
-// runs a 40 ms direct tunnel beside a 470 ms Sydney one, and a depth right for
-// the first leaves the second empty for most of every round trip while a depth
-// right for the second buffers megabytes on the first.
-//
-// The depth that is right for both is bittorrent's pipelining rule: keep a peer
-// with enough outstanding requests to cover one round trip of ITS OWN rate, and
-// no more. That is the bandwidth-delay product measured in chunks — one chunk on
-// a fast near tunnel, four on a slow far one — and the meter already holds both
-// terms, the proven capacity per direction and the smoothed RTT.
-//
-// It is OFF by default (chunk.depth_dynamic, upload.depth_dynamic), so a client
-// that sets nothing keeps the fixed depths byte for byte. The operator turns it
-// on live and the default moves only once a rig row says it should.
+// Per-tunnel queue depth from bandwidth-delay product, since near and far tunnels need
+// different depths. Off by default (chunk.depth_dynamic, upload.depth_dynamic).
 package skysocks
 
 import (
@@ -24,25 +10,17 @@ import (
 )
 
 const (
-	// tunnelDepthMargin is added to a tunnel's RTT in the depth: the round trip
-	// is not the only delay between asking for a chunk and its first byte (the
-	// exit's own open, the origin's first read), and a depth computed from RTT
-	// alone leaves the tunnel briefly empty at every chunk boundary.
+	// tunnelDepthMargin is added to the RTT, since the exit open and origin's first read also
+	// delay a chunk and would leave the tunnel briefly empty.
 	tunnelDepthMargin = 50 * time.Millisecond
-	// rsDepthMin / rsDepthMax clamp the dynamic depth. The floor is today's
-	// fixed depth, so a dynamic run can only ever ADD queue, never take the
-	// pipeline below what the fixed build ran.
+	// rsDepthMin and rsDepthMax clamp the dynamic depth. The floor is the fixed depth, so a
+	// dynamic run only adds queue.
 	rsDepthMin = rsChunksPerTunnel
 	rsDepthMax = 8
 )
 
-// bdpDepth is how many chunks of chunkBytes it takes to keep a tunnel of
-// rateBps busy across delay: ceil(rate x delay / chunkBytes), clamped. delay is
-// the FULL delay term — the caller adds tunnel.depth_margin to the RTT — so
-// this stays the plain bandwidth-delay product and the table reads as one.
-//
-// An unmeasured tunnel (no rate, no delay) gets the floor, which is the fixed
-// depth it would have had anyway.
+// bdpDepth is ceil(rate x delay / chunkBytes), clamped, where delay already includes
+// tunnel.depth_margin. An unmeasured tunnel gets the floor.
 func bdpDepth(rateBps float64, delay time.Duration, chunkBytes int64, lo, hi int) int {
 	if lo < 1 {
 		lo = 1
@@ -63,15 +41,8 @@ func bdpDepth(rateBps float64, delay time.Duration, chunkBytes int64, lo, hi int
 	return n
 }
 
-// tunnelDepth is the per-tunnel queue depth in force for chunks of chunkBytes,
-// or fallback when the dynamic depth is switched off or nothing is measured.
-//
-// One number governs a set of tunnels (the chunk planner sizes one chunk for
-// the object; the upload's slot gate multiplies one depth by the live count),
-// so the aggregate is the MEAN of the per-tunnel depths: the total work in
-// flight is then the sum of what each tunnel's own bandwidth-delay product
-// asks for, which is the quantity that actually has to be right. Rounded up,
-// so a mixed set is never left with less queue than its slowest member needs.
+// tunnelDepth is the rounded-up mean depth over the tunnels, so total work in flight
+// matches their sum. It is fallback when dynamic depth is off or nothing is measured.
 func (c *Client) tunnelDepth(chunkBytes int64, up bool, fallback int) int {
 	if up {
 		if !setUploadDepthDynamic() {

@@ -1,23 +1,7 @@
 // Package pairing pkg/skychat/pairing/ports.go c3-app-chat
-// DMSG port allocation for chat-pair feeds.
 //
-// Each unordered pair of visor public keys (Alice, Bob) maps to a
-// stable DMSG port. Both sides of the pair compute the same number
-// from public information alone, so no out-of-band port negotiation
-// is needed.
-//
-// Port plan: one port per pair, in [PortBase, PortBase+PortSpan).
-// Each side's CXO node listens on this single port and hosts both
-// roles — Alice publishes her own pair-with-Bob feed and subscribes
-// to Bob's pair-with-Alice feed on the same node, with Bob's node
-// doing the symmetric thing on the same port number on his side.
-// One port suffices because publisher and subscriber operate on
-// distinct feed PKs (each side's own PK), so the CXO node multiplexes
-// them on the single DMSG conn.
-//
-// The range sits clear of the system DMSG port table (everything
-// <300 plus reserved ports around 80 / 100 / 136). Collisions with
-// the reserved set are walked past so a pair can always Listen.
+// DMSG port allocation for chat pair feeds. Both sides compute one port from their public
+// keys, clear of the system ports, so nothing is negotiated.
 package pairing
 
 import (
@@ -29,19 +13,15 @@ import (
 	"github.com/skycoin/skywire/pkg/skyenv"
 )
 
-// Port-allocation tunables. Public constants so callers (e.g. the
-// visor's CXO user-feed registry, which needs to reject overlapping
-// port allocations) can validate against the same numbers.
+// Port range constants, exported so callers such as the visor's CXO user-feed registry can
+// reject overlapping allocations.
 const (
 	PortBase uint16 = 10000
 	PortSpan uint16 = 50000
 )
 
-// ReservedPorts is the set of DMSG ports already bound by visor
-// subsystems. The pair-feed allocator avoids these so a publisher can
-// always Listen. Mirrors pkg/visor/cxo_user_feeds.go reservedDmsgPorts;
-// kept in sync manually because dragging in pkg/visor here would create
-// an import cycle (skychat is invoked by the launcher inside the visor).
+// ReservedPorts returns the visor's DMSG ports. Sync by hand with reservedDmsgPorts
+// in pkg/visor/cxo_user_feeds.go, which cannot be imported without a cycle.
 func ReservedPorts() map[uint16]struct{} {
 	return map[uint16]struct{}{
 		skyenv.DmsgCtrlPort:                  {},
@@ -60,20 +40,14 @@ func ReservedPorts() map[uint16]struct{} {
 	}
 }
 
-// ComputePairPort returns the deterministic DMSG port for the chat
-// pair (a, b). Symmetric: ComputePairPort(a, b) == ComputePairPort(b, a).
-//
-// Returns an error only when every port slot in the span is also in
-// ReservedPorts (impossible with the current static table, but
-// checked so future expansions of that table fail loudly rather than
-// infinite-loop).
+// ComputePairPort returns the symmetric DMSG port for the pair (a, b). It errors only when
+// every port in the span is reserved.
 func ComputePairPort(a, b cipher.PubKey) (uint16, error) {
 	return pairPort(a, b, ReservedPorts())
 }
 
-// pairPort hashes the (min, max) of (a, b) and walks forward past any
-// reserved-port collision to the next free slot. Both ends do the
-// same walk so the result stays symmetric.
+// pairPort hashes (min, max) of a and b and walks past reserved ports. Both ends walk the
+// same way, so the result stays symmetric.
 func pairPort(a, b cipher.PubKey, reserved map[uint16]struct{}) (uint16, error) {
 	lo, hi := orderedPair(a, b)
 	h := sha256.New()

@@ -27,9 +27,8 @@ func readFrames(t *testing.T, r io.Reader, n int) [][]byte {
 	return out
 }
 
-// TestConnectionQueueBackPressure verifies a stalled writer fills the queue
-// to its old channel capacity, a further send waits and then times out, and
-// once the peer reads every queued frame arrives in order.
+// TestConnectionQueueBackPressure checks that a stalled writer fills the queue, further
+// sends time out, and queued frames then arrive in order.
 func TestConnectionQueueBackPressure(t *testing.T) {
 	a, b := net.Pipe()
 	c := newConnection(a, false)

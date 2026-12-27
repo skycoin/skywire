@@ -1,49 +1,7 @@
 // Package group pkg/skychat/group/probe.go c3-app-chat
-// the describe half of admission: "what is the group with this ID?".
 //
-// # Why this exists
-//
-// A group is reachable only if you know four things — its ID, its host,
-// its feed port, and its mode — and three of those live nowhere but the
-// invite link, because the port is allocated at random per group
-// (defaultPortAlloc) and the mode is not derivable from anything public.
-// That made the short address form (skychat://<pk>/<group-id>, see
-// pkg/skychat/address) impossible to act on, and made "type a public key
-// and let the app work out whether it's a person, a group or a channel"
-// impossible to answer at all: those three are indistinguishable strings.
-//
-// A probe closes that gap with one round trip on a fixed per-visor port.
-//
-// # Shape
-//
-// Deliberately built out of the join round trip rather than beside it:
-// same frame kinds, same codec, same identity check, same deadlines. A
-// probe is a JoinRequestMsg with Probe set, answered with
-// JoinStatusInfo. Nothing about it is new except the port it arrives on
-// and the fact that it decides nothing.
-//
-// # What a probe does NOT do
-//
-// It never mutates: no roster change, no queue entry, no notification,
-// no PoW demanded. That is what makes it safe to answer cheaply, and it
-// is why the well-known port carries describes ONLY — every admission
-// decision stays on the per-group listener at Record.Port+1, which the
-// asker can reach once the probe has told it the port.
-//
-// # Enumeration
-//
-// A probe is answered only for an exact group ID, and a group ID is a
-// v4 UUID: 122 bits. Knowing one is already a capability, so answering
-// "yes, that is a private group, send a request" leaks nothing that
-// holding the ID did not already imply. There is deliberately no "list
-// your groups" form — that would turn one PK into a directory of every
-// private group a visor hosts, which is exactly the thing the ID's
-// entropy is protecting. A visor that WANTS to be listed can publish its
-// addresses wherever it likes; that is a directory's job, not this port's.
-//
-// Two things are still withheld from a probe answer even for a group
-// whose ID the asker holds: the roster (who is in it) and the key. Both
-// ride the admission response, after a decision.
+// Describes a group by ID on a fixed per-visor port. A probe never mutates or decides, and
+// there is no list form, which would expose every private group of a PK.
 package group
 
 import (
@@ -63,37 +21,28 @@ import (
 	"github.com/skycoin/skywire/pkg/skyenv"
 )
 
-// ProbePort is the well-known dmsg/skynet port a visor answers group
-// describes on. Aliased from skyenv so this package reads self-contained
-// while the number stays in the one registry that the pair-feed and
-// CXO-feed allocators check against.
+// ProbePort is the dmsg/skynet port for group describes. The number lives in skyenv, where
+// the pair-feed and CXO-feed allocators check it.
 const ProbePort = skyenv.SkychatGroupProbePort
 
-// maxPriceHintLen bounds the free text a host may state about admission
-// cost. Long enough for "5 SKY / month", short enough that it cannot be
-// used to push a paragraph of copy into a dialog.
+// maxPriceHintLen bounds a host's free text about admission cost, so that it cannot push a
+// paragraph into a dialog.
 const maxPriceHintLen = 40
 
-// probeTimeout caps one describe round trip. Shorter than
-// joinResponseReadTimeout because a probe does no store write, no roster
-// publish and no key wrap — it is a lookup, and it sits directly under a
-// user watching a dialog for a spinner to stop.
+// probeTimeout caps one describe round trip. It is short because a probe is only a lookup
+// and a user is watching a spinner.
 const probeTimeout = 6 * time.Second
 
-// ErrProbeNoSuchGroup means the host answered, and does not hold a group
-// with that ID (or holds one it has left or deleted). Distinct from a
-// transport failure: the address is wrong, not unreachable, so a caller
-// should say "no such group" rather than "try again".
+// ErrProbeNoSuchGroup means the host answered and does not hold that group. The address is
+// wrong, so callers should not say "try again".
 var ErrProbeNoSuchGroup = errors.New("group: probe: host does not hold that group")
 
-// ErrProbeUnreachable means the host could not be reached, or answered
-// nothing. The group may well exist — this is the retryable case, and
-// also what an older host that does not serve ProbePort looks like.
+// ErrProbeUnreachable means no answer. It is retryable, and is also what an older host
+// without ProbePort looks like.
 var ErrProbeUnreachable = errors.New("group: probe: host did not answer")
 
-// GroupDescriptor is what a probe learns about a group. Everything a
-// caller needs to render a join affordance and then perform the join,
-// and nothing that a non-member should not see.
+// GroupDescriptor is what a probe learns about a group, enough to offer and perform a join
+// and nothing a non-member should not see.
 type GroupDescriptor struct {
 	// ID and HostPK are echoed back so a descriptor is self-describing
 	// once it has been handed to a UI or an RPC caller.
@@ -128,9 +77,8 @@ type GroupDescriptor struct {
 	// a UI can say why rather than offering a join that will be refused.
 	Banned bool `json:"banned,omitempty"`
 
-	// Avatar / AvatarMime are the group's picture, already validated on
-	// receipt (see sanitizeAvatar). As public as the name: whoever may ask
-	// what a group is called may see what it looks like.
+	// Avatar and AvatarMime are the group picture, validated on receipt and as public as the
+	// name.
 	Avatar     []byte `json:"avatar,omitempty"`
 	AvatarMime string `json:"avatar_mime,omitempty"`
 }
@@ -138,19 +86,8 @@ type GroupDescriptor struct {
 // Channel reports whether the described group is a broadcast channel.
 func (d GroupDescriptor) Channel() bool { return d.Kind.Channel() }
 
-// Invite rebuilds the invite this descriptor is equivalent to, so the
-// existing join path — which speaks Invite and nothing else — can be
-// driven from a short address.
-//
-// The AES key is absent by construction, which is correct: an encrypted
-// group's key travels in the admission response, after a decision. That
-// is the same shape a freshly minted link has (see Manager.BuildInvite),
-// so joining from an address and joining from a link converge on
-// identical code.
-//
-// Admins are left empty: a probe is answered by ONE host, and naming
-// further admins would be repeating an unverified claim to ourselves.
-// The real admin set arrives with the admission response.
+// Invite rebuilds the equivalent invite for the join path. It has no AES key, which comes
+// with admission, and no Admins, since one host's claim about others is unverified.
 func (d GroupDescriptor) Invite() Invite {
 	return Invite{
 		ID:      d.ID,
@@ -163,15 +100,10 @@ func (d GroupDescriptor) Invite() Invite {
 	}
 }
 
-// ---------------------------------------------------------------------
 // requester side
-// ---------------------------------------------------------------------
 
-// ProbeGroup asks host what the group with id gid is.
-//
-// Answers locally without a round trip when this visor already holds the
-// group: the store knows everything a probe would return, and a member
-// re-opening its own address should not depend on the host being up.
+// ProbeGroup asks host what group gid is. A group this visor already holds is answered
+// locally, so it does not depend on the host being up.
 func (m *Manager) ProbeGroup(ctx context.Context, host cipher.PubKey, gid string) (GroupDescriptor, error) {
 	if gid == "" {
 		return GroupDescriptor{}, errors.New("group: ProbeGroup: group id required")
@@ -201,10 +133,7 @@ func (m *Manager) ProbeGroup(ctx context.Context, host cipher.PubKey, gid string
 			AvatarMime: avatarMime,
 		}, nil
 	case JoinStatusBanned:
-		// Still a description — the group exists and we now know the one
-		// fact that matters most about our relationship to it. Reported
-		// as a descriptor rather than an error so a UI can name the group
-		// and explain, instead of showing a bare failure.
+		// Returned as a descriptor, not an error, so a UI can name the group and explain.
 		return GroupDescriptor{
 			ID: gid, HostPK: host, Name: resp.Name,
 			Kind: probedKind(resp), Mode: probedMode(resp),
@@ -214,9 +143,7 @@ func (m *Manager) ProbeGroup(ctx context.Context, host cipher.PubKey, gid string
 	case JoinStatusUnavailable:
 		return GroupDescriptor{}, fmt.Errorf("%w: %s", ErrProbeNoSuchGroup, resp.Reason)
 	default:
-		// Any other status means the host understood the frame but
-		// answered as though it were a real join — an older build that
-		// somehow serves this port. Not usable as a description.
+		// Any other status means an older build treated the frame as a real join.
 		return GroupDescriptor{}, fmt.Errorf("%w: unexpected status %q", ErrProbeUnreachable, resp.Status)
 	}
 }
@@ -239,11 +166,8 @@ func descriptorFor(r Record) GroupDescriptor {
 	}
 }
 
-// probedKind reads the kind out of a probe answer, tolerating a
-// responder that sent none, and refusing one whose kind contradicts its
-// mode. Same rule and same reason as joinedKind: Mode drives decryption
-// and Kind drives posting, so a record must never be built from a pair
-// that disagrees.
+// probedKind reads the kind from a probe answer, tolerating none and refusing one that
+// contradicts the mode, for the same reason as joinedKind.
 func probedKind(resp JoinResponseMsg) Kind {
 	if resp.GroupKind.IsValid() && modeForKind(resp.GroupKind) == probedMode(resp) {
 		return resp.GroupKind
@@ -251,12 +175,8 @@ func probedKind(resp JoinResponseMsg) Kind {
 	return kindForMode(probedMode(resp))
 }
 
-// probedMode derives the encryption mode from the answered kind, since
-// the describe answer carries Kind and not Mode. An answer with no valid
-// kind is treated as public — the safe direction, because it means "do
-// not expect encrypted bodies" rather than "expect a key that isn't
-// coming". A private group's actual mode comes back the moment its Kind
-// does, and the admission response is authoritative either way.
+// probedMode derives the mode from the answered kind. An invalid kind reads as public, so no
+// encrypted bodies are expected. The admission response is authoritative.
 func probedMode(resp JoinResponseMsg) Mode {
 	if resp.GroupKind.IsValid() {
 		return modeForKind(resp.GroupKind)
@@ -264,9 +184,7 @@ func probedMode(resp JoinResponseMsg) Mode {
 	return ModePublic
 }
 
-// probedPolicy prefers the policy the host stated, falling back to what
-// the kind implies. The two agree for every honest host; the fallback
-// covers a responder that populated Kind but not Policy.
+// probedPolicy prefers the host's stated policy and falls back to the one the kind implies.
 func probedPolicy(resp JoinResponseMsg) JoinPolicy {
 	switch resp.Policy {
 	case JoinOpen, JoinApproval:
@@ -276,11 +194,8 @@ func probedPolicy(resp JoinResponseMsg) JoinPolicy {
 	}
 }
 
-// JoinByAddress joins the group a short address names: probe for what it
-// is, then drive the ordinary invite-based join with the answer.
-//
-// Idempotent through the same path a link-based join is — RequestJoin
-// returns the existing record for a group we are already active in.
+// JoinByAddress probes what a short address names and then joins by invite. It is
+// idempotent like RequestJoin.
 func (m *Manager) JoinByAddress(ctx context.Context, host cipher.PubKey, gid string) (Record, error) {
 	if r, ok, err := m.store.Get(gid); err == nil && ok && r.Status == StatusActive {
 		return r, nil
@@ -299,9 +214,7 @@ func (m *Manager) JoinByAddress(ctx context.Context, host cipher.PubKey, gid str
 	return m.RequestJoin(d.Invite(), "")
 }
 
-// sendProbe writes one describe frame and reads the answer. Tries skynet
-// first then dmsg, mirroring sendJoinRequestOnce — a probe should be
-// reachable by whichever network the asker has.
+// sendProbe writes one describe frame and reads the answer, trying skynet and then dmsg.
 func sendProbe(ctx context.Context, dmsgC *dmsg.Client, host cipher.PubKey, gid string, asker cipher.PubKey) (JoinResponseMsg, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -357,18 +270,14 @@ func probeRoundTrip(c net.Conn, body []byte) (JoinResponseMsg, error) {
 	}
 	frame, err := message.ReadFrame(c)
 	if err != nil {
-		// Wrapped as unreachable rather than as a decode failure: a host
-		// that takes the frame and says nothing is the fingerprint of a
-		// build that does not serve this port, and the caller's job is
-		// then to suggest an invite link, not to report a protocol bug.
+		// Silence is how a build without this port looks, so report unreachable and let the caller
+		// suggest an invite link.
 		return JoinResponseMsg{}, fmt.Errorf("%w: %v", ErrProbeUnreachable, err)
 	}
 	return decodeJoinResponse(frame)
 }
 
-// ---------------------------------------------------------------------
 // responder side
-// ---------------------------------------------------------------------
 
 // probeListener holds the per-Manager describe listeners.
 type probeListener struct {
@@ -379,14 +288,8 @@ type probeListener struct {
 	wg     sync.WaitGroup
 }
 
-// StartProbeListener binds the well-known describe port and serves it
-// until StopProbeListener (or Close) is called. Idempotent.
-//
-// Best effort by design, matching every other listener in this package:
-// a failed bind disables short-address joins for this run and logs it,
-// rather than failing group chat as a whole. The invite-link path is
-// unaffected, so the degradation is "addresses need a link instead", not
-// "groups are broken".
+// StartProbeListener serves the describe port until StopProbeListener or Close. It is
+// idempotent, and a failed bind only disables short-address joins.
 func (m *Manager) StartProbeListener() {
 	m.probe.mu.Lock()
 	defer m.probe.mu.Unlock()
@@ -454,11 +357,8 @@ func (m *Manager) acceptProbes(lis net.Listener, transport string) {
 	}
 }
 
-// bindProbeSkynet waits for the skynet networker to register, then binds
-// the same port there. Same deferred-bind reasoning as
-// Session.bindRelaySkynet: the visor brings dmsg up before the router,
-// and a listener started in between would otherwise never get a skynet
-// side at all.
+// bindProbeSkynet waits for the skynet networker and then binds, because dmsg comes up
+// before the router.
 func (m *Manager) bindProbeSkynet(ctx context.Context) {
 	defer m.probe.wg.Done()
 	backoff := 200 * time.Millisecond
@@ -497,18 +397,8 @@ func (m *Manager) bindProbeSkynet(ctx context.Context) {
 	m.acceptProbes(lis, "skynet")
 }
 
-// handleProbe answers one describe request.
-//
-// Ordering matches handleJoinRequest for the same reasons: decode first
-// (a malformed frame costs nothing), then take the asker's identity from
-// the AUTHENTICATED transport rather than the envelope — the ban answer
-// below is about a specific PK, and answering it for a self-asserted one
-// would let anybody ask "is Alice banned from this group".
-//
-// A frame that is NOT a probe is refused rather than treated as a join.
-// This port makes no admission decisions at all, and quietly promoting a
-// stray join request into one here would put a second, unrate-limited
-// door on every group.
+// handleProbe answers one describe request. Identity comes from the transport, or anyone
+// could ask about another PK's ban. A non-probe frame is refused, never treated as a join.
 func (m *Manager) handleProbe(c net.Conn) {
 	if err := c.SetReadDeadline(time.Now().Add(probeTimeout)); err != nil {
 		return
@@ -518,20 +408,13 @@ func (m *Manager) handleProbe(c net.Conn) {
 		m.log.WithError(err).Debug("group: probe: read frame")
 		return
 	}
-	// Identity comes from the authenticated transport in both branches, so
-	// take it before dispatching: a catalog answer is a disclosure and
-	// should be attributable in the log even though it is not authorized
-	// per-asker.
+	// Take the identity from the transport before dispatch, so a catalog disclosure is logged.
 	asker, ok := remotePKOf(c)
 	if !ok {
 		m.log.Debug("group: probe: refusing request with no authenticated peer identity")
 		return
 	}
-	// Three questions arrive on this port: "describe this group ID",
-	// "what do you publish?" and "who are you?". They are separate frames
-	// rather than one with an empty field because they disclose different
-	// things — see catalog.go and profile.go — and the discriminator keeps
-	// them from being confused.
+	// Describe, catalog and profile are separate frames because they disclose different things.
 	var probeKind relayFrameProbe
 	if err := json.Unmarshal(frame, &probeKind); err == nil {
 		switch probeKind.Kind {
@@ -567,13 +450,8 @@ func (m *Manager) handleProbe(c net.Conn) {
 	}
 }
 
-// describeGroup is the policy for what a describe answer reveals.
-//
-// Unavailable — not "denied" — for a group we do not hold, have left, or
-// have deleted, so the shape matches admissionHandler's: a requester
-// asking the wrong one of several admins learns to ask elsewhere rather
-// than treating the group as closed. It is also the answer that says the
-// least: "not from me" reveals nothing about whether the group exists.
+// describeGroup decides what a describe answer reveals. An unheld, left or deleted group is
+// Unavailable, not denied, so the asker tries elsewhere and learns nothing.
 func (m *Manager) describeGroup(req JoinRequestMsg, asker cipher.PubKey) JoinResponseMsg {
 	if !req.Probe {
 		return JoinResponseMsg{
@@ -590,9 +468,7 @@ func (m *Manager) describeGroup(req JoinRequestMsg, asker cipher.PubKey) JoinRes
 			Reason:  "this visor does not hold that group",
 		}
 	}
-	// Named before the ban check so a banned asker still sees WHICH group
-	// refused them. They hold its ID already, so this adds nothing they
-	// could not have learned by asking about any other group.
+	// Named before the ban check so a banned asker sees which group refused them.
 	base := JoinResponseMsg{
 		GroupID:   r.ID,
 		Name:      r.Name,

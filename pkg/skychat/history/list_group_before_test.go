@@ -1,16 +1,8 @@
 //go:build !js
 
 // Package history pkg/skychat/history/list_group_before_test.go c3-app-chat
-// the backward page cursor, across both backends.
 //
-// Paging is the kind of thing that looks right and is off by one: the
-// boundary is exclusive, the page order is newest-last while the walk runs
-// newest-first, and a zero cursor has to mean "the newest page" rather than
-// "the beginning of time". Each of those gets its own case, and the whole
-// table runs against bolt and mem through the same Store interface so the
-// two cannot drift.
-//
-// Carries the !js tag because BoltStore does.
+// Tests the backward page cursor ListGroupBefore on both bolt and mem backends.
 package history
 
 import (
@@ -66,10 +58,8 @@ func forEachBackend(t *testing.T, fn func(t *testing.T, st Store)) {
 	t.Run("bolt", func(t *testing.T) { fn(t, newTestStore(t, DefaultLimits())) })
 }
 
-// A zero cursor must mean "the newest page", so a caller's first request
-// needs no special case. If it meant "from the beginning" instead, a joiner
-// to a large channel would be handed the oldest messages first — the exact
-// thing chunking exists to avoid.
+// TestListGroupBefore_ZeroCursorIsNewestPage checks a zero cursor gives the newest page,
+// not the oldest.
 func TestListGroupBefore_ZeroCursorIsNewestPage(t *testing.T) {
 	forEachBackend(t, func(t *testing.T, st Store) {
 		seedGroup(t, st, "g1", 10)
@@ -92,9 +82,8 @@ func TestListGroupBefore_ZeroCursorIsNewestPage(t *testing.T) {
 	})
 }
 
-// Walking backwards page by page must reconstruct the whole group exactly
-// once, in order, with no duplicate at any boundary and nothing skipped.
-// This is the property the UI depends on.
+// TestListGroupBefore_PagesCoverEverythingOnce checks that paging back rebuilds the group in
+// order with nothing duplicated or skipped.
 func TestListGroupBefore_PagesCoverEverythingOnce(t *testing.T) {
 	forEachBackend(t, func(t *testing.T, st Store) {
 		const total, page = 10, 3
@@ -124,9 +113,7 @@ func TestListGroupBefore_PagesCoverEverythingOnce(t *testing.T) {
 	})
 }
 
-// The bound is exclusive: the cursor message is the oldest the caller
-// already holds, so returning it again would duplicate a row on every page
-// boundary.
+// TestListGroupBefore_CursorIsExclusive checks the cursor message is not returned again.
 func TestListGroupBefore_CursorIsExclusive(t *testing.T) {
 	forEachBackend(t, func(t *testing.T, st Store) {
 		ts := seedGroup(t, st, "g1", 5)
@@ -156,9 +143,8 @@ func TestListGroupBefore_ExhaustsCleanly(t *testing.T) {
 	})
 }
 
-// A cursor newer than everything stored is the "before is in the future"
-// case — it must return the newest page, not nothing. Reachable whenever a
-// client's clock runs ahead of the writer's.
+// TestListGroupBefore_FutureCursorReturnsNewest checks that a cursor past everything, as
+// from a fast client clock, returns the newest page.
 func TestListGroupBefore_FutureCursorReturnsNewest(t *testing.T) {
 	forEachBackend(t, func(t *testing.T, st Store) {
 		seedGroup(t, st, "g1", 5)

@@ -1,17 +1,5 @@
-// Package treestore — pkg/cxo/treestore/subscriber_reconnect_test.go:
-// tests for the reconnect watchdog (#2713). The watchdog detects a
-// stalled subscription (no Root for > quietThreshold) and re-Connects
-// to the stored publisher PK. The fix matters because dmsg silently
-// drops sessions when a peer's visor restarts; the subscriber stays
-// "live" in CXO's view but no data flows. Without the watchdog the
-// only recovery is restarting the local visor (the workaround
-// documented in #2713).
-//
-// These tests exercise the watchdog state machine in isolation, with
-// small thresholds + manual lastUpdateNs writes — no DMSG, no real
-// publisher. Connect itself fails fast in this setup (cxoNode.DMSG()
-// returns nil → node.ErrAlreadyListen), so we measure
-// reconnectAttempts rather than Connect-success.
+// Tests the reconnect watchdog (#2713) alone, without dmsg. Connect fails fast here, so they
+// count reconnectAttempts instead of successes.
 
 package treestore
 
@@ -27,10 +15,7 @@ import (
 
 func newReconnectTestSubscriber(t *testing.T) *Subscriber {
 	t.Helper()
-	// Construct without DMSG. Connect will fail fast inside the
-	// watchdog (DMSG()==nil → ErrAlreadyListen), but that's fine —
-	// we're verifying the *decision* to call Connect, not Connect's
-	// success.
+	// No DMSG, so Connect fails fast. We test the decision to call it.
 	cfg := node.NewConfig()
 	cxoNode, err := node.NewNode(cfg)
 	if err != nil {
@@ -51,9 +36,7 @@ func newReconnectTestSubscriber(t *testing.T) *Subscriber {
 	return s
 }
 
-// waitFor polls cond every 5ms up to timeout, returning the time it
-// became true (or t.Fatal on timeout). Used to keep tests fast
-// without flaky sleep-based assertions.
+// waitFor polls cond every 5ms and fails the test on timeout.
 func waitFor(t *testing.T, timeout time.Duration, what string, cond func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(timeout)
@@ -67,9 +50,7 @@ func waitFor(t *testing.T, timeout time.Duration, what string, cond func() bool)
 }
 
 func TestReconnectWatchdog_SkipsWhenNoActivityEver(t *testing.T) {
-	// lastUpdateNs == 0 means we never saw a Root. The watchdog should
-	// stay hands-off so a freshly-Connected subscription isn't churned
-	// before its first publisher push arrives.
+	// lastUpdateNs 0 means no Root yet, so the watchdog must not churn a new subscription.
 	s := newReconnectTestSubscriber(t)
 	if got := s.lastUpdateNs.Load(); got != 0 {
 		t.Fatalf("expected zero lastUpdateNs at start, got %d", got)
@@ -127,10 +108,8 @@ func TestReconnectWatchdog_FiresWhenQuiet(t *testing.T) {
 }
 
 func TestReconnectWatchdog_RetriesEveryTickWhileStillQuiet(t *testing.T) {
-	// The watchdog should keep retrying on each tick while the feed
-	// remains quiet — not give up after one failed Connect. Important
-	// for the #2713 scenario where the publisher may take a few seconds
-	// to come back up after a visor restart.
+	// The watchdog keeps retrying each tick while quiet, as the publisher may take seconds to
+	// return after a restart.
 	s := newReconnectTestSubscriber(t)
 	s.lastUpdateNs.Store(time.Now().Add(-1 * time.Second).UnixNano())
 
@@ -167,10 +146,7 @@ func TestReconnectWatchdog_StopsOnReconnectStopClosed(t *testing.T) {
 }
 
 func TestReconnectWatchdog_StopsRetryingWhileActivityContinues(t *testing.T) {
-	// "Quiet → fires; healthy → stops" oscillation contract: while
-	// real activity keeps bumping lastUpdateNs faster than the quiet
-	// threshold expires, the watchdog should stay hands-off. Models
-	// a real recovered feed where Roots keep arriving.
+	// While activity keeps bumping lastUpdateNs, the watchdog must stay hands off.
 	s := newReconnectTestSubscriber(t)
 	s.lastUpdateNs.Store(time.Now().Add(-1 * time.Second).UnixNano())
 
@@ -182,9 +158,7 @@ func TestReconnectWatchdog_StopsRetryingWhileActivityContinues(t *testing.T) {
 		return s.reconnectAttempts.Load() >= 1
 	})
 
-	// Simulate continued activity — bump every 20ms, well under the
-	// 100ms quiet threshold. While this loop runs the watchdog should
-	// never decide we're quiet.
+	// Bump every 20ms, well under the 100ms quiet threshold.
 	stop := make(chan struct{})
 	done := make(chan struct{})
 	go func() {
@@ -200,12 +174,8 @@ func TestReconnectWatchdog_StopsRetryingWhileActivityContinues(t *testing.T) {
 		}
 	}()
 
-	// Snapshot the baseline only AFTER activity has established a fresh
-	// lastUpdateNs and any in-flight quiet-triggered tick has drained (one
-	// full quiet window). Snapshotting earlier races the watchdog: until the
-	// first bump lands the feed is still "quiet" (lastUpdateNs ~1s old), so a
-	// tick between the snapshot and the first bump would legitimately fire once
-	// more and fail the test spuriously.
+	// Take the baseline only after one full quiet window of activity, or a late tick can fire
+	// once more and fail the test.
 	time.Sleep(150 * time.Millisecond) // > 100ms quiet threshold
 	stableAt := s.reconnectAttempts.Load()
 
@@ -217,10 +187,7 @@ func TestReconnectWatchdog_StopsRetryingWhileActivityContinues(t *testing.T) {
 	}
 }
 
-// Sanity check that the atomics-backed fields don't cause a race
-// when accessed from the watchdog goroutine + a synthetic "update"
-// goroutine simulating handleRootFilled. Catches a future refactor
-// that drops atomic.
+// Race check for the atomic fields between the watchdog and a simulated handleRootFilled.
 func TestReconnectWatchdog_RaceCleanUnderConcurrentBumps(t *testing.T) {
 	s := newReconnectTestSubscriber(t)
 	s.lastUpdateNs.Store(time.Now().Add(-1 * time.Second).UnixNano())

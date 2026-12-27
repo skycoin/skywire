@@ -1,7 +1,6 @@
 // Package commands cmd/apps/skychat/commands/forward_test.go c4-app-chat
 //
-// The test that matters most here is the one asserting what is NOT in the
-// envelope. Everything else is round-tripping.
+// The most important test here asserts what is not in the forward envelope.
 package commands
 
 import (
@@ -26,10 +25,8 @@ func TestForwardRoundTrip(t *testing.T) {
 	}
 }
 
-// The privacy rule made testable: whatever a forward carries, it is never an
-// author. This asserts the wire shape directly rather than the behavior of
-// one call site, so adding a field to forwardMeta fails here regardless of
-// which caller would have populated it.
+// TestForwardEnvelopeCarriesNoAuthor asserts the wire shape, so adding an author field to
+// forwardMeta fails here whichever caller fills it.
 func TestForwardEnvelopeCarriesNoAuthor(t *testing.T) {
 	body, err := encodeForwardText(forwardMeta{From: "Announcements", Text: "hello"})
 	if err != nil {
@@ -125,9 +122,8 @@ func TestReplyAndForwardDoNotOverlap(t *testing.T) {
 	}
 }
 
-// The flag has to survive even with no label, because "this is a forward" is
-// the only thing distinguishing an anonymous forward from text the sender
-// wrote themselves.
+// TestEnrichForwardRowAlwaysMarksForwarded checks the flag survives with no label, as only it
+// tells an anonymous forward from the sender's own text.
 func TestEnrichForwardRowAlwaysMarksForwarded(t *testing.T) {
 	row := map[string]any{}
 	enrichForwardRow(row, forwardMeta{Text: "x"})

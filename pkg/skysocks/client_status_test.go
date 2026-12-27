@@ -14,11 +14,8 @@ import (
 	"github.com/0magnet/yamux"
 )
 
-// fakeExit acts as the skysocks EXIT: a yamux server that, per stream, performs
-// the standard no-auth SOCKS5 server side (greeting → 05 00, CONNECT → success)
-// and then echoes payload back. It records the CONNECT target host of every
-// stream it fully receives, so a test can assert whether a request reached the
-// exit or was intercepted in-process by the client.
+// fakeExit is a yamux exit that does no-auth SOCKS5 and echoes. It records CONNECT hosts so
+// tests can tell whether a request reached it.
 type fakeExit struct {
 	sess  *yamux.Session
 	hostC chan string
@@ -131,9 +128,8 @@ func newTestClient(t *testing.T) (*Client, *fakeExit) {
 	return c, exit
 }
 
-// TestStatusSkysocksIntercepted verifies that a SOCKS5 CONNECT to status.skysocks
-// is answered in-process with the rendered status page and is NEVER forwarded to
-// the exit.
+// TestStatusSkysocksIntercepted checks that status.skysocks is answered in-process and
+// never forwarded to the exit.
 func TestStatusSkysocksIntercepted(t *testing.T) {
 	c, exit := newTestClient(t)
 	defer c.Close() //nolint:errcheck
@@ -177,12 +173,8 @@ func TestStatusSkysocksIntercepted(t *testing.T) {
 	}
 }
 
-// newDeadExitClient builds a client whose peer is a yamux server that ACCEPTS
-// streams but never speaks SOCKS on them — a dead exit process sitting behind a
-// still-open session/route. session.Open() succeeds (so the request reaches the
-// sniff path, not the ServeSOCKS5 route-down path), but any SOCKS negotiation to
-// the exit would hang. It proves status.skysocks is served with zero exit
-// involvement.
+// newDeadExitClient builds a client whose exit accepts streams but never speaks SOCKS, so
+// any exit negotiation would hang.
 func newDeadExitClient(t *testing.T) *Client {
 	t.Helper()
 	cliConn, exitConn := net.Pipe()
@@ -206,20 +198,14 @@ func newDeadExitClient(t *testing.T) *Client {
 	return c
 }
 
-// TestStatusSkysocksServedWhenExitDown is the regression test for the bug: a
-// CONNECT to status.skysocks must return the in-process status page even when the
-// exit is unresponsive (session/route up, exit process dead). With the old sniff —
-// which forwarded the greeting to the exit and blocked on the exit's method reply
-// before parsing the CONNECT target — this request stalled on the dead exit and
-// never reached the status handler. The status page must NEVER depend on the exit.
+// TestStatusSkysocksServedWhenExitDown checks that the status page is served when the exit
+// is unresponsive, as it must never depend on it.
 func TestStatusSkysocksServedWhenExitDown(t *testing.T) {
 	c := newDeadExitClient(t)
 	defer c.Close() //nolint:errcheck
 	addr := startClientListener(t, c)
 
-	// A non-80 CONNECT port also exercises the sniff's port-independent status
-	// match (proxystatus.Match ignores the port): the reserved host is recognized
-	// and served regardless of the port the browser used.
+	// Port 8080 also checks that the status host match ignores the port.
 	conn := socks5Connect(t, addr, "status.skysocks", 8080)
 	defer conn.Close() //nolint:errcheck
 	if _, err := conn.Write([]byte("GET / HTTP/1.1\r\nHost: status.skysocks\r\nConnection: close\r\n\r\n")); err != nil {
@@ -240,10 +226,8 @@ func TestStatusSkysocksServedWhenExitDown(t *testing.T) {
 	}
 }
 
-// TestStreamRegistryTracksTarget verifies the per-stream detail plumbing (item
-// 4): a normal (non-status) tunneled CONNECT registers an open stream whose
-// CONNECT target the status snapshot surfaces, and the stream is dropped from the
-// registry once the browser conn closes.
+// TestStreamRegistryTracksTarget checks that a tunneled stream appears with its target and
+// is dropped once the browser closes.
 func TestStreamRegistryTracksTarget(t *testing.T) {
 	c, exit := newTestClient(t)
 	defer c.Close() //nolint:errcheck
@@ -304,17 +288,13 @@ func TestStreamRegistryTracksTarget(t *testing.T) {
 	}
 }
 
-// wsExpectedAccept is Sec-WebSocket-Accept for wsSampleKey — the RFC6455 §1.3
-// worked example (base64(sha1("dGhlIHNhbXBsZSBub25jZQ==" + GUID))). Asserting the
-// exact value validates the server's accept-key computation.
+// wsExpectedAccept is the accept value for wsSampleKey, from the RFC6455 §1.3 example.
 const (
 	wsSampleKey   = "dGhlIHNhbXBsZSBub25jZQ=="
 	wsExpectedAcc = "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
 )
 
-// readServerWSFrame reads one server→client (unmasked) RFC6455 frame from br,
-// handling the 7-bit and 16-bit (126) length forms. It is the test-side mirror of
-// the browser's frame reader.
+// readServerWSFrame reads one unmasked RFC6455 server frame with a 7 or 16 bit length.
 func readServerWSFrame(t *testing.T, br *bufio.Reader) (opcode byte, payload []byte) {
 	t.Helper()
 	h := make([]byte, 2)
@@ -352,10 +332,8 @@ func maskedClientFrame(opcode byte, payload []byte) []byte {
 	return frame
 }
 
-// TestStatusSkysocksWSStream verifies that a CONNECT to status.skysocks with an
-// HTTP request for /ws is upgraded in-process to a WebSocket (101 + a valid
-// Sec-WebSocket-Accept), pushes the live-region fragment as a TEXT frame, accepts
-// a masked {"cmd":"resync"} control frame, and is never forwarded to the exit.
+// TestStatusSkysocksWSStream checks that /ws upgrades in-process, pushes a fragment,
+// accepts a masked resync and never reaches the exit.
 func TestStatusSkysocksWSStream(t *testing.T) {
 	c, exit := newTestClient(t)
 	defer c.Close() //nolint:errcheck
@@ -434,10 +412,8 @@ func TestStatusSkysocksWSStream(t *testing.T) {
 	}
 }
 
-// TestWSFrameCodec unit-tests the hand-rolled framing: wsWriteFrame emits a valid
-// unmasked server frame (exercising the 16-bit extended-length path for a payload
-// > 125 bytes) that round-trips through wsReadFrame, and wsReadFrame correctly
-// unmasks a masked client control frame.
+// TestWSFrameCodec checks the 16-bit length server frame round trip and unmasking of a
+// client frame.
 func TestWSFrameCodec(t *testing.T) {
 	// Server write (unmasked), >125 bytes -> 16-bit length path, read back.
 	big := bytes.Repeat([]byte("x"), 300)
@@ -472,9 +448,8 @@ func TestWSFrameCodec(t *testing.T) {
 	_ = srv2.Close() //nolint:errcheck
 }
 
-// TestNonStatusForwardedToExit verifies a regular CONNECT is transparently
-// forwarded to the exit (greeting + request byte-for-byte) and the tunnel
-// carries payload end-to-end.
+// TestNonStatusForwardedToExit checks that a regular CONNECT reaches the exit byte for byte
+// and carries payload.
 func TestNonStatusForwardedToExit(t *testing.T) {
 	c, exit := newTestClient(t)
 	defer c.Close() //nolint:errcheck

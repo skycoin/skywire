@@ -43,9 +43,7 @@ type Filler struct {
 	closeo sync.Once
 }
 
-//
 // methods of the registry.Splitter
-//
 
 // Registry of the Filler
 func (f *Filler) Registry() (reg *registry.Registry) {
@@ -120,10 +118,8 @@ func (f *Filler) get(
 	return val, rc, err
 }
 
-// Pre used to prerequest an item to get it late. The Get increments
-// filling rc in the Cache. And to not increment the rc twice for
-// an item this method used. The method doesn't return value, because
-// nobobdy need it. The Pre used to obtain "hard rc" of an item
+// Pre prerequests an item to get it later and reports its hard rc, so that the filling
+// rc is not incremented twice.
 func (f *Filler) Pre(key cipher.SHA256) (rc int, err error) {
 	if f.heldOf != nil {
 		_, rc, err = f.heldOf.getHeld(key)
@@ -148,9 +144,7 @@ func (f *Filler) isPrerequested(key cipher.SHA256) (ok bool) {
 	return
 }
 
-// Get object from DB or request it usung provided
-// channel. The Get increments references counter
-// of value
+// Get returns an object from the DB or requests it over the channel, incrementing its rc.
 func (f *Filler) Get(key cipher.SHA256) (val []byte, rc int, err error) {
 
 	if f.heldOf != nil {
@@ -180,14 +174,9 @@ func (f *Filler) Fail(err error) {
 	}
 }
 
-//
 // internal methods
-//
 
-// if the item was requested by this filler,
-// then we can force split* methods to skip it
-// even if the item relates to this filling
-// Root only (is not hard)
+// inc lets split methods skip an item this filler requested, even if it is not hard.
 func (f *Filler) inc(key cipher.SHA256, drc int) (rc int) {
 	f.mx.Lock()
 	defer f.mx.Unlock()
@@ -226,12 +215,8 @@ func (f *Filler) requset(key cipher.SHA256) (ok bool) {
 // goroutines the split creates
 func (f *Filler) Close() {
 	f.closeo.Do(func() {
-		// Close closeq under f.mx so it is serialized against the
-		// await.Add in Go. Once closeq is closed, Go no longer adds
-		// new goroutines, so the Wait below observes the final count
-		// and cannot return while a still-to-be-spawned Split escapes
-		// it (the Add-after-Wait leak that let a Split goroutine touch
-		// the filler after Close returned).
+		// Close closeq under f.mx to serialize with await.Add in Go, or a Split goroutine could
+		// escape Wait and touch the closed filler.
 		f.mx.Lock()
 		close(f.closeq)
 		f.mx.Unlock()
@@ -239,11 +224,8 @@ func (f *Filler) Close() {
 	})
 }
 
-// Fill given Root returns Filler that fills given
-// Root object. To request objects, the DB doesn't
-// have, given rq channel used. The Fill used by
-// the node package to fill Root objects. The filler
-// must be closed after using
+// Fill returns a Filler for r that requests missing objects on rq. The caller must close
+// it.
 func (c *Container) Fill(
 	r *registry.Root, //        : the Root to fill
 	rq chan<- cipher.SHA256, // : request object from peers
@@ -320,11 +302,8 @@ func (f *Filler) Go(fn func()) {
 
 		// parallel
 
-		// Register the goroutine under f.mx so the Add is serialized
-		// against close(f.closeq) in Close. If the filler is already
-		// closing, don't spawn: release the acquired limit slot and
-		// bail, so no goroutine can escape Close's await.Wait and read
-		// the filler after it has been torn down and its memory reused.
+		// Add under f.mx to serialize with Close. If closing, release the limit slot and do not
+		// spawn.
 		f.mx.Lock()
 		select {
 		case <-f.closeq:

@@ -1,7 +1,5 @@
-// Package skysocks range-split latency tests: one chunk must cost ONE round
-// trip, the parallel fetches must start while chunk0 is still draining, and a
-// finished fetch must admit the next one without waiting for its own in-order
-// write.
+// Package skysocks range-split latency tests: one round trip per chunk, parallel fetches
+// start during chunk0, and a finished fetch admits the next before its write.
 package skysocks
 
 import (
@@ -14,10 +12,8 @@ import (
 	"time"
 )
 
-// TestExitConnectPipelined_OneRoundTrip: the greeting, the CONNECT request and
-// the ranged GET must ALL reach the exit before it sends a single reply byte.
-// The fake exit here replies only after reading the whole pipelined block, so a
-// handshake that blocked on the method reply would deadlock instead of passing.
+// TestExitConnectPipelined_OneRoundTrip checks that greeting, CONNECT and GET all reach
+// the exit before any reply. Blocking on the method reply would deadlock here.
 func TestExitConnectPipelined_OneRoundTrip(t *testing.T) {
 	const host = "example.com"
 	payload := []byte("GET /blob.bin HTTP/1.1\r\nHost: example.com\r\nRange: bytes=100-199\r\n\r\n")
@@ -95,11 +91,8 @@ func TestExitConnect_StillBlocksForMethodReply(t *testing.T) {
 	}
 }
 
-// TestRangeSplitParallelFetchesStartDuringChunk0: the parallel range fetches must
-// be in flight while chunk0 is still being written to the browser. The test
-// client reads the response HEADERS and then stops reading, so the proxy's
-// chunk0 copy blocks part-way; a range request for a later chunk must still
-// reach the origin.
+// TestRangeSplitParallelFetchesStartDuringChunk0 checks that later ranges reach the origin
+// while the chunk0 copy is blocked by a client that stopped reading after the headers.
 func TestRangeSplitParallelFetchesStartDuringChunk0(t *testing.T) {
 	const chunkSize = 8 << 20
 	const blobSize = 24 << 20
@@ -143,11 +136,8 @@ func TestRangeSplitParallelFetchesStartDuringChunk0(t *testing.T) {
 	}
 }
 
-// TestChunkFetches_AdmitOnFetchCompletion: with the in-order write stalled on
-// chunk 1, the fetch of chunk 1+concurrency must still be admitted — admission
-// follows fetch completion, not delivery. Before this, a browser that stopped
-// reading froze every later chunk's stream setup too, forcing a second wave of
-// per-chunk round trips once it resumed.
+// TestChunkFetches_AdmitOnFetchCompletion checks that with the write stalled on chunk 1,
+// chunk 1+concurrency is still fetched, as admission follows fetch completion.
 func TestChunkFetches_AdmitOnFetchCompletion(t *testing.T) {
 	const chunk = rescueChunk
 	const total = chunk * 6        // chunk0 plus 5 fetched chunks

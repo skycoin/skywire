@@ -54,10 +54,8 @@ func slowProxy(t *testing.T, target string, delay time.Duration) string {
 	return l.Addr().String()
 }
 
-// TestKeepRootsLetsSlowFillsFinish publishes Roots faster than a subscriber on
-// a slow link fills them. Keeping only the newest Root deletes the objects of
-// the Root being filled, the request for them waits out the response timeout,
-// and the subscriber never catches up. Keeping enough Roots lets it.
+// TestKeepRootsLetsSlowFillsFinish checks that a slow subscriber catches up only when enough
+// Roots are kept, since keeping one deletes objects still being fetched.
 func TestKeepRootsLetsSlowFillsFinish(t *testing.T) {
 	_, sk := cipher.GenerateKeyPair()
 	pk, err := sk.PubKey()

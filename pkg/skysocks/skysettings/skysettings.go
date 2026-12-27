@@ -1,17 +1,7 @@
 // Package skysettings pkg/skysocks/skysettings/skysettings.go c2-app-proxy
 //
-// A process-scoped registry of the skysocks-client tuning knobs the mux bench
-// sweeps. Every entry's DEFAULT is the constant the client compiled with, so a
-// client with nothing set behaves byte for byte as it does today; a knob only
-// changes behavior once it has been explicitly set.
-//
-// The shape is pkg/router/policy/preset's atomics generalised over a map: one
-// atomic per knob, written by the settings pull and read at the use site. No
-// locks on the read path, no goroutine, no persistence — the visor holds the
-// values for a running app and the app pulls them on a tick it already has.
-//
-// The package is deliberately free of skywire imports: the CLI reads the
-// catalog from here to parse `key=value` without linking pkg/skysocks.
+// Registry of skysocks-client tuning knobs, where unset keeps the compiled default.
+// It has no skywire imports so the CLI can read it without linking pkg/skysocks.
 package skysettings
 
 import (
@@ -27,10 +17,8 @@ import (
 	"time"
 )
 
-// Kind is how a knob's int64 payload is read and written. Everything fits in
-// an int64: bytes and counts directly, a duration as nanoseconds, a ratio as
-// the IEEE-754 bit pattern of its float64, a bool as 0/1 and an enum as the
-// index of its value in Def.Enum.
+// Kind is how a knob's int64 payload is read. Durations are ns, ratios float64 bits,
+// bools 0/1 and enums an index into Def.Enum.
 type Kind string
 
 // The knob kinds.
@@ -39,16 +27,12 @@ const (
 	KindCount    Kind = "count"
 	KindDuration Kind = "duration"
 	KindRatio    Kind = "ratio"
-	// KindBool is a flag: 0 or 1, printed and parsed as false/true. It is the
-	// kind a DEFAULT-OFF mechanism is turned on with, which is how a new
-	// dataplane rule reaches the rig without a flag gate — the knob defaults to
-	// today's behavior and the operator flips it live.
+	// KindBool is a 0 or 1 flag, printed as false/true. A default-off mechanism is turned on
+	// live with it, without a flag gate.
 	KindBool Kind = "bool"
 	KindEnum Kind = "enum"
-	// KindList is a comma-separated list of tokens — a set of public keys, a
-	// set of transport types. It is the one kind whose payload is NOT an
-	// int64, so it travels beside the numeric map rather than inside it (see
-	// ApplyText); everything else about it is an ordinary knob.
+	// KindList is a comma-separated token list. It is the one kind whose payload is not an
+	// int64, so it travels beside the numeric map (see ApplyText).
 	KindList Kind = "list"
 )
 
@@ -149,9 +133,8 @@ const (
 	SpreadWeight    = "spread.weight"
 )
 
-// The values SpreadWeight takes. rate is capacity-proportional assignment (the
-// performance end of the spectrum); even assigns equally whatever a tunnel has
-// been shown to carry (the privacy end).
+// The values SpreadWeight takes. rate assigns in proportion to capacity (performance) and
+// even assigns equally (privacy).
 const (
 	SpreadWeightRate = "rate"
 	SpreadWeightEven = "even"
@@ -173,13 +156,11 @@ type knob struct {
 	def Def
 	cur atomic.Int64
 	set atomic.Bool
-	// list is the payload of a KindList knob: the tokens currently in force.
-	// nil and empty mean the same thing (the knob's default, which for every
-	// list knob is "no entries" — a filter that filters nothing).
+	// list holds the tokens of a KindList knob. nil and empty both mean the default, no
+	// entries, so a filter filters nothing.
 	list atomic.Pointer[[]string]
-	// zeroOK marks a count whose OFF state is 0 — spread.min_routes, where
-	// "no floor" is the default. Every other count refuses a non-positive
-	// value, since 0 there means a stalled gate.
+	// zeroOK marks a count where 0 means off (spread.min_routes). Other counts refuse 0 or
+	// less, which would stall a gate.
 	zeroOK bool
 }
 
@@ -197,17 +178,15 @@ func register(name string, kind Kind, def int64, doc string) {
 	order = append(order, name)
 }
 
-// registerZeroable is register for a COUNT whose off state is 0 — a floor of
-// none, a ceiling of "inherit". Every other count refuses a non-positive
-// value, since 0 there means a stalled gate.
+// registerZeroable is register for a count where 0 means off. Other counts refuse 0 or
+// less, which would stall a gate.
 func registerZeroable(name string, def int64, doc string) {
 	register(name, KindCount, def, doc)
 	knobs[name].zeroOK = true
 }
 
-// registerList registers a KindList knob. Its default is ALWAYS the empty list
-// — a candidate filter that admits everything — so an unset client behaves as
-// it does today.
+// registerList registers a KindList knob. Its default is always the empty list, a filter
+// that admits everything.
 func registerList(name string, doc string) {
 	register(name, KindList, 0, doc)
 }
@@ -239,20 +218,12 @@ func init() {
 		"rounds of failed dials before the pool fill rests until a death")
 	register(PoolStandbyRTTStale, KindDuration, int64(15*time.Second),
 		"how long a standby tunnel may be silent and still be promoted")
-	// The live twin of --standby-pool, for a FIXED ceiling. Unset, the boot flag
-	// wins, and its default (skyenv.SkysocksClientStandbyPool = -1) sizes the pool
-	// automatically: one tunnel per disjoint route to the exit, up to
-	// pool.size_cap. Set, the pool grows or shrinks to it on the next fill tick.
-	// The 32 below is only what a caller reading the knob unset would see.
+	// Live twin of --standby-pool. Unset, the flag wins and its default -1 auto-sizes up to
+	// pool.size_cap. The 32 is only what an unset read would return.
 	registerZeroable(PoolSize, 32,
 		"CEILING on tunnels held to the exit including the active ones; overrides --standby-pool once set (0 = active tunnels only)")
-	// The bound on an AUTO-sized pool (--standby-pool -1, the default): the pool
-	// holds as many tunnels as there are disjoint routes to the exit (one
-	// intermediate each, plus the direct transports), never more than this. Every
-	// standby tunnel is a route group on the exit too, so this is what an
-	// operator turns to trade fail-over depth against exit load. 32 is the old
-	// fixed ceiling: 128 cost the rig exit ~90 route groups (+75 MiB) and churned
-	// uploads while the pool filled.
+	// Bound on an auto-sized pool. Each standby is a route group on the exit too, and 128
+	// cost the rig exit about 90 route groups (+75 MiB) and churned uploads.
 	register(PoolSizeCap, KindCount, 32,
 		"ceiling on an auto-sized pool (--standby-pool -1): it holds one tunnel per disjoint route to the exit, up to this many")
 	register(PoolFreeze, KindBool, boolVal(false),
@@ -318,21 +289,13 @@ func init() {
 		"how long a snubbed tunnel sits out before it is re-tried with ONE chunk")
 	register(TunnelDepthMargin, KindDuration, int64(50*time.Millisecond),
 		"added to a tunnel's RTT in the bandwidth-delay queue depth")
-	// The live twin of --tunnels. Default 2 is skyenv.SkysocksClientTunnels.
-	// Setting it reconciles the ACTIVE set on the next tick — promoting from
-	// the pool to grow, parking the worst active tunnel to shrink — without
-	// restarting the app.
+	// Live twin of --tunnels (default skyenv.SkysocksClientTunnels). Setting it grows or
+	// shrinks the active set on the next tick without a restart.
 	register(TunnelCount, KindCount, 2,
 		"size of the ACTIVE tunnel set; overrides --tunnels once set, reconciled by promote/park on the next tick")
 
-	// How long the FIRST tunnel of a session may spend trying to form a route
-	// group before the dial decays to the AppDirect shortcut. The route group
-	// of tunnel 1 is an implicit upgrade — `--tunnels 2` being the default
-	// asked for it, not the operator — so it must not be able to cost the
-	// session: where no route group can be set up the dial used to hang until
-	// `proxy start --timeout` gave up on a peer this visor holds a transport
-	// to. A widening, re-dial or pool dial is never the session's only tunnel
-	// and is not bounded by this; nor is an explicit --routed.
+	// Limit on the first tunnel's route-group dial before falling back to AppDirect, so it
+	// cannot cost the session. It does not bound other dials or an explicit --routed.
 	register(TunnelGroupDialCeiling, KindDuration, int64(20*time.Second),
 		"how long the first tunnel may spend forming a route group before the dial decays to a direct session")
 
@@ -347,11 +310,8 @@ func init() {
 	register(TunnelAdoptRefusedHold, KindDuration, int64(5*time.Minute),
 		"how long the client stops adopting leg reserves after an adoption failed; a refusal is a property of the exit (an older build, no CapLegRehome), so every other reserve would be refused the same way")
 
-	// Per-APP mux width. The visor-wide adaptive ceiling and floor
-	// (`proxy mux cap|width --visor-wide`) remain the default for every app
-	// that sets neither; these two are read by the visor's dial path for the
-	// app that owns the dial, so one app's legs pin no longer lands on every
-	// other app's route groups. 0 = inherit the visor-wide value.
+	// Per-app mux cap and width, read on dial so one app's legs do not affect others.
+	// 0 inherits the visor-wide value.
 	registerZeroable(MuxCap, 0,
 		"ceiling on the mux legs this app's dials ask for (0 = the visor-wide adaptive ceiling)")
 	registerZeroable(MuxWidth, 0,
@@ -428,10 +388,8 @@ func init() {
 	register(UploadBurstPlan, KindBool, boolVal(true),
 		"place a striped upload whose chunks are ALL admitted at once by measured upload capacity and RTT, keeping the object's last chunk off the slow route")
 
-	// The spread policy (docs/design/route-spread-policy.md). The cap and the floor
-	// ship ON — max_share 0.4 over at least 3 routes, the values criterion 10 was
-	// measured with (2026-09-18) — endgame stays off and the weight is the
-	// capacity-proportional one, which is what the chunk assignment already aims at.
+	// Spread policy (docs/design/route-spread-policy.md). Cap 0.4 and floor 3 ship on,
+	// endgame stays off, and weight is by capacity.
 	register(SpreadMaxShare, KindRatio, ratio(0.4),
 		"largest fraction of one object's bytes any single route may carry (1 = uncapped)")
 	registerZeroable(SpreadMinRoutes, 3,
@@ -499,19 +457,15 @@ func Strings(name string) []string {
 	return nil
 }
 
-// ListKnob reports whether the named knob carries a token list rather than an
-// int64 — the one thing a caller parsing `key=value` has to know before it
-// picks which map the value belongs in.
+// ListKnob reports whether the knob carries a token list, which a `key=value` parser needs
+// to pick the map for the value.
 func ListKnob(name string) bool {
 	k := lookup(name)
 	return k != nil && k.def.Kind == KindList
 }
 
-// ExplicitlySet reports whether the knob has been explicitly set — the difference
-// between "the compiled default" and "set to a value that happens to equal
-// the default". Use sites that OVERRIDE a per-client configuration (the
-// range-split chunk size and concurrency, which also have boot flags) read
-// this to decide whether the knob or the flag wins.
+// ExplicitlySet reports whether the knob was set, even to its default. Sites that override
+// a boot flag use it to decide which wins.
 func ExplicitlySet(name string) bool {
 	if k := lookup(name); k != nil {
 		return k.set.Load()
@@ -569,11 +523,8 @@ func Snapshot() []Entry {
 	return out
 }
 
-// Apply installs values wholesale: a knob named in vals takes that value, a
-// knob absent from vals reverts to its compiled default. That makes a reset
-// nothing more than dropping the key on the visor side. Unknown names are
-// ignored (an older app pulling a newer visor's map). Reports whether
-// anything changed, and bumps Version if so.
+// Apply installs vals wholesale, so an absent knob reverts to its default and unknown
+// names are ignored. It reports a change and bumps Version.
 func Apply(vals map[string]int64) bool {
 	mu.RLock()
 	defer mu.RUnlock()
@@ -581,9 +532,8 @@ func Apply(vals map[string]int64) bool {
 	for _, n := range order {
 		k := knobs[n]
 		if k.def.Kind == KindList {
-			// A list knob's payload does not fit an int64 and is installed by
-			// ApplyText; leaving it out here is what keeps the two halves of
-			// one pull from clearing each other's IsSet.
+			// List knobs are installed by ApplyText. Skipping them keeps one pull's two halves from
+			// clearing each other's IsSet.
 			continue
 		}
 		v, ok := vals[n]
@@ -604,11 +554,8 @@ func Apply(vals map[string]int64) bool {
 	return changed
 }
 
-// ApplyText installs the KindList knobs wholesale, exactly as Apply does for
-// the numeric ones: a knob named in text takes that value, a knob absent from
-// it goes back to the empty list. Malformed entries are dropped rather than
-// refused — the CLI validates on the way in, and an app must not stall on a
-// value a newer visor sent it. Reports whether anything changed.
+// ApplyText is Apply for KindList knobs, where absent means empty. Malformed entries are
+// dropped, not refused, so a newer visor cannot stall an app. It reports a change.
 func ApplyText(text map[string]string) bool {
 	mu.RLock()
 	defer mu.RUnlock()
@@ -648,9 +595,8 @@ func equalList(a, b []string) bool {
 	return true
 }
 
-// splitList is the one tokenizer: comma-separated, whitespace trimmed, empties
-// dropped. Lowercasing is left to the use site, since a public key is
-// case-insensitive hex and a transport type is already lowercase.
+// splitList splits on commas, trims spaces and drops empties. Lowercasing is left to the
+// use site.
 func splitList(raw string) []string {
 	var out []string
 	for p := range strings.SplitSeq(raw, ",") {
@@ -661,9 +607,8 @@ func splitList(raw string) []string {
 	return out
 }
 
-// ParseList validates and normalises a KindList value the way Parse does for
-// an int64 one. A pool.exclude_pks entry must be a full 66-hex-character
-// public key — a truncated key would silently exclude nothing.
+// ParseList validates and normalizes a KindList value. A pool.exclude_pks entry must be a
+// full 66-hex public key, as a truncated one would silently exclude nothing.
 func ParseList(name, raw string) (string, error) {
 	k := lookup(name)
 	if k == nil {
@@ -694,9 +639,8 @@ func Reset() bool {
 	return numeric || text
 }
 
-// Parse turns a human value into the knob's int64 payload. Bytes accept a
-// plain number of bytes or a IEC/SI suffix (4MiB, 4M, 512KiB); durations take
-// Go syntax (250ms, 5s, 4m); ratios a float; counts an integer.
+// Parse turns a human value into the int64 payload. Bytes accept IEC/SI suffixes (4MiB),
+// durations Go syntax, ratios a float and counts an integer.
 func Parse(name, raw string) (int64, error) {
 	k := lookup(name)
 	if k == nil {

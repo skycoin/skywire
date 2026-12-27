@@ -55,9 +55,8 @@ func BenchmarkCacheCleanDown(b *testing.B) {
 	fillCache(b, c, 20000, 20000+b.N)
 }
 
-// Evicting items with pending rc changes writes all of them in one
-// transaction. One batched Inc each waited out bbolt's batch delay in turn,
-// about 10 ms per item, while holding the cache lock.
+// TestCacheCleanDownWritesPendingRCInOneBatch checks that pending rc changes are written
+// in one tx, not one batch delay per item under the cache lock.
 func TestCacheCleanDownWritesPendingRCInOneBatch(t *testing.T) {
 	conf := NewConfig()
 	conf.DataDir = t.TempDir()

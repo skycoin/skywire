@@ -1,15 +1,5 @@
-// Package group — pkg/skychat/group/admin_republish_test.go:
-// targeted coverage for the admin-aggregator Beta slice — the
-// onUpdate admin-side republish path that writes verified leaves
-// VERBATIM (same path, same body bytes) onto the admin's own
-// publisher feed.
-//
-// Scope: the onUpdate code branch only — does the admin republish
-// fire when it should, NOT fire when it shouldn't (non-admin
-// session, own message, heartbeat, bad signature), and use the
-// original ev.Value bytes (so ModePrivate ciphertext doesn't leak
-// as plaintext through a re-marshal). Cross-visor convergence
-// belongs in the integration PR.
+// Tests that onUpdate republishes verified leaves verbatim onto the admin's feed, and only
+// when it should (admin, not own message, not heartbeat, good signature).
 package group
 
 import (
@@ -25,11 +15,8 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// adminSessionFixture builds a Session whose owner == MyPK == admin,
-// wired to a real in-memory publisher so we can read back what
-// onUpdate wrote. Mirrors testPublisherSession (gossip_emit_test.go)
-// but sets up an inbox dedup set and a no-op handler so the loop in
-// onUpdate doesn't crash on nil h.
+// adminSessionFixture builds an admin-owned Session with a real in-memory publisher, a
+// dedup set and a no-op handler so onUpdate does not crash on a nil one.
 func adminSessionFixture(t *testing.T) *Session {
 	t.Helper()
 	pk, sk := cipher.GenerateKeyPair()
@@ -50,9 +37,8 @@ func adminSessionFixture(t *testing.T) *Session {
 	}
 }
 
-// nonAdminSessionFixture builds a Session whose MyPK is NOT in the
-// group's admin set, so the AdministeredBy gate in onUpdate fails. Used to
-// confirm the republish branch is properly gated.
+// nonAdminSessionFixture builds a Session whose MyPK is not an admin, to check that the
+// republish branch is gated.
 func nonAdminSessionFixture(t *testing.T) *Session {
 	t.Helper()
 	pk, sk := cipher.GenerateKeyPair()
@@ -75,10 +61,8 @@ func nonAdminSessionFixture(t *testing.T) *Session {
 	}
 }
 
-// makeSignedLeaf builds a Message authored by senderSk, marshals it,
-// and returns (path, body) suitable for synthesizing an UpdateEvent
-// that mirrors what an admin would observe from a peerSub on
-// senderPk's per-peer feed.
+// makeSignedLeaf builds a message signed by senderSk and returns the path and body of an
+// UpdateEvent as an admin would see it from the sender's feed.
 func makeSignedLeaf(t *testing.T, senderPK cipher.PubKey, senderSK cipher.SecKey, text string, ts time.Time, seq uint64) (string, []byte) {
 	t.Helper()
 	msg := Message{SenderPK: senderPK, Text: text, TS: ts}
@@ -107,12 +91,8 @@ func TestAdminRepublishesVerifiedLeafVerbatim(t *testing.T) {
 	}
 }
 
-// TestAdminRepublishPreservesCiphertext guards the path-rewrite
-// regression a naive impl would introduce: if the admin re-marshaled
-// msg AFTER the ModePrivate decrypt block had cleared msg.Ciphertext /
-// .Nonce and stuffed plaintext into msg.Text, the republished body
-// would leak the plaintext to every non-admin subscriber on the
-// admin's canonical feed. Verbatim-by-ev.Value is the protection.
+// TestAdminRepublishPreservesCiphertext checks that the admin republishes ev.Value
+// verbatim, since re-marshaling a decrypted message would leak the plaintext.
 func TestAdminRepublishPreservesCiphertext(t *testing.T) {
 	s := adminSessionFixture(t)
 	// Switch the fixture's mode to private with a key so the decrypt
@@ -157,9 +137,8 @@ func TestAdminRepublishPreservesCiphertext(t *testing.T) {
 	}
 }
 
-// A plain member mirrors by default — that is what lets it serve the room
-// when no admin is online. It stops when the group's admins turn peer
-// backfill off, and when this visor opts out of the fanout locally.
+// A plain member mirrors by default so the room is served with no admin online. It stops
+// when admins turn peer backfill off or this visor opts out of the fanout.
 func TestNonAdminMirrorsUnlessBackfillIsOff(t *testing.T) {
 	senderPK, senderSK := cipher.GenerateKeyPair()
 	ts := time.Unix(1700000000, 0).UTC()
@@ -200,11 +179,7 @@ func TestNonAdminMirrorsUnlessBackfillIsOff(t *testing.T) {
 
 func TestAdminSkipsOwnMessage(t *testing.T) {
 	s := adminSessionFixture(t)
-	// Own-message: synthesize a leaf with SenderPK == s.cfg.MyPK at a
-	// fresh seq. The path that onUpdate looks at uses MyPK; our test
-	// leaf was never written by publishAs, so if the admin republishes
-	// it we'd see it appear on s.pub. The gate (msg.SenderPK !=
-	// s.cfg.MyPK) should suppress that write.
+	// An own message (SenderPK == MyPK) must not be republished onto s.pub.
 	ts := time.Unix(1700000000, 0).UTC()
 	path, body := makeSignedLeaf(t, s.cfg.MyPK, s.cfg.MySK, "from me", ts, 99)
 
@@ -252,14 +227,8 @@ func TestAdminSkipsBadSignature(t *testing.T) {
 	}
 }
 
-// TestAdminDedupSuppressesSecondRepublish exercises the loop guard:
-// when the same canonical leaf arrives twice (e.g. via two peerSubs
-// observing the same source feed), the second observation must NOT
-// produce a second Put. Otherwise N peers fanning out to one admin
-// produce N writes to the same path. Treestore.Put on identical
-// content is a no-op but the round-trip is still wasted, and once
-// cross-admin subscription lands (Gamma's slice) the loop guard
-// becomes load-bearing against ping-pong.
+// TestAdminDedupSuppressesSecondRepublish checks that the same leaf seen twice is put once,
+// so N peers do not cause N writes or cross-admin ping-pong.
 func TestAdminDedupSuppressesSecondRepublish(t *testing.T) {
 	s := adminSessionFixture(t)
 	senderPK, senderSK := cipher.GenerateKeyPair()
@@ -272,12 +241,8 @@ func TestAdminDedupSuppressesSecondRepublish(t *testing.T) {
 		t.Fatalf("first observation should have republished verbatim")
 	}
 
-	// Second observation of the SAME canonical leaf — dedupKey collapses
-	// to the same suffix, dedup.Add returns false, the loop continues
-	// past every gate including ours. We can't tell from pub.Get that
-	// the Put didn't fire a second time (content identical), but we
-	// CAN tell from the dedup set state: Add of the same key returns
-	// false, which is what the loop relies on.
+	// Identical content hides a second Put from pub.Get, so check that dedup.Add of the same
+	// key returns false, which the loop relies on.
 	if s.dedup.Add(dedupKey(path)) {
 		t.Errorf("dedup set should suppress second add of the same canonical key")
 	}

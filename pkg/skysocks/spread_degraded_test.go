@@ -17,18 +17,8 @@ import (
 	"github.com/skycoin/skywire/pkg/skysocks/skysettings"
 )
 
-// A session that came up on FEWER routes than it asked for is degraded, not
-// broken: it must still serve, and the spread floor must never hold a byte back
-// waiting for routes that do not exist.
-//
-// This is the client half of the `proxy start` fix. The app now reports Running
-// on its first tunnel and widens toward --tunnels in the background, so a
-// topology with one route to the exit (the three-visor docker e2e, a two-node
-// lab) leaves a client whose target is 2 and whose live width is 1 — with
-// spread.min_routes asking for 3 on top of that. ensureMinRoutes NEVER dials:
-// it promotes what the pool holds and reports the width it reached, and the
-// planner runs the object on that width. Nothing blocks, nothing errors, and
-// every chunk goes out over the one route there is.
+// A session with fewer routes than asked must still serve, as ensureMinRoutes never dials.
+// spread.min_routes must not hold back any byte on a one-route topology.
 func TestSpreadMinRoutesDoesNotStallASingleRouteSession(t *testing.T) {
 	t.Cleanup(func() { skysettings.Reset() })
 
@@ -73,9 +63,8 @@ func TestSpreadMinRoutesDoesNotStallASingleRouteSession(t *testing.T) {
 	require.Equal(t, want, sha256.Sum256(got), "the degraded session must still deliver the object byte-identically")
 }
 
-// The same floor on the upload half: a striped POST over one route places every
-// The same floor on the upload half: a striped POST over ONE route places every
-// chunk rather than stalling on a min_routes that cannot be met.
+// The same floor on upload: a striped POST over one route places every chunk rather than
+// stalling on a min_routes that cannot be met.
 func TestSpreadMinRoutesDoesNotStallASingleRouteUpload(t *testing.T) {
 	t.Cleanup(func() { skysettings.Reset() })
 	defer restoreUploadTunables(uploadChunkBytes, uploadMemBytes, uploadStripeMinBytes, uploadConcurrency)()

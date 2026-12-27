@@ -34,9 +34,8 @@ func groupListenRPC(ctx context.Context, cmd *cobra.Command, since time.Time, on
 	})
 }
 
-// groupInboxFollow prints the inbox once, keeping messages newer than since,
-// then every later arrival. It redials after errors. A visor without
-// GroupWait is polled every interval instead.
+// groupInboxFollow prints inbox messages newer than since, then later arrivals, and
+// redials after errors. A visor without GroupWait is polled every interval instead.
 func groupInboxFollow(ctx context.Context, dial func() (groupInbox, error), since time.Time, wait, interval time.Duration, emit func(visorapi.GroupMessage)) {
 	const (
 		minBackoff = time.Second

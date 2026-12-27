@@ -33,9 +33,8 @@ func floodRequests(t *testing.T, c *Conn, m msg.Msg, n int) int {
 	return int(refused.Load())
 }
 
-// TestServesAreBoundedPerConn floods a node with RqObject for an object it
-// is still waiting for, and RqDelta for a Root it does not have yet. Each
-// would park a goroutine for a long wait, so past the cap they are refused.
+// TestServesAreBoundedPerConn checks that RqObject and RqDelta requests that would wait
+// are refused past the per-conn cap.
 func TestServesAreBoundedPerConn(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("CXO node tests are unreliable on Windows CI runners")

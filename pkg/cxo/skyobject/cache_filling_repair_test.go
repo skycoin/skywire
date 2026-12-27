@@ -8,18 +8,8 @@ import (
 	"github.com/skycoin/skywire/pkg/cxo/data"
 )
 
-// TestCacheSetRepairsFillingItemWithMissingBacking proves the
-// filling-invariant repair in Cache.setFilling.
-//
-// A "filling" cache item (val==nil, so isFilling()==true) is tracked on
-// the assumption that its value already lives in the CXDS — incFilling
-// only Get/Inc's it. When the backing object is deleted while the
-// placeholder lingers in c.is (refcount GC / prune racing a cache
-// eviction), that invariant is violated. Before the repair, Cache.Set on
-// such an item routed to setFilling->incFilling->db.Get, which returns
-// "not found" and never writes the value — so the object could never be
-// restored (the treestore self-heal freeze). After the repair, Set
-// carries the value and persists it, restoring the object.
+// TestCacheSetRepairsFillingItemWithMissingBacking checks that Set persists the value of
+// a filling item whose CXDS backing was deleted.
 func TestCacheSetRepairsFillingItemWithMissingBacking(t *testing.T) {
 	conf := NewConfig()
 	conf.InMemoryDB = true

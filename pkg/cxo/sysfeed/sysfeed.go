@@ -1,13 +1,7 @@
 // Package sysfeed pkg/cxo/sysfeed/sysfeed.go c2-net-cxo
 //
-// Leaf names a visor uses for the registrations it carries on its system feed
-// (dmsg port 50, the telemetry feed TPD aggregates). When dmsg discovery, the address
-// resolver or service discovery runs in the transport discovery's process,
-// its host labels the local link to it transport.LabelSysFeed, and visors
-// then publish its registrations here instead of on a CXO feed of its own. See docs/design/cxo-one-feed-per-visor.md.
-//
-// The leaves sit at the top of the Root, next to "tp-list", so the transport
-// discovery's targeted fetch reads them from the same few objects.
+// Names of a visor's leaves on its system feed (dmsg port 50), used by services in TPD's
+// process (transport.LabelSysFeed). See docs/design/cxo-one-feed-per-visor.md.
 package sysfeed
 
 import "strings"
@@ -15,9 +9,8 @@ import "strings"
 // Prefix starts every registration leaf on the system feed.
 const Prefix = "reg."
 
-// Prefixes of each service's leaves. A service's leaf is its prefix followed
-// by the name it uses on its own feed, so "entry" on the dmsg discovery feed
-// is "reg.dmsgd.entry" here.
+// Prefixes of each service's leaves. A leaf is the prefix plus the name on the service's
+// own feed, so "entry" on the dmsg discovery feed is "reg.dmsgd.entry" here.
 const (
 	DmsgdPrefix = Prefix + "dmsgd."
 	ARPrefix    = Prefix + "ar."

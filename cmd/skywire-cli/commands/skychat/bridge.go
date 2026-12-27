@@ -250,9 +250,8 @@ WantedBy=multi-user.target
 `, bridgeTelegramTokenEnv, exe, clirpc.AddrOfRun(), chat, group)
 }
 
-// bridgeGroupRPC is a skychat group reached over the visor RPC, the same
-// calls `group send` and `group listen` make. A failed call drops the
-// connection so the next one dials again after a visor restart.
+// bridgeGroupRPC is a skychat group over the visor RPC. A failed call drops the connection so
+// the next one dials again after a visor restart.
 type bridgeGroupRPC struct {
 	flags   *pflag.FlagSet
 	groupID string
@@ -398,9 +397,8 @@ func (g *bridgeGroupRPC) FilePost(_ context.Context, path, name string) (string,
 // from its sender.
 var bridgeFilePollInterval = 2 * time.Second
 
-// FileFetch reads the attachment from skychat's /files/, under the names
-// findFileByID in cmd/apps/skychat/commands/filebackfill.go looks for. A
-// file not held yet is requested from its sender with /request-file.
+// FileFetch reads an attachment from skychat's /files/, under findFileByID's names. A file not
+// held is requested from its sender with /request-file.
 func (g *bridgeGroupRPC) FileFetch(ctx context.Context, f bridge.GroupFile, limit int64, dst io.Writer) error {
 	names := []string{f.ID + strings.ToLower(filepath.Ext(f.Name))}
 	if n := bridge.MediaFileName(f.Name); n != "" {

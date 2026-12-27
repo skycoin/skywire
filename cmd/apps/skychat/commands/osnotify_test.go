@@ -1,9 +1,7 @@
 // Package commands cmd/apps/skychat/commands/osnotify_test.go c4-app-chat
 //
-// Unit coverage for the host-OS notification plumbing that doesn't touch the OS:
-// the capability lease + uiCanNotify gate, the /notify-capable handler, and the
-// title/preview helpers. The real osnotify backend is never invoked here (see
-// TestMain), so no desktop notification is posted during the suite.
+// Tests for the notification lease, the /notify-capable handler and the text helpers. The real
+// osnotify backend is never called (see TestMain).
 package commands
 
 import (
@@ -20,14 +18,8 @@ import (
 	"github.com/skycoin/skywire/pkg/skychat/group"
 )
 
-// appLogRecorder is the package-wide appLog sink, installed ONCE by TestMain.
-//
-// appLog is a plain global func var that background loops (the pollers, the
-// cxo-group Connect/reconnect goroutines, the tcp-direct dialers) call from
-// goroutines which routinely outlive the test that started them. Any test that
-// assigned appLog itself would therefore race those readers. Installing one
-// mutex-guarded recorder up front means nothing ever writes the variable again,
-// and a test that wants to assert on log output reads the recorder instead.
+// appLogRecorder is the appLog sink TestMain installs once. Tests must not assign appLog,
+// because background goroutines outlive tests and would race the write.
 type appLogRecorder struct {
 	mu    sync.Mutex
 	lines []string
@@ -59,9 +51,7 @@ func (r *appLogRecorder) since(n int) []string {
 var testAppLog = &appLogRecorder{}
 
 func TestMain(m *testing.M) {
-	// Never fire a real host-OS notification during the suite: handleConn-driven
-	// tests reach notifyOSInbound, and on a developer desktop
-	// osnotify.Available() is true, which would otherwise pop real notifications.
+	// Never post real notifications from the suite. A developer desktop would otherwise get them.
 	osNotify = false
 	appLog = testAppLog.record
 	os.Exit(m.Run())
@@ -155,11 +145,8 @@ func TestUICanNotify(t *testing.T) {
 	}
 }
 
-// TestShouldNotifyOS pins the no-double-fire rule that survives the move to the
-// visor-global hub. skychat keeps deciding WHETHER (it alone knows the focused
-// thread and the per-thread mutes); the visor decides WHERE. If this gate ever
-// let both tiers through, one inbound message would surface twice — once from
-// the browser's Web Notification and once from whichever sink the hub picks.
+// TestShouldNotifyOS checks that nothing fires twice. skychat decides whether to notify and
+// the visor decides where.
 func TestShouldNotifyOS(t *testing.T) {
 	cases := []struct {
 		name             string
@@ -178,10 +165,8 @@ func TestShouldNotifyOS(t *testing.T) {
 	}
 }
 
-// TestNotifyOSInboundRespectsDisableFlag guards the TestMain contract: the
-// suite flips the single osNotify flag to keep handleConn-driven tests from
-// posting real desktop notifications, so that flag must remain the first and
-// sufficient short-circuit.
+// TestNotifyOSInboundRespectsDisableFlag checks that osNotify=false alone stops
+// notifications, which TestMain relies on.
 func TestNotifyOSInboundRespectsDisableFlag(t *testing.T) {
 	if osNotify {
 		t.Fatal("TestMain must leave osNotify=false, or the suite pops real notifications")

@@ -1,20 +1,7 @@
 // Package group pkg/skychat/group/message_pin.go c3-app-chat
-// pinned messages.
 //
-// A pin or unpin is a ModerationMutation with ModOpMessagePin or
-// ModOpMessageUnpin. It names the message the way a remove record does, by
-// sender, timestamp and body hash, and lives at the stable path
-// mod/pin/<sender>/<ts>, so an unpin overwrites the pin it undoes. Visors
-// that mirror leaves re-put a newly applied record verbatim.
-//
-// Admins may always pin. Members may when the group grants
-// PermPinMessages. Only the founder may unpin a pin the founder made,
-// matching the founder immunity of ban, mute and remove. The newest record
-// for a message wins, so every reader converges on the same pins in the
-// same order: newest first, at most PinnedMessagesCap of them.
-//
-// This is not the chat list pin in pkg/skychat/pin, which is one
-// operator's own ordering of their chats.
+// Pinned messages, signed records at mod/pin/<sender>/<ts>. Admins, or members with
+// PermPinMessages, may pin. Only the founder unpins the founder's pin, and newest wins.
 package group
 
 import (
@@ -35,9 +22,8 @@ const PinnedMessagesCap = 20
 // They are kept so a stale pin arriving late cannot undo a newer unpin.
 const pinRecordsCap = 256
 
-// pinPathPrefix is where pin records go on a feed. Under
-// ModerationPathPrefix so older readers hand it to the moderation
-// reconciler, which drops the unknown op.
+// pinPathPrefix is where pin records go. It is under ModerationPathPrefix so older readers
+// hand it to the moderation reconciler, which drops the unknown op.
 const pinPathPrefix = ModerationPathPrefix + "/pin"
 
 // ErrPinNotPermitted is returned when a member of a group that does not
@@ -152,9 +138,8 @@ func pinOf(m ModerationMutation) PinnedMessage {
 	}
 }
 
-// pinIssuerAllowedLocked reports whether pk may pin: an admin, or a member
-// in good standing of a group that lets members pin. Caller holds
-// membersMu.
+// pinIssuerAllowedLocked reports whether pk is an admin, or a member in good standing where
+// members may pin. Caller holds membersMu.
 func (s *Session) pinIssuerAllowedLocked(pk cipher.PubKey) bool {
 	return s.memberMayLocked(pk, PermPinMessages)
 }
@@ -191,9 +176,8 @@ func (s *Session) Pins() []PinnedMessage {
 	return s.cfg.Record.Pins()
 }
 
-// PublishPin signs a pin (or, with pin false, an unpin) of the message from
-// sender at tsNano with body hash sha, writes it to this session's feed and
-// applies it here.
+// PublishPin signs a pin, or an unpin if pin is false, of the message from sender at tsNano
+// with body hash sha, writes it to the feed and applies it.
 func (s *Session) PublishPin(sender cipher.PubKey, tsNano int64, sha string, pin bool) error {
 	return s.publishPinAt(sender, tsNano, sha, pin, time.Now().UTC(), true)
 }

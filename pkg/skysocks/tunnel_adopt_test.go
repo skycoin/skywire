@@ -130,9 +130,8 @@ func TestReservesFromSnapshot(t *testing.T) {
 	require.Equal(t, []uint16{40003, 40001, 40004}, ports)
 }
 
-// A refused adoption is a property of the EXIT: no other reserve is tried for
-// tunnel.adopt_refused_hold, and the slot is filled by a dial the moment the
-// adoption fails when there is no own standby to promote.
+// A refused adoption holds all adoptions for tunnel.adopt_refused_hold, and with no
+// standby to promote the slot is filled by a dial at once.
 func TestAdoptRefusalHoldsFurtherAdoptions(t *testing.T) {
 	t.Cleanup(func() { skysettings.Reset() })
 	c := liveOpsClient(t, 0)

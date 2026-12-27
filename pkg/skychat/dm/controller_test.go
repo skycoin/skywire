@@ -138,9 +138,8 @@ func TestController_SendReceive(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = ctrlA.Close(); _ = ctrlB.Close() }) //nolint
 
-	// Plain send A -> B. Even with no ack or reply requested the message rides
-	// an envelope with a minted id — replies, read ticks and delete-for-everyone
-	// all key on it, on the native app and the wasm visor alike.
+	// Even a plain send rides an envelope with a minted id, which replies, read ticks and
+	// delete-for-everyone key on.
 	res, err := ctrlA.Send(context.Background(), pkB, appnet.TypeDmsg, "hello B", SendOpts{})
 	if err != nil {
 		t.Fatalf("send: %v", err)
@@ -161,15 +160,8 @@ func TestController_SendReceive(t *testing.T) {
 	}
 }
 
-// TestController_AcceptedConnIsCached pins what Connected answers: "are we
-// connected to this peer", not "have we dialed this peer".
-//
-// The skychat app's file-transfer policy asks exactly that question before
-// taking an inbound file (isEstablishedPeer → Connected). While accepted conns
-// were left out of the cache, a peer who had only ever connected TO us was
-// invisible to it: every file they offered was declined as coming from a
-// stranger, while their text messages — which arrive on that very conn — kept
-// working, so nothing about the failure pointed at the connection.
+// TestController_AcceptedConnIsCached checks that Connected includes peers who only dialed
+// us, or the file-transfer policy declines their offers (isEstablishedPeer).
 func TestController_AcceptedConnIsCached(t *testing.T) {
 	hub := newMemHub()
 	pkA, pkB := mustPK(t), mustPK(t)
@@ -256,9 +248,8 @@ func TestController_AckRoundTrip(t *testing.T) {
 }
 
 func TestController_ServeAndStats(t *testing.T) {
-	// Serve injects an already-established conn (the TCP-direct shape): a
-	// framed conn whose RemoteAddr reports an appnet.Addr. A frame written to
-	// the other end should surface as an inbound event and bump InboundMsgs.
+	// Serve takes an established conn (the TCP-direct shape), and a frame written to it should
+	// surface as an inbound event and bump InboundMsgs.
 	pkPeer := mustPK(t)
 	rec := &recorder{}
 	ctrl := New(Config{Networks: []appnet.Type{appnet.TypeDmsg}, OnEvent: rec.on})
@@ -415,9 +406,8 @@ func TestController_AckTimeoutNoPeer(t *testing.T) {
 	}
 }
 
-// TestController_AutoDmsgFirstThenSkynetUpgrade verifies auto mode: the first
-// send (no warm conn) goes over dmsg immediately, a background warm upgrades the
-// cached conn to skynet, and the next auto send reuses the skynet conn.
+// TestController_AutoDmsgFirstThenSkynetUpgrade checks that auto mode sends over dmsg
+// first, warms skynet in the background, and then uses the skynet conn.
 func TestController_AutoDmsgFirstThenSkynetUpgrade(t *testing.T) {
 	hub := newMemHub()
 	pkA, pkB := mustPK(t), mustPK(t)
@@ -474,9 +464,8 @@ func TestController_AutoDmsgFirstThenSkynetUpgrade(t *testing.T) {
 	}
 }
 
-// TestController_RawTextPeerStillDecodes pins interop with a pre-envelope peer:
-// a bare-text frame (what RawText sends, and what older peers put on the wire)
-// is still surfaced as a chat line — it just has no id to address.
+// TestController_RawTextPeerStillDecodes checks that a bare-text frame from an older peer
+// or RawText still shows as a chat line, with no id.
 func TestController_RawTextPeerStillDecodes(t *testing.T) {
 	hub := newMemHub()
 	pkOld, pkB := mustPK(t), mustPK(t)
@@ -504,12 +493,8 @@ func TestController_RawTextPeerStillDecodes(t *testing.T) {
 	}
 }
 
-// TestController_OutEventNamesTheConnsNetwork pins that the outbound event and
-// SendResult report the transport the frame actually left on, not the network
-// the caller named. The standalone app's tcp-direct listener hands accepted
-// conns to the cache; a reply to that peer rides the cached conn while the HTTP
-// handler still passes its skynet default. Seen live: inbound said tcp-direct,
-// outbound said skynet, for the same conversation.
+// TestController_OutEventNamesTheConnsNetwork checks that the outbound event and
+// SendResult name the network the frame left on, not the one the caller named.
 func TestController_OutEventNamesTheConnsNetwork(t *testing.T) {
 	hub := newMemHub()
 	pkA, pkB := mustPK(t), mustPK(t)

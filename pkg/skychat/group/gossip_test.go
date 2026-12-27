@@ -1,10 +1,5 @@
-// Package group — pkg/skychat/group/gossip_test.go: unit
-// coverage for the signed-mutation envelopes added by gossip.go.
-//
-// Scope is pure types + sign + verify + JSON round-trip; the
-// reconciler that applies mutations to a local Record lives in a
-// separate file (subsequent PR) and gets its own integration-shape
-// tests against the Manager surface.
+// Unit tests for the signed mutation envelopes in gossip.go. The reconciler is tested
+// separately.
 package group
 
 import (
@@ -18,19 +13,15 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 )
 
-// gossipKeys produces a deterministic-feeling but fresh PK/SK pair
-// for each test. Pulled out so individual tests don't repeat the
-// boilerplate.
+// gossipKeys returns a fresh PK and SK pair for a test.
 func gossipKeys(t *testing.T) (cipher.PubKey, cipher.SecKey) {
 	t.Helper()
 	pk, sk := cipher.GenerateKeyPair()
 	return pk, sk
 }
 
-// gossipBaseRoster builds a populated-but-unsigned RosterMutation
-// for the test's own arrangement. PeerPK / IssuedAt / GroupID are
-// fixed so test failures point at semantic mismatches, not
-// nondeterminism.
+// gossipBaseRoster builds an unsigned RosterMutation with fixed fields, so failures are
+// not from nondeterminism.
 func gossipBaseRoster(peer cipher.PubKey) RosterMutation {
 	return RosterMutation{
 		GroupID:   uuid.MustParse("72afa409-8b2e-4323-aa1e-8be57f30ebd5"),
@@ -116,9 +107,7 @@ func TestVerifyDetectsTamperedField(t *testing.T) {
 }
 
 func TestVerifyDetectsWrongIssuer(t *testing.T) {
-	// Sign with sk1, swap IssuerPK to pk2 — the verifier should
-	// reject because the signature still recovers to pk1 but the
-	// envelope claims pk2.
+	// Signing with sk1 and claiming pk2 as IssuerPK must be rejected.
 	_, sk1 := gossipKeys(t)
 	pk2, _ := gossipKeys(t)
 	peer, _ := gossipKeys(t)
@@ -183,9 +172,8 @@ func TestVerifyRejectsUnknownOp(t *testing.T) {
 	_, sk := gossipKeys(t)
 	peer, _ := gossipKeys(t)
 	m := gossipBaseRoster(peer)
-	// Sign at a valid Op, then mutate to an invalid Op AFTER
-	// signing — verifier should reject on the op-range check
-	// before reaching the signature path.
+	// Change Op to an invalid value after signing, which the op-range check must reject before
+	// the signature.
 	if err := SignRoster(&m, sk); err != nil {
 		t.Fatalf("SignRoster: %v", err)
 	}
@@ -261,9 +249,7 @@ func TestUnmarshalRejectsTamperedWire(t *testing.T) {
 }
 
 func TestCanonicalBytesIsStableAcrossRuns(t *testing.T) {
-	// Two identical envelopes (same fields) must hash to the same
-	// canonical bytes so a re-signed mutation produces a verifying
-	// signature for any party reconstructing the canonical form.
+	// Identical envelopes must give the same canonical bytes so any party can verify them.
 	_, sk := gossipKeys(t)
 	peer, _ := gossipKeys(t)
 	a := gossipBaseRoster(peer)
@@ -274,9 +260,7 @@ func TestCanonicalBytesIsStableAcrossRuns(t *testing.T) {
 	if err := SignRoster(&b, sk); err != nil {
 		t.Fatalf("SignRoster b: %v", err)
 	}
-	// Secp256k1 signatures are randomized via the nonce k, so the
-	// signatures themselves differ — but both must verify against
-	// the same envelope.
+	// secp256k1 signatures are randomized, so they differ, but both must verify.
 	if err := VerifyRoster(a); err != nil {
 		t.Fatalf("VerifyRoster a: %v", err)
 	}

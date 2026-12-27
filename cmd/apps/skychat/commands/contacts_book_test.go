@@ -16,9 +16,8 @@ import (
 	"github.com/skycoin/skywire/pkg/skychat/contacts"
 )
 
-// TestNicknameBeatsContactBook checks the UI and notifications show the visor
-// contact book's name only where there is no skychat nickname, and that the
-// export carries nicknames alone.
+// TestNicknameBeatsContactBook checks that the visor book's name shows only where there is no
+// skychat nickname, and that the export carries nicknames alone.
 func TestNicknameBeatsContactBook(t *testing.T) {
 	a, _ := cipher.GenerateKeyPair()
 	b, _ := cipher.GenerateKeyPair()
@@ -79,9 +78,8 @@ func serveBook(t *testing.T, h http.HandlerFunc, method, target, body string) *h
 	return rec
 }
 
-// TestContactsBookIsTheVisorBook checks the Skychat address book lists, adds
-// to and removes from the visor contact book, so a contact added on the
-// hypervisor's Contacts page shows in Skychat and the other way round.
+// TestContactsBookIsTheVisorBook checks that the Skychat address book lists, adds to and
+// removes from the visor contact book.
 func TestContactsBookIsTheVisorBook(t *testing.T) {
 	withContactStore(t)
 	honor, _ := cipher.GenerateKeyPair()
@@ -116,9 +114,8 @@ func TestContactsBookIsTheVisorBook(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 }
 
-// TestContactsBookImportFillsGaps checks the page's older saved list moves
-// into the visor book without renaming a contact the book already holds, and
-// that a key with no name gets the nickname or the shortened key.
+// TestContactsBookImportFillsGaps checks that the import renames no contact the book holds,
+// and that a key with no name gets the nickname or the shortened key.
 func TestContactsBookImportFillsGaps(t *testing.T) {
 	store := withContactStore(t)
 	held, _ := cipher.GenerateKeyPair()

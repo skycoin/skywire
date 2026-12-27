@@ -11,40 +11,17 @@ import (
 	"github.com/skycoin/skywire/pkg/vpnrouter/meshgw"
 )
 
-// A Router turns a visor into a VPN gateway: it aggregates downstream LAN/WiFi
-// clients on a local interface and forwards their traffic into the mesh-VPN
-// tunnel that the vpn-client app maintains (with NAT), so an ordinary laptop or
-// phone reaches the internet through Skywire without running any Skywire
-// software itself.
-//
-// The router is a COMPANION to vpn-client: vpn-client owns the tunnel interface
-// (tun*) to the chosen VPN server; the router owns the downstream interface plus
-// the forwarding/NAT between them. Both are ordinary launcher apps; enable both
-// (AutoStart) on the visor that should act as the gateway.
-//
-// Two variants share one code path — the only difference is whether an
-// 802.11 AP is brought up on the downstream interface:
-//   - Ethernet-out: LANInterface is a second wired NIC (e.g. eth1); clients plug
-//     in (or sit behind a switch). Works on the existing Skyminer SBCs.
-//   - WiFi-out: LANInterface is an AP-capable wireless NIC (e.g. wlan0) and WiFi
-//     is set, so hostapd additionally beacons an SSID. Needs a chipset whose
-//     driver does hostapd AP mode (Pi onboard, or a MT7612U USB dongle).
-//
-// Either way dnsmasq serves DHCP + DNS on the downstream subnet, and the
-// downstream→tunnel path is masqueraded. The heavy lifting (IPv4 forwarding, NAT
-// masquerade) reuses the same helpers the vpn-server app uses — see
-// os_server_linux.go.
+// A Router makes a visor a VPN gateway, serving LAN or WiFi clients (DHCP and DNS) and
+// NATing them into the tunnel that vpn-client owns. Enable both apps.
 
 // RouterConfig is the platform-neutral configuration for a VPN router.
 type RouterConfig struct {
-	// LANInterface is the downstream interface that serves clients — a wired NIC
-	// (e.g. "eth1") for the ethernet-out variant, or an AP-capable wireless NIC
-	// (e.g. "wlan0") for the WiFi-out variant.
+	// LANInterface is the downstream interface, a wired NIC (eth1) or an AP-capable wireless
+	// one (wlan0).
 	LANInterface string
 
-	// TUNInterface is the upstream mesh-VPN tunnel to masquerade into (e.g.
-	// "tun0"), owned by the vpn-client app. Empty = auto-detect the first tun*
-	// interface once vpn-client has brought it up.
+	// TUNInterface is the VPN tunnel to masquerade into, owned by vpn-client. Empty means the
+	// first tun* interface.
 	TUNInterface string
 
 	// Gateway is the router's own address on the downstream subnet (the default
@@ -71,26 +48,20 @@ type RouterConfig struct {
 	// LANInterface. Nil = ethernet-out (no AP).
 	WiFi *WiFiConfig
 
-	// MeshDial, when non-nil, enables the MESH GATEWAY: the router's DNS answers
-	// *.dmsg / *.skynet with synthetic IPs, and a transparent proxy dials those
-	// targets over the mesh via this func — so any downstream client can reach
-	// dmsg/skynet services by name. The vpn-router app supplies a dialer backed
-	// by its app.Client. Nil = mesh gateway off. See pkg/vpnrouter/meshgw.
+	// MeshDial, when non-nil, enables the mesh gateway, so downstream clients can reach dmsg
+	// and skynet names (pkg/vpnrouter/meshgw).
 	MeshDial meshgw.MeshDial
 
 	// MeshGatewayCIDR is the private range the mesh gateway leases synthetic IPs
 	// from. Empty defaults to defaultMeshGatewayCIDR. Ignored when MeshDial nil.
 	MeshGatewayCIDR string
 
-	// MeshAliases maps friendly names to destination PKs, so a client can reach
-	// `http://<alias>.dmsg` instead of the raw `<pk-label>.dmsg`. May be nil.
-	// Ignored when MeshDial nil.
+	// MeshAliases maps friendly names to PKs for `<alias>.dmsg`. May be nil, and is ignored
+	// when MeshDial is nil.
 	MeshAliases map[string]cipher.PubKey
 
-	// MeshTLSMinter, when non-nil (and MeshDial set), enables TLS-MITM for the
-	// mesh gateway: HTTPS to *.dmsg / *.skynet is terminated with a leaf minted
-	// here and bridged to the plain-HTTP mesh upstream, so browsers get a secure
-	// context. LAN clients must trust the minter's CA. Ignored when MeshDial nil.
+	// MeshTLSMinter enables TLS-MITM for mesh HTTPS, so LAN clients must trust its CA. It is
+	// ignored when MeshDial is nil.
 	MeshTLSMinter skynetca.LeafMinter
 }
 
@@ -101,9 +72,8 @@ const defaultMeshGatewayCIDR = "100.64.0.0/16"
 // WiFiConfig configures the hostapd access point for the WiFi-out variant.
 type WiFiConfig struct {
 	SSID string
-	// Passphrase is the WPA2 pre-shared key (8–63 chars). Empty = open network
-	// (allowed but strongly discouraged; validate() warns via error unless
-	// explicitly opened with AllowOpen).
+	// Passphrase is the WPA2 key (8 to 63 chars). Empty means an open network, which needs
+	// AllowOpen.
 	Passphrase string
 	// Band is "2.4" or "5". Selects hostapd hw_mode (g / a).
 	Band string
@@ -232,9 +202,7 @@ func (w WiFiConfig) HostapdConf(iface string) string {
 	return b.String()
 }
 
-// nthHost returns the n-th host address of subnet (1-based over the host part),
-// e.g. nthHost(192.168.42.0/24, 10) == 192.168.42.10. Returns nil if it would
-// overflow the subnet.
+// nthHost returns the n-th host address of subnet (1-based), or nil if it overflows.
 func nthHost(subnet *net.IPNet, n int) net.IP {
 	base := subnet.IP.To4()
 	if base == nil {

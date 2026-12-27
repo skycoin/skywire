@@ -1,16 +1,7 @@
 // Package pairing pkg/skychat/pairing/manager.go c3-app-chat
-// a visor's collection of chat pairs.
 //
-// The Manager owns the bbolt Store and a map[cipher.PubKey]*Pair of
-// live runtime state. It glues persistence to lifecycle: Add records
-// a pair and brings up its Pair, Resume walks the store on startup
-// and reopens every active pair, Remove transitions a record to
-// revoked and tears down its Pair.
-//
-// The pairing handshake itself (sending invite messages over legacy
-// skychat, awaiting ack, transitioning pending→active) is intentionally
-// out of scope — it lives one layer up in PR-3, where it can drive
-// the Manager via its public surface.
+// A visor's collection of chat pairs, joining the bbolt Store to the live Pairs.
+// The invite and ack handshake is out of scope and lives one layer up.
 package pairing
 
 import (
@@ -35,9 +26,8 @@ type Manager struct {
 	inMemoryDB bool
 	log        *logging.Logger
 
-	// onMessage is the user-supplied callback for inbound messages.
-	// Set via SetMessageHandler; applied to every Pair created or
-	// resumed by the manager.
+	// onMessage is the inbound message callback, set by SetMessageHandler and applied to every
+	// created or resumed Pair.
 	onMessageMu sync.RWMutex
 	onMessage   MessageHandler
 
@@ -63,10 +53,8 @@ type ManagerConfig struct {
 	// pub/<peer>/ and sub/<peer>/ subtrees.
 	DataDir string
 
-	// InMemoryDB runs every pair's CXO tree in memory (no DataDir /
-	// filesystem). Required for the browser (js/wasm) visor, where the
-	// on-disk CXDS is a stub that always errors. When set, DataDir may be
-	// empty and is ignored.
+	// InMemoryDB keeps every pair's CXO tree in memory and ignores DataDir. js/wasm needs it
+	// because the on-disk CXDS there always errors.
 	InMemoryDB bool
 
 	// Logger is optional.
@@ -101,9 +89,8 @@ func NewManager(cfg ManagerConfig) (*Manager, error) {
 	}, nil
 }
 
-// SetMessageHandler installs the callback that fires for every
-// inbound peer message across every pair. Replaces any prior handler
-// and is propagated to existing live pairs.
+// SetMessageHandler sets the callback for inbound messages on every pair, replacing any
+// prior one, including on live pairs.
 func (m *Manager) SetMessageHandler(h MessageHandler) {
 	m.onMessageMu.Lock()
 	m.onMessage = h
@@ -119,10 +106,8 @@ func (m *Manager) SetMessageHandler(h MessageHandler) {
 // ErrOwnKey is returned for a pairing of a visor with itself.
 var ErrOwnKey = errors.New("this is your own public key, pair with the key of another visor")
 
-// Add creates a new pending pair, persists its record, brings up the
-// Pair (publisher only — Connect is the caller's choice), and
-// returns it. Returns the existing Pair if one is already live for
-// peerPK.
+// Add persists a new pending pair and brings up its publisher, leaving Connect to the
+// caller. It returns the existing Pair if one is already live for peerPK.
 func (m *Manager) Add(peerPK cipher.PubKey) (*Pair, error) {
 	if peerPK == m.myPK {
 		return nil, ErrOwnKey
@@ -157,10 +142,7 @@ func (m *Manager) Add(peerPK cipher.PubKey) (*Pair, error) {
 
 	p, err := m.openPair(peerPK)
 	if err != nil {
-		// Roll back the persisted record so a retry isn't blocked
-		// by a stale entry. Best-effort: a delete failure here
-		// would only mean the next start sees a stale record and
-		// can heal via Resume.
+		// Remove the record so a retry isn't blocked. If this fails, Resume heals it on next start.
 		if removed {
 			_ = m.store.Put(old) //nolint:errcheck
 		} else {
@@ -222,14 +204,8 @@ func (m *Manager) Remove(peerPK cipher.PubKey) error {
 	return firstErr
 }
 
-// Resume brings up every active record from the store. Skips revoked
-// records. Pending records are also resumed (so a crash between
-// invite-send and ack doesn't lose state); the caller can decide
-// whether to re-send the invite.
-//
-// Errors on any single pair are logged and skipped — a corrupted or
-// transient-unavailable pair shouldn't block the rest from coming
-// up. The manager tracks how many resumed successfully.
+// Resume brings up all non-revoked records, pending ones too so a crash before ack loses
+// nothing. A failing pair is logged and skipped.
 func (m *Manager) Resume() (resumed int, err error) {
 	records, err := m.store.List()
 	if err != nil {
@@ -278,17 +254,13 @@ func (m *Manager) Close() error {
 
 // openPair builds a Pair for peerPK. Caller must hold m.mu.
 func (m *Manager) openPair(peerPK cipher.PubKey) (*Pair, error) {
-	// Restore the ratchet from the store so a restart resumes on the
-	// epoch it was already using. A record with none (new pair, or one
-	// written before the ratchet existed) gets a fresh keypair from
-	// Open, and the peer picks it up from our next announcement.
+	// Restore the ratchet so a restart stays on its epoch. Without one, Open mints a fresh
+	// keypair and the peer learns it from our next announcement.
 	var restored *RatchetState
 	if rec, ok, err := m.store.Get(peerPK); err == nil && ok {
 		restored = rec.Ratchet
 	} else if err != nil {
-		// Non-fatal: a pair that comes up with a fresh ratchet loses
-		// the epochs it had derived (so old leaves stop opening) but
-		// still works. Refusing to open the pair at all would be worse.
+		// Not fatal. A fresh ratchet stops old leaves opening but the pair still works.
 		m.log.WithError(err).WithField("peer", peerPK.Hex()).
 			Warn("pairing: could not read stored ratchet state; starting a fresh ratchet for this pair")
 	}

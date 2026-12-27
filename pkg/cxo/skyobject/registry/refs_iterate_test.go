@@ -85,10 +85,7 @@ func TestRefs_Ascend(t *testing.T) {
 
 		})
 
-		// fill
-		//   (1) only leafs
-		//   (2) leafs and branches
-		//   (3) branches with branches with leafs
+		// Fill with only leafs, leafs and branches, and branches of branches.
 
 		for _, length := range []int{
 			int(degree),            // only leafs
@@ -299,10 +296,7 @@ func TestRefs_AscendFrom(t *testing.T) {
 
 		})
 
-		// fill
-		//   (1) only leafs
-		//   (2) leafs and branches
-		//   (3) branches with branches with leafs
+		// Fill with only leafs, leafs and branches, and branches of branches.
 
 		for _, length := range []int{
 			int(degree),            // only leafs
@@ -504,10 +498,7 @@ func TestRefs_Descend(t *testing.T) {
 
 		})
 
-		// fill
-		//   (1) only leafs
-		//   (2) leafs and branches
-		//   (3) branches with branches with leafs
+		// Fill with only leafs, leafs and branches, and branches of branches.
 
 		for _, length := range []int{
 			int(degree),            // only leafs
@@ -728,10 +719,7 @@ func TestRefs_DescendFrom(t *testing.T) {
 
 		})
 
-		// fill
-		//   (1) only leafs
-		//   (2) leafs and branches
-		//   (3) branches with branches with leafs
+		// Fill with only leafs, leafs and branches, and branches of branches.
 
 		for _, length := range testRefsLengths(degree) {
 

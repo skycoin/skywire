@@ -99,9 +99,8 @@ func (p *Publisher) treeOf(r *registry.Root) (*memNode, error) {
 	return tree, nil
 }
 
-// mergeMemNode folds src, a newer tree of this feed, into dst and reports each
-// leaf dst did not have. A node untouched since hydration takes src exactly, so
-// src's deletes hold. A node changed here keeps its leaves and gains src's rest.
+// mergeMemNode folds newer src into dst, reporting leaves dst lacked. An untouched node
+// takes src exactly, so deletes hold, and a changed one keeps its leaves and gains the rest.
 func mergeMemNode(dst, src *memNode, path string, gen uint64, added func(path string, value []byte)) {
 	changedHere := dst.mutSeq != 0
 	dst.cached = false

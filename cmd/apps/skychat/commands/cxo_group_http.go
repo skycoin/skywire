@@ -19,10 +19,8 @@ import (
 // the group's feeds.
 const cxoGroupHistoryCap = 5000
 
-// registerCXOGroupHTTPHandlers serves the part of the /group API the web page
-// needs to show a --cxo-group as one group thread when there is no visor: the
-// list, send and history. Without it the page sees no group and files every
-// message as a DM from its sender.
+// registerCXOGroupHTTPHandlers serves the /group list, send and history for a --cxo-group with
+// no visor. Without it the page files every group message as a DM from its sender.
 func registerCXOGroupHTTPHandlers(mux *http.ServeMux) {
 	if cxoGroup == "" {
 		return
@@ -146,9 +144,8 @@ func cxoGroupHistoryRows(sess *group.Session, r *http.Request) []map[string]any 
 	return rows
 }
 
-// surfaceCXOGroupMessage sends a group message to the page as a group event
-// (channel, group_id, ts_nano), the same shape the visor's group poll sends,
-// and records it for /events.
+// surfaceCXOGroupMessage sends a group message to the page as the same group event the visor's
+// group poll sends, and records it for /events.
 func surfaceCXOGroupMessage(sender cipher.PubKey, msg group.Message, dir string) {
 	if chatCtrl != nil && dir == "in" {
 		chatCtrl.NoteInbound()

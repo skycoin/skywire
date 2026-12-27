@@ -1,40 +1,7 @@
 // Package group pkg/skychat/group/keyring.go c3-app-chat
-// the group's key history: which key encrypts new messages, and which
-// older keys still have to open old ones.
 //
-// # Why a ring rather than a key
-//
-// A ban used to mean "loses network access": the PK lost its allowlist
-// seat, left the roster, and was refused at the join gate. What it did
-// NOT lose was the group key, which it had held since the day it was
-// admitted. Anyone who kept a copy of the feed — or who could still
-// reach any member's publisher through a third party — could keep
-// reading everything published afterwards. The eviction was a perimeter
-// control with the key still inside the perimeter.
-//
-// Rotating on eviction closes that: a fresh key is generated, sealed
-// individually to each REMAINING member (see keyrotate.go), and used for
-// every message from then on. The evicted PK is not a recipient, so its
-// copy of the old key opens nothing new.
-//
-// That immediately creates the second problem this file exists for. If a
-// visor held only the current key, rotation would erase the group's
-// history for everyone at once — every message published before the
-// rotation would stop opening. So a visor keeps every key it has ever
-// held: KeyEpoch/AESKey is what encrypts, and KeyRing is what still
-// decrypts. Forward-only, exactly like a mute: a restriction takes away
-// what comes next, it does not rewrite what already happened.
-//
-// # Epochs, not versions
-//
-// Keys are numbered by epoch. Epoch 0 is the key a group was created
-// with (and the one every record written before rotation existed
-// carries, which is why the zero value is meaningful and needs no
-// migration). Each rotation increments. Two admins rotating at the same
-// moment can mint the same epoch number with different keys; both leaves
-// are valid and every visor ends up holding both keys, so nothing
-// becomes unreadable. Which one wins as "current" is settled by the
-// replay guard's last-writer-wins rule on IssuedAt — see applyKeyLeaf.
+// The group's key history. The current key encrypts, and KeyRing keeps older keys so
+// earlier messages still open after a rotation.
 package group
 
 import (
@@ -42,19 +9,8 @@ import (
 	"time"
 )
 
-// maxKeyRing caps how many superseded keys a record keeps.
-//
-// A bound is needed because the ring is attacker-influenced: an admin
-// can rotate as often as it likes, and every rotation is another 32
-// bytes plus a timestamp on every member's record forever. 32 is far
-// more rotations than a group sees in practice (one per eviction) while
-// keeping the record small.
-//
-// The cost of the bound is real and worth stating: once a group has
-// rotated more than 32 times, messages encrypted under the oldest keys
-// stop opening. That is a deliberate trade — bounded storage for
-// unbounded-in-principle history — and it degrades gradually from the
-// oldest end rather than failing all at once.
+// maxKeyRing bounds superseded keys, since admins can rotate at will. Past it, messages
+// under the oldest keys stop opening.
 const maxKeyRing = 32
 
 // GroupKey is one retired group key, kept so old messages still open.
@@ -63,18 +19,16 @@ type GroupKey struct {
 	// distributed it, or 0 for the group's create-time key.
 	Epoch uint64 `json:"epoch"`
 
-	// Key is the 32-byte AES-256-GCM key. In memory only — the store
-	// swaps it for Sealed on the way to disk, exactly as it does for
-	// Record.AESKey. Kept tagged so pre-sealing records still open.
+	// Key is the 32-byte key, memory only. The store writes Sealed instead, and the tag keeps
+	// pre-sealing records readable.
 	Key []byte `json:"key,omitempty"`
 
 	// Sealed is Key encrypted at rest. Present on disk, absent in
 	// memory; never populate it by hand. See store_seal.go.
 	Sealed []byte `json:"key_sealed,omitempty"`
 
-	// AddedAt is when THIS visor learned the key, not when it was
-	// issued. Only used to order the ring for eviction, so a peer with a
-	// skewed clock cannot make us drop a key we still need.
+	// AddedAt is when this visor learned the key, used to order eviction, so a peer's skewed
+	// clock cannot make us drop a needed key.
 	AddedAt time.Time `json:"added_at"`
 }
 
@@ -126,18 +80,8 @@ func copyKeyRing(in []GroupKey) []GroupKey {
 	return out
 }
 
-// installKey adds a key to the record, promoting it to current when it
-// supersedes what we hold. Reports whether anything changed.
-//
-// current is decided by epoch first and issue time second — the same
-// order applyKeyLeaf's freshness gate uses, so a same-epoch race between
-// two admins converges to one answer everywhere. A key that loses that
-// comparison is still ADDED to the ring: the admin that minted it may
-// already have published messages under it, and dropping the key would
-// make those messages permanently unreadable on this visor while
-// remaining readable on the admin's own.
-//
-// at is when we learned the key (used only for ring ordering).
+// installKey adds a key, promoting it by epoch then issuedAt, and reports change. A
+// losing key still joins the ring, since messages may use it. at only orders the ring.
 func (r *Record) installKey(epoch uint64, key []byte, issuedAt, at time.Time) bool {
 	if len(key) != 32 {
 		return false
@@ -162,9 +106,8 @@ func (r *Record) installKey(epoch uint64, key []byte, issuedAt, at time.Time) bo
 	return true
 }
 
-// holdsKey reports whether this exact (epoch, key) pair is already known,
-// as the current key or in the ring. Compared on the key bytes as well as
-// the epoch so two admins' same-numbered keys are both recognized as new.
+// holdsKey reports whether this (epoch, key) pair is known. It compares key bytes, so two
+// admins' same-numbered keys both count as new.
 func (r Record) holdsKey(epoch uint64, key []byte) bool {
 	if r.KeyEpoch == epoch && bytes.Equal(r.AESKey, key) {
 		return true
@@ -186,19 +129,8 @@ func (r *Record) ringPush(k GroupKey) {
 	}
 }
 
-// DecryptionKeys returns every key this visor can try, current first then
-// the ring newest-first.
-//
-// Ordering is the whole optimization: steady-state traffic is encrypted
-// under the current key, so the first attempt succeeds and the ring is
-// never touched. Only a message from before a rotation — or from a peer
-// that hasn't applied the rotation yet — walks further.
-//
-// Trying keys in turn is sound because AES-GCM is authenticated: a wrong
-// key fails the tag check rather than yielding plausible garbage. It also
-// means no key-epoch hint has to ride on Message, which keeps the signed
-// canonical byte layout in signing.go untouched — an epoch field there
-// would have invalidated every signature already on a feed.
+// DecryptionKeys returns keys to try, current first. Trial is safe under AES-GCM, and an
+// epoch field on Message would break existing signatures.
 func (r Record) DecryptionKeys() [][]byte {
 	out := make([][]byte, 0, 1+len(r.KeyRing))
 	if len(r.AESKey) == 32 {

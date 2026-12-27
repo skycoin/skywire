@@ -1,27 +1,7 @@
 // Package group pkg/skychat/group/gossip.go c3-app-chat
-// envelopes for cross-visor admin/roster gossip per the RFC at
-// docs/skychat_group_gossip_rfc.md (#2636 issue, #2656 PR).
 //
-// This file is intentionally pure types + sign/verify + JSON wire —
-// no CXO interaction yet. The publisher emit (step 2) and subscriber
-// apply (step 3) will live in adjacent files in the same package.
-// Keeping the cryptographic core isolated here means the sign/verify
-// path is exercised by deterministic unit tests without standing up
-// a DMSG fixture.
-//
-// Signing primitive: skywire's existing cipher.SignPayload /
-// VerifyPubKeySignedPayload (secp256k1, the same primitive used by
-// every visor PK). The RFC's "ed25519" wording was a holdover from
-// the design sketch — secp256k1 is what's in the binary and what's
-// already in operators' fingertips. Sig size: 65 bytes (64 sig +
-// 1 recovery byte), exposed as cipher.Sig.
-//
-// Canonical bytes: signing operates on a deterministic byte layout
-// (fixed field order, fixed-width integers, no JSON whitespace
-// dependency) so the same envelope always produces the same
-// signature regardless of how it's serialized over the wire. The
-// JSON encoding is the wire format; canonicalBytes is the signing
-// format.
+// Signed admin and roster gossip envelopes (docs/skychat_group_gossip_rfc.md, #2636),
+// secp256k1 over a canonical byte layout that is independent of the JSON wire form.
 
 package group
 
@@ -38,10 +18,8 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 )
 
-// RosterOp is the kind of roster mutation. Stored as a small
-// integer for canonical-bytes compactness and JSON round-trips as
-// the same integer (intentionally not a string so a future op type
-// never overlaps an old binary's parse).
+// RosterOp is the kind of roster mutation, a small integer rather than a string so a future
+// op never overlaps an old binary's parse.
 type RosterOp uint8
 
 const (
@@ -60,21 +38,13 @@ const (
 	// AdminOpPromote grants admin authority to PeerPK.
 	// Idempotent: applying twice is a no-op.
 	AdminOpPromote AdminOp = 1
-	// AdminOpDemote revokes admin authority from PeerPK.
-	// Idempotent: applying to a non-admin is a no-op. The founder
-	// PK (Record.OwnerPK) cannot be demoted — Apply rejects the
-	// mutation per the reconciliation rule.
+	// AdminOpDemote revokes admin from PeerPK, a no-op for a non-admin. Apply rejects
+	// demoting the founder (Record.OwnerPK).
 	AdminOpDemote AdminOp = 2
 )
 
-// RosterMutation is one signed instruction to add or remove a
-// peer from the group's member set. Issued by an admin and applied
-// independently on every subscribing visor per the reconciliation
-// rule documented in the RFC.
-//
-// The signature covers the canonical-bytes encoding of GroupID +
-// Op + PeerPK + ParentSeq + IssuedAt + IssuerPK. Wire format is
-// JSON (this struct's MarshalJSON tags).
+// RosterMutation is one signed add or remove of a member, issued by an admin and applied
+// by each subscriber. The signature covers the canonical bytes, not the JSON.
 type RosterMutation struct {
 	GroupID   uuid.UUID     `json:"group_id"`
 	Op        RosterOp      `json:"op"`
@@ -85,11 +55,8 @@ type RosterMutation struct {
 	Signature cipher.Sig    `json:"signature"`
 }
 
-// AdminMutation is one signed instruction to promote or demote a
-// peer in the admin set. Same envelope shape as RosterMutation
-// minus the Op type. Two structs (not one with a polymorphic Op)
-// keeps each mutation's path-on-the-feed scope obvious to the
-// subscriber's pattern-match.
+// AdminMutation is one signed promote or demote in the admin set, a separate struct so
+// each mutation's feed path scope is obvious to the subscriber.
 type AdminMutation struct {
 	GroupID   uuid.UUID     `json:"group_id"`
 	Op        AdminOp       `json:"op"`
@@ -100,12 +67,8 @@ type AdminMutation struct {
 	Signature cipher.Sig    `json:"signature"`
 }
 
-// canonicalBytesRoster returns the deterministic byte sequence
-// over a roster mutation's fields that gets signed. Fixed field
-// order, big-endian integers, fixed-width components. Adding new
-// fields to RosterMutation in the future REQUIRES bumping the
-// leading version byte so old verifiers can fast-reject the new
-// shape rather than silently mis-verifying a re-ordered layout.
+// canonicalBytesRoster returns the bytes signed for a roster mutation, in fixed order.
+// Adding a field requires bumping the leading version byte.
 func canonicalBytesRoster(m RosterMutation) []byte {
 	// Pre-size: 1 (version) + 1 (domain) + 16 (uuid) + 1 (op) + 33 (pk) + 8 (seq) + 8 (ts) + 33 (issuer)
 	buf := make([]byte, 0, 1+1+16+1+33+8+8+33)
@@ -120,10 +83,7 @@ func canonicalBytesRoster(m RosterMutation) []byte {
 	binary.BigEndian.PutUint64(ts[:], uint64(m.IssuedAt.UTC().UnixNano())) //nolint:gosec
 	buf = append(buf, ts[:]...)
 	buf = append(buf, m.IssuerPK[:]...)
-	// Hash once here so verifiers can compare a fixed-size digest
-	// instead of re-walking the byte concat. This is just a
-	// convenience for the verify path; cipher.SignPayload itself
-	// does its own SHA256 inside.
+
 	sum := sha256.Sum256(buf)
 	return sum[:]
 }
@@ -147,36 +107,12 @@ func canonicalBytesAdmin(m AdminMutation) []byte {
 	return sum[:]
 }
 
-// gossipCanonicalVersion is the leading version byte of every
-// canonical-bytes layout. Bumped only on incompatible additions to
-// the signed field set; a verifier that doesn't recognize the
-// version returns ErrUnknownCanonicalVersion so an old binary
-// gracefully rejects a newer envelope instead of mis-verifying.
+// gossipCanonicalVersion is the leading version byte of every canonical layout. Bump it
+// only on incompatible changes, so old verifiers reject with ErrUnknownCanonicalVersion.
 const gossipCanonicalVersion byte = 1
 
-// Domain separation tags. Every canonical-bytes layout in this family
-// carries one immediately after the version byte, so a signature over
-// one envelope type can never verify against another.
-//
-// This is load-bearing, not hygiene. Before these existed,
-// canonicalBytesRoster and canonicalBytesAdmin emitted byte-identical
-// layouts, and the op spaces collide numerically (RosterOpAdd == 1 ==
-// AdminOpPromote, RosterOpRemove == 2 == AdminOpDemote). Every member
-// joins via an admin-signed roster/<seq> leaf with Op=1 — which any
-// member can read. Copying that leaf's IssuerPK + Signature +
-// IssuedAt + ParentSeq into an admin/<seq> envelope with
-// Op=AdminOpPromote produced a mutation that VerifyAdmin accepted and
-// applyAdminLeaf applied, because the issuer genuinely was an admin
-// and the bytes genuinely were what they signed. Any member could
-// therefore promote themselves (or anyone) to admin and inherit
-// roster authority, invite issuance, and group deletion.
-//
-// Adding the tag changes the signed bytes, so mutations issued by a
-// patched binary do not verify on an unpatched one and vice versa —
-// roster/admin gossip will not converge across a mixed-version group
-// until every visor is upgraded. That is the intended trade: a
-// compatibility window that heals on upgrade, against an escalation
-// any member could execute today.
+// Domain tags keep a signature on one envelope type from verifying as another. Without
+// them any member could replay a roster leaf as an admin promotion of themselves.
 const (
 	domainRoster byte = 1
 	domainAdmin  byte = 2
@@ -187,38 +123,24 @@ const (
 // Sentinel errors. Tests assert these directly; callers can
 // errors.Is them off the returned err.
 var (
-	// ErrGossipBadSignature is returned by Verify when the signature
-	// doesn't bind to (IssuerPK, canonicalBytes). Includes the case
-	// where the IssuerPK is the zero value.
+	// ErrGossipBadSignature is returned by Verify when the signature does not bind to
+	// (IssuerPK, canonicalBytes), including a zero IssuerPK.
 	ErrGossipBadSignature = errors.New("gossip: bad signature")
 
-	// ErrGossipMissingFields is returned when a required field is
-	// the zero value at sign or verify time (GroupID zero, IssuerPK
-	// zero, IssuedAt zero, Signature zero on verify). Catches
-	// constructor mistakes before the bad envelope hits the wire.
+	// ErrGossipMissingFields is returned when a required field is zero at sign or verify.
 	ErrGossipMissingFields = errors.New("gossip: missing required field")
 
-	// ErrGossipUnknownOp is returned when Op is outside the defined
-	// constant range. A subscriber that receives a future op type
-	// drops with this error rather than apply unknown semantics.
+	// ErrGossipUnknownOp is returned for an Op outside the defined range, so a future op is
+	// dropped rather than applied with unknown meaning.
 	ErrGossipUnknownOp = errors.New("gossip: unknown op")
 
-	// ErrGossipDemoteFounder is returned when an AdminMutation
-	// would demote a group's founder. The reconciler rejects on
-	// this before applying the local admin-set change. Tested at
-	// the unit level by passing the founder PK as PeerPK; the
-	// integration with Record.OwnerPK happens in the apply path.
+	// ErrGossipDemoteFounder is returned when an AdminMutation would demote the founder.
+	// The reconciler rejects it before changing the admin set.
 	ErrGossipDemoteFounder = errors.New("gossip: cannot demote founder")
 )
 
-// SignRoster fills in IssuerPK + Signature on m using sec. m must
-// have GroupID, Op, PeerPK, IssuedAt, and (if non-zero) ParentSeq
-// already populated. The function does NOT mutate Op / GroupID /
-// PeerPK / ParentSeq / IssuedAt — caller owns those.
-//
-// Returns ErrGossipMissingFields when required inputs are zero,
-// ErrGossipUnknownOp when Op is out of range, or the underlying
-// cipher.SignPayload error.
+// SignRoster sets IssuerPK and Signature on m using sec. The caller must already have set
+// GroupID, Op, PeerPK, IssuedAt and any ParentSeq.
 func SignRoster(m *RosterMutation, sec cipher.SecKey) error {
 	if m == nil {
 		return ErrGossipMissingFields
@@ -266,16 +188,8 @@ func SignAdmin(m *AdminMutation, sec cipher.SecKey) error {
 	return nil
 }
 
-// VerifyRoster checks that m.Signature binds m.IssuerPK to the
-// canonical bytes. Returns nil on success, ErrGossipBadSignature
-// on mismatch, ErrGossipMissingFields when the envelope is
-// incomplete, ErrGossipUnknownOp on out-of-range Op.
-//
-// Verification is stateless: it does NOT check that IssuerPK is
-// in the local admin set (the reconciler does that), nor that
-// ParentSeq is sensible (also the reconciler's job). Those are
-// data-plane checks against current local state; this function
-// is the cryptographic-only check.
+// VerifyRoster checks only the signature and fields. The reconciler must check that the
+// issuer is an admin and that ParentSeq is sensible.
 func VerifyRoster(m RosterMutation) error {
 	if m.GroupID == (uuid.UUID{}) || m.PeerPK == (cipher.PubKey{}) ||
 		m.IssuerPK == (cipher.PubKey{}) || m.IssuedAt.IsZero() ||
@@ -307,17 +221,14 @@ func VerifyAdmin(m AdminMutation) error {
 	return nil
 }
 
-// MarshalRoster returns the JSON wire encoding of m. Trivial
-// wrapper around encoding/json — present so callers don't reach
-// past the package boundary for the encoder.
+// MarshalRoster returns the JSON wire encoding of m.
 func MarshalRoster(m RosterMutation) ([]byte, error) { return json.Marshal(m) }
 
 // MarshalAdmin returns the JSON wire encoding of m.
 func MarshalAdmin(m AdminMutation) ([]byte, error) { return json.Marshal(m) }
 
-// UnmarshalRoster decodes a JSON wire envelope into a RosterMutation
-// and verifies the signature. Convenience for the subscriber path
-// where every received leaf is decode-and-verify in lockstep.
+// UnmarshalRoster decodes a JSON envelope into a RosterMutation and verifies its
+// signature.
 func UnmarshalRoster(data []byte) (RosterMutation, error) {
 	var m RosterMutation
 	if err := json.Unmarshal(data, &m); err != nil {

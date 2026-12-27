@@ -1,10 +1,6 @@
 // Package commands cmd/apps/skychat/commands/delete_persistence_test.go c4-app-chat
 //
-// Delete-for-everyone must be durable, not just a UI hide. Before these,
-// /delete and the controller's OnDelete only pushed an SSE event: the message
-// stayed in the history store on both ends and came back the next time a
-// client hydrated from /history instead of its localStorage cache. These pin
-// the store prune on each side, and the CXO/pair equivalent.
+// Tests that delete-for-everyone prunes the stored history and does not only hide the message.
 package commands
 
 import (
@@ -81,9 +77,7 @@ func TestDeleteHandler_PrunesOurStoredCopy(t *testing.T) {
 	}
 }
 
-// The recipient side: a chat-delete from the peer must prune the copy we
-// persisted when their message arrived. This drives the same forgetPersisted
-// the controller's OnDelete calls.
+// A chat-delete from the peer must prune the copy we persisted when their message arrived.
 func TestForgetPersisted_PrunesInboundCopy(t *testing.T) {
 	withLifecycleEnv(t)
 	restoreHistoryStore(t)
@@ -129,9 +123,8 @@ func TestForgetPersisted_NoStoreAndUnknownIDAreNoOps(t *testing.T) {
 
 // --- CXO / pair path --------------------------------------------------------
 
-// DELETE /pair/<pk>/message?id= publishes a retraction onto the pair feed,
-// prunes our stored copy and tombstones our own bubble. Before this the CXO
-// path had no delete at all: its messages carried no id either side could name.
+// DELETE /pair/<pk>/message?id= publishes a retraction on the pair feed, prunes our stored
+// copy and tombstones our own bubble.
 func TestPairItemHandler_DeleteMessageRetractsOnTheFeed(t *testing.T) {
 	fake := &pairHandlersAPI{}
 	withPairHandlerEnv(t, fake)
@@ -178,10 +171,8 @@ func TestPairItemHandler_DeleteMessageRetractsOnTheFeed(t *testing.T) {
 	}
 }
 
-// Inbound: a retraction on the pair feed must remove the peer's message
-// instead of rendering as an empty chat bubble, and must take the stored
-// copy with it. Same dm-status event the framed-conn OnDelete emits, so the
-// browser has one code path for both transports.
+// A retraction on the pair feed must remove the peer's message and its stored copy, using the
+// same dm-status event as the framed-conn OnDelete.
 func TestPairPoller_RetractionTombstonesInsteadOfRendering(t *testing.T) {
 	withLifecycleEnv(t)
 	restoreHistoryStore(t)
@@ -258,9 +249,8 @@ func TestPairPoller_BridgesMessageID(t *testing.T) {
 	}
 }
 
-// A control record this build doesn't recognize (a future type from a newer
-// peer) must be skipped, not bridged — it has no text, so rendering it would
-// show an empty bubble.
+// An unknown control record from a newer peer must be skipped, because it has no text and
+// would show as an empty bubble.
 func TestPairPoller_SkipsUnknownRecordType(t *testing.T) {
 	withLifecycleEnv(t)
 	pairEnable = true

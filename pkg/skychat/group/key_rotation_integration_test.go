@@ -1,14 +1,7 @@
 // Package group pkg/skychat/group/key_rotation_integration_test.go c3-app-chat
 //
-// The dmsg-backed lane for key rotation: the property that a ban stops
-// being "loses network access" and becomes "actually cut off".
-//
-// These cannot be reached without a real transport — the rotation travels
-// as a signed leaf on the admin's feed and the remaining member has to
-// receive it, unwrap its own copy, and converge on the new epoch.
-//
-// Reuses the harness in manager_integration_test.go; skipped under -short
-// like every other dmsg-backed test in this package.
+// dmsg-backed tests that a ban really cuts the member off, via the rotation leaf.
+// Skipped under -short.
 package group
 
 import (
@@ -19,10 +12,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The headline property. B is banned from an encrypted group; the group
-// re-keys, and the key B still holds no longer opens what A publishes
-// afterwards — while everything published before the ban stays readable
-// to the members who remain.
+// TestKeyRotation_BanCutsOffTheBannedMember checks that the banned member's key opens
+// nothing new, while earlier messages stay readable to the rest.
 func TestKeyRotation_BanCutsOffTheBannedMember(t *testing.T) {
 	nodes := newGroupEnvN(t, 3)
 	a, b, c := nodes[0], nodes[1], nodes[2]
@@ -63,10 +54,8 @@ func TestKeyRotation_BanCutsOffTheBannedMember(t *testing.T) {
 	require.NotEqual(t, keyBeforeBan, afterBan.AESKey, "the group is still on the key the banned peer holds")
 	require.Len(t, afterBan.AESKey, 32)
 
-	// The key B holds cannot open what A publishes now. Assert against
-	// the crypto rather than the transport: B's subscription is also gone,
-	// but that is the OLD protection — the point here is that even a copy
-	// of the feed is useless to B.
+	// Assert against the crypto, not the transport, since even a copy of the feed must be
+	// useless to B.
 	ct, nonce, err := Encrypt(afterBan.AESKey, []byte("after the ban"))
 	require.NoError(t, err, "Encrypt under the rotated key")
 	_, err = Decrypt(keyBeforeBan, ct, nonce)
@@ -89,9 +78,8 @@ func TestKeyRotation_BanCutsOffTheBannedMember(t *testing.T) {
 	require.Equal(t, "before the ban", string(plain))
 }
 
-// A kick is weaker than a ban — the peer may come back — but it still
-// ends read access now, so it rotates too. And when it does come back,
-// admission hands it the current key rather than the one it used to hold.
+// TestKeyRotation_KickRotatesAndRejoinGetsTheNewKey checks that a kick also rotates, and
+// a rejoin receives the current key.
 func TestKeyRotation_KickRotatesAndRejoinGetsTheNewKey(t *testing.T) {
 	a, b := newGroupEnv(t)
 
@@ -113,9 +101,7 @@ func TestKeyRotation_KickRotatesAndRejoinGetsTheNewKey(t *testing.T) {
 	require.Equal(t, uint64(1), afterKick.KeyEpoch, "a kick must rotate the key too")
 	require.NotEqual(t, oldKey, afterKick.AESKey)
 
-	// B asks to rejoin. A kick is not a ban, so it is re-admitted — and
-	// the admission response carries the CURRENT key and epoch, not the
-	// one it held before.
+	// A kick is not a ban, so B is re-admitted with the current key and epoch.
 	require.NoError(t, b.mgr.Leave(rec.ID))
 	require.NoError(t, b.store.Delete(rec.ID))
 	_, err = a.mgr.AddMember(rec.ID, b.pk)
@@ -127,10 +113,8 @@ func TestKeyRotation_KickRotatesAndRejoinGetsTheNewKey(t *testing.T) {
 	require.Equal(t, afterKick.KeyEpoch, rejoined.KeyEpoch, "the rejoiner's epoch disagrees with the group")
 }
 
-// Manual rotation is the operator's lever for a key believed leaked
-// without anyone being evicted. It must reach the other members and be
-// refused on a plaintext group, where there is no key and pretending
-// otherwise would imply a protection the group does not have.
+// TestKeyRotation_ManualRotateAndPlaintextRefusal checks that a manual rotation reaches
+// members and is refused on a plaintext group.
 func TestKeyRotation_ManualRotateAndPlaintextRefusal(t *testing.T) {
 	a, b := newGroupEnv(t)
 
@@ -170,10 +154,8 @@ func TestKeyRotation_ManualRotateAndPlaintextRefusal(t *testing.T) {
 	require.Contains(t, err.Error(), "admin")
 }
 
-// Messages have to keep flowing across a rotation. A sender that hasn't
-// applied the new key yet is still encrypting under the old one, and the
-// receiver must open it from the ring rather than dropping it — otherwise
-// every re-key would punch a hole in the conversation.
+// TestKeyRotation_MessagesSurviveTheRotationWindow checks that messages sent under the
+// old key open from the ring.
 func TestKeyRotation_MessagesSurviveTheRotationWindow(t *testing.T) {
 	a, b := newGroupEnv(t)
 
@@ -217,19 +199,8 @@ func TestKeyRotation_MessagesSurviveTheRotationWindow(t *testing.T) {
 		"the pre-rotation message vanished from the inbox")
 }
 
-// The wire lane for governance privacy (gossip_seal.go). Everything the
-// unit tests assert about sealing is about bytes in a buffer; this is the
-// part that has to survive a real transport: a ban that no observer can
-// read still has to REACH the other members and take effect there.
-//
-// Two rounds on purpose, because they fail differently:
-//
-//   - The ban on B is sealed under the key everyone currently holds, and
-//     the rotation it triggers lands right behind it. C has to apply both,
-//     in whatever order they arrive.
-//   - The mute on C afterwards is sealed under the POST-rotation key, so
-//     it only converges if C actually adopted the new epoch — and if the
-//     leaf outran the rotation, only if the parking lot replayed it.
+// TestSealedGovernance_ConvergesAcrossVisors checks that a sealed ban reaches others, and
+// a mute sealed under the new key converges, even if it outruns the rotation.
 func TestSealedGovernance_ConvergesAcrossVisors(t *testing.T) {
 	nodes := newGroupEnvN(t, 3)
 	a, b, c := nodes[0], nodes[1], nodes[2]

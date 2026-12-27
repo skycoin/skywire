@@ -1,12 +1,7 @@
 // Package dm pkg/skychat/dm/accessors_test.go c3-app-chat
 //
-// The /status-facing accessors and the network predicate that the controller's
-// send/receive tests never reach directly.
-//
-// Conns and Peers back the chat-app's /status output, so they are what an
-// operator reads when diagnosing "is anyone actually connected"; NoteInbound is
-// how transports that bypass the framed read loop (the CXO feed path) keep
-// those counters honest.
+// Tests for the /status accessors and the network predicate. NoteInbound keeps the
+// counters right for transports that bypass the framed read loop.
 package dm
 
 import (
@@ -22,9 +17,8 @@ import (
 	"github.com/skycoin/skywire/pkg/skychat/message"
 )
 
-// dialOnlyClient is a Client whose Dial always succeeds, handing back one end
-// of a net.Pipe with the peer end drained. Enough to populate the conn cache
-// the accessors report on, without standing up the full memHub fixture.
+// dialOnlyClient is a Client whose Dial returns one end of a drained net.Pipe, enough to
+// fill the conn cache.
 type dialOnlyClient struct {
 	mu      sync.Mutex
 	closers []net.Conn
@@ -79,9 +73,7 @@ func TestHasNetwork(t *testing.T) {
 	}
 }
 
-// TestConnsAndPeers drives the accessors through the real conn cache: Serve
-// registers a conn keyed by its appnet.Addr, so the counters move without any
-// reaching into unexported state.
+// TestConnsAndPeers drives the accessors through the real conn cache, which Serve fills.
 func TestConnsAndPeers(t *testing.T) {
 	cc := &dialOnlyClient{}
 	c := New(Config{Client: cc, Networks: []appnet.Type{appnet.TypeSkynet}})

@@ -1,10 +1,7 @@
 // Package commands cmd/apps/skychat/commands/render_media_test.go c4-app-chat
 //
-// Coverage for the media-in-chat additive fields on the legacy /sse
-// stream: a file event carries file_* metadata (+ a ready-made
-// /files/ download URL on received files), while plain text events stay
-// byte-shape-compatible (no file_* keys) so `cli skychat listen` is
-// unaffected.
+// Tests that file events on /sse carry file_* fields and text events do not, so
+// `cli skychat listen` is unaffected.
 package commands
 
 import (
@@ -180,9 +177,8 @@ func TestMediaContentType(t *testing.T) {
 	}
 }
 
-// TestHistoryHandler_EmitsFileFields confirms a persisted file message
-// surfaces its file_* metadata through the /history JSON, so a fresh
-// browser can re-render the media (thumbnail/player) from history.
+// TestHistoryHandler_EmitsFileFields checks that /history returns a file message's file_*
+// fields, so a fresh browser can render the media.
 func TestHistoryHandler_EmitsFileFields(t *testing.T) {
 	st, err := history.NewBoltStore(filepath.Join(t.TempDir(), "hist.db"), history.DefaultLimits())
 	if err != nil {

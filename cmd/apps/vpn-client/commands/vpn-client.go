@@ -135,9 +135,7 @@ func RunVPNClient(ctx context.Context, args []string) error {
 		}
 	}
 
-	// The hypervisor UI sets the route options through the app environment
-	// (it manages --srv via the app args and must not clobber them). Env
-	// values fill in when the corresponding flag was not provided.
+	// The hypervisor UI sets route options by env so --srv is not clobbered. Env fills unset flags.
 	if muxRoutes == 0 {
 		muxRoutes = envInt("VPNMUXROUTES")
 	}
@@ -152,9 +150,7 @@ func RunVPNClient(ctx context.Context, args []string) error {
 	defer close(done)
 
 	eventSub := appevent.NewSubscriber()
-	// Subscribed before app.NewClient, whose handshake tells the visor which
-	// events to send: the visor names a network move once it handled one, and
-	// the direct routes then follow the new default gateway.
+	// Subscribe before app.NewClient, whose handshake tells the visor which events to send.
 	networkMovedCh := make(chan string, 1)
 	eventSub.OnNetworkMoved(func(data appevent.NetworkMovedData) {
 		select {

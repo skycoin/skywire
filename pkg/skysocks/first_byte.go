@@ -7,9 +7,8 @@ import (
 	"time"
 )
 
-// ExitFailures counts the streams this client's exit failed outright: exit
-// opens that timed out and :443 streams whose first reply byte never came.
-// The app compares it over time to tell a failing exit from a working one.
+// ExitFailures counts exit opens that timed out and :443 streams with no first reply byte.
+// The app compares it over time to spot a failing exit.
 func (c *Client) ExitFailures() uint64 {
 	return c.exitOpenTimeouts.Load() + c.firstByteStalls.Load()
 }
@@ -19,11 +18,8 @@ func (c *Client) StreamCount() int {
 	return c.totalStreams()
 }
 
-// firstByteWatch wraps a :443 exit stream so that an exit which takes the
-// browser's first bytes and returns nothing is cut after tunnel.first_byte_timeout
-// instead of when the browser gives up. The clock starts at the browser's first
-// write, since a TLS client always speaks first and a pre-connected socket may
-// sit idle. The reply only counts past the SOCKS5 CONNECT reply.
+// firstByteWatch cuts a :443 stream with no reply tunnel.first_byte_timeout after the
+// browser's first write. Only bytes past the CONNECT reply count.
 func (c *Client) firstByteWatch(stream net.Conn) net.Conn {
 	win := setFirstByteTimeout()
 	if win <= 0 {

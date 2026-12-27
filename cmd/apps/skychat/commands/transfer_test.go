@@ -1,11 +1,7 @@
 // Package commands cmd/apps/skychat/commands/transfer_test.go c4-app-chat
 //
-// The export/import surface: what an archive carries, what it refuses, and
-// the round trip that is the whole point — a file written by one visor read
-// back into another with nothing lost and nothing doubled.
-//
-// These toggle the package-level historyStore/contactStore globals, so each
-// test installs its own under t.TempDir() and restores what was there.
+// Tests for export and import. They swap the history and contact globals under t.TempDir() and
+// restore them.
 package commands
 
 import (
@@ -297,9 +293,8 @@ func TestImport_RefusesWhatIsNotAnArchive(t *testing.T) {
 	}
 }
 
-// With no history store the messages have nowhere to go, and saying so is
-// the difference between "imported nothing" and "this visor keeps no
-// history — start it with --persist".
+// TestImport_ReportsWhenThereIsNoHistoryStore checks that an import with no history store says
+// so, not just that it imported nothing.
 func TestImport_ReportsWhenThereIsNoHistoryStore(t *testing.T) {
 	withAppLog(t)
 	withContactStore(t)

@@ -1,12 +1,6 @@
 // Package commands cmd/apps/skychat/commands/presence_handler_test.go c4-app-chat
 //
-// Drives the REAL presenceHandler past its visor-RPC gate, and covers the
-// eviction arm of presenceStore.record.
-//
-// presence_test.go's shape tests predate the fake-RPC harness, so they inline
-// the handler's post-gate logic rather than calling it — which exercises a copy
-// of the code instead of the code. With withFakePairRPC available the handler
-// itself is reachable, so these call it directly.
+// Tests that call the real presenceHandler past its RPC gate, and record's eviction.
 package commands
 
 import (
@@ -108,9 +102,7 @@ func TestPresenceHandler_RejectsBadInput(t *testing.T) {
 	}
 }
 
-// TestPresenceStore_RecordEvictsUnwatched covers record's pruning arm: the seen
-// map tracks the CONTACT LIST, not every peer ever probed, so a long-running
-// visor doesn't accumulate entries for peers the operator removed.
+// TestPresenceStore_RecordEvictsUnwatched checks that entries for removed contacts are pruned.
 func TestPresenceStore_RecordEvictsUnwatched(t *testing.T) {
 	p := newTestPresence(func(cipher.PubKey) peerPresence { return peerPresence{} })
 

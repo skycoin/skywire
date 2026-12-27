@@ -29,16 +29,10 @@ type Root struct {
 	Sig  cipher.Sig    `enc:"-"` // signature
 	Hash cipher.SHA256 `enc:"-"` // hash of this encoded Root
 
-	// Prev is hash of previous Root, the Prev can
-	// be blank is Seq of the Root is zero, that
-	// means the Root is first in chain
+	// Prev is the hash of the previous Root, blank if Seq is zero, the first in the chain.
 	Prev cipher.SHA256
 
-	// Full means that this Root object
-	// has been successfully colelcted by this
-	// machine. E.g. this field is not part
-	// of a Root, and this field is machine
-	// local
+	// Full means this machine has collected the Root. It is local and not part of the Root.
 	Full bool `enc:"-"`
 }
 
@@ -47,12 +41,8 @@ func (r *Root) Encode() []byte {
 	return encoder.Serialize(r)
 }
 
-// Short return string like "1a2ef33/1234/2" (pub_key/nonce/seq),
-// where the pub_key is hexadecimal encoded string trimmed to first
-// seven symbols, and the nonce is first four numbers of the nonce.
-// Thus, a nonce like 1100 is equal to 110057834738. Keep that in
-// mind if somthing looks wrong and use the String method in critial
-// parts and for debugging
+// Short returns "pub_key/nonce/seq" with 7 key characters and 4 nonce digits, so two nonces
+// can look equal. Use String in critical parts and for debugging.
 func (r *Root) Short() string {
 
 	var short = strconv.FormatUint(r.Nonce, 10) // short nonce
@@ -67,10 +57,8 @@ func (r *Root) Short() string {
 		r.Seq)
 }
 
-// String implements fmt.Stringer interface.
-// The String method returns string like pub_key/nonce/seq:hash,
-// where the pub_key is the full hex public key and the hash is
-// trimmed to first seven symbols (hexadecimal encoding used).
+// String returns "pub_key/nonce/seq:hash" with the full hex public key and the hash cut to
+// 7 characters.
 func (r *Root) String() string {
 	return fmt.Sprintf("%s/%d/%d:%s",
 		r.Pub.Hex(),
@@ -88,12 +76,8 @@ func DecodeRoot(val []byte) (r *Root, err error) {
 	return
 }
 
-// Walk through elements of the Root. Given WalkFunc will not
-// be called with hash of the Root and with hash of Registry of
-// the Root. The pack argument must have related registry.
-// E.g. this preparation should be done before. Short wrods
-// the Walk calls (*Dynamic).Walk for every Dynamic reference
-// of the Root (see Refs field)
+// Walk calls (*Dynamic).Walk for every Dynamic in Refs, never with the Root or Registry
+// hash. The pack must already have the related registry.
 func (r *Root) Walk(pack Pack, walkFunc WalkFunc) (err error) {
 
 	for _, dr := range r.Refs {

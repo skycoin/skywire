@@ -1,9 +1,6 @@
 // Package commands cmd/apps/skychat/commands/tcp_direct_test.go c4-app-chat
 //
-// Unit coverage for the noise-TCP entry point's pure parsing +
-// identity-resolution helpers: peer-spec parsing, whitelist-set
-// construction, reading the SK from a config file, the flag/env/config
-// identity precedence chain, and the appnet.Addr shim.
+// Tests for noise-TCP parsing, identity precedence and the appnet.Addr shim.
 package commands
 
 import (

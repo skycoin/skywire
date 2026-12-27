@@ -15,82 +15,29 @@ type Flags int
 // common Flags
 const (
 
-	// HashTableIndex is flag that enables hash-table index inside
-	// the Refs. The index speeds up accessing by hash. The index
-	// is not designed to be used with many elements with the same
-	// hash. Because, the big O of some internal operations that
-	// uses the index is O(m), where m is number of elements with
-	// the same index. Be careful, your Refs can have many elements
-	// with blank hash, that will be indexed as allways. Thus, the
-	// index can be used with one or few elements per hash for the
-	// Refs. The flag will be stored inised the Refs after first
-	// access. For example
-	//
-	//     pack.SetFlag(registry.HashTableIndex)
-	//     if _, err := someRefs.Len(pack); err != nil {
-	//         // something wrong
-	//     }
-	//
-	//     pack.UnsetFlag(registry.HashTableIndex)
-	//     if _, err := someOtherRefs.Len(pack); err != nil {
-	//         // something wrong
-	//     }
-	//
-	// After the Len() (or any other call), the someRefs stores
-	// flags of the pack inside. And you can unset the flag if
-	// you want. Thus, the someRefs uses has-table index, but
-	// the someOtherRefs does not
+	// HashTableIndex enables a hash index inside the Refs, stored on first access. Keep few
+	// elements per hash, blank ones included, since some operations are O(m) in duplicates.
 	HashTableIndex Flags = 1 << iota
-	// EntireRefs is flag that forces the Refs to be unpacked
-	// entirely. By default (without the flag), the Refs uses
-	// lazy loading, where all branches loads only if it's
-	// necessary. The Refs stores this flag inside like the
-	// HashTableIndex flag (see above)
+	// EntireRefs forces the Refs to be unpacked entirely instead of loaded lazily. The Refs
+	// stores it like HashTableIndex.
 	EntireRefs
-	// LazyUpdating flag turns the Refs to don't update every
-	// branch every changes. Every branch of the Refs has its
-	// own hash and length. And every changes in subtree
-	// bobble the chagnes up to the Refs (to the root of the
-	// Refs tree). The LazyUpdatingRefs turns of the updating
-	// and the updating performed inside Rebuild method of
-	// the Refs (e.g. the updating will be perfromed anyway
-	// even if a developer doesn't it explicitly).
-	// So, if you want Hash field of the Refs to be actual
-	// then you need to turn this flag off (just don't set it)
-	// or call the Rebuild method to get real value of the
-	// field. If you are using this flag, then you have to call
-	// (*Refs).Rebuild() after to update hash of the Refs.
+	// LazyUpdating stops the Refs updating branch hashes on every change. Call
+	// (*Refs).Rebuild() afterwards to get an actual Refs hash.
 	LazyUpdating
 
-	//  /\
-	// /||\
-	//  ||
-	// (developer note) it doesn't update hash field, because
-	// it requirs encoding and SHA256 calculating, but it updates
-	// length field
+	// It does not update the hash, which needs encoding and SHA256, but it updates the length.
 
 )
 
-// A Degree represents degree of the Refs. The Degree represented
-// as int, but in database it saved as uint32, thus Degree can't be
-// less the 2 and bigger then max possible int32. The Degree is
-// configurable and it configured by skyobject package. See
-// skyobject.Config for details and skyobject.MerkleDegree constant
+// Degree is the degree of a Refs, stored as uint32, so it lies between 2 and max int32. It
+// is configured by skyobject, see skyobject.Config and skyobject.MerkleDegree.
 type Degree int
 
-// MaxDegree is limit of degree. The Degree should have
-// some limit to protect nodes from very-big-degree
-// attacks. E.g. a node with bi amount of RAM can generate
-// Refs with very big degree and publish it. This way,
-// nodes that receive this Refs can drain theirs RAM
+// MaxDegree limits the degree, because a node could publish a Refs with a huge degree and
+// drain the RAM of every node that receives it.
 const MaxDegree Degree = 1024
 
-// Developer note: the MaxDegree must not be greater than max int32
-//
-// const (
-//	maxUint32 = ^uint32(0)
-//	maxInt32  = int32(maxUint32 >> 1)
-// )
+// MaxDegree must not be greater than max int32.
 
 // Validate the Degree
 func (d Degree) Validate() (err error) {
@@ -142,9 +89,8 @@ func get(
 // pointing into the input.
 var byteSlices sync.Map // reflect.Type -> bool
 
-// decode decodes val into the pointer obj. The pack's val is shared with
-// the cache, so it is decoded without a copy only when obj has no byte
-// slice field to point into it. Strings and arrays are always copied out.
+// decode decodes val into obj. val is shared with the cache, so it avoids a copy only when
+// obj has no byte slice field that could point into it.
 func decode(val []byte, obj any) (uint64, error) {
 	t := reflect.TypeOf(obj)
 	if t == nil || t.Kind() != reflect.Pointer {

@@ -16,24 +16,16 @@ type ClientConfig struct {
 	Killswitch bool
 	ServerPK   cipher.PubKey
 	DNSAddr    string
-	// MuxRoutes, when > 1, dials the server over that many parallel
-	// (multiplexed) routes. MinHops, when >= 2, forces the route through
-	// at least that many intermediate visors (multihop) instead of a
-	// direct path. Both default to 0 (the plain single-route dial).
+	// MuxRoutes above 1 dials over that many parallel routes, and MinHops of 2 or more forces
+	// multihop. Both default to 0, the single-route dial.
 	MuxRoutes int
 	MinHops   int
-	// DmsgFallback, when true, dials the VPN server over a direct dmsg stream if
-	// the skynet (route) dial fails. Opt-in: dmsg relays through a dmsg server, so
-	// the fallback trades higher latency and a metadata downgrade (the dmsg server
-	// sees both endpoint PKs, unlike a source-routed multihop skynet path) for the
-	// resilience of an always-available baseline. Default off keeps the plain
-	// skynet-only dial.
+	// DmsgFallback dials over dmsg if the skynet dial fails. Opt-in, since the dmsg server
+	// sees both endpoint PKs and adds latency.
 	DmsgFallback bool
 
-	// MeshGateway, when true (Linux only), additionally runs a local MESH
-	// GATEWAY: the host resolves *.dmsg / *.skynet by name and those connections
-	// are proxied over the mesh (bypassing the tunnel), the single-machine
-	// counterpart of the vpn-router's LAN gateway. MeshDial must be set.
+	// MeshGateway (Linux only) resolves *.dmsg and *.skynet locally and proxies them over the
+	// mesh, bypassing the tunnel. MeshDial must be set.
 	MeshGateway bool
 	// MeshGatewayCIDR is the synthetic-IP pool (empty = 100.64.0.0/16).
 	MeshGatewayCIDR string

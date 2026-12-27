@@ -1,12 +1,7 @@
 // Package commands cmd/apps/skychat/commands/cxo_tcp.go c4-app-chat
-// node's NATIVE TCP transport (no dmsg). Opt-in via --cxo; works in
-// --standalone. Outbound /message is published to our own CXO feed;
-// each --cxo-peer feed is subscribed and surfaced on the SSE stream,
-// reusing the same /message + /sse surfaces as the tcp-direct bridge.
 //
-// A 1:1 P2P pair is just a two-member group on this publish/subscribe
-// mechanism, so groups (docs/skychat_cxo_tcp_standalone.md, Phase 2)
-// extend this by adding more --cxo-peer subscriptions to a shared feed.
+// CXO messaging over native TCP without dmsg, opt-in via --cxo and usable in --standalone.
+// See docs/skychat_cxo_tcp_standalone.md.
 package commands
 
 import (
@@ -25,10 +20,8 @@ import (
 	"github.com/skycoin/skywire/pkg/skychat/group"
 )
 
-// cxoGroupNominalPort is a non-zero placeholder for group.Record.Port,
-// which is vestigial in native-TCP mode (it drives only the dmsg port +
-// relay offset, both unused on TCP). The session's real listener is
-// --cxo-listen.
+// cxoGroupNominalPort is a non-zero placeholder for group.Record.Port, which TCP mode does not
+// use. The session's real listener is --cxo-listen.
 const cxoGroupNominalPort uint16 = 8870
 
 var (
@@ -51,16 +44,10 @@ var (
 	cxoGroupRole    group.Role
 )
 
-// startCXOTCP brings up CXO-over-native-TCP messaging when --cxo is set.
-// It publishes our feed on --cxo-listen and subscribes to every
-// --cxo-peer feed, bridging received messages onto the SSE hub. Mirrors
-// startTCPDirect; fully opt-in (returns nil when --cxo is unset). The
-// identity (feed PK) is resolved exactly like tcp-direct (--sk / env /
-// -c config), so the CXO feed PK equals the chat identity.
+// startCXOTCP publishes our feed on --cxo-listen and follows every --cxo-peer feed when --cxo
+// is set. The feed PK equals the chat identity, resolved as for tcp-direct.
 func startCXOTCP(ctx context.Context) error {
-	// Federated group mode (--cxo-group) takes over when set: it uses the
-	// group subsystem (roster / signing / gossip) over the same CXO-TCP
-	// transport instead of the flat per-feed mesh below.
+	// --cxo-group replaces the flat per-feed mesh with the group subsystem over the same transport.
 	if cxoGroup != "" {
 		return startCXOGroup(ctx)
 	}
@@ -107,11 +94,8 @@ func startCXOTCP(ctx context.Context) error {
 		cxoMu.Lock()
 		cxoSubs = append(cxoSubs, sub)
 		cxoMu.Unlock()
-		// Retry the initial dial until it connects — the peer may not be
-		// listening yet at startup. ConnectTCP arms the reconnect
-		// watchdog only after a first success, so a failed initial dial
-		// would otherwise never retry; the watchdog handles re-connects
-		// once we are connected.
+		// Retry the first dial because the peer may not be listening yet. ConnectTCP arms its
+		// reconnect watchdog only after a first success.
 		go cxoDialUntilConnected(ctx, sub, addr, fpk)
 	}
 
@@ -129,10 +113,8 @@ func startCXOTCP(ctx context.Context) error {
 	return nil
 }
 
-// cxoDialUntilConnected retries Subscriber.ConnectTCP with capped
-// exponential backoff until the first successful connect (the peer may
-// not be listening yet at startup). After success the subscriber's
-// reconnect watchdog takes over, so this returns.
+// cxoDialUntilConnected retries Subscriber.ConnectTCP with capped backoff until the first
+// success, after which the subscriber's reconnect watchdog takes over.
 func cxoDialUntilConnected(ctx context.Context, sub *treestore.Subscriber, addr, fpk string) {
 	backoff := time.Second
 	for {
@@ -178,13 +160,8 @@ func publishCXO(body string) (string, error) {
 	return path, nil
 }
 
-// startCXOGroup brings up a federated CXO group over native TCP using
-// the group subsystem (roster, signing, gossip — all transport-agnostic)
-// on the dmsg-free TCP transport. Enabled by --cxo-group <id> with
-// --cxo-group-owner <pk>; members and their addresses come from
-// --cxo-peer (tcp://<pk>@host:port). Outbound /message routes through
-// Session.Send; inbound messages surface on the SSE hub. Everyone is an
-// admin (full-mesh peerSubs) so every member follows every other.
+// startCXOGroup opens a CXO group over native TCP (--cxo-group, --cxo-group-owner, members
+// from --cxo-peer tcp://<pk>@host:port). Every member is an admin so all follow each other.
 func startCXOGroup(ctx context.Context) error {
 	pk, sk, source, err := resolveTCPIdentity()
 	if err != nil {
@@ -251,19 +228,8 @@ func startCXOGroup(ctx context.Context) error {
 			appLog("skychat: cxo-group Connect: %v", cerr)
 		}
 	}()
-	// group.Session (used here without the group Manager) does not retry a
-	// peer-sub whose INITIAL connect failed — the treestore watchdog only
-	// arms after a first success. Drive reconnects ourselves: periodically
-	// re-attempt every member peer that has never delivered (PeerLastInbound
-	// zero, i.e. never connected). Once a peer connects and its first Root
-	// lands, lastInbound is set and the treestore watchdog takes over
-	// quiet-reconnects, so we stop poking it.
-	//
-	// Cadence is short (a few seconds): two members that start close together
-	// each fail the other's initial dial (peer not listening yet), so at the
-	// old 15s cadence a late joiner's first message took ~30-40s to arrive
-	// (measured). The loop skips already-attached peers, so once everyone is
-	// connected it idles cheaply — a fast tick only costs work while warming up.
+	// group.Session does not retry a failed initial peer connect, so retry peers that never
+	// delivered. The tick is short so members starting together do not wait long.
 	go func() {
 		t := time.NewTicker(3 * time.Second)
 		defer t.Stop()

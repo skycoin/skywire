@@ -14,9 +14,7 @@ var (
 	ErrBlankRegistryRef = errors.New("blank registry reference")
 )
 
-// ObjectIsTooLargeError represents error that
-// occurs when an object exceed max object size
-// limit. The error contains hash of the object
+// ObjectIsTooLargeError means an object exceeds the max size. It holds the object's hash.
 type ObjectIsTooLargeError struct {
 	hash cipher.SHA256
 }

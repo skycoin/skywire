@@ -28,38 +28,28 @@ const (
 	Public                bool          = false
 )
 
-// OnRootReceivedFunc represents callback that
-// called when new Root objects received. It's
-// possible to reject a received Root returning
-// error by this function.
+// OnRootReceivedFunc is called for each received Root and may reject it with an error.
 type OnRootReceivedFunc func(c *Conn, r *registry.Root) (reject error)
 
-// OnRootFilledFunc represents callback that
-// called when new Root filled and can be used.
-// The callback called once per Root.
+// OnRootFilledFunc is called once per Root, when it is filled and can be used.
 type OnRootFilledFunc func(n *Node, r *registry.Root)
 
 // OnFillingBreaksFunc represents callback that
 // called when a new Root object can't be filled.
 type OnFillingBreaksFunc func(n *Node, r *registry.Root, err error)
 
-// OnConnectFunc represents callback that called
-// when a connection created and established. It's
-// possible to terminate connection returning error
+// OnConnectFunc is called when a connection is established and may terminate it with an
+// error.
 type OnConnectFunc func(c *Conn) (terminate error)
 
 // OnDisconnectFunc represents callback that called
 // when a connection closed.
 type OnDisconnectFunc func(c *Conn, reason error)
 
-// OnSubscribeRemoteFunc represents callback that
-// called when a remote peer subscribes to some
-// feed of the Node.
+// OnSubscribeRemoteFunc is called when a remote peer subscribes to a feed of the Node.
 type OnSubscribeRemoteFunc func(c *Conn, feed cipher.PubKey) (reject error)
 
-// OnUnsubscribeRemoteFunc represent callback that
-// called when a remote peer unsubscribes from
-// some feed.
+// OnUnsubscribeRemoteFunc is called when a remote peer unsubscribes from a feed.
 type OnUnsubscribeRemoteFunc func(c *Conn, feed cipher.PubKey)
 
 // OnPeerAddedFunc
@@ -138,28 +128,12 @@ type Config struct {
 	// MaxHeads is limit of heads per feed.
 	MaxHeads int
 
-	// MaxFillingTime is the STALL limit for filling of a Root object: the max
-	// time a fill may go WITHOUT fetching an object. The timer resets on every
-	// successful object fetch, so a large Root that keeps making progress is
-	// never aborted no matter how long its total fill takes — only a genuinely
-	// stalled peer (no object delivered for this long) is treated as broken and
-	// aborted with ErrTimeout (the Root refills when the publisher republishes).
-	// This replaced a fixed TOTAL-time cap that killed big-but-progressing hub
-	// Roots at the wall clock, which is the residual TPD churn (a single-source
-	// feed whose large Root couldn't finish inside the flat cap never landed).
-	// A hung fill still pins its "wanted" objects in the cache (which cleanDown
-	// skips), so MaxTotalFillTime below bounds the absolute window — that pair
-	// preserves the #3562/#3569 leak guard while letting slow fills complete.
-	// The TPD aggregator pins its own tighter 90s stall override on top of this.
+	// MaxFillingTime aborts a fill that fetches no object for this long, resetting on each
+	// fetch. MaxTotalFillTime bounds the total, against the #3562 cache leak.
 	MaxFillingTime time.Duration
 
-	// MaxTotalFillTime is the HARD ceiling on a single Root's fill, independent
-	// of progress: even a fill that keeps fetching objects is aborted once it
-	// has run this long in total. It backstops the progress-reset MaxFillingTime
-	// stall timer so a pathological source that dribbles one object every stall
-	// window can't pin "wanted" objects indefinitely (the #3562 leak class).
-	// Must be > MaxFillingTime; if <= 0 the package default (MaxTotalFillTime
-	// const) is used, and a value <= the stall timer is bumped to the default.
+	// MaxTotalFillTime is the hard cap on one Root's fill, against slow dribbling (#3562).
+	// It must exceed MaxFillingTime, else the package default is used.
 	MaxTotalFillTime time.Duration
 
 	// RPC is RPC listening address. Empty string disables RPC.

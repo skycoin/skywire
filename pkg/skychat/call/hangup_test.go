@@ -52,15 +52,8 @@ func drainFrames(c net.Conn, n int) error {
 	return nil
 }
 
-// TestPeerHangsUpAtOnce: a hangup on one side ends the call on the other
-// within a second, whichever side it was — not after the reconnect budget.
-//
-// The media conn is one stream on a shared dmsg session, so the peer closing
-// it and the session dying under it look the same: EOF. Resumption took every
-// EOF for the second and spent thirty seconds (the caller) or sixty (the
-// callee) re-dialing a peer that had hung up, which is what a phone reported
-// as "the other side keeps the line". The farewell ahead of the close
-// (byeFrame) is what tells the two apart.
+// TestPeerHangsUpAtOnce checks a hangup ends the other side within a second, since byeFrame
+// tells it apart from a dead session that would be re-dialed.
 func TestPeerHangsUpAtOnce(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
@@ -123,9 +116,7 @@ func TestPeerHangsUpAtOnce(t *testing.T) {
 	}
 }
 
-// TestResumeRefusalIsFinal: a peer that answers a resume with a decline has
-// dropped the call or cannot take one, and asking it again for the rest of
-// the budget only delays the end it has already announced.
+// TestResumeRefusalIsFinal checks that a declined resume is not retried.
 func TestResumeRefusalIsFinal(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -151,11 +142,8 @@ func TestResumeRefusalIsFinal(t *testing.T) {
 	}
 }
 
-// TestNoResumeWithPeerThatPredatesIt: a peer built before resumption never
-// re-dials and never takes a re-dial, so arming resumption against one only
-// turns its hangup — a bare close, all that build can do — into a wait for a
-// reconnect that cannot come. Such a peer sends no Resume flag, and a call
-// with it ends on the close the way every call did before.
+// TestNoResumeWithPeerThatPredatesIt checks no resume is armed for a peer without the
+// Resume flag, so its bare close ends the call.
 func TestNoResumeWithPeerThatPredatesIt(t *testing.T) {
 	t.Run("callee predates it", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -255,10 +243,8 @@ func (c slowFarewellConn) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// TestPeerHangsUpWhileSending: the side hung up on finds out twice, once when
-// its receive loop reads the farewell and once when its next write meets the
-// closed conn. Whichever comes first, it is a hangup. Taking the failed write
-// for a transport failure re-dialed the peer that had just hung up.
+// TestPeerHangsUpWhileSending checks that a write failing on a closed conn is a hangup and
+// not a transport failure to re-dial.
 func TestPeerHangsUpWhileSending(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()

@@ -23,9 +23,8 @@ import (
 // CAP_NET_ADMIN. It is set up once as root and then opened by its owner.
 const SkyDNSTunName = "skydns0"
 
-// SetupSkyDNSTun creates SkyDNS's persistent tun owned by uid:gid, routes
-// skydns.Range into it and sends the host's mesh zones to it. It runs as root,
-// behind the one password prompt an unprivileged SkyDNS asks for.
+// SetupSkyDNSTun creates SkyDNS's persistent tun for uid:gid and routes its range and mesh
+// zones to it. It runs as root behind the one password prompt.
 func SetupSkyDNSTun(uid, gid int) error {
 	if _, err := os.Stat(resolvedSocket); err != nil {
 		return fmt.Errorf("skydns without CAP_NET_ADMIN needs systemd-resolved: %w", err)
@@ -115,9 +114,8 @@ func skyDNSZonesSet() bool {
 		strings.Contains(string(out), "~skywire")
 }
 
-// tunDriverAvailable reports a missing TUN driver plainly. Opening the device
-// fails with ENODEV when the tun module is not loaded, which is common after a
-// kernel upgrade without a reboot, and with ENOENT when the node is missing.
+// tunDriverAvailable reports a missing TUN driver plainly, ENODEV (tun module not loaded,
+// common after a kernel upgrade without reboot) or ENOENT (node missing).
 func tunDriverAvailable() error {
 	f, err := os.OpenFile("/dev/net/tun", os.O_RDWR, 0)
 	if err == nil {

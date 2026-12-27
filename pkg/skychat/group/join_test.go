@@ -32,11 +32,8 @@ func TestJoinRequestRoundTrip(t *testing.T) {
 	}
 }
 
-// An unpatched owner unmarshals any relay frame into RelayMessage. A
-// join request must land there with a ZERO sender_pk so it takes the
-// existing "empty sender PK" reject path — never mistaken for a chat
-// message and published as an empty leaf. This is the whole backward-
-// compatibility story, so it is worth pinning.
+// TestJoinRequestHasNoSenderPKField checks that an unpatched owner reads a zero sender_pk
+// and rejects the frame rather than publishing an empty leaf.
 func TestJoinRequestHasNoSenderPKField(t *testing.T) {
 	pk, _ := cipher.GenerateKeyPair()
 	body, err := encodeJoinRequest(NewJoinRequest("gid-1", pk, "", 0))
@@ -113,9 +110,8 @@ type plainAddr struct{}
 func (plainAddr) Network() string { return "tcp" }
 func (plainAddr) String() string  { return "127.0.0.1:1" }
 
-// Identity comes from the authenticated transport, never the envelope.
-// Without this an attacker could submit requests naming third parties:
-// junk on an admin's queue, and unsolicited membership in an open group.
+// TestRequesterPKUsesTransportIdentity checks that identity comes from the transport, or
+// an attacker could file requests naming third parties.
 func TestRequesterPKUsesTransportIdentity(t *testing.T) {
 	realPK, _ := cipher.GenerateKeyPair()
 	otherPK, _ := cipher.GenerateKeyPair()
@@ -185,10 +181,8 @@ func TestErrIsTerminalJoin(t *testing.T) {
 	}
 }
 
-// A private invite must round-trip WITHOUT a key. That is the whole
-// point of key-on-approval: the link is coordinates, not a secret. The
-// codec used to hard-require 32 bytes for private mode, which would
-// have made a keyless link unparseable.
+// TestPrivateInviteRoundTripsWithoutKey checks that a private invite parses with no key,
+// as the key arrives on approval.
 func TestPrivateInviteRoundTripsWithoutKey(t *testing.T) {
 	owner, _ := cipher.GenerateKeyPair()
 	link, err := EncodeInvite(Invite{

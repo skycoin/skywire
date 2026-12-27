@@ -73,9 +73,8 @@ var startCmd = &cobra.Command{
 			internal.PrintFatalError(cmd.Flags(), fmt.Errorf("unable to create RPC client: %w", err))
 		}
 
-		// Apply the routing-session options via the shared helper (clirpc), the
-		// SAME path `cli proxy start` / `cli visor app start` use so the surfaces
-		// can't drift. vpn only offers existing-tp / local-route, applied when set.
+		// Use the clirpc helper that `proxy start` and `visor app start` use, so they cannot
+		// drift. vpn offers only existing-tp and local-route.
 		routeOpts := clirpc.RoutingSessionOpts{}
 		if existingTpOnly {
 			routeOpts.ExistingTP = &existingTpOnly
@@ -119,9 +118,7 @@ var startCmd = &cobra.Command{
 			cmdutil.Exit(1)
 		}()
 
-		// --verbose: open a gRPC log stream BEFORE StartVPNClientWithMode
-		// so startup entries (route setup, transport probe, app spawn) are
-		// captured. Mirrors 'proxy start --verbose'.
+		// --verbose opens the log stream before the client starts, to capture startup entries.
 		var verboseStream *clirpc.VerboseStream
 		if startVerbose {
 			vs, err := clirpc.OpenVerbose(ctx, clirpc.AddrOfRun(), clirpc.VerboseFilter{
@@ -137,10 +134,8 @@ var startCmd = &cobra.Command{
 			}
 		}
 
-		// Install the per-app routing policy before the app starts
-		// (only when the operator passed --routing-policy) so the
-		// first dial vpn-client makes already runs through the policy.
-		// "" / "none" clears a previously-installed override.
+		// Install the routing policy before the app starts, so its first dial uses it.
+		// "" or "none" clears an earlier override.
 		if cmd.Flags().Changed("routing-policy") {
 			internal.Catch(cmd.Flags(), rpcClient.SetAppRoutingPolicy(stateName, startRoutingPolicy))
 		}
@@ -172,11 +167,8 @@ var startCmd = &cobra.Command{
 						if !startVerbose {
 							internal.PrintOutput(cmd.Flags(), nil, fmt.Sprintln("\nRunning!"))
 						}
-						// Query the configured geoip URL through the VPN to confirm
-						// the exit IP changed. The visor itself uses an embedded
-						// MaxMind database now; this is one of the few remaining
-						// HTTP queries to the geoip service — appropriate here
-						// because we specifically want to test the VPN exit path.
+						// Query geoip through the VPN to confirm the exit IP changed. The visor's embedded
+						// database cannot test the exit path.
 						ip, err := fetchGeoIPAddr(geoipURL)
 						out := output{
 							CurrentIP: ip,

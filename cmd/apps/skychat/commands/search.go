@@ -29,9 +29,8 @@ type searchHit struct {
 	TS       time.Time `json:"ts"`
 }
 
-// searchHandler answers GET /search?q=: stored direct and group messages whose
-// text contains q, ignoring case, newest first. A source that cannot be read
-// (persistence off, the visor RPC down) is skipped rather than failing the rest.
+// searchHandler answers GET /search?q= over stored messages, ignoring case, newest first. A
+// source that cannot be read is skipped.
 func searchHandler(w http.ResponseWriter, r *http.Request) {
 	q := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
 	if q == "" {

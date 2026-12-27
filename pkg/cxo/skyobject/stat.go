@@ -15,11 +15,8 @@ type Stat struct {
 
 	// CXDS is statistic of CXDS key-value store.
 	CXDS ReadWriteStat
-	// Cache contains read-write statistic of the
-	// Cache. The Cache statistic collect only
-	// effective reads and writes (where data
-	// requested of changed in the Cache without
-	// DB access).
+	// Cache holds read and write statistics, counting only those served or changed in the Cache
+	// without DB access.
 	Cache ReadWriteStat
 	// CacheCleaning is average pause of Cache
 	// for cleaning
@@ -122,9 +119,7 @@ func (i *Index) feedsStat() (s map[cipher.PubKey]FeedStat) {
 	// ignore error
 	i.c.db.IdxDB().Tx(func(feeds data.Feeds) (err error) { //nolint:errcheck,gosec
 
-		//
 		// range feeds
-		//
 
 		for pk, hs := range i.feeds {
 
@@ -139,9 +134,7 @@ func (i *Index) feedsStat() (s map[cipher.PubKey]FeedStat) {
 
 			sf.Heads = make(map[uint64]HeadStat)
 
-			//
 			// range heads
-			//
 
 			for nonce, last := range hs.h {
 
@@ -187,15 +180,11 @@ func (i *Index) feedsStat() (s map[cipher.PubKey]FeedStat) {
 
 			s[pk] = sf
 
-			//
 			// end
-			//
 
 		}
 
-		//
 		// end
-		//
 
 		return err
 	})

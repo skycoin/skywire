@@ -1,8 +1,6 @@
 // Package history pkg/skychat/history/pure_helpers_test.go c3-app-chat
 //
-// Unit coverage for the pure value helpers (Limits.Validate,
-// DefaultLimits, Message.String, truncate) plus the two group-store
-// readers the existing suite doesn't touch (ListByGroup, Groups).
+// Tests of the pure value helpers, ListByGroup and Groups.
 package history
 
 import (

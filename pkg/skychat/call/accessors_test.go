@@ -1,12 +1,7 @@
 // Package call pkg/skychat/call/accessors_test.go c3-app-chat
 //
-// The small state accessors voice_test.go's end-to-end flows never touch:
-// the per-session mute flags, Manager.SetMute that drives them, the
-// late-listener hooks, and the signal-type label used in decline/busy errors.
-//
-// The mute pair is the only one here that guards user-facing behavior, and it
-// guards a privacy-relevant one: SetMicMuted(false) means this visor's
-// microphone is streaming to the peer. The rest are cheap correctness pins.
+// Tests small state accessors. SetMicMuted(false) means the microphone is streaming to the
+// peer, so the mute pair guards privacy.
 package call
 
 import (
@@ -47,9 +42,7 @@ func TestSessionMuteFlags(t *testing.T) {
 	}
 }
 
-// TestManagerSetMute — the /voice/mute endpoint proxies to this, so an unknown
-// call id has to report rather than silently succeed (the UI would show the
-// wrong mute state).
+// TestManagerSetMute checks an unknown call id errors, or the UI shows the wrong mute state.
 func TestManagerSetMute(t *testing.T) {
 	m := NewManager(Config{})
 
@@ -96,9 +89,8 @@ func TestSigTypeName(t *testing.T) {
 	}
 }
 
-// TestAddListener_LateBinding — the skynet listener comes up after the dmsg one,
-// so both the Signaler and the voice Manager must be able to take an extra
-// listener once Serve is already running. A nil listener is a no-op.
+// TestAddListener_LateBinding checks Signaler and Manager accept a listener after Serve, as
+// the skynet one comes up later. A nil listener is a no-op.
 func TestAddListener_LateBinding(t *testing.T) {
 	ctx := t.Context()
 

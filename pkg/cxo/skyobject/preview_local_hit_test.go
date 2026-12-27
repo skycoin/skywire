@@ -1,15 +1,5 @@
-// Package skyobject pkg/cxo/skyobject/preview_local_hit_test.go
-// pins (*Preview).Get preferring a locally-held object over the remote
-// getter. The pre-fix guard was
-//
-//	if val, err = p.Pack.Get(key); err != nil && err != data.ErrNotFound {
-//	    return // db failure
-//	}
-//
-// which does not fire when err == nil, so a local HIT fell through to
-// p.g.Get, discarded the local value and paid a network round-trip for
-// an object already held. Objects are content-addressed, so the local
-// copy is always the same bytes the peer would return.
+// Pins that (*Preview).Get serves a locally held object without the remote getter. Objects
+// are content addressed, so the local copy equals what the peer would return.
 
 package skyobject
 
@@ -39,9 +29,8 @@ func (g *countingGetter) Get(key cipher.SHA256) (val []byte, err error) {
 	return nil, errors.New("countingGetter: no such object")
 }
 
-// newTestPreview builds a Preview over a fresh in-memory container whose
-// registry is already cached, so (*Container).Preview never has to reach
-// for the getter to resolve the Registry.
+// newTestPreview builds a Preview over an in-memory container with the registry cached, so
+// (*Container).Preview never needs the getter to resolve the Registry.
 func newTestPreview(t *testing.T, g Getter) (c *Container, p *Preview) {
 	t.Helper()
 
@@ -70,9 +59,8 @@ func newTestPreview(t *testing.T, g Getter) (c *Container, p *Preview) {
 	return c, p
 }
 
-// TestPreviewGet_LocalHitDoesNotCallRemote is the regression test: an
-// object present in the container must be served from the container,
-// with the remote getter left untouched.
+// TestPreviewGet_LocalHitDoesNotCallRemote checks that an object in the container is served
+// from it and the remote getter is left untouched.
 func TestPreviewGet_LocalHitDoesNotCallRemote(t *testing.T) {
 	local := []byte("locally held object")
 	key := cipher.SumSHA256(local)
@@ -111,9 +99,8 @@ func TestPreviewGet_LocalHitDoesNotCallRemote(t *testing.T) {
 	}
 }
 
-// TestPreviewGet_MissFallsThroughToRemoteAndCaches keeps the other half
-// of the contract honest: what the container does not have is still
-// requested from the peer exactly once, then served from the map.
+// TestPreviewGet_MissFallsThroughToRemoteAndCaches checks that a missing object is requested
+// from the peer exactly once, then served from the map.
 func TestPreviewGet_MissFallsThroughToRemoteAndCaches(t *testing.T) {
 	remote := []byte("object only the peer has")
 	key := cipher.SumSHA256(remote)

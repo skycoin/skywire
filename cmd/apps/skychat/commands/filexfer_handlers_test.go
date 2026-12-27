@@ -1,14 +1,7 @@
 // Package commands cmd/apps/skychat/commands/filexfer_handlers_test.go c4-app-chat
 //
-// Unit coverage for the file-transfer HTTP surface and its helpers that don't
-// need a live mesh: the enabled-networks gate, the upload/path source resolver,
-// the /send-file request validation + dispatch branches, and the /files/<name>
-// download handler (method guard, served bytes, explicit media Content-Type).
-//
-// Downloads-dir tests do NOT isolate to t.TempDir — with appCl nil,
-// downloadsDir() resolves to skyenv.LocalPath/skychat-downloads, so each test
-// writes uniquely-named files and removes them on cleanup (same convention as
-// TestFindFileByID / TestSaveSentCopy).
+// Tests for the file-transfer HTTP handlers without a mesh. With appCl nil, downloadsDir is
+// not a TempDir, so tests write uniquely named files and remove them.
 package commands
 
 import (
@@ -192,10 +185,8 @@ func TestSendFileHandler_Branches(t *testing.T) {
 	}
 }
 
-// The notes thread ("Saved Messages") has no peer, so its attachments are kept
-// and never offered. Before this branch existed the UI had nowhere to put a
-// destination and sent the thread's own name as the pk, which could only ever
-// answer "bad pk: Invalid public key".
+// TestSendFileHandler_LocalKeepsWithoutSending checks that a notes-thread attachment, which
+// has no peer, is kept and never offered.
 func TestSendFileHandler_LocalKeepsWithoutSending(t *testing.T) {
 	if appLog == nil {
 		appLog = func(string, ...any) {}

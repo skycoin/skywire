@@ -7,12 +7,8 @@ import (
 	"time"
 )
 
-// TestTrackRollingAveragesGatesGoroutines guards the invariant that the
-// per-second rolling-average goroutines run only where something can read them.
-// They surface solely through Container.Stat() -> Node.Stat() -> the node RPC,
-// so a node started without an RPC listener must not pay for them — which is
-// every in-visor CXO node (treestore publisher/subscriber, cxoaggregate,
-// cxopreview), seven per visor at two loops each.
+// TestTrackRollingAveragesGatesGoroutines checks that the rolling average goroutines run
+// only where the node RPC can read them, since most in-visor CXO nodes have none.
 func TestTrackRollingAveragesGatesGoroutines(t *testing.T) {
 	if !NewConfig().TrackRollingAverages {
 		t.Fatal("NewConfig should default TrackRollingAverages true")

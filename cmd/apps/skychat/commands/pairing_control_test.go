@@ -1,9 +1,6 @@
 // Package commands cmd/apps/skychat/commands/pairing_control_test.go c4-app-chat
 //
-// Unit coverage for the pair-control envelope handling on the legacy
-// direct path: the pending-invite bookkeeping helpers, the PK/whitespace
-// utilities, and handlePairControlFrame's fast-reject + invite/ack/decline
-// dispatch (with a fake visor.API in place of the real RPC).
+// Tests for the pair-control helpers and handlePairControlFrame, with a fake visor.API.
 package commands
 
 import (
@@ -70,11 +67,8 @@ func TestBytesTrimSpace(t *testing.T) {
 	}
 }
 
-// pairControlAPI is a fake visor.API that records the pair mutations
-// handlePairControlFrame drives through the pair RPC. Only the two
-// methods the ack/decline branches call are implemented; any other
-// call panics via the nil-embedded interface, which is fine — the
-// tested branches don't reach them.
+// pairControlAPI is a fake visor.API recording pair mutations. It implements only the two
+// methods the ack and decline branches call.
 type pairControlAPI struct {
 	visorAPIShim
 	markedActive []cipher.PubKey
@@ -169,11 +163,8 @@ func TestHandlePairControlFrame_Types(t *testing.T) {
 	}
 }
 
-// An invite is announced once, however many times it arrives and however
-// often the page reconnects. Reported as "every time I open this
-// interface, it pops up so many Peer invites from PK…", with a second
-// phone showing one — the count tracked invite events still in the SSE
-// replay ring, not invites outstanding.
+// TestHandlePairControlFrame_InviteAnnouncedOnce checks that an invite is announced once,
+// however often it arrives.
 func TestHandlePairControlFrame_InviteAnnouncedOnce(t *testing.T) {
 	fake := &pairControlAPI{}
 	withPairControlEnv(t, fake)

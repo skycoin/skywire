@@ -103,30 +103,14 @@ func AppEnvArgs(config DirectRoutesEnvConfig) map[string]string {
 	return envs
 }
 
-// IPFromEnv gets IP address from the env arg `key`. Env value may be one of:
-// - full URL with port;
-// - full URL without port;
-// - domain with port;
-// - domain without port;
-// - IP with port;
-// - IP without port.
-// In case domain is provided instead of an IP address, a DNS lookup is also
-// performed to resolve the actual IP address
+// IPFromEnv gets the IP from env arg key, a URL, domain or IP, with or without port.
+// A domain is resolved by DNS.
 func IPFromEnv(key string) (netip.Addr, bool, error) {
 	return ParseIP(os.Getenv(key))
 }
 
-// ParseIP parses IP string `addr`. `addr` may be on of:
-// - full URL with port;
-// - full URL without port;
-// - domain with port;
-// - domain without port;
-// - IP with port;
-// - IP without port.
-// - dmshhttp url with port;
-// - dmshhttp url without port.
-// In case domain is provided instead of an IP address, a DNS lookup is also
-// performed to resolve the actual IP address
+// ParseIP parses a URL (dmsghttp too), domain or IP, with or without port, into an IP.
+// A domain is resolved by DNS.
 func ParseIP(addr string) (netip.Addr, bool, error) {
 	if addr == "" {
 		return netip.Addr{}, false, nil

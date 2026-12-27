@@ -1,32 +1,7 @@
 // Package pairing pkg/skychat/pairing/store_seal.go c3-app-chat
-// sealing a pair's ratchet secrets at rest.
 //
-// The pair store gained something worth protecting when the ratchet
-// landed. Before it, a Record held only metadata — peer PK, port, status,
-// timestamps — and the one secret in the system (the static pair key) was
-// never stored at all because it could be recomputed from the visor's
-// identity key on demand. Recomputable was the problem the ratchet exists
-// to fix, and the fix means the secrets now have to live somewhere.
-//
-// What is at stake if they are stored in the clear: the current ratchet
-// SECRET (opens the current epoch, and every future one until the next
-// rotation) and the epoch-key ring (opens up to ratchetRingCap epochs of
-// feed history). Writing those as plaintext JSON would hand an attacker
-// with read access to pairs.db exactly what the ratchet was built to deny
-// them, without needing the identity key at all — a strictly worse
-// position than before the feature.
-//
-// Same construction as the group store (cmd/apps/skychat/group/
-// store_seal.go), deliberately, so there is one at-rest idiom in this app:
-// HKDF-SHA256 from the visor's secret key into a ChaCha20-Poly1305 key,
-// per-record AAD binding a blob to the slot it belongs in, and a
-// best-effort open so a record whose secrets won't decrypt still loads
-// its metadata.
-//
-// Same honest limit, too: the sealing key derives from the visor SK,
-// which lives in the config file on the same disk. This raises the bar
-// from "read one file" to "read two specific files on the same host". It
-// is not disk encryption and not a passphrase.
+// Seals ratchet secrets at rest with a key derived from the visor SK. The SK is in the
+// config on the same disk, so this is not disk encryption.
 package pairing
 
 import (
@@ -45,15 +20,12 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 )
 
-// storeSealInfo is the HKDF info string. Versioned, and distinct from the
-// group store's, so the two stores never derive the same key from the
-// same identity.
+// storeSealInfo is the versioned HKDF info string, distinct from the group store's so the
+// two never derive the same key.
 const storeSealInfo = "skychat:pair-store-seal:v1"
 
-// ErrStoreSealKeyRequired is returned by OpenStore when handed a zero
-// secret key. Refusing is the point: silently falling back to plaintext
-// would leave the ratchet secrets exposed while the caller believes they
-// are sealed.
+// ErrStoreSealKeyRequired is returned by OpenStore for a zero secret key, rather than
+// silently storing secrets in plaintext.
 var ErrStoreSealKeyRequired = errors.New("pairing: OpenStore: a visor secret key is required to seal pair secrets at rest")
 
 // PersistedEpoch is one epoch key as stored. Key is plaintext in memory
@@ -65,19 +37,8 @@ type PersistedEpoch struct {
 	AddedAt time.Time `json:"added_at"`
 }
 
-// RatchetState is the persisted form of a pair's ratchet. Lives on the
-// Record so a restart resumes on the same epoch.
-//
-// Every field is `json:"-"`: the wire form is ratchetStateJSON below,
-// via MarshalJSON. Two reasons, and the first is a correctness bug
-// rather than taste. cipher.PubKey and cipher.SecKey are fixed-size
-// ARRAYS, so `omitempty` does nothing for them — a zero SecKey (which is
-// exactly what RatchetSK holds after sealing clears it) marshals to
-// sixty-four zeroes and then FAILS to unmarshal with "Invalid secret
-// key", taking the whole record with it. The second: routing through an
-// explicit wire struct makes it structurally impossible for the
-// plaintext secret to reach the file, because there is no field for it
-// there at all.
+// RatchetState is a pair's persisted ratchet. Fields are json:"-" because zero key arrays
+// fail to unmarshal and the plaintext secret must have no field in the file.
 type RatchetState struct {
 	// Generation / RatchetPK / RatchetSK are our current ratchet
 	// keypair. RatchetSK is sealed on disk (RatchetSKSealed).
@@ -103,9 +64,8 @@ type RatchetState struct {
 	Sealed    uint64    `json:"-"`
 }
 
-// ratchetStateJSON is the on-disk shape. Public keys are hex strings so
-// an unset one is an empty string that omitempty actually drops, and
-// there is deliberately no field for the plaintext secret.
+// ratchetStateJSON is the on-disk shape. Keys are hex so omitempty drops unset ones, and
+// there is no plaintext secret field.
 type ratchetStateJSON struct {
 	Generation      uint64           `json:"generation,omitempty"`
 	RatchetPK       string           `json:"ratchet_pk,omitempty"`
@@ -193,9 +153,8 @@ type recordSealer struct {
 	aead gocipher.AEAD
 }
 
-// newRecordSealer derives the at-rest key from the visor's secret key.
-// Deterministic per identity: nothing extra to back up, and a pairs.db
-// copied off one visor will not open on another.
+// newRecordSealer derives the at-rest key from the visor's secret key, so a pairs.db copied
+// to another visor will not open.
 func newRecordSealer(sk cipher.SecKey) (*recordSealer, error) {
 	if sk == (cipher.SecKey{}) {
 		return nil, ErrStoreSealKeyRequired
@@ -235,10 +194,8 @@ func (s *recordSealer) open(sealed, aad []byte) ([]byte, error) {
 	return pt, nil
 }
 
-// sealAAD binds a blob to the exact slot it belongs in, so a sealed value
-// cannot be moved between pairs or between ring entries — a swap that
-// would otherwise be undetectable, since every blob is sealed under the
-// same key.
+// sealAAD binds a blob to its slot, so sealed values cannot be moved between pairs or ring
+// entries.
 func sealAAD(peerPK cipher.PubKey, slot string) []byte {
 	return []byte(slot + "|" + peerPK.Hex())
 }
@@ -274,11 +231,8 @@ func (s *recordSealer) encodeRecord(r Record) ([]byte, error) {
 	return json.Marshal(r)
 }
 
-// decodeRecord is the inverse. A blob that will not open is NOT fatal:
-// the record still loads with its metadata intact so the pair keeps
-// working (on the legacy key, or on a fresh ratchet), and the first error
-// is returned for the caller to log. Refusing the whole record would turn
-// one unreadable epoch into a pair that vanishes from the contact list.
+// decodeRecord reverses the encoding. A blob that will not open is not fatal. The record
+// loads with its metadata and the first error is returned to log.
 func (s *recordSealer) decodeRecord(raw []byte) (Record, error) {
 	var r Record
 	if err := json.Unmarshal(raw, &r); err != nil {

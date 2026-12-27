@@ -1,24 +1,7 @@
 // Package commands cmd/apps/skychat/commands/dmstatus.go c4-app-chat
 //
-// DM message-status lifecycle: failed / pending / sent / received / read.
-//
-// pending/sent/failed are decided at send time and owned by the browser (the
-// optimistic bubble flips on the /message response). received/read arrive
-// asynchronously as peer receipts and are surfaced here as "dm-status" control
-// events on the legacy /sse stream, so the sender's UI can advance a bubble's
-// tick long after the send returned:
-//
-//   - received: the recipient's app auto-sends a chat-ack when it processes our
-//     chat-msg (ack=true). handleConn turns that ack into a received status.
-//   - read:     the recipient's UI, on displaying the message, POSTs
-//     /read-receipt, which sends a chat-read envelope back. handleConn turns
-//     that into a read status.
-//
-// A status event is {channel:"dm-status", id, status, peer}: id is the sender-
-// side message id (the chat-msg envelope id, echoed by the receipt), peer is
-// the other party's PK so the browser routes the update to the right thread.
-// Line-based /sse consumers (cli skychat listen) ignore channel-tagged control
-// events, exactly as they do for group / pair-invite events.
+// DM status. The browser owns pending, sent and failed, while received and read come from peer
+// receipts as "dm-status" /sse events keyed by the sender's message id.
 package commands
 
 import (
@@ -37,23 +20,17 @@ import (
 const (
 	dmStatusReceived = "received"
 	dmStatusRead     = "read"
-	// dmStatusDeleted flags a message deleted for everyone: the browser replaces
-	// the bubble with a "this message was deleted" placeholder. Broadcast on
-	// both ends — the deleter's own UI and, via OnDelete, the recipient's.
+	// dmStatusDeleted marks a message deleted for everyone. It is broadcast to the deleter's UI
+	// and, through OnDelete, to the recipient's.
 	dmStatusDeleted = "deleted"
 )
 
-// staleAckWindow bounds how long a non-blocking receipts send waits for the
-// peer's chat-ack before its conn is treated as half-open and evicted (so the
-// next send redials). Generous relative to a real ack (sub-second on a live
-// conn) to avoid dropping a healthy conn on a momentarily-slow peer. The wait
-// itself lives in the controller (dm.Controller.watchAck), which owns the conn
-// cache; this is only the policy value the app hands it.
+// staleAckWindow is how long a send waits for chat-ack before its conn is evicted as half-open.
+// It is generous so a momentarily slow peer does not lose a healthy conn.
 const staleAckWindow = 20 * time.Second
 
-// broadcastDMStatus emits a dm-status control event on the legacy /sse stream.
-// id is the sender-side message id; peer is the other party's PK hex. No-op on
-// an empty id (nothing to correlate against).
+// broadcastDMStatus emits a dm-status event on /sse for the sender-side message id and the
+// peer's PK hex. An empty id is a no-op.
 func broadcastDMStatus(id, status, peer string) {
 	if id == "" {
 		return
@@ -71,9 +48,8 @@ func broadcastDMStatus(id, status, peer string) {
 	hub.broadcast(string(body))
 }
 
-// sendReadReceipt writes a chat-read envelope for message id to peer over a
-// reused/fresh framed conn. Best-effort: the peer turns it into a "read" status
-// on its side; a delivery failure just means the tick never advances.
+// sendReadReceipt sends a chat-read envelope for message id to peer. It is best-effort, and a
+// failure only means the tick never advances.
 func sendReadReceipt(ctx context.Context, peer cipher.PubKey, id string) error {
 	env := message.Envelope{Type: message.TypeRead, ID: id}
 	payload, err := env.Marshal()
@@ -88,12 +64,8 @@ func sendReadReceipt(ctx context.Context, peer cipher.PubKey, id string) error {
 	return chatCtrl.SendRaw(ctx, peer, payload)
 }
 
-// forgetPersisted erases the stored copy of message id in peer's conversation,
-// so a delete-for-everyone survives a reload instead of coming back the next
-// time a client hydrates from /history. Best-effort and symmetric: both the
-// deleter (deleteHandler) and the recipient (the controller's OnDelete) call
-// it, so neither side keeps bytes the author retracted. It also leaves the
-// /sse replay ring, which would hand it to the next page load otherwise.
+// forgetPersisted erases the stored copy of message id, for both deleter and recipient. It also
+// removes it from the /sse replay ring, which would show it again on the next page load.
 func forgetPersisted(peer, id string) {
 	if id == "" {
 		return
@@ -114,14 +86,8 @@ func forgetPersisted(peer, id string) {
 	}
 }
 
-// readReceiptHandler serves POST /read-receipt {pk, ids:[...]} (or a single
-// id): the recipient's UI reports which inbound messages from pk it has now
-// displayed, and we send a chat-read envelope per id back to that peer so the
-// original sender's bubbles advance to "read".
-// deleteHandler serves POST /delete {pk, id}: the operator deletes their own
-// message for everyone. Sends a chat-delete to the peer (their UI tombstones it
-// via OnDelete), drops our own stored copy, and broadcasts a dm-status
-// "deleted" locally so the deleter's own bubble tombstones immediately.
+// deleteHandler serves POST /delete {pk, id}. It sends the peer a chat-delete, drops our copy
+// and broadcasts "deleted" so our own bubble tombstones at once.
 func deleteHandler(ctx context.Context) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
@@ -175,30 +141,8 @@ func deleteHandler(ctx context.Context) http.HandlerFunc {
 	}
 }
 
-// forgetHandler serves POST /history/forget {pk, id} — drop OUR stored copy of
-// one message and tell nobody — or {pk, all: true}: drop the whole
-// conversation, which is what "Delete chat" means.
-//
-// This is what makes "delete for me" on a DM stick, and "Delete chat" too:
-// that one used to be, in its own words, a UI-local action, and the store
-// re-listed the peer on every page load (syncHistoryPeers) and refilled the
-// thread on open. On a phone, where the page reloads on every return to the
-// chat tab and persistence is always on, the deleted conversation was back
-// every time. The browser's thread cache
-// is not the durable copy — the visor's history store is, and selectRecipient
-// refills an empty thread from it on every open (loadHistoryFor). So a delete
-// that only edited the cache came back the moment the user left the
-// conversation and returned, which is the reported "deleted chat records
-// reappeared when I returned to the chat from another tab". Groups never had
-// this: they reload from history too, but they remember a tombstone per
-// deleted message and filter it out.
-//
-// Deliberately not deleteHandler's little sibling: no chat-delete goes to the
-// peer (their copy is theirs), and no dm-status is broadcast (a tombstone
-// event would tell every other tab to hide a message they may not have chosen
-// to delete). Erasing the bytes rather than remembering a tombstone is also
-// the better answer for a chat that stores its history on the user's own
-// device — a hidden message is still a stored message.
+// forgetHandler serves POST /history/forget {pk, id or all} and erases only our stored copy,
+// which would otherwise reload. It sends no chat-delete and broadcasts no dm-status.
 func forgetHandler(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "POST only", http.StatusMethodNotAllowed)
@@ -225,10 +169,7 @@ func forgetHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if body.All {
-		// The conversation's call records live in the same bucket
-		// (voice_calllog builds /calls from history), so they go with it:
-		// deleting a chat is "I am done with these messages", and a call
-		// record is one of them.
+		// Call records share the bucket (voice_calllog builds /calls from history), so they go too.
 		n, err := historyStore.DeletePeer(peer.Hex())
 		if err != nil {
 			appLog("skychat: history delete of the conversation with %s failed: %v", peer.Hex(), err)
@@ -252,6 +193,8 @@ func forgetHandler(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// readReceiptHandler serves POST /read-receipt {pk, ids} and tells pk which of its
+// messages were displayed here.
 func readReceiptHandler(ctx context.Context) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {

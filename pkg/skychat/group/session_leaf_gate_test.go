@@ -1,13 +1,7 @@
 // Package group pkg/skychat/group/session_leaf_gate_test.go c3-app-chat
 //
-// Coverage for the inbound leaf-signature gate in applyUpdates: an
-// unsigned leaf is accepted only when the feed it arrived on belongs
-// to the sender it names — the feed owner's key signs that feed's
-// roots, so a self-named unsigned leaf is the owner's own pre-signing
-// history. An unsigned leaf naming anyone else, from any other feed,
-// lets a group member post as another member or as an admin past mute
-// and posting permissions (security review of mobile 0.0.16, finding
-// 1) and must be rejected.
+// Tests the leaf-signature gate. An unsigned leaf is accepted only on the named sender's own
+// feed, or a member could post as another member or an admin.
 package group
 
 import (
@@ -22,9 +16,8 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// leafGateSession builds a public-group session for a reader with a
-// capturing handler and no publisher, so applyUpdates can be driven
-// directly with leaves attributed to any source feed.
+// leafGateSession builds a public-group reader session with a capturing handler and no
+// publisher, so applyUpdates can take leaves from any feed.
 func leafGateSession(t *testing.T, members ...cipher.PubKey) (*Session, *sendCapture) {
 	t.Helper()
 	pk, sk := cipher.GenerateKeyPair()
@@ -126,9 +119,7 @@ func TestLeafGate_UnsignedLeafNamingMemberFromOtherFeedRejected(t *testing.T) {
 	member, _ := cipher.GenerateKeyPair()
 	s, cap := leafGateSession(t, owner, member)
 
-	// A copy of the member's unsigned leaf read back from the owner's
-	// feed (e.g. a pre-fix mirror): the named sender is not the owner
-	// of the feed it arrived on, so the reader cannot attribute it.
+	// An unsigned member leaf copied onto the owner's feed cannot be attributed.
 	ts := time.Unix(1700000003, 0).UTC()
 	ev := unsignedLeaf(t, member, ts, "member history via another feed")
 	s.applyUpdates([]treestore.UpdateEvent{ev}, false, owner)

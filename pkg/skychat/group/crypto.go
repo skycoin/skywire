@@ -1,18 +1,7 @@
 // Package group pkg/skychat/group/crypto.go c3-app-chat
-// envelope helpers for ModePrivate groups.
 //
-// Why GCM (not ChaCha20-Poly1305 or noise): every visor binary
-// already pulls in crypto/aes + crypto/cipher for other code paths,
-// keeping the surface area unchanged. GCM also gives us AEAD with
-// 16-byte tag which is exactly what we want for per-message
-// authentication on the feed.
-//
-// Nonce policy: 12-byte random per message. With a single AES key
-// shared across an arbitrary number of senders, that's the
-// "single-write key" failure mode AEADs warn about — but each
-// message's nonce is independently random, so the probability of
-// nonce reuse across the group is 1 - exp(-N²/2¹⁹⁷), i.e.
-// negligible at any realistic message volume.
+// AES-GCM envelope helpers for ModePrivate groups. A fresh random 12-byte nonce per message
+// makes reuse under the shared key negligible.
 package group
 
 import (
@@ -22,10 +11,8 @@ import (
 	"fmt"
 )
 
-// Encrypt produces (ciphertext, nonce) for a ModePrivate group.
-// Caller is responsible for tagging the resulting Message body with
-// Ciphertext + Nonce. Returns an error iff the key length is wrong
-// or the underlying RNG fails.
+// Encrypt returns ciphertext and nonce for a ModePrivate group, for the caller to set on
+// the Message. It errors only on a wrong key length or RNG failure.
 func Encrypt(key, plaintext []byte) (ciphertext, nonce []byte, err error) {
 	if len(key) != 32 {
 		return nil, nil, fmt.Errorf("group crypto: AES key must be 32 bytes, got %d", len(key))
@@ -46,11 +33,8 @@ func Encrypt(key, plaintext []byte) (ciphertext, nonce []byte, err error) {
 	return ciphertext, nonce, nil
 }
 
-// Decrypt is the inverse of Encrypt. Failures (wrong key, mangled
-// ciphertext, mangled nonce, tag check) all surface as errors —
-// callers should display "[decryption failed]" or similar on the
-// feed line rather than the raw error to avoid leaking which kind
-// of failure occurred to a passive observer.
+// Decrypt is the inverse of Encrypt. Show callers' users a generic "[decryption failed]",
+// not the raw error, so the kind of failure does not leak.
 func Decrypt(key, ciphertext, nonce []byte) ([]byte, error) {
 	if len(key) != 32 {
 		return nil, fmt.Errorf("group crypto: AES key must be 32 bytes, got %d", len(key))

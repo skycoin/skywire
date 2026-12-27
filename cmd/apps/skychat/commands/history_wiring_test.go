@@ -1,13 +1,7 @@
 // Package commands cmd/apps/skychat/commands/history_wiring_test.go c4-app-chat
 //
-// Unit coverage for the persistence wiring that doesn't need a running visor:
-// opening the bolt history store from CLI flags, loading a PK whitelist,
-// persisting a message (nil-store no-op, happy path, and the rejected-write
-// debug branch), the /history/peers handler, and the embedded static FS.
-//
-// These toggle package-level persistence globals (historyStore + the persist*
-// flag vars), so every test snapshots and restores them; the bolt store lives
-// under t.TempDir().
+// Tests for persistence wiring without a visor. They toggle package globals, so each snapshots
+// and restores them.
 package commands
 
 import (
@@ -26,9 +20,8 @@ import (
 	"github.com/skycoin/skywire/pkg/skychat/history"
 )
 
-// withChatLog installs a discard logrus logger as the package chatLog for the
-// test (persistMessage / collectGroupHealth log rejected writes at debug level
-// through it, and chatLog is nil until RunSkychat wires it). Restores on cleanup.
+// withChatLog installs a discard logger as chatLog, which is nil until RunSkychat sets it, and
+// restores it on cleanup.
 func withChatLog(t *testing.T) {
 	t.Helper()
 	prev := chatLog
@@ -57,14 +50,8 @@ func newTempStore(t *testing.T, limits history.Limits) history.Store {
 	if err != nil {
 		t.Fatalf("NewBoltStore: %v", err)
 	}
-	// Close HERE, not via restoreHistoryStore. Cleanups run last-registered-
-	// first, and t.TempDir() above registered its RemoveAll after that helper
-	// did — so this is the only place a close lands before the directory is
-	// removed. Windows refuses to delete a file another handle still holds
-	// open, which failed the whole test there ("The process cannot access the
-	// file because it is being used by another process"). It also closes every
-	// store a test opens, not just the one left in the historyStore global.
-	// Closing twice is harmless: bbolt's Close is idempotent.
+	// Close here, as cleanups run last first and Windows cannot remove the TempDir while a store
+	// is open. bbolt's Close is idempotent.
 	t.Cleanup(func() { _ = st.Close() }) //nolint:errcheck
 	return st
 }
@@ -224,13 +211,8 @@ func TestHistoryPeersHandler(t *testing.T) {
 	}
 }
 
-// A DM deleted for me must not come back from the store.
-//
-// The browser drops the message from its thread cache, but the cache is not
-// the durable copy: selectRecipient calls loadHistoryFor, which refills an
-// empty thread straight out of this store. Reported as deleted messages
-// reappearing on returning to the conversation from another tab. So the
-// delete has to reach here, and /history must not serve the message again.
+// TestForgetHandler checks that a DM deleted for me is gone from the store and /history, or an
+// empty thread would refill with it.
 func TestForgetHandler(t *testing.T) {
 	if appLog == nil {
 		appLog = func(string, ...any) {}
@@ -272,9 +254,7 @@ func TestForgetHandler(t *testing.T) {
 		t.Fatalf("forget m1: code=%d body=%q, want 204", rr.Code, rr.Body.String())
 	}
 
-	// The named message is gone from the store and the other one is untouched
-	// — this is the assertion the bug fails: m1 used to still be served here,
-	// and loadHistoryFor would put it straight back on screen.
+	// The named message is gone and the other one is untouched.
 	left, err := st.ListByPeer(pk.Hex(), 100)
 	if err != nil {
 		t.Fatal(err)
@@ -314,9 +294,7 @@ func TestForgetHandler(t *testing.T) {
 		}
 	}
 
-	// The whole conversation ("Delete chat"). This is the exact path that
-	// brought a deleted chat back: /history/peers named the peer on the next
-	// page load, and syncHistoryPeers put the thread back in the list.
+	// "Delete chat" must empty the store, or /history/peers lists the peer again on page load.
 	if err := st.Append(history.Message{Peer: pk.Hex(), ID: "m3", Text: "text-m3", Timestamp: time.Now().UTC()}); err != nil {
 		t.Fatal(err)
 	}

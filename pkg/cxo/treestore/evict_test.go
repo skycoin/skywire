@@ -12,9 +12,8 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 )
 
-// A publisher with DropPublishedLeaves keeps no leaf bytes for a published
-// sub-tree, still serves them, and republishes a changed sub-tree with the
-// leaves it did not change.
+// TestPublisherDropPublishedLeaves checks that published leaves are dropped from memory,
+// still served, and unchanged ones kept when a changed sub-tree is republished.
 func TestPublisherDropPublishedLeaves(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "store")
 	_, sk := cipher.GenerateKeyPair()
@@ -68,9 +67,8 @@ func TestPublisherDropPublishedLeaves(t *testing.T) {
 	require.Equal(t, want, got)
 }
 
-// A restarted publisher with DropPublishedLeaves does not copy the published
-// leaves into memory, still serves them, and publishes a change to one day
-// with the other days intact.
+// TestPublisherHydrateDropsPublishedLeaves checks that a restarted publisher does not copy
+// published leaves into memory, serves them, and keeps other days intact on a change.
 func TestPublisherHydrateDropsPublishedLeaves(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "store")
 	_, sk := cipher.GenerateKeyPair()

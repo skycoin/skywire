@@ -1,17 +1,7 @@
 // Package skysocks pkg/skysocks/settings.go c4-app-proxy
 //
-// The client's side of the live settings surface. The registry itself lives in
-// pkg/skysocks/skysettings (import-free, so the CLI can read the catalog); this
-// file is the seam between it and the client:
-//
-//   - the accessors the use sites read, each defaulting to the constant the
-//     package compiled with, so an unset client is byte-for-byte today's;
-//   - pullSettings, hung on the keepalive loop's existing RTT tick — the app is
-//     the RPC client, so the running app PULLS what the visor holds for it.
-//
-// The two range-split knobs are OVERRIDES rather than plain values: chunk size
-// and concurrency already have boot flags (--range-chunk-kib,
-// --range-concurrency), so the knob wins only once it has been explicitly set.
+// Client side of the live settings (registry in skysettings): accessors and pullSettings.
+// Unset values keep compiled defaults, and range-split knobs override boot flags.
 package skysocks
 
 import (
@@ -33,10 +23,8 @@ func setPoolRetryBackoffMax() time.Duration {
 }
 func setPoolRetryRounds() int { return skysettings.Count(skysettings.PoolRetryRounds) }
 
-// The three shape knobs. pool.size and tunnel.count are OVERRIDES of the boot
-// flags (--standby-pool, --tunnels) in the same sense as the range-split pair:
-// unset, the flag the app was started with still wins; set, they are what the
-// client reconciles to on the next tick.
+// pool.size and tunnel.count override the boot flags --standby-pool and --tunnels only
+// when set, and the client reconciles to them on the next tick.
 func setPoolSize() int    { return skysettings.Count(skysettings.PoolSize) }
 func setPoolSizeCap() int { return skysettings.Count(skysettings.PoolSizeCap) }
 func setTunnelCount() int { return skysettings.Count(skysettings.TunnelCount) }
@@ -73,16 +61,12 @@ func setTunnelRTTMinWindow() time.Duration {
 }
 func setTunnelRTTSamplesCap() int { return skysettings.Count(skysettings.TunnelRTTSamplesCap) }
 
-// tunnelFreezeActive is the promoter's own hold: no discretionary promotion or
-// park while it is set, independent of pool.freeze (which also stops the pool
-// filling or shrinking). A dead active tunnel is still failed over either way.
+// tunnelFreezeActive stops discretionary promotion or park, apart from pool.freeze.
+// A dead active tunnel is still failed over.
 func tunnelFreezeActive() bool { return skysettings.Bool(skysettings.TunnelFreezeActive) }
 
-// The capacity-aware half of the promotion rule (tunnel_promoter.go). Every
-// one of these is a knob rather than a constant because the numbers they carry
-// are exactly the ones a rig sweep has to move: the margin a swap needs, how
-// long a measurement stays good, how much traffic counts as mid-transfer, and
-// where "productive" starts.
+// The capacity-aware half of the promotion rule (tunnel_promoter.go). These are knobs
+// because a rig sweep has to move them.
 
 func setTunnelGoodputAlpha() float64 {
 	return skysettings.Ratio(skysettings.TunnelGoodputAlpha)
@@ -157,9 +141,8 @@ func (c *Client) rsChunkSize() int64 {
 	return c.rs.chunkSize
 }
 
-// rsPlainPort is the destination port the splitter treats as plaintext HTTP:
-// the knob when it has been set, otherwise whatever --range-port configured.
-// Read per request, so moving it live moves the very next GET.
+// rsPlainPort is the port treated as plaintext HTTP, the knob if set, else --range-port.
+// It is read per request, so a live change applies to the next GET.
 func (c *Client) rsPlainPort() int {
 	if skysettings.ExplicitlySet(skysettings.RangePort) {
 		return skysettings.Count(skysettings.RangePort)
@@ -175,14 +158,8 @@ func (c *Client) rsConcurrency() int {
 	return c.rs.concurrency
 }
 
-// pullSettings fetches the settings the visor holds for this app and installs
-// them. It rides the keepalive loop's existing RTT tick — no new goroutine, no
-// new timer, nothing to run on a wasm build with no app RPC. The visor answers
-// nothing when its version matches the one we report as applied, so the steady
-// state is one empty round-trip per tick.
-//
-// Reports whether anything changed, so the caller can re-cadence the tickers
-// whose intervals are themselves knobs.
+// pullSettings installs the visor's settings for this app on the RTT tick. It reports
+// whether anything changed so the caller can re-cadence tickers that are knobs.
 func (c *Client) pullSettings() bool {
 	if c.appSettings == nil {
 		return false
@@ -213,10 +190,8 @@ func (c *Client) pullSettings() bool {
 	return changed
 }
 
-// applyOps carries out the edge-triggered instructions the visor queued, in
-// order, and records the highest sequence done so the next pull acks them. An
-// op whose target is already gone is still acked: it asked for a tunnel to be
-// closed, and a closed tunnel is the outcome either way.
+// applyOps runs the visor's queued ops in order and records the highest sequence to ack.
+// An op whose target is already gone is still acked.
 func (c *Client) applyOps(ops []appserver.AppOp) {
 	for _, op := range ops {
 		if op.Seq <= c.opsApplied {
@@ -236,11 +211,8 @@ func (c *Client) applyOps(ops []appserver.AppOp) {
 	}
 }
 
-// reconcileLiveKnobs applies the two knobs that describe a SHAPE rather than a
-// value — the active tunnel count and the pool ceiling — to the tunnels the
-// client is holding right now. Called on the tick a settings change lands, so
-// `proxy settings tunnel.count=3` widens the active set by promoting from the
-// pool instead of waiting for a restart.
+// reconcileLiveKnobs applies the tunnel count and pool ceiling to the live tunnels on the
+// tick a change lands, so no restart is needed.
 func (c *Client) reconcileLiveKnobs() {
 	if skysettings.ExplicitlySet(skysettings.TunnelCount) {
 		if n := setTunnelCount(); n >= 1 {
@@ -255,9 +227,8 @@ func (c *Client) reconcileLiveKnobs() {
 	c.reconcileActiveSet("live settings change")
 }
 
-// livenessInterval is the liveness-probe cadence in force: the knob when it has
-// been set, otherwise the interval NewClient snapshotted (livenessProbeInterval,
-// which tests move before constructing a client).
+// livenessInterval is the liveness-probe cadence, the knob if set, otherwise the value
+// NewClient snapshotted from livenessProbeInterval.
 func (c *Client) livenessInterval() time.Duration {
 	if skysettings.ExplicitlySet(skysettings.TunnelLivenessInterval) {
 		return setLivenessProbeInterval()
@@ -265,12 +236,8 @@ func (c *Client) livenessInterval() time.Duration {
 	return c.probeInterval
 }
 
-// The striped upload's knobs. The four the tests shrink (the stripe threshold,
-// the chunk, the memory ceiling and the per-tunnel concurrency) are OVERRIDES
-// in the same sense as the range-split pair: unset, the package var still wins,
-// so a test that moves it is unaffected and a client that sets nothing uploads
-// byte for byte as it does today. The rest read the knob directly, whose
-// default is the constant they replaced.
+// The striped upload's knobs. Stripe threshold, chunk, memory ceiling and concurrency
+// override the package var only when set, so tests that move the var are unaffected.
 
 func setUploadStripeMinBytes() int64 {
 	if skysettings.ExplicitlySet(skysettings.UploadStripeMinBytes) {
@@ -337,15 +304,8 @@ func setUploadBusyTries() int   { return skysettings.Count(skysettings.UploadBus
 func setUploadCutTries() int    { return skysettings.Count(skysettings.UploadCutTries) }
 func setUploadReplayTries() int { return skysettings.Count(skysettings.UploadReplayTries) }
 
-// uploadTunables is ONE coherent read of the three knobs the slot arithmetic
-// mixes. Its chunk is upload.chunk_bytes as read — the CEILING; the stripe's
-// tunables() replaces it with the size planned for the object in hand.
-// slots() divides the memory ceiling by the chunk size and subtracts a
-// headroom counted in the same chunks, so each of those numbers has to come
-// from the same instant: a settings pull landing between the two reads would
-// otherwise divide the sink's window by a new chunk size and subtract a
-// headroom measured in the old one, and the result is the over-subscription
-// that makes the sink evict an already-acked chunk.
+// uploadTunables is one coherent read of the knobs the slot math mixes. A settings pull
+// between reads would over-subscribe the sink and evict an acked chunk.
 type uploadTunables struct {
 	chunk       int64
 	mem         int64
@@ -369,10 +329,8 @@ func (t uploadTunables) perTunnel() int {
 	return t.concurrency
 }
 
-// The snub and bandwidth-delay-depth knobs (tunnel_snub.go). The two
-// depth_dynamic flags default to FALSE, so a client that sets nothing keeps
-// today's fixed depths exactly — the operator turns the mechanism on live and
-// the default moves only once a rig row says it should.
+// The snub and bandwidth-delay depth knobs (tunnel_snub.go). Both depth_dynamic flags
+// default to false, keeping fixed depths until a rig row justifies a change.
 
 func setTunnelSnubAfter() time.Duration {
 	return skysettings.Dur(skysettings.TunnelSnubAfter)
@@ -386,11 +344,8 @@ func setTunnelDepthMargin() time.Duration {
 func setChunkDepthDynamic() bool  { return skysettings.Bool(skysettings.ChunkDepthDynamic) }
 func setUploadDepthDynamic() bool { return skysettings.Bool(skysettings.UploadDepthDynamic) }
 
-// setUploadBurstPlan is the ONE knob of the burst placement, and it defaults
-// to TRUE: the behavior it replaces is the defect (a 10 MB upload placing a
-// chunk on a route four times slower than the one beside it), not a baseline
-// worth reproducing. Off, a striped upload places every chunk through the
-// picker exactly as it did.
+// setUploadBurstPlan is the one knob of burst placement and defaults to true, since the
+// old behavior was the defect. Off, every chunk goes through the picker.
 func setUploadBurstPlan() bool { return skysettings.Bool(skysettings.UploadBurstPlan) }
 func setChunkDepthMin() int    { return skysettings.Count(skysettings.ChunkDepthMin) }
 func setChunkDepthMax() int    { return skysettings.Count(skysettings.ChunkDepthMax) }

@@ -12,44 +12,8 @@ import (
 	"github.com/skycoin/skywire/pkg/cxo/skyobject/registry"
 )
 
-// TestPublisherBatchRollbackDesyncFreeze reproduces the PRODUCTION hub
-// freeze that the #4036 self-heal re-encode and the #4041 setFilling
-// repair BOTH fail to cure — the residual "long-uptime hub freezes,
-// fresh restart clears it" behavior.
-//
-// Why the existing regression tests miss it: every one of them runs on
-// nopNode / nopNodeNoCache, i.e. the IN-MEMORY CXDS. memoryCXDS.RunBatch
-// is a pure passthrough (fn(m)) with NO transaction and NO rollback, so a
-// failed publish attempt's object writes survive in the store — the
-// self-heal's second attempt then finds them and succeeds. Production
-// runs on the DRIVE (bbolt) backend, where RunBatch == bolt.Update: a
-// non-nil return ROLLS THE TX BACK and discards every object the failed
-// attempt wrote to bbolt.
-//
-// The bug is a write-behind-cache invariant break. Cache.Set on a miss
-// does db().Set(scoped-tx) THEN putItem(c.is) — so after attempt-1 rolls
-// back, the freshly-encoded objects are GONE from bbolt but still SIT in
-// c.is (with a value, cc>0). The #4036 self-heal then clears the encode
-// cache and re-encodes from memory, re-Set'ing every object — but for an
-// object still resident in c.is that re-Set hits Set's "effective cache
-// set" branch (it.cc += inc; touch; return) and NEVER writes to bbolt.
-// So attempt-2 "succeeds" (its reference walk is satisfied from c.is) and
-// the Root advances ONCE, yet the objects it references are absent from
-// CXDS. A subscriber filling that Root, or the publisher itself after the
-// orphaned c.is entries later evict (cleanDown's delete → db().Inc →
-// ErrNotFound), then wedges permanently on "not found" — the frozen hub.
-//
-// The deterministic reduction: publish a static (cacheable) sibling plus
-// a growing (churning) sibling, evict the static branch's objects from
-// BOTH the cache and the CXDS so the next publish's reference walk hits a
-// real missing object (forcing the two-attempt self-heal path with a REAL
-// bbolt rollback of attempt-1), then advance the growing sibling so
-// attempt-1 encodes brand-new objects that the rollback orphans. After
-// the self-heal we assert the invariant the fix must guarantee: EVERY
-// object the freshly-published Root references is present in the CXDS
-// (checked directly, bypassing the cache — exactly what a subscriber or a
-// restarted process sees). On unmodified develop the orphaned growing
-// objects are missing from bbolt and this FAILS.
+// TestPublisherBatchRollbackDesyncFreeze uses bbolt, whose rolled back batch drops objects
+// that stay in the cache. The retried publish must still store all a Root refers to in CXDS.
 func TestPublisherBatchRollbackDesyncFreeze(t *testing.T) {
 	dir := t.TempDir()
 	pk, sk := cipher.GenerateKeyPair()
@@ -94,9 +58,8 @@ func TestPublisherBatchRollbackDesyncFreeze(t *testing.T) {
 	staticTreeNodeHash := staticNode.pubHash
 	staticEntryHash := staticTreeEntryHash(t, c, skyPK, sk)
 
-	// Fully evict the static branch's objects from the cache AND the CXDS
-	// so attempt-1's reference walk hits a genuine missing object and its
-	// batch rolls back — modeling a pruned/GC'd branch.
+	// Evict the static branch from both cache and CXDS, so attempt-1 hits a missing object and
+	// its batch rolls back.
 	for _, h := range []skycipher.SHA256{staticEntryHash, staticTreeNodeHash} {
 		if _, err := c.Inc(h, -1<<20); err != nil { // drop cache rc → evict from c.is
 			t.Fatalf("Inc(%s) down: %v", h.Hex(), err)
@@ -111,10 +74,8 @@ func TestPublisherBatchRollbackDesyncFreeze(t *testing.T) {
 		}
 	}
 
-	// Advance the churning sibling: attempt-1 now encodes brand-new
-	// objects (the growing TreeNode + leaf + a new root TreeNode) into the
-	// batch tx BEFORE the reference walk hits the evicted static object
-	// and rolls the tx back — orphaning those new objects in c.is.
+	// Advance the churning sibling so attempt-1 writes new objects before the rollback, which
+	// orphans them in c.is.
 	if err := p.Put("growing/n1", []byte("d1")); err != nil {
 		t.Fatalf("Put(growing/n1): %v", err)
 	}
@@ -135,13 +96,8 @@ func TestPublisherBatchRollbackDesyncFreeze(t *testing.T) {
 		t.Fatalf("LastRoot returned empty root")
 	}
 
-	// The invariant: every TreeNode object the published Root references
-	// must be present in the CXDS itself (not merely reachable through the
-	// write-behind cache). Enumerate the Root's TreeNode hashes via the
-	// pack, then check each one directly against the CXDS. On unmodified
-	// develop the growing branch's TreeNode was orphaned by attempt-1's
-	// rollback and its attempt-2 re-Set was a cache-hit no-op, so it is
-	// missing here — the served Root cannot be filled.
+	// Every TreeNode the Root references must be in CXDS itself, not only in the write-behind
+	// cache, so check each one against CXDS.
 	up, err := c.Unpack(skycipher.SecKey(sk), Registry)
 	if err != nil {
 		t.Fatalf("Unpack: %v", err)
@@ -167,12 +123,8 @@ func TestPublisherBatchRollbackDesyncFreeze(t *testing.T) {
 	}
 }
 
-// collectTreeNodeHashes walks the published Root tree via the pack and
-// records the CXDS hash of every TreeNode it reaches (the root node named
-// "" plus each sub-node, keyed by its path). Leaves are inline in their
-// parent's TreeEntry, so the objects that must exist in the CXDS are the
-// TreeNodes themselves; the growing branch's orphaned TreeNode is caught
-// here.
+// collectTreeNodeHashes records the hash of every TreeNode in the Root, keyed by path.
+// Leaves are inline in TreeEntry, so only TreeNodes must exist in CXDS.
 func collectTreeNodeHashes(up registry.Pack, nodeHash skycipher.SHA256, path string, out map[skycipher.SHA256]string) error {
 	if nodeHash == (skycipher.SHA256{}) {
 		return nil
@@ -183,9 +135,7 @@ func collectTreeNodeHashes(up registry.Pack, nodeHash skycipher.SHA256, path str
 	}
 	out[nodeHash] = label
 
-	// Decode the TreeNode via a Ref (reads through the pack/cache, which
-	// still holds the orphaned objects — traversal succeeds so we can
-	// enumerate hashes; the CXDS presence check happens in the caller).
+	// Decode through the pack, which still sees cached orphans. The caller checks CXDS.
 	var node TreeNode
 	ref := registry.Ref{Hash: nodeHash}
 	if err := ref.Value(up, &node); err != nil {

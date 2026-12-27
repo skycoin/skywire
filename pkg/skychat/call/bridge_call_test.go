@@ -11,9 +11,8 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 )
 
-// TestBridgeCallCarriesAudioBothWays places an answered Opus call between two
-// visors whose devices are both bridged, the setup of an Android visor whose
-// audio a page or app supplies, and checks each side hears the other's tone.
+// TestBridgeCallCarriesAudioBothWays places an Opus call between two bridged visors, as on
+// Android, and checks each hears the other's tone.
 func TestBridgeCallCarriesAudioBothWays(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()

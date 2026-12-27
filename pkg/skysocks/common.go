@@ -19,13 +19,8 @@ func listenIPC(ipcClient *ipc.Client, appName string, log logging.FieldLogger, o
 	for {
 		m, err := ipcClient.Read()
 		if err != nil {
-			// A read error is terminal: golang-ipc closes the receive channel
-			// on error, so every subsequent Read returns immediately with the
-			// same error. Without breaking, this loop spins at full tilt
-			// (hundreds of log lines per millisecond), pegging a CPU core and
-			// starving the app's real work — the same regression already fixed
-			// for skychat's IPC signal loop. Stop the handler and run onClose so
-			// the app tears down cleanly instead of busy-looping.
+			// A read error is terminal because golang-ipc closes the channel, and continuing would
+			// spin the loop. Stop the handler and run onClose.
 			log.Errorf("%s IPC read error, stopping IPC handler: %v", appName, err)
 			break
 		}

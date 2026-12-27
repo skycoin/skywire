@@ -1,9 +1,7 @@
 // Package group pkg/skychat/group/joincost_test.go c3-app-chat
 //
-// Unit coverage for the two anti-flood primitives: the proof of work that
-// prices an identity, and the token bucket that bounds what any number of
-// identities can consume. The wire half — a flood actually being refused
-// by a live group — lives in joincost_integration_test.go.
+// Unit tests for the proof of work and the token bucket. The wire half is in
+// joincost_integration_test.go.
 package group
 
 import (
@@ -13,9 +11,8 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 )
 
-// The properties that make the proof worth asking for at all: it must be
-// verifiable, bound to the identity that did the work, bound to the group,
-// and worthless once stale.
+// TestJoinPoWBinding checks that a proof is verifiable, bound to identity and group, and
+// worthless once stale.
 func TestJoinPoWBinding(t *testing.T) {
 	pk, _ := cipher.GenerateKeyPair()
 	other, _ := cipher.GenerateKeyPair()
@@ -30,9 +27,7 @@ func TestJoinPoWBinding(t *testing.T) {
 		t.Fatalf("a freshly solved proof did not verify: %s", why)
 	}
 
-	// Bound to the requester. Without this an attacker solves once and
-	// spends the same proof across an entire identity pool, which would
-	// make N identities cost the same as one.
+	// The proof is bound to the requester, or one solve would cover a whole identity pool.
 	if valid, _ := VerifyJoinPoW("group-a", other, p, bits, now); valid {
 		t.Error("a proof solved for one PK verified for another")
 	}
@@ -59,21 +54,16 @@ func TestJoinPoWBinding(t *testing.T) {
 		t.Error("a tampered nonce still verified")
 	}
 
-	// Asking for more than was paid is refused — that is what lets a group
-	// raise its price and have old proofs stop working. Verify against one
-	// bit more than the proof ACTUALLY achieved: the solver stops at the
-	// first nonce clearing `bits`, but that digest carries >= bits leading
-	// zeros and lands on bits+8 ~1/256 of the time by luck, which used to
-	// flake this assertion. strength+1 can never be satisfied by definition.
+	// Demand one bit more than the proof achieved, since a solve can exceed bits by luck and
+	// would make the assertion flaky.
 	solved := joinPoWStrength("group-a", pk, p)
 	if valid, _ := VerifyJoinPoW("group-a", pk, p, solved+1, now); valid {
 		t.Error("a proof verified against a higher difficulty than it solved")
 	}
 }
 
-// Zero difficulty means the gate is off, and an absent proof must be
-// distinguishable from a bad one so the responder can challenge rather
-// than refuse.
+// TestJoinPoWZeroAndMissing checks that zero difficulty is off and an absent proof differs
+// from a bad one, so the responder can challenge.
 func TestJoinPoWZeroAndMissing(t *testing.T) {
 	pk, _ := cipher.GenerateKeyPair()
 	now := time.Now().UTC()
@@ -225,9 +215,8 @@ func TestJoinBucketDefaults(t *testing.T) {
 	}
 }
 
-// The record's price predicate has to distinguish "an admin chose free"
-// from "this record predates the setting", or turning the gate off would
-// silently turn itself back on.
+// TestRecordJoinPoWRequired checks that a chosen zero differs from an unset record, or
+// turning the gate off would undo itself.
 func TestRecordJoinPoWRequired(t *testing.T) {
 	legacy := Record{}
 	if got := legacy.JoinPoWRequired(); got != DefaultJoinPoWBits {
@@ -247,9 +236,8 @@ func TestRecordJoinPoWRequired(t *testing.T) {
 	}
 }
 
-// The two new statuses must not read as decisions — a challenge means
-// "pay and come back", throttled means "later", and treating either as a
-// verdict would strand a legitimate joiner.
+// TestChallengeAndThrottledAreNotDecisions checks that neither reads as a verdict, which
+// would strand a legitimate joiner.
 func TestChallengeAndThrottledAreNotDecisions(t *testing.T) {
 	for _, s := range []JoinStatus{JoinStatusChallenge, JoinStatusThrottled} {
 		if s.Decision() {

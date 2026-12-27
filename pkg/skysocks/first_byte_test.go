@@ -9,9 +9,8 @@ import (
 	"github.com/skycoin/skywire/pkg/skysocks/skysettings"
 )
 
-// TestFirstByteWatch_CutsAStalledReply pins that a :443 stream whose exit
-// answers the CONNECT and then sends nothing after the browser spoke is cut at
-// tunnel.first_byte_timeout and counted as an exit failure.
+// TestFirstByteWatch_CutsAStalledReply checks that a :443 stream silent after the browser
+// speaks is cut and counted as an exit failure.
 func TestFirstByteWatch_CutsAStalledReply(t *testing.T) {
 	t.Cleanup(func() { skysettings.Reset() })
 	skysettings.Apply(map[string]int64{skysettings.TunnelFirstByteTimeout: int64(200 * time.Millisecond)})
@@ -76,9 +75,8 @@ func TestFirstByteWatch_ReplyClearsTheDeadline(t *testing.T) {
 	}
 }
 
-// TestFirstByteWatch_BrowserGivingUpCounts pins that a browser closing an
-// unanswered stream counts against the exit once half the watch has passed,
-// and not before.
+// TestFirstByteWatch_BrowserGivingUpCounts checks that a browser closing an unanswered
+// stream counts only after half the watch.
 func TestFirstByteWatch_BrowserGivingUpCounts(t *testing.T) {
 	t.Cleanup(func() { skysettings.Reset() })
 	skysettings.Apply(map[string]int64{skysettings.TunnelFirstByteTimeout: int64(400 * time.Millisecond)})

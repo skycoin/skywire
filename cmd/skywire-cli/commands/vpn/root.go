@@ -23,10 +23,8 @@ func cacheDirPath(serviceURL string) string {
 	return filepath.Join(os.TempDir(), u.Host)
 }
 
-// cacheFile returns the full cache file path for a given URL.
-// If cacheDir is empty, returns "" (disables caching).
-// Creates the cache directory if it doesn't exist.
-// Generates simple, descriptive filenames (e.g., "vpn.json", "uptimes.json").
+// cacheFile returns the cache file path for a URL and creates the directory. An empty
+// cacheDir returns "", which disables caching.
 func cacheFile(cacheDir, fullURL string) string {
 	if cacheDir == "" {
 		return ""

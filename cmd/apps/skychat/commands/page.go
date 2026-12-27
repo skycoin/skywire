@@ -1,10 +1,7 @@
 // Package commands cmd/apps/skychat/commands/page.go c4-app-chat
 //
-// The web page: the same ui2 chat page the hypervisor's Chat tab shows
-// (pkg/skychat/chatpage), served at visors/<pk>/chat. Its calls to the
-// skychat API run in process, and the hypervisor paths the page script uses
-// (api/visors/<pk>/skychat/proxy/, api/csrf) are served here too, so one
-// page works in both places.
+// Serves the ui2 chat page of the hypervisor's Chat tab (pkg/skychat/chatpage) at
+// visors/<pk>/chat, plus the hypervisor paths its script calls, so it works in both places.
 package commands
 
 import (

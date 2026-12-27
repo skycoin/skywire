@@ -1,32 +1,5 @@
-// Package treestore — relay_presence_test.go
-//
-// Characterization test: publisher-offline presence is NOT transitive
-// through a CXO store-and-forward relay.
-//
-// A CXO node forwards a feed it relays (broadcastRoot re-sends a received
-// Root to every OTHER subscriber of that feed), but liveness is a property
-// of a direct connection — it does not propagate past the relay. This test
-// pins that behavior so a future change to relay/close semantics is a
-// deliberate, visible decision.
-//
-// Topology:
-//
-//	V (publisher) ── R (relay: subscribes V, shares feedV) ── A (leaf, dials R only)
-//	V ─────────────────────────────────────────────────────── A2 (direct control, dials V)
-//
-// Both A and A2 subscribe to feedV and receive V's first Put. Then V is
-// killed and we record, on each downstream node, OnDisconnect (a conn to
-// this node dropped) and OnUnsubscribeRemote (a peer stopped serving a feed).
-//
-// Observed result (see the design RFC docs/design/dmsg-bootstrap-floor.md):
-//   - A2 (direct)      → disconnect fires: it learns V is gone.
-//   - R  (relay's edge) → disconnect fires: R learns V is gone.
-//   - A  (behind relay) → NOTHING: no disconnect, no unsub. A holds V's
-//     last Root indefinitely and can only infer absence from silence.
-//
-// Design consequence: uptime-through-a-relay-tree cannot be a passive
-// connection-lifetime read; it needs V's periodically-republished signed,
-// timestamped Root (positive liveness, verifiable through untrusted relays).
+// Pins that a peer behind a relay gets no disconnect when the publisher dies, so uptime needs
+// signed periodic Roots. See docs/design/dmsg-bootstrap-floor.md.
 package treestore
 
 import (
@@ -138,9 +111,7 @@ func TestRelayPresenceNotTransitive(t *testing.T) {
 	require.Eventually(t, func() bool { return aSub.Connect(ctx, rpk) == nil }, 15*time.Second, 200*time.Millisecond, "A could not connect to R")
 	require.Eventually(t, func() bool { return a2Sub.Connect(ctx, vpk) == nil }, 15*time.Second, 200*time.Millisecond, "A2 could not connect to V")
 
-	// V publishes; both A (via relay) and A2 (direct) must receive it — this
-	// proves the relay forwards data, so any presence difference below is
-	// about liveness propagation, not a broken relay.
+	// Both A, via relay, and A2, direct, must receive the Put, so the relay forwards data.
 	require.NoError(t, pub.Put("k", []byte("v1")))
 	require.True(t, waitVal(a2Sub, "k", "v1", 15*time.Second), "control: direct subscriber must receive V's root")
 	require.True(t, waitVal(aSub, "k", "v1", 15*time.Second), "relay must forward V's root to A")
@@ -163,10 +134,7 @@ func TestRelayPresenceNotTransitive(t *testing.T) {
 		15*time.Second, 200*time.Millisecond,
 		"relay R never observed V's disconnect")
 
-	// The characterized behavior: the leaf behind the relay gets NO signal.
-	// Give it a generous window; if a future change starts propagating
-	// presence, this assertion flips and the RFC's uptime design must be
-	// revisited.
+	// The leaf behind the relay gets no signal. If this changes, revisit the RFC uptime design.
 	require.Never(t, func() bool {
 		return aProbe.disconnects.Load() > 0 || aProbe.unsubs.Load() > 0
 	}, 8*time.Second, 500*time.Millisecond,

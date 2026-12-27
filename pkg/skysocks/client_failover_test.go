@@ -44,14 +44,12 @@ func (n *noteRecorder) events() []tunnelNote {
 	return append([]tunnelNote(nil), n.got...)
 }
 
-// failoverActiveRTT is the sole active tunnel's measured RTT in these tests.
-// Every standby's RTT is given relative to it, and nothing here turns on the
-// active tunnel's own number, so it is a constant rather than a parameter.
+// failoverActiveRTT is the active tunnel's RTT in these tests. Standby RTTs are relative to
+// it and nothing depends on its value.
 const failoverActiveRTT = 30
 
-// failoverClient builds a Client with one active tunnel and len(standbyRTT)
-// standby tunnels, each with the given RTT in ms and a distinct local port, so
-// a promote can be attributed. Ports are 1000+i in session order.
+// failoverClient builds one active tunnel and a standby per RTT in ms, on ports 1000+i in
+// session order.
 func failoverClient(t *testing.T, standbyRTT ...float64) (*Client, []*yamux.Session, func()) {
 	t.Helper()
 	c := &Client{closeC: make(chan struct{}), streams: map[streamKey]streamMeta{}}
@@ -86,10 +84,8 @@ func failoverClient(t *testing.T, standbyRTT ...float64) (*Client, []*yamux.Sess
 	}
 }
 
-// The point of the pool: when an ACTIVE tunnel dies the best standby takes its
-// place before the tick that noticed the death ends. Before this, the active
-// width came back only from a fresh route setup — measured at 35-40 s ttfb
-// after a first-hop cut.
+// TestRetireTunnel_PromotesTheBestStandbyInTheSameTick checks that a dead active tunnel is
+// replaced from standby before the tick ends.
 func TestRetireTunnel_PromotesTheBestStandbyInTheSameTick(t *testing.T) {
 	c, s, cleanup := failoverClient(t, 200, 40)
 	defer cleanup()
@@ -115,9 +111,8 @@ func TestRetireTunnel_StandbyDeathPromotesNothing(t *testing.T) {
 	require.Equal(t, 1, c.activeLiveCount())
 }
 
-// A closed session is never pruned from the session slice, so the keepalive
-// loop sees a dead tunnel again on every tick. Promoting per sighting would
-// drain the pool over one death.
+// TestRetireTunnel_IsOnceOnly checks one promote per death, since a dead tunnel may be seen
+// again and would drain the pool.
 func TestRetireTunnel_IsOnceOnly(t *testing.T) {
 	c, s, cleanup := failoverClient(t, 200, 40)
 	defer cleanup()
@@ -130,9 +125,8 @@ func TestRetireTunnel_IsOnceOnly(t *testing.T) {
 	require.Equal(t, 1, c.activeLiveCount())
 }
 
-// Criterion 6, "no rebuild of the surviving groups": with the active set made
-// whole by a promote, the re-dial stands down. The replacement route is dialed
-// into the pool TAIL in the background instead.
+// TestMaybeRedial_StandsDownAfterAFailoverPromote checks that no re-dial happens once a
+// promote has made the active set whole.
 func TestMaybeRedial_StandsDownAfterAFailoverPromote(t *testing.T) {
 	c, s, cleanup := failoverClient(t, 40)
 	defer cleanup()
@@ -177,10 +171,8 @@ func TestMaybeRedial_StillFiresWhenThePoolIsEmpty(t *testing.T) {
 	require.Eventually(t, func() bool { return redials.Load() == 1 }, time.Second, 5*time.Millisecond)
 }
 
-// The switch has to be readable afterwards, or it did not happen as far as a
-// bench is concerned: a retire and a promote reach the visor in that order,
-// each naming its tunnel by the local port it was dialed from, and the promote
-// carries the role that re-labels the route group.
+// TestTunnelEvents_ReachTheVisorInOrderWithRoles checks that retire then promote reach the
+// visor, by local port, with the new role.
 func TestTunnelEvents_ReachTheVisorInOrderWithRoles(t *testing.T) {
 	c, s, cleanup := failoverClient(t, 40)
 	defer cleanup()
@@ -233,10 +225,8 @@ func TestParkTunnel_MarksStandbyAndReportsIt(t *testing.T) {
 	require.Equal(t, TunnelRoleStandby, got[0].role)
 }
 
-// A tunnel that has stopped answering must not be promoted over one that is
-// answering, however good its last recorded RTT was — this is the "silently
-// black-holing standby promoted into a transfer" case. It stays ELIGIBLE, so a
-// pool of nothing but stale tunnels is still better than a route setup.
+// TestPromoteBestStandby_PrefersAFreshTunnelOverAStaleFasterOne checks that a silent tunnel
+// ranks behind answering ones but stays eligible.
 func TestPromoteBestStandby_PrefersAFreshTunnelOverAStaleFasterOne(t *testing.T) {
 	c, s, cleanup := failoverClient(t, 5, 80)
 	defer cleanup()
@@ -251,17 +241,8 @@ func TestPromoteBestStandby_PrefersAFreshTunnelOverAStaleFasterOne(t *testing.T)
 	require.False(t, c.Standby(stale), "a stale standby still beats an 8-9 s route setup")
 }
 
-// The measured sequence, end to end. On the rig 2026-09-17 (campaign21,
-// develop 67dddb8be) the bench cut the ACTIVE tunnel's first hop with six
-// healthy standbys held. What happened: ttfb 4.45 s, the cut group was not
-// replaced from the pool at all, the refill dial took the next-ranked
-// candidate — a sudph hop to a fleet peer — and that brand-new group JOINED
-// the active set, so the three 50 MB uploads that followed ran at
-// 0.45-0.52 MB/s (0.05-0.15 of the paired reference) while six measured stcpr
-// tunnels sat idle, and one group was rebuilt.
-//
-// What must happen instead: the active death is answered from the pool in the
-// same tick, and the refill dial lands in STANDBY — never in the active set.
+// TestFailover_ActiveDiesStandbyPromotedRefillLandsStandby checks that a death is answered
+// from the pool and the refill lands in standby, never active.
 func TestFailover_ActiveDiesStandbyPromotedRefillLandsStandby(t *testing.T) {
 	c, s, cleanup := failoverClient(t, 60, 45)
 	defer cleanup()
@@ -313,14 +294,8 @@ func TestPromoteBestStandby_EmptyPool(t *testing.T) {
 	require.Equal(t, 1, c.activeLiveCount())
 }
 
-// A retire arms the fill but holds the DIAL off for one probe interval, so the
-// refill asks the router for a route only after the first hop the dead tunnel
-// occupied has had its restore window.
-//
-// Arming inline dialed at +11 s on the rig 2026-09-17 (fe53f42dc), while that
-// hop was still down: the diversify search had all seven held first hops
-// excluded and nothing left to take but a sudph leg, and two 50 MB uploads then
-// rode the 0.4-0.5 MB/s route it built. Healthy builds refilled at 21-22 s.
+// TestRetireTunnel_PoolFillWaitsOneProbeInterval checks that the refill dial waits one probe
+// interval, so the dead tunnel's first hop can recover.
 func TestRetireTunnel_PoolFillWaitsOneProbeInterval(t *testing.T) {
 	for _, tc := range []struct {
 		name       string

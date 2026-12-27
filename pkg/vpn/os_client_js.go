@@ -2,13 +2,8 @@
 
 // Package vpn pkg/vpn/os_client_js.go c3-app-vpn
 //
-// js/wasm client environment: no OS routing table, no privileges — but a
-// REAL data plane, because the "TUN" here is a gVisor userspace netstack
-// (tun_device_js.go). SetupTUN configures that stack with the server-assigned
-// tunnel address, and the routing-table mutations the native client performs
-// are inherently satisfied (the netstack's only route IS the tunnel), so they
-// are successful no-ops rather than errors. The server side stays impossible
-// in a browser (no clearnet egress to offer).
+// js/wasm client environment where the TUN is a gVisor netstack (tun_device_js.go), so
+// route changes are successful no-ops. No server is possible.
 package vpn
 
 import (

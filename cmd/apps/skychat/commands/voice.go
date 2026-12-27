@@ -1,21 +1,7 @@
 // Package commands cmd/apps/skychat/commands/voice.go c4-app-chat
 //
-// Browser-facing HTTP proxy for skychat 1:1 VOICE CALLS. Like the group
-// endpoints, these relay to the visor's net/rpc surface (visor.API Voice*, via
-// the existing pairRPCCall seam) — the SAME surface the hypervisor UI and
-// `skywire-cli skychat voice` drive. The call manager, the media session, and
-// the microphone/speaker all live in the VISOR (pkg/skychat/call, brought up by
-// init_voice.go with host audio + explicit-answer); this app is only a control
-// surface + level meter, so there is no audio code here.
-//
-// Model: audio is HOST audio on the machine the visor runs on. The realistic
-// deployment is a desktop where the visor and this browser UI share the same
-// machine, so "host audio" is the user's own mic/speakers. Calls RING and are
-// answered explicitly — a visor never streams its mic without an Answer.
-//
-// Gated behind --pair-enable (needs the visor RPC); every endpoint 503s when
-// the RPC is down or voice is disabled (no dmsg / built without audio), so the
-// UI can hide the call controls.
+// HTTP proxy for 1:1 voice calls to the visor's Voice* RPC. Audio and calls live in the visor.
+// Calls must be answered explicitly, and it needs --pair-enable.
 package commands
 
 import (
@@ -30,9 +16,7 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
-// registerVoiceHTTPHandlers wires the /voice endpoints onto mux. No-op when
-// --pair-enable is off. All paths are exact (no trailing-slash subtree), so
-// ServeMux matches them directly.
+// registerVoiceHTTPHandlers wires the exact /voice paths, or nothing without --pair-enable.
 func registerVoiceHTTPHandlers(mux *http.ServeMux) {
 	if !pairEnable {
 		return
@@ -95,9 +79,7 @@ func voiceCallHandler() http.HandlerFunc {
 			return
 		}
 		var callID string
-		// Dial, not Call: this server's write timeout is 10s and a ring runs
-		// far longer, so a blocking call could never answer the browser — every
-		// outgoing call reported "Call failed" while ringing perfectly well.
+		// Use Dial and not Call, as a ring outlasts this server's 10s write timeout.
 		if err := pairRPCCall("VoiceDial", func(c visorapi.API) error {
 			id, e := c.VoiceDial(peer)
 			callID = id
@@ -106,9 +88,7 @@ func voiceCallHandler() http.HandlerFunc {
 			http.Error(w, err.Error(), voiceErrStatus(err))
 			return
 		}
-		// The call log's only chance to learn who an OUTGOING call is with:
-		// VoiceActive answers with bare ids, and a call we placed never
-		// appears in the ringing list that carries a peer.
+		// Note the peer now, as VoiceActive returns only ids and the call log needs who we called.
 		noteOutgoingCall(callID, body.Peer)
 		writeJSON(w, map[string]string{"call_id": callID})
 	}
@@ -178,21 +158,8 @@ func voiceMuteHandler() http.HandlerFunc {
 	}
 }
 
-// voiceDialingHandler serves GET /voice/dialing → [{call_id, peer, state,
-// reason, ringback}] for the calls this visor is PLACING and that have not been
-// answered yet — how each is going (connecting, calling, ringing), and for a
-// few seconds after one ended unanswered, why (offline, declined, busy,
-// no_answer, failed). ringback says the callee's own tone is at
-// /voice/ringback.
-//
-// Not part of voiceListHandler because these are not bare ids: hanging up
-// needs the id and the UI needs the peer to say who is being called, and the
-// ringing list's "<id> from <pk>" string was a shape to copy, not to repeat.
-//
-// This is what gives an outbound call a Cancel. Until the callee answers, the
-// call exists only in the caller's dialing set — it is in no active list and
-// no ringing list — so without this route the UI had no id, and the hang-up
-// button, which works off an id, had nothing to act on.
+// voiceDialingHandler serves GET /voice/dialing for unanswered outgoing calls. They are in no
+// other list, and without their id the UI cannot cancel them.
 func voiceDialingHandler() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if voiceRPCDown(w) {
@@ -218,9 +185,7 @@ func voiceDialingHandler() http.HandlerFunc {
 	}
 }
 
-// maxRingbackUpload caps a ringback tone upload. The visor enforces the real
-// limit (call.MaxRingbackSize, the same megabyte); this only stops a larger
-// body being read into memory to be told so.
+// maxRingbackUpload stops a body over call.MaxRingbackSize from being read into memory.
 const maxRingbackUpload = 1 << 20
 
 // isNoRingback reports whether a proxied error is the visor saying there is no
@@ -229,11 +194,8 @@ func isNoRingback(err error) bool {
 	return err != nil && strings.Contains(err.Error(), "no ringback tone")
 }
 
-// writeRingback serves a tone as audio and as nothing else. Its type came from
-// the visor, which only ever hands out audio types — and for a peer's tone,
-// from a whitelist, since another visor chose it. Checked again here all the
-// same: it is served from this page's own origin, where anything but audio
-// would be a page with the user's session.
+// writeRingback serves a tone only as audio. It may be a peer's choice, and anything else on
+// this origin would act with the user's session.
 func writeRingback(w http.ResponseWriter, tone visorapi.VoiceRingback) {
 	mime := strings.ToLower(strings.TrimSpace(tone.Mime))
 	if !strings.HasPrefix(mime, "audio/") {
@@ -249,10 +211,8 @@ func writeRingback(w http.ResponseWriter, tone visorapi.VoiceRingback) {
 	_, _ = w.Write(tone.Data) //nolint:errcheck
 }
 
-// voiceDialRingbackHandler serves GET /voice/ringback?call=<id> → the ringback
-// tone the peer of an outbound call plays, for this page to play while the
-// call rings. 404 until it has arrived — and for a peer that plays none, when
-// the page plays an ordinary ring of its own.
+// voiceDialRingbackHandler serves GET /voice/ringback?call=<id>, the peer's tone. It is 404
+// until it arrives or if the peer has none, and the page plays its own ring.
 func voiceDialRingbackHandler() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if voiceRPCDown(w) {
@@ -285,16 +245,8 @@ func voiceDialRingbackHandler() http.HandlerFunc {
 	}
 }
 
-// voiceMyRingbackHandler serves /voice/my-ringback — the tone people hear
-// while THIS visor rings:
-//
-//	GET    → the tone as audio (to preview it), 404 when none is set;
-//	         with ?info=1, {set, size, type} instead of the audio
-//	PUT    → set it: the body is the audio, Content-Type its type
-//	DELETE → clear it; callers hear an ordinary ring again
-//
-// The visor keeps it (and across restarts): it is the visor that rings, and
-// that answers the caller asking for the tone.
+// voiceMyRingbackHandler serves GET, PUT and DELETE /voice/my-ringback, the tone callers hear.
+// ?info=1 returns {set, size, type}, and the visor keeps the tone.
 func voiceMyRingbackHandler() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if voiceRPCDown(w) {
@@ -416,10 +368,8 @@ func voiceLevelsHandler() http.HandlerFunc {
 	}
 }
 
-// voiceAudioHandler serves GET /voice/audio?call=<id> → {sent:[], recv:[]} the
-// recent sent/received PCM (int16) of a call, for the live spectrogram. Heavier
-// than /voice/levels (a full ~1s ring), so the UI only polls it while the
-// spectrogram view is open.
+// voiceAudioHandler serves GET /voice/audio?call=<id> with recent PCM for the spectrogram. It
+// is heavier than levels, so the UI polls it only while that view is open.
 func voiceAudioHandler() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if voiceRPCDown(w) {

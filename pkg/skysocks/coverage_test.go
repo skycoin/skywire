@@ -232,9 +232,8 @@ func TestClient_CloseNilAndIdempotent(t *testing.T) {
 	require.NoError(t, c.Close(), "second Close is a no-op via sync.Once")
 }
 
-// When the yamux session is dead, ListenAndServe accepts a connection, its
-// session.Open fails, it serves the route-down interstitial, and tears the
-// client down — surfacing the stream-open error to the caller.
+// TestClient_ListenAndServe_SessionOpenError checks that with a dead session the client
+// serves the interstitial, tears down and returns the error.
 func TestClient_ListenAndServe_SessionOpenError(t *testing.T) {
 	cconn, sconn := net.Pipe()
 	// Bring up a real server session then close it so client stream-open fails.
@@ -253,11 +252,8 @@ func TestClient_ListenAndServe_SessionOpenError(t *testing.T) {
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- c.ListenAndServe(addr) }()
 
-	// Drive one browser REQUEST into the listener once it is up. A request is
-	// needed, not just a connection: the target is read before any tunnel is
-	// touched, so a conn that never asks for anything never reaches the exit.
-	// The conn stays open until the end: on windows a reset from a closed client
-	// discards the request the proxy has not read yet.
+	// Send a request, as the exit is only reached once the target is read. Keep the conn open,
+	// or on windows a reset discards the unread request.
 	var conn net.Conn
 	defer func() {
 		if conn != nil {

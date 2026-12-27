@@ -14,16 +14,11 @@ type Feeds interface {
 	// Add feed. Adding a feed twice or
 	// more times does nothing
 	Add(pk cipher.PubKey) (err error)
-	// Del feed with all heads and Root objects
-	// unconditionally. If feed doesn't exist
-	// then the Del returns ErrNoSuchFeed
+	// Del removes a feed with all heads and Roots, or returns ErrNoSuchFeed.
 	Del(pk cipher.PubKey) (err error)
 
-	// Iterate all feeds. Use ErrStopRange to break
-	// it iteration. The Iterate passes any error
-	// returned from given function through. Except
-	// ErrStopIteration that turns nil. It's possible
-	// to mutate the IdxDB inside the Iterate
+	// Iterate walks all feeds and passes errors through, except ErrStopIteration which
+	// becomes nil. The function may mutate the IdxDB.
 	Iterate(iterateFunc IterateFeedsFunc) (err error)
 	// Has returns true if the IdxDB contains
 	// feed with given public key
@@ -43,18 +38,11 @@ type IterateHeadsFunc func(nonce uint64) (err error)
 
 // A Heads represents all heads of a feed
 type Heads interface {
-	// Roots of head with given nonce. If given
-	// head doesn't exists then, this method
-	// returns ErrNoSuchHead
+	// Roots returns the Roots of head nonce, or ErrNoSuchHead.
 	Roots(nonce uint64) (rs Roots, err error)
-	// Add new head with given nonce.
-	// If a head with given nonce already
-	// exists, then this method does nothing
+	// Add adds a head with the nonce and does nothing if it exists.
 	Add(nonce uint64) (rs Roots, err error)
-	// Del deletes head with given nonce and
-	// all its Root objects. The method returns
-	// ErrNoSuchHead if a head with given nonce
-	// doesn't exist
+	// Del deletes a head and all its Roots, or returns ErrNoSuchHead.
 	Del(nonce uint64) (err error)
 	// Has returns true if a head with given
 	// nonce exits in the CXDS
@@ -70,31 +58,16 @@ type Heads interface {
 // iterating over all Root objects of a feed
 type IterateRootsFunc func(r *Root) (err error)
 
-// A Roots represents bucket of Root objects.
-// All Root objects ordered by seq number
-// from small to big
+// Roots is a bucket of Root objects ordered by ascending seq.
 type Roots interface {
-	// Ascend iterates all Root object ascending order.
-	// Use ErrStopIteration to stop iteration. Any error
-	// (except the ErrStopIteration) returned by given
-	// IterateRootsFunc will be passed through. The
-	// Ascend doesn't update access time
+	// Ascend iterates Roots in ascending order until ErrStopIteration, passing other errors
+	// through. It does not update access time.
 	Ascend(iterateFunc IterateRootsFunc) (err error)
-	// Descend is the same as the Ascend, but it iterates
-	// decending order. Use ErrStopIteration to stop
-	// iteration. The Descend doesn't update access time
+	// Descend is Ascend in descending order.
 	Descend(iterateFunc IterateRootsFunc) (err error)
 
-	// Set adds new Root object to the DB. If an
-	// object already exists, then the Set touch
-	// it updating acess time. In this case, the
-	// set changes Access field of the given Root.
-	// If Root doesn't exist, then the Set sets
-	// Create field too. Thus, the method modifies
-	// given Root in any case. E.g. if Root exists
-	// then fields Create and Access of given Root
-	// will be changed to saved. But Access field
-	// of saved Root will be changed to now
+	// Set adds a Root or touches an existing one. It modifies r, filling Create and Access
+	// from the saved Root, and sets the saved Access to now.
 	Set(r *Root) (err error)
 
 	// Del Root by seq number. The Del never returns
@@ -111,13 +84,8 @@ type Roots interface {
 	Len() (length int)
 }
 
-// An IdxDB repesents database that contains
-// meta information: feeds meta information
-// about Root objects. There is data/idxdb
-// package that implements the IdxDB. The
-// IdxDB returns and uses errors ErrNotFound,
-// ErrNoSuchFeed, ErrNoSuchHead, and
-// ErrStopIteration, and from this package.
+// IdxDB is the database of feeds and their Root meta information. It returns ErrNotFound,
+// ErrNoSuchFeed, ErrNoSuchHead and ErrStopIteration.
 type IdxDB interface {
 	Tx(func(Feeds) error) error // transaction
 	Close() error               // close the IdxDB

@@ -12,21 +12,10 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 )
 
-// TestPublisherCleanupBoundedWithSubscriber reproduces the production TPD
-// leak: a publisher re-publishing a large changing value to a FIXED path
-// (the all-transports / metrics / uptime snapshot pattern) while a real
-// subscriber is connected and syncing.
-//
-// TestPublisherAsyncCleanupBounded covers the same publish pattern with NO
-// subscriber and stays bounded. Production has 179 subscribers, and the heap
-// shows the CXDS growing ~80 MB/min — so the subscriber path is the trigger.
-// This asserts the publisher's CXDS stays bounded with a subscriber attached.
+// TestPublisherCleanupBoundedWithSubscriber checks that republishing a large value to a
+// fixed path keeps the publisher's CXDS bounded while a subscriber is attached.
 func TestPublisherCleanupBoundedWithSubscriber(t *testing.T) {
-	// Re-enabled: the Close hang was a blocking failureq/successq send in
-	// fillHead.request (now guarded by <-f.closeq, pkg/cxo/node/head.go) plus a
-	// leaked indexStat.secondLoop goroutine (Container.Close now closes the
-	// embedded Index, pkg/cxo/skyobject/container.go). With both fixed,
-	// Node.Close no longer deadlocks and this validates the #3047 fix again.
+	// This depends on Node.Close not deadlocking in fillHead.request or leaking the Index loop.
 	pkA, skA := cipher.GenerateKeyPair()
 
 	pub, err := NewWithTCP("127.0.0.1:0", skA, PubConfig{
@@ -69,31 +58,15 @@ func TestPublisherCleanupBoundedWithSubscriber(t *testing.T) {
 	}
 	t.Logf("After 40 ticks with subscriber: amount=%d volume=%d rcHist=%v", all, vol, rcHist)
 
-	// One ~2 MB leaf + a handful of small structural objects per kept Root.
-	// keepLast=1 means ~4 MB steady state. 40 ticks × 2 MB = 80 MB if the
-	// per-Root cleanup is fully defeated; anything past 16 MB is the leak.
+	// keepLast=1 means about 4 MB steady, so over 16 MB means cleanup is defeated.
 	const limit = 16 * 1024 * 1024
 	if vol = awaitVolumeBound(t, cxds, limit, 30*time.Second); vol > limit {
 		t.Errorf("CXDS volume %d > 16 MB — leak with a subscriber connected (per-Root retention should be ~4 MB)", vol)
 	}
 }
 
-// TestSubscriberCXDSBounded is the subscriber-side mirror of
-// TestPublisherCleanupBoundedWithSubscriber.
-//
-// CXO never reclaims anything on its own: every filled Root and every object
-// it references keeps rc>=1 forever unless something calls DelRoot +
-// IterateDel. The Publisher has run that sweep since #3047
-// (Publisher.runCleanupLoop → cxoutils.RemoveRootObjects/RemoveObjects); the
-// Subscriber never did. So a subscriber that owns its node accumulates every
-// version of every leaf it has ever filled — with InMemoryDB (what
-// cxosub.Manager uses on every visor) that is straight, unbounded heap
-// growth, and because memoryCXDS.Set stores the caller's slice by reference
-// the retained bytes are the msg.Decode buffers the fill decoded them from.
-//
-// One fixed path re-published with a fresh 2 MB body 40 times: steady state
-// is ~one kept Root (~4 MB with structural objects); 80 MB is "nothing is
-// ever released".
+// TestSubscriberCXDSBounded checks that a subscriber that owns its node also sweeps old
+// Roots, or InMemoryDB grows without bound.
 func TestSubscriberCXDSBounded(t *testing.T) {
 	pkA, skA := cipher.GenerateKeyPair()
 

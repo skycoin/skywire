@@ -1,12 +1,7 @@
 // Package cxds pkg/cxo/data/cxds/cxds.go c2-net-cxo
-// interface. E.g. the package provides data
-// store for CXO. The data store is key value
-// store, in which the key is SHA256 hash of
-// value. And every value has references
-// counter (rc). The counter set outside the
-// CXDS. The rc is number references to an
-// object. The CXDS never remove objects
-// with zero-rc.
+//
+// Package cxds is CXO's key-value store, keyed by the SHA256 of the value, with reference
+// counts set by the caller. It never removes rc==0 objects.
 package cxds
 
 import (
@@ -31,17 +26,11 @@ var (
 	ErrOldVersion     = errors.New("db file of old version")      // cxodbfix
 	ErrNewVersion     = errors.New("db file newer then this CXO") // go get
 
-	// ErrClosed is returned by mutating methods when the store has
-	// already been Closed. Without this guard, a late writer races
-	// past Close (which sets the in-memory map to nil) and panics
-	// with "assignment to entry in nil map" — see the fillHead
-	// goroutine path in pkg/cxo/node/head.go that triggered this.
+	// ErrClosed is returned by writes after Close, which would otherwise panic on a nil map.
 	ErrClosed = errors.New("CXDS store closed")
 
-	// ErrUnsupportedInBatch is returned by methods on a CXDS handle
-	// scoped to a RunBatch tx when the method can't safely run while
-	// holding an open writer transaction (e.g. Close, Iterate-style
-	// scans that the caller did not opt into via the batch).
+	// ErrUnsupportedInBatch is returned by methods that cannot run inside a RunBatch tx,
+	// such as Close or iteration.
 	ErrUnsupportedInBatch = errors.New("operation not supported inside CXDS batch")
 )
 

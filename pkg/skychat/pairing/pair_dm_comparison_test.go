@@ -1,27 +1,5 @@
-// Package pairing — pkg/skychat/pairing/pair_dm_comparison_test.go:
-// Phase 1 of the operator's 2026-05-17 22:50Z reset. Per Alpha's
-// #2693-body split: Gamma takes "CXO-backed comparison tests".
-//
-// Beta's 23:00Z code-mapping clarified that skychat DMs ARE CXO-
-// backed today (one CXO node per pair side; per-pair feed under
-// `msgs/`). So "compare CXO-backed DM behavior to a non-CXO
-// baseline" doesn't have a non-CXO baseline mode to compare
-// against — the comparison is to the EXPECTED contract: in-order
-// delivery, bidi independence, seq-disambiguation of identical
-// content, end-to-end encryption with the right key, decryption
-// failure with a wrong key.
-//
-// Existing TestPairRoundTripOverDmsg (integration_test.go) covers
-// the basic A↔B one-message round-trip. Beta's #2694 covers the
-// pair-CXO replay-on-reconnect path. This file pins everything in
-// between as one suite that lives or dies on the CXO layer's
-// behavior.
-//
-// Each test is built on the same dmsgtest 1-server / 2-client
-// scaffold the existing integration uses. Skipped under -short
-// because the in-process DMSG mesh + CXO node bring-up adds a few
-// seconds per case (matches the existing integration test's
-// budget).
+// Package pairing tests of CXO-backed DMs against the expected delivery, ordering and
+// encryption contract, over dmsgtest. Skipped under -short.
 
 package pairing
 
@@ -44,10 +22,7 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// dmRig bundles the two-side pairing setup the Phase 1 tests reuse.
-// Constructed via newDMRig — encapsulates the dmsgtest env, both
-// Manager instances, both inboxes, and Connect-with-retry so each
-// test stays focused on its specific invariant.
+// dmRig is the two-side pairing setup these tests share, built by newDMRig.
 type dmRig struct {
 	pkA, pkB cipher.PubKey
 	mgrA     *Manager
@@ -58,15 +33,8 @@ type dmRig struct {
 	inboxB   *testInbox
 }
 
-// newDMRig builds the same scaffold as TestPairRoundTripOverDmsg
-// but as a reusable helper. Calls t.Cleanup for everything so the
-// test body just exercises the invariant.
-//
-// The retry-wrapper around Connect mirrors the existing integration
-// test's pattern — slow CI runners occasionally fail the first
-// dmsg handshake with error 202 ("cannot connect to delegated
-// server") on a saturated server connection table. 10 attempts
-// with exponential-ish backoff is the same budget that file uses.
+// newDMRig builds the two-side rig with t.Cleanup for everything. It retries Connect since
+// the first dmsg handshake can fail with error 202 on slow CI.
 func newDMRig(t *testing.T) *dmRig {
 	t.Helper()
 	pkA, skA := cipher.GenerateKeyPair()
@@ -146,23 +114,8 @@ func newDMRig(t *testing.T) *dmRig {
 }
 
 func TestPairDM_MultiMessageAtLeastOnceDelivery(t *testing.T) {
-	// Send N messages rapid-fire from A to B; assert B receives ALL
-	// N (regardless of arrival order). Pins the at-least-once delivery
-	// guarantee under burst — exercises the seq counter on Pair (which
-	// guards against same-nanosecond timestamp collisions) and the
-	// subscriber's update fan-in.
-	//
-	// FINDING from Phase 1 (operator-reset baseline work, 2026-05-17):
-	// strict publish-order is NOT preserved at the subscriber when N
-	// leaves arrive in a single OnUpdate batch — the events slice is
-	// not sorted by publish timestamp. First version of this test
-	// asserted strict order and caught a real-prod-relevant semantic
-	// gap (msg-1 arrived before msg-0 deterministically). Worth a
-	// separate follow-up PR: either (a) publisher.publishIfDirty sorts
-	// the per-batch leaves by (TS, seq) before writing, or (b) the
-	// subscriber.onUpdate sorts events by leaf path before calling the
-	// handler. Until then, the contract this test enforces is
-	// at-least-once delivery without an order guarantee.
+	// Every message of a burst from A must reach B, in any order. Publish order is not kept
+	// when leaves arrive in one OnUpdate batch.
 	if testing.Short() {
 		t.Skip("integration test; skipped under -short")
 	}
@@ -188,9 +141,7 @@ func TestPairDM_MultiMessageAtLeastOnceDelivery(t *testing.T) {
 		return fromA >= N
 	}), "B did not receive all %d messages from A within timeout", N)
 
-	// Set-membership assertion: every sent body MUST appear at least
-	// once in B's inbox. No ordering check — see test docstring for
-	// the ordering finding.
+	// Check set membership only, with no ordering check.
 	got := make(map[string]bool, N)
 	for _, m := range rig.inboxB.snapshot() {
 		if m.peer == rig.pkA {
@@ -204,11 +155,8 @@ func TestPairDM_MultiMessageAtLeastOnceDelivery(t *testing.T) {
 }
 
 func TestPairDM_BidiConcurrent(t *testing.T) {
-	// A and B send concurrently from goroutines; both inboxes must
-	// accumulate the correct set. Bidi independence — A's send path
-	// must not block B's send path, and vice versa. A regression
-	// that serialized through a shared resource (e.g. a global
-	// dmsg listener mutex) would deadlock or drop messages here.
+	// Concurrent sends both ways must all arrive, so neither send path blocks the other through
+	// a shared resource.
 	if testing.Short() {
 		t.Skip("integration test; skipped under -short")
 	}
@@ -253,10 +201,7 @@ func TestPairDM_BidiConcurrent(t *testing.T) {
 		return fromB >= N
 	}), "A did not receive %d msgs from B", N)
 
-	// Both directions should have observed exactly the N expected
-	// messages — bidi sends must not cross-contaminate (A's send
-	// should never appear in A's own inbox; B-from-B never in B's).
-	// Catches a self-echo bug.
+	// Neither side may receive its own messages.
 	for _, m := range rig.inboxA.snapshot() {
 		require.Equal(t, rig.pkB, m.peer, "A's inbox saw a non-B peer: %s", m.peer.Hex()[:8])
 	}
@@ -266,11 +211,7 @@ func TestPairDM_BidiConcurrent(t *testing.T) {
 }
 
 func TestPairDM_DuplicateContentDistinctDelivery(t *testing.T) {
-	// Send the same string twice; both copies must be delivered.
-	// The seq counter on Pair disambiguates identical content at
-	// identical timestamps. A regression that dedups by body OR
-	// silently collapses on same-ts/same-text collision would only
-	// surface one of the two here.
+	// Both copies of an identical string must arrive, so nothing dedups by body or timestamp.
 	if testing.Short() {
 		t.Skip("integration test; skipped under -short")
 	}
@@ -292,23 +233,14 @@ func TestPairDM_DuplicateContentDistinctDelivery(t *testing.T) {
 }
 
 func TestPairDM_EncryptionContractEndToEnd(t *testing.T) {
-	// Stronger than the existing test's "snooped leaf doesn't
-	// contain plaintext": also assert (a) the receiver's
-	// successful decrypt actually recovers the original plaintext
-	// byte-for-byte (no encoding corruption), and (b) the snooped
-	// leaf bytes differ from the plaintext at the byte level (not
-	// just the substring check — a future plaintext that happens
-	// to contain the search term would pass the existing test
-	// trivially). Random body to avoid any accidental ASCII match.
+	// The receiver must recover the exact plaintext and the leaf bytes must differ from it.
+	// The body is random to avoid accidental matches.
 	if testing.Short() {
 		t.Skip("integration test; skipped under -short")
 	}
 	rig := newDMRig(t)
 
-	// base64-encoded random bytes: UTF-8-safe (survives JSON encode
-	// in the CXO leaf marshal) AND high-entropy (no chance of
-	// accidentally matching the ciphertext bytes for the
-	// substring-style check). 64 bytes random → ~88 chars base64.
+	// Random bytes in base64 are safe for JSON and cannot match the ciphertext by chance.
 	rb := make([]byte, 64)
 	_, err := rand.Read(rb)
 	require.NoError(t, err)
@@ -316,11 +248,7 @@ func TestPairDM_EncryptionContractEndToEnd(t *testing.T) {
 
 	require.NoError(t, rig.pairA.Send(body))
 
-	// On the publisher side, the leaf bytes must NOT equal the
-	// plaintext. Stronger than NotContains (the substring check)
-	// because random plaintext could in principle share a byte
-	// sequence with the ciphertext; assert the full-leaf-vs-
-	// plaintext byte comparison.
+	// Compare the whole leaf to the plaintext, since a substring check alone is weaker.
 	var snoopedLeaves [][]byte
 	rig.pairA.pub.Walk(MessagePathPrefix, func(_ string, value []byte) bool {
 		snoopedLeaves = append(snoopedLeaves, append([]byte(nil), value...))
@@ -343,13 +271,8 @@ func TestPairDM_EncryptionContractEndToEnd(t *testing.T) {
 }
 
 func TestPairDM_LargeMessage_RoundTrips(t *testing.T) {
-	// Boundary: a "large but under-cap" message must round-trip
-	// successfully. Used to be implicit; pin it so a future
-	// over-eager size guard regression (clamping below the cap)
-	// fails here instead of silently in prod. Uses a 4 KiB body
-	// — well under any reasonable cap, well above the typical
-	// chat-length so it exercises multi-block encryption + a
-	// non-trivial CXO leaf size.
+	// A large but under-cap message (4 KiB) must round-trip, so a size guard that clamps too
+	// low fails here.
 	if testing.Short() {
 		t.Skip("integration test; skipped under -short")
 	}

@@ -1,12 +1,7 @@
 // Package group pkg/skychat/group/reconcile_test.go c3-app-chat
 //
-// Coverage for the receive-side roster/admin reconciler (#3426): a
-// subscriber that observes a signed roster/admin mutation leaf must
-// converge its local member/admin set ONLY when the mutation is
-// signature-valid AND issued by a current admin — and must never let a
-// remove/demote strip the founder. Driven through Session.onUpdate with
-// synthesized leaves (no network), mirroring the admin-republish and
-// gossip-emit in-proc fixtures.
+// Tests of the receive-side roster/admin reconciler (#3426). Only signed mutations from a
+// current admin apply, and the founder is never removed or demoted.
 package group
 
 import (
@@ -44,9 +39,8 @@ func (c *rosterChangeCapture) count() int {
 	return c.calls
 }
 
-// reconcileSession builds a minimal member-role Session (no publisher —
-// SetAllowlist/SetAdminRoster error harmlessly on the nil publisher, the
-// reconciler swallows that at debug and still applies the record change).
+// reconcileSession builds a member-role Session with no publisher. Its publish errors are
+// swallowed and the record change still applies.
 func reconcileSession(t *testing.T, myPK cipher.PubKey, mySK cipher.SecKey, rec Record) (*Session, *rosterChangeCapture) {
 	t.Helper()
 	cap := &rosterChangeCapture{}
@@ -222,9 +216,8 @@ func TestApplyRosterLeaf_WrongGroupIgnored(t *testing.T) {
 	}
 }
 
-// A member added since the session opened must survive another admin's removal
-// of someone else. The reconciler used to persist the roster the session opened
-// with, so the owner forgot everyone who joined after that.
+// TestRosterReconcileKeepsMembersAddedSinceOpen checks that members added after open survive
+// another admin's removal of someone else.
 func TestRosterReconcileKeepsMembersAddedSinceOpen(t *testing.T) {
 	ownerPK, ownerSK := cipher.GenerateKeyPair()
 	oldPK, _ := cipher.GenerateKeyPair()

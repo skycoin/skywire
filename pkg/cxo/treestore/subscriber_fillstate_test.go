@@ -10,10 +10,8 @@ import (
 	"github.com/skycoin/skywire/pkg/cxo/skyobject/registry"
 )
 
-// A broken fill must leave the subscriber reporting that it holds no whole
-// Root, and why, even after its salvage fired the update callback. The
-// tpd-metrics feed served salvaged September leaves as a clean sync for a
-// day this way (2026-10-15).
+// A broken fill must leave the subscriber reporting no whole Root, and why, even after its
+// salvage fired the update callback.
 func TestFillStateReportsABrokenFill(t *testing.T) {
 	pk, _ := cipher.GenerateKeyPair()
 	s := newTestSubscriber(t)

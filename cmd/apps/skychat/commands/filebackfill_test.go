@@ -1,8 +1,6 @@
 // Package commands cmd/apps/skychat/commands/filebackfill_test.go c4-app-chat
 //
-// Unit coverage for the file-backfill request/re-send protocol: the
-// outstanding-request registry, locating a held file by id, the holder-side
-// envelope recognition, and the /request-file handler's validation.
+// Tests for the file-backfill request and re-send protocol.
 package commands
 
 import (
@@ -140,9 +138,8 @@ func TestHandleFileRequestFrame_HeldFileReSend(t *testing.T) {
 	}
 	peer, _ := cipher.GenerateKeyPair()
 
-	// Seed a sender-copy (<id><ext>) so findFileByID hits and the holder path
-	// re-sends. The re-send goroutine fails fast (fileMgr is nil in unit tests),
-	// which is fine — we only assert the frame was recognized + consumed.
+	// Seed a sender copy (<id><ext>) so the holder path hits. The re-send fails fast with a nil
+	// fileMgr, which is fine because only consumption is asserted.
 	dir, err := downloadsDir()
 	if err != nil {
 		t.Fatalf("downloadsDir: %v", err)

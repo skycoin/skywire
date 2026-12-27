@@ -1,109 +1,7 @@
 // Package group pkg/skychat/group/keyrotate.go c3-app-chat
-// distributing a new group key to the members who are still entitled to
-// it — the fourth signed-gossip family, alongside roster/, admin/ and
-// mod/.
 //
-// # The shape of the problem
-//
-// A rotation has to hand one secret to N specific recipients over a
-// medium every member can read. The CXO feed is exactly that: the leaf
-// sits on the rotating admin's feed and every subscriber sees the bytes.
-// So the key cannot be in the leaf — it has to be in the leaf N times,
-// each copy readable by exactly one recipient.
-//
-// Hence one KeyWrap per remaining member, each sealed under a key derived
-// from ECDH(recipient_pk, ephemeral_sk). The recipient recomputes the same
-// secret as ECDH(ephemeral_pk, recipient_sk) — the symmetry that makes
-// this work without any prior shared state — and opens its own wrap.
-// Everyone else's wraps are opaque to it. The evicted PK gets no wrap at
-// all, which is the entire point: it is not merely disconnected, it is not
-// a recipient.
-//
-// secp256k1 + ChaCha20-Poly1305, not NaCl box: skywire identities are
-// secp256k1, and skycoin/cipher.ECDH already does the scalar-mult and
-// SHA256s the shared point into exactly 32 bytes. The same construction
-// the pairing package uses for pair feeds (cmd/apps/skychat/pairing/
-// crypto.go) — deliberately, so there is one ECDH-sealing idiom in this
-// app rather than two.
-//
-// # Why the wrap key is ephemeral
-//
-// The wrap secret used to be ECDH(recipient_pk, ISSUER_sk) — the issuer's
-// long-term identity key. That made the epoch machinery decorative
-// against the threat it looks like it addresses: every keys/<seq> leaf
-// stays in the feed forever, so anyone who captured the feed and LATER
-// obtained an admin's identity secret could unwrap every group key that
-// admin had ever issued, all the way back to the group's first epoch.
-// Rotating the group key while the key that unwraps it never changes
-// bounds nothing.
-//
-// Now each rotation mints a throwaway keypair, seals every wrap under
-// ECDH(recipient_pk, ephemeral_sk), publishes the ephemeral PUBLIC key in
-// the leaf, and drops the ephemeral secret when buildKeyMutation returns.
-// After that the issuer itself cannot re-derive the wrap — its identity
-// key is no longer sufficient to open its own past rotations, so neither
-// is a later compromise of it.
-//
-// # What this does and does not protect
-//
-// It gives forward secrecy against an evicted member: messages published
-// after the rotation are sealed under a key that member never receives.
-// It does NOT give backward secrecy — the evicted member keeps whatever
-// it already read, and no protocol can take that back.
-//
-// Against a later identity-key compromise it protects the ISSUER side
-// only. A recipient's wrap is still addressed to that recipient's
-// long-term PK, so whoever obtains a member's identity secret can open
-// every wrap ever addressed to that member. Closing that too would need
-// per-member published prekeys and the round trip to negotiate them;
-// what is here bounds the blast radius of an ADMIN key — the one that
-// unlocks the whole group rather than one seat — and that is the wider
-// hole of the two. Record.KeyRing's bounded retention (keyring.go) is the
-// other half: keys age out of the ring, so even a full-disk compromise
-// reaches back only so far.
-//
-// # Who the wraps are addressed to
-//
-// The wrap list used to name every recipient PK in the clear, on the
-// argument that it was not new information: roster/ gossip published the
-// same member list in plaintext anyway. Sealing the governance families
-// (gossip_seal.go) removed that argument and left this as the ONE place
-// an encrypted group still published its roster — and worse than the
-// roster, because diffing the recipient sets of two consecutive rotations
-// names exactly who was just evicted, which is the fact the moderation
-// seal exists to hide.
-//
-// So a wrap is now addressed by a blinded Tag instead: a digest of the
-// same ECDH secret that seals it, which only the intended recipient can
-// recompute. It keeps the direct lookup (a recipient finds its own wrap
-// without trial-decrypting the list) while telling an observer nothing
-// about who is in the group. The tag changes every rotation, because the
-// ephemeral half of the ECDH does, so tags cannot be correlated across
-// epochs either.
-//
-// What remains visible is the COUNT of wraps — the group's size, and the
-// fact that it grew or shrank. Hiding that needs padding to a fixed
-// recipient count, which trades real bandwidth for a much weaker property
-// than the one bought here, so it is left visible on purpose.
-//
-// Compatibility runs one way, and further than the governance seal does:
-// a member on a build that predates blinding looks for its wrap BY NAME,
-// finds none, and falls off the key schedule — it keeps the key it has
-// and stops being able to read the group after the next rotation. That is
-// the same upgrade window ephemeral wraps opened (a pre-ephemeral build
-// cannot open a wrap sealed under a throwaway key either), and the two
-// ship together, so blinding does not widen it. Receiving stays
-// backward-compatible in the other direction: a pre-blinding leaf that
-// names its recipient is still matched by name, forever.
-//
-// # Authority
-//
-// A rotation is an admin action, gated exactly like every other mutation
-// in this family: signature-valid, issued by a CURRENT admin, and fresh
-// by the replay guard. Without the admin gate any member could mint a key
-// and, if others accepted it, split the group into two unreadable halves;
-// without the freshness gate a replayed old rotation would roll the group
-// back onto a key an evicted member still holds.
+// Sends a new group key in keys/ leaves, one wrap per remaining member under ECDH with a
+// throwaway key, addressed by a blinded tag. Only current admins' leaves count.
 package group
 
 import (
@@ -125,17 +23,14 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 )
 
-// KeyPathPrefix is the CXO path prefix for signed key-rotation envelopes
-// on an admin's feed: "<KeyPathPrefix>/<seq>". Parallel to
-// RosterPathPrefix / AdminPathPrefix / ModerationPathPrefix.
+// KeyPathPrefix is the CXO path prefix for signed key rotations,
+// "<KeyPathPrefix>/<seq>".
 const KeyPathPrefix = "keys"
 
 // Sentinel errors for the rotation path.
 var (
-	// ErrKeyRotationNotEncrypted is returned when a rotation is requested
-	// for a group whose bodies are plaintext. There is no key to rotate,
-	// and pretending otherwise would suggest a protection the group does
-	// not have.
+	// ErrKeyRotationNotEncrypted is returned for a plaintext group, which has no key to
+	// rotate.
 	ErrKeyRotationNotEncrypted = errors.New("group: key rotation: group is not encrypted")
 
 	// errNoGroupKey means we hold no key at all for an encrypted group —
@@ -145,46 +40,25 @@ var (
 
 // KeyWrap is the group key sealed for exactly one recipient.
 type KeyWrap struct {
-	// RecipientPK named the member this copy is for, in the clear. Left
-	// ZERO by every rotation this build issues — see the "Who the wraps
-	// are addressed to" section above; Tag replaces it. Still read on
-	// receive, because pre-blinding leaves live in feeds forever and
-	// their recipient has no other way to find its wrap.
-	//
-	// Kept in the canonical bytes unconditionally (zero or not) so those
-	// old signatures still verify byte for byte.
+	// RecipientPK is zero in new rotations (Tag replaces it). It is still read for older
+	// leaves and stays in the canonical bytes so their signatures verify.
 	RecipientPK cipher.PubKey `json:"recipient_pk"`
 
-	// Tag identifies the recipient without naming it: a digest over the
-	// same ECDH secret that seals this wrap, which only the holder of the
-	// recipient secret key can recompute. Absent on pre-blinding leaves.
-	//
-	// Signed, like EphPK and for the same reason — an attacker who could
-	// rewrite tags could make a member fail to find its own wrap and fall
-	// silently off the key schedule.
+	// Tag is a digest of the wrap's ECDH secret, so only the recipient can find it. It is
+	// signed, so nobody can rewrite it to hide a member's wrap.
 	Tag []byte `json:"tag,omitempty"`
 
-	// Sealed is [12-byte nonce | ChaCha20-Poly1305 ciphertext + tag]
-	// over the 32-byte group key, under the ECDH secret shared by
-	// EphPK's secret half and this recipient.
+	// Sealed is a 12-byte nonce then the ChaCha20-Poly1305 ciphertext and tag of the group
+	// key, under the ECDH of EphPK's secret and this recipient.
 	Sealed []byte `json:"sealed"`
 
-	// EphPK is the public half of the throwaway keypair this rotation
-	// sealed with; its secret half was discarded the moment the leaf was
-	// built. Same value on every wrap in one mutation — the wraps differ
-	// because the RECIPIENT half of the ECDH differs.
-	//
-	// Zero on rotations from builds that predate ephemeral wraps, which
-	// is why it is omitempty and why openGroupKey still accepts a sender
-	// PK from the caller: a legacy leaf resolves to the issuer's identity
-	// PK, and canonicalBytesKey folds this field in only when it is set
-	// so those old signatures keep verifying byte for byte.
+	// EphPK is the throwaway public key used to seal, the same on every wrap. It is zero on
+	// older rotations, which use the issuer's PK and sign without it.
 	EphPK cipher.PubKey `json:"eph_pk,omitempty"`
 }
 
-// sealerPK returns the public key whose secret half sealed this wrap:
-// the rotation's ephemeral key, or the issuer's identity key for a
-// pre-ephemeral leaf.
+// sealerPK returns the key that sealed this wrap, the ephemeral one or, on older leaves,
+// the issuer's identity key.
 func (w KeyWrap) sealerPK(issuerPK cipher.PubKey) cipher.PubKey {
 	if w.EphPK != (cipher.PubKey{}) {
 		return w.EphPK
@@ -192,10 +66,8 @@ func (w KeyWrap) sealerPK(issuerPK cipher.PubKey) cipher.PubKey {
 	return issuerPK
 }
 
-// Ephemeral reports whether this rotation used a throwaway wrap key —
-// i.e. whether a later compromise of the issuer's identity key can still
-// open it. False for a leaf issued by a build that predates ephemeral
-// wraps, which is the one case where it can.
+// Ephemeral reports whether a throwaway wrap key was used, so the issuer's later
+// identity compromise cannot open the rotation.
 func (m KeyMutation) Ephemeral() bool {
 	if len(m.Wraps) == 0 {
 		return false
@@ -208,12 +80,8 @@ func (m KeyMutation) Ephemeral() bool {
 	return true
 }
 
-// KeyMutation is one signed key rotation: a new epoch plus the sealed
-// copies of its key.
-//
-// Same envelope shape as the other three families — GroupID, IssuedAt,
-// IssuerPK, Signature, and a ParentSeq that stays present-but-unused for
-// the reason given in replay_guard.go.
+// KeyMutation is one signed rotation, a new epoch with sealed copies of its key.
+// ParentSeq is present but unused (replay_guard.go).
 type KeyMutation struct {
 	GroupID uuid.UUID `json:"group_id"`
 
@@ -221,9 +89,7 @@ type KeyMutation struct {
 	// the issuer held when it rotated.
 	Epoch uint64 `json:"epoch"`
 
-	// Wraps is one entry per recipient. Order is not significant: the
-	// canonical bytes sort by recipient, so a reordered wire copy still
-	// verifies.
+	// Wraps is one entry per recipient. Order does not matter, as the canonical bytes sort.
 	Wraps []KeyWrap `json:"wraps"`
 
 	ParentSeq uint64        `json:"parent_seq"`
@@ -243,16 +109,8 @@ func (m KeyMutation) wrapFor(pk cipher.PubKey) (KeyWrap, bool) {
 	return KeyWrap{}, false
 }
 
-// wrapForRecipient returns the wrap this rotation addressed to us, by tag
-// for a blinded leaf and by name for a pre-blinding one.
-//
-// The ECDH behind the tag is computed at most once per distinct sealer:
-// one rotation mints one ephemeral key, so in practice that is a single
-// scalar multiplication for the whole list however many members it has.
-//
-// A wrap whose tag we cannot compute (an unusable sealer PK) is skipped
-// rather than failing the lookup — one malformed entry in someone else's
-// wrap must not cost us our own key.
+// wrapForRecipient returns our wrap, by tag, or by name on older leaves. A wrap with an
+// unusable sealer PK is skipped, not fatal.
 func (m KeyMutation) wrapForRecipient(mySK cipher.SecKey, myPK cipher.PubKey) (KeyWrap, bool) {
 	tags := make(map[cipher.PubKey][]byte, 1)
 	for _, w := range m.Wraps {
@@ -282,10 +140,7 @@ func (m KeyMutation) wrapForRecipient(mySK cipher.SecKey, myPK cipher.PubKey) (K
 	return KeyWrap{}, false
 }
 
-// Recipients returns the PKs this rotation was addressed to, in wire
-// order. Empty for a blinded rotation, which is the point of blinding —
-// only the issuer knows the list, and it knows it from the roster it
-// passed in. Operator-facing, and used by tests over legacy leaves.
+// Recipients returns the addressed PKs in wire order, empty for a blinded rotation.
 func (m KeyMutation) Recipients() []cipher.PubKey {
 	out := make([]cipher.PubKey, 0, len(m.Wraps))
 	for _, w := range m.Wraps {
@@ -297,25 +152,13 @@ func (m KeyMutation) Recipients() []cipher.PubKey {
 	return out
 }
 
-// canonicalBytesKey returns the deterministic signed byte sequence for a
-// key rotation. Mirrors the roster/admin/mod canonicalizers with the key
-// domain tag substituted.
-//
-// The wrap list is folded into a digest rather than appended field by
-// field, because it is variable-length: hashing (recipient || len ||
-// sealed) with an explicit length keeps two different wrap lists from
-// ever producing the same bytes, which a bare concatenation would allow.
-// Sorting by recipient first makes the signature independent of wire
-// order, so a relaying admin can re-serialize the JSON without breaking
-// verification.
+// canonicalBytesKey returns the signed bytes of a rotation. Wraps are length-prefixed and
+// sorted, so lists cannot collide and order on the wire is free.
 func canonicalBytesKey(m KeyMutation) []byte {
 	wraps := make([]KeyWrap, len(m.Wraps))
 	copy(wraps, m.Wraps)
-	// Sort on recipient AND tag. Recipient alone stopped being a unique
-	// sort key the moment blinded wraps left it zero across the whole
-	// list: sort.Slice is not stable, so an all-ties comparison could
-	// permute the wraps and hash to a different digest on every call,
-	// breaking the signature nondeterministically.
+	// Sort on recipient and tag, since blinded recipients are all zero and sort.Slice is not
+	// stable, which would make the signature nondeterministic.
 	sort.Slice(wraps, func(i, j int) bool {
 		a := wraps[i].RecipientPK.Hex() + "|" + hex.EncodeToString(wraps[i].Tag)
 		b := wraps[j].RecipientPK.Hex() + "|" + hex.EncodeToString(wraps[j].Tag)
@@ -328,18 +171,12 @@ func canonicalBytesKey(m KeyMutation) []byte {
 		binary.BigEndian.PutUint64(n[:], uint64(len(w.Sealed)))
 		_, _ = wh.Write(n[:])     //nolint:errcheck
 		_, _ = wh.Write(w.Sealed) //nolint:errcheck
-		// EphPK joins the digest only when set, so a pre-ephemeral
-		// mutation hashes to exactly what it did before this field
-		// existed and its signature still verifies. Signing it matters:
-		// it is the key half a recipient derives against, so an
-		// unauthenticated EphPK would let anyone who can rewrite the
-		// leaf swap in a value that silently makes the wrap unopenable.
+		// Fold EphPK in only when set, so old signatures verify. It must be signed, or a swapped
+		// value would make the wrap silently unopenable.
 		if w.EphPK != (cipher.PubKey{}) {
 			_, _ = wh.Write(w.EphPK[:]) //nolint:errcheck
 		}
-		// Same conditional-fold rule as EphPK: a pre-blinding mutation
-		// carries no tag and hashes to exactly what it did before this
-		// field existed, so its signature keeps verifying.
+		// Fold Tag in only when set, so pre-blinding signatures still verify.
 		if len(w.Tag) > 0 {
 			_, _ = wh.Write(w.Tag) //nolint:errcheck
 		}
@@ -363,9 +200,8 @@ func canonicalBytesKey(m KeyMutation) []byte {
 	return sum[:]
 }
 
-// keyRequiredFieldsOK checks the zero-value rules shared by sign and
-// verify. A rotation with no wraps is refused: it would be a key nobody
-// can open, which is indistinguishable from destroying the group.
+// keyRequiredFieldsOK checks zero values for sign and verify. No wraps is refused, as
+// nobody could open the key.
 func keyRequiredFieldsOK(m KeyMutation) bool {
 	if m.GroupID == (uuid.UUID{}) || m.IssuedAt.IsZero() || len(m.Wraps) == 0 {
 		return false
@@ -405,9 +241,8 @@ func SignKey(m *KeyMutation, sec cipher.SecKey) error {
 	return nil
 }
 
-// VerifyKey checks that m.Signature binds m.IssuerPK to the canonical
-// bytes. Stateless — it does NOT check that the issuer is a current admin
-// (applyKeyLeaf does that) nor that the epoch is an advance.
+// VerifyKey checks the signature only. applyKeyLeaf checks that the issuer is an admin
+// and the epoch advances.
 func VerifyKey(m KeyMutation) error {
 	if !keyRequiredFieldsOK(m) || m.IssuerPK == (cipher.PubKey{}) || m.Signature == (cipher.Sig{}) {
 		return ErrGossipMissingFields
@@ -434,10 +269,8 @@ func UnmarshalKey(data []byte) (KeyMutation, error) {
 	return m, nil
 }
 
-// deriveWrapKey returns the 32-byte ECDH secret shared by mySK and
-// peerPK. Symmetric: the peer derives the same bytes from their own SK
-// and our PK, which is what lets a recipient open a wrap it never
-// negotiated.
+// deriveWrapKey returns the 32-byte ECDH secret of mySK and peerPK, which the peer
+// derives from the other halves.
 func deriveWrapKey(mySK cipher.SecKey, peerPK cipher.PubKey) ([]byte, error) {
 	key, err := skycipher.ECDH(skycipher.PubKey(peerPK), skycipher.SecKey(mySK))
 	if err != nil {
@@ -452,25 +285,16 @@ func deriveWrapKey(mySK cipher.SecKey, peerPK cipher.PubKey) ([]byte, error) {
 	return key, nil
 }
 
-// wrapTagLen is how many bytes of the tag digest ride on the wire. 16 is
-// far past any collision concern for a list of at most a few hundred
-// wraps, and keeps the leaf small.
+// wrapTagLen is the tag digest bytes on the wire, far past collision concern for a few
+// hundred wraps.
 const wrapTagLen = 16
 
-// wrapTagLabel domain-separates the tag digest from any other use of the
-// same ECDH secret — the AEAD key for the wrap itself, most immediately.
-// Deriving both from one secret without separation is the classic way to
-// turn two safe primitives into one unsafe one.
+// wrapTagLabel domain-separates the tag digest from the wrap's AEAD key, both derived
+// from one ECDH secret.
 const wrapTagLabel = "skychat-group-wrap-tag-v1"
 
-// wrapTag derives the public, non-identifying address of a wrap from the
-// ECDH secret it is sealed under. Both sides compute the same value: the
-// issuer from (ephemeral_sk, recipient_pk), the recipient from
-// (recipient_sk, ephemeral_pk).
-//
-// An observer holding neither secret sees 16 bytes that are fresh every
-// rotation — the ephemeral half changes — so tags reveal nothing about
-// the recipient and cannot be linked across epochs.
+// wrapTag derives a wrap's address from its ECDH secret. It changes every rotation, so
+// tags reveal nothing and cannot be linked.
 func wrapTag(shared []byte) []byte {
 	h := sha256.New()
 	_, _ = h.Write([]byte(wrapTagLabel)) //nolint:errcheck // hash.Write never errors
@@ -478,10 +302,8 @@ func wrapTag(shared []byte) []byte {
 	return h.Sum(nil)[:wrapTagLen]
 }
 
-// sealGroupKey seals groupKey for recipientPK under sealerSK — the
-// rotation's ephemeral secret, not the issuer's identity key. Layout:
-// [12-byte nonce | ct+tag]. Returns the wrap's blinding tag alongside,
-// derived from the same shared secret.
+// sealGroupKey seals groupKey under the rotation's ephemeral secret, not the identity
+// key. It returns [nonce | ct+tag] and the wrap tag.
 func sealGroupKey(sealerSK cipher.SecKey, recipientPK cipher.PubKey, groupKey []byte) ([]byte, []byte, error) {
 	if len(groupKey) != 32 {
 		return nil, nil, fmt.Errorf("group: key wrap: group key must be 32 bytes, got %d", len(groupKey))
@@ -513,9 +335,7 @@ func sealGroupKeyWith(wk, groupKey []byte) ([]byte, error) {
 	return aead.Seal(out, nonce, groupKey, nil), nil
 }
 
-// openGroupKey is the inverse: unseal a wrap addressed to us, given the
-// PK whose secret half sealed it — KeyWrap.sealerPK, i.e. the rotation's
-// ephemeral key, or the issuer's identity key on a pre-ephemeral leaf.
+// openGroupKey unseals our wrap, given the sealer's PK (KeyWrap.sealerPK).
 func openGroupKey(mySK cipher.SecKey, sealerPK cipher.PubKey, sealed []byte) ([]byte, error) {
 	wk, err := deriveWrapKey(mySK, sealerPK)
 	if err != nil {
@@ -538,18 +358,8 @@ func openGroupKey(mySK cipher.SecKey, sealerPK cipher.PubKey, sealed []byte) ([]
 	return pt, nil
 }
 
-// buildKeyMutation seals key for every recipient and signs the envelope.
-// A recipient whose wrap cannot be built (an unusable PK) is skipped
-// rather than failing the whole rotation — one bad roster entry must not
-// be able to block an eviction — but the caller is told, because a
-// rotation nobody can open is refused by SignKey.
-//
-// One ephemeral keypair per rotation, not per recipient: the wraps
-// already differ because the recipient half of each ECDH differs, so a
-// second throwaway key per member would buy nothing and cost a PK in
-// every wrap. ephSK is a local that goes out of scope here — that
-// disposal IS the forward-secrecy property, so nothing may store or
-// return it.
+// buildKeyMutation seals key for each recipient and signs, skipping unusable PKs. Never
+// store or return ephSK, as discarding it gives forward secrecy.
 func buildKeyMutation(gid uuid.UUID, epoch uint64, key []byte, recipients []cipher.PubKey, mySK cipher.SecKey, at time.Time) (KeyMutation, []cipher.PubKey, error) {
 	ephPK, ephSK := cipher.GenerateKeyPair()
 
@@ -561,14 +371,10 @@ func buildKeyMutation(gid uuid.UUID, epoch uint64, key []byte, recipients []ciph
 			skipped = append(skipped, pk)
 			continue
 		}
-		// RecipientPK deliberately left zero: the tag is the address now.
-		// Naming the member here would republish the roster in the clear
-		// on every rotation and undo the governance seal.
+		// Leave RecipientPK zero, or each rotation would publish the roster in the clear.
 		m.Wraps = append(m.Wraps, KeyWrap{Sealed: sealed, EphPK: ephPK, Tag: tag})
 	}
-	// Signed with the IDENTITY key: the ephemeral key proves nothing
-	// about who may re-key the group, and applyKeyLeaf's admin gate reads
-	// IssuerPK. Authority and confidentiality are separate jobs here.
+	// Sign with the identity key, since applyKeyLeaf's admin gate reads IssuerPK.
 	if err := SignKey(&m, mySK); err != nil {
 		return KeyMutation{}, skipped, fmt.Errorf("group: key rotation: sign: %w", err)
 	}

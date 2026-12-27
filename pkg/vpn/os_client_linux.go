@@ -21,9 +21,8 @@ import (
 	"github.com/skycoin/skywire/pkg/vpn/netctl"
 )
 
-// DefaultNetworkGateway fetches system's default network gateway: that of the
-// IPv4 default route with the lowest metric. It reads the kernel's routing
-// table, so it works where starting a shell does not.
+// DefaultNetworkGateway returns the gateway of the lowest-metric IPv4 default route, read
+// from the kernel table so no shell is needed.
 func DefaultNetworkGateway() (netip.Addr, error) {
 	f, err := os.Open("/proc/net/route")
 	if err != nil {
@@ -151,10 +150,8 @@ func (c *Client) SetupTUN(ifcName, ipCIDR, gateway string, mtu int) error {
 		}
 	}
 
-	// TODO (mrpalide): due to nmcli functionality, we should wait for reload network manager after use it for set DNS, then add routes
-	// if we skip this stop here for a little (5) seconds, we lost all routes that will add by ip command
-	// also we should fix it later, when nmcli guys add --preserved-external-ip flag due to this command:
-	// https://gitlab.freedesktop.org/NetworkManager/NetworkManager/-/issues/1167#note_1690288
+	// TODO (mrpalide): wait for NetworkManager to reload after nmcli sets DNS, or added routes
+	// are lost. https://gitlab.freedesktop.org/NetworkManager/NetworkManager/-/issues/1167
 	time.Sleep(5 * time.Second)
 
 	// NetworkManager can take the address off the TUN or set it down while it

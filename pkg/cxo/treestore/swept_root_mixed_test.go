@@ -12,9 +12,8 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 )
 
-// TestSubscriberCatchesUpWhilePublisherFills is TestSubscriberCatchesUpPastSweptRoots
-// on a publisher that also fills another feed, like the TPD aggregator. Its
-// own fills must not park a request for an object of its own swept Root.
+// TestSubscriberCatchesUpWhilePublisherFills is the swept Roots test on a publisher that
+// also fills another feed, whose fills must not park requests for its own swept Root.
 func TestSubscriberCatchesUpWhilePublisherFills(t *testing.T) {
 	otherPK, otherSK := cipher.GenerateKeyPair()
 	other, err := NewWithTCP("127.0.0.1:0", otherSK, PubConfig{

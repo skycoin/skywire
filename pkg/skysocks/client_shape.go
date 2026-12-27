@@ -1,18 +1,7 @@
 // Package skysocks pkg/skysocks/client_shape.go c4-app-proxy
 //
-// The app half of the mux SHAPE axis (docs/design/mux-shape-axis.md step 6).
-//
-// A shape is "k tunnels of n legs". The router owns n — it composes and
-// decomposes legs under one route group — and it can flip a standby group's
-// ROLE to active when the shape asks for a wider k. What it cannot do is put a
-// stream on the result: a tunnel is a yamux.Session over a route group, and
-// that session belongs to this process. So k travels the other way, from the
-// router to the app, and the app's active set follows it.
-//
-// The channel is the one the client already polls: the visor's per-tunnel
-// snapshot (pkg/proxystatus), pulled every tunnel.prior_refresh for the
-// capacity priors, now carries the session's ShapeTunnels and ShapeSource. No
-// new RPC, no new tick, and nothing to send when the shape never moves.
+// The app half of the mux shape axis (docs/design/mux-shape-axis.md step 6). The router
+// sends k on the polled snapshot because only the app can put streams on tunnels.
 package skysocks
 
 import (
@@ -24,16 +13,12 @@ import (
 	"github.com/0magnet/yamux"
 )
 
-// shapeSourceMuxShape is router.shapeSourceKnob — the ShapeSource an operator's
-// mux.shape wears, as opposed to "auto". Spelled out here because the router's
-// copy is unexported and this package is downstream of it.
+// shapeSourceMuxShape mirrors the router's unexported shapeSourceKnob, the ShapeSource of
+// an operator's mux.shape.
 const shapeSourceMuxShape = "mux.shape"
 
-// tunnelTarget is how many tunnels the active set is aiming at, and what said
-// so. An explicit mux.shape WINS over tunnel.count: it is the operator naming
-// the whole session's shape, and the router is already converging the leg half
-// of it. Under "auto" — the default, and every client whose operator never
-// touched the knob — this is tunnel.count exactly as before.
+// tunnelTarget returns the active set's target and its source. An explicit mux.shape wins
+// over tunnel.count.
 func (c *Client) tunnelTarget() (int, string) {
 	c.redialMu.Lock()
 	defer c.redialMu.Unlock()
@@ -46,10 +31,8 @@ func (c *Client) tunnelTarget() (int, string) {
 // shapeSourceAuto is the ShapeSource of a session no explicit shape governs.
 const shapeSourceAuto = "auto"
 
-// applyShapeTarget installs the shape target the visor's snapshot reported and
-// says whether it moved. A snapshot that carries no shape at all (an older
-// visor, a surface with no route group) leaves the target alone rather than
-// clearing it: an absent field is not news.
+// applyShapeTarget installs the snapshot's shape target and reports whether it changed. A
+// snapshot with no shape leaves it as is.
 func (c *Client) applyShapeTarget(k int, source string) bool {
 	if source == "" {
 		return false
@@ -63,15 +46,8 @@ func (c *Client) applyShapeTarget(k int, source string) bool {
 	return true
 }
 
-// reconcileShape is the convergence an explicit mux.shape needs on a TICK
-// rather than on the settings change that started it: the tunnel the shape
-// wants parked may be carrying a download for minutes, and it is only parkable
-// once it falls idle. Inert under mux.shape=auto, which is every client whose
-// operator never named a shape.
-//
-// The app's own freezes hold it, and hold the ROUTER's half too: the visor
-// mirrors pool.freeze / tunnel.freeze_active into the router's mux.shape_hold
-// (pkg/visor/api_app_settings.go), so a frozen app is frozen at both ends.
+// reconcileShape retries an explicit mux.shape each tick until busy tunnels can be parked.
+// It is inert under auto and held by the app's freezes.
 func (c *Client) reconcileShape() {
 	if _, source := c.tunnelTarget(); source != shapeSourceMuxShape {
 		return
@@ -82,14 +58,8 @@ func (c *Client) reconcileShape() {
 	c.reconcileActiveSet("mux.shape convergence tick")
 }
 
-// markDraining marks the surplus ACTIVE tunnels — the ones above the target,
-// worst RTT first — that are still carrying streams, so the picker stops
-// assigning NEW streams to them. It is the step BEFORE a park, not an
-// alternative to one: the tunnel keeps what it holds until it falls idle, and
-// the next tick parks it then (I6/I7 — a park never costs a stream in flight).
-//
-// Exactly len(active)-target tunnels are marked, so the target's worth of
-// tunnels is always left to carry.
+// markDraining stops new streams on the surplus busy active tunnels, worst RTT first. It
+// marks exactly len(active)-target, parked once idle.
 func (c *Client) markDraining(target int, reason string) {
 	c.sessionsMu.Lock()
 	type ranked struct {

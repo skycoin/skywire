@@ -1,12 +1,9 @@
 //go:build js
 
 // Package cxds pkg/cxo/data/cxds/drive_js.go c2-net-cxo
-// js/wasm stubs for the on-disk (bbolt) CXDS. bbolt does not build under js/wasm
-// (arch-specific consts + mmap), so the disk implementation lives in drive.go
-// (//go:build !js). A wasm visor uses the in-memory CXDS (NewMemoryCXDS) via
-// skyobject's InMemoryDB path, so these constructors are never called on that
-// path — they exist only so skyobject/container.go compiles for js/wasm. Calling
-// one returns an error rather than silently falling back.
+//
+// js/wasm stubs so skyobject compiles, as bbolt does not build there. They return an
+// error, and wasm uses the in-memory CXDS.
 package cxds
 
 import (

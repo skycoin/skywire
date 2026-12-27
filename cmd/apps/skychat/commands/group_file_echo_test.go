@@ -10,9 +10,8 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
-// TestOwnGroupFileEchoWaitsForAnswer: the visor echoes an owner's group file
-// post before /send-file answers. The echo must reach the UI only after the
-// answer, or a client that matches it by file id shows the file twice.
+// TestOwnGroupFileEchoWaitsForAnswer checks that the echo of our own file post reaches the UI
+// after /send-file answers, or the file shows twice.
 func TestOwnGroupFileEchoWaitsForAnswer(t *testing.T) {
 	withLifecycleEnv(t)
 	oldGrace := ownFileEchoGrace
@@ -72,9 +71,8 @@ func TestOtherGroupFileIsNotHeld(t *testing.T) {
 	}
 }
 
-// TestGroupClipIsPulledOnArrival: a recorded voice or video message from
-// another member is requested from its sender as it arrives, once, while an
-// ordinary attachment or an old clip waits for the user to ask.
+// TestGroupClipIsPulledOnArrival checks that another member's recorded clip is requested once
+// on arrival, while attachments and old clips wait for the user.
 func TestGroupClipIsPulledOnArrival(t *testing.T) {
 	withLifecycleEnv(t)
 	type pull struct {
@@ -134,10 +132,8 @@ func TestRecordedClip(t *testing.T) {
 	}
 }
 
-// TestGroupPhotoIsPulledOnArrival: a picture the Telegram bridge posts to a
-// group is requested from the bridge as it arrives, so it shows without the
-// user tapping re-request. It used to wait, since only recorded clips were
-// pulled.
+// TestGroupPhotoIsPulledOnArrival checks that a picture the Telegram bridge posts is requested
+// on arrival.
 func TestGroupPhotoIsPulledOnArrival(t *testing.T) {
 	withLifecycleEnv(t)
 	pulls := make(chan string, 8)
@@ -179,10 +175,8 @@ func TestMediaInline(t *testing.T) {
 	}
 }
 
-// TestHistoryPhotoIsPulledWhenShown: a picture older than the arrival window,
-// such as one in history synced after a fresh install, is requested when a
-// history page shows it. A held file, a document and a page past the cap are
-// not.
+// TestHistoryPhotoIsPulledWhenShown checks that an older picture is requested when a history
+// page shows it, but not a held file, a document or a page past the cap.
 func TestHistoryPhotoIsPulledWhenShown(t *testing.T) {
 	withLifecycleEnv(t)
 	pulls := make(chan string, 64)

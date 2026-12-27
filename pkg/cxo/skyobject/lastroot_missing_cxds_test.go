@@ -1,23 +1,5 @@
-// Package skyobject pkg/cxo/skyobject/lastroot_missing_cxds_test.go
-// pins the behavior of Index.LastRoot and Container.rootByHash when
-// CXDS no longer holds the bytes for a hash the index still
-// references — the exact prod failure mode after #2676 + #2677 made
-// the cleanup paths actually delete entries.
-//
-// Pre-fix Index.LastRoot crashed the entire visor on Publisher
-// startup:
-//
-//	panic: runtime error: invalid memory address or nil pointer dereference
-//	  pkg/cxo/skyobject/index.go:563
-//	  pkg/cxo/treestore/(*Publisher).hydrateFromContainer  publisher.go:321
-//	  pkg/cxo/treestore.New                                publisher.go:293
-//	  pkg/cxo/treestore.NewWithDMSG                        publisher.go:219
-//	  pkg/visor/visorinit.(*Module).InitConcurrent
-//
-// because the panic site `r.Full = true` dereferenced a nil r
-// returned from rootByHash. Caller (Publisher.New) already had
-// graceful error fallback to an empty in-memory tree — the panic
-// was the only thing that turned the inconsistency into a crashloop.
+// Pins Index.LastRoot and Container.rootByHash when CXDS no longer holds the bytes for a
+// hash the index references. They must return an error and not panic.
 
 package skyobject
 
@@ -31,9 +13,8 @@ import (
 )
 
 func TestIndex_LastRoot_MissingCXDSBytes_ReturnsError(t *testing.T) {
-	// Reproduce the prod crash shape: idx has a row pointing at a
-	// root hash whose bytes are no longer in CXDS. Verify LastRoot
-	// returns an error rather than panicking on nil dereference.
+	// The index points at a root hash whose bytes are gone from CXDS. LastRoot must return an
+	// error rather than panic.
 	c := getTestContainer()
 	defer c.Close() //nolint:errcheck,gosec
 
@@ -59,13 +40,8 @@ func TestIndex_LastRoot_MissingCXDSBytes_ReturnsError(t *testing.T) {
 		t.Fatalf("pre-Del LastRoot: got hash %s, want %s", got.Hash.Hex(), r.Hash.Hex())
 	}
 
-	// Simulate cleanup outrunning the idx update: yank the root's
-	// bytes out of both the in-process Cache and the underlying CXDS
-	// while leaving the idx row untouched. Touching only one layer
-	// is invisible because Cache.Get short-circuits on its own map
-	// before consulting the DB — but the production failure mode
-	// reaches the DB layer (cleanup paths evict from both via Set/Inc
-	// down to rc=0 + sweep), so the test mimics the same end-state.
+	// Remove the bytes from both the Cache and CXDS but keep the idx row. Removing from one
+	// layer is invisible, because Cache.Get answers from its own map first.
 	c.Cache.mx.Lock()
 	delete(c.is, r.Hash)
 	c.Cache.mx.Unlock()
@@ -85,11 +61,7 @@ func TestIndex_LastRoot_MissingCXDSBytes_ReturnsError(t *testing.T) {
 }
 
 func TestContainer_RootByHash_MissingCXDSBytes_ReturnsError(t *testing.T) {
-	// Companion test for the exported RootByHash → unexported
-	// rootByHash path. Pre-fix the missing-bytes case would have
-	// nil-derefed on `r.Hash = hash` after a failed DecodeRoot or
-	// on Get-error after the assignment-before-return reorder. Post-
-	// fix returns the error cleanly.
+	// The exported RootByHash path must also return an error cleanly when the bytes are missing.
 	c := getTestContainer()
 	defer c.Close() //nolint:errcheck,gosec
 
@@ -121,10 +93,7 @@ func TestContainer_RootByHash_MissingCXDSBytes_ReturnsError(t *testing.T) {
 		t.Errorf("RootByHash after CXDS.Del: want nil root, got %+v", got)
 	}
 
-	// Sanity: error message is informative — the operator-facing
-	// "what went wrong" should mention the missing hash so a future
-	// log line is greppable. Loosely matched so the wording can
-	// evolve without breaking the test.
+	// The error should say the hash is missing so it can be searched in logs. Match loosely.
 	if err != nil && !strings.Contains(strings.ToLower(err.Error()), "not found") {
 		// data.ErrNotFound's text is "not found" — relying on the
 		// canonical error from the layer below.

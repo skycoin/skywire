@@ -1,8 +1,7 @@
 // Package vpn pkg/vpn/meshapp.go c3-app-vpn
 //
-// Shared mesh-gateway wiring for the vpn-router and vpn-client apps: build the
-// MeshDial from an app.Client, parse operator-supplied aliases, and load-or-mint
-// the TLS CA. Kept here so both apps configure the gateway identically.
+// Mesh-gateway wiring shared by the vpn-router and vpn-client apps, so both configure it
+// identically.
 package vpn
 
 import (
@@ -24,11 +23,8 @@ import (
 	"github.com/skycoin/skywire/pkg/vpnrouter/meshgw"
 )
 
-// MeshDialer adapts an app.Client to meshgw.MeshDial: scheme ("dmsg" / "skynet")
-// is the appnet network type; port is the mesh routing port (the client's
-// original destination port). Where the visor runs a resolving proxy for the
-// scheme, connections go through it (see resolverPorts); otherwise they are
-// dialed directly.
+// MeshDialer adapts app.Client to meshgw.MeshDial (scheme is the appnet type). It uses the
+// visor's resolving proxy for the scheme if there is one (resolverPorts).
 func MeshDialer(appCl *app.Client) meshgw.MeshDial {
 	resolvers := &resolverPorts{appCl: appCl}
 	return func(ctx context.Context, scheme string, dest cipher.PubKey, port uint16, route []skynetweb.RouteLabel) (net.Conn, error) {
@@ -91,10 +87,8 @@ func ParseMeshAliases(in []string) (map[string]cipher.PubKey, error) {
 	return m, nil
 }
 
-// LoadOrCreateMeshCA loads the mesh-gateway CA from certPath/keyPath, generating
-// and persisting a fresh one (permitting .dmsg/.skynet) if absent. Empty paths
-// default under defaultDir. It prints the cert path + fingerprint so the operator
-// can install it as trusted on the clients that will use the gateway.
+// LoadOrCreateMeshCA loads or creates the CA (.dmsg/.skynet), empty paths defaulting under
+// defaultDir. It prints the path and fingerprint to install.
 func LoadOrCreateMeshCA(certPath, keyPath, defaultDir string) (skynetca.LeafMinter, error) {
 	if certPath == "" {
 		certPath = filepath.Join(defaultDir, "ca.pem")

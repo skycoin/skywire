@@ -13,9 +13,8 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 )
 
-// A group left pending by a failed first connect becomes active once its
-// subscriber is receiving again, even when the subscriber's own watchdog did
-// the reconnecting.
+// TestDetectStale_PromotesPendingWithFreshSubscriber checks that a pending group becomes
+// active once its subscriber receives again, even if the subscriber reconnected itself.
 func TestDetectStale_PromotesPendingWithFreshSubscriber(t *testing.T) {
 	me, _ := cipher.GenerateKeyPair()
 	owner, _ := cipher.GenerateKeyPair()

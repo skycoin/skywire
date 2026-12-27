@@ -33,9 +33,8 @@ func openTerminalTestManager(t *testing.T, path string, myPK cipher.PubKey, sk c
 	}
 }
 
-// TestDeleteSurvivesConcurrentRosterSaves deletes a group while roster saves
-// are in flight, then reopens the store. A save that read the record before
-// the delete must not write the old status back over revoked.
+// TestDeleteSurvivesConcurrentRosterSaves checks that a roster save that read the record
+// before a delete does not write the old status back over revoked.
 func TestDeleteSurvivesConcurrentRosterSaves(t *testing.T) {
 	me, sk := cipher.GenerateKeyPair()
 	path := filepath.Join(t.TempDir(), "groups.db")

@@ -13,9 +13,8 @@ import (
 	"github.com/skycoin/skywire/pkg/vpnrouter/meshgw"
 )
 
-// runMeshGatewayOnly builds a standalone mesh-gateway config from the parsed
-// flags and runs it until ctx is canceled. Linux-only: the transparent proxy +
-// REDIRECT need netfilter.
+// runMeshGatewayOnly runs a standalone mesh gateway until ctx is canceled. It is Linux-only,
+// as the REDIRECT needs netfilter.
 func runMeshGatewayOnly(ctx context.Context, dial meshgw.MeshDial, logger logging.FieldLogger) error {
 	if lanIfc == "" {
 		return fmt.Errorf("--mesh-gateway-only needs --lan-ifc (the interface LAN traffic arrives on)")

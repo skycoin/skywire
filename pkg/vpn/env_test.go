@@ -100,10 +100,8 @@ func TestIPFromEnv(t *testing.T) {
 	require.False(t, ip.IsValid())
 }
 
-// The visor writes a count of 0 when dmsg is up but every session is
-// skynet-carried — there is no server the tunnel has to route around. That
-// must start the client, while an absent count (dmsg never wired up) still
-// refuses to.
+// A count of 0 means every dmsg session is skynet-carried, so the client must start.
+// An absent count (dmsg never wired up) still refuses.
 func TestDmsgSrvAddrsFromEnv(t *testing.T) {
 	t.Run("absent count is refused", func(t *testing.T) {
 		t.Setenv(DmsgAddrsCountEnvKey, "")

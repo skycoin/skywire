@@ -41,10 +41,8 @@ func (s slowWriter) Write(p []byte) (int, error) {
 	return written, nil
 }
 
-// rsSlowExit is rsFakeExit paced down: it reaches the same range-capable backend
-// but delivers ~320 KB/s, so a range chunk routed to it is reliably still in
-// flight — mid-body — when the test kills the tunnel underneath it. accepted
-// counts the streams the client opened on it.
+// rsSlowExit is rsFakeExit paced to about 320 KB/s, so a chunk is still in flight when the
+// tunnel is killed. accepted counts the streams opened on it.
 func rsSlowExit(conn net.Conn, backendAddr string, accepted *atomic.Int64) {
 	sess, err := yamux.Server(conn, yamux.DefaultConfig())
 	if err != nil {
@@ -122,10 +120,8 @@ func connPair(t *testing.T) (net.Conn, net.Conn) {
 	return a, <-accepted
 }
 
-// newRSTwoTunnelClient builds a range-splitting client over TWO tunnels:
-// tunnel A reaches a real range-capable backend at full speed, tunnel B is the
-// paced rsSlowExit above. It returns the proxy address, the client, tunnel B's session (to kill)
-// and the count of streams B accepted.
+// newRSTwoTunnelClient builds a client over fast tunnel A and slow tunnel B (rsSlowExit).
+// It returns the proxy address, client, B's session and B's accepted stream count.
 func newRSTwoTunnelClient(t *testing.T, backendAddr string, conc int, chunk int64) (string, *Client, *yamux.Session, *atomic.Int64) {
 	t.Helper()
 	aCli, aExit := connPair(t)
@@ -155,9 +151,8 @@ func newRSTwoTunnelClient(t *testing.T, backendAddr string, conc int, chunk int6
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	// The readiness dial above leaves a stream on tunnel A for a moment; wait for
-	// it to drain so the browser connection itself is striped onto A (the pick is
-	// least-loaded, ties to the lowest index) and the CHUNKS are what land on B.
+	// Wait for the readiness dial's stream on A to drain, so the browser connection is put on
+	// A (least loaded, ties to the lowest index) and the chunks land on B.
 	sessions := client.snapshotSessions()
 	for range 300 {
 		if sessions[0].NumStreams() == 0 && sessions[1].NumStreams() == 0 {
@@ -168,13 +163,8 @@ func newRSTwoTunnelClient(t *testing.T, backendAddr string, conc int, chunk int6
 	return proxyAddr, client, sessions[1], bAccepted
 }
 
-// TestRangeSplitChunkFailoverOnTunnelLoss is the degradation case measured live:
-// a two-tunnel client is mid-download when one tunnel's transport goes away, so
-// the chunks in flight on it can never complete. Killing that tunnel's session
-// must fail those chunks AT ONCE and refetch them on the surviving tunnel — the
-// browser's next byte within a second — instead of waiting out the per-chunk
-// idle/probe deadlines and then degrading the whole remainder to the single
-// sequential rescue stream.
+// TestRangeSplitChunkFailoverOnTunnelLoss checks that killing a tunnel mid-download
+// refetches its chunks on the other at once, without waiting out deadlines or rescuing.
 func TestRangeSplitChunkFailoverOnTunnelLoss(t *testing.T) {
 	const blobSize = 8 << 20
 	blob := make([]byte, blobSize)
@@ -193,10 +183,8 @@ func TestRangeSplitChunkFailoverOnTunnelLoss(t *testing.T) {
 	// several are in flight on the doomed tunnel at any moment.
 	proxy, client, bSess, bAccepted := newRSTwoTunnelClient(t, backend.Listener.Addr().String(), 4, 512<<10)
 
-	// Park a stream on the doomed tunnel so the BROWSER connection is striped onto
-	// the healthy one (the pick is least-loaded). The browser's own exit stream is
-	// bound to its tunnel for the life of the connection and is not a range chunk;
-	// this test is about the chunks.
+	// Park a stream on the doomed tunnel so the browser connection goes to the healthy one.
+	// The browser's own exit stream stays on its tunnel and this test is about the chunks.
 	park, err := bSess.Open()
 	if err != nil {
 		t.Fatalf("park stream: %v", err)
@@ -294,11 +282,8 @@ func TestRangeSplitChunkFailoverOnTunnelLoss(t *testing.T) {
 		t.Fatal("reassembled body does not match origin after the tunnel died")
 	}
 
-	// No chunk may be issued to the dead tunnel afterwards. B's accept count
-	// cannot show that: yamux refuses Open on a closed session, so the only
-	// streams B's far end can still accept are ones whose SYN was in flight at
-	// the cut, and counting them failed this test about one run in 30. What
-	// can go wrong is the pick, so that is what is checked.
+	// No chunk may go to the dead tunnel. B's accept count would flake on SYNs in flight at
+	// the cut and yamux refuses Open on a closed session, so check the pick instead.
 	for range 64 {
 		if s := client.pickSessionFor(pickRecv); s == bSess {
 			t.Fatal("pickSessionFor returned the closed tunnel")
@@ -350,13 +335,8 @@ func socks5GetStreaming(t *testing.T, proxyAddr string) (net.Conn, *http.Respons
 	return c, resp
 }
 
-// TestTunnelGuardRetiresTunnelAtTheClose pins the failover TRIGGER to the data
-// plane. A chunk's read is the first thing in the client to learn that a route
-// group is gone; before this, the retire that replaces the tunnel from the
-// standby pool hung off the keepalive loop's own sighting of s.IsClosed(), up
-// to tunnelRTTProbeInterval later, and until that promote every refetched chunk
-// piled onto the one surviving active tunnel (measured on the rig: group closed
-// at +3.65 s, tunnel_retired/tunnel_promoted at +8.6 s).
+// TestTunnelGuardRetiresTunnelAtTheClose checks that the chunk read triggers the retire,
+// so refetches do not pile onto one tunnel until the keepalive loop notices the close.
 func TestTunnelGuardRetiresTunnelAtTheClose(t *testing.T) {
 	mk := func() (net.Conn, func()) {
 		a, b := net.Pipe()
@@ -419,11 +399,8 @@ func TestTunnelGuardRetiresTunnelAtTheClose(t *testing.T) {
 	t.Fatalf("the tunnel was not retired at the close — the chunk path still waits for the keepalive loop (up to %v)", tunnelRTTProbeInterval)
 }
 
-// TestRangeSplitChunkRefetchResumesFromReceivedOffset is the second half of the
-// loss path: a chunk that died mid-body must re-ask only for what it is still
-// missing. Re-pulling the megabytes that already arrived is what made the
-// in-order head chunk's recovery cost a whole chunk time on the survivor
-// (19.7 s to the first byte after a first-hop cut, rig 2026-09-17).
+// TestRangeSplitChunkRefetchResumesFromReceivedOffset checks that a chunk that died
+// mid-body re-asks only for the missing bytes.
 func TestRangeSplitChunkRefetchResumesFromReceivedOffset(t *testing.T) {
 	const blobSize = 8 << 20
 	const chunkSize = 512 << 10
@@ -515,11 +492,8 @@ func TestRangeSplitChunkRefetchResumesFromReceivedOffset(t *testing.T) {
 		t.Fatalf("body len = %d, want %d — and it must be byte-identical", len(final), blobSize)
 	}
 
-	// A resumed chunk asks for [start+received, end]: a BOUNDED range whose
-	// start is not a chunk boundary. (The sequential rescue also issues
-	// unaligned ranges, but its end is always the last byte of the object, so
-	// the two cannot be confused — and with the resume in place the rescue is
-	// not reached at all.)
+	// A resume asks for a bounded range not starting on a chunk boundary. A rescue range
+	// always ends at the object's last byte, so the two cannot be confused.
 	rmu.Lock()
 	seen := append([]string(nil), ranges...)
 	rmu.Unlock()

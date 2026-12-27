@@ -12,10 +12,7 @@ import (
 	"github.com/skycoin/skycoin/src/cipher/encoder"
 )
 
-// Tree used to print Root tree. The forceLoad
-// argument used to  laod subtrees if they are
-// not loaded. The Pack should have related
-// Registry
+// Tree returns the Root tree as a string. The Pack must have the related Registry.
 func (r *Root) Tree(pack Pack) (tree string, err error) {
 
 	gt := gotree.New(fmt.Sprintf("(root) %s %s (reg: %s)",

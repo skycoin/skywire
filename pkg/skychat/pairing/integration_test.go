@@ -1,18 +1,5 @@
-// Package pairing — pkg/skychat/pairing/integration_test.go:
-// end-to-end coverage of the pair primitive over a real DMSG mesh.
-//
-// Spins up a 1-server / 2-client dmsg env via dmsgtest, wires a
-// pairing.Manager on each side using shared PK/SK pairs (so the
-// pair-feed PK matches the dmsg PK, mirroring the visor wiring),
-// and exercises the full pipeline:
-//
-//   - Manager.Add bringing up publisher + subscriber
-//   - allowlist enforcement (publisher accepts only the peer)
-//   - deterministic port discovery (both sides hit the same port)
-//   - CXO publish + subscribe round-trip in both directions
-//
-// Skipped under -short because the in-process DMSG mesh + CXO node
-// startup add a few seconds of overhead.
+// Package pairing end-to-end tests of the pair primitive over a real dmsg mesh.
+// Skipped under -short because mesh and CXO startup take a few seconds.
 package pairing
 
 import (
@@ -36,9 +23,7 @@ func TestPairRoundTripOverDmsg(t *testing.T) {
 		t.Skip("integration test; skipped under -short")
 	}
 
-	// Generate keypairs first so dmsg client and pair manager share
-	// the same PK/SK on each side. Mirrors the visor wiring where
-	// v.dmsgC and the pair manager both use v.conf.PK / v.conf.SK.
+	// Make keypairs first so the dmsg client and pair manager share them, as in the visor.
 	pkA, skA := cipher.GenerateKeyPair()
 	pkB, skB := cipher.GenerateKeyPair()
 
@@ -91,9 +76,7 @@ func TestPairRoundTripOverDmsg(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = mgrB.Close() }) //nolint:errcheck
 
-	// Register handlers BEFORE Add so the very first Root the
-	// subscriber sees gets surfaced. Manager.SetMessageHandler
-	// propagates to any later-created Pair.
+	// Register handlers before Add so the first Root the subscriber sees is surfaced.
 	inboxA := newTestInbox()
 	inboxB := newTestInbox()
 	mgrA.SetMessageHandler(inboxA.deliver)
@@ -104,11 +87,8 @@ func TestPairRoundTripOverDmsg(t *testing.T) {
 	pairB, err := mgrB.Add(pkA)
 	require.NoError(t, err)
 
-	// Retry Connect — on slow CI runners, concurrent dmsg
-	// handshakes can transiently fail with "cannot connect to
-	// delegated server" (dmsg error 202) when the server's
-	// connection table is briefly saturated. Mirrors the retry
-	// pattern in pkg/dmsg/dmsgtest/e2e_test.go:264.
+	// Retry Connect because concurrent dmsg handshakes can fail on slow CI runners with "cannot
+	// connect to delegated server" (dmsg error 202).
 	connectWithRetry := func(p *Pair) error {
 		var lastErr error
 		for attempt := range 10 {
@@ -128,10 +108,7 @@ func TestPairRoundTripOverDmsg(t *testing.T) {
 	const plaintextAB = "hello bob"
 	require.NoError(t, pairA.Send(plaintextAB))
 
-	// Snoop the publisher's local tree: the leaf bytes must be
-	// ciphertext (not the plaintext). Catches a regression where
-	// encryption gets accidentally bypassed and the leaf is the
-	// raw JSON.
+	// The publisher's leaf bytes must be ciphertext, to catch encryption being bypassed.
 	pairA.pub.Walk(MessagePathPrefix, func(path string, value []byte) bool {
 		require.NotContains(t, string(value), plaintextAB,
 			"published leaf at %q must not contain plaintext", path)
@@ -159,10 +136,7 @@ func TestPairRoundTripOverDmsg(t *testing.T) {
 	}))
 }
 
-// waitDmsgReady blocks until c.Ready() fires or the supplied
-// timeout elapses (then t.Fatal). All current callers pass 10s;
-// the parameter is retained so an outlier slower-network case can
-// override without adding a second helper.
+// waitDmsgReady fails the test unless c.Ready() fires within timeout.
 func waitDmsgReady(t *testing.T, c *dmsg.Client, timeout time.Duration) { //nolint:unparam
 	t.Helper()
 	select {
@@ -172,10 +146,8 @@ func waitDmsgReady(t *testing.T, c *dmsg.Client, timeout time.Duration) { //noli
 	}
 }
 
-// testInbox is a tiny test helper distinct from pkg/visor's pairInbox.
-// We don't reuse pairInbox because it lives in pkg/visor and dragging
-// it down here would force the test to depend on the visor's
-// PairMessage envelope; the raw (peer, text) shape is enough.
+// testInbox is used instead of pkg/visor's pairInbox, which would make this test depend on
+// the visor's PairMessage envelope.
 
 type testReceived struct {
 	peer cipher.PubKey

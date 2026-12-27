@@ -34,23 +34,17 @@ type Container struct {
 	cxPath, idxPath string
 }
 
-// HumanCXDSPath returns human readable path
-// to CXDS. It used by the node package for
-// dbug logs
+// HumanCXDSPath returns a readable CXDS path for the node's debug logs.
 func (c *Container) HumanCXDSPath() string {
 	return c.cxPath
 }
 
-// HumanIdxDBPath returns human readable path
-// to IdxDB. It used by the node package for
-// dbug logs
+// HumanIdxDBPath returns a readable IdxDB path for the node's debug logs.
 func (c *Container) HumanIdxDBPath() string {
 	return c.idxPath
 }
 
-// NewContainer creates Container instance using provided
-// Config. If the Config is nil, then default config is
-// used (see NewConfig function)
+// NewContainer creates a Container from conf, or the defaults if nil (see NewConfig).
 func NewContainer(conf *Config) (c *Container, err error) {
 
 	if conf == nil {
@@ -89,11 +83,8 @@ func NewContainer(conf *Config) (c *Container, err error) {
 
 func (c *Container) createDB(conf *Config) (err error) {
 
-	// Only create the on-disk data dir when there IS an on-disk DB. In InMemoryDB
-	// mode the DataDir is unused (the CXDS/IdxDB live in memory), and creating it
-	// is not just wasteful — it's fatal under js/wasm, where the default DataDir
-	// resolves to /tmp and mkdir is "not implemented on js". Guarding this lets a
-	// wasm visor run an in-memory CXO publisher.
+	// Create DataDir only for an on-disk DB. On js/wasm mkdir is not implemented, so an
+	// in-memory publisher would fail.
 	if conf.DataDir != "" && !conf.InMemoryDB {
 		if err = mkdirp(conf.DataDir); err != nil {
 			return err
@@ -195,12 +186,8 @@ func (c *Container) DB() (db *data.DB) {
 	return c.db
 }
 
-// Walk walks throug given Root calling given
-// walkFunc for every object of the Root including
-// hash of the Root and Registry (depending on the
-// deepper reply of the WalkFunc).
-//
-// The Walk obtains objects of the Root from DB
+// Walk calls walkFunc for the objects of a Root, from the DB, including the Root and
+// Registry hashes, as deep as walkFunc asks.
 func (c *Container) Walk(
 	r *registry.Root,
 	walkFunc registry.WalkFunc,
@@ -262,14 +249,8 @@ func (c *Container) rootByHash(
 		return
 	}
 
-	// Latent nil-deref companion to Index.LastRoot's panic site:
-	// DecodeRoot returns (nil, err) on a malformed payload, and the
-	// pre-fix `r.Hash = hash` on the next line panicked with
-	// "invalid memory address or nil pointer dereference". Couldn't
-	// fire when CXDS retention was broken (every byte ever Set was
-	// still resolvable, so DecodeRoot was being fed valid input);
-	// post-#2676 the bytes can actually be missing, and any path
-	// that lands on a stale-but-truncated payload would crash here.
+	// Return on error, since DecodeRoot gives a nil r and the bytes can be missing or
+	// truncated (#2676).
 	if r, err = registry.DecodeRoot(val); err != nil {
 		return
 	}
@@ -277,9 +258,7 @@ func (c *Container) rootByHash(
 	return
 }
 
-// RootByHash returns Root by its hash, that is
-// obvious. Errors the method can returns are
-// data.ErrNotfound or decoding error
+// RootByHash returns a Root by hash, or data.ErrNotFound or a decoding error.
 func (c *Container) RootByHash(
 	hash cipher.SHA256,
 ) (
@@ -303,17 +282,10 @@ func (c *Container) RootByHash(
 	return
 }
 
-// Close the Container and related DB. The DB
-// will be closed, even if the Container created
-// with user-provided DB.
+// Close closes the Container and its DB, even a user-provided one.
 func (c *Container) Close() (err error) {
 
-	// Stop the embedded Index's indexStat.secondLoop goroutine first.
-	// Container defines its own Close, which shadows the embedded
-	// Index.Close — so without this call it never runs and every Container
-	// teardown leaks one secondLoop goroutine (proven: N close cycles leak
-	// N goroutines). i.stat.Close runs before any Index.Close error, so the
-	// goroutine is reaped regardless of the best-effort return.
+	// Container.Close shadows Index.Close, so call it here or its secondLoop goroutine leaks.
 	_ = c.Index.Close() //nolint:errcheck,gosec
 
 	// the Cache.Close closes CXDS

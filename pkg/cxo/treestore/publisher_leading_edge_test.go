@@ -20,9 +20,8 @@ func waitPublished(t *testing.T, p *Publisher, after int64, start time.Time) tim
 	return 0
 }
 
-// TestPublisherLeadingEdge checks that a lone change on a quiet feed
-// publishes at once, and that a change right after it still waits out the
-// window, so the publish rate stays at one per window.
+// TestPublisherLeadingEdge checks that a lone change publishes at once and one right after
+// it waits out the window, keeping one publish per window.
 func TestPublisherLeadingEdge(t *testing.T) {
 	const window = time.Second
 	_, sk := cipher.GenerateKeyPair()

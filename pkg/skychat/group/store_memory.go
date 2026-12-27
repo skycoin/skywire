@@ -1,16 +1,7 @@
 //go:build js
 
-// pkg/skychat/group/store_memory.go: in-memory group record store for
-// js/wasm, where bbolt can't compile (arch-const MaxAllocSize + mmap) and a
-// browser tab has no filesystem. Drop-in for the bbolt store (store_bbolt.go):
-// same *Store type + method set, and records are held as JSON bytes keyed by
-// group ID so value semantics — independent copies on read, legacy-Admins
-// normalization — match the bbolt path exactly.
-//
-// With a path, every change rewrites the whole set to that JSON file and
-// OpenStore reads it back, so a member keeps its groups across a tab reload.
-// The page's filesystem snapshot persists the file, provided it is not a
-// *.db file and not under local/ (pkg/wasmhv/browseui/exec-worker.js).
+// js/wasm group store with the bbolt store's API. With a path it saves to JSON, which the
+// page persists only if it is not *.db nor under local/.
 
 // Package group pkg/skychat/group/store_memory.go c3-app-chat
 package group
@@ -37,12 +28,7 @@ type Store struct {
 	// joinReqs mirrors the bbolt joinReqsBucket, same composite
 	// "<groupID>/<pkHex>" key so both backends iterate identically.
 	joinReqs map[string][]byte
-	// sealer mirrors the bbolt store's at-rest sealing. Nothing here
-	// touches a disk, so it protects less — but the record bytes are the
-	// same shape either way, and keeping the field means the shared
-	// encode/decode path in store_seal.go compiles identically for both
-	// backends and an IndexedDB persistence tier (see the file header)
-	// inherits the sealing rather than having to add it.
+	// sealer mirrors the bbolt store's sealing so that store_seal.go compiles the same for both.
 	sealer *recordSealer
 	// migrated exists for signature parity with the bbolt store; nothing
 	// survives a tab reload here, so it is always zero.
@@ -58,9 +44,8 @@ type storeFile struct {
 	JoinRequests map[string]json.RawMessage `json:"join_requests"`
 }
 
-// OpenStore returns a store loaded from the JSON file at path, if there is
-// one. An empty path keeps the store in memory only. sk derives the same
-// at-rest sealing key the native store uses.
+// OpenStore loads the store from the JSON file at path. An empty path keeps it in memory.
+// sk derives the sealing key.
 func OpenStore(path string, sk cipher.SecKey) (*Store, error) {
 	sealer, err := newRecordSealer(sk)
 	if err != nil {
@@ -138,9 +123,7 @@ func joinReqKey(groupID string, pk cipher.PubKey) string {
 // Close is a no-op (nothing to release).
 func (s *Store) Close() error { return nil }
 
-// Put writes (or replaces) the record for r.ID. Replay watermarks are
-// merged rather than replaced — see the bbolt Put for why a stale
-// read-modify-Put must not be able to walk them backwards.
+// Put writes the record for r.ID, merging replay watermarks as the bbolt Put does.
 func (s *Store) Put(r Record) error {
 	if r.ID == "" {
 		return fmt.Errorf("group: Put: empty ID")

@@ -2,15 +2,8 @@
 
 // Package call pkg/skychat/call/codec_opus.go c3-app-chat
 //
-// Opus codec — ~24 kbit/s versus the PCM passthrough's ~1.5 Mbit/s for the same
-// 48 kHz mono voice. This uses github.com/thesyncim/gopus, a hand-written PURE-GO
-// Opus implementation (no cgo, no libopus, no WASM/wazero, no embedded blob) with
-// optional amd64/arm64 SIMD and a pure-Go fallback — so it cross-compiles to every
-// platform and stays dependency-light, matching skywire's vendored, bloat-averse
-// setup. Measured ~300 µs to encode+decode one 20 ms frame (~1.5% of the real-time
-// budget). Each session gets its own codec (opus keeps encoder/decoder state — see
-// Manager.NewCodec). Alternative if reference-exact libopus is ever needed:
-// github.com/godeps/opus (real libopus via wazero, but adds a WASM blob).
+// Opus codec using the pure Go gopus, about 24 kbit/s against 1.5 Mbit/s for PCM. Opus keeps
+// state, so each session needs its own (see Manager.NewCodec).
 package call
 
 import (

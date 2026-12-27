@@ -1,22 +1,7 @@
 // Package skysocks pkg/skysocks/rangesplit_https.go c4-app-proxy — HTTPS (TLS-terminating)
-// range-splitting.
 //
-// The plaintext splitter (rangesplit.go) cannot see the GET inside a :443 CONNECT.
-// This file terminates that TLS at the proxy — presenting the browser a leaf minted
-// on demand by a local UNCONSTRAINED root — reads the plaintext GET, and fetches the
-// body as N concurrent byte ranges over separate exit streams, each wrapped in a
-// fresh TLS client connection to the REAL origin (verified against the system roots,
-// so the proxy never downgrades origin security). The reassembled 200 is written
-// back to the browser over the terminated TLS. Anything not splittable becomes a
-// transparent plaintext MITM splice between the browser TLS conn and one origin TLS
-// conn.
-//
-// This is a deliberate security decision and therefore OFF by default:
-//   - The minting root can forge a leaf for ANY host, so it is generated explicitly
-//     (skynetca.CAOptions.Unconstrained) and the operator must import it into the
-//     browser's trust store for the terminated TLS to be accepted.
-//   - The origin side is verified normally; a MITM here interposes on the mesh path
-//     the exit already sees, it does not weaken what the origin proves.
+// HTTPS range-splitting by terminating TLS with a leaf from an unconstrained local root.
+// Off by default, as that root can forge any host. The origin is still verified.
 package skysocks
 
 import (
@@ -51,10 +36,8 @@ func isPort443(target string) bool {
 	return port == "443"
 }
 
-// LoadOrCreateMITMCA loads the unconstrained MITM root from dir, generating and
-// persisting one on first use. dir/ca.crt is the cert to import into the browser;
-// dir/ca.key is its private key (0600). Returns the cert, a leaf minter that will
-// sign for any host, and the cert itself for export.
+// LoadOrCreateMITMCA loads or creates the unconstrained root in dir. Import dir/ca.crt
+// into the browser, and dir/ca.key is its private key (0600).
 func LoadOrCreateMITMCA(dir string) (*x509.Certificate, skynetca.LeafMinter, error) {
 	certPath := filepath.Join(dir, "ca.crt")
 	keyPath := filepath.Join(dir, "ca.key")
@@ -80,9 +63,8 @@ func LoadOrCreateMITMCA(dir string) (*x509.Certificate, skynetca.LeafMinter, err
 	return cert, newUnconstrainedMinter(cert, key), nil
 }
 
-// newUnconstrainedMinter builds a minter that permits any host. The empty suffix
-// matches every non-empty hostname (see CachedMinter.permitted), which is exactly
-// what an unconstrained MITM root is for.
+// newUnconstrainedMinter permits any host, since the empty suffix matches every non-empty
+// hostname (see CachedMinter.permitted).
 func newUnconstrainedMinter(cert *x509.Certificate, key *ecdsa.PrivateKey) skynetca.LeafMinter {
 	return skynetca.NewMinter(cert, key, skynetca.LeafOptions{PermittedSuffixes: []string{""}})
 }
@@ -108,9 +90,8 @@ func (c *Client) mitmCACertPEM() ([]byte, bool) {
 	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: c.rs.caCert.Raw}), true
 }
 
-// originTLSConfig is the client-side TLS config used to reach the REAL origin. It
-// verifies against originRoots (nil = system roots), so the proxy does not weaken
-// what the origin must prove; tests inject the httptest server's cert here.
+// originTLSConfig is the TLS config for the real origin. It verifies against originRoots
+// (nil means system roots), which tests override.
 func (c *Client) originTLSConfig(host string) *tls.Config {
 	return &tls.Config{
 		ServerName: host,
@@ -119,13 +100,8 @@ func (c *Client) originTLSConfig(host string) *tls.Config {
 	}
 }
 
-// serveHTTPSRangeSplit takes ownership of a freshly-CONNECTed browser conn and the
-// exit stream (already CONNECTing to host:443 on the browser's behalf). It relays the
-// exit's SOCKS5 reply, terminates the browser's TLS with a minted leaf, and — when the
-// first request is a splittable GET against a range-capable origin — fetches the body
-// as N concurrent ranges over fresh TLS-to-origin streams, reassembling it into one
-// 200. Non-splittable traffic becomes a plaintext MITM splice. It always closes both
-// ends before returning.
+// serveHTTPSRangeSplit terminates the browser's TLS and splits a suitable GET, else does a
+// plaintext MITM splice. It always closes both ends.
 func (c *Client) serveHTTPSRangeSplit(conn, stream net.Conn, target string) {
 	host, _, err := net.SplitHostPort(target)
 	if err != nil {
@@ -157,9 +133,8 @@ func (c *Client) serveHTTPSRangeSplit(conn, stream net.Conn, target string) {
 		return
 	}
 
-	// 3. Terminate the browser TLS with our leaf, and open a verified TLS client to
-	//    the real origin over the exit stream. Either handshake failing is fatal for
-	//    this connection (we have already committed to interposing).
+	// 3. Terminate the browser TLS and open a verified TLS client to the origin. Either
+	// handshake failing is fatal, as we are committed to interposing.
 	btls := tls.Server(conn, &tls.Config{
 		Certificates: []tls.Certificate{*leaf},
 		MinVersion:   tls.VersionTLS12,
@@ -199,10 +174,8 @@ func (c *Client) serveHTTPSRangeSplit(conn, stream net.Conn, target string) {
 	c.httpsRangeSplitDrive(btls, otls, req, reqHead, host)
 }
 
-// httpsRangeSplitDrive performs the range probe on otls and, on a 206, reassembles
-// the body onto btls. It owns both ends and closes them once it has served the response (split,
-// verbatim relay, or a clean truncation). reqHead is the raw
-// request block; req is its parsed form.
+// httpsRangeSplitDrive probes on otls and reassembles the body onto btls. It owns both and
+// closes them. reqHead is the raw request and req its parsed form.
 func (c *Client) httpsRangeSplitDrive(btls, otls net.Conn, req *http.Request, reqHead []byte, host string) {
 	// Probe: original request + Range: bytes=0-(chunk-1). A non-range origin ignores
 	// it and returns its normal 200, kept byte-identical by the relay path below.
@@ -250,9 +223,8 @@ func (c *Client) httpsRangeSplitDrive(btls, otls net.Conn, req *http.Request, re
 	// Start the remaining chunks NOW, so their streams (and the TLS handshakes
 	// behind them) overlap chunk0's delivery to the browser.
 	chunk0Len := min(total, c.probeChunkBytes())
-	// The object's spread ledger, as on the plaintext path. The HTTPS split has
-	// no endgame: a duplicate here costs a second TLS handshake to the origin
-	// as well as the bytes, which is a different trade and is not measured yet.
+	// The object's spread ledger. HTTPS has no endgame, as a duplicate also costs a TLS
+	// handshake to the origin and that trade is not measured.
 	pl := c.newSpreadPlanner(spreadDown)
 	pl.ensureRoutes()
 
@@ -268,9 +240,8 @@ func (c *Client) httpsRangeSplitDrive(btls, otls net.Conn, req *http.Request, re
 		c.rsChunks.Add(uint64(chunks)) //nolint:gosec // chunks>=2 here (total>chunk0Len)
 		c.rsBytes.Add(uint64(total))   //nolint:gosec // total>0 checked above
 		c.rsActive.Add(1)
-		// No progress sink: fetchChunkTLSRetry restarts a failed chunk from its
-		// first byte rather than resuming, so a streamed prefix could not be
-		// honored — the TLS path keeps buffering whole chunks.
+		// No progress sink, since fetchChunkTLSRetry restarts a failed chunk from its first byte,
+		// so a streamed prefix could not be honored.
 		pending = c.startChunkFetchesPlanned(chunk0Len, total, chunkSize, pl, func(start, end int64, _ rsProgress, p chunkPlacement) ([]byte, error) {
 			return c.fetchChunkTLSRetry(req, host, validator, start, end, p)
 		})
@@ -309,9 +280,8 @@ func (c *Client) fetchChunkTLSRetry(req *http.Request, host, validator string, s
 	}, setChunkRetryBudget(), rsChunkRetryBackoff, rsChunkRetryBackoffMax, &c.rsBackoffs)
 }
 
-// fetchChunkTLS opens a new exit stream, SOCKS5-CONNECTs to host:443, wraps it in a
-// verified TLS client to the origin, issues a ranged GET carrying the original
-// request's headers plus If-Range, and returns exactly the requested bytes.
+// fetchChunkTLS returns exactly the bytes [start, end] using a ranged GET with If-Range
+// over a new exit stream and a verified TLS client to the origin.
 func (c *Client) fetchChunkTLS(req *http.Request, host, validator string, start, end int64, p chunkPlacement) (out []byte, err error) {
 	size := end - start + 1
 	sess, st, err := c.openChunkStreamFor(p, size, pickSibling)
@@ -330,9 +300,8 @@ func (c *Client) fetchChunkTLS(req *http.Request, host, validator string, start,
 	defer func() { err = g.err(err) }()
 
 	_ = st.SetDeadline(time.Now().Add(rsProbeTimeout)) //nolint:errcheck
-	// Greeting and CONNECT go out together (one round trip instead of two); the
-	// TLS ClientHello cannot be queued behind them because the origin only exists
-	// once the exit has dialed it.
+	// Greeting and CONNECT go together. The ClientHello cannot be queued behind them since the
+	// origin exists only once the exit has dialed it.
 	if err := c.exitConnectPipelined(st, host, 443, nil); err != nil {
 		return nil, err
 	}
@@ -362,11 +331,8 @@ func (c *Client) fetchChunkTLS(req *http.Request, host, validator string, start,
 	return buf, nil
 }
 
-// streamTailTLSOnce makes ONE attempt to stream [start, total) to w over a
-// fresh TLS-to-origin stream — the HTTPS analog of streamTailOnce, used by the
-// sequential rescue when a parallel chunk exhausts its retries. The body is
-// copied straight through under a progress-refreshed idle timeout; returns the
-// bytes written so the caller resumes from start+written.
+// streamTailTLSOnce is the HTTPS form of streamTailOnce for the sequential rescue. It
+// returns the bytes written so the caller resumes from start+written.
 func (c *Client) streamTailTLSOnce(w net.Conn, req *http.Request, host, validator string, start, total int64, pl *spreadPlanner) (n int64, err error) {
 	sess, st, err := c.openChunkStreamFor(chunkPlacement{pl: pl}, 0, pickLone)
 	if err != nil {

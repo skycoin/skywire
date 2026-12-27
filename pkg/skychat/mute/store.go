@@ -1,8 +1,7 @@
 // Package mute pkg/skychat/mute/store.go c3-app-chat
 //
-// Package mute keeps which conversations may raise a notification: a switch
-// for all of them and a list of muted ones, each named by its thread key (a
-// peer's public key hex or a group ID). Local, never sent to a peer.
+// Package mute keeps which conversations may raise a notification, by thread key (a peer's
+// public key hex or a group ID). It is local and never sent to a peer.
 package mute
 
 import (

@@ -8,9 +8,7 @@ import (
 	"github.com/skycoin/skycoin/src/cipher/encoder"
 )
 
-//
 // Ref
-//
 
 // A Ref represents reference to object.
 // It is like a pointer
@@ -92,11 +90,8 @@ func isNil(obj any) bool {
 	return val.Kind() == reflect.Pointer && val.IsNil()
 }
 
-// Walk through the Ref. See WalkFunc for details. The
-// Schema is used only if the walkFunc goes deepper.
-// Otherwise, the sch argument can be nil. The Schema
-// must be schema of element of the Ref, not schema of
-// the Ref
+// Walk walks through the Ref, see WalkFunc. sch is the schema of the element, not of the
+// Ref, and may be nil if walkFunc never goes deeper.
 func (r *Ref) Walk(
 	pack Pack, //         :
 	sch Schema, //        :

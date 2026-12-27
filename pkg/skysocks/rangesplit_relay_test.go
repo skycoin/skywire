@@ -13,10 +13,8 @@ import (
 	"github.com/skycoin/skywire/pkg/skysocks/skysettings"
 )
 
-// rsStuckOrigin is an origin that ignores Range, answers every request with the
-// canned reply, and then NEVER closes. Behind rsGatedExit that is an exit which
-// never sends FIN — what every exit before #5123 did on origin EOF — so a relay
-// that waits for the stream to end instead of the response never finishes.
+// rsStuckOrigin ignores Range, sends the canned reply and never closes, like an exit that
+// never sends FIN. A relay that waits for stream end never finishes.
 func rsStuckOrigin(t *testing.T, reply string) string {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -107,9 +105,8 @@ func TestRangeSplitRelayWithoutLengthIsIdleBounded(t *testing.T) {
 	}
 }
 
-// A browser whose GET misses range.classify_timeout (but lands inside the second
-// window a refusal grants it) still gets a 502 when the
-// exit refuses, not a bare close with no bytes.
+// A browser whose GET misses range.classify_timeout, but lands in the second window a
+// refusal grants, still gets a 502 and not a bare close.
 func TestRangeSplitLateHeadStillGets502(t *testing.T) {
 	t.Cleanup(func() { skysettings.Reset() })
 	skysettings.Apply(map[string]int64{skysettings.RangeClassifyTimeout: int64(400 * time.Millisecond)})

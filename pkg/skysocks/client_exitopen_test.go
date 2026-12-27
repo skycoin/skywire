@@ -14,9 +14,8 @@ import (
 	"github.com/skycoin/skywire/pkg/skysocks/skysettings"
 )
 
-// newAnsweringSession is newTestSession's peer with a working skysocks exit on
-// the far end: it answers every stream's SOCKS5 greeting with 05 00, so
-// openExit on it succeeds.
+// newAnsweringSession is like newTestSession but its exit answers every SOCKS5 greeting
+// with 05 00, so openExit succeeds.
 func newAnsweringSession(t *testing.T) (*yamux.Session, func()) {
 	t.Helper()
 	return newAnsweringSessionAfter(t, 0)
@@ -69,12 +68,8 @@ func openExitOnce(t *testing.T, c *Client, sess *yamux.Session) error {
 	return c.openExit(st, []byte{0x05, 0x01, 0x00})
 }
 
-// TestExitOpenTimeoutIsCountedAndBenchesTunnel is the measured live defect: an
-// exit that stops answering the SOCKS5 greeting leaves the tunnel "live" (yamux
-// sees no error), so the open times out, the browser is handed nothing, and the
-// stale-idle credit in pickSessionFor steers the very next stream straight back
-// onto the same tunnel. The timeout must now be counted, surfaced on the status
-// page, and the tunnel must sit out the next picks while another one is live.
+// TestExitOpenTimeoutIsCountedAndBenchesTunnel checks that a silent exit's timeout is
+// counted, shown, and benches the tunnel while another is live.
 func TestExitOpenTimeoutIsCountedAndBenchesTunnel(t *testing.T) {
 	dead, closeDead := newTestSession(t) // accepts and drains: never answers the greeting
 	defer closeDead()
@@ -105,11 +100,8 @@ func TestExitOpenTimeoutIsCountedAndBenchesTunnel(t *testing.T) {
 	require.True(t, mDead.onBench(time.Now()), "and is benched")
 	require.False(t, mLive.onBench(time.Now()), "the other tunnel is untouched")
 
-	// The timed-out open's stream lingers on the dead tunnel (yamux half-closes
-	// it while the exit stays silent), so give the live tunnel one too: both
-	// tunnels then carry the same load and the pick below turns on the bench
-	// alone. Verified against unmodified develop, where this same comparison
-	// returns the dead tunnel — its proven capacity outweighs everything.
+	// The timed-out stream stays on the dead tunnel, so load the live one equally and let only
+	// the bench decide the pick.
 	held, err := live.Open()
 	require.NoError(t, err)
 	defer held.Close() //nolint:errcheck
@@ -132,9 +124,7 @@ func TestExitOpenTimeoutIsCountedAndBenchesTunnel(t *testing.T) {
 	require.Same(t, dead, c.pickSessionFor(pickRecv), "once unbenched it is picked again")
 }
 
-// TestExitOpenTimeoutKeepsTheOnlyTunnel proves the bench is never applied to the
-// only live tunnel: sitting out is useful only when something else can take the
-// stream, and refusing to pick would fail the browser outright.
+// TestExitOpenTimeoutKeepsTheOnlyTunnel checks that the only live tunnel is never benched.
 func TestExitOpenTimeoutKeepsTheOnlyTunnel(t *testing.T) {
 	dead, closeDead := newTestSession(t)
 	defer closeDead()
@@ -164,9 +154,7 @@ func TestExitOpenTimeoutKeepsTheOnlyTunnel(t *testing.T) {
 	require.Same(t, dead, c.pickSessionFor(pickRecv), "a closed tunnel does not unbench the live one")
 }
 
-// TestExitOpenPenaltyExpires proves the bench is a short window, not a
-// blacklist: past exitOpenPenalty the tunnel is picked again with no successful
-// open in between (the exit may have recovered without anyone asking).
+// TestExitOpenPenaltyExpires checks that the tunnel is picked again after exitOpenPenalty.
 func TestExitOpenPenaltyExpires(t *testing.T) {
 	a, closeA := newTestSession(t)
 	defer closeA()
@@ -191,11 +179,8 @@ func TestExitOpenPenaltyExpires(t *testing.T) {
 	require.Same(t, b, c.pickSessionFor(pickRecv), "a fresh bench does")
 }
 
-// TestExitOpenWindowScalesWithTunnelRTT: the greeting reply is one exit round
-// trip away, so on a slow path (the live case: a 7–9 s RTT against a 15 s
-// window) a healthy exit answering past tunnel.exit_open_timeout must still be
-// waited for, up to tunnel.exit_open_rtt_factor x the tunnel's smoothed RTT.
-// Scaled down: a 300 ms knob, a 150 ms RTT (floor 600 ms), a reply at 450 ms.
+// TestExitOpenWindowScalesWithTunnelRTT checks that a slow exit reply is awaited up to
+// tunnel.exit_open_rtt_factor times the smoothed RTT.
 func TestExitOpenWindowScalesWithTunnelRTT(t *testing.T) {
 	t.Cleanup(func() { skysettings.Reset() })
 	skysettings.Apply(map[string]int64{skysettings.TunnelExitOpenTimeout: int64(300 * time.Millisecond)})

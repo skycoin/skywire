@@ -1,9 +1,7 @@
 // Package cliskychat cmd/skywire-cli/commands/skychat/voice_answer.go c4-vis-cli
 //
-// Explicit-answer controls for inbound voice calls. Incoming calls RING
-// instead of auto-answering, so the microphone is never streamed without an
-// explicit answer. `voice incoming` lists ringing calls; `voice answer`/`voice
-// decline` act on one by id.
+// Controls for inbound voice calls. Calls ring instead of auto-answering, so the mic is
+// never streamed without an explicit answer.
 package cliskychat
 
 import (

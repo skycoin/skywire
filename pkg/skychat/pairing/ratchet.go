@@ -1,41 +1,7 @@
 // Package pairing pkg/skychat/pairing/ratchet.go c3-app-chat
-// the per-pair ratchet: which short-lived keys we hold, which the peer
-// has announced, and when to move on.
 //
-// # The announcement
-//
-// Each side publishes its current ratchet PUBLIC key as a leaf on its own
-// feed, at ratchet/<generation>. That is the whole handshake — there is
-// no round trip, no negotiation, and no ordering requirement. Each side
-// derives every epoch it can from (its own ratchet secrets) × (the peer's
-// announced ratchet keys), so the two ends converge on the same set of
-// epoch keys whichever order the leaves arrive in.
-//
-// Announcements are signed with the visor's IDENTITY key. The CXO Root
-// that carries the leaf is already signed by the feed owner, so this is
-// belt-and-braces — but the field it protects is the one that decides
-// which key we derive, and an attacker who could rewrite a leaf without
-// the signature would be able to steer us onto a key of their choosing.
-// The cost is one signature per rotation, which is hours apart.
-//
-// # Why announcements are re-published, not just published once
-//
-// A pair's CXO tree is the durable record: a subscriber that resyncs
-// walks the whole tree and sees every ratchet/<gen> leaf, including ones
-// published while it was offline. Keeping the past generations in the
-// tree (rather than overwriting one path) is deliberate — a peer that was
-// away for three of our rotations still needs the announcements for the
-// epochs whose messages it hasn't read yet, and pruning them would make
-// that history unopenable for a reason unrelated to forward secrecy.
-//
-// The ratchet SECRETS are the ones that get dropped, and dropping them is
-// what makes those old epochs forward-secret: the announcement being
-// public is fine, since a public key alone derives nothing.
-//
-// # What is deliberately not here
-//
-// No per-message chain key. See epoch.go for why the epoch, not the
-// message, is the unit of forward secrecy on a CXO feed.
+// The per-pair ratchet. Each side publishes signed ratchet public keys at
+// ratchet/<generation>, keeps old ones for resyncs, and drops old secrets.
 package pairing
 
 import (
@@ -49,54 +15,35 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 )
 
-// RatchetPathPrefix is the CXO path prefix for ratchet announcements on
-// a pair feed: "<RatchetPathPrefix>/<generation>". Distinct from
-// MessagePathPrefix so a subscriber can route the two without parsing.
+// RatchetPathPrefix prefixes announcements as "<RatchetPathPrefix>/<generation>", separate
+// from MessagePathPrefix so they route without parsing.
 const RatchetPathPrefix = "ratchet"
 
 const (
-	// ratchetMaxAge is how long one ratchet key stays current.
-	//
-	// A day is the unit that makes the guarantee describable to a human
-	// — "an identity leak exposes at most today's messages" — and it
-	// keeps the epoch ring (ratchetRingCap) covering roughly eight
-	// months of history, comfortably longer than anyone scrolls back.
+	// ratchetMaxAge is how long a ratchet key stays current, so an identity leak exposes at
+	// most a day of messages.
 	ratchetMaxAge = 24 * time.Hour
 
-	// ratchetMaxMessages is how many messages one ratchet key may cover
-	// before we move on, bounding a busy conversation the way
-	// ratchetMaxAge bounds a slow one.
+	// ratchetMaxMessages is how many messages one ratchet key may cover.
 	ratchetMaxMessages = 512
 
-	// ratchetRingCap is how many past epoch keys a pair keeps so it can
-	// still read its own history.
-	//
-	// This is the honest limit of the whole scheme, and it is a limit by
-	// DESIGN rather than an implementation shortcut: a key we keep is a
-	// key a full-disk compromise finds, so "keep everything forever"
-	// would give back most of what the ratchet just bought. 256 epochs
-	// at the default cadence is on the order of eight months of readable
-	// history; past that the feed's own ciphertext stops opening, for us
-	// as much as for an attacker.
+	// ratchetRingCap is how many past epoch keys are kept. Older history stops opening by
+	// design, since any kept key is exposed by a disk compromise.
 	ratchetRingCap = 256
 )
 
-// errNoPeerRatchet means we have not yet observed a ratchet announcement
-// from the peer, so no epoch exists and the caller must fall back to the
-// legacy static pair key.
+// errNoPeerRatchet means the peer has not announced a ratchet key, so the caller must use
+// the legacy static pair key.
 var errNoPeerRatchet = errors.New("pairing: peer has not announced a ratchet key")
 
 // RatchetAnnounce is one side's published ratchet public key.
 type RatchetAnnounce struct {
-	// Generation counts this side's ratchet keys, starting at 1. Used
-	// for the leaf path and for picking the newest announcement when
-	// several arrive together; it is NOT the epoch (an epoch is formed
-	// by one of these and one of the peer's).
+	// Generation counts this side's ratchet keys from 1, for the leaf path and picking the
+	// newest. It is not the epoch.
 	Generation uint64 `json:"generation"`
 
-	// RatchetPK is the public half of the announcing side's current
-	// ratchet keypair. Its secret half never leaves that visor and is
-	// destroyed when the generation is retired.
+	// RatchetPK is the announcer's ratchet public key. The secret never leaves that visor and
+	// is destroyed on retirement.
 	RatchetPK cipher.PubKey `json:"ratchet_pk"`
 
 	IssuedAt  time.Time     `json:"issued_at"`
@@ -108,9 +55,8 @@ type RatchetAnnounce struct {
 // change cannot be confused with this one.
 const ratchetCanonicalVersion byte = 1
 
-// canonicalBytesRatchet returns the deterministic signed byte sequence
-// for an announcement. Fixed-width fields throughout, so there is no
-// concatenation ambiguity to guard against.
+// canonicalBytesRatchet returns the signed bytes of an announcement. All fields are fixed
+// width, so concatenation is unambiguous.
 func canonicalBytesRatchet(a RatchetAnnounce) []byte {
 	buf := make([]byte, 0, 1+8+33+8+33)
 	buf = append(buf, ratchetCanonicalVersion)
@@ -143,10 +89,8 @@ func signRatchet(a *RatchetAnnounce, sec cipher.SecKey) error {
 	return nil
 }
 
-// verifyRatchet checks the signature and that it was issued by expectPK
-// — the peer whose feed we read. Without the issuer check a valid
-// announcement signed by anyone at all would be accepted, and the
-// signature would be authenticating nothing that matters.
+// verifyRatchet checks the signature and that expectPK, the peer whose feed we read, issued
+// it. Otherwise anyone's signature would pass.
 func verifyRatchet(a RatchetAnnounce, expectPK cipher.PubKey) error {
 	if a.Generation == 0 || a.RatchetPK == (cipher.PubKey{}) || a.IssuedAt.IsZero() ||
 		a.IssuerPK == (cipher.PubKey{}) || a.Signature == (cipher.Sig{}) {
@@ -183,20 +127,13 @@ type epochEntry struct {
 	AddedAt time.Time
 }
 
-// ratchetState is a pair's live ratchet: our current secret, the peer's
-// latest announced public key, and the ring of epoch keys we can still
-// open messages with.
-//
-// Guarded by its own mutex rather than the Pair's, because Send (which
-// reads the current epoch) and onUpdate (which installs a new one) run
-// concurrently by construction and neither should serialize on anything
-// broader.
+// ratchetState is a pair's live ratchet and ring of epoch keys. It has its own mutex
+// because Send and onUpdate use it concurrently.
 type ratchetState struct {
 	mu sync.Mutex
 
-	// myGen / myPK / mySK are our current ratchet keypair. mySK is the
-	// value whose disposal is the forward-secrecy property: rotate()
-	// overwrites it and the previous secret becomes unrecoverable.
+	// myGen, myPK and mySK are our ratchet keypair. rotate overwrites mySK, which is what gives
+	// forward secrecy.
 	myGen uint64
 	myPK  cipher.PubKey
 	mySK  cipher.SecKey
@@ -222,9 +159,8 @@ type ratchetState struct {
 	rotatedAt time.Time
 }
 
-// newRatchetState mints a first ratchet keypair. A pair always has a
-// ratchet secret, even before the peer has announced one, so its own
-// announcement can go out immediately at Open.
+// newRatchetState mints a first keypair, so our announcement can go out before the peer
+// announces.
 func newRatchetState(now time.Time) *ratchetState {
 	pk, sk := cipher.GenerateKeyPair()
 	return &ratchetState{myGen: 1, myPK: pk, mySK: sk, rotatedAt: now.UTC()}
@@ -241,22 +177,13 @@ func (r *ratchetState) announce(sec cipher.SecKey, now time.Time) (RatchetAnnoun
 	return a, nil
 }
 
-// observePeer records a peer announcement and returns true if it moved
-// us onto a new epoch.
-//
-// Older generations are ignored rather than applied: announcements are
-// durable leaves, so a resync replays every one the peer ever made, and
-// walking backwards through them would leave us encrypting under a
-// retired epoch. The epoch keys those old announcements form are still
-// derived — that is what deriveMissing is for — they just do not become
-// current.
+// observePeer records a peer announcement and reports whether we moved to a new epoch.
+// Older generations still yield keys but never become current, as resyncs replay them.
 func (r *ratchetState) observePeer(a RatchetAnnounce, now time.Time) (bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	// Derive the epoch this announcement forms with our CURRENT secret,
-	// whether or not it is the newest: a message may already be sitting
-	// in the feed under it.
+	// Derive even for an older generation, since messages may already sit in the feed under it.
 	id, key, err := deriveEpochKey(r.mySK, r.myPK, a.RatchetPK)
 	if err != nil {
 		return false, err
@@ -283,9 +210,8 @@ func (r *ratchetState) installLocked(id EpochID, key pairKey, now time.Time) {
 	}
 	r.ring = append([]epochEntry{{ID: id, Key: key, AddedAt: now.UTC()}}, r.ring...)
 	if len(r.ring) > ratchetRingCap {
-		// Truncating drops the key, and dropping the key is the point:
-		// past this horizon the feed's own ciphertext stops opening for
-		// us as much as for anyone who later steals this disk.
+		// Dropping old keys is intended. Past this point the old ciphertext cannot be opened, even
+		// by someone who steals the disk.
 		r.ring = r.ring[:ratchetRingCap]
 	}
 }
@@ -332,10 +258,8 @@ func (r *ratchetState) noteSent() {
 	r.mu.Unlock()
 }
 
-// rotationDue reports whether our ratchet secret has covered enough to
-// be replaced. Never true before the peer has announced: rotating then
-// would burn generations against a peer that cannot form an epoch with
-// any of them, and the pair is still on the legacy key anyway.
+// rotationDue reports whether to replace our ratchet secret. It is never true before the
+// peer announces, as generations would be wasted.
 func (r *ratchetState) rotationDue(now time.Time) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -348,14 +272,8 @@ func (r *ratchetState) rotationDue(now time.Time) bool {
 	return now.UTC().Sub(r.rotatedAt) >= ratchetMaxAge
 }
 
-// rotate mints a fresh ratchet keypair, DESTROYS the previous secret,
-// and re-derives the current epoch against the peer's latest announced
-// key. Returns the new generation.
-//
-// The overwrite of r.mySK is the entire feature: once it is gone, every
-// epoch formed with it can no longer be derived from any combination of
-// long-term identity keys, so those messages stay closed even to someone
-// who later obtains this visor's identity secret.
+// rotate destroys the old secret, mints a new keypair, re-derives the current epoch and
+// returns the new generation. Identity keys cannot reopen old epochs.
 func (r *ratchetState) rotate(now time.Time) uint64 {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -375,9 +293,8 @@ func (r *ratchetState) rotate(now time.Time) uint64 {
 	return r.myGen
 }
 
-// snapshot returns the persistable form of this ratchet. Called on every
-// change so a restart resumes on the same epoch rather than minting a
-// fresh generation and stranding the peer on a key we no longer hold.
+// snapshot returns the persistable form. Save it on every change, or a restart strands the
+// peer on a key we no longer hold.
 func (r *ratchetState) snapshot() RatchetState {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -398,9 +315,8 @@ func (r *ratchetState) snapshot() RatchetState {
 	return out
 }
 
-// restoreRatchetState rebuilds live state from its persisted form.
-// A snapshot without a usable secret is discarded and a fresh ratchet
-// minted — better one lost epoch than a pair that cannot seal at all.
+// restoreRatchetState rebuilds the state from a snapshot. One without a usable secret is
+// replaced by a fresh ratchet so the pair can still seal.
 func restoreRatchetState(st RatchetState, now time.Time) *ratchetState {
 	if st.Generation == 0 || st.RatchetPK == (cipher.PubKey{}) || st.RatchetSK == (cipher.SecKey{}) {
 		return newRatchetState(now)

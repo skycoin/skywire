@@ -21,9 +21,8 @@ func TestRedisPassword(t *testing.T) {
 	})
 }
 
-// TestTypeConstants pins the iota ordering of the store Type values so an
-// accidental reordering (which would change persisted/served config meaning) is
-// caught.
+// TestTypeConstants pins the iota order of the store Types, since reordering would change
+// what persisted and served config means.
 func TestTypeConstants(t *testing.T) {
 	assert.Equal(t, Type(0), Memory)
 	assert.Equal(t, Type(1), Redis)

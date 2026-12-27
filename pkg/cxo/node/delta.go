@@ -12,9 +12,8 @@ import (
 	"github.com/skycoin/skywire/pkg/cxo/skyobject/registry"
 )
 
-// A fill asks the peer that sent the Root for the objects new in it, so it
-// does not pay one round trip per tree level. Whatever the reply lacks is
-// fetched one object at a time as before.
+// A fill first asks the sender for the Root's new objects to save round trips, and
+// fetches whatever is missing one at a time.
 const (
 	deltaMaxObjects = 256       // objects in one Objects reply
 	deltaMaxBytes   = 512 << 10 // bytes of values in one Objects reply

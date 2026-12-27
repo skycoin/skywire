@@ -1,16 +1,7 @@
 // Package vpn pkg/vpn/netstack_tun.go c3-app-vpn
 //
-// A gVisor userspace netstack behind the same TUNDevice seam the platform
-// TUNs implement. On js/wasm it IS the TUN (a browser has no L3 interface to
-// open — newTUNDevice in tun_device_js.go builds one of these), but the type
-// is pure Go and compiles everywhere: the VPN data plane only needs something
-// that emits one IP packet per Read and accepts one IP packet per Write, and
-// the netstack's channel endpoint is exactly that. In-tab (or in-process)
-// dialers open TCP/UDP connections INSIDE this stack via Client.NetstackDial;
-// the stack turns them into IP packets; the unchanged client serve loop
-// copies those to the vpn-server over the route group, which does the real
-// clearnet egress. The server cannot tell such a client from a native one,
-// and no privileges are involved anywhere — no root, no device node.
+// A gVisor netstack behind the TUNDevice interface, the TUN on js/wasm. NetstackDial opens
+// connections inside it, which the serve loop carries to the server, without root.
 package vpn
 
 import (
@@ -36,10 +27,8 @@ import (
 
 const netstackNICID = 1
 
-// netstackTUN adapts a gVisor netstack channel endpoint to the TUNDevice
-// contract: Read blocks for, and returns, exactly one outbound IP packet;
-// Write injects exactly one inbound IP packet. Closing unblocks Read with
-// io.EOF (the serve loop's copy pumps exit like they do on a closed TUN fd).
+// netstackTUN adapts a gVisor channel endpoint to TUNDevice, one IP packet per Read and
+// Write. Close unblocks Read with io.EOF.
 type netstackTUN struct {
 	stack *stack.Stack
 	ep    *channel.Endpoint
@@ -73,9 +62,8 @@ func newNetstackTUN() (*netstackTUN, error) {
 	}, nil
 }
 
-// configure assigns the tunnel address and points the default route at the
-// NIC. Called by the js SetupTUN once the server handshake has allocated an
-// IP (mirrors `ip addr add` + `ip route add default` on Linux).
+// configure assigns the tunnel address and default route. The js SetupTUN calls it once
+// the handshake has allocated an IP.
 func (t *netstackTUN) configure(ipCIDR string) error {
 	pfx, err := netip.ParsePrefix(ipCIDR)
 	if err != nil {
@@ -95,9 +83,8 @@ func (t *netstackTUN) configure(ipCIDR string) error {
 	return nil
 }
 
-// Read blocks until the stack emits one outbound IP packet and copies it into
-// p (the serve loop hands each Read result to the conn as one frame, the same
-// one-packet-per-read contract the platform TUNs give io.Copy).
+// Read blocks for one outbound IP packet, the one-packet-per-read contract io.Copy
+// relies on.
 func (t *netstackTUN) Read(p []byte) (int, error) {
 	pkt := t.ep.ReadContext(t.ctx)
 	if pkt == nil {
@@ -145,11 +132,8 @@ func (t *netstackTUN) Name() string { return "netstack0" }
 // errNoNetstack is returned by the dial helpers before the tunnel is up.
 var errNoNetstack = errors.New("vpn: netstack tunnel is not up")
 
-// NetstackDial dials network ("tcp"/"udp") address host:port THROUGH the
-// tunnel: the connection originates inside the netstack and its packets ride
-// the VPN to the server's clearnet egress. host must be an IPv4 literal —
-// name resolution belongs to the caller (resolve over NetstackDial UDP :53,
-// or via whatever resolver the app already uses).
+// NetstackDial dials tcp or udp through the tunnel. host must be an IPv4 literal, so the
+// caller resolves names.
 func (c *Client) NetstackDial(ctx context.Context, network, address string) (net.Conn, error) {
 	c.tunMu.Lock()
 	t, ok := c.tun.(*netstackTUN)

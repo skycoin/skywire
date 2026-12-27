@@ -83,10 +83,8 @@ func tcpPair(t *testing.T) (client, server net.Conn) {
 	return client, server
 }
 
-// TestUDPAssociateRelaysADatagramEndToEnd drives the real client half against
-// the real exit half: an application does UDP ASSOCIATE, sends a datagram to
-// the bind address it is given, and gets the echo back — every byte of it
-// having crossed the relay stream in between.
+// TestUDPAssociateRelaysADatagramEndToEnd drives real client and exit halves and checks a
+// datagram is echoed back through the relay stream.
 func TestUDPAssociateRelaysADatagramEndToEnd(t *testing.T) {
 	echo := udpEcho(t)
 
@@ -157,10 +155,8 @@ func TestUDPAssociateRelaysADatagramEndToEnd(t *testing.T) {
 	}
 }
 
-// TestUDPAssociateIsRefusedByAnExitThatCannotRelay covers the compatibility
-// path: an exit that predates this relay sees the magic as a malformed SOCKS5
-// greeting and closes. The application must get a clean refusal rather than an
-// association that swallows everything it sends.
+// TestUDPAssociateIsRefusedByAnExitThatCannotRelay checks that an old exit, which closes
+// on the magic, gives the app a clean refusal.
 func TestUDPAssociateIsRefusedByAnExitThatCannotRelay(t *testing.T) {
 	clientStream, exitStream := net.Pipe()
 	t.Cleanup(func() { clientStream.Close() }) //nolint:errcheck,gosec // test teardown
@@ -317,9 +313,8 @@ func TestUDPFrameRoundTrips(t *testing.T) {
 	}
 }
 
-// TestPrefixConnReplaysTheDispatchByte guards the other half of the exit's
-// dispatch: a SOCKS5 stream must reach the SOCKS5 server with its greeting
-// whole, including the byte that was read to classify it.
+// TestPrefixConnReplaysTheDispatchByte checks that the SOCKS5 server gets the whole
+// greeting, including the byte read to classify the stream.
 func TestPrefixConnReplaysTheDispatchByte(t *testing.T) {
 	a, b := net.Pipe()
 	t.Cleanup(func() { a.Close(); b.Close() }) //nolint:errcheck,gosec // test teardown

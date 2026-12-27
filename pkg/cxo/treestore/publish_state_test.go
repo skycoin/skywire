@@ -5,10 +5,8 @@ import (
 	"testing"
 )
 
-// TestPublishStateFreezeSignature verifies that PublishState surfaces the
-// exact freeze signature the visor-state diagnostic relies on: a standing
-// publish error plus unpublished (dirty) changes reads back as Frozen,
-// and a subsequent success clears it.
+// TestPublishStateFreezeSignature checks that a standing publish error with dirty changes
+// reads as Frozen, and a success clears it.
 func TestPublishStateFreezeSignature(t *testing.T) {
 	p := &Publisher{
 		root: &memNode{

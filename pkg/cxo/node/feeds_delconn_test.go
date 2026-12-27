@@ -8,13 +8,8 @@ import (
 	"github.com/skycoin/skycoin/src/cipher"
 )
 
-// TestNodeFeeds_DelConn_NonBlocking pins the fix for the transport-
-// discovery goroutine leak. delConn must never block the caller, even
-// with no actor draining and far more than the old 512-slot buffer's
-// worth of dead connections queued. Pre-fix the 513th send blocked
-// forever on the full bounded channel, stranding the Conn.run-exit
-// goroutine — tens of thousands of these pinned ~2GB of stacks on the
-// production TPD until a restart. Run with -race to exercise delcMu.
+// TestNodeFeeds_DelConn_NonBlocking checks that delConn never blocks with no actor
+// draining, far past the 512 old buffer slots. Run with -race to exercise delcMu.
 func TestNodeFeeds_DelConn_NonBlocking(t *testing.T) {
 	n := &nodeFeeds{delcwake: make(chan struct{}, 1)}
 
@@ -52,9 +47,8 @@ func TestNodeFeeds_DelConn_NonBlocking(t *testing.T) {
 	}
 }
 
-// TestNodeFeeds_DrainDelConn_RemovesFromAllFeeds verifies the actor-side
-// drain still removes a connection from EVERY feed — moving from the
-// blocking channel to the queue must not lose any cleanup.
+// TestNodeFeeds_DrainDelConn_RemovesFromAllFeeds checks that the drain removes a conn
+// from every feed.
 func TestNodeFeeds_DrainDelConn_RemovesFromAllFeeds(t *testing.T) {
 	n := &nodeFeeds{delcwake: make(chan struct{}, 1)}
 	n.fs = make(map[cipher.PubKey]*nodeFeed)
@@ -77,9 +71,8 @@ func TestNodeFeeds_DrainDelConn_RemovesFromAllFeeds(t *testing.T) {
 	}
 }
 
-// TestNodeFeeds_DrainDelConn_BatchesAndConverges checks that a backlog
-// larger than batchMax is drained across multiple passes (the actor
-// re-arms delcwake each batch) and fully cleared.
+// TestNodeFeeds_DrainDelConn_BatchesAndConverges checks that a backlog over batchMax is
+// fully drained across several passes.
 func TestNodeFeeds_DrainDelConn_BatchesAndConverges(t *testing.T) {
 	n := &nodeFeeds{delcwake: make(chan struct{}, 1)}
 	n.fs = map[cipher.PubKey]*nodeFeed{{}: newNodeFeed(n, cipher.PubKey{})}

@@ -1,19 +1,7 @@
 // Package cliskychat cmd/skywire-cli/commands/skychat/tcp_via.go c4-vis-cli
-// `cli skychat send --via tcp://<pk>@host:port`. Mirrors the
-// dmsgpty `--via tcp://` pattern: dial the remote chat-app's
-// --tcp-listen port, run noise XK with the remote's PK pinned,
-// write a chat-msg envelope, optionally wait for chat-ack, close.
 //
-// Distinct from the default send path (which POSTs to the local
-// chat-app's /message HTTP endpoint and lets the chat-app pick a
-// transport). --via tcp:// bypasses the local chat-app entirely —
-// the CLI process IS the dialer. This is the reliability-floor
-// transport: works when the local visor is down, when dmsg-disc
-// is unreachable, when the chat-app itself is wedged.
-//
-// Identity resolution (--sk → DMSGCURL_SK → -c skywire.json →
-// ephemeral) matches the chat-app's tcp-direct path so operators
-// have one mental model for "what identity goes on the wire".
+// `skychat send --via tcp://<pk>@host:port` dials the remote chat-app over noise XK from
+// the CLI itself, so it works when the local visor, dmsg-disc or chat-app are broken.
 package cliskychat
 
 import (
@@ -36,11 +24,8 @@ const (
 	tcpAckPollTimeout = 60 * time.Second
 )
 
-// chatEnvelope mirrors cmd/apps/skychat/commands/sendack.go's
-// shape. Duplicated here rather than imported to keep the CLI
-// binary independent of the chat-app's full dependency graph.
-// Field tags MUST stay in sync with the chat-app — every shipping
-// peer parses this struct on the wire.
+// chatEnvelope duplicates sendack.go's wire struct to avoid importing the chat-app.
+// The field tags must stay in sync with it, since every peer parses them.
 type chatEnvelope struct {
 	Type string `json:"type"`
 	ID   string `json:"id"`
@@ -48,21 +33,14 @@ type chatEnvelope struct {
 	Ack  bool   `json:"ack,omitempty"`
 }
 
-// sendViaTCP runs the full --via tcp:// path: parse the spec,
-// resolve identity, dial, frame-write the chat-msg envelope,
-// optionally wait for ack. Returns an AckResponse on success
-// (Acked=true with timing); a non-nil error indicates a transport-
-// or handshake-layer failure rather than a peer-side ack timeout
-// (which is returned as Acked=false).
+// sendViaTCP dials and sends over --via tcp://, optionally waiting for an ack. Errors
+// mean transport or handshake failure, and a peer ack timeout returns Acked=false.
 func sendViaTCP(viaSpec, recipientPKHex, message string, wait time.Duration) (*AckResponse, error) {
 	rPK, addr, err := parseViaTCPSpec(viaSpec)
 	if err != nil {
 		return nil, err
 	}
-	// Sanity check: --via PK should match --to PK. Confusing if they
-	// disagree — the noise handshake pins --via's PK so --to would
-	// be ignored anyway. Reject explicitly to spare operators the
-	// debug session.
+	// The noise handshake pins the --via PK, so a different --to would be silently ignored.
 	if recipientPKHex != "" {
 		var want cipher.PubKey
 		if err := want.Set(recipientPKHex); err == nil && want != rPK {
@@ -118,9 +96,7 @@ func sendViaTCP(viaSpec, recipientPKHex, message string, wait time.Duration) (*A
 		}
 		var inEnv chatEnvelope
 		if err := json.Unmarshal(frame, &inEnv); err != nil {
-			// Non-envelope frame — could be a normal chat message
-			// arriving while we wait. Ignore and keep reading for the
-			// ack.
+			// This may be a normal chat message that arrived while waiting, so keep reading.
 			continue
 		}
 		if inEnv.Type == chatTypeAck && inEnv.ID == id {
@@ -162,11 +138,8 @@ func parseViaTCPSpec(spec string) (cipher.PubKey, string, error) {
 	return pk, rest[at+1:], nil
 }
 
-// resolveTCPIdentityCLI mirrors the chat-app's resolveTCPIdentity
-// chain (tcp_direct.go): --sk → DMSGCURL_SK → -c config → error.
-// CLI binary doesn't have access to the chat-app's globals so we
-// duplicate the logic; the resolution ORDER is shared by convention
-// and documented in #2706.
+// resolveTCPIdentityCLI tries --sk, DMSGCURL_SK, then -c config. The order must match
+// the chat-app's resolveTCPIdentity in tcp_direct.go (#2706).
 func resolveTCPIdentityCLI() (cipher.PubKey, cipher.SecKey, error) {
 	var zero cipher.SecKey
 	if tcpViaSK != "" {
@@ -231,9 +204,8 @@ func writeFrame(w io.Writer, payload []byte) error {
 	return nil
 }
 
-// readFrame reads one length-prefixed payload. Caps frame size to
-// tcpFrameMaxBytes so a malicious or buggy peer can't OOM the CLI
-// with a giant length header.
+// readFrame reads one length-prefixed payload, capped at tcpFrameMaxBytes so a bad peer
+// cannot exhaust memory.
 func readFrame(r io.Reader) ([]byte, error) {
 	var hdr [4]byte
 	if _, err := io.ReadFull(r, hdr[:]); err != nil {
@@ -250,10 +222,7 @@ func readFrame(r io.Reader) ([]byte, error) {
 	return buf, nil
 }
 
-// isTimeout matches the os.ErrDeadlineExceeded shape that
-// net.Conn.SetReadDeadline produces on expiry — used to map the
-// timeout case onto AckResponse{Acked: false} rather than a hard
-// transport error.
+// isTimeout reports a read deadline expiry, which maps to Acked=false instead of an error.
 func isTimeout(err error) bool {
 	if err == nil {
 		return false
@@ -265,10 +234,7 @@ func isTimeout(err error) bool {
 	return false
 }
 
-// newCLIEventID generates an ack-id for chat-msg envelopes. The
-// chat-app uses a 16-hex-char id; this matches that shape so the
-// debug surfaces (id in --verbose output, id in receiver SSE)
-// look uniform regardless of which side sourced the message.
+// newCLIEventID returns a 16 hex char ack id, the same shape the chat-app uses.
 func newCLIEventID() string {
 	var buf [8]byte
 	now := time.Now().UnixNano()

@@ -1,25 +1,7 @@
 // Package group pkg/skychat/group/meta.go c3-app-chat
-// display metadata after creation: renaming a group, giving it a picture.
 //
-// # Ownership model — deliberately not gossip
-//
-// Name and avatar are display metadata with a single natural author: the
-// founding visor. Making them a fifth signed gossip family (alongside
-// roster/admin/mod/keys) would buy multi-admin authorship at the price of
-// canonical-bytes changes, sealing, replay guards and a parking lot — for
-// data that has no integrity stake: nothing admits, decrypts, or moderates
-// based on a name. So the founder's record is simply THE record, and
-// everyone else converges on it by asking:
-//
-//   - the founder edits locally (Rename / SetAvatar below);
-//   - new joiners get the current name in the admission response, and the
-//     picture on their first refresh (see JoinResponseMsg.Avatar for why
-//     not both);
-//   - members re-learn both through RefreshMeta, which rides the existing
-//     describe probe — the UI fires it when a group is opened.
-//
-// The cost is honesty about staleness: a member that never asks keeps the
-// old name, exactly as a saved contact keeps the name it was saved under.
+// Group name and picture. They are not gossiped since nothing trusts them. The founder's
+// record is authoritative, and members refresh it with RefreshMeta, so they may be stale.
 package group
 
 import (
@@ -33,18 +15,12 @@ import (
 	"github.com/skycoin/skywire/pkg/skychat/profile"
 )
 
-// metaMaxNameLen bounds a group name in bytes. The same bound the catalog
-// already enforces on receipt (maxCatalogNameLen) — a longer name would
-// only ever display truncated, so refuse it at the source instead.
+// metaMaxNameLen bounds a group name in bytes, matching maxCatalogNameLen, beyond which a
+// name would only display truncated.
 const metaMaxNameLen = maxCatalogNameLen
 
-// Rename changes a group's display name.
-//
-// The founder renames its own record, which members re-learn through
-// RefreshMeta. Admins, and members when the group grants PermChangeInfo,
-// rename through a signed ModOpGroupInfo record instead, which every visor
-// applies, the founder included. The founder publishes one too, so members
-// see the change without asking.
+// Rename changes a group's name. The founder edits its record. Admins, and members with
+// PermChangeInfo, use a signed ModOpGroupInfo record. The founder publishes one too.
 func (m *Manager) Rename(id, name string) (Record, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
@@ -112,9 +88,8 @@ func (s *Session) PublishGroupInfo(name string, at time.Time) error {
 // groupInfoPath is the stable feed path of the rename record.
 const groupInfoPath = ModerationPathPrefix + "/info"
 
-// groupInfoApplyLocked applies a verified rename from an issuer allowed to
-// change the group info, when it is newer than the name held. Caller holds
-// membersMu.
+// groupInfoApplyLocked applies a verified rename from an allowed issuer when it is newer
+// than the name held. Caller holds membersMu.
 func (s *Session) groupInfoApplyLocked(m ModerationMutation) bool {
 	r := &s.cfg.Record
 	if !s.memberMayLocked(m.IssuerPK, PermChangeInfo) && !r.FoundedBy(m.IssuerPK) {
@@ -147,10 +122,8 @@ func (m *Manager) persistName(id string) func(string, time.Time) {
 	}
 }
 
-// SetAvatar sets or clears (empty bytes) a group's picture. Founder-only,
-// same reasoning as Rename. The bytes are validated as a real image within
-// the profile caps regardless of caller — this is the last gate before the
-// store, and what is in the store goes out on the wire.
+// SetAvatar sets the group picture, or clears it with empty bytes. Founder only. It always
+// validates the image, since stored bytes go out on the wire.
 func (m *Manager) SetAvatar(id string, avatar []byte) (Record, error) {
 	var mime string
 	if len(avatar) > 0 {
@@ -194,14 +167,8 @@ func (m *Manager) metaRecord(id, op string) (Record, error) {
 	return r, nil
 }
 
-// RefreshMeta re-reads a member-side record's display metadata from the
-// founding visor and persists what changed, reporting whether anything did.
-//
-// Best-effort by design: an unreachable founder means nothing changed, not
-// failure — the caller fires this when a group is opened, and "the founder
-// is asleep" must not turn opening a chat into an error. Only local
-// problems (no record, a store write failing) surface as errors. On the
-// founder's own visor and on terminated records it is a no-op.
+// RefreshMeta re-reads name and avatar from the founder and reports whether they changed. An
+// unreachable founder is not an error, only local store problems are.
 func (m *Manager) RefreshMeta(ctx context.Context, id string) (Record, bool, error) {
 	r, ok, err := m.store.Get(id)
 	if err != nil {
@@ -252,9 +219,8 @@ func (m *Manager) RefreshMeta(ctx context.Context, id string) (Record, bool, err
 	return r, true, nil
 }
 
-// sanitizeAvatar bounds untrusted avatar bytes off the wire: a real image
-// within the profile caps, or nothing. The MIME is always the detected
-// one — a peer's declared type is never stored.
+// sanitizeAvatar returns a real image within the profile caps, or nothing. The MIME is the
+// detected one, never the peer's declared type.
 func sanitizeAvatar(b []byte) ([]byte, string) {
 	if len(b) == 0 {
 		return nil, ""

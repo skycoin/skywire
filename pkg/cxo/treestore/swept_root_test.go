@@ -11,12 +11,8 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 )
 
-// TestSubscriberCatchesUpPastSweptRoots keeps a single Root on the publisher
-// and publishes faster than the subscriber fills, so the subscriber keeps
-// asking for objects of Roots the publisher has already swept. The publisher
-// must refuse those requests at once so the subscriber moves on to the newer
-// Root. Parking them until the response timeout left the subscriber on a
-// stale Root, the TestCXOChurn_Sustained flake.
+// TestSubscriberCatchesUpPastSweptRoots keeps one Root and publishes fast. Requests for
+// swept Roots must be refused at once, or the subscriber stays stale until they time out.
 func TestSubscriberCatchesUpPastSweptRoots(t *testing.T) {
 	pk, sk := cipher.GenerateKeyPair()
 	pub, err := NewWithTCP("127.0.0.1:0", sk, PubConfig{

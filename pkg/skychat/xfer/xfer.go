@@ -1,28 +1,7 @@
 // Package xfer pkg/skychat/xfer/xfer.go c3-app-chat
 //
-// xfer is skychat's file-transfer primitive: it moves one file over a single
-// skywire stream (a dmsg stream or a skynet route — the caller supplies the
-// DialFunc/listener, exactly like pkg/skychat/call). Files are conversation
-// messages, Telegram-style: the Offer is announced into chat/group history and
-// the bytes stream out-of-band on skyenv.SkychatFilePort so a large transfer
-// never blocks the chat-message conn.
-//
-// Wire protocol on one transfer stream (all frames are pkg/skychat/message
-// length-prefixed frames; the DATA between them is raw):
-//
-//  1. Offer   frame  (sender → receiver: id, name, size, mime, from, group)
-//  2. Accept  frame  (receiver → sender: ok, err) — the receiver's AcceptFunc
-//     decides here, BEFORE any bytes move, so a declining or
-//     over-quota peer never receives the body
-//  3. exactly offer.Size raw bytes            (only when Accept.ok)
-//  4. Trailer frame  (sender → receiver: sha256 of the streamed bytes)
-//  5. Receipt frame  (receiver → sender: id, ok, err) — final verify verdict
-//
-// The digest is a trailer, not part of the offer, so the sender streams in a
-// single pass (works for non-seekable sources such as stdin); the receiver hashes
-// what it reads and compares against the trailer before accepting the file as
-// complete. All bytes ride the encrypted skywire transport — nothing touches the
-// clearnet.
+// File transfer over one skywire stream: Offer, Accept, Size raw bytes, sha256 Trailer,
+// Receipt. The trailer lets the sender stream non-seekable sources in one pass.
 package xfer
 
 import (
@@ -71,17 +50,12 @@ type Receipt struct {
 	Err string `json:"err,omitempty"`
 }
 
-// DialFunc opens a transfer stream to peer:port over a skywire network (a dmsg
-// stream or a skynet route). Same shape and contract as voice.DialFunc — the
-// manager supplies one that tries whichever network is up, always on the SAME
-// port (skyenv.SkychatFilePort) across dmsg and skynet.
+// DialFunc opens a transfer stream to peer:port over dmsg or skynet, always on
+// skyenv.SkychatFilePort, with the same contract as voice.DialFunc.
 type DialFunc func(ctx context.Context, peer cipher.PubKey, port uint16) (net.Conn, error)
 
-// AcceptFunc decides an inbound transfer. It receives the peer that opened the
-// stream and the Offer, and returns the destination to stream into plus whether
-// to accept. The app implements "auto-accept when already paired 1:1 or sharing a
-// group" here, and points dst at a file under the downloads dir. Returning ok
-// false declines the transfer (the sender gets a Receipt with OK=false).
+// AcceptFunc decides an inbound transfer and returns where to stream it. ok=false declines,
+// and the sender gets a Receipt with OK=false.
 type AcceptFunc func(from cipher.PubKey, offer Offer) (dst io.WriteCloser, ok bool)
 
 // HeldReason is the decline of a receiver that kept a reference to the file
@@ -96,23 +70,17 @@ type held struct{}
 func (held) Write([]byte) (int, error) { return 0, errors.New("xfer: a held transfer has no body") }
 func (held) Close() error              { return nil }
 
-// MaxOfferSize caps an Offer/Trailer/Receipt control frame. The DATA is
-// bounded by offer.Size, which the AcceptFunc checks before a byte is read,
-// and by the receiver's limit in ReceiveLimited.
+// MaxOfferSize caps a control frame. The data is bounded by offer.Size and by the limit in
+// ReceiveLimited.
 const MaxOfferSize = message.MaxFrameSize
 
 const (
-	// IdleWindow bounds how long a transfer may make NO progress before it is
-	// abandoned. It is deliberately an idle timeout and not a total one: a
-	// total deadline is a file-size limit in disguise (a 35 MB file over a
-	// slow route legitimately takes minutes), whereas a dead peer still fails
-	// within one window.
+	// IdleWindow is how long a transfer may make no progress. It is not a total timeout, which
+	// would limit file size.
 	IdleWindow = 60 * time.Second
 
-	// drainWindow bounds how long the receiver waits for the sender to hang up
-	// after its last frame, a receipt or a decline. Short: the sender closes
-	// as soon as it has read that frame, so this only ever absorbs the
-	// round-trip. See waitPeerClose.
+	// drainWindow is how long the receiver waits for the sender to hang up after its last
+	// frame, see waitPeerClose.
 	drainWindow = 2 * time.Second
 
 	// copyChunk is the body copy's granularity — every chunk re-arms the idle
@@ -123,18 +91,15 @@ const (
 var (
 	errDeclined = errors.New("xfer: transfer declined")
 
-	// ErrNoReceipt reports that the body AND its digest trailer were written in
-	// full but the receiver's verdict never came back. The bytes are on the
-	// peer's side — only the confirmation is missing — so a caller should treat
-	// this as delivered-but-unconfirmed rather than as a failed transfer.
+	// ErrNoReceipt means body and digest were fully sent but no verdict came back, so treat it
+	// as delivered but unconfirmed, not failed.
 	ErrNoReceipt = errors.New("xfer: no receipt")
 	// ErrUnreachable is a send whose dial to the peer failed, so nothing went out.
 	ErrUnreachable = errors.New("xfer: peer unreachable")
 )
 
-// idleConn re-arms the conn's deadline before every read and write, so a
-// transfer is bounded by stalling rather than by its total duration. A conn
-// without deadline support just ignores the calls.
+// idleConn resets the deadline before every read and write, so only stalling ends a
+// transfer. Conns without deadlines ignore it.
 type idleConn struct {
 	net.Conn
 	idle time.Duration
@@ -159,9 +124,7 @@ func progressConn(conn net.Conn) net.Conn {
 	return idleConn{Conn: conn, idle: IdleWindow}
 }
 
-// copyN moves exactly n bytes, checking ctx between chunks so a canceled
-// transfer stops promptly instead of running to completion. Returns the number
-// of bytes copied.
+// copyN copies exactly n bytes, checking ctx between chunks, and returns the count copied.
 func copyN(ctx context.Context, dst io.Writer, src io.Reader, n int64) (int64, error) {
 	buf := make([]byte, copyChunk)
 	var done int64
@@ -191,12 +154,8 @@ func copyN(ctx context.Context, dst io.Writer, src io.Reader, n int64) (int64, e
 	return done, nil
 }
 
-// waitPeerClose blocks until the peer hangs up (or window elapses), discarding
-// anything it sends. The receiver calls this AFTER writing its receipt so the
-// sender is the side that closes first: a skywire route group surfaces a remote
-// close in the same select as buffered data, so closing here can make the
-// sender's pending receipt read return EOF instead of the receipt — reporting a
-// delivered file as failed.
+// waitPeerClose waits for the peer to hang up, up to window. The receiver must not close
+// first, or a skywire route group may give the sender EOF instead of the receipt.
 func waitPeerClose(conn net.Conn, window time.Duration) {
 	if conn == nil {
 		return
@@ -206,10 +165,8 @@ func waitPeerClose(conn net.Conn, window time.Duration) {
 	_, _ = conn.Read(b[:]) //nolint:errcheck // EOF is the expected outcome
 }
 
-// Send streams offer + the first offer.Size bytes of r over conn, then reads the
-// receiver's Receipt. The digest trailer is computed over exactly the bytes
-// streamed, so r need not be seekable. conn is NOT closed here — the caller owns
-// it (it may be a reused/pooled stream).
+// Send streams offer and offer.Size bytes of r over conn, then reads the Receipt. r need
+// not be seekable, and the caller owns and closes conn.
 func Send(ctx context.Context, conn net.Conn, offer Offer, r io.Reader) (Receipt, error) {
 	conn = progressConn(conn)
 
@@ -254,9 +211,7 @@ func Send(ctx context.Context, conn net.Conn, offer Offer, r io.Reader) (Receipt
 
 	rf, err := message.ReadFrame(conn)
 	if err != nil {
-		// Everything the receiver needs is already on its side; only the verdict
-		// is missing. Distinguished so the caller doesn't report a delivered
-		// file as failed.
+		// Only the verdict is missing, so report ErrNoReceipt rather than a failed transfer.
 		return Receipt{ID: offer.ID}, fmt.Errorf("%w (read: %v)", ErrNoReceipt, err)
 	}
 	var rc Receipt
@@ -266,20 +221,14 @@ func Send(ctx context.Context, conn net.Conn, offer Offer, r io.Reader) (Receipt
 	return rc, nil
 }
 
-// Receive reads an Offer from conn, asks accept where to put it (and whether to
-// take it at all), streams offer.Size bytes into the destination while hashing,
-// verifies the digest against the sender's trailer, and returns a Receipt to the
-// sender. It returns the Offer and a nil error on a verified, accepted transfer;
-// errDeclined when accept says no; a non-nil error on any wire/verify failure
-// (the receiver still tries to send a negative Receipt so the sender learns).
-// conn is NOT closed here.
+// Receive reads an Offer, asks accept, streams and verifies the body and returns a Receipt.
+// It returns errDeclined if refused, and does not close conn.
 func Receive(ctx context.Context, from cipher.PubKey, conn net.Conn, accept AcceptFunc) (Offer, error) {
 	return ReceiveLimited(ctx, from, conn, accept, 0)
 }
 
-// ReceiveLimited is Receive with a size limit, enforced after the AcceptFunc
-// for an offer it let through and again on every write of the body, so a
-// sender that understates its size is still cut off. Zero means no limit.
+// ReceiveLimited is Receive with a size limit, checked after accept and on every write, so
+// an understated size is still cut off. Zero means no limit.
 func ReceiveLimited(ctx context.Context, from cipher.PubKey, conn net.Conn, accept AcceptFunc, limit int64) (Offer, error) {
 	raw := conn
 	conn = progressConn(conn)
@@ -361,10 +310,8 @@ func ReceiveLimited(ctx context.Context, from cipher.PubKey, conn net.Conn, acce
 	if err := sendReceipt(conn, offer.ID, true, ""); err != nil {
 		return offer, fmt.Errorf("xfer: send receipt: %w", err)
 	}
-	// Hand the close over to the sender: it reads the receipt and hangs up,
-	// which this read observes. Closing from here first can cost the sender the
-	// receipt (see waitPeerClose). Uses the unwrapped conn so the drain window
-	// applies rather than the idle window.
+	// Let the sender close first or it may lose the receipt (see waitPeerClose). The unwrapped
+	// conn is used so the drain window applies, not the idle window.
 	waitPeerClose(raw, drainWindow)
 	return offer, nil
 }
@@ -409,7 +356,6 @@ func sendReceipt(conn net.Conn, id string, ok bool, errMsg string) error {
 // AcceptFunc declined the transfer (so callers can treat it as non-fatal).
 func IsDeclined(err error) bool { return errors.Is(err, errDeclined) }
 
-// IsNoReceipt reports whether err means "fully delivered, verdict unknown" —
-// the body and its digest went out in full but the receiver's receipt never
-// came back. Callers should treat this as sent, not failed.
+// IsNoReceipt reports whether err means fully delivered with verdict unknown. Treat it as
+// sent, not failed.
 func IsNoReceipt(err error) bool { return errors.Is(err, ErrNoReceipt) }

@@ -2,10 +2,8 @@
 
 // Package vpn pkg/vpn/firewall_nftfw_linux.go c3-app-vpn
 //
-// The `nftfw` firewall backend: delegates to netctl.NFTFirewall (pure-Go
-// nftables). Selected only under the `nftfw` build tag — the gokrazy appliance
-// image, which ships no iptables binary. All rules land in one nftables table per
-// user; teardown drops it.
+// The `nftfw` firewall backend on netctl.NFTFirewall, for the gokrazy image without
+// iptables. Rules go in one table per user, dropped at teardown.
 package vpn
 
 import (

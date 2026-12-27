@@ -1,8 +1,7 @@
 // Package cliskychat cmd/skywire-cli/commands/skychat/chat_tui.go c4-vis-cli
 //
-// The 1:1 chat screen, drawn with progkit. The command spec stays in chat.go.
-// In websh the message line is a real text field and the conversation
-// selectable text.
+// The 1:1 chat screen drawn with progkit, with the command spec in chat.go. In websh the input
+// is a real text field and the chat is selectable.
 package cliskychat
 
 import (
@@ -30,9 +29,7 @@ var (
 	peerStyle  = tcell.StyleDefault.Foreground(color.PaletteColor(213)).Bold(true)
 )
 
-// chatMsg is one rendered message in the history pane. Both incoming
-// (SSE) and outgoing (just-sent) messages flow into the same slice
-// so the operator sees their own writes interleaved with replies.
+// chatMsg is one message in the history pane, incoming or our own.
 type chatMsg struct {
 	When    time.Time
 	Sender  string // "you" for outgoing; remote PK (or its prefix) for incoming
@@ -240,10 +237,8 @@ func renderConvo(hist []convoMessage) []progkit.Line {
 	return out
 }
 
-// streamSSE connects to the skychat app's /sse endpoint, parses
-// `data: {...}` lines, and pushes chatMsg values onto out. Sends one
-// error onto errs when the stream dies (any cause) and returns.
-// Context cancellation is the clean-exit signal.
+// streamSSE pushes messages from skychat's /sse onto out and sends one error to errs when the
+// stream dies. Canceling ctx exits cleanly.
 func streamSSE(ctx context.Context, addr string, out chan<- chatMsg, errs chan<- error) {
 	url := fmt.Sprintf("http://%s/sse", addr)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)

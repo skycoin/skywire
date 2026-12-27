@@ -1,9 +1,6 @@
 // Package profile pkg/skychat/profile/profile_test.go c3-app-chat
 //
-// The rules that matter here are the ones a stranger's input has to clear:
-// an avatar is decoded before it is believed, and a name is bounded before
-// it is rendered. Both are exercised from the receiving side's point of
-// view, because that is the side that cannot trust its input.
+// Tests of the limits on a stranger's avatar and name, from the receiving side.
 package profile
 
 import (
@@ -65,12 +62,8 @@ func TestValidateAvatarAcceptsSmallPNGAndJPEG(t *testing.T) {
 	}
 }
 
-// The size ceiling is the whole point of the format: it is what stops the
-// describe port becoming a way to make a visor serve arbitrary bytes.
-// Written against MaxAvatarDim rather than a literal: the cap is a product
-// decision that has moved once already, and a test that pins the number
-// pins the wrong thing — what must hold is "one pixel over is refused, and
-// the refusal says what the limit is".
+// TestValidateAvatarRejectsOversizeDimensions checks that one pixel over MaxAvatarDim is
+// refused and the error names the limit.
 func TestValidateAvatarRejectsOversizeDimensions(t *testing.T) {
 	over := MaxAvatarDim + 1
 	limit := fmt.Sprintf("%dx%d", MaxAvatarDim, MaxAvatarDim)
@@ -88,11 +81,8 @@ func TestValidateAvatarRejectsOversizeDimensions(t *testing.T) {
 	}
 }
 
-// The app-side HTTP handler maps a rejected picture to 400 by matching this
-// prefix across the net/rpc boundary, where the error is a plain string and
-// errors.Is cannot help. Rewording either sentinel past this point silently
-// turns a bad picture into a 500 — so the contract is pinned here, beside
-// the errors, rather than left to be discovered in the browser.
+// TestAvatarErrorsKeepTheirClassifiablePrefixes pins the prefixes the app matches to return
+// 400 across net/rpc. Rewording them turns a bad picture into a 500.
 func TestAvatarErrorsKeepTheirClassifiablePrefixes(t *testing.T) {
 	for _, err := range []error{ErrAvatarDimensions, ErrAvatarTooLarge} {
 		if !strings.HasPrefix(err.Error(), "skychat profile: avatar ") {
@@ -124,10 +114,8 @@ func TestValidateAvatarRejectsOversizeBytes(t *testing.T) {
 	}
 }
 
-// A GIF decodes fine as an image but is not in the accepted set, and the
-// rejection must come from the format check rather than from a decode
-// failure — otherwise adding a decoder import would silently widen what
-// this port accepts.
+// TestValidateAvatarRejectsUnregisteredFormat checks that a GIF is refused by the format
+// check, so a new decoder import cannot silently widen what is accepted.
 func TestValidateAvatarRejectsUnregisteredFormat(t *testing.T) {
 	gif := []byte("GIF89a\x01\x00\x01\x00\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x00;")
 	if _, err := ValidateAvatar(gif); err == nil {
@@ -150,9 +138,8 @@ func TestNormalizeNameCollapsesAndTruncates(t *testing.T) {
 	}
 }
 
-// Truncation counts runes, not bytes: a byte-wise cut through a multi-byte
-// character renders as a replacement glyph, which is a worse outcome than
-// the long name it was protecting against.
+// TestNormalizeNameTruncatesOnRuneBoundaries checks that truncation counts runes, so no
+// multi-byte character is cut.
 func TestNormalizeNameTruncatesOnRuneBoundaries(t *testing.T) {
 	got := NormalizeName(strings.Repeat("é", MaxNameLen+5))
 	if n := len([]rune(got)); n != MaxNameLen {
@@ -182,9 +169,8 @@ func TestNormalizeStampsUpdatedAndKeepsMime(t *testing.T) {
 	}
 }
 
-// An avatar that fails validation fails the whole call: a caller that asked
-// to publish a picture must not be told it succeeded while the picture was
-// silently dropped.
+// TestNormalizeRejectsBadAvatar checks that a bad avatar fails the whole call rather than
+// being silently dropped.
 func TestNormalizeRejectsBadAvatar(t *testing.T) {
 	if _, err := Normalize(Profile{Name: "Bob", Avatar: []byte("nope")}); err == nil {
 		t.Fatal("bad avatar accepted by Normalize")
@@ -236,9 +222,8 @@ func TestDecodeAvatarRejectsMalformed(t *testing.T) {
 	}
 }
 
-// The MIME type a data URI declares is decoration; the one that ends up on
-// the wire must come from decoding the image. A JPEG mislabeled as PNG has
-// to survive as a JPEG rather than being published under the wrong type.
+// TestDeclaredMimeIsIgnored checks that a JPEG labeled as PNG in a data URI stays a JPEG,
+// since the type comes from decoding.
 func TestDeclaredMimeIsIgnored(t *testing.T) {
 	raw := jpegOf(t, 16, 16)
 	b, err := DecodeAvatar("data:image/png;base64," + base64.StdEncoding.EncodeToString(raw))

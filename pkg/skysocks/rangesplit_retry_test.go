@@ -7,9 +7,8 @@ import (
 	"time"
 )
 
-// TestRetryWithBudget_RecoversAfterTransientFailure pins the churn-resilience: a
-// chunk that fails a few times (all-tunnels-down during a --tunnels rotation)
-// then succeeds must be recovered, not abandoned.
+// TestRetryWithBudget_RecoversAfterTransientFailure checks that a chunk failing a few
+// times, as during a --tunnels rotation, is recovered and not abandoned.
 func TestRetryWithBudget_RecoversAfterTransientFailure(t *testing.T) {
 	calls := 0
 	buf, err := retryWithBudget(func() ([]byte, error) {
@@ -66,10 +65,8 @@ func TestRetryWithBudget_MinAttemptsBeforeGivingUp(t *testing.T) {
 	}
 }
 
-// TestRetryWithBudget_SessionCloseRetriesFree: a tunnel that dies under the
-// attempt must be refetched AT ONCE — no backoff sleep and no attempt charged to
-// the chunk's budget — so a mid-download tunnel loss costs one round trip
-// instead of pushing the chunk into the sequential rescue.
+// TestRetryWithBudget_SessionCloseRetriesFree checks that a dead tunnel is refetched at
+// once, with no backoff and no attempt charged.
 func TestRetryWithBudget_SessionCloseRetriesFree(t *testing.T) {
 	calls := 0
 	start := time.Now()

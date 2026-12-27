@@ -20,9 +20,8 @@ import (
 	"github.com/skycoin/skywire/pkg/vpnrouter/meshgw"
 )
 
-// Router orchestrates the downstream interface, the DHCP/DNS + optional WiFi AP
-// daemons, and the forwarding/NAT into the mesh-VPN tunnel. Construct with
-// NewRouter, then Run.
+// Router runs the downstream interface, DHCP/DNS, optional WiFi AP and NAT into the VPN.
+// Construct with NewRouter, then Run.
 type Router struct {
 	cfg RouterConfig
 	log logging.FieldLogger
@@ -44,10 +43,8 @@ type Router struct {
 	policyRouting  bool // true once the LAN→tun policy route+rule are installed
 }
 
-// lanPolicyTable is the dedicated routing table the router uses to send
-// downstream-LAN traffic through the tunnel. A high, fixed id keeps it clear of
-// the main/local/default tables and of typical per-link tables; the router owns
-// it exclusively and flushes it on teardown.
+// lanPolicyTable is the routing table for downstream-LAN traffic. The router owns it
+// exclusively and flushes it on teardown.
 const lanPolicyTable = 142
 
 // NewRouter validates cfg and returns a Router ready to Run. It does not touch
@@ -63,9 +60,8 @@ func NewRouter(cfg RouterConfig, log logging.FieldLogger) (*Router, error) {
 	return &Router{cfg: cfg, log: log}, nil
 }
 
-// Run sets the router up and blocks until ctx is canceled, then tears
-// everything back down. It returns the setup error (after best-effort teardown)
-// or nil on clean shutdown.
+// Run sets up the router, blocks until ctx is canceled, then tears down. It returns the
+// setup error, or nil on clean shutdown.
 func (r *Router) Run(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -149,20 +145,16 @@ func (r *Router) setup(ctx context.Context) error {
 		}
 	}
 
-	// 3. Mesh gateway (optional): build it before StartLAN so its `.dmsg` /
-	// `.skynet` DNS handlers are registered on the LAN resolver's mux, and start
-	// its transparent proxy + REDIRECT so resolved synthetic IPs actually dial.
+	// 3. Mesh gateway (optional), built before StartLAN so its DNS handlers join the LAN
+	// resolver's mux, with its proxy and REDIRECT.
 	if r.cfg.MeshDial != nil {
 		if err := r.setupMeshGateway(ctx); err != nil {
 			return err
 		}
 	}
 
-	// 4. DHCP + DNS for the downstream subnet — an embedded, pure-Go engine
-	// (vendored router7 dhcp4d + dns), replacing the external dnsmasq the app
-	// used to shell out to. StartLAN blocks until ctx is canceled, so run it
-	// in the background; a startup error surfaces via the log. r.meshGW (nil when
-	// the mesh gateway is off) layers the mesh-name zones onto the resolver.
+	// 4. Embedded DHCP and DNS (router7). StartLAN blocks until ctx is canceled, so run it in
+	// the background. r.meshGW is nil when off.
 	go func() {
 		if err := vpnrouter.StartLAN(ctx, r.cfg.LANInterface, r.confDir, r.meshGW); err != nil && ctx.Err() == nil {
 			r.log.WithError(err).Error("embedded DHCP/DNS server exited")
@@ -199,15 +191,8 @@ func (r *Router) startHostapd(ctx context.Context) error {
 	if _, err := exec.LookPath("hostapd"); err != nil {
 		return fmt.Errorf("hostapd not found — install it for the WiFi-out variant: %w", err)
 	}
-	// Realtek SDIO radios (rtl8723bs on the original skyminer Orange Pi boards,
-	// and relatives) have a firmware power-save bug that makes hostapd AP mode
-	// flap (AP-ENABLED→DISABLED, stations deauth'd) unless the interface's
-	// power management is off. Disabling it at runtime is the single most
-	// effective stability fix; it's best-effort (non-Realtek radios don't need
-	// it and `iw` may be absent, so a failure here is only logged). The
-	// persistent counterpart — `options rtl8723bs rtw_power_mgnt=0
-	// rtw_ips_mode=0` in /etc/modprobe.d — is documented in the router setup
-	// guide for boards that reset PM on link-up.
+	// Realtek SDIO radios (rtl8723bs) flap in AP mode unless power management is off. Best
+	// effort, and the router setup guide has the persistent modprobe option.
 	if err := osutil.RunElevated("iw", "dev", r.cfg.LANInterface, "set", "power_save", "off"); err != nil {
 		r.log.WithError(err).Debugf("could not disable power_save on %s (harmless on non-Realtek radios)", r.cfg.LANInterface)
 	}
@@ -299,11 +284,8 @@ func (r *Router) setupNAT() error {
 	}
 	r.log.Infof("NAT: %s → %s (masquerade)", r.cfg.LANInterface, r.tunIfc)
 
-	// Clamp forwarded TCP MSS to the path MTU. The mesh tunnel's usable MTU is
-	// below the LAN's 1500, so without this a downstream client's full-size
-	// segments black-hole (PMTU discovery is unreliable across NAT) — TCP
-	// stalls while ping works. Clamping lets clients auto-negotiate a fitting
-	// MSS with no per-client MTU tweaks.
+	// Clamp MSS to the path MTU, since the tunnel's is below 1500 and full-size segments
+	// black-hole while ping works.
 	if err := r.fw.clampMSS(r.tunIfc); err != nil {
 		// Non-fatal: forwarding still works; large-segment flows may stall.
 		r.log.WithError(err).Warn("could not install TCPMSS clamp (large downstream TCP flows may stall)")
@@ -315,24 +297,8 @@ func (r *Router) setupNAT() error {
 	return nil
 }
 
-// setupPolicyRouting sends downstream-LAN traffic through the tunnel without
-// touching the router's own default route.
-//
-// This is the difference between a VPN *client* and a VPN *router*: a client
-// can point the whole host's default route at the tun, but a router MUST keep
-// its own uplink — the mesh transport carrying the tunnel to the vpn-server
-// rides that uplink, so redirecting the host default through the tun would cut
-// the tunnel's own carrier. Instead we install a dedicated table with a
-// default route out the tun and an `ip rule` matching traffic FORWARDED IN from
-// the downstream interface, so client packets egress via the VPN while
-// everything the router originates (dmsg/skywire included) keeps the main table.
-//
-// The rule matches by input interface (`iif <lan>`), NOT by source subnet: the
-// gateway's own IP is IN the LAN subnet, so a `from <subnet>` rule also caught
-// the router's replies to clients (DNS answers, ICMP replies, source =
-// gateway IP) and shoved them out the tun, black-holing every local service and
-// gateway response. `iif <lan>` only matches packets forwarded in from the
-// downstream — locally-generated router traffic has no iif and stays on main.
+// setupPolicyRouting routes only `iif <lan>` packets into the tun. The default route must
+// stay, and a `from <subnet>` rule would also catch the router's own replies.
 func (r *Router) setupPolicyRouting() error {
 	lan := r.cfg.LANInterface
 
@@ -355,18 +321,8 @@ func (r *Router) setupPolicyRouting() error {
 	return nil
 }
 
-// setupMeshGateway turns the router into a full mesh gateway: it builds the
-// meshgw.Gateway (DNS zones + synthetic-IP pool), starts its transparent proxy
-// bound to the downstream gateway address on an ephemeral port, and installs a
-// nat/PREROUTING REDIRECT so downstream TCP aimed at the synthetic pool lands on
-// that proxy — which reads the original destination, maps the synthetic IP back
-// to a (scheme, pubkey), and dials it over the mesh via cfg.MeshDial.
-//
-// Note the mesh path deliberately bypasses the VPN tunnel: the REDIRECT fires in
-// PREROUTING before any routing decision, so pool traffic never reaches the
-// LAN→tun policy route; and the proxy's own mesh dials originate locally (no
-// iif), staying on the main table. Mesh services are reached over the visor's
-// transports directly, not through the exit server.
+// setupMeshGateway builds the gateway, proxy and PREROUTING REDIRECT for the synthetic
+// pool. Mesh traffic bypasses the VPN tunnel.
 func (r *Router) setupMeshGateway(ctx context.Context) error {
 	gw, err := meshgw.New(r.cfg.MeshDial, r.cfg.MeshGatewayCIDR, r.cfg.MeshAliases, r.log)
 	if err != nil {
@@ -438,12 +394,8 @@ func (r *Router) teardown() {
 	}
 }
 
-// prefixLen returns the subnet's CIDR prefix length (e.g. 24).
-//
-// Lives here rather than in router.go because it is only referenced from
-// this linux-only file. In router.go (which builds on every platform) it
-// is dead code on darwin/windows, where the `unused` linter fails the
-// build — which it did, on every PR.
+// prefixLen returns the subnet prefix length. It lives here, as in router.go it would be
+// unused on darwin and windows and fail lint.
 func (c RouterConfig) prefixLen() int {
 	if c.Subnet == nil {
 		return 0

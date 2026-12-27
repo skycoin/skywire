@@ -11,9 +11,8 @@ import (
 	"github.com/skycoin/skywire/pkg/tpviz/netview"
 )
 
-// TestStatusWasmResponses checks the /main.wasm and /wasm_exec.js status routes
-// serve the netview module and its loader, which the GPU route-graph view
-// instantiates same-origin.
+// TestStatusWasmResponses checks the /main.wasm and /wasm_exec.js status routes, which the
+// GPU route-graph view loads same-origin.
 func TestStatusWasmResponses(t *testing.T) {
 	var wasmRaw bytes.Buffer
 	writeStatusWasmResponse(&wasmRaw)

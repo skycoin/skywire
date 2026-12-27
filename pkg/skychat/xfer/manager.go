@@ -34,9 +34,8 @@ type Config struct {
 	// Accept decides inbound transfers (auto-accept paired/group peers). Required
 	// to receive; if nil, every inbound transfer is declined.
 	Accept AcceptFunc
-	// OnDone, if set, is called after each transfer completes (either direction)
-	// with the final error (nil on success) — the app uses it to drop a message
-	// into chat/group history and update progress.
+	// OnDone, if set, is called after each transfer in either direction with the final error,
+	// nil on success.
 	OnDone func(dir Direction, peer cipher.PubKey, offer Offer, err error)
 	// MaxSize, if set, returns the largest inbound file in bytes, zero for no
 	// limit. ReceiveLimited enforces it on every inbound transfer.
@@ -45,9 +44,8 @@ type Config struct {
 	Logger *logging.Logger
 }
 
-// Manager accepts inbound file transfers on one port over every skywire network
-// it's given a listener for (dmsg + skynet, same port — like voice), and dials
-// out to send. It is safe for concurrent use.
+// Manager receives file transfers on one port over every listener given, dmsg and skynet,
+// and dials out to send. It is safe for concurrent use.
 type Manager struct {
 	cfg Config
 	log *logging.Logger
@@ -65,9 +63,8 @@ func NewManager(cfg Config) *Manager {
 	return &Manager{cfg: cfg, log: log}
 }
 
-// Serve accepts transfer streams on ALL provided listeners concurrently — pass
-// the dmsg listener AND the skynet listener (both bound to cfg.Port). Returns
-// when ctx is done or every listener has failed.
+// Serve accepts on all listeners at once, both bound to cfg.Port. It returns when ctx is
+// done or every listener has failed.
 func (m *Manager) Serve(ctx context.Context, listeners ...net.Listener) {
 	m.mu.Lock()
 	m.serving = append(m.serving, listeners...)
@@ -88,9 +85,8 @@ func (m *Manager) Serve(ctx context.Context, listeners ...net.Listener) {
 	wg.Wait()
 }
 
-// AddListener starts accepting on one more listener after Serve is already
-// running (e.g. the skynet listener that comes up only once the skynet networker
-// registers). It returns immediately; accepting runs until ctx is done.
+// AddListener accepts on one more listener while Serve runs, such as a late skynet one. It
+// returns at once and accepts until ctx is done.
 func (m *Manager) AddListener(ctx context.Context, lis net.Listener) {
 	if lis == nil {
 		return
@@ -138,9 +134,8 @@ func (m *Manager) handleInbound(ctx context.Context, conn net.Conn) {
 	}
 }
 
-// SendFile dials peer and streams the file described by offer from r. It stamps
-// offer.From with the local PK. The returned Receipt carries the receiver's
-// verdict; a non-nil error is a transport/protocol failure before a verdict.
+// SendFile dials peer and streams the file from r with offer.From set to the local PK. An
+// error means a transport or protocol failure before a verdict.
 func (m *Manager) SendFile(ctx context.Context, peer cipher.PubKey, offer Offer, r io.Reader) (Receipt, error) {
 	offer.From = m.cfg.LocalPK
 	conn, err := m.cfg.Dial(ctx, peer, m.cfg.Port)
@@ -179,10 +174,8 @@ type remoteAddrPK interface {
 	PK() cipher.PubKey
 }
 
-// remotePK best-effort extracts the peer PK from a skywire conn. Both the dmsg
-// Stream addr and the appnet skynet addr expose it; if neither does (e.g. an
-// in-memory test pipe) it returns the zero key and the AcceptFunc must not rely
-// on it for those conns.
+// remotePK gets the peer PK from a dmsg or skynet conn. For other conns it returns the zero
+// key, which AcceptFunc must not rely on.
 func remotePK(conn net.Conn) cipher.PubKey {
 	if conn == nil {
 		return cipher.PubKey{}

@@ -1,15 +1,7 @@
 // Package treestore pkg/cxo/treestore/subscriber.go c2-net-cxo
-// CXO subscriber.
 //
-// The subscriber maintains a private CXO Node, dials the publisher
-// over DMSG, and subscribes to the publisher's feed PK. CXO's Filler
-// resolves all referenced objects on each Root update; OnRootFilled
-// then walks the tree, decodes leaves, and updates the local
-// path→bytes cache. Callers register a callback to learn about
-// changes; Get and Walk read the cache directly.
-//
-// Prefixes only limit what callers see. SubConfig.SubtreeSkip keeps
-// subtrees from being fetched at all.
+// CXO subscriber that dials the publisher over DMSG and keeps a path to bytes cache. Prefixes
+// only limit what callers see, and SubConfig.SubtreeSkip stops fetching.
 package treestore
 
 import (
@@ -35,29 +27,17 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// reconnectQuietThreshold is how long the subscriber must see no
-// Root activity before the watchdog assumes the connection is dead
-// and re-Connects. Issue #2713: a peer's visor restart drops the
-// existing dmsg session; the subscriber doesn't observe the close
-// (the dmsg layer silently fails to surface it up to treestore) so
-// the subscription stays "live" but nothing flows. 60s is well above
-// any reasonable pair-batch publish cadence (today ~60s ticker on
-// active feeds) but short enough that a peer-restart-stalled
-// subscriber heals within ~90s end-to-end.
+// reconnectQuietThreshold is the silence after which the watchdog re-Connects, because a
+// peer restart can kill the dmsg session unseen (issue #2713).
 const reconnectQuietThreshold = 60 * time.Second
 
-// reconnectWatchdogTick is the watchdog's poll interval. Half the
-// quiet threshold so a stall is caught within at most threshold +
-// tick. Cheap — one map read + one timestamp comparison per tick.
+// reconnectWatchdogTick is the watchdog poll interval, half the quiet threshold.
 const reconnectWatchdogTick = 30 * time.Second
 
 // reconnectQuietMax caps the backed-off quiet threshold (see quietStreak).
 const reconnectQuietMax = 15 * time.Minute
 
-// reconnectConnectTimeout bounds each watchdog-triggered Connect
-// attempt. Matches the deadline pairing.Manager.PairAdd uses for
-// the initial Connect; we don't want a hung dial to wedge the
-// watchdog goroutine.
+// reconnectConnectTimeout bounds a watchdog Connect so a hung dial cannot wedge it.
 const reconnectConnectTimeout = 15 * time.Second
 
 // A kicked re-Connect that fails is tried again after 1, 2 and 4 seconds,
@@ -67,30 +47,21 @@ const (
 	reconnectKickRetryBase = time.Second
 )
 
-// fill-break kick backoff (see fillBreakStreak): the Nth consecutive
-// fill-break kicks a reconnect only once fillBreakKickBase<<(N-1) has
-// elapsed since the last kick, capped at fillBreakKickMax. So the first
-// break kicks ~immediately, then 2s, 4s, 8s … up to the cap — a feed
-// that never fills converges to the quiet-threshold watchdog cadence
-// instead of tight-looping reconnects into the publisher's accept path.
+// Fill break kicks back off from fillBreakKickBase, doubling to fillBreakKickMax, so a feed
+// that never fills does not flood the publisher with reconnects.
 const (
 	fillBreakKickBase = 2 * time.Second
 	fillBreakKickMax  = reconnectQuietThreshold
 )
 
-// UpdateEvent describes a single leaf change observed by the
-// subscriber. Value is nil when the leaf was deleted (path missing
-// in the new Root that was present in the previous one).
+// UpdateEvent is one leaf change, with a nil Value when the leaf was deleted.
 type UpdateEvent struct {
 	Path  string
 	Value []byte // nil = deleted
 }
 
-// UpdateCallback fires once per Root that finishes filling, after
-// the local cache has been updated. Receives the slice of changes
-// (insertions, modifications, deletions) since the previous Root.
-// Implementations should be non-blocking; they're called from the
-// CXO node's filler goroutine.
+// UpdateCallback gets the changes once per filled Root. It runs on the CXO filler goroutine,
+// so it should not block.
 type UpdateCallback func(changes []UpdateEvent)
 
 // Subscriber connects to a TreeStore feed and exposes a path→value
@@ -121,101 +92,49 @@ type Subscriber struct {
 	fillErr   error
 	onFillErr func(error)
 
-	// rootObservedMu guards rootObservedSignal so callers waiting on
-	// a Root observation see a consistent channel even when a fresh
-	// Connect resets the signal. Without the lock, a reconnect that
-	// swaps the channel while handleRootFilled is mid-close would
-	// race with a concurrent waiter reading the old reference.
+	// rootObservedMu guards rootObservedSignal, so a reconnect that swaps the channel does not
+	// race handleRootFilled closing it.
 	rootObservedMu sync.Mutex
-	// rootObservedSignal closes once when a Root for this subscriber's
-	// feedPK is filled. ConnectAndWaitForRoot resets it (creates a
-	// fresh channel) before each Connect attempt so each connect/
-	// reconnect cycle waits for its own Root observation, not stale
-	// success from an earlier attempt.
-	//
-	// Pre-fix: Subscriber.Connect returned as soon as the underlying
-	// Subscribe call queued the frame, with no guarantee a Root would
-	// follow. Callers (peerSubs reconnect loop in skychat-group) saw
-	// "success" + bumped their peer_last_inbound timestamp on a
-	// half-attached state where the publisher never sent or the fill
-	// walk never completed. ConnectAndWaitForRoot closes this
-	// observation gap by waiting for the actual fill before
-	// returning success — and resets per-attempt so an earlier Root
-	// observation doesn't fast-path a fresh reconnect that hasn't
-	// re-verified the channel.
+	// rootObservedSignal closes when a Root for feedPK is filled. ConnectAndWaitForRoot makes a
+	// new one per attempt, so an old success cannot pass a reconnect.
 	rootObservedSignal chan struct{}
 
-	// lastUpdateNs is the unix-nano timestamp of the most recent
-	// successful handleRootFilled call (i.e. the last time data
-	// flowed end-to-end from publisher → subscriber). The reconnect
-	// watchdog reads this; handleRootFilled bumps it. atomic.Int64
-	// because reads happen on the watchdog goroutine while writes
-	// happen on the CXO filler goroutine.
+	// lastUpdateNs is the time of the last handleRootFilled, read by the reconnect watchdog.
+	// It is atomic because the CXO filler goroutine writes it.
 	lastUpdateNs atomic.Int64
 
-	// publisherPK stores the most recent Connect target PK so the
-	// watchdog has somewhere to re-Connect to. nil until first
-	// Connect succeeds.
+	// publisherPK is the last Connect target, nil until a Connect succeeds. The watchdog
+	// re-Connects to it.
 	publisherPK atomic.Pointer[cipher.PubKey]
 
-	// publisherAddr stores the most recent ConnectTCP target address
-	// (native-TCP mode) so the watchdog re-dials by address rather than
-	// by discovery-resolved PK. When set it takes precedence over
-	// publisherPK in the watchdog. nil until the first ConnectTCP
-	// succeeds.
+	// publisherAddr is the last ConnectTCP address, nil until one succeeds. The watchdog prefers
+	// it over publisherPK.
 	publisherAddr atomic.Pointer[string]
 
-	// reconnectMu guards reconnectStop / reconnectKick. Both are assigned
-	// lazily on the first successful Connect and read by Close and by
-	// handleFillingBreaks, which run on unrelated goroutines — the two
-	// sync.Once values below order nothing between those parties (they are
-	// DIFFERENT Onces, and Close's closeMu is not held by Connect). Held only
-	// around the field access itself, never across a call, so it cannot
-	// participate in a lock cycle.
+	// reconnectMu guards reconnectStop and reconnectKick, which unrelated goroutines read. Hold
+	// it only around the field access, never across a call.
 	reconnectMu sync.Mutex
-	// reconnectStop, when closed, terminates the watchdog. Created
-	// when Connect is first called; closed by Close. Idempotent
-	// close via reconnectOnce.
+	// reconnectStop ends the watchdog when closed. Connect creates it and Close closes it once
+	// through reconnectOnce.
 	reconnectStop chan struct{}
 	reconnectOnce sync.Once
-	// reconnectStartOnce guards starting the watchdog: we only spawn
-	// the goroutine on the first successful Connect, not every
-	// subsequent reconnect.
+	// reconnectStartOnce starts the watchdog only on the first successful Connect.
 	reconnectStartOnce sync.Once
-	// reconnectKick lets a fill-break (handleFillingBreaks) ask the
-	// watchdog for an IMMEDIATE re-Connect instead of waiting out the
-	// quiet threshold. Buffered (cap 1) so repeated breaks coalesce into
-	// at most one pending kick. Created alongside reconnectStop.
+	// reconnectKick lets a fill break ask for an immediate re-Connect. It has capacity 1 so
+	// repeated breaks coalesce.
 	reconnectKick chan struct{}
-	// fillBreakStreak counts consecutive fill-breaks since the last
-	// successful fill; lastFillBreakKickNs is the last time a break kicked
-	// a reconnect. Together they exponentially back the kick off so a feed
-	// that PERSISTENTLY fails to fill (e.g. one too large to ever fetch
-	// over a flaky link, like TPD's all-transports feed) can't tight-loop
-	// reconnects and flood the publisher's accept path — a persistent break
-	// converges to the plain quiet-threshold watchdog cadence, while a
-	// transient break (fills after one reconnect) still recovers fast.
-	// handleRootFilled resets the streak on success.
+	// fillBreakStreak and lastFillBreakKickNs back off break kicks so a feed that never fills
+	// cannot loop reconnects. handleRootFilled resets the streak.
 	fillBreakStreak     atomic.Int64
 	lastFillBreakKickNs atomic.Int64
-	// reconnectAttempts counts watchdog-triggered Connect attempts
-	// (incremented BEFORE the Connect call regardless of outcome).
-	// Surfaced only for tests; treat as opaque metric otherwise.
+	// reconnectAttempts counts watchdog Connect attempts before the call, for tests.
 	reconnectAttempts atomic.Int64
-	// quietStreak counts consecutive watchdog reconnects that were triggered by
-	// silence alone and were not followed by a Root. Each one doubles the quiet
-	// threshold up to reconnectQuietMax, so a feed that is simply idle (an empty
-	// pairing feed, a registration feed with nothing new) is re-dialed every
-	// ~15 min instead of every ~90 s by every subscriber on the network; a
-	// stalled connection is still healed within the base threshold the first
-	// time. Reset by handleRootFilled.
+	// quietStreak counts silent reconnects with no Root. Each doubles the quiet threshold up to
+	// reconnectQuietMax, so idle feeds are not re-dialed often.
 	quietStreak atomic.Int64
 
-	// cleanupNudge / cleanupStop / cleanupDone drive the CXDS sweep
-	// goroutine (runCleanupLoop). Non-nil only when this Subscriber owns
-	// its node — a caller-owned node is swept by whoever owns it (a
-	// co-hosted Publisher already runs the identical sweep). See
-	// startCleanup.
+	// cleanupNudge, cleanupStop and cleanupDone drive the CXDS sweep. They are set only when the
+	// Subscriber owns its node, as otherwise the owner sweeps. See startCleanup.
 	cleanupNudge chan struct{}
 	cleanupStop  chan struct{}
 	cleanupDone  chan struct{}
@@ -232,16 +151,8 @@ type SubConfig struct {
 	InMemoryDB bool
 	DataDir    string
 
-	// DmsgPort overrides both the listen port (where this subscriber's
-	// CXO node accepts inbound connections, typically unused for
-	// subscribe-only flows) and the dial port (where Connect dials
-	// the publisher). Zero falls back to cxotransport.DefaultCXOPort,
-	// matching the system telemetry feed.
-	//
-	// Per-pair-feed callers set this to the pair's deterministic
-	// publisher port so the subscriber dials the right place; multiple
-	// subscribers on one visor must use distinct DmsgPort values to
-	// avoid a Listen collision.
+	// DmsgPort sets the listen and dial port, zero meaning cxotransport.DefaultCXOPort.
+	// Subscribers on one visor need distinct ports.
 	DmsgPort uint16
 
 	// Dial, when set, is how Connect reaches the publisher instead of a
@@ -252,15 +163,13 @@ type SubConfig struct {
 	// segment. NewSubscriber and NewSubscriberTCP use it.
 	SubtreeSkip func(name string) bool
 
-	// StoreBacked keeps no copy of the feed in memory. Each Root is diffed
-	// against the last applied one in the store, and Get and Walk read the
-	// store. The node must keep at least two Roots of the feed.
+	// StoreBacked keeps no copy of the feed in memory, and Get and Walk read the store. The node
+	// must keep at least two Roots of the feed.
 	StoreBacked bool
 }
 
-// NewSubscriber creates a Subscriber that will receive updates from
-// feedPK once Connect is called. The returned Subscriber owns its
-// own CXO Node; Close releases it.
+// NewSubscriber creates a Subscriber for feedPK that owns its CXO node, which Close
+// releases.
 func NewSubscriber(dmsgC *dmsg.Client, feedPK cipher.PubKey, conf SubConfig) (*Subscriber, error) {
 	if conf.Logger == nil {
 		conf.Logger = logging.MustGetLogger("cxo-treestore-sub")
@@ -272,10 +181,8 @@ func NewSubscriber(dmsgC *dmsg.Client, feedPK cipher.PubKey, conf SubConfig) (*S
 	if conf.DataDir != "" {
 		cfg.Config.DataDir = conf.DataDir
 	}
-	// We're DMSG-only — disable the CXO node's default TCP/UDP/RPC
-	// listeners (mirrors NewWithDMSG). Hardcoded ports otherwise
-	// mean two Subscribers in the same process collide on bind, which
-	// is the common case for per-pair-feed callers.
+	// DMSG only, so disable the TCP, UDP and RPC listeners, whose fixed ports collide between
+	// Subscribers in one process.
 	cfg.TCP.Listen = ""
 	cfg.UDP.Listen = ""
 	cfg.RPC = ""
@@ -306,10 +213,8 @@ func NewSubscriber(dmsgC *dmsg.Client, feedPK cipher.PubKey, conf SubConfig) (*S
 		rootObservedSignal: make(chan struct{}),
 	}
 
-	// Use Swap helpers (synchronized) instead of direct Config()
-	// mutation. The single-subscriber-per-node case still races with
-	// the head goroutine's onRootFilled reader without sync — exposed
-	// by treestore TestPeerSubMissesAfterReattach.
+	// Use the synchronized Swap helpers, since changing Config() directly races the head
+	// goroutine's onRootFilled reader.
 	cxoNode.SwapOnRootFilled(func(_ *node.Node, r *registry.Root) {
 		s.handleRootFilled(r)
 	})
@@ -338,17 +243,8 @@ func (s *Subscriber) subtreeSkipInstall() {
 	})
 }
 
-// NewSubscriberTCP is the native-TCP analog of NewSubscriber: it
-// creates a Subscriber whose CXO node uses the built-in TCP transport
-// (no dmsg, no discovery). Call ConnectTCP with the publisher's tcp
-// address to attach. The returned Subscriber owns its node; Close
-// releases it.
-//
-// listenAddr is the node's TCP listen address. Subscribe-only flows can
-// pass "" (dial-only): the conn opened by ConnectTCP carries the
-// publisher's Root pushes back, so a listener isn't required. Pass a
-// real "host:port" when this node must also accept inbound (e.g. a pair
-// node that publishes its own feed too).
+// NewSubscriberTCP is NewSubscriber over the node's TCP, without dmsg. listenAddr may be ""
+// to dial only, and the Subscriber owns the node.
 func NewSubscriberTCP(listenAddr string, feedPK cipher.PubKey, conf SubConfig) (*Subscriber, error) {
 	if conf.Logger == nil {
 		conf.Logger = logging.MustGetLogger("cxo-treestore-sub")
@@ -392,20 +288,8 @@ func NewSubscriberTCP(listenAddr string, feedPK cipher.PubKey, conf SubConfig) (
 	return s, nil
 }
 
-// NewSubscriberOnNode attaches a Subscriber to an existing CXO node.
-// Caller retains ownership of the node — the Subscriber's Close does
-// NOT release it.
-//
-// Use case: per-pair feeds where one CXO node hosts both a publisher
-// (owning its own feed) AND a subscriber (to the peer's feed). Two
-// separate nodes don't work there because both would Listen on the
-// same deterministic pair port and collide.
-//
-// The OnRootFilled callback is set on the node's config — the existing
-// callback is preserved if the new subscription's feed PK doesn't
-// match the incoming Root, so multiple subscribers can coexist on the
-// same node by chaining handlers. Today only single-subscriber-per-node
-// is exercised; chaining is a future extension.
+// NewSubscriberOnNode attaches to a caller owned node, which Close does not release. A pair
+// node needs this, since two nodes would collide on the pair port.
 func NewSubscriberOnNode(cxoNode *node.Node, feedPK cipher.PubKey, conf SubConfig) (*Subscriber, error) {
 	if conf.Logger == nil {
 		conf.Logger = logging.MustGetLogger("cxo-treestore-sub")
@@ -445,15 +329,8 @@ func NewSubscriberOnNode(cxoNode *node.Node, feedPK cipher.PubKey, conf SubConfi
 	return s, nil
 }
 
-// Connect dials the publisher over DMSG and subscribes to the feed
-// PK provided at construction. Updates begin flowing on the next
-// publish.
-//
-// ctx bounds the dial — when ctx is canceled or its deadline elapses
-// before the underlying DMSG handshake completes, Connect returns
-// ctx.Err() promptly instead of blocking on a half-dead transport.
-// Cancellation is plumbed all the way to dmsg.Client.Dial via the
-// (*DMSG).ConnectPK → (*DMSGFactory).Connect chain.
+// Connect dials the publisher over DMSG and subscribes. ctx bounds the dial, so it returns
+// promptly on a half dead transport.
 func (s *Subscriber) Connect(ctx context.Context, publisherPK cipher.PubKey) error {
 	dmsgT := s.cxoNode.DMSG()
 	if dmsgT == nil {
@@ -472,23 +349,15 @@ func (s *Subscriber) Connect(ctx context.Context, publisherPK cipher.PubKey) err
 	// the watchdog goroutine doesn't alias a caller-owned variable.
 	pk := publisherPK
 	s.publisherPK.Store(&pk)
-	// Reset the activity clock — a fresh subscribe should not count
-	// as "stale" for the watchdog. handleRootFilled will bump it on
-	// real updates.
+	// Reset the activity clock so a fresh subscribe does not look stale to the watchdog.
 	s.lastUpdateNs.Store(time.Now().UnixNano())
 	// Start the watchdog on the FIRST successful Connect only.
 	s.reconnectStartOnce.Do(s.reconnectWatchdogStart)
 	return nil
 }
 
-// ConnectTCP is the native-TCP analog of Connect: it dials the
-// publisher at the given tcp address over the node's TCP transport and
-// subscribes to feedPK. Unlike Connect — which resolves a publisher PK
-// through dmsg discovery — native TCP has no discovery, so the caller
-// supplies the "host:port". The reconnect watchdog re-dials this same
-// address (stored in publisherAddr) when the feed goes quiet.
-//
-// ctx bounds the dial and the subscribe request, as in Connect.
+// ConnectTCP dials the publisher at host:port and subscribes, with ctx bounding both. The
+// watchdog re-dials this address.
 func (s *Subscriber) ConnectTCP(ctx context.Context, address string) error {
 	tcpT := s.cxoNode.TCP()
 	if tcpT == nil {
@@ -527,26 +396,13 @@ func (s *Subscriber) reconnectWatchdogStart() {
 	go s.runReconnectWatchdog()
 }
 
-// runReconnectWatchdog polls for stalled subscriptions and re-Connects
-// when the local subscriber has gone quiet for longer than the
-// threshold. Fix for issue #2713: when a peer restarts, the dmsg
-// session backing this subscription silently dies — the subscriber
-// keeps thinking it's attached but no Root push arrives. The watchdog
-// detects the silence and forces a fresh Connect to the peer's new
-// publisher.
-//
-// Lifecycle: started on first successful Connect, stopped by Close.
-// Safe to run on naturally-quiet feeds — Connect is idempotent
-// (Subscribe-frame is harmless on a healthy connection), so a
-// wasted reconnect on a feed that's just sleeping costs one dmsg
-// dial + one Subscribe frame, no data loss.
+// runReconnectWatchdog re-Connects quiet subscriptions, since a peer restart can kill the
+// session unseen (#2713). It starts on first Connect and Close stops it.
 func (s *Subscriber) runReconnectWatchdog() {
 	s.runReconnectWatchdogWith(reconnectWatchdogTick, reconnectQuietThreshold)
 }
 
-// runReconnectWatchdogWith is the tickable inner loop used by both
-// the production watchdog and tests that need to drive the loop with
-// small intervals.
+// runReconnectWatchdogWith is the watchdog loop with a chosen tick, also used by tests.
 func (s *Subscriber) runReconnectWatchdogWith(tickEvery, quietThreshold time.Duration) {
 	tick := time.NewTicker(tickEvery)
 	defer tick.Stop()
@@ -559,21 +415,14 @@ func (s *Subscriber) runReconnectWatchdogWith(tickEvery, quietThreshold time.Dur
 			return
 		case <-tick.C:
 		case <-s.reconnectKick:
-			// A fill broke (handleFillingBreaks): re-Connect NOW so the
-			// publisher re-pushes the Root and the fill retries in seconds
-			// rather than after the quiet threshold. Bypass the quiet/last
-			// gates below — a fill-break means we saw a Root announcement
-			// but couldn't fetch its objects (often "no connections to fill
-			// from" when the source conn flapped, common for a browser wasm
-			// subscriber over dmsg-WS), so lastUpdateNs may be zero.
+			// A fill broke, so re-Connect now to get the Root pushed again. Skip the quiet and last
+			// gates, since lastUpdateNs may be zero.
 			kicked, kickRetries, kickRetry = true, 0, nil
 		case <-kickRetry:
 			kicked, kickRetry = true, nil
 		}
-		// Snapshot last activity; if zero (no Root ever seen) we
-		// skip the reconnect — the initial subscription may still
-		// be settling. A kick overrides this (quiet stays 0, which the
-		// log below reads as "reconnect was fill-break-triggered").
+		// With no Root ever seen, skip the reconnect since the subscription may be settling. A kick
+		// overrides this and leaves quiet 0, logged as fill break.
 		last := s.lastUpdateNs.Load()
 		var quiet time.Duration
 		if !kicked {
@@ -585,19 +434,14 @@ func (s *Subscriber) runReconnectWatchdogWith(tickEvery, quietThreshold time.Dur
 				continue
 			}
 		}
-		// Native-TCP subscriptions re-dial by stored address; dmsg
-		// subscriptions re-Connect by publisher PK. ConnectTCP takes
-		// precedence when an address is set.
+		// A stored TCP address takes precedence, otherwise re-Connect by publisher PK.
 		addrPtr := s.publisherAddr.Load()
 		pkPtr := s.publisherPK.Load()
 		if addrPtr == nil && pkPtr == nil {
 			continue
 		}
-		// Bounded re-Connect so a hung dial doesn't wedge the watchdog
-		// past the next tick. ConnectAndWaitForRoot would be more
-		// thorough (it confirms the new subscription actually delivers
-		// a Root) but here we want a non-blocking refresh — the next
-		// tick will catch a still-quiet feed.
+		// Bounded so a hung dial cannot wedge the watchdog. It does not wait for a Root, as the next
+		// tick catches a still quiet feed.
 		s.reconnectAttempts.Add(1)
 		if !kicked {
 			s.quietStreak.Add(1)
@@ -647,38 +491,11 @@ func (s *Subscriber) runReconnectWatchdogWith(tickEvery, quietThreshold time.Dur
 	}
 }
 
-// ConnectAndWaitForRoot is the atomic-subscribe variant of Connect:
-// it dials, sends the subscribe frame, AND waits until the first Root
-// for this subscriber's feedPK is filled (success) or ctx expires
-// (failure). Returns nil only when a Root has actually been received
-// and walked — the subscription is verifiably live at that point, not
-// just "subscribe frame queued."
-//
-// Why this exists: plain Connect returns as soon as the underlying
-// Subscribe call queues a frame. There's no guarantee the publisher
-// ever responds, that the response reaches a healthy Conn, or that
-// the fill walk completes. Callers that need a verified-live
-// subscription (notably the per-peer reconnect loop in skychat-group's
-// session.go, where a Connect-success bumps peer_last_inbound and is
-// then assumed to mean "data is flowing") get half-attached zombies
-// otherwise — the symptom seen across 2026-05-16/17 reliability runs
-// where peerSub.Connect returned success but no events flowed for
-// minutes after, until something kicked the state machine.
-//
-// Cancellation: if ctx expires before the first Root fills, the
-// subscription frame may already be in-flight (we can't unsend it),
-// but Connect-side bookkeeping won't have observed a successful
-// re-attach. The caller should treat ctx-err returns as failure and
-// retry via the standard reconnect backoff. If the late Root arrives
-// after ctx-err return, it still fires handleRootFilled normally —
-// it's only the synchronous-wait side that gave up.
+// ConnectAndWaitForRoot is Connect that also waits for the first filled Root, since Connect
+// only queues the subscribe frame. On ctx expiry the caller should retry.
 func (s *Subscriber) ConnectAndWaitForRoot(ctx context.Context, publisherPK cipher.PubKey) error {
-	// Reset the signal for THIS attempt before subscribing. Each
-	// reconnect cycle expects a fresh Root push (post-#2647 the
-	// publisher pushes a Root on every Subscribe); the previous
-	// attempt's signal may have already closed, which would let
-	// this attempt fast-path success without verifying the new
-	// subscribe handshake actually completed.
+	// Reset the signal for this attempt, or an earlier closed one would report success without
+	// a new handshake.
 	s.rootObservedMu.Lock()
 	s.rootObservedSignal = make(chan struct{})
 	signal := s.rootObservedSignal
@@ -695,12 +512,7 @@ func (s *Subscriber) ConnectAndWaitForRoot(ctx context.Context, publisherPK ciph
 	}
 }
 
-// ConnectAndWaitForRootTCP is the native-TCP analog of
-// ConnectAndWaitForRoot: it dials the publisher by address (ConnectTCP,
-// no discovery) and waits until the first Root for this subscriber's
-// feedPK fills, so the caller gets a verified-live subscription rather
-// than just "subscribe frame queued". Used by the group session's
-// per-peer dial loop in TCP mode.
+// ConnectAndWaitForRootTCP is ConnectTCP that also waits for the first filled Root.
 func (s *Subscriber) ConnectAndWaitForRootTCP(ctx context.Context, address string) error {
 	s.rootObservedMu.Lock()
 	s.rootObservedSignal = make(chan struct{})
@@ -718,10 +530,8 @@ func (s *Subscriber) ConnectAndWaitForRootTCP(ctx context.Context, address strin
 	}
 }
 
-// SetPrefixes restricts which paths surface via Get / Walk / the
-// OnUpdate callback. An empty slice (or nil) means "no filter".
-//
-// The whole feed still arrives. SubConfig.SubtreeSkip limits that.
+// SetPrefixes limits what Get, Walk and OnUpdate show, empty meaning no filter. The whole
+// feed still arrives (see SubConfig.SubtreeSkip).
 func (s *Subscriber) SetPrefixes(prefixes []string) {
 	cleaned := make([]string, 0, len(prefixes))
 	for _, p := range prefixes {
@@ -736,9 +546,8 @@ func (s *Subscriber) SetPrefixes(prefixes []string) {
 	s.mu.Unlock()
 }
 
-// Get returns the cached value for path. Returns (nil, false) if
-// the path is not present in the cache, or if a prefix filter is
-// active and path doesn't match any declared prefix.
+// Get returns the cached value for path, or false if it is absent or outside the prefix
+// filter.
 func (s *Subscriber) Get(path string) ([]byte, bool) {
 	if s.storeBacked {
 		s.mu.RLock()
@@ -763,11 +572,8 @@ func (s *Subscriber) Get(path string) ([]byte, bool) {
 	return out, true
 }
 
-// Walk invokes fn for every cached leaf at-or-under prefix. If a
-// declared prefix filter is active, only paths that match BOTH the
-// declared filter and the supplied walk prefix are visited.
-// Visitation order is unspecified (cache map iteration); callers
-// that need sorted output should accumulate and sort.
+// Walk calls fn for cached leaves under prefix that also match the prefix filter, in no
+// particular order.
 func (s *Subscriber) Walk(prefix string, fn func(path string, value []byte) bool) {
 	if s.storeBacked {
 		s.walkStoredPrefix(prefix, fn)
@@ -790,9 +596,7 @@ func (s *Subscriber) Walk(prefix string, fn func(path string, value []byte) bool
 	}
 }
 
-// WalkShared is Walk without the copy. The values are the cache's own,
-// which are never modified in place, so fn may keep them but must not write
-// to them.
+// WalkShared is Walk without copying. fn may keep the values but must not write to them.
 func (s *Subscriber) WalkShared(prefix string, fn func(path string, value []byte) bool) {
 	if s.storeBacked {
 		s.walkStoredPrefix(prefix, fn)
@@ -810,13 +614,8 @@ func (s *Subscriber) WalkShared(prefix string, fn func(path string, value []byte
 	}
 }
 
-// CacheSizeAndSampleKeys returns (totalCacheEntries, firstMaxSampleKeys).
-// Operator-visibility helper: a non-zero cache total combined with a
-// zero post-Walk snapshot means either the manager's prefix filter
-// dropped everything (subscriber declared a too-narrow prefix), or
-// the snapshot copy on the manager side has a bug. A zero cache
-// total means the publisher's Root really was empty (or only filling
-// reached this subscriber before the inspection ran).
+// CacheSizeAndSampleKeys returns the cache size and up to maxSample keys, to tell an empty
+// publisher Root from a filtered or lost snapshot.
 func (s *Subscriber) CacheSizeAndSampleKeys(maxSample int) (int, []string) {
 	if s.storeBacked {
 		size := 0
@@ -853,9 +652,8 @@ func (s *Subscriber) CacheSizeAndSampleKeys(maxSample int) (int, []string) {
 // objects locally. Later fills of that tree skip them, so only a new store helps.
 var ErrIncompleteRoot = errors.New("treestore: filled Root is missing objects")
 
-// FillState reports whether a whole Root has been filled and walked since
-// this subscriber was created, and the last fill failure since then. A
-// cache built only from partial-fill salvage reports filled=false.
+// FillState reports whether a whole Root was ever filled, and the last fill failure since.
+// Partial salvage alone reports filled=false.
 func (s *Subscriber) FillState() (filled bool, err error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -880,9 +678,8 @@ func (s *Subscriber) OnFillError(fn func(error)) {
 	s.mu.Unlock()
 }
 
-// OnUpdate registers (or replaces) the change callback. Pass nil to
-// clear. The callback is invoked under the subscriber's lock — keep
-// it short or copy state out before blocking.
+// OnUpdate sets the change callback, nil to clear. It runs under the subscriber's lock, so
+// keep it short.
 func (s *Subscriber) OnUpdate(cb UpdateCallback) {
 	s.mu.Lock()
 	s.callback = cb
@@ -897,10 +694,7 @@ func (s *Subscriber) OnChange(fn func()) {
 	s.mu.Unlock()
 }
 
-// Close stops the subscriber. When the subscriber owns its CXO node
-// (the NewSubscriber path), the node is also released; in
-// NewSubscriberOnNode mode the caller retains ownership.
-// Idempotent.
+// Close stops the subscriber and releases the node only if it owns it. It is idempotent.
 func (s *Subscriber) Close() error {
 	s.closeMu.Lock()
 	defer s.closeMu.Unlock()
@@ -909,10 +703,7 @@ func (s *Subscriber) Close() error {
 	}
 	s.closed = true
 	s.closing.Store(true)
-	// Stop the reconnect watchdog before tearing down the node so a
-	// concurrent reconnect attempt doesn't observe a half-closed
-	// node mid-Connect. Idempotent — channel may already be nil if
-	// Connect was never called.
+	// Stop the watchdog before the node, so a reconnect does not see a half closed node.
 	s.reconnectOnce.Do(func() {
 		s.reconnectMu.Lock()
 		stop := s.reconnectStop
@@ -921,11 +712,8 @@ func (s *Subscriber) Close() error {
 			close(stop)
 		}
 	})
-	// Stop the sweeper before the node goes away — runCleanup touches the
-	// Container, so it must not still be running when Close tears it down.
-	// No final sweep: the node (and, for InMemoryDB, the whole CXDS) is
-	// about to be dropped anyway, and a last O(CXDS) pass would only slow
-	// Close down. Nil when this Subscriber does not own its node.
+	// Stop the sweeper before the node goes, since runCleanup touches the Container. It is nil
+	// when the node is not owned.
 	if s.cleanupStop != nil {
 		close(s.cleanupStop)
 		<-s.cleanupDone
@@ -950,26 +738,8 @@ func (s *Subscriber) matchesPrefixLocked(path string) bool {
 	return false
 }
 
-// handleRootFilled is the OnRootFilled callback. Walks the tree
-// rooted at r, builds the new path→value snapshot, diffs against
-// the previous cache, and dispatches changes.
-//
-// FeedPK gate: when multiple subscribers share a CXO node (each
-// for a different feed PK — e.g. one peerSub per group member on
-// the owner's node), every subscriber's handleRootFilled fires on
-// every Root regardless of which feed produced it. Without this
-// gate, a Root for feed A causes subscriber B (which targets a
-// different feed) to walk A's tree and apply A's leaves to B's
-// snapshot cache. The next Root for feed B then diffs against the
-// polluted cache and emits spurious deletes for A's leaves plus
-// "new" events for B's leaves. The on-the-wire messages are still
-// correct (sender PK on the leaf JSON drives application routing),
-// but per-peer cache invariants and per-peer-staleness signals
-// are scrambled.
-//
-// Skip non-matching Roots cleanly. Same callback chain remains in
-// place so the next subscriber in the chain still receives the
-// Root (it'll do its own match check).
+// handleRootFilled diffs the Root's tree against the cache and dispatches changes. It skips
+// other feeds, since subscribers on a shared node all get every Root.
 func (s *Subscriber) handleRootFilled(r *registry.Root) {
 	if s.storeBacked {
 		s.handleRootFilledStored(r)
@@ -979,12 +749,8 @@ func (s *Subscriber) handleRootFilled(r *registry.Root) {
 		return // a feed of another subscriber on this node
 	}
 	if r == nil || len(r.Refs) == 0 {
-		// Root with no payload — could happen on startup before
-		// the publisher has put anything. Treat as empty AND
-		// signal first-root so ConnectAndWaitForRoot doesn't
-		// block forever on a publisher whose tree is genuinely
-		// empty (the subscription IS live; there's just nothing
-		// to fill yet).
+		// An empty Root is still a live subscription, so signal it, or ConnectAndWaitForRoot would
+		// block on an empty publisher.
 		if r != nil && r.Pub == skycipher.PubKey(s.feedPK) {
 			s.mu.Lock()
 			s.filled, s.fillErr = true, nil
@@ -997,10 +763,7 @@ func (s *Subscriber) handleRootFilled(r *registry.Root) {
 		return
 	}
 	if r.Pub != skycipher.PubKey(s.feedPK) {
-		// Root is for a different feed than this subscriber tracks.
-		// The chained callback dispatcher fires every subscriber on
-		// every Root; without this check each subscriber would walk
-		// every feed's tree and corrupt its own cache.
+		// A Root of another feed must be skipped, or it would corrupt this cache.
 		return
 	}
 
@@ -1032,39 +795,25 @@ func (s *Subscriber) handleRootFilled(r *registry.Root) {
 	s.filled, s.fillErr = true, nil
 	s.mu.Unlock()
 	s.applySnapshot(snap)
-	// Mark "data flowed" for the reconnect watchdog (#2713). Bumped
-	// only on a feed-matching Root that walked successfully — non-
-	// matching Roots or walk-failures don't count as live activity
-	// for THIS subscriber's purposes.
+	// Only a walked Root of this feed counts as data flow for the watchdog (#2713).
 	s.lastUpdateNs.Store(time.Now().UnixNano())
 	// A successful fill clears the fill-break backoff so the next transient
 	// break gets a fast kick again.
 	s.fillBreakStreak.Store(0)
 	s.quietStreak.Store(0)
 	s.lastFillBreakKickNs.Store(0)
-	// Signal any ConnectAndWaitForRoot caller blocked on this
-	// subscriber that a Root was received and the fill walk
-	// completed — the subscription is verifiably live now.
+	// Wake any ConnectAndWaitForRoot caller, the subscription is now verified live.
 	s.signalRootObserved()
-	// The walk above copied every leaf it cares about into s.cache, so
-	// the Root we just superseded (and its whole object tree) is dead
-	// weight in the CXDS from here on. Ask the sweeper to drop it.
+	// The leaves are copied into s.cache, so ask the sweeper to drop the superseded Root.
 	s.nudgeCleanup()
 }
 
-// subCleanupForceInterval is how often the subscriber's sweep runs even
-// without a fill nudge — the backstop for a feed that went quiet while
-// still holding superseded Roots, and for orphans a nudge-driven sweep
-// missed (DelRoot's rc-decrement walk short-circuits on a missing hash,
-// leaving siblings at rc>=1 until a later unconditional pass). Matches
-// the publisher's cleanupForceInterval; the nudge remains the fast path.
+// subCleanupForceInterval is the unconditional sweep period, for quiet feeds and orphans
+// that nudged sweeps miss. It matches cleanupForceInterval.
 const subCleanupForceInterval = 10 * time.Minute
 
-// startCleanup arms the CXDS sweep goroutine. Called only from the
-// constructors that give the Subscriber sole ownership of its node
-// (NewSubscriber / NewSubscriberTCP); NewSubscriberOnNode shares a
-// container whose owner — in practice a co-hosted Publisher, which has
-// run this same sweep since #3047 — is responsible for cleaning it.
+// startCleanup starts the CXDS sweep. Only constructors that own the node call it, since a
+// shared node's owner sweeps it.
 func (s *Subscriber) startCleanup() {
 	s.cleanupNudge = make(chan struct{}, 1)
 	s.cleanupStop = make(chan struct{})
@@ -1084,26 +833,8 @@ func (s *Subscriber) nudgeCleanup() {
 	}
 }
 
-// runCleanupLoop drops superseded Roots and frees CXDS entries whose
-// reference count fell to zero.
-//
-// CXO reclaims nothing on its own: a filled Root and every object under
-// it stay at rc>=1 forever unless something calls DelRoot and then
-// sweeps the rc==0 remainder. The Publisher has done that since #3047;
-// the Subscriber never did, so it accumulated every version of every
-// leaf it had ever filled. With InMemoryDB — what cxosub.Manager gives
-// every visor's feed subscribers — that is unbounded heap growth, and
-// because memoryCXDS.Set keeps the caller's slice by reference the
-// retained bytes are the msg.Decode buffers the fill decoded them from
-// (which is why heap profiles pinned the growth on
-// encoder.DeserializeRawToValue under Conn.receiveMsg rather than on
-// anything that looks like storage).
-//
-// keepLast=1: the subscriber re-walks the whole tree on every Root and
-// keeps what it needs in s.cache, so only the newest Root has any value
-// to it. RemoveRootObjects works off the last FULL Root's seq, so a
-// newer Root still being filled is never touched, and RemoveObjects
-// skips keys the Cache is tracking (an in-flight fill's wanted items).
+// runCleanupLoop drops old Roots and frees rc zero objects, or memory grows without bound.
+// keepLast=1 is enough, and it never touches a Root or items still being filled.
 func (s *Subscriber) runCleanupLoop() {
 	defer close(s.cleanupDone)
 
@@ -1133,12 +864,7 @@ func (s *Subscriber) runCleanup() {
 	}
 }
 
-// signalRootObserved closes the current rootObservedSignal channel
-// if not already closed. Idempotent per-channel: a reconnect that
-// reset the signal via ConnectAndWaitForRoot would have already
-// swapped to a fresh channel by the time the previous Root's late
-// fill triggered handleRootFilled, so closing the old channel here
-// is harmless. Used by handleRootFilled's match-feed branches.
+// signalRootObserved closes the current rootObservedSignal if it is not closed yet.
 func (s *Subscriber) signalRootObserved() {
 	s.rootObservedMu.Lock()
 	defer s.rootObservedMu.Unlock()
@@ -1150,24 +876,8 @@ func (s *Subscriber) signalRootObserved() {
 	}
 }
 
-// handleFillingBreaks is the OnFillingBreaks callback. Fires when a
-// Root the subscriber received fails to fill — typically because a
-// transient dmsg blip during the post-Subscribe fetch interrupted the
-// recursive walk that resolves child objects. Before this hook was
-// wired, the failure was completely silent: the subscriber's filler
-// dropped the Root, no UpdateEvents fired, and the subscriber stayed
-// empty (or out-of-date) until the publisher pushed a new Root.
-//
-// FeedPK gate matches handleRootFilled — when multiple subscribers
-// share a CXO node, only the one tracking this Root's feed should
-// take the failure as its own.
-//
-// Today's behavior is log-only. Pairing this with #2647 (publisher
-// always pushes Root on duplicate Subscribe) covers the common
-// recovery path: subscriber's next reconnect-driven Subscribe gets
-// the Root pushed again. A more proactive recovery (subscriber
-// requests an immediate re-push from its CXO node here) is a future
-// follow-up.
+// handleFillingBreaks is the OnFillingBreaks callback, run when a Root fails to fill. Only
+// the subscriber tracking that feed acts on it.
 func (s *Subscriber) handleFillingBreaks(r *registry.Root, err error) {
 	if r == nil {
 		return
@@ -1178,32 +888,13 @@ func (s *Subscriber) handleFillingBreaks(r *registry.Root, err error) {
 	// Recorded before the salvage below fires the update callback, so a
 	// reader woken by it already sees that this fill did not complete.
 	s.setFillErr(fmt.Errorf("fill Root %d: %w", r.Seq, err))
-	// Best-effort partial-object salvage. CXO fills top-down and keeps
-	// whatever objects it fetched before the break (the filler doesn't roll
-	// the store back), so a truncated fill of a big/deep tree usually still
-	// has SOME leaves present. handleRootFilled never fires for a broken
-	// fill, so without this the subscriber cache stays empty (or stale) until
-	// a later fill completes end-to-end — the failure mode that leaves TPD's
-	// big serve-side feeds (all-transports, per-visor uptimes) permanently
-	// cache-missing over a flaky link. Walk the partially-filled tree,
-	// tolerating unfetched objects, and MERGE whatever leaves landed into the
-	// cache. This is the subscriber-side analog of the aggregator's
-	// recoverTransportListOnBreak (pkg/deployment/tpd/cxoaggregator).
-	// A store-backed subscriber has no cache to merge into; the next whole
-	// fill reports everything since the last applied Root.
+	// Merge the leaves a broken fill did fetch, or the cache stays empty on flaky links. A store
+	// backed subscriber has no cache and waits for a whole fill.
 	if !s.storeBacked {
 		s.recoverPartialFill(r)
 	}
-	// Proactive recovery (the follow-up this hook's comment anticipated):
-	// ask the watchdog to re-Connect so the publisher re-pushes the Root and
-	// the fill retries, instead of waiting out the quiet threshold (~90s).
-	// BUT exponentially back off (fillBreakStreak) so a feed that never fills
-	// — e.g. one too large to fetch over a flaky link, like TPD's
-	// all-transports feed — can't tight-loop reconnects and flood the
-	// publisher's accept path (that regressed TPD into a multi-GB accept-side
-	// connection leak). A transient break fills after one reconnect and the
-	// streak resets in handleRootFilled; a persistent break converges to the
-	// quiet-threshold watchdog cadence.
+	// Kick a re-Connect to retry the fill, backing off with fillBreakStreak, or a feed that
+	// never fills floods the publisher and leaks its connections.
 	streak := s.fillBreakStreak.Add(1)
 	shift := min(streak-1, 6)                                        // 2s<<6 = 128s already exceeds the cap; avoid shift overflow
 	backoff := min(fillBreakKickBase<<uint(shift), fillBreakKickMax) //nolint:gosec // shift is 0..6: streak starts at 1 and is capped above
@@ -1232,9 +923,8 @@ func (s *Subscriber) handleFillingBreaks(r *registry.Root, err error) {
 	}
 }
 
-// applySnapshot replaces the cache with snap and fires the change
-// callback for inserted / modified / deleted leaves relative to the
-// previous cache contents.
+// applySnapshot replaces the cache with snap and fires the callback for inserted, changed
+// and deleted leaves.
 func (s *Subscriber) applySnapshot(snap map[string][]byte) {
 	s.mu.Lock()
 	prev := s.cache
@@ -1283,12 +973,8 @@ func (s *Subscriber) applySnapshot(snap map[string][]byte) {
 	}
 }
 
-// recoverPartialFill is the OnFillingBreaks salvage path. It walks the
-// (partially filled) Root tree tolerantly — skipping any object the fill
-// never fetched instead of aborting on the first miss — and merges whatever
-// leaves ARE present into the cache. Used only to add/refresh leaves: it
-// never deletes (a leaf absent here may simply not have been fetched, not
-// removed by the publisher), so a partial fill can only improve the cache.
+// recoverPartialFill merges the leaves present in a partly filled Root. It never deletes,
+// since an absent leaf may just not have been fetched.
 func (s *Subscriber) recoverPartialFill(r *registry.Root) {
 	if r == nil || len(r.Refs) == 0 {
 		return
@@ -1309,10 +995,8 @@ func (s *Subscriber) recoverPartialFill(r *registry.Root) {
 	s.mergePartialSnapshot(recovered)
 }
 
-// mergePartialSnapshot merges recovered leaves into the cache (insert or
-// update only, never delete) and fires the change callback for the leaves
-// that actually changed. Unlike applySnapshot it keeps existing entries that
-// aren't in recovered, so a partial salvage never discards good data.
+// mergePartialSnapshot inserts or updates recovered leaves, never deletes, and fires the
+// callback for those that changed.
 func (s *Subscriber) mergePartialSnapshot(recovered map[string][]byte) {
 	s.mu.Lock()
 	if s.cache == nil {
@@ -1345,10 +1029,7 @@ func (s *Subscriber) mergePartialSnapshot(recovered map[string][]byte) {
 	}
 }
 
-// walkTreeBestEffort is the fault-tolerant variant of walkTree used for
-// partial-fill salvage: a child whose index/sub/leaf object was never
-// fetched (its Value call errors) is simply skipped rather than aborting the
-// whole walk, so every leaf that DID land is still collected.
+// walkTreeBestEffort is walkTree that skips unfetched objects instead of aborting.
 func walkTreeBestEffort(pack registry.Pack, node *TreeNode, basePath string, out map[string][]byte) {
 	n, err := node.Children.Len(pack)
 	if err != nil {
@@ -1381,9 +1062,8 @@ func walkTreeBestEffort(pack registry.Pack, node *TreeNode, basePath string, out
 	}
 }
 
-// walkTree recursively decodes TreeNode → TreeEntries → leaves,
-// populating out with full-path → value bytes. A non-nil skip names the
-// subtrees the fill left out.
+// walkTree decodes the tree into out as full path to value. A non-nil skip names subtrees
+// the fill left out.
 func walkTree(pack registry.Pack, node *TreeNode, basePath string, out map[string][]byte, skip func(name string) bool) error {
 	n, err := node.Children.Len(pack)
 	if err != nil {
@@ -1435,8 +1115,7 @@ func bytesEqual(a, b []byte) bool {
 	return bytes.Equal(a, b)
 }
 
-// quietThresholdFor is the silence the watchdog tolerates after streak
-// consecutive silence-only reconnects: base, 2×base, 4×base … capped at
+// quietThresholdFor doubles base for each silent reconnect in streak, up to
 // reconnectQuietMax.
 func quietThresholdFor(base time.Duration, streak int64) time.Duration {
 	d := base
@@ -1449,11 +1128,8 @@ func quietThresholdFor(base time.Duration, streak int64) time.Duration {
 	return d
 }
 
-// entryAt decodes child i of node with its Leaf pointing into the stored
-// object rather than into a fresh copy of it. The registry decoder copies any
-// object with a byte slice before decoding, which made the cache a second
-// copy of the feed beside the CXO store and reallocated every leaf on every
-// Root.
+// entryAt decodes child i with its Leaf pointing into the stored object, so the cache is not
+// a second copy of the feed.
 func entryAt(pack registry.Pack, node *TreeNode, i int, entry *TreeEntry) error {
 	hash, err := node.Children.HashByIndex(pack, i)
 	if err != nil {
@@ -1471,10 +1147,8 @@ func entryAt(pack registry.Pack, node *TreeNode, i int, entry *TreeEntry) error 
 	return err
 }
 
-// leafValue returns a decoded leaf for the cache without copying it, so the
-// cache, the CXO store and every snapshot built from the cache share one
-// copy. The capacity is cut to the length so an append by a reader
-// reallocates instead of writing over the rest of the stored object.
+// leafValue returns a leaf without copying, with capacity cut to length so a reader's append
+// cannot overwrite the stored object.
 func leafValue(b []byte) []byte {
 	return b[:len(b):len(b)]
 }

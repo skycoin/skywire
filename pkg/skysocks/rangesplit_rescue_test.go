@@ -1,6 +1,5 @@
-// Package skysocks range-split sequential-rescue tests: a chunk that exhausts
-// its retries must degrade to sequential streaming of the remainder — never a
-// clean-looking short body (the silent 4MiB truncation observed live).
+// Package skysocks range-split rescue tests: a chunk out of retries must fall back to
+// sequential streaming, never a short body that looks complete.
 package skysocks
 
 import (
@@ -52,9 +51,8 @@ func rescueClient(chunkSize int64) *Client {
 	return c
 }
 
-// TestStreamRemainingChunks_RescueCompletesDownload: chunk 2 fails permanently;
-// the rescue streams the remainder (resuming across a partial first attempt),
-// so the client receives every byte of [chunkSize, total).
+// TestStreamRemainingChunks_RescueCompletesDownload checks that when chunk 2 fails for
+// good, the rescue resumes past a partial attempt and delivers every byte.
 func TestStreamRemainingChunks_RescueCompletesDownload(t *testing.T) {
 	const chunk = rescueChunk
 	const total = 40 // chunk0 (8B, not part of this call) + 4 chunks of 8
@@ -167,9 +165,8 @@ func TestStreamRemainingChunks_RescueGivesUpWithoutProgress(t *testing.T) {
 	}
 }
 
-// TestCopyWithIdleTimeout_ProgressBeatsIdle: a source that trickles slower than
-// the idle window per chunk still completes (progress refreshes the deadline),
-// and the byte count is exact.
+// TestCopyWithIdleTimeout_ProgressBeatsIdle checks that a slow trickle completes with an
+// exact byte count, since progress refreshes the deadline.
 func TestCopyWithIdleTimeout_ProgressBeatsIdle(t *testing.T) {
 	src, feeder := net.Pipe()
 	defer src.Close()    //nolint:errcheck

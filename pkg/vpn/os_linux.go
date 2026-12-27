@@ -12,9 +12,7 @@ import (
 	"github.com/skycoin/skywire/pkg/vpn/netctl"
 )
 
-// mapRouteAddErr reproduces the old `ip route add` stderr handling for the
-// netlink path: a pre-existing route (EEXIST) is not an error, and a permission
-// failure (EPERM) surfaces as errPermissionDenied.
+// mapRouteAddErr treats EEXIST as no error and turns EPERM into errPermissionDenied.
 func mapRouteAddErr(err error) error {
 	switch {
 	case err == nil:
@@ -28,9 +26,8 @@ func mapRouteAddErr(err error) error {
 	}
 }
 
-// The client's half of this — SetupTUN and the route/DNS calls — lives in
-// os_client_linux.go, which Android replaces wholesale (os_client_android.go):
-// there the routing table belongs to VpnService, not to us.
+// The client half (SetupTUN, routes, DNS) is in os_client_linux.go, which Android replaces
+// with os_client_android.go since VpnService owns the routing table.
 
 // Server
 

@@ -1,12 +1,7 @@
 // Package commands cmd/apps/skychat/commands/dmstatus_test.go c4-app-chat
 //
-// Unit coverage for the DM message-status plumbing: the dm-status control
-// event shape broadcast on /sse, and the /read-receipt handler's validation
-// (method, pk, standalone-mode guard).
-//
-// The stale-conn recovery that used to live here moved into the shared
-// controller with the conn cache — see TestController_RequestAck* in
-// pkg/skychat/dm.
+// Tests for the dm-status /sse event and the /read-receipt handler's validation. Stale-conn
+// recovery is tested by TestController_RequestAck* in pkg/skychat/dm.
 package commands
 
 import (
@@ -21,9 +16,7 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 )
 
-// withHubAndPairing gives the test a private SSE hub (so broadcasts can be
-// read back) and pairing off, restoring both afterwards. Lived in
-// handleconn_test.go until the DM read loop moved into pkg/skychat/dm.
+// withHubAndPairing gives the test a private SSE hub with pairing off, and restores both.
 func withHubAndPairing(t *testing.T) {
 	t.Helper()
 	if appLog == nil {

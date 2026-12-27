@@ -11,10 +11,8 @@ import (
 	"github.com/0magnet/yamux"
 )
 
-// blackholeConn is a net.Conn whose writes are silently discarded and
-// whose reads block until Close. It models a route group torn down
-// router-side WITHOUT delivering EOF — the silent-collapse case that
-// session.IsClosed() misses and sessionAlive must catch via ping timeout.
+// blackholeConn discards writes and blocks reads until Close, like a route group torn down
+// without EOF.
 type blackholeConn struct {
 	closed chan struct{}
 	once   sync.Once
@@ -65,9 +63,8 @@ func TestSessionAlive_Healthy(t *testing.T) {
 	}
 }
 
-// TestSessionAlive_SilentCollapse: a conn that accepts writes but never
-// pongs (silent rg teardown) reports NOT alive within the timeout — this
-// is what makes the keepalive loop close the client so --reconnect fires.
+// TestSessionAlive_SilentCollapse checks that a conn that never pongs reads as not alive,
+// so --reconnect fires.
 func TestSessionAlive_SilentCollapse(t *testing.T) {
 	c, err := NewClient(newBlackholeConn(), nil)
 	if err != nil {
@@ -80,10 +77,8 @@ func TestSessionAlive_SilentCollapse(t *testing.T) {
 	}
 }
 
-// gatedConn wraps a conn and can pause its Read path, modeling a reorder WEDGE:
-// the pong (which arrives on the read/download direction) is dammed until the
-// gate reopens, exactly as a missing sequence dams later packets on the ordered
-// RouteGroup. Writes (the ping, upload direction) pass through unaffected.
+// gatedConn can pause Read, modeling a reorder wedge that dams the pong. Writes pass
+// through.
 type gatedConn struct {
 	net.Conn
 	mu     sync.Mutex
@@ -145,17 +140,14 @@ func clientClosed(c *Client) bool {
 	}
 }
 
-// newLoopHarness wires a client whose sole tunnel talks to a real yamux server
-// through a gatedConn, and shrinks the loop cadence so a wedge can be simulated
-// in milliseconds. Returns the client and the gate.
+// newLoopHarness wires a one-tunnel client to a yamux server through a gatedConn with a
+// shrunk loop cadence.
 func newLoopHarness(t *testing.T, probeFail ...time.Duration) (*Client, *gatedConn) {
 	t.Helper()
 	oldInterval, oldWindow, oldFail := livenessProbeInterval, sessionHardDeadWindow, sessionProbeFailWindow
 	livenessProbeInterval = 15 * time.Millisecond
 	sessionHardDeadWindow = 90 * time.Millisecond
-	// A retire needs a FAILED probe as well as the silence (tunnel_liveness.go);
-	// shrink its window with the rest of the cadence so a wedge that never clears
-	// still ages into one inside the test.
+	// A retire needs a failed probe too, so shrink its window to let an unending wedge age out.
 	sessionProbeFailWindow = 90 * time.Millisecond
 	if len(probeFail) > 0 {
 		sessionProbeFailWindow = probeFail[0]
@@ -180,10 +172,7 @@ func newLoopHarness(t *testing.T, probeFail ...time.Duration) (*Client, *gatedCo
 	}
 	t.Cleanup(func() {
 		c.Close() //nolint:errcheck,gosec
-		// Join the keepalive loop so the goroutine is done before the test ends.
-		// The loop reads this client's own snapshot of the cadence tunables, not
-		// the package-level vars, so restoring those no longer races it — but
-		// joining still keeps the goroutine from outliving its test.
+		// Join the keepalive loop so the goroutine does not outlive the test.
 		<-c.keepAliveDone
 	})
 	return c, gate
@@ -199,16 +188,11 @@ func TestKeepAlive_HealthySurvives(t *testing.T) {
 	}
 }
 
-// TestKeepAlive_WedgeSurvives is the regression test for the false-teardown
-// collapse: the pong is dammed for stretches shorter than the hard-dead window
-// (a reorder wedge), but arrives late whenever the gate reopens. The loop must
-// keep the tunnel alive across repeated wedges instead of mistaking them for a
-// dead conn and closing the whole client.
+// TestKeepAlive_WedgeSurvives checks that stalls shorter than the hard-dead window do not
+// retire the tunnel.
 func TestKeepAlive_WedgeSurvives(t *testing.T) {
 	c, gate := newLoopHarness(t)
-	// Several wedge cycles: pause ~4 intervals (stalls multiple probes) then a
-	// clear window during which the late pong flows and refreshes liveness. Each
-	// pause is shorter than the hard-dead window, so a correct loop survives.
+	// Each pause stalls several probes but is shorter than the hard-dead window.
 	for i := range 4 {
 		gate.pause()
 		time.Sleep(sessionHardDeadWindow * 3 / 4)
@@ -220,9 +204,8 @@ func TestKeepAlive_WedgeSurvives(t *testing.T) {
 	}
 }
 
-// TestKeepAlive_TrueSilenceRetires: a conn that never pongs (gate paused and
-// never reopened) is still retired after the hard-dead window, so a genuinely
-// dead exit reconnects.
+// TestKeepAlive_TrueSilenceRetires checks that a conn that never pongs is retired after the
+// hard-dead window.
 func TestKeepAlive_TrueSilenceRetires(t *testing.T) {
 	c, gate := newLoopHarness(t)
 	gate.pause() // never resume — no pong ever arrives
@@ -236,21 +219,13 @@ func TestKeepAlive_TrueSilenceRetires(t *testing.T) {
 	t.Fatal("silently-dead tunnel was never retired")
 }
 
-// TestKeepAlive_DataFlowSurvivesPongStarvation is the regression test for the
-// pong-behind-the-download teardown: a peer that keeps SENDING frames but never
-// answers the client's pings (its pong is queued behind bulk data on a slow
-// leg) must survive the hard-dead window — arriving bytes are liveness. The
-// peer here is a raw pipe end emitting valid yamux PING(SYN) frames (inbound
-// bytes the session handles harmlessly) while discarding everything the client
-// sends, so the client's own pings are never ACKed. Once the peer goes fully
-// silent, the tunnel must still retire.
+// TestKeepAlive_DataFlowSurvivesPongStarvation checks that inbound bytes keep a tunnel
+// alive with no pongs, and that it retires once silent.
 func TestKeepAlive_DataFlowSurvivesPongStarvation(t *testing.T) {
 	oldInterval, oldWindow, oldFail := livenessProbeInterval, sessionHardDeadWindow, sessionProbeFailWindow
 	livenessProbeInterval = 15 * time.Millisecond
 	sessionHardDeadWindow = 90 * time.Millisecond
-	// A retire needs a FAILED probe as well as the silence (tunnel_liveness.go);
-	// shrink its window with the rest of the cadence so a wedge that never clears
-	// still ages into one inside the test.
+	// A retire needs a failed probe too, so shrink its window to let an unending wedge age out.
 	sessionProbeFailWindow = 90 * time.Millisecond
 	t.Cleanup(func() {
 		livenessProbeInterval, sessionHardDeadWindow, sessionProbeFailWindow = oldInterval, oldWindow, oldFail
@@ -276,9 +251,7 @@ func TestKeepAlive_DataFlowSurvivesPongStarvation(t *testing.T) {
 		}
 	}()
 
-	// Emit a valid yamux PING(SYN) frame every ~10ms: version 0, type ping (2),
-	// flags SYN (1), stream 0, opaque id. The client session reads it (inbound
-	// bytes = activity) and replies with an ACK our drain goroutine swallows.
+	// Send a valid yamux PING(SYN) frame every 10ms (version 0, type 2, flags 1, stream 0).
 	stopSend := make(chan struct{})
 	go func() {
 		frame := []byte{0, 2, 0, 1, 0, 0, 0, 0, 0, 0, 0, 7}
@@ -314,21 +287,13 @@ func TestKeepAlive_DataFlowSurvivesPongStarvation(t *testing.T) {
 	t.Fatal("fully-silent tunnel was never retired after data stopped")
 }
 
-// TestKeepAlive_UploadSurvivesPongStarvation is the mirror regression test for
-// the upload direction: a peer that DRAINS everything the client sends but
-// sends nothing back (no pong — the client's ping is queued behind the
-// upload's own frames; no data — an upload has no inbound traffic) must
-// survive the hard-dead window, because send progress is liveness evidence in
-// its own right. Measured live before the fix: a healthy 20MB upload retired
-// at ~112s. Once the upload stops (and the peer stays silent), the tunnel must
-// still retire.
+// TestKeepAlive_UploadSurvivesPongStarvation checks that send progress keeps a tunnel alive
+// with no replies, and that it retires once the upload stops.
 func TestKeepAlive_UploadSurvivesPongStarvation(t *testing.T) {
 	oldInterval, oldWindow, oldFail := livenessProbeInterval, sessionHardDeadWindow, sessionProbeFailWindow
 	livenessProbeInterval = 15 * time.Millisecond
 	sessionHardDeadWindow = 90 * time.Millisecond
-	// A retire needs a FAILED probe as well as the silence (tunnel_liveness.go);
-	// shrink its window with the rest of the cadence so a wedge that never clears
-	// still ages into one inside the test.
+	// A retire needs a failed probe too, so shrink its window to let an unending wedge age out.
 	sessionProbeFailWindow = 90 * time.Millisecond
 	t.Cleanup(func() {
 		livenessProbeInterval, sessionHardDeadWindow, sessionProbeFailWindow = oldInterval, oldWindow, oldFail
@@ -395,15 +360,8 @@ func TestKeepAlive_UploadSurvivesPongStarvation(t *testing.T) {
 	t.Fatal("fully-silent tunnel was never retired after the upload stopped")
 }
 
-// TestKeepAlive_LocalStallDoesNotRetire is the regression test for the
-// 2026-09-18 collateral damage: the visor's own inbound packet loop froze for
-// ~30 s behind a wedged transit peer, every tunnel went silent at once, and
-// this loop retired three HEALTHY tunnels for it — the pool then re-dialed
-// onto unmeasured sudph routes and the set stayed degraded for ten minutes.
-//
-// Silence past the hard-dead window is NOT evidence on its own. With the
-// probe-fail window set above the stall, the outstanding ping has not failed
-// yet, so nothing may be retired.
+// TestKeepAlive_LocalStallDoesNotRetire checks that silence alone retires nothing while the
+// ping has not failed, as after a local stall.
 func TestKeepAlive_LocalStallDoesNotRetire(t *testing.T) {
 	c, gate := newLoopHarness(t, 10*time.Second) // a probe-fail window no stall here will reach
 	gate.pause()                                 // nothing moves in either direction: the local dataplane is stalled

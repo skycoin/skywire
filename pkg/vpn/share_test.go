@@ -67,10 +67,8 @@ func (w *countingWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// shareRig is a tunnel session with a far end: a netstack standing in for the
-// VPN server and the internet behind it, carrying an HTTP site and a resolver
-// at remoteIP. The client's shared netstack and "kernel" share tunnelIP, as
-// they do on the phone.
+// shareRig is a tunnel session with a netstack standing in for the server, with an HTTP
+// site and resolver at remoteIP. tunnelIP is shared as on a phone.
 type shareRig struct {
 	client *Client
 	sess   *shareSession
@@ -200,10 +198,8 @@ func get(t *testing.T, hc *http.Client, target string) (int, string) {
 	return resp.StatusCode, string(body)
 }
 
-// TestShareProxyThroughTunnel is the hotspot's whole data path minus the app:
-// a shared client's HTTP proxy request and SOCKS5 connect (by name, so the
-// resolver rides the tunnel too) reach the far end through the shared
-// netstack, and none of the replies is handed to the phone's kernel.
+// TestShareProxyThroughTunnel checks that HTTP proxy and SOCKS5 requests cross the shared
+// netstack, and no reply reaches the phone's kernel.
 func TestShareProxyThroughTunnel(t *testing.T) {
 	rig := newShareRig(t)
 

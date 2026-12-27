@@ -32,13 +32,8 @@ const exitSpareRetry = 5 * time.Second
 // exitRetireWait bounds how long a replaced exit keeps its open streams.
 const exitRetireWait = 2 * time.Minute
 
-// exitStandby serves the SOCKS5 listener from one client while a second client,
-// on another exit, is dialed and live tested in the background. When the active
-// exit dies or fails a stream, new streams go to the spare at once and a fresh
-// spare is warmed. The listener stays open throughout.
-//
-// exits is --srv followed by --spare-srv. With no spare listed the app behaves
-// as it did before: one exit, re-dialed when --reconnect is set.
+// exitStandby serves SOCKS5 from one exit while a tested spare waits, taking new streams if it
+// dies. Without --spare-srv there is one exit, redialed with --reconnect.
 type exitStandby struct {
 	exits     []cipher.PubKey
 	reconnect bool
@@ -104,9 +99,8 @@ func (s *exitStandby) ActiveExit() cipher.PubKey {
 	return s.active.pk
 }
 
-// target is the listener a new browser connection is handed to. An active exit
-// whose tunnels are all closed is passed over for a live spare at once, before
-// the run loop notices and promotes it.
+// target is the listener for a new browser connection. A dead active exit is passed over for a
+// live spare before the run loop promotes it.
 func (s *exitStandby) target() *connQueueListener {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -235,9 +229,8 @@ func (s *exitStandby) run(ctx context.Context, front net.Listener) error {
 			}
 		}()
 	}
-	// pick returns the next exit to dial: the first one listed that is not in
-	// use and has not failed lately. stale also allows one that failed, oldest
-	// failure first, so a lone exit is still re-dialed.
+	// pick returns the first listed exit that is unused and not recently failed. stale also allows
+	// the oldest failed one, so a lone exit is redialed.
 	pick := func(stale bool) (cipher.PubKey, bool) {
 		var best cipher.PubKey
 		var bestAt time.Time

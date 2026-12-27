@@ -20,9 +20,8 @@ func (f *fakeVisor) SkychatHTTP(in visorapi.SkychatHTTPIn) (visorapi.SkychatHTTP
 	return visorapi.SkychatHTTPOut{Status: 200, Headers: map[string][]string{"Content-Type": {"application/json"}}, Body: []byte(`{"ok":true}`)}, nil
 }
 
-// TestPortlessSkychatGoesThroughTheVisor: with nothing listening at --addr,
-// a request for it is answered by the visor's SkychatHTTP, and the live
-// streams fail with a clear message instead of hanging.
+// TestPortlessSkychatGoesThroughTheVisor checks that requests go to SkychatHTTP when
+// nothing listens at --addr, and that live streams fail instead of hanging.
 func TestPortlessSkychatGoesThroughTheVisor(t *testing.T) {
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

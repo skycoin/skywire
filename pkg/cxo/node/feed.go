@@ -104,36 +104,8 @@ func (n *nodeFeed) close() {
 
 func (n *nodeFeed) broadcastRoot(cr connRoot) {
 
-	// Fan out per-subscriber pushes concurrently so one slow conn's
-	// bounded-but-non-zero queue wait (see sendMsgQueueTimeout in
-	// conn.go) doesn't serialize the broadcast latency. Without this,
-	// even with sendMsg bounded at 5s, three stuck subs would mean a
-	// 15s gap before the third healthy sub gets pushed. With fan-out
-	// the per-sub queue wait is parallelized and the publisher's
-	// runLoop returns to drain wakeup events sooner.
-	//
-	// Goroutines complete (or self-timeout via sendMsgQueueTimeout)
-	// independently; no WaitGroup needed because the caller doesn't
-	// observe individual sub-side completions. sendRoot is fire-and-
-	// forget by design — errors translate to a Close that the
-	// conn's run() loop reaps.
-	//
-	// The root message body is encoded ONCE and shared across every
-	// subscriber. Before that, each conn re-ran r.Encode() +
-	// msg.Root.Encode() on the (large) all-transports root and buffered its
-	// own copy — O(rootSize * subs) CPU and RSS that ballooned the
-	// transport-discovery CXO node to multi-GB. Now the body is a single
-	// immutable buffer and each conn adds only its 8-byte head.
-	//
-	// CRITICAL: the encode must NOT run on this goroutine. We are on the
-	// single nodeFeeds event loop (handleBroadcastRoot), which is the sole
-	// drainer of the UNBUFFERED brorq channel — so while we encode, every
-	// producer calling nodeFeeds.broadcastRoot is blocked. A first cut did
-	// encode here and the result was visible in production: 87 goroutines
-	// parked on that send, the feeds<->head filler pipeline backing up
-	// behind a multi-MB encode. Snapshot the subscriber set here (n.cs is
-	// actor-owned, so it can only be read on this goroutine — that part is
-	// cheap) and hand the encode plus the fan-out to a goroutine.
+	// Encode once and fan out on another goroutine. This is the single feeds loop that
+	// drains the unbuffered brorq, so encoding here would block all producers.
 	if len(n.cs) == 0 {
 		return
 	}

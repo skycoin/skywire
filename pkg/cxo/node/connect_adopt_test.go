@@ -15,10 +15,8 @@ import (
 	"github.com/skycoin/skywire/pkg/dmsg/dmsgtest"
 )
 
-// dmsgOnlyNodeConfig builds a DMSG-only node Config (no TCP/UDP/RPC
-// listeners) whose CXO identity is derived from sk — so the node's
-// NodeID equals its dmsg client PK, the production invariant
-// (treestore.NewWithDMSG derives the CXO node SecKey from the visor SK).
+// dmsgOnlyNodeConfig builds a DMSG-only config whose NodeID equals the dmsg client PK,
+// as in production (treestore.NewWithDMSG).
 func dmsgOnlyNodeConfig(prefix string, sk skycipher.SecKey) *Config {
 	c := NewConfig()
 	c.Logger.Prefix = "[" + prefix + "] "
@@ -37,18 +35,8 @@ func dmsgOnlyNodeConfig(prefix string, sk skycipher.SecKey) *Config {
 	return c
 }
 
-// TestConnectPKAdoptsExistingConn is the in-process guard for the
-// transport-discovery "delivering conn dies mid-fill" break.
-//
-// Topology mirrors visor<->TPD: node A dials node B (the visor's
-// AnnounceTo), so B holds an INBOUND conn from A that the TPD aggregator
-// would fill a Root over. Then B dials A back (the aggregator's
-// ensureConn). A CXO node enforces one conn per NodeID — a second conn
-// makes handshake.evictStalePeer / DMSG.addConn close the incumbent — so
-// without the ConnectPK adopt guard the reverse dial tears down the very
-// conn the fill runs over. The guard makes the reverse ConnectPK ADOPT
-// the existing conn instead of dialing a second one, so a single stable
-// conn survives for the whole fill.
+// TestConnectPKAdoptsExistingConn checks that a reverse ConnectPK adopts the inbound
+// conn, since a second conn would close the one a fill runs over.
 func TestConnectPKAdoptsExistingConn(t *testing.T) {
 	const port = cxotransport.DefaultCXOPort
 
@@ -80,13 +68,8 @@ func TestConnectPKAdoptsExistingConn(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
-	// A dials B (the visor's AnnounceTo). B accepts an inbound conn.
-	// Retry the first dial: both clients are Ready() (each has a session
-	// and a published entry), but the shared dmsg server can still be
-	// finishing its side of B's session registration, so the very first
-	// forward occasionally 202s ("cannot connect to delegated server").
-	// Production dmsg dials retry through the RSN/circuit-breaker for the
-	// same reason; this settles the in-memory test env deterministically.
+	// A dials B. Retry, because the dmsg server may still be registering B's session and the
+	// first forward can fail with 202.
 	var connAB *Conn
 	require.Eventually(t, func() bool {
 		connAB, err = nodeA.DMSG().ConnectPK(ctx, pkB)
@@ -110,23 +93,15 @@ func TestConnectPKAdoptsExistingConn(t *testing.T) {
 	require.Equal(t, 1, len(nodeA.Connections()))
 	require.Equal(t, 1, len(nodeB.Connections()))
 
-	// Reproduce the window the fix targets: the accepted conn is
-	// registered in the node-level pk->conn map (onConnInit, which runs
-	// before the conn's run loop serves any Root) but NOT yet mirrored
-	// into this DMSG transport's pk->conn cache (d.cs). That window is
-	// live in production between onConnInit and acceptConn's addConn, and
-	// again between removeConn and closeConn on teardown. Simulate it by
-	// dropping B's d.cs entry while the conn stays live and pk-registered.
+	// Drop B's d.cs entry while the conn stays pk-registered, as happens between onConnInit
+	// and addConn or between removeConn and closeConn.
 	dmsgB := nodeB.DMSG()
 	dmsgB.mx.Lock()
 	delete(dmsgB.cs, pkA)
 	dmsgB.mx.Unlock()
 
-	// B dials A back (the aggregator's ensureConn). d.cs now misses, so
-	// without the adopt guard ConnectPK would DIAL a second conn to A —
-	// which handshake.evictStalePeer / addConn would use to close the
-	// incumbent (the fill source). With the guard it adopts the existing,
-	// pk-registered conn instead.
+	// B dials back and d.cs misses. Without the adopt guard a second dial would close the
+	// incumbent conn.
 	reverse, err := nodeB.DMSG().ConnectPK(ctx, pkA)
 	require.NoError(t, err)
 	require.Same(t, inbound, reverse,

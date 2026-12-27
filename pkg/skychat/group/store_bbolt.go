@@ -1,13 +1,9 @@
 //go:build !js
 
 // Package group pkg/skychat/group/store_bbolt.go c3-app-chat
-// persistence for chat groups (native builds; bbolt can't compile under
-// js/wasm, so the browser visor uses the in-memory store_memory.go — same API,
-// wire-identical JSON records).
 //
-// One bucket "groups" with key = group UUID, value = JSON Record.
-// Layout parallels pairing.Store deliberately so an operator who
-// understands one understands both.
+// bbolt persistence of chat groups for native builds, one "groups" bucket of UUID to JSON
+// Record. js/wasm uses store_memory.go with the same API.
 package group
 
 import (
@@ -27,12 +23,8 @@ import (
 
 const groupsBucket = "groups"
 
-// joinReqsBucket holds pending + decided join requests, keyed
-// "<groupID>/<requesterPKHex>". A flat bucket with a composite key
-// rather than a nested bucket per group: group IDs are fixed-length
-// UUIDs containing no "/", so a prefix scan on "<groupID>/" is exact,
-// and a flat bucket keeps the Delete-on-group-removal path a single
-// cursor walk instead of bucket bookkeeping.
+// joinReqsBucket holds join requests keyed "<groupID>/<requesterPKHex>". Group IDs have no
+// "/", so a prefix scan is exact.
 const joinReqsBucket = "group_join_requests"
 
 // joinReqKey builds the composite key for a request.
@@ -57,13 +49,8 @@ type Store struct {
 	migrated int
 }
 
-// OpenStore opens (or creates) the bolt file at path. The parent dir
-// is created if missing.
-//
-// sk is the visor's secret key, used to derive the at-rest key that seals
-// each group's AES key. It is required: a store opened without it would
-// write group keys in the clear, which is the state store_seal.go exists
-// to end. Records written by a different visor's key will not open.
+// OpenStore opens or creates the bolt file and its parent dir. sk is required to seal group
+// keys at rest, and records from another visor's key will not open.
 func OpenStore(path string, sk cipher.SecKey) (*Store, error) {
 	sealer, err := newRecordSealer(sk)
 	if err != nil {
@@ -72,9 +59,7 @@ func OpenStore(path string, sk cipher.SecKey) (*Store, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, fmt.Errorf("group: mkdir parent: %w", err)
 	}
-	// Repair-on-corrupt: group records are recoverable from CXO
-	// re-subscription; recreating fresh avoids visor crash-loop on
-	// a corrupt groups.db.
+	// Group records are recoverable by re-subscribing, so recreate a corrupt db, not crash-loop.
 	if err := bbolthealth.RepairIfCorrupt(path); err != nil {
 		return nil, fmt.Errorf("group: integrity-check %s: %w", path, err)
 	}
@@ -93,10 +78,7 @@ func OpenStore(path string, sk cipher.SecKey) (*Store, error) {
 		return nil, fmt.Errorf("group: init bucket: %w", err)
 	}
 	st := &Store{db: db, sealer: sealer}
-	// Re-seal anything the previous build left in the clear. Without this
-	// pass, sealing would only apply to groups that happen to be written
-	// again — a group nobody touches would keep its plaintext key in the
-	// file forever, which is most of the exposure this is meant to remove.
+	// Re-seal plaintext left by older builds, or untouched groups would keep clear keys forever.
 	if n, mErr := st.sealLegacyRecords(); mErr != nil {
 		_ = db.Close() //nolint:errcheck
 		return nil, fmt.Errorf("group: sealing existing group keys: %w", mErr)
@@ -106,10 +88,7 @@ func OpenStore(path string, sk cipher.SecKey) (*Store, error) {
 	return st, nil
 }
 
-// MigratedRecords reports how many records OpenStore had to re-seal
-// because they still held plaintext key material. Non-zero exactly once
-// per upgrade; the visor logs it so an operator can see the migration
-// happened rather than having to infer it.
+// MigratedRecords returns how many plaintext records OpenStore re-sealed, for the log.
 func (s *Store) MigratedRecords() int {
 	if s == nil {
 		return 0
@@ -117,9 +96,8 @@ func (s *Store) MigratedRecords() int {
 	return s.migrated
 }
 
-// sealLegacyRecords rewrites every record whose key material is still in
-// the clear. One write transaction, so an interrupted upgrade either
-// re-seals the whole file or none of it.
+// sealLegacyRecords rewrites every record with clear key material in one transaction, so an
+// interrupted upgrade re-seals all or none.
 func (s *Store) sealLegacyRecords() (int, error) {
 	var n int
 	err := s.db.Update(func(tx *bolt.Tx) error {
@@ -167,18 +145,8 @@ func (s *Store) Close() error {
 	return s.db.Close()
 }
 
-// Put writes (or replaces) the record for r.ID.
-//
-// Replay watermarks are the one field that is merged rather than
-// replaced. Every manager op is read-modify-Put, and the reconciler
-// advances watermarks continuously in the background, so a Put built on
-// a record read a moment earlier would carry stale watermarks and undo
-// that progress — reopening the replay window for whatever target the
-// reconciler had just pinned. A lost watermark never re-converges (see
-// the retention note in replay_guard.go), and the resulting failure is
-// the silent one the guard exists to prevent: a replayed RosterOpAdd
-// re-admitting someone an admin evicted. No caller ever legitimately
-// lowers a watermark, so merging costs nothing.
+// Put writes the record for r.ID. Replay watermarks are merged, or a stale read-modify-Put
+// would lower them and let a replayed add re-admit an evicted member.
 func (s *Store) Put(r Record) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -189,15 +157,11 @@ func (s *Store) Put(r Record) error {
 		b := tx.Bucket([]byte(groupsBucket))
 		if raw := b.Get([]byte(r.ID)); raw != nil {
 			var prev Record
-			// Watermarks and Kind are not sealed, so the raw JSON is enough
-			// here and a record we cannot open still contributes its
-			// watermarks.
+			// Watermarks and Kind are not sealed, so raw JSON works even for a record we cannot open.
 			if err := json.Unmarshal(raw, &prev); err == nil {
 				r.MutationSeen = mergeWatermarks(prev.MutationSeen, r.MutationSeen)
 				r.Status = statusAfterWrite(prev.Status, r.Status)
-				// Enforced here rather than in each caller because this is
-				// the one chokepoint every write goes through — see
-				// checkKindStable for why a channel must stay one.
+				// Checked here because every write passes through. See checkKindStable.
 				if err := checkKindStable(r.ID, prev.Kind, r.Kind); err != nil {
 					return err
 				}
@@ -228,10 +192,7 @@ func (s *Store) Get(id string) (Record, bool, error) {
 		found = true
 		return s.decodeRecord(raw, &r)
 	})
-	// Legacy records persisted before the Admins field existed have
-	// Admins == nil. Normalize on every read so AdministeredBy and admin-
-	// gated manager ops see a consistent shape. Idempotent for new
-	// records that already have the founder explicit.
+	// Records from before the Admins field have nil Admins, so normalize on every read.
 	r.EnsureFounderInAdmins()
 	r.EnsureKind()
 	return r, found, err
@@ -250,9 +211,7 @@ func (s *Store) List() ([]Record, error) {
 			if err := s.decodeRecord(v, &r); err != nil {
 				return err
 			}
-			// Mirror Get's legacy-record normalization so any
-			// caller iterating List sees the same admin-shape
-			// and group-kind invariants Get returns.
+			// Normalize as Get does, so List returns the same admin and kind shape.
 			r.EnsureFounderInAdmins()
 			r.EnsureKind()
 			out = append(out, r)
@@ -287,9 +246,7 @@ func (s *Store) MarkMessage(id string, ts time.Time) error {
 	})
 }
 
-// SetMembers replaces the Members slice. Owner-side: drives
-// Publisher.SetAllowlist on the next push. Member-side: updates the
-// "who's in this room" display.
+// SetMembers replaces the Members slice. On the owner the next push sets the allowlist.
 func (s *Store) SetMembers(id string, members []cipher.PubKey) error {
 	return s.update(id, func(r *Record) {
 		r.Members = members
@@ -321,17 +278,13 @@ func (s *Store) SetModeration(id string, st ModState) error {
 	return s.update(id, func(r *Record) { st.applyTo(r) })
 }
 
-// SetKeyState persists a rotated group key plus the ring of retired keys.
-// Read-modify-write inside the transaction, like every other setter here,
-// so it cannot clobber a concurrent roster or moderation change.
+// SetKeyState persists a rotated group key and the retired ring inside one transaction, so
+// it cannot overwrite a concurrent roster or moderation change.
 func (s *Store) SetKeyState(id string, st KeyState) error {
 	return s.update(id, func(r *Record) { st.applyTo(r) })
 }
 
-// SetMutationSeen persists the replay guard's watermarks. Merges rather
-// than replaces: a snapshot taken by one reconciler path can be written
-// while another has already advanced a different target, and the guard
-// must never move a watermark backwards.
+// SetMutationSeen merges replay watermarks, since a stale snapshot must never move one back.
 func (s *Store) SetMutationSeen(id string, seen map[string]time.Time) error {
 	return s.update(id, func(r *Record) { r.MutationSeen = mergeWatermarks(r.MutationSeen, seen) })
 }
@@ -417,9 +370,8 @@ func (s *Store) DeleteJoinRequests(groupID string) error {
 	})
 }
 
-// update is the shared read-modify-write helper. Acquires the write
-// lock, loads the record, applies fn, and saves. Returns an error
-// if no record exists for id.
+// update loads the record for id under the write lock, applies fn and saves it. It errors if
+// there is no record.
 func (s *Store) update(id string, fn func(*Record)) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -430,9 +382,8 @@ func (s *Store) update(id string, fn func(*Record)) error {
 			return fmt.Errorf("group: no record for %s", id)
 		}
 		var r Record
-		// Open the key material before the mutation and re-seal after: a
-		// setter that only touches the roster must not drop the group key,
-		// and one that replaces it (SetKeyState) hands us plaintext.
+		// Open the keys before fn and re-seal after, so a roster change keeps the key and
+		// SetKeyState can hand in plaintext.
 		if err := s.decodeRecord(raw, &r); err != nil {
 			return err
 		}

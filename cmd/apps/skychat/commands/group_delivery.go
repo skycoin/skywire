@@ -1,10 +1,7 @@
 // Package commands cmd/apps/skychat/commands/group_delivery.go c4-app-chat
 //
-// Which group messages already reached the UI. The visor's inbox is a ring in
-// memory with a cursor that only means something for one visor run, so after
-// a visor outage or an app restart the poller starts from nothing. This log
-// survives both, so the app can fetch what it missed from the visor's group
-// history, skip what it already showed, and notify only for what is new.
+// Records which group messages reached the UI, surviving visor outages and app restarts, so
+// missed ones are fetched from history and only new ones notify.
 package commands
 
 import (
@@ -176,10 +173,8 @@ func (l *groupDeliveryLog) save() {
 	}
 }
 
-// groupHistoryBackfill delivers what the visor's group history holds past
-// the newest message each group delivered, the messages an outage or a
-// restart kept out of the inbox. A group the log does not know yet is only
-// seeded, so a first run does not replay the whole history.
+// groupHistoryBackfill delivers history newer than what each group last delivered. An unknown
+// group is only seeded, so a first run does not replay everything.
 func groupHistoryBackfill() error {
 	var groups []visorapi.GroupInfo
 	if err := pairRPCCall("GroupList", func(c visorapi.API) error {
@@ -213,9 +208,8 @@ func groupHistoryBackfill() error {
 	return nil
 }
 
-// groupHistoryAfter walks group id's history back from the newest message to
-// the first one at or before after, oldest first. Without a known after it
-// returns only the newest message.
+// groupHistoryAfter returns group id's messages newer than after, oldest first. With no known
+// after it returns only the newest one.
 func groupHistoryAfter(id string, after time.Time, known bool) ([]visorapi.GroupMessage, error) {
 	limit := groupBackfillPage
 	if !known {

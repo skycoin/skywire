@@ -13,20 +13,8 @@ import (
 	"github.com/0magnet/bottle/vnet"
 )
 
-// ReuseListen binds a TCP listener with SO_REUSEADDR + SO_REUSEPORT so the
-// skysocks-client can rebind its SOCKS port without racing the previous
-// socket's TIME_WAIT.
-//
-// The client rebinds :<addr> twice on EVERY --reconnect cycle: the sessionless
-// "disconnected" listener that serves the branded interstitial while dialing,
-// then the live Client's own listener once the exit is up. Any tunnel-down
-// event (a dead mux leg, an exit restart) ends a cycle and starts a new one, so
-// the port is reopened constantly under normal operation. With a plain
-// net.Listen the reopen could hit "bind: address already in use" (the just-
-// closed socket still in TIME_WAIT) and DROP the app — the exact fail-the-app
-// lifecycle bug. SO_REUSEADDR lets the bind reclaim a TIME_WAIT socket;
-// SO_REUSEPORT covers the brief within-cycle window where the disconnected and
-// live listeners momentarily both hold the addr during handoff.
+// ReuseListen binds with SO_REUSEADDR and SO_REUSEPORT, since every reconnect rebinds the
+// port and TIME_WAIT or handoff overlap would drop the app.
 func ReuseListen(addr string) (net.Listener, error) {
 	// A host: or vnet: address is the OS loopback here. See bottle vnet.
 	addr, _ = vnet.Split(addr)

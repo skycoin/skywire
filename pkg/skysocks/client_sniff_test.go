@@ -10,9 +10,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// socks5ConnectATYP performs a greeting + CONNECT using an explicit ATYP/addr so
-// the IPv4 (0x01) and IPv6 (0x04) request-parsing branches of sniffSOCKS5Status
-// are exercised (the existing tests only use the domain 0x03 branch).
+// socks5ConnectATYP does a greeting and CONNECT with an explicit ATYP, to cover the IPv4
+// and IPv6 parsing branches.
 func socks5ConnectATYP(t *testing.T, addr string, atyp byte, rawAddr []byte, port uint16) net.Conn {
 	t.Helper()
 	conn, err := net.Dial("tcp", addr)
@@ -79,11 +78,8 @@ func TestSniff_IPv6Forwarded(t *testing.T) {
 	}
 }
 
-// runSniff drives the two steps the live path takes — readBrowserRequest then
-// openExitFor — against two in-memory pipe pairs, and hands the test the browser
-// and exit ends so it can feed a scripted negotiation and assert the proceed
-// result. This unit-tests the branch logic directly, without the
-// yamux/ListenAndServe machinery.
+// runSniff drives readBrowserRequest then openExitFor over in-memory pipes and returns both
+// ends and the proceed result.
 func runSniff(t *testing.T, c *Client) (browser, exit net.Conn, result <-chan bool) {
 	t.Helper()
 	connSniff, browserEnd := net.Pipe()
@@ -105,10 +101,8 @@ func runSniff(t *testing.T, c *Client) (browser, exit net.Conn, result <-chan bo
 	return browserEnd, exitEnd, res
 }
 
-// When the browser offers NO no-auth method, the client can't answer locally, so
-// it forwards the greeting to the exit and hands off transparently (proceed=true)
-// without buffering/parsing the CONNECT request — the exit drives the (auth)
-// negotiation end-to-end.
+// With no no-auth method the client forwards the greeting and hands off, without parsing
+// CONNECT, so the exit drives auth.
 func TestSniff_NonNoAuthHandoff(t *testing.T) {
 	c, _ := newTestClient(t)
 	defer c.Close() //nolint:errcheck
@@ -141,9 +135,8 @@ func TestSniff_NonNoAuthHandoff(t *testing.T) {
 	}
 }
 
-// An unknown CONNECT address type is a non-status target: the client answers the
-// browser's no-auth greeting locally, then opens the exit (greeting + no-auth
-// reply), forwards the request as-is, and hands off (proceed=true).
+// An unknown address type is not a status target, so the client opens the exit, forwards
+// the request as is and hands off.
 func TestSniff_UnknownATYPHandoff(t *testing.T) {
 	c, _ := newTestClient(t)
 	defer c.Close() //nolint:errcheck

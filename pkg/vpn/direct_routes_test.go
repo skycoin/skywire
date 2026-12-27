@@ -139,10 +139,8 @@ func TestRepinNeedsAGateway(t *testing.T) {
 	require.Equal(t, "192.168.1.1", tb.routes["203.0.113.10"], "routes stay when there is nothing to move to")
 }
 
-// TestDirectRouteSkipsIPv6: a tester's Pi failed to start the vpn client
-// because a transport peer had an IPv6 address and "route add <ipv6>/32 via
-// <ipv4 gateway>" is refused. The tunnel takes only IPv4, so IPv6 needs no
-// direct route.
+// TestDirectRouteSkipsIPv6 checks that IPv6 peers get no direct route, as an IPv6 route
+// via an IPv4 gateway is refused and fails startup.
 func TestDirectRouteSkipsIPv6(t *testing.T) {
 	for addr, want := range map[string]bool{
 		"203.0.113.7":        true,
@@ -158,9 +156,8 @@ func TestDirectRouteSkipsIPv6(t *testing.T) {
 	require.NoError(t, c.removeDirectRoute(netip.MustParseAddr("2001:db8::1")))
 }
 
-// TestDirectRoutesUndoneOnFailure: when one direct route fails, Serve
-// returns before it defers the cleanup, so the routes added before the
-// failure must be removed by setupDirectRoutes itself.
+// TestDirectRoutesUndoneOnFailure checks that setupDirectRoutes removes routes added
+// before a failure, since Serve has not deferred cleanup yet.
 func TestDirectRoutesUndoneOnFailure(t *testing.T) {
 	c, rr := testClient(t)
 	c.directIPs = []netip.Addr{netip.MustParseAddr("192.0.2.1"), netip.MustParseAddr("192.0.2.2"), netip.MustParseAddr("192.0.2.3")}

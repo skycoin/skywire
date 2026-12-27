@@ -16,10 +16,8 @@ import (
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
-// The commands here speak HTTP to skychat at --addr. A skychat started with
-// --portless has no such address, and one on a --via visor is not local, so
-// requests for --addr go through the visor's RPC instead when nothing listens
-// there or --via is set. An explicit --addr is always used as given.
+// These commands speak HTTP to skychat at --addr. With --via, or if nothing listens
+// there, they go through the visor RPC. An explicit --addr is always used as given.
 var (
 	chatTransport = &visorTransport{next: http.DefaultTransport}
 	chatClient    = &http.Client{Transport: chatTransport}

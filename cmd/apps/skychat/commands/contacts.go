@@ -1,28 +1,7 @@
 // Package commands cmd/apps/skychat/commands/contacts.go c4-app-chat
 //
-// The address book's HTTP surface, and the one function every display path
-// should use to turn a public key into something a human recognizes.
-//
-//	GET  /contacts          the whole book: {"<pk>": "<name>", …}
-//	POST /contacts          {pk, name} — set, or forget with an empty name
-//	POST /contacts/import   {names:{…}} — fill gaps only (UI migration)
-//
-//	GET    /contacts/book         {available, contacts:{"<pk>": "<name>", …}}
-//	POST   /contacts/book         {pk, name} — save a key to the visor book
-//	DELETE /contacts/book?pk=     take a key off the visor book
-//	POST   /contacts/book/import  {pks:[…]} — fill gaps only (UI migration)
-//
-// The book routes are the address book itself: which keys the operator
-// keeps. That list is the visor contact book, the one the hypervisor's
-// Contacts page and `skywire cli contacts` edit, so a contact saved in any
-// of them shows in all. The nickname routes above stay separate: a nickname
-// can label any key, saved or not, and it wins over the book's name.
-//
-// Why it is served rather than kept in the UI: a nickname used to live in the
-// chat page's localStorage, where the two surfaces that need it most could not
-// see it — a notification title, composed here in Go, and a phone's native
-// call screen, which is Kotlin. Both showed hex for a person the user had
-// already named. See pkg/skychat/contacts for the rest of the reasoning.
+// HTTP surface of the nicknames (/contacts) and of the visor contact book (/contacts/book).
+// Names are served from Go so notifications and native call screens can use them too.
 package commands
 
 import (
@@ -37,26 +16,21 @@ import (
 	"github.com/skycoin/skywire/pkg/skychat/contacts"
 )
 
-// contactStore is the open address book, or nil when it could not be opened —
-// in which case every path here degrades to the shortened key rather than
-// failing, because a chat that will not start over a nickname file is worse
-// than a chat that shows keys.
+// contactStore is the open address book, or nil when it could not be opened. Every path then
+// falls back to the shortened key so that chat still starts.
 var contactStore *contacts.Store
 
 // registerContactHandlers wires the address-book routes.
 func registerContactHandlers(mux *http.ServeMux) {
-	// "/contacts/import" is registered first so ServeMux's longest-pattern
-	// match reaches it; "/contacts" is an exact path and would not shadow it,
-	// but the ordering makes the intent readable.
+
 	mux.HandleFunc("/contacts/import", requireAuthFunc(contactsImportHandler))
 	mux.HandleFunc("/contacts/book/import", requireAuthFunc(contactsBookImportHandler))
 	mux.HandleFunc("/contacts/book", requireAuthFunc(contactsBookHandler))
 	mux.HandleFunc("/contacts", requireAuthFunc(contactsHandler))
 }
 
-// contactStorePath is where the book lives: beside the app's other state, in
-// its own work dir, named for the identity — see identity.go for why the
-// visor's key is part of the name.
+// contactStorePath is where the book lives, in the app's work dir. It is named for the
+// identity, so the visor's key is part of the name (see identity.go).
 func contactStorePath() string {
 	return identityStatePath(stateDir(), identityScope(), "skychat-contacts.json")
 }
@@ -137,13 +111,8 @@ func contactNames() map[string]string {
 	return contactStore.All()
 }
 
-// displayName is what to CALL a peer anywhere a human will read it.
-//
-// The operator's skychat nickname wins, then the visor contact book, then the
-// shortened key. A name the peer publishes about itself is not consulted here
-// on purpose — the UI fetches those over the network (which a notification
-// path must never do) and writes one into the address book when there is no
-// nickname yet, so by the time it matters it is already the first case.
+// displayName names a peer by skychat nickname, then visor contact book, then shortened key.
+// It never fetches the peer's published name, because a notification path must not use it.
 func displayName(pk string) string {
 	if name := contactStore.Name(pk); name != "" {
 		return name
@@ -223,8 +192,7 @@ func bookRefresh() (names map[string]string, ok bool) {
 	return fresh, true
 }
 
-// bookContactName is the name a key gets when skychat adds it to the visor
-// book: the one given, else the nickname, else the shortened key, because a
+// bookContactName is the given name, else the nickname, else the shortened key, because a
 // visor contact needs a name.
 func bookContactName(pk cipher.PubKey, given string) string {
 	if name := strings.TrimSpace(given); name != "" {
@@ -289,9 +257,8 @@ func contactsBookHandler(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// contactsBookImportHandler moves the page's older saved-contacts list
-// (localStorage) into the visor book. Keys the book holds keep their contact,
-// and malformed keys are skipped rather than failing the batch.
+// contactsBookImportHandler moves the page's old localStorage contacts into the visor book.
+// Keys the book holds are kept, and malformed keys are skipped without failing the batch.
 func contactsBookImportHandler(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "POST only", http.StatusMethodNotAllowed)

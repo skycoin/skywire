@@ -1,10 +1,7 @@
 // Package commands cmd/apps/skychat/commands/group_file_test.go c4-app-chat
 //
-// Unit coverage for the group file-share feature: the file-reference envelope
-// that rides a group feed (encode/parse), the read-side enrichment that adds
-// file_* fields (+ a /files/ URL when the bytes are held locally), the
-// sender-side publish (served copy + GroupSend of the reference), and the
-// end-to-end enrichment through the /group/<id>/history handler.
+// Tests for group file sharing, covering the envelope, read-side enrichment, publish and
+// /group/<id>/history.
 package commands
 
 import (
@@ -36,9 +33,8 @@ func TestEncodeParseGroupFileText_RoundTrip(t *testing.T) {
 }
 
 func TestParseGroupFileText_Negatives(t *testing.T) {
-	// Each of these must NOT be read as a file reference: the cheap prefix/
-	// substring gate rejects the first three without touching JSON; the last
-	// two reach the parser but fail the envelope/id checks.
+	// None is a file reference. The first three fail the cheap check, and the last two reach the
+	// parser and fail the envelope or id checks.
 	for _, txt := range []string{
 		"",                                  // empty
 		"just a normal chat line",           // no leading brace
@@ -140,9 +136,8 @@ func TestSendFileToVisorGroup_StatFailsBeforePublish(t *testing.T) {
 	}
 }
 
-// TestGroupHistory_EnrichesFileRow drives parseGroupFileText + enrichGroupFileRow
-// through the real /group/<id>/history handler: a file-reference message is
-// surfaced with a 📎 label and file_* fields, alongside untouched plain text.
+// TestGroupHistory_EnrichesFileRow checks through the history handler that a file reference
+// gets a 📎 label and file_* fields, and plain text is untouched.
 func TestGroupHistory_EnrichesFileRow(t *testing.T) {
 	fileText, err := encodeGroupFileText(groupFileMeta{ID: "hist-file-1", Name: "clip.mp4", Size: 7})
 	if err != nil {

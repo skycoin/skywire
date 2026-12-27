@@ -1,23 +1,5 @@
-// Package node pkg/cxo/node/conn_init_idempotent_test.go pins the
-// idempotency of Node.onConnInitErr / Node.onConnInit so a second
-// caller that reaches the same Conn (the production race shape:
-// isNew handshaker fails + isPending waiter's waitForInit returns
-// and pre-fix also called onConnInitErr) cannot double-close
-// c.initq and panic the visor.
-//
-// The prod panic — verified in journalctl on a CPU-starved host where
-// every dmsg handshake was timing out — was:
-//
-//	panic: close of closed channel
-//	goroutine 634 [running]:
-//	github.com/skycoin/skywire/pkg/cxo/node.(*Node).onConnInitErr+0xe5
-//	  ... node.go:553
-//	github.com/skycoin/skywire/pkg/cxo/node.(*Node).initConn+0x1eb
-//	  ... node.go:488   (the redundant isPending-waiter call removed here)
-//
-// Test target is the idempotency guard itself — Conn.initClosed gated
-// by Node.mx — independent of whether the call site removed in
-// node.go:488 ever fires again.
+// Pins that onConnInit and onConnInitErr are idempotent, so a second call on a Conn
+// cannot close c.initq twice and panic the visor.
 
 package node
 
@@ -27,9 +9,7 @@ import (
 	"testing"
 )
 
-// newTestNode builds a Node with the sharded conn maps initialized.
-// Test-only: callers don't need a Container/transports/RPC, just the
-// init-signal plumbing.
+// newTestNode builds a Node with only the sharded conn maps, for the init signal tests.
 func newTestNode() *Node {
 	return &Node{
 		conns:   newAddrConnMap(),
@@ -37,9 +17,7 @@ func newTestNode() *Node {
 	}
 }
 
-// newTestConnInitClosed returns a Conn pre-signaled as init-published
-// (initClosed=true, initq already closed). Mirrors the state any
-// production Conn is in after onConnInit or onConnInitErr has run.
+// newTestConnInitClosed returns a Conn whose init result is already published.
 func newTestConnInitClosed(initErr error) *Conn {
 	c := &Conn{
 		initq:   make(chan struct{}),
@@ -51,12 +29,8 @@ func newTestConnInitClosed(initErr error) *Conn {
 }
 
 func TestNode_OnConnInitErr_SecondCallNoOp(t *testing.T) {
-	// Pre-set c.initClosed to simulate "first onConnInitErr already
-	// ran"; call onConnInitErr again and assert it returned without
-	// mutating state. Pre-fix the function would have proceeded to
-	// `close(c.initq)` and panicked. Post-fix it returns at the
-	// initClosed gate before touching c.initq, c.initErr, or the
-	// conn maps.
+	// With initClosed preset, a second onConnInitErr must return before touching initq,
+	// initErr or the conn maps.
 	n := newTestNode()
 	firstErr := errors.New("first publisher's error")
 	c := newTestConnInitClosed(firstErr)
@@ -66,29 +40,22 @@ func TestNode_OnConnInitErr_SecondCallNoOp(t *testing.T) {
 	secondErr := errors.New("second caller's error")
 	n.onConnInitErr(c, secondErr)
 
-	// initErr must still be the first caller's — the second call
-	// did not overwrite, proving the guard kicked in before reaching
-	// the assignment.
+	// initErr must still be the first caller's.
 	if c.initErr != firstErr {
 		t.Errorf("initErr clobbered by second call: got %v, want %v (guard let the assignment through)", c.initErr, firstErr)
 	}
 }
 
 func TestNode_OnConnInit_SecondCallNoOp(t *testing.T) {
-	// Same property for the success-path companion. onConnInit also
-	// closes c.initq and must respect the c.initClosed gate so a
-	// stale callback (e.g. a reused Conn pointer after the cleanup
-	// path) can't panic the visor either.
+	// onConnInit also closes c.initq and must respect c.initClosed.
 	n := newTestNode()
 	c := newTestConnInitClosed(nil)
 
 	// Should be a no-op; absence of panic is the assertion.
 	n.onConnInit(c)
 
-	// Sharded conn maps must be untouched — pre-fix the function
-	// unconditionally wrote into addrToConn/pkToConn, which would
-	// nil-deref on the bare-Conn test fixture; the guard's early-
-	// return prevents the deref entirely.
+	// The conn maps must stay untouched. The guard returns before anything that would
+	// nil-deref on a bare Conn.
 	if got := n.conns.activeLen(); got != 0 {
 		t.Errorf("active conn map mutated past the initClosed guard: len = %d, want 0", got)
 	}
@@ -98,18 +65,8 @@ func TestNode_OnConnInit_SecondCallNoOp(t *testing.T) {
 }
 
 func TestNode_OnConnInitErr_ConcurrentCallersNoPanic(t *testing.T) {
-	// Reproduces the production goroutine shape: N callers all reach
-	// onConnInitErr for the same Conn from different goroutines
-	// (isNew handshake-failed + 1..N isPending waiters that pre-fix
-	// also invoked onConnInitErr). Without the guard one wins the
-	// close(c.initq) and the others panic with "close of closed
-	// channel". With the guard exactly one wins and the rest no-op.
-	//
-	// Bypass c.Address() (would nil-deref on the bare Conn) by
-	// pre-asserting initClosed=true before the goroutines start, so
-	// every concurrent caller hits the guard. The race detector
-	// would catch an unsynchronized write to initClosed if a future
-	// change weakened it from atomic.Bool back to a plain bool.
+	// Many concurrent onConnInitErr callers on one Conn. initClosed is preset to avoid
+	// c.Address() on the bare Conn, and -race catches an unsynchronized write.
 	n := newTestNode()
 	c := newTestConnInitClosed(nil)
 
@@ -119,10 +76,7 @@ func TestNode_OnConnInitErr_ConcurrentCallersNoPanic(t *testing.T) {
 	for range N {
 		go func() {
 			defer wg.Done()
-			// Every concurrent caller hits the guard. Pre-fix any of
-			// these would have proceeded to close(c.initq) and the
-			// second one to win the close panicked the visor with
-			// "close of closed channel".
+			// Every caller must stop at the guard, or a second close(c.initq) panics.
 			n.onConnInitErr(c, errors.New("waiter"))
 		}()
 	}

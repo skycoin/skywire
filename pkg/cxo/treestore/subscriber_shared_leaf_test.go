@@ -13,9 +13,8 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 )
 
-// TestSubscriberCacheSharesStoredObjects checks that a filled leaf is held
-// once: the cache value points into the CXO store's object, WalkShared hands
-// out that same memory, and its capacity stops at its length.
+// TestSubscriberCacheSharesStoredObjects checks that a leaf is held once: cache and
+// WalkShared use the store object's memory, with capacity cut to length.
 func TestSubscriberCacheSharesStoredObjects(t *testing.T) {
 	pkA, skA := cipher.GenerateKeyPair()
 	pub, err := NewWithTCP("127.0.0.1:0", skA, PubConfig{InMemoryDB: true, BatchWindow: 5 * time.Millisecond})

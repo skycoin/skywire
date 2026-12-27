@@ -1,8 +1,7 @@
 // Package group pkg/skychat/group/filekey_test.go c3-app-chat
 //
-// Attachment keys: that they are scoped to one file in one group, that the
-// group key never has to leave to produce one, and that the ring is offered
-// in the order that keeps an attachment readable across a rotation.
+// Tests that attachment keys are scoped to one file in one group and ordered so they
+// survive a key rotation.
 package group
 
 import (
@@ -25,10 +24,8 @@ func TestDeriveFileKeyIsScopedAndDeterministic(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, k1, again, "the derivation is not deterministic — the same file would seal and open under different keys")
 
-	// A different file, a different group, or a different group key all
-	// produce a different key. The first is what bounds a leaked file key
-	// to one attachment; the second is what stops an id collision across
-	// groups from mattering.
+	// A different file, group or group key must give a different key, which bounds a leak and
+	// covers ID collisions.
 	other, err := deriveFileKey(groupKey, "gid-a", "file-2")
 	require.NoError(t, err)
 	require.NotEqual(t, k1, other, "two files in one group share a key")
@@ -63,9 +60,8 @@ func TestFileKeysAreAbsentForAPlaintextGroup(t *testing.T) {
 	require.Nil(t, open)
 }
 
-// The ordering is the whole contract: seal with the current key, try the
-// current key first when opening, and keep the retired ones available so a
-// rotation does not make yesterday's attachment unreadable.
+// TestFileKeysCoverTheRingCurrentFirst checks that sealing uses the current key, opening
+// tries it first, and retired keys stay so older attachments still open.
 func TestFileKeysCoverTheRingCurrentFirst(t *testing.T) {
 	cur := bytes.Repeat([]byte{0xa1}, 32)
 	old := bytes.Repeat([]byte{0xa0}, 32)
@@ -92,9 +88,8 @@ func TestFileKeysCoverTheRingCurrentFirst(t *testing.T) {
 	require.Equal(t, wantOld, open[1], "the retired key is not offered for older attachments")
 }
 
-// An encrypted group with no key at all is an error, not a silent
-// plaintext fallback — that distinction is what keeps a joiner whose
-// admission response is still in flight from publishing a readable file.
+// TestFileKeysFailWhenAnEncryptedGroupHoldsNoKey checks for an error, not a plaintext
+// fallback, so a joiner awaiting admission cannot publish a readable file.
 func TestFileKeysFailWhenAnEncryptedGroupHoldsNoKey(t *testing.T) {
 	r := Record{ID: uuid.NewString(), Mode: ModePrivate, Kind: KindPrivate}
 	_, _, err := r.FileKeys("file-1")

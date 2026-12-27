@@ -1,7 +1,6 @@
 // Package commands cmd/apps/skychat/commands/group_handlers_test.go c4-app-chat
 //
-// Unit coverage for the browser-facing /group HTTP proxy: each handler
-// relays to the visor's GroupX RPC (a fake here) and shapes the response.
+// Tests for the /group HTTP proxy, with a fake visor GroupX RPC.
 package commands
 
 import (
@@ -30,9 +29,8 @@ type groupAPI struct {
 	promoted []cipher.PubKey
 	demoted  []cipher.PubKey
 	history  []visorapi.GroupMessage // returned by GroupHistory when non-nil
-	// fileKey, when set, is handed back by GroupFileKey as both the seal
-	// and open key — the encrypted-group case. Empty means a plaintext
-	// group.
+	// fileKey, when set, is GroupFileKey's seal and open key (an encrypted group). Empty means a
+	// plaintext group.
 	fileKey      []byte
 	fileKeyCalls []visorapi.GroupFileKeyArgs
 }
@@ -55,9 +53,8 @@ func (a *groupAPI) GroupSend(args visorapi.GroupSendArgs) error {
 	return nil
 }
 
-// GroupFileKey answers the attachment-key lookup. Zero value = a plaintext
-// group (no key, nothing to seal), which is what most of these tests want;
-// set fileKey to exercise the sealed path.
+// GroupFileKey answers the attachment-key lookup. The zero value is a plaintext group, and
+// setting fileKey exercises the sealed path.
 func (a *groupAPI) GroupFileKey(args visorapi.GroupFileKeyArgs) (visorapi.GroupFileKeyResult, error) {
 	a.fileKeyCalls = append(a.fileKeyCalls, args)
 	if len(a.fileKey) == 0 {
@@ -97,10 +94,8 @@ func (a *groupAPI) GroupHistory(id string, _ int) ([]visorapi.GroupMessage, erro
 	return []visorapi.GroupMessage{{GroupID: id, Text: "old", TS: time.Now().UTC()}}, nil
 }
 
-// GroupHistoryPage is what the /group/<id>/history route actually calls now
-// that history is paged. Answered from the same `history` field, filtered by
-// the Before cursor so a test can exercise paging without a real store:
-// without the filter a scroll-back would return the same page forever.
+// GroupHistoryPage serves the history route from `history`, filtered by Before, or a
+// scroll-back would return the same page forever.
 func (a *groupAPI) GroupHistoryPage(args visorapi.GroupHistoryPageArgs) ([]visorapi.GroupMessage, error) {
 	msgs, err := a.GroupHistory(args.GroupID, args.Limit)
 	if err != nil {
@@ -240,11 +235,8 @@ func TestGroupItemHandler(t *testing.T) {
 	}
 }
 
-// Promote / demote had no route here for a long time: the visor RPC and
-// the CLI both had them, so nothing looked missing, but a browser-only
-// operator could never create a second admin — and an invite names the
-// group's admins, so the founder stayed the only way in. Route coverage
-// is what would have caught it.
+// TestGroupItemHandler_PromoteDemote covers the routes. Without them a browser-only operator
+// cannot create a second admin.
 func TestGroupItemHandler_PromoteDemote(t *testing.T) {
 	fake := &groupAPI{}
 	withFakePairRPC(t, fake)

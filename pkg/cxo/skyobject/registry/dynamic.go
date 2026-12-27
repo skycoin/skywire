@@ -8,19 +8,15 @@ import (
 	"github.com/skycoin/skycoin/src/cipher/encoder"
 )
 
-// A Dynamic represents reference to object
-// of some type. The Dynamic keeps reference
-// to object and reference to the type
-// It is like an interface
+// Dynamic is a reference to an object together with a reference to its type, much like an
+// interface.
 type Dynamic struct {
 	Hash   cipher.SHA256 // Hash of CX object
 	Schema SchemaRef     // Schema is reference to schema
 }
 
-// IsValid returns true if the Dynamic is blank, full
-// or has reference to shcema only. A Dynamic is invalid if
-// it has reference to object but deosn't have reference to
-// shcema
+// IsValid reports whether the Dynamic is blank, full or schema only. A reference to an
+// object without a schema reference is invalid.
 func (d *Dynamic) IsValid() bool {
 	if d.Schema.Blank() {
 		return d.Hash == (cipher.SHA256{})
@@ -63,10 +59,8 @@ func (d *Dynamic) Value(
 	return get(pack, d.Hash, obj)
 }
 
-// SetValue replacing the Dynamic.Hash with new.
-// Use nil to make it blank. Be careful, the SetValue
-// never checks and sets Schema hash. E.g. the
-// SchemaRef field will not be changed
+// SetValue replaces Dynamic.Hash, and nil makes it blank. It never checks or sets the
+// schema hash.
 func (d *Dynamic) SetValue(
 	pack Pack, //       : pack to save
 	obj any, // : an encodable object
@@ -89,17 +83,14 @@ func (d *Dynamic) SetValue(
 	return
 }
 
-// Clear the Dynamic making it blank.
-// It clears both object reference and
-// schema reference
+// Clear makes the Dynamic blank, clearing both the object and schema references.
 func (d *Dynamic) Clear() {
 	d.Hash = cipher.SHA256{}
 	d.Schema = SchemaRef{}
 }
 
-// Walk through the Dynamic. The walkFunc never be called with
-// SchemaRef. It receive only hash of object. See WalkFunc for
-// details
+// Walk walks through the Dynamic. The walkFunc only receives object hashes, never
+// SchemaRef. See WalkFunc.
 func (d *Dynamic) Walk(
 	pack Pack,
 	walkFunc WalkFunc,

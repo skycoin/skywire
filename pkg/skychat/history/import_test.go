@@ -2,12 +2,8 @@
 
 // Package history pkg/skychat/history/import_test.go c3-app-chat — Store.Import across both backends.
 //
-// Import is what moves a chat from one device to another, so the properties
-// that matter are the ones a migration depends on: it is not rate limited
-// (Append is, and at 20/min an archive would arrive as a handful of
-// messages), running it twice changes nothing, and it reports honestly what
-// the store will not keep. Both backends run the same table so they cannot
-// drift; the file carries !js only because BoltStore does.
+// Tests Import on both backends. It is not rate limited, is idempotent and reports what the
+// store will not keep.
 package history
 
 import (
@@ -63,10 +59,8 @@ func TestImport_IsNotRateLimited(t *testing.T) {
 			t.Fatalf("read back %d messages, want 50", len(got))
 		}
 
-		// The live path must still be limited — Import bypassing it is not
-		// a license for a peer to flood the disk.
-		// The limit counts per calendar minute, so keep the burst inside one;
-		// straddling a boundary would legitimately admit up to twice the cap.
+		// The live path stays limited. The limit is per calendar minute, so keep the burst within
+		// one.
 		if d := time.Until(time.Now().Truncate(time.Minute).Add(time.Minute)); d < 5*time.Second {
 			time.Sleep(d + 100*time.Millisecond)
 		}
@@ -219,9 +213,8 @@ func TestImport_GroupMessages(t *testing.T) {
 	})
 }
 
-// The per-peer cap keeps the newest end of an over-large archive, and says
-// how much it dropped — the number that decides whether the old device can
-// be wiped.
+// TestImport_ReportsWhatTheCapEvicts checks that the newest end is kept and the dropped
+// count reported.
 func TestImport_ReportsWhatTheCapEvicts(t *testing.T) {
 	peer := testPeer("03a1")
 	base := time.Now().UTC().Add(-time.Hour)
@@ -252,9 +245,8 @@ func TestImport_ReportsWhatTheCapEvicts(t *testing.T) {
 	})
 }
 
-// Anything already past the retention window is stored and counted, because
-// the sweep is about to take it and the operator needs to know before they
-// wipe the source device.
+// TestImport_CountsRecordsTheSweepWillTake checks that records past retention are stored and
+// counted.
 func TestImport_CountsRecordsTheSweepWillTake(t *testing.T) {
 	peer := testPeer("03b1")
 	now := time.Now().UTC()

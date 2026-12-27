@@ -1,8 +1,6 @@
 // Package group pkg/skychat/group/key_policy_test.go c3-app-chat
 //
-// The two halves of bounded key epochs: the ephemeral wrap (a rotation
-// an admin's identity key can no longer open) and the age/volume policy
-// that makes epochs advance without an eviction to trigger them.
+// Tests for ephemeral key wraps and the age and volume rotation policy.
 package group
 
 import (
@@ -15,10 +13,8 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 )
 
-// THE property. Before ephemeral wraps, an attacker who captured a feed
-// and later obtained an admin's identity secret could unwrap every group
-// key that admin ever issued — the epochs were decorative against
-// exactly that threat. Now the issuer's own identity key opens nothing.
+// TestRotationIsNotOpenableWithTheIssuersIdentityKey checks that a leaked admin identity
+// secret cannot unwrap the group keys that admin issued.
 func TestRotationIsNotOpenableWithTheIssuersIdentityKey(t *testing.T) {
 	issuerPK, issuerSK := cipher.GenerateKeyPair()
 	memberPK, memberSK := cipher.GenerateKeyPair()
@@ -82,9 +78,7 @@ func TestRotationUsesOneEphemeralKeyAndIsolatesRecipients(t *testing.T) {
 	require.Equal(t, key, openedB)
 }
 
-// EphPK decides which key a recipient derives against, so it has to be
-// covered by the signature — otherwise anyone able to rewrite the leaf
-// could make the wrap silently unopenable.
+// EphPK must be signed, or a rewritten leaf could make the wrap silently unopenable.
 func TestEphemeralKeyIsSigned(t *testing.T) {
 	_, issuerSK := cipher.GenerateKeyPair()
 	memberPK, _ := cipher.GenerateKeyPair()

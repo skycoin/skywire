@@ -1,64 +1,7 @@
 // Package group pkg/skychat/group/moderation.go c3-app-chat
-// signed envelopes for the moderation half of admission control:
-// ban / unban, mute / unmute, and the group-wide read-only toggle.
 //
-// Third member of the gossip family alongside RosterMutation (who is
-// in the group) and AdminMutation (who has authority). Same shape,
-// same authority gate on apply — only a current admin's mutation is
-// applied — and its own domain tag in the canonical bytes so a
-// signature over a roster or admin envelope can never be replayed as
-// a ban. See the domainRoster/domainAdmin/domainMod block in gossip.go.
-//
-// # Where each control is actually enforced
-//
-// The group topology is federated: every member publishes to their own
-// CXO feed and the others subscribe directly. There is no chokepoint a
-// server could filter at, so the enforcement point differs per control
-// and it's worth being precise about which are structural and which
-// are cooperative.
-//
-//	control     | enforced by                                  | strength
-//	------------|----------------------------------------------|----------
-//	not member  | publisher's SubscriberAllowlist refuses the   | structural
-//	            | CXO subscribe; not in Members so nobody       |
-//	            | subscribes to their feed                      |
-//	ban         | all of the above, PLUS the join-request gate  | structural
-//	            | refuses re-entry, PLUS reader-side drop       |
-//	mute        | reader-side drop of their msgs/ leaves +      | cooperative
-//	            | local composer lock                           |
-//	read-only   | reader-side drop of non-admin msgs/ leaves +  | cooperative
-//	            | local composer lock                           |
-//	remove msg  | every honest visor deletes the leaf from its  | cooperative
-//	            | own feed + reader-side drop; message_remove.go|
-//	pin msg     | admin-signed (or member, if granted) record;  | display
-//	            | readers list it; message_pin.go               |
-//	permissions | reader-side drop of member leaves needing a   | cooperative
-//	            | withheld right + admins don't mirror them +   |
-//	            | local composer lock; permissions.go           |
-//	slow mode   | reader-side drop of a member's later leaves   | cooperative
-//	            | in the same fixed window + composer countdown |
-//	add members | BuildInvite refused to members without the    | local
-//	            | right; admission still goes through admins    |
-//	change info | rename record applied only from an admin or a | cooperative
-//	            | member holding the right                      |
-//
-// Visors from before pins and permissions reject ops above
-// ModOpMessageRemove as unknown, so they neither show pins nor enforce
-// the rules. A member running one sees what the rules would drop, the
-// same limit as mute.
-//
-// "Cooperative" means a patched client can still emit bytes onto its
-// own feed. It cannot make anyone render them: the mute/read-only
-// state is admin-signed, converges to every member through this
-// envelope, and every honest reader drops the leaf before it reaches
-// the inbox. Muting is a moderation control, not a capability
-// revocation — banning is the capability revocation, and it is
-// structural precisely because it takes the allowlist seat away.
-//
-// Making mute structural would mean routing every message through an
-// admin again, which is the single-point-of-failure the federated
-// design exists to remove. Not worth it to harden a control whose
-// realistic adversary is a spammer with a stock client.
+// Signed ban, mute and read-only envelopes. Ban is structural through the allowlist. Mute
+// and the rest are only reader-side drops, so a patched client can still emit them.
 package group
 
 import (
@@ -76,28 +19,20 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 )
 
-// ModerationPathPrefix is the CXO path prefix for signed moderation
-// envelopes on an admin's feed: "<ModerationPathPrefix>/<seq>".
-// Parallel to RosterPathPrefix / AdminPathPrefix.
+// ModerationPathPrefix is the CXO path prefix of signed moderation envelopes on an admin's
+// feed, as "<ModerationPathPrefix>/<seq>".
 const ModerationPathPrefix = "mod"
 
-// ModOp is the kind of moderation mutation. Small integer for
-// canonical-bytes compactness, same as RosterOp / AdminOp.
-//
-// Numbering starts where it does (not at 1) purely for readability in
-// logs; the domain tag — not the op value — is what keeps these from
-// colliding with the other envelope families.
+// ModOp is the kind of moderation mutation. The domain tag, not the op value, keeps these
+// apart from the other envelope families.
 type ModOp uint8
 
 const (
-	// ModOpBan bars PeerPK from the group: drops the allowlist seat,
-	// removes from Members, refuses future join requests, and drops
-	// any in-flight leaves. Idempotent.
+	// ModOpBan bars PeerPK, removing its seat and membership, refusing joins and dropping its
+	// leaves. Idempotent.
 	ModOpBan ModOp = 1
 
-	// ModOpUnban lifts a ban. Does NOT re-admit — the PK must ask to
-	// join again, which is the point: unban means "you may ask", not
-	// "you're back in".
+	// ModOpUnban lifts a ban. It does not re-admit, so the PK must ask to join again.
 	ModOpUnban ModOp = 2
 
 	// ModOpMute restricts PeerPK from posting while leaving read
@@ -107,26 +42,22 @@ const (
 	// ModOpUnmute lifts a mute. Idempotent.
 	ModOpUnmute ModOp = 4
 
-	// ModOpReadOnly suspends posting for every non-admin. Group-scope:
-	// PeerPK is the zero value, which the validators permit for this
-	// op alone.
+	// ModOpReadOnly suspends posting for every non-admin. It is group-scoped, so PeerPK is zero.
 	ModOpReadOnly ModOp = 5
 
 	// ModOpReadWrite lifts read-only. Group-scope, PeerPK zero.
 	ModOpReadWrite ModOp = 6
 
-	// ModOpPeerBackfillOn allows any online member to serve the group's
-	// history and messages, not just admins. Group-scope, PeerPK zero.
-	// See Record.PeerBackfillDisabled for the trade an admin is making.
+	// ModOpPeerBackfillOn lets any member serve history, not only admins. PeerPK is zero.
+	// See Record.PeerBackfillDisabled.
 	ModOpPeerBackfillOn ModOp = 7
 
 	// ModOpPeerBackfillOff restricts serving to admins only — the
 	// original topology. Group-scope, PeerPK zero.
 	ModOpPeerBackfillOff ModOp = 8
 
-	// ModOpMessageRemove deletes one message for everyone. PeerPK is its
-	// sender, and MessageTSNano and MessageSHA256 pin the exact message so
-	// the record cannot be pointed at another one. See message_remove.go.
+	// ModOpMessageRemove deletes one message for everyone. PeerPK is its sender, and
+	// MessageTSNano and MessageSHA256 pin the message. See message_remove.go.
 	ModOpMessageRemove ModOp = 9
 
 	// ModOpMessagePin and ModOpMessageUnpin pin or unpin one message for the
@@ -161,12 +92,8 @@ func (o ModOp) targetsMessage() bool {
 	return o == ModOpMessageRemove || o == ModOpMessagePin || o == ModOpMessageUnpin
 }
 
-// ModerationMutation is one signed moderation instruction, issued by
-// an admin and applied independently on every subscribing visor.
-//
-// PeerPK is the target for peer-scoped ops and the zero value for
-// group-scoped ones (read-only toggles). The signature covers the
-// canonical-bytes encoding including the moderation domain tag.
+// ModerationMutation is one admin-signed moderation instruction. PeerPK is zero for
+// group-scoped ops, and the signature covers the moderation domain tag.
 type ModerationMutation struct {
 	GroupID   uuid.UUID     `json:"group_id"`
 	Op        ModOp         `json:"op"`
@@ -191,16 +118,12 @@ type ModerationMutation struct {
 	GroupName string `json:"group_name,omitempty"`
 }
 
-// ErrGossipBanFounder is returned when a moderation mutation would ban
-// or mute the group's founder. The founder is the recovery anchor for
-// the whole record (immutable admin, invite trust root); letting a
-// promoted admin silence them would be a takeover primitive.
+// ErrGossipBanFounder is returned for a ban or mute of the founder, which would let a
+// promoted admin take over the group.
 var ErrGossipBanFounder = errors.New("gossip: cannot ban or mute founder")
 
-// canonicalBytesMod returns the deterministic signed byte sequence for
-// a moderation mutation. Layout mirrors the roster/admin canonicalizers
-// with the moderation domain tag substituted; see canonicalBytesRoster
-// for the field-ordering rationale.
+// canonicalBytesMod returns the signed bytes of a moderation mutation, laid out as
+// canonicalBytesRoster with the moderation domain tag.
 func canonicalBytesMod(m ModerationMutation) []byte {
 	buf := make([]byte, 0, 1+1+16+1+33+8+8+33)
 	buf = append(buf, gossipCanonicalVersion, domainMod)
@@ -234,15 +157,8 @@ func canonicalBytesMod(m ModerationMutation) []byte {
 	return sum[:]
 }
 
-// modRequiredFieldsOK checks the zero-value rules shared by sign and
-// verify: GroupID and IssuedAt always required, PeerPK required for
-// peer-scoped ops and forbidden for group-scoped ones.
-//
-// Forbidding (not merely ignoring) a PeerPK on a group-scoped op
-// matters: the field is inside the signed bytes, so tolerating a
-// populated value would let two different envelopes — one naming a
-// victim, one not — both be valid read-only toggles, which is exactly
-// the kind of ambiguity a canonical encoding exists to prevent.
+// modRequiredFieldsOK checks zero-value rules for sign and verify. Group-scoped ops forbid
+// PeerPK, since it is signed and would allow two forms of one toggle.
 func modRequiredFieldsOK(m ModerationMutation) bool {
 	if m.GroupID == (uuid.UUID{}) || m.IssuedAt.IsZero() {
 		return false
@@ -275,12 +191,8 @@ func modRequiredFieldsOK(m ModerationMutation) bool {
 	return m.PeerPK != (cipher.PubKey{})
 }
 
-// SignMod fills in IssuerPK + Signature on m using sec. Caller owns
-// GroupID / Op / PeerPK / ParentSeq / IssuedAt.
-//
-// Returns ErrGossipMissingFields when the zero-value rules are
-// violated, ErrGossipUnknownOp for an undefined op, or the underlying
-// cipher.SignPayload error.
+// SignMod fills in IssuerPK and Signature using sec. It returns ErrGossipMissingFields,
+// ErrGossipUnknownOp or the cipher.SignPayload error.
 func SignMod(m *ModerationMutation, sec cipher.SecKey) error {
 	if m == nil {
 		return ErrGossipMissingFields
@@ -304,9 +216,8 @@ func SignMod(m *ModerationMutation, sec cipher.SecKey) error {
 	return nil
 }
 
-// VerifyMod checks that m.Signature binds m.IssuerPK to the canonical
-// bytes. Stateless — it does NOT check that the issuer is a current
-// admin (applyModLeaf does that) nor that ParentSeq is sensible.
+// VerifyMod checks that the signature binds IssuerPK to the canonical bytes. It does NOT
+// check that the issuer is an admin, or ParentSeq.
 func VerifyMod(m ModerationMutation) error {
 	if !m.Op.isValid() {
 		return ErrGossipUnknownOp

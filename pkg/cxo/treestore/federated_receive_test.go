@@ -1,36 +1,5 @@
-// Package treestore — federated_receive_test.go: in-process CI
-// guard against the receive-cascade losing messages.
-//
-// Background. After today's 33-PR cascade (CXO Conn evict, per-peer
-// liveness, dial-side context, history replay, etc.), the 3-agent
-// production reliability tests still showed silent drops: a peer's
-// publisher reached the local CXO subscriber (subscriber_alive=true,
-// last_message_at advanced) but messages never reached the operator's
-// listener side. Every diagnosis was a post-hoc guess because the test
-// rig was a 30-min live 3-visor coordination — too noisy and too
-// expensive to iterate on. Per the operator's direction, this file is
-// the in-process guard: assemble N mock visors locally, wire the
-// federated send/receive shape end-to-end, drive deterministic
-// bursts, and assert ZERO silent drops.
-//
-// Design.
-//
-//   - Mock dmsg env from pkg/dmsg/dmsgtest provides a discovery + N
-//     servers + N clients. The clients run in-process; messages
-//     cross goroutines, not the network.
-//   - Each "visor" gets one CXO Node (via treestore.NewWithDMSG)
-//     hosting its own publisher on its PK feed, plus (N-1)
-//     subscribers attached to the same node via NewSubscriberOnNode
-//     — matching the production session.go shape (commit fc1251658 —
-//     pkg/cxo/treestore + cmd/apps/skychat/group/session.go).
-//   - The subscriber's OnUpdate appends every event to a per-(receiver,
-//     sender) slice under a single mutex. Test asserts each
-//     (receiver, sender) slice has exactly the messages sender
-//     published, in publish order.
-//
-// Success bar: ZERO silent drops across every (receiver, sender)
-// pair. Not a percentage. Run with -race + -count=N to expose flakes;
-// the test passes only when every burst produces a complete tally.
+// In-process guard against silent message loss in the federated receive path, with mock
+// dmsg and one CXO node per visor. Zero drops is required. Run with -race and -count=N.
 package treestore
 
 import (
@@ -61,10 +30,8 @@ type visorMock struct {
 	rcv map[cipher.PubKey][][]byte
 }
 
-// federatedBurstRig builds N participants on a shared dmsg env, wires
-// federated send/receive (each publishes to own feed, subscribes to
-// every other's), and returns a ready-to-use rig. Caller is
-// responsible for driving the burst and inspecting rcv tallies.
+// federatedBurstRig holds N participants that publish to their own feed and subscribe to
+// all others. The caller drives the burst and checks the rcv tallies.
 type federatedBurstRig struct {
 	env     *dmsgtest.Env
 	visors  []*visorMock
@@ -101,10 +68,7 @@ func newFederatedBurstRig(t *testing.T, n int) *federatedBurstRig {
 		}
 	}
 
-	// Build a PK → *dmsg.Client lookup so each publisher binds to
-	// its own client (env.AllClients returns the slice without an
-	// explicit accessor). Order matches NewClientWithKeys call order
-	// but the explicit lookup is cheap insurance.
+	// Look up clients by PK so each publisher binds to its own client, not relying on order.
 	clientByPK := make(map[cipher.PubKey]*dmsg.Client, n)
 	for _, c := range env.AllClients() {
 		clientByPK[c.LocalPK()] = c
@@ -123,9 +87,7 @@ func newFederatedBurstRig(t *testing.T, n int) *federatedBurstRig {
 		vm.pub = pub
 	}
 
-	// Attach per-peer subscribers + dial. This mirrors the
-	// session.go SetAllowlist add-loop: NewSubscriberOnNode on the
-	// publisher's CXO node, then Connect(ctx, peerPK).
+	// Add subscribers on the publisher's CXO node and Connect, as session.go does.
 	for i, vm := range rig.visors {
 		for j, peer := range rig.visors {
 			if i == j {
@@ -161,14 +123,8 @@ func newFederatedBurstRig(t *testing.T, n int) *federatedBurstRig {
 			if peer.pk == vm.pk {
 				continue
 			}
-			// Retry the dial rather than one-shot it: in-process dmsg
-			// discovery registration and the delegated-server session can
-			// still be settling the instant we connect, surfacing transiently
-			// as "dmsg error 202 - cannot connect to delegated server". This
-			// races on slower/contended runners (observed flaking the macOS CI
-			// lane). Poll Connect until the session is bridgeable or the shared
-			// ctx deadline hits; Connect is safe to re-attempt (a failed dial
-			// stores no state and starts no watchdog).
+			// Retry the dial, because dmsg registration may still be settling, seen as dmsg error 202.
+			// Connect is safe to retry, since a failed dial stores nothing.
 			sub, peerPK := vm.subs[peer.pk], peer.pk
 			require.Eventuallyf(t, func() bool {
 				return sub.Connect(ctx, peerPK) == nil
@@ -180,9 +136,8 @@ func newFederatedBurstRig(t *testing.T, n int) *federatedBurstRig {
 	return rig
 }
 
-// publish sends body at path msgs/<seq> on vm's publisher. Production
-// session.go uses a UUID-keyed scheme; for tests we use a fixed seq
-// so the burst's ordering is deterministic.
+// publish writes body at msgs/<seq>. A fixed seq, unlike production UUIDs, keeps the order
+// deterministic.
 func (vm *visorMock) publish(t *testing.T, seq int, body []byte) {
 	t.Helper()
 	require.NoErrorf(t,
@@ -190,12 +145,8 @@ func (vm *visorMock) publish(t *testing.T, seq int, body []byte) {
 		"publisher.Put seq=%d", seq)
 }
 
-// waitForRcv polls until every visor's rcv tally has exactly `want`
-// entries from every other visor. Returns nil on success; on
-// timeout, returns a detailed report of which (receiver, sender)
-// pair fell short. Uses bounded polling rather than a fixed
-// time.Sleep so a fast test machine doesn't sleep for nothing and
-// a slow one doesn't false-fail at the deadline.
+// waitForRcv polls until every pair has want entries, or returns an error naming the short
+// pairs at the deadline.
 func (rig *federatedBurstRig) waitForRcv(t *testing.T, want int, deadline time.Duration) error {
 	t.Helper()
 	end := time.Now().Add(deadline)
@@ -254,15 +205,8 @@ func (rig *federatedBurstRig) tallyReport(want int) error {
 	return fmt.Errorf("%s", out)
 }
 
-// TestFederatedThreeVisorBurstDelivers exercises the production-shaped
-// receive cascade with 3 mock visors. Each visor publishes 10 messages
-// at its own offset; every other visor's subscriber must see all 10.
-// 30 messages total. Failure mode: any (receiver, sender) pair with
-// fewer than 10 messages observed.
-//
-// This is the in-process counterpart of the 3-agent T2-mini live
-// reliability test. Operates entirely on in-memory dmsg + CXO; runs
-// in a few seconds, suitable for -race -count=N.
+// TestFederatedThreeVisorBurstDelivers checks that each of 3 visors publishes 10 messages
+// and every other one receives all of them.
 func TestFederatedThreeVisorBurstDelivers(t *testing.T) {
 	const (
 		n        = 3
@@ -271,10 +215,7 @@ func TestFederatedThreeVisorBurstDelivers(t *testing.T) {
 	)
 	rig := newFederatedBurstRig(t, n)
 
-	// Give the federated subscribe-side a brief moment to settle —
-	// the Subscribed sentinel arrival on the live channel is async
-	// from Connect's return. Without this, the first publish can
-	// race the subscriber's filler.
+	// Let the subscribe side settle, or the first publish can race the subscriber's filler.
 	time.Sleep(200 * time.Millisecond)
 
 	for _, vm := range rig.visors {
@@ -287,10 +228,8 @@ func TestFederatedThreeVisorBurstDelivers(t *testing.T) {
 	require.NoError(t, rig.waitForRcv(t, perVisor, deadline))
 }
 
-// TestFederatedTwoVisorBidirectional is the 2-visor warmup. Smaller
-// blast radius, exact-content assert (verifies each received body
-// matches what the peer published — not just the count). Catches
-// content corruption that the count-only 3-visor test would miss.
+// TestFederatedTwoVisorBidirectional checks exact content with 2 visors, to catch
+// corruption that a count only test misses.
 func TestFederatedTwoVisorBidirectional(t *testing.T) {
 	const (
 		n        = 2
@@ -320,14 +259,8 @@ func TestFederatedTwoVisorBidirectional(t *testing.T) {
 			got := vm.rcv[peer.pk]
 			require.Lenf(t, got, perVisor,
 				"visor[%d] from visor[%d]: receive count", i, j)
-			// Set-equality assert. The publisher coalesces same-
-			// BatchWindow Puts into one Root, and the subscriber's
-			// applySnapshot iterates the resulting tree in
-			// map-iteration order (non-deterministic). The receive
-			// path itself preserves no per-Root ordering guarantee;
-			// what we DO guarantee is exactly-once delivery for each
-			// distinct path + body pair. So compare as sets, not
-			// sequences.
+			// Compare as sets, since BatchWindow coalesces Puts and applySnapshot iterates in map
+			// order. Only exactly once delivery per path and body is guaranteed.
 			wantSet := make(map[string]struct{}, perVisor)
 			for _, body := range want[peer.pk] {
 				wantSet[string(body)] = struct{}{}

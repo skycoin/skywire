@@ -1,23 +1,7 @@
 // Package commands cmd/apps/skychat/commands/transfer.go c4-app-chat
 //
-// Moving a chat between devices, by hand.
-//
-//	GET  /export         the archive: address book + message history
-//	GET  /export/<name>  the same, with a filename in the path (see below)
-//	POST /import         merge an archive into this visor
-//
-// Nothing about skychat syncs. Two visors are two identities with two stores,
-// and a message that reached one was never addressed to the other — so a
-// desktop's history simply does not exist on a phone. Rather than pretend
-// otherwise, this is the manual path: one JSON file out of the old device and
-// into the new one.
-//
-// What travels is what is DATA: the messages this visor has kept and the
-// names the operator gave to keys. What does not travel is everything that is
-// an IDENTITY or a key — the visor's own keypair, group membership and its
-// key material, pairing ratchets, undelivered transfers. Importing a group's
-// messages puts the conversation on the new device to read; it does not make
-// that device a member, which only rejoining does.
+// Manual export and import of history and address book, as skychat does not sync. Identities
+// and keys never travel, so importing a group's messages does not make you a member.
 package commands
 
 import (
@@ -30,29 +14,23 @@ import (
 	"github.com/skycoin/skywire/pkg/skychat/history"
 )
 
-// archiveFormat/archiveVersion tag the file so an import can refuse
-// something that is not one of ours instead of silently reading zero
-// messages out of an unrelated JSON document.
+// archiveFormat and archiveVersion tag the file, so an import can refuse an unrelated JSON
+// document instead of reading zero messages from it.
 const (
 	archiveFormat  = "skychat-archive"
 	archiveVersion = 1
 
-	// importMaxBytes bounds a POSTed archive. Well past a real history
-	// (the store's own default total cap is 10 MB) and far short of
-	// anything that would exhaust memory decoding it.
+	// importMaxBytes bounds a POSTed archive, well past a real history and short of exhausting
+	// memory.
 	importMaxBytes = 64 << 20
 )
 
-// archive is the on-disk shape of an export. Every section is optional:
-// a visor with persistence off still has an address book worth carrying,
-// and one that was never given a nickname still has its messages.
+// archive is the on-disk export. Every section is optional.
 type archive struct {
 	Format     string    `json:"format"`
 	Version    int       `json:"version"`
 	ExportedAt time.Time `json:"exported_at"`
-	// Visor is the public key of the visor this came from. Informational —
-	// it is what tells the operator which device a file on a memory stick
-	// came off, months later.
+	// Visor is the source visor's public key, for information only.
 	Visor string `json:"visor,omitempty"`
 
 	Contacts      map[string]string      `json:"contacts,omitempty"`
@@ -65,19 +43,13 @@ type archive struct {
 type importReport struct {
 	Contacts int `json:"contacts"`
 	history.ImportResult
-	// Persistence is false when this visor keeps no history at all, in
-	// which case the messages in the archive had nowhere to go and the
-	// counts above are zero for a reason worth naming.
+	// Persistence is false when this visor keeps no history, which explains zero message counts.
 	Persistence bool `json:"persistence"`
 }
 
 func registerTransferHandlers(mux *http.ServeMux) {
-	// "/export/" is a prefix pattern serving the same handler: the path
-	// suffix is ignored and exists only to name the downloaded file. A
-	// client that derives the name from the URL rather than from
-	// Content-Disposition — Android's WebView, which sees the navigation
-	// but not the response — would otherwise save the archive as
-	// "export.bin", which the import picker then filters out as not JSON.
+	// "/export/" ignores its suffix, which only names the file. Android's WebView names it from
+	// the URL and the import picker rejects "export.bin".
 	mux.HandleFunc("/export/", requireAuthFunc(exportHandler))
 	mux.HandleFunc("/export", requireAuthFunc(exportHandler))
 	mux.HandleFunc("/import", requireAuthFunc(importHandler))
@@ -131,9 +103,7 @@ func exportHandler(w http.ResponseWriter, r *http.Request) {
 		len(out.Messages), len(out.GroupMessages), len(out.Contacts))
 }
 
-// collectHistory reads the whole store — every peer and every group, with no
-// limit. That is the point of an export, and the store's own caps already
-// bound how much there can be.
+// collectHistory reads every peer and group with no limit. The store's caps bound the size.
 func collectHistory() ([]history.Message, []history.GroupMessage, error) {
 	peers, err := historyStore.Peers()
 	if err != nil {
@@ -189,9 +159,7 @@ func importHandler(w http.ResponseWriter, r *http.Request) {
 
 	report := importReport{Persistence: historyStore != nil}
 
-	// The address book first and separately: it is the half that works even
-	// with persistence off, and Merge only ever fills gaps, so a name given
-	// on this device is never overwritten by the archive's.
+	// The address book goes first, as it works without persistence. Merge only fills gaps.
 	if len(in.Contacts) > 0 && contactStore != nil {
 		added, err := contactStore.Merge(in.Contacts)
 		if err != nil {

@@ -9,10 +9,8 @@ import (
 	"github.com/skycoin/skywire/pkg/cxo/skyobject/registry"
 )
 
-// A publisher with DropPublishedLeaves keeps no leaf bytes for a node it has
-// published: the values stay as nil under their names, and evictedFrom names
-// the published TreeNode that holds them. Encoding such a node fills the nil
-// values from evictedFrom first, and Get and Walk read them from it.
+// With DropPublishedLeaves a published node keeps nil leaf values, and evictedFrom names the
+// TreeNode that holds them. Encoding fills them first, and Get and Walk read from it.
 
 // evict drops n's leaf bytes, which the TreeNode published as hash holds.
 func evict(n *memNode, hash skycipher.SHA256) {

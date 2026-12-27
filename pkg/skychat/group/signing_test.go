@@ -1,16 +1,5 @@
-// Package group — pkg/skychat/group/signing_test.go: pins
-// the contract on leaf signing/verification that admin-aggregator
-// safety relies on. Specifically:
-//
-//   - A signed Message verifies against the SenderPK that signed it.
-//   - Tampering ANY signed field (TS, Text, Ciphertext, Nonce, SenderPK)
-//     invalidates the signature.
-//   - The Signature field itself is NOT covered by canonicalBytes
-//     (a verifier with the same SenderPK can produce a fresh signature
-//     over the same body — that's fine; the body is what matters).
-//   - Unsigned legacy leaves surface as ErrLeafUnsignedLegacy distinctly
-//     from ErrLeafBadSignature, so the inbox path can downgrade legacy
-//     leaves to accept-with-warning without accepting forgeries.
+// Pins leaf signing. Tampering any signed field must fail, and unsigned legacy leaves must
+// be distinct from bad signatures.
 package group
 
 import (
@@ -49,9 +38,7 @@ func TestVerifyRejectsTampered(t *testing.T) {
 	if err := SignMessage(&base, sk); err != nil {
 		t.Fatalf("SignMessage: %v", err)
 	}
-	// Every signed-field perturbation must fail Verify; pre-fix we
-	// could let an admin republish-and-edit a leaf because none of
-	// these were covered.
+	// Changing any signed field must fail Verify, or an admin could edit a republished leaf.
 	cases := []struct {
 		name string
 		mut  func(*Message)
@@ -87,9 +74,7 @@ func TestVerifyUnsignedLegacy(t *testing.T) {
 	if !errors.Is(err, ErrLeafUnsignedLegacy) {
 		t.Fatalf("expected ErrLeafUnsignedLegacy on zero Signature, got %v", err)
 	}
-	// Must NOT also return ErrLeafBadSignature — the two sentinels
-	// are distinct so the inbox path can branch on accept-with-
-	// warning vs strict-reject.
+	// It must not also be ErrLeafBadSignature, since the inbox branches on the two.
 	if errors.Is(err, ErrLeafBadSignature) {
 		t.Error("ErrLeafUnsignedLegacy must not also satisfy errors.Is(ErrLeafBadSignature)")
 	}
@@ -103,12 +88,7 @@ func TestVerifyMissingSenderPK(t *testing.T) {
 }
 
 func TestSignWrongSKBindsToDerivedPK(t *testing.T) {
-	// publishAs is parametric in senderPK — the caller passes
-	// whichever PK should appear as the author. SignMessage uses
-	// the SK passed to it; if those don't match, verify fails. This
-	// is the relay-path protection: a leaf signed by the owner's SK
-	// but claiming a different SenderPK will reject. Documents the
-	// invariant called out in publishAs's comment.
+	// A leaf signed with one SK but claiming another SenderPK fails, as on the relay path.
 	authorPK, _ := cipher.GenerateKeyPair()
 	_, relaySK := cipher.GenerateKeyPair()
 	m := Message{

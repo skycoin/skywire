@@ -10,13 +10,8 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 )
 
-// DialState is where an outbound call has got to, as the caller sees it.
-//
-// A caller used to see one state for the whole of a ring: "calling…". A peer
-// that was not on the network, a peer whose phone was ringing, and a peer who
-// had just pressed decline all looked the same — a banner that sat there and
-// then went away — so nobody placing a call could tell whether to wait, try
-// again later, or give up.
+// DialState is how far an outbound call has got, so a caller can tell offline, ringing and
+// declined apart.
 type DialState string
 
 const (
@@ -51,20 +46,12 @@ func (s DialState) Ended() bool {
 	return true
 }
 
-// DialOutcomeLinger is how long an outbound call that ended unanswered stays
-// in Dialing with its outcome.
-//
-// The outcome is the point of the feature, and it is exactly what vanished:
-// the call left the list the moment it ended, so a UI polling every couple of
-// seconds found an empty list and could only guess why. Long enough for two
-// polls to see it; short enough that a stale "offline" is not what greets the
-// next call. A UI that has shown it can drop it early with Hangup.
+// DialOutcomeLinger is how long an unanswered call stays in Dialing with its outcome, long
+// enough for two UI polls. Hangup drops it early.
 const DialOutcomeLinger = 8 * time.Second
 
-// announceGrace bounds waiting for the SigRinging write before the answer is
-// written behind it. The frame is a couple of hundred bytes on an idle conn, so
-// this only ever runs out on a conn that is wedged, which is then closed —
-// writing the answer anyway could interleave it with a frame still in flight.
+// announceGrace bounds the SigRinging write. A wedged conn is closed, since writing the
+// answer anyway could interleave the frames.
 const announceGrace = 2 * time.Second
 
 // setDialState moves a live outbound call forward. An ended call stays ended:
@@ -103,10 +90,8 @@ func (m *Manager) forgetDial(callID string, d *dialingCall) {
 	m.mu.Unlock()
 }
 
-// dialErrOutcome maps a failed invite to what the caller is told.
-//
-// A call the caller called off is no outcome at all: the UI that hung up has
-// already moved on, so there is nothing to report and ok is false.
+// dialErrOutcome maps a failed invite to an outcome, with ok false when the caller itself
+// canceled.
 func dialErrOutcome(ctx context.Context, state DialState, err error) (DialState, string, bool) {
 	if errors.Is(ctx.Err(), context.Canceled) {
 		return "", "", false
@@ -123,11 +108,8 @@ func dialErrOutcome(ctx context.Context, state DialState, err error) (DialState,
 	return DialFailed, err.Error(), true
 }
 
-// replyOutcome maps a peer's refusal to what the caller is told.
-//
-// "no answer" is the ring timing out at the callee. A callee that predates
-// this also said it for an explicit decline, so from one of those every
-// refusal reads as no answer, which is the kinder of the two to be wrong about.
+// replyOutcome maps a refusal to an outcome. Older callees say "no answer" for a decline
+// too.
 func replyOutcome(reply Sig) (DialState, string) {
 	switch reply.Type {
 	case SigBusy:
@@ -144,10 +126,8 @@ func replyOutcome(reply Sig) (DialState, string) {
 	return DialFailed, sigTypeName(reply.Type)
 }
 
-// announceRinging tells the caller this endpoint has started ringing, and
-// which ringback tone it plays (see ringback.go). It returns at once; the
-// channel closes when the write is done, and the answer must not be written
-// before it is.
+// announceRinging tells the caller we ring and which tone, returning at once. The answer
+// must wait until the channel closes.
 func (m *Manager) announceRinging(conn net.Conn, inv Sig) <-chan struct{} {
 	sig := Sig{Type: SigRinging, CallID: inv.CallID, FromPK: m.cfg.LocalPK}
 	m.mu.Lock()
@@ -186,9 +166,8 @@ func announced(done <-chan struct{}) bool {
 	}
 }
 
-// noteRinging records the callee's SigRinging on the outbound call it belongs
-// to, and — when the callee plays a ringback tone this side does not hold yet —
-// starts fetching it.
+// noteRinging records SigRinging on the outbound call and fetches a ringback tone not yet
+// held.
 func (m *Manager) noteRinging(callID string, peer cipher.PubKey, r Sig) {
 	fetch := false
 	m.mu.Lock()

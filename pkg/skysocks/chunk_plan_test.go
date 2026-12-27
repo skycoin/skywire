@@ -39,9 +39,8 @@ func TestChunkTargetFollowsObject(t *testing.T) {
 	}
 }
 
-// TestChunkTargetHonoursCeiling proves RANGE_CHUNK_KIB (the configured chunk
-// size) is a CEILING the plan never exceeds, and that a zero ceiling falls back
-// to the shipped default rather than to zero.
+// TestChunkTargetHonoursCeiling checks that the plan never exceeds the configured chunk
+// size and that a zero ceiling means the default.
 func TestChunkTargetHonoursCeiling(t *testing.T) {
 	if got := chunkTarget(100_000_000, 2, 1<<20); got != 1<<20 {
 		t.Errorf("chunkTarget with a 1 MiB ceiling = %d, want %d", got, 1<<20)
@@ -69,9 +68,8 @@ func TestEvenChunkSizeLeavesNoRunt(t *testing.T) {
 	}
 }
 
-// TestPlanChunkSizeTenMegabyteObject walks the whole plan for the 10 MB cell on
-// a client with no tunnels registered (activeTunnels reads as 1): the object is
-// a probe chunk plus equal planned chunks, with nothing left over.
+// TestPlanChunkSizeTenMegabyteObject checks that 10 MB with no tunnels registered (read as
+// 1) is a probe plus equal chunks with nothing left over.
 func TestPlanChunkSizeTenMegabyteObject(t *testing.T) {
 	c := &Client{rs: defaultRangeSplitConfig()}
 	const total = int64(10_000_000)
@@ -106,9 +104,8 @@ func TestProbeChunkHonoursLowerCeiling(t *testing.T) {
 	}
 }
 
-// The plan's three numbers are knobs: a bench sweeping granularity moves them
-// on the running client instead of rebuilding it. Unset, the plan is the one
-// the constants describe (TestSettingDefaultsMatchConstants holds that).
+// TestChunkPlanFollowsTheKnobs checks that the plan's three knobs apply on a running
+// client.
 func TestChunkPlanFollowsTheKnobs(t *testing.T) {
 	t.Cleanup(func() { skysettings.Reset() })
 	c := &Client{rs: rangeSplitConfig{chunkSize: 4 << 20, concurrency: 8}}
@@ -126,10 +123,8 @@ func TestChunkPlanFollowsTheKnobs(t *testing.T) {
 	require.EqualValues(t, 2<<20, chunkTarget(4<<20, 2, 4<<20), "the floor knob governs")
 }
 
-// TestPlanUploadChunkFollowsTheObject is the 2026-09-17 sweep as a table
-// (bench/2026-09-16/2ca6cf7b3-sweep): the 10 MB cell wants ~2 MiB chunks, which
-// at the fixed 4 MiB step it could not have (three chunks over two tunnels split
-// 2+1), while 50 MB wants the ceiling and gets it.
+// TestPlanUploadChunkFollowsTheObject checks that 10 MB gets about 2 MiB chunks and 50 MB
+// gets the ceiling.
 func TestPlanUploadChunkFollowsTheObject(t *testing.T) {
 	const ceiling = int64(defaultRSChunkSize) // 4 MiB, the upload.chunk_bytes default
 	cases := []struct {
@@ -176,9 +171,7 @@ func TestPlanUploadChunkFollowsTheObject(t *testing.T) {
 	}
 }
 
-// TestPlanUploadChunkWithoutALength: a body whose length is unknown has nothing
-// to plan against, and the ceiling is then the chunk — the behavior every
-// upload had before the plan existed.
+// TestPlanUploadChunkWithoutALength checks that a body of unknown length uses the ceiling.
 func TestPlanUploadChunkWithoutALength(t *testing.T) {
 	if got := planUploadChunk(0, 2, 4<<20); got != 4<<20 {
 		t.Errorf("planUploadChunk with no total = %d, want the %d ceiling", got, 4<<20)

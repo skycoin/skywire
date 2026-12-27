@@ -15,11 +15,8 @@ import (
 // store with millions of orphans is never cleared in a single transaction.
 var unreachableBatch = 100000
 
-// RemoveUnreachable deletes every object that no stored Root reaches,
-// whatever its reference count. Reference counts can stay above zero for
-// objects nothing references, and RemoveObjects then never frees them. It
-// must run while nothing publishes or fills, and it removes nothing when a
-// stored Root cannot be walked in full.
+// RemoveUnreachable deletes objects no stored Root reaches, whatever their rc. Nothing
+// may publish or fill meanwhile, and it removes nothing if a Root cannot be walked.
 func RemoveUnreachable(c *skyobject.Container) (removed, volume int, err error) {
 	reach := map[cipher.SHA256]struct{}{}
 	for _, pk := range c.Feeds() {

@@ -1,60 +1,7 @@
 // Package commands cmd/apps/skychat/commands/filecrypt.go c4-app-chat
 //
-// The on-disk and on-the-wire container for a group attachment, sealed
-// under a per-file key derived from the group key (see the group package's
-// filekey.go for the derivation and why the group key itself never leaves
-// the visor).
-//
-// # Why a container and not "encrypt the bytes"
-//
-// A group attachment has to survive three things a plain AES blob does
-// not:
-//
-//   - It is SERVED to the local browser at /files/<name>, and the UI plays
-//     video and audio out of it. That means HTTP Range requests, which
-//     means the decrypted view has to be seekable — an all-at-once
-//     decrypt would either break seeking or pull a 35 MB clip into memory
-//     on every scrub.
-//   - It is RE-SENT verbatim by the backfill path. The holder ships the
-//     bytes it stored without opening them, so the container must be
-//     self-describing: whoever ends up with it has to know which group's
-//     key opens it without being told out of band.
-//   - It must fail loudly on tampering rather than yield plausible
-//     garbage into an image decoder.
-//
-// So: fixed-size plaintext chunks, each its own AES-256-GCM message.
-//
-//	"SGF1" | u8 len | group id | u8 len | file id | u16 len | name | u64 plaintext size | chunk*
-//	chunk = 12-byte nonce | GCM(chunk plaintext) + 16-byte tag
-//
-// The group id and file id in the header are what "self-describing"
-// means concretely: the key is derived from exactly that pair, so a file
-// found on disk — or re-sent to a member who has never seen its feed
-// message — carries everything needed to ask for the right key. Deriving
-// them from the FILENAME instead was the obvious shortcut and does not
-// work: a received copy keeps the sender's original name, which contains
-// no id at all.
-//
-// Every chunk is sealed with the whole header as additional data, plus its
-// index and a final-chunk flag. That binds three things at once: the
-// declared size and group cannot be edited (the tags stop verifying),
-// chunks cannot be reordered or swapped between files, and the file cannot
-// be truncated silently — the last chunk says it is the last one, so a cut
-// tail surfaces as a missing final chunk rather than as a short read.
-//
-// Plaintext size in the header is what makes the seek arithmetic direct:
-// plaintext offset N lives in chunk N/chunkPlainSize at a fixed ciphertext
-// offset, so a Range request decrypts one chunk instead of the file.
-//
-// # What it does not hide
-//
-// The attachment's NAME and SIZE. Both ride the xfer offer in the clear so
-// the receiver can name the file on disk, and both are in the group
-// message that references the file anyway — sealed there, but a member who
-// asks for the bytes has already read it. The size is also inherent: the
-// container is a constant factor larger than the plaintext. Hiding either
-// means padding and an anonymous-id save path, which is a bigger change
-// than this and buys little while the reference itself is already sealed.
+// Container for a group attachment sealed under a per-file key (see group/filekey.go). Chunked
+// AES-GCM keeps it seekable and self-describing. Name and size are not hidden.
 package commands
 
 import (
@@ -68,16 +15,13 @@ import (
 	"os"
 )
 
-// sealedFileMagic marks a sealed attachment. Ends in a format digit: a
-// future layout takes SGF2, and this one is rejected rather than
-// misparsed.
+// sealedFileMagic marks a sealed attachment. A future layout takes SGF2, so this build rejects
+// it instead of misparsing it.
 var sealedFileMagic = []byte("SGF1")
 
 const (
-	// chunkPlainSize is the plaintext bytes per AEAD chunk. 64 KiB keeps
-	// the per-chunk overhead (28 bytes of nonce+tag, 0.04%) negligible
-	// while bounding a Range request's decrypt work to one chunk — a seek
-	// into a video decrypts 64 KiB, not the file.
+	// chunkPlainSize is the plaintext bytes per AEAD chunk. A Range request decrypts one chunk, and
+	// the 28 byte nonce and tag overhead stays negligible.
 	chunkPlainSize = 64 << 10
 
 	// sealedNonceLen / sealedTagLen are AES-GCM's fixed widths.
@@ -87,20 +31,16 @@ const (
 	// chunkWireSize is one full chunk on disk at chunkPlainSize.
 	chunkWireSize = sealedNonceLen + chunkPlainSize + sealedTagLen
 
-	// maxSealedIDLen bounds each id in the header so a corrupt or hostile
-	// header cannot make the parser allocate. A group id is a UUID string
-	// (36 bytes) and a file id is 16 hex chars; the cap leaves room
-	// without being open-ended.
+	// maxSealedIDLen bounds each header id so a corrupt or hostile header cannot make the parser
+	// allocate. Group ids are 36 bytes and file ids 16.
 	maxSealedIDLen = 64
 
 	// maxSealedNameLen bounds the stored display name.
 	maxSealedNameLen = 512
 )
 
-// errNotSealed reports that a file does not carry the container framing —
-// a plaintext attachment (a DM file, a public-group file, or one sent by a
-// build that predates sealing). Callers treat it as "serve as-is", not as
-// an error.
+// errNotSealed reports that a file has no container framing. Callers serve it as it is and do
+// not treat it as an error.
 var errNotSealed = errors.New("skychat: not a sealed attachment")
 
 // sealedHeader is the parsed container header.
@@ -216,10 +156,8 @@ func parseSealedHeader(r io.Reader) (sealedHeader, error) {
 	}, nil
 }
 
-// chunkAAD is the additional data every chunk is sealed with: the whole
-// header, the chunk index, and whether this is the last chunk. Binding all
-// three is what makes reorder, cross-file splice, header edits and silent
-// truncation all fail the tag check.
+// chunkAAD is the header, chunk index and last-chunk flag, so that reorder, splice, header
+// edits and truncation all fail the tag check.
 func chunkAAD(header []byte, index uint64, final bool) []byte {
 	aad := make([]byte, 0, len(header)+9)
 	aad = append(aad, header...)
@@ -250,11 +188,8 @@ func newGCM(key []byte) (cipher.AEAD, error) {
 	return gcm, nil
 }
 
-// sealFileTo writes the sealed container for srcPath to dstPath.
-//
-// A zero-length source still produces one (empty, final) chunk rather than
-// a header alone, so "the file ended" is always an authenticated fact
-// rather than the absence of one.
+// sealFileTo writes the sealed container for srcPath to dstPath. An empty source still gets one
+// empty final chunk, so the end of the file is always authenticated.
 func sealFileTo(srcPath, dstPath, groupID, fileID, name string, key []byte) error {
 	gcm, err := newGCM(key)
 	if err != nil {
@@ -322,12 +257,8 @@ func sealStream(src io.Reader, dst io.Writer, header []byte, gcm cipher.AEAD) er
 	}
 }
 
-// sealedFileReader is a seekable, decrypting view of a sealed container.
-// It implements io.ReadSeeker over the PLAINTEXT, so http.ServeContent
-// serves ranges out of it exactly as it would from the original file, and
-// an image decoder can rewind it.
-//
-// Not safe for concurrent use — each request opens its own.
+// sealedFileReader is a seekable io.ReadSeeker over the plaintext, so http.ServeContent can
+// serve ranges. It is not safe for concurrent use.
 type sealedFileReader struct {
 	f      *os.File
 	gcm    cipher.AEAD
@@ -337,11 +268,8 @@ type sealedFileReader struct {
 	chunkI int64 // which chunk `chunk` holds; -1 when empty
 }
 
-// openSealedFile opens path and returns a plaintext view of it, trying
-// each candidate key in turn (current epoch first, then the ring).
-//
-// Returns errNotSealed for a plaintext file, so the caller can serve it
-// unchanged.
+// openSealedFile returns a plaintext view of path, trying each key with the current epoch
+// first. It returns errNotSealed for a plaintext file.
 func openSealedFile(path string, keys [][]byte) (*sealedFileReader, error) {
 	f, err := os.Open(path) //nolint:gosec // callers pass a sanitized downloads-dir path
 	if err != nil {
@@ -352,9 +280,7 @@ func openSealedFile(path string, keys [][]byte) (*sealedFileReader, error) {
 		_ = f.Close() //nolint:errcheck
 		return nil, err
 	}
-	// Trial-decrypt the first chunk with each key. AES-GCM authenticates,
-	// so a wrong key fails the tag rather than yielding garbage — the same
-	// property that lets group message bodies walk the key ring.
+	// AES-GCM authenticates, so a wrong key fails the tag instead of yielding garbage.
 	for _, k := range keys {
 		gcm, gErr := newGCM(k)
 		if gErr != nil {
@@ -364,13 +290,8 @@ func openSealedFile(path string, keys [][]byte) (*sealedFileReader, error) {
 		if _, rErr := r.loadChunk(0); rErr != nil {
 			continue
 		}
-		// The tail is checked up front, not lazily. A file whose last
-		// chunk is missing or damaged still reads back as complete
-		// otherwise — every data chunk it does have is authentic, and the
-		// final chunk of an exactly-chunk-aligned file carries no
-		// plaintext at all, so nothing would ever touch it. Verifying it
-		// here is what makes "the attachment is whole" a checked fact
-		// rather than an inference. Costs one extra chunk decrypt.
+		// Check the last chunk up front. An exactly aligned file's final chunk is empty, so nothing
+		// would otherwise read it and a truncated file would look complete.
 		if last := r.chunkCount() - 1; last > 0 {
 			if _, rErr := r.loadChunk(last); rErr != nil {
 				continue
@@ -386,15 +307,8 @@ func openSealedFile(path string, keys [][]byte) (*sealedFileReader, error) {
 	return nil, fmt.Errorf("skychat: sealed attachment %s: no group key opens it or it is incomplete", path)
 }
 
-// chunkCount is how many chunks the container holds.
-//
-// Note the +1 and the absence of any rounding: the writer only learns it
-// has reached the end by reading short, so a file whose size is an exact
-// multiple of the chunk size ends with an EMPTY final chunk. That empty
-// chunk is not padding to be optimized away — it is the authenticated
-// statement "this is the end", and dropping it from the count made the
-// reader treat the last full chunk as final, compute a different AAD, and
-// fail the tag on every exactly-aligned file.
+// chunkCount is how many chunks the container holds. The +1 matters, because an exactly aligned
+// file ends with an empty final chunk that changes the AAD.
 func (r *sealedFileReader) chunkCount() int64 {
 	return r.hdr.PlainSize/chunkPlainSize + 1
 }
@@ -469,9 +383,8 @@ func (r *sealedFileReader) Seek(offset int64, whence int) (int64, error) {
 // Size is the plaintext length, for Content-Length / ServeContent.
 func (r *sealedFileReader) Size() int64 { return r.hdr.PlainSize }
 
-// Header exposes the parsed container header: which group and file this
-// is, and the display name the sender stored. What makes an attachment
-// found on disk answerable without any other lookup.
+// Header returns the parsed header with the group, file and display name, so a file found on
+// disk needs no other lookup.
 func (r *sealedFileReader) Header() sealedHeader { return r.hdr }
 
 // Close releases the underlying file.

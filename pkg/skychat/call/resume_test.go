@@ -12,9 +12,8 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 )
 
-// recordingDialer hands out conns through lis and keeps them, so a test can
-// sever the one a call is using the way a dying dmsg session would: the socket
-// goes, without either endpoint deciding to hang up.
+// recordingDialer keeps the conns it hands out, so a test can sever one like a dying dmsg
+// session.
 type recordingDialer struct {
 	lis *memListener
 	mu  sync.Mutex
@@ -46,11 +45,8 @@ func (d *recordingDialer) breakNth(n int) {
 	_ = c.Close() //nolint:errcheck
 }
 
-// TestCallSurvivesTransportLoss is the point of call resumption: a call's
-// media rides ONE stream on a SHARED dmsg session, so anything that takes the
-// session down — a server evicting us, a reaper, a phone moving from Wi-Fi to
-// cellular — took the call with it. The call now rebuilds its transport and
-// keeps going.
+// TestCallSurvivesTransportLoss checks a call rebuilds its conn and continues when the
+// shared dmsg session drops.
 func TestCallSurvivesTransportLoss(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 	defer cancel()
@@ -86,9 +82,7 @@ func TestCallSurvivesTransportLoss(t *testing.T) {
 	beforeBreak := sink.count()
 	dialer.breakNth(0)
 
-	// Audio must resume on a rebuilt conn. Generous, because the caller
-	// retries on a fixed interval and its first attempt usually lands before
-	// the callee has even noticed it needs one.
+	// Generous timeout, as the caller's first re-dial often lands before the callee needs it.
 	waitFrames(t, sink, beforeBreak+25, 25*time.Second, "after the break")
 
 	if got := dialer.count(); got < 2 {
@@ -118,9 +112,7 @@ func waitFrames(t *testing.T, sink *captureSink, n int, within time.Duration, wh
 	}
 }
 
-// TestResumeRefusedForUnknownCall: a resume attaches to a live call without
-// ringing anyone, so it must attach to nothing else. An id naming no call
-// awaiting a transport is refused.
+// TestResumeRefusedForUnknownCall checks a resume naming no call awaiting one is refused.
 func TestResumeRefusedForUnknownCall(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -147,9 +139,8 @@ func TestResumeRefusedForUnknownCall(t *testing.T) {
 	}
 }
 
-// TestResumeRefusedFromWrongPeer: the id alone must not be enough. A resume
-// claiming a call that is genuinely awaiting one, but arriving from somebody
-// else, is refused — otherwise whoever learned an id could join the audio.
+// TestResumeRefusedFromWrongPeer checks the call id alone is not enough, or anyone who
+// learned it could join the audio.
 func TestResumeRefusedFromWrongPeer(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -191,12 +182,8 @@ func TestResumeRefusedFromWrongPeer(t *testing.T) {
 	}
 }
 
-// TestHangupDuringReconnectEndsTheCallNow: the red button is the one control
-// whose whole point is that it takes effect immediately, and a reconnect in
-// flight must not hold it up.
-//
-// Without this the hang-up was honored only when the reconnect budget expired
-// — half a minute of a call the user had already ended still reported as live.
+// TestHangupDuringReconnectEndsTheCallNow checks a hangup is not held up by a reconnect in
+// flight.
 func TestHangupDuringReconnectEndsTheCallNow(t *testing.T) {
 	near, far := net.Pipe()
 	sess := NewSession("deadbeefdeadbeef", near, NewPCMCodec(), SilentSource{}, NullSink{}, 1, nil)
@@ -227,10 +214,7 @@ func TestHangupDuringReconnectEndsTheCallNow(t *testing.T) {
 	}
 }
 
-// blackholeConn is a transport that has died without saying so: writes are
-// swallowed and reads block, which is what a dead TCP connection looks like to
-// the side that is mostly writing — the kernel accepts into the send buffer
-// and nothing ever comes back.
+// blackholeConn is a silently dead transport, swallowing writes and blocking reads.
 type blackholeConn struct {
 	net.Conn
 	dead chan struct{}
@@ -250,18 +234,8 @@ func (c *blackholeConn) Close() error {
 	return nil
 }
 
-// TestAdoptionDoesNotNeedThisSideToHaveNoticed is the fix for what a real soak
-// test caught: the two ends of a call do not find out the transport died at
-// the same time, and can be the better part of a minute apart.
-//
-// Measured, on the run that produced this test: the caller noticed at 18:07:57
-// and gave up re-dialing at 18:08:27; the callee did not notice until 18:08:51
-// — twenty-four seconds after the only peer that was going to call back had
-// stopped. While resumption required BOTH sides to be in a reconnecting state
-// at once, their windows simply missed each other and the call died anyway.
-//
-// So adoption does not ask. A session that believes everything is fine takes
-// the replacement and carries on with it.
+// TestAdoptionDoesNotNeedThisSideToHaveNoticed checks a replacement conn is taken by a side
+// that has not noticed the break, as the ends can notice a minute apart.
 func TestAdoptionDoesNotNeedThisSideToHaveNoticed(t *testing.T) {
 	dead := newBlackholeConn()
 	sess := NewSession("feedfacefeedface", dead, NewPCMCodec(), &toneSource{}, NullSink{}, 1, nil)

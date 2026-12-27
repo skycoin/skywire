@@ -121,10 +121,8 @@ func (c *Controller) RunParked(ctx context.Context) {
 	}
 }
 
-// Unpark takes the messages parked for this visor into their conversations
-// as if they had arrived live, removes them from their hosts, and reports
-// how many surfaced. A message already in history is a repeat and only
-// removed.
+// Unpark delivers parked messages as if they arrived live and removes them from their
+// hosts. It returns how many surfaced, and one already in history is only removed.
 func (c *Controller) Unpark(ctx context.Context) int {
 	n, err := c.unpark(ctx)
 	if err != nil {
@@ -192,11 +190,8 @@ func (c *Controller) seen(peer cipher.PubKey, frame []byte) bool {
 	return false
 }
 
-// SendRawAcked sends payload like SendRaw and, with a Parker set, waits up to
-// wait for the peer's chat-ack naming id. A write to a peer whose app is down
-// can succeed, so with no ack it parks the frame for pk, and the peer's
-// controller offers it to PreHandleFrame when it fetches. It reports whether
-// the frame was parked.
+// SendRawAcked is SendRaw that, with a Parker set, parks the frame for pk if no chat-ack
+// naming id arrives within wait. It reports whether it parked.
 func (c *Controller) SendRawAcked(ctx context.Context, pk cipher.PubKey, payload []byte, id string, wait time.Duration) (bool, error) {
 	if c.cfg.Parker == nil || id == "" {
 		return false, c.SendRaw(ctx, pk, payload)

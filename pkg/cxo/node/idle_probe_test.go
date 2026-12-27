@@ -5,9 +5,8 @@ import (
 	"time"
 )
 
-// A conn silent for idleProbeAfter is probed, and the probe and its answer
-// count as inbound on both ends, so neither reaper closes a healthy quiet
-// conn. A conn silent past idleWatchdogThreshold is still closed.
+// TestReapIdleProbesQuietConn checks that a quiet conn is probed and survives, and one
+// silent past idleWatchdogThreshold is still closed.
 func TestReapIdleProbesQuietConn(t *testing.T) {
 	ln := getTestNode("probe-server")
 	defer ln.Close() //nolint:errcheck,gosec

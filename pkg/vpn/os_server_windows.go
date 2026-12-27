@@ -12,30 +12,13 @@ import (
 	"github.com/skycoin/skywire/pkg/util/osutil"
 )
 
-// Windows vpn-server support. Linux uses iptables + sysctl and macOS uses pf; on
-// Windows the equivalents are:
-//
-//   - NAT/masquerade -> the WinNAT service via `New-NetNat` (PowerShell). Unlike
-//     iptables/pf (which masquerade per egress interface), WinNAT NATs per
-//     INTERNAL prefix, so we register the VPN's private TUN ranges as internal
-//     prefixes and let WinNAT forward+translate them out whichever interface has
-//     the route. The `ifcName` argument (an egress interface) is therefore
-//     unused here.
-//   - IP forwarding -> IPEnableRouter registry value (WinNAT also enables
-//     forwarding for its prefixes, so this is belt-and-braces).
-//   - FORWARD policy -> n/a (no such concept; no-ops).
-//
-// The NAT/forwarding calls are best-effort: a failure is logged but does NOT
-// stop the server (the primary goal — accepting client sessions and serving TUN
-// traffic — must not be blocked by a NAT-plumbing hiccup, and this is the same
-// spirit as the macOS pf fallback). Secure mode (per-client LAN isolation) is not
-// implemented, so BlockTUNToLocalNetwork fails closed rather than silently open.
+// Windows vpn-server using WinNAT. NAT and forwarding are best-effort and only logged, and
+// secure mode is not implemented, so BlockTUNToLocalNetwork fails closed.
 
 const natName = "skywire-vpn"
 
-// vpnInternalPrefixes are the private ranges the VPN hands out TUN subnets from
-// (see IPGenerator). Registered as WinNAT internal prefixes so client traffic is
-// translated out to the internet.
+// vpnInternalPrefixes are the private ranges VPN TUN subnets come from (see IPGenerator),
+// registered as WinNAT internal prefixes.
 var vpnInternalPrefixes = []string{"192.168.0.0/16", "172.16.0.0/12", "10.0.0.0/8"}
 
 func psRun(args ...string) error {
@@ -68,9 +51,8 @@ func SetIPv4ForwardingValue(log logging.FieldLogger, val string) error {
 // EnableIPv4Forwarding enables the IP router (best-effort).
 func EnableIPv4Forwarding(log logging.FieldLogger) error { return SetIPv4ForwardingValue(log, "1") }
 
-// EnableIPMasquerading registers the VPN's internal prefixes with WinNAT so
-// client traffic is NAT'd to the internet. Best-effort: the `ifcName` egress
-// interface is unused (WinNAT is prefix-based).
+// EnableIPMasquerading registers the VPN prefixes with WinNAT, best-effort. ifcName is
+// unused since WinNAT is prefix-based.
 func EnableIPMasquerading(log logging.FieldLogger, _ string) (bool, error) {
 	// Clear any stale NAT from a previous run, then create ours. WinNAT takes one
 	// prefix per NAT, so name them per prefix.
@@ -103,9 +85,8 @@ func SetIPTablesForwardPolicy(_ string) error { return nil }
 // SetIPTablesForwardAcceptPolicy is a no-op on Windows.
 func SetIPTablesForwardAcceptPolicy() error { return nil }
 
-// BlockTUNToLocalNetwork would isolate a secure-mode client from the LAN. Not yet
-// implemented on Windows — fail closed rather than silently leave the client
-// able to reach the server's LAN.
+// BlockTUNToLocalNetwork is not implemented on Windows and fails closed, so a client
+// cannot reach the server's LAN.
 func BlockTUNToLocalNetwork(string) error {
 	return errors.New("vpn-server secure mode (per-client LAN isolation) is not yet implemented on Windows")
 }

@@ -1,10 +1,7 @@
 // Package commands cmd/apps/skychat/commands/identity.go c4-app-chat
 //
-// Which files an identity's state lives in. The app's work dir survives a
-// change of the visor's key — the operator changed identity, not machine —
-// so state that is really the identity's (the address book, who is blocked,
-// the conversation history) has to name its owner or it leaks across the
-// change and the new identity starts with the old one's friends.
+// Files for state that belongs to the identity are named for it, so a change of visor key does
+// not inherit the old contacts, blocks or history.
 package commands
 
 import (
@@ -27,9 +24,8 @@ func stateDir() string {
 	return workDir
 }
 
-// identityScope is the visor's public key hex — the identity the state
-// belongs to. Empty when there is none to scope by: --standalone has no
-// visor handshake and keeps the shared files.
+// identityScope is the visor's public key hex, or empty in --standalone, which has no visor
+// and keeps the shared files.
 func identityScope() string {
 	if appCl == nil {
 		return ""
@@ -37,12 +33,8 @@ func identityScope() string {
 	return appCl.Config().VisorPK.Hex()
 }
 
-// identityStatePath picks the file for name under dir, scoped to the
-// identity. The unscoped file from before identities existed is adopted by
-// the first identity to run after the upgrade — a deployment's existing book
-// belongs to whoever upgrades it — and every later identity starts clean,
-// which is what changing identity means. An adoption that cannot be renamed
-// leaves the new identity a fresh file rather than someone else's.
+// identityStatePath picks the identity's file for name under dir. The first identity adopts
+// the old unscoped file, and later ones or a failed rename start fresh.
 func identityStatePath(dir, scope, name string) string {
 	if scope == "" {
 		return filepath.Join(dir, name)

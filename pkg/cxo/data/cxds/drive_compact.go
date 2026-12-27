@@ -1,14 +1,9 @@
 //go:build !js
 
 // Package cxds pkg/cxo/data/cxds/drive_compact.go c2-net-cxo
-// Startup garbage-collection + compaction for the on-disk CXDS. bbolt never
-// shrinks its file on delete, and the store retains dead (rc==0) objects
-// indefinitely — orphaned leaves from superseded feed roots (classically the
-// stats/telemetry feed on a public visor) that are never referenced again. Left
-// alone, cxds.db grows without bound (observed at 17 GB on a plain public
-// visor). This rewrites the store keeping ONLY live (rc>0) objects, so the file
-// self-corrects on the next process start. Safe: CXDS is content-addressed, so
-// any dropped leaf is re-fetched from peers on the next subscription cycle.
+//
+// Startup GC and compaction of the on-disk CXDS. bbolt never shrinks, so this rewrites
+// only rc>0 objects. Dropped leaves are re-fetched from peers.
 package cxds
 
 import (
@@ -21,50 +16,31 @@ import (
 	bolt "github.com/0magnet/bbolt"
 )
 
-// compactBatchBytes bounds the object volume one write transaction of the
-// rewrite carries before it commits. bbolt keeps every page a transaction
-// dirties in memory until commit, so copying the live set in ONE transaction
-// held the whole live volume in RAM: a public visor with an 18 GB store on a
-// 3.3 GB memory cgroup was OOM-killed 21 minutes into the copy, seven times in
-// one day (2026-09-16), and the store never shrank because the copy never
-// committed. A var so tests can shrink it.
+// compactBatchBytes bounds each rewrite tx, since bbolt holds dirty pages in RAM and one
+// tx OOM-killed an 18 GB rewrite. A var so tests can shrink it.
 var compactBatchBytes = int64(32) << 20 // 32 MiB
 
 // compactBatches is how many write transactions the last rewrite committed
 // (read by tests to prove the copy was batched).
 var compactBatches int
 
-// compactMinFileBytes: only stores at least this large on disk are considered —
-// small stores are not worth scanning on every start. A var (not const) so tests
-// can lower it.
+// compactMinFileBytes is the smallest store considered for compaction. A var so tests can
+// lower it.
 var compactMinFileBytes = int64(1) << 30 // 1 GiB
 
 const (
-	// compactMinDeadFrac: compact only when at least this fraction of the stored
-	// object volume is dead (rc==0); otherwise the store is mostly live and a
-	// rewrite would reclaim little.
+	// compactMinDeadFrac compacts only when this fraction of object volume is dead (rc==0).
 	compactMinDeadFrac = 0.40
-	// compactMinFreeFrac: also compact when at least this fraction of the FILE is
-	// not object data (bbolt free pages). The publisher deletes dead objects at runtime
-	// (cxoutils.RemoveObjects), so the object scan sees a mostly-live store,
-	// but bbolt never shrinks its file: a visor's telemetry store sat at 2.9 GB
-	// on disk (and in page cache, pulled in by this very scan) holding a few MB
-	// of live objects (2026-09-10). Only a rewrite gives that back.
+	// compactMinFreeFrac also compacts when this fraction of the file is free pages, which
+	// runtime deletes leave and only a rewrite returns.
 	compactMinFreeFrac = 0.50
-	// compactRescanGrowth: after a scan that decided NOT to compact, skip
-	// re-scanning until the file has grown by this factor, so a legitimately
-	// large mostly-live store is not rescanned on every start.
+	// compactRescanGrowth skips rescanning a store that was not compacted until its file
+	// grows by this factor.
 	compactRescanGrowth = 1.25
 )
 
-// gcCheckedSizeKey records (in the meta bucket) the file size at the last scan
-// that decided the store was mostly live and not sparse, so we don't rescan a
-// large healthy store on every start. The key is versioned: a memo written
-// under an earlier criterion must not veto a rescan under a stricter one.
-// The v1 memo only meant "mostly live"; the sparse-file criterion added
-// afterwards never got to run on a store v1 had already cleared, which is
-// why a 2.9 GB telemetry store holding a few MB of objects survived every
-// restart (2026-09-10).
+// gcCheckedSizeKey records the file size at the last no-compact scan. It is versioned so
+// a memo from weaker criteria cannot veto a rescan.
 var gcCheckedSizeKey = []byte("gc_checked_size_v2")
 
 func putUint64Meta(b *bolt.Bucket, key []byte, v uint64) error {
@@ -87,11 +63,8 @@ func putUint32Meta(b *bolt.Bucket, key []byte, v uint32) error {
 	return b.Put(key, ub[:])
 }
 
-// startupGCCompact GCs dead (rc==0) objects and shrinks the file when the store
-// has accumulated significant dead volume. Best-effort: on any error the
-// original file is left untouched (the rewrite goes to a temp file swapped in
-// atomically only on success). Returns bytes reclaimed (0 when it did nothing).
-// A separate function (not a method) so it runs before the main handle opens.
+// startupGCCompact rewrites a bloated store to a temp file, swapped in only on success,
+// and returns bytes reclaimed. It runs before the main handle opens.
 func startupGCCompact(fileName string) (reclaimed int64, err error) {
 	fi, sErr := os.Stat(fileName)
 	if sErr != nil || fi.Size() < compactMinFileBytes {
@@ -149,10 +122,8 @@ func startupGCCompact(fileName string) (reclaimed int64, err error) {
 		return 0, sErr
 	}
 
-	// Sparse file: the objects (live and dead) occupy well under half of it, the
-	// rest being freed pages bbolt keeps for reuse but never returns. Measured
-	// from the scan rather than the freelist, which bbolt loads lazily (it can
-	// read as empty right after open).
+	// Detect a sparse file from the scan, since bbolt loads its freelist lazily and it can
+	// read as empty just after open.
 	totalVol := liveVol + deadVol
 	sparse := float64(totalVol) < (1-compactMinFreeFrac)*float64(origSize)
 	mostlyLive := totalVol == 0 || float64(deadVol) < compactMinDeadFrac*float64(totalVol)
@@ -167,10 +138,8 @@ func startupGCCompact(fileName string) (reclaimed int64, err error) {
 		return 0, nil
 	}
 
-	// Compact: copy version + live objects into a temp file, then swap. The
-	// meta bucket goes in its own transaction, the objects in bounded batches
-	// (copyLiveBatched). NoSync while copying — the temp file is discarded on
-	// any failure, so one fsync at the end is all the durability it needs.
+	// Copy the meta bucket, then live objects in batches, into a temp file and swap. NoSync
+	// is safe since a failed temp file is discarded.
 	tmp := fileName + ".compact"
 	_ = os.Remove(tmp) //nolint:errcheck // clear any stale temp; absence is fine
 	dst, dErr := bolt.Open(tmp, 0644, &bolt.Options{Timeout: 500 * time.Millisecond, NoSync: true})
@@ -185,9 +154,8 @@ func startupGCCompact(fileName string) (reclaimed int64, err error) {
 		if e = mo.Put(versionKey, versionBytes()); e != nil {
 			return e
 		}
-		// Correct stats for the compacted (live-only) store. Volume is stored as
-		// uint32 by the existing schema; the live set fits after dropping the dead
-		// bulk (a large store's bloat is the dead objects).
+		// Fix the stats for the live-only store. The schema stores volume as uint32, which the
+		// live set fits.
 		if e = putUint32Meta(mo, amountAllKey, uint32(liveCount)); e != nil { //nolint:gosec
 			return e
 		}
@@ -226,11 +194,8 @@ func startupGCCompact(fileName string) (reclaimed int64, err error) {
 	return reclaimed, nil
 }
 
-// copyLiveBatched copies every live (rc>0) object of src's objects bucket into
-// dst's, committing once per compactBatchBytes of object data so the dirty
-// page set stays bounded whatever the store's size. Each batch resumes from
-// the key after the last one copied; the source is read-only throughout (it
-// is opened exclusively by startupGCCompact, so the walk sees one snapshot).
+// copyLiveBatched copies rc>0 objects into dst, committing every compactBatchBytes to
+// bound memory. src is opened exclusively and only read.
 func copyLiveBatched(dst, src *bolt.DB) error {
 	compactBatches = 0
 	var last []byte
@@ -278,9 +243,8 @@ func copyLiveBatched(dst, src *bolt.DB) error {
 	}
 }
 
-// maybeStartupGCCompact runs startupGCCompact and reports the outcome to stderr
-// (the visor's log stream) when it reclaims space. Best-effort: a compaction
-// failure is logged and swallowed so it can never block opening the store.
+// maybeStartupGCCompact reports reclaimed space to stderr. Failures are logged and never
+// block opening the store.
 func maybeStartupGCCompact(fileName string) {
 	reclaimed, err := startupGCCompact(fileName)
 	if err != nil {

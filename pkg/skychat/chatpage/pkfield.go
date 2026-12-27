@@ -15,9 +15,8 @@ import (
 // pkHexLen is how many hex characters a public key has.
 const pkHexLen = 66
 
-// pkFieldClean is a pasted key field without the spaces, line breaks and
-// invisible format characters (Unicode Cf, such as U+200B and U+FEFF) a copy
-// from a page or a chat app can carry.
+// pkFieldClean strips spaces, line breaks and invisible format characters (Unicode Cf,
+// such as U+200B and U+FEFF) from a pasted key.
 func pkFieldClean(field string) string {
 	return strings.Map(func(r rune) rune {
 		if unicode.IsSpace(r) || unicode.Is(unicode.Cf, r) {
@@ -57,9 +56,8 @@ func pkFieldParse(field string) (cipher.PubKey, string, error) {
 	return pk, v, nil
 }
 
-// joinAddressCheck checks the key in a skychat:// address of the join field,
-// so a bad paste gets the same plain error as the other key fields. The
-// visor checks the rest (pkg/skychat/address.Parse).
+// joinAddressCheck checks the key in a skychat:// join address so a bad paste gets the
+// usual plain error. The visor checks the rest (pkg/skychat/address.Parse).
 func joinAddressCheck(addr string) error {
 	if addr == "" {
 		return nil

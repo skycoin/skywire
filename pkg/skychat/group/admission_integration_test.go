@@ -1,15 +1,7 @@
 // Package group pkg/skychat/group/admission_integration_test.go c3-app-chat
 //
-// The dmsg-backed lane for admission control: the join round trip that
-// makes an invite link sufficient on its own, the approval queue, and
-// the ban that closes the door again.
-//
-// These are the cases that cannot be reached without a real transport,
-// because the requester's identity is taken from the authenticated dmsg
-// stream rather than from anything in the payload.
-//
-// Reuses the harness in manager_integration_test.go; skipped under
-// -short like every other dmsg-backed test in this package.
+// dmsg-backed admission tests for join by link, approval and ban, since the requester's
+// identity comes from the dmsg stream. Skipped under -short.
 package group
 
 import (
@@ -20,10 +12,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// A public group's invite link must be sufficient on its own. Before
-// admission control the joiner had to be added out of band first — the
-// link alone always failed at the publisher's allowlist — so this is
-// the headline behavior of the feature.
+// A public group's invite link must be sufficient on its own, with no prior adding of the
+// joiner.
 func TestAdmission_PublicGroupJoinsWithLinkAlone(t *testing.T) {
 	a, b := newGroupEnv(t)
 
@@ -54,9 +44,8 @@ func TestAdmission_PublicGroupJoinsWithLinkAlone(t *testing.T) {
 	require.Contains(t, joined.Members, b.pk)
 }
 
-// A private group queues the request instead of admitting, and hands
-// over the AES key only once an admin approves. The key must NOT be in
-// the invite link — that is what makes a forwarded link inert.
+// A private group queues the request and gives the AES key only on approval. The key must
+// not be in the invite link, so a forwarded link is inert.
 func TestAdmission_PrivateGroupRequiresApproval(t *testing.T) {
 	a, b := newGroupEnv(t)
 
@@ -101,9 +90,8 @@ func TestAdmission_PrivateGroupRequiresApproval(t *testing.T) {
 	require.Equal(t, rec.AESKey, admitted.AESKey, "the delivered key must be the group's key")
 }
 
-// A declined request is terminal for the requester: it stops asking
-// rather than re-queuing every 30s, which would be indistinguishable
-// from harassment on the admin's list.
+// A declined request is terminal. The requester stops asking instead of re-queuing every
+// 30s on the admin's list.
 func TestAdmission_DeniedRequestIsTerminal(t *testing.T) {
 	a, b := newGroupEnv(t)
 
@@ -130,9 +118,8 @@ func TestAdmission_DeniedRequestIsTerminal(t *testing.T) {
 	}
 }
 
-// The "ask again" button: a DELIBERATE retry after a decline re-queues the
-// request (paying the same gates as a first ask), while the passive re-ask
-// above stays terminal. Approving the fresh request admits the requester.
+// A deliberate ask-again after a decline re-queues the request through the same gates,
+// and approving it admits the requester.
 func TestAdmission_AskAgainRequeuesAfterDecline(t *testing.T) {
 	a, b := newGroupEnv(t)
 
@@ -248,14 +235,8 @@ func TestAdmission_FounderIsProtected(t *testing.T) {
 	require.Error(t, err, "an admin removed the founder")
 }
 
-// The founder must not be a single point of failure in admission. Every
-// invite used to point join requests at OwnerPK alone: founder offline
-// meant nobody could join, and a founder whose key was lost meant the
-// group could never admit anyone again — with other admins sitting there
-// authorized and unreachable.
-//
-// A (founder) creates and promotes B, then goes away for good. C, holding
-// nothing but the link, has to get in through B.
+// The founder must not be a single point of failure. With A gone after promoting B, C
+// holding only the link must get in through B.
 func TestAdmission_SecondAdminAdmitsWhileFounderIsOffline(t *testing.T) {
 	nodes := newGroupEnvN(t, 3)
 	a, b, c := nodes[0], nodes[1], nodes[2]
@@ -304,9 +285,8 @@ func TestAdmission_SecondAdminAdmitsWhileFounderIsOffline(t *testing.T) {
 	require.Contains(t, joined.Admins, b.pk)
 }
 
-// A private group's approval queue has to be reachable through a second
-// admin too, or "founder offline" merely moves from "cannot join" to
-// "cannot be approved".
+// A private group's approval queue must also be reachable through a second admin while the
+// founder is offline.
 func TestAdmission_SecondAdminApprovesWhileFounderIsOffline(t *testing.T) {
 	nodes := newGroupEnvN(t, 3)
 	a, b, c := nodes[0], nodes[1], nodes[2]
@@ -353,9 +333,8 @@ func TestAdmission_SecondAdminApprovesWhileFounderIsOffline(t *testing.T) {
 	require.Equal(t, rec.AESKey, admitted.AESKey, "the second admin must hand over the group key too")
 }
 
-// A visor that holds no authority answers "ask someone else" rather than
-// "no", so one stale name in a link can't sink a join the group's real
-// admins would have approved.
+// A visor with no authority answers "ask someone else" rather than "no", so one stale
+// name in a link cannot sink a join.
 func TestAdmission_NonAdminAnswersUnavailable(t *testing.T) {
 	a, b := newGroupEnv(t)
 
@@ -364,12 +343,8 @@ func TestAdmission_NonAdminAnswersUnavailable(t *testing.T) {
 	_, err = b.mgr.Join(inviteFor(t, a, rec.ID))
 	require.NoError(t, err, "B joins as a plain member")
 
-	// Ask the plain member directly — the fan-out would fold this into
-	// ErrJoinNoAdmin, so go one level down to see the actual answer. The
-	// requester PK has to be A's own: the responder takes the identity
-	// from the authenticated stream and refuses a mismatched claim.
-	// B's member session starts listening after Join returns, so the first
-	// dial can find no listener yet.
+	// Ask the member directly, since the fan-out hides the answer. The PK must be A's own, and
+	// B may not be listening yet right after Join.
 	var resp JoinResponseMsg
 	require.Eventually(t, func() bool {
 		ctx, cancel := context.WithTimeout(t.Context(), joinResponseReadTimeout+5*time.Second)
@@ -393,9 +368,8 @@ func inviteFor(t *testing.T, n *groupNode, id string) Invite {
 	return inv
 }
 
-// waitStatus drives the manager's pending-join retry loop until the
-// record reaches want. The loop is time-based, so poke it directly
-// rather than waiting on the background ticker's cadence.
+// waitStatus pokes the manager's time-based pending-join retry until the record reaches
+// want, rather than waiting for the ticker.
 func waitStatus(t *testing.T, n *groupNode, id string, want Status, msg string) {
 	t.Helper()
 	deadline := time.Now().Add(60 * time.Second)

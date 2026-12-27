@@ -11,9 +11,8 @@ import (
 	"github.com/skycoin/skywire/pkg/skynetweb"
 )
 
-// TestStatusHostsGoToLocal checks that with a local dial set, the reserved
-// status hosts resolve and are reached through it, while the skywire zone
-// answers nothing else.
+// TestStatusHostsGoToLocal checks that the status hosts reach the local dial and the
+// skywire zone answers nothing else.
 func TestStatusHostsGoToLocal(t *testing.T) {
 	meshDials := 0
 	g, err := New(func(context.Context, string, cipher.PubKey, uint16, []skynetweb.RouteLabel) (net.Conn, error) {

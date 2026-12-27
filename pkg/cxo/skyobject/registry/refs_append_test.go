@@ -37,9 +37,7 @@ func TestRefs_Append(t *testing.T) {
 func TestRefs_AppendValues(t *testing.T) {
 	// AppendValues(pack Pack, values ...interface{}) (err error)
 
-	// AppendValues delegates to AppendHashes internally.
-	//                   method and this test case is not important a lot,
-	//                   thus I mark it as low priority
+	// AppendValues delegates to AppendHashes, so this case is low priority.
 
 }
 

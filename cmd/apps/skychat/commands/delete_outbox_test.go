@@ -6,9 +6,8 @@ import (
 	"time"
 )
 
-// TestDeleteOutboxKeepsADeleteUntilAcked: an unacknowledged delete comes due
-// after a wait that grows, survives a restart, and goes once acknowledged or
-// once it is too old to matter.
+// TestDeleteOutboxKeepsADeleteUntilAcked checks that an unacked delete comes due after a
+// growing wait, survives a restart, and goes once acked or too old.
 func TestDeleteOutboxKeepsADeleteUntilAcked(t *testing.T) {
 	if appLog == nil {
 		appLog = func(string, ...any) {}

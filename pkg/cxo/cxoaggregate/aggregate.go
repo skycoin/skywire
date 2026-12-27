@@ -1,35 +1,7 @@
 // Package cxoaggregate pkg/cxo/cxoaggregate/aggregate.go c3-net-discovery
 //
-// Shared engine for the service-side CXO fan-in aggregators. It is the
-// receive-side counterpart to pkg/cxo/treestore (the publisher side):
-// visors publish a signed feed under their own PK and AnnounceTo a
-// service; the service owns one CXO Node listening on a DMSG port,
-// subscribes to each visor's feed on connect, and gets a callback per
-// filled Root.
-//
-// dmsg-discovery (client-entry registration), the address resolver
-// (bind registration) and the transport discovery (telemetry +
-// transport lists) each ran a private, hand-copied version of this
-// lifecycle. The copies drifted, and the drift was invisible: dmsgd's
-// built its node from a bare node.NewConfig() with no SecKey, so
-// node.NewNode minted a RANDOM keypair and every gated visor refused
-// its subscribe — no visor in the deployment registered over CXO until
-// #4571. TPD had hit the same class of bug earlier (#4168), and its
-// second aggregator had separately failed to construct because the
-// node's default TCP/RPC listeners collided (#4152).
-//
-// So the service identity is NOT an optional config field here. It is a
-// required positional argument to New, and New additionally verifies
-// that the constructed node's ID is the PK that key derives — a service
-// that forgets to bind its key does not compile, and one that binds the
-// wrong key fails loudly at startup instead of being silently refused by
-// every visor for months.
-//
-// What is shared: node construction + identity binding, the DMSG
-// listener, the connect-driven reconcile/subscribe loop, the grace-gated
-// orphan-feed reclaim, cleanup and close. What is NOT shared: everything
-// about the feed's payload. Callers supply Root-lifecycle hooks and do
-// their own tree walking, decoding and sink dispatch.
+// The shared service-side CXO fan-in engine, receive side of pkg/cxo/treestore. The
+// service key is required, since a random node key makes visors refuse (#4571, #4168).
 package cxoaggregate
 
 import (
@@ -51,96 +23,64 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// ErrNoServiceKey is returned by New when the service secret key is the
-// zero value. Constructing the node anyway is what produced #4569: a
-// zero key makes node.NewNode mint a random keypair, the aggregator then
-// presents an unknown PK on every handshake, and every gated visor
-// rejects its subscribe. Failing here makes that a startup error instead
-// of a silent fleet-wide outage.
+// ErrNoServiceKey is returned by New for a zero key, which would make node.NewNode mint
+// a random one that every gated visor rejects (#4569).
 var ErrNoServiceKey = errors.New("cxoaggregate: a service SecKey is required to bind the CXO node identity")
 
-// ErrIdentityMismatch is returned by New when the constructed node's ID
-// is not the PK derived from the supplied SecKey. This should be
-// impossible; it is asserted because the consequence of it being wrong
-// is invisible in logs and fatal to the feature.
+// ErrIdentityMismatch is returned by New if the node ID is not the SecKey's PK. It should
+// be impossible, but would be invisible in logs and fatal to the feature.
 var ErrIdentityMismatch = errors.New("cxoaggregate: CXO node identity does not match the configured service key")
 
-// orphanGraceTicks is how many consecutive cleanup ticks a feed must
-// have zero connected conns before it is reclaimed. At the 2-minute
-// default CleanupInterval this is a ~4-minute grace — long enough to
-// ride out a visor's dmsg reconnect without churning a stable feed.
+// orphanGraceTicks is how many cleanup ticks a feed must have no conns before reclaim,
+// about 4 minutes by default, to ride out a visor's dmsg reconnect.
 const orphanGraceTicks = 2
 
-// Options tunes the shared aggregator. Zero values get sane defaults;
-// the service identity and DMSG port are NOT here, they are required
-// arguments to New.
+// Options tunes the aggregator, with defaults for zero values. The service key and DMSG
+// port are required arguments to New instead.
 type Options struct {
-	// ReconcileInterval is how often the aggregator re-scans the CXO
-	// node's connection list and ensures each conn is subscribed to its
-	// peer's feed. Defaults to 30s.
+	// ReconcileInterval is how often conns are re-scanned and subscribed. Defaults to 30s.
 	ReconcileInterval time.Duration
-	// CleanupInterval is how often superseded Roots are pruned (keeping
-	// only the latest per feed), orphan feeds reclaimed, and freed
-	// objects swept. Without this the store grows without bound as visor
-	// PKs churn. Defaults to 2m.
+	// CleanupInterval is how often old Roots, orphan feeds and freed objects are removed,
+	// or the store grows without bound. Defaults to 2m.
 	CleanupInterval time.Duration
-	// MaxFillingTime is the per-fill STALL cap: the max time a Root fill
-	// may go without fetching an object before the node aborts it. The
-	// node re-arms it on every fetched object, so a large Root that keeps
-	// making progress is never aborted. Defaults to 90s.
+	// MaxFillingTime caps how long a Root fill may stall without fetching an object. It
+	// re-arms on every object, and defaults to 90s.
 	MaxFillingTime time.Duration
-	// MaxTotalFillTime is the hard ceiling on one Root's total fill time,
-	// independent of progress. Zero leaves the CXO node package default
-	// (10m). When set it must exceed MaxFillingTime.
+	// MaxTotalFillTime caps one Root's total fill time. Zero keeps the node default (10m),
+	// and a set value must exceed MaxFillingTime.
 	MaxTotalFillTime time.Duration
 	// Logger overrides the default tagged logger.
 	Logger *logging.Logger
-	// LogTag prefixes the engine's own log lines, so each service's
-	// operational log text stays what it was. Defaults to "CXO
-	// aggregator".
+	// LogTag prefixes the engine's log lines. Defaults to "CXO aggregator".
 	LogTag string
-	// InMemoryDB / DataDir control the CXO storage. Default is in-memory:
-	// each of these services has an authoritative store elsewhere (redis,
-	// a discovery DB), and the CXO cache exists only to satisfy CXO's
-	// filling protocol.
+	// InMemoryDB and DataDir control CXO storage. The default is in-memory, because these
+	// services keep their authoritative store elsewhere.
 	InMemoryDB bool
 	DataDir    string
 
-	// Node, when set, is an existing CXO node to attach to instead of
-	// building one: a host that embeds the service already publishes on the
-	// same DMSG port under the same key, and a port has one listener. The
-	// node must be bound to the service key and listening on the port.
-	// Storage options are ignored, and Close leaves the node running.
+	// Node is an existing CXO node to attach to, bound to the service key and listening on
+	// the port. Storage options are then ignored and Close leaves it running.
 	Node *node.Node
 
-	// NodeConfig, when set, is called with the fully prepared node
-	// config immediately before node.NewNode. It is the escape hatch for
-	// per-service node tuning that is not worth a field here (TPD wires
-	// the cxo node's internal logger pins through it). It MUST NOT change
-	// SecKey — the identity assertion in New would reject that anyway.
+	// NodeConfig, when set, tunes the node config just before node.NewNode. It must not
+	// change SecKey.
 	NodeConfig func(cfg *node.Config)
 
-	// OnRootReceived, when set, is invoked when a Root payload arrives
-	// from a subscribed feed, before filling. Runs on the CXO node's
-	// per-head event loop: it must not block.
+	// OnRootReceived is called when a Root arrives, before filling. It runs on the node's
+	// per-head event loop and must not block.
 	OnRootReceived func(conn *node.Conn, r *registry.Root) error
-	// OnRootFilled is invoked once a Root and all its referenced objects
-	// have replicated. This is the main dispatch trigger — a nil hook
-	// makes the aggregator a no-op sink, which is only ever a caller bug.
+	// OnRootFilled is the main dispatch hook, called once a Root and its objects have
+	// replicated. A nil hook makes the aggregator a no-op, which is a caller bug.
 	OnRootFilled func(r *registry.Root)
-	// OnFillingBreaks, when set, is invoked when replication of a Root's
-	// objects fails. Services log this themselves (at their own level)
-	// and TPD additionally attempts a partial-fill recovery.
+	// OnFillingBreaks is called when replicating a Root's objects fails.
 	OnFillingBreaks func(r *registry.Root, reason error)
-	// OnFeedReclaimed, when set, is invoked after a feed has been
-	// un-shared and deleted by the orphan reclaim, so a service can drop
-	// any per-feed state it caches.
+	// OnFeedReclaimed is called after an orphan feed is deleted, so a service can drop its
+	// per-feed state.
 	OnFeedReclaimed func(feed skycipher.PubKey)
 }
 
-// Core is the shared aggregator engine: one CXO Node listening on DMSG,
-// a reconcile loop that subscribes each connected peer's own feed, and a
-// cleanup loop that prunes Roots and reclaims orphan feeds.
+// Core is the shared engine, one DMSG CXO node with a loop that subscribes each peer's
+// feed and a cleanup loop.
 type Core struct {
 	cxoNode *node.Node
 	// owned is false when the node was lent by the host (Options.Node).
@@ -157,9 +97,7 @@ type Core struct {
 	cancel context.CancelFunc
 	done   chan struct{}
 
-	// nudge triggers an immediate reconcile out of band from the ticker.
-	// Buffered(1) so a burst of connects coalesces into one pending
-	// reconcile (idempotent — it walks the full conn set anyway).
+	// nudge triggers a reconcile ahead of the ticker. Buffered(1) coalesces connect bursts.
 	nudge chan struct{}
 
 	// orphanStrikes counts consecutive cleanup ticks a feed has had no
@@ -183,17 +121,8 @@ type Core struct {
 // wait up to the node's ResponseTimeout (59 s) on a peer that never answers.
 const maxConcurrentSubscribes = 64
 
-// New constructs the shared aggregator engine.
-//
-// sk is the SERVICE secret key and is required: the node's
-// handshake-advertised PK must be the PK gated visors allowlist for this
-// service (dmsg-discovery's, the AR's, TPD's). Passing it positionally
-// is deliberate — as an optional Config field it was omitted for months
-// on dmsg-discovery and every visor's subscribe was refused (#4569).
-//
-// dmsgPort is the DMSG port the node listens on (and dials visors back
-// on); it is required for the same reason — a zero port silently listens
-// somewhere the visors are not announcing.
+// New builds the engine. sk must be the service key that gated visors allowlist (#4569),
+// and dmsgPort must be the port visors announce to.
 func New(dmsgC *dmsg.Client, sk cipher.SecKey, dmsgPort uint16, opts Options) (*Core, error) {
 	if sk == (cipher.SecKey{}) {
 		return nil, ErrNoServiceKey
@@ -253,11 +182,8 @@ func New(dmsgC *dmsg.Client, sk cipher.SecKey, dmsgPort uint16, opts Options) (*
 		draining:      make(map[skycipher.PubKey]struct{}),
 	}
 
-	// Subscribe the moment a visor dials in, on that conn alone, rather than
-	// queueing a pass over every conn: an announce conn carries nothing until
-	// it is subscribed and the node idles it out after 90 s, so a subscribe
-	// that waits behind the rest of the fleet lands on a dead conn. The
-	// handshake completes (peerID set) before OnConnect fires.
+	// Subscribe this conn as soon as it connects. An unsubscribed announce conn is idled out
+	// after 90 s, so waiting behind a full pass would land on a dead conn.
 	cxoNode.CallbacksChange(func(cfg *node.Config) { c.callbacksAdd(cfg, opts) })
 	return c, nil
 }
@@ -313,10 +239,8 @@ func (c *Core) callbacksAdd(cfg *node.Config, opts Options) {
 	}
 }
 
-// Ingest hands r to OnRootFilled as if it had been filled from a peer. A host
-// that embeds the service publishes its own feed on the lent node, and a node
-// never receives its own feed from a peer, so the host passes each Root it
-// publishes here.
+// Ingest hands r to OnRootFilled. An embedding host must pass its own published Roots
+// here, since a node never receives its own feed from a peer.
 func (c *Core) Ingest(r *registry.Root) {
 	c.localRoots.Add(1)
 	if h := c.opts.OnRootFilled; h != nil {
@@ -339,11 +263,8 @@ func (c *Core) Container() *skyobject.Container { return c.cxoNode.Container() }
 // construction the service PK derived from the SecKey given to New.
 func (c *Core) FeedPK() cipher.PubKey { return cipher.PubKey(c.cxoNode.ID()) }
 
-// SubscribeConn subscribes to conn's peer feed now, unless it already is.
-// For a caller that has just connected one visor: a full reconcile asks every
-// connection whether it is subscribed, one round trip each through the node's
-// feeds loop, and running one per dial-back cost TPD ~4% of its CPU there.
-// Safe from any goroutine.
+// SubscribeConn subscribes to conn's peer feed now. Use it for one new visor, since a
+// full reconcile costs a round trip per conn. Safe from any goroutine.
 func (c *Core) SubscribeConn(conn *node.Conn) {
 	if conn != nil {
 		c.subscribe(conn)
@@ -408,25 +329,14 @@ func (c *Core) loop(ctx context.Context) {
 		case <-ct.C:
 			c.cleanup()
 		case <-c.nudge:
-			// A visor just connected (OnConnect) or a dial-back landed.
-			// Subscribe now instead of waiting for the next tick;
-			// reconcile is idempotent.
+			// A visor connected or a dial-back landed, so subscribe now instead of at the next tick.
 			c.reconcile()
 		}
 	}
 }
 
-// reconcile subscribes to every connected peer's own feed (feed PK ==
-// peer PK) that isn't already subscribed. Conns that dropped since the
-// last reconcile simply aren't in the list anymore.
-//
-// Each Subscribe runs on its own goroutine. They used to run one after
-// another, and one peer that never answers holds a Subscribe for up to the
-// 59 s ResponseTimeout: on a fleet-sized conn set a pass outlasted the 90 s a
-// silent announce conn survives, so most subscribes reached conns that had
-// already been idled out — 6,089 "Subscribe failed: closed" against 253
-// subscribed in 25 minutes on production TPD, and a browser-tab visor that
-// was never subscribed at all.
+// reconcile subscribes every connected peer's own feed. Each Subscribe runs in its own
+// goroutine, since one silent peer holds it up to 59 s and announce conns live 90 s.
 func (c *Core) reconcile() {
 	conns := c.cxoNode.Connections()
 	started := 0
@@ -471,32 +381,22 @@ func (c *Core) subscribe(conn *node.Conn) bool {
 				Debug(c.tag + ": Subscribe failed; will retry next reconcile")
 			return
 		}
-		// Info, not Debug: this is the state change that answers "is
-		// registration-over-CXO actually working for this service", it fires once
-		// per visor feed (alreadySubscribed guards the retry), and the services
-		// that run it are NOT started with --loglvl debug. At Debug the answer was
-		// unobtainable in production -- AR carried 464 live CXO connections while
-		// its log showed no aggregator activity at all, which reads identically to
-		// the feature being switched off.
+		// Info, not Debug, because services do not run at debug level and this is the only sign
+		// that registration over CXO works. It fires once per visor feed.
 		c.log.WithField("visor", cipher.PubKey(peerPK)).
 			Info(c.tag + ": subscribed to visor feed")
 	}()
 	return true
 }
 
-// alreadySubscribed reports whether conn is already subscribed to the
-// given feed. Keeps reconcile idempotent across repeat ticks. Asked for
-// every conn on every pass, so it must not walk the node's feeds: with
-// Conn.Feeds it cost TPD a fifth of its CPU, all on the node's single feeds
-// loop.
+// alreadySubscribed reports whether conn is subscribed to feed. It must not walk the
+// node's feeds, as Conn.Feeds cost TPD a fifth of its CPU.
 func alreadySubscribed(conn *node.Conn, feed skycipher.PubKey) bool {
 	return conn.Subscribed(feed)
 }
 
-// cleanup prunes superseded Roots (keeping only the latest per feed),
-// reclaims feeds whose visor has gone away, then sweeps ownerless
-// objects. Without this the store grows without bound as visor PKs churn
-// (each keeps its final Root tree pinned at rc>0).
+// cleanup keeps only the latest Root per feed, reclaims orphan feeds and sweeps ownerless
+// objects, or the store grows without bound.
 func (c *Core) cleanup() {
 	cont := c.cxoNode.Container()
 	if err := cxoutils.RemoveRootObjects(cont, 1); err != nil {
@@ -508,12 +408,8 @@ func (c *Core) cleanup() {
 	}
 }
 
-// reclaimOrphanFeeds un-shares and hard-deletes feeds that no longer
-// have a connected conn, grace-gated by orphanGraceTicks so a brief drop
-// plus redial keeps the feed. DontShare unsubscribes the conns and drops
-// the feed from the node's share set; DelFeed deletes its Roots and
-// decrements the referenced objects to rc==0 so the following
-// RemoveObjects sweep can reclaim them.
+// reclaimOrphanFeeds deletes feeds with no conn for orphanGraceTicks. DelFeed drops the
+// object refs to zero so the following RemoveObjects sweep frees them.
 func (c *Core) reclaimOrphanFeeds(cont *skyobject.Container) {
 	connected := make(map[skycipher.PubKey]struct{})
 	for _, conn := range c.cxoNode.Connections() {
@@ -556,13 +452,8 @@ func (c *Core) reclaimOrphanFeeds(cont *skyobject.Container) {
 	}
 }
 
-// queueFilled hands a filled Root to its feed's drainer and returns at once.
-// The node calls OnRootFilled on the feed's fill loop, and while it runs the
-// node-wide feeds loop blocks handing that feed its next Root, which stalls
-// every OnConnect and Subscribe on the node. Services apply Roots with store
-// writes that take seconds under load; run inline, they held new conns short
-// of "established" until the idle watchdog killed them. Only the newest
-// pending Root per feed is kept, since a later Root supersedes an earlier one.
+// queueFilled queues a Root and returns at once, because blocking the fill loop stalls
+// every OnConnect and Subscribe. Only the newest pending Root per feed is kept.
 func (c *Core) queueFilled(r *registry.Root, apply func(*registry.Root)) {
 	if r == nil {
 		return
@@ -595,17 +486,10 @@ func (c *Core) queueFilled(r *registry.Root, apply func(*registry.Root)) {
 // listening on dmsgPort.
 func newNode(dmsgC *dmsg.Client, sk cipher.SecKey, wantPK cipher.PubKey, dmsgPort uint16, opts Options) (*node.Node, error) {
 	cfg := node.NewConfig()
-	// Bind the node identity to the service key. This is the whole point
-	// of the package: without it node.NewNode mints a random keypair and
-	// every gated visor refuses the subscribe.
+	// Without the service key node.NewNode mints a random keypair that gated visors refuse.
 	cfg.SecKey = skycipher.SecKey(sk)
-	// DMSG-only — disable the node's default TCP/UDP/RPC listeners.
-	// node.NewConfig defaults TCP.Listen to ":8870" and RPC to ":8871",
-	// hardcoded, so two Nodes in one process collide on bind and the
-	// SECOND NewNode fails with "address already in use" (#4152: TPD's
-	// tp-list aggregator never came up). None of these listeners are
-	// reachable over DMSG anyway, and the publisher path
-	// (treestore.NewWithDMSG) has always zeroed them.
+	// Disable the default TCP and RPC listeners. Their fixed ports (:8870, :8871) collide
+	// when a process has two Nodes (#4152).
 	cfg.TCP.Listen = ""
 	cfg.UDP.Listen = ""
 	cfg.RPC = ""

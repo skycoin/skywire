@@ -1,8 +1,6 @@
 // Package commands cmd/apps/skychat/commands/reply_test.go c4-app-chat
 //
-// Unit coverage for quoted replies: the envelope round-trip, the cheap
-// detection gate, history/map enrichment, and the DM /sse read boundary
-// (renderLegacySSE) unwrapping a reply body into text + reply_to_* fields.
+// Tests for quoted replies, from the envelope to the DM /sse read boundary.
 package commands
 
 import (

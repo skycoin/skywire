@@ -10,25 +10,16 @@ import (
 	"github.com/skycoin/skywire/pkg/cxo/skyobject"
 )
 
-// newTestFillHead wires up the minimal embedding chain required for
-// fillHead.node() to resolve to the supplied *Node:
-//
-//	fillHead → embedded *nodeHead → nodeHead.n (*nodeFeed)
-//	         → nodeFeed.fs (*nodeFeeds) → nodeFeeds.n (*Node).
-//
-// Only maxParallel() is exercised so the surrounding fields stay zero.
+// newTestFillHead wires the embedding chain (nodeHead, nodeFeed, nodeFeeds, Node) that
+// fillHead.node() needs, leaving other fields zero.
 func newTestFillHead(n *Node) *fillHead {
 	feeds := &nodeFeeds{n: n}
 	feed := &nodeFeed{fs: feeds}
 	return &fillHead{nodeHead: &nodeHead{n: feed}}
 }
 
-// TestFillHead_maxParallel_FallbackUsesDocumentedDefault verifies the
-// safety-net fallback when (*Node).maxFillingParallel is 0 (Config
-// constructed bare, not via NewConfig). It must use the documented
-// skyobject.MaxFillingParallel constant (= 10) rather than the
-// previous magic 1024 that over-sized Filler.limit + Filler.rq per
-// Filler.
+// TestFillHead_maxParallel_FallbackUsesDocumentedDefault checks that a zero setting uses
+// skyobject.MaxFillingParallel.
 func TestFillHead_maxParallel_FallbackUsesDocumentedDefault(t *testing.T) {
 	fh := newTestFillHead(&Node{maxFillingParallel: 0})
 	if mp := fh.maxParallel(); mp != skyobject.MaxFillingParallel {
@@ -37,9 +28,8 @@ func TestFillHead_maxParallel_FallbackUsesDocumentedDefault(t *testing.T) {
 	}
 }
 
-// TestFillHead_maxParallel_ExplicitOverride confirms the operator-set
-// value wins over the fallback when Config.MaxFillingParallel is
-// non-zero — exact value pass-through, no clamping.
+// TestFillHead_maxParallel_ExplicitOverride checks that a non-zero setting passes through
+// unclamped.
 func TestFillHead_maxParallel_ExplicitOverride(t *testing.T) {
 	for _, want := range []int{1, 5, 64, 1024, 4096} {
 		fh := newTestFillHead(&Node{maxFillingParallel: want})
@@ -49,9 +39,7 @@ func TestFillHead_maxParallel_ExplicitOverride(t *testing.T) {
 	}
 }
 
-// TestFillHead_maxParallel_NegativeFallsBack covers the boundary where
-// the operator-set value is <= 0 (negative or zero); both should fall
-// back to the documented default.
+// TestFillHead_maxParallel_NegativeFallsBack checks that a value <= 0 uses the default.
 func TestFillHead_maxParallel_NegativeFallsBack(t *testing.T) {
 	for _, in := range []int{-1, -100, 0} {
 		fh := newTestFillHead(&Node{maxFillingParallel: in})
@@ -62,10 +50,8 @@ func TestFillHead_maxParallel_NegativeFallsBack(t *testing.T) {
 	}
 }
 
-// TestKnownRoots_moveForward_KeepsNewerRoots pins the bookkeeping after a
-// fill: the Roots up to the filled one are forgotten, and a newer Root that
-// arrived meanwhile must still name the connection that has it. Dropping it
-// left the next fill with no connection ("no connections to fill from").
+// TestKnownRoots_moveForward_KeepsNewerRoots checks that newer Roots keep their conn
+// after a fill, or the next fill has no connections.
 func TestKnownRoots_moveForward_KeepsNewerRoots(t *testing.T) {
 	a, b := &Conn{}, &Conn{}
 	k := knownRoots{}
@@ -87,9 +73,8 @@ func TestKnownRoots_moveForward_KeepsNewerRoots(t *testing.T) {
 	}
 }
 
-// TestFillHead_StaleReplyKeepsTheCount pins that a reply to an earlier filler
-// leaves the current one's count alone. Counting it made the next fill think
-// nothing was in flight and fail with "no connections to fill from".
+// TestFillHead_StaleReplyKeepsTheCount checks that a reply to an earlier filler leaves
+// the current count alone, or the next fill fails.
 func TestFillHead_StaleReplyKeepsTheCount(t *testing.T) {
 	fh := newTestFillHead(&Node{Logger: log.NewLogger(log.NewConfig())})
 	fh.fill, fh.requesting = 2, 1

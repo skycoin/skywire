@@ -1,34 +1,7 @@
 // Package commands cmd/apps/skychat/commands/osnotify.go c4-app-chat
 //
-// Host-OS desktop notifications for inbound messages — the background-process
-// complement to the browser notifications of the chat page (pkg/visor/ui2). The two
-// never double up: the browser owns notifications whenever a UI that CAN show
-// them is attached (it alone knows which thread is focused + per-thread mutes);
-// the Go process fills the gap when NO capable UI is present — the UI is closed,
-// or it's open but the browser blocked/disabled notifications.
-//
-// "A capable UI is present" combines two signals:
-//   - SSE client count (hub.clientCount) — instant: a closed tab drops to 0, so
-//     the Go side takes over immediately, no waiting on a lease.
-//   - A capability lease refreshed by POST /notify-capable {capable:true}. The
-//     browser heartbeats this only while it can actually notify; when it can't
-//     (permission denied / notifications turned off) it stops (or posts
-//     capable:false) and the lease goes stale, so the Go side resumes.
-//
-// Once past that gate skychat is done deciding: it publishes to the VISOR's
-// notification hub (pkg/visor/notifyhub.go) and the hub picks the sink that can
-// actually reach the user — a subscribed host app (the Android service), the
-// host OS notification center, or nothing at all on a headless visor. The split
-// is deliberate: the app knows *whether* an event deserves attention (focus,
-// mutes), the visor knows *where* the user can be reached.
-//
-// Note the gate no longer consults osnotify.Available(). It cannot: on Android
-// there is no desktop session, yet the host-app sink is exactly the one that
-// must fire. Dropping it is behavior-neutral on the desktop because
-// osnotify.Notify re-checks availability itself.
-//
-// --standalone is the one exception: with no visor there is no hub to publish
-// to, so that mode keeps posting to the host OS directly.
+// Notifications from the Go process when no capable UI is attached (SSE count plus lease). The
+// visor hub picks the sink, and --standalone posts to the host OS.
 package commands
 
 import (
@@ -50,10 +23,8 @@ import (
 // default; harmlessly no-ops wherever no desktop session exists.
 var osNotify = true
 
-// notifyCapableTTL is how long a browser's "I can notify" heartbeat keeps the
-// capability lease fresh. The browser refreshes well within this window; once
-// it stops (tab closed / notifications blocked) the lease expires and the Go
-// side resumes posting.
+// notifyCapableTTL is how long a browser's "I can notify" heartbeat lasts. After it expires
+// the Go side posts again.
 const notifyCapableTTL = 45 * time.Second
 
 var (
@@ -61,12 +32,8 @@ var (
 	notifyCapAt time.Time // last time a connected UI reported it can notify
 )
 
-// notifyFocusTTL is how long a "the user is looking at conversation X" report
-// stays believable without being refreshed. Short on purpose: the reporter is
-// a web page, and a page that gets backgrounded (an Android WebView above all)
-// has its timers frozen — the clear it would send never arrives, so the lease
-// expiring is what turns notifications back on. The page refreshes every few
-// seconds while focused.
+// notifyFocusTTL is how long a focus report is believed. It is short because a backgrounded
+// page's timers freeze and its clear never arrives.
 const notifyFocusTTL = 15 * time.Second
 
 var (
@@ -87,12 +54,8 @@ func markUIFocus(key string, focused bool) {
 	notifyFocusMu.Unlock()
 }
 
-// uiShowingThread reports whether an attached UI is displaying conversation
-// `key` right now: at least one SSE client, a matching focus report, and the
-// report still fresh. This is the gate that matters on Android, where the
-// WebView cannot own notifications (no Notifications API) so the capability
-// lease never suppresses anything — without this, a message lands as a system
-// notification while the user is looking at the very chat it belongs to.
+// uiShowingThread reports whether an attached UI is showing conversation key now. Android
+// needs this because its WebView cannot own notifications.
 func uiShowingThread(key string) bool {
 	if key == "" || hub == nil || hub.clientCount() == 0 {
 		return false
@@ -102,9 +65,8 @@ func uiShowingThread(key string) bool {
 	return notifyFocusKey == key && time.Since(notifyFocusAt) < notifyFocusTTL
 }
 
-// notifyFocusHandler serves POST /notify-focus {key, focused}: the UI reports
-// the conversation it is actively showing (group ID or peer PK hex), driving
-// the lease uiShowingThread() reads.
+// notifyFocusHandler serves POST /notify-focus {key, focused}, where key is the group ID or
+// peer PK hex on screen.
 func notifyFocusHandler(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "POST only", http.StatusMethodNotAllowed)
@@ -145,9 +107,8 @@ func uiCanNotify() bool {
 	return fresh
 }
 
-// notifyCapableHandler serves POST /notify-capable {capable:bool}: the browser
-// reports whether it can currently show notifications, driving the capability
-// lease uiCanNotify() reads.
+// notifyCapableHandler serves POST /notify-capable {capable}, which drives the lease that
+// uiCanNotify() reads.
 func notifyCapableHandler(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "POST only", http.StatusMethodNotAllowed)
@@ -164,9 +125,8 @@ func notifyCapableHandler(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// logOSNotifyStartup logs once whether host-OS notifications will actually
-// fire, so an operator can tell at a glance — and it warms the availability
-// cache off the hot path.
+// logOSNotifyStartup logs once whether host notifications will fire, and warms the
+// availability cache off the hot path.
 func logOSNotifyStartup() {
 	if !osNotify || appLog == nil {
 		return
@@ -178,28 +138,17 @@ func logOSNotifyStartup() {
 	}
 }
 
-// notifyOSInbound surfaces an inbound message when no capable UI is attached
-// (see the file header). Best-effort + async: delivery runs in a goroutine so
-// neither an RPC round-trip nor a slow notifier delays message handling.
-//
-// `!osNotify` stays the first clause — TestMain flips that single flag to keep
-// the suite from posting real notifications on a developer's desktop.
+// notifyOSInbound notifies asynchronously when no capable UI is attached. Keep !osNotify first
+// because TestMain uses that flag to silence the tests.
 func notifyOSInbound(title, body string) {
 	notifyOSInboundThread("", "", title, body)
 }
 
-// notifyOSInboundThread is notifyOSInbound for a message that belongs to a
-// specific conversation. threadKey is the thread identity the UI itself uses
-// (group ID or peer PK hex): a message for the conversation on screen RIGHT
-// NOW is not a notification, it is the screen. tag rides to the visor hub so
-// sinks that coalesce by tag (the Android bridge) stack a conversation into
-// one notification instead of piling them up. Both may be empty.
+// notifyOSInboundThread skips the conversation on screen, named by threadKey. tag lets sinks
+// stack one conversation into one notification. Both may be empty.
 func notifyOSInboundThread(threadKey, tag, title, body string) {
 	if !shouldNotifyOS(osNotify, uiCanNotify()) {
-		// The gate is the first place a "why did I get no notification?"
-		// investigation stops, and until now it left no trace at all — an
-		// attached-but-capable UI and a disabled flag look identical from
-		// outside. Debug only: this fires once per inbound message.
+		// Trace the gate at debug level, or a missing notification leaves no evidence.
 		if chatLog != nil {
 			chatLog.WithField("os_notify", osNotify).
 				WithField("ui_capable", uiCanNotify()).
@@ -224,9 +173,7 @@ func notifyOSInboundThread(threadKey, tag, title, body string) {
 	go deliverNotification(title, body, tag)
 }
 
-// uiClientCount reports how many browser UIs are attached, for the trace above:
-// "a UI is connected but says it cannot notify" and "no UI at all" are
-// different problems and the lease alone doesn't tell them apart.
+// uiClientCount counts attached UIs, to tell "cannot notify" from "no UI" in the trace.
 func uiClientCount() int {
 	if hub == nil {
 		return 0
@@ -234,17 +181,14 @@ func uiClientCount() int {
 	return hub.clientCount()
 }
 
-// shouldNotifyOS is the no-double-fire rule, split out so it can be pinned
-// exhaustively by a test: the Go side delivers only when notifications are
-// enabled AND no UI that can show them itself is attached. A capable UI owns
-// the notification because it alone knows the focused thread and the mutes.
+// shouldNotifyOS is true only when enabled and no capable UI is attached, so nothing fires
+// twice.
 func shouldNotifyOS(enabled, uiCapable bool) bool {
 	return enabled && !uiCapable
 }
 
-// deliverNotification hands the notification to the visor, which routes it to
-// whichever sink can reach the user. In --standalone mode there is no visor
-// (appCl is nil), so it posts to the host OS itself — today's path, unchanged.
+// deliverNotification hands the notification to the visor. In --standalone (appCl nil) it
+// posts to the host OS.
 func deliverNotification(title, body, tag string) {
 	if appCl != nil {
 		appCl.NotifyOrLog(title, body, tag)
@@ -270,10 +214,8 @@ func shortHexPK(hex string) string {
 	return hex
 }
 
-// fileKindLabel returns a short human label for a file's kind, for a file
-// notification body ("Image", "Video", "Audio", "PDF", "Archive", "Document",
-// or a generic "File"). Derived from the extension, falling back to the
-// top-level MIME type when the extension is unknown.
+// fileKindLabel returns a short kind label such as "Image" or "File", from the extension and
+// then the top-level MIME type.
 func fileKindLabel(name, mimeType string) string {
 	switch strings.ToLower(strings.TrimPrefix(filepath.Ext(name), ".")) {
 	case "jpg", "jpeg", "png", "gif", "webp", "bmp", "svg", "heic", "tiff", "tif":

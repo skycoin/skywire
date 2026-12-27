@@ -3,13 +3,8 @@ package registry
 
 import "reflect"
 
-// A schema's kind goes on the wire as a number, and reflect.Kind's numbers
-// are the runtime's own: TinyGo orders them differently from Go from String
-// on (TinyGo's String is Go's Array, and so on), so a schema encoded by one
-// and decoded by the other came back as a different kind, its reference
-// hash changed, and a feed published by a Go node could not be filled by a
-// TinyGo one ("missng schema"). The wire numbers are Go's, fixed here, so
-// nothing already encoded changes; each runtime translates its own.
+// A schema kind goes on the wire as a number, and TinyGo orders reflect.Kind differently
+// from Go. The wire numbers are fixed to Go's, and each runtime translates its own.
 
 // wireKinds is reflect.Kind by wire number: Go's order.
 var wireKinds = [...]reflect.Kind{

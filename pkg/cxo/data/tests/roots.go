@@ -512,13 +512,6 @@ func RootsSet(t *testing.T, idx data.IdxDB) {
 
 // RootsDel is test case for Roots.Del
 func RootsDel(t *testing.T, idx data.IdxDB) {
-
-	/*	pk, sk := cipher.GenerateKeyPair()
-
-		if addFeed(t, idx, pk); t.Failed() {
-			return
-		}*/
-
 }
 
 // RootsGet is test case for Roots.Get

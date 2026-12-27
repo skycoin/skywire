@@ -1,6 +1,4 @@
-// Package cxoutils — pkg/cxo/cxoutils/cxoutils_test.go:
-// regression coverage for the partial-walk recovery in
-// RemoveRootObjects.
+// Regression tests for RemoveRootObjects when the walk has gaps.
 package cxoutils
 
 import (
@@ -32,10 +30,8 @@ func newTestContainer(t *testing.T) *skyobject.Container {
 	return c
 }
 
-// saveRoots publishes n successive Roots into (c, pk, nonce). The
-// payload changes each iteration so every Root references at least
-// one unique object; this gives the cleanup walk something to do
-// when the Root is later deleted.
+// saveRoots publishes n Roots with changing payloads, so each holds a unique object for
+// cleanup to remove.
 func saveRoots(t *testing.T, c *skyobject.Container, pk cipher.PubKey, sk cipher.SecKey, nonce uint64, n int) {
 	t.Helper()
 	if err := c.AddFeed(pk); err != nil {
@@ -67,14 +63,8 @@ func saveRoots(t *testing.T, c *skyobject.Container, pk cipher.PubKey, sk cipher
 	}
 }
 
-// TestRemoveRootObjectsSurvivesMissingMidSeq asserts that
-// RemoveRootObjects keeps deleting older Roots even when one of the
-// intermediate seqs is already gone. The pre-fix loop used
-// `continue HeadLoop` on ErrNotFound, which abandoned the entire
-// goDown walk on the first gap and left every older Root and its
-// orphaned objects behind forever. After the fix, the loop keeps
-// going through every seq below `seq - keepLast`, so we end with
-// exactly `keepLast` Roots regardless of holes.
+// TestRemoveRootObjectsSurvivesMissingMidSeq checks that a missing seq does not stop
+// older Roots from being deleted, leaving exactly keepLast.
 func TestRemoveRootObjectsSurvivesMissingMidSeq(t *testing.T) {
 	c := newTestContainer(t)
 	defer c.Close() //nolint:errcheck
@@ -93,10 +83,7 @@ func TestRemoveRootObjectsSurvivesMissingMidSeq(t *testing.T) {
 		t.Fatalf("last seq: want %d got %d", total-1, last)
 	}
 
-	// Punch a hole at seq 2 to simulate a prior cleanup pass that
-	// got partway through (idx entry removed; rc-decrement walk
-	// aborted). Pre-fix RemoveRootObjects would hit ErrNotFound
-	// here, `continue HeadLoop`, and leave seqs 0/1/3/4 behind.
+	// Punch a hole at seq 2, as a partly finished earlier cleanup would.
 	if err = c.DelRoot(pk, nonce, 2); err != nil {
 		t.Fatalf("seed DelRoot(2): %v", err)
 	}
@@ -106,9 +93,7 @@ func TestRemoveRootObjectsSurvivesMissingMidSeq(t *testing.T) {
 		t.Fatalf("RemoveRootObjects: %v", err)
 	}
 
-	// Verify by probing — every older seq must come back ErrNotFound
-	// when we try to delete it again. (DelRoot is the only public way
-	// to ask "does seq exist?" without depending on internal API.)
+	// DelRoot is the only public way to ask whether a seq exists, so expect ErrNotFound.
 	for _, seq := range []uint64{0, 1, 3, 4} {
 		err = c.DelRoot(pk, nonce, seq)
 		if err != data.ErrNotFound {
@@ -125,9 +110,8 @@ func TestRemoveRootObjectsSurvivesMissingMidSeq(t *testing.T) {
 	}
 }
 
-// TestRemoveRootObjectsKeepsNewestStored: keepLast counts stored Roots, so
-// with a hole below the newest ones the two newest survive and every older
-// one goes.
+// TestRemoveRootObjectsKeepsNewestStored checks that keepLast counts stored Roots, even
+// with a hole below the newest.
 func TestRemoveRootObjectsKeepsNewestStored(t *testing.T) {
 	c := newTestContainer(t)
 	defer c.Close() //nolint:errcheck

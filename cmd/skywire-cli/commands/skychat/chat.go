@@ -1,16 +1,7 @@
 // Package cliskychat cmd/skywire-cli/commands/skychat/chat.go c4-vis-cli
-// interactive split-pane chat against the local skychat
-// app's HTTP/SSE interface.
 //
-// Top: scrolling message history (sent + received).
-// Bottom: an input to compose. Enter sends; Esc / Ctrl+C quits.
-// A background goroutine reads the /sse stream and pushes incoming
-// messages into the screen; outgoing
-// messages POST to /message synchronously on Enter.
-//
-// `--to <pk>` pins the conversation to one remote. Messages from
-// other senders still appear in the history (so you can see other
-// peers trying to reach you) but Enter always sends to --to.
+// Interactive split-pane chat with the local skychat app over HTTP and /sse. --to fixes the
+// recipient, while messages from others still show.
 package cliskychat
 
 import (
@@ -43,11 +34,7 @@ sends.
 
 Requires the skychat app to be running (default --addr 127.0.0.1:8001).`,
 	Run: func(cmd *cobra.Command, _ []string) {
-		// Empty recipient: default to the unified picker.
-		// Anything non-empty must parse as a valid PK or a known
-		// alias up front so a typo on the command line surfaces
-		// immediately rather than after the TUI takes over the
-		// terminal.
+		// An empty recipient opens the picker. Check others now, before the TUI takes the terminal.
 		if err := validateNetwork(sendNet); err != nil {
 			internal.PrintFatalError(cmd.Flags(), err)
 		}

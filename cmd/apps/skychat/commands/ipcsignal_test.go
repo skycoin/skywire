@@ -1,21 +1,7 @@
 // Package commands cmd/apps/skychat/commands/ipcsignal_test.go c4-app-chat
 //
-// Unit coverage for the IPC shutdown-signal handler.
-//
-// The load-bearing test here is TestIPCSignalLoop_ReadErrorStopsAfterOneRead.
-// This loop once lacked its `break` on a read error, and golang-ipc's Read
-// closes the receive channel on the first error — so every later Read returned
-// instantly and the loop spun at full tilt, logging hundreds of lines per
-// millisecond. On the 2-core Windows CI runner that starved the HTTP server
-// and dmsg, and skychat's port stopped answering (the visor-B "connection
-// refused" failures in the native e2e suite).
-//
-// A test that only checks "the loop exits" would pass on a build that spins a
-// million times first, so the assertion is on the READ COUNT: exactly one.
-// The fake keeps returning the error forever — as the real client does once
-// its channel is closed — so a build without the break never leaves the loop
-// on its own. Verified by mutation: deleting the break makes the fake log
-// ~2.6e8 reads in ten seconds.
+// Tests for the IPC shutdown handler. A read error must break the loop, since golang-ipc then
+// returns at once forever, so the test asserts exactly one read.
 package commands
 
 import (
@@ -29,21 +15,15 @@ import (
 	"github.com/skycoin/skywire/pkg/skyenv"
 )
 
-// fakeIPC is a scripted ipcConn. Each Read pops the next step; once the script
-// is exhausted it repeats the last one forever, which is what golang-ipc does
-// after it closes the receive channel — and what turns a missing `break` into
-// a spin instead of a clean exit.
+// fakeIPC is a scripted ipcConn that repeats its last step forever, as golang-ipc does after
+// closing the receive channel.
 type fakeIPC struct {
 	mu     sync.Mutex
 	script []ipcStep
 	reads  int
 	closed int
-	// maxReads bounds a runaway loop. Past it Read hands back a SHUTDOWN
-	// message rather than another error: a build that ignores read errors
-	// would ignore one more error too and keep spinning, whereas the shutdown
-	// type breaks the loop on a path that build still honors. That converts a
-	// regression from a ten-second watchdog timeout into an immediate,
-	// precise read-count failure.
+	// maxReads bounds a runaway loop. Past it Read returns SHUTDOWN, so a build that ignores read
+	// errors fails on the read count at once.
 	maxReads int
 }
 
@@ -155,9 +135,8 @@ func TestIPCSignalLoop_ShutdownMessageStopsLoop(t *testing.T) {
 	}
 }
 
-// TestIPCSignalLoop_IgnoresOtherMessageTypes — only the shutdown type ends the
-// handler; anything else (including golang-ipc's negative internal types, such
-// as the connect/reconnect status messages it injects) is skipped.
+// TestIPCSignalLoop_IgnoresOtherMessageTypes checks that only the shutdown type ends the
+// handler, including golang-ipc's negative internal types.
 func TestIPCSignalLoop_IgnoresOtherMessageTypes(t *testing.T) {
 	f := newFakeIPC(
 		ipcStep{msg: msg(-1)}, // internal status message
@@ -186,9 +165,8 @@ func TestIPCSignalLoop_NilMessageIsSkipped(t *testing.T) {
 	}
 }
 
-// TestHandleIPCSignal_NilClient — the guard that keeps a failed StartClient
-// from panicking the handler goroutine. ipcStartupDelay is zeroed so the test
-// doesn't sit out the real startup grace period.
+// TestHandleIPCSignal_NilClient checks that a failed StartClient cannot panic the handler.
+// ipcStartupDelay is zeroed to skip the startup wait.
 func TestHandleIPCSignal_NilClient(t *testing.T) {
 	if appLog == nil {
 		appLog = func(string, ...any) {}

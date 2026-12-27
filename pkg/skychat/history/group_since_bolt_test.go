@@ -1,12 +1,7 @@
 //go:build !js
 
-// Package history — pkg/skychat/history/group_since_bolt_test.go:
-// pins the BoltStore.ListGroupSince contract added so the gRPC
-// StreamGroupMessages handler can backfill a reconnecting subscriber
-// whose disconnect gap exceeds the in-memory inbox ring. Without
-// this query, every operator who actually opted into GroupHistoryDB
-// still saw the inbox-bounded behavior — the persistence existed
-// but was unreachable from the streaming path.
+// Tests BoltStore.ListGroupSince, which StreamGroupMessages uses to backfill gaps longer
+// than the in-memory inbox ring.
 package history
 
 import (
@@ -42,9 +37,7 @@ func TestBoltStore_ListGroupSince_EmptyGroupID(t *testing.T) {
 }
 
 func TestBoltStore_ListGroupSince_ZeroTimeReturnsAll(t *testing.T) {
-	// since == zero-time → every message in the group qualifies
-	// because every Timestamp.After(zero) is true. Acts as a
-	// pure "every message in the group, chronological" mode.
+	// A zero since returns every message in the group, in order.
 	s := newTestStore(t, DefaultLimits())
 	groupID := "11111111-2222-3333-4444-555555555555"
 	sender := "03ab" + strings.Repeat("0", 62)
@@ -75,11 +68,7 @@ func TestBoltStore_ListGroupSince_ZeroTimeReturnsAll(t *testing.T) {
 }
 
 func TestBoltStore_ListGroupSince_ReturnsOnlyAfterCursor(t *testing.T) {
-	// Core contract: the returned slice contains every message with
-	// Timestamp strictly greater than `since`, and nothing at or
-	// before it. Pre-fix, the streaming handler had no way to ask
-	// "messages since this cursor" against persisted state; the
-	// only persistent reader was ListByGroup which is limit-shaped.
+	// Only messages strictly after since are returned.
 	s := newTestStore(t, DefaultLimits())
 	groupID := "abcdef00-1111-2222-3333-444444444444"
 	sender := "03cd" + strings.Repeat("e", 62)
@@ -115,9 +104,7 @@ func TestBoltStore_ListGroupSince_ReturnsOnlyAfterCursor(t *testing.T) {
 }
 
 func TestBoltStore_ListGroupSince_CursorAtNewest(t *testing.T) {
-	// Cursor at-or-past the newest message → empty result. Confirms
-	// the streaming handler's "no backlog to replay" signal works
-	// correctly when the subscriber's cursor is fully caught up.
+	// A cursor at or past the newest message gives an empty result.
 	s := newTestStore(t, DefaultLimits())
 	groupID := "deadbeef-cafe-babe-feed-decadeaffaced"
 	sender := "0312" + strings.Repeat("3", 62)
@@ -144,10 +131,7 @@ func TestBoltStore_ListGroupSince_CursorAtNewest(t *testing.T) {
 }
 
 func TestBoltStore_ListGroupSince_GroupIsolation(t *testing.T) {
-	// A cursor against group A must not return group B's messages.
-	// The bbolt schema buckets per-group; this test guards against
-	// a future refactor that accidentally crosses the boundary
-	// (e.g. a global tsKey index that doesn't scope to group).
+	// A cursor on group A must not return group B's messages.
 	s := newTestStore(t, DefaultLimits())
 	groupA := "00000000-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
 	groupB := "00000000-bbbb-bbbb-bbbb-bbbbbbbbbbbb"

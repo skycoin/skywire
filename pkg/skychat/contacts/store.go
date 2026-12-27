@@ -1,30 +1,7 @@
 // Package contacts pkg/skychat/contacts/store.go c3-app-chat
-// the address book: what THIS visor's operator calls each public key.
 //
-// # Why this is not localStorage any more
-//
-// A nickname used to live in the chat page's localStorage, which made it
-// invisible to everything that is not that page. The two surfaces that most
-// need a name are both outside it: a notification, whose title is composed in
-// Go before any UI is involved, and a phone's native call screen, which is
-// Kotlin and cannot read a WebView's storage. Both showed 66 hex characters
-// for a person the user had already named — and a nickname also died with a
-// cache clear, and never reached the same visor's other UI.
-//
-// So the name moves to where every consumer can reach it: one small file
-// beside the profile, read through the app's HTTP surface.
-//
-// # What a nickname is, and why it wins
-//
-// It is the operator's private label for a key, chosen by them and stored
-// only here. It is NOT the profile a peer publishes about itself
-// (pkg/skychat/profile) — that is the peer's claim, fetched over the network,
-// and a label the user chose must never be replaceable by the person it
-// labels. The UI resolves in that order (nickname, then published name, then
-// the shortened key) and writes a fetched name in here only when there is no
-// nickname yet, which is what lets one map serve both.
-//
-// Local by design: nothing here is published, gossiped or sent to a peer.
+// Package contacts stores this operator's private nicknames for public keys, on disk so Go
+// and mobile UIs see them. They outrank peer-published names and are never sent out.
 package contacts
 
 import (
@@ -43,34 +20,26 @@ import (
 	"github.com/skycoin/skywire/pkg/skychat/profile"
 )
 
-// pkPattern is the only key shape accepted. Storing anything else would let a
-// caller fill the file with arbitrary strings that no display path can ever
-// match against a real peer.
+// pkPattern is the only key shape accepted, so the file cannot fill with strings that
+// never match a real peer.
 var pkPattern = regexp.MustCompile(`^[0-9a-f]{66}$`)
 
-// MaxEntries bounds the address book. Generous for a human's contact list, and
-// the reason it exists is that this file is written whole on every change: an
-// unbounded map turns one rename into an ever-growing rewrite.
+// MaxEntries bounds the address book, because the whole file is rewritten on every change.
 const MaxEntries = 5000
 
 // ErrFull is returned when a new name would exceed [MaxEntries]. Renaming an
 // existing contact always succeeds.
 var ErrFull = errors.New("skychat contacts: address book is full")
 
-// Store is the on-disk address book: public key → the name this operator gave
-// it. Safe for concurrent use — the HTTP surface reads it on every render
-// while a rename may be landing.
+// Store is the on-disk address book from public key to name, safe for concurrent use.
 type Store struct {
 	mu    sync.RWMutex
 	path  string
 	names map[string]string
 }
 
-// OpenStore opens (or prepares) the address book at path.
-//
-// A missing file is not an error — an operator who has named nobody has an
-// empty book. A file that exists but cannot be parsed IS one: starting blank
-// would look exactly like every nickname having been silently discarded.
+// OpenStore opens or prepares the book at path. A missing file is an empty book, but an
+// unparsable one is an error, so nicknames are not silently discarded.
 func OpenStore(path string) (*Store, error) {
 	if path == "" {
 		return nil, errors.New("skychat contacts: OpenStore: path required")
@@ -147,13 +116,8 @@ func (s *Store) Set(pk, name string) (string, error) {
 	return clean, s.flushLocked()
 }
 
-// Merge adds every name that is not already set, and reports how many landed.
-//
-// Never overwrites: this is the path a UI's own older store is imported
-// through (localStorage, historically), and an import must not be able to
-// revert a rename the operator made since. Malformed entries are skipped
-// rather than failing the batch — one bad key in a migration should not cost
-// the operator the other 200.
+// Merge adds names not already set and returns how many. It never overwrites, so an import
+// cannot revert a rename, and it skips malformed entries.
 func (s *Store) Merge(names map[string]string) (int, error) {
 	if s == nil {
 		return 0, errors.New("skychat contacts: no store")
@@ -190,12 +154,8 @@ func (s *Store) Path() string {
 	return s.path
 }
 
-// flushLocked writes the whole book. Caller holds the write lock.
-//
-// Write-temp-then-rename, because the alternative is that a crash mid-write
-// leaves a truncated file that OpenStore then refuses to parse — turning a
-// power cut into "all my contacts are gone, and the app won't start the
-// feature".
+// flushLocked writes the whole book by temp file and rename, so a crash cannot leave a
+// truncated file. The caller holds the write lock.
 func (s *Store) flushLocked() error {
 	if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
 		return fmt.Errorf("skychat contacts: create dir: %w", err)

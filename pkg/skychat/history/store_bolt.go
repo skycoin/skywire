@@ -1,7 +1,7 @@
 // Package history pkg/skychat/history/store_bolt.go c3-app-chat
 //
-// BoltStore is the durable, BoltDB-backed Store. Under js the 0magnet/bbolt
-// fork reads the file through the host filesystem in place of mmap.
+// BoltStore is the durable Store. Under js the 0magnet/bbolt fork reads the file through the
+// host filesystem instead of mmap.
 package history
 
 import (
@@ -17,19 +17,13 @@ import (
 	bolt "github.com/0magnet/bbolt"
 )
 
-// BoltStore persists skychat messages to a local BoltDB file.
-//
-// Schema: one top-level bucket "messages" with nested buckets keyed by peer
-// PK hex. Within each peer bucket, keys are big-endian 8-byte timestamps
-// (nanoseconds since epoch) and values are JSON-encoded Message. This lets
-// us iterate per-peer in chronological order cheaply and evict oldest first.
+// BoltStore persists messages in bucket "messages", one sub-bucket per peer PK hex, keyed by
+// big-endian ns timestamp so eviction takes the oldest first.
 type BoltStore struct {
 	db     *bolt.DB
 	limits Limits
 
-	// rate limiting state: per-peer token bucket approximation.
-	// We track the count of messages accepted in the current minute window
-	// for each peer. Simple and bounded.
+	// Rate limit state, a count of accepted messages in the current minute for each peer.
 	rateMu       sync.Mutex
 	rateWindow   time.Time            // start of current 1-minute window
 	rateCount    map[string]int       // peer -> count in current window
@@ -44,11 +38,8 @@ type BoltStore struct {
 
 const (
 	messagesBucket = "messages"
-	// groupsBucket is the parallel top-level bucket for group-chat
-	// messages. Nested buckets keyed by group ID (string), keys are
-	// big-endian 8-byte timestamps, values JSON GroupMessage. Kept
-	// schema-separate from 1:1 messages so a query like ListByPeer
-	// can't accidentally surface group traffic and vice versa.
+	// groupsBucket holds group messages by group ID and timestamp, apart from 1:1 so queries
+	// cannot mix them.
 	groupsBucket = "groups"
 	// seenBucket holds a bucket per peer whose keys are the ids MarkSeen got.
 	seenBucket = "seen"
@@ -175,9 +166,7 @@ func (s *BoltStore) Append(msg Message) error {
 	})
 }
 
-// acceptRate is the simple per-minute token bucket check.
-// Returns true if this message is within the per-peer rate for the current
-// 1-minute window.
+// acceptRate reports whether peer is within its rate for the current minute.
 func (s *BoltStore) acceptRate(peer string) bool {
 	if s.limits.PerPeerRatePerMin == 0 {
 		return true
@@ -260,10 +249,8 @@ func (s *BoltStore) MarkSeen(peer, id string) (bool, error) {
 	})
 }
 
-// DeleteByID implements Store. Scans the peer bucket for the record carrying
-// the id and drops that key. The bucket is keyed by timestamp, not by id, so
-// this is a linear walk — bounded by PerPeerCap and only ever run on an
-// operator-initiated delete, so no id index is worth carrying for it.
+// DeleteByID implements Store with a linear walk of the peer bucket, bounded by PerPeerCap,
+// so no ID index is kept.
 func (s *BoltStore) DeleteByID(peer, id string) (bool, error) {
 	if peer == "" {
 		return false, ErrEmptyPeer
@@ -300,9 +287,7 @@ func (s *BoltStore) DeleteByID(peer, id string) (bool, error) {
 			}
 			found = true
 		}
-		// The last message going takes the conversation with it, as it does
-		// in MemStore. An empty bucket left behind is still a bucket, and
-		// Peers would go on listing a conversation with nothing in it.
+		// Drop an emptied bucket, or Peers would still list the conversation.
 		if first, _ := peerBkt.Cursor().First(); found && first == nil {
 			return root.DeleteBucket([]byte(peer))
 		}
@@ -336,9 +321,8 @@ func (s *BoltStore) DeletePeer(peer string) (int, error) {
 	return n, nil
 }
 
-// ListRecent implements Store. Walks every peer bucket and merges by timestamp.
-// For typical personal-use sizes (hundreds of peers, thousands of messages)
-// this is fast enough. For larger datasets, consider a global timestamp index.
+// ListRecent implements Store by merging every peer bucket. Large data would need a global
+// timestamp index.
 func (s *BoltStore) ListRecent(limit int) ([]Message, error) {
 	var all []Message
 	err := s.db.View(func(tx *bolt.Tx) error {
@@ -362,10 +346,8 @@ func (s *BoltStore) ListRecent(limit int) ([]Message, error) {
 	return all, nil
 }
 
-// Peers implements Store. A bucket with nothing in it is not a conversation:
-// the TTL sweep and the per-peer eviction delete records and leave the bucket,
-// and listing those put a "New conversation" back on screen for a peer whose
-// every message was gone.
+// Peers implements Store. Empty buckets left by TTL sweep or eviction are skipped, or they
+// show as a "New conversation".
 func (s *BoltStore) Peers() ([]string, error) {
 	var peers []string
 	err := s.db.View(func(tx *bolt.Tx) error {
@@ -385,11 +367,8 @@ func (s *BoltStore) Peers() ([]string, error) {
 	return peers, err
 }
 
-// AppendGroup implements Store. Same limit semantics as Append, but the
-// rate-limit / whitelist key is the GroupID instead of a peer PK. Groups
-// are typically larger than 1:1 traffic (N senders fan in) so the
-// per-key cap is the most important guardrail here — TotalCapBytes
-// still applies globally across both 1:1 and group buckets.
+// AppendGroup implements Store. Limits key on GroupID, and TotalCapBytes covers 1:1 and
+// group buckets together.
 func (s *BoltStore) AppendGroup(msg GroupMessage) error {
 	if msg.GroupID == "" {
 		return ErrEmptyPeer
@@ -461,11 +440,8 @@ func (s *BoltStore) AppendGroup(msg GroupMessage) error {
 	})
 }
 
-// ListByGroup implements Store. Returns up to limit most recent
-// messages for the named group, newest last. limit <= 0 returns all.
-// Empty groupID returns an empty slice (rather than scanning every
-// group; callers that want recent-across-groups should iterate Groups()
-// + per-group ListByGroup).
+// ListByGroup implements Store, newest last. limit <= 0 returns all, and an empty groupID
+// returns nothing.
 func (s *BoltStore) ListByGroup(groupID string, limit int) ([]GroupMessage, error) {
 	if groupID == "" {
 		return nil, nil
@@ -485,16 +461,8 @@ func (s *BoltStore) ListByGroup(groupID string, limit int) ([]GroupMessage, erro
 	return msgs, err
 }
 
-// ListGroupBefore implements Store. Mirror of ListGroupSince in the other
-// direction: Seek to before's tsKey and walk BACKWARDS, so the cost is
-// O(limit) rather than O(all-messages-in-group) however deep into a large
-// channel's backlog the caller has read.
-//
-// The boundary is exclusive. cursor.Seek lands on the first key >= the
-// target, so one Prev() from there is the newest key strictly older than
-// before — and when Seek runs off the end (before is newer than every
-// stored message) the newest key is simply Last(). Both cases collapse to
-// "start from the newest thing older than the cursor".
+// ListGroupBefore implements Store by walking backwards from before, excluding it, so the
+// cost is O(limit).
 func (s *BoltStore) ListGroupBefore(groupID string, before time.Time, limit int) ([]GroupMessage, error) {
 	if groupID == "" {
 		return nil, nil
@@ -509,10 +477,7 @@ func (s *BoltStore) ListGroupBefore(groupID string, before time.Time, limit int)
 		cur := gBkt.Cursor()
 		var k, v []byte
 		if before.IsZero() || before.UnixNano() <= 0 {
-			// "From the newest" — the first page. Also the guard the
-			// forward walk documents: uint64(negative nano) wraps to a huge
-			// value whose tsKey sorts after every real key, which would
-			// silently return nothing.
+			// Zero means newest. A negative UnixNano would wrap to a key after all others.
 			k, v = cur.Last()
 		} else {
 			k, v = cur.Seek(tsKey(before)) //nolint
@@ -543,17 +508,8 @@ func (s *BoltStore) ListGroupBefore(groupID string, before time.Time, limit int)
 	return msgs, err
 }
 
-// ListGroupSince implements Store. The bolt bucket is keyed by
-// tsKey(Timestamp), so we Seek to since's tsKey and walk forward —
-// O(messages-since) instead of O(all-messages-in-group). Returns
-// nil for an unknown group; an empty (non-nil error) result for a
-// group with messages but none newer than `since`.
-//
-// The Seek key is the exclusive boundary: messages with
-// Timestamp.Equal(since) are NOT included (since they're already
-// known to the caller — that's the cursor they passed). Anything
-// strictly newer surfaces. Matches the inbox snapshotAfter's TS.After
-// semantics.
+// ListGroupSince implements Store by seeking past since, which is excluded. It returns nil
+// for an unknown group.
 func (s *BoltStore) ListGroupSince(groupID string, since time.Time) ([]GroupMessage, error) {
 	if groupID == "" {
 		return nil, nil
@@ -568,17 +524,10 @@ func (s *BoltStore) ListGroupSince(groupID string, since time.Time) ([]GroupMess
 		cur := gBkt.Cursor()
 		var k, v []byte
 		if since.IsZero() || since.UnixNano() < 0 {
-			// "From the beginning" mode. uint64(negative-nano) wraps
-			// to a huge value whose tsKey sorts AFTER every real key,
-			// which would silently return zero results — so the seek
-			// path skipped here and we just walk from the first key.
+			// A zero since starts at First, since its negative UnixNano would sort after every key.
 			k, v = cur.First()
 		} else {
-			// Seek to the smallest key strictly greater than tsKey(since).
-			// nextKey is the +1 byte-increment of tsKey(since); a
-			// cursor.Seek to it lands on the first key with TS > since
-			// (bolt keys are byte-lex ordered and tsKey is monotonic
-			// in time across the positive-Unix-nano range).
+			// Seek to tsKey(since)+1, the first key strictly newer than since.
 			boundary := nextKey(tsKey(since))
 			k, v = cur.Seek(boundary)
 		}
@@ -638,9 +587,8 @@ func (s *BoltStore) DeleteGroup(groupID string) (int, error) {
 	return n, nil
 }
 
-// DeleteGroupMessage erases the stored copies of the group message from
-// senderPK at ts whose text satisfies match, and reports how many there were.
-// Used when a group admin removes a message for everyone.
+// DeleteGroupMessage erases copies of senderPK's message at ts whose text satisfies match,
+// and returns the count. Used for admin removal.
 func (s *BoltStore) DeleteGroupMessage(groupID, senderPK string, ts time.Time, match func(text string) bool) (int, error) {
 	if groupID == "" {
 		return 0, ErrEmptyPeer
@@ -669,10 +617,7 @@ func (s *BoltStore) DeleteGroupMessage(groupID, senderPK string, ts time.Time, m
 	return n, err
 }
 
-// iterateGroupForward mirrors iterateForward's tail-walk-then-reverse
-// pattern but decodes GroupMessage records. The two functions could be
-// merged with generics; kept parallel here for symmetry with the
-// existing 1:1 path and so callers can pass a typed callback.
+// iterateGroupForward is iterateForward for GroupMessage records.
 func iterateGroupForward(bkt *bolt.Bucket, limit int, fn func(GroupMessage) error) error {
 	seen := make(map[string]bool)
 	if limit > 0 {
@@ -734,9 +679,8 @@ func groupBucketFreeKey(bkt *bolt.Bucket, m GroupMessage) ([]byte, bool) {
 	return key, false
 }
 
-// Import implements Store. One transaction for the whole archive: a
-// half-applied migration is worse than a failed one, and the caller can
-// simply try the same file again.
+// Import implements Store in one transaction, since a half-applied migration is worse than a
+// failed one.
 func (s *BoltStore) Import(msgs []Message, groups []GroupMessage) (ImportResult, error) {
 	var res ImportResult
 	if len(msgs) == 0 && len(groups) == 0 {
@@ -746,10 +690,7 @@ func (s *BoltStore) Import(msgs []Message, groups []GroupMessage) (ImportResult,
 	now := time.Now().UTC()
 	cutoff, expires := s.limits.expiryCutoff(now)
 
-	// The cap is read once rather than per record: this transaction only
-	// grows the file, and re-stat'ing it for every row would be a syscall
-	// each to learn the same thing. A store already at the cap takes
-	// nothing at all, which is the honest answer to "import my history".
+	// Check the cap once, as the file only grows here. A full store takes nothing.
 	if s.capReached() {
 		res.Rejected = len(msgs) + len(groups)
 		return res, ErrStorageFull
@@ -890,10 +831,8 @@ func (s *BoltStore) Import(msgs []Message, groups []GroupMessage) (ImportResult,
 	return res, nil
 }
 
-// acceptImport applies the limits that still hold for an operator restoring
-// their own archive: a record needs a conversation, has to fit the size cap,
-// and has to pass the whitelist. The per-peer RATE limit is deliberately not
-// among them — see Store.Import.
+// acceptImport checks for a conversation, size cap and whitelist. It skips the RATE limit on
+// purpose, see Store.Import.
 func (s *BoltStore) acceptImport(key, text string) bool {
 	switch {
 	case key == "":
@@ -907,9 +846,8 @@ func (s *BoltStore) acceptImport(key, text string) bool {
 	}
 }
 
-// putAtTimestamp writes raw under ts, walking forward past any key already
-// taken — the same collision rule Append uses, since two messages can share
-// a nanosecond and the timestamp IS the key.
+// putAtTimestamp writes raw under ts, stepping past taken keys as Append does, since the
+// timestamp is the key.
 func putAtTimestamp(bkt *bolt.Bucket, ts time.Time, raw []byte) error {
 	key := tsKey(ts)
 	for bkt.Get(key) != nil {
@@ -918,10 +856,8 @@ func putAtTimestamp(bkt *bolt.Bucket, ts time.Time, raw []byte) error {
 	return bkt.Put(key, raw)
 }
 
-// Close implements Store. Idempotent: a second call is a no-op returning the
-// first call's error. Shutdown paths legitimately close more than once (a
-// defer plus an explicit close, or two owners of the same store), and closing
-// s.done twice would panic the process rather than report anything useful.
+// Close implements Store. It is idempotent, as shutdown paths may close twice and closing
+// s.done twice would panic.
 func (s *BoltStore) Close() error {
 	s.closeOnce.Do(func() {
 		close(s.done)
@@ -1017,9 +953,8 @@ func lessOrEqual(a, b []byte) bool {
 	return true
 }
 
-// iterateForward walks the bucket in ascending key order and decodes each
-// value as a Message. If limit > 0, only the most recent `limit` messages
-// are returned (the newest come last in the returned slice).
+// iterateForward decodes messages in key order. If limit > 0 only the newest limit are
+// returned, newest last.
 func iterateForward(bkt *bolt.Bucket, limit int, out *[]Message) error {
 	// If limit > 0, walk backwards first to collect the newest N then reverse,
 	// to avoid loading the whole bucket.
@@ -1054,12 +989,8 @@ func iterateForward(bkt *bolt.Bucket, limit int, out *[]Message) error {
 	})
 }
 
-// evictOldest removes the oldest messages from the bucket until its count
-// is at most cap. Counts keys via cursor walk because Bucket.Stats() is
-// per-transaction-cached and not reliable for just-inserted keys within
-// the same transaction.
-// evictOldest trims bkt to cap by deleting oldest-first, reporting how many
-// records it removed (Import shows that number; Append has no use for it).
+// evictOldest deletes oldest-first down to cap and returns the count removed. It walks a
+// cursor because Bucket.Stats() misses keys just inserted.
 func evictOldest(bkt *bolt.Bucket, cap int) (int, error) {
 	// Count current keys.
 	total := 0

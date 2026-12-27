@@ -10,9 +10,7 @@ import (
 	"github.com/skycoin/skywire/pkg/cxo/node/transport"
 )
 
-// A TCP represents TCP transport
-// of the Node. The TCP used to
-// listen and connect
+// TCP is the Node's TCP transport, used to listen and connect.
 type TCP struct {
 	*transport.TCPFactory // underlying transport
 
@@ -38,9 +36,7 @@ func newTCP(n *Node) (t *TCP) {
 
 	t.n = n
 	t.AcceptedCallback = t.acceptConn
-	// Cap concurrent in-flight accepts at the Node's pending-connection
-	// limit so the listener applies backpressure when handshake processing
-	// falls behind n.mx, instead of fanning out unbounded goroutines.
+	// Cap in-flight accepts at the pending-connection limit, to backpressure the listener.
 	t.MaxPendingAccepts = n.config.MaxPendingConnections
 	t.cs = make(map[string]*Conn)
 
@@ -86,9 +82,7 @@ func (t *TCP) Listen(address string) (err error) {
 	return
 }
 
-// Address returns listening address as it
-// passed to the Listen method. The address
-// is blank string if the TCP is not listening
+// Address returns the address passed to Listen, or "" if not listening.
 func (t *TCP) Address() string {
 	t.mx.Lock()
 	defer t.mx.Unlock()
@@ -96,9 +90,7 @@ func (t *TCP) Address() string {
 	return t.address
 }
 
-// Connect to given TCP address. The method blocks. If connection
-// with given address already exists, then the Connect returns this
-// existing connection.
+// Connect dials a TCP address and blocks. It returns an existing conn for that address.
 func (t *TCP) Connect(address string) (*Conn, error) {
 	return t.ConnectContext(context.Background(), address)
 }
@@ -197,9 +189,7 @@ func (t *TCP) connections() (cs []string) { //nolint:unused
 	return
 }
 
-// A UDP represents UDP transport
-// of the Node. The UDP used to
-// listen and connect
+// UDP is the Node's UDP transport, used to listen and connect.
 type UDP struct {
 	*transport.UDPFactory // underlying transport
 
@@ -222,9 +212,7 @@ func newUDP(n *Node) (u *UDP) {
 
 	u.n = n
 	u.AcceptedCallback = u.acceptConn
-	// Cap concurrent in-flight accepts at the Node's pending-connection
-	// limit so the listener applies backpressure when handshake processing
-	// falls behind n.mx, instead of fanning out unbounded goroutines.
+	// Cap in-flight accepts at the pending-connection limit, to backpressure the listener.
 	u.MaxPendingAccepts = n.config.MaxPendingConnections
 	u.cs = make(map[string]*Conn)
 
@@ -271,9 +259,7 @@ func (u *UDP) Listen(address string) (err error) {
 	return
 }
 
-// Address returns listening address as it
-// passed to the Listen method. The address
-// is blank string if the UDP is not listening
+// Address returns the address passed to Listen, or "" if not listening.
 func (u *UDP) Address() string {
 	u.mx.Lock()
 	defer u.mx.Unlock()
@@ -281,9 +267,7 @@ func (u *UDP) Address() string {
 	return u.address
 }
 
-// Connect to given UDP address. If connection with given
-// address already exists, then the Connect returns this
-// existing connection.
+// Connect dials a UDP address. It returns an existing conn for that address.
 func (u *UDP) Connect(address string) (*Conn, error) {
 	u.n.Debugf(NewOutConnPin, "[%s] connecting",
 		connString(false, false, address))

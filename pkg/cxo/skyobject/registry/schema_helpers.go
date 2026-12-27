@@ -22,9 +22,8 @@ func init() {
 	}
 }
 
-// schemaArraySliceSize iterates over encoded elements of array or slice
-// to get size used by them; l is length of array or slice, shift is
-// shift in p slice from which data begins, el is schema of element
+// schemaArraySliceSize returns the size of l encoded elements of schema el, starting at
+// shift in p.
 func schemaArraySliceSize(el Schema, l, shift int, p []byte) (n int,
 	err error) {
 
@@ -62,10 +61,7 @@ func getLength(p []byte) (l int, err error) {
 	return int(u), err
 }
 
-// fixedSize returns -1 if given kind represents a
-// variable size value (like array, slice or struct);
-// in other cases it returns appropriate size
-// (1, 2, 4 or 8)
+// fixedSize returns 1, 2, 4 or 8 for fixed size kinds, and -1 for variable size ones.
 func fixedSize(kind reflect.Kind) (n int) {
 	switch kind {
 	case reflect.Bool, reflect.Int8, reflect.Uint8:

@@ -1,10 +1,4 @@
-// Package group — pkg/skychat/group/per_peer_backoff_test.go:
-// targeted coverage for the per-(group, peer) reconnect backoff
-// added in T2b. The full reconnect loop wiring rides the manual E2E
-// plan (same convention as the rest of the manager.go tests in this
-// package); these tests pin the manager's per-peer state helpers in
-// isolation so a refactor doesn't regress the contract
-// detectStaleAndReconnect + tryReconnectPeers depend on.
+// Tests of the manager's per-(group, peer) reconnect backoff helpers in isolation.
 package group
 
 import (
@@ -16,11 +10,8 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// newPeerBackoffTestManager returns a *Manager seeded with the
-// minimum state the per-peer backoff helpers need — the maps —
-// without any session / store / dmsg infra. The new helpers don't
-// touch any other fields, so a partially-initialized Manager is
-// safe for these tests.
+// newPeerBackoffTestManager returns a Manager with only the maps the per-peer backoff
+// helpers use, which is all they touch.
 func newPeerBackoffTestManager(t *testing.T) *Manager {
 	t.Helper()
 	return &Manager{
@@ -41,12 +32,8 @@ func TestPeerReconnectShouldAttemptDefaultsTrue(t *testing.T) {
 }
 
 func TestPeerReconnectRecordFailureExtendsBackoff(t *testing.T) {
-	// First failure: bumps counter, no transition until
-	// reconnectBackoffFailures1 threshold. At that exact failure
-	// count the per-peer nextAttempt extends by
-	// reconnectBackoffInterval1 (so shouldAttempt returns false
-	// until that window elapses). Mirrors reconnectRecordFailure's
-	// schedule — they share applyBackoffTransition.
+	// No change until reconnectBackoffFailures1, then nextAttempt moves out by
+	// reconnectBackoffInterval1, on the same schedule as reconnectRecordFailure.
 	m := newPeerBackoffTestManager(t)
 	pk, _ := cipher.GenerateKeyPair()
 	id := "group-1"
@@ -72,11 +59,7 @@ func TestPeerReconnectRecordFailureExtendsBackoff(t *testing.T) {
 }
 
 func TestPeerReconnectClearDropsState(t *testing.T) {
-	// On per-peer reconnect SUCCESS, tryReconnectPeers calls
-	// peerReconnectClear to drop the (id, peer) entry so the next
-	// failure starts the schedule from zero. Confirms the entry
-	// goes away AND the outer (group-keyed) map cleans up when
-	// empty.
+	// Success clears the entry so the next failure starts from zero, and empties the outer map.
 	m := newPeerBackoffTestManager(t)
 	pk, _ := cipher.GenerateKeyPair()
 	id := "group-1"
@@ -97,11 +80,7 @@ func TestPeerReconnectClearDropsState(t *testing.T) {
 }
 
 func TestPeerReconnectIndependentBetweenPeers(t *testing.T) {
-	// One wedged peer's backoff must not gate a healthy peer's
-	// next-tick attempt. This is the core T2b property: pre-fix
-	// the session-level backoff schedule engaged on any one peer's
-	// repeated failures and locked out reconnect attempts for the
-	// rest of the session.
+	// One wedged peer's backoff must not gate a healthy peer's next attempt.
 	m := newPeerBackoffTestManager(t)
 	wedged, _ := cipher.GenerateKeyPair()
 	healthy, _ := cipher.GenerateKeyPair()
@@ -119,9 +98,7 @@ func TestPeerReconnectIndependentBetweenPeers(t *testing.T) {
 }
 
 func TestPeerReconnectIndependentBetweenGroups(t *testing.T) {
-	// Same peer PK in two different groups gets independent
-	// backoff state. Otherwise a peer wedged in group A would
-	// silently lock out reconnects in group B sharing that peer.
+	// Backoff is per group, so a peer wedged in group A does not lock out group B.
 	m := newPeerBackoffTestManager(t)
 	pk, _ := cipher.GenerateKeyPair()
 	for range uint32(reconnectBackoffFailures1) {
@@ -137,10 +114,7 @@ func TestPeerReconnectIndependentBetweenGroups(t *testing.T) {
 }
 
 func TestPeerReconnectSecondThresholdExtendsLonger(t *testing.T) {
-	// At reconnectBackoffFailures2 the nextAttempt extends by
-	// reconnectBackoffInterval2 (the longer 30min cadence in
-	// production). Pins the second threshold transition so the
-	// per-peer schedule matches the session-level one.
+	// At reconnectBackoffFailures2 the wait grows to reconnectBackoffInterval2, as for sessions.
 	m := newPeerBackoffTestManager(t)
 	pk, _ := cipher.GenerateKeyPair()
 	for range uint32(reconnectBackoffFailures2) {

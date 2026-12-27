@@ -939,13 +939,8 @@ func execStat(r *node.RPCClient) error {
 
 // --- Helpers ---
 
-// addrAndPK parses a (un)subscribe target in either form:
-//
-//	<address> <public-key>   (two args, the historical form)
-//	<public-key>@<address>   (one arg, the pk-as-identity convention used by
-//	                          the treestore-backed CXO utilities, e.g. skychat)
-//
-// e.g. "tcp subscribe 039d...@1.2.3.4:8870" == "tcp subscribe 1.2.3.4:8870 039d...".
+// addrAndPK parses a (un)subscribe target, either "<address> <public-key>" or the single
+// argument "<public-key>@<address>".
 func addrAndPK(args []string) (address string, pk cipher.PubKey, err error) {
 	switch len(args) {
 	case 1:

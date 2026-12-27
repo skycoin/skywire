@@ -1,12 +1,7 @@
 // Package profile pkg/skychat/profile/store.go c3-app-chat
-// where a visor keeps the profile it publishes.
 //
-// One small JSON file, written whole. Not bbolt like the group store and
-// not sealed like it either, and both differences are deliberate: this is a
-// single record that changes when a human edits a dialog, and its entire
-// contents are handed to any stranger who asks for them. Encrypting at rest
-// something that is published by design would protect nothing while making
-// the file unreadable to the operator who wrote it.
+// Where a visor keeps the profile it publishes, as one plain JSON file. It is not encrypted
+// because any stranger may ask for it.
 package profile
 
 import (
@@ -19,27 +14,17 @@ import (
 	"time"
 )
 
-// Store is the on-disk home of this visor's published profile.
-//
-// Safe for concurrent use: the probe listener reads it on any stranger's
-// request while the operator may be saving a new one over RPC.
+// Store holds this visor's published profile on disk. It is safe for concurrent use.
 type Store struct {
 	mu   sync.RWMutex
 	path string
 
-	// cached is the last known good profile, so the common path — a
-	// stranger asking who we are — is answered without touching the disk.
-	// Populated on open and replaced on every successful save.
+	// cached is the last good profile, so strangers' requests do not touch the disk.
 	cached Profile
 }
 
-// OpenStore opens (or prepares) the profile file at path.
-//
-// A missing file is not an error: a visor that has never set a profile has
-// an empty one, which is a legitimate answer. A file that exists but cannot
-// be parsed IS an error — quietly starting from blank would look to the
-// operator like their profile had been silently discarded, which is a worse
-// outcome than refusing to start the feature and saying why.
+// OpenStore opens the profile file at path. A missing file is an empty profile, but an
+// unparsable one is an error rather than being silently discarded.
 func OpenStore(path string) (*Store, error) {
 	if path == "" {
 		return nil, errors.New("skychat profile: OpenStore: path required")
@@ -62,10 +47,8 @@ func OpenStore(path string) (*Store, error) {
 	if err := json.Unmarshal(b, &p); err != nil {
 		return nil, fmt.Errorf("skychat profile: OpenStore: parse %s: %w", path, err)
 	}
-	// Re-validated on load rather than trusted: the file is editable by
-	// hand, and an avatar that grew past the cap on disk must not become
-	// one this visor serves. A bad avatar drops the avatar and keeps the
-	// name — losing the whole profile over one field would be worse.
+	// The file can be edited by hand, so validate on load. A bad avatar is dropped and the name
+	// is kept.
 	if norm, err := Normalize(p); err == nil {
 		s.cached = norm
 	} else {
@@ -85,21 +68,13 @@ func (s *Store) Load() (Profile, error) {
 	return s.cached, nil
 }
 
-// Save normalizes and persists a profile, returning what was actually
-// stored — which is what the caller should echo back to the user, since
-// normalization may have trimmed the name.
-//
-// Written to a temporary file and renamed, so a crash mid-write leaves the
-// previous profile intact rather than a truncated one. The cache is
-// replaced only after the rename succeeds, for the same reason: memory and
-// disk should never disagree about what this visor publishes.
+// Save normalizes and persists p and returns what was stored. It writes by rename and
+// updates the cache only afterwards, so memory and disk agree.
 func (s *Store) Save(p Profile) (Profile, error) {
 	if s == nil {
 		return Profile{}, errors.New("skychat profile: Save: no store")
 	}
-	// Stamped here rather than trusting the caller's clock field: Updated
-	// means "when this visor wrote it", and letting an RPC caller set it
-	// would let a UI backdate a change.
+	// Stamp here so an RPC caller cannot backdate Updated.
 	p.Updated = time.Now().UTC()
 	norm, err := Normalize(p)
 	if err != nil {
@@ -140,9 +115,7 @@ func (s *Store) Save(p Profile) (Profile, error) {
 	return norm, nil
 }
 
-// Clear removes the published profile entirely — the "stop telling people
-// who I am" action. Idempotent, and leaves no file behind so a fresh read
-// sees the same state a never-configured visor has.
+// Clear removes the published profile and its file. It is idempotent.
 func (s *Store) Clear() error {
 	if s == nil {
 		return nil

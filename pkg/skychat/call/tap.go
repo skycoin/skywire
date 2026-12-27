@@ -1,11 +1,7 @@
 // Package call pkg/skychat/call/tap.go c3-app-chat
 //
-// Per-call audio taps for visualization. When a Manager has Visualize set, each
-// session's Source (sent audio) and Sink (received audio) are wrapped so a copy
-// of every frame lands in a small bounded ring. CallAudio(callID) returns the
-// most recent ~1s of each direction, which the CLI polls to draw a two-panel
-// sent/received spectrogram during a call. The audio itself is untouched — the
-// tee just observes.
+// Per-call audio taps that, with Manager.Visualize set, keep about 1s of sent and received
+// audio for CallAudio to draw spectrograms. The audio itself is untouched.
 package call
 
 import (
@@ -53,9 +49,8 @@ func (t *teeSource) Read(pcm []int16) (int, error) {
 	return n, err
 }
 
-// Close forwards to the wrapped Source so Session.Close can unblock a blocking
-// Read (e.g. an audio ring). Without this the tee hides the inner Closer and a
-// wedged sendLoop would never let the call be dropped.
+// Close forwards to the wrapped Source so Session.Close can unblock a blocking Read.
+// Otherwise a wedged sendLoop keeps the call from being dropped.
 func (t *teeSource) Close() error {
 	if c, ok := t.inner.(io.Closer); ok {
 		return c.Close()

@@ -14,9 +14,8 @@ import (
 	"github.com/skycoin/skywire/pkg/cxo/skyobject/registry"
 )
 
-// nopNode builds a CXO Node with an in-memory container and no
-// network listeners. Sufficient for exercising publishRoot end-to-end
-// — the broadcast side is a no-op when no peers are connected.
+// nopNode builds a CXO node with an in-memory container and no listeners, enough to run
+// publishRoot end to end.
 func nopNode(t *testing.T) *node.Node {
 	t.Helper()
 	cfg := node.NewConfig()
@@ -183,9 +182,7 @@ func TestPublisherUnchangedSubtreeKeepsHash(t *testing.T) {
 
 	r2Set := walkHashSet(t, c, r2)
 
-	// At least some objects (the unchanged "a" subtree's entry +
-	// leaf, plus their TreeNode container if any) should be shared
-	// between the two Roots — that's the content-addressing win.
+	// The unchanged "a" subtree's objects should be shared between the two Roots.
 	shared := 0
 	for h := range r2Set {
 		if _, ok := r1Set[h]; ok {
@@ -197,9 +194,7 @@ func TestPublisherUnchangedSubtreeKeepsHash(t *testing.T) {
 	}
 }
 
-// walkHashSet returns the set of object hashes reachable from r in
-// container c. Used by the dedup test to confirm shared objects
-// across consecutive Roots.
+// walkHashSet returns the hashes of the objects reachable from r.
 func walkHashSet(t *testing.T, c *skyobject.Container, r *registry.Root) map[skycipher.SHA256]struct{} {
 	t.Helper()
 	out := map[skycipher.SHA256]struct{}{}
@@ -268,13 +263,8 @@ func TestPublisherPathConflictReporting(t *testing.T) {
 	}
 }
 
-// TestEncodeCacheInvalidatesOnlyAffectedPath pins the per-memNode
-// encode-cache contract: after a publish, every sub-node along an
-// untouched branch must remain `cached==true` so the next publish
-// can short-circuit the recursive encodeNode walk and skip the
-// encoder.Serialize / Cache.Set chain for that branch. A Put under
-// one branch must clear cached on its ancestors only, leaving sibling
-// branches reusable.
+// TestEncodeCacheInvalidatesOnlyAffectedPath checks that a Put clears cached only on its
+// ancestors and leaves sibling branches reusable.
 func TestEncodeCacheInvalidatesOnlyAffectedPath(t *testing.T) {
 	p, _ := newTestPublisher(t)
 
@@ -337,9 +327,7 @@ func TestEncodeCacheInvalidatesOnlyAffectedPath(t *testing.T) {
 		t.Fatalf("second Flush: %v", err)
 	}
 
-	// After the second publish, sibling subtree hashes must be
-	// preserved bit-for-bit — the publisher reused them via the cache
-	// path rather than re-encoding.
+	// Sibling subtree hashes must be identical after the second publish, reused from cache.
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if bx.pubHash != bxHashBefore {
@@ -378,14 +366,8 @@ func TestPublisherConcurrentPutsAreSafe(t *testing.T) {
 	}
 }
 
-// TestPublisherMutexNotHeldDuringPublish verifies the publishIfDirty
-// rewrite: while publishRoot is in flight the publisher mutex must
-// be released so concurrent Put / Delete don't stall. The probe
-// hammers Put against a long-running publish (forced by a tight
-// PutBatch keeping dirty perpetually set) and asserts that every
-// Put's wall-clock duration stays small. Pre-rewrite this test
-// would surface multi-second hangs whenever a publish hit the bbolt
-// writer mutex.
+// TestPublisherMutexNotHeldDuringPublish checks that Puts stay fast while publishRoot runs,
+// since the publisher mutex must be released during it.
 func TestPublisherMutexNotHeldDuringPublish(t *testing.T) {
 	p, _ := newTestPublisher(t)
 
@@ -404,20 +386,15 @@ func TestPublisherMutexNotHeldDuringPublish(t *testing.T) {
 		t.Fatalf("seed Flush: %v", err)
 	}
 
-	// Run a flood of Puts in parallel; record the longest single-Put
-	// latency observed. The failure this guards against is the multi-second
-	// hang the old code showed under contention, so the bound is 1s: well
-	// below that hang and above a slow CI runner under -race (a 254ms Put
-	// failed the old 250ms bound on windows).
+	// The bound is 1s, below the multi-second hang guarded against and above a slow CI runner
+	// with -race.
 	const (
 		workers = 8
 		runFor  = 200 * time.Millisecond
 		maxOK   = time.Second
 	)
 
-	// `time.After` only fires once, so all workers share a single
-	// done-channel that the deadline goroutine closes. Each worker
-	// non-blocking selects on <-done to know when to exit.
+	// time.After fires only once, so workers share a done channel closed at the deadline.
 	done := make(chan struct{})
 	go func() {
 		time.Sleep(runFor)
@@ -465,13 +442,8 @@ func TestPublisherMutexNotHeldDuringPublish(t *testing.T) {
 	}
 }
 
-// TestPublisherNoLostWritesUnderContention verifies the
-// generation-counter race fix: when a Put lands between snapshot
-// and publishRoot completion, dirty must stay set so the next
-// publish cycle picks up the new state. Without the watermark
-// check, the buggy version could clear dirty even though a write
-// arrived during the window — losing that write until the next
-// markDirty.
+// TestPublisherNoLostWritesUnderContention checks that a Put landing during publishRoot
+// leaves dirty set, so the write is not lost.
 func TestPublisherNoLostWritesUnderContention(t *testing.T) {
 	p, _ := newTestPublisher(t)
 
@@ -496,9 +468,7 @@ func TestPublisherNoLostWritesUnderContention(t *testing.T) {
 		t.Fatalf("Flush: %v", err)
 	}
 
-	// Every write must be readable post-Flush. A race that cleared
-	// dirty while a Put was in flight would manifest as one or more
-	// missing leaves here.
+	// Every write must be readable after Flush.
 	seen := 0
 	p.Walk("g", func(_ string, _ []byte) bool {
 		seen++

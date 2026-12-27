@@ -8,9 +8,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestTunnelMeterCapacity proves the meter keeps the peak rate a tunnel showed
-// while busy, forgets it only under load, and learns nothing from an idle
-// window: keepalive bytes never become a "proven" capacity.
+// TestTunnelMeterCapacity checks that the meter keeps the busy peak, forgets only under
+// load and learns nothing from idle windows.
 func TestTunnelMeterCapacity(t *testing.T) {
 	m := new(tunnelMeter)
 	t0 := time.Unix(1000, 0)
@@ -43,11 +42,8 @@ func TestTunnelMeterCapacity(t *testing.T) {
 	require.InDelta(t, 0.9e6, bps, 1)
 }
 
-// TestPickSessionWeighsCapacity proves a range chunk goes to the tunnel that
-// would give it the most bandwidth — proven download capacity over the streams
-// already on the tunnel — while a tunnel with nothing proven is credited the
-// best known capacity so it gets probed. (A lone stream is picked on latency
-// instead; see TestPickAnyTakesTheLowestLatencyTunnel.)
+// TestPickSessionWeighsCapacity checks that range chunks go by capacity per stream, with
+// unproven tunnels credited the best so they are probed.
 func TestPickSessionWeighsCapacity(t *testing.T) {
 	s0, close0 := newTestSession(t)
 	defer close0()
@@ -83,11 +79,8 @@ func TestPickSessionWeighsCapacity(t *testing.T) {
 	require.Same(t, s2, c.pickSessionFor(pickRecv), "an unproven tunnel is probed ahead of a busy proven one")
 }
 
-// TestPickSessionProbesStaleIdleTunnel proves the starvation escape: while a
-// transfer is in progress, an idle tunnel whose estimate is stale is credited
-// the best known capacity and gets a stream (so it is measured again), yet
-// with every tunnel idle the same stale estimate still steers a lone stream
-// to the tunnel proven faster.
+// TestPickSessionProbesStaleIdleTunnel checks that a stale idle tunnel is probed while a
+// transfer runs, but not when all are idle.
 func TestPickSessionProbesStaleIdleTunnel(t *testing.T) {
 	fast, close0 := newTestSession(t)
 	defer close0()

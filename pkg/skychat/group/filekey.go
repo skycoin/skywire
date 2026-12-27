@@ -1,43 +1,7 @@
 // Package group pkg/skychat/group/filekey.go c3-app-chat
-// per-file keys for group attachments.
 //
-// # Why attachments needed their own answer
-//
-// A group message body is sealed under the group key; a file attached to
-// one was not sealed at all. The bytes ride an out-of-band xfer stream
-// (encrypted in transit by the skywire transport, like everything else)
-// and then sit on every member's disk in the clear, next to a chat
-// history whose text is protected. Worse, the bytes are fetched by a
-// backfill request keyed on nothing but the file id: whoever asks the
-// holder for that id gets the file, so a member evicted yesterday — who
-// still knows every id it saw — could keep pulling attachments long after
-// losing the roster seat.
-//
-// Sealing the bytes under the group key fixes both halves at once: at
-// rest they are ciphertext, and a re-send to someone outside the group
-// hands over bytes they cannot open.
-//
-// # Why a derived key and not the group key
-//
-// The bulk crypto happens in the chat app (cmd/apps/skychat/commands),
-// which reaches the group manager over the visor's RPC — a different
-// process. Handing the raw group key across that boundary so the app can
-// seal one attachment would put the key that opens the ENTIRE group,
-// past and present, into a second address space for the sake of one file.
-//
-// So the visor hands over a key scoped to exactly one file:
-//
-//	fileKey = HKDF-SHA256(group key, info = "skychat-group-file-v1" | group id | file id)
-//
-// A leaked file key opens that attachment and nothing else — not the
-// messages, not another attachment, not the same file in another group.
-// The group key itself never leaves the visor.
-//
-// Opening takes the same derivation over every key in Record.KeyRing, so
-// an attachment shared before a rotation still opens afterwards, exactly
-// as message history does. A joiner that only holds the current key
-// cannot open attachments from before it arrived — the same boundary
-// admission already draws for message history.
+// Per-file keys for group attachments, HKDF-SHA256 of the group key bound to group and file
+// ID. The app gets only these over RPC, so the group key never leaves the visor.
 package group
 
 import (
@@ -48,18 +12,12 @@ import (
 	"golang.org/x/crypto/hkdf"
 )
 
-// fileKeyInfoPrefix domain-separates attachment keys from every other use
-// of the group key. Versioned: changing the derivation means changing this
-// string, so old and new never silently produce different keys under one
-// name.
+// fileKeyInfoPrefix domain-separates attachment keys. Change its version if the
+// derivation changes.
 const fileKeyInfoPrefix = "skychat-group-file-v1"
 
-// deriveFileKey returns the 32-byte AEAD key for one attachment in one
-// group, derived from a group key.
-//
-// Both ids are folded in, not just the file id: file ids are unique per
-// send, but binding the group too means a key handed out for a file in one
-// group is inert in another even if an id ever repeated.
+// deriveFileKey returns the 32-byte AEAD key for one attachment. It binds the group ID
+// too, so a key is inert in another group even if a file ID repeats.
 func deriveFileKey(groupKey []byte, groupID, fileID string) ([]byte, error) {
 	if len(groupKey) != 32 {
 		return nil, fmt.Errorf("group: file key: group key must be 32 bytes, got %d", len(groupKey))
@@ -82,17 +40,8 @@ func deriveFileKey(groupKey []byte, groupID, fileID string) ([]byte, error) {
 	return out, nil
 }
 
-// FileKeys returns the key to seal a new attachment with and every key
-// that may open an existing one, for the given file id.
-//
-// seal is nil for a plaintext group — a public group hands its key to
-// anyone who asks, so sealing an attachment with it would protect nothing
-// and would only add a way for the file to become unreadable. The caller
-// sends such attachments as-is.
-//
-// open is ordered current-key-first, exactly like Record.DecryptionKeys,
-// so the common case (an attachment shared under the current epoch) opens
-// on the first try and the ring is walked only for older files.
+// FileKeys returns the key to seal a new attachment and the keys that may open one,
+// current first. seal is nil for a plaintext group, so send the file as is.
 func (r Record) FileKeys(fileID string) (seal []byte, open [][]byte, err error) {
 	if !r.Encrypted() {
 		return nil, nil, nil
@@ -114,11 +63,8 @@ func (r Record) FileKeys(fileID string) (seal []byte, open [][]byte, err error) 
 	if len(open) == 0 {
 		return nil, nil, errNoGroupKey
 	}
-	// Sealing derives from the CURRENT key explicitly rather than taking
-	// open[0]. They are the same value today — DecryptionKeys puts the
-	// current key first — but the positional form would silently start
-	// sealing under a retired key the day that ordering changed or the
-	// current key's derivation was the one that got skipped above.
+	// Derive seal from the current key, not open[0], so a change of ordering or a skipped key
+	// cannot make it seal under a retired one.
 	seal, err = deriveFileKey(r.AESKey, r.ID, fileID)
 	if err != nil {
 		return nil, nil, err

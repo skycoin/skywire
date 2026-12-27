@@ -1,26 +1,7 @@
 // Package commands cmd/apps/skychat/commands/lifecycle_test.go c4-app-chat
 //
-// Coverage for the long-running / lifecycle surface that was still at 0%: the
-// two SSE stream handlers (/sse and /events), the DM send handler, the
-// controller's surfacing callback, the feature-gated mux registrations, the
-// two visor-RPC pollers, and the RPC dial + watchdog lifecycle.
-//
-// These are all loops or wiring, which is why they were skipped: none of them
-// return on their own. The pattern used throughout is to run the thing under a
-// cancellable context in a goroutine, drive one observable cycle, cancel, and
-// only then read what it produced — reading a recorder while its handler is
-// still writing is a data race, not a test.
-//
-// Two properties here are worth more than the coverage:
-//
-//   - the /sse seed lines are tagged history:"true". The browser relies on that
-//     tag to skip them; without it every reconnect re-renders the last 50
-//     messages as if they were new (the "old messages show as new on reload"
-//     bug).
-//   - registerGroupHTTPHandlers / registerPresenceHTTPHandlers /
-//     registerVoiceHTTPHandlers must register NOTHING when --pair-enable is
-//     off, so a standalone skychat doesn't advertise endpoints that can only
-//     ever 503.
+// Lifecycle tests of streams, pollers and RPC dial. Cancel before reading a recorder, as
+// reading while its handler writes is a data race.
 package commands
 
 import (
@@ -83,10 +64,8 @@ func withLifecycleEnv(t *testing.T) {
 	})
 }
 
-// serveStream runs an SSE-style handler against a recorder under a cancellable
-// request context, gives it `settle` to produce output, then cancels and waits
-// for the handler to return before handing back the body. Reading the recorder
-// any earlier races the handler's writes.
+// serveStream runs an SSE-style handler for settle, cancels and waits for it to return before
+// returning the body, to avoid racing its writes.
 func serveStream(t *testing.T, h http.HandlerFunc, target string, settle time.Duration,
 	during func()) *httptest.ResponseRecorder {
 	t.Helper()
@@ -167,10 +146,8 @@ func TestSSEHandler_StreamsBroadcasts(t *testing.T) {
 	}
 }
 
-// TestSSEHandler_SeedsHistoryTagged is the guard for the "old messages show as
-// new on reload" bug: every seeded line must carry history:"true" so the
-// browser skips it. An untagged seed renders as fresh traffic on every
-// EventSource reconnect.
+// TestSSEHandler_SeedsHistoryTagged checks every seeded line has history:"true", or each
+// reconnect renders old messages as new.
 func TestSSEHandler_SeedsHistoryTagged(t *testing.T) {
 	withLifecycleEnv(t)
 	restoreHistoryStore(t)
@@ -515,12 +492,8 @@ type pollAPI struct {
 	// noWait answers GroupWait as a visor from before it did.
 	noWait bool
 	waitN  int
-	// polled fires once per poll. stopGroupPoller does not join the message
-	// loop, so a test that restored the globals the
-	// goroutine reads (hub, pairPollInterval) right after canceling would race
-	// it. Receiving from this channel is a real happens-before edge with
-	// everything the goroutine did before that poll, which is what awaitQuiet
-	// below relies on.
+	// polled fires once per poll. stopGroupPoller does not join the loop, so receiving here is the
+	// happens-before edge needed before restoring globals.
 	polled chan struct{}
 }
 
@@ -533,10 +506,8 @@ func (p *pollAPI) signal() {
 	}
 }
 
-// awaitQuiet waits for `n` further polls, then cancels. Each poll after the
-// first returns no messages, so the goroutine touches no globals in those
-// iterations; receiving their signals therefore orders every hub access the
-// goroutine ever makes before the caller's cleanup.
+// awaitQuiet waits for n more polls, then cancels. Later polls return nothing, so every hub
+// access happens before the caller's cleanup.
 func (p *pollAPI) awaitQuiet(t *testing.T, n int) { //nolint
 	t.Helper()
 	for range n {
@@ -919,9 +890,8 @@ func TestStartPresenceLoop_DisabledIsNoOp(t *testing.T) {
 
 func TestLogOSNotifyStartup(t *testing.T) {
 	withLifecycleEnv(t)
-	// Read the package-wide recorder rather than swapping appLog: background
-	// loops from earlier tests can still be calling it, and assigning the global
-	// here would race them (see appLogRecorder in osnotify_test.go).
+	// Mark the shared recorder instead of swapping appLog, which earlier background loops may
+	// still call.
 	mark := testAppLog.count()
 
 	osNotify = false

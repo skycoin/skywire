@@ -1,15 +1,7 @@
 // Package group pkg/skychat/group/mod_reconcile.go c3-app-chat
-// the emit + apply + enforce sides of moderation state.
 //
-// Mirrors roster_reconcile.go: PublishModMutation writes a signed
-// mod/<seq> leaf onto the issuer's feed, applyModLeaf consumes such
-// leaves from every subscribed feed, and the same authority gate
-// applies — a mutation counts only if it is signature-valid AND issued
-// by a CURRENT admin. Without that gate any member could forge a ban.
-//
-// The enforcement predicates (senderAllowedToPost, CanPostLocally)
-// live here too, so the "what does muted actually do" answer is in one
-// file rather than spread across the inbox and send paths.
+// Emit, apply and enforce moderation state. A mutation counts only if it is signature valid
+// and from a CURRENT admin, or any member could forge a ban.
 package group
 
 import (
@@ -24,27 +16,22 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 )
 
-// SetModChangeHandler installs a callback invoked with a snapshot of the
-// converged moderation state whenever the reconciler mutates it. The
-// manager uses it to persist the updated Record. nil is fine — in-memory
-// state still converges, only durability is skipped.
+// SetModChangeHandler installs a callback for each change to moderation state, used to
+// persist it. With nil, state still converges but is not saved.
 func (s *Session) SetModChangeHandler(f func(ModState)) {
 	s.onModChange = f
 }
 
-// SetJoinRequestHandler installs the admission decision callback. See
-// the onJoinRequest field comment: the session authenticates the
-// requester, the handler decides.
+// SetJoinRequestHandler installs the admission decision callback. The session authenticates
+// the requester and the handler decides.
 func (s *Session) SetJoinRequestHandler(h JoinRequestHandler) {
 	s.membersMu.Lock()
 	s.onJoinRequest = h
 	s.membersMu.Unlock()
 }
 
-// ModState is a transferable snapshot of a group's moderation state.
-// Bundled rather than passed as four loose arguments because every
-// producer and consumer needs all of it, and the two "since" halves are
-// meaningless apart from the flags they qualify.
+// ModState is a snapshot of a group's moderation state. The "since" times only mean
+// something together with their flags, so it travels as one.
 type ModState struct {
 	Banned        []cipher.PubKey
 	Muted         []cipher.PubKey
@@ -121,9 +108,7 @@ func copyMuteTimes(in map[string]time.Time) map[string]time.Time {
 	return out
 }
 
-// Moderation returns a snapshot of this session's live moderation
-// state. Used by the manager to answer info queries without reaching
-// into session internals.
+// Moderation returns a snapshot of this session's live moderation state.
 func (s *Session) Moderation() ModState {
 	s.membersMu.RLock()
 	defer s.membersMu.RUnlock()
@@ -137,12 +122,8 @@ func (s *Session) moderationLocked() ModState {
 		MutedSince:    copyMuteTimes(s.mutedSince),
 		ReadOnly:      s.readOnly,
 		ReadOnlySince: s.readOnlySince,
-		// Unlike the lists above there is no mirrored session field for
-		// this one — the record IS the live state. It still has to be
-		// carried here, because applyModLeaf round-trips the snapshot back
-		// onto the record and a field missing from the snapshot gets
-		// zeroed: the toggle would appear to apply and then immediately
-		// revert.
+		// The record is the live state here. It must be in the snapshot, or applyModLeaf would zero
+		// it on the round trip and the toggle would revert.
 		PeerBackfillDisabled: s.cfg.Record.PeerBackfillDisabled,
 		RemovedMessages:      append([]RemovedMessage(nil), s.cfg.Record.RemovedMessages...),
 		PinnedMessages:       append([]PinnedMessage(nil), s.cfg.Record.PinnedMessages...),
@@ -153,13 +134,8 @@ func (s *Session) moderationLocked() ModState {
 	}
 }
 
-// SetModeration replaces the live moderation state (the local-command
-// path, parallel to SetAllowlist for the roster). Returns the PKs newly
-// banned by this call so the caller can tear down their subscriptions.
-//
-// Owner-side the caller follows up with SetAllowlist over the post-ban
-// member list: a banned PK must lose its CXO seat, which is what makes
-// a ban structural rather than merely cooperative.
+// SetModeration replaces the live state and returns newly banned PKs for teardown. The owner
+// must then call SetAllowlist, since a banned PK must lose its CXO seat.
 func (s *Session) SetModeration(st ModState) []cipher.PubKey {
 	s.membersMu.Lock()
 	prev := make(map[cipher.PubKey]bool, len(s.banned))
@@ -196,39 +172,8 @@ func (s *Session) Bans(pk cipher.PubKey) bool {
 	return s.isBannedLocked(pk)
 }
 
-// senderAllowedToPost is the READER-side gate: given an inbound leaf
-// authored by senderPK at time ts, may this visor render it?
-//
-// This is where mute and read-only actually take effect. A muted member
-// still owns their feed and can publish to it; every honest subscriber
-// drops the leaf here, before it reaches the inbox. See the enforcement
-// table in moderation.go for why this is the right layer.
-//
-// Forward-only for mute and read-only: a leaf predating the restriction
-// is rendered normally. History is not rewritten by a moderation
-// action — flipping a busy group to read-only must not blank every
-// message anyone has ever posted, and restricting a member is about
-// what they say next. Bans are the deliberate exception: banning means
-// gone, so their leaves drop regardless of age.
-//
-// Timestamps come from different machines, so clock skew can misplace a
-// leaf sent within a second or two of the restriction. That is
-// acceptable for the same reason the whole gate is: an adversary can
-// backdate ts anyway, so this layer targets honest clients that simply
-// have not converged yet, not attackers.
-//
-// Admins are exempt from read-only (they set it) but not from an
-// explicit mute, matching Record.CanPost so the local composer state
-// and the remote drop decision can never disagree.
-//
-// The channel gate is the one case that is NOT forward-only, and
-// deliberately so: "only admins publish here" is what the group IS, not
-// something that started at a moment in time. A non-admin leaf on a
-// channel feed is illegitimate whenever it was authored, so there is no
-// `since` to compare against. Admin status is read from
-// s.cfg.Record.Admins, which the admin reconciler keeps current under
-// this same lock (see SetAdminRoster) — so a freshly promoted admin's
-// posts are rendered rather than dropped.
+// senderAllowedToPost is the reader gate. Mute and read-only apply only forward, bans and
+// the channel rule to any age. Admins skip read-only but not mute.
 func (s *Session) senderAllowedToPost(senderPK cipher.PubKey, ts time.Time) (bool, string) {
 	s.membersMu.RLock()
 	defer s.membersMu.RUnlock()
@@ -246,10 +191,8 @@ func (s *Session) senderAllowedToPost(senderPK cipher.PubKey, ts time.Time) (boo
 	}
 }
 
-// afterOrEqual reports whether ts falls within a restriction that began
-// at since. A zero since means "always in effect" (no recorded start),
-// and a zero ts — an undated leaf — is treated as covered so an
-// unstamped message can't slip past the gate.
+// afterOrEqual reports whether ts falls in a restriction begun at since. A zero since or a
+// zero ts counts as covered, so an undated message cannot slip past.
 func afterOrEqual(ts, since time.Time) bool {
 	if since.IsZero() || ts.IsZero() {
 		return true
@@ -257,25 +200,18 @@ func afterOrEqual(ts, since time.Time) bool {
 	return !ts.Before(since)
 }
 
-// ErrPostNotPermitted is returned by Send when local moderation state
-// forbids this visor from posting. Wrapped with the operator-facing
-// reason so the UI can show it verbatim.
+// ErrPostNotPermitted is returned by Send when moderation forbids posting. It is wrapped
+// with a reason the UI can show verbatim.
 var ErrPostNotPermitted = errors.New("group: posting not permitted")
 
-// CanPostLocally reports whether THIS visor may currently post, and why
-// not. The send-path counterpart of senderAllowedToPost: checking
-// locally means a muted operator gets an immediate, explanatory error
-// instead of publishing into a feed where every reader silently drops
-// it.
+// CanPostLocally reports whether this visor may post, and why not, so a muted operator gets
+// an error instead of publishing messages that every reader drops.
 func (s *Session) CanPostLocally() (bool, string) {
 	return s.senderAllowedToPost(s.cfg.MyPK, time.Now().UTC())
 }
 
-// PublishModMutation writes a signed moderation mutation onto this
-// session's own feed. Peer-scoped ops take a peerPK; group-scoped ops
-// (read-only toggles) must pass the zero value.
-//
-// Same shape as PublishRosterMutation / PublishAdminMutation.
+// PublishModMutation writes a signed moderation mutation to this session's feed.
+// Peer-scoped ops take peerPK, and group-scoped ops must pass the zero value.
 func (s *Session) PublishModMutation(op ModOp, peerPK cipher.PubKey, parentSeq uint64) (uint64, error) {
 	return s.publishModMutationAt(op, peerPK, parentSeq, time.Now().UTC(), false)
 }
@@ -304,9 +240,7 @@ func (s *Session) publishModMutationAt(op ModOp, peerPK cipher.PubKey, parentSeq
 	if err != nil {
 		return 0, fmt.Errorf("group: PublishModMutation: marshal: %w", err)
 	}
-	// The most sensitive of the three families: this is the leaf that
-	// says who was banned and who was muted. Sealed under the group key
-	// for an encrypted group — see gossip_seal.go.
+	// This leaf says who was banned or muted, so it is sealed under the group key.
 	if body, err = s.sealGossipBody(body); err != nil {
 		return 0, fmt.Errorf("group: PublishModMutation: seal: %w", err)
 	}
@@ -318,15 +252,8 @@ func (s *Session) publishModMutationAt(op ModOp, peerPK cipher.PubKey, parentSeq
 	return seq, nil
 }
 
-// applyModLeaf decodes, authenticates, and applies one mod/<seq> leaf.
-// Dropped silently (debug-logged) on decode failure, bad signature,
-// wrong group, or — the security gate — a non-admin issuer.
-//
-// Founder immunity: a ban or mute targeting the founder is refused,
-// mirroring the founder-immutability rule in applyAdminLeaf. The
-// founder is the record's recovery anchor and the invite trust root;
-// letting a promoted admin silence them would be a takeover primitive
-// (promote self, ban founder, own the group).
+// applyModLeaf authenticates and applies one mod/<seq> leaf, dropping it unless the issuer
+// is an admin. A ban or mute of the founder is refused.
 func (s *Session) applyModLeaf(body []byte) {
 	s.modLeafApply(body)
 }
@@ -387,9 +314,8 @@ func (s *Session) modLeafApply(body []byte) bool {
 			Warn("group: reconcile: refusing moderation mutation against founder")
 		return false
 	}
-	// A removal cannot be undone, so replaying one changes nothing and it
-	// needs no freshness gate. It also stays off the per-target watermark,
-	// which would otherwise let a removal outrank a later ban or unmute.
+	// A removal cannot be undone, so it needs no freshness gate. It stays off the watermark so
+	// it cannot outrank a later ban or unmute.
 	if m.Op == ModOpMessageRemove {
 		if time.Until(m.IssuedAt) > maxMutationSkew {
 			s.membersMu.Unlock()
@@ -414,13 +340,8 @@ func (s *Session) modLeafApply(body []byte) bool {
 		}
 		return changed
 	}
-	// Freshness gate — without it, a replayed ModOpUnban lifts a standing
-	// ban and a replayed ModOpUnmute lifts a restriction, using nothing
-	// but a leaf the attacker legitimately observed. One watermark covers
-	// the whole moderation family per target: ban and mute are different
-	// dimensions, but ordering them together means the newest admin
-	// decision about a PK always wins, which is the behavior an operator
-	// expects from a moderation queue.
+	// Freshness gate, so a replayed unban or unmute cannot lift a restriction. One watermark per
+	// target covers all moderation ops, so the newest admin decision wins.
 	wmKey := watermarkKey(familyMod, m.PeerPK)
 	if ok, why := mutationFresh(s.mutationSeen, wmKey, m.IssuedAt, time.Now().UTC()); !ok {
 		s.membersMu.Unlock()
@@ -434,9 +355,7 @@ func (s *Session) modLeafApply(body []byte) bool {
 	seenSnapshot := copyWatermarks(s.mutationSeen)
 
 	changed := false
-	// topologyChanged flags the peer-backfill toggle: unlike the other
-	// moderation ops it changes WHO this visor subscribes to, so the
-	// subscription set has to be re-evaluated once the lock is released.
+	// Peer backfill changes who we subscribe to, so subscriptions are redone after unlocking.
 	topologyChanged := false
 	switch m.Op {
 	case ModOpBan:
@@ -444,16 +363,12 @@ func (s *Session) modLeafApply(body []byte) bool {
 			s.banned = append(s.banned, m.PeerPK)
 			changed = true
 		}
-		// A ban implies removal from the roster: keeping a banned PK in
-		// Members would leave it holding an allowlist seat, which is
-		// exactly the capability a ban is supposed to revoke.
+		// A banned PK left in Members would keep its allowlist seat.
 		if containsPK(s.cfg.Record.Members, m.PeerPK) {
 			s.cfg.Record.Members = removePK(s.cfg.Record.Members, m.PeerPK)
 			changed = true
 		}
-		// A banned PK must not retain admin authority — otherwise its
-		// own forged mutations would still pass the authority gate on
-		// visors that applied the ban.
+		// A banned PK must lose admin, or its own mutations would still pass the authority gate.
 		if containsPK(s.cfg.Record.Admins, m.PeerPK) {
 			s.cfg.Record.Admins = removePK(s.cfg.Record.Admins, m.PeerPK)
 			changed = true
@@ -463,15 +378,11 @@ func (s *Session) modLeafApply(body []byte) bool {
 			s.banned = removePK(s.banned, m.PeerPK)
 			changed = true
 		}
-		// Deliberately does NOT re-add to Members: unban means "may ask
-		// again", not "is back in". Re-entry goes through the normal
-		// join-request path so the admission policy applies.
+		// Unban does not re-add to Members. Re-entry goes through a join request.
 	case ModOpMute:
 		if !containsPK(s.muted, m.PeerPK) {
 			s.muted = append(s.muted, m.PeerPK)
-			// Stamp the mute with the ISSUER's time, not ours: every
-			// visor must agree on the cutoff or the same leaf would be
-			// dropped on one member's screen and rendered on another's.
+			// Use the issuer's time so every visor agrees on the mute cutoff.
 			if s.mutedSince == nil {
 				s.mutedSince = make(map[string]time.Time, 1)
 			}
@@ -526,9 +437,7 @@ func (s *Session) modLeafApply(body []byte) bool {
 	s.log.WithField("op", int(m.Op)).WithField("peer", m.PeerPK.String()).
 		Debug("group: reconcile: applied moderation mutation")
 
-	// A ban shrank the roster, so reconcile subscriptions: owner-side
-	// this drops the banned PK's allowlist seat, and every side closes
-	// the peer-sub that was following their feed.
+	// A ban shrank the roster, so reconcile to drop the allowlist seat and the peer sub.
 	if wasBan {
 		if _, err := s.SetAllowlist(members); err != nil {
 			s.log.WithError(err).Debug("group: reconcile: SetAllowlist after ban failed")
@@ -540,16 +449,10 @@ func (s *Session) modLeafApply(body []byte) bool {
 			s.onRosterChange(members, admins)
 		}
 	}
-	// The backfill toggle decides whether non-admins follow each other, so
-	// applying it means re-running the subscription rule: switching it on
-	// has to actually open those subs (otherwise the setting is inert until
-	// the next restart), and switching it off has to close them.
+	// Re-run the subscription rule, or the backfill toggle does nothing until restart.
 	if topologyChanged {
-		// Off the update-callback goroutine: SetAdminRoster opens peer
-		// subscriptions, and each one dials with a 15s timeout. Running
-		// that inline would stall this subscriber's whole receive pump —
-		// every other leaf in the batch, and every batch behind it —
-		// while a peer that may well be offline times out.
+		// Off the callback goroutine, because each peer dial can take 15s and would stall the whole
+		// receive pump.
 		go func() {
 			if _, err := s.SetAdminRoster(admins); err != nil {
 				s.log.WithError(err).Debug("group: reconcile: peer-sub re-evaluation after backfill toggle failed")
@@ -562,12 +465,8 @@ func (s *Session) modLeafApply(body []byte) bool {
 	return true
 }
 
-// BroadcastModeration re-publishes the current moderation state as
-// signed mod/ gossip on this session's own feed, so a late joiner
-// converges to it the same way BroadcastRoster handles membership.
-//
-// Only admins' mutations are authoritative, so non-admin sessions are
-// a no-op. Idempotent on the receive side.
+// BroadcastModeration re-publishes the moderation state on this feed for late joiners.
+// It is a no-op for non-admins and idempotent on receive.
 func (s *Session) BroadcastModeration() {
 	if s == nil || s.pub == nil || s.closed.Load() {
 		return
@@ -602,19 +501,14 @@ func (s *Session) BroadcastModeration() {
 				Debug("group: BroadcastModeration: mute publish failed")
 		}
 	}
-	// Only emit the read-only state when it's ON. Broadcasting
-	// ModOpReadWrite unconditionally would be a no-op for fresh
-	// joiners but would race a concurrent admin's ModOpReadOnly on
-	// resume, flipping a deliberately quieted room back open.
+	// Emit read-only only when ON. Sending ReadWrite on resume could race another admin's
+	// ReadOnly and reopen the room.
 	if st.ReadOnly {
 		if _, err := s.publishModMutationAt(ModOpReadOnly, cipher.PubKey{}, 0, groupAt, true); err != nil {
 			s.log.WithError(err).Debug("group: BroadcastModeration: read-only publish failed")
 		}
 	}
-	// Same asymmetry, same reason: only the non-default state is worth
-	// re-asserting. Backfill is enabled unless an admin turned it off, so
-	// broadcasting the "on" op would be a no-op for fresh joiners while
-	// racing another admin's genuine "off" on resume.
+	// Likewise only "off" is sent, so a resume cannot race another admin's "off".
 	if st.PeerBackfillDisabled {
 		if _, err := s.publishModMutationAt(ModOpPeerBackfillOff, cipher.PubKey{}, 0, groupAt, true); err != nil {
 			s.log.WithError(err).Debug("group: BroadcastModeration: peer-backfill publish failed")

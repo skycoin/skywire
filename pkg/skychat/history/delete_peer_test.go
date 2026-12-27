@@ -1,12 +1,8 @@
 //go:build !js
 
 // Package history pkg/skychat/history/delete_peer_test.go c3-app-chat — DeletePeer across both backends, and
-// the store no longer naming a conversation it holds nothing of.
 //
-// DeletePeer is the durable half of deleting a conversation: the page re-adds
-// every peer the store names on each load and refills the thread on open, so a
-// delete that only touched the page's copy came back with the next load. The
-// file carries the !js tag only because BoltStore does.
+// Tests DeletePeer, without which the page re-adds a deleted conversation on the next load.
 package history
 
 import (
@@ -64,10 +60,8 @@ func TestDeletePeer_ErasesTheConversation(t *testing.T) {
 	})
 }
 
-// A conversation emptied one message at a time must not be listed either.
-// BoltStore left the empty bucket behind and Peers listed it, so deleting
-// every message by hand still left a "New conversation" that came back on the
-// next load.
+// TestPeers_OmitsAConversationEmptiedByDeleteByID checks that a conversation emptied message
+// by message is not listed.
 func TestPeers_OmitsAConversationEmptiedByDeleteByID(t *testing.T) {
 	peer := "03abc" + strings.Repeat("0", 61)
 	withStore(t, func(t *testing.T, s Store) {

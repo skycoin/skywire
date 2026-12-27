@@ -13,9 +13,8 @@ import (
 	"github.com/skycoin/skywire/pkg/skysocks/skysettings"
 )
 
-// The snub table. Each row is a tunnel set as the evaluator sees it; the
-// property under test is WHICH tunnels are snubbed, because that is what
-// decides whether outstanding chunks are re-issued.
+// The snub table tests which tunnels are snubbed, which decides whether outstanding chunks
+// are re-issued.
 func TestPlanSnubs(t *testing.T) {
 	const bound = 3 * time.Second
 	silent := snubView{active: true, outstanding: 2, since: 4 * time.Second, bound: bound}
@@ -79,17 +78,14 @@ func TestSnubBoundFlooredByRTT(t *testing.T) {
 	require.Equal(t, tunnelSnubAfter, m2.snubBound(),
 		"at the default the knob outlasts any real RTT — no tunnel is 10s away")
 
-	// The floor is what still governs once an operator sweeps the knob DOWN
-	// live (`proxy settings tunnel.snub_after=...`): a far tunnel is judged on
-	// ITS round trip and not on the rig's.
+	// The floor governs when an operator lowers tunnel.snub_after live, so a far tunnel is
+	// judged on its own round trip.
 	require.True(t, skysettings.Apply(map[string]int64{skysettings.TunnelSnubAfter: int64(3 * time.Second)}))
 	require.Equal(t, 3*time.Second, new(tunnelMeter).snubBound(), "a near tunnel: the knob governs")
 	require.Equal(t, 5*time.Second, m2.snubBound(), "a far tunnel: 2x its RTT")
 }
 
-// Progress is per TUNNEL, not per chunk: a chunk queued behind others rides on
-// the bytes those others deliver. This is the whole difference from the
-// per-chunk time-to-first-byte bound that thrashed.
+// Progress is per tunnel, not per chunk, so a queued chunk rides on the bytes of others.
 func TestSinceProgressIsPerTunnel(t *testing.T) {
 	m := new(tunnelMeter)
 	t0 := time.Now()
@@ -143,9 +139,8 @@ func TestSnubHoldAndOneChunkProbe(t *testing.T) {
 	require.False(t, m.snubSitOut(), "a byte ends the probe and restores its share")
 }
 
-// A snubbed tunnel's chunk is re-issued FREE: no backoff, no budget charged —
-// the same handling a tunnel death gets, because in both cases the bytes are
-// still at the origin and the failure says nothing about the chunk.
+// A snubbed tunnel's chunk is re-issued free, with no backoff or budget charge, like a
+// tunnel death.
 func TestSnubbedChunkRetriesFree(t *testing.T) {
 	t.Cleanup(func() { skysettings.Reset() })
 	require.True(t, freeRetry(fmt.Errorf("%w: aborted", errTunnelSnubbed)))
@@ -166,9 +161,8 @@ func TestSnubbedChunkRetriesFree(t *testing.T) {
 	require.Less(t, time.Since(start), 50*time.Millisecond, "a snub re-issues at once, it does not back off")
 }
 
-// The evaluator end to end over a live tunnel set: a silent tunnel holding work
-// beside a moving one is snubbed, drops out of the picks (which is how its
-// re-issued chunks land elsewhere), and comes back after the hold.
+// End to end, a silent tunnel holding work beside a moving one is snubbed, drops out of
+// picks and returns after the hold.
 func TestEvaluateSnubsMovesChunksToTheMovingTunnel(t *testing.T) {
 	t.Cleanup(func() { skysettings.Reset() })
 	silent, close0 := newTestSession(t)
@@ -205,16 +199,8 @@ func TestEvaluateSnubsMovesChunksToTheMovingTunnel(t *testing.T) {
 	require.Same(t, silent, c.pickSessionFor(pickRecv), "and it is re-tried with one chunk")
 }
 
-// The wedge row of the 2026-09-18 two-tunnel/two-leg compose set. A route group
-// is a reliable ORDERED stream: while its receive frontier is wedged behind a
-// missing packet the app gets no chunk byte, no upload ack and not even the
-// keepalive pong, so a head-of-line-blocked tunnel is indistinguishable from a
-// dead one on app-local evidence — the router is the end that can still see the
-// SACKs and the retransmits, and no app RPC carries that. What separates them
-// is DURATION: those wedges cleared in 5 s to 16.5 s. The bound must outlast
-// the longest of them, or a live tunnel is snubbed and the ~4 MB it still has
-// outstanding is re-issued on its sibling while the original is in flight —
-// six snub/unsnub pairs on one port, and 57.6-63.1 MB of wire for 50 MB.
+// The bound must outlast the longest reorder wedge (5 s to 16.5 s), or a live tunnel is
+// snubbed and its chunks sent twice.
 func TestSnubBoundOutlastsAReorderWedge(t *testing.T) {
 	t.Cleanup(func() { skysettings.Reset() })
 	require.Greater(t, tunnelSnubAfter, tunnelReorderWedgeClear,
@@ -225,9 +211,8 @@ func TestSnubBoundOutlastsAReorderWedge(t *testing.T) {
 		"an unmeasured tunnel is judged on the knob")
 }
 
-// (a) A tunnel head-of-line blocked for the whole of the longest measured wedge
-// is NOT snubbed, and (b) one that stays silent past the bound still is. The
-// same two tunnels, the same evaluator, only the clock moves.
+// (a) A tunnel wedged for the longest measured time is not snubbed, and (b) one silent
+// past the bound is.
 func TestEvaluateSnubsSparesAWedgedTunnelAndStillCatchesASilentOne(t *testing.T) {
 	t.Cleanup(func() { skysettings.Reset() })
 	wedged, close0 := newTestSession(t)

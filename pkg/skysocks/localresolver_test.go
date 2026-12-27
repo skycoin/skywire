@@ -78,10 +78,8 @@ func TestNewLocalResolversKeepsOnlyNameAnswerers(t *testing.T) {
 	require.Equal(t, []string{".dmsg", ".skynet"}, resolverSet(t, dial).Suffixes())
 }
 
-// Open replays what the browser sent and consumes the resolver's method reply,
-// leaving the resolver's CONNECT reply for the caller's splice. The exchange is
-// sequential: a pipelined request would deadlock against the unbuffered pipe a
-// local service is served over (the resolver replies before reading it).
+// Open replays the browser's bytes and keeps the CONNECT reply for the splice. It stays
+// sequential since pipelining deadlocks the unbuffered pipe serving a local service.
 func TestLocalResolversOpenReplaysTheHandshake(t *testing.T) {
 	resolverEnd, clientEnd := net.Pipe()
 	r := resolverSet(t, func(port routing.Port) (net.Conn, error) {
@@ -205,9 +203,8 @@ func TestPullLocalResolversPicksUpALateResolver(t *testing.T) {
 	require.Equal(t, 3, calls)
 }
 
-// TestPullLocalResolversAddsALaterSuffix: the visor started dmsg_web before
-// skynet_web, so the first set had only .dmsg. Holding that set used to stop
-// the re-reads, and every .skynet name went to the exit until the next cycle.
+// TestPullLocalResolversAddsALaterSuffix checks that a suffix served later is still picked
+// up, so .skynet names do not go to the exit when .dmsg was seen first.
 func TestPullLocalResolversAddsALaterSuffix(t *testing.T) {
 	dial := func(routing.Port) (net.Conn, error) { return nil, nil }
 	dmsgOnly := NewLocalResolvers([]appnet.LocalService{

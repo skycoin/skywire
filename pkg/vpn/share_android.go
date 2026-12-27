@@ -13,20 +13,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-/*
-The phone's VPN hotspot (share.go) takes its connections from the app.
-
-The app listens on the hotspot's TCP port itself, because only it can tell the
-hotspot's interface from the network the phone is merely joined to — a café's
-Wi-Fi must not get the tunnel. Each connection it accepts from the hotspot is
-passed here as a descriptor over an abstract unix socket the app binds, one
-byte plus SCM_RIGHTS per connection, and from then on it is this process's:
-the app keeps no copy, and no byte of it crosses the JVM.
-
-This side dials, as it does for the TUN, and keeps the channel open for the
-whole run. The app's socket exists while its VPN service runs, so a refused
-dial only means it is not up yet.
-*/
+// The app accepts hotspot connections (only it knows the hotspot interface) and passes
+// each as a descriptor over an abstract unix socket. A refused dial means not up yet.
 
 const (
 	// androidShareSocketEnvKey names the abstract socket the app hands
@@ -85,9 +73,7 @@ func receiveUntilClosed(uc *net.UnixConn, q *connQueue) {
 		_ = uc.Close() //nolint:errcheck
 	}()
 
-	// The abstract namespace has no permissions: whatever holds the name is
-	// what answered. Only the app — our own UID — may hand us sockets to
-	// carry through the tunnel.
+	// The abstract namespace has no permissions, so only our own UID may hand us sockets.
 	if !peerIsUs(uc) {
 		print(fmt.Sprintf("VPN hotspot: %s is not held by this app; ignoring it\n", uc.RemoteAddr()))
 		return

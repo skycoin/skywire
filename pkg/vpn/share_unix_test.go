@@ -29,9 +29,8 @@ func unixPair(t *testing.T) (*net.UnixConn, *net.UnixConn) {
 	return conns[0], conns[1]
 }
 
-// TestReceiveShared hands a live TCP connection over the way the app does —
-// one byte plus its descriptor — and checks the received conn is that
-// connection, still open after the sender dropped every copy of its own.
+// TestReceiveShared checks that a connection handed over as a byte plus descriptor is that
+// connection, still open after the sender drops its copies.
 func TestReceiveShared(t *testing.T) {
 	app, core := unixPair(t)
 

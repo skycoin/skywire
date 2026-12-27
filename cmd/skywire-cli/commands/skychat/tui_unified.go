@@ -1,11 +1,7 @@
 // Package cliskychat cmd/skywire-cli/commands/skychat/tui_unified.go c4-vis-cli
 //
-// The unified skychat screen, drawn with progkit: a picker listing every
-// conversation the local visor knows (1:1 peers and group memberships), and
-// the conversation picked. New conversations start from the picker too.
-//
-// `skywire cli skychat chat -t <pk>` goes straight to the 1:1 screen
-// (chat_tui.go); with no -t and no -g it lands on the picker.
+// The unified skychat screen, a picker of all 1:1 and group conversations and the chosen
+// one. `chat -t <pk>` skips the picker (chat_tui.go).
 package cliskychat
 
 import (

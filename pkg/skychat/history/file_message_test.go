@@ -1,8 +1,6 @@
 // Package history pkg/skychat/history/file_message_test.go c3-app-chat
 //
-// A persisted file message must round-trip its file_* metadata through the
-// store so /history can re-render media (thumbnail/player) on a fresh
-// browser after the localStorage cache is gone.
+// A file message must keep its file_* metadata, so /history can re-render the media.
 package history
 
 import (

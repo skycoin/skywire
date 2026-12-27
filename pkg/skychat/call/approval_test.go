@@ -28,9 +28,8 @@ func awaitDialEnd(t *testing.T, m *Manager, callID string) DialState {
 	}
 }
 
-// TestApprovalDeclinesCallerNotAccepted pins that with approval on a caller
-// not let in is declined without ringing and listed as refused, and that
-// with approval off the same caller gets through.
+// TestApprovalDeclinesCallerNotAccepted checks that with approval on an unaccepted caller
+// is declined without ringing and listed as refused, and passes with it off.
 func TestApprovalDeclinesCallerNotAccepted(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

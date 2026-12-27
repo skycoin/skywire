@@ -3,13 +3,8 @@ package treestore
 
 import "time"
 
-// cleanupDutyFactor bounds the share of wall time the publisher's cleanup
-// sweep may occupy: after a sweep that took T, the next nudge-driven sweep
-// is held until cleanupDutyFactor*T has passed since it started, so the
-// sweep never takes more than ~1/cleanupDutyFactor of the process's time.
-// A sweep over a few-MB store takes milliseconds and is effectively
-// unpaced; one over a multi-GB store is spread out instead of running
-// back-to-back on every publish. The forced periodic sweep is not paced.
+// cleanupDutyFactor limits cleanup sweeps to about 1/N of the time. After a sweep of T,
+// the next nudged one waits until N*T after it started. The forced sweep is not paced.
 const cleanupDutyFactor = 20
 
 // cleanupPacer remembers when the last sweep started and how long it took.

@@ -8,16 +8,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestPickAnyTakesTheLowestLatencyTunnel proves the policy for a LONE stream —
-// a browser connection, an upload: it goes to the direct (lowest-RTT) tunnel,
-// not to whichever tunnel has moved the most bytes.
-//
-// Measured live 2026-09-17: with a 470 ms Sydney tunnel beside a direct one,
-// the capacity-scored pick sent all five 50 MB uploads of a set over Sydney —
-// 0.23 MB/s against 9.8 on the direct tunnel — because a lone stream was
-// scored on bytes moved, and downloads had moved plenty over Sydney. A range
-// chunk is still capacity-weighted: it IS competing with sibling chunks for
-// the pipe.
+// TestPickAnyTakesTheLowestLatencyTunnel checks that a lone stream takes the lowest-RTT
+// tunnel, not the one that moved the most bytes.
 func TestPickAnyTakesTheLowestLatencyTunnel(t *testing.T) {
 	near, closeNear := newTestSession(t)
 	defer closeNear()
@@ -57,9 +49,8 @@ func TestPickAnyTakesTheLowestLatencyTunnel(t *testing.T) {
 	require.Same(t, far, c.pickSessionFor(pickAny), "a never-pinged tunnel does not win on a zero RTT")
 }
 
-// TestPickAnyIgnoresDownloadHistory proves the lone-stream pick has no decay
-// or capacity input at all: after a long download-only run — which is what
-// eroded the old score — the same tunnel still wins.
+// TestPickAnyIgnoresDownloadHistory checks that a long download run does not change the
+// lone-stream pick.
 func TestPickAnyIgnoresDownloadHistory(t *testing.T) {
 	near, closeNear := newTestSession(t)
 	defer closeNear()
@@ -113,11 +104,8 @@ func TestTunnelMeterRTT(t *testing.T) {
 	require.Equal(t, ms, ms2)
 }
 
-// TestMeterForgetsAStalledDirection keeps the decay rule honest: a direction
-// is decayed only when it moved bytes (a window that asked nothing of it
-// proves nothing about it), but a busy window in which NOTHING moved is a
-// stalled tunnel and both estimates decay then — so a capacity a tunnel stops
-// delivering is still forgotten within a few seconds of load.
+// TestMeterForgetsAStalledDirection checks that a direction decays only when it moved
+// bytes, but a busy window with none moving decays both.
 func TestMeterForgetsAStalledDirection(t *testing.T) {
 	m := new(tunnelMeter)
 	t0 := time.Unix(3000, 0)
@@ -141,16 +129,8 @@ func TestMeterForgetsAStalledDirection(t *testing.T) {
 	require.InDelta(t, 1e6*0.9*0.9*0.9, m.txCapBps, 1)
 }
 
-// TestPickAnySpreadsConcurrentStreams covers the load half of the lone-stream
-// rule: the pick minimizes rtt × (open streams + 1), so a second simultaneous
-// stream leaves the lowest-RTT tunnel unless the alternative is more than
-// (n+1)× slower to answer.
-//
-// Measured live 2026-09-17 (bench/2026-09-16/66e279fa6-tunsum): one client
-// with two tunnels (Amsterdam, Atlanta), two concurrent 50 MB downloads of
-// different objects, no range split — both landed on the SAME tunnel in 3 of 3
-// trials (>99.5 % of the 100 MB on one transport) and summed 5.07 / 8.90 /
-// 9.10 MB/s, against 10.41 for two independent one-tunnel clients.
+// TestPickAnySpreadsConcurrentStreams checks that rtt x (streams+1) moves a second stream
+// off the lowest-RTT tunnel unless the other is far slower.
 func TestPickAnySpreadsConcurrentStreams(t *testing.T) {
 	near, closeNear := newTestSession(t)
 	defer closeNear()
@@ -174,9 +154,7 @@ func TestPickAnySpreadsConcurrentStreams(t *testing.T) {
 	require.NoError(t, err)
 	require.Same(t, near, c.pickSessionFor(pickAny), "100 ms is more than 2x worse than 40 ms")
 
-	// ...but an idle 60 ms tunnel does take the second stream (60 < 80). This
-	// is the case that regressed: before the load factor every concurrent lone
-	// stream stacked on the single lowest-RTT tunnel.
+	// An idle 60 ms tunnel does take the second stream (60 < 80).
 	mFar.rttMs = 60
 	require.Same(t, far, c.pickSessionFor(pickAny), "the second concurrent stream moves to the idle tunnel")
 

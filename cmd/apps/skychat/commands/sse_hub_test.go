@@ -1,10 +1,6 @@
 // Package commands cmd/apps/skychat/commands/sse_hub_test.go c4-app-chat
 //
-// Unit coverage for the legacy /sse hub surface — the string replay
-// ring, live fan-out, the no-subscribers drop-count regression guard,
-// publishEvent reaching both /sse and /events, and the event-id
-// generator. The structured /events ring is covered separately in
-// events_hub_test.go.
+// Tests for the legacy /sse hub. The structured /events ring is tested in events_hub_test.go.
 package commands
 
 import (
@@ -81,10 +77,8 @@ func TestSSEHub_NoSubscribersCountsDrop(t *testing.T) {
 	}
 }
 
-// A control alert reaches the page that is open and is not kept for the
-// page that opens next; a chat message is kept. Both halves matter: drop
-// the ring for messages and a reconnecting listener silently loses them,
-// keep it for alerts and every reconnect re-announces the whole ring.
+// TestSSEHub_BroadcastLiveIsNotReplayed checks that chat messages are kept for replay and
+// control alerts are not, so reconnects neither lose messages nor repeat alerts.
 func TestSSEHub_BroadcastLiveIsNotReplayed(t *testing.T) {
 	h := newSSEHub()
 

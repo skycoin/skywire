@@ -1,9 +1,5 @@
-// Package treestore — tcp_pubsub_test.go: in-process guard that a CXO
-// feed syncs publisher→subscriber over the node's NATIVE TCP transport
-// with no dmsg / discovery. This is the foundation for the CXO-backed
-// standalone skychat (docs/skychat_cxo_tcp_standalone.md): publisher A
-// listens on an ephemeral TCP port; subscriber B dials it by address
-// (ConnectTCP) and must receive every message A publishes.
+// Guard that a CXO feed syncs over native TCP with no dmsg or discovery, the base for
+// standalone skychat (docs/skychat_cxo_tcp_standalone.md).
 package treestore
 
 import (

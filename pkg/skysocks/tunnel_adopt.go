@@ -1,16 +1,7 @@
 // Package skysocks pkg/skysocks/tunnel_adopt.go c4-app-proxy
 //
-// The app half of LEG ADOPTION (router/leg_adopt.go): a chain the router split
-// out of a tunnel into packet-level standby — a LEG RESERVE — made a stream-level
-// tunnel again.
-//
-// The router can only expose the move, because a tunnel is a yamux session and
-// only this process can run one. So when the active set needs another tunnel
-// the client may, instead of promoting one of its own standbys or dialing a new
-// route, dial NAMING a reserve from the visor's snapshot: the visor re-points
-// the reserve's chain at the new tunnel and handshakes it, and the conn that
-// comes back is added here exactly like a promoted standby. Any failure falls
-// back to what the client did before.
+// App half of leg adoption (router/leg_adopt.go): turn a leg reserve back into a tunnel by
+// dialing with its name. Any failure falls back to promoting or dialing.
 package skysocks
 
 import (
@@ -78,10 +69,8 @@ func (c *Client) adoptableLocked() bool {
 		!time.Now().Before(c.adoptHeldUntil)
 }
 
-// holdAdoption stops adoptions for tunnel.adopt_refused_hold. A refusal is a
-// property of the EXIT — its build does not know the flag, or it did not
-// negotiate the capability — not of the one reserve that was tried, so every
-// other reserve would be refused the same way.
+// holdAdoption stops adoptions for tunnel.adopt_refused_hold, since a refusal is a
+// property of the exit and every other reserve would be refused too.
 func (c *Client) holdAdoption(port uint16, err error) {
 	hold := tunnelAdoptRefusedHold()
 	c.redialMu.Lock()
@@ -117,9 +106,8 @@ func (c *Client) bestReserve() (legReserve, bool) {
 	return c.reserves[0], true
 }
 
-// takeReserve pops the best reserve and the dial to adopt it with. A reserve
-// is taken whether or not the adoption works: a failed one is not retried
-// until a later snapshot shows it again.
+// takeReserve pops the best reserve and its adopting dial. It is taken either way, and a
+// failed one is not retried until a later snapshot shows it again.
 func (c *Client) takeReserve() (legReserve, func(uint16) (net.Conn, error), bool) {
 	c.redialMu.Lock()
 	defer c.redialMu.Unlock()
@@ -144,9 +132,8 @@ func (c *Client) reserveBeatsStandby() bool {
 	return best == nil || !k.less(r.rank())
 }
 
-// maybeAdoptReserve starts ONE adoption in the background and reports whether
-// it did. An adoption that does not land fills the slot the old way the moment
-// it fails (fillAfterFailedAdopt), never on a later tick.
+// maybeAdoptReserve starts one background adoption and reports whether it did. A failed one
+// fills the slot the old way at once (fillAfterFailedAdopt).
 func (c *Client) maybeAdoptReserve(reason string) bool {
 	if _, ok := c.bestReserve(); !ok {
 		return false

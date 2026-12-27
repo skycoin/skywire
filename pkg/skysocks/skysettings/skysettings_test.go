@@ -8,9 +8,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Format then Parse is the identity on every knob, for its default and for a
-// value the bench would plausibly type. Without this a `--json` table could
-// print a value the same command refuses to take back.
+// Format then Parse is the identity on every knob, or a `--json` table could print a value
+// the command refuses to take back.
 func TestParseFormatRoundTrip(t *testing.T) {
 	t.Cleanup(func() { Reset() })
 	for _, d := range Catalog() {
@@ -87,9 +86,8 @@ func TestApplyIgnoresUnknown(t *testing.T) {
 	require.Equal(t, 16, Count(ChunkConcurrency))
 }
 
-// A list knob installs, reads back and resets like every other knob — and
-// refuses a truncated public key, which would otherwise silently exclude
-// nothing.
+// A list knob installs, reads back and resets like other knobs, and refuses a truncated
+// public key.
 func TestListRoundTrip(t *testing.T) {
 	t.Cleanup(func() { Reset() })
 	const pk = "0281a102c82820e811368c8d028cf11b1a985043b726b1bcdb8fce89b27384b2cb"

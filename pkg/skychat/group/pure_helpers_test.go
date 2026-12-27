@@ -1,9 +1,6 @@
 // Package group pkg/skychat/group/pure_helpers_test.go c3-app-chat
 //
-// Unit coverage for the package's pure helpers and record predicates
-// that the CXO-fixture tests only exercise transitively: Mode.IsValid,
-// Record.FoundedBy/AdministeredBy/EnsureFounderInAdmins, the roster set
-// utilities, the session-level classifiers, and the store's MarkMessage.
+// Unit tests for the package's pure helpers and record predicates.
 package group
 
 import (
@@ -102,9 +99,7 @@ func TestContainsRemovePK(t *testing.T) {
 
 func TestSubscribedPrefixes(t *testing.T) {
 	got := subscribedPrefixes()
-	// keys/ is load-bearing, not decoration: a subscriber that doesn't
-	// watch it never sees a rotation, so it keeps encrypting under a
-	// retired key and stops being able to read the group.
+	// keys/ must be watched, or a subscriber never sees a rotation and can no longer read.
 	want := []string{MessagePathPrefix, RosterPathPrefix, AdminPathPrefix, ModerationPathPrefix, KeyPathPrefix}
 	if len(got) != len(want) {
 		t.Fatalf("subscribedPrefixes = %v, want %v", got, want)

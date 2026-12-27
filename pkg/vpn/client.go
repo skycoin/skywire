@@ -45,10 +45,8 @@ type Client struct {
 	appCl       *app.Client
 	directIPSMu sync.Mutex
 	directIPs   []netip.Addr // every IP with a direct route installed
-	// pinned are the IPs the visor named at start (services, the sessions
-	// and transports up then): their routes stay for the client's life.
-	// refs counts the live dial events per IP, so the route of an IP two
-	// transports share survives one of them closing.
+	// pinned are IPs named at start whose routes stay for the client's life. refs counts dial
+	// events per IP, so a shared route survives one transport closing.
 	pinned map[netip.Addr]bool
 	refs   map[netip.Addr]int
 	// addDirect and delDirect install and remove one route; tests swap
@@ -74,9 +72,8 @@ type Client struct {
 
 	defaultSystemDNS string //nolint:unused
 
-	// sharing is set once, before the first session, on builds that pass
-	// other devices' connections into the tunnel (see share.go). share is
-	// the live session as that proxy sees it; nil between sessions.
+	// sharing is set once before the first session on builds that share the tunnel (share.go).
+	// share is the live session as that proxy sees it, nil between sessions.
 	sharing bool
 	share   atomic.Pointer[shareSession]
 
@@ -247,11 +244,8 @@ func (c *Client) Serve() error {
 	return nil
 }
 
-// serveSessions runs serve, one dial and the session on it, until the client
-// is closed. A client that has not had a session yet gives up on an error that
-// a retry cannot fix, or after maxFirstDials tries. After the first session it
-// keeps dialing whatever the error, because returning removes the TUN, and the
-// killswitch with it.
+// serveSessions runs serve until closed. It gives up early only before a first session, as
+// returning removes the TUN and the killswitch with it.
 func (c *Client) serveSessions(serve func() error, initBackoff time.Duration) error {
 	var connected bool
 	var failed int
@@ -488,10 +482,8 @@ func (c *Client) serveConn(conn net.Conn) error {
 		return fmt.Errorf("error allocating TUN interface: %w", err)
 	}
 
-	// we don't defer TUN closing routine here, so that the interface might be
-	// reused. this function may end in 2 cases: connection failure, app stop.
-	// in case app got stopped, TUN will be closed in the outer code, while in
-	// case of connection failure it will be reused
+	// The TUN is not closed here so it can be reused after a connection failure. The outer
+	// code closes it when the app stops.
 
 	c.logger().Infof("Allocated TUN %s", tun.Name())
 
@@ -501,10 +493,8 @@ func (c *Client) serveConn(conn net.Conn) error {
 	}
 
 	if runtime.GOOS == "windows" {
-		// okay, so, here's done because after the `SetupTUN` call,
-		// interface doesn't get its values immediately. Reason is unknown,
-		// all credits go to Microsoft. Delay may be different, this one is
-		// fairly large to cover not really performant systems.
+		// The interface does not get its values right after SetupTUN on Windows, so wait, long
+		// enough for slow systems.
 		select {
 		case <-c.closeC:
 			return errors.New("client got closed")
@@ -543,9 +533,8 @@ func (c *Client) serveConn(conn net.Conn) error {
 
 	// we release privileges here (user is not root for Mac OS systems from here on)
 
-	// With sharing on, the conn has a second writer — the shared netstack —
-	// and the server's replies to it are picked out on the way in.
-	// SkyDNS's own lookups ride the share session too.
+	// With sharing on, the conn also has the shared netstack as a writer, whose replies are
+	// picked out on the way in. SkyDNS lookups use the share session too.
 	inbound, outbound := io.Writer(tun), io.Writer(conn)
 	sky := c.mesh.engine()
 	if c.sharing || sky != nil {
@@ -638,9 +627,8 @@ func (c *Client) dialServeConn() error {
 	return errSessionEnded
 }
 
-// dialServerUntilClosed is dialServer that returns as soon as the client is
-// closed. A dial can take long with the network down, and a stopped client must
-// not remove its TUN after the next one has started.
+// dialServerUntilClosed is dialServer that returns once the client is closed. A stopped
+// client must not remove its TUN after the next one has started.
 func (c *Client) dialServerUntilClosed() (net.Conn, error) {
 	type result struct {
 		conn net.Conn
@@ -719,9 +707,8 @@ func (c *Client) setupDirectRoutes() error {
 	return nil
 }
 
-// directRouteNeeded reports whether ip needs a route around the tunnel. The
-// tunnel takes only IPv4 (ipv4FirstHalfAddr, ipv4SecondHalfAddr), so IPv6
-// already goes directly, and an IPv6 route via an IPv4 gateway is refused.
+// directRouteNeeded reports whether ip needs a route around the tunnel. The tunnel takes
+// only IPv4, and an IPv6 route via an IPv4 gateway is refused.
 func directRouteNeeded(ip netip.Addr) bool {
 	ip = ip.Unmap()
 	return ip.Is4() && !ip.IsLoopback()
@@ -868,9 +855,8 @@ func (c *Client) shakeHands(conn net.Conn) (TUNIP, TUNGateway netip.Addr, err er
 		if c.appCl != nil {
 			return netip.Addr{}, netip.Addr{}, fmt.Errorf("error getting unavailable private IPs: %w", err)
 		}
-		// Embedded client (NewClientEmbedded — the browser): there are no host
-		// NICs to protect from the server's address allocation, and js has no
-		// interface enumeration to consult. An empty set is the truth.
+		// The embedded browser client has no host NICs to protect, and js cannot enumerate
+		// interfaces, so the set is empty.
 		localIPs = nil
 	}
 	unavailableIPs := make([]netip.Addr, 0, len(localIPs)+1)
@@ -880,9 +866,8 @@ func (c *Client) shakeHands(conn net.Conn) (TUNIP, TUNGateway netip.Addr, err er
 		}
 	}
 
-	// Only a real gateway address belongs in the reserve list: the embedded
-	// client (browser) has none, and a nil/unspecified IP in the hello makes
-	// the server's ipGen.Reserve fail the whole handshake as malformed.
+	// Reserve only a real gateway, as a nil or unspecified IP in the hello makes the server
+	// fail the handshake as malformed.
 	if gw := c.gateway(); gw.IsValid() && !gw.IsUnspecified() {
 		unavailableIPs = append(unavailableIPs, gw)
 	}
@@ -1005,13 +990,8 @@ func ipFromEnv(key string) (netip.Addr, error) {
 	return ip, nil
 }
 
-// optionalIPFromEnv resolves a skywire-service address env arg to a direct-route
-// IP, but treats an absent arg as "no direct route needed" rather than an error.
-// In a dmsg-only deployment these services (dmsg discovery, TP discovery, AR, RF,
-// uptime tracker) are reached over dmsg — i.e. through the dmsg servers, which
-// are themselves the direct routes — so their own IP is neither configured nor
-// required. A dmsg:// address (no IP) likewise yields a nil IP. Callers filter
-// out nil IPs. A genuine resolution failure (e.g. bad DNS) is still returned.
+// optionalIPFromEnv resolves a service env arg to a direct-route IP. Absent or dmsg://
+// gives a nil IP with no error, as dmsg-only needs none. Callers filter nil IPs.
 func optionalIPFromEnv(key string) (netip.Addr, error) {
 	ip, _, err := IPFromEnv(key)
 	if err != nil {
@@ -1040,11 +1020,8 @@ func (c *Client) gateway() netip.Addr {
 	return c.defaultGateway
 }
 
-// RepinDirectRoutes moves every direct route onto the current default
-// gateway after the visor reports a change of network. Routes through the
-// old gateway are removed first, and one the kernel already dropped with
-// its interface is not an error. It returns the gateway in use afterwards
-// and whether it changed.
+// RepinDirectRoutes moves direct routes to the current default gateway after a network
+// change. It returns the gateway and whether it changed.
 func (c *Client) RepinDirectRoutes() (netip.Addr, bool, error) {
 	if c.gatewayFn == nil {
 		return netip.Addr{}, false, errors.New("no default gateway lookup")

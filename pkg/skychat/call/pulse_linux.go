@@ -2,15 +2,8 @@
 
 // Package call pkg/skychat/call/pulse_linux.go c3-app-chat
 //
-// PulseAudio/PipeWire capture + playback for skychat voice, via
-// github.com/jfreymuth/pulse — a PURE-GO PulseAudio client (no cgo, no system
-// libs to link; it just needs a running PulseAudio/PipeWire at runtime). This is
-// the Linux audio backend; a cgo malgo backend for Windows/macOS is a follow-up.
-//
-// NewMicSource(monitor=false) captures the default microphone. NewMicSource(
-// monitor=true) captures the default sink's MONITOR — i.e. whatever audio the
-// system is playing — so a call (or the spectrogram demo) can carry internal
-// audio with no mic plugged in, the way `pactl`/PulseAudio monitor sources work.
+// Linux voice audio through the pure Go jfreymuth/pulse client, needing a running
+// PulseAudio or PipeWire. monitor=true captures system output.
 package call
 
 import (
@@ -29,9 +22,8 @@ type pulseSource struct {
 	ring   *sampleRing
 }
 
-// NewMicSource opens a capture Source at the package sample rate (mono). When
-// monitor is true it records the default sink's monitor (system output) instead
-// of the microphone. The returned Source also implements io.Closer.
+// NewMicSource opens a mono Source, recording system output when monitor is true. It is
+// also an io.Closer.
 func NewMicSource(monitor bool, rate int) (Source, error) {
 	if rate <= 0 {
 		rate = sampleRate
@@ -62,10 +54,8 @@ func NewMicSource(monitor bool, rate int) (Source, error) {
 	return &pulseSource{client: c, stream: st, ring: ring}, nil
 }
 
-// Read implements Source (pulls the next PCM frame; silence when quiet). Never
-// blocks — silence-pads on underrun so the ticker-paced send loop always emits a
-// keepalive frame and a quiet side never starves the peer into the dmsg
-// idle-read timeout (which was dropping calls).
+// Read implements Source and never blocks, padding with silence, or the peer trips the dmsg
+// idle read timeout.
 func (p *pulseSource) Read(pcm []int16) (int, error) { return p.ring.popSilence(pcm), nil }
 
 // Close stops and releases the capture stream.

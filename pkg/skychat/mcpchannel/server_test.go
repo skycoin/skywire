@@ -21,9 +21,8 @@ import (
 
 const testGroupID = "15b5d6db-9ce0-409b-a2a4-78b99f046ca4"
 
-// fakeVisor holds a group inbox and a DM event log the way the visor and
-// skychat do: GroupWait and /events?wait= answer as soon as something is
-// newer than the cursor.
+// fakeVisor holds a group inbox and DM log, answering GroupWait and /events?wait= once
+// something is newer than the cursor.
 type fakeVisor struct {
 	mu     sync.Mutex
 	cond   *sync.Cond

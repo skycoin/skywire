@@ -67,9 +67,8 @@ func TestMessagePinIntegration_AdminPinsMemberMessage(t *testing.T) {
 	}
 }
 
-// Over dmsg: admin A turns photos off and slow mode on. B's composer
-// refuses both, and when B publishes anyway, as a patched client would, A
-// drops what the rules forbid and does not republish it.
+// Over dmsg, readers drop what permissions and slow mode forbid even when a patched client
+// publishes it, and admins do not republish it.
 func TestPermissionsIntegration_ReadersDropDisallowed(t *testing.T) {
 	a, b := newGroupEnv(t)
 	id := createAndJoin(t, a, b)

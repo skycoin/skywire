@@ -1,23 +1,7 @@
 // Package call pkg/skychat/call/voice.go c3-app-chat
 //
-// Real-time 1:1 voice for skychat, per docs/skychat-voice-rfc.md. All media
-// rides an ENCRYPTED skywire transport (dmsg stream or skynet route) — never a
-// raw-internet/ICE path. This package is the skywire-specific control + media
-// plane:
-//
-//   - signaling (signal.go): invite / accept / decline / hangup + media-session
-//     negotiation, listened on ONE port over BOTH dmsg and skynet (the callee
-//     accepts on either; the caller reaches whichever is up). See Signaler.
-//   - media session (session.go): RTP framing over a skywire net.Conn, with a
-//     small reorder/jitter buffer; a send loop (capture→encode→RTP→conn) and a
-//     recv loop (conn→RTP→decode→playback).
-//   - codec + audio (this file): small consumer-side interfaces (KG7). The codec
-//     and mic/speaker are pluggable seams; the real Opus codec + audio-device I/O
-//     are a follow-up that vendors libopus + an audio lib behind cgo build tags
-//     (the RFC's §4/§5). Until then a PCM passthrough codec + synthetic/loopback
-//     audio make the whole control+transport plane real and testable.
-//
-// The manager (manager.go) owns active calls and drives the signaler.
+// Real-time 1:1 voice for skychat over encrypted skywire transports only, never raw
+// internet or ICE. See docs/skychat-voice-rfc.md.
 package call
 
 import (
@@ -25,9 +9,8 @@ import (
 	"errors"
 )
 
-// sampleRate and frameSamples define the audio framing the whole package
-// assumes: 48 kHz mono, 20 ms frames (960 samples) — the Opus default, so the
-// PCM path and a future Opus path share timing.
+// sampleRate and frameSamples set the package's audio framing, 48 kHz mono in 20 ms
+// frames, the Opus default, so PCM and Opus share timing.
 const (
 	sampleRate   = 48000
 	frameMillis  = 20
@@ -56,10 +39,8 @@ type Sink interface {
 	Write(pcm []int16) (int, error)
 }
 
-// pcmCodec is the identity codec: little-endian int16 PCM on the wire. ~1.5
-// Mbit/s per stream — fine on the mesh for a demo, replaced by Opus (~24 kbit/s)
-// once the cgo encoder is vendored. Keeping the SAME frame timing means the
-// swap is codec-only.
+// pcmCodec is the identity codec, little-endian int16 PCM at about 1.5 Mbit/s. It keeps
+// the Opus frame timing so that replacing it changes only the codec.
 type pcmCodec struct{}
 
 // NewPCMCodec returns the passthrough codec.

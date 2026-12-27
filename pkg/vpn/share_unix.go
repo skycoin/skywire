@@ -12,15 +12,12 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// shareMaxFDs bounds the descriptors one message may carry. The app sends one
-// at a time; the room for more only keeps a misbehaving sender's extras from
-// being truncated away (and leaked) instead of closed.
+// shareMaxFDs bounds descriptors per message. The extra room keeps a misbehaving sender's
+// extras from being truncated and leaked instead of closed.
 const shareMaxFDs = 8
 
-// receiveShared reads handed-over connections off uc until it ends. Each one
-// arrives as a descriptor in SCM_RIGHTS ancillary data riding a single byte —
-// the same handoff the TUN itself takes (tun_device_android.go) — and is
-// passed to push as a net.Conn of its own.
+// receiveShared reads handed-over conns from uc until it ends, each one SCM_RIGHTS
+// descriptor on a single byte, and passes each to push.
 func receiveShared(uc *net.UnixConn, push func(net.Conn) bool) error {
 	buf := make([]byte, 1)
 	oob := make([]byte, unix.CmsgSpace(4*shareMaxFDs))
@@ -60,9 +57,8 @@ func fdConn(fd int) (net.Conn, error) {
 	return net.FileConn(f)
 }
 
-// connQueue is a net.Listener fed by hand: on the phone the app accepts shared
-// clients itself — it knows which interface is the hotspot — and passes each
-// connection over (share_android.go).
+// connQueue is a net.Listener fed by hand with connections the phone app accepted
+// (share_android.go).
 type connQueue struct {
 	conns chan net.Conn
 	done  chan struct{}

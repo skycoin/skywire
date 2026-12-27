@@ -30,26 +30,19 @@ const (
 	SigHangup
 	// SigBusy signals the callee is already in a call.
 	SigBusy
-	// SigResume re-attaches a media conn to a call already in progress whose
-	// transport died under it. Appended last on purpose: a peer that predates
-	// it reads an unknown type, answers SigDecline("expected invite"), and the
-	// call ends the way it used to instead of misbehaving.
+	// SigResume re-attaches a media conn to a call in progress. Keep it last, so that an older
+	// peer reads an unknown type, declines, and ends the call.
 	SigResume
-	// SigRinging tells a caller that the callee has started ringing (callee →
-	// caller, on the invite's own conn, ahead of the answer). Sent only when
-	// the invite asked for it (Sig.Progress): a caller that predates it reads
-	// every frame but an Accept as the end of the call, so an unrequested one
-	// would hang up on it.
+	// SigRinging tells the caller the callee is ringing. Send it only when Sig.Progress asked,
+	// because an older caller reads any frame but Accept as the end of the call.
 	SigRinging
-	// SigTone asks for, and carries, the callee's ringback tone. The caller
-	// opens a SEPARATE conn for it, so the tone never queues ahead of the
-	// answer on the call's own. See ringback.go.
+	// SigTone asks for and carries the callee's ringback tone, on its own conn so the tone
+	// never queues ahead of the answer. See ringback.go.
 	SigTone
 )
 
-// Sig is one signaling message. It carries the call id, the sender, and — on
-// Invite/Accept — the negotiated codec and the media port both sides will use
-// for the RTP stream (identical over dmsg and skynet, per skyenv).
+// Sig is one signaling message. Invite and Accept also carry the codec and the RTP media
+// port, which is identical over dmsg and skynet (skyenv).
 type Sig struct {
 	Type      SigType       `json:"type"`
 	CallID    string        `json:"call_id"`
@@ -57,22 +50,14 @@ type Sig struct {
 	Codec     string        `json:"codec,omitempty"`
 	MediaPort uint16        `json:"media_port,omitempty"`
 	Reason    string        `json:"reason,omitempty"`
-	// Resume, on an Invite or Accept, says the sender can continue this call
-	// over a rebuilt transport (SigResume). Resumption is only armed when
-	// BOTH sides said so: a peer that predates it never sends the field, and
-	// never re-dials or takes a re-dial either, so arming it against one only
-	// turns that peer's hangup into a thirty-to-sixty-second wait for a
-	// reconnect that cannot come. Absent, a broken conn ends the call the way
-	// it did before resumption existed.
+	// Resume on Invite or Accept says the sender can resume over a rebuilt transport. Arm it
+	// only when both sides said so, or an older peer's hangup becomes a long wait.
 	Resume bool `json:"resume,omitempty"`
-	// Progress, on an Invite, asks the callee to say when it starts ringing
-	// (SigRinging). It is what lets a caller tell "reached, and ringing" from
-	// "still trying to reach them" — before it, both were the same silence.
+	// Progress on an Invite asks the callee to send SigRinging, so the caller can tell
+	// ringing from still trying to reach them.
 	Progress bool `json:"progress,omitempty"`
-	// Tone names a ringback tone by the hex SHA-256 of its bytes: on
-	// SigRinging, the tone the callee plays to its callers ("" for none); on
-	// SigTone, the tone asked for or being sent. ToneMime and ToneSize
-	// describe it, so a caller can bound the fetch before it starts.
+	// Tone is the hex SHA-256 of a ringback tone, the callee's on SigRinging ("" for none)
+	// or the one asked for on SigTone. ToneMime and ToneSize let a caller bound the fetch.
 	Tone     string `json:"tone,omitempty"`
 	ToneMime string `json:"tone_mime,omitempty"`
 	ToneSize int    `json:"tone_size,omitempty"`
@@ -121,32 +106,24 @@ func readSig(r io.Reader) (Sig, error) {
 	return s, nil
 }
 
-// DialFunc opens a signaling/media stream to peer:port over a skywire network
-// (a dmsg stream or a skynet route). The manager supplies one that tries the
-// available networks; both use the SAME port (skyenv.SkychatVoiceSignalPort /
-// SkychatVoiceMediaPort).
+// DialFunc opens a signaling or media stream to peer:port over dmsg or skynet, trying the
+// available networks. Both use the same port.
 type DialFunc func(ctx context.Context, peer cipher.PubKey, port uint16) (net.Conn, error)
 
-// ResumeHandler is called when a peer re-dials to continue a call whose media
-// transport failed. It receives the resume frame and the fresh conn; the
-// implementation answers SigAccept and hands the conn to the live session, or
-// declines if it knows of no such call awaiting one.
+// ResumeHandler is called when a peer re-dials a call whose media transport failed. It
+// answers SigAccept and hands conn to the session, or declines an unknown call.
 type ResumeHandler func(sig Sig, conn net.Conn)
 
-// ToneHandler is called when a caller asks for this endpoint's ringback tone.
-// It receives the request and the conn it came on, answers it, and closes the
-// conn.
+// ToneHandler is called when a caller asks for the ringback tone. It answers the request
+// and closes the conn.
 type ToneHandler func(req Sig, conn net.Conn)
 
-// InviteHandler is called when an inbound invite arrives. It receives the
-// invite and the live signaling conn; the implementation decides to accept
-// (reply SigAccept and set up media) or decline. It must not block long.
+// InviteHandler is called for an inbound invite on its live signaling conn. It accepts or
+// declines, and must not block long.
 type InviteHandler func(inv Sig, conn net.Conn)
 
-// Signaler runs the voice control channel. It ACCEPTS invites on one port over
-// every skywire network it's given a listener for (dmsg + skynet — same port),
-// and it DIALS invites out via DialFunc. Signaling frames are the length-
-// prefixed JSON above.
+// Signaler runs the voice control channel, accepting invites on one port over every given
+// listener and dialing out via DialFunc. Frames are length-prefixed JSON.
 type Signaler struct {
 	localPK cipher.PubKey
 	port    uint16
@@ -175,9 +152,8 @@ func (s *Signaler) SetInviteHandler(h InviteHandler) {
 	s.mu.Unlock()
 }
 
-// SetResumeHandler registers the callback for a peer re-dialing an existing
-// call. Leaving it unset makes this endpoint answer every resume with a
-// decline, which is what a build without call resumption should do.
+// SetResumeHandler registers the callback for a peer re-dialing a call. Unset, every
+// resume is declined, which suits a build without call resumption.
 func (s *Signaler) SetResumeHandler(h ResumeHandler) {
 	s.mu.Lock()
 	s.onResume = h
@@ -192,10 +168,8 @@ func (s *Signaler) SetToneHandler(h ToneHandler) {
 	s.mu.Unlock()
 }
 
-// Serve accepts signaling connections on ALL provided listeners concurrently —
-// pass the dmsg listener AND the skynet listener (both bound to s.port) so a
-// caller reaches us over whichever network is up. Returns when ctx is done or
-// every listener has failed.
+// Serve accepts signaling on all listeners at once (pass dmsg and skynet, both on s.port).
+// It returns when ctx is done or every listener has failed.
 func (s *Signaler) Serve(ctx context.Context, listeners ...net.Listener) {
 	s.mu.Lock()
 	s.serving = listeners
@@ -216,9 +190,8 @@ func (s *Signaler) Serve(ctx context.Context, listeners ...net.Listener) {
 	wg.Wait()
 }
 
-// AddListener starts accepting on an ADDITIONAL listener after Serve has already
-// begun — e.g. the skynet networker registers later than the dmsg client, so its
-// listener joins once it's up. Runs an accept loop until ctx is done.
+// AddListener adds a listener after Serve has begun, such as a skynet one that registers
+// late. It accepts until ctx is done.
 func (s *Signaler) AddListener(ctx context.Context, lis net.Listener) {
 	if lis == nil {
 		return
@@ -297,10 +270,8 @@ func (s *Signaler) handleInbound(conn net.Conn) {
 	h(sig, conn)
 }
 
-// ErrUnreachable marks a call that never reached the peer: the signaling
-// dial failed. From a caller's seat that is "offline" — the peer is not on the
-// network, or is on it and cannot be reached from here — and it is a
-// different thing to say than "rang and nobody answered".
+// ErrUnreachable marks a call whose signaling dial failed, so the peer is offline or out
+// of reach. It differs from "rang and nobody answered".
 var ErrUnreachable = errors.New("peer unreachable")
 
 // inviteHooks is what an invite reports before its answer arrives. Either may
@@ -313,11 +284,8 @@ type inviteHooks struct {
 	ringing func(Sig)
 }
 
-// Invite dials the peer's signaling port (over whichever network DialFunc
-// resolves), sends an Invite, and returns the live conn + the peer's reply
-// (SigAccept or SigDecline/SigBusy). On a non-accept reply it closes the conn
-// and returns the reply with a nil conn. A dial that fails wraps
-// ErrUnreachable.
+// Invite dials the peer, sends an Invite and returns the conn and reply. A non-accept
+// reply closes the conn and returns nil conn, and a failed dial wraps ErrUnreachable.
 func (s *Signaler) Invite(ctx context.Context, peer cipher.PubKey, callID, codec string, mediaPort uint16, hooks inviteHooks) (net.Conn, Sig, error) {
 	conn, err := s.dial(ctx, peer, s.port)
 	if err != nil {
@@ -343,24 +311,8 @@ func (s *Signaler) Invite(ctx context.Context, peer cipher.PubKey, callID, codec
 	return conn, reply, nil
 }
 
-// awaitReply waits for one signaling frame on a conn we have just written a
-// request to, bounded by ctx, and hands the conn back ready to carry media.
-//
-// The bounding is both halves on purpose. Only the dial used to take the
-// context and the read then blocked for as long as the peer cared to ring: a
-// caller asking for a thirty-second call waited fifty-six, and nothing it did
-// — deadline, cancel, hang up — ended it. The deadline covers a peer that
-// never replies; onGiveUp covers a caller who gives up first, because a
-// deadline already set cannot be brought forward.
-//
-// On success the read deadline is CLEARED. Past this point the conn is the
-// media conn, and a call would otherwise end the moment the request's budget
-// elapsed.
-//
-// With onRinging set, SigRinging frames are progress rather than the reply:
-// each is handed to it and the wait goes on. Without it, one is the reply like
-// any other frame — which is what a caller that never asked for progress has
-// always done with an unexpected frame.
+// awaitReply reads one frame, bounded by ctx, then clears the read deadline for media.
+// onGiveUp covers an early cancel. With onRinging set, SigRinging frames keep it waiting.
 func awaitReply(ctx context.Context, conn net.Conn, onRinging func(Sig), onGiveUp func(net.Conn)) (Sig, error) {
 	if dl, ok := ctx.Deadline(); ok {
 		_ = conn.SetReadDeadline(dl) //nolint:errcheck // not every conn honors one; onGiveUp still does
@@ -374,9 +326,8 @@ func awaitReply(ctx context.Context, conn net.Conn, onRinging func(Sig), onGiveU
 	stop()
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			// The read error here is only ever "closed" — onGiveUp did that.
-			// The context is the actual cause and the only useful thing to
-			// report. No "voice:" prefix: both callers add their own.
+			// The read error is only "closed" from onGiveUp, so report the context's cause.
+			// Callers add the "voice:" prefix.
 			return Sig{}, fmt.Errorf("no answer: %w", ctxErr)
 		}
 		return Sig{}, err
@@ -385,13 +336,8 @@ func awaitReply(ctx context.Context, conn net.Conn, onRinging func(Sig), onGiveU
 	return reply, nil
 }
 
-// Resume re-dials the peer's signaling port to continue an EXISTING call whose
-// media transport died, and returns the fresh media conn.
-//
-// It carries the original call id, which is how the peer tells this apart from
-// a new call: a resume must attach to the session already running rather than
-// ring anybody. Same shape as Invite otherwise — request, bounded wait, and on
-// SigAccept the conn becomes the media conn.
+// Resume re-dials the peer with the original call ID to continue a call whose media
+// transport died, ringing nobody. On SigAccept the conn becomes the media conn.
 func (s *Signaler) Resume(ctx context.Context, peer cipher.PubKey, callID string) (net.Conn, error) {
 	conn, err := s.dial(ctx, peer, s.port)
 	if err != nil {
@@ -417,22 +363,12 @@ func (s *Signaler) Resume(ctx context.Context, peer cipher.PubKey, callID string
 	return conn, nil
 }
 
-// hangupWriteGrace bounds the farewell below. A grace rather than a write
-// deadline because a deadline is a no-op on some of the carriers voice runs
-// over (appnet's directConn sets none), so the only way to be sure the conn
-// gets dropped is to stop waiting on the write rather than to bound it.
+// hangupWriteGrace bounds the wait on the farewell write. A write deadline is a no-op on
+// some carriers (appnet's directConn), so stop waiting instead.
 const hangupWriteGrace = 500 * time.Millisecond
 
-// cancelInvite ends an invite this side has given up on — the caller hanging
-// up while the callee is still ringing, or the ring budget running out.
-//
-// Closing the conn is what ends the call, and it stays the thing that does.
-// The frame in front of it is so the callee learns WHY, and learns it without
-// having to wait on a carrier propagating a half-close: the callee reads this
-// conn throughout the ring precisely so a cancel can stop the ringing at once
-// (see ringWatch). The write is best-effort and strictly bounded, because the
-// close must happen whatever it does — otherwise hanging up during a ring
-// would itself hang, on a conn that is already wedged.
+// cancelInvite ends an unanswered invite, telling the callee why so ringing stops at once.
+// The write is best-effort and bounded, because the close must happen regardless.
 func (s *Signaler) cancelInvite(conn net.Conn, callID string) {
 	sent := make(chan struct{})
 	go func() {

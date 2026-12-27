@@ -1,12 +1,7 @@
 // Package commands cmd/cxo/commands/cli_test.go c2-net-cxo
 //
-// These tests cover the CLI's pure parse/validate/dispatch layer — the glue the
-// command package adds on top of pkg/cxo: hex/pubkey parsing, the interactive
-// command router, per-command argument validation, and the addr/pk target
-// parser. They deliberately do NOT cover the RPC-backed happy paths (those need
-// a live cxo daemon and are integration-level), the interactive REPL, the
-// daemon, or cobra wiring. Every case here returns before any *node.RPCClient
-// method is touched, so a nil client is safe.
+// Tests for the CLI's parse, validate and dispatch layer. All cases return before any RPC
+// call, so a nil client is safe.
 package commands
 
 import (

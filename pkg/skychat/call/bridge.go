@@ -1,27 +1,7 @@
 // Package call pkg/skychat/call/bridge.go c3-app-chat
 //
-// Bridge is a voice audio device that lives OUTSIDE the visor process.
-//
-// Every other backend here opens a device the visor can reach for itself:
-// PulseAudio on Linux, miniaudio on Windows/macOS, WebAudio in the browser.
-// **Android has none of them.** GOOS=android satisfies the `linux` build tag,
-// so the visor there compiles the PulseAudio backend, finds no server to talk
-// to, and degrades to SilentSource + NullSink — a call that connects and is
-// mute in both directions. The device that does exist belongs to the host app
-// (AudioRecord and AudioTrack, in the Android process that started the visor),
-// so the visor borrows it: the app pushes captured PCM in and pulls playback
-// PCM out over the visor's local API, and this is the seam in the middle.
-//
-// Nothing here is Android-specific — it is "the audio device is someone else's
-// problem", which is also what a headless host with a remote operator wants.
-//
-// **Why a fan-out and not one buffer each way.** Source and Sink are built PER
-// CALL SESSION, and there is exactly one device. Capture is therefore COPIED to
-// every session — each gets its own ring, so one session's read cannot swallow
-// a frame another session was going to get — and playback is SUMMED across
-// sessions with clipping, which is what a real mixer does when two calls share
-// one speaker. With the single call a phone actually places, both collapse to
-// the obvious thing.
+// Bridge is an audio device owned by another process, as on Android, which has no backend.
+// Capture is copied to every session, and playback is summed with clipping.
 package call
 
 import (
@@ -29,33 +9,27 @@ import (
 	"sync"
 )
 
-// The format every byte crossing the bridge is in: mono int16 at [SampleRate],
-// in frames of [FrameSamples]. Exported because the host app has to configure
-// its capture and playback to match, and a mismatch is silent corruption
-// (wrong pitch, not an error).
+// Bridge format is mono int16 at SampleRate in FrameSamples frames. The host app must match
+// it, or audio is silently wrong.
 const (
 	SampleRate   = sampleRate
 	FrameSamples = frameSamples
 )
 
-// bridgeBufferSamples caps each per-session ring at ~1 s. Drop-oldest beyond
-// that: in a live call, audio that is a second late is worse than no audio,
-// and an unbounded buffer would turn a stalled reader into growing latency
-// that never recovers.
+// bridgeBufferSamples caps each ring at about 1 s and drops the oldest, since late audio is
+// worse than none.
 const bridgeBufferSamples = sampleRate
 
-// Bridge is the host app's microphone and speaker, presented to the call
-// manager as ordinary Source/Sink factories. The zero value is not usable —
-// call NewBridge.
+// Bridge is the host app's mic and speaker as Source and Sink factories. Call NewBridge,
+// since the zero value is not usable.
 type Bridge struct {
 	mu   sync.Mutex
 	mics map[*sampleRing]struct{}
 	spks map[*sampleRing]struct{}
 }
 
-// NewBridge returns an idle bridge. It is safe to use before the host app has
-// ever connected: capture then reads silence and playback is discarded, which
-// is exactly how a machine with no audio hardware behaves.
+// NewBridge returns an idle bridge, usable before the host app connects, when capture reads
+// silence and playback is discarded.
 func NewBridge() *Bridge {
 	return &Bridge{
 		mics: make(map[*sampleRing]struct{}),
@@ -63,9 +37,8 @@ func NewBridge() *Bridge {
 	}
 }
 
-// Source returns a capture handle for one call session. Closing it (the
-// session does, via io.Closer) unregisters it, so a finished call stops
-// receiving copies of the microphone.
+// Source returns a capture handle for one session. Closing it, as the session does, stops
+// its copies of the microphone.
 func (b *Bridge) Source() Source {
 	r := newSampleRing(bridgeBufferSamples)
 	b.mu.Lock()
@@ -96,10 +69,8 @@ func (b *Bridge) Push(pcm []int16) {
 	}
 }
 
-// Pull fills dst with what the calls want played, mixed, padding with silence.
-// Always fills dst completely and returns len(dst) — the host app's playback
-// wants a frame on every tick, silence included, or its own buffer underruns
-// and clicks.
+// Pull fills all of dst with the mixed playback or silence and returns len(dst), since the
+// host app needs a frame every tick to avoid underrun.
 func (b *Bridge) Pull(dst []int16) int {
 	for i := range dst {
 		dst[i] = 0
@@ -134,9 +105,8 @@ func (b *Bridge) Pull(dst []int16) int {
 	return len(dst)
 }
 
-// Live reports whether any call currently holds the device. The host app uses
-// it to decide whether to run capture and playback at all — an idle bridge
-// should not be holding the microphone open.
+// Live reports whether any call holds the device, so the app can leave the mic closed when
+// idle.
 func (b *Bridge) Live() bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -162,10 +132,8 @@ type bridgeSource struct {
 	ring   *sampleRing
 }
 
-// Read never blocks: it returns whatever capture has delivered and pads with
-// silence, so the send loop keeps emitting a frame per tick even while the app
-// is not pushing. A blocking read here would starve the peer into the dmsg
-// idle-read timeout and drop the call.
+// Read never blocks and pads with silence, since a blocking read would starve the peer into
+// the dmsg idle read timeout.
 func (s *bridgeSource) Read(pcm []int16) (int, error) { return s.ring.popSilence(pcm), nil }
 
 // Close unregisters this call from the microphone fan-out.

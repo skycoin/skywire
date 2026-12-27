@@ -34,9 +34,8 @@ const (
 // open a tun device.
 var errSkyDNSAndroid = errors.New("skydns: Android does not let Termux create a network tunnel without root; use the Skywire Android app, or run 'skywire cli resolver up' and set the SOCKS5 proxy it shows in the browser")
 
-// RunSkyDNS serves SkyDNS on a tunnel of its own until ctx ends. Only
-// skydns.Range is routed into it. The host asks it for .dmsg and .skynet names
-// through systemd-resolved where that runs, and through resolv.conf otherwise.
+// RunSkyDNS serves SkyDNS on its own tun until ctx ends, routing only skydns.Range. The
+// host is pointed at it via systemd-resolved, else resolv.conf.
 func RunSkyDNS(ctx context.Context, cfg SkyDNSConfig) error {
 	if androidenv.AppSandboxed() {
 		return errSkyDNSAndroid
@@ -203,9 +202,8 @@ func resolvedSplitDNS(ifName, upstream string) (*skyDNSResolver, error) {
 	}, nil
 }
 
-// resolvConfDNS puts SkyDNS first in resolv.conf and asks the first original
-// nameserver for every other name. The block is marked so a later start
-// removes one left behind by a crash.
+// resolvConfDNS puts SkyDNS first in resolv.conf, forwarding other names to the first
+// original nameserver. The block is marked so a later start removes a crash's leftover.
 func resolvConfDNS(upstream string) (*skyDNSResolver, error) {
 	raw, err := os.ReadFile(resolvConfPath)
 	if err != nil {

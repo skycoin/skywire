@@ -1,18 +1,7 @@
 // Package cliskychat cmd/skywire-cli/commands/skychat/voice_spectrogram.go c4-vis-cli
 //
-// `skywire-cli skychat voice spectrogram` renders a live audio spectrogram in
-// the terminal — the CLI-side "see the audio" view for voice chat (stands in for
-// video). It captures local audio via the pure-Go PulseAudio backend (mic, or
-// --monitor for whatever the system is playing, no mic needed) and feeds it to
-// the vendored audioprism DSP core. Linux only; press q / Esc / Ctrl-C to quit.
-//
-// The rendering deliberately MIRRORS the operator's audioprism-go tcell UI
-// (github.com/0magnet/audioprism-go/pkg/ui/tcell) so this view looks the same:
-// capture at spectrogram.SampleRate, overlap-stepped FFT columns (one per
-// StepSize samples), a fixed 2048×1024 circular history downscaled to the
-// terminal, the vertical axis mapped linearly to 0–12 kHz with low frequencies
-// at the bottom, and the same MagnitudeToPixel colormap. The same renderer feeds
-// the two-panel sent/received view during an actual call (follow-up).
+// `skychat voice spectrogram` draws a live audio spectrogram (Linux only) that mirrors
+// the UI of github.com/0magnet/audioprism-go/pkg/ui/tcell.
 package cliskychat
 
 import (
@@ -173,9 +162,8 @@ func (v *specView) drainInto() {
 	v.mu.Unlock()
 }
 
-// draw renders the most recent w columns into the screen region starting at x0,
-// scaling specBufferHeight to h with low frequencies at the bottom (audioprism's
-// drawSpectrogram).
+// draw renders the newest w columns from x0, scaled to height h with low frequencies at
+// the bottom.
 func (v *specView) draw(screen tcell.Screen, x0, w, h int) {
 	v.mu.RLock()
 	defer v.mu.RUnlock()

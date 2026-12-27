@@ -25,13 +25,8 @@ func pipeConn(t *testing.T) net.Conn {
 	return a
 }
 
-// The bug, at the layer that had it: with --tunnels 2 and a topology that can
-// dial only ONE route, the extra tunnel's dial used to run before the app
-// reported Running, so a start that could have served on its single tunnel sat
-// in Starting until `proxy start --timeout 60` gave up.
-//
-// start() must therefore return while the extra dial is still in flight — the
-// caller's very next statements are setAppStatus(Running) and ListenAndServe.
+// TestTunnelFillStartDoesNotBlockTheStartupPath checks that start() returns while an extra
+// dial is in flight, or the app sits in Starting until `proxy start` times out.
 func TestTunnelFillStartDoesNotBlockTheStartupPath(t *testing.T) {
 	release := make(chan struct{})
 	dialed := make(chan struct{})
@@ -71,9 +66,8 @@ func TestTunnelFillStartDoesNotBlockTheStartupPath(t *testing.T) {
 	}
 }
 
-// A fill where every extra dial fails leaves the session on the one tunnel it
-// has and still arms the Client's re-dial + standby pool, which own every later
-// attempt. Nothing is added, nothing panics, and run() returns.
+// TestTunnelFillDegradesToTheOneDialableRoute checks that failed extra dials leave one tunnel
+// and still arm re-dial and the standby pool.
 func TestTunnelFillDegradesToTheOneDialableRoute(t *testing.T) {
 	var dials int
 	wired := 0
@@ -93,9 +87,8 @@ func TestTunnelFillDegradesToTheOneDialableRoute(t *testing.T) {
 	require.Equal(t, 1, wired, "re-dial and the standby pool are armed exactly once")
 }
 
-// The healthy path is unchanged: every tunnel that dials joins the session, one
-// at a time (the sequential order is what makes the visor's sibling exclusion
-// steer tunnel i+1 off tunnel i's first hop), and the hand-over happens after.
+// TestTunnelFillAddsEveryDialableTunnelSequentially checks that tunnels join one at a time,
+// which sibling exclusion needs, with the hand-over after.
 func TestTunnelFillAddsEveryDialableTunnelSequentially(t *testing.T) {
 	var (
 		mu       sync.Mutex
@@ -170,11 +163,8 @@ func TestTunnelFillStopsWhenTheCycleIsCanceled(t *testing.T) {
 	require.Equal(t, 1, dials, "the fill stops at the first tunnel after cancellation")
 }
 
-// Only the session's first tunnel may give up its route group, and only when
-// nothing asked for one by name. This is the policy the e2e regression turned
-// on: `--tunnels 2` being the default made tunnel 1 a route-group dial where it
-// used to be the AppDirect shortcut, and on a topology that can build no route
-// group the session never came up at all.
+// TestFirstTunnelGroupDecaysOnlyForTheImplicitUpgrade checks that only the first tunnel may
+// drop its route group, and only when none was asked for.
 func TestFirstTunnelGroupDecaysOnlyForTheImplicitUpgrade(t *testing.T) {
 	two := func() *clientConfig { return &clientConfig{tunnels: 2} }
 
@@ -199,9 +189,8 @@ func TestFirstTunnelGroupDecaysOnlyForTheImplicitUpgrade(t *testing.T) {
 	require.False(t, firstTunnelGroupDecays(nil, false, false))
 }
 
-// The ceiling that bounds the implicit upgrade is a live knob with a real
-// default, not a bare constant: an operator can widen or disable the decay on a
-// running client without restarting it.
+// TestFirstTunnelGroupCeilingIsALiveKnob checks that the decay ceiling can be widened or
+// disabled on a running client.
 func TestFirstTunnelGroupCeilingIsALiveKnob(t *testing.T) {
 	t.Cleanup(func() { skysettings.Reset() })
 	require.Equal(t, 20*time.Second, skysettings.Dur(skysettings.TunnelGroupDialCeiling))
@@ -211,16 +200,8 @@ func TestFirstTunnelGroupCeilingIsALiveKnob(t *testing.T) {
 	require.Equal(t, 45*time.Second, skysettings.Dur(skysettings.TunnelGroupDialCeiling))
 }
 
-// A `proxy start --route <pin file>` start must NEVER decay. The operator named
-// the hops; starting on anything else discards the pin silently, which on the
-// bench showed up as a reference client Running with no legs at all
-// ("pinned leg … NOT present (legs: )") on the first, cold-setup set.
-//
-// The CLI hands that start to the app as `--routed` plus `--tunnels 1`
-// (effectiveTunnels narrows the default width for a single-route-group mode),
-// so both halves are pinned here — and so is the combination the CLI rejects
-// today, `--routed` with a width above one, since the guard must not depend on
-// that rejection staying in place.
+// TestFirstTunnelGroupNeverDecaysForAPinnedRouteStart checks that a --route pin start never
+// decays, including --routed with more than one tunnel.
 func TestFirstTunnelGroupNeverDecaysForAPinnedRouteStart(t *testing.T) {
 	pinned := &clientConfig{}
 	require.NoError(t, pinned.parseArgs([]string{"--routed", "--tunnels", "1"}))

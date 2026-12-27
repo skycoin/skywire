@@ -1,9 +1,5 @@
-// Package treestore — publisher_heartbeat_test.go: the quiet-feed
-// keepalive. runLoop re-publishes the current Root every heartbeatInterval
-// on a feed with no changes so subscribers keep receiving an inbound Root
-// inside the CXO idle-watchdog window and don't tear down + re-dial (a
-// full noise+PQ handshake). This guards the core invariant:
-// publishHeartbeat re-publishes a CLEAN tree, while publishIfDirty does not.
+// Quiet feed keepalive. publishHeartbeat must republish a clean tree, while publishIfDirty
+// does not, so subscribers do not re-dial.
 package treestore
 
 import (
@@ -36,9 +32,7 @@ func TestPublisherHeartbeatRepublishesCleanTree(t *testing.T) {
 	require.Equal(t, before, pub.lastPublishNs.Load(),
 		"publishIfDirty must NOT re-publish a clean tree")
 
-	// The heartbeat re-publishes even though nothing changed: a new Root
-	// is emitted (broadcast to subscribers) and the clock advances. This
-	// is what keeps a quiet feed's subscriber connections alive.
+	// The heartbeat emits a new Root and advances the clock even though nothing changed.
 	time.Sleep(2 * time.Millisecond) // ensure a distinct UnixNano stamp
 	require.NoError(t, pub.publishHeartbeat(), "publishHeartbeat on clean tree")
 	require.Greater(t, pub.lastPublishNs.Load(), before,

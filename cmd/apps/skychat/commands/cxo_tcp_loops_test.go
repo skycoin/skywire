@@ -1,22 +1,7 @@
 // Package commands cmd/apps/skychat/commands/cxo_tcp_loops_test.go c4-app-chat
 //
-// Coverage for the CXO-over-native-TCP loops: startCXOTCP, startCXOGroup,
-// cxoDialUntilConnected, publishCXO and surfaceCXOInbound.
-//
-// Like tcp-direct, none of this needs dmsg — treestore has a native TCP
-// transport and an in-memory DB, so a test can stand up a real peer publisher
-// on 127.0.0.1, point --cxo-peer at it, and watch a genuine leaf propagate
-// through the production subscriber into the SSE hub.
-//
-// Two behaviors are pinned beyond mere reachability:
-//
-//   - startCXOTCP must SKIP a malformed --cxo-peer and keep going. Aborting
-//     the whole transport over one bad operator flag would take the working
-//     peers down with it.
-//   - cxoDialUntilConnected exists because Subscriber.ConnectTCP only arms its
-//     reconnect watchdog after a FIRST success — a peer that isn't listening
-//     yet at startup would otherwise never be retried. The test asserts it
-//     keeps retrying and that the retry sleep is cancel-interruptible.
+// Tests for the CXO-over-TCP loops against a real peer publisher on 127.0.0.1. A malformed
+// --cxo-peer must be skipped, and a failed first dial must be retried and be cancelable.
 package commands
 
 import (
@@ -202,10 +187,8 @@ func TestCXODialUntilConnected_ReturnsOnFirstSuccess(t *testing.T) {
 	}
 }
 
-// TestCXODialUntilConnected_RetriesAndIsCancelable — the retry loop is the
-// whole reason this helper exists (ConnectTCP arms its watchdog only after a
-// first success), so it must keep trying against a dead peer AND unwind
-// promptly on cancel rather than sleeping out the backoff.
+// TestCXODialUntilConnected_RetriesAndIsCancelable checks that the retry loop keeps trying a
+// dead peer and returns promptly on cancel without sleeping out the backoff.
 func TestCXODialUntilConnected_RetriesAndIsCancelable(t *testing.T) {
 	withCXOEnv(t)
 	feedPK, _ := cipher.GenerateKeyPair()
@@ -269,9 +252,8 @@ func TestStartCXOTCP_RequiresIdentity(t *testing.T) {
 	}
 }
 
-// TestStartCXOTCP_SubscribesAndSurfacesPeerMessages is the end-to-end case: a
-// real peer publisher, the production subscriber wiring, and a genuine leaf
-// arriving on the SSE hub.
+// TestStartCXOTCP_SubscribesAndSurfacesPeerMessages is the end-to-end case, from a real peer
+// publisher through the production subscriber to the SSE hub.
 func TestStartCXOTCP_SubscribesAndSurfacesPeerMessages(t *testing.T) {
 	withCXOEnv(t)
 	_, mySK := cipher.GenerateKeyPair()
@@ -371,9 +353,8 @@ func TestStartCXOGroup_RequiresIdentity(t *testing.T) {
 	}
 }
 
-// TestStartCXOGroup_OpensSessionAndRoutesSends — with --cxo-group set,
-// startCXOTCP hands off to the group subsystem, and publishCXO must route
-// through the session rather than the flat per-feed publisher.
+// TestStartCXOGroup_OpensSessionAndRoutesSends checks that with --cxo-group set publishCXO
+// sends through the group session and not the flat per-feed publisher.
 func TestStartCXOGroup_OpensSessionAndRoutesSends(t *testing.T) {
 	withCXOEnv(t)
 	myPK, mySK := cipher.GenerateKeyPair()

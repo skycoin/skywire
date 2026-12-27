@@ -33,9 +33,8 @@ func (g *IPGenerator) Reserve(ip netip.Addr) error {
 		return err
 	}
 
-	// of course it's best to reserve it within the range it belongs to.
-	// but it really doesn't matter, we may just reserve it in all incrementing instances,
-	// that is much simpler and works anyway
+	// Reserve it in every incrementing instance rather than only its own range, which is
+	// simpler and works.
 	for _, inc := range g.ranges {
 		inc.reserve(octets)
 	}

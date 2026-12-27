@@ -11,10 +11,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// A retired tunnel's session pointer leaves the slice with it. Nothing else
-// prunes c.sessions, so a dead yamux session used to be pinned — stream map,
-// recv buffers and all — for the life of the client, and pickSessionFor walked
-// every corpse, under yamux's locks, on every stream open.
+// TestRetireTunnel_CompactsTheSessionSlice checks that a retired session leaves the slice,
+// or it is pinned and walked on every stream open.
 func TestRetireTunnel_CompactsTheSessionSlice(t *testing.T) {
 	c, s, cleanup := failoverClient(t, 200, 40)
 	defer cleanup()
@@ -44,10 +42,8 @@ func TestRetireTunnel_CompactsTheSessionSlice(t *testing.T) {
 	require.True(t, c.allSessionsClosed())
 }
 
-// A dial that lands after Close must not append a live route group to a closed
-// client: nothing would ever close it (the keepalive loop has returned and
-// --reconnect builds a whole new Client), so the group would stay registered on
-// the exit and the setup node until its rules expired.
+// TestAddTunnel_RefusedAfterClose checks that a dial landing after Close is not added,
+// since nothing would ever close it.
 func TestAddTunnel_RefusedAfterClose(t *testing.T) {
 	c, _, cleanup := failoverClient(t, 40)
 	defer cleanup()
@@ -78,10 +74,8 @@ func TestAddTunnel_RefusedAfterClose(t *testing.T) {
 	require.Len(t, c.snapshotSessions(), before, "nothing was appended behind Close")
 }
 
-// The pool fill and the re-dial backoff are armed by the death itself, not by
-// the keepalive loop's 15 s level sample: a death whose replacement lands
-// inside the same window leaves the level unchanged, and a pool already
-// settled at its ceiling would stay one tunnel short for good.
+// TestRetireTunnel_ArmsThePoolFill checks that the death arms the fill and backoff, since
+// the 15 s level sample can miss it.
 func TestRetireTunnel_ArmsThePoolFill(t *testing.T) {
 	c, s, cleanup := failoverClient(t, 40)
 	defer cleanup()
@@ -117,10 +111,8 @@ type nopDeadliner struct{}
 
 func (nopDeadliner) SetReadDeadline(_ time.Time) error { return nil }
 
-// A chunk body returning (0, nil) forever must fail the fetch rather than peg a
-// core: no read blocks, so the rolling deadline never fires and the chunk would
-// otherwise never complete nor fail, with writeInOrder waiting on it holding
-// its memory permits.
+// TestReadChunkBody_ZeroReadsTerminate checks that a body returning (0, nil) forever fails,
+// since no deadline fires and writeInOrder would hang.
 func TestReadChunkBody_ZeroReadsTerminate(t *testing.T) {
 	z := &zeroReader{}
 	done := make(chan error, 1)

@@ -1,22 +1,7 @@
 // Package skysocks pkg/skysocks/tunnel_liveness.go c4-app-proxy
 //
-// What the pool is allowed to call dead.
-//
-// The hard-dead window on its own is an OBSERVATION of silence, not evidence
-// of death: it fires whenever nothing arrived, including when nothing could
-// arrive because the local dataplane itself was stalled. On 2026-09-18 a ~30 s
-// blackout in the router's inbound loop (a transit peer that stopped draining
-// — see pkg/router/router_forward.go) silenced every tunnel at once, and the
-// pool answered by retiring 3 HEALTHY tunnels for "no pong and no bytes for
-// 1m0s" and re-dialing onto unmeasured sudph routes, which cost the set ten
-// minutes of degraded goodput for a thirty-second stall.
-//
-// So a retire now needs a FAILED PROBE as well: a ping this client sent that
-// came back an error, or one that has been outstanding longer than
-// tunnel.probe_fail_window. An idle standby that nobody pinged successfully
-// *because the local visor was not moving packets* has no failed probe — its
-// ping is merely outstanding, and a few seconds later the pong arrives and the
-// tunnel is alive, which is the truth.
+// A tunnel is retired only on silence plus a failed probe, because a stalled local
+// dataplane (pkg/router/router_forward.go) silences healthy tunnels too.
 package skysocks
 
 import (
@@ -27,12 +12,8 @@ import (
 	"github.com/skycoin/skywire/pkg/skysocks/skysettings"
 )
 
-// sessionProbeFailWindow is how long a liveness ping may stay unanswered
-// before it counts as a FAILED probe. The DEFAULT is the old hard-dead
-// behaviour's own horizon (a minute), so a genuinely dead exit is retired on
-// the same schedule it always was. NewClient snapshots it into
-// Client.probeFailWindow and the loop reads only that field; a var so tests can
-// shrink it before constructing a client, like the two beside it.
+// sessionProbeFailWindow is how long a ping may go unanswered before it fails. NewClient
+// snapshots it into Client.probeFailWindow, so tests can shrink it before constructing.
 var sessionProbeFailWindow = 60 * time.Second
 
 // probeFailWindow is the window in force: the live knob when it has been set,
@@ -81,9 +62,8 @@ func (l *probeLedger) forget(s *yamux.Session) {
 	delete(l.errored, s)
 }
 
-// failed reports whether s has a probe this client can point at as FAILED:
-// one that errored, or one still outstanding past window. A tunnel nobody has
-// probed yet is not failed — silence alone never was the evidence.
+// failed reports whether s has a probe that errored or is outstanding past window.
+// An unprobed tunnel is not failed.
 func (l *probeLedger) failed(s *yamux.Session, outstanding bool, now time.Time, window time.Duration) bool {
 	if l.errored[s] {
 		return true

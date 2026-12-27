@@ -1,62 +1,7 @@
 // Package cxopreview pkg/cxo/cxopreview/cxopreview.go c2-net-cxo
 //
-// Point reads of a remote CXO treestore feed WITHOUT subscribing to it.
-//
-// Every other CXO consumer in the tree subscribes to a whole feed and holds it
-// resident. That is the right trade for a caller that walks the whole set
-// repeatedly — the reward pages, the network visualizer — and the wrong one
-// for a caller that wants one record by key, once. `dmsgd-clients-by-server`
-// is 1 MB for 930 entries and its cold first sync is bounded at 45s and can
-// fail outright, which is why "CXO lookup is too expensive for a constrained
-// client" became received wisdom. That conclusion was drawn against
-// subscription, not against CXO.
-//
-// (*node.Conn).Preview is the other half of the API and, until this package,
-// had no caller anywhere in skywire: it fetches the peer's latest Root over an
-// ALREADY-OPEN connection, hands the callback a pack that pulls objects from
-// that peer on demand, and subscribes only if the callback says so. Returning
-// false leaves the reader holding nothing — verified, not assumed, by
-// TestLookupDoesNotSubscribe.
-//
-// # What a caller must know
-//
-// Preview fetches only the branches the walk touches, so the COST IS THE TREE
-// SHAPE, not the feed size. A level's children are individual objects fetched
-// one per Get, so scanning a level of N children costs N network round-trips;
-// treestore writes children in sorted name order, so an index is far cheaper
-// than a name. A feed meant to be read this way should be laid out for it —
-// see pkg/deployment/ar/arfeed, whose dense 256-bucket level makes a lookup a
-// fixed handful of fetches at any network size.
-//
-// Everything here is bounded twice over, because this runs on a dial path: the
-// caller's context bounds the whole lookup, and a per-Get object/deadline
-// budget unwinds a walk that would otherwise chase an oversized or hostile
-// Root. A reader that answers "I don't know" quickly is always better than one
-// that answers slowly.
-//
-// # When this is the right tool, measured
-//
-// Against the address resolver's bindings feed (1711 peers, 256 buckets) over
-// the live dmsg network, 40 lookups each:
-//
-//	preview, this package        p50  16.4 ms   7 objects, 2.2 KB, 0 resident
-//	HTTP GET /resolve over dmsg  p50 140.3 ms   0 resident, occasional multi-second tail
-//	warm subscription to it      p50 119 us     100 KB resident, 0.8 s cold sync
-//
-// So Preview is roughly an order of magnitude faster than the authenticated
-// HTTP round-trip it replaces, and roughly two orders SLOWER than a resident
-// copy. It buys latency over HTTP and memory over subscription; it wins
-// outright over neither.
-//
-// The deciding question is therefore not speed but whether the caller can
-// afford to hold the feed. A visor that dials constantly and has 100 KB to
-// spare should subscribe. A browser tab, a microcontroller, a short-lived CLI
-// invocation, or any client resolving a handful of peers should preview — it
-// pays one round-trip and keeps nothing, where a subscription pays a cold sync
-// and holds the whole set to answer one question. Do not make this a default
-// anywhere without measuring the specific feed: a feed an order of magnitude
-// larger moves the subscription line, and a feed keyed the wrong way (see
-// arfeed on why the tree shape decides the cost) moves the preview line.
+// Point reads of a remote CXO treestore feed without subscribing to it. Cost depends on
+// the tree shape, and it is slower than a held copy, so measure the feed before using it.
 package cxopreview
 
 import (
@@ -79,20 +24,15 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// ErrBudget is returned through the walk when the per-lookup object or
-// deadline budget is exhausted. It unwinds a treestore walk cleanly rather
-// than letting it hang.
+// ErrBudget is returned when a lookup exhausts its object or deadline budget.
 var ErrBudget = errors.New("cxopreview: object budget exhausted")
 
-// DefaultMaxObjects bounds how many objects one lookup may pull from the peer.
-// A correctly-shaped feed needs single digits; the cap exists so a malformed
-// or hostile Root cannot turn one lookup into a feed download.
+// DefaultMaxObjects caps the objects one lookup may pull, so a bad or hostile Root
+// cannot turn a lookup into a feed download.
 const DefaultMaxObjects = 64
 
-// DefaultResponseTimeout replaces the CXO node default of 59s for a reader's
-// node. A per-request wait that long is a footgun on a dial path: it pins the
-// request against a peer that has stopped answering long past the point the
-// caller gave up.
+// DefaultResponseTimeout replaces the node's 59s default, which would pin a dial path on
+// a silent peer long after the caller gave up.
 const DefaultResponseTimeout = 5 * time.Second
 
 // Stats reports what one lookup actually cost, which is the number worth
@@ -107,16 +47,8 @@ type Stats struct {
 	Elapsed time.Duration
 }
 
-// WalkFunc inspects the previewed tree. It receives a pack that resolves
-// objects from the peer on demand and the feed's root TreeNode. It must not
-// retain either past its return.
-//
-// One caveat, because Conn.Preview is a blocking call with no context of its
-// own: if the caller's context expires, Lookup returns while the walk is still
-// in flight, so a WalkFunc CAN run (and write to whatever it closes over)
-// after Lookup has returned. Write into locals and let the caller copy them
-// out only on a nil error — never publish from inside the walk to something a
-// concurrent reader can observe.
+// WalkFunc inspects the previewed tree and must not retain its arguments. It can run
+// after Lookup returns, so publish its results only when Lookup returns a nil error.
 type WalkFunc func(pack registry.Pack, root *treestore.TreeNode) error
 
 // Config tunes a Reader.
@@ -127,9 +59,8 @@ type Config struct {
 	// ResponseTimeout bounds a single request to the peer; zero means
 	// DefaultResponseTimeout.
 	ResponseTimeout time.Duration
-	// DataDir, when set, backs the node's container with a directory instead
-	// of memory. Previewed objects are never written to it — only the schema
-	// registry is — so memory is the sensible default.
+	// DataDir, when set, backs the container with a directory instead of memory. Only the
+	// schema registry is written there, not previewed objects.
 	DataDir string
 }
 
@@ -142,16 +73,14 @@ type Reader struct {
 
 	maxObjects int
 
-	// tcpAddr maps a peer's public key to the TCP address it was reached at,
-	// for the native-TCP variant. TCP.Connect is idempotent per address, so
-	// this is an address book, not a connection cache.
+	// tcpAddr maps a peer PK to its TCP address for the native-TCP variant. It is an address
+	// book, not a connection cache, since TCP.Connect is idempotent.
 	mu      sync.Mutex
 	tcpAddr map[cipher.PubKey]string
 }
 
-// NewDMSG builds a Reader whose node speaks dmsg on the given port. The port
-// is the publisher's listen port — for the address resolver's bindings feed
-// that is skyenv.DmsgARBindingsCXOPort.
+// NewDMSG builds a dmsg Reader on the publisher's listen port, such as
+// skyenv.DmsgARBindingsCXOPort.
 func NewDMSG(dmsgC *dmsg.Client, sk cipher.SecKey, port uint16, conf Config) (*Reader, error) {
 	if dmsgC == nil {
 		return nil, errors.New("cxopreview: nil dmsg client")
@@ -183,10 +112,8 @@ func newNode(sk cipher.SecKey, conf Config) (*node.Node, int, error) {
 	if conf.DataDir != "" {
 		cfg.Config.DataDir = conf.DataDir
 	}
-	// Dial-only in both variants: a hardcoded listener would collide with any
-	// other CXO node in the same process (a visor runs several), and a reader
-	// has nothing to serve. TCP's factory is still created (Listen "" means
-	// dial-only) so the native-TCP variant can dial.
+	// Dial-only, since a listener would collide with the visor's other CXO nodes. TCP's
+	// factory is still created (Listen "") so the TCP variant can dial.
 	cfg.TCP.Listen = ""
 	cfg.UDP.Listen = ""
 	cfg.RPC = ""
@@ -212,10 +139,8 @@ func newNode(sk cipher.SecKey, conf Config) (*node.Node, int, error) {
 	return cxoNode, maxObjects, nil
 }
 
-// NewTCP is the native-TCP analog of NewDMSG: a dial-only reader that reaches
-// a publisher by address, with no dmsg and no discovery. Its purpose is to
-// make the preview path testable end to end in-process; production readers use
-// NewDMSG.
+// NewTCP is a dial-only reader over native TCP, for in-process tests. Production readers
+// use NewDMSG.
 func NewTCP(sk cipher.SecKey, conf Config) (*Reader, error) {
 	cxoNode, maxObjects, err := newNode(sk, conf)
 	if err != nil {
@@ -259,17 +184,15 @@ func (r *Reader) Close() error {
 	return r.node.Close()
 }
 
-// Connect opens (or reuses) the connection to a publisher. Call it once at
-// setup: the whole point of Preview is that the lookup rides a connection that
-// is ALREADY open, so a lookup that has to dial first has lost the argument.
+// Connect opens or reuses the connection to a publisher. Call it at setup, since Preview
+// is only cheap when the connection is already open.
 func (r *Reader) Connect(ctx context.Context, peerPK cipher.PubKey) error {
 	_, err := r.conn(ctx, peerPK)
 	return err
 }
 
-// conn returns a live connection to peerPK. ConnectPK is idempotent — it
-// returns the existing conn when one is alive, evicts and re-dials when it is
-// stale — so there is no connection cache to keep here.
+// conn returns a live connection to peerPK. ConnectPK reuses or re-dials, so no cache is
+// kept here.
 func (r *Reader) conn(ctx context.Context, peerPK cipher.PubKey) (*node.Conn, error) {
 	if d := r.node.DMSG(); d != nil {
 		return d.ConnectPK(ctx, peerPK)
@@ -295,35 +218,8 @@ func (r *Reader) Connected(peerPK cipher.PubKey) bool {
 	return ok
 }
 
-// Lookup previews feed on peerPK's connection and hands walk the root of the
-// treestore tree. It NEVER subscribes: the preview callback returns false, so
-// nothing about the feed is retained after the call.
-//
-// The context bounds the whole call. Because (*node.Conn).Preview is a
-// blocking API with no context of its own, an expired context returns to the
-// caller immediately while the in-flight request unwinds on its own — bounded
-// by the node's ResponseTimeout — and its result is discarded.
-//
-// Two failure modes are retried once, both of them observed live rather than
-// imagined, and each retried the way its cause requires:
-//
-//   - CONNECTION. The CXO node closes a conn after idleWatchdogThreshold with
-//     no inbound traffic, and a preview reader is idle by construction between
-//     lookups — it subscribes to nothing, so the publisher sends it nothing.
-//     The first lookup after a quiet period therefore lands on a conn the
-//     local node has already closed. Retried by dropping the conn and
-//     re-dialing.
-//   - STALE ROOT. Preview pins the peer's LastRoot at the instant of the
-//     request, then fetches objects one at a time. A publisher that republishes
-//     mid-walk can garbage-collect the previous Root's objects out from under
-//     the reader, and the tree-walk helpers cannot tell an object that failed
-//     to fetch from a child that is genuinely absent — so the lookup would
-//     report a false "not found". Measured at a few percent of lookups against
-//     a publisher on a 30-second publish cadence. Retried on the SAME conn,
-//     which re-requests the now-current Root.
-//
-// A walk that completed with every fetch succeeding is NOT retried: its answer,
-// found or not found, is the real one.
+// Lookup previews feed on peerPK's conn and never subscribes. It retries an idle-closed
+// conn or a Root collected mid-walk, and returns as soon as ctx expires.
 func (r *Reader) Lookup(ctx context.Context, peerPK, feed cipher.PubKey, walk WalkFunc) (Stats, error) {
 	var total Stats
 	for attempt := 0; ; attempt++ {
@@ -344,12 +240,8 @@ func (r *Reader) Lookup(ctx context.Context, peerPK, feed cipher.PubKey, walk Wa
 	}
 }
 
-// lookupAttempts is the total number of tries one Lookup may make. Three
-// rather than two because a single re-read does not close the stale-Root
-// window: measured against a publisher on a 30-second cadence, one retry left
-// a residual ~1.7% of lookups reporting a false miss, since the second attempt
-// can land in the same collection window as the first. Each extra attempt is
-// only paid on a failure that is already known to be untrustworthy.
+// lookupAttempts is the total tries per Lookup. One retry still left about 1.7% false
+// misses from stale Roots.
 const lookupAttempts = 3
 
 // retryKind says how (and whether) a failed attempt is worth repeating.
@@ -412,9 +304,7 @@ func (r *Reader) lookupOnce(ctx context.Context, peerPK, feed cipher.PubKey, wal
 		case perr != nil:
 			res.err, res.retry = perr, retryRedial
 		case walkErr != nil && bg.missed() > 0:
-			// The walk failed AND at least one object could not be fetched, so
-			// "not found" here is not trustworthy — the Root we pinned has
-			// been collected under us. See Lookup's doc.
+			// A fetch failed, so the pinned Root was likely collected and "not found" is untrusted.
 			res.retry = retryReread
 		}
 		done <- res
@@ -428,11 +318,8 @@ func (r *Reader) lookupOnce(ctx context.Context, peerPK, feed cipher.PubKey, wal
 	}
 }
 
-// boundedGetter wraps the connection's on-demand object getter with an object
-// count cap and a wall-clock deadline. Past either bound every Get fails with
-// ErrBudget, which unwinds the treestore walk cleanly (the walk helpers treat
-// an unreadable child as absent) instead of hanging. Mirrors the bound the TPD
-// aggregator puts on its targeted discovery-leaf fetch.
+// boundedGetter caps object count and time. Past either bound every Get fails with
+// ErrBudget, which unwinds the walk instead of hanging.
 type boundedGetter struct {
 	inner    skyobject.Getter
 	max      int
@@ -479,9 +366,8 @@ func (g *boundedGetter) byteCount() int {
 	return g.bytes
 }
 
-// missed reports how many object fetches the peer could not answer. A non-zero
-// count during a failed walk means the pinned Root was collected mid-walk, not
-// that the record is absent.
+// missed counts fetches the peer could not answer. During a failed walk it means the
+// Root was collected, not that the record is absent.
 func (g *boundedGetter) missed() int {
 	g.mu.Lock()
 	defer g.mu.Unlock()

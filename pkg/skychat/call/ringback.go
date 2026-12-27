@@ -15,35 +15,18 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 )
 
-// A ringback tone is what a caller hears while this endpoint rings — chosen by
-// the person being called, the way a phone line can carry its own "caller
-// tune" in place of the network's ring.
-//
-// It travels on a conn of its own. The callee names the tone in SigRinging (a
-// hash, a type and a size — a few hundred bytes on the call's conn), and the
-// caller, unless it already holds that tone for that peer, dials the callee's
-// signaling port a second time and asks for it (SigTone). Sending it on the
-// call's own conn was the obvious alternative and the wrong one: the answer is
-// written to that conn too, and would have queued behind up to a megabyte of
-// music — picking up would have taken as long as the tone took to arrive.
-//
-// Asking is only possible while the call rings, only for the call's own id and
-// only by the call's own peer, so the tone is served to people who are, at
-// that moment, calling — the same people who would hear it anyway — and to
-// nobody who merely knows the key.
+// Ringback tone chosen by the callee. It is fetched on its own conn (SigTone) so it does
+// not delay the answer, and only the ringing call's peer can get it.
 
-// MaxRingbackSize bounds a ringback tone: about a minute of 128 kbit/s audio,
-// enough for any tone, and small enough to fetch within the first seconds of
-// a ring.
+// MaxRingbackSize limits a ringback tone to about a minute of 128 kbit/s audio, quick to
+// fetch early in a ring.
 const MaxRingbackSize = 1 << 20
 
 // toneChunk is the tone bytes carried by one SigTone frame. Base64 in JSON
 // inflates it by a third, which keeps a frame well inside sigMaxLen.
 const toneChunk = 32 << 10
 
-// toneFetchBudget bounds the caller's whole fetch, and toneServeBudget the
-// callee's side of it. A fetch that takes longer than the ring is of no use to
-// the call it was for, and a slow one still caches the tone for the next.
+// toneFetchBudget bounds the caller's fetch and toneServeBudget the callee's side.
 const (
 	toneFetchBudget = 45 * time.Second
 	toneServeBudget = 60 * time.Second
@@ -72,10 +55,8 @@ func toneHash(b []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// toneMimes are the formats a ringback tone may be, each mapped to the type it
-// is served as. A whitelist because the type came from another visor and ends
-// up as a Content-Type on a page the caller's UI is served from: a peer that
-// could pick "text/html" would pick it.
+// toneMimes whitelists tone types, because the type comes from a peer and becomes a
+// Content-Type on the UI's page.
 var toneMimes = map[string]string{
 	"audio/mpeg":      "audio/mpeg",
 	"audio/mp3":       "audio/mpeg",
@@ -140,9 +121,8 @@ func (m *Manager) Ringback() (data []byte, mime string) {
 	return m.ownTone.data, m.ownTone.mime
 }
 
-// DialRingback returns the ringback tone the peer of an outbound call plays,
-// once its bytes are here (Dial.Ringback). ok is false until then, and for a
-// peer that plays none — the caller then plays an ordinary ring of its own.
+// DialRingback returns the callee's tone once its bytes arrive. ok is false until then and
+// for peers without one.
 func (m *Manager) DialRingback(callID string) (data []byte, mime string, ok bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -176,9 +156,8 @@ func (m *Manager) cacheToneLocked(peer cipher.PubKey, t *tone) {
 	}
 }
 
-// fetchTone fetches the ringback tone a ringing callee announced and, when it
-// arrives intact, caches it and marks the call's tone ready. Runs to the end
-// even if the call is answered first: the next call to this peer then has it.
+// fetchTone fetches and caches the announced tone, running to the end even if the call is
+// answered, for the next call.
 func (m *Manager) fetchTone(callID string, peer cipher.PubKey, r Sig) {
 	ctx, cancel := context.WithTimeout(context.Background(), toneFetchBudget)
 	defer cancel()
@@ -252,9 +231,8 @@ func (m *Manager) handleTone(req Sig, conn net.Conn) {
 	}
 }
 
-// FetchTone asks the peer, on a conn of its own, for the ringback tone it
-// announced for callID, and returns its bytes once all size of them have
-// arrived and hash to what was announced.
+// FetchTone asks the peer on a new conn for callID's tone and returns it once all size
+// bytes arrive and match hash.
 func (s *Signaler) FetchTone(ctx context.Context, peer cipher.PubKey, callID, hash string, size int) ([]byte, error) {
 	if size <= 0 || size > MaxRingbackSize {
 		return nil, fmt.Errorf("voice: ringback tone of %d bytes is out of bounds", size)

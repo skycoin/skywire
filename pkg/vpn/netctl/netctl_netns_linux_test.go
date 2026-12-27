@@ -2,14 +2,8 @@
 
 // Package netctl pkg/vpn/netctl/netctl_netns_linux_test.go c3-app-vpn
 //
-// Real-netlink integration test for the Go-native control plane. Run it in a
-// throwaway user+net namespace so it never touches the host:
-//
-//	unshare -rn go test -tags netctlint -run TestNetctlNetns -v ./pkg/vpn/netctl/
-//
-// It exercises every netctl operation against the kernel and asserts the result
-// via independent netlink queries, matching the behavior the `ip`/`sysctl`
-// shell-outs had.
+// Real netlink test of every netctl operation, run in a throwaway namespace as
+// unshare -rn go test -tags netctlint -run TestNetctlNetns -v ./pkg/vpn/netctl/
 package netctl
 
 import (
@@ -20,9 +14,8 @@ import (
 	"github.com/vishvananda/netlink"
 )
 
-// TestNetctlRealTUN runs the vpn-client/router's netctl SetupTUN sequence against
-// a REAL tun device (POINTOPOINT — the actual interface type the vpn apps use,
-// distinct from the dummy in TestNetctlNetns), on the real kernel in a netns.
+// TestNetctlRealTUN runs the netctl SetupTUN sequence against a real POINTOPOINT tun
+// device in a netns.
 func TestNetctlRealTUN(t *testing.T) {
 	if err := LinkUp("lo"); err != nil {
 		t.Skipf("not in a writable net namespace (run under `unshare -rn`): %v", err)

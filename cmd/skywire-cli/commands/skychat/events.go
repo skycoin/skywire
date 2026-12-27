@@ -1,11 +1,7 @@
 // Package cliskychat cmd/skywire-cli/commands/skychat/events.go c4-vis-cli
 //
-// NDJSON stream of chat events from the chat app's GET /events SSE endpoint.
-//
-// Replaces fragile `tail -F | awk | grep` log monitors (which broke under
-// logrotate copytruncate). Each event carries a monotonic seq cursor; on
-// reconnect the CLI resends --since=<last seq> so no events are missed, and
-// dedupes by id. Agreed schema (Beta+Gamma consensus).
+// NDJSON stream of chat events from the chat app's GET /events SSE endpoint. On reconnect
+// the CLI resends --since=<last seq> so no events are missed, and dedupes by id.
 package cliskychat
 
 import (
@@ -109,10 +105,8 @@ RPC as /events?wait= batches.`,
 	},
 }
 
-// streamEventsOnce opens one /events stream from since=*lastSeq and pumps
-// events to out until the stream ends or errors. It advances *lastSeq to the
-// highest seq seen so a reconnect resumes losslessly, and skips ids already
-// emitted. Returns nil on a clean server-side close.
+// streamEventsOnce pumps one /events stream from since=*lastSeq into out and advances
+// *lastSeq, skipping ids already emitted. It returns nil on a clean server close.
 func streamEventsOnce(ctx context.Context, out io.Writer, jsonMode bool, channel string, lastSeq *uint64, seen *idDedupe) error {
 	url := fmt.Sprintf("http://%s/events?since=%d", httpAddr, *lastSeq)
 	if channel != "" {
@@ -222,9 +216,8 @@ func formatEvent(ev cliChatEvent) string {
 	return fmt.Sprintf("[%s] #%d %-6s %-3s %s  %s", ts, ev.Seq, scope, ev.Dir, who, ev.Text)
 }
 
-// idDedupe is a bounded id-seen set: insertion-ordered, evicting the oldest
-// half when it exceeds cap. Cheap and good enough — the server's seq-based
-// replay already prevents most duplicates; this guards the reconnect boundary.
+// idDedupe is a bounded set of seen ids that evicts the oldest half past cap.
+// It guards the reconnect boundary, since seq replay already prevents most duplicates.
 type idDedupe struct {
 	set   map[string]struct{}
 	order []string

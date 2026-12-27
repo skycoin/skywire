@@ -1,26 +1,7 @@
 // Package cliskychat cmd/skywire-cli/commands/skychat/pair.go c4-vis-cli
-// CLI surface for the CXO-backed 1:1 chat path (test-matrix row 1c).
 //
-// Distinguishes from `cli skychat send`: that one POSTs /message
-// which writes a chat-msg envelope over dmsg-pair or a skynet
-// route — no CXO, no persistence. These subcommands target the
-// chat-app's /pair endpoints which sit on top of the visor's
-// Pair-RPC (PairAdd / PairSend / PairList / PairPoll). Each pair
-// is a 2-member CXO group with per-side per-peer feeds; the
-// underlying mechanism is the same shape as skychat-group's
-// federated send (#2580) restricted to N=2.
-//
-// Operator use case: validate that CXO p2p works (catches bugs in
-// CXO itself) before piling on the multi-subscriber convergence
-// case (1d, full-mesh group) or the admin-aggregator topology (2,
-// federated). If 1c (this surface) works but 1d breaks, we know
-// the bug is in CXO multi-subscriber convergence, not in CXO
-// itself.
-//
-// Pair-rpc is gated by `--pair-enable` on the chat-app — chat-app
-// surfaces /pair endpoints only when that flag is set. CLI emits
-// a clear "pair-rpc-disabled" error rather than a confused 404
-// when the chat-app side hasn't enabled it.
+// CLI for CXO-backed 1:1 chat through the chat-app's /pair endpoints, a 2-member CXO
+// group. The endpoints exist only when the chat-app runs with --pair-enable.
 package cliskychat
 
 import (
@@ -347,17 +328,14 @@ var pairRemoveCmd = &cobra.Command{
 	},
 }
 
-// pairStateSnap is the minimal view of a pair record the verbose
-// path needs to compute a pre/post-send delta. Subset of the
-// chat-app's /pair JSON shape.
+// pairStateSnap is the part of a /pair record the verbose path needs for a send delta.
 type pairStateSnap struct {
 	Status    string `json:"status"`
 	LastMsgAt string `json:"last_msg_at,omitempty"`
 }
 
-// fetchPairState GETs /pair (the list) and filters for peerPK.
-// Returns ErrPairNotFound when the list comes back but the peer
-// isn't in it — distinct from network/decode errors.
+// fetchPairState GETs the /pair list and picks peerPK. It returns ErrPairNotFound when
+// the peer is absent, which is distinct from network and decode errors.
 func fetchPairState(addr, peerPK string) (*pairStateSnap, error) {
 	url := fmt.Sprintf("http://%s/pair", addr)
 	hc := &http.Client{Transport: chatTransport, Timeout: 2 * time.Second}
@@ -389,9 +367,8 @@ func fetchPairState(addr, peerPK string) (*pairStateSnap, error) {
 	return &pairStateSnap{Status: "not-paired"}, nil
 }
 
-// httpPost is a small wrapper consolidating POST + JSON body across
-// pair subcommands. Returns the response; caller closes Body. A nil
-// body sends a zero-length POST (used for /accept and /decline).
+// httpPost sends a JSON POST and the caller closes the response Body. A nil body sends
+// a zero-length POST, used for /accept and /decline.
 func httpPost(url string, body []byte, timeout time.Duration) (*http.Response, error) {
 	var rdr io.Reader
 	if body != nil {
@@ -412,9 +389,8 @@ func httpPost(url string, body []byte, timeout time.Duration) (*http.Response, e
 	return resp, nil
 }
 
-// checkOK turns a non-2xx HTTP status into an error with the
-// server's body. 503 maps to a clearer "pair-rpc-disabled" hint so
-// operators don't have to guess at the chat-app config.
+// checkOK turns a non-2xx status into an error with the server's body, and maps 503 to
+// a clearer "pair-rpc-disabled" hint.
 func checkOK(resp *http.Response) error {
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		return nil
@@ -426,9 +402,8 @@ func checkOK(resp *http.Response) error {
 	return fmt.Errorf("server returned %d: %s", resp.StatusCode, string(body))
 }
 
-// getLocalPK is a best-effort lookup of the local visor's PK via
-// the chat-app /status endpoint. Returns "<local>" on any error
-// so the user message doesn't fail just because the lookup did.
+// getLocalPK reads the local visor's PK from /status. It returns "<local>" on any error
+// so that the user message still prints.
 func getLocalPK(addr string) string {
 	url := fmt.Sprintf("http://%s/status", addr)
 	hc := &http.Client{Transport: chatTransport, Timeout: 2 * time.Second}

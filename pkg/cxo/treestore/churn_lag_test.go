@@ -1,10 +1,5 @@
-// Package treestore — churn_lag_test.go: measures how fast a CXO subscriber
-// (the TPD role) converges to a publisher (the visor role) that mutates its
-// tree hard — the exact question behind "TPD lags a burst of transport
-// add/removes". Runs over the native localhost TCP transport (no dmsg /
-// discovery), so the numbers are the CXO publish→fill pipeline's own latency,
-// not network. Not a pass/fail gate for CI timing (it asserts only
-// completeness + a generous ceiling); its value is the logged lag figures.
+// Measures how fast a CXO subscriber converges to a fast changing publisher, over localhost
+// TCP. It asserts only completeness and a generous ceiling, and logs the lag.
 package treestore
 
 import (
@@ -21,9 +16,7 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 )
 
-// churnSub tracks the subscriber's live view as a path→present set plus the
-// wall-clock of the last event, so a test can ask "is the subscriber's set
-// equal to the publisher's final set yet, and when did it get there".
+// churnSub tracks the subscriber's live path set and the time of the last event.
 type churnSub struct {
 	mu       sync.Mutex
 	present  map[string]struct{}
@@ -62,11 +55,8 @@ func (c *churnSub) snapshot() (int, int, int) {
 	return len(c.present), c.events, c.roots
 }
 
-// diff compares the subscriber's live set against the publisher's expected one,
-// returning what the subscriber is missing and what it is holding that it should
-// not be. A convergence failure is otherwise just a count: this says WHICH paths
-// are wrong, which is what separates "the newest write has not landed yet" (tail
-// lag) from "an old delete was dropped" (the lost-delete hazard).
+// diff returns the paths the subscriber is missing and those it should not hold, to tell
+// tail lag from a dropped delete.
 func (c *churnSub) diff(want map[string]struct{}) (missing, extra []string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -143,16 +133,8 @@ func newChurnPair(t *testing.T, batchWindow time.Duration) (*Publisher, *churnSu
 	defer cancel()
 	require.NoError(t, sub.ConnectTCP(ctx, addr), "ConnectTCP")
 
-	// Verify the subscription is actually LIVE before the caller starts
-	// measuring. Plain ConnectTCP returns as soon as the Subscribe frame is
-	// queued; on a loaded CI runner it can stay half-attached and deliver
-	// nothing — the observed present=0/events=0/roots=0 flake — and the
-	// reconnect watchdog never rescues it, because it skips any feed that has
-	// not yet seen a single Root (lastUpdateNs==0). (An empty tree pushes no
-	// initial Root, so we cannot just wait for one.) Publish a probe, wait for
-	// it to arrive, and re-Connect if it does not; then delete it and wait for
-	// the removal to propagate, so the caller starts from an empty, verifiably
-	// live subscription.
+	// ConnectTCP can stay half attached and the watchdog skips feeds with no Root yet. Publish
+	// a probe, reconnect until it arrives, then delete it to start empty and live.
 	const probe = "__probe__/live"
 	live := false
 	for attempt := 0; attempt < 10 && !live; attempt++ {
@@ -181,10 +163,8 @@ func newChurnPair(t *testing.T, batchWindow time.Duration) (*Publisher, *churnSu
 	return pub, cs
 }
 
-// TestCXOChurn_BurstFill mirrors "43 transports appear at once": publish N
-// entries as fast as the publisher accepts them, then measure how long until
-// the subscriber's set holds all N. This is the convergence lag a fresh
-// transport burst should incur.
+// TestCXOChurn_BurstFill publishes N entries at once, like 43 new transports, and measures
+// how long the subscriber takes to hold all N.
 func TestCXOChurn_BurstFill(t *testing.T) {
 	for _, bw := range []time.Duration{5 * time.Millisecond, 100 * time.Millisecond} {
 		t.Run(fmt.Sprintf("batch=%s", bw), func(t *testing.T) {
@@ -206,12 +186,8 @@ func TestCXOChurn_BurstFill(t *testing.T) {
 	}
 }
 
-// TestCXOChurn_Sustained sweeps realistic mutation rates (transport flapping is
-// tens/sec at most, nowhere near in-memory loop speed) and measures the tail
-// convergence lag once churn stops, WITH a final Flush so the last batch is
-// published. It answers "does the subscriber end up consistent, and how fast"
-// and isolates whether the extreme-rate lost-delete is a real hazard at plausible
-// rates or only an artifact of an unthrottled loop.
+// TestCXOChurn_Sustained measures tail lag at realistic churn rates after a final Flush, to
+// see whether the lost delete hazard is real or only from an unthrottled loop.
 func TestCXOChurn_Sustained(t *testing.T) {
 	// The Windows failure looked like the KeepRoots stall newChurnPair now
 	// avoids. The skip stays until a Windows run shows that.
@@ -225,9 +201,8 @@ func TestCXOChurn_Sustained(t *testing.T) {
 			const (
 				churnDur   = 4 * time.Second
 				liveTarget = 40
-				// convergeBudget is the lag figure this test reports. convergeGrace is
-				// the extra time allowed before calling a miss a dropped update rather
-				// than a slow runner — see the tail assertion below.
+				// convergeBudget is the reported lag figure, and convergeGrace is extra time before a miss
+				// counts as a dropped update rather than a slow runner.
 				convergeBudget = 10 * time.Second
 				convergeGrace  = 20 * time.Second
 			)
@@ -258,19 +233,12 @@ func TestCXOChurn_Sustained(t *testing.T) {
 			// after the flap stops.
 			require.NoError(t, pub.Flush())
 
-			// The live set after churn is the last liveTarget paths written:
-			// every iteration added one and deleted one, so [oldest, next) is
-			// exactly what the publisher should be holding.
+			// Each iteration adds one path and deletes one, so [oldest, next) is what should be held.
 			wantLive := pathSet("tp/%05d", oldest, next)
 
 			tailLag, ok := cs.waitConverge(wantLive, convergeBudget)
-			// Missing the budget is ambiguous on a loaded runner, and the two
-			// readings call for opposite responses: the subscriber may still be
-			// draining (CI noise), or an update may be gone for good (the
-			// lost-delete hazard this test exists to catch). Failing on the
-			// budget alone conflates them — it fails the build for slowness and
-			// reports a dropped update as "too slow". So keep watching, and let
-			// what happens next decide which it was.
+			// Missing the budget may be a slow runner or a lost delete. Keep watching, so a slow run
+			// does not fail the build and a dropped update is not reported as slow.
 			var graceLag time.Duration
 			graceOK := false
 			if !ok {
@@ -283,9 +251,7 @@ func TestCXOChurn_Sustained(t *testing.T) {
 				ok, tailLag.Round(time.Millisecond), present, liveTarget, events, roots)
 
 			if !ok && graceOK {
-				// Slow, not inconsistent. Worth seeing in the log, not worth
-				// failing a build over — this test's header says it is not a
-				// timing gate.
+				// Slow, not inconsistent, so log it and do not fail, since this is not a timing gate.
 				t.Logf("rate=%d/s: converged only after %s of extra grace (%.0f/s achieved); treating as a slow runner, not an inconsistency",
 					mutPerSec, graceLag.Round(time.Millisecond), float64(ops)/churnDur.Seconds())
 			}

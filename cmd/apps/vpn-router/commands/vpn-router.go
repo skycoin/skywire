@@ -59,9 +59,8 @@ var (
 // LAN clients only need to trust it once (survives restarts).
 var defaultMeshCADir = filepath.Join(skyenv.PackageConfig().LocalPath, "mesh-gateway-ca")
 
-// registerFlags declares the router flags on a pflag.FlagSet. Both the cobra
-// RootCmd and the internal-launcher parse path use it, so a flag is never
-// present in one and missing in the other.
+// registerFlags declares the router flags for both cobra and the internal launcher, so the two
+// never differ.
 func registerFlags(fs *pflag.FlagSet) {
 	fs.StringVar(&lanIfc, "lan-ifc", "", "downstream interface serving clients (e.g. eth1 or wlan0) — REQUIRED")
 	fs.StringVar(&tunIfc, "tun-ifc", "", "upstream mesh-VPN tunnel to NAT into (empty = auto-detect the first tun* the vpn-client brings up)")
@@ -115,9 +114,8 @@ func Execute() {
 	cmdutil.RunRoot(RootCmd)
 }
 
-// RunVPNRouter is the launcher AppFunc: it brings up the downstream interface,
-// DHCP/DNS (and optionally a WiFi AP), and NATs client traffic into the mesh-VPN
-// tunnel maintained by the companion vpn-client app.
+// RunVPNRouter is the launcher AppFunc. It sets up the downstream interface and DHCP/DNS or
+// WiFi, and NATs clients into vpn-client's tunnel.
 func RunVPNRouter(ctx context.Context, args []string) error {
 	if len(args) > 0 {
 		fs := pflag.NewFlagSet("vpn-router", pflag.ContinueOnError)
@@ -127,14 +125,7 @@ func RunVPNRouter(ctx context.Context, args []string) error {
 		}
 	}
 
-	// Standalone mode: when the app is not launched by a visor (no
-	// PROC_CONFIG in the environment), run the router as a plain daemon
-	// rather than fatally requiring the visor's app-server. The router's
-	// job — serve DHCP/DNS on the downstream interface and NAT into a tun
-	// the vpn-client (or any tunnel) provides — needs no visor coupling,
-	// so this is a first-class way to run it: on a host OS, for testing,
-	// or wherever the mesh tunnel is managed separately. app-server status
-	// reporting is simply skipped (there's nothing to report to).
+	// With no PROC_CONFIG, run as a plain daemon with no status reports, as routing needs no visor.
 	if _, launched := os.LookupEnv(appcommon.EnvProcConfig); !launched {
 		return runStandalone(ctx)
 	}
@@ -190,17 +181,12 @@ func RunVPNRouter(ctx context.Context, args []string) error {
 	return nil
 }
 
-// runStandalone runs the router without any visor app-server coupling: build
-// config from flags, construct the Router, and Run until a signal (or ctx)
-// cancels. Used when the binary is invoked directly (no PROC_CONFIG), e.g. for
-// on-host operation or hardware testing.
+// runStandalone runs the router without the visor's app-server until a signal or ctx cancels.
 func runStandalone(ctx context.Context) error {
 	logger := logging.New()
 	logger.SetOutput(cmdutil.Stderr())
 
-	// The mesh gateway (full or standalone) dials the mesh through the visor's
-	// app-server, which a directly-invoked binary doesn't have. Fail clearly
-	// rather than silently degrading to a plain (no-mesh) router.
+	// The mesh gateway dials through the app-server, so fail clearly rather than run without mesh.
 	if meshGatewayOnly || meshGateway {
 		return fmt.Errorf("--mesh-gateway / --mesh-gateway-only need the visor app-server to dial the mesh; launch vpn-router from a visor, not directly")
 	}
@@ -222,9 +208,8 @@ func runStandalone(ctx context.Context) error {
 	return router.Run(sigCtx)
 }
 
-// buildRouterConfig turns the parsed flags into a vpn.RouterConfig. dialer backs
-// the mesh gateway when --mesh-gateway is set; it is nil in standalone mode (no
-// visor app-server), where the mesh gateway cannot run.
+// buildRouterConfig turns flags into a vpn.RouterConfig. dialer backs --mesh-gateway and is
+// nil in standalone mode, where the gateway cannot run.
 func buildRouterConfig(dialer meshgw.MeshDial) (vpn.RouterConfig, error) {
 	gw, subnet, err := net.ParseCIDR(subnetCIDR)
 	if err != nil {

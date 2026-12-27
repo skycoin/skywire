@@ -1,10 +1,7 @@
 // Package group pkg/skychat/group/send_test.go c3-app-chat
 //
-// Coverage for the outbound write path (Session.Send / publishAs): the
-// owner-side self-echo delivery, the signed leaf that lands on the
-// publisher feed, ModePrivate body encryption at rest, and the
-// heartbeat-not-delivered filter. Uses the in-proc publisher fixture
-// (newInProcessPublisher / pubReadable from gossip_emit_test.go).
+// Tests of Session.Send and publishAs, covering self-echo, signed leaves, ModePrivate
+// encryption at rest and the heartbeat filter.
 package group
 
 import (

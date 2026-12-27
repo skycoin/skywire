@@ -1,9 +1,5 @@
-// Package pairing — pkg/skychat/pairing/delete_test.go
-//
-// Delete-for-everyone on the pair feed. A pair message had no identifier
-// either side could name, so a retraction was impossible over CXO: the id is
-// now derived from the timestamp sealed into the body, which both ends see,
-// and a retraction is a control record published onto the same feed.
+// Package pairing tests delete-for-everyone on the pair feed, where a retraction is a
+// control record naming an id derived from the sealed timestamp.
 package pairing
 
 import (
@@ -18,9 +14,7 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 )
 
-// MsgID must be derived purely from fields that travel in the sealed body —
-// that identity is the whole basis for naming a message across the two
-// visors, so it cannot depend on anything local to one side.
+// MsgID must come only from fields in the sealed body, so both visors compute the same id.
 func TestMessageMsgIDIsDerivedFromTheSealedBody(t *testing.T) {
 	ts := time.Date(2026, 8, 3, 12, 0, 0, 123456789, time.UTC)
 	msg := Message{Text: "hi", TS: ts, Seq: 7}
@@ -35,9 +29,7 @@ func TestMessageMsgIDIsDerivedFromTheSealedBody(t *testing.T) {
 	require.Equal(t, msg.MsgID(), decoded.MsgID())
 }
 
-// Two messages that land on the same nanosecond must still get distinct ids —
-// the seq that already disambiguates their leaf paths does the same for their
-// ids, so a delete can't take both.
+// Two messages with the same nanosecond must get distinct ids, so a delete can't take both.
 func TestMessageMsgIDDisambiguatesSameNanosecond(t *testing.T) {
 	ts := time.Date(2026, 8, 3, 12, 0, 0, 5, time.UTC)
 	a := Message{Text: "first", TS: ts, Seq: 1}
@@ -45,9 +37,8 @@ func TestMessageMsgIDDisambiguatesSameNanosecond(t *testing.T) {
 	require.NotEqual(t, a.MsgID(), b.MsgID())
 }
 
-// A chat message adds no delete-specific fields on the wire, so an older
-// subscriber sees the same record shape it always did. (seq is additive and
-// omitted at zero; an older peer ignores it.)
+// A chat message adds no delete fields on the wire, so older subscribers see the same
+// record shape.
 func TestChatMessageWireFormAddsNoControlFields(t *testing.T) {
 	ts := time.Date(2026, 8, 3, 12, 0, 0, 0, time.UTC)
 	raw, err := json.Marshal(Message{Text: "hello", TS: ts})

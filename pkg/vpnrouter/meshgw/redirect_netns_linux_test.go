@@ -2,14 +2,8 @@
 
 // Package meshgw pkg/vpnrouter/meshgw/redirect_netns_linux_test.go c3-app-vpn
 //
-// Real-netfilter integration test for the one path the unit tests can't cover:
-// iptables REDIRECT → SO_ORIGINAL_DST → transparent proxy → mesh dial. Run it in
-// a throwaway network namespace so it never touches the host:
-//
-//	unshare -rn go test -tags meshgwint -run TestRedirectNetns -v ./pkg/vpnrouter/meshgw/
-//
-// `unshare -rn` gives an unprivileged user+net namespace where we are ns-root
-// with a private loopback and private nftables — no real root, no host impact.
+// Real REDIRECT to SO_ORIGINAL_DST to proxy test, run in a throwaway namespace as
+// unshare -rn go test -tags meshgwint -run TestRedirectNetns -v ./pkg/vpnrouter/meshgw/
 package meshgw
 
 import (
@@ -39,9 +33,8 @@ func run(t *testing.T, name string, args ...string) {
 }
 
 func TestRedirectNetns(t *testing.T) {
-	// Bring loopback up and route the synthetic pool to it so packets to a
-	// synthetic IP are routable (nat/OUTPUT REDIRECT fires after the route
-	// decision). If this fails we're not in a usable netns — skip, don't fail.
+	// Route the synthetic pool to loopback so nat/OUTPUT REDIRECT can fire. Skip rather than
+	// fail if this netns is unusable.
 	if out, err := exec.Command("ip", "link", "set", "lo", "up").CombinedOutput(); err != nil {
 		t.Skipf("not in a writable net namespace (run under `unshare -rn`): %v\n%s", err, out)
 	}
@@ -55,9 +48,8 @@ func TestRedirectNetns(t *testing.T) {
 	defer up.Close()
 	upAddr := strings.TrimPrefix(up.URL, "http://")
 
-	// The MeshDial ignores the resolved identity and dials the mock, but records
-	// what the proxy passed it — proving the SO_ORIGINAL_DST → lookup chain
-	// recovered the right scheme + routing port.
+	// The MeshDial dials the mock and records its arguments, proving the proxy recovered the
+	// right scheme and routing port.
 	var (
 		gotScheme string
 		gotPort   uint16
@@ -112,9 +104,8 @@ func TestRedirectNetns(t *testing.T) {
 	run(t, "iptables", "-t", "nat", "-A", "OUTPUT", "-p", "tcp",
 		"-d", "100.64.0.0/16", "-j", "REDIRECT", "--to-ports", strconv.Itoa(proxyPort))
 
-	// Connect to the SYNTHETIC IP on port 80: route → REDIRECT → proxy reads the
-	// original dest (ip:80) → lookup(ip) = (dmsg, pk) → MeshDial(dmsg, pk, 80) →
-	// mock. The client never knows it was redirected.
+	// Connect to the synthetic IP on port 80, which is redirected to the proxy and dialed to
+	// the mock without the client knowing.
 	client := &http.Client{Timeout: 10 * time.Second}
 	resp, err := client.Get("http://" + ip.String() + ":80/")
 	if err != nil {
