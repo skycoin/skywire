@@ -32,55 +32,40 @@ import (
 
 	internal "github.com/skycoin/skywire/cmd/skywire-cli/cliutil"
 	clirpc "github.com/skycoin/skywire/cmd/skywire-cli/commands/rpc"
-	"github.com/skycoin/skywire/deployment"
 	"github.com/skycoin/skywire/pkg/androidenv"
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/cmdutil"
-	dmsg "github.com/skycoin/skywire/pkg/dmsg/dmsg"
-	"github.com/skycoin/skywire/pkg/dmsg/dmsgboot"
-	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/pty"
 	"github.com/skycoin/skywire/pkg/ptyfsdocuments"
 	"github.com/skycoin/skywire/pkg/readahead"
-	"github.com/skycoin/skywire/pkg/skyenv"
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 	"github.com/skycoin/skywire/pkg/writebehind"
 )
 
 // mountCmd flag storage.
 var (
-	mountReadOnly   bool
-	mountDebug      bool
-	mountAttrTTL    time.Duration
-	mountEntryTTL   time.Duration
-	mountRemoteRoot string
-	mountStandalone bool
-	mountLocalUser  string
-	mountRemoteUser string
+	mountDebug     bool
+	mountAttrTTL   time.Duration
+	mountEntryTTL  time.Duration
+	mountLocalUser string
 )
 
-// mountCommandsAdd registers mount and umount on RootCmd. The init in
+// mountCommandsAdd registers mount, umount and webdav on RootCmd. The init in
 // ptyfs.go calls it.
 func mountCommandsAdd() {
 	mountCmd.Flags().SortFlags = false
-	mountCmd.Flags().BoolVar(&mountStandalone, "standalone", false,
-		"dmsg-standalone: dial over an ephemeral dmsg client instead of bridging through the local visor (peer must whitelist --sk; default uses the visor)")
-	mountCmd.Flags().BoolVar(&mountReadOnly, "ro", false,
-		"mount read-only (writes return EROFS)")
+	mountDialFlagsAdd(mountCmd)
 	mountCmd.Flags().BoolVar(&mountDebug, "debug", false,
 		"verbose FUSE debug logging to stderr")
 	mountCmd.Flags().DurationVar(&mountAttrTTL, "attr-ttl", 1*time.Second,
 		"how long the kernel may cache stat results (longer = faster ls/stat, staler attrs)")
 	mountCmd.Flags().DurationVar(&mountEntryTTL, "entry-ttl", 1*time.Second,
 		"how long the kernel may cache directory-entry lookups")
-	mountCmd.Flags().StringVar(&mountRemoteRoot, "remote-root", "/",
-		"absolute path on the remote to expose as the mount root")
 	mountCmd.Flags().StringVar(&mountLocalUser, "local-user", "",
 		"local user that owns the mounted files instead of the user running the mount; other users may then open them as their mode allows (a non-root mount needs user_allow_other in /etc/fuse.conf)")
-	mountCmd.Flags().StringVar(&mountRemoteUser, "remote-user", "",
-		"ask the remote to serve the files as this user; the remote allows it only if its pty.key_access lists that user for your key")
 	mountCmd.Flags().BoolVar(&mountPersist, "persist", false, mountPersistUsage)
 	RootCmd.AddCommand(mountCmd, umountCmd)
+	webdavCommandAdd()
 }
 
 var mountCmd = &cobra.Command{
@@ -133,8 +118,8 @@ start (auto, dmsg or skynet only). List or remove saved mounts with
 		if err := mountAndroidRefuse(androidenv.AppSandboxed()); err != nil {
 			return err
 		}
-		if mountRemoteUser != "" && !pty.RemoteUserNameValid(mountRemoteUser) {
-			return fmt.Errorf("ptyfs: --remote-user %q is not a valid user name", mountRemoteUser)
+		if err := mountRemoteUserCheck(); err != nil {
+			return err
 		}
 		mountpoint := args[1]
 		target, err := clirpc.VisorTargetKeyed(cmd.Flags(), args[0])
@@ -170,71 +155,13 @@ start (auto, dmsg or skynet only). List or remove saved mounts with
 		ctx, cancel := cmdutil.SignalContext(cmd.Context(), nil)
 		defer cancel()
 
-		// --visor-key wins over --no-visor-key. Only direct TCP uses it, since a second dmsg client
-		// on the visor's PK collides.
-		useVisorKey := ptyfsVisorKey
-		if !cmd.Flags().Changed("visor-key") && cmd.Flags().Changed("no-visor-key") {
-			useVisorKey = !ptyfsNoVisor
+		d, err := mountDialResolve(ctx, cmd, eff, rest)
+		if err != nil {
+			return err
 		}
-
-		switch eff {
-		case internal.TransportTCP:
-			// standalone-tcp: direct noise-XK TCP to the peer's pty-host.
-			if mountStandalone {
-				return fmt.Errorf("ptyfs: --standalone is for the bare-<pk> dmsg path; a <pk>@host:port target is already standalone TCP")
-			}
-			dest := injectDefaultPort(rest, ptyfsDefPort)
-			rPK, addr, err := parsePTYFSDestination(dest)
-			if err != nil {
-				return err
-			}
-			myPK, mySK := resolvePTYFSIdentity(ptyfsSK, useVisorKey)
-			dial := func() (io.ReadWriteCloser, error) {
-				return pty.DialSftpTCP(ctx, addr, myPK, mySK, rPK, mountRemoteUser)
-			}
-			return runMount(ctx, dial, rPK, mountpoint, fmt.Sprintf("%s@%s (tcp)", rPK, addr), mountFlagOptions())
-
-		default:
-			// via-visor (auto/dmsg/skynet) or dmsg-standalone (--standalone).
-			if mountStandalone {
-				if eff == internal.TransportSkynet {
-					return fmt.Errorf("ptyfs: --standalone dials over dmsg; skynet goes through the local visor")
-				}
-				// Never use the visor SK here, since a second client on its PK collides in dmsg discovery.
-				rPK, err := parseBarePK(rest)
-				if err != nil {
-					return err
-				}
-				myPK, mySK := resolvePTYFSIdentity(ptyfsSK, false)
-				dmsgC, stop, err := startPTYFSDmsgClient(ctx, myPK, mySK)
-				if err != nil {
-					return err
-				}
-				defer stop()
-				dial := func() (io.ReadWriteCloser, error) {
-					return pty.DialSftpDmsg(ctx, dmsgC, rPK, skyenv.DmsgPtyPort, mountRemoteUser)
-				}
-				return runMount(ctx, dial, rPK, mountpoint, fmt.Sprintf("%s (dmsg-standalone)", rPK), mountFlagOptions())
-			}
-
-			// The local visor dials as itself, so no CLI key needs whitelisting.
-			rPK, err := parseBarePK(rest)
-			if err != nil {
-				return err
-			}
-			return runMount(ctx, bridgeSftpDial(eff, rPK, mountRemoteUser), rPK, mountpoint, fmt.Sprintf("%s (via-visor %s)", rPK, eff), mountFlagOptions())
-		}
+		defer d.stop()
+		return runMount(ctx, d.dial, d.pk, mountpoint, d.display, mountFlagOptions())
 	},
-}
-
-// parseBarePK parses a bare 66-hex public key target (the via-visor and
-// dmsg-standalone forms), with an error that points at the TCP form.
-func parseBarePK(target string) (cipher.PubKey, error) {
-	var pk cipher.PubKey
-	if err := pk.Set(strings.TrimSpace(target)); err != nil {
-		return cipher.PubKey{}, fmt.Errorf("ptyfs: target %q must be a bare 66-hex pk (via-visor / --standalone) or <pk>@host:port (tcp): %w", target, err)
-	}
-	return pk, nil
 }
 
 var umountCmd = &cobra.Command{
@@ -546,30 +473,6 @@ func mountpoint_remote_default(p string) string {
 		return "/"
 	}
 	return p
-}
-
-// startPTYFSDmsgClient starts an ephemeral dmsg client, never with the visor's identity,
-// which would collide in discovery. The caller defers the stop func.
-func startPTYFSDmsgClient(ctx context.Context, pk cipher.PubKey, sk cipher.SecKey) (*dmsg.Client, func(), error) {
-	log := logging.MustGetLogger("ptyfs-dmsg")
-	// Bootstrap with the embedded prod server set + dmsg-only Entry()
-	// fallback. No plain-HTTP egress to dmsg-discovery occurs.
-	bootstrap, err := dmsgboot.BootstrapDmsg(ctx, log, pk, sk, dmsg.Prod.DmsgServers,
-		"", deployment.Prod.DmsgDiscoveryDmsg, "")
-	if err != nil {
-		return nil, nil, fmt.Errorf("ptyfs: dmsg bootstrap: %w", err)
-	}
-	select {
-	case <-ctx.Done():
-		bootstrap.Close()
-		return nil, nil, ctx.Err()
-	case <-bootstrap.Client.Ready():
-		log.Debug("dmsg client ready")
-	case <-time.After(30 * time.Second):
-		bootstrap.Close()
-		return nil, nil, fmt.Errorf("ptyfs: timeout waiting for dmsg client")
-	}
-	return bootstrap.Client, bootstrap.Close, nil
 }
 
 // sftpAnswerTimeout is how long the peer may stay silent before the session is dropped and

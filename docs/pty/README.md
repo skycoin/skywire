@@ -55,7 +55,8 @@ secure it by not exposing its port.)
 ## Things built on the pty
 
 - **`fs` — the `sshfs` equivalent.** `cli pty fs mount <pk> <dir>` mounts a
-  peer's filesystem over the pty subsystem's sftp channel (Linux + FUSE).
+  peer's filesystem over the pty subsystem's sftp channel, on Linux, Windows
+  and macOS. `cli pty fs webdav <pk>` serves it to any WebDAV program.
   `<pk>@<host>:<port>` dials a TCP host directly. Same PK and whitelist trust
   model as a shell.
 - **`exec` — the agent-friendly path.** `cli pty exec <pk> -- <cmd>`
@@ -76,7 +77,8 @@ secure it by not exposing its port.)
 | `cli pty exec <pk> -- <cmd>` | one-shot exec (agent-friendly), via local-visor RPC or `--via` TCP |
 | `cli pty start <pk>` | interactive shell via the visor |
 | `cli pty shell <pk>@<host>:<port> [-- <cmd>]` | ssh-shaped direct-TCP shell/exec |
-| `cli pty fs mount` / `fs umount` / `fs mounts` | sshfs-shaped FUSE mount, and the saved mounts |
+| `cli pty fs mount` / `fs umount` / `fs mounts` | sshfs-shaped mount, and the saved mounts (Linux) |
+| `cli pty fs webdav <pk>` | a peer's files as a WebDAV drive on this computer |
 | `cli pty list` | peers the local visor sees |
 | `cli pty whitelist [ls\|add\|rm\|clear]` | who may use this visor's pty |
 | `cli pty ui` / `cli pty url` | open / print the visor's web-terminal URL (can target a remote visor per-PK) |

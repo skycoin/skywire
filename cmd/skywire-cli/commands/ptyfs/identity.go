@@ -1,9 +1,8 @@
-//go:build linux && !android
+//go:build !android && !(js && wasm)
 
-// Package cliptyfs cmd/skywire-cli/commands/ptyfs/identity_linux.go c4-vis-cli
+// Package cliptyfs cmd/skywire-cli/commands/ptyfs/identity.go c4-vis-cli
 //
-// destination parsing and identity loading for the Linux mount path. Linux only, or they
-// would be flagged as unused on other platforms.
+// destination parsing and identity loading for the direct TCP and standalone paths.
 package cliptyfs
 
 import (

@@ -192,7 +192,7 @@ or [skywire.dev/?dmsg=rewards.dmsg](https://skywire.dev/?dmsg=rewards.dmsg). `&k
     or runs one command (`exec`) on a remote visor, like SSH.
   - `skywire cli scp` and `skywire cli rsync` copy files and folders
     to and from a remote visor, and `skywire cli pty fs mount` mounts its
-    files.
+    files on Linux, Windows and macOS.
   - `skywire cli gotop --remote <pk>` shows a remote visor's CPU,
     memory and temperature in the terminal over DMSG.
   - The hypervisor browser UI manages a group of visors from a

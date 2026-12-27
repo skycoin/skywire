@@ -1,52 +1,29 @@
-//go:build !linux && !(js && wasm)
+//go:build !linux && !windows && !darwin && !(js && wasm)
 
 // Package cliptyfs cmd/skywire-cli/commands/ptyfs/mount_other.go c4-vis-cli
 //
-// non-Linux stub. The server side compiles everywhere, but the FUSE client is Linux only.
+// Platforms without a mount of their own. The WebDAV drive works on all of them.
 package cliptyfs
 
 import (
-	"context"
 	"errors"
-	"net"
 
 	"github.com/spf13/cobra"
-
-	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
 
-// MountRun reports that this build cannot mount (visor.Options.PtyFsMountRun).
-func MountRun(context.Context, visorconfig.PtyFsMount, func() (net.Conn, error)) error {
-	return errPtyfsNotSupported
-}
-
-// mountCommandsAdd registers mount and umount on RootCmd. The init in
+// mountCommandsAdd registers mount and webdav on RootCmd. The init in
 // ptyfs.go calls it.
 func mountCommandsAdd() {
-	RootCmd.AddCommand(mountStubCmd, umountStubCmd)
+	RootCmd.AddCommand(mountCmd)
+	webdavCommandAdd()
 }
 
-var errPtyfsNotSupported = errors.New("ptyfs: FUSE mount is Linux-only in this build (macOS/Windows support would require macFUSE/WinFsp wiring not present here)")
-
-var mountStubCmd = &cobra.Command{
-	Use:           "mount <pk>@<host>:<port> <mountpoint>",
-	Short:         "Mount a peer visor's filesystem (Linux only)",
+var mountCmd = &cobra.Command{
+	Use:           "mount <pk> <mountpoint>",
+	Short:         "Mount a peer visor's filesystem (Linux, Windows and macOS only)",
 	SilenceUsage:  true,
 	SilenceErrors: true,
 	RunE: func(_ *cobra.Command, _ []string) error {
-		return errPtyfsNotSupported
+		return errors.New("ptyfs: this system has no mount; serve the files with 'pty fs webdav' and open its address")
 	},
 }
-
-var umountStubCmd = &cobra.Command{
-	Use:           "umount <mountpoint>",
-	Short:         "Unmount a previously-mounted pty fs (Linux only)",
-	SilenceUsage:  true,
-	SilenceErrors: true,
-	RunE: func(_ *cobra.Command, _ []string) error {
-		return errPtyfsNotSupported
-	},
-}
-
-// MountClear does nothing in this build (visor.Options.PtyFsMountClear).
-func MountClear(string) error { return nil }

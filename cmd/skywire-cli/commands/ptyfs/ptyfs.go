@@ -1,7 +1,7 @@
 // Package cliptyfs cmd/skywire-cli/commands/ptyfs/ptyfs.go c4-vis-cli
 //
 // `skywire cli pty fs` mounts a peer's filesystem, using sftp over the noise-XK pty
-// connection and FUSE, which is Linux only. Other platforms get a stub.
+// connection. Linux mounts it with FUSE, Windows and macOS as a WebDAV drive.
 package cliptyfs
 
 import (
@@ -24,7 +24,7 @@ var (
 // RootCmd is `skywire cli pty fs`. Subcommands are registered per platform, stubs off Linux.
 var RootCmd = &cobra.Command{
 	Use:   "fs",
-	Short: "Mount a peer visor's filesystem over the pty subsystem (sftp + FUSE)",
+	Short: "Mount a peer visor's filesystem over the pty subsystem (sftp)",
 	Long: `skywire cli pty fs — mount a peer visor's filesystem over the skywire
 pty subsystem's sftp channel. Like the sshfs tool, but the transport
 is a noise-XK connection keyed to public keys (no SSH).
@@ -38,16 +38,20 @@ Same trust model as 'skywire cli pty shell':
                      SK by default (override with --sk or
                      --visor-key=false)
 
-Linux-only — FUSE is required, and the host process must be allowed
-to mount via FUSE (typically by group membership or a passwordless
-fusermount).
+On Linux mount needs FUSE, and the user must be allowed to mount with it
+(typically by group membership or a passwordless fusermount). Windows and
+macOS mount the files as a network drive and need no driver. webdav serves
+them to any program that opens a WebDAV address, on every system.
 
 Examples:
   # Mount a peer's root over its direct-TCP pty-host endpoint
   skywire cli pty fs mount 0323272a60895f56aad82cb767fb5c413807adcf7c9fb0578b1b1c5807c7f29d4c@1.2.3.4:2022 ~/mnt/peer
 
-  # Unmount (calls fusermount -u internally)
-  skywire cli pty fs umount ~/mnt/peer`,
+  # Unmount
+  skywire cli pty fs umount ~/mnt/peer
+
+  # On Windows
+  skywire cli pty fs mount <pk> X:`,
 	SilenceErrors:         true,
 	SilenceUsage:          true,
 	DisableSuggestions:    true,

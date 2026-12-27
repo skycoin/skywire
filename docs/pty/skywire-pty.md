@@ -249,8 +249,8 @@ The client borrows the **local visor's SK** as its identity by default
 
 ### Remote filesystem — `fs` (the `sshfs` equivalent)
 
-Linux + FUSE only. A bare key goes through your visor. A `<pk>@host:port` dials
-a TCP host directly:
+`mount` works on Linux (with FUSE), Windows and macOS. A bare key goes through your
+visor. A `<pk>@host:port` dials a TCP host directly:
 
 ```bash
 skywire cli pty fs mount <remote-pk> ~/mnt/peer
@@ -258,7 +258,21 @@ skywire cli pty fs mount <remote-pk>@<host-ip>:2022 ~/mnt/peer
 skywire cli pty fs umount ~/mnt/peer
 ```
 
-To keep a mount across restarts, save it with `--persist`. The visor mounts
+On Windows the peer is a drive letter. Windows and macOS need no driver, as the
+command serves the files as WebDAV on this computer and the system mounts that:
+
+```bash
+skywire cli pty fs mount <remote-pk> X:
+```
+
+The drive is there until Ctrl-C. Windows opens files of up to 50 MB on it.
+`skywire cli pty fs mount --help` on Windows shows how to raise that to 4 GB.
+
+`skywire cli pty fs webdav <remote-pk>` only serves the files and prints the
+address, for any program that opens WebDAV. It works on Linux too, without FUSE.
+The address holds a secret and works only on this computer. Do not share it.
+
+On Linux, to keep a mount across restarts, save it with `--persist`. The visor mounts
 it in its own process at every start, and retries while the peer is
 unreachable. In the browser desk it comes back after a page reload. The
 terminal tab of the hypervisor UI lists and edits the same entries.

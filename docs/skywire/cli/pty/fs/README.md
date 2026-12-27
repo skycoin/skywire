@@ -15,16 +15,20 @@ Same trust model as 'skywire cli pty shell':
                      SK by default (override with --sk or
                      --visor-key=false)
 
-Linux-only — FUSE is required, and the host process must be allowed
-to mount via FUSE (typically by group membership or a passwordless
-fusermount).
+On Linux mount needs FUSE, and the user must be allowed to mount with it
+(typically by group membership or a passwordless fusermount). Windows and
+macOS mount the files as a network drive and need no driver. webdav serves
+them to any program that opens a WebDAV address, on every system.
 
 Examples:
   # Mount a peer's root over its direct-TCP pty-host endpoint
   skywire cli pty fs mount 0323272a60895f56aad82cb767fb5c413807adcf7c9fb0578b1b1c5807c7f29d4c@1.2.3.4:2022 ~/mnt/peer
 
-  # Unmount (calls fusermount -u internally)
+  # Unmount
   skywire cli pty fs umount ~/mnt/peer
+
+  # On Windows
+  skywire cli pty fs mount <pk> X:
 
 ## Usage
 
@@ -37,6 +41,7 @@ skywire cli pty fs
 - [mount](mount/README.md) — Mount a peer visor's filesystem over the sftp subsystem
 - [mounts](mounts/README.md) — List, edit or remove the mounts the visor keeps mounted
 - [umount](umount/README.md) — Unmount a previously-mounted pty fs (calls fusermount -u)
+- [webdav](webdav/README.md) — Serve a peer visor's filesystem as a WebDAV drive on this computer
 
 ## Flags
 
