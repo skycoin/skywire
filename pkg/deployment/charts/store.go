@@ -1,7 +1,7 @@
 // Package charts pkg/deployment/charts/store.go c3-net-discovery
 //
-// Package charts records a deployment service's own counts over time and
-// renders them as a self-contained HTML page of SVG charts.
+// Package charts records a deployment service's counts over time and renders them as a
+// self-contained HTML page of SVG charts.
 package charts
 
 import (

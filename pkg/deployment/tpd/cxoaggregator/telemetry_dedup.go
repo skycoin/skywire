@@ -1,19 +1,7 @@
 // Package cxoaggregator pkg/deployment/tpd/cxoaggregator/telemetry_dedup.go c3-net-discovery
 //
-// A visor re-Puts a telemetry shard only when its content changes (the
-// tracker's shardSig ignores sampled_at), but every Root — the 45 s
-// heartbeat included — carries every shard, and TPD applied every shard of
-// every Root. With both edges of ~90k transports reporting that was ~4k
-// telemetry applies a second, each a bandwidth script, a latency script,
-// a throughput write and an uptime heartbeat, re-writing what the store
-// already held: the bulk of prod redis's load (2026-09-29).
-//
-// An unchanged shard is now applied once. A Root still proves its visor
-// and the transports it lists are up, so those get their uptime
-// heartbeat — but a transport gets at most one per heartbeatEvery, the
-// cadence the store's uptime denominator assumes, not one per Root per
-// edge: counting every ingest inflated a live transport's count two to
-// four times over and dated its timeline slot to its last change.
+// An unchanged shard is applied once, though every Root carries it. Its transports still get
+// a heartbeat, at most one per heartbeatEvery to not inflate uptime.
 package cxoaggregator
 
 import (
@@ -25,9 +13,8 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 )
 
-// heartbeatEvery paces the uptime heartbeats one transport's telemetry
-// triggers. Well under the 5-minute timeline slot, so no slot is missed; the
-// store writes one heartbeat per slot whatever the rate.
+// heartbeatEvery paces a transport's telemetry heartbeats, well under the 5-minute slot so
+// none is missed.
 const heartbeatEvery = 90 * time.Second
 
 // telemetryStateSweepAfter bounds the memory the dedup state holds: entries

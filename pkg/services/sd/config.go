@@ -19,9 +19,8 @@ type Config struct {
 
 	Whitelist []string `json:"whitelist_keys,omitempty"`
 
-	// GeoIP is the URL of the geoip service. Visors populate Geo on
-	// their entries directly post-#2439; field kept for backward
-	// compatibility.
+	// GeoIP is the geoip service URL. Visors now set Geo themselves (#2439), and the field stays
+	// for backward compatibility.
 	GeoIP string `json:"geoip,omitempty"`
 
 	// Dmsg is the dmsg-related config block — same shape across

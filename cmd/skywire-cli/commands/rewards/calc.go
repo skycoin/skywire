@@ -215,9 +215,8 @@ func csvSafe(s string) string {
 	}, s))
 }
 
-// extractInterfaces returns the interface list string and MAC addresses from a survey.
-// Android hides real MACs from apps, so an Android survey is keyed on its machine id,
-// which the app derives from ANDROID_ID.
+// extractInterfaces returns the interface list and MACs from a survey. Android hides
+// MACs, so it is keyed on the machine id, which the app derives from ANDROID_ID.
 func extractInterfaces(s *surveyData) (ifc string, macs []string) {
 	if s.GOOS == "android" {
 		if id := s.SysInfo.Node.MachineID; id != "" {
@@ -257,14 +256,8 @@ func extractInterfaces(s *surveyData) (ifc string, macs []string) {
 	return ifc, macs
 }
 
-// checkServiceConfig verifies the survey's service configuration against the expected deployment config.
-// Accepts three valid config types:
-//   - HTTP-only: dmsg_discovery is http://, no _dmsg fields
-//   - DMSG-only: dmsg_discovery is dmsg://, all URLs are dmsg://
-//   - Dual (HTTP+DMSG): dmsg_discovery is http://, _dmsg fields also present
-//
-// Each present field is checked against the expected deployment config.
-// Missing optional fields (_dmsg URLs) are not penalized.
+// checkServiceConfig checks the survey's services config against the deployment config.
+// HTTP-only, DMSG-only and dual are valid, and missing _dmsg fields are not penalized.
 func checkServiceConfig(surveyPath string, sConf, dConf []byte) bool {
 	// Strip fields not relevant to comparison
 	delFields := `del(.stun_servers, .dmsg_servers, .conf_dmsg, .reward_system, .reward_system_dmsg)`
@@ -286,9 +279,8 @@ func checkServiceConfig(surveyPath string, sConf, dConf []byte) bool {
 	}
 
 	if strings.HasPrefix(confType, "http://") {
-		// HTTP or dual config: strip _dmsg and dmsg_servers fields from BOTH sides
-		// so that HTTP-only, dual, and expected configs all compare cleanly.
-		// The _dmsg fields are validated separately if present.
+		// Strip _dmsg and dmsg_servers from both sides so HTTP-only, dual and expected configs
+		// compare cleanly. The _dmsg fields are checked separately.
 		httpOnly := `del(.stun_servers, .dmsg_servers, .conf_dmsg, .dmsg_discovery_dmsg, .transport_discovery_dmsg, .address_resolver_dmsg, .route_finder_dmsg, .uptime_tracker_dmsg, .service_discovery_dmsg)`
 		surveyHTTP, err := script.File(surveyPath).JQ(`.services | ` + httpOnly).Bytes()
 		if err != nil {
@@ -328,13 +320,8 @@ func countFrequency(values []string) map[string]int {
 	return counts
 }
 
-// perIPShareLimit returns the per-IP visor reward-share cap in effect
-// on the given calc date. Default is 8 (matching rewards/mainnet_rules.md
-// "Per IP Limit" section). June 2026 is a one-month exception at 12 —
-// see operator announcement 2026-06-03 for the rationale (per-operator
-// request to accommodate visor-relocation work blocked by the
-// bandwidth-pool issues). The limit auto-reverts to 8 on 2026-07-01
-// without any code change required.
+// perIPShareLimit returns the per-IP visor share cap on date t. It is 8 (mainnet_rules.md
+// "Per IP Limit"), except 12 for June 2026.
 func perIPShareLimit(t time.Time) int {
 	if t.Year() == 2026 && t.Month() == time.June {
 		return 12
@@ -363,9 +350,8 @@ func addressSpent(addr string) (bool, error) {
 	return e.Spent, nil
 }
 
-// checkRewardAddress checks a visor's reward address for the reward day t.
-// ineligible is the reason it is not paid. failed means the node could not
-// say whether a single address has sent coins, so the calculation must stop.
+// checkRewardAddress checks a reward address for day t. ineligible is why it is not paid.
+// failed means the node could not check spending, so the calculation must stop.
 func checkRewardAddress(addr string, t time.Time) (ineligible, failed error) {
 	canonical, xpub, err := rewardconfig.ValidateRewardAddress(addr)
 	if err != nil || xpub || t.Before(deprewards.SingleAddressCutoff) {
@@ -461,10 +447,8 @@ func ipProofRequired(v string) bool {
 	return err != nil || parsed.GreaterThan(ipProofAfter)
 }
 
-// machineKeys are the values a visor shares with every other visor on its
-// machine: the MAC it is keyed on, the host kernel's boot id (shared by
-// containers on one host), and for Android the device's hardware at its IP,
-// since a cloned or re-signed app gets a new ANDROID_ID.
+// machineKeys returns values shared by all visors on one machine (MAC, boot id, Android
+// hardware at its IP), since a cloned or re-signed app gets a new ANDROID_ID.
 func machineKeys(s *surveyData, ip, mac string) []string {
 	keys := []string{"mac:" + mac}
 	if s.BootID != "" {
@@ -526,15 +510,8 @@ func calcPresenceShare(ni nodeinfo, ipCounts, machineCounts map[string]int) floa
 	return share
 }
 
-// bytesPerIP returns the total bandwidth bytes per IP, considering
-// only visors whose Bandwidth meets the minBW threshold. Used by the
-// per-IP saturation step in pool 2: a visor's effective weight is
-// visor.Bandwidth × ipTotal[ip]^(exp-1), which makes the total weight
-// contributed by any IP scale as ipTotal^exp regardless of how the
-// bandwidth is distributed across visors at that IP. This prevents
-// an operator from multiplying their pool 2 share by splitting traffic
-// across many PKs at the same IP — and is address-agnostic, so the
-// same trick using multiple skycoin addresses fails identically.
+// bytesPerIP sums bandwidth per IP over visors meeting minBW, for pool 2 saturation.
+// Per IP, not per address, so splitting traffic over many PKs or addresses does not pay.
 func bytesPerIP(nodes []nodeinfo, minBW uint64) map[string]uint64 {
 	out := make(map[string]uint64)
 	for _, ni := range nodes {
@@ -545,24 +522,8 @@ func bytesPerIP(nodes []nodeinfo, minBW uint64) map[string]uint64 {
 	return out
 }
 
-// pool2Weight returns the effective pool-2 weight of a visor under
-// per-IP saturation:
-//
-//	weight = bytes × ip.total ^ (exp - 1)
-//
-// Equivalent forms by exponent:
-//
-//	exp = 1.0 → bytes (strict bytes-proportional; per-IP form
-//	            collapses since ip.total^0 = 1)
-//	exp = 0.5 → bytes / sqrt(ip.total)   (default; per-IP sqrt)
-//	exp = 0.0 → bytes / ip.total         (each IP contributes equal
-//	            total weight, divided proportionally by byte share)
-//
-// The per-IP form means an IP sending N bytes always contributes N^exp
-// to the network total weight, regardless of how N is partitioned
-// across visors at that IP. Splitting a single big-bandwidth visor
-// into many small ones at the same IP no longer multiplies the
-// operator's pool 2 share. See bytesPerIP for the rationale.
+// pool2Weight returns bytes × ipTotal^(exp-1), so an IP sending N bytes weighs N^exp
+// however it splits them across visors. exp 1 is proportional, 0.5 is the default.
 func pool2Weight(bytes, ipTotal uint64, exp float64) float64 {
 	if bytes == 0 || ipTotal == 0 {
 		return 0
@@ -570,28 +531,8 @@ func pool2Weight(bytes, ipTotal uint64, exp float64) float64 {
 	return float64(bytes) * math.Pow(float64(ipTotal), exp-1.0)
 }
 
-// applyRegionalSaturation scales each visor's share by a per-country
-// density factor unique_ips_country^(exponent - 1). This is a per-visor
-// multiplier, not a country-pot allocation: a country's total reward
-// grows linearly with the number of visors (subject to the per-IP cap
-// already enforced in calcPresenceShare), so adding visors at an existing
-// IP within the cap no longer dilutes existing visors' rewards. The
-// renormalization back to the daily pool happens in computePoolRewards.
-//
-// Exponent semantics match the prior implementation:
-//
-//	exponent = 1.0  → scale = 1 everywhere (no derating)
-//	exponent = 0.5  → scale = 1/sqrt(N) (default, sqrt-style saturation)
-//	exponent = 0.0  → scale = 1/N (every country's total reward equal,
-//	                  regardless of how many IPs or visors)
-//
-// Earlier versions of this function computed a country pot from
-// N^exponent and split it equally across the country's visors, which
-// froze each country's total at the single-visor amount and penalized
-// the 2nd-Nth visor at any IP — undoing the per-IP capacity that the
-// per-IP cap was supposed to grant. The new formulation preserves the
-// per-IP visor capacity from calcPresenceShare while still discounting
-// dense-IP countries on a per-visor basis.
+// applyRegionalSaturation scales each share by its country's unique IPs^(exponent-1).
+// It is per visor, not a country pot, so visors within the per-IP cap do not dilute.
 func applyRegionalSaturation(nodes []nodeinfo, exponent float64) {
 	if exponent >= 1.0 || len(nodes) == 0 {
 		return
@@ -663,10 +604,8 @@ func sumRewardsByAddress(nodes []nodeinfo) []rewardData {
 	return result
 }
 
-// aggregateBy collapses per-visor rewards to per-skycoin-address totals
-// using the supplied field selector, then sorts descending by amount.
-// Zero-reward addresses are dropped so the resulting list contains only
-// addresses with a real share of the selected pool.
+// aggregateBy totals the selected reward per skycoin address, sorted descending, and
+// drops zero amounts.
 func aggregateBy(nodes []nodeinfo, field func(nodeinfo) float64) []rewardData {
 	sums := make(map[string]float64)
 	for _, ni := range nodes {
@@ -685,24 +624,8 @@ func aggregateBy(nodes []nodeinfo, field func(nodeinfo) float64) []rewardData {
 	return result
 }
 
-// writePerPoolFiles emits four per-pool detail files into histDir:
-//
-//	{wdate}_pool1_shares.csv     — every qualifying visor with its
-//	                               presence share + Pool 1 SKY.
-//	{wdate}_pool2_shares.csv     — only visors whose bandwidth cleared
-//	                               minBW, with bytes, effective weight
-//	                               (bytes × ip.total^(exp-1)), and
-//	                               Pool 2 SKY.
-//	{wdate}_pool1_rewardtxn0.csv — Pool 1 amounts aggregated by skycoin
-//	                               address (sorted descending).
-//	{wdate}_pool2_rewardtxn0.csv — Pool 2 amounts aggregated by skycoin
-//	                               address (sorted descending). Only
-//	                               addresses with non-zero Pool 2 reward.
-//
-// Writes are atomic (tmp + rename) at mode 0600 so a partial write
-// can't leave a corrupted file for the rewards UI to read. The existing
-// combined _shares.csv and _rewardtxn0.csv files are not touched here —
-// the broadcast pipeline (which reads _rewardtxn0.csv) is unaffected.
+// writePerPoolFiles writes the per-pool shares and rewardtxn0 CSVs, atomically at 0600.
+// It leaves the combined files alone, so the broadcast pipeline is unaffected.
 func writePerPoolFiles(histDir, wdate string, nodes []nodeinfo, bwExp float64, minBW uint64) error {
 	write := func(name string, fn func(io.Writer) error) error {
 		return writeAtomic(filepath.Join(histDir, wdate+"_"+name), 0600, fn)
@@ -730,19 +653,8 @@ func writePerPoolFiles(histDir, wdate string, nodes []nodeinfo, bwExp float64, m
 		return fmt.Errorf("pool1_shares.csv: %w", err)
 	}
 
-	// pool2_shares.csv — senders only (Bandwidth > 0). minBW=0 with
-	// the existing ">= threshold" gate would include every visor
-	// (including zero-bandwidth rows with 0 SKY), bloating the file
-	// with rows that have nothing to report. When --no-bw-pool is
-	// set this file will be header-only; intentional so consumers
-	// can rely on the file's presence rather than condition on the
-	// mode flag.
-	//
-	// The Pool 2 Weight column is the visor's *effective* weight
-	// under per-IP saturation: bytes × ip.total^(exp-1). It collapses
-	// to the historical bytes^exp at exp=1.0, and at exp=0.5 becomes
-	// bytes / sqrt(ip.total). Auditors can verify Pool 2 SKY = Weight
-	// × rate, where rate is reported in stats.txt.
+	// pool2_shares.csv lists only senders and is header-only with --no-bw-pool, so it always
+	// exists. Pool 2 SKY is Weight (bytes × ip.total^(exp-1)) × the rate in stats.txt.
 	ipBytesFile := bytesPerIP(nodes, minBW)
 	if err := write("pool2_shares.csv", func(w io.Writer) error {
 		if _, err := fmt.Fprintln(w, "Skycoin Address, Skywire Public Key, Bandwidth (bytes), Pool 2 Weight, Pool 2 SKY, IP, Architecture, UUID, Interfaces, Country, XPub"); err != nil {
@@ -999,9 +911,8 @@ func calcRewards(o rewardOpts) *rewardResult {
 		log.Fatal("uptime tracker data file not found\n", err, "\nfetch the uptime tracker data with:\n$ skywire-cli ut > ut.txt")
 	}
 
-	// Build the architecture allow-list. There is one reward model,
-	// presence plus bandwidth, so --a1 and --a2 together name the
-	// architectures that qualify; they never split visors into pools.
+	// There is one reward model, so --a1 and --a2 together list the qualifying architectures.
+	// They never split visors into pools.
 	disallowedMap := make(map[string]struct{})
 	for _, arch := range o.noArch {
 		disallowedMap[arch] = struct{}{}
@@ -1020,9 +931,8 @@ func calcRewards(o rewardOpts) *rewardResult {
 		}
 	}
 
-	// Without bandwidth data Pool 2 repeats Pool 1: the presence pool
-	// gets both budgets. That holds whether -b was left off or the day's
-	// bandwidth file turns out to be missing or empty below.
+	// Without bandwidth data the presence pool gets both budgets, whether -b was left off
+	// or the day's file is missing or empty.
 	if !o.requireBW {
 		log.Warn("No -b: the bandwidth pool is skipped and Pool 2 repeats Pool 1")
 		noBWPool, bwSkipReason = true, "no -b"
@@ -1039,14 +949,8 @@ func calcRewards(o rewardOpts) *rewardResult {
 					transportMap[line] = struct{}{}
 				}
 			}
-			// An exists-but-zero-non-blank-lines file is almost always
-			// upstream data unavailability (transient TPD/CXO outage
-			// at tp-collect time), not a genuine network-wide "nobody
-			// qualifies" — a real zero would itself indicate a
-			// catastrophic network event worth halting on, not
-			// silently zeroing reward eligibility. Mirror the
-			// file-absent path: skip the requirement and warn loudly
-			// so an operator notices.
+			// An empty file is almost always a TPD/CXO outage, so skip the requirement and warn
+			// rather than silently zeroing eligibility.
 			if len(transportMap) == 0 {
 				log.Warnf("Transport file %s exists but contains zero qualifying visors. "+
 					"Treating as upstream data unavailability (likely transient TPD/CXO outage at tp-collect time) "+
@@ -1073,13 +977,8 @@ func calcRewards(o rewardOpts) *rewardResult {
 		log.Infof("Loaded %d visors with confirmed transports from %s", len(confirmedMap), confirmedFile)
 	}
 
-	// Load bandwidth data. Prefer v2 (per-transport sender-side
-	// totals) so we can credit each visor only for bytes it actually
-	// sent, and only on transports where the counterparty is also
-	// reward-eligible. Old v1 files (bare {pk:bytes} map) still
-	// parse — they're aggregated, full sent+recv, and credited to
-	// BOTH edges with no counterparty filter, matching the
-	// pre-v2 behavior so historical rerun stays bit-exact.
+	// Prefer v2 per-transport sender totals. v1 files are full sent+recv credited to both
+	// edges with no counterparty filter, which keeps historical reruns bit-exact.
 	bandwidthMap := make(map[string]uint64)
 	var bwTransports []TransportBW // populated only for v2
 	if !noBWPool {
@@ -1093,11 +992,8 @@ func calcRewards(o rewardOpts) *rewardResult {
 			var v2 BandwidthData
 			var v3 tpdstore.VisorBWDay
 			if err := json.Unmarshal(data, &v3); err == nil && v3.Version == tpdstore.VisorBWVersion {
-				// v3: TPD's settled per-visor day, same-network
-				// transports already left out. Each visor is paid for
-				// what it sent over every transport type but dmsg: a dmsg
-				// transport rides a dmsg server's bandwidth, not the
-				// visor's own.
+				// v3 is TPD's settled day with same-network transports left out. Pay what each visor
+				// sent over every type but dmsg, which uses a dmsg server's bandwidth.
 				for pk, byType := range v3.Visors {
 					for typ, n := range byType {
 						if typ != string(tptypes.DMSG) {
@@ -1115,9 +1011,7 @@ func calcRewards(o rewardOpts) *rewardResult {
 			} else if err := json.Unmarshal(data, &v2); err == nil && v2.Version >= BandwidthDataVersion {
 				bwTransports = v2.Transports
 				if len(bwTransports) == 0 {
-					// Same defensive logic as transports.txt: empty but
-					// present means upstream data unavailability, not
-					// "no transport had bandwidth". Skip pool 2 + warn.
+					// Present but empty means upstream data was unavailable, so skip pool 2 and warn.
 					log.Warnf("Bandwidth file %s parsed as v2 but contains zero transports. "+
 						"Treating as upstream data unavailability: Pool 2 repeats Pool 1. "+
 						"Verify bw-collect succeeded and the TPD /metrics endpoint is healthy.", bwFile)
@@ -1168,9 +1062,7 @@ func calcRewards(o rewardOpts) *rewardResult {
 		survey, parseErr := parseSurvey(surveyPath)
 		if parseErr != nil {
 			log.Debug(parseErr.Error())
-			// Met uptime but no usable survey — record it as ineligible with a
-			// reason instead of a silent drop, so a survey-collection gap surfaces
-			// in the ineligible report rather than an invisible dash.
+			// Record it as ineligible so a survey-collection gap shows in the ineligible report.
 			grrInfos = append(grrInfos, nodeinfo{PK: pk, Reason: "survey not found"})
 			continue
 		}
@@ -1259,17 +1151,8 @@ func calcRewards(o rewardOpts) *rewardResult {
 		nodesInfos1 = append(nodesInfos1, ni)
 	}
 
-	// v2 bandwidth: aggregate per-edge sent bytes for any edge that
-	// itself passed the pool 1 eligibility check (valid survey,
-	// allowed arch, valid skyaddr, non-hypervisor, met transport
-	// requirement, met uptime). Each edge is evaluated independently
-	// — counterparty eligibility is irrelevant under sender-pays,
-	// because credit only ever flows to the sender. If A is eligible
-	// and sends to B (ineligible), A still earns SentA; B was never
-	// going to receive a share regardless. The bandwidthMap was
-	// empty during the eligibility loop in this path, so initial
-	// ni.Bandwidth=0 for everyone — we re-assign from the filtered
-	// aggregation here.
+	// Credit sent bytes to every pool 1 eligible edge, whatever the counterparty's
+	// eligibility, since only the sender earns. Bandwidth is 0 until assigned here.
 	if bwTransports != nil {
 		eligibleSet := make(map[string]struct{}, len(nodesInfos1))
 		for _, ni := range nodesInfos1 {
@@ -1317,15 +1200,8 @@ func calcRewards(o rewardOpts) *rewardResult {
 	machineCounts := countFrequency(allMachines)
 	uuidCounts := countFrequency(allUUIDs)
 
-	// ==================== TWO-POOL MODEL ====================
-	// Pool 1: Presence — equal shares with IP/machine dedup + regional saturation
-	// Pool 2: Bandwidth — proportional to bandwidth bytes
-	//
-	// With --no-bw-pool, pool 2 is skipped and its budget folds
-	// into pool 1: presence is computed once against 2×dayReward.
-	// This is the recovery lever for days where bw-collect data
-	// is missing or corrupt — IP/machine dedup and regional
-	// saturation still apply to the full 2-pool budget.
+	// Pool 1 is presence with IP/machine dedup and regional saturation, pool 2 is bandwidth.
+	// --no-bw-pool gives pool 1 both budgets, to recover days with bad bw-collect data.
 
 	presenceBudget := dayReward
 	if noBWPool {
@@ -1340,25 +1216,8 @@ func calcRewards(o rewardOpts) *rewardResult {
 		nodesInfos1[i].PresenceReward = nodesInfos1[i].Reward
 	}
 
-	// Bandwidth pool: add proportional bandwidth reward on top,
-	// dampened by --bw-sat-exp under per-IP saturation. A
-	// visor's effective weight is bytes × ip.total^(exp-1):
-	//
-	//   exp = 1.0 → bytes (strict bytes-proportional)
-	//   exp = 0.5 → bytes / sqrt(ip.total) (default; per-IP sqrt)
-	//   exp = 0.0 → bytes / ip.total (each IP contributes equal
-	//               total weight, divided proportionally by
-	//               byte share)
-	//
-	// The per-IP grouping closes the splitting bonus that the
-	// previous sum-of-sqrt-per-visor formula opened: under the
-	// old form an operator could 5× their pool 2 share by
-	// re-pointing one fat visor's traffic onto 37 PKs at the
-	// same IP, since sqrt is concave. With per-IP saturation
-	// the IP contributes ip.total^exp regardless of partition,
-	// so PK multiplication at one IP no longer pays. The same
-	// invariant holds across skycoin addresses — the per-IP
-	// total is address-agnostic.
+	// Add bandwidth reward with weight bytes × ip.total^(exp-1). Saturation is per IP, so
+	// splitting one IP's traffic across PKs or addresses earns nothing extra.
 	ipBytes := bytesPerIP(nodesInfos1, o.minBW)
 	var totalBWShares float64
 	var bwPoolCount int
@@ -1381,10 +1240,7 @@ func calcRewards(o rewardOpts) *rewardResult {
 		}
 	}
 
-	// Sum the two pools for the stats block. By construction
-	// pool1Sum ≈ presenceBudget and pool2Sum ≈ dayReward (or 0
-	// when noBWPool), but reporting the actual sums catches any
-	// future drift in the share-aggregation math.
+	// Report the actual sums rather than the budgets, to catch drift in the share math.
 	var pool1Sum, pool2Sum float64
 	for _, ni := range nodesInfos1 {
 		pool1Sum += ni.PresenceReward
@@ -1526,10 +1382,8 @@ func writeRewardTxn(w io.Writer, r *rewardResult) error {
 	return nil
 }
 
-// resolveRewardAddress resolves an xpub key to an external chain address that has
-// never been used, recorded per reward date so every file for date gets the same
-// one and no address is paid twice. Regular addresses are returned as-is.
-// The xpub key should NEVER appear in public output — it is treated as private.
+// resolveRewardAddress turns an xpub into an unused address, recorded per date so no
+// address is paid twice. The xpub is private and must never appear in public output.
 func resolveRewardAddress(addr, date string) string {
 	if !strings.HasPrefix(addr, "xpub") {
 		return addr
@@ -1742,9 +1596,8 @@ func defaultSkycoinNode() string {
 	return "http://127.0.0.1:6420"
 }
 
-// unknownCountry is the country for a visor IP the GeoIP database has no country for.
-// Those seen so far were all Indonesian IPs newer than the database, and a bucket of
-// their own gave them a much larger regional share than the rest of Indonesia.
+// unknownCountry is used for IPs GeoIP cannot place. Those seen were Indonesian, and a
+// bucket of their own gave them a much larger regional share.
 const unknownCountry = "ID"
 
 // releasesFile keeps the last skywire release list read from GitHub, so the
@@ -1754,9 +1607,8 @@ const releasesFile = "releases.json"
 // releasesFetch reads the skywire releases; tests replace it.
 var releasesFetch = deprewards.ReleasesFetch
 
-// rewardMinVersion is the minimum skywire version for reward day day: the
-// release that had been out MinVersionDelay when the day ended. "" when the
-// release list is neither on GitHub nor kept in dir.
+// rewardMinVersion returns the release out for MinVersionDelay when day ended.
+// It is "" if the release list is neither on GitHub nor kept in dir.
 func rewardMinVersion(dir string, day time.Time) string {
 	path := filepath.Join(dir, releasesFile)
 	var releases []deprewards.Release

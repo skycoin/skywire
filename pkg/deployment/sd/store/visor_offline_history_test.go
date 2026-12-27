@@ -13,9 +13,8 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// A visor that was up yesterday and sent no heartbeat today is still listed
-// with yesterday's uptime and version. The reward run reads yesterday after
-// midnight, so a visor that went offline before then lost the day.
+// A visor offline today is still listed with yesterday's uptime and version, because the
+// reward run reads yesterday after midnight.
 func TestVisorSummariesKeepOfflineVisorHistory(t *testing.T) {
 	url := os.Getenv("SKYWIRE_TEST_REDIS")
 	if url == "" {

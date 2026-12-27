@@ -192,9 +192,8 @@ func (m *mockStore) saveEntryLat(source, destiny cipher.PubKey, latencyMS float6
 	m.transports[destiny] = append(m.transports[destiny], entry)
 }
 
-// TestGetRouteWeighted verifies that latency mode prefers a longer route with
-// lower cumulative latency over a shorter, higher-latency one — while hop-count
-// mode still returns the shortest route.
+// TestGetRouteWeighted checks that latency mode prefers a longer but lower-latency route,
+// while hop-count mode still returns the shortest one.
 func TestGetRouteWeighted(t *testing.T) {
 	src, a, b, c, dst := generateNodesPK(t)
 	m := newMockStore()
@@ -250,9 +249,8 @@ func TestNewGraph(t *testing.T) {
 	require.Equal(t, g.graph[node2PK].neighbors[node5PK], g.graph[node3PK].neighbors[node5PK])
 }
 
-// In this test node 1 has a loopback, there is no arc between sub-graphs of nodes 1-3 and 4-5
-// and nodes 4 and 5 have a bidirectional connection between them. If we start exploring the Graph
-// from node 1 or node 4 we should only be able to reach two maximum nodes each time.
+// Node 1 has a loopback, nodes 4 and 5 link both ways, and there is no arc between 1-3 and
+// 4-5. Exploring from node 1 or 4 reaches at most two nodes.
 func TestNewPartedGraph(t *testing.T) {
 	node1PK, _, node3PK, node4PK, node5PK := generateNodesPK(t)
 

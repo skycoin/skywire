@@ -9,11 +9,8 @@ import (
 	"time"
 )
 
-// bandwidthDailyLiveDays is how many days, today included, a transport's
-// daily bandwidth stays in redis when the settled-day archive is kept. An
-// older day is read from that day's archived metrics leaf, which carries the
-// same per-transport rows; the reward system reads only the leaves. It was
-// two weeks, about 1.1 GB of the TPD host's redis.
+// bandwidthDailyLiveDays is how many days, today included, daily bandwidth stays in redis
+// when the archive is kept. Older days are read from the archived metrics leaf.
 const bandwidthDailyLiveDays = 3
 
 // bandwidthDailyTTL is the life of a transport's daily bandwidth hash.
@@ -25,9 +22,8 @@ var bandwidthDailyTTLSeconds = int64(bandwidthDailyTTL / time.Second)
 // of queries over the same window decodes each day once.
 const archivedDayCacheSize = 2
 
-// archivedDayIdle is how long the decoded days stay after their last use.
-// They are about 35 MB each and only metrics queries past the live window
-// read them, so between such queries they are dropped.
+// archivedDayIdle is how long decoded days stay after their last use. They are about 35 MB
+// each and only queries past the live window read them.
 var archivedDayIdle = 5 * time.Minute
 
 type archivedDayCache struct {
@@ -106,9 +102,8 @@ func edgeDayTotal(d DailyEdgeBandwidth) uint64 {
 	return max(a, b)
 }
 
-// bandwidthDailyTTLFor is the TTL a transport's daily hash is written with:
-// the live window when the archive holds older days, the full history
-// otherwise.
+// bandwidthDailyTTLFor is the TTL of a daily hash, the live window when the archive holds
+// older days and the full history otherwise.
 func (s *redisStore) bandwidthDailyTTLFor() int64 {
 	if s.leafArchive == "" {
 		return historyTTLSeconds
@@ -116,11 +111,8 @@ func (s *redisStore) bandwidthDailyTTLFor() int64 {
 	return bandwidthDailyTTLSeconds
 }
 
-// cleanOldBandwidthDaily unlinks every transport's daily hash older than the
-// live window whose day is archived, or, without an archive, older than eight
-// days. It used to delete only the day exactly eight days back, so a day the
-// cleanup missed lived out its full TTL. The first run after an upgrade finds
-// millions, so they go in batches, never one pipeline.
+// cleanOldBandwidthDaily unlinks all archived days past the live window, or without an
+// archive all days older than eight. It batches because there can be millions of keys.
 func (s *redisStore) cleanOldBandwidthDaily(ctx context.Context, now time.Time) error {
 	keep := 8
 	if s.leafArchive != "" {
@@ -172,9 +164,8 @@ func (s *redisStore) cleanOldBandwidthDaily(ctx context.Context, now time.Time) 
 // cleanBatch is how many keys one UNLINK removes.
 const cleanBatch = 10000
 
-// bandwidthEdgesTTL is the life of a transport's stored edge pair. It is
-// only looked up for transports whose daily hashes are still in redis, so it
-// outlives them by a day.
+// bandwidthEdgesTTL is the life of a stored edge pair. It is only needed while the daily
+// hashes are in redis, so it outlives them by a day.
 func (s *redisStore) bandwidthEdgesTTL() time.Duration {
 	if s.leafArchive == "" {
 		return bandwidthHistoryTTL

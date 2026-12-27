@@ -1,11 +1,6 @@
 // Package rewardsserver pkg/deployment/rewards/server/stats_tui_dmsg.go c3-app-rewards
 //
-// The dmsg layer, in the terminal panel.
-//
-// Nothing on the reward site showed dmsg at all: the transport and uptime
-// views describe what the network carries, and none of it describes the
-// substrate carrying it. A saturated dmsg server is invisible in every
-// existing chart, yet it silently pushes clients elsewhere.
+// The dmsg layer panel, since a full dmsg server is invisible in every other chart.
 package rewardsserver
 
 import (
@@ -22,10 +17,7 @@ type dmsgServerRow struct {
 	PK      string
 	Address string
 	Version string
-	// Available is REMAINING capacity, not sessions in use. Discovery excludes
-	// a server at zero from available_servers by design, so a server reading 0
-	// here is FULL, not idle — the inversion that made a saturated server look
-	// like a dead one.
+	// Available is remaining capacity, not sessions in use, so 0 means the server is full.
 	Available int
 	// Listed reports whether the server appears in available_servers.
 	Listed bool
@@ -42,9 +34,8 @@ type dmsgStats struct {
 // discServerEntry is the shape dmsg-discovery returns per server.
 type discServerEntry struct {
 	Static string `json:"static"`
-	// Version carries the build string. Before #4521 every server advertised a
-	// bare release tag, so a blank or tag-only value here means the server has
-	// not restarted onto a build that reports its commit.
+	// Version is the build string. Blank or tag-only means the server has not restarted onto
+	// a build that reports its commit (#4521).
 	Version string `json:"version"`
 	Server  struct {
 		Address           string `json:"address"`
@@ -106,9 +97,8 @@ func renderDmsgPanelANSI(d dmsgStats) string {
 
 	b.WriteString(tuiRule("DMSG SERVERS — spare capacity", width))
 
-	// Capacity remaining, NOT load. Labeled explicitly because reading these
-	// as sessions-in-use inverts the meaning: it makes the fullest server look
-	// like the emptiest.
+	// This is capacity remaining, not load, and is labeled so the fullest server does not
+	// look like the emptiest.
 	maxAvail := 0
 	for _, s := range d.Servers {
 		if s.Available > maxAvail {

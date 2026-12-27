@@ -1,13 +1,7 @@
 // Package clilog cmd/skywire-cli/commands/log/single_visor_log.go c4-vis-cli
 //
-// `cli log file <pk>` — stream a single visor's /visor.log over
-// dmsghttp. Requires the remote visor to have been started with
-// -s/--storelog; without that flag, the endpoint returns 404 and
-// this command surfaces a clear hint.
-//
-// Filtering flags translate to URL query params that the remote
-// visor applies server-side before streaming — avoids pulling the
-// whole file just to grep it locally over a slow dmsg/skynet hop.
+// `cli log file <pk>` streams /visor.log, which needs the visor run with -s/--storelog.
+// Filter flags are applied by the remote visor, so the whole file is not downloaded.
 package clilog
 
 import (
@@ -91,9 +85,8 @@ its pty whitelist.`,
 	},
 }
 
-// buildVisorLogQuery assembles the ?... query string from the filter
-// flags. Returns "" when no filter is set so the remote falls through
-// to its raw-file fast path.
+// buildVisorLogQuery builds the query string from the filter flags.
+// It returns "" with no filter, so the remote serves the raw file directly.
 func buildVisorLogQuery() string {
 	q := url.Values{}
 	if fileMinLevel != "" {

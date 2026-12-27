@@ -8,12 +8,8 @@ import (
 	"github.com/google/uuid"
 )
 
-// The benchmarks below isolate the per-(entry × day) hot path of
-// buildTransportMetrics: the daily-bandwidth key generation and the per-edge
-// counter parsing. They model the shape of the real workload (~13k transports
-// over a 30-day window) without a live Redis, so the allocation delta between
-// the old (fmt-based, per-iteration) and new (precomputed + concat + strconv)
-// code is directly measurable with `-benchmem`.
+// Benchmarks for the per-entry, per-day hot path of buildTransportMetrics without redis.
+// Run with -benchmem to compare allocations.
 
 const (
 	benchEntries = 13000

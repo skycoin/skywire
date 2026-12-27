@@ -1,12 +1,5 @@
-// Package ar — pkg/services/ar/ar_test.go: covers the config plumbing
-// (LoadFile / ParseBlock), the registration init,
-// factory / New, and the Run loop. Run is driven in its in-memory,
-// http-only configuration (cfg.Testing=true, no SecKey) so the store +
-// nonce store stay in-process and svcmode.Start brings up only the HTTP
-// listener — no redis and no dmsg networking — letting the full
-// happy-path execute and return cleanly on context cancel. The redis
-// store path and the mode-validation error are covered by dedicated
-// error-branch tests.
+// Package ar tests config loading, registration, New and Run. Run uses the in-memory
+// http-only setup, so it needs no redis or dmsg.
 package ar
 
 import (
@@ -187,10 +180,8 @@ func TestRunInvalidMode(t *testing.T) {
 }
 
 func TestRunRedisStoreFails(t *testing.T) {
-	// Non-Testing config uses the redis store; pointing at a closed port
-	// makes store.New fail fast, exercising the redis path + the
-	// init-store error branch. "host:port" gets the redis:// scheme
-	// prefix added by Run.
+	// A non-Testing config on a closed port makes store.New fail fast, covering the redis path.
+	// Run adds the redis:// prefix.
 	cfg := &Config{
 		Redis: closedHostPort(t),
 	}

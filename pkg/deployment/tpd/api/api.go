@@ -80,16 +80,13 @@ type API struct {
 
 	transportsCache         []*transport.Entry
 	transportsCacheFiltered []*transport.Entry // excludes self-transports
-	// transportsCacheAt identifies the snapshot the two slices above are.
-	// Published on the read endpoints that derive from them (see
-	// snapshotHeaders) so a consumer comparing two of those bodies can tell
-	// whether it is comparing one snapshot or two.
+	// transportsCacheAt identifies the snapshot of the two slices above. Read endpoints publish
+	// it (see snapshotHeaders) so a consumer can tell if two bodies share a snapshot.
 	transportsCacheAt time.Time
 	transportsMu      sync.RWMutex
 
-	// edgeRespCache memoizes the marshaled (+gzip) /transports/edge:<PK> body
-	// per edge so the second-busiest read endpoint collapses identical repeat
-	// polls from the same visor into a single Redis round-trip.
+	// edgeRespCache memoizes the marshaled and gzipped /transports/edge:<PK> body per edge, so
+	// repeated polls cost one redis round trip.
 	edgeRespCache *edgeRespCache
 
 	// wholeNetwork admits one request at a time that reads every visor or transport.
@@ -104,14 +101,8 @@ type API struct {
 	uptimeRecorder *serviceuptime.Recorder
 	uptimeMu       sync.RWMutex
 
-	// cxoPublisher is an optional CXO publisher for distributing transport data.
-	// When set, transport register/deregister operations publish to CXO subscribers.
-	// dhtMirror mirrors transport lists to the DHT under each edge visor's PK.
-	// The value written is the FULL list of transports an edge is part of
-	// (matching GET /transports/edge:{pk} semantics), so the DHT is a
-	// consistent view of discovery rather than the most-recently-written
-	// single transport. Delete is called when an edge no longer has any
-	// transports to drop the stale target.
+	// dhtMirror mirrors the full transport list of each edge PK to the DHT, matching
+	// GET /transports/edge:{pk}. Delete runs when an edge has no transports left.
 	dhtMirror interface {
 		Mirror(subjectPK cipher.PubKey, entry any, seq uint64)
 		MirrorMany(subjectPKs []cipher.PubKey, entry any, seq uint64)
@@ -153,10 +144,8 @@ func New(log logging.FieldLogger, s store.Store, nonceStore httpauth.NonceStore,
 	r.Use(httputil.NewLogMiddleware(log))
 	r.Use(httputil.Recoverer)
 	r.Use(httputil.LimitBody(maxBodyBytes))
-	// gzip JSON responses on the wire — this router is also served over
-	// dmsg, where every byte is relayed.
-	// gzip only bodies over CompressMinBytes: single entries and health lines are
-	// smaller than the flate state that would compress them (httputil.CompressMin).
+	// gzip only bodies over CompressMinBytes, as this router is also served over dmsg and small
+	// bodies are smaller than the flate state (httputil.CompressMin).
 	r.Use(httputil.CompressMin(httputil.CompressMinBytes, 5))
 	if enableMetrics {
 		r.Use(api.reqsInFlightCountMiddleware.Handle)
@@ -175,12 +164,8 @@ func New(log logging.FieldLogger, s store.Store, nonceStore httpauth.NonceStore,
 		r.Post("/transports/delete-batch", api.deleteTransportsBatch)
 		r.Get("/v4/update", api.visorHeartbeat)
 
-		// v3: DHT-aligned registration. Accepts []*transport.Entry (bare
-		// entries — no per-entry signatures, since the request is already
-		// authenticated via SW-Sig). Matches the shape stored in the DHT
-		// under SHA256(visorPK || "tp") and returned by GET /v3/transports
-		// below. Reverse-compatible: /transports/ (v2) still works for
-		// older visors.
+		// v3 registration takes bare []*transport.Entry, authenticated by SW-Sig, in the DHT shape.
+		// /transports/ (v2) still works for older visors.
 		r.Post("/v3/transports/", api.registerTransportV3)
 	})
 
@@ -191,10 +176,8 @@ func New(log logging.FieldLogger, s store.Store, nonceStore httpauth.NonceStore,
 		r.Post("/transports/edges", api.getTransportsByEdges)
 		r.Get("/all-transports", api.getAllTransports)
 
-		// v3: DHT-aligned read. Returns []*transport.Entry for the given
-		// edge PK — identical shape to the DHT value under
-		// SHA256(edgePK || "tp") so a visor with a full DHT node can
-		// consume either source interchangeably.
+		// v3 read returns []*transport.Entry for an edge, the same shape as the DHT value under
+		// SHA256(edgePK || "tp").
 		r.Get("/v3/transports/{ref}", byKind(map[string]http.HandlerFunc{"edge": api.getTransportsByEdgeV3}))
 		r.Get("/all-transports/stats", api.getAllTransportsStats)
 		r.Get("/all-transports/per-key-stats", api.getAllTransportsPerKeyStats)
@@ -237,10 +220,8 @@ func New(log logging.FieldLogger, s store.Store, nonceStore httpauth.NonceStore,
 	nonceHandler := &httpauth.NonceHandler{Store: nonceStore}
 	r.Get("/security/nonces/{pk}", nonceHandler.ServeHTTP)
 
-	// /uptime/* — service-self uptime store. Routes are wired
-	// unconditionally; until SetUptimeRecorder is called they 503,
-	// matching the visor's logserver pattern. No auth: this is the
-	// service's own version-history, useful for unauth'd monitoring.
+	// /uptime/* serves the service's own uptime store, without auth. The routes return 503 until
+	// SetUptimeRecorder is called.
 	r.Group(func(r *httputil.Router) {
 		r.Get("/uptime/now", api.uptimeNow)
 		r.Get("/uptime/sessions", api.uptimeSessions)
@@ -253,9 +234,8 @@ func New(log logging.FieldLogger, s store.Store, nonceStore httpauth.NonceStore,
 	return api
 }
 
-// SetUptimeRecorder wires a service-self uptime recorder onto the API.
-// Idempotent re-attach is a no-op (first writer wins). Until set, the
-// /uptime/* routes return 503.
+// SetUptimeRecorder attaches the service's own uptime recorder. The first writer wins, and
+// /uptime/* returns 503 until it is set.
 func (api *API) SetUptimeRecorder(r *serviceuptime.Recorder) {
 	api.uptimeMu.Lock()
 	defer api.uptimeMu.Unlock()
@@ -315,29 +295,15 @@ func (api *API) SetDHTMirror(m interface {
 	api.dhtMirror = m
 }
 
-// mirrorEdges re-publishes the full transport list (as stored in the
-// discovery) for each edge PK in the given set. Call this after any
-// store mutation (register, deregister, delete-batch) so the DHT view
-// stays consistent with HTTP discovery. Edges with no remaining
-// transports have their DHT target deleted.
-//
-// Fetching per-edge lists from the store on every mutation costs an
-// extra Redis round-trip per touched edge but is necessary: the DHT
-// item's value is the complete list, and the batch we're processing
-// may not contain all of an edge's transports (the other edge, or
-// prior state, can carry more).
+// mirrorEdges republishes each edge's full stored transport list after any store mutation,
+// since the batch may not hold them all. Edges with none have their DHT target deleted.
 func (api *API) mirrorEdges(ctx context.Context, edges map[cipher.PubKey]struct{}) {
 	if api.dhtMirror == nil || len(edges) == 0 {
 		return
 	}
 	seq := uint64(time.Now().UnixNano()) //nolint:gosec
 	for edge := range edges {
-		// DHT consumers don't read the Latency field — skip the
-		// per-call MGET on lat:<id> + decode by using the
-		// no-latency variant. Production pprof showed mirrorEdges
-		// as 97.7% of GetTransportsByEdge alloc traffic, with
-		// hydrateDurableLatency contributing 10.5% of total
-		// alloc_objects.
+		// Use the no-latency read because DHT consumers ignore Latency and hydrating it is costly.
 		entries, err := api.store.GetTransportsByEdgeNoLatency(ctx, edge)
 		if err != nil || len(entries) == 0 {
 			api.dhtMirror.Delete(edge)
@@ -347,11 +313,8 @@ func (api *API) mirrorEdges(ctx context.Context, edges map[cipher.PubKey]struct{
 	}
 }
 
-// BackfillDHTMirror mirrors the full transport list for every edge PK
-// seen in the discovery on startup. Producing one DHT item per edge
-// (value = all that edge's transports) matches the semantics of
-// GET /transports/edge:{pk} and avoids the pre-#2333 data loss where
-// per-transport mirroring overwrote each other's target.
+// BackfillDHTMirror mirrors every edge PK's full transport list at startup, one DHT item per
+// edge, so transports do not overwrite each other.
 func (api *API) BackfillDHTMirror(ctx context.Context, log logging.FieldLogger) {
 	if api.dhtMirror == nil {
 		return
@@ -539,20 +502,8 @@ func (api *API) getTransportsFromCache(selfTransports bool) []*transport.Entry {
 	return entries
 }
 
-// transportsSnapshot returns the cached transports together with the instant
-// the cache was filled. The stamp is zero when the cache is cold, matching
-// getTransportsFromCache's nil.
-//
-// The stamp exists because /all-transports/stats and
-// /all-transports/per-key-stats are two REDUCTIONS OF ONE SLICE. Read off the
-// same snapshot they agree exactly — every transport is two edges, so the
-// per-key sum is twice the aggregate total — and a consumer checking that
-// identity is checking a real invariant. Read off two snapshots they do not,
-// and the network total moves fast enough (skycoin/skywire#4513 measured 2.4x
-// inside forty seconds) that the disagreement is large. Without a way to tell
-// the cases apart, a consumer that finds them disagreeing concludes the
-// per-key index is losing edges, which is the wrong conclusion drawn from a
-// correct observation.
+// transportsSnapshot returns the cached transports and their fill time, zero when cold. The
+// stats endpoints agree only on one snapshot, and the stamp shows it (skycoin/skywire#4513).
 func (api *API) transportsSnapshot(selfTransports bool) ([]*transport.Entry, time.Time) {
 	api.transportsMu.RLock()
 	defer api.transportsMu.RUnlock()
@@ -565,16 +516,13 @@ func (api *API) transportsSnapshot(selfTransports bool) ([]*transport.Entry, tim
 	return api.transportsCacheFiltered, api.transportsCacheAt
 }
 
-// Snapshot headers. Absent on a cold-cache response, which is the honest
-// answer: that body was counted straight out of the store and shares no
-// snapshot with anything.
+// Snapshot headers, absent on a cold-cache response since that body shares no snapshot.
 const (
 	// SnapshotAtHeader carries the RFC3339Nano instant the serving snapshot
 	// was filled. Two bodies with the same value are two views of one set.
 	SnapshotAtHeader = "X-Tpd-Snapshot-At"
-	// SnapshotTransportsHeader carries how many transports that snapshot
-	// holds, so the per-key body can be checked against its OWN aggregate
-	// rather than against whatever the aggregate reads at some other moment.
+	// SnapshotTransportsHeader carries the snapshot's transport count, so the per-key body can be
+	// checked against its own aggregate.
 	SnapshotTransportsHeader = "X-Tpd-Snapshot-Transports"
 )
 
@@ -587,9 +535,8 @@ func setSnapshotHeaders(w http.ResponseWriter, at time.Time, total int) {
 	w.Header().Set(SnapshotTransportsHeader, strconv.Itoa(total))
 }
 
-// SetEntryTimeout tells the API the store's transport entry TTL so the CXO
-// reconcile path refreshes an unchanged registration a third of the way
-// through it rather than on every visor heartbeat (see reconcileThrottle).
+// SetEntryTimeout gives the API the store's entry TTL, so CXO reconcile refreshes an
+// unchanged entry a third of the way through it (see reconcileThrottle).
 func (api *API) SetEntryTimeout(ttl time.Duration) {
 	if ttl <= 0 {
 		return
@@ -597,10 +544,8 @@ func (api *API) SetEntryTimeout(ttl time.Duration) {
 	api.reconcile.setRefreshGap(ttl / 3)
 }
 
-// SeedReconcile tells the CXO reconcile which transports the store already
-// holds, so it touches rather than rewrites them after a restart. Call after
-// SetEntryTimeout, and only when the store answers GetAllTransports from
-// memory (its live set): otherwise the read is the whole redis index.
+// SeedReconcile makes CXO reconcile touch, not rewrite, stored transports after a restart.
+// Call after SetEntryTimeout, only if GetAllTransports reads from memory.
 func (api *API) SeedReconcile(ctx context.Context) error {
 	entries, err := api.store.GetAllTransports(ctx, true)
 	if err != nil && !errors.Is(err, store.ErrTransportNotFound) {
@@ -610,9 +555,8 @@ func (api *API) SeedReconcile(ctx context.Context) error {
 	return nil
 }
 
-// byKind serves paths like /transports/id:<id> and /transports/edge:<pk>.
-// A ServeMux wildcard fills a whole segment, so the kind is split off here
-// and the value is set as the path value of that name.
+// byKind serves paths like /transports/edge:<pk>. A ServeMux wildcard fills a whole segment,
+// so the kind is split off and the value set as the path value of that name.
 func byKind(handlers map[string]http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		kind, value, ok := strings.Cut(r.PathValue("ref"), ":")

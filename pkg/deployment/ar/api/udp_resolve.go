@@ -16,9 +16,8 @@ import (
 
 const udpResolveTimeout = 5 * time.Second
 
-// resolveOverUDP answers a sudph lookup sent on requester's control
-// connection, and asks the peer to dial back, as GET /resolve/sudph does.
-// It returns an error only when the reply cannot be written.
+// resolveOverUDP answers a sudph lookup on the control connection and asks the peer to
+// dial back. It errors only if the reply cannot be written.
 func (a *API) resolveOverUDP(conn net.Conn, requester cipher.PubKey, req addrresolver.UDPResolveRequest) error {
 	reply := addrresolver.UDPResolveReply{Resolved: req.ID}
 	var target cipher.PubKey

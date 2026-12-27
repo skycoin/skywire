@@ -1,15 +1,13 @@
 // Package services pkg/services/neighbors.go c3-vis-appsvc
 //
-// Services that share a process can read each other's records directly,
-// rather than over dmsg from the same process. The host (a visor, or
-// `skywire svc run`) hands each NeighborsUser a Neighbors before Run.
+// Services in one process read each other's records directly. The host hands each
+// NeighborsUser a Neighbors before Run.
 package services
 
 // Neighbors finds the other services running in the same process.
 type Neighbors interface {
-	// NeighborByType returns the running service of type svcType, or nil
-	// when none runs. A service under its own key may be restarted, so ask
-	// again on each use rather than keeping the answer.
+	// NeighborByType returns the running service of svcType, or nil. A service under its own key
+	// may restart, so ask on each use and do not keep it.
 	NeighborByType(svcType string) Service
 }
 

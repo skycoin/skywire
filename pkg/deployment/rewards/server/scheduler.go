@@ -1,12 +1,7 @@
 // Package rewardsserver pkg/deployment/rewards/server/scheduler.go c3-app-rewards
 //
-// The reward cycle inside the server process, in place of the systemd timer
-// and oneshot unit. The unpaid day is calculated at start, then again when
-// one of its inputs may have changed: a pushed survey that differs where the
-// calculation reads it, a payout address that sent coins, a collection or
-// the close of a day. An hourly check is the safety net. Each calculation
-// hashes its inputs first and writes nothing when they did not change.
-// Work never overlaps, and a failed run is logged and tried again.
+// The reward cycle inside the server process, replacing the systemd timer. It recalculates
+// when inputs may have changed, plus hourly, never overlapping, and retries failures.
 package rewardsserver
 
 import (
@@ -60,9 +55,8 @@ type CalcResult struct {
 	Note string
 }
 
-// Scheduler runs a Cycle: Calc at start, on Trigger after Debounce, after
-// each Collect, at DayCloseDelay past midnight UTC, when Watch saw a spend,
-// and every Interval.
+// Scheduler runs a Cycle at start, on Trigger after Debounce, after each Collect, at
+// DayCloseDelay past UTC midnight, when Watch sees a spend, and every Interval.
 type Scheduler struct {
 	Cycle Cycle
 	// Interval is the fallback Calc, DefaultCycleInterval when zero.
@@ -80,10 +74,8 @@ type Scheduler struct {
 
 	// run is held for the whole of a Calc, a Collect or a payout, so two never overlap.
 	run sync.Mutex
-	// memoryPeak is held for the whole of a Calc or a Collect, and by
-	// MemoryPeakExclusive, so the bandwidth collection and the metrics digest
-	// never hold their data at once. Taken before run, so a Calc waiting for
-	// the digest holds no payout back.
+	// memoryPeak stops bandwidth collection and the metrics digest holding data at once.
+	// Take it before run, so a waiting Calc holds no payout back.
 	memoryPeak sync.Mutex
 	mu         sync.Mutex
 	st         CycleStatus
@@ -506,9 +498,8 @@ type CycleConfig struct {
 	PruneBelow string
 	// DayCloseDelay is when, after midnight UTC, a day is final, DefaultDayCloseDelay when zero.
 	DayCloseDelay time.Duration
-	// TransportDiscovery finds transport discovery in this process, whose
-	// records the bandwidth collection then reads directly. Nil fetches them
-	// over dmsg.
+	// TransportDiscovery finds TPD in this process so bandwidth collection reads it directly.
+	// Nil fetches over dmsg.
 	TransportDiscovery TransportDiscoveryLookup
 }
 

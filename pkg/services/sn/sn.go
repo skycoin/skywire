@@ -1,13 +1,7 @@
 // Package sn pkg/services/sn/sn.go c3-vis-appsvc
 //
-// setup-node as a pkg/services.Service. Listens on dmsg port 36 for
-// route-setup RPC requests; optionally builds a transport manager
-// for the cascade-route-setup path that reaches visors over STCPR.
-//
-// Block shape supports either inline router.SetupConfig fields or a
-// `config_path` indirection (the existing per-service JSON file).
-// E2E uses the file path; tighter "all-in-one" deployments can
-// embed the config inline.
+// setup-node as a pkg/services.Service. It serves route-setup RPC on dmsg port 36, with
+// config inline or from `config_path`.
 package sn
 
 import (
@@ -47,17 +41,13 @@ func init() {
 	services.Register(Type, factory)
 }
 
-// Config is the JSON configuration for setup-node. Embeds
-// router.SetupConfig so callers can either set those fields inline
-// in the block (small all-in-one deployments) or point at a file
-// via ConfigPath (production / CI e2e — the file wins when set).
+// Config is the setup-node JSON config. router.SetupConfig fields go inline or in a
+// ConfigPath file, which wins when set.
 type Config struct {
 	router.SetupConfig
 
-	// ConfigPath, when non-empty, is the path to a JSON file
-	// containing a router.SetupConfig. Read at Run() time; values
-	// from the file overwrite any inline equivalents. Mutually
-	// exclusive in spirit (inline config is the alternative).
+	// ConfigPath, if set, is a router.SetupConfig JSON file read at Run. Its values overwrite
+	// inline ones.
 	ConfigPath string `json:"config_path,omitempty"`
 
 	MetricsAddr string `json:"metrics_addr,omitempty"`
@@ -66,9 +56,8 @@ type Config struct {
 	Tag         string `json:"tag,omitempty"`
 }
 
-// LoadFile reads a setup-node config file. Returns the inner
-// SetupConfig directly because the file-based path doesn't carry
-// the supervisor-only fields (MetricsAddr, PProfMode, etc.).
+// LoadFile reads a setup-node config file into SetupConfig, as the file carries no
+// supervisor-only fields.
 func LoadFile(path string) (*router.SetupConfig, error) {
 	data, err := os.ReadFile(path) //nolint:gosec
 	if err != nil {
@@ -139,9 +128,8 @@ func (s *service) Run(ctx context.Context) error {
 	// level for every other service and library sharing the process.
 	log = services.NewLogger(tag, conf.LogLevel)
 
-	// Never log the whole SetupConfig: it embeds this node's SECRET KEY, and
-	// cipher.SecKey.String() returns the raw hex rather than a mask, so no
-	// verb is safe here. Log the fields that are useful for diagnosis instead.
+	// Never log the whole SetupConfig. It holds the SECRET KEY, and SecKey.String() returns raw
+	// hex, so no format verb is safe.
 	log.Infof("Config: public_key=%s transport_discovery=%s log_level=%s cascade=%t transport=%t",
 		conf.PK, conf.TransportDiscovery, conf.LogLevel, conf.Cascade != nil, conf.Transport != nil)
 	sn, err := router.NewNode(ctx, conf)
@@ -168,9 +156,8 @@ func (s *service) Run(ctx context.Context) error {
 		defer s.startCascade(runCtx, conf, sn, log, mLog)()
 	}
 
-	// DMSG HTTP /health and /stats served via the setup-node's own
-	// DMSG client (avoids "no associated listener" from a duplicate
-	// client with the same PK).
+	// Serve /health and /stats on the setup node's own dmsg client, as a second client with the
+	// same PK gives "no associated listener".
 	s.startDMSGHealth(runCtx, conf, sn, collector, log)
 
 	if err := sn.Serve(runCtx, collector); err != nil {
@@ -232,11 +219,8 @@ func (s *service) startCascade(
 		if hcErr != nil {
 			log.WithError(hcErr).Warn("Failed to build AR HTTP client — AR disabled")
 		} else {
-			// sn is a server-side proxy / forwarder; it doesn't
-			// register itself as a visor at the AR, so the v6 HTTP
-			// client is intentionally nil here. The visor-side
-			// init_transport supplies httpCV6 when the operator's AR
-			// URL is plain HTTP.
+			// sn only forwards and never registers at the AR, so the v6 HTTP client is nil. The visor's
+			// init_transport supplies it.
 			arC, _ = addrresolver.NewHTTP( //nolint:errcheck
 				conf.Transport.AddressResolver,
 				conf.PK, conf.SK,
@@ -294,12 +278,8 @@ func (s *service) startDMSGHealth(
 	mux.Handle("/stats", statsHandler(collector, deployment.Prod.SurveyWhitelist))
 
 	snClient := sn.DmsgClient()
-	// Fold pprof + /debug/log onto the main dmsg :80 (survey-gated) instead of a
-	// separate :81 listener. Note WithDebug gates ONLY /debug/ — /health and
-	// /stats fall through to the mux, which is why /stats carries its own
-	// whitelist above. The ring buffer captures route-setup logs (the
-	// router logs via the global logger) so /debug/log needs no disk file —
-	// e.g. the live id-reservation failures behind the /stats counters.
+	// Put pprof and /debug/log on dmsg :80 behind the survey gate. WithDebug gates only /debug/,
+	// so /stats has its own whitelist. The ring buffer needs no log file.
 	rb := logging.RingBufferHooked(ctx, conf.LogHookLevel)
 	handler := dmsghttp.WithDebug(mux, deployment.Prod.SurveyWhitelist, rb.Bytes)
 	go func() {
@@ -311,32 +291,8 @@ func (s *service) startDMSGHealth(
 	log.Infof("DMSG HTTP (health/stats/debug) available at %s", dmsgAddr)
 }
 
-// statsHandler serves the route-setup metrics snapshot, restricted to the
-// survey whitelist.
-//
-// It used to be public and blanked the structured public keys before encoding
-// (RecentFailures[].SrcPK / DstPK, TopDestinations[].PK,
-// TopFailedDestinations[].PK) with the comment "strip src/dst PKs to avoid
-// leaking visor topology". That did not work. The FailureEvent.Error string is
-// not sanitized and carries the same keys verbatim, e.g.
-//
-//	failed to reserve route ids: reserve routeID from
-//	03d672c32a56a666a4931f6327ff85874af614dccf17b19cc6f665b1219c317dd7
-//	failed: context deadline exceeded
-//
-// so the topology went out anyway; all the blanking removed was the
-// machine-readable half — exactly the fields needed to answer "which
-// destination is failing", which a live incident could not get.
-//
-// The stripping was written as if /stats were already behind the survey
-// whitelist. It was not: dmsghttp.WithDebug gates only paths under /debug/,
-// and /stats fell through to the plain mux, unauthenticated to anyone able to
-// dial the setup node over dmsg. So the choice was never "gate or sanitize" —
-// there was no gate and no working sanitizer. Gating it is what makes the
-// stated intent true, and once the endpoint is actually restricted there is no
-// reason to withhold the fields from the operators it is restricted to.
-//
-// /health stays public; it carries no keys beyond the node's own.
+// statsHandler serves route-setup metrics, restricted to the survey whitelist. Blanking keys
+// did not work, as error strings carry them. /health stays public.
 func statsHandler(collector *setupmetrics.Collector, whitelist []cipher.PubKey) http.Handler {
 	gated := dmsghttp.WhitelistMiddleware(whitelist, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -349,19 +305,14 @@ func statsHandler(collector *setupmetrics.Collector, whitelist []cipher.PubKey) 
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		// Not whitelisted: the aggregate, plus this caller's OWN rows. See
-		// setupmetrics/own_view.go — a visor asking about the routes IT set up
-		// learns nothing it did not already know, and the empty
-		// top_destinations[].pk / recent_failures[].src_pk an ordinary operator
-		// used to get is what made the endpoint useless to everyone off the
-		// seven-key survey whitelist.
+		// A caller off the whitelist gets the aggregate and its own rows, which reveal nothing new to
+		// it (see setupmetrics/own_view.go).
 		json.NewEncoder(w).Encode(collector.SnapshotFor(remotePK(r), false)) //nolint:errcheck,gosec
 	})
 }
 
-// remotePK extracts the caller's public key from a dmsg RemoteAddr
-// ("<pk>:<port>"). Returns the null key when the address will not parse — the
-// caller then gets the aggregate alone.
+// remotePK reads the caller's key from a dmsg RemoteAddr "<pk>:<port>". The null key, on a
+// parse failure, gets the aggregate only.
 func remotePK(r *http.Request) cipher.PubKey {
 	if r == nil {
 		return cipher.PubKey{}
@@ -377,10 +328,8 @@ func remotePK(r *http.Request) cipher.PubKey {
 	return pk
 }
 
-// getHTTPClient returns an *http.Client for the given service URL,
-// dispatching on URL scheme: dmsg:// URLs get a client backed by a
-// dmsghttp.HTTPTransport routed through snDmsgC, http(s):// URLs
-// get a plain http.Client.
+// getHTTPClient returns a client for service, over dmsghttp through snDmsgC for dmsg:// URLs
+// and plain for http(s).
 func getHTTPClient(snDmsgC *dmsg.Client, service string) (*http.Client, error) {
 	if service == "" {
 		return nil, fmt.Errorf("service URL is empty")

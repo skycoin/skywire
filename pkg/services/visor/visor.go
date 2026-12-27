@@ -1,19 +1,7 @@
 // Package visor pkg/services/visor/visor.go c3-vis-appsvc
 //
-// skywire-visor as a pkg/services.Service. Lets `skywire svc run`
-// host a visor alongside the deployment services (or alongside
-// other visors) in one process. Useful for:
-//   - laptop / single-host all-in-one demos
-//   - CI e2e collapses where one visor can co-locate with the
-//     services container
-//   - embedded / hackathon deployments where running multiple
-//     binaries is awkward
-//
-// Block schema is `{ "type": "visor", "config_path": "..." }`. The
-// visor's own JSON config is too large to comfortably embed inline
-// in services.json (~200 lines of nested fields), so this wrapper
-// only supports the file-path indirection. The standalone
-// `skywire-visor` and `skywire visor` commands are unchanged.
+// skywire-visor as a pkg/services.Service, so `skywire svc run` can host it. The block takes
+// only `config_path`, as the visor config is too large to embed.
 package visor
 
 import (
@@ -70,11 +58,8 @@ type service struct {
 	log *logging.Logger
 }
 
-// Run loads the visor's config file and hands off to the visor's
-// main run loop with the supervisor's ctx as the parent. When the
-// supervisor cancels its ctx (SIGINT, sibling-service error), the
-// visor unwinds via the same SignalContext path the standalone
-// binary uses.
+// Run loads the config and runs the visor under the supervisor's ctx, unwinding through the
+// same SignalContext path as the standalone binary.
 func (s *service) Run(ctx context.Context) error {
 	path := filepath.Clean(s.cfg.ConfigPath)
 	f, err := os.Open(path) //nolint:gosec

@@ -1,20 +1,7 @@
 // Package api pkg/deployment/tpd/api/cxo_perkey_publisher.go c3-net-discovery
 //
-// CXO publisher for the per-key transport rollup: every visor's transports
-// counted by type, the GET /all-transports/per-key-stats body, at
-//
-//	perkey/stats
-//
-// It is the slower tier cxo_stats_publisher.go leaves this body out of. At
-// ~38 KB gzipped it is too big for the stats feed a dashboard holds open,
-// and the whole point is not to be the all-transports snapshot (~2.6 MB) a
-// reader would otherwise download to count per key itself — which is what
-// the network view did on every refresh.
-//
-// The body carries the same completeness stamp as the stats feed, judged on
-// the transport total, and the same holdover: after a TPD restart the
-// registry refills from near zero, and a per-key table read mid-refill shows
-// most visors with too few transports and nothing to say so.
+// Feed of per-key transport counts at perkey/stats, too big for the stats feed. It has the
+// same completeness stamp and holdover, because the registry refills after a restart.
 package api
 
 import (
@@ -35,14 +22,11 @@ import (
 // PerKeyPath is the one leaf the per-key feed writes.
 const PerKeyPath = "perkey/stats"
 
-// perKeyPublishInterval is the republish cadence. Registrations lapse on a
-// 5-minute TTL, so a minute keeps the counts as fresh as the network view's
-// own 5-minute cache wants them without republishing faster than they move.
+// perKeyPublishInterval is a minute, fresh enough for the network view's 5-minute cache.
 const perKeyPublishInterval = time.Minute
 
-// PerKeyStats is the body published at PerKeyPath. Keys is the
-// /all-transports/per-key-stats body verbatim; the rest is the completeness
-// stamp.
+// PerKeyStats is the body at PerKeyPath. Keys is the /all-transports/per-key-stats body and
+// the rest is the completeness stamp.
 type PerKeyStats struct {
 	Keys  map[string]map[string]int `json:"keys"`
 	Total int                       `json:"total_transports"`
@@ -77,10 +61,8 @@ type PerKeyCXOPublisher struct {
 	lastError error
 }
 
-// StartPerKeyCXOPublisher constructs the publisher on the given DMSG client
-// and TPD secret key and starts its ticker. The feed is open to any
-// subscriber, like the HTTP endpoint it mirrors. Best-effort: HTTP stays the
-// source of truth, so the caller should log and continue on error.
+// StartPerKeyCXOPublisher starts a feed open to any subscriber. It is best-effort, so log an
+// error and continue, as HTTP stays the source of truth.
 func StartPerKeyCXOPublisher(ctx context.Context, api *API, dmsgC *dmsg.Client, sk cipher.SecKey, logger logging.FieldLogger) (*PerKeyCXOPublisher, error) {
 	log := logging.MustGetLogger("tpd-cxo-perkey-pub")
 
@@ -141,9 +123,8 @@ func (p *PerKeyCXOPublisher) loop(ctx context.Context) {
 	}
 }
 
-// publishOnce writes one sample, unless it looks partial while a complete
-// one still stands on the feed within statsIncompleteHoldover — the stats
-// feed's rule, for the same reason.
+// publishOnce writes one sample, unless it looks partial while a complete one still stands
+// within statsIncompleteHoldover, as in the stats feed.
 func (p *PerKeyCXOPublisher) publishOnce(ctx context.Context, now time.Time) {
 	entries := p.entries(ctx)
 	if len(entries) == 0 {

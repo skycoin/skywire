@@ -8,9 +8,8 @@ import (
 	"github.com/skycoin/skywire/pkg/routing"
 )
 
-// buildDenseGraph makes a layered mesh: `layers` layers of 6 nodes each,
-// every node in layer i fully connected to every node in layer i+1 — a dense
-// multi-path graph that reproduces the BFS branching blow-up.
+// buildDenseGraph makes a layered mesh of 6 nodes a layer, with adjacent layers fully linked,
+// to reproduce the BFS branching blow-up.
 func buildDenseGraph(tb testing.TB, layers int) (*Graph, cipher.PubKey, cipher.PubKey) {
 	tb.Helper()
 	const width = 6
@@ -67,9 +66,8 @@ func BenchmarkGetRouteWeightedUncached(b *testing.B) {
 	}
 }
 
-// BenchmarkGetRouteWeightedCached is the fleet's actual pattern: the same
-// (src,dst,params) requested repeatedly against one graph. Every request after
-// the first is a memo hit — the search runs once per graph, not per request.
+// BenchmarkGetRouteWeightedCached is the fleet's pattern of one request repeated on one graph.
+// Every request after the first is a memo hit.
 func BenchmarkGetRouteWeightedCached(b *testing.B) {
 	g, src, dst := buildDenseGraph(b, 5)
 	if _, err := g.GetRouteWeighted(context.Background(), src, dst, 0, 6, 5, true); err != nil {

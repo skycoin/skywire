@@ -33,9 +33,8 @@ func busyRecord(id uuid.UUID, pos uint64) telemetrywire.CheckpointEntry {
 	return e
 }
 
-// On a link far busier than the 128 MiB the recent checkpoints span per
-// minute, the paced rows of both edges still match, against the real
-// script: they are applied in the same phase.
+// On a very busy link, both edges' paced rows still match against the real script, as they
+// apply in the same phase.
 func TestPacedCheckpointsStillMatchOnABusyLink(t *testing.T) {
 	url := os.Getenv("SKYWIRE_TEST_REDIS")
 	if url == "" {

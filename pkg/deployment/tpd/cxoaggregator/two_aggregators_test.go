@@ -1,24 +1,5 @@
-// Package cxoaggregator — two_aggregators_test.go: guards the regression
-// where TPD's SECOND CXO aggregator (the dedicated tp-list feed on its own
-// DMSG port, #4152) never accepted inbound visor announces.
-//
-// Root cause: cxoaggregator.New built its CXO node from node.NewConfig(),
-// whose defaults bind a TCP listener on :8870 and an RPC listener on :8871.
-// TPD constructs TWO aggregators in one process on ONE dmsg client (port-50
-// telemetry + port-69 tp-list). The first grabbed :8870/:8871; the second's
-// node.NewNode failed on "address already in use", so New returned an error
-// and the tp-list aggregator was never created — it never dmsg-Listened on
-// its port and never accepted the visors' tp-list announces, leaving TPD's
-// transport count short of what the visors actually publish. The publisher
-// path (treestore.NewWithDMSG) has always zeroed those listeners; the fix
-// does the same in the aggregator.
-//
-// This test builds two aggregators on ONE dmsg client (the second on a
-// distinct port), then drives a real visor publisher on that second port to
-// AnnounceTo the TPD and publish a tp-list leaf, and asserts the SECOND
-// aggregator accepted the announce and reconciled the transport into the
-// sink. It fails before the fix at the second New (bind collision) and
-// passes after.
+// Package cxoaggregator tests that a second aggregator on one dmsg client accepts announces.
+// Its CXO node must not bind the default TCP and RPC ports, which the first one holds (#4152).
 package cxoaggregator
 
 import (
@@ -41,14 +22,8 @@ import (
 )
 
 func TestTwoAggregatorsShareOneClientSecondAccepts(t *testing.T) {
-	// 2 minutes, not 30 seconds. This drives a real dmsg handshake, a CXO
-	// subscribe, a Root delivery and a fill — on an idle machine the whole test
-	// takes 0.14s, so a passing run costs nothing extra, but on a contended CI
-	// runner the chain can stall well past 30s. It was failing intermittently on
-	// darwin (passing most runs, failing some) and more often on the slower
-	// windows runners. Intermittent is the tell: a deadlock would fail every
-	// time, on every platform, including locally — it does not (20 consecutive
-	// local runs pass, and 5 more under -race).
+	// 2 minutes because a contended CI runner can stall this dmsg and CXO chain well past 30s.
+	// A passing run takes well under a second, so the long limit costs nothing.
 	const timeout = 2 * time.Minute
 
 	env := dmsgtest.NewEnv(t, timeout)
@@ -81,9 +56,8 @@ func TestTwoAggregatorsShareOneClientSecondAccepts(t *testing.T) {
 	t.Cleanup(func() { _ = agg.Close() }) //nolint:errcheck
 	agg.Run(ctx)
 
-	// SECOND aggregator: the dedicated tp-list feed on its own port. This is
-	// the call that returned "address already in use" before the fix, because
-	// its node.NewNode tried to bind :8870 again.
+	// The second aggregator is the tp-list feed on its own port. New fails here with
+	// "address already in use" if its CXO node binds :8870 again.
 	tplAgg, err := New(tpdClient, tpdSK, sink, Config{
 		DmsgPort: skyenv.DmsgVisorTPListCXOPort,
 		Logger:   logging.MustGetLogger("tpd-cxo-tplist-aggregator"),
@@ -133,9 +107,8 @@ func TestTwoAggregatorsShareOneClientSecondAccepts(t *testing.T) {
 		time.Sleep(100 * time.Millisecond)
 	}
 
-	// The SECOND aggregator must accept the inbound announce, subscribe, fill
-	// the tiny Root, and reconcile the transport into the sink — proving it is
-	// actually listening on its DMSG port.
+	// The second aggregator must accept the announce, fill the Root and reconcile the transport
+	// into the sink, which proves it is listening on its dmsg port.
 	wantID := transport.MakeTransportID(visorPK, remotePK, tptypes.STCP)
 	require.Eventuallyf(t, func() bool {
 		sink.mu.Lock()

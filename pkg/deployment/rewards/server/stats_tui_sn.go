@@ -1,20 +1,7 @@
 // Package rewardsserver pkg/deployment/rewards/server/stats_tui_sn.go c3-app-rewards
 //
-// The route setup nodes, in the terminal panel.
-//
-// Every route in the network is negotiated by a route setup node, and until now
-// nothing on the reward site said anything about them. The transport and uptime
-// views describe what the network is made of; the setup nodes describe whether a
-// route across it can actually be established. A setup node refusing nearly
-// every request — circuit breakers open, destinations unreachable — leaves no
-// mark on any existing chart: the transports are still registered, the visors
-// are still online, and routing is simply not working.
-//
-// The nodes are enumerated from the deployment's route_setup_nodes list rather
-// than hardcoded (that list is NOT transport_setup, which is a different set of
-// keys for a different job), and a node that does not answer is drawn as an
-// explicit unreachable row. Silently omitting it would make a dead setup node
-// look like a deployment that has one fewer.
+// The route setup nodes panel, since a node refusing setups shows on no other chart.
+// Nodes come from route_setup_nodes, not transport_setup, and silent ones are shown.
 package rewardsserver
 
 import (
@@ -37,12 +24,8 @@ type snNode struct {
 	// Err is set when the node did not answer. The row is still drawn.
 	Err  string
 	Snap setupmetrics.StatsSnapshot
-	// DestsTracked and DestsBreakerOpen summarize the per-destination table.
-	// The destinations themselves cannot be named: the setup node's /stats
-	// handler deliberately blanks every PK in top_destinations,
-	// top_failed_destinations and recent_failures so the endpoint does not
-	// leak network topology. The counts are still a measurement; the names
-	// are simply not on the wire.
+	// DestsTracked and DestsBreakerOpen are counts only, because the setup node's /stats
+	// blanks every destination PK to avoid leaking topology.
 	DestsTracked     int
 	DestsBreakerOpen int
 }
@@ -51,10 +34,8 @@ type snStats struct {
 	Nodes []snNode
 }
 
-// gatherSetupNodeStats reads /stats from every configured route setup node.
-// Concurrently: the dmsg HTTP client's timeout is 45s and an unreachable node
-// spends all of it, which would otherwise be paid once per node in series.
-// As with every other source here, a failure is recorded, never returned.
+// gatherSetupNodeStats reads every setup node's /stats concurrently, as an unreachable
+// one spends the whole 45s timeout. Failures are recorded, never returned.
 func gatherSetupNodeStats() snStats {
 	pks := deployment.Prod.RouteSetupNodes
 	if len(pks) == 0 {
@@ -80,10 +61,7 @@ func gatherSetupNodeStats() snStats {
 				}
 				seen[d.PK] = true
 			}
-			// top_failed_destinations is a re-ranking of the same table, so it
-			// adds nothing to the count — except that both are PK-blanked, so
-			// they cannot be de-duplicated by key and only the larger of the
-			// two is a defensible count.
+			// Both lists are PK-blanked and cannot be de-duplicated, so take the larger count.
 			if n := len(nodes[i].Snap.TopFailedDestinations); n > nodes[i].DestsTracked {
 				nodes[i].DestsTracked = n
 			}
@@ -134,9 +112,7 @@ func renderSNOutcomeANSI(s snStats, width int) string {
 	for _, n := range s.Nodes {
 		b.WriteString(fmt.Sprintf("  %s%s%s\n", aDim, n.PK, aReset))
 		if n.Err != "" {
-			// The reason is wrapped: a dmsg fetch error embeds the whole
-			// 66-character key in the URL it failed on, which alone is wider
-			// than the panel.
+			// Wrap the reason, as a dmsg error holds a full key in its URL, wider than the panel.
 			b.WriteString(fmt.Sprintf("    %sunreachable%s\n", aRed, aReset))
 			b.WriteString(tuiWrap("      " + n.Err))
 			continue
@@ -150,9 +126,7 @@ func renderSNOutcomeANSI(s snStats, width int) string {
 			aRed, snap.Failed, aReset,
 			aYellow, snap.ConcurrencyDrops, aReset,
 			aCyan, snap.ActiveRequests, aReset))
-		// A zero-request node draws no rate bar. A 0% success rate over zero
-		// attempts is not a failing node, it is an idle one, and a red empty
-		// bar would report the first while measuring the second.
+		// A node with no requests is idle, not failing, so draw no rate bar.
 		if snap.TotalRequests == 0 {
 			b.WriteString(fmt.Sprintf("    %sno route-setup requests recorded in this uptime window%s\n", aDim, aReset))
 		} else {
@@ -229,10 +203,7 @@ func renderSNLatencyANSI(s snStats, width int) string {
 				aDim, row.name, aReset, tuiBar(frac, 24, col), aBold, row.v, aReset))
 		}
 		b.WriteString(fmt.Sprintf("    %s%d samples · mean %d ms%s\n", aDim, l.Count, l.Mean, aReset))
-		// The percentile curve is only a curve once the percentiles are drawn
-		// from distinct samples. Below ten, p95 and p99 land on the same
-		// element and the plot draws a step that is an artifact of the ring
-		// size, not of the network.
+		// Below ten samples p95 and p99 are the same element, so the curve would be an artifact.
 		if l.Count >= 10 {
 			curves = append(curves, tuiPlot("ROUTE SETUP LATENCY — percentile curve (ms)",
 				[]float64{float64(l.Min), float64(l.P50), float64(l.P95), float64(l.P99), float64(l.Max)},
@@ -251,10 +222,8 @@ func renderSNLatencyANSI(s snStats, width int) string {
 	return b.String()
 }
 
-// renderSNFailuresANSI breaks the failures down by reason. This is the panel
-// that distinguishes "the destination is down" from "this setup node is the
-// problem": source_unreachable and concurrency_limit are the node's own,
-// destination_rules and circuit_open are the network's.
+// renderSNFailuresANSI breaks failures down by reason. source_unreachable and
+// concurrency_limit are the node's own, destination_rules and circuit_open the network's.
 func renderSNFailuresANSI(s snStats, width int) string {
 	var b strings.Builder
 	b.WriteString(tuiRule("ROUTE SETUP FAILURES — by reason", width))
@@ -307,9 +276,8 @@ func renderSNFailuresANSI(s snStats, width int) string {
 	return b.String()
 }
 
-// renderSNRouteLenANSI draws the hop-count histogram of successful setups. It
-// counts successes only, so a node failing everything has an empty histogram
-// and says so rather than drawing a bar chart of nothing.
+// renderSNRouteLenANSI draws the hop-count histogram of successful setups only, and says
+// when there are none.
 func renderSNRouteLenANSI(s snStats, width int) string {
 	var b strings.Builder
 	b.WriteString(tuiRule("ROUTE SETUP ROUTE LENGTH — hops per successful setup", width))

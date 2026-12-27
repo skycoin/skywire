@@ -50,50 +50,12 @@ func New(log *logging.Logger, conf config.Config) *API {
 }
 
 func setupDmsgC(conf config.Config, log *logging.Logger) *dmsg.Client {
-	// Honor conf.Dmsg.SessionsCount the same way RSN does
-	// (pkg/router/setupnode.go:83). dmsg.DefaultConfig hardcodes
-	// MinSessions=1, so without this override TPS would dial a single
-	// random seed server and the Serve loop would park on <-errCh as
-	// soon as that one session establishes. For the registering
-	// variant (TPS publishes its own dmsg-disc entry), that one
-	// session has to also be one that can forward to the discovery PK
-	// — when the random pick can't reach the discovery, PutEntry
-	// returns dmsg error 202 forever and the entry stays unpublished
-	// until the session dies. SessionsCount=6 in the prod TPS configs
-	// covers every seed server so at least one path to the discovery
-	// always exists.
+	// Honor conf.Dmsg.SessionsCount as RSN does (pkg/router/setupnode.go). With the default
+	// MinSessions=1, the one random server may not reach the discovery and the entry stays unsent.
 	dmsgConf := &dmsg.Config{MinSessions: conf.Dmsg.SessionsCount}
 
-	// Single dmsg client with self-hosted dmsg-discovery — matches the
-	// visor's post-#3136 bootstrap (pkg/visor/init_dmsg.go + pkg/dmsg/dmsgc/
-	// dmsgc.go). Plain-HTTP discovery (conf.Dmsg.Discovery) is no longer
-	// supported for deployment services; conf.Dmsg.DiscoveryDmsg is
-	// required.
-	//
-	// The seed-server set is conf.Dmsg.Servers plus the embedded servers of
-	// the deployment whose discovery this is, deduped by Static PK. A private
-	// deployment gets none of prod's servers. Same merge
-	// shape as dmsgsrv.buildTransitDmsg (pkg/services/dmsgsrv/
-	// dmsgsrv.go) and the RSN (pkg/router/setupnode.go).
-	//
-	// Pattern:
-	//   - direct.Client preloaded with the local PK + dmsg-disc PK,
-	//     synthesizing client entries that delegate to every seed
-	//     server. Reads (Entry/AvailableServers) short-circuit through
-	//     this for service PKs and configured servers — no HTTP-over-
-	//     dmsg round-trip to the entry-less, root-of-trust dmsg-disc.
-	//   - disc.NewHTTP against the dmsg:// URL with an empty http.Client.
-	//   - NewRegisteringFallbackDiscClient over (direct, http): READ
-	//     direct-first, WRITE via dmsg-HTTP so the service's own entry
-	//     IS published to the real dmsg-discovery.
-	//   - SINGLE dmsg.Client built against the wrapped disc.
-	//   - SeedEntryCache for every seed server (bootstrap dial path
-	//     + the Serve-loop fallback in #3146).
-	//   - httpC.Transport wired to dmsghttp.MakeHTTPTransport(dmsgC)
-	//     AFTER construction — the transport isn't invoked until the
-	//     first PostEntry/Entry call, by which time Serve has already
-	//     established sessions to the seeded servers. Same ordering the
-	//     visor relies on.
+	// One dmsg client with dmsg-only discovery, so conf.Dmsg.DiscoveryDmsg is required. It reads
+	// the direct client first and writes over dmsg-HTTP, whose transport is wired afterwards.
 	httpC := &http.Client{}
 	dmsgDisc := disc.NewHTTP(conf.Dmsg.DiscoveryDmsg, httpC, log)
 
@@ -130,12 +92,8 @@ func setupDmsgC(conf config.Config, log *logging.Logger) *dmsg.Client {
 	return client
 }
 
-// dmsgServicePKs extracts the public key from a dmsg:// service URL
-// (e.g. "dmsg://<pk>:<port>") so the dmsg-discovery PK can be added to
-// the static seed-client mapping. Returns an empty slice for blank or
-// malformed URLs — the caller is then bootstrapped with only its own
-// PK in the synthetic seed map, which is the same shape as a brand-new
-// service with no DiscoveryDmsg configured.
+// dmsgServicePKs extracts the key from a dmsg:// URL for the seed-client map. A blank or
+// malformed URL returns an empty slice.
 func dmsgServicePKs(discoveryDmsg string) cipher.PubKeys {
 	if discoveryDmsg == "" {
 		return nil

@@ -18,10 +18,8 @@ import (
 	"github.com/skycoin/skywire/pkg/transport"
 )
 
-// fakeStore is a minimal store.Store: it embeds the interface (so it satisfies
-// the type) and only implements the two edge-lookup methods the graph builder
-// actually calls. Any other method would panic if invoked, which is the
-// desired signal that the handler reached unexpected code.
+// fakeStore embeds store.Store and implements only the edge lookups, so any other call
+// panics and shows unexpected code was reached.
 type fakeStore struct {
 	store.Store
 	transports map[cipher.PubKey][]*transport.Entry

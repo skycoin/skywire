@@ -20,17 +20,8 @@ import (
 	"github.com/skycoin/skywire/pkg/transport"
 )
 
-// /all-transports/stats and /all-transports/per-key-stats are two reductions
-// of one cached slice, so read off one snapshot the per-key sum is exactly
-// twice the aggregate total — every transport is two edges and nothing is
-// deduplicated. The headers say WHICH snapshot each body came from, which is
-// what lets a consumer check that identity instead of checking it against
-// whatever the aggregate happens to read at some other moment.
-//
-// Without the stamp a consumer comparing the two across the network total's
-// own movement (measured at 2.4x inside forty seconds, skycoin/skywire#4513)
-// finds them tens of percent apart and concludes the per-key index is losing
-// edges. It is not; the two fetches described different moments.
+// On one snapshot the per-key sum is exactly twice the aggregate total. The headers say which
+// snapshot each body came from, so consumers can check this (skycoin/skywire#4513).
 func TestSnapshotHeadersMakeTheTwoViewsComparable(t *testing.T) {
 	ctx := context.Background()
 	mock := newTestStore(t)

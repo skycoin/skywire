@@ -1,18 +1,7 @@
 // Package api pkg/deployment/tpd/api/cxo_register.go c3-net-discovery
 //
-// CXO-driven register / deregister entry points. The visor publishes
-// transports/<uuid>/entry and transports/<uuid>/tombstone leaves on
-// its TreeStore feed; pkg/deployment/tpd/cxoaggregator dispatches
-// those leaves to these methods on the API.
-//
-// The auth check (reporter must be an edge of the entry / existing
-// entry) is duplicated here even though CXO already authenticates the
-// publishing visor by Root signature: the Root sig proves the visor
-// PK that signed it, but the leaf itself can carry any payload, so
-// TPD has to reject entries that name an unrelated PK as an edge.
-// This is the parity check for the SW-Sig httpauth used by the v2/v3
-// HTTP register endpoints, where the "auth PK is an edge" filter is
-// applied during registerTransportV3 (see endpoints.go).
+// CXO register and deregister entry points. The reporter must be an edge of the entry,
+// since the Root signature proves the signer but not the leaf's content.
 package api
 
 import (
@@ -28,11 +17,8 @@ import (
 	"github.com/skycoin/skywire/pkg/transport"
 )
 
-// RegisterTransportFromCXO applies a transport entry published by a
-// visor on its TreeStore feed. Mirrors the work the v3 HTTP register
-// handler does: store write, per-entry heartbeat, mirrorEdges, and
-// per-visor heartbeat. Returns an error on auth failure or store
-// failure; the aggregator logs it at debug.
+// RegisterTransportFromCXO applies a visor's published entry like the v3 HTTP handler. It
+// returns an error on auth or store failure.
 func (api *API) RegisterTransportFromCXO(ctx context.Context, entry *transport.Entry, reporter cipher.PubKey, version string) error {
 	if entry == nil {
 		return errors.New("nil entry")
@@ -49,12 +35,8 @@ func (api *API) RegisterTransportFromCXO(ctx context.Context, entry *transport.E
 		return fmt.Errorf("register batch: %w", err)
 	}
 
-	// Heartbeat into the per-transport uptime tables. Pre-uptime
-	// visors won't carry a usable Type and the store's
-	// RecordTransportHeartbeat early-returns on the type filter; we
-	// still call it so a v3-shaped entry from a current visor sets
-	// today's slot bit on register tick (the same behavior the HTTP
-	// v3 handler has at endpoints.go:94).
+	// Record the per-transport heartbeat, as the HTTP v3 handler does. The store skips entries
+	// without a usable Type.
 	if err := api.store.RecordTransportHeartbeat(ctx, entry.ID, string(entry.Type), time.Time{}); err != nil {
 		// Best-effort — uptime is auxiliary and the store layer logs.
 		_ = err //nolint:errcheck
@@ -73,9 +55,8 @@ func (api *API) RegisterTransportFromCXO(ctx context.Context, entry *transport.E
 	return nil
 }
 
-// DeregisterTransportFromCXO applies a tombstone published by a visor
-// on its TreeStore feed. An unknown ID is a no-op (idempotent — a
-// tombstone that arrives after TPD-side eviction is normal).
+// DeregisterTransportFromCXO applies a visor's tombstone. An unknown ID is a no-op, which is
+// normal after TPD-side eviction.
 func (api *API) DeregisterTransportFromCXO(ctx context.Context, id uuid.UUID, reporter cipher.PubKey) error {
 	existing, err := api.store.GetTransportByID(ctx, id)
 	if err != nil {
@@ -101,30 +82,21 @@ func (api *API) DeregisterTransportFromCXO(ctx context.Context, id uuid.UUID, re
 	return nil
 }
 
-// ReconcileTransportsFromCXO applies a visor's full transport list published as a
-// single snapshot leaf (transports/list). It is the declarative replacement for the
-// per-transport entry (register) + tombstone (deregister) leaves: register/refresh
-// every entry the reporter is an edge of, and deregister any of the reporter's
-// existing transports that are ABSENT from the list (absence = deletion). Idempotent
-// and self-healing — a dropped update is corrected by the next snapshot.
+// ReconcileTransportsFromCXO applies a visor's full list (transports/list). It registers or
+// refreshes each entry and deregisters the reporter's absent ones.
 func (api *API) ReconcileTransportsFromCXO(ctx context.Context, entries []*transport.Entry, reporter cipher.PubKey, version string) error {
 	return api.reconcileFromCXO(ctx, entries, reporter, version, true)
 }
 
-// RefreshTransportsFromCXO registers and refreshes the reporter's listed
-// transports like ReconcileTransportsFromCXO, but deletes nothing. It is for a
-// list that is known to be old — the aggregator re-applying a reporter's last
-// good snapshot after a failed fetch — whose absences prove nothing: a
-// transport created since (say by a browser tab dialing this hub) is simply
-// not in it, and deleting on that basis removed the other edge's fresh entry.
+// RefreshTransportsFromCXO is ReconcileTransportsFromCXO without deletes, for a list known
+// to be old, whose absences prove nothing and could remove fresh entries.
 func (api *API) RefreshTransportsFromCXO(ctx context.Context, entries []*transport.Entry, reporter cipher.PubKey, version string) error {
 	return api.reconcileFromCXO(ctx, entries, reporter, version, false)
 }
 
 func (api *API) reconcileFromCXO(ctx context.Context, entries []*transport.Entry, reporter cipher.PubKey, version string, deregisterAbsent bool) error {
-	// A reconcile means the visor published a signed Root, so it is present
-	// whatever its transports are. Recorded first, so an early return (no
-	// transports yet, a failed store write) does not lose its uptime.
+	// The signed Root shows the visor is present, so record it first and early returns do not
+	// lose its uptime.
 	if err := api.store.RecordHeartbeat(ctx, reporter, version); err != nil {
 		_ = err //nolint:errcheck // visor-level heartbeat is auxiliary
 	}
@@ -144,10 +116,8 @@ func (api *API) reconcileFromCXO(ctx context.Context, entries []*transport.Entry
 		touchedEdges[e.Edges[1]] = struct{}{}
 	}
 
-	// Write what is new or changed, extend the lifetime of what is unchanged
-	// and due (no rewrite), and record heartbeats that are due; the rest was
-	// handled moments ago by this or the other edge's snapshot (see
-	// reconcileThrottle). Each is one pipeline for the whole snapshot.
+	// Write new or changed entries, extend unchanged ones that are due and record due heartbeats
+	// in one pipeline each (see reconcileThrottle).
 	bs, batched := api.store.(store.BatchStore)
 	now := time.Now()
 	toRegister, toTouch, toHeartbeat := api.reconcile.plan(now, accepted)
@@ -178,11 +148,8 @@ func (api *API) reconcileFromCXO(ctx context.Context, entries []*transport.Entry
 		if err != nil {
 			api.reconcile.forget(toTouch) // rewritten in full next snapshot
 		}
-		// A listed transport whose key is gone (expired, or deleted by a path
-		// that never cleared its mark) is registered again now. Touching it
-		// alone succeeds and changes nothing, and since the touch also renews
-		// its mark, it stayed missing until TPD restarted — most of a dmsg
-		// server's sudph transports on prod (2026-10-06).
+		// Register listed transports whose key is gone again, since touching them only renews the
+		// mark and they stay missing until TPD restarts.
 		if len(missing) > 0 {
 			api.registerAgain(ctx, reporter, version, toTouch, missing)
 		}
@@ -205,20 +172,12 @@ func (api *API) reconcileFromCXO(ctx context.Context, entries []*transport.Entry
 		api.mirrorEdges(ctx, touchedEdges)
 		return nil
 	}
-	// Deregister any of the reporter's existing transports absent from the snapshot.
-	// A transport the reporter no longer lists is a deregister signal for that edge —
-	// exactly what a tombstone was in the delta model.
-	// Unless the other edge still lists it: then the two lists only disagree
-	// for now, and it goes once neither does (reconcileThrottle.listedByOther).
+	// Deregister the reporter's transports absent from the snapshot, unless the other edge
+	// still lists them (reconcileThrottle.listedByOther).
 	existing, err := api.edgeTransportsExcept(ctx, reporter, keep)
 	if err != nil {
-		// A reporter with no prior transports in the store (first snapshot, or all
-		// aged out) returns ErrTransportNotFound here. That is not a reconcile
-		// failure — the register step above already landed this snapshot's
-		// entries, and there is simply nothing absent to deregister. Treating it
-		// as an error made every fresh/re-announcing visor's reconcile log
-		// "ReconcileTransportsFromCXO failed: get existing: transport not found"
-		// and return non-nil, which the aggregator surfaces as a fill failure.
+		// ErrTransportNotFound means no prior transports, so there is nothing to deregister and it
+		// is not a failure.
 		if errors.Is(err, store.ErrTransportNotFound) {
 			return nil
 		}
@@ -252,18 +211,16 @@ func (api *API) reconcileFromCXO(ctx context.Context, entries []*transport.Entry
 		touchedEdges[e.Edges[0]] = struct{}{}
 		touchedEdges[e.Edges[1]] = struct{}{}
 	}
-	// Forget the throttle marks of what was just removed: the mark is shared
-	// by both edges, and a stale "written moments ago" would make the OTHER
-	// edge's next snapshot skip re-registering a transport it still has.
+	// Forget the removed marks, shared by both edges, or the other edge's next snapshot skips
+	// re-registering a transport it still has.
 	api.reconcile.forget(removed)
 
 	api.mirrorEdges(ctx, touchedEdges)
 	return nil
 }
 
-// registerAgain writes in full the entries of touched whose ids are missing
-// from the store. If that fails their marks are cleared, so the next
-// snapshot writes them instead of touching them again.
+// registerAgain writes in full the touched entries missing from the store. On failure it
+// clears their marks, so the next snapshot writes them.
 func (api *API) registerAgain(ctx context.Context, reporter cipher.PubKey, version string, touched []*transport.Entry, missing []uuid.UUID) {
 	gone := make(map[uuid.UUID]struct{}, len(missing))
 	for _, id := range missing {

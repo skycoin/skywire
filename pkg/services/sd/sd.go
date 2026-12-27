@@ -73,10 +73,8 @@ func (s *service) State() services.State {
 	return st
 }
 
-// build connects redis, creates the store, the nonce store and the API,
-// and starts the API's background tasks. dmsgAddr is what the API
-// reports on /health; plainHTTP says whether a plain-HTTP surface will
-// be served, the only path that needs a durable nonce store.
+// build creates the redis store, nonce store and API and starts its tasks. dmsgAddr goes on
+// /health, and plainHTTP is the only case that needs a durable nonce store.
 func (s *service) build(ctx context.Context, log *logging.Logger, dmsgAddr string, plainHTTP bool) (*api.API, error) {
 	cfg := s.cfg
 
@@ -109,9 +107,8 @@ func (s *service) build(ctx context.Context, log *logging.Logger, dmsgAddr strin
 	}
 	log.Printf("Service entry timeout: %v", cfg.EntryTimeout)
 
-	// Every service keeps a nonce store: without it the API serves no
-	// nonce route, so no client can register, and it skips the check that
-	// an entry's key is the caller's. See services.NonceStoreType.
+	// Always keep a nonce store, or no client can register and the entry key check is skipped.
+	// See services.NonceStoreType.
 	nonceStoreConfig := storeconfig.Config{Type: services.NonceStoreType(storeType, plainHTTP)}
 	if nonceStoreConfig.Type == storeconfig.Redis {
 		nonceStoreConfig.URL = redisURL
@@ -154,11 +151,8 @@ func (s *service) build(ctx context.Context, log *logging.Logger, dmsgAddr strin
 	return sdAPI, nil
 }
 
-// startCXO brings up the services publisher and the SD-registration
-// aggregator (visors publish their live service entries as a CXO feed
-// instead of re-POSTing them over a fresh dmsg stream every 90 s), on dmsgC
-// under sk, until ctx ends. When embedded, host lends the visor's node for
-// the registration port. Each piece is best-effort.
+// startCXO starts the services publisher and SD-registration aggregator on dmsgC under sk
+// until ctx ends. An embedding host lends its node. Each piece is best effort.
 func (s *service) startCXO(ctx context.Context, dmsgC *dmsg.Client, host services.CXOHost, sdAPI *api.API, sk cipher.SecKey, log *logging.Logger) {
 	s.startServicesCXO(ctx, dmsgC, sdAPI, sk, log)
 	s.cxo.StartAggregator(ctx, host, log, "sd-reg", skyenv.DmsgVisorSDRegCXOPort, func(n *node.Node) (services.Aggregator, error) {
@@ -167,10 +161,8 @@ func (s *service) startCXO(ctx context.Context, dmsgC *dmsg.Client, host service
 	services.ConsumeSystemFeed(ctx, log, dmsgC.LocalPK(), regcxo.NewFeedConsumer(sdAPI, log))
 }
 
-// Embed runs service-discovery inside a host process: the API is
-// returned for the host to mount under a path prefix on its own dmsg
-// HTTP port, and the CXO publisher and aggregator run on the host's
-// dmsg client under the host's key. Nothing listens.
+// Embed runs service-discovery in a host, which mounts the returned API on its dmsg HTTP
+// port. CXO runs on the host's client and key, and nothing listens.
 func (s *service) Embed(ctx context.Context, host services.Host) (http.Handler, error) {
 	log := host.Log
 	if log == nil {
@@ -227,12 +219,8 @@ func (s *service) Run(ctx context.Context) error {
 	return services.Wait(runCtx, h, log)
 }
 
-// servicesCXORepublishInterval is how often the SD services CXO feed
-// is fully republished from the store so a fresh, fillable head Root is
-// always available to newly-connecting subscribers. Matches the TPD
-// uptime publisher cadence (60s); SD's redis state refreshes on the
-// visor heartbeat cycle so faster ticks would just republish identical
-// Roots.
+// servicesCXORepublishInterval is how often the SD feed is republished so new subscribers
+// find a fillable head Root. Faster ticks would repeat identical Roots.
 const servicesCXORepublishInterval = 60 * time.Second
 
 func (s *service) startServicesCXO(
@@ -248,22 +236,11 @@ func (s *service) startServicesCXO(
 		return
 	}
 	sdAPI.SetServicesCXOPublisher(pub)
-	// Pre-warm the publisher's tree from the existing redis store so
-	// the publisher's first Root carries the active service list
-	// instead of being empty until the next register/heartbeat event
-	// — without this a subscriber that connects in the post-restart
-	// gap times out at firstSyncTimeout.
+	// Pre-warm the publisher from redis, or a subscriber after a restart gets an empty Root and
+	// times out.
 	sdAPI.WarmCXOFromStore(ctx)
-	// Then republish the full service list on a ticker. Reactive
-	// register/deregister events alone leave the feed with no fresh
-	// Root during content-idle windows, and a cold-redis startup can
-	// leave the initial warm empty — in both cases a fresh subscriber
-	// finds no servable head Root (LastRoot returns nothing, or a Root
-	// whose objects the cleanup sweep has since reclaimed) and times
-	// out, falling back to dmsg-http. A periodic full republish keeps a
-	// fresh, fully object-backed (fillable) head Root available at all
-	// times and self-heals a cold-start miss — the same pattern the TPD
-	// uptime / metrics / all-transports publishers use.
+	// Republish on a ticker so there is always a fillable head Root, even in idle times or after
+	// an empty warm. Without it new subscribers time out and fall back to dmsg-http.
 	go func() {
 		t := time.NewTicker(servicesCXORepublishInterval)
 		defer t.Stop()

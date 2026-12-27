@@ -9,9 +9,8 @@ import (
 	"github.com/bitfield/script"
 )
 
-// skycoinCLI is a pipe whose commands reach --skycoin-node through RPC_ADDR
-// in their own environment. Setting it on the process would change it for
-// everything else in a visor that embeds the reward service.
+// skycoinCLI is a pipe with RPC_ADDR set only for its commands. Setting it on the process
+// would affect everything in an embedding visor.
 func skycoinCLI() *script.Pipe {
 	return script.NewPipe().WithEnv(skycoinCLIEnv())
 }

@@ -1,32 +1,7 @@
 // Package arfeed pkg/deployment/ar/arfeed/reach.go c3-net-discovery
 //
-// Reachability: which visors can actually be transported, per transport type.
-//
-// A binding at the address resolver says a visor LISTENS for a type. It does
-// not say anyone can get through to it: a public visor can accept stcpr while
-// its router drops inbound UDP, and a sudph binding outlives the UDP control
-// connection the AR needs to make both sides punch at once. Autoconnect needs
-// the difference, and it cannot learn it by waiting for a peer to succeed
-// first — nothing would be tried.
-//
-// The chicken-and-egg is broken per type by whatever can make the first
-// attempt without a peer:
-//
-//   - stcpr, squicr, swtr — a listener behind a router either admits inbound
-//     traffic or it does not, whoever sends it. The AR probes the bound address
-//     itself: a TCP connect for stcpr, and for the QUIC-based types one packet
-//     with an unknown QUIC version, which a QUIC listener always answers with a
-//     version negotiation. The result is the AR's, recorded as Open / Closed.
-//   - sudph — success is pairwise: it depends on the NAT behavior of BOTH
-//     sides, and it needs the receiver's live UDP control connection at the AR
-//     (Live) for the simultaneous open. Each visor measures its own NAT class
-//     with STUN (NAT); a pair is tried only when the two classes can punch.
-//   - webrtc — ICE, also pairwise; the same NAT-class rule applies.
-//
-// Confirmations from real use sit on top: each visor states when it last
-// ACCEPTED an inbound transport of each type (Inbound). A confirmation ranks a
-// peer first; it never gates one, so nothing depends on a peer having
-// succeeded before.
+// Reachability per transport type. The AR probes stcpr, squicr and swtr, while sudph and
+// webrtc depend on both NATs. Confirmations rank a peer but never gate it.
 package arfeed
 
 import (
@@ -50,8 +25,7 @@ const ReachPathPrefix = "reach/"
 // ReachBuckets is the number of reach leaves: one per hex digit.
 const ReachBuckets = 16
 
-// Transport type names as they appear in a Reach record. They are the
-// canonical wire strings of the types, so a record can be read without the
+// Transport type names are the types' wire strings, so records can be read without the
 // transport package.
 const (
 	TypeSTCPR  = "stcpr"
@@ -76,14 +50,12 @@ const (
 // confirmation.
 const InboundRecent = 24 * time.Hour
 
-// AcceptsNone is the whole Accepts list of a visor taking no new automatic
-// transports. Every type is then Unreachable to autoconnect, also on visors
-// that predate it, so the visor also leaves Inbound out.
+// AcceptsNone is the Accepts list of a visor taking no new automatic transports. Older
+// autoconnect also treats it as Unreachable, so the visor omits Inbound too.
 const AcceptsNone = "none"
 
-// InboundGranularity is the resolution Inbound times are published at. Coarse
-// on purpose: a visor accepting transports all day must not rewrite its record
-// every time it does.
+// InboundGranularity is the resolution of Inbound times, coarse so a busy visor does not
+// rewrite its record on every transport.
 const InboundGranularity = time.Hour
 
 // ReachDecl is what a visor states about itself, published as the "reach"
@@ -148,14 +120,8 @@ func has(list []string, s string) bool {
 	return slices.Contains(list, s)
 }
 
-// PunchCompatible reports whether two NAT classes can hole-punch to each
-// other with a simultaneous open. An empty class is unknown and assumed
-// compatible; blocked is compatible with nothing.
-//
-// A symmetric NAT picks a new external port per destination, so its peer
-// cannot know where to send. That is fatal only when the peer also filters by
-// port: another symmetric NAT, or a port-restricted one (a UDP firewall
-// filters the same way). Open, full-cone and address-restricted peers admit it.
+// PunchCompatible reports whether two NAT classes can hole-punch. Empty is assumed fine,
+// blocked never is, and symmetric fails against symmetric or port-restricted.
 func PunchCompatible(a, b string) bool {
 	if a == NATBlocked || b == NATBlocked {
 		return false
@@ -186,9 +152,8 @@ func (r *Reach) InboundWithin(t string, now time.Time) bool {
 	return now.Sub(time.Unix(at, 0)) <= InboundRecent+InboundGranularity
 }
 
-// Verdict says how likely a transport of type t from a visor with NAT class
-// selfNAT to this peer is to work. r nil means the reach feed has no record
-// for the peer at all.
+// Verdict says how likely a type t transport from a visor with NAT class selfNAT to this
+// peer is to work. A nil r means the feed has no record.
 func (r *Reach) Verdict(t, selfNAT string, now time.Time) Verdict {
 	if r == nil {
 		return Untested
@@ -255,9 +220,8 @@ func ReachPath(bucket int) string {
 	return fmt.Sprintf("%s%x", ReachPathPrefix, bucket)
 }
 
-// EncodeReachBucket encodes one reach bucket leaf. Keys are sorted so equal
-// content encodes to equal bytes — the feed is content-addressed, and an
-// unchanged bucket must cost nothing to republish.
+// EncodeReachBucket encodes a reach bucket with sorted keys, so unchanged content costs
+// nothing to republish on the content-addressed feed.
 func EncodeReachBucket(peers map[cipher.PubKey]*Reach) ([]byte, error) {
 	pks := make([]string, 0, len(peers))
 	idx := make(map[string]*Reach, len(peers))

@@ -11,9 +11,8 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 )
 
-// A visor that was up yesterday and sent no heartbeat today is still listed
-// with yesterday's uptime and version. The reward run reads yesterday after
-// midnight, so a visor that went offline before then lost the day.
+// TestVisorSummariesKeepOfflineVisorHistory checks that a visor with no heartbeat today keeps
+// yesterday's uptime and version, which the reward run reads after midnight.
 func TestVisorSummariesKeepOfflineVisorHistory(t *testing.T) {
 	s := newTestRedisStore(t)
 	ctx := context.Background()

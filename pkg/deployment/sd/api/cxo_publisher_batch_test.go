@@ -1,7 +1,5 @@
-// Package api — cxo_publisher_batch_test.go proves the SD services
-// publisher shards to ONE leaf per service TYPE (object count O(#types),
-// not O(#services)) and that a batched leaf round-trips through the
-// version-framed encoding.
+// Tests that the publisher writes one leaf per service type and that a batched leaf
+// round-trips through the versioned encoding.
 package api
 
 import (
@@ -13,9 +11,8 @@ import (
 	"github.com/skycoin/skywire/pkg/servicedisc"
 )
 
-// newTestPub builds a publisher with only the in-memory state map wired,
-// so stateSet / encodeServicesBatch can be exercised without a live
-// treestore.Publisher (pub stays nil; these helpers never touch it).
+// newTestPub builds a publisher with only the state map, for stateSet and
+// encodeServicesBatch. pub stays nil.
 func newTestPub() *ServicesCXOPublisher {
 	return &ServicesCXOPublisher{state: make(map[string]map[cipher.PubKey][]byte)}
 }
@@ -34,9 +31,8 @@ func mustSvc(t *testing.T, svcType string, pk cipher.PubKey) []byte {
 	return b
 }
 
-// TestBatchLeafCountIsPerType feeds a large service population across a
-// small set of types and asserts the number of batch leaves (== types in
-// state) is bounded by #types, NOT #services.
+// TestBatchLeafCountIsPerType checks that the batch leaf count is bounded by the number of
+// types, not of services.
 func TestBatchLeafCountIsPerType(t *testing.T) {
 	p := newTestPub()
 
@@ -80,9 +76,8 @@ func TestBatchLeafCountIsPerType(t *testing.T) {
 	}
 }
 
-// TestServicesBatchEncodeDeterministic pins that an unchanged service set
-// re-encodes to identical bytes (sorted by PK), so a re-Put is a CXO wire
-// no-op — the basis of the heartbeat short-circuit.
+// TestServicesBatchEncodeDeterministic checks that an unchanged set re-encodes to identical
+// bytes, which the heartbeat short-circuit relies on.
 func TestServicesBatchEncodeDeterministic(t *testing.T) {
 	p := newTestPub()
 	for range 20 {

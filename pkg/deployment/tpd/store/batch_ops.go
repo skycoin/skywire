@@ -1,8 +1,6 @@
 // Package store pkg/deployment/tpd/store/batch_ops.go c3-net-discovery
 //
-// Batched forms of the per-transport writes a CXO snapshot drives, so one
-// snapshot costs a handful of pipelines rather than a round trip (or a
-// pipeline) per transport.
+// Batched forms of the per-transport writes of a CXO snapshot, to save redis round trips.
 package store
 
 import (
@@ -17,9 +15,8 @@ import (
 	"github.com/skycoin/skywire/pkg/transport"
 )
 
-// EdgeExceptStore is implemented by stores that can list an edge's
-// transports outside a keep set without copying the rest. The API uses it
-// when present.
+// EdgeExceptStore is implemented by stores that can list an edge's transports outside a keep
+// set without copying the rest. The API uses it when present.
 type EdgeExceptStore interface {
 	GetTransportsByEdgeExcept(ctx context.Context, pk cipher.PubKey, keep map[uuid.UUID]struct{}) ([]*transport.Entry, error)
 }
@@ -27,10 +24,8 @@ type EdgeExceptStore interface {
 // BatchStore is implemented by stores that can apply a snapshot's writes in
 // batches. The API uses it when present.
 type BatchStore interface {
-	// TouchTransports extends the lifetime of registered transports that are
-	// still listed: the entry keys, and the reporter's edge index. Nothing is
-	// rewritten. It returns the ids that are no longer stored, which a touch
-	// cannot extend: they have to be registered again.
+	// TouchTransports extends the life of listed transports without rewriting them.
+	// It returns the ids no longer stored, which have to be registered again.
 	TouchTransports(ctx context.Context, reporter cipher.PubKey, ids []uuid.UUID) (missing []uuid.UUID, err error)
 	// DeregisterTransports removes transports and returns the ones that
 	// existed.
@@ -56,10 +51,8 @@ func (s *redisStore) TouchTransports(ctx context.Context, reporter cipher.PubKey
 	if _, err := pipe.Exec(ctx); err != nil {
 		return nil, err
 	}
-	// EXPIRE on a key that is gone succeeds and reports false. Those entries
-	// were removed since they were written — expired, or deleted by a path
-	// the reconcile throttle never hears of — and a touch does not bring
-	// them back, so say which they are.
+	// EXPIRE on a gone key succeeds but reports false. A touch cannot bring back an expired or
+	// deleted entry, so report which ones are missing.
 	var missing []uuid.UUID
 	present := ids[:0:0]
 	for i, id := range ids {
@@ -148,9 +141,8 @@ func (s *redisStore) DeregisterTransports(ctx context.Context, ids []uuid.UUID) 
 	return removed, nil
 }
 
-// RecordTransportHeartbeats implements BatchStore with the same writes as
-// RecordTransportHeartbeat, for every entry not yet recorded in its timeline
-// slot, in one pipeline.
+// RecordTransportHeartbeats implements BatchStore with the writes of RecordTransportHeartbeat
+// for every entry not yet recorded in its timeline slot, in one pipeline.
 func (s *redisStore) RecordTransportHeartbeats(ctx context.Context, entries []*transport.Entry, at time.Time) error {
 	if at.IsZero() {
 		at = time.Now()

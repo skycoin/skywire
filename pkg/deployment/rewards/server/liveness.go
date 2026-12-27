@@ -11,13 +11,8 @@ import (
 	"time"
 )
 
-// Visors online over time, at five-minute resolution.
-//
-// The uptime tracker already records this and nothing displayed it: `ut tpd
-// graph --json` returns, per visor, a per-day timeline string of 288 slots —
-// one per five minutes — where '.' marks the visor as online. Summing a column
-// across every visor gives the number online in that slot, a week of network
-// liveness at 5-minute resolution.
+// Visors online over time, summed per five-minute slot from the uptime tracker's per-visor
+// daily timelines of 288 slots, where '.' means online.
 
 const (
 	// livenessSlotsPerDay is the timeline's fixed resolution: 288 five-minute
@@ -57,14 +52,8 @@ type utGraphVisor struct {
 	Timeline map[string]string `json:"timeline"`
 }
 
-// fetchLivenessSeries pulls the tracker's timelines and sums them by slot.
-//
-// This used to run `skywire cli ut tpd graph --json` as a subprocess. It
-// now reads the shared in-process fetch (stats_tui_uptime.go), which calls
-// the same CXO → visor-RPC → dmsg chain the command's own Run calls — so
-// the ~2 MB dump is pulled once and both this plot and the per-visor
-// timeline panel are drawn from the identical bytes. A subprocess could
-// not offer that, and two subprocesses would have pulled it twice.
+// fetchLivenessSeries sums the tracker's timelines by slot. It reads the shared in-process
+// fetch, so the ~2 MB dump is pulled once for this plot and the timeline panel.
 func fetchLivenessSeries() (*livenessSeries, error) {
 	livenessCache.Lock()
 	defer livenessCache.Unlock()
@@ -94,9 +83,8 @@ func fetchLivenessSeries() (*livenessSeries, error) {
 	return series, nil
 }
 
-// parseLivenessSeries sums the per-visor timelines of a raw graph body.
-// Kept as the JSON entry point so the trimming rules stay testable against
-// a recorded response.
+// parseLivenessSeries sums the timelines of a raw graph body. It takes JSON so trimming
+// can be tested against a recorded response.
 func parseLivenessSeries(raw []byte) (*livenessSeries, error) {
 	var visors []utGraphVisor
 	if err := json.Unmarshal(raw, &visors); err != nil {
@@ -149,11 +137,8 @@ func sumLivenessTimelines(visors []utGraphVisor) (*livenessSeries, error) {
 		}
 	}
 
-	// The current day's timeline is pre-allocated for a full 24 hours, so every
-	// slot after "now" is a zero that has not happened yet. Charting those
-	// would show the network going dark at a midnight that has not arrived.
-	// Trim the trailing run of zeroes; the series then ends at the last slot
-	// that was actually observed.
+	// Today's timeline is padded to 24 hours, so trim trailing zeroes or the network would
+	// appear to go dark at a midnight that has not arrived.
 	end := len(counts)
 	for end > 0 && counts[end-1] == 0 {
 		end--
@@ -162,16 +147,8 @@ func sumLivenessTimelines(visors []utGraphVisor) (*livenessSeries, error) {
 		return nil, fmt.Errorf("uptime tracker timelines recorded no online slots")
 	}
 
-	// Trimming zeroes is not enough: the LAST recorded slot is normally still
-	// being written, so it holds a partial count and plots as a cliff. Observed
-	// live within minutes of each other, the final slot read 808 in one sample
-	// and 114 in another while the preceding hour sat steady near 880 — the
-	// network did not move, the bucket was simply incomplete.
-	//
-	// Drop trailing slots that are far below the recent norm, bounded so a
-	// genuine sustained drop is never eaten: at most maxPartialTrim slots
-	// (30 minutes) and only while a slot is under half the median of the hour
-	// before it. A real outage lasting longer than that still charts.
+	// The last slot is still being written and plots as a cliff. Drop slots under half the
+	// prior hour's median, at most maxPartialTrim, so a real outage still charts.
 	const (
 		maxPartialTrim  = 6  // 30 minutes at 5-minute resolution
 		medianWindow    = 12 // one hour
@@ -199,12 +176,8 @@ func sumLivenessTimelines(visors []utGraphVisor) (*livenessSeries, error) {
 	return &livenessSeries{Counts: counts, Dates: slotDates, DayStarts: dayStarts, Visors: counted}, nil
 }
 
-// renderLivenessChart draws visors-online over time.
-//
-// Deliberately labeled "visors online", never "uptime": the timeline disagrees
-// with the same endpoint's daily percentage for intermittent visors (#4533), so
-// this is a liveness count and must not be read as the uptime figure the reward
-// calculation uses.
+// renderLivenessChart draws "visors online", never "uptime", as the timeline disagrees
+// with the daily percentage rewards use (#4533).
 func renderLivenessChart(s *livenessSeries, err error) string {
 	if err != nil {
 		return fmt.Sprintf("<h3>Visors Online</h3><p style='color:#FF6384;'>Visors-online series unavailable: %s</p>",

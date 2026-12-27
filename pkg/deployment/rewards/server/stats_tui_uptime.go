@@ -1,32 +1,7 @@
 // Package rewardsserver pkg/deployment/rewards/server/stats_tui_uptime.go c3-app-rewards
 //
-// `skywire cli ut tpd graph`, folded into the statistics panel.
-//
-// The command already renders the uptime tracker's v3 per-5-minute
-// bitmaps as shaded hourly blocks, one bar per visor. That rendering
-// existed only at a terminal; the site showed the same tracker data
-// summed into a single visors-online line, which says how many were up
-// and never which ones. A fleet holding steady at 880 online looks
-// identical whether the same 880 visors are up all week or a churning
-// 1,200 take turns, and only the per-visor bars tell those apart.
-//
-// TWO THINGS ARE DELIBERATE HERE.
-//
-// It does not shell out. The reward server's liveness chart ran
-// `skywire cli ut tpd graph --json` as a subprocess. This file reads the
-// SAME sources that command's fetch chain reads, in-process: the
-// tpd-uptime CXO feed first (clirpc maps /uptimes?v=v3 onto exactly the
-// uptimes/days/<n> leaf read below), then HTTP over dmsg. It cannot
-// literally call clirpc — pkg/visor imports this package, so importing
-// clirpc here is an import cycle — but it reads the same leaf and the
-// same endpoint, and fetchLivenessSeries now shares the result, so the
-// ~2 MB dump is pulled once for both renderings rather than once per
-// subprocess.
-//
-// The glyphs are not re-implemented. ShadeForCount / RollingBar were
-// hoisted into pkg/uptimestats (they had already been copy-pasted once,
-// into cmd/skywire-cli/commands/visor/info.go), so the bars in this panel
-// are byte-for-byte what the CLI prints.
+// Per-visor uptime bars like `cli ut tpd graph`. It reads the same sources in-process,
+// as importing clirpc is a cycle, and uses pkg/uptimestats glyphs.
 package rewardsserver
 
 import (
@@ -44,18 +19,14 @@ import (
 )
 
 const (
-	// uptimeGraphHours is the rolling window the panel draws. One block
-	// per hour at 72 columns fits inside tuiWidth beside a two-space
-	// indent, which is what fixes the number: a wider window would
-	// either overflow the 80-column target or need the public key
-	// truncated, and public keys are never truncated.
+	// uptimeGraphHours is the window drawn. One block per hour fits tuiWidth, and wider would
+	// overflow 80 columns.
 	uptimeGraphHours = 72
 	// uptimeFetchMaxAge bounds how often the tracker dump is pulled. The
 	// underlying data advances one five-minute slot at a time.
 	uptimeFetchMaxAge = 10 * time.Minute
-	// uptimeCXODays is the published window. TPD writes uptimes/days/<n>
-	// for n in {1,7,30}; 30 is the bucket clirpc maps /uptimes?v=v3 onto,
-	// so this reads the leaf the CLI would have read.
+	// uptimeCXODays picks uptimes/days/<n> from TPD's {1,7,30}. 30 is what clirpc maps
+	// /uptimes?v=v3 to.
 	uptimeCXODays = 30
 )
 
@@ -89,23 +60,15 @@ var uptimeEntriesCache struct {
 	err     error
 }
 
-// fetchUptimeEntries pulls the v3 uptime dump, CXO first and HTTP over
-// dmsg behind it — the same order, and the same two sources, the CLI's
-// fetch chain uses for this URL. v3 is not optional: only v3 carries the
-// per-5-minute bitmaps the bars are drawn from.
-//
-// Returns the entries and a source label, on the rule the rest of these
-// panels follow: a snapshot minutes old and a fetch made just now are
-// different claims and must not print identically.
+// fetchUptimeEntries returns the v3 uptime dump and its source, CXO first then dmsg HTTP.
+// Only v3 has the per-5-minute bitmaps.
 func fetchUptimeEntries() ([]uptimestats.VisorSummary, string, error) {
 	uptimeEntriesCache.Lock()
 	defer uptimeEntriesCache.Unlock()
 	if uptimeEntriesCache.entries != nil && time.Since(uptimeEntriesCache.at) <= uptimeFetchMaxAge {
 		return uptimeEntriesCache.entries, uptimeEntriesCache.src, nil
 	}
-	// A failure is held only briefly: these failures are transient (a lost
-	// dmsg session), and pinning one for ten minutes would blank both
-	// panels long after the cause cleared.
+	// Cache a failure only briefly, as a lost dmsg session is transient.
 	if uptimeEntriesCache.err != nil && time.Since(uptimeEntriesCache.at) <= time.Minute {
 		return nil, "", uptimeEntriesCache.err
 	}
@@ -132,10 +95,8 @@ func fetchUptimeEntries() ([]uptimestats.VisorSummary, string, error) {
 	return entries, src, nil
 }
 
-// cxoUptimeEntries reads one uptimes/days/<n> leaf off the tpd-uptime
-// feed. Validated by parsing, never by size — reads through dmsg have
-// repeatedly arrived truncated under a 200, and this is the largest body
-// any of these panels touches.
+// cxoUptimeEntries reads one uptimes/days/<n> leaf from tpd-uptime. It validates by
+// parsing, not size, since dmsg reads can be truncated.
 func cxoUptimeEntries(leaf string) ([]uptimestats.VisorSummary, string, error) {
 	body, ts, err := statsCXOFeedLeaf(cxosub.FeedTPDUptime, cxosub.TabUptime, leaf)
 	if err != nil {
@@ -174,9 +135,7 @@ func gatherUptimeGraph() uptimeGraphStats {
 
 	for _, e := range sorted {
 		if len(e.Timeline) == 0 {
-			// A visor with no timeline has nothing to draw and a blank
-			// bar would read as 72 hours offline, which is a different
-			// claim from "the tracker holds no timeline for it".
+			// Skip it, since a blank bar would read as 72 hours offline rather than no timeline.
 			continue
 		}
 		s.Rows = append(s.Rows, uptimeGraphRow{
@@ -196,12 +155,8 @@ func gatherUptimeGraph() uptimeGraphStats {
 	return s
 }
 
-// renderUptimeGraphPanelANSI draws the per-visor timeline bars.
-//
-// Two lines per visor rather than the command's one: the CLI prints
-// "<pk> <bar>", which is 66 + 1 + 72 columns and does not fit the panel.
-// Splitting the row keeps the whole public key — the dmsg panel splits
-// its rows the same way and for the same reason.
+// renderUptimeGraphPanelANSI draws per-visor bars on two lines each, so the whole public
+// key fits.
 func renderUptimeGraphPanelANSI(s uptimeGraphStats) string {
 	const title = "UPTIME TIMELINE"
 	width := tuiWidth
@@ -240,13 +195,9 @@ func renderUptimeGraphPanelANSI(s uptimeGraphStats) string {
 		if ver == "" {
 			ver = "—"
 		}
-		// The version rides on the key line, not the bar line: 72 blocks
-		// plus a percentage is already the full panel width, and the
-		// public key is never shortened to make room for anything.
+		// The version goes on the key line, as the bar line is full and keys are never shortened.
 		b.WriteString(fmt.Sprintf("  %s%s %s%s\n", aDim, r.PK, ver, aReset))
-		// One SGR pair for the whole bar, not one per glyph: this panel
-		// draws a line per visor and per-character color would multiply
-		// the exported HTML by the span count for no added meaning.
+		// Use one SGR pair per bar, or per-glyph color would bloat the HTML.
 		b.WriteString(fmt.Sprintf("  %s%s%s %s%3.0f%%%s\n",
 			col, r.Bar, aReset, aBold, pct, aReset))
 	}
@@ -259,9 +210,7 @@ func renderUptimeGraphPanelANSI(s uptimeGraphStats) string {
 	return b.String()
 }
 
-// tuiHourRuler draws hour-offset ticks above the bars. Without it a block
-// that is clearly bad tells you nothing about WHEN it was bad, which is
-// the first question anyone asks of an outage.
+// tuiHourRuler draws hour-offset ticks above the bars, so an outage can be dated.
 func tuiHourRuler(hours int) string {
 	if hours <= 0 {
 		return ""

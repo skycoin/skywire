@@ -23,9 +23,8 @@ func testPKs(t *testing.T, n int) []cipher.PubKey {
 	return pks
 }
 
-// TestDialAssistFailuresCollapsesWindow is the point of the change: many
-// skipped dial-assists inside one window produce ONE summary, not one line
-// each, and the summary carries the rate and the distinct-peer count.
+// TestDialAssistFailuresCollapsesWindow checks many skips in one window give one summary
+// with the rate and distinct peer count.
 func TestDialAssistFailuresCollapsesWindow(t *testing.T) {
 	d := newDialAssistFailures(time.Minute)
 	start := time.Now()

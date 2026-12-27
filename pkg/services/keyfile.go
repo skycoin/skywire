@@ -9,11 +9,8 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 )
 
-// withKeyFile resolves a block's "keyfile" into its "secret_key" (and
-// "public_key"), the way --keyfile does for a single service, so a
-// services.json can keep each service's key in its own file — a Docker
-// secret, say — rather than inline. A block with an inline secret_key, or
-// no keyfile, is returned unchanged.
+// withKeyFile resolves a block's "keyfile" into "secret_key" and "public_key". A block with
+// an inline secret_key or no keyfile is returned unchanged.
 func withKeyFile(raw json.RawMessage) (json.RawMessage, error) {
 	var probe struct {
 		KeyFile string        `json:"keyfile"`
@@ -47,9 +44,8 @@ func withKeyFile(raw json.RawMessage) (json.RawMessage, error) {
 	return json.Marshal(fields)
 }
 
-// OwnKey resolves a block's "keyfile" the way the services runner does and
-// returns the block with its key filled in, plus the public key it names.
-// ok is false for a block that names no key.
+// OwnKey resolves a block's "keyfile" as the runner does and returns the filled block and
+// public key. ok is false if the block names no key.
 func OwnKey(raw json.RawMessage) (resolved json.RawMessage, pk cipher.PubKey, ok bool, err error) {
 	resolved, err = withKeyFile(raw)
 	if err != nil {

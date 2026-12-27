@@ -67,29 +67,17 @@ type API struct {
 	dmsgAddr    string
 	DmsgServers httputil.DmsgServerList
 
-	// publicUDPAddr is the externally-reachable host:port of the AR's
-	// SUDPH UDP listener. Empty when the operator hasn't configured one.
-	// Visors that reach this AR over dmsghttp use the value advertised in
-	// /health to dial SUDPH; without it those visors cannot register
-	// SUDPH at all (no host part to UDP-resolve from a dmsg:// PK URL).
+	// publicUDPAddr is the public host:port of the SUDPH listener, or empty. It is shown in
+	// /health, and dmsghttp visors cannot register SUDPH without it.
 	publicUDPAddr string
 
-	// dhtMirrorStcpr / dhtMirrorSudph mirror AR bind state to the DHT
-	// under salts "addr:stcpr" / "addr:sudph". Each writes the same
-	// addrresolver.VisorData payload that AR holds for that visor;
-	// readers (visors / DHT full nodes) get the same view they would
-	// from /resolve. Both are nil when the operator hasn't configured
-	// a Redis mirror, in which case the bind handlers behave exactly
-	// as before. Two mirrors instead of one keyed by (pk, transport)
-	// avoids a merge-races on every Bind/DelBind: each transport type
-	// owns its own DHT target.
+	// dhtMirrorStcpr and dhtMirrorSudph copy bind state to the DHT, nil without Redis.
+	// They are separate so the two transport types cannot merge-race on one target.
 	dhtMirrorStcpr dhtMirror
 	dhtMirrorSudph dhtMirror
 
-	// dialAssistFails aggregates the SUDPH reverse dial-assist requests that
-	// are skipped because the peer has no live UDP connection — an expected
-	// outcome that was logged once per attempt and, at ~9,475 lines/min on the
-	// live deployment, drowned the address-resolver log. See dial_assist_log.go.
+	// dialAssistFails aggregates SUDPH dial-assist requests skipped because the peer is not
+	// connected, an expected case that flooded the log. See dial_assist_log.go.
 	dialAssistFails *dialAssistFailures
 
 	// reach is what is known about whether each peer can actually be
@@ -99,10 +87,8 @@ type API struct {
 	counters   arCounters
 	chartsPage atomic.Pointer[charts.Page]
 
-	// bindPub is the CXO bindings publisher, installed after the dmsg client
-	// exists (see pkg/services/ar). Held atomically because the store writes
-	// that notify it run on HTTP, UDP and CXO-ingest goroutines while the
-	// service is already serving.
+	// bindPub is the CXO bindings publisher, set after the dmsg client exists. It is atomic
+	// because HTTP, UDP and CXO goroutines notify it while serving.
 	bindPub atomic.Pointer[BindingsCXOPublisher]
 }
 
@@ -112,11 +98,8 @@ func (a *API) SetBindingsCXOPublisher(p *BindingsCXOPublisher) {
 	a.bindPub.Store(p)
 }
 
-// bindNotifyStore decorates the address store so that every successful write
-// marks the affected (peer, transport type) dirty for the CXO bindings feed.
-// A decorator rather than a call at each Bind / DelBind site: the eight sites
-// are spread across the HTTP handlers, the SUDPH UDP loop and the CXO bind
-// ingest, and a future ninth would silently miss the feed.
+// bindNotifyStore marks (peer, type) dirty for the CXO feed on every successful write.
+// It decorates the store so no Bind or DelBind call site can be missed.
 type bindNotifyStore struct {
 	store.Store
 	api *API
@@ -141,9 +124,7 @@ func (s *bindNotifyStore) DelBind(ctx context.Context, netType types.Type, pk ci
 	return err
 }
 
-// dhtMirror is the subset of dht.RedisMirror used by AR. Anything that
-// can write a per-PK signed entry under a salt and tombstone it on
-// deletion fits.
+// dhtMirror is the subset of dht.RedisMirror that AR uses.
 type dhtMirror interface {
 	Mirror(subjectPK cipher.PubKey, entry any, seq uint64)
 	Delete(subjectPK cipher.PubKey)
@@ -163,10 +144,8 @@ type Error struct {
 	Error string `json:"error"`
 }
 
-// SetDHTMirrors wires per-transport DHT mirrors. Stcpr and sudph are
-// independent — passing nil for either skips mirroring on that path.
-// Should be called once at startup before the listeners are accepting
-// traffic; concurrent calls are not supported.
+// SetDHTMirrors sets the DHT mirrors, and nil skips that type. Call it once at startup
+// before the listeners accept traffic. It is not safe to call concurrently.
 func (a *API) SetDHTMirrors(stcpr, sudph dhtMirror) {
 	a.dhtMirrorStcpr = stcpr
 	a.dhtMirrorSudph = sudph
@@ -186,15 +165,8 @@ func (a *API) mirrorSUDPH(pk cipher.PubKey, data *addrresolver.VisorData) {
 	a.dhtMirrorSudph.Mirror(pk, data, uint64(time.Now().UnixNano())) //nolint:gosec
 }
 
-// BackfillDHTMirror walks AR's existing STCPR and SUDPH bindings and
-// republishes each one through the configured mirrors so the DHT view
-// converges on whatever AR's redis store already holds, rather than
-// only ever reflecting binds that arrive after startup.
-//
-// Best-effort: a single Resolve failure logs and skips that PK; a
-// GetAll failure logs and skips that whole transport type. We do not
-// abort startup — AR continues serving HTTP either way, and live
-// Bind/DelBind traffic will gradually rebuild the mirror anyway.
+// BackfillDHTMirror republishes existing STCPR and SUDPH bindings to the mirrors.
+// It is best-effort, logging and skipping failures without aborting startup.
 func (a *API) BackfillDHTMirror(ctx context.Context, log logging.FieldLogger) {
 	if a.dhtMirrorStcpr == nil && a.dhtMirrorSudph == nil {
 		return
@@ -241,10 +213,8 @@ func (a *API) BackfillDHTMirror(ctx context.Context, log logging.FieldLogger) {
 // 100 KiB, the largest a key list of all ~1150 visors (2026-10-05).
 const maxBodyBytes = 1 << 20
 
-// New creates a new api. publicUDPAddr is the externally-reachable
-// host:port of the AR's SUDPH UDP listener (e.g. "ar.example.com:30178");
-// pass empty when not configured — clients that reach the AR over
-// dmsghttp will then have no way to register SUDPH.
+// New creates an API. publicUDPAddr is the public SUDPH host:port. If empty, clients
+// over dmsghttp cannot register SUDPH.
 func New(log *logging.Logger, s store.Store, nonceStore httpauth.NonceStore,
 	enableMetrics bool, m armetrics.Metrics, dmsgAddr, publicUDPAddr string) *API {
 	api := &API{
@@ -259,11 +229,8 @@ func New(log *logging.Logger, s store.Store, nonceStore httpauth.NonceStore,
 		dialAssistFails:             newDialAssistFailures(dialAssistSummaryInterval),
 		reach:                       newReachBook(log),
 	}
-	// Every store write goes through the notifier so the CXO bindings feed
-	// (pkg/deployment/ar/api/cxo_publisher.go) learns about it from ONE place
-	// rather than from each of the eight Bind / DelBind call sites — the HTTP
-	// handlers, the SUDPH UDP loop and the CXO bind ingest. The notifier is
-	// inert until SetBindingsCXOPublisher installs a publisher.
+	// Wrap the store so the CXO bindings feed learns of every write in one place.
+	// The notifier is inert until SetBindingsCXOPublisher is called.
 	api.store = &bindNotifyStore{Store: s, api: api}
 
 	r := httputil.NewRouter()
@@ -273,10 +240,8 @@ func New(log *logging.Logger, s store.Store, nonceStore httpauth.NonceStore,
 	r.Use(httputil.NewLogMiddleware(log))
 	r.Use(httputil.Recoverer)
 	r.Use(httputil.LimitBody(maxBodyBytes))
-	// No blanket response compression: the per-visor resolve and bind answers
-	// are under 100 bytes, and chi's Compress kept ~130 pooled flate writers
-	// (~110 MB) live under a 256 MiB GOMEMLIMIT — the AR spent two thirds of
-	// its CPU in GC (2026-09-10). Only the bulk /transports listing is worth it.
+	// No blanket compression. Small answers made chi's pooled flate writers use ~110 MB and
+	// drove GC load, so only the bulk /transports listing is compressed.
 	if enableMetrics {
 		r.Use(api.reqsInFlightCountMiddleware.Handle)
 		r.Use(metricsutil.RequestDurationMiddleware)
@@ -344,16 +309,8 @@ func (a *API) logger(r *http.Request) logging.FieldLogger {
 	return httputil.GetLogger(r)
 }
 
-// isPublicIPv6 reports whether an IP is a globally-routable IPv6
-// address. netutil.IsPublicIP is v4-only (any v6 input falls through
-// to the final "return false"), so #1525 Phase 2c needs its own
-// validator for declared PublicIPv6 fields. Rejects loopback, link-
-// local (uni/multi), and ULA (fc00::/7 via net.IP.IsPrivate); accepts
-// every other v6 address. Documentation ranges (2001:db8::/32) are
-// intentionally NOT rejected here — Go's stdlib doesn't have a flag
-// for them; operators using documentation addresses in real configs
-// is a config bug not worth specially handling. Returns false for
-// nil and for v4 inputs (caller is expected to gate on family).
+// isPublicIPv6 reports whether ip is global IPv6, since netutil.IsPublicIP is v4-only
+// (#1525). Documentation ranges are accepted, and nil or v4 is false.
 func isPublicIPv6(ip net.IP) bool {
 	if ip == nil || ip.To4() != nil {
 		return false
@@ -370,21 +327,8 @@ func isPublicIPv6(ip net.IP) bool {
 	return true
 }
 
-// splitFamilyAddr returns the IPv4 and IPv6 RemoteAddr values for an
-// observed bind source address. Exactly one of the return values is
-// non-empty; family is inferred by parsing the host portion of addr.
-// addr may be either a bare host ("1.2.3.4" / "::1" — STCPR style)
-// or host:port ("1.2.3.4:5060" / "[::1]:5060" — SUDPH style); both
-// are accepted. An unparseable input (host that isn't a valid IP)
-// falls through to v4 to match historical behavior where any
-// non-empty observed RemoteAddr went into the single RemoteAddr
-// field unchanged.
-//
-// Paired with the per-family merge in store.Bind: a dual-stack
-// visor's two binds (one over IPv4 HTTP, one over IPv6 HTTP) each
-// populate one of v4/v6 here, and the store merges them into a
-// single record. See pkg/transport/network/addrresolver.VisorData
-// and #1525 for the full design.
+// splitFamilyAddr returns addr (host or host:port) as v4 or v6, v4 if unparseable.
+// The store merges per family, so a dual-stack visor's two binds form one record (#1525).
 func splitFamilyAddr(addr string) (v4, v6 string) {
 	if addr == "" {
 		return "", ""
@@ -404,13 +348,8 @@ func (a *API) bind(w http.ResponseWriter, r *http.Request) {
 	a.bindForType(w, r, types.STCPR)
 }
 
-// bindQUIC handles POST /bind/quic — registers the visor's QUIC UDP address
-// (#2607 QUIC follow-on). Same validation as STCPR; stored under the QUIC type
-// for peers to Resolve.
-// bindWT handles POST /bind/wt — registers the visor's WebTransport UDP address
-// AND its self-signed cert hash (carried in the bind payload's CertHash, stored
-// via VisorData's embedded LocalAddresses so /resolve/wt returns it). Same
-// validation as STCPR/QUIC; stored under the WT type.
+// bindWT handles POST /bind/wt, storing the visor's WebTransport UDP address and its
+// self-signed cert hash (CertHash). It validates like STCPR and QUIC.
 func (a *API) bindWT(w http.ResponseWriter, r *http.Request) {
 	a.bindForType(w, r, types.WT)
 }
@@ -419,9 +358,8 @@ func (a *API) bindQUIC(w http.ResponseWriter, r *http.Request) {
 	a.bindForType(w, r, types.QUIC)
 }
 
-// bindForType is the shared body for the address-registration handlers. The
-// transport type selects the store bucket peers Resolve against; STCPR
-// additionally mirrors to the secondary (v6) AR.
+// bindForType is the shared body of the bind handlers. tpType selects the store bucket,
+// and STCPR is also mirrored to the secondary (v6) AR.
 func (a *API) bindForType(w http.ResponseWriter, r *http.Request, tpType types.Type) {
 	a.counters.add(chartBindHTTP + typeName(string(tpType)))
 	remoteAddr := httpauth.GetRemoteAddr(r)
@@ -450,14 +388,8 @@ func (a *API) bindForType(w http.ResponseWriter, r *http.Request, tpType types.T
 	}
 
 	if !netutil.IsPublicIP(net.ParseIP(remoteAddr)) {
-		// Observed source IP is non-public — typically because the visor
-		// shares a host with AR and reaches it via hairpin SNAT through
-		// a Docker bridge (e.g., 172.x.y.z) rather than its real public
-		// IP. If the visor declared a known-public PublicIP in the bind
-		// payload, trust that instead; rejecting the bind would lose all
-		// AR coverage for that visor's transport. Visors that don't declare
-		// (older clients, or genuinely-misconfigured proxy/IPv6 traffic)
-		// still hit the original reject below.
+		// A non-public source is often hairpin SNAT through a Docker bridge. Trust a declared
+		// public PublicIP then, or the visor gets no AR coverage for this transport.
 		if localAddresses.PublicIP != "" && netutil.IsPublicIP(net.ParseIP(localAddresses.PublicIP)) {
 			a.logger(r).Infof("%s: observed %v non-public; using declared PublicIP %v for %v",
 				tpType, remoteAddr, localAddresses.PublicIP, pk)
@@ -485,15 +417,8 @@ func (a *API) bindForType(w http.ResponseWriter, r *http.Request, tpType types.T
 	}
 
 	v4Addr, v6Addr := splitFamilyAddr(remoteAddr)
-	// #1525 Phase 2c: when the visor declares an IPv6 public address in
-	// LocalAddresses.PublicIPv6, populate RemoteAddrV6 from it. This is
-	// the critical path for dmsg-routed AR (the production default): the
-	// observed remoteAddr is the dmsg-bridge's source, NOT the visor's
-	// own family — so splitFamilyAddr on the observed source gives the
-	// dmsg-bridge's family, not the visor's. The declared PublicIPv6
-	// fills the gap so dual-stack visors over dmsg can register both
-	// families. We validate the declared value as a public IPv6 to
-	// avoid honoring spoofed/loopback declarations.
+	// Over dmsg the observed source is the bridge's family, so take v6 from the declared
+	// PublicIPv6 (#1525). Validate it to refuse spoofed or loopback values.
 	if localAddresses.PublicIPv6 != "" {
 		if isPublicIPv6(net.ParseIP(localAddresses.PublicIPv6)) {
 			v6Addr = localAddresses.PublicIPv6
@@ -550,12 +475,8 @@ func (a *API) delBind(w http.ResponseWriter, r *http.Request) {
 	a.logger(r).Debugf("Deleted bind %v from %v (STCPR)", pk, remoteAddr)
 }
 
-// bindDialable decides whether peers can dial the visor at remoteAddr, the
-// address the AR sees it at, for type t. A fresh reach declaration that
-// accepts t settles it. Otherwise the visor must name remoteAddr in its bind,
-// which a visor behind NAT passes by appending its public IP. A declaration
-// that leaves t out does not refuse the bind: a visor publishes its first one
-// before all its transport clients are up.
+// bindDialable reports whether peers can dial remoteAddr for t. A fresh reach that
+// accepts t settles it, else the bind must name remoteAddr. Omitting t does not refuse.
 func (a *API) bindDialable(t types.Type, pk cipher.PubKey, remoteAddr string, local addrresolver.LocalAddresses) bool {
 	if name, known := bookTypeName[types.NormalizeType(t)]; known {
 		if acc, ok := a.reach.declAccepts(pk, time.Now()); ok && slices.Contains(acc, name) {
@@ -565,9 +486,7 @@ func (a *API) bindDialable(t types.Type, pk cipher.PubKey, remoteAddr string, lo
 	return a.hasAddress(remoteAddr, local)
 }
 
-// Check if localAddresses contains given address
-// Address provided must be in host:port form while addresses
-// in the local are plain IP addresses
+// hasAddress takes an ip in host:port form, while local holds plain IP addresses.
 func (a *API) hasAddress(ip string, local addrresolver.LocalAddresses) bool {
 	return slices.Contains(local.Addresses, ip)
 }
@@ -597,11 +516,8 @@ func (a *API) resolve(w http.ResponseWriter, r *http.Request) {
 	}
 
 	receiverVisorData, err := a.store.Resolve(ctx, types.Type(tpType), receiverPK)
-	// ErrNoEntry: no record for this PK. ErrUnknownTransportType: a type the AR
-	// doesn't resolve at all (e.g. webrtc, which dials by PK over dmsg signaling
-	// and has no AR record) — the redis store reports this where the mem store
-	// reports ErrNoEntry. Both mean "nothing to resolve here" and must be 404,
-	// not a 500 server-fault (the AR-500 regression this endpoint has hit before).
+	// Both errors mean nothing to resolve and must be 404, not 500. The redis store reports
+	// ErrUnknownTransportType (e.g. webrtc) where the mem store reports ErrNoEntry.
 	if errors.Is(err, store.ErrNoEntry) || errors.Is(err, store.ErrUnknownTransportType) {
 		a.countResolve(tpType, resolveNotFound)
 		w.WriteHeader(http.StatusNotFound)
@@ -641,13 +557,8 @@ func (a *API) resolve(w http.ResponseWriter, r *http.Request) {
 
 		// The receiver is also asked to dail to the sender in (SUDPH).
 		if err := a.askToDialUDP(receiverPK, senderPK, r, senderVisorData); err != nil {
-			// "peer is not connected" means the receiver has an AR record but
-			// no live UDP control connection right now — it is offline, or the
-			// record is stale. The sender already has its 200 and will still
-			// dial; only the simultaneous-open nudge is skipped. That is an
-			// expected outcome, not a fault, and one WARN per attempt made it
-			// ~9,475 lines/min in production. Count it and report the rate
-			// once per window instead; the individual event stays at Debug.
+			// The receiver is offline or stale, which is expected. The sender still dials, only the
+			// simultaneous-open nudge is skipped, so count it instead of warning each time.
 			if errors.Is(err, ErrNotConnected) {
 				a.logger(r).Debugf("Failed to ask %v to dial %v@%v: %v", receiverPK, senderPK, remoteAddr, err)
 				if s := a.dialAssistFails.record(time.Now(), receiverPK); s != nil {
@@ -807,25 +718,12 @@ func (a *API) deleteUDPConn(pk cipher.PubKey) {
 	a.reach.setLive(pk, false)
 }
 
-// sudphHandshakeTimeout is the per-connection deadline for completing the
-// SUDPH responder handshake. Legitimate clients on a healthy network
-// complete the 3-frame exchange in well under a second, but real visors
-// on slow / lossy links (high RTT + KCP retransmission) can take longer.
-// The default handshake.Timeout of 10s was needlessly generous for a
-// public-facing UDP listener and let scanner / broken-client connections
-// accumulate state for the full 10s; 3s was tight enough that legitimate
-// slow clients were timing out and never appearing in the AR. 5s is the
-// compromise: still shaves ~50% off the worst-case scanner waste vs. the
-// 10s default, while leaving enough budget for high-RTT real handshakes.
+// sudphHandshakeTimeout bounds one SUDPH handshake. 3s lost slow real visors, and the
+// 10s default let scanners hold state too long.
 const sudphHandshakeTimeout = 5 * time.Second
 
-// sudphMaxInFlightHandshakes caps the number of concurrent in-flight
-// SUDPH handshakes. Any new UDP connection arriving while this many
-// handshakes are already in progress is immediately closed rather than
-// queued, providing hard backpressure against scanner floods. In
-// steady state a healthy AR sees ~10 concurrent handshakes, so 256 is
-// ~25× headroom for legitimate bursts while still bounding resource
-// usage.
+// sudphMaxInFlightHandshakes caps concurrent SUDPH handshakes and closes extra
+// connections against scanner floods. A healthy AR sees about 10.
 const sudphMaxInFlightHandshakes = 256
 
 // sudphMaxRegistering caps the peers that finished the handshake but have not sent their
@@ -849,11 +747,7 @@ func (a *API) ListenUDP(listener net.Listener) {
 	for {
 		conn, err := listener.Accept()
 		if err != nil {
-			// Accept errors on a KCP listener can occur under load
-			// (EMFILE, invalid peer packets). Previously this was a
-			// Fatal that killed the whole AR process; continue the
-			// loop instead so transient errors don't take the
-			// service down.
+			// Accept can fail under load (EMFILE, bad packets), so continue instead of exiting.
 			a.log.WithError(err).Warn("SUDPH listener Accept error, continuing")
 			select {
 			case <-a.closeC:
@@ -878,9 +772,7 @@ func (a *API) ListenUDP(listener net.Listener) {
 			continue
 		}
 
-		// Per-connection and below debug: every visor in the network
-		// re-dials this listener, and the interesting line is the "Bound
-		// ... (SUDPH)" that follows a successful handshake, not the accept.
+		// This is trace only because every visor re-dials, and the later "Bound" line matters.
 		if logging.TraceEnabled() {
 			logging.Trace(a.log, fmt.Sprintf("Accepted new UDP connection from %q", conn.RemoteAddr()))
 		}
@@ -925,14 +817,12 @@ func (a *API) sudphConnHandshake(conn net.Conn) (bind func()) {
 	return func() { a.bindSUDPH(wrapped, remoteAddr, remote.PK.String()) }
 }
 
-// sudphReadTimeout is the maximum time to wait for data from a SUDPH connection.
-// Clients send heartbeats every 10s and re-register every 90s, so 3 minutes
-// is generous enough to detect dead connections without false positives.
+// sudphReadTimeout detects dead SUDPH connections. Clients heartbeat every 10s and
+// re-register every 90s.
 const sudphReadTimeout = 3 * time.Minute
 
-// sudphWriteTimeout bounds a write to a SUDPH session. A peer that stops
-// acking fills the KCP send window, and without it every lookup that
-// asks that peer to dial blocks forever and pins its own session.
+// sudphWriteTimeout bounds SUDPH writes. A peer that stops acking fills the KCP window
+// and would otherwise block every lookup that asks it to dial.
 var sudphWriteTimeout = 10 * time.Second
 
 func writeSUDPH(conn net.Conn, b []byte) error {
@@ -947,16 +837,8 @@ func writeSUDPH(conn net.Conn, b []byte) error {
 // LocalAddresses payload after a successful handshake.
 const sudphInitialReadTimeout = 30 * time.Second
 
-// effectiveSUDPHAddr returns the address to register for a SUDPH visor.
-// Normally that's the observed UDP source, but when the observed source is
-// non-public AND the visor declared a public PublicIP+Port, the declared
-// address is used instead. This is the hairpin-SNAT case: a visor on the
-// same Docker host as the AR reaches the AR's UDP socket via the docker
-// bridge, so the observed source IP is the bridge gateway (172.16-31.x.y) —
-// unreachable from external peers. The visor's declared listen port
-// (LocalAddresses.Port) is the externally-reachable port. Must be applied on
-// BOTH the initial bind and every re-registration, otherwise the 90s
-// re-register overwrites a correct initial bind with the bridge address.
+// effectiveSUDPHAddr uses the declared public IP and port if observed is non-public
+// (hairpin SNAT). Apply it on bind and on every re-register, or the latter overwrites it.
 func (a *API) effectiveSUDPHAddr(observed string, la addrresolver.LocalAddresses, pk cipher.PubKey) string {
 	host, _, err := net.SplitHostPort(observed)
 	if err != nil || netutil.IsPublicIP(net.ParseIP(host)) {
@@ -987,9 +869,8 @@ func (a *API) bindSUDPH(conn net.Conn, remoteAddr, strPK string) {
 	a.sudphSessionStart(conn, oldConn, remoteAddr)
 	if ok {
 		a.log.Infof("New connection from %v, closing old one", pk)
-		// Remove the old connection from the map BEFORE closing it.
-		// This prevents the old goroutine's deferred cleanupUDPConn from
-		// deleting the NEW connection that we're about to store.
+		// Delete the old conn from the map before closing it, so its deferred cleanupUDPConn
+		// cannot remove the new one.
 		a.deleteUDPConn(pk)
 		if err := oldConn.Close(); err != nil {
 			a.log.WithError(err).Warnf("Failed to close old connection")
@@ -1050,9 +931,7 @@ func (a *API) bindSUDPH(conn net.Conn, remoteAddr, strPK string) {
 			a.cleanupUDPConn(pk, conn)
 		}()
 
-		// Last address this peer was bound to, so a routine re-register
-		// (once a minute per visor, address unchanged) stays at trace and
-		// only an actual move is worth debug.
+		// Keep the last bound address so only an actual move logs above trace.
 		boundV4, boundV6 := visorData.RemoteAddr, visorData.RemoteAddrV6
 
 		for {
@@ -1074,13 +953,8 @@ func (a *API) bindSUDPH(conn net.Conn, remoteAddr, strPK string) {
 			data := buf[:n]
 			logSUDPHPacket(a.log, pk, fromAddr, data)
 			if string(data) == addrresolver.UDPKeepHeartbeatMessage {
-				// Echo heartbeats so the visor can detect a dead AR
-				// connection. Over KCP-on-UDP a visor's writes keep
-				// "succeeding" even after this AR process is gone (e.g. a
-				// redeploy), so without an inbound signal the visor never
-				// notices, never reconnects, and its SUDPH entry goes
-				// stale. The echo gives the visor read loop a liveness
-				// deadline to trip. Best-effort.
+				// Echo heartbeats so the visor can detect a dead AR. KCP writes keep succeeding after
+				// the AR is gone, and without inbound data its SUDPH entry goes stale.
 				err := writeSUDPH(conn, data)
 				a.sudphCountStall("heartbeat echo", time.Since(handled))
 				if err != nil {
@@ -1116,9 +990,7 @@ func (a *API) bindSUDPH(conn net.Conn, remoteAddr, strPK string) {
 			// Handle re-registration: try to unmarshal as LocalAddresses
 			var localAddresses addrresolver.LocalAddresses
 			if err := json.Unmarshal(data, &localAddresses); err == nil && localAddresses.Port != "" {
-				// Apply the same hairpin-SNAT override as the initial bind,
-				// otherwise this re-register overwrites a correct initial
-				// bind with the docker-bridge source address.
+				// Apply the hairpin SNAT override here too, or re-register stores the bridge address.
 				v4Re, v6Re := splitFamilyAddr(a.effectiveSUDPHAddr(fromAddr, localAddresses, pk))
 				newVisorData := addrresolver.VisorData{
 					RemoteAddr:     v4Re,
@@ -1143,23 +1015,8 @@ func (a *API) bindSUDPH(conn net.Conn, remoteAddr, strPK string) {
 	}(pk, remoteAddr, conn)
 }
 
-// logSUDPHPacket records the arrival of an inbound SUDPH datagram.
-//
-// It is on the hottest path in the address resolver: every visor in the
-// network sends a keepalive here on a short timer, and this runs once per
-// datagram. Two things therefore matter.
-//
-// The payload is not logged. It used to be formatted as string(data), which
-// copies the whole datagram on every packet whether or not the level is on,
-// because the conversion happens at the call site before the logger ever
-// sees it. The bytes are also not worth having: a packet is either one of
-// two fixed control words, which the branches below already report, or a
-// visor's local-address JSON, which the re-bind line reports. Only the
-// length is kept, in case a peer starts sending something unexpected.
-//
-// The level is trace, and guarded. Per-packet lines are noise in aggregate,
-// and reaching a logrus entry at all allocates even when the entry is
-// discarded, so the gate has to be here rather than inside logging.
+// logSUDPHPacket is on the hottest path. It logs only the length, as string(data) copies
+// every packet, and gates on trace because even a discarded entry allocates.
 func logSUDPHPacket(log logging.FieldLogger, pk cipher.PubKey, fromAddr string, data []byte) {
 	if !logging.TraceEnabled() {
 		return
@@ -1167,9 +1024,8 @@ func logSUDPHPacket(log logging.FieldLogger, pk cipher.PubKey, fromAddr string, 
 	logging.Trace(log, fmt.Sprintf("(SUDPH) new packet from %v@%v: %d bytes", pk, fromAddr, len(data)))
 }
 
-// cleanupUDPConn removes the connection from the map (if it's still the same one)
-// and closes it. The identity check prevents a replaced connection's goroutine
-// from accidentally removing the new connection from the map.
+// cleanupUDPConn closes conn and removes it from the map only if it is still the current
+// one, so a replaced connection cannot remove the new one.
 func (a *API) cleanupUDPConn(pk cipher.PubKey, conn net.Conn) {
 	a.udpConnsMu.Lock()
 	if current, ok := a.udpConns[pk]; ok && current == conn {

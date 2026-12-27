@@ -11,9 +11,8 @@ import (
 	"github.com/skycoin/skywire/pkg/transport"
 )
 
-// marshalEntries returns the same bytes as json.Marshal(entries) without
-// the per-field MarshalText copies, which made /transports/edge the
-// heaviest TPD allocator. Anything it does not handle goes to json.Marshal.
+// marshalEntries returns the same bytes as json.Marshal(entries) without the MarshalText
+// copies that made /transports/edge allocate heavily. Unhandled cases use json.Marshal.
 func marshalEntries(entries []*transport.Entry) ([]byte, error) {
 	if entries == nil {
 		return []byte("null"), nil

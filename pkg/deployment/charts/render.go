@@ -363,9 +363,8 @@ func (c *Chart) data(sb *strings.Builder) {
 		// R is the raw value, for the pie and its legend beside the chart.
 		R []*float64 `json:"r,omitempty"`
 	}
-	// T, F and To are unix milliseconds and the geometry fields place the x
-	// axis, so the page can label time in the viewer's own zone. A chart of
-	// UTC days (Dt) keeps its server labels.
+	// T, F and To are unix ms, so the page can label time in the viewer's zone.
+	// A chart of UTC days (Dt) keeps its server labels.
 	d := struct {
 		X  []float64   `json:"x"`
 		L  []string    `json:"l"`

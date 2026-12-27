@@ -1,20 +1,7 @@
 // Package api pkg/deployment/ar/api/reach.go c3-net-discovery
 //
-// The reach book: per peer, what is known about whether it can actually be
-// transported, published as the reach feed (see arfeed/reach.go for the
-// record and why each type is judged the way it is).
-//
-// Three inputs, all local to the AR:
-//
-//   - probes — every stcpr / squicr / swtr binding is dialed back from here
-//     when it appears or its address changes, and again every probeEvery.
-//   - the sudph UDP control connection — up or down, as the UDP loop sees it.
-//   - the visor's own declaration, the "reach" leaf of its AR-bind feed.
-//
-// A peer's record is dropped once it has neither a binding nor a fresh
-// declaration. Everything is in memory: after a restart the probes re-run
-// as bindings are refreshed and every visor's feed is re-filled, so the book
-// rebuilds itself within one keepalive.
+// The reach book records per peer whether it can be transported, fed by probes, the sudph
+// connection and the visor's declaration. It is in memory and rebuilds after restart.
 package api
 
 import (
@@ -39,9 +26,8 @@ import (
 const (
 	// probeEvery is how often a binding that answered is probed again.
 	probeEvery = 30 * time.Minute
-	// probeRetry is how soon a binding that did not answer is probed again.
-	// A binding is published as Closed only after probeFailsToClose misses in
-	// a row, so one lost packet does not demote it.
+	// probeRetry is how soon an unanswered binding is probed again. It is published Closed
+	// only after probeFailsToClose misses in a row.
 	probeRetry        = 5 * time.Minute
 	probeFailsToClose = 2
 	// probeTimeout bounds one probe.
@@ -51,12 +37,8 @@ const (
 	probeTargetGap = probeRetry
 	// probeMoveGap is the wait before probing a peer that changed its address again.
 	probeMoveGap = time.Minute
-	// probeWorkers and probeQueue bound the probing. A probe is almost all
-	// waiting: most bindings belong to NAT'd visors that never answer, so each
-	// costs the full probeTimeout. The fleet binds ~900 visors for each of three
-	// probed types; 64 workers finish a round in ~3.5 min where 8 took ~28 (and
-	// a restart starts the book over). A full queue drops; the next refresh of
-	// the binding asks again.
+	// probeWorkers and probeQueue bound probing. Most probes wait the full timeout, so few
+	// workers make a round slow. A full queue drops until the binding refreshes.
 	probeWorkers = 64
 	probeQueue   = 4096
 	// declTTL is how long a declaration counts without being refreshed. The
@@ -587,10 +569,8 @@ const quicProbeSize = 1200
 // server supports, so a listener answers it with a version negotiation.
 const quicProbeVersion = 0x1a2a3a4a
 
-// probeQUIC sends one long-header packet with an unsupported version and waits
-// for the version negotiation packet a QUIC listener sends back (quic-go does
-// unless DisableVersionNegotiationPackets, which skywire never sets). Two
-// tries, as UDP may lose either datagram.
+// probeQUIC sends an unsupported-version packet and waits for version negotiation, which
+// skywire's QUIC listeners send. It tries twice as UDP can lose either datagram.
 func probeQUIC(ctx context.Context, target string) bool {
 	raddr, err := net.ResolveUDPAddr("udp", target)
 	if err != nil {
@@ -677,11 +657,8 @@ func (b *reachBook) counts() reachCounts {
 	return c
 }
 
-// declAccepts returns what the visor's fresh declaration says it accepts.
-// ok is false when the declaration cannot answer: none was seen, it is
-// stale, its list is empty, or it is AcceptsNone, which turns away automatic
-// transports for a while and says nothing about whether the visor is
-// reachable.
+// declAccepts returns what the visor's fresh declaration accepts. ok is false if none,
+// stale, empty or AcceptsNone, which says nothing about reachability.
 func (b *reachBook) declAccepts(pk cipher.PubKey, now time.Time) (accepts []string, ok bool) {
 	if b == nil {
 		return nil, false

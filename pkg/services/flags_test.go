@@ -13,10 +13,8 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 )
 
-// TestMergeCommonCoversEveryField sets every Common field and requires the
-// merge to carry all of them, so a field added later cannot be silently
-// dropped from a service's config file the way dmsg-discovery's pprof and
-// log settings were.
+// TestMergeCommonCoversEveryField requires the merge to carry every Common field, so a new
+// one is not silently dropped from config files.
 func TestMergeCommonCoversEveryField(t *testing.T) {
 	pk, sk := cipher.GenerateKeyPair()
 	var src Common

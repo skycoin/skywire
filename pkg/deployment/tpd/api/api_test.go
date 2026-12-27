@@ -196,10 +196,7 @@ func TestRegisterTimeout(t *testing.T) {
 
 	api := New(nil, mock, nonceMock, false, tpdiscmetrics.NewEmpty(), "", "")
 
-	// Wait until the context's cancel goroutine has actually run and ctx.Err()
-	// is set. time.Sleep alone doesn't guarantee this on platforms with coarse
-	// timer resolution (notably Windows), where a 2x-deadline sleep can still
-	// race the WithTimeout cancel.
+	// Wait for ctx.Done, as a sleep can still race the cancel on coarse timers like Windows.
 	<-ctx.Done()
 
 	mock.(errorSetter).SetError(ctx.Err())
@@ -518,10 +515,8 @@ func TestUptimeRoutesWithoutRecorder(t *testing.T) {
 }
 
 func TestAuthedEndpoints(t *testing.T) {
-	// Each sub-test gets its own API (hence its own nonce store): the auth
-	// middleware increments the per-PK nonce, so reusing one store would
-	// 401 every request after the first (which still passes the <500
-	// assertion but skips the handler).
+	// Each sub-test gets its own API and nonce store, since a reused nonce would give 401 and
+	// skip the handler while still passing the assertion.
 
 	t.Run("registerTransportV3", func(t *testing.T) {
 		body, err := json.Marshal([]*transport.Entry{newTestEntry()})
@@ -703,9 +698,8 @@ func TestUptimeRecorderRoutes(t *testing.T) {
 
 	rec, err := serviceuptime.New(filepath.Join(t.TempDir(), "uptime.db"), serviceuptime.Config{Service: "transport-discovery"})
 	require.NoError(t, err)
-	// Close the recorder (and its bbolt DB) before the test ends, otherwise the
-	// open DB file keeps the temp dir locked on Windows and t.TempDir cleanup
-	// fails with "being used by another process".
+	// Close the recorder and its bbolt DB first, or Windows keeps the temp dir locked and
+	// t.TempDir cleanup fails.
 	t.Cleanup(func() { _ = rec.Close() }) //nolint:errcheck
 	api.SetUptimeRecorder(rec)
 	require.NotNil(t, api.getUptimeRecorder())

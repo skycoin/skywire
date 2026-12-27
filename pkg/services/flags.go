@@ -11,10 +11,8 @@ import (
 	"github.com/skycoin/skywire/pkg/dmsg/dmsg"
 )
 
-// Flags are the command-line flags every deployment service shares. They
-// carry the same names, shorthands and meaning in every service, and each
-// service binds them with its own defaults and adds only what is specific
-// to it. A --config file overlays them key by key (MergeCommon).
+// Flags are the command-line flags every deployment service shares, with the same names and
+// meaning. A --config file overlays them key by key (MergeCommon).
 type Flags struct {
 	Common
 	ConfigPath string

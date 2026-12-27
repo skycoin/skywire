@@ -1,10 +1,5 @@
-// Package stun — pkg/services/stun/stun_test.go: covers the config
-// plumbing (ParseBlock / factory / New), the registration init, and the
-// Run loop. Run's setup (default ports/tag, log level, server build) is
-// driven to completion by using an unresolvable IP so srv.Start fails
-// fast at address resolution — exercising every line up to the error
-// return without binding real UDP sockets. The clean-shutdown return
-// needs two distinct bindable IPs and is not unit-tested.
+// Package stun tests config loading, registration and Run up to a failed start. Clean
+// shutdown needs two bindable IPs and is not tested.
 package stun
 
 import (
@@ -87,9 +82,8 @@ func TestRunRequiresBothIPs(t *testing.T) {
 }
 
 func TestRunStartFailsWithDefaults(t *testing.T) {
-	// An unresolvable IP makes srv.Start fail at address resolution, so
-	// Run executes all of its setup (default port/alt_port/tag, no log
-	// level) before returning the wrapped start error. No sockets bind.
+	// An unresolvable IP makes srv.Start fail after all of Run's default setup, without binding
+	// sockets.
 	cfg := &Config{PrimaryIP: "256.256.256.256", SecondaryIP: "256.256.256.256"}
 	err := New(cfg, testLog()).(*service).Run(context.Background())
 	require.Error(t, err)
@@ -97,9 +91,8 @@ func TestRunStartFailsWithDefaults(t *testing.T) {
 }
 
 func TestRunStartFailsWithExplicitConfig(t *testing.T) {
-	// Same unresolvable-IP path, but with explicit port/alt_port/tag and
-	// a log level set — exercises the log-level branch and the
-	// explicit-value (non-default) paths.
+	// The same unresolvable IP with explicit port, alt_port, tag and log level covers the
+	// non-default paths.
 	cfg := &Config{
 		PrimaryIP:   "256.256.256.256",
 		SecondaryIP: "256.256.256.256",

@@ -479,12 +479,8 @@ type UptimeVisor struct {
 	Daily   map[string]string `json:"daily"`
 }
 
-// histCache memoizes ParseHistoricUptimeData. The parse globs every
-// hist/*_ut.json, then reads and unmarshals all of them — hundreds of files,
-// on EVERY request to /stats and /stats/version-history. The key is the newest
-// file's modification time plus the file count, so a new daily drop (or a
-// rewritten one) invalidates it immediately; it is not a timed cache and never
-// serves data older than the directory.
+// histCache memoizes ParseHistoricUptimeData, which reads hundreds of files. The key is
+// newest mtime plus file count, so it never serves data older than the directory.
 var histCache struct {
 	sync.Mutex
 	key     string
@@ -525,9 +521,8 @@ func ParseHistoricUptimeData(histDir string, minUptime float64) ([]VersionHistor
 		return cmp.Compare(b, a)
 	})
 
-	// Which visors each date has counted already, so an older file does not
-	// count them again: a bitset over visor indexes per date. A map keyed by
-	// "date|pk" held millions of strings, ~300 MB for two years of files.
+	// A bitset over visor indexes per date stops older files counting a visor again. A map
+	// of "date|pk" strings took ~300 MB.
 	pkIndex := make(map[string]int)
 	seen := make(map[string][]uint64)
 
@@ -657,19 +652,12 @@ func compareVersions(a, b string) int {
 	return len(partsA) - len(partsB)
 }
 
-// versionChartBands caps how many versions get their own band. The network has
-// carried 140+ distinct version strings; drawing every one gives an unreadable
-// chart and a path per version. The rest are summed into "other versions",
-// which is honest — the total still adds up to the day's visor count.
+// versionChartBands caps the version bands, as there are 140+ version strings. The rest
+// become "other versions" so the total still matches.
 const versionChartBands = 12
 
-// GenerateVersionHistoryChartHTML renders version adoption over time as an
-// inline SVG stacked area.
-//
-// This previously emitted one absolutely-positioned 1-pixel <div> per plotted
-// pixel — 14,417 elements and 2.1 MB of HTML for two years of history, which
-// took eight seconds to serve. The same data is now a handful of <path>
-// elements. Hover detail is a <title> per band rather than per pixel.
+// GenerateVersionHistoryChartHTML renders version adoption as an SVG stacked area with a
+// <title> per band. Per-pixel divs made 2.1 MB pages.
 func GenerateVersionHistoryChartHTML(history []VersionHistoryEntry, chartWidth, chartHeight int) string {
 	if len(history) == 0 {
 		return "<p>No historic data available</p>"
@@ -681,13 +669,8 @@ func GenerateVersionHistoryChartHTML(history []VersionHistoryEntry, chartWidth, 
 		chartHeight = 300
 	}
 
-	// Rank versions by their PEAK SHARE of the network on any single day, then
-	// order the chosen bands oldest-first so the stack reads as an adoption
-	// curve. Ranking by total visor-days instead looks reasonable and is not:
-	// it weights by how long a version survived, so the 2024 releases with two
-	// years of accumulated days crowd out every version running today, and the
-	// whole current network collapses into the "other" band. Peak share scores
-	// a wave by how much of the network it actually held, whenever it held it.
+	// Pick bands by peak daily share, not total visor-days, which favors old releases and
+	// puts the current network in "other". Order oldest first.
 	share := make(map[string]float64)
 	for _, entry := range history {
 		if entry.Total == 0 {
@@ -775,9 +758,8 @@ func GenerateVersionHistoryChartHTML(history []VersionHistoryEntry, chartWidth, 
 	return out
 }
 
-// GeneratePieChartHTML generates a CSS-based pie chart with legend
-// GeneratePieChartHTML generates a pie chart. All items are shown — no grouping.
-// The maxSlices parameter is ignored (kept for API compatibility).
+// GeneratePieChartHTML generates a pie chart with legend, showing all items. The maxSlices
+// parameter is ignored and kept for API compatibility.
 func GeneratePieChartHTML(items []PieChartItem, _ int) string {
 	if len(items) == 0 {
 		return ""
@@ -855,16 +837,11 @@ func formatBytesChart(b uint64) string {
 	return fmt.Sprintf("%.1f %cB", float64(b)/float64(div), "KMGTPE"[exp])
 }
 
-// fetchTPDBandwidthMetrics fetches bandwidth metrics from TPD for the given number of days
-// statsDmsgHTTPClient carries a dmsghttp RoundTripper so the stats handlers can
-// fetch the deployment's dmsg://<pk>:80 service URLs (TPD /metrics, …). Set once the
-// reward server's dmsg client is up (see server.go). Nil in standalone/test
-// contexts, where statsHTTPGet falls back to the default client.
+// statsDmsgHTTPClient lets stats handlers fetch dmsg:// URLs, set once the dmsg client is
+// up. It is nil in standalone or test, where statsHTTPGet uses the default client.
 var statsDmsgHTTPClient *http.Client
 
-// statsHTTPGet GETs url with the dmsg-capable client when available — required for
-// dmsg://<pk>:80 deployment URLs, which the default client rejects with
-// "unsupported protocol scheme dmsg" — otherwise the default client.
+// statsHTTPGet GETs url with the dmsg-capable client if set, which dmsg:// URLs require.
 func statsHTTPGet(url string) (*http.Response, error) {
 	if statsDmsgHTTPClient != nil {
 		return statsDmsgHTTPClient.Get(url) //nolint:noctx
@@ -872,14 +849,8 @@ func statsHTTPGet(url string) (*http.Response, error) {
 	return http.Get(url) //nolint:noctx,gosec
 }
 
-// fetchTPDBandwidthMetrics returns the per-transport daily bandwidth records
-// for the last `days` days, plus a line naming where they came from.
-//
-// CXO first. This is the largest body the statistics pages read — tens of
-// megabytes of per-transport rows over HTTP, on a route that dies with EOF
-// whenever the reward server's dmsg client is between sessions (#4538) — and
-// it is exactly what TPD's metrics feed already publishes as one leaf per
-// calendar day. The local window is assembled from the N newest leaves.
+// fetchTPDBandwidthMetrics returns per-transport daily records for days and their source.
+// It reads CXO first, since the large HTTP body fails with EOF (#4538).
 func fetchTPDBandwidthMetrics(days int) ([]tpdstore.TransportMetric, statsSource, error) {
 	metrics, src, cxoErr := cxoTransportMetrics(days)
 	if cxoErr == nil {
@@ -1016,20 +987,14 @@ type tpdNetworkSummary struct {
 	TotalBandwidth  uint64         `json:"total_bandwidth"`
 	UniqueVisors    int            `json:"unique_visors"`
 	LastUpdated     string         `json:"last_updated"`
-	// live/latency counts are gone with the per-transport reduction they came
-	// from: /all-transports/stats reports no live-vs-total split, and the
-	// aggregate carries no latency. Reporting either as a zero would have been
-	// worse than not reporting it.
-	// BandwidthOK distinguishes "verified total is zero" from "the bandwidth
-	// fetch did not succeed". Without it a failed fetch renders as 0 B, which
-	// reads as a real measurement.
+	// BandwidthOK tells a verified zero from a failed fetch, which would otherwise render as
+	// 0 B and read as a measurement.
 	BandwidthOK bool `json:"bandwidth_ok"`
 	// BandwidthErr carries why the bandwidth fetch failed, so the page can say
 	// so instead of quietly showing a zero.
 	BandwidthErr string `json:"bandwidth_err,omitempty"`
-	// CountsSrc and BandwidthSrc name where each figure came from — a CXO
-	// snapshot with its own age and completeness verdict, or a live HTTP
-	// fetch. Printed on the page: the two are not interchangeable claims.
+	// CountsSrc and BandwidthSrc name each figure's source (CXO snapshot or live HTTP), which
+	// is printed because the two are not equivalent.
 	CountsSrc    string `json:"counts_src,omitempty"`
 	BandwidthSrc string `json:"bandwidth_src,omitempty"`
 }
@@ -1055,13 +1020,8 @@ func getTPDNetworkSummary() (*tpdNetworkSummary, error) {
 		}
 	}
 
-	// Cache is stale or missing — fetch fresh data.
-	//
-	// The counts come from TPD's own aggregate rather than by reducing the
-	// per-transport bodies. /metrics?days=1&bandwidth=true&latency=true&edges=true
-	// is 24 MB over dmsg and was failing outright with EOF, which took the whole
-	// summary down — the page rendered nothing but the error. /all-transports/stats
-	// is 138 bytes and carries exactly the three numbers the counts need.
+	// Counts come from TPD's small aggregate, /all-transports/stats. The 24 MB per-transport
+	// body failed over dmsg and took down the whole summary.
 	tpdURL := strings.TrimSuffix(deployment.Prod.TransportDiscovery, "/")
 
 	summary := &tpdNetworkSummary{
@@ -1072,13 +1032,8 @@ func getTPDNetworkSummary() (*tpdNetworkSummary, error) {
 		return nil, err
 	}
 
-	// Bandwidth is fetched separately and is BEST EFFORT: it needs the
-	// per-transport daily records, because the figure reported here is the
-	// min()-verified one that mirrors the reward calculation (see the trust
-	// model below), not TPD's own cumulative aggregate. Dropping edges and
-	// latency from that query removes roughly a third of the body. If it still
-	// fails, the counts above are already good and the summary says bandwidth
-	// is unavailable instead of reporting a zero that looks like real data.
+	// Bandwidth is best effort, using per-transport records for the min()-verified figure.
+	// On failure say unavailable rather than show zero.
 	if err := fillTPDBandwidth(tpdURL, summary); err != nil {
 		summary.BandwidthErr = err.Error()
 	}
@@ -1090,12 +1045,8 @@ func getTPDNetworkSummary() (*tpdNetworkSummary, error) {
 	return summary, nil
 }
 
-// fillTPDCounts populates the transport/visor counts, preferring TPD's CXO
-// stats/network leaf and falling back to the /all-transports/stats endpoint
-// it mirrors. The leaf carries the same three numbers plus a completeness
-// verdict, which the HTTP body does not: TPD's transport aggregate is
-// readable while it refills after a restart (#4513), and only the feed says
-// when it is.
+// fillTPDCounts fills counts from TPD's CXO stats/network leaf, else HTTP. Only the leaf
+// says whether the aggregate is complete after a restart (#4513).
 func fillTPDCounts(tpdURL string, summary *tpdNetworkSummary) error {
 	stats, src, cxoErr := cxoNetworkStats()
 	if cxoErr == nil {
@@ -1137,16 +1088,8 @@ func fillTPDCountsHTTP(tpdURL string, summary *tpdNetworkSummary) error {
 	return nil
 }
 
-// fillTPDBandwidth adds the verified-bandwidth total. Separate from the counts
-// so a failure here costs only that one line of the summary.
-//
-// The total comes from the metrics digest, summed from the CURRENT day's
-// leaf of TPD's CXO metrics feed, which is what a 1-day window is. What
-// does NOT change is the arithmetic: this figure is the min()-verified one
-// that mirrors the reward calculation, and TPD's own cumulative aggregate
-// (stats/daily, /metric) is a DIFFERENT number. Moving the read must not
-// become swapping the number, so both paths decode into the same record type
-// and hand it to the same accumulator below.
+// fillTPDBandwidth adds the current day's min()-verified total, the reward figure. It
+// must not become TPD's cumulative aggregate, which is a different number.
 func fillTPDBandwidth(tpdURL string, summary *tpdNetworkSummary) error {
 	d := currentMetricsDigest()
 	if d != nil && d.dayErr == "" {
@@ -1163,15 +1106,8 @@ func fillTPDBandwidth(tpdURL string, summary *tpdNetworkSummary) error {
 	return fillTPDBandwidthHTTP(tpdURL, summary)
 }
 
-// accumulateVerifiedBandwidth applies the canonical three-branch trust model
-// used by the reward bw-collect (cmd/.../rewards/transports.go) and
-// `cli tp metrics` (verifiedBandwidth): an edge whose record is present but
-// {sent:0,recv:0} has "not reported yet", NOT "verified zero". It keys on
-// reported-data, not record presence — otherwise a present {0,0} edge takes
-// the min() branch and zeroes the counterparty's real bandwidth (e.g.
-// min(0, 986MB)=0), which is exactly why single-edge-reporting transports
-// once showed 0 verified bandwidth here while the reward calculation credited
-// them.
+// accumulateVerifiedBandwidth uses the bw-collect trust model. A {0,0} edge has not
+// reported, so it must not enter min() and zero the other edge's bytes.
 func accumulateVerifiedBandwidth(metrics []tpdstore.TransportMetric, summary *tpdNetworkSummary) {
 	for i := range metrics {
 		for _, daily := range metrics[i].Daily {
@@ -1191,9 +1127,8 @@ func accumulateVerifiedBandwidth(metrics []tpdstore.TransportMetric, summary *tp
 	}
 }
 
-// fillTPDBandwidthHTTP is the pre-CXO path, kept as the fallback. It decodes
-// into the same record type the feed publishes so the accumulator above is
-// literally the same code on both paths.
+// fillTPDBandwidthHTTP is the HTTP fallback. It decodes into the feed's record type so
+// both paths share the accumulator.
 func fillTPDBandwidthHTTP(tpdURL string, summary *tpdNetworkSummary) error {
 	url := fmt.Sprintf("%s/metrics?days=1&bandwidth=true&latency=false&edges=false", tpdURL)
 
@@ -1212,9 +1147,8 @@ func fillTPDBandwidthHTTP(tpdURL string, summary *tpdNetworkSummary) error {
 		return fmt.Errorf("failed to read TPD response: %w", err)
 	}
 
-	// Decoding is the validity test: a body that arrives truncated under a 200
-	// — which large reads through dmsg have repeatedly done — fails to parse
-	// and is reported, never partially believed.
+	// Large dmsg reads can arrive truncated under a 200, so a failed decode is an error and
+	// nothing is partially believed.
 	var metrics []tpdstore.TransportMetric
 	if err := json.Unmarshal(body, &metrics); err != nil {
 		return fmt.Errorf("failed to parse TPD metrics: %w", err)
@@ -1238,9 +1172,7 @@ func renderTPDNetworkSummaryHTML() string {
 	l += fmt.Sprintf("Total Transports:  %d\n", summary.TotalTransports)
 	l += fmt.Sprintf("Unique Visors:     %d\n", summary.UniqueVisors)
 
-	// Transport counts by type, ordered biggest first. Ranging the map
-	// directly reshuffled this list on every render, so the same data looked
-	// like it had changed between refreshes.
+	// Order types biggest first, since map order would reshuffle the list on every render.
 	l += "Transports by Type:\n"
 	for _, tpType := range sortedTransportTypes(summary.ByType) {
 		l += fmt.Sprintf("  %-8s %d\n", tpType, summary.ByType[tpType])
@@ -1255,9 +1187,7 @@ func renderTPDNetworkSummaryHTML() string {
 	}
 
 	l += "</pre>"
-	// Name the transport each figure arrived over. A CXO snapshot carries an
-	// age and a completeness verdict that a live HTTP fetch does not, and the
-	// two must not read as one measurement.
+	// Name each figure's source, as a CXO snapshot and a live fetch are not the same reading.
 	for _, line := range []struct{ label, src string }{
 		{"counts", summary.CountsSrc},
 		{"bandwidth", summary.BandwidthSrc},
@@ -1272,9 +1202,8 @@ func renderTPDNetworkSummaryHTML() string {
 	return l
 }
 
-// sortedTransportTypes orders transport types biggest first, ties broken by
-// name. Ranging the map directly reshuffled the list on every render, so
-// unchanged data appeared to move between page refreshes.
+// sortedTransportTypes orders types biggest first, ties by name, so the list is stable
+// across renders.
 func sortedTransportTypes(byType map[string]int) []string {
 	types := make([]string, 0, len(byType))
 	for tpType := range byType {

@@ -1,9 +1,6 @@
 // Package clilog cmd/skywire-cli/commands/log/single_stats.go c4-vis-cli
 //
-// `cli log stats <pk> [path]` — fetch the remote visor's
-// /stats[/path] endpoint over dmsghttp. Stats is a typed
-// telemetry store; consult the visor's logserver for the
-// available paths (the bare `stats` call returns the index).
+// `cli log stats <pk> [path]` fetches /stats[/path]. Bare `stats` returns the index.
 package clilog
 
 import (

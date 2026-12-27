@@ -94,12 +94,8 @@ type htmlTemplateData struct {
 	OGImage     string
 	Page        string
 	Content     htmpl.HTML
-	// JSONLD is an optional schema.org structured-data block (already
-	// wrapped in a <script type='application/ld+json'> tag) that gets
-	// emitted in <head> when set. Used on per-date reward pages to
-	// give Google et al a machine-readable Dataset summary
-	// (qualifying visor count, total SKY distributed, country count,
-	// date) so search-result rich snippets can render properly.
+	// JSONLD is an optional schema.org block, already wrapped in its <script> tag, emitted in
+	// <head> for search result snippets.
 	JSONLD htmpl.HTML
 }
 
@@ -114,9 +110,8 @@ func (d htmlTemplateData) withCanonical(path string) htmlTemplateData {
 	return d
 }
 
-// chunkedPageHead returns an HTML head for chunked (non-template) pages with
-// SEO meta tags. Title and description should be page-specific.
-// The path parameter is the request path (e.g. "/stats") for canonical URL generation.
+// chunkedPageHead returns an HTML head with SEO meta tags for chunked pages. path is the
+// request path, used for the canonical URL.
 func chunkedPageHead(title, description, path string) string {
 	h := `<!doctype html><html lang='en'><head>` +
 		`<meta charset='UTF-8'>` +
@@ -148,12 +143,8 @@ func chunkedPageHead(title, description, path string) string {
 	return h
 }
 
-// currentMinVersion reads the cached "currently-enforced minimum
-// skywire version" written by getlogs.sh's auto-derivation. The cache
-// path matches rewards/getlogs.sh which writes /tmp/skywire_minversion.cache.
-// Returns empty string when the cache is missing or older than 24h —
-// callers degrade gracefully to a static "see Version section" link
-// instead of displaying a stale value.
+// currentMinVersion reads getlogs.sh's /tmp/skywire_minversion.cache. It returns "" if
+// missing or older than 24h so no stale value is shown.
 func currentMinVersion() string {
 	const cachePath = "/tmp/skywire_minversion.cache"
 	const maxAge = 24 * time.Hour
@@ -181,12 +172,8 @@ func ineligibleReasonPublic(reason string) string {
 	return reason
 }
 
-// ineligibleReasonLink renders an ineligibility reason as a link
-// into the matching mainnet-rules anchor on the front page,
-// so visitors can click through to the rule that classified them
-// out. Returns the bare reason unwrapped for entries we don't have
-// a mapping for. Anchors are the heading ids of
-// rewards/mainnet_rules.md.
+// ineligibleReasonLink links a reason to its heading in rewards/mainnet_rules.md, or
+// returns it unlinked if unmapped.
 func ineligibleReasonLink(reason string) string {
 	reason = ineligibleReasonPublic(reason)
 	r := strings.TrimSpace(reason)
@@ -227,15 +214,8 @@ func mainPage(w http.ResponseWriter, r *http.Request) {
 	mainnetRulesHTML, _ := script.Exec(`skywire cli reward rules -l`).String()              //nolint:errcheck,gosec
 	skywireVersion, _ := script.Exec(`skywire -v`).Replace("skywire version ", "").String() //nolint:errcheck,gosec
 	htmlPageTemplateData1 := htmlPageTemplateData.withCanonical("/")
-	// Short orientation block above the mainnet-rules dump so first-
-	// time visitors get a value-prop, an install entry point, and a
-	// pointer to the eligibility rules — instead of being dropped
-	// straight into a 200-line rules article. Keep this terse;
-	// detailed rules live below.
-	// Currently-enforced minimum version banner. Reads from the cache
-	// that rewards/getlogs.sh writes after consulting the skywire
-	// release feed. Displays empty span if the cache is missing/stale
-	// so we never publish a misleading value.
+	// Keep this intro terse, as the rules follow. The min version banner is left empty when
+	// the cache is missing or stale.
 	minVerBanner := ""
 	if v := currentMinVersion(); v != "" {
 		minVerBanner = `<div style='border:1px solid #2d4a6b;padding:6px 10px;margin:8px 0;background:#1a2536;border-radius:4px;font-size:11pt;'>` +

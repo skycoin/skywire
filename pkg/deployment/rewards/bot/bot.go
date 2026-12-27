@@ -1,8 +1,7 @@
 // Package rewardsbot pkg/deployment/rewards/bot/bot.go c3-app-rewards
 //
-// The telegram bot that announces each reward payout. `rewards bot` runs it
-// alone, `rewards serve` and the embedded reward service run it beside the
-// server.
+// The telegram bot that announces reward payouts, run by `rewards bot`, `rewards serve`
+// and the embedded reward service.
 package rewardsbot
 
 import (

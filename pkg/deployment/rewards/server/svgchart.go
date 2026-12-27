@@ -11,17 +11,10 @@ import (
 	"strings"
 )
 
-// Server-rendered SVG charting for the /stats pages.
-//
-// These pages carry no external JS or CSS — no CDN, no chart library — so the
-// charts are emitted as inline SVG with a handful of elements each. The
-// predecessor drew a stacked area as one absolutely-positioned 1-pixel <div>
-// per pixel: 14,417 elements and 2.1 MB of HTML for the version history alone.
-// A <path> per series replaces the whole column of divs.
+// Server-rendered inline SVG charts for /stats, with no external JS, CSS or chart library.
 
-// chartColors is the categorical palette shared by every chart here. It is the
-// pie-chart palette with the same leading entries, so a version or transport
-// type keeps a recognizable color across the page.
+// chartColors is the shared palette, matching the pie's leading colors so a version or
+// type keeps its color across the page.
 var chartColors = []string{
 	"#36A2EB", "#FF6384", "#4BC0C0", "#FFCE56", "#9966FF",
 	"#FF9F40", "#7BC8A4", "#C9CBCF", "#E7526B", "#45B7D1",
@@ -34,11 +27,8 @@ var chartColors = []string{
 type chartSeries struct {
 	Name  string
 	Color string
-	// Vals is the series, aligned to chartOpts.Labels. A NaN is a RECORDED GAP
-	// — no measurement for that index — and the line renderer breaks rather
-	// than bridging it. That distinction matters for averages like latency: a
-	// line dropped to the axis reads as "measured 0 ms", which is a phantom
-	// measurement, not a missing one.
+	// Vals is aligned to chartOpts.Labels. NaN is a gap that breaks the line, since dropping
+	// to zero would read as a measured 0 ms.
 	Vals []float64
 	// Note is appended to the series' <title>, e.g. a peak or current value.
 	Note string
@@ -59,10 +49,8 @@ type chartOpts struct {
 	YAxisLabel string
 	// MaxXLabels caps how many x labels are drawn before thinning.
 	MaxXLabels int
-	// XTicks names the exact indices to label. When set it overrides the
-	// even-stride thinning, which is what a series sampled far finer than its
-	// natural period needs — 288 five-minute slots per day want a label on each
-	// day boundary, not every 252nd slot.
+	// XTicks names the indices to label, overriding even-stride thinning, such as day
+	// boundaries in 5-minute series.
 	XTicks []int
 }
 
@@ -188,10 +176,8 @@ func chartFrame(sb *strings.Builder, o chartOpts, vmax float64) {
 	}
 }
 
-// svgOpenTag sizes the chart from its viewBox alone: width:100% with height
-// auto scales uniformly, so the axis text scales with the plot. An explicit
-// pixel height would let a wide viewport stretch x without y and smear the
-// labels sideways.
+// svgOpenTag sizes by viewBox with width:100%, as a pixel height would stretch x alone
+// and smear the labels.
 func svgOpenTag(o chartOpts) string {
 	return fmt.Sprintf("<svg viewBox='0 0 %d %d' role='img' style='width:100%%;height:auto;max-width:%dpx;background:#111;'>",
 		o.Width, o.Height, o.Width*2)
@@ -206,14 +192,8 @@ func chartX(o chartOpts, i int) float64 {
 	return float64(chartMarginLeft) + float64(i)/float64(n-1)*float64(o.plotWidth())
 }
 
-// renderStackedAreaSVG draws series as a stacked area, one <path> per series.
-//
-// The bands are drawn as OVERLAPPING cumulative areas — the full stack first,
-// then the stack minus the top series, and so on — rather than as closed
-// ribbons. Each band therefore needs only its own upper edge plus two points to
-// close along the baseline, which halves the coordinate count versus emitting
-// an up-path and a reversed down-path per band. Painter order makes the visible
-// result identical to a conventional stack.
+// renderStackedAreaSVG draws stacked areas as overlapping cumulative paths, largest
+// first, which halves the coordinates of ribbons.
 func renderStackedAreaSVG(o chartOpts, series []chartSeries) string {
 	n := len(o.Labels)
 	if n == 0 || len(series) == 0 {
@@ -257,9 +237,7 @@ func renderStackedAreaSVG(o chartOpts, series []chartSeries) string {
 	sb.WriteString(svgOpenTag(o))
 	chartFrame(&sb, o, vmax)
 
-	// Paint from the outermost cumulative band inward, so each successive
-	// (smaller) area covers the one below it and the uncovered remainder is
-	// exactly that series' contribution.
+	// Paint outermost first, so each smaller area leaves exactly that series uncovered.
 	for si, serie := range slices.Backward(series) {
 		d := cumulativePath(o, upper[si], yOf, baseY)
 		if d == "" {
@@ -273,17 +251,8 @@ func renderStackedAreaSVG(o chartOpts, series []chartSeries) string {
 	return sb.String()
 }
 
-// cumulativePath builds the closed area under one cumulative edge.
-//
-// Coordinates are rounded to whole viewBox units — the plot is a few hundred
-// units tall and sub-unit precision is invisible — and runs of points that
-// round to the same y are collapsed to the run's first and last point. Keeping
-// BOTH ends of a flat run matters: dropping the interior only would leave the
-// path sloping across the whole run instead of running flat and then stepping,
-// which silently redraws the data. Two years of daily version counts sit still
-// for long stretches, so this is most of the compression.
-//
-// Consecutive line-tos also drop the repeated "L" command, which SVG allows.
+// cumulativePath builds the closed area under one edge, with rounded coordinates. Flat
+// runs keep both ends, or the line would slope and misstate the data.
 func cumulativePath(o chartOpts, edge []float64, yOf func(float64) float64, baseY float64) string {
 	n := len(o.Labels)
 	if n == 0 {
@@ -317,28 +286,21 @@ func cumulativePath(o chartOpts, edge []float64, yOf func(float64) float64, base
 // units, always well inside the canvas, so a large sentinel cannot collide.
 const gapY = math.MinInt32
 
-// compactPath encodes rounded points as SVG path data: runs of points sharing a
-// y are collapsed to the run's two ends, consecutive line-tos drop the repeated
-// "L", and a gapY lifts the pen so a missing measurement breaks the line
-// instead of being bridged or drawn down to the axis. Returns the builder and
-// the number of points emitted.
+// compactPath encodes points as path data, collapsing flat runs to their ends and lifting
+// the pen at gapY. It returns the builder and the point count.
 func compactPath(xs, ys []int) (*strings.Builder, int) {
 	var d strings.Builder
 	n := len(ys)
 	emitted := 0
-	// inSub counts points already written in the CURRENT subpath: 0 means the
-	// next point opens one with "M", 1 means it needs an explicit "L", and from
-	// 2 on the lineto is implicit and only a separator is written.
+	// inSub counts points in the current subpath. 0 needs "M", 1 needs "L", then L is implied.
 	inSub := 0
 	for i := range n {
 		if ys[i] == gapY {
 			inSub = 0
 			continue
 		}
-		// Drop the interior of a flat run, keeping the point that starts it and
-		// the point that ends it. Keeping only one end would leave the line
-		// sloping across the whole run instead of running flat and then
-		// stepping, which redraws the data.
+		// Drop only the interior of a flat run. Keeping one end would slope the line and redraw
+		// the data.
 		if inSub > 0 && i > 0 && i < n-1 && ys[i-1] == ys[i] && ys[i+1] == ys[i] {
 			continue
 		}
@@ -357,10 +319,8 @@ func compactPath(xs, ys []int) (*strings.Builder, int) {
 	return &d, emitted
 }
 
-// renderLineSVG draws each series as one <polyline>, with a transparent hit
-// rect per x column carrying the full cross-series readout for that column as
-// a <title>. That is one element per date rather than one per pixel, so hover
-// detail survives without the document size.
+// renderLineSVG draws one <polyline> per series and a transparent rect per x column with a
+// <title> readout, keeping hover without per-pixel elements.
 func renderLineSVG(o chartOpts, series []chartSeries, hover []string) string {
 	n := len(o.Labels)
 	if n == 0 || len(series) == 0 {
@@ -495,9 +455,7 @@ func shortDates(dates []string) []string {
 	return out
 }
 
-// sortedMapKeys returns a map's keys ordered by descending value, ties broken
-// by name. Ranging a Go map directly reshuffles rendered output between
-// requests, which makes unchanged data look like it moved.
+// sortedMapKeys orders keys by value descending, then name, so output is stable.
 func sortedMapKeys[V int | uint64 | float64](m map[string]V) []string {
 	keys := make([]string, 0, len(m))
 	for k := range m {

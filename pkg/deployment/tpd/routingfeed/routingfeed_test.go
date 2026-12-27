@@ -19,9 +19,8 @@ func gz(t *testing.T, v any) []byte {
 	return cxoutils.Gzip(b)
 }
 
-// Deltas apply in sequence order whatever order the leaves come in, a
-// removal drops a transport, the t_id is restored, and a leaf that does not
-// decode is skipped.
+// TestReader checks that deltas apply in sequence order, a removal drops a transport, the
+// t_id is restored and a leaf that does not decode is skipped.
 func TestReader(t *testing.T) {
 	a, _ := cipher.GenerateKeyPair()
 	b, _ := cipher.GenerateKeyPair()

@@ -1,6 +1,5 @@
-// Package noop pkg/services/noop/noop_test.go unit tests for the noop service factory and
-// its Run loop (default tick, explicit tick that fires, and the
-// negative "no-tick" placeholder mode).
+// Package noop tests the noop factory and its Run loop with default, explicit and disabled
+// ticks.
 package noop
 
 import (
@@ -50,9 +49,8 @@ func TestFactory_InvalidJSON(t *testing.T) {
 }
 
 func TestRun_DefaultTickCancels(t *testing.T) {
-	// TickSeconds == 0 falls back to the 30s default; canceling ctx
-	// must unwind the loop promptly and return nil (without waiting a
-	// full interval).
+	// TickSeconds 0 means the 30s default, and canceling ctx must return nil without waiting a
+	// full interval.
 	s := &service{cfg: Config{Type: "noop"}, log: testLogger()}
 
 	ctx, cancel := context.WithCancel(context.Background())

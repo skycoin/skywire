@@ -1,8 +1,7 @@
 // Package tpd pkg/services/tpd/config.go c3-vis-appsvc
 //
-// JSON schema for transport-discovery as both a standalone config
-// file (cmd/svc/transport-discovery -c path) AND a service block in
-// services.json (skywire svc run --config services.json).
+// The transport-discovery JSON schema, shared by the standalone config file and the
+// services.json block.
 package tpd
 
 import (
@@ -44,9 +43,8 @@ type Config struct {
 	// latency is the minimum of. Zero means 6.
 	RoutingLatencyWindow int `json:"routing_latency_window,omitempty"`
 
-	// RoutingHysteresis is the relative change a transport's latency or
-	// throughput must make before the routing feed republishes it. Zero
-	// means 0.25; a negative value republishes every change.
+	// RoutingHysteresis is the relative latency or throughput change before the routing feed
+	// republishes. Zero means 0.25, negative republishes every change.
 	RoutingHysteresis float64 `json:"routing_hysteresis,omitempty"`
 
 	// RoutingSnapshotEvery is how many routing publishes go by between full
@@ -79,9 +77,8 @@ func LoadFile(path string) (*Config, error) {
 	return &c, nil
 }
 
-// ParseBlock decodes a services.json block (tolerant of unknown
-// fields — the supervisor's framing keys "type"/"name" arrive in
-// the same object).
+// ParseBlock decodes a services.json block, tolerating unknown fields such as "type" and
+// "name".
 func ParseBlock(raw []byte) (*Config, error) {
 	var c Config
 	if err := json.Unmarshal(raw, &c); err != nil {

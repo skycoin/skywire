@@ -1,23 +1,7 @@
 // Package rewardsserver pkg/deployment/rewards/server/stats_tui_coverage.go c3-app-rewards
 //
-// Service reachability across the dmsg servers.
-//
-// The deployment services deliberately do NOT register client entries in
-// dmsg-discovery — an entry lookup for TPD or SD returns 404. That is the
-// design: a service should not cost every caller a discovery round-trip, it
-// should be equally reachable through whichever dmsg server the caller already
-// holds a session with. Callers reach them through seeded delegated-server
-// entries instead.
-//
-// That design has a failure mode nothing was checking. If a service is
-// connected to only some of the dmsg servers, it stays perfectly reachable for
-// clients on those servers and quietly unreachable for the rest — no error
-// anywhere, just a subset of the network unable to resolve it. Since the
-// service publishes no entry, discovery cannot report the gap either.
-//
-// Each service's /health lists the dmsg servers it currently holds sessions
-// with. Comparing that against the registered server set turns an invisible
-// partial connection into a number.
+// Service reachability across dmsg servers. Services publish no discovery entry, so
+// compare each /health session list with the server set to find partial connections.
 package rewardsserver
 
 import (
@@ -69,15 +53,8 @@ func gatherServiceCoverage() coverageStats {
 	}
 	slices.Sort(registered)
 
-	// Only the dmsg-addressed services: a clearnet service has no dmsg
-	// sessions to account for.
-	//
-	// The uptime tracker is NOT listed: it is TPD-integrated (CXO-backed v3), so
-	// there is no standalone tracker to probe. deployment.Prod.UptimeTrackerDmsg
-	// still names the retired standalone service, and probing it reported
-	// "unreachable ... entry is not found in discovery" on every page load — an
-	// alarming red row for a service that is not supposed to exist. Uptime
-	// reachability is covered by the transport-discovery entry above.
+	// Only dmsg services are listed. The uptime tracker is part of TPD now, and probing its
+	// retired address always reports it unreachable.
 	for _, s := range []struct{ name, url string }{
 		{"transport-discovery", deployment.Prod.TransportDiscoveryDmsg},
 		{"service-discovery", deployment.Prod.ServiceDiscoveryDmsg},

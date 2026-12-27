@@ -49,13 +49,8 @@ func (s *redisStore) GetAllVisorSummaries(ctx context.Context, v2 bool, timeline
 		return nil, fmt.Errorf("visors seen: %w", err)
 	}
 
-	// Count p2p transports per visor for online determination.
-	//
-	// An incomplete count here marks live visors offline: online is
-	// `p2pCounts[pk] >= minP2PTransportsOnline`, so transports missing from a
-	// short read push visors under the bar. Uptime feeds the reward
-	// threshold, so a wrong answer is worse than none — fail rather than
-	// publish a summary built on a partial count.
+	// Count p2p transports per visor for online status. A short count would mark live visors
+	// offline and affect rewards, so fail rather than publish a partial summary.
 	p2pCounts, err := s.getP2PTransportCounts(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("visor summaries: %w", err)
@@ -82,9 +77,7 @@ func (s *redisStore) GetAllVisorSummaries(ctx context.Context, v2 bool, timeline
 			continue
 		}
 
-		// Online = has 2+ transports of any type but dmsg.
-		// This indicates genuine peer-to-peer network participation,
-		// not just dmsg infrastructure connectivity.
+		// Online means 2 or more non-dmsg transports, which shows real peer-to-peer participation.
 		online := p2pCounts[pkHex] >= minP2PTransportsOnline
 
 		version := s.versionLatest(ctx, pkHex, now)
@@ -169,9 +162,8 @@ func (s *redisStore) getDailyUptime(ctx context.Context, pkHex string, now time.
 	return daily, nil
 }
 
-// getDailyTimeline reads the timeline bitmap for each of the last 7 days and
-// converts it to a 288-char string per day. '.' = heartbeat received in that
-// 5-minute slot, ' ' = missed.
+// GetDailyTimeline returns the last 7 days as 288-char strings, one char per 5-minute slot,
+// '.' for a heartbeat and ' ' for a miss.
 func (s *redisStore) GetDailyTimeline(ctx context.Context, pkHex string, now time.Time) map[string]string {
 	timelines := make(map[string]string)
 	cmds := make([]*redis.StringCmd, uptimeHistoryDays)
@@ -190,11 +182,8 @@ func (s *redisStore) GetDailyTimeline(ctx context.Context, pkHex string, now tim
 	return timelines
 }
 
-// A transport's day hash (type, last_seen) and the day's online set are only
-// ever read for today, so they outlive the day by half a day. The timeline
-// is read back a week. With the archive (tp_timeline_archive.go) days older
-// than yesterday are read from disk, so it leaves redis as soon; without it
-// it keeps eight days.
+// Day hashes and online sets are only read for today. The timeline is read back a week, but
+// with the disk archive (tp_timeline_archive.go) redis drops it early, else after 8 days.
 const (
 	tpUptimeTodayTTL            = 36 * time.Hour
 	tpUptimeTimelineTTL         = 8 * 24 * time.Hour
@@ -224,9 +213,8 @@ func tpUptimeOnlineKey(date string) string {
 	return fmt.Sprintf("%s:tp-uptime:online:%s", serviceName, date)
 }
 
-// tpUptimeOnlineWanted reports whether a heartbeat for date belongs in that
-// day's online set. Only today's set is read, and a visor replaying an old
-// sample kept a week of past sets alive at 13 MB each (prod01, 2026-11-25).
+// tpUptimeOnlineWanted reports whether a heartbeat for date belongs in the online set. Only
+// today's is read, and replayed old samples would keep large past sets alive.
 func tpUptimeOnlineWanted(date string, now time.Time) bool {
 	return date >= now.UTC().Format("2006-01-02")
 }
@@ -286,15 +274,8 @@ func (s *redisStore) RecordTransportHeartbeat(ctx context.Context, tpID uuid.UUI
 // day's bitmap (288 5-min slots, MSB-first, matches the visor side).
 const transportTimelineBitmapBytes = 36
 
-// IngestTransportTimeline OR-merges a visor-supplied per-transport
-// uptime bitmap into TPD's stored bitmap for that day. Both edges of
-// a transport publish their own bitmap independently, and the existing
-// per-tick heartbeat path also sets bits in the same key, so UNION
-// semantics (rather than overwrite) keeps every observation.
-//
-// Implementation: write the incoming blob into a short-lived key,
-// BITOP OR into the persistent key, then clean up. Server-side OR is
-// O(36 bytes) and avoids any client-side read-modify-write race.
+// IngestTransportTimeline ORs a visor's uptime bitmap into the stored day bitmap, since both
+// edges and heartbeats write it. A server-side BITOP avoids a read-modify-write race.
 func (s *redisStore) IngestTransportTimeline(ctx context.Context, tpID uuid.UUID, date string, bitmap []byte) error {
 	if len(bitmap) != transportTimelineBitmapBytes {
 		return fmt.Errorf("transport timeline: expected %d bytes, got %d", transportTimelineBitmapBytes, len(bitmap))
@@ -433,9 +414,8 @@ func (s *redisStore) GetTransportUptimeByVisor(ctx context.Context, pk cipher.Pu
 	return s.GetTransportUptimeSummaries(ctx, ids, v2, timeline)
 }
 
-// transportDays returns a transport's daily uptime percentages and rendered
-// timelines over the read window. Each day's bitmap is redis's, OR'd with the
-// archived one where the day is archived (arch, from archivedTimelines).
+// transportDays returns a transport's daily uptime percentages and timelines. Each day is
+// redis's bitmap ORed with the archived one where there is one.
 func (s *redisStore) transportDays(ctx context.Context, tpID string, now time.Time,
 	arch map[string]map[uuid.UUID][]byte, wantDaily, wantTimeline bool) (daily, timelines map[string]string) {
 	id, _ := uuid.Parse(tpID) //nolint:errcheck // a bad ID only misses the archive

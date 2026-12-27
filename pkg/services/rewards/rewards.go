@@ -2,23 +2,8 @@
 
 // Package rewards pkg/services/rewards/rewards.go c3-vis-appsvc
 //
-// The reward system as a pkg/services.Service: the reward UI server
-// (`skywire cli rewards ui`) with the hourly reward cycle inside it
-// (`skywire cli rewards serve`), so a visor can host it under its own key.
-//
-// Block shape:
-//
-//	{
-//	  "type": "rewards", "name": "rewards", "keyfile": "/path/rewards.key",
-//	  "work_dir": "/var/lib/skywire/rewards",
-//	  "skycoin_node": "http://127.0.0.1:6420",
-//	  "proxy": "127.0.0.1:4443", "fetch": false,
-//	  "bot_token_file": "/etc/skywire/rewardbot.token", "bot_chat_id": -100123
-//	}
-//
-// work_dir holds hist/, log_backups/ and xpub_index.json. The bot token is
-// read from bot_token_file or TG_BOT_TOKEN, never from the block, and the chat
-// from bot_chat_id or TG_CHAT_ID.
+// The reward system as a pkg/services.Service, the UI server with the hourly cycle. The bot
+// token comes from bot_token_file or TG_BOT_TOKEN, never from the block.
 package rewards
 
 import (
@@ -236,9 +221,8 @@ func (s *service) NeighborsSet(n services.Neighbors) {
 	s.mu.Unlock()
 }
 
-// transportDiscovery returns transport discovery when it runs in this
-// process, so the reward cycle and the metrics digest read its records
-// directly. Nil sends them over dmsg and CXO.
+// transportDiscovery returns the in-process transport discovery, so records are read
+// directly. If nil they are read over dmsg and CXO.
 func (s *service) transportDiscovery() rewardsserver.TransportDiscoveryLocal {
 	s.mu.Lock()
 	n := s.neighbors

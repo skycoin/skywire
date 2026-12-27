@@ -1,36 +1,7 @@
 // Package rewardsserver pkg/deployment/rewards/server/stats_tui_arch.go c3-app-rewards
 //
-// The fleet's CPU architectures, as a pie.
-//
-// WHERE THE DATA COMES FROM, AND WHERE IT DOES NOT.
-//
-// It does not come from TPD. TPD's visor heartbeat carries one free-form
-// field — the version string — and nothing else; there is no arch field in
-// store.VisorSummary, in the /version or /versions endpoints, or in any of
-// the three CXO stats leaves. An architecture breakdown cannot be sourced
-// from the transport discovery today without first plumbing arch through
-// RecordHeartbeat, which is a TPD protocol change and not this panel's job.
-//
-// It comes from the operator surveys the reward server already holds: each
-// visor's node-info.json carries `go_arch`, and the frequency table built
-// from it is what /stats has been rendering as an HTML pie since before
-// this terminal panel existed. This is the same data, same parse
-// (ParseFrequencyStats), drawn where the rest of the page now lives — so
-// the two renderings cannot disagree.
-//
-// That provenance is stated on the panel rather than left implied, because
-// the two populations genuinely differ: the survey set is visors that
-// submitted a survey, which is a subset of the visors TPD counts. A
-// percentage over the wrong denominator is exactly the kind of confident
-// wrong number the rest of this file's conventions exist to prevent.
-//
-// WHY THE PIE IS DRAWN HERE AND NOT BY A LIBRARY.
-//
-// Nothing vendored draws one. asciigraph plots series; 0magnet/plot-go is a
-// stream-processing pipeline with no chart types; pterm has bar, heatmap
-// and tree printers and no pie. Adding a dependency for one disc is worse
-// than rasterizing it: the disc below is a cell-by-cell angle test, which
-// is a dozen lines and has no version to track.
+// CPU architecture pie from the operator surveys, since TPD has no arch field. The panel
+// states this, as surveyed visors are only a subset. The disc is drawn here.
 package rewardsserver
 
 import (
@@ -56,10 +27,7 @@ type archStats struct {
 // so the order matters more than the individual choices.
 var archSliceColors = []string{aCyan, aGreen, aYellow, aMag, aBlue, aRed}
 
-// archSliceGlyphs cycles alongside the colors so the disc still separates
-// into slices with color stripped — a monochrome terminal, or a reader who
-// cannot distinguish two of the six. A pie that needs color to be read is
-// a pie that is unreadable for some of its readers.
+// archSliceGlyphs cycles with the colors so slices stay distinct without color.
 var archSliceGlyphs = []string{"█", "▓", "▒", "░", "▚", "▞"}
 
 // Disc geometry. Terminal cells are about twice as tall as they are wide,
@@ -102,18 +70,8 @@ func gatherArchStats() archStats {
 	return a
 }
 
-// archPieDisc rasterizes the pie into rows of cells, and reports how many
-// cells each slice got.
-//
-// Angles run clockwise from twelve o'clock, which is where a reader
-// expects a pie to start: with screen coordinates (x right, y down),
-// atan2(x, -y) is 0 at north, π/2 at east, π at south.
-//
-// The cell counts are returned because a disc this size quantizes to
-// roughly a percent, so a slice under that threshold draws NOTHING. It is
-// still in the legend with its real count, and the panel says how many
-// slices fell below the disc's resolution — an architecture silently
-// absent from a picture of all architectures is the failure this avoids.
+// archPieDisc draws the pie clockwise from twelve and returns cells per slice. Slices too
+// small to draw get 0, and the panel says how many did.
 func archPieDisc(items []PieChartItem, total int) ([]string, []int) {
 	if total <= 0 || len(items) == 0 {
 		return nil, nil

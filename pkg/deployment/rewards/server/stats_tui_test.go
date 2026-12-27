@@ -25,9 +25,7 @@ func sampleTUIData() statsTUIData {
 	}
 }
 
-// The whole design rests on one renderer feeding two sinks, so the ANSI has to
-// actually carry SGR sequences — without them ansifilter produces plain text
-// and the HTML is colorless.
+// The ANSI must carry SGR sequences, or ansifilter produces colorless HTML.
 func TestRenderStatsANSIEmitsColor(t *testing.T) {
 	out := RenderStatsANSI(sampleTUIData())
 	if !strings.Contains(out, "\x1b[") {
@@ -44,10 +42,8 @@ func TestRenderStatsANSIEmitsColor(t *testing.T) {
 	}
 }
 
-// The three panels added alongside the originals obey the same rule as the
-// originals: with nothing gathered they name themselves absent rather than
-// vanishing. sampleTUIData leaves all three zero, which is exactly the
-// "nothing even attempted to fetch it" case.
+// With nothing gathered, the three added panels must name themselves absent, not vanish.
+// sampleTUIData leaves all three zero.
 func TestRenderStatsANSINamesTheNewPanelsWhenUnpopulated(t *testing.T) {
 	out := RenderStatsANSI(sampleTUIData())
 	for _, title := range []string{"TRANSPORTS PER VISOR", "ARCHITECTURE", "UPTIME TIMELINE", "ROUTE SETUP NODES"} {
@@ -64,9 +60,7 @@ func TestRenderStatsANSINamesTheNewPanelsWhenUnpopulated(t *testing.T) {
 	}
 }
 
-// A failed source must be named, and must never render as a zero — a zero
-// reads as a measurement. This is the property the previous page lacked: one
-// dead fetch took the entire summary down.
+// A failed source must be named and never render as zero.
 func TestRenderStatsANSINamesMissingSections(t *testing.T) {
 	d := sampleTUIData()
 	d.CountsErr = "request failed: EOF"
@@ -127,10 +121,8 @@ func TestTUIXAxisPlacesLabels(t *testing.T) {
 	}
 }
 
-// A token wider than the panel has no space to break at. Wrapping must split
-// it rather than let it run past the rule — and must not drop the overflow,
-// because the token that does this in practice is a dmsg URL carrying a whole
-// public key.
+// A token wider than the panel, such as a URL with a public key, must be split without
+// dropping the overflow.
 func TestTUIWrapBreaksATokenWiderThanThePanel(t *testing.T) {
 	pk := "0324579f003e6b4048bae2def4365e634d8e0e3054a20fc7af49daf2a179658557"
 	out := tuiWrap(`      Get "dmsg://` + pk + `:80/stats": EOF`)
@@ -165,10 +157,7 @@ func TestGatherStatsTUILive(t *testing.T) {
 	}
 }
 
-// A section with neither data nor an error must still be named. This shipped
-// broken once: the Liveness field existed and the renderer drew it, but
-// gatherStatsTUI never populated it, so the panel vanished silently — the one
-// failure mode the whole design exists to prevent.
+// A section with neither data nor an error must still be named, not silently omitted.
 func TestRenderStatsANSINeverSilentlyOmitsAPanel(t *testing.T) {
 	d := sampleTUIData()
 	d.Liveness = nil // no data, and crucially no error either

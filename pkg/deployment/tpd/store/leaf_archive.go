@@ -1,10 +1,7 @@
 // Package store pkg/deployment/tpd/store/leaf_archive.go c3-net-discovery
 //
-// Settled metrics days on disk. A settled day's leaf (the gzipped
-// per-transport records the metrics feed publishes) is the only copy of that
-// day's per-transport history once its bw:daily hashes are cleaned up, and at
-// ~21 MB a day it was all kept in redis. Each leaf is now also written to the
-// archive directory, and redis keeps only the last leafLiveDays of them.
+// Settled metrics leaves are written to the archive directory, being the only per-transport
+// history after cleanup. redis keeps only the last leafLiveDays of them.
 package store
 
 import (
@@ -19,9 +16,8 @@ import (
 	"time"
 )
 
-// leafLiveDays is how many recent settled days keep their leaf in redis. The
-// archive holds the same bytes and loads fall back to it, so more days only
-// cost redis about 19 MB each.
+// leafLiveDays is how many settled days keep their leaf in redis. Loads fall back to the
+// archive, so more days only cost redis about 19 MB each.
 const leafLiveDays = 2
 
 // SetLeafArchive keeps settled metrics leaves in dir as well as in redis, and

@@ -1,9 +1,7 @@
 // Package clilog cmd/skywire-cli/commands/log/single_pprof.go c4-vis-cli
 //
-// `cli log pprof <pk> <profile>` — fetch one of the remote visor's
-// pprof profiles over dmsghttp and emit the raw bytes to stdout.
-// Direct equivalent of `go tool pprof http://<host>/debug/pprof/<profile>`
-// but routed through the survey_whitelist gate.
+// `cli log pprof <pk> <profile>` writes a remote visor's raw pprof profile to stdout,
+// gated by the survey_whitelist.
 package clilog
 
 import (
@@ -18,10 +16,8 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// pprofProfiles maps friendly subcommand-arg names to the pprof
-// path segments served by the visor's logserver
-// (pkg/visor/logserver/api.go:193-199). Friendly "cpu" maps to
-// "profile" for the same reason `go tool pprof` accepts both.
+// pprofProfiles maps argument names to the logserver's pprof paths
+// (pkg/visor/logserver/api.go). "cpu" means "profile".
 var pprofProfiles = map[string]string{
 	"cpu":            "profile",
 	"profile":        "profile",
@@ -105,9 +101,7 @@ its pty whitelist.`,
 		ctx, cancel := cmdutil.SignalContext(context.Background(), log)
 		defer cancel()
 
-		// Sampling profiles run for `seconds` server-side; an
-		// http.Client per-request Timeout must outlive that. Pad
-		// generously — 30s default + 60s buffer covers typical use.
+		// Sampling runs `seconds` on the server, so the client timeout must outlive it.
 		timeout := time.Duration(pprofSeconds+60) * time.Second
 		if pprofSeconds == 0 {
 			timeout = 90 * time.Second

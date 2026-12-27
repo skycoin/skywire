@@ -32,20 +32,8 @@ type TransportData struct {
 	LastUpdate int64  `json:"last_update"` // Unix timestamp of last update
 }
 
-// LatencyRecord is the durable per-transport latency snapshot persisted at
-// transport-discovery:lat:<id>. It lives independently of the registration
-// blob (TransportData) so a 5-min entry-timeout cycle doesn't erase
-// latency the way it did when the values were stored only inside the tp:
-// key. Bandwidth gets the same independence via bw:daily:* keys; this
-// gives latency the equivalent durability so /metrics doesn't show a
-// transport with bandwidth-today but no latency just because the visor's
-// re-registration window briefly lapsed.
-//
-// Last-writer-wins on the per-transport key: latency is round-trip and
-// both edges observe the same RTT modulo measurement noise, so no merge
-// or per-edge tracking. Min/Max/Avg are stored in microseconds to match
-// the existing TransportData layout. UpdatedAt is informational (lets
-// readers gauge staleness) and not currently surfaced to the API.
+// LatencyRecord is the lat:<id> snapshot, kept apart from the tp: blob so a registration lapse
+// keeps it. Values are microseconds and the last writer wins.
 type LatencyRecord struct {
 	Min       int64 `json:"min"` // microseconds
 	Max       int64 `json:"max"` // microseconds
@@ -53,22 +41,12 @@ type LatencyRecord struct {
 	UpdatedAt int64 `json:"updated_at"`
 }
 
-// latencyTTL is how long a latency record outlives its last report. The
-// record describes a transport that is up: routing and today's metrics
-// leaf read it, and a day's history lives in the per-day hash (see
-// redis_daily_totals.go). It used to be kept 35 days, so a transport long
-// gone — ~8 in 9 of those seen in that window — kept its metrics for a
-// month: over a million keys. An hour rides out a missed report cycle at
-// the aggregator's 15 min apply window.
+// latencyTTL is how long latency outlives its last report. An hour rides out a missed report
+// cycle, and longer keeps over a million keys for transports long gone.
 const latencyTTL = time.Hour
 
-// ThroughputRecord is the durable per-transport PEAK-goodput snapshot
-// persisted at transport-discovery:tput:<id>. Bps is the passively
-// observed peak (an EWMA tracked on the visor and pushed on the sharded
-// telemetry feed); UpdateThroughput keeps the MAX across the two edges'
-// reports so a momentarily-idle edge can't erase the other's peak. Shares
-// latency's retention window and last-writer-wins independence from the
-// registration blob. UpdatedAt is informational (staleness gauge).
+// ThroughputRecord is the peak goodput stored at tput:<id>, the max over both edges. It has
+// latency's retention and is independent of the registration blob.
 type ThroughputRecord struct {
 	Bps       float64 `json:"bps"`
 	UpdatedAt int64   `json:"updated_at"`
@@ -156,37 +134,16 @@ const uptimeHistoryDays = 7
 // Transport uptime is the share of the day's timelineSlots whose timeline
 // bit is set: exact, however many paths report the transport.
 
-// expectedVisorHeartbeatsPerDay is the denominator for VISOR uptime. A visor's
-// dedicated presence heartbeat fires every 5 minutes (tickDuration in
-// pkg/visor/init_services.go), so a continuously-up visor lands 288 heartbeats/
-// day. Dividing visor uptime by the 90-second TRANSPORT figure (960) scored a
-// continuously-up NON-hub visor at 288/960 = 30% — below the 75% reward bar —
-// which is the v1.3.88+ fleet-wide reward-uptime regression (transport HUBS read
-// 100% only because their frequent re-registration also calls RecordHeartbeat).
-// Because the daily percentage is computed from the stored count at READ time,
-// correcting the divisor also fixes every day still in Redis retroactively.
+// expectedVisorHeartbeatsPerDay divides visor uptime. Visors beat every 5 min (see
+// pkg/visor/init_services.go), and the 90 s transport figure would score them 30%.
 const expectedVisorHeartbeatsPerDay = float64(24*60*60) / float64(5*60) // 288
 
-// RecordHeartbeat records a visor heartbeat for uptime tracking.
-// Each heartbeat increments the daily counter and updates the version/last_seen.
-// maxHeartbeatBackfillSlots caps how many missed 5-minute slots a single
-// heartbeat backfills (see backfillStartSlot / RecordHeartbeat). 6 slots =
-// 30 minutes: generous enough to cover a burst of dropped heartbeat ticks on a
-// visor that was actually up, but small enough that a genuine longer absence is
-// not credited.
+// maxHeartbeatBackfillSlots caps the missed 5-minute slots one heartbeat backfills. 30 min
+// covers dropped ticks without crediting a real absence.
 const maxHeartbeatBackfillSlots = 6
 
-// backfillStartSlot returns the first timeline slot a heartbeat at `now` should
-// set, given the previous heartbeat time (`prev`, valid only when prevSeen>0).
-// Normally that is just the current slot, but heartbeat DELIVERY is flaky (the
-// visor's 5-min ticker drops ticks when its TPD auth contends with transport
-// re-registration under load), so a continuously-up visor may only land a
-// heartbeat every few slots. A heartbeat now plus one a short while ago means
-// the visor was up across the gap, so backfill the missed slots — BOUNDED by
-// maxHeartbeatBackfillSlots, and only within the same day (the timeline bitmap
-// is per-day). A larger gap is treated as a real absence and NOT credited. This
-// is what makes recorded uptime robust to under-delivery instead of collapsing
-// to ~30%.
+// backfillStartSlot returns the first slot a heartbeat sets. Delivery is flaky, so a short
+// same-day gap is backfilled, and a longer one is a real absence.
 func backfillStartSlot(now, prev time.Time, prevSeen int64) int64 {
 	curSlot := currentTimelineSlot(now)
 	if prevSeen <= 0 || prev.Format("2006-01-02") != now.Format("2006-01-02") {
@@ -239,8 +196,7 @@ func (s *redisStore) RecordHeartbeat(ctx context.Context, pk cipher.PubKey, vers
 	pipe.SAdd(ctx, uptimeOnlineKey(date), pkHex)
 	pipe.Expire(ctx, uptimeOnlineKey(date), 8*24*time.Hour)
 
-	// Set the current 5-minute slot (plus any bounded backfill) in the timeline
-	// bitmap. SetBit is idempotent, so concurrent heartbeats for the same PK are
+	// Set the current slot and any backfill. SetBit is idempotent, so concurrent heartbeats are
 	// harmless.
 	for slot := startSlot; slot <= curSlot; slot++ {
 		pipe.SetBit(ctx, tlKey, slot, 1)
@@ -248,11 +204,8 @@ func (s *redisStore) RecordHeartbeat(ctx context.Context, pk cipher.PubKey, vers
 	pipe.Expire(ctx, tlKey, 8*24*time.Hour)
 
 	if _, err := pipe.Exec(ctx); err != nil {
-		// Reward-critical: a persistent failure here silently drops the fleet's
-		// uptime/presence data, which is exactly how a reward-uptime outage can
-		// hide for days. Callers treat the heartbeat as best-effort and rely on
-		// the store to surface failures, so log at Warn here rather than let it
-		// vanish into a Debug line or a discarded error.
+		// Log at Warn because callers treat heartbeats as best effort, and a lasting failure here
+		// silently loses uptime data that rewards depend on.
 		s.log.WithError(err).Warn("RecordHeartbeat: failed to persist visor heartbeat (uptime/reward data lost for this tick)")
 		return err
 	}
@@ -261,7 +214,6 @@ func (s *redisStore) RecordHeartbeat(ctx context.Context, pk cipher.PubKey, vers
 
 const minP2PTransportsOnline = 2
 
-// onlineThresholdTP is how recent a transport's last heartbeat must be for it
-// to count as online. Heartbeats are written once per 5-minute slot, so the
-// newest can be up to a slot plus a report interval old.
+// onlineThresholdTP is how recent a transport's heartbeat must be to count as online. It
+// covers a 5-minute slot plus a report interval.
 const onlineThresholdTP = 10 * time.Minute

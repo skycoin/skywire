@@ -11,27 +11,12 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// GraphCache holds ONE full-network graph, shared across every route request.
-// This removes the per-request, per-source graph construction the route-finder
-// did before — a redis walk that issued a GetTransportsByEdge for every node it
-// discovered from the source, which pegged both the route-finder and redis under
-// load. The cached graph is read-only during a BFS (StreamRoutes never mutates
-// it), so many requests can share it concurrently; a rebuild constructs a fresh
-// graph and swaps the pointer atomically, leaving in-flight requests on the
-// previous one until they finish.
-//
-// Once started, the graph is rebuilt when a request finds it older than the
-// refresh interval, not on a timer. Rebuilding every 15 s over 93k transports
-// while serving about 10 queries a minute was most of the route finder's CPU
-// and allocation (audit 2026-10-16). A request that finds the graph stale is
-// answered from it while one rebuild runs in the background; only a graph
-// older than staleAfter is rebuilt before answering, so an idle route finder
-// does not route on an old graph.
+// GraphCache holds one full-network graph shared by all requests. It is read-only and swapped
+// atomically. A stale graph is rebuilt on request, and before answering if past staleAfter.
 type GraphCache struct {
 	store store.Store
-	// sharedURL names the redis whose live transport set, held by a TPD in
-	// this process, the graph is built from instead of redis
-	// (store.SharedLiveStore). Empty: always read store.
+	// sharedURL names the redis of an in-process TPD whose live transport set is used to build
+	// the graph (store.SharedLiveStore). Empty means always read the store.
 	sharedURL string
 	refresh   time.Duration
 	log       logging.FieldLogger
@@ -56,10 +41,8 @@ const DefaultCacheRefresh = 15 * time.Second
 // for the rebuild instead of using the old graph.
 const staleFactor = 4
 
-// NewGraphCache returns an unstarted cache. Call Run (usually in a goroutine) to
-// build it and let requests keep it fresh, or Rebuild once for a synchronous
-// build. Until the first build completes Get returns nil and callers should fall
-// back to a per-request build.
+// NewGraphCache returns an unstarted cache, so call Run or Rebuild. Get returns nil until the
+// first build, and callers should then fall back to a per-request build.
 func NewGraphCache(s store.Store, refresh time.Duration, log logging.FieldLogger) *GraphCache {
 	if refresh <= 0 {
 		refresh = DefaultCacheRefresh
@@ -67,9 +50,8 @@ func NewGraphCache(s store.Store, refresh time.Duration, log logging.FieldLogger
 	return &GraphCache{store: s, refresh: refresh, log: log}
 }
 
-// Get returns the current full graph, or nil before the first build. On a
-// started cache a graph older than the refresh interval is rebuilt: in the
-// background, or first when it is older than staleFactor intervals.
+// Get returns the full graph, or nil before the first build. A started cache rebuilds a stale
+// graph in the background, or first when it is older than staleFactor intervals.
 func (c *GraphCache) Get() *Graph {
 	g := c.cur.Load()
 	ctxp := c.ctx.Load()
@@ -116,9 +98,8 @@ func (c *GraphCache) rebuildIfStale(ctx context.Context) *Graph {
 	return g
 }
 
-// ShareFrom makes the cache build from the live transport set of a TPD in
-// this process that writes to the redis at url, when there is one — no
-// redis read per rebuild. Call before Run.
+// ShareFrom makes the cache build from an in-process TPD that writes to the redis at url,
+// if there is one, with no redis read per rebuild. Call before Run.
 func (c *GraphCache) ShareFrom(url string) { c.sharedURL = url }
 
 // source is the store a rebuild reads: a co-hosted TPD's, else its own.
@@ -155,9 +136,8 @@ func (c *GraphCache) Rebuild(ctx context.Context) (*Graph, error) {
 	return g, nil
 }
 
-// Run builds the graph immediately and starts the cache: from then on requests
-// rebuild it when stale (see Get), until ctx is done. A failed initial build is
-// logged, and the next request tries again.
+// Run builds the graph at once and starts rebuilding it on stale requests until ctx is done.
+// A failed initial build is logged and the next request tries again.
 func (c *GraphCache) Run(ctx context.Context) {
 	c.mu.Lock()
 	c.ctx.Store(&ctx)

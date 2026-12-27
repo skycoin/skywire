@@ -308,9 +308,8 @@ func waitFor(t *testing.T, cond func() bool, d time.Duration) {
 	}
 }
 
-// TestSchedulerMemoryPeakExclusive checks that the metrics digest waits for a
-// collection in progress, and that a payout waits neither for the digest nor
-// for a calculation queued behind it.
+// TestSchedulerMemoryPeakExclusive checks the digest waits for a collection, and a payout
+// waits for neither it nor a queued calculation.
 func TestSchedulerMemoryPeakExclusive(t *testing.T) {
 	collecting, release := make(chan struct{}), make(chan struct{})
 	s := &Scheduler{Cycle: Cycle{

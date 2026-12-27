@@ -32,9 +32,8 @@ func BenchmarkBuildLandmarks(b *testing.B) {
 	b.ReportMetric(float64(retained), "retained-B")
 }
 
-// composeWithReversedTable is composeLandmark as it was when the node->hub
-// routes were stored, reversed once at build time, as the reference.
-// reversedTable is the node->hub table buildLandmarks used to store.
+// reversedTable is the stored node->hub table, reversed once at build time, used as the
+// reference for composeLandmark.
 func reversedTable(lt *landmarkTables) map[cipher.PubKey]map[cipher.PubKey][]routing.Route {
 	toHub := make(map[cipher.PubKey]map[cipher.PubKey][]routing.Route)
 	for h, fromH := range lt.fromHub {
@@ -123,9 +122,8 @@ func TestLandmarkComposeMatchesReversedTable(t *testing.T) {
 	require.Greater(t, composed, 400)
 }
 
-// joinRoutes, the reference for joinReversed, concatenates l (src->hub) and r (hub->dst) into one route, rejecting
-// the join if it would revisit any node (a loop across the seam). Returns ok=false
-// on a loop or a broken seam (l's end != r's start).
+// joinRoutes, the reference for joinReversed, concatenates src->hub with hub->dst. It returns
+// ok=false on a loop or when l's end is not r's start.
 func joinRoutes(l, r routing.Route) (routing.Route, bool) {
 	if len(l.Hops) == 0 || len(r.Hops) == 0 {
 		return routing.Route{}, false

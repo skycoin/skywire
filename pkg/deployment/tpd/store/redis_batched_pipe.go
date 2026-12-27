@@ -9,10 +9,8 @@ import (
 	"github.com/go-redis/redis/v8"
 )
 
-// pipelineBatch bounds the commands in one pipeline. A whole metrics window
-// read in one pipeline is a reply that outlasts the client's 5s read timeout,
-// which fails every command in it, and each failed read looked like a key with
-// no data: every settled day came out empty.
+// pipelineBatch bounds one pipeline. A bigger reply can outlast the 5s read timeout, and the
+// failed reads then look like keys with no data.
 const pipelineBatch = 5000
 
 // batchedPipe queues commands and runs them pipelineBatch at a time.

@@ -1,8 +1,5 @@
-// Package sdmetrics pkg/deployment/sd/metrics/metrics_test.go unit tests for the Empty and
-// VictoriaMetrics implementations of the Metrics interface. The setters are
-// fire-and-forget; the tests assert both implementations satisfy Metrics,
-// construct cleanly, and accept calls without panicking. For VictoriaMetrics
-// the wrapped gauge value is read back to confirm Set actually stored it.
+// Tests that the Empty and VictoriaMetrics implementations satisfy Metrics and accept calls,
+// and that VictoriaMetrics stores Set values.
 package sdmetrics
 
 import (

@@ -13,9 +13,8 @@ import (
 	tptypes "github.com/skycoin/skywire/pkg/transport/types"
 )
 
-// A visor is online with two transports of any type but dmsg, whether the
-// store answers from redis or from its live set. Only stcpr and sudph used to
-// count, so visors on squicr, swtr or webrtc read as offline.
+// TestVisorOnlineCountsEveryTypeButDmsg checks that two non-dmsg transports of any type make
+// a visor online, from redis and from the live set.
 func TestVisorOnlineCountsEveryTypeButDmsg(t *testing.T) {
 	for _, live := range []bool{false, true} {
 		s := newTestRedisStore(t)

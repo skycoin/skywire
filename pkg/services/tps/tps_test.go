@@ -1,9 +1,5 @@
-// Package tps — tps_test.go: covers the config plumbing (LoadFile /
-// ParseBlock / factory / New), the registration init, and the Run loop.
-// Run is driven to completion with a valid keypair on an ephemeral port
-// (Port=0) and torn down via context cancel — api.New only builds a lazy
-// dmsg client, so no network is reached. The required-keys validation
-// and the config-file error path are covered by dedicated tests.
+// Package tps tests config loading, registration and Run with a keypair on port 0, which
+// reaches no network.
 package tps
 
 import (

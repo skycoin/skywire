@@ -56,12 +56,8 @@ type TransportSetupRequest struct {
 	Type     string        // transport type
 }
 
-// TransportSetupResponse is the response for AddTransport RPC.
-// ID is uuid.UUID to match the gob-wire format used by the visor's
-// embedded TPS gateway (pkg/visor TPSSetupResponse). Both listen on
-// DmsgTransportSetupServicePort and a client that decodes into one
-// shape cannot decode data serialized from the other, so the wire
-// types MUST match.
+// TransportSetupResponse is the AddTransport reply. It must match the gob wire type of the
+// visor's gateway (TPSSetupResponse), as both serve DmsgTransportSetupServicePort.
 type TransportSetupResponse struct {
 	ID     uuid.UUID
 	Local  cipher.PubKey

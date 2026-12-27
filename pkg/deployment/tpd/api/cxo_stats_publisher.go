@@ -1,59 +1,7 @@
 // Package api pkg/deployment/tpd/api/cxo_stats_publisher.go c3-net-discovery
 //
-// CXO publisher for TPD's NETWORK-AGGREGATE stats — the sub-kilobyte
-// reductions that the bulk feeds are otherwise downloaded to compute.
-//
-//	stats/network   the GET /all-transports/stats shape (138 B live)
-//	stats/versions  the GET /version fleet histogram (300 B live)
-//	stats/daily     the GET /metric daily aggregate (~2.7 KB live)
-//
-// Why a separate feed rather than another path on an existing one: size
-// is cadence. The metrics and all-transports feeds are staggered to
-// minutes because recomputing them is expensive; the first two bodies
-// are a few hundred bytes and cost a map walk over caches the HTTP
-// handlers already read, so they republish every statsPublishInterval.
-// A chart that wants "transports on the network, every 15 seconds"
-// costs ~400 B per sample here instead of the 2.4 MB all-transports
-// snapshot or the 16.8 MB metrics window it would otherwise reduce
-// locally.
-//
-// stats/daily is the exception on cadence and the reason
-// statsDailyInterval exists. Its BODY is small — the whole 30-day
-// series with a per-type breakdown in under three kilobytes — but
-// producing it is a 30-day store query, not a map walk, so it runs on
-// its own slow timer inside the same loop rather than on the 12 s tick.
-// It is here rather than on the metrics feed because a consumer that
-// wants the reduction must not be made to subscribe to the ~120 MB of
-// per-transport day leaves the reduction was computed from; that is the
-// entire point of this feed.
-//
-// The per-key rollup (GET /all-transports/per-key-stats, ~38 KB gzipped)
-// is deliberately NOT here. It is two orders of magnitude larger than
-// these bodies and has its own slower feed (cxo_perkey_publisher.go);
-// putting it on this one would drag the whole feed onto the large-feed
-// first-sync budget and defeat the point of a feed a dashboard can hold
-// continuously.
-//
-// PARTIAL-AGGREGATE HAZARD (skycoin/skywire#4513). TPD's transport
-// aggregate is READABLE WHILE IT REFILLS after a restart: the count
-// climbs monotonically from near zero to its settled value, every type
-// diluted in proportion, with nothing in the body to say it is partial.
-// TPD restarts on every deploy, so a naive publisher at this cadence
-// would stamp a permanent sawtooth into every time series built on it.
-// This publisher therefore judges each sample against a trailing peak
-// (see completenessTracker) and:
-//
-//   - stamps every body with observed_at, complete, confidence and the
-//     trailing peak it was judged against, so a consumer can filter;
-//   - HOLDS the last complete sample on the feed rather than overwriting
-//     it with one that looks partial, for up to statsIncompleteHoldover.
-//
-// The holdover bound rather than an indefinite hold is deliberate: a
-// genuine network-wide drop below the trailing peak (a dmsg server
-// outage, say) is indistinguishable from a refill at sample time, and a
-// feed that silently freezes on real news is worse than one that
-// publishes the news marked complete=false. After the bound the sample
-// goes out with its honest verdict attached.
+// Small aggregate feed: stats/network, stats/versions, stats/daily. Samples are partial
+// after a restart, so complete ones are held up to statsIncompleteHoldover (#4513).
 package api
 
 import (
@@ -80,63 +28,39 @@ const (
 	// StatsPathVersions carries the fleet version histogram (the
 	// GET /version shape plus a completeness stamp).
 	StatsPathVersions = "stats/versions"
-	// StatsPathDaily carries the network-wide daily aggregate (the
-	// GET /metric shape plus a completeness stamp) — per-day
-	// bandwidth, latency and by-type breakdown over statsDailyDays.
+	// StatsPathDaily carries the daily aggregate over statsDailyDays in the GET /metric shape
+	// plus a completeness stamp.
 	StatsPathDaily = "stats/daily"
 )
 
-// statsPublishInterval is the recompute cadence. Both bodies are read
-// off caches the HTTP handlers already serve from and reduce to a few
-// hundred bytes, so unlike the metrics/uptime publishers (60s, because
-// the recompute itself is the cost) this can run at time-series
-// resolution. 12s keeps a chart live without making the tick a
-// meaningful fraction of TPD's cache-refresh period.
+// statsPublishInterval is the recompute cadence. Both bodies come from warm caches, so 12s
+// keeps charts live at little cost.
 const statsPublishInterval = 12 * time.Second
 
 const (
-	// statsDailyDays is the window stats/daily carries. It matches the
-	// window the metrics feed publishes day leaves for, so the two
-	// describe the same span of history.
+	// statsDailyDays is the stats/daily window, matching the metrics feed's day leaves.
 	statsDailyDays = 30
 
-	// statsDailyInterval is how often the daily aggregate is
-	// refreshed. Deliberately far slower than statsPublishInterval:
-	// each refresh reads the open days from the store (GetNetworkMetrics
-	// pipelines one HGetAll per transport per day; settled days are held,
-	// see dailyByDate), so the cost is the read, not the ~2.7 KB body. The figures
-	// are calendar-day totals — they move slowly enough that five
-	// minutes is indistinguishable from twelve seconds to any consumer,
-	// and every consumer of this path already caches on top of it.
+	// statsDailyInterval is how often the daily aggregate is refreshed. It is slow because the
+	// store read is costly and daily totals move slowly.
 	statsDailyInterval = 5 * time.Minute
 )
 
 // Completeness-judgment tunables. See completenessTracker.
 const (
-	// statsTrailingWindow is how far back the peak a sample is judged
-	// against is remembered. Wide enough to span several refill
-	// sawteeth (#4513 observed a ~36 minute band of them) so a reset
-	// does not reset the yardstick with it.
+	// statsTrailingWindow is how long the peak is remembered, wide enough to span several refill
+	// sawteeth (#4513).
 	statsTrailingWindow = 15 * time.Minute
 
-	// statsCompleteRatio is the fraction of the trailing peak a sample
-	// must reach to be called complete. #4513 measured the refill
-	// passing through roughly half the settled value; 0.9 puts the
-	// verdict well clear of ordinary churn (the settled value moved
-	// ~1% between consecutive live samples) without demanding the peak
-	// be re-attained exactly.
+	// statsCompleteRatio is the fraction of the trailing peak a sample needs to be complete,
+	// well clear of ordinary churn (#4513).
 	statsCompleteRatio = 0.9
 
-	// statsWarmup is how long after the publisher starts every sample
-	// is reported complete=false regardless of value. The publisher
-	// starts with TPD, so its first minutes ARE the refill; without
-	// this the first sample would define the peak it is judged against
-	// and a partial set would certify itself.
+	// statsWarmup marks all early samples complete=false, or the refill after start would set
+	// the peak and certify itself.
 	statsWarmup = 2 * time.Minute
 
-	// statsIncompleteHoldover bounds how long a last-known-complete
-	// sample is held on the feed rather than being overwritten by one
-	// that looks partial.
+	// statsIncompleteHoldover bounds how long a last complete sample is held over partial ones.
 	statsIncompleteHoldover = 5 * time.Minute
 )
 
@@ -145,51 +69,37 @@ const (
 	// ConfidenceSettled means the sample reached statsCompleteRatio of
 	// the trailing peak — safe to chart as an absolute count.
 	ConfidenceSettled = "settled"
-	// ConfidenceRefilling means the sample fell materially below the
-	// trailing peak. Under #4513 that is the signature of reading the
-	// aggregate mid-rebuild; treat the value as a lower bound.
+	// ConfidenceRefilling means the sample is well below the trailing peak, likely read
+	// mid-rebuild (#4513). Treat it as a lower bound.
 	ConfidenceRefilling = "refilling"
 	// ConfidenceWarmup means the publisher has not observed long
 	// enough to have a trustworthy peak to judge against.
 	ConfidenceWarmup = "warmup"
 )
 
-// NetworkStats is the body published at StatsPathNetwork. The first
-// three fields are store.TransportSummary verbatim — a consumer that
-// unmarshals this into store.TransportSummary gets exactly what
-// GET /all-transports/stats returns — and the rest is the completeness
-// stamp #4513 makes necessary.
+// NetworkStats is the body at StatsPathNetwork, the store.TransportSummary fields of
+// GET /all-transports/stats plus the completeness stamp (#4513).
 type NetworkStats struct {
 	Total        int            `json:"total_transports"`
 	ByType       map[string]int `json:"by_type"`
 	UniqueVisors int            `json:"unique_visors"`
 
-	// Partial and MissingBatches are the store's own verdict on the read
-	// that produced these counts (see store.TransportSummary): a batched
-	// MGET over the transport index whose batches did not all come back.
-	// GET /all-transports/stats has carried them since #4542 and this
-	// body dropped them, which left a subscriber holding a sample the
-	// store already KNEW was an undercount while the only signal on the
-	// feed was the trailing-peak heuristic below — an independent
-	// estimate that can read "settled" over exactly that body. The two
-	// are different claims and both belong here.
+	// Partial and MissingBatches say the store read was short (see store.TransportSummary),
+	// which the trailing-peak heuristic can miss.
 	Partial        bool `json:"partial,omitempty"`
 	MissingBatches int  `json:"missing_batches,omitempty"`
 
 	ObservedAt time.Time `json:"observed_at"`
 	Complete   bool      `json:"complete"`
 	Confidence string    `json:"confidence"`
-	// TrailingPeak is the highest total_transports seen in the last
-	// TrailingWindowSeconds. Published so a consumer can apply its own
-	// threshold instead of trusting ours.
+	// TrailingPeak is the highest total_transports in the last TrailingWindowSeconds, so
+	// consumers can apply their own threshold.
 	TrailingPeak          int `json:"trailing_peak_transports"`
 	TrailingWindowSeconds int `json:"trailing_window_seconds"`
 }
 
-// VersionStats is the body published at StatsPathVersions. Versions is
-// the GET /version body verbatim; the rest is the completeness stamp.
-// The histogram is derived from the uptime cache, not the transport
-// cache, so it carries its own independent verdict.
+// VersionStats is the body at StatsPathVersions, the GET /version body plus its own stamp,
+// since it comes from the uptime cache.
 type VersionStats struct {
 	Versions map[string]int `json:"versions"`
 	Visors   int            `json:"visors"`
@@ -203,18 +113,8 @@ type VersionStats struct {
 	TrailingWindowSeconds int `json:"trailing_window_seconds"`
 }
 
-// DailyStats is the body published at StatsPathDaily. The first two
-// fields are store.NetworkMetricResponse verbatim — a consumer that
-// unmarshals this into store.NetworkMetricResponse gets exactly what
-// GET /metric returns, newest day first — and the rest is the
-// completeness stamp.
-//
-// The stamp is the TRANSPORT-SET verdict, not one computed from the
-// bandwidth figures. These are sums over the same registry
-// stats/network counts, so "the registry is still refilling" is
-// precisely the thing that makes a day's total a lower bound; judging
-// the sums themselves against a trailing peak would instead flag every
-// ordinary quiet day as partial.
+// DailyStats is the body at StatsPathDaily, store.NetworkMetricResponse plus the
+// transport-set stamp, so quiet days are not flagged partial.
 type DailyStats struct {
 	Daily      []store.DailyAggregate     `json:"daily"`
 	Cumulative *store.CumulativeAggregate `json:"cumulative"`
@@ -226,9 +126,8 @@ type DailyStats struct {
 	ObservedAt time.Time `json:"observed_at"`
 	Complete   bool      `json:"complete"`
 	Confidence string    `json:"confidence"`
-	// TrailingPeak is the transport-count peak the sample was judged
-	// against — the same field stats/network publishes, repeated here
-	// so this body stands on its own.
+	// TrailingPeak is the transport-count peak the sample was judged against, as in
+	// stats/network.
 	TrailingPeak          int `json:"trailing_peak_transports"`
 	TrailingWindowSeconds int `json:"trailing_window_seconds"`
 }
@@ -249,37 +148,25 @@ type StatsCXOPublisher struct {
 	visors     completenessTracker
 	heldSince  map[string]time.Time
 
-	// lastTransportVerdict is the most recent transport-set judgment,
-	// reused to stamp stats/daily (which is a reduction of that same
-	// set) without observing a second, unrelated series.
+	// lastTransportVerdict is the latest transport-set judgment, reused to stamp stats/daily.
 	lastTransportVerdict completenessVerdict
-	// lastDailyAt is when the slow stats/daily recompute was last
-	// ATTEMPTED — set on attempt rather than on success so a store
-	// error backs off to statsDailyInterval instead of retrying the
-	// 30-day query on every 12 s tick.
+	// lastDailyAt is set on attempt, not success, so a store error does not retry the 30-day
+	// query on every tick.
 	lastDailyAt time.Time
-	// dailyByDate holds each day's aggregate as last read while it was
-	// open. A settled day is final (store.OpenMetricsDays), so after the
-	// startup read only the open days are read again.
+	// dailyByDate holds each day's aggregate as last read while open. Settled days are final,
+	// so only open days are read again.
 	dailyByDate map[string]store.DailyAggregate
 
-	// putFn writes one already-gzipped leaf. Always s.pub.Put in
-	// production; a seam so the publish path (gzip, holdover, the set
-	// of paths written) is exercised by unit tests without standing up
-	// a DMSG client.
+	// putFn writes one gzipped leaf, s.pub.Put in production, and lets tests run the publish
+	// path without a DMSG client.
 	putFn func(path string, body []byte) error
 
 	mu        sync.Mutex
 	lastError error
 }
 
-// StartStatsCXOPublisher constructs a publisher backed by the given
-// DMSG client and TPD secret key, then kicks off the publish ticker.
-// The allowlist is left open (any subscriber may read) — same access
-// policy as the HTTP endpoints it mirrors.
-//
-// Best-effort: the HTTP routes stay the source of truth, so the caller
-// should log and continue if this returns an error.
+// StartStatsCXOPublisher starts a publisher any subscriber may read. It is best-effort, so
+// log an error and continue, as HTTP stays the source of truth.
 func StartStatsCXOPublisher(ctx context.Context, api *API, dmsgC *dmsg.Client, sk cipher.SecKey, logger logging.FieldLogger) (*StatsCXOPublisher, error) {
 	log := logging.MustGetLogger("tpd-cxo-stats-pub")
 
@@ -304,9 +191,7 @@ func StartStatsCXOPublisher(ctx context.Context, api *API, dmsgC *dmsg.Client, s
 		transports: newCompletenessTracker(time.Now()),
 		visors:     newCompletenessTracker(time.Now()),
 		heldSince:  make(map[string]time.Time),
-		// Until publishNetwork has observed anything, the honest verdict
-		// for a body stamped from the transport set is "warmup", not the
-		// zero value's empty confidence string.
+		// Before any observation the verdict is "warmup", not an empty confidence string.
 		lastTransportVerdict: completenessVerdict{confidence: ConfidenceWarmup},
 	}
 	sp.putFn = pub.Put
@@ -334,9 +219,7 @@ func (s *StatsCXOPublisher) Close() error {
 func (s *StatsCXOPublisher) loop(ctx context.Context) {
 	defer close(s.done)
 
-	// Publish once immediately so a freshly-connected subscriber gets a
-	// snapshot without waiting a full tick. It will be stamped
-	// confidence=warmup, which is the honest answer this early.
+	// Publish at once so a new subscriber need not wait a tick. It is stamped warmup.
 	s.publishOnce(ctx)
 
 	t := time.NewTicker(statsPublishInterval)
@@ -363,10 +246,8 @@ func (s *StatsCXOPublisher) publishOnce(ctx context.Context) {
 	}
 }
 
-// publishNetwork writes StatsPathNetwork. It reads the same warm cache
-// GET /all-transports/stats counts off, falling back to the store's
-// single-pass summary when the cache is cold — so the published numbers
-// and the HTTP numbers come from one source, not two.
+// publishNetwork writes StatsPathNetwork from the same source as
+// GET /all-transports/stats, so the numbers agree.
 func (s *StatsCXOPublisher) publishNetwork(ctx context.Context, now time.Time) {
 	summary := s.networkSummary(ctx)
 	if summary == nil {
@@ -374,12 +255,8 @@ func (s *StatsCXOPublisher) publishNetwork(ctx context.Context, now time.Time) {
 	}
 	verdict := s.transports.observe(now, summary.Total)
 	s.lastTransportVerdict = verdict
-	// A partial store read is a KNOWN undercount, so it counts against
-	// completeness — both in the published stamp and for the holdover
-	// rule. The trailing-peak heuristic is an independent estimate and
-	// can well read "settled" over a body the store already told us was
-	// short; publishing complete:true over partial:true would be a
-	// contradiction a consumer has no way to resolve.
+	// A partial store read is a known undercount, so it counts as incomplete even if the
+	// trailing peak says settled.
 	complete := verdict.complete && !summary.Partial
 	body := NetworkStats{
 		Total:                 summary.Total,
@@ -396,9 +273,8 @@ func (s *StatsCXOPublisher) publishNetwork(ctx context.Context, now time.Time) {
 	s.put(StatsPathNetwork, body, complete, now)
 }
 
-// networkSummary mirrors getAllTransportsStats' source selection: warm
-// cache first, store summary on a cold cache. Self-transports are
-// included, matching the endpoint's default.
+// networkSummary picks the source like getAllTransportsStats, warm cache first, and includes
+// self-transports, the endpoint's default.
 func (s *StatsCXOPublisher) networkSummary(ctx context.Context) *store.TransportSummary {
 	if entries := s.api.getTransportsFromCache(true); entries != nil {
 		summary := &store.TransportSummary{ByType: make(map[string]int)}
@@ -447,20 +323,10 @@ func (s *StatsCXOPublisher) publishVersions(now time.Time) {
 	s.put(StatsPathVersions, body, verdict.complete, now)
 }
 
-// publishDaily writes StatsPathDaily from the same store call
-// GET /metric serves, so the published series and the HTTP series are
-// one number computed once, not two that can disagree.
-//
-// This is the read the charts on the reward server's /stats pages need
-// and the one that had no feed: over HTTP it is a 2.7 KB body that
-// still fails outright whenever the requesting dmsg client loses its
-// sessions (skycoin/skywire#4538), because an HTTP fetch is
-// all-or-nothing at request time while a subscriber reads a snapshot it
-// already holds.
+// publishDaily writes StatsPathDaily from the same store call as GET /metric, so the two
+// series cannot disagree.
 func (s *StatsCXOPublisher) publishDaily(ctx context.Context, now time.Time) {
-	// The whole window once; after that only the days that can still
-	// change. Re-reading all 30 every cycle was one HGETALL per transport
-	// per day for figures that no longer move.
+	// Read the whole window once, then only days that can still change.
 	days := store.OpenMetricsDays(now)
 	if len(s.dailyByDate) == 0 {
 		days = statsDailyDays
@@ -499,12 +365,8 @@ func (s *StatsCXOPublisher) publishDaily(ctx context.Context, now time.Time) {
 	s.put(StatsPathDaily, body, verdict.complete, now)
 }
 
-// put gzips and writes one body, applying the incomplete-sample
-// holdover: while a complete sample published within
-// statsIncompleteHoldover still stands on the feed, an incomplete one
-// is dropped rather than overwriting it. Past that bound the incomplete
-// sample is published with its complete=false stamp, so a feed never
-// freezes indefinitely on what might be real news.
+// put gzips and writes a body. It drops a partial sample while a complete one is newer than
+// statsIncompleteHoldover, after which it goes out marked complete=false.
 func (s *StatsCXOPublisher) put(path string, body any, complete bool, now time.Time) {
 	if !complete {
 		if held, ok := s.heldSince[path]; ok && now.Sub(held) < statsIncompleteHoldover {
@@ -518,9 +380,7 @@ func (s *StatsCXOPublisher) put(path string, body any, complete bool, now time.T
 		s.recordError(err)
 		return
 	}
-	// gzip before Put: CXO stores and propagates object bytes verbatim,
-	// so a raw JSON body travels uncompressed. Subscribers auto-detect
-	// and gunzip (cxoutils.Gunzip). Matches every sibling publisher.
+	// gzip before Put, as CXO stores bytes verbatim. Subscribers auto-detect (cxoutils.Gunzip).
 	if err := s.putFn(path, cxoutils.Gzip(raw)); err != nil {
 		s.log.WithError(err).WithField("path", path).Warn("stats publisher Put failed")
 		s.recordError(err)
@@ -529,9 +389,7 @@ func (s *StatsCXOPublisher) put(path string, body any, complete bool, now time.T
 	if complete {
 		s.heldSince[path] = now
 	} else {
-		// An incomplete sample now stands on the feed; there is no
-		// complete one left to hold, so the next tick may publish
-		// freely.
+		// An incomplete sample now stands, so there is no complete one left to hold.
 		delete(s.heldSince, path)
 	}
 }
@@ -563,20 +421,8 @@ type completenessSample struct {
 	value int
 }
 
-// completenessTracker decides whether an aggregate sample is settled or
-// still refilling, using the shape of the #4513 artifact: the count
-// climbs monotonically from near zero to a settled plateau, resets, and
-// climbs again. A sample well below the highest value seen recently is
-// therefore far more likely to be a partial read than a real collapse,
-// and a sample at or near that peak is the plateau.
-//
-// It deliberately does NOT try to detect the reset itself. A monotonic
-// -rise detector would call the first sample after a reset "complete"
-// (it has no predecessor to be lower than); a trailing peak has no such
-// blind spot, and it degrades gracefully — as the window ages past a
-// genuine network shrink, the peak follows the network down.
-//
-// Not safe for concurrent use; the publish loop is single-goroutine.
+// completenessTracker judges a sample against a trailing peak to spot refills (#4513),
+// which also follows a real shrink down. Not safe for concurrent use.
 type completenessTracker struct {
 	started time.Time
 	samples []completenessSample
@@ -617,9 +463,8 @@ func (c *completenessTracker) observe(now time.Time, value int) completenessVerd
 // Publisher returns the underlying feed publisher, for introspection.
 func (x *StatsCXOPublisher) Publisher() *treestore.Publisher { return x.pub }
 
-// foldDaily records the days just read, drops days that left the window,
-// and returns the window's series, newest first, with its cumulative
-// totals.
+// foldDaily records the days read, drops those outside the window and returns the series,
+// newest first, with cumulative totals.
 func (s *StatsCXOPublisher) foldDaily(now time.Time, read []store.DailyAggregate) ([]store.DailyAggregate, *store.CumulativeAggregate) {
 	if s.dailyByDate == nil {
 		s.dailyByDate = make(map[string]store.DailyAggregate, statsDailyDays)

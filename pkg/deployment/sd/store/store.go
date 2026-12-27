@@ -30,10 +30,8 @@ type Store interface {
 	io.Closer
 	Service(ctx context.Context, sType string, addr servicedisc.SWAddr) (*servicedisc.Service, *servicedisc.HTTPError)
 	Services(ctx context.Context, sType, version, country string) ([]servicedisc.Service, *servicedisc.HTTPError)
-	// ServicesByPK returns every service registration for a visor PK.
-	// Used by the DHT mirror path so it can publish the visor's FULL
-	// service list (vpn, skysocks, visor) under one DHT target rather
-	// than overwriting the target with whichever type wrote last.
+	// ServicesByPK returns all of a visor PK's registrations. The DHT mirror needs the full list
+	// so one type does not overwrite another.
 	ServicesByPK(ctx context.Context, pk cipher.PubKey) ([]servicedisc.Service, *servicedisc.HTTPError)
 	UpdateService(ctx context.Context, se *servicedisc.Service) *servicedisc.HTTPError
 	UpdateServiceAndHeartbeat(ctx context.Context, se *servicedisc.Service, version string) *servicedisc.HTTPError
@@ -45,9 +43,8 @@ type Store interface {
 	GetDailyTimeline(ctx context.Context, pkHex string, now time.Time) map[string]string
 }
 
-// NewStore creates a new Redis store with TTL for service entries.
-// The ttl parameter specifies how long service entries live before expiring.
-// Services must send heartbeats before the TTL expires to stay registered.
+// NewStore creates a redis store whose service entries expire after ttl, so services must
+// send heartbeats before then.
 func NewStore(ctx context.Context, client *redis.Client, logger *logging.Logger, ttl time.Duration) (Store, error) {
 	return newRedisStore(ctx, client, logger, ttl)
 }

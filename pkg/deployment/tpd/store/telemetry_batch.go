@@ -1,11 +1,7 @@
 // Package store pkg/deployment/tpd/store/telemetry_batch.go c3-net-discovery
 //
-// Telemetry applied in batches: a telemetry shard (or a flush of paced
-// snapshots) carries many transports, and applying them one at a time was a
-// round trip per script per transport. ApplyTelemetry does the same writes
-// as UpdateBandwidth, UpdateThroughput and UpdateLatency for a whole batch in
-// two pipelines: one MGET of the current throughput peaks, then everything
-// else.
+// ApplyTelemetry does the writes of UpdateBandwidth, UpdateThroughput and UpdateLatency for a
+// whole batch in two pipelines, to save round trips.
 package store
 
 import (
@@ -60,10 +56,8 @@ func (s *redisStore) ApplyTelemetry(ctx context.Context, updates []TelemetryUpda
 	}
 	err := s.applyTelemetry(ctx, updates)
 	if err != nil && strings.HasPrefix(err.Error(), "NOSCRIPT") {
-		// Redis restarted and lost its script cache. Both scripts are
-		// idempotent against a repeat (bandwidth is a delta against the
-		// stored previous counters, latency a delta against the stored
-		// latest), so the batch is simply run again once loaded.
+		// Redis lost its script cache in a restart. Both scripts apply deltas against stored values,
+		// so running the batch again is safe.
 		if lerr := bandwidthBatchScript.Load(ctx, s.client).Err(); lerr != nil {
 			return lerr
 		}
@@ -95,9 +89,8 @@ func (s *redisStore) applyTelemetry(ctx context.Context, updates []TelemetryUpda
 		}
 	}
 
-	// Rows are dated by when they arrived (TelemetryUpdate.At), and grouped
-	// so each reporter's rows of one day share one bandwidth script and each
-	// day's latencies one latency script.
+	// Rows are dated by arrival (TelemetryUpdate.At) and grouped so each reporter and day share
+	// one bandwidth script and each day one latency script.
 	type bwGroup struct {
 		reporter string
 		day      time.Time

@@ -20,13 +20,11 @@ const (
 // RoutingSmoothing sets how the routing feed steadies the figures TPD holds,
 // which are the last value a visor reported.
 type RoutingSmoothing struct {
-	// LatencyWindow is how many publishes the published latency is the
-	// minimum of. The minimum is the path's propagation delay; samples above
-	// it are queueing on a busy hop. Zero means DefaultRoutingLatencyWindow.
+	// LatencyWindow is the publish count whose minimum latency is published, as higher samples
+	// are queueing. Zero means DefaultRoutingLatencyWindow.
 	LatencyWindow int
-	// Hysteresis is the relative change a figure must make before the feed
-	// publishes it. Zero means DefaultRoutingSmoothHysteresis; a negative
-	// value publishes every change.
+	// Hysteresis is the relative change needed to publish a new figure. Zero means
+	// DefaultRoutingSmoothHysteresis, and negative publishes every change.
 	Hysteresis float64
 }
 
@@ -67,10 +65,8 @@ func newRoutingSmoother(cfg RoutingSmoothing) *routingSmoother {
 	return &routingSmoother{cfg: cfg.withDefaults(), state: make(map[smoothKey]*smoothState)}
 }
 
-// apply returns copies of entries with their latency and throughput
-// replaced by the smoothed figures, and forgets transports absent for a
-// while. A transport that leaves and returns within that time keeps its
-// window.
+// apply returns copies of entries with smoothed latency and throughput, and forgets long
+// absent transports. A quick return keeps its window.
 func (s *routingSmoother) apply(entries []*transport.Entry) []*transport.Entry {
 	seen := make(map[smoothKey]bool, len(entries))
 	out := make([]*transport.Entry, 0, len(entries))
@@ -106,9 +102,8 @@ func (s *routingSmoother) apply(entries []*transport.Entry) []*transport.Entry {
 	return out
 }
 
-// settle returns the figure to publish: the candidate when nothing is
-// published yet, or when it differs from the published figure by more than
-// the hysteresis; otherwise the published figure.
+// settle returns candidate if nothing is published yet or it differs by more than the
+// hysteresis, else the published figure.
 func (s *routingSmoother) settle(published, candidate float64) float64 {
 	if published == 0 || candidate == 0 {
 		return candidate

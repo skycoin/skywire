@@ -18,18 +18,8 @@ import (
 	tptypes "github.com/skycoin/skywire/pkg/transport/types"
 )
 
-// transportDailyBandwidth returns a transport's true daily throughput in
-// bytes (both directions) from its daily bandwidth hash.
-//
-// Each edge of a transport reports the FULL transport throughput
-// independently — a managed transport counts both the bytes it sends and
-// the bytes it receives (pkg/transport/managed_transport.go logSent/logRecv).
-// So edge A's (sent+recv) ≈ edge B's (sent+recv) ≈ the real bytes that
-// crossed the wire. Summing both reporters (as the legacy combined
-// "bandwidth" field does) double-counts. We instead take the MAX across
-// reporters of (sent+recv): exact for a single-reporter transport, and the
-// most-complete single observation when both edges report. Falls back to the
-// legacy combined field only for old redis data lacking per-reporter fields.
+// transportDailyBandwidth takes the max over reporters of sent+recv, since each edge reports
+// the full traffic. Old data with no per-reporter fields uses the "bandwidth" field.
 func transportDailyBandwidth(result map[string]string) uint64 {
 	// Keyed by the reporter's key, so its hex and label fields add up.
 	perReporter := make(map[string]uint64)
@@ -69,11 +59,8 @@ func transportDailyBandwidth(result map[string]string) uint64 {
 	return bw
 }
 
-// getP2PTransportCounts returns a map of visor PK hex → count of its
-// transports of every type but dmsg. A visor is considered online when it has
-// 2+ of them, peer-to-peer participation rather than dmsg infrastructure
-// connectivity alone. Counted from the live set when this store keeps one,
-// which is what every other transport read answers from.
+// getP2PTransportCounts counts each visor's non-dmsg transports, from the live set if kept.
+// A visor is online with 2 or more.
 func (s *redisStore) getP2PTransportCounts(ctx context.Context) (map[string]int, error) {
 	if entries, ok := s.live.snapshot(false, false, time.Now()); ok {
 		by := make(map[cipher.PubKey]int)
@@ -103,12 +90,8 @@ func (s *redisStore) getP2PTransportCounts(ctx context.Context) (map[string]int,
 		end := min(i+mgetBatch, len(keys))
 		vals, err := s.client.MGet(ctx, keys[i:end]...).Result()
 		if err != nil {
-			// These counts decide online status — GetAllVisorSummaries does
-			// `online := p2pCounts[pk] >= minP2PTransportsOnline` — and uptime
-			// feeds the reward threshold. A batch skipped silently removes up
-			// to mgetBatch transports, pushing visors below the bar and
-			// marking them offline when they are not. Refuse to answer rather
-			// than answer wrongly.
+			// These counts decide online status and so rewards. A skipped batch would mark visors
+			// offline, so fail instead.
 			return nil, fmt.Errorf("p2p transport counts are incomplete: batch %d-%d failed: %w", i, end, err)
 		}
 		for j, val := range vals {
@@ -175,9 +158,8 @@ func (s *redisStore) GetNetworkMetrics(ctx context.Context, query MetricsQuery) 
 		Cumulative: &CumulativeAggregate{ByType: make(map[string]*TypeMetricAggregate)},
 	}
 
-	// The running totals answer every day they are complete for (see
-	// redis_daily_totals.go); only the rest is scanned transport by
-	// transport.
+	// Running totals answer the days they are complete for (see redis_daily_totals.go). Only the
+	// rest is scanned per transport.
 	dates := MetricsWindowDates(now, days)
 	totals, err := s.dailyTotals(ctx, dates, query)
 	if err != nil {
@@ -449,15 +431,8 @@ func (s *redisStore) GetAllTransportMetrics(ctx context.Context, query MetricsQu
 		return nil, err
 	}
 
-	// Include transports that still have bandwidth history within the query
-	// window but are no longer registered (deregistered via `cli tp rm`, or
-	// expired because a visor stopped re-registering). Their bw:daily:* keys
-	// have a 35-day TTL and outlive the ~5-minute registration TTL, so the
-	// bandwidth they carried must keep counting toward the metrics + rewards
-	// even after the transport drops offline. Without this, a removed/offline
-	// transport's entire daily history vanished from /metrics — which made the
-	// bandwidth-history chart shrink over time and would undercount rewards.
-	// These transports are reported with Live=false.
+	// Include unregistered transports with bandwidth in the window, reported Live=false, or their
+	// traffic vanishes from metrics and rewards.
 	registered := make(map[uuid.UUID]bool, len(entries))
 	for _, e := range entries {
 		registered[e.ID] = true
@@ -497,9 +472,8 @@ func parseBandwidthEdgePair(v string) ([2]cipher.PubKey, string, bool) {
 	return edges, typ, true
 }
 
-// internType returns the canonical string for a known transport type, or a copy
-// of an unknown one. A substring of the bw:edges value would keep the whole
-// value alive in the bandwidth index, one per transport.
+// knownTypes supplies canonical type strings. Unknown ones are copied, since a substring of
+// the bw:edges value would keep it all alive in the index.
 var knownTypes = tptypes.Known()
 
 func internType(s string) string {
@@ -547,9 +521,8 @@ func (s *redisStore) GetTransportMetricsByVisors(ctx context.Context, pks []ciph
 	return s.buildTransportMetrics(ctx, entries, nil, query)
 }
 
-// parseBWUint parses a decimal bandwidth counter, returning 0 on malformed
-// input. It replaces fmt.Sscanf in the hot per-(entry×day) loop, which
-// allocated a reflect-based scan state on every call.
+// parseBWUint parses a decimal counter, 0 if malformed. It avoids fmt.Sscanf, which
+// allocates on every call in this hot loop.
 func parseBWUint(s string) uint64 {
 	v, _ := strconv.ParseUint(s, 10, 64) //nolint:errcheck // malformed counter reads as 0 by design (see doc comment)
 	return v
@@ -601,17 +574,14 @@ func (s *redisStore) buildTransportMetrics(ctx context.Context, entries []*trans
 		return []TransportMetric{}, nil
 	}
 
-	// Precompute uuid.String() once per entry — it was re-run per (entry × day)
-	// building the daily-bandwidth keys below AND again per entry at the end.
-	// On the 30-day window over ~13k transports that is ~390k → ~13k calls.
+	// Stringify each ID once, not per entry and day.
 	idStrs := make([]string, len(filtered))
 	for i := range filtered {
 		idStrs[i] = filtered[i].entry.ID.String()
 	}
 
-	// Fetch latency data via pipeline. Reads the lat:<id> key rather than
-	// the tp:<id> registration blob, which a missed re-registration drops;
-	// it lives for latencyTTL after the transport's last report.
+	// Read latency from lat:<id>, not the tp:<id> blob that a missed re-registration drops. It
+	// lives latencyTTL after the last report.
 	var latencyResults []*redis.StringCmd
 	if query.Latency {
 		pipe := s.batchedPipe(ctx)
@@ -624,9 +594,8 @@ func (s *redisStore) buildTransportMetrics(ctx context.Context, entries []*trans
 		}
 	}
 
-	// Bandwidth is read a chunk of transports at a time and folded into
-	// bwByEntry before the next chunk is fetched, so only one chunk of
-	// HGETALL replies is ever held as maps.
+	// Read and fold one chunk of transports at a time, so only one chunk of HGETALL replies is
+	// held as maps.
 	bwByEntry := make([][]DailyEdgeBandwidth, len(filtered))
 	// dateStrs[d] is the "2006-01-02" string for day d; shared across all
 	// entries so it is formatted `days` times, not once per (entry × day).
@@ -651,9 +620,7 @@ func (s *redisStore) buildTransportMetrics(ctx context.Context, entries []*trans
 		}
 		ix := s.bwIndex.peek()
 		for lo := 0; lo < len(filtered); {
-			// Same key as bandwidthDailyKey ("<svc>:bw:daily:<id>:<date>")
-			// but built by concat (single alloc, no fmt reflection) with the
-			// id + date precomputed above rather than re-formatting per day.
+			// Same key as bandwidthDailyKey, built by concatenation to avoid fmt allocations.
 			var bwDays [][]int
 			queued := 0
 			hi := lo
@@ -758,14 +725,12 @@ func (s *redisStore) buildTransportMetrics(ctx context.Context, entries []*trans
 	return results, nil
 }
 
-// metricsChunkCmds is how many daily-hash reads buildTransportMetrics holds
-// at once. Each reply is a map, so the whole window at once is the startup
-// memory peak.
+// metricsChunkCmds is how many daily-hash reads buildTransportMetrics holds at once, which
+// bounds the startup memory peak.
 const metricsChunkCmds = 2000
 
-// dailyBandwidth reads one transport's day from its hash. The k* arguments are
-// the sent and recv fields of its two edges, A then B. It reports false when
-// the day carries no bandwidth.
+// dailyBandwidth reads one day from a transport's hash, given the fields of edges A and B. It
+// returns false when the day has no bandwidth.
 func dailyBandwidth(result map[string]string, dateStr string, edgeA, edgeB reporterFieldNames) (DailyEdgeBandwidth, bool) {
 	aSent, okAS := reporterFieldSum(result, edgeA.sent)
 	aRecv, okAR := reporterFieldSum(result, edgeA.recv)

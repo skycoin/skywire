@@ -1,16 +1,7 @@
 // Package services pkg/services/duration.go c3-vis-appsvc
 //
-// Duration is a time.Duration wrapper that JSON-marshals as a Go
-// duration string ("2m", "30s", "100ms") and unmarshals from either
-// a string or a number (nanoseconds). Standard time.Duration's
-// JSON support is asymmetric — it marshals as a number but won't
-// unmarshal a string, so config files using human-readable
-// durations fail to parse without a wrapper like this.
-//
-// Mirrored from pkg/visor/visorconfig.Duration so the deployment
-// services can use it without importing the whole visorconfig
-// package (which would broaden their dependency surface for one
-// type).
+// Duration marshals as a string like "2m" and also reads a number, unlike time.Duration. It
+// copies visorconfig.Duration to avoid importing all of visorconfig.
 package services
 
 import (
@@ -27,9 +18,7 @@ func (d Duration) MarshalJSON() ([]byte, error) {
 	return json.Marshal(time.Duration(d).String())
 }
 
-// UnmarshalJSON accepts either a duration string ("2m", "5s") or
-// a raw number (nanoseconds, matching time.Duration's
-// MarshalJSON default).
+// UnmarshalJSON accepts a duration string such as "2m" or a number of nanoseconds.
 func (d *Duration) UnmarshalJSON(b []byte) error {
 	if len(b) == 0 {
 		*d = 0

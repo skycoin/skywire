@@ -16,8 +16,7 @@ import (
 	types "github.com/skycoin/skywire/pkg/transport/types"
 )
 
-// The bind handler prefers the visor's reach declaration over the address
-// list when deciding whether the visor is dialable where the AR sees it.
+// Bind prefers the visor's reach declaration over the address list to judge dialability.
 // The request comes from 203.0.113.5 (authReq).
 func TestBindPrefersDeclaredAccepts(t *testing.T) {
 	bind := func(t *testing.T, a *API, pk cipher.PubKey, addrs ...string) int {

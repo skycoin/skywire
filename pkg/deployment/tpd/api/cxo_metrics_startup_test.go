@@ -22,9 +22,8 @@ func (f *windowFake) GetAllTransportMetrics(context.Context, store.MetricsQuery)
 	return f.metrics, nil
 }
 
-// The startup cycle publishes the saved settled days as they were saved and
-// builds the rest from the rows, to the same bytes as pivoting the whole window.
-// Inside the late window yesterday is still open, so it is rebuilt too.
+// Startup publishes saved settled days and builds the rest, to the same bytes as pivoting
+// the whole window. In the late window yesterday is still open.
 func TestMetricsStartupPublishesSavedAndRebuiltDays(t *testing.T) {
 	day := time.Date(2026, 11, 19, 0, 0, 0, 0, time.UTC)
 	t.Run("midday", func(t *testing.T) { testMetricsStartup(t, day.Add(12*time.Hour)) })

@@ -1,30 +1,7 @@
 // Package api pkg/deployment/ar/api/dial_assist_log.go c3-net-discovery
 //
-// Rate accounting for the SUDPH reverse dial-assist, whose "peer is not
-// connected" outcome used to be logged once per attempt.
-//
-// On a /resolve of type sudph the AR also nudges the RECEIVER to dial the
-// sender, so both sides punch at once. That nudge needs a live UDP control
-// connection from the receiver; when the receiver is offline (or its AR
-// record is stale) there is none and askToDialUDP returns ErrNotConnected.
-// The sender's /resolve response has already been written at that point —
-// nothing is lost but the simultaneous-open optimisation, and the sender
-// still dials. It is a routine outcome of a network where visors come and go.
-//
-// Measured on the live deployment it was also 94,752 log lines in ten
-// minutes — ~9,475/min against 2,450/min for the entire transport-discovery
-// and 38/min for the route-finder. That is a real disk and IO cost, and it
-// buried every other address-resolver diagnostic.
-//
-// A per-peer rate limit was rejected: the cardinality IS the signal here
-// (thousands of distinct offline peers), so per-peer state would grow with
-// the fleet while still emitting a line per newly-seen peer. A plain demotion
-// to Debug was rejected too: it makes the condition invisible at the level
-// operators actually run, and the RATE is what tells them whether something
-// is wrong (a jump from ~9k/min to ~90k/min matters; the individual line does
-// not). Aggregation keeps the rate, the distinct-peer count and the worst
-// offenders, at one line per window; the individual event stays available at
-// Debug for anyone who raises the level.
+// Rate accounting for SUDPH dial-assist skipped because the peer is not connected, which
+// is routine. Aggregating keeps the rate without a log line per attempt.
 package api
 
 import (
@@ -45,14 +22,8 @@ const dialAssistSummaryInterval = time.Minute
 // dialAssistTopPeers is how many of the worst offenders the summary names.
 const dialAssistTopPeers = 5
 
-// dialAssistFailures counts dial-assist requests skipped because the peer had
-// no live UDP connection, and hands back a summary once per interval.
-//
-// Flushing is lazy — the window is closed by the next recorded failure rather
-// than by a timer — so there is no goroutine to own or shut down. The trailing
-// partial window is therefore only reported when the next failure arrives; at
-// the observed rate (thousands per minute) that is immediate, and when the
-// rate really does fall to zero there is nothing left to warn about.
+// dialAssistFailures counts skipped dial-assists and returns a summary each interval.
+// The next failure closes the window, so there is no timer goroutine.
 type dialAssistFailures struct {
 	mu       sync.Mutex
 	interval time.Duration
@@ -110,9 +81,8 @@ func (d *dialAssistFailures) record(now time.Time, peer cipher.PubKey) *dialAssi
 	return summary
 }
 
-// topPeers renders the n highest-count peers as "<pk>=<count>". Public keys
-// are never abbreviated — an operator has to be able to paste one straight
-// into `skywire cli`.
+// topPeers renders the n highest counts as "<pk>=<count>". Keys are never abbreviated
+// so an operator can paste one into `skywire cli`.
 func topPeers(counts map[cipher.PubKey]int, n int) []string {
 	type entry struct {
 		pk cipher.PubKey

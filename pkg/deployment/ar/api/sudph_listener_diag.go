@@ -15,9 +15,8 @@ type listenerSessionSet interface {
 	Size() int
 }
 
-// listenerSessions reports how many sessions the KCP listener's own session
-// manager holds and the addresses of those sessions. The manager is
-// unexported, so this reaches it by reflection; it is diagnostic only.
+// listenerSessions returns the KCP listener's session count and addresses. It uses
+// reflection on an unexported field and is for diagnostics only.
 func listenerSessions(l *kcp.Listener) (n int, ptrs map[uintptr]bool, ok bool) {
 	if l == nil {
 		return 0, nil, false

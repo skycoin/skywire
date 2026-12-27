@@ -44,9 +44,8 @@ func TestGraphCacheRebuildAndGet(t *testing.T) {
 	wg.Wait()
 }
 
-// A started cache rebuilds only when a request finds the graph stale: from
-// the old graph in the background, or first once it is very old, and one
-// rebuild serves every request that found it stale.
+// A stale graph is rebuilt in the background, or first once very old, and one rebuild serves
+// every request that found it stale.
 func TestGraphCacheRebuildsOnDemand(t *testing.T) {
 	n1, n2, _, _, n5 := generateNodesPK(t)
 	m := newMockStore()

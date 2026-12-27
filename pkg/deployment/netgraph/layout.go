@@ -42,10 +42,8 @@ type Edge struct {
 // types share the last bit.
 const maxTypes = 8
 
-// Build turns links into a graph laid out from prev, the positions of an
-// earlier layout by key, so that a refreshed picture stays where it was.
-// Visors that groups gives one key, when two or more are in the graph, are
-// numbered as a group and laid out together.
+// Build lays out links starting from prev so a refreshed picture stays put. Two or more
+// visors with one groups key are numbered as a group and laid out together.
 func Build(links []Link, prev map[string][2]float64, groups map[string]string) *Graph {
 	idx := map[string]int{}
 	g := &Graph{Transports: len(links)}
@@ -164,10 +162,8 @@ func (g *Graph) group(groups map[string]string) {
 // gravity of 4 that centers the whole graph.
 const groupPull = 8
 
-// layout is a force-directed layout in a unit square: every pair of visors
-// repels, every edge pulls its ends together, gravity keeps the whole graph
-// centered and each group draws its visors together. The step shrinks each
-// round so the picture settles.
+// layout is a force-directed layout in a unit square with shrinking steps, pulling
+// edges, groups and the center together while visors repel.
 func (g *Graph) layout(iterations int) {
 	n := len(g.Nodes)
 	if n < 2 {

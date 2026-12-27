@@ -6,9 +6,8 @@ import (
 	"time"
 )
 
-// TestMinVersion checks the minimum against the real release dates around
-// 2026-11-25: the highest release out 14 days, skipping mobile tags and
-// prereleases.
+// TestMinVersion checks the minimum is the highest release out 14 days, skipping mobile
+// tags and prereleases.
 func TestMinVersion(t *testing.T) {
 	at := func(s string) time.Time {
 		v, err := time.Parse(time.RFC3339, s)

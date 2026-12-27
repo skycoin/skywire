@@ -29,9 +29,7 @@ func packetLogger() (*logging.MasterLogger, *packetLogHook) {
 	return l, h
 }
 
-// The per-packet SUDPH log costs nothing when the level is off. It used to
-// format string(data) at the call site, copying every datagram the address
-// resolver received whether or not the line was ever printed.
+// The per-packet SUDPH log must cost nothing when its level is off.
 func TestLogSUDPHPacketCostsNothingWhenOff(t *testing.T) {
 	old := logging.GetLevel()
 	defer logging.SetLevel(old)
@@ -50,9 +48,8 @@ func TestLogSUDPHPacketCostsNothingWhenOff(t *testing.T) {
 	require.Zero(t, allocs, "the disabled per-packet log must not allocate, let alone copy the payload")
 }
 
-// When the level is on, the line reports the length and never the bytes: the
-// payload is either a control word the caller already logs or a visor's
-// local-address JSON, and it may carry whatever a peer chose to send.
+// The line reports the length, never the bytes, since the payload may hold anything a
+// peer chose to send.
 func TestLogSUDPHPacketOmitsPayload(t *testing.T) {
 	old := logging.GetLevel()
 	defer logging.SetLevel(old)

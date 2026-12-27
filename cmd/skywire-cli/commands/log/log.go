@@ -108,18 +108,8 @@ var logCmd = &cobra.Command{
 			return
 		}
 
-		// visorTransport is the RoundTripper used to reach the uptime tracker and every
-		// per-visor endpoint. Two modes:
-		//   default  — open our OWN dmsg client (pre-seeded from the embedded prod server
-		//              entries) and dial visors directly as dmsg://<pk>:80/... . First
-		//              contact to a never-dialed peer is a COLD session that can exceed the
-		//              per-request timeout (hence the two-pass retry below).
-		//   --proxy  — fetch through an external dmsgweb SOCKS5 resolving proxy (e.g. a
-		//              running `skywire dmsg web` with a survey-whitelisted key) that
-		//              already holds WARM dmsg sessions; visors are reached as
-		//              http://<pk>.dmsg/... and the proxy resolves + dials them. No dmsg
-		//              bootstrap here — this is what the live reward host uses (it already
-		//              runs such a proxy), so cold-session first-contact timeouts vanish.
+		// visorTransport reaches visors over our own dmsg client, or through a --proxy dmsgweb
+		// SOCKS5 proxy with warm sessions. A cold first dial can exceed the per-request timeout.
 		pk, err := sk.PubKey()
 		if err != nil {
 			pk, sk = cipher.GenerateKeyPair()
@@ -130,12 +120,8 @@ var logCmd = &cobra.Command{
 			endpoint = utAddr + "/uptimes?v=v3&visors=" + fetchFrom
 		}
 
-		// Both the uptime tracker and per-visor surveys are reached over dmsg.
-		// --proxy routes everything through a warm dmsgweb SOCKS5 resolving proxy
-		// (http://<pk>.dmsg/..., resolved + dialed by the proxy — which holds warm
-		// sessions and, for a survey-whitelisted key, reaches deployment services
-		// like the TPD-integrated uptime tracker too); default mode opens this
-		// command's own dmsg client and dials dmsg://<pk>:80/... directly.
+		// The uptime tracker and surveys go over dmsg, either through the warm --proxy resolver
+		// (which needs a survey-whitelisted key) or through this command's own dmsg client.
 		var visorTransport http.RoundTripper
 		if proxyAddr != "" {
 			tr, perr := socks5Transport(proxyAddr)
@@ -164,9 +150,7 @@ var logCmd = &cobra.Command{
 			visorTransport = dmsghttp.MakeHTTPTransport(ctx, dmsgC)
 		}
 
-		// Shared clients over visorTransport: a 60s one for the UT fetch (a single
-		// large payload) and a 10s one for per-visor fetches. The transport pools
-		// connections across the concurrent fetch goroutines below.
+		// The UT fetch is one large payload and gets 60s. Per-visor fetches get 10s.
 		utClient := &http.Client{Transport: visorTransport, Timeout: 60 * time.Second}
 		visorClient := &http.Client{Transport: visorTransport, Timeout: 10 * time.Second}
 
@@ -181,11 +165,8 @@ var logCmd = &cobra.Command{
 			uptimes[i], uptimes[j] = uptimes[j], uptimes[i]
 		})
 
-		// Resolve the dynamic reward-eligibility floor when requested (--minv auto /
-		// --prune-below-version auto): the latest skywire release published >= 14 days
-		// ago. Go port of getlogs.sh's _compute_minversion, so the collector enforces
-		// the floor itself — the reward calc does NOT re-gate on version, so the
-		// collect+prune floor is the sole version gate.
+		// The reward calc does not check the version again, so this collect and prune floor is
+		// the only version gate. auto means the latest release published at least 14 days ago.
 		if minv == "auto" || pruneBelowVer == "auto" {
 			floor := minVersionFloor(log)
 			if minv == "auto" {
@@ -204,19 +185,8 @@ var logCmd = &cobra.Command{
 		var bulkFolders []string
 		var bulkMu sync.Mutex // bulkFolders is appended from concurrent fetch goroutines
 
-		// fetchVisorSurvey collects health + survey (+ optional tp logs) for one visor.
-		// Returns true when the visor was UNREACHABLE (its /health fetch failed) — a
-		// candidate for the retry pass: a cold dmsg session to a peer we've never dialed
-		// can exceed the per-request timeout on first contact yet succeed once the
-		// session is warm. quiet suppresses the per-visor "unreachable" line so the first
-		// pass stays silent and the operator only sees the final state.
-		//
-		// Attempts collection from EVERY visor the uptime tracker saw today, not only
-		// those currently flagged Online: a visor can meet the daily uptime bar yet read
-		// Online=false at the instant we poll (transient transport/heartbeat churn), and
-		// gating on that flag SILENTLY dropped it from collection — earned uptime, no
-		// survey, no reward, nothing logged. The /health fetch is the reachability gate
-		// (an offline visor fails it) AND supplies the authoritative version.
+		// fetchVisorSurvey returns true if /health failed, so it can be retried. It tries every
+		// visor the UT saw today, since skipping Online=false ones silently loses their rewards.
 		fetchVisorSurvey := func(key string, quiet bool) bool {
 			httpC := *visorClient // shared transport (own dmsg client, or the SOCKS5 proxy)
 
@@ -239,10 +209,8 @@ var logCmd = &cobra.Command{
 				}
 				return true // retry candidate
 			}
-			// Authoritative version gate from the visor's OWN /health (build_info.version).
-			// Survey collection IS the version-eligibility gate downstream — version is
-			// not re-checked at calc time — so an ineligible-version visor must NOT have
-			// its survey stored.
+			// Calc does not check the version again, so a survey below the floor must not be stored.
+			// The version comes from the visor's own /health.
 			healthVer := parseHealthVersion(key + "/health.json")
 			includeV := contains(incVerList, healthVer)
 			vver, verr := version.NewVersion(healthVer)
@@ -339,10 +307,8 @@ var logCmd = &cobra.Command{
 			for _, v := range uptimes {
 				pks = append(pks, v.PubKey)
 			}
-			// Two-pass collection, mirroring the live fetch_surveys.sh: pass 1 warms the
-			// dmsg sessions (silent), pass 2 retries only the visors that missed on a
-			// cold session — so a first-contact timeout no longer looks like an offline
-			// visor and silently drops its survey.
+			// Pass 1 silently warms the dmsg sessions and pass 2 retries the misses, so a cold
+			// first dial does not look like an offline visor.
 			failed := runPass(pks, true)
 			if len(failed) > 0 {
 				log.Infof("Retrying %d visor(s) that failed the first pass (dmsg sessions now warm)", len(failed))
@@ -375,10 +341,8 @@ var logCmd = &cobra.Command{
 				if _, err := os.Stat(backupDir); err == nil {
 					cleanupDirectory(log, backupDir, maxAgeDays, pruneBelowVer)
 				}
-				// Stage freshly-collected (and now pruned) surveys into the backup dir
-				// the reward calc reads — the Go replacement for getlogs.sh's
-				// `rsync -r log_collecting/ log_backups`. Additive merge (dst-only files
-				// are left intact); no separate uptime tracker / bash step needed.
+				// Stage the pruned surveys into the backup dir the reward calc reads.
+				// The merge is additive and keeps files that are only in the destination.
 				backupAbs := backupDir
 				if !filepath.IsAbs(backupDir) {
 					if wd, e := os.Getwd(); e == nil {
@@ -397,10 +361,8 @@ var logCmd = &cobra.Command{
 	},
 }
 
-// parseHealthVersion reads a downloaded health.json and returns the visor's
-// build_info.version. Empty string on any read/parse failure. This is the
-// authoritative version for reward eligibility: it comes from the visor's own
-// running binary (/health), not the uptime tracker's possibly-stale report.
+// parseHealthVersion returns build_info.version from health.json, or "" on failure.
+// It decides eligibility, since the uptime tracker's version can be stale.
 func parseHealthVersion(path string) string {
 	data, err := os.ReadFile(path) //nolint:gosec
 	if err != nil {
@@ -417,9 +379,8 @@ func parseHealthVersion(path string) string {
 	return doc.BuildInfo.Version
 }
 
-// surveyUnchanged checks if the remote survey checksum matches the local file.
-// Returns true if checksums match (survey unchanged), false otherwise.
-// Falls back to false (re-download) on any error including 404.
+// surveyUnchanged reports whether the remote survey checksum matches the local file.
+// It returns false on any error, including 404, so the survey is downloaded again.
 func surveyUnchanged(ctx context.Context, log *logging.Logger, httpC *http.Client, pubkey string) bool {
 	// Check if local file exists
 	localPath := pubkey + "/node-info.json"
@@ -462,19 +423,12 @@ func surveyUnchanged(ctx context.Context, log *logging.Logger, httpC *http.Clien
 	return false
 }
 
-// minVersionFallback is the reward-eligibility floor used when the GitHub releases
-// API can't be reached. Keep it bumped to a recent known-good floor so the collector
-// never runs without a minimum. Mirrors getlogs.sh's _minversion_fallback.
+// minVersionFallback is the floor used when the GitHub releases API cannot be reached.
+// Keep it bumped to a recent known-good version.
 const minVersionFallback = "v1.3.53"
 
-// minVersionFloor returns the reward-eligibility minimum version: the latest
-// published skywire release whose published_at is at least 14 days old (per
-// rewards/mainnet_rules.md — a released version becomes required 2 weeks after
-// publication). Cached in $TMPDIR for 1h to respect GitHub's 60-req/hr
-// unauthenticated rate limit; falls back to minVersionFallback on any failure.
-// Go port of getlogs.sh's _compute_minversion so the collector enforces the floor
-// without host-only bash. Uses the default (clearnet) HTTP client regardless of
-// --proxy — GitHub is not a dmsg service.
+// minVersionFloor returns the newest release at least 14 days old (mainnet_rules.md).
+// It is cached 1h for GitHub's 60/hr limit, always uses clearnet, and has a fallback.
 func minVersionFloor(log *logging.Logger) string {
 	cache := filepath.Join(os.TempDir(), "skywire_minversion.cache")
 	if fi, err := os.Stat(cache); err == nil && time.Since(fi.ModTime()) < time.Hour {
@@ -503,10 +457,8 @@ func fetchMinVersionFromGitHub() string {
 	return deprewards.MinVersion(releases, time.Now())
 }
 
-// visorURL builds the URL to fetch `path` from visor `pubkey`, per collector mode:
-// through the SOCKS5 resolving proxy (http://<pk>.dmsg/<path>, resolved by the proxy)
-// when --proxy is set, else directly over the built-in dmsg client
-// (dmsg://<pk>:80/<path>).
+// visorURL builds the URL for path on a visor, as http://<pk>.dmsg/ through --proxy
+// or else dmsg://<pk>:80/.
 func visorURL(pubkey, path string) string {
 	if proxyAddr != "" {
 		return "http://" + pubkey + ".dmsg/" + path
@@ -514,9 +466,8 @@ func visorURL(pubkey, path string) string {
 	return fmt.Sprintf("dmsg://%s:80/%s", pubkey, path)
 }
 
-// socks5Transport builds an http.Transport that dials through the SOCKS5 proxy at
-// addr, resolving hostnames REMOTELY (socks5h) so <pk>.dmsg names are resolved by the
-// proxy (e.g. a running `skywire dmsg web`) rather than locally.
+// socks5Transport dials through the SOCKS5 proxy at addr and resolves names remotely
+// (socks5h), so the proxy resolves <pk>.dmsg.
 func socks5Transport(addr string) (*http.Transport, error) {
 	d, err := proxy.SOCKS5("tcp", addr, nil, cliutil.LoopbackDialer)
 	if err != nil {
@@ -628,25 +579,15 @@ func (pw *ProgressWriter) Write(p []byte) (int, error) {
 	return n, nil
 }
 
-// getUptimes fetches the visor list from the uptime tracker. Prefers
-// the dmsg form (http://<UT-PK>:<port>/...) over the passed dmsgHTTPC,
-// since dmsgHTTPC is a pooled dmsghttp transport that already shares
-// the caller's dmsg sessions. Falls back to plain HTTP iff the UT URL
-// has no known dmsg twin in the deployment map (operator-overridden
-// utAddr against a non-deployment UT).
-//
-// Pre-fix, this function spun up its own plain http.Client and never
-// went over dmsg, even when a perfectly good dmsg.Client was already
-// up in the same process.
+// getUptimes fetches the visor list over dmsg with the shared dmsgHTTPC sessions.
+// It falls back to plain HTTP only if the UT URL has no known dmsg twin.
 func getUptimes(ctx context.Context, endpoint string, dmsgHTTPC *http.Client, log *logging.Logger) ([]VisorUptimeResponse, error) {
 	var results []VisorUptimeResponse
 	fetchURL := endpoint
 	client := dmsgHTTPC
 	switch {
 	case strings.HasPrefix(endpoint, "dmsg://"):
-		// utAddr is already a dmsg URL (the deployment's dmsg-only config, e.g. the
-		// TPD-integrated uptime endpoint). --proxy reaches it as http://<pk>.dmsg/...;
-		// otherwise the dmsghttp transport dials the dmsg:// URL directly.
+		// utAddr is already a dmsg URL. --proxy reaches it as http://<pk>.dmsg/.
 		if proxyAddr != "" {
 			fetchURL = dmsgToProxyURL(endpoint)
 		}
@@ -717,12 +658,8 @@ func (e *httpError) Error() string {
 	return fmt.Sprintf("http error: %d", e.Status)
 }
 
-// syncToBackup recursively copies every file under src into dst (creating dirs and
-// overwriting existing files), mirroring `rsync -r src/ dst`: an additive merge that
-// leaves dst-only files intact. This is the Go replacement for getlogs.sh's
-// `rsync -r log_collecting/ log_backups`, staging freshly-collected surveys into the
-// directory the reward calc reads — so `skywire cli log --cleanup` fully replaces the
-// host's _getlogs + _cleanup bash without a separate sync step.
+// syncToBackup copies src into dst like `rsync -r src/ dst`, keeping dst-only files.
+// It puts fresh surveys where the reward calc reads them.
 func syncToBackup(log *logging.Logger, src, dst string) {
 	entries, err := os.ReadDir(src)
 	if err != nil {
@@ -764,9 +701,8 @@ func copyFile(src, dst string) error {
 	return out.Close()
 }
 
-// cleanupDirectory performs all cleanup operations on a directory.
-// If minVersion is non-empty, surveys (node-info.json) whose skywire_version
-// is below it are also removed, regardless of age.
+// cleanupDirectory cleans up dir. With minVersion set it also removes surveys below that
+// version, regardless of age.
 func cleanupDirectory(log *logging.Logger, dir string, maxAgeDays int, minVersion string) {
 	log.Infof("Cleaning directory: %s", dir)
 
@@ -831,9 +767,7 @@ func cleanupDirectory(log *logging.Logger, dir string, maxAgeDays int, minVersio
 				}
 			}
 
-			// Min-version prune: surveys for visors below the current min-version
-			// are not eligible for rewards, so keeping them wastes disk and
-			// confuses downstream calculations.
+			// Surveys below the min version earn no rewards and confuse later calculations.
 			if !shouldRemove && minVer != nil && file.Name() == "node-info.json" {
 				if surveyBelowVersion(filePath, minVer) {
 					shouldRemove = true
@@ -895,9 +829,8 @@ func isValidJSON(filePath string) bool {
 	return json.Unmarshal(data, &js) == nil
 }
 
-// surveyBelowVersion reports whether the survey at filePath has a
-// skywire_version that parses cleanly and is strictly less than minVer.
-// Returns false on any parse failure so we don't delete on bad data.
+// surveyBelowVersion reports whether the survey's skywire_version is below minVer.
+// Parse failures return false so bad data is not deleted.
 func surveyBelowVersion(filePath string, minVer *version.Version) bool {
 	data, err := os.ReadFile(filePath) //nolint:gosec
 	if err != nil {

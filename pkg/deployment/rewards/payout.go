@@ -58,9 +58,8 @@ func NodeAddressSpent(nodeURL string) func(addr string) (bool, error) {
 	}
 }
 
-// SingleAddressPKs reads a day's shares CSV and maps each single (not xpub
-// derived) reward address to the visors paid there. The first column is the
-// address, the second the visor PK and the last the xpub, empty for a single address.
+// SingleAddressPKs maps each single (not xpub) reward address in a shares CSV (address,
+// PK, ..., xpub) to the visors paid there.
 func SingleAddressPKs(sharesCSV []byte) map[string][]string {
 	m := map[string][]string{}
 	sc := bufio.NewScanner(bytes.NewReader(sharesCSV))
@@ -82,9 +81,8 @@ func SingleAddressPKs(sharesCSV []byte) map[string][]string {
 	return m
 }
 
-// FilterSpentPayouts drops from a day's reward transaction CSV ("address,
-// amount" rows) every payout to a single address that has sent coins, from
-// SingleAddressCutoff on. It fails, rather than guess, when spent cannot answer.
+// FilterSpentPayouts drops payouts to single addresses that have sent coins, from
+// SingleAddressCutoff on. It fails rather than guess if spent cannot answer.
 func FilterSpentPayouts(day string, txnCSV, sharesCSV []byte, spent func(string) (bool, error)) ([]byte, []SkippedPayout, error) {
 	if !spentCheckApplies(day) {
 		return txnCSV, nil, nil
@@ -114,9 +112,8 @@ func FilterSpentPayouts(day string, txnCSV, sharesCSV []byte, spent func(string)
 	return out.Bytes(), skipped, sc.Err()
 }
 
-// CheckTransactionPayouts refuses a raw transaction (hex) for a reward day on
-// or after SingleAddressCutoff that pays a single reward address of the day
-// that has sent coins, or when spent cannot answer.
+// CheckTransactionPayouts refuses a tx from SingleAddressCutoff on that pays a single
+// address that has sent coins, or if spent cannot answer.
 func CheckTransactionPayouts(day, rawTxn string, sharesCSV []byte, spent func(string) (bool, error)) error {
 	txn, err := coin.DeserializeTransactionHex(strings.TrimSpace(rawTxn))
 	if err != nil {
@@ -151,10 +148,8 @@ func CheckTransactionPayouts(day, rawTxn string, sharesCSV []byte, spent func(st
 // the payout CSV.
 var ErrPayoutMismatch = errors.New("the transaction does not pay the payout csv")
 
-// PayoutDroplets reads a payout CSV ("address, amount" rows) as
-// scripts/rewards/sendrewards.sh hands it to createRawTransaction: the amount
-// truncated to 3 decimals, and rows without an address or paying nothing
-// left out. Amounts are in droplets, summed per address.
+// PayoutDroplets sums droplets per address as sendrewards.sh does, truncating to 3
+// decimals and skipping empty or zero rows.
 func PayoutDroplets(csv []byte) (map[cipher.Address]uint64, error) {
 	want := map[cipher.Address]uint64{}
 	sc := bufio.NewScanner(bytes.NewReader(csv))
@@ -220,9 +215,8 @@ func NodeTransactionKnown(nodeURL string) func(txid string) (bool, error) {
 	}
 }
 
-// CheckTransactionPaysExactly refuses a raw transaction (hex) unless its
-// outputs pay each address of want exactly its droplets. One more output may
-// take the change, to an address that is none of the day's payees.
+// CheckTransactionPaysExactly refuses a tx unless it pays want exactly, allowing one more
+// change output to an address that is not a payee.
 func CheckTransactionPaysExactly(rawTxn string, want map[cipher.Address]uint64, payees map[cipher.Address]bool) error {
 	txn, err := coin.DeserializeTransactionHex(strings.TrimSpace(rawTxn))
 	if err != nil {

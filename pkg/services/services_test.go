@@ -1,6 +1,5 @@
-// Package services pkg/services/services_test.go unit tests for the three top-level
-// files — the Duration JSON wrapper (duration.go), the block/registry
-// primitives (services.go), and the file parsing + supervisor (run.go).
+// Package services tests the Duration wrapper, the block registry, file parsing and the
+// supervisor.
 package services
 
 import (

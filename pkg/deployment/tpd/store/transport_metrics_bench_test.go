@@ -11,9 +11,8 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 )
 
-// BenchmarkGetAllTransportMetrics reads 5 days of metrics for 5000 transports
-// among 200 visors, the shape of the network where each visor has many
-// transports. It needs SKYWIRE_TEST_REDIS, like the redis store tests.
+// BenchmarkGetAllTransportMetrics reads 5 days for 5000 transports on 200 visors. It needs
+// SKYWIRE_TEST_REDIS.
 func BenchmarkGetAllTransportMetrics(b *testing.B) {
 	s := newTestRedisStore(b)
 	ctx := context.Background()

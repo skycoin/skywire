@@ -14,9 +14,8 @@ import (
 
 func TestWithKeyFile(t *testing.T) {
 	pk, sk := cipher.GenerateKeyPair()
-	// A backslash in the path, as on Windows (C:\Users\...), must reach the
-	// config escaped. Windows paths have them already; elsewhere the file name
-	// carries one, since a backslash there is not a separator.
+	// A backslash in the path, as on Windows, must reach the config escaped. Elsewhere the file
+	// name carries one.
 	name := "seckey"
 	if runtime.GOOS != "windows" {
 		name = `x\Users`

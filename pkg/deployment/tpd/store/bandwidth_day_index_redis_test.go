@@ -11,9 +11,8 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 )
 
-// A request canceled while it waits on the index scan must not leave a
-// partial index behind. Settled days read through a partial index came out
-// empty and were saved that way, which emptied rewards pool 2.
+// TestBandwidthIndexIgnoresACancelledRequest guards against a canceled request leaving a
+// partial index, which saves settled days as empty.
 func TestBandwidthIndexIgnoresACancelledRequest(t *testing.T) {
 	s := newTestRedisStore(t)
 	bg := context.Background()

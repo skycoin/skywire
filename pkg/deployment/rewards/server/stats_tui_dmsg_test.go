@@ -6,10 +6,8 @@ import (
 	"testing"
 )
 
-// availableSessions is capacity REMAINING. A server at zero is FULL and gets
-// excluded from available_servers by design — reading it as load inverts the
-// meaning and makes the busiest server look like the emptiest. That inversion
-// really happened: a saturated server was reported as having no clients.
+// availableSessions is remaining capacity. A server at zero is full, not idle, and is
+// left out of available_servers.
 func TestDmsgPanelMarksAFullServerAsFullNotIdle(t *testing.T) {
 	out := renderDmsgPanelANSI(dmsgStats{
 		Servers: []dmsgServerRow{
@@ -42,9 +40,7 @@ func TestDmsgPanelPrintsFullPublicKeys(t *testing.T) {
 	}
 }
 
-// Ordering belongs to the gatherer (fullest first), not the renderer. Assert
-// the renderer draws rows in exactly the order it is handed, so there is only
-// one place that decides what "first" means.
+// The gatherer orders rows (fullest first), so the renderer must keep the given order.
 func TestDmsgPanelPreservesGivenOrder(t *testing.T) {
 	out := renderDmsgPanelANSI(dmsgStats{Servers: []dmsgServerRow{
 		{PK: strings.Repeat("b", 66), Address: "roomy:1", Available: 1200, Listed: true},

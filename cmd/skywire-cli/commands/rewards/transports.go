@@ -229,29 +229,16 @@ func parsePerKeyStats(data []byte) (PerKeyStats, error) {
 	return stats, nil
 }
 
-// VisorBandwidthResult maps public key hex to daily bandwidth in bytes.
-// This is the pre-v2 bandwidth.json shape — retained for backward
-// compatibility when the reward calculator encounters a file written
-// by an older bw-collect.
+// VisorBandwidthResult maps pubkey hex to daily bytes, the pre-v2 bandwidth.json shape
+// kept so the calculator can read files from older bw-collect.
 type VisorBandwidthResult map[string]uint64
 
-// BandwidthDataVersion is the current bw-collect output schema version.
-// v1 = bare {pk:bytes} map (no per-transport detail; full sent+recv
-//
-//	credited to BOTH edges; no counterparty eligibility filter
-//	possible at calc time).
-//
-// v2 = {version:2, transports:[{a,b,sent_a,sent_b}]} — preserves
-//
-//	per-transport detail so the calculator can (a) drop transports
-//	where either edge is reward-ineligible and (b) credit each edge
-//	only for the bytes it actually sent (sender-pays model).
+// BandwidthDataVersion is the bw-collect schema version. v2 keeps per-transport sent
+// bytes so calc can drop ineligible edges and pay only the sender. v1 was {pk:bytes}.
 const BandwidthDataVersion = 2
 
-// TransportBW is one bidirectional transport's per-edge sent bytes,
-// each capped by the counterparty's reported recv (so a one-sided
-// inflation of .sent can't pump the credit). sent_a is the bytes A
-// sent that B confirmed receiving; sent_b is the mirror.
+// TransportBW holds one transport's per-edge sent bytes, each capped by the other side's
+// recv so inflating one side's sent cannot raise credit.
 type TransportBW struct {
 	A     string `json:"a"`
 	B     string `json:"b"`
@@ -351,12 +338,8 @@ func collectBandwidth(flags *pflag.FlagSet, bwLog *logging.Logger, local tpdMetr
 		}
 	}
 
-	// An empty answer is never a real day: TPD always has transports
-	// moving bytes. It comes from a source with nothing to serve yet,
-	// such as a CXO cache that has not synced, and written out it
-	// stands as that day's data. Keep whatever file the day already
-	// has and exit cleanly, so the reward run that follows still goes
-	// ahead on it, and a later run can collect again.
+	// An empty answer means the source is not ready, such as an unsynced CXO cache.
+	// Keep the day's existing file and exit cleanly so the reward run still goes ahead.
 	dailyFile := fmt.Sprintf("%s/%s_bandwidth.json", histPath, targetDate)
 	if settledBandwidth(dailyFile) {
 		bwLog.Infof("%s already holds the settled day of the transport discovery; keeping it", dailyFile)
@@ -377,10 +360,7 @@ func collectBandwidth(flags *pflag.FlagSet, bwLog *logging.Logger, local tpdMetr
 		return fmt.Errorf("write bandwidth file: %w", err)
 	}
 
-	// Print summary stats. The "qualifying visors" count under the
-	// old aggregated format is no longer meaningful here — eligibility
-	// and min-bandwidth are now applied at calc time — so report the
-	// raw transport count and total sender-side bytes instead.
+	// Eligibility and min bandwidth are applied at calc time, so report only raw totals.
 	var totalSent uint64
 	uniqueEdges := make(map[string]struct{})
 	for _, tp := range transports {
@@ -494,17 +474,8 @@ func hostShared(a, b []string) string {
 	return ""
 }
 
-// fetchTransportBandwidthFromTPD fetches per-transport metrics from TPD,
-// filters out same-host transports (both edges share an IP or machine), and
-// returns the per-edge sender-side daily totals. Each entry's SentA is
-// what edge A claims sent capped by what B confirmed receiving (and
-// mirror for SentB) so a one-sided .sent inflation in TPD cannot pump
-// a visor's credit.
-//
-// No counterparty-eligibility filter here — bw-collect doesn't have the
-// pool 1 eligibility set at run time (it's recomputed during calc using
-// the day's surveys + uptime). The calculator does that filter after
-// reading this list.
+// fetchTransportBandwidthFromTPD returns per-edge sent bytes capped by the peer's recv,
+// without same-host transports. The calculator filters eligibility, not this.
 func fetchTransportBandwidthFromTPD(cmdFlags *pflag.FlagSet, bwLog *logging.Logger, hostKeys map[string][]string, useCache bool, days int, dateFilter string, local tpdMetricsReader) ([]TransportBW, map[string]int, error) {
 	// Check cache
 	if useCache && dateFilter == "" { // the cache does not say its day
@@ -535,11 +506,8 @@ func fetchTransportBandwidthFromTPD(cmdFlags *pflag.FlagSet, bwLog *logging.Logg
 			return
 		}
 
-		// Verified sender-side per-edge totals, by the rule TPD's settled
-		// day and the reward server use (tpdstore.SenderBytes): each edge's
-		// sent capped by what the other edge received, and nothing for a
-		// transport only one edge reported. Both edges report on 90 to 97%
-		// of transports now, so the B2 condition that removed the cap holds.
+		// Same rule as tpdstore.SenderBytes. Each sent is capped by the other edge's recv, and
+		// a transport only one edge reported counts for nothing.
 		var sentA, sentB uint64
 		reportedA, reportedB := false, false
 		for _, d := range tp.Daily {
@@ -686,9 +654,8 @@ func fetchTPDData(cmdFlags *pflag.FlagSet, tpLog *logging.Logger, bypassCache bo
 	return stats, nil
 }
 
-// eachTPDTransport decodes a /metrics body one transport at a time, passing
-// each to fn, and returns how many it decoded. It refuses what unmarshalling
-// the body into a []tpdTransport would.
+// eachTPDTransport decodes a /metrics body one transport at a time and returns the count.
+// It rejects what unmarshalling into []tpdTransport would.
 func eachTPDTransport(body []byte, fn func(*tpdTransport)) (int, error) {
 	dec := json.NewDecoder(bytes.NewReader(body))
 	tok, err := dec.Token()

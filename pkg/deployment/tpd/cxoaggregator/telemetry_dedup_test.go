@@ -11,9 +11,8 @@ import (
 	"github.com/skycoin/skywire/pkg/telemetrywire"
 )
 
-// A Root re-delivers every shard; an unchanged one is applied once, and a
-// transport's uptime heartbeat comes at most once per heartbeatEvery,
-// whichever edge reports it.
+// An unchanged shard is applied once, and a transport's heartbeat comes at most once per
+// heartbeatEvery from either edge.
 func TestTelemetryShardAppliedOnceHeartbeatPaced(t *testing.T) {
 	a, _ := cipher.GenerateKeyPair()
 	b, _ := cipher.GenerateKeyPair()

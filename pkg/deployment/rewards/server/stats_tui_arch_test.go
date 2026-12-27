@@ -29,9 +29,7 @@ func sampleArch() archStats {
 	return archStats{Items: items, Total: total, Src: "source: operator surveys (node-info.json go_arch)"}
 }
 
-// The survey table is the same text /stats already renders as an HTML
-// pie. Parsing it here rather than re-deriving it is what keeps the two
-// renderings from disagreeing.
+// Parse the same table /stats renders, so the two pies cannot disagree.
 func TestArchParsesTheSurveyFrequencyTable(t *testing.T) {
 	items := ParseFrequencyStats("Survey architecture statistics:\n    520 amd64\n    260 arm64\n      7 riscv64\n")
 	if len(items) != 3 {
@@ -57,9 +55,7 @@ func TestArchPanelNamesEveryArchitecture(t *testing.T) {
 	}
 }
 
-// The disc must be proportional: a slice's area is its share. Counting
-// cells is the only way to assert that the angle arithmetic is right
-// rather than merely producing a circle.
+// Count cells to check the angle arithmetic, so each slice's area is its share.
 func TestArchPieSlicesAreProportional(t *testing.T) {
 	a := sampleArch()
 	rows, _ := archPieDisc(a.Items, a.Total)
@@ -85,19 +81,15 @@ func TestArchPieSlicesAreProportional(t *testing.T) {
 	for _, it := range a.Items {
 		want := float64(it.Count) / float64(a.Total)
 		got := float64(cells[it.Label]) / float64(filled)
-		// A disc of this size holds a few hundred cells, so a slice is
-		// quantized to roughly a percent. Five points of slack keeps the
-		// assertion about proportionality rather than about rasterization.
+		// Slices are quantized to about a percent, so allow five points of slack.
 		if got-want > 0.05 || want-got > 0.05 {
 			t.Errorf("%s covers %.1f%% of the disc, want %.1f%%", it.Label, 100*got, 100*want)
 		}
 	}
 }
 
-// The slices must separate without color: a monochrome terminal, or a
-// reader who cannot tell two of the six apart, still has to read the pie.
-// Slices too small to occupy a cell are legend-only by construction, so
-// the assertion is over the slices that were actually drawn.
+// Slices must separate without color. Only drawn slices are checked, as tiny ones are
+// legend-only.
 func TestArchPieSlicesDifferWithoutColor(t *testing.T) {
 	a := sampleArch()
 	rows, cells := archPieDisc(a.Items, a.Total)
@@ -145,9 +137,7 @@ func TestArchPanelAccountsForUndrawableSlices(t *testing.T) {
 	}
 }
 
-// The provenance is the point: the survey population is not the TPD visor
-// count, and a percentage over the wrong denominator is a confident wrong
-// number.
+// The survey population is not the TPD visor count, so the panel must state its source.
 func TestArchPanelStatesItsProvenance(t *testing.T) {
 	a := sampleArch()
 	a.Src = "source: operator surveys (node-info.json go_arch), 1000 visors — " +

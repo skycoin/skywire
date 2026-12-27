@@ -75,9 +75,8 @@ func TestParseTransportTimelinePath(t *testing.T) {
 	}
 }
 
-// Dispatcher routes timeline-shaped leaves into IngestTransportTimeline
-// without disturbing the bandwidth/latency/heartbeat path. Verifies
-// payload pass-through (the leaf bytes are the bitmap; no JSON parse).
+// Timeline leaves go to IngestTransportTimeline, bytes passed through as the bitmap,
+// without touching the bandwidth path.
 func TestDispatchLeafTimeline(t *testing.T) {
 	id := uuid.New()
 	pk := cipher.PubKey{}
@@ -108,9 +107,8 @@ func TestDispatchLeafTimeline(t *testing.T) {
 	}
 }
 
-// TestDispatchLeafListPaths verifies both the current top-level "tp-list"
-// path and the legacy nested "transports/list" path route to a reconcile,
-// and that the compact rows reconstruct to full entries against the reporter.
+// TestDispatchLeafListPaths checks that "tp-list" and legacy "transports/list" both
+// reconcile, with compact rows rebuilt against the reporter.
 func TestDispatchLeafListPaths(t *testing.T) {
 	reporter, _ := cipher.GenerateKeyPair()
 	remote, _ := cipher.GenerateKeyPair()
@@ -166,9 +164,7 @@ func TestParseTelemetryShardPath(t *testing.T) {
 	}
 }
 
-// TestDispatchTelemetryShard proves TPD applies each packed row from a
-// shard leaf exactly as a legacy current snapshot: bandwidth, throughput,
-// latency (partial-zero-gated), and per-type heartbeat with the row's
+// TestDispatchTelemetryShard checks each shard row applies like a legacy snapshot, with
 // sampled-at as the heartbeat time.
 func TestDispatchTelemetryShard(t *testing.T) {
 	reporter, _ := cipher.GenerateKeyPair()
@@ -230,10 +226,8 @@ func TestDispatchTelemetryShardRejectsCorrupt(t *testing.T) {
 	}
 }
 
-// TestDispatchLeafSkipsCurrentWhenShardsPresent asserts that when a Root
-// carries shards (skipCurrent=true), a lingering legacy current leaf is
-// ignored — the shards are authoritative and current must not be
-// double-applied.
+// TestDispatchLeafSkipsCurrentWhenShardsPresent checks a legacy current leaf is ignored when
+// skipCurrent is set, so it is not double-applied.
 func TestDispatchLeafSkipsCurrentWhenShardsPresent(t *testing.T) {
 	reporter, _ := cipher.GenerateKeyPair()
 	id := uuid.New()
@@ -423,10 +417,7 @@ func TestDispatchLeafLatencyGate(t *testing.T) {
 	}
 }
 
-// Heartbeats are gated on snap.Type — old visors that don't carry
-// the field must not produce a sink call (the store would early-return
-// on the type filter, but routing here saves the round-trip and keeps
-// the dispatch contract observable).
+// Old visors send no snap.Type, so they must produce no heartbeat sink call.
 func TestDispatchLeafHeartbeatGate(t *testing.T) {
 	id := uuid.New()
 	pk := cipher.PubKey{}
@@ -478,10 +469,7 @@ func TestDispatchLeafHeartbeatGate(t *testing.T) {
 				if got := sink.heartbeats[0].tpType; got != c.wantHBType {
 					t.Errorf("heartbeat type = %q, want %q", got, c.wantHBType)
 				}
-				// Slot accuracy: the at field must be the snap's
-				// SampledAt, not a re-clocked time.Now() inside the
-				// dispatcher. Otherwise leaf-arrival skew would
-				// shift the slot bit.
+				// at must be the snap's SampledAt, not time.Now(), or arrival skew shifts the slot.
 				if !sink.heartbeats[0].at.Equal(c.snap.SampledAt) {
 					t.Errorf("heartbeat at = %v, want SampledAt %v", sink.heartbeats[0].at, c.snap.SampledAt)
 				}

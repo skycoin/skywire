@@ -1,19 +1,7 @@
 // Package rewardsserver pkg/deployment/rewards/server/stats_tui_data.go c3-app-rewards
 //
-// Data gathering for the terminal-rendered statistics panel.
-//
-// Every source is fetched independently and every failure is recorded rather
-// than returned: the page renders whatever succeeded and names what did not.
-// That matters here more than usual, because the previous version reduced a
-// 24 MB per-transport body to produce three numbers and, when that fetch died
-// with EOF, the whole summary rendered as an error string.
-//
-// Each source is read from TPD's CXO feeds first and over HTTP-over-dmsg only
-// on a miss — see statscxo.go for why that is a fix and not a refactor. The
-// panel records WHICH of the two answered, alongside the failures, because a
-// snapshot minutes old and a fetch made just now are different claims about
-// the network and a panel that printed them identically would be lying by
-// omission in the same way a rendered zero is.
+// Data gathering for the statistics panel. Each source is fetched independently, CXO
+// first then HTTP, and records its failure and which one answered.
 package rewardsserver
 
 import (
@@ -34,15 +22,8 @@ func gatherStatsTUI() statsTUIData {
 	var d statsTUIData
 	tpdURL := strings.TrimSuffix(deployment.Prod.TransportDiscovery, "/")
 
-	// Counts — 138 bytes. The cheap aggregate, not a reduction of the bulk
-	// bodies. The CXO leaf additionally carries a completeness verdict the
-	// HTTP body has no field for: TPD's transport aggregate is readable
-	// while it refills after a restart (#4513), and only the feed says so.
-	//
-	// The verdict is kept, not just the counts: the transports-per-visor
-	// histogram refuses to draw a sample the aggregate does not vouch for,
-	// so it needs the completeness stamp and the store's own partial-read
-	// flag (#4542), not merely the numbers.
+	// Use the small aggregate and keep its verdict. The transports-per-visor histogram needs
+	// the completeness stamp (#4513) and partial-read flag (#4542).
 	var verdict tpSampleVerdict
 	if stats, src, err := cxoNetworkStats(); err == nil {
 		d.Transports, d.ByType, d.UniqueVisors = stats.Total, stats.ByType, stats.UniqueVisors
@@ -53,12 +34,8 @@ func gatherStatsTUI() statsTUIData {
 		}
 	} else {
 		d.CountsSrc = httpStatsSource("/all-transports/stats", err.Error()).String()
-		// The HTTP body is store.TransportSummary marshaled directly, so it
-		// carries partial/missing_batches but has no field for the feed's
-		// completeness stamp. An unstamped body is treated as complete —
-		// the store's own flag is the only verdict it can offer, and
-		// refusing every HTTP-sourced sample would gate the panel off
-		// permanently whenever CXO is cold.
+		// The HTTP body has no completeness stamp, so treat it as complete. Refusing it would
+		// gate the panel off whenever CXO is cold.
 		var stats struct {
 			TotalTransports int            `json:"total_transports"`
 			ByType          map[string]int `json:"by_type"`
@@ -77,10 +54,8 @@ func gatherStatsTUI() statsTUIData {
 		}
 	}
 
-	// Daily bandwidth and latency — 2.7 KB for the whole series, against the
-	// tens of megabytes the per-transport route costs for the same shape.
-	// This 2.7 KB body is one of the fetches observed failing with EOF on the
-	// live site, which is what stats/daily was added for.
+	// stats/daily is only 2.7 KB for bandwidth and latency, against tens of megabytes for
+	// the per-transport route.
 	if daily, src, err := cxoDailyStats(); err == nil {
 		d.Daily = tuiDaysFromCXO(daily)
 		d.DailySrc = src.String()
@@ -127,14 +102,8 @@ func gatherStatsTUI() statsTUIData {
 		}
 	}
 
-	// Visors online, summed from the uptime tracker's per-5-minute timelines.
-	// Shares the cache the SVG chart uses, so the ~2 MB tracker dump is pulled
-	// once for both renderings rather than twice.
-	//
-	// This was missing when the panel first shipped: the field existed and the
-	// renderer drew it, but nothing populated it, so the section vanished with
-	// no error — the one failure mode the design is supposed to make
-	// impossible. An unattempted source is now an explicit one.
+	// Visors online shares the SVG chart's cache so the ~2 MB dump is pulled once. Set the
+	// error on failure so the section never vanishes silently.
 	if series, err := fetchLivenessSeries(); err != nil {
 		d.LivenessErr = err.Error()
 	} else {
@@ -144,10 +113,7 @@ func gatherStatsTUI() statsTUIData {
 	d.Dmsg = gatherDmsgStats()
 	d.Coverage = gatherServiceCoverage()
 
-	// The route-setup control plane, read from each configured route setup
-	// node's own /stats over dmsg. That endpoint is not survey-gated — only
-	// /debug/* on the same listener is — so the reward server's existing dmsg
-	// identity reaches it without being whitelisted.
+	// Each setup node's /stats over dmsg is not survey-gated, so no whitelisting is needed.
 	d.SetupNodes = gatherSetupNodeStats()
 
 	// Transports per visor, judged against the aggregate read above.
@@ -163,10 +129,8 @@ func gatherStatsTUI() statsTUIData {
 	return d
 }
 
-// tuiDaysFromCXO converts the published stats/daily body into the panel's
-// per-day rows, OLDEST FIRST. The feed publishes newest-first, as the /metric
-// endpoint does, and a time axis has to run oldest to newest or every chart
-// reads backwards.
+// tuiDaysFromCXO converts stats/daily into per-day rows, oldest first. The feed is
+// newest first and charts would read backwards.
 func tuiDaysFromCXO(d *tpdapi.DailyStats) []statsTUIDay {
 	out := make([]statsTUIDay, 0, len(d.Daily))
 	for _, m := range slices.Backward(d.Daily) {
@@ -208,10 +172,8 @@ func livenessToTUIDays(s *livenessSeries) []statsTUILivenessDay {
 	return out
 }
 
-// statsGetJSON fetches and decodes one JSON body. Decoding is the validity
-// test: a body that arrives truncated under a 200 — which large reads through
-// dmsg have repeatedly done — fails to parse and is reported, never partially
-// believed.
+// statsGetJSON fetches and decodes a JSON body. A truncated 200 over dmsg fails to parse
+// and is reported, never partially believed.
 func statsGetJSON(url string, v any) error {
 	resp, err := statsHTTPGet(url)
 	if err != nil {

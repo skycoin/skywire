@@ -1,36 +1,7 @@
 // Package api pkg/deployment/ar/api/cxo_publisher.go c3-net-discovery
 //
-// CXO publisher for the address-resolver's bindings, keyed by peer public key.
-//
-// Until now the AR published no CXO feed at all: visors push their bindings in
-// over CXO (pkg/deployment/ar/regcxo) and nothing comes back, so the ~1.5k
-// warm CXO connections the AR already holds carry traffic in one direction
-// only. This adds the read side, in the shape a per-dial address lookup wants
-// — see pkg/deployment/ar/arfeed for the tree layout and why it is 256
-// always-present buckets rather than a flat per-peer level or a per-server
-// batch.
-//
-// Purely additive: HTTP GET /resolve stays authoritative and unchanged, and
-// the feed is inert until something subscribes to or previews it.
-//
-// # Where the data comes from
-//
-// Two sources, because neither alone is both fresh and correct:
-//
-//   - Every write to the store marks (peer, type) dirty. The worker resolves
-//     the STORED record for that pair on the next flush and re-encodes the
-//     peer's bucket. Resolving rather than trusting the value passed to Bind
-//     matters: the redis store merges IPv4/IPv6 families across two separate
-//     binds, so only the stored record is the whole truth.
-//   - A periodic full resync rebuilds the state from the per-type index. This
-//     is what removes peers whose binding TTL'd out — an expiry never calls
-//     DelBind, so an incremental-only publisher would keep stale addresses
-//     forever.
-//
-// Both run on one worker goroutine, so the state map needs no lock, and the
-// store writes never block on the publisher: marks go through a buffered
-// channel and are dropped (counted) on overflow. A dropped mark costs at most
-// one resync interval of staleness for that peer.
+// CXO publisher of AR bindings by peer PK (layout in arfeed), additive to GET /resolve.
+// Store writes mark peers dirty without blocking, and a periodic resync drops expired ones.
 package api
 
 import (
@@ -52,33 +23,24 @@ import (
 	types "github.com/skycoin/skywire/pkg/transport/types"
 )
 
-// bindingsBatchWindow is how long treestore coalesces tree mutations before it
-// re-encodes and publishes the Root. A publish clones and re-encodes the whole
-// in-memory tree, so the window trades publish frequency against CPU; 30s
-// matches the dmsg-discovery clients-by-server publisher, which learned the
-// same lesson the expensive way.
+// bindingsBatchWindow is how long treestore coalesces mutations before publishing. Each
+// publish re-encodes the whole tree, so it trades publish frequency against CPU.
 const bindingsBatchWindow = 30 * time.Second
 
 // arKeepRoots keeps about five minutes of Roots, so a visor whose fill
 // outlasts one publish can still fetch the objects it needs.
 const arKeepRoots = 10
 
-// bindingsFlushWindow coalesces the per-bucket leaf re-encode (resolve + JSON +
-// gzip). Under the fleet's ~90s SUDPH re-bind cadence roughly twenty peers go
-// dirty per second, most of them in distinct buckets, so flushing per mark
-// would gzip the same bucket repeatedly for no change in content. Kept well
-// under bindingsBatchWindow so a bucket is current before a publish captures
-// it.
+// bindingsFlushWindow coalesces leaf re-encodes so one bucket is not gzipped repeatedly.
+// Keep it well under bindingsBatchWindow so buckets are current when published.
 const bindingsFlushWindow = 3 * time.Second
 
-// bindingsResyncInterval is how often the whole tree is rebuilt from the
-// store's per-type index. It bounds how long a TTL-expired binding can linger
-// in the feed, since an expiry produces no DelBind to mark it dirty.
+// bindingsResyncInterval is how often the tree is rebuilt from the store. It bounds how
+// long an expired binding lingers, since expiry calls no DelBind.
 const bindingsResyncInterval = 5 * time.Minute
 
-// bindingsQueueDepth bounds in-flight dirty marks. Sized for the fleet's
-// re-bind rate with headroom for a restart thundering herd. Overflow is
-// dropped and counted; the store write never blocks.
+// bindingsQueueDepth bounds pending dirty marks, with room for a restart surge.
+// Overflow is dropped and counted, so store writes never block.
 const bindingsQueueDepth = 8192
 
 // bindableTypes is the set of transport types the AR stores bindings for, and
@@ -109,9 +71,7 @@ type BindingsCXOPublisher struct {
 
 	dropped atomic.Uint64 // atomic; bumped when marks overflows
 
-	// state is the live per-peer record set, and pending the marks awaiting a
-	// re-resolve. Both are owned exclusively by the worker goroutine (run), so
-	// they need no lock.
+	// state and pending are owned only by the run goroutine, so they need no lock.
 	state   map[cipher.PubKey]*arfeed.PeerBindings
 	pending map[dirtyMark]struct{}
 
@@ -119,14 +79,8 @@ type BindingsCXOPublisher struct {
 	lastError error
 }
 
-// StartBindingsCXOPublisher constructs the publisher backed by the given dmsg
-// client and the AR's secret key, and runs an immediate full resync so the
-// feed is complete before anything reads it. The allowlist is open: GET
-// /resolve is a public read, so its CXO mirror inherits that.
-//
-// Returns nil plus an error if the underlying treestore publisher cannot be
-// created; callers log and continue without it, HTTP staying the source of
-// truth.
+// StartBindingsCXOPublisher starts the publisher with an immediate resync and an open
+// allowlist, like GET /resolve. On error callers continue with HTTP alone.
 func StartBindingsCXOPublisher(dmsgC *dmsg.Client, sk cipher.SecKey, st store.Store, logger logging.FieldLogger) (*BindingsCXOPublisher, error) {
 	log := logging.MustGetLogger("ar-cxo-bindings-pub")
 
@@ -151,10 +105,8 @@ func StartBindingsCXOPublisher(dmsgC *dmsg.Client, sk cipher.SecKey, st store.St
 	return p, nil
 }
 
-// newBindingsCXOPublisher wires the worker around an already-constructed
-// treestore publisher. Split out from StartBindingsCXOPublisher so a test can
-// drive the whole thing over the CXO node's native TCP transport, with no dmsg
-// client or discovery in the way.
+// newBindingsCXOPublisher wires the worker to an existing treestore publisher, so tests
+// can run it over native TCP without dmsg.
 func newBindingsCXOPublisher(pub *treestore.Publisher, st store.Store, log *logging.Logger,
 	flushWindow, resyncInterval time.Duration) *BindingsCXOPublisher {
 	p := &BindingsCXOPublisher{
@@ -208,9 +160,8 @@ func (p *BindingsCXOPublisher) Close() error {
 	return p.pub.Close()
 }
 
-// MarkDirty records that a peer's binding for one transport type changed and
-// must be re-read from the store. Non-blocking and safe from any goroutine:
-// this runs on the HTTP / UDP / CXO-ingest write paths.
+// MarkDirty records that a peer's binding must be re-read from the store. It does not
+// block and is safe from any goroutine, as it runs on the write paths.
 func (p *BindingsCXOPublisher) MarkDirty(t types.Type, pk cipher.PubKey) {
 	if p == nil || pk == (cipher.PubKey{}) {
 		return
@@ -231,9 +182,8 @@ func (p *BindingsCXOPublisher) MarkDirty(t types.Type, pk cipher.PubKey) {
 func (p *BindingsCXOPublisher) run() {
 	defer p.wg.Done()
 
-	// Materialize all 256 buckets up front so every level is a dense sorted
-	// array from the very first Root — that density is what lets a reader
-	// address a bucket by computed index instead of searching for it.
+	// Materialize all 256 buckets so every level is dense from the first Root and readers can
+	// address a bucket by index.
 	paths := make(map[string]struct{}, arfeed.BucketCount)
 	for i := range arfeed.BucketCount {
 		paths[arfeed.BucketPathAt(i)] = struct{}{}
@@ -260,21 +210,14 @@ func (p *BindingsCXOPublisher) run() {
 	}
 }
 
-// definitelyAbsent reports whether a Resolve error means the store really has
-// no such binding, as opposed to the store being briefly unable to say.
-//
-// The distinction is the whole correctness of this publisher. Treating every
-// error as absence would let one redis blip, or one flush that ran out of its
-// context budget under a restart herd, PUBLISH the absence of bindings that
-// exist — and a reader cannot tell a false absence from a real one.
+// definitelyAbsent reports whether err means there really is no binding. A store failure
+// must not count, or the feed would publish false absences.
 func definitelyAbsent(err error) bool {
 	return errors.Is(err, store.ErrNoEntry) || errors.Is(err, store.ErrUnknownTransportType)
 }
 
-// flush re-reads every pending (peer, type) from the store, updates the state
-// map and re-encodes each affected bucket. Marks the store could not answer
-// are put back for the next flush rather than published as absences.
-// Worker-only.
+// flush re-reads pending marks and re-encodes affected buckets. Marks the store could not
+// answer are kept for the next flush. Worker-only.
 func (p *BindingsCXOPublisher) flush() {
 	if len(p.pending) == 0 {
 		return
@@ -314,9 +257,8 @@ func (p *BindingsCXOPublisher) flush() {
 	p.encodeBuckets(dirty)
 }
 
-// resync rebuilds the whole state map from the store's per-type indexes and
-// re-encodes every bucket whose membership or content moved. This is the only
-// thing that removes a peer whose binding expired by TTL. Worker-only.
+// resync rebuilds state from the store indexes and re-encodes changed buckets. Only this
+// removes peers whose binding expired by TTL. Worker-only.
 func (p *BindingsCXOPublisher) resync() {
 	ctx, cancel := context.WithTimeout(context.Background(), p.resyncInterval/2)
 	defer cancel()
@@ -342,9 +284,7 @@ func (p *BindingsCXOPublisher) resync() {
 				if definitelyAbsent(err) {
 					continue // TTL'd out between the index read and now
 				}
-				// The store could not answer. Carry the value we already
-				// publish forward rather than dropping the peer, which would
-				// be a false absence.
+				// The store could not answer, so keep the published value to avoid a false absence.
 				p.recordError(err)
 				if prev := p.state[pk].Get(t); prev != nil {
 					rec := next[pk]
@@ -365,12 +305,8 @@ func (p *BindingsCXOPublisher) resync() {
 		}
 	}
 
-	// Every bucket that gained or lost a peer, or whose peers changed, has to
-	// be re-encoded. Cheapest correct answer: re-encode the buckets touched by
-	// the symmetric difference of the two peer sets, plus any peer whose
-	// record differs. Re-encoding a bucket whose bytes did not change is a
-	// wire no-op (CXO is content-addressed), so a coarse dirty set only costs
-	// local gzip.
+	// Re-encode every bucket that gained, lost or changed a peer. An unchanged bucket is a
+	// wire no-op in CXO, so a coarse dirty set only costs local gzip.
 	dirty := make(map[string]struct{})
 	for pk := range p.state {
 		if _, still := next[pk]; !still {
@@ -416,12 +352,8 @@ func (p *BindingsCXOPublisher) encodeBuckets(paths map[string]struct{}) {
 		}
 		m[pk] = rec
 	}
-	// One batched tree mutation rather than one per bucket. treestore marks the
-	// tree dirty per write and re-encodes the WHOLE tree on the next publish
-	// tick, so 256 individual Puts inside one batch window can trigger repeated
-	// whole-tree re-encodes; PutBatch is a single mutex acquire and a single
-	// dirty mark. It matters most on the startup materialization, which touches
-	// every bucket at once.
+	// Use one PutBatch, since each separate write can trigger a whole-tree re-encode. It
+	// matters most at startup, which writes every bucket.
 	ops := make([]treestore.PutOp, 0, len(paths))
 	for path := range paths {
 		blob, err := arfeed.EncodeBucket(byBucket[path])

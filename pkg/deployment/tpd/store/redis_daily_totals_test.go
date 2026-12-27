@@ -13,9 +13,8 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// testRedisEnv names a scratch redis database the tests flush. CI's
-// redis-store job sets it, so there the tests must reach redis; unset, they
-// skip.
+// testRedisEnv names a scratch redis database the tests flush. CI's redis-store job sets it,
+// and the tests skip when it is unset.
 const testRedisEnv = "SKYWIRE_TEST_REDIS"
 
 func newTestRedisStore(t testing.TB) *redisStore {
@@ -149,9 +148,8 @@ func TestBandwidthPrevOutlivesRestart(t *testing.T) {
 	require.EqualValues(t, 100, sent, "only the second report's 100 moved")
 }
 
-// A report with no snapshot to subtract is a lifetime total and credits
-// nothing. Both edges of a transport losing theirs at once used to re-credit
-// days of traffic to each, which min(sent, recv) cannot catch.
+// TestBandwidthNoPrevCreditsNothing checks that a lifetime total is not credited. Both edges
+// losing snapshots at once would pass the min(sent, recv) check.
 func TestBandwidthNoPrevCreditsNothing(t *testing.T) {
 	s := newTestRedisStore(t)
 	ctx := context.Background()

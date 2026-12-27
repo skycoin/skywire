@@ -1,23 +1,7 @@
 // Package store pkg/deployment/tpd/store/live_set.go c3-net-discovery
 //
-// The live transport set: TPD's transports held in memory by the store that
-// writes them.
-//
-// Every transport TPD knows arrives through this store (the CXO snapshot
-// reconcile, the HTTP register), so the writing process can keep the whole
-// set — entries, latency, throughput — as it writes it, and answer the
-// whole-set reads from memory. Those reads were an index SMEMBERS plus an
-// MGET of every transport, latency and throughput key: the routing, metrics
-// and all-transports publishers each minute, and the route finder every
-// 15 s, ~80k transports each time on prod01 (2026-09-30).
-//
-// Only the writer can hold it: a process that does not write (a route finder
-// on its own) would see nothing change, so it keeps reading redis. A route
-// finder in the same process as TPD reads TPD's set through SharedLiveStore.
-//
-// Entries lapse after the same TTL as their redis keys, refreshed by the same
-// writes (register, touch). The redis index sets used to be pruned of
-// lapsed IDs by the scans this replaces, so the set's sweep prunes them.
+// The live set holds transports in memory to answer whole-set reads. Only the writing process
+// can keep it, and entries lapse on the same TTL as their redis keys.
 package store
 
 import (
@@ -297,10 +281,8 @@ func SharedLiveStore(url string) (Store, bool) {
 	return v.(Store), true
 }
 
-// EnableLiveSet loads every transport from redis into the live set, then
-// keeps it current from this store's own writes and answers the whole-set
-// reads from it. For the process that writes transports (TPD) only. The set
-// is published under url for SharedLiveStore, and swept until ctx ends.
+// EnableLiveSet loads the live set, keeps it current from this store's writes and publishes it
+// under url for SharedLiveStore until ctx ends. Only the writing process (TPD) may use it.
 func (s *redisStore) EnableLiveSet(ctx context.Context, url string) error {
 	entries, err := s.scanAllTransports(ctx, true, true)
 	if err != nil && err != ErrTransportNotFound {
@@ -369,10 +351,8 @@ func (s *redisStore) pruneIndexes(ctx context.Context, gone []transport.Entry) {
 	}
 }
 
-// liveByEdge answers a by-edge read from the live set when it is on. The
-// CXO reconcile does one per reporting visor; from redis each was an
-// SMEMBERS, an MGET and a JSON decode per transport (~9% of TPD CPU on
-// prod01, 2026-09-30).
+// liveByEdge answers a by-edge read from the live set when it is on, which saves the CXO
+// reconcile an SMEMBERS, MGET and decode per visor.
 func (s *redisStore) liveByEdge(pk cipher.PubKey, withQoS bool) ([]*transport.Entry, bool) {
 	return s.live.byEdge(pk, withQoS, time.Now())
 }
@@ -395,11 +375,8 @@ func ShareStore(ctx context.Context, url string, s Store) {
 	}()
 }
 
-// GetTransportsByEdgeExcept returns pk's transports that are not in keep,
-// without latency, as GetTransportsByEdgeNoLatency would list them. It
-// reports ErrTransportNotFound when pk has no transports at all. The CXO
-// reconcile asks this for every snapshot, and copying the whole list to
-// find the few absent ones was most of its allocation.
+// GetTransportsByEdgeExcept returns pk's transports not in keep, without latency. It gives
+// ErrTransportNotFound when pk has none, and avoids copying the full list.
 func (s *redisStore) GetTransportsByEdgeExcept(ctx context.Context, pk cipher.PubKey, keep map[uuid.UUID]struct{}) ([]*transport.Entry, error) {
 	if out, n, ok := s.live.byEdgeExcept(pk, keep, time.Now()); ok {
 		if n == 0 {

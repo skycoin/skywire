@@ -19,21 +19,8 @@ import (
 	tpdapi "github.com/skycoin/skywire/pkg/deployment/tpd/api"
 )
 
-// TPD's daily aggregate: the cheap time series behind the /stats charts.
-//
-// The per-transport body (/metrics?days=N&bandwidth=true) is tens of megabytes
-// over dmsg and was failing outright — /stats/bandwidth-history rendered
-// "failed to read response: EOF" after six seconds. TPD already publishes the
-// reduction the charts actually want at /metric?days=N: the whole 30-day series
-// with a per-transport-type breakdown, in under three kilobytes, carrying
-// LATENCY as well as bandwidth.
-//
-// Three kilobytes turned out not to be small enough. That fetch fails with EOF
-// too, because the failure is not about size: the reward server's dmsg client
-// periodically loses its sessions and every request in that window dies
-// (skycoin/skywire#4538). So the same reduction is now published on TPD's CXO
-// stats feed as stats/daily and read from a local snapshot; the HTTP endpoint
-// stays behind it as the fallback, and the page says which one answered.
+// TPD's small daily aggregate for the /stats charts, from CXO stats/daily with HTTP
+// /metric as fallback (#4538). The page says which answered.
 
 // tpdDailyByType is one transport type's contribution on one day.
 type tpdDailyByType struct {
@@ -49,10 +36,8 @@ type tpdDailyPoint struct {
 	ByType    map[string]tpdDailyByType `json:"by_type"`
 }
 
-// tpdDailyAggregate is the parsed daily aggregate plus the fetch
-// outcome. OK/Err follow the BandwidthOK/BandwidthErr convention in
-// tpdNetworkSummary: a failed fetch must never render as a zero, because a
-// "0 B" on a bandwidth page reads as a measurement rather than as a gap.
+// tpdDailyAggregate is the parsed aggregate with OK/Err, so a failed fetch never renders
+// as zero.
 type tpdDailyAggregate struct {
 	Daily []tpdDailyPoint `json:"daily"`
 	// Cumulative is TPD's running total, kept for the summary line.
@@ -61,30 +46,18 @@ type tpdDailyAggregate struct {
 		ByType    map[string]tpdDailyByType `json:"by_type"`
 	} `json:"cumulative"`
 	Fetched string `json:"fetched"`
-	// Source names where these numbers came from — the CXO stats/daily
-	// leaf or the HTTP /metric endpoint — and is rendered on the page.
-	// A snapshot minutes old and a fetch made just now are different
-	// claims about the network and must not print identically.
+	// Source says whether these came from CXO stats/daily or HTTP /metric, shown on the page.
 	Source string `json:"source,omitempty"`
 }
 
 const (
 	tpdDailyCacheFile = "tpd_daily.json"
-	// tpdDailyDays is the window requested. TPD returns only the history it
-	// holds — currently far fewer points than this — and the pages report what
-	// came back rather than padding the series out to the requested length.
+	// tpdDailyDays is the window requested. TPD may hold less, and pages do not pad it.
 	tpdDailyDays = 30
 )
 
-// fetchTPDDailyAggregate returns TPD's daily aggregate — CXO first, then
-// the disk cache, then HTTP.
-//
-// The CXO leaf is checked BEFORE the disk cache because it is already a
-// local snapshot: reading it costs a map lookup and a gunzip, so there
-// is nothing for a five-minute page cache to save, and serving a cached
-// body over a live one would only make the page staler than it needs to
-// be. The disk cache stays in front of the HTTP path, which is what it
-// was always damping.
+// fetchTPDDailyAggregate tries CXO, then disk cache, then HTTP. CXO comes first because
+// it is already local and fresher than the cache.
 func fetchTPDDailyAggregate() (*tpdDailyAggregate, error) {
 	daily, src, cxoErr := cxoDailyStats()
 	if cxoErr == nil {
@@ -141,10 +114,8 @@ func fetchTPDDailyAggregate() (*tpdDailyAggregate, error) {
 	return &agg, nil
 }
 
-// dailyAggregateFromCXO converts the published stats/daily body into the
-// shape the charts already draw. The conversion is a rename, not a
-// recomputation: the publisher writes store.NetworkMetricResponse
-// verbatim, so these are the same numbers GET /metric returns.
+// dailyAggregateFromCXO converts stats/daily to the chart shape, the same numbers as GET
+// /metric without recomputation.
 func dailyAggregateFromCXO(d *tpdapi.DailyStats) *tpdDailyAggregate {
 	agg := &tpdDailyAggregate{
 		Daily:   make([]tpdDailyPoint, 0, len(d.Daily)),
@@ -184,19 +155,14 @@ func dailyAggregateFromCXO(d *tpdapi.DailyStats) *tpdDailyAggregate {
 	return agg
 }
 
-// tpdAggregateCaveat is the provenance note the bandwidth and latency charts
-// must carry. These are TPD's own cumulative aggregates, not the min()-verified
-// figures the reward calculation uses (see the three-branch trust model in
-// fillTPDBandwidth). Correct as a trend; not a reward-verified number.
+// tpdAggregateCaveat notes these are TPD's own aggregates, not the min()-verified reward
+// figures (see fillTPDBandwidth).
 const tpdAggregateCaveat = "Transport Discovery's own daily aggregate. " +
 	"These are TPD's reported totals, <b>not</b> the min()-verified per-edge figures used by the " +
 	"reward calculation — a transport whose two edges disagree is counted here as reported. " +
 	"Correct as a trend; do not read these as reward-verified bandwidth."
 
-// aggregateProvenance renders the caveat plus which transport actually
-// delivered these numbers. Whether the page is showing a CXO snapshot
-// or a live HTTP fetch is not a footnote: they carry different
-// freshness and the CXO body carries its own completeness verdict.
+// aggregateProvenance renders the caveat plus whether CXO or HTTP delivered the numbers.
 func aggregateProvenance(agg *tpdDailyAggregate) string {
 	out := fmt.Sprintf("<p style='color:#888;font-size:11px;'>%s</p>", tpdAggregateCaveat)
 	if agg != nil && agg.Source != "" {
@@ -205,16 +171,8 @@ func aggregateProvenance(agg *tpdDailyAggregate) string {
 	return out
 }
 
-// transportTypeSeries builds one chart series per transport type, ordered by
-// total contribution so the legend and the band order are stable between
-// renders — ranging the map directly reshuffles them between requests. pick
-// selects bandwidth or latency from a day's per-type record.
-//
-// missingIsGap decides what a day with no record for that type means. For
-// bandwidth it is a genuine zero: the type moved no bytes, and the stack's
-// total is still right. For latency it is a GAP — a type that was not measured
-// has no average, and plotting one as 0 ms would invent a measurement — so the
-// value is NaN and the line breaks.
+// transportTypeSeries builds a series per type in stable order. missingIsGap gives NaN
+// for unmeasured days (latency), else zero (bandwidth).
 func transportTypeSeries(daily []tpdDailyPoint, missingIsGap bool, pick func(tpdDailyByType) float64) []chartSeries {
 	totals := make(map[string]float64)
 	for _, d := range daily {
@@ -279,9 +237,8 @@ func renderBandwidthTimeSeries(agg *tpdDailyAggregate, err error) string {
 	return out
 }
 
-// renderLatencyTimeSeries renders average transport latency per day, per
-// transport type. Latency is an average, so the types are drawn as separate
-// lines — stacking averages would be meaningless.
+// renderLatencyTimeSeries draws daily latency per type as separate lines, since stacking
+// averages is meaningless.
 func renderLatencyTimeSeries(agg *tpdDailyAggregate, err error) string {
 	if err != nil {
 		return fmt.Sprintf("<h3>Latency Over Time</h3><p style='color:#FF6384;'>Latency time series unavailable: %s</p>",

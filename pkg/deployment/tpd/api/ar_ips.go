@@ -1,11 +1,7 @@
 // Package api pkg/deployment/tpd/api/ar_ips.go c3-net-discovery
 //
-// Public IPs from the address resolver's bindings feed, so the per-visor
-// bandwidth day can leave out transports between two visors on one IP. A
-// visor marks such transports itself, but only where it learns the peer's
-// address: a webrtc conn has none to compare, and visors from before the mark
-// send none. The resolver sees every bound visor's public IP, whatever
-// transport carries the bytes.
+// Public IPs from the address resolver feed, so bandwidth days can drop transports between
+// visors on one IP. A visor's own mark misses webrtc and older visors.
 package api
 
 import (
@@ -38,9 +34,8 @@ func (api *API) SetARBindingsFeed(mgr *cxosub.Manager) {
 	api.arIPs.mu.Unlock()
 }
 
-// samePublicIP returns the judge ComputeVisorBW takes, and whether it may
-// settle a day now: false while a feed is set but has not synced, since a
-// settled day is final. With no feed set it returns nil and true.
+// samePublicIP returns the ComputeVisorBW judge and whether a day may be settled, false while
+// a set feed is unsynced as settled days are final. With no feed it returns nil and true.
 func (api *API) samePublicIP() (func(a, b string) bool, bool) {
 	idx, ok := api.arIPs.snapshot()
 	if !ok {
@@ -115,9 +110,8 @@ func bindingIPs(b *arfeed.PeerBindings) []string {
 	return out
 }
 
-// ipGroups keys every visor the resolver sees by a visor of its group, the
-// visors joined by sharing a public IP, so the graph can draw them together
-// without knowing the IPs.
+// ipGroups keys each visor the resolver sees by a visor of its shared-IP group, so the graph
+// can group them without the IPs.
 func (api *API) ipGroups(context.Context) map[string]string {
 	idx, _ := api.arIPs.snapshot()
 	return groupByIP(idx)

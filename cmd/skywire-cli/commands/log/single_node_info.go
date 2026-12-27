@@ -1,10 +1,6 @@
 // Package clilog cmd/skywire-cli/commands/log/single_node_info.go c4-vis-cli
 //
-// `cli log info <pk>` — fetch a single visor's /node-info JSON over
-// dmsghttp. Distinct from the bulk-collection mode at the `cli log`
-// root (no subcommand), which iterates the entire uptime tracker
-// and writes per-visor folders. This one-shot mode is for ad-hoc
-// inspection: target one visor, dump the survey to stdout.
+// `cli log info <pk>` prints one visor's /node-info JSON, unlike bulk `cli log`.
 package clilog
 
 import (

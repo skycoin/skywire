@@ -20,9 +20,8 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
-// TestHostKeysFindVisorsOnOneHost checks that bw-collect sees two visors as
-// one host by the IP a dmsg server signed, not the IP a survey claims, and by
-// a shared boot_id, and that visors with no MAC are not grouped by it.
+// TestHostKeysFindVisorsOnOneHost checks hosts are matched by dmsg-signed IP or shared
+// boot_id, not by the survey's IP, and that visors with no MAC are not grouped.
 func TestHostKeysFindVisorsOnOneHost(t *testing.T) {
 	srvPK, srvSK := cipher.GenerateKeyPair()
 	known := ipProofServerKnown
@@ -69,9 +68,8 @@ func TestHostKeysFindVisorsOnOneHost(t *testing.T) {
 	require.NotContains(t, hostKeys[boxA], "ip:192.0.2.10")
 }
 
-// TestTransportsConfirmedNeedThePeer checks which visors bw-collect lists as
-// having two transports: only transports the other edge reported, that are
-// not dmsg and not between two visors on one host, count.
+// TestTransportsConfirmedNeedThePeer checks that only transports confirmed by the other
+// edge count, excluding dmsg ones and those between visors on one host.
 func TestTransportsConfirmedNeedThePeer(t *testing.T) {
 	const date = "2026-11-21"
 	pk := func() string { p, _ := cipher.GenerateKeyPair(); return p.Hex() }

@@ -55,10 +55,8 @@ func announce(ctx context.Context, t *testing.T, pub *treestore.Publisher, to ci
 	}, time.Minute, 100*time.Millisecond, "announce to %s", to)
 }
 
-// A mixed fleet during the transition. The service discovery runs in TPD's
-// process and takes entries both ways: from an old visor's own SD feed on
-// port 72, and from a new visor's system feed through TPD's aggregator with
-// no conn between that visor and the SD at all.
+// A mixed fleet, where the in-process SD takes old visors' SD feed on port 72 and new
+// visors' system feed through TPD's aggregator.
 func TestSystemFeedMixedFleet(t *testing.T) {
 	const timeout = 2 * time.Minute
 	env := dmsgtest.NewEnv(t, timeout)

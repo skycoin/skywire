@@ -12,9 +12,8 @@ import (
 	"github.com/skycoin/skywire/pkg/deployment/tpd/store"
 )
 
-// metricsFixture builds n records shaped like the production ones: a uuid-ish
-// id, two 66-char edge keys and a day of per-edge bandwidth. Sizes here track
-// the real thing closely enough that the split arithmetic is exercised.
+// metricsFixture builds n production-shaped records, sized closely enough to exercise the
+// split arithmetic.
 func metricsFixture(n, days int) []store.TransportMetric {
 	out := make([]store.TransportMetric, 0, n)
 	for i := range n {
@@ -52,9 +51,8 @@ func decodeParts(t *testing.T, parts [][]byte) []store.TransportMetric {
 	return all
 }
 
-// A day leaf that fits is published as one body, and it is gzipped — CXO stores
-// bytes verbatim, so an uncompressed body is what pushed this feed over the
-// object limit in the first place.
+// A day leaf that fits is one gzipped body, as CXO stores bytes verbatim and an
+// uncompressed one exceeds the object limit.
 func TestGzipPartsSingleLeafIsCompressed(t *testing.T) {
 	metrics := metricsFixture(200, 1)
 	parts, err := gzipParts(metrics, maxPublishBody)
@@ -80,9 +78,7 @@ func TestGzipPartsSingleLeafIsCompressed(t *testing.T) {
 	}
 }
 
-// A day with no data must publish the empty ARRAY. json.Marshal of a nil slice
-// is "null", which does not unmarshal into []TransportMetric the way the
-// reader's merge expects.
+// A day with no data must publish an empty array, as "null" would break the reader's merge.
 func TestGzipPartsEmptyDayIsAnEmptyArray(t *testing.T) {
 	for name, in := range map[string][]store.TransportMetric{
 		"nil":   nil,
@@ -101,9 +97,7 @@ func TestGzipPartsEmptyDayIsAnEmptyArray(t *testing.T) {
 	}
 }
 
-// The point of the split: every part fits, and NO record is dropped. The
-// pre-#4509 behavior re-fetched the window without per-edge bandwidth and
-// published that instead, which silently lost data.
+// Every split part fits and no record is dropped.
 func TestGzipPartsSplitsWithoutLosingRecords(t *testing.T) {
 	metrics := metricsFixture(4000, 30)
 
@@ -219,10 +213,8 @@ func TestPlanDayOpsSteadyState(t *testing.T) {
 	}
 }
 
-// The split is sized against the compressed total, because the per-part
-// target and the cap both budget the gzipped part. Sizing it from the raw size
-// instead over-splits by the compression ratio, which costs a filling
-// subscriber a round trip per surplus leaf.
+// The split is sized on the compressed total, as raw sizing over-splits and costs a
+// subscriber a round trip per extra leaf.
 func TestGzipPartsDoesNotOverSplit(t *testing.T) {
 	metrics := metricsFixture(4000, 30)
 	const max = 64 * 1024
@@ -254,9 +246,8 @@ func TestGzipPartsDoesNotOverSplit(t *testing.T) {
 	}
 }
 
-// A day that only refreshes "today" must leave every other day's leaf alone —
-// that is the whole point of the layout, and the bookkeeping for those days has
-// to survive the cycle so the next full one can still retire them.
+// A today-only refresh must leave other days' leaves and bookkeeping intact, so the next
+// full cycle can retire them.
 func TestPlanDayOpsCurrentDayOnlyTouchesToday(t *testing.T) {
 	prev := map[string]int{"2026-09-04": 1, "2026-09-03": 1, "2026-08-20": 3}
 	ops, next := planDayOps(map[string][][]byte{"2026-09-04": body(1)}, []string{"2026-09-04"}, prev, false)

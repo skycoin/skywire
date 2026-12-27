@@ -29,10 +29,8 @@ func TestCoveragePanelReportsFullReachability(t *testing.T) {
 	}
 }
 
-// The failure this panel exists to catch: a service on only some servers stays
-// perfectly reachable for clients on those servers and silently unresolvable
-// for the rest. Since services publish no discovery entry, nothing else
-// reports it — so the missing servers must be named, not merely counted.
+// A service on only some servers is unresolvable for the rest and nothing else reports
+// it, so the missing servers must be named.
 func TestCoveragePanelNamesUnreachableServers(t *testing.T) {
 	out := renderCoveragePanelANSI(coverageStats{Services: []serviceCoverage{
 		{Name: "service-discovery", PK: svc, Connected: 1, Total: 2, Missing: []string{srvB}},

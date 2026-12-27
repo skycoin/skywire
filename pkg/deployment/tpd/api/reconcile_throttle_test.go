@@ -123,9 +123,8 @@ func (c *countingStore) DeregisterTransports(ctx context.Context, ids []uuid.UUI
 	return c.Store.(store.BatchStore).DeregisterTransports(ctx, ids)
 }
 
-// Two snapshots of the same list in quick succession (the two edges, or one
-// visor's 45 s heartbeat) must write the transports once, and the second
-// snapshot must still be reconciled (absent entries deregistered).
+// Two quick snapshots of one list must write once, and the second must still deregister
+// absent entries.
 func TestReconcileTransportsFromCXO_ThrottlesRepeats(t *testing.T) {
 	ctx := context.Background()
 	base, err := store.New(ctx, storeconfig.Config{Type: storeconfig.Memory}, 10*time.Minute, logging.MustGetLogger("test"))
@@ -175,10 +174,8 @@ func newThrottleTestAPI(t *testing.T) (*API, *countingStore, store.Store) {
 	return New(nil, cs, nonceMock, false, tpdiscmetrics.NewEmpty(), "", ""), cs, base
 }
 
-// TestRefreshKeepsWhatAnOldListLacks: a hub's cached list predates the
-// transport a browser tab just opened to it. Re-applying that list (after
-// a failed fetch) must not delete the tab's transport; only a fresh
-// reconcile's absences mean anything.
+// TestRefreshKeepsWhatAnOldListLacks checks that re-applying a cached list after a failed
+// fetch does not delete newer transports, as only a fresh reconcile's absences count.
 func TestRefreshKeepsWhatAnOldListLacks(t *testing.T) {
 	ctx := context.Background()
 	api, _, base := newThrottleTestAPI(t)
@@ -195,9 +192,7 @@ func TestRefreshKeepsWhatAnOldListLacks(t *testing.T) {
 	_, err := base.GetTransportByID(ctx, fresh.ID)
 	require.NoError(t, err, "a stale list's absence must not delete the tab's transport")
 
-	// A fresh reconcile from the hub that lacks it keeps it while the tab
-	// still lists it: the hub's list lags, and deleting on that only had the
-	// tab's next snapshot put it back...
+	// A fresh reconcile from the lagging hub keeps the transport while the tab still lists it.
 	require.NoError(t, api.ReconcileTransportsFromCXO(ctx, []*transport.Entry{old}, hub, "v"))
 	_, err = base.GetTransportByID(ctx, fresh.ID)
 	require.NoError(t, err, "one edge's omission must not delete what the other lists")
@@ -263,10 +258,8 @@ func TestReconcileThrottle_Seed(t *testing.T) {
 	require.Empty(t, touch, "touched once per refresh gap")
 }
 
-// A listed transport whose entry was removed behind the throttle's back
-// (TTL expiry, an HTTP delete) is registered again by the next snapshot
-// that would only have touched it. A touch alone succeeded on the missing
-// key and renewed the mark, so the entry never came back.
+// An entry removed behind the throttle (TTL, HTTP delete) must be registered again, since a
+// touch on the missing key only renewed the mark.
 func TestReconcileRegistersAgainWhatATouchFindsMissing(t *testing.T) {
 	ctx := context.Background()
 	api, cs, base := newThrottleTestAPI(t)

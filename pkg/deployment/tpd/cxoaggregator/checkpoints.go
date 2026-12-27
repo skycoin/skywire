@@ -1,19 +1,7 @@
 // Package cxoaggregator pkg/deployment/tpd/cxoaggregator/checkpoints.go c3-net-discovery
 //
-// Checkpoint rows are applied in short open phases on a wall-clock cycle,
-// not on every Root. Unpaced they were ~3.2k match scripts a minute and
-// growing with the release (audit 2026-10-16).
-//
-// A match compares one edge's stored record with the other's, so the two
-// records must come from about the same minute: a busy link moves more than
-// the 128 MiB its recent checkpoints span in a few minutes. Visors sample on
-// wall-clock minute boundaries, so an open phase aligned to the wall clock
-// applies both edges' records of the same minutes. A row arriving between
-// phases is held, the newest per edge, and applied when the next phase
-// opens, beside the other edge's held row. The last minutes of each UTC day
-// are an open phase too, so a day's verified bytes are credited to it.
-// Verified bytes are the growth of the furthest matched offset, so skipping
-// records in between loses none.
+// Checkpoint rows are held and applied in wall-clock open phases, the newest per edge, so
+// both edges' records come from the same minutes and can match.
 package cxoaggregator
 
 import (
@@ -34,9 +22,8 @@ type CheckpointSink interface {
 }
 
 const (
-	// checkpointCycle and checkpointOpen: rows are applied during the first
-	// checkpointOpen of every checkpointCycle, and the last checkpointOpen of
-	// each UTC day.
+	// checkpointCycle and checkpointOpen mean rows apply in the first checkpointOpen of each
+	// cycle and in the last checkpointOpen of each UTC day.
 	checkpointCycle = 10 * time.Minute
 	checkpointOpen  = 2 * time.Minute
 	// checkpointRefresh is how long an unchanged shard goes without being

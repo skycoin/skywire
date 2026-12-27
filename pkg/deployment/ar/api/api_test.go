@@ -1,7 +1,5 @@
-// Package api pkg/deployment/ar/api/api_test.go unit tests for the address-resolver HTTP API —
-// pure helpers, the JSON/health/transports handlers, and the bind / delBind
-// / resolve / deregister handlers driven directly with injected auth + chi
-// route context (bypassing the httpauth signing middleware).
+// Package api unit tests the address-resolver HTTP API, driving bind and resolve handlers
+// with injected auth and chi context, bypassing signing middleware.
 package api
 
 import (
@@ -146,9 +144,8 @@ func TestResolve_StatusMapping(t *testing.T) {
 	receiver, _ := cipher.GenerateKeyPair()
 
 	t.Run("unresolvable transport type -> 404 (not 500)", func(t *testing.T) {
-		// webrtc dials by PK over dmsg signaling and has no AR record. The redis
-		// store reports ErrUnknownTransportType (was a 500); the mem store reports
-		// ErrNoEntry. The handler maps both to 404 so neither trips the AR-500 path.
+		// webrtc has no AR record. Redis reports ErrUnknownTransportType and mem ErrNoEntry,
+		// and both must map to 404.
 		a := newTestAPI(t)
 		rec := httptest.NewRecorder()
 		a.resolve(rec, authReq(t, http.MethodGet, "/resolve/webrtc/"+receiver.Hex(), nil,

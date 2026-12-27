@@ -24,9 +24,8 @@ func cp(mib, digest uint64) telemetrywire.Checkpoint {
 	return telemetrywire.Checkpoint{Offset: mib << 20, Digest: digest}
 }
 
-// Checkpoints both edges report for the same conn verify the sender's bytes
-// up to the furthest one they share; the metrics read carries it, and the pay
-// rule caps by it.
+// TestApplyCheckpointsVerifies checks that checkpoints both edges report for one conn verify
+// the sender's bytes to the furthest shared one, and that the pay rule caps by it.
 func TestApplyCheckpointsVerifies(t *testing.T) {
 	s := newTestRedisStore(t)
 	ctx := context.Background()

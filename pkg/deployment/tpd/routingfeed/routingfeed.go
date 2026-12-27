@@ -1,21 +1,7 @@
 // Package routingfeed pkg/deployment/tpd/routingfeed/routingfeed.go c3-net-discovery
 //
-// Package routingfeed is the layout of TPD's CXO routing feed and the reader
-// that turns it back into the network's transport list.
-//
-// The feed is a snapshot plus deltas:
-//
-//	routing/<pk>          gzipped JSON []transport entry: a visor's transports
-//	                      (those whose lower-keyed edge it is), as of the
-//	                      last snapshot
-//	routing/delta/<seq>   gzipped JSON Delta: what changed since the publish
-//	                      before it
-//
-// The snapshot is rewritten only now and then, and the deltas since it are
-// deleted in the same publish. Between snapshots its objects keep their
-// hashes, so a subscriber fetches only the new delta. A reader that decodes
-// every leaf under routing/ as a shard skips the deltas and sees the
-// snapshot.
+// Package routingfeed lays out TPD's CXO routing feed, a snapshot plus deltas, and reads it.
+// A snapshot publish deletes the deltas, and a reader of shards only must skip the deltas.
 package routingfeed
 
 import (

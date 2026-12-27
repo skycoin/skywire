@@ -6,28 +6,12 @@ import (
 	"time"
 )
 
-// bwIndexTTL bounds how long one SCAN-derived bandwidth day index is reused
-// before it is rebuilt. Which (transport, day) hashes exist changes on the
-// cadence of a transport's first bandwidth report of a day, and the index
-// treats today and yesterday as "may have appeared since the scan" anyway
-// (see bwDayIndex.fetchDays), so a few-minute TTL costs nothing in
-// correctness: only a transport newly aged out of the registered set can
-// show up late, by at most one TTL.
-//
-// The index exists because the CXO metrics publisher
-// (pkg/deployment/tpd/api/cxo_metrics_publisher.go) calls
-// GetAllTransportMetrics on a ticker (1 day every 60 s, the full 30-day
-// window every 30 min). Before it, every full cycle SCANned the whole
-// keyspace once per day in the window (35 passes over ~3M keys, ~70 s of
-// redis CPU), fetched each candidate's edge pair with an unpipelined GET
-// (~270k round trips) and then HGETALLed every (transport × day) key of the
-// window whether or not it existed — 8.4M HGETALLs of which 92% missed.
+// bwIndexTTL is how long one scanned day index is reused. Today and yesterday are always
+// refetched, so only a newly expired transport can show late, by at most one TTL.
 const bwIndexTTL = 5 * time.Minute
 
-// bwIndexCache memoizes the registered-INDEPENDENT bandwidth day index. The
-// caller's `registered` filter is applied fresh on every use (see
-// expiredTransportEntries) so a transport that just (re)registered is dropped
-// immediately and never reported as expired for up to the TTL.
+// bwIndexCache memoizes the day index without the registered filter. Callers apply that fresh
+// so a transport that just registered is never reported expired.
 type bwIndexCache struct {
 	mu  sync.Mutex
 	ttl time.Duration
@@ -51,10 +35,8 @@ func (c *bwIndexCache) get() (*bwDayIndex, bool) {
 	return c.ix, true
 }
 
-// peek returns whatever index is cached, stale or not, or nil. Readers that
-// only use it to skip keys the scan proved absent can tolerate a stale index:
-// a key can only appear for today (or yesterday across a UTC rollover), and
-// fetchDays always includes those two days.
+// peek returns the cached index, even stale, or nil. That is safe for skipping absent keys
+// because fetchDays always includes today and yesterday.
 func (c *bwIndexCache) peek() *bwDayIndex {
 	c.mu.Lock()
 	defer c.mu.Unlock()

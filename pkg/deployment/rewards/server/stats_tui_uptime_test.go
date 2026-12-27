@@ -84,9 +84,7 @@ func TestUptimeGraphBarsAreTheCLIGlyphs(t *testing.T) {
 	}
 }
 
-// A fully dark visor and a fully up one must not render alike, and the
-// panel must carry the density legend that makes the middle states
-// readable at all.
+// A dark visor and an up one must render differently, with the density legend shown.
 func TestUptimeGraphPanelSeparatesUpFromDark(t *testing.T) {
 	out := renderUptimeGraphPanelANSI(sampleUptimeGraph())
 	if !strings.Contains(out, "█") {

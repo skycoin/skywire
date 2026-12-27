@@ -34,13 +34,8 @@ func (s *redisStore) RegisterTransport(ctx context.Context, _ cipher.PubKey, sEn
 		LastUpdate: now.Unix(),
 	}
 
-	// SignedEntry.Latency / SignedEntry.Bandwidth used to be the
-	// channel by which visors pushed bw/latency telemetry to TPD. As
-	// of the visor-self-tracking-stats change, that path is gone:
-	// visors publish telemetry on their own CXO feeds and TPD
-	// subscribes via pkg/deployment/tpd/cxoaggregator. The
-	// fields are still on the wire for old visors, but TPD ignores
-	// them — incoming values are not persisted into TransportData.
+	// Old visors still send SignedEntry.Latency and Bandwidth, but TPD ignores them. Telemetry
+	// comes from the visors' CXO feeds (pkg/deployment/tpd/cxoaggregator).
 
 	raw, err := json.Marshal(data)
 	if err != nil {
@@ -51,19 +46,8 @@ func (s *redisStore) RegisterTransport(ctx context.Context, _ cipher.PubKey, sEn
 	edgeAKey := s.edgeKey(entry.Edges[0])
 	edgeBKey := s.edgeKey(entry.Edges[1])
 
-	// Refresh BOTH edges' per-edge index. The route-finder explores via the
-	// per-edge indexes and a route group is bidirectional, so an edge whose
-	// index is missing cannot be used as a route SOURCE — multi-hop setup then
-	// fails through otherwise-live transports.
-	//
-	// #2980 previously refreshed only the reporter's edge to drain "ghost"
-	// transports (an online edge keeping an offline peer routable), but that
-	// assumed BOTH edges independently re-register a live transport; the
-	// non-reporter (accepter) edge is not reliably refreshed, so live visors
-	// vanished as a route source and bidirectional setup broke network-wide.
-	// Ghost drainage is now handled at the source by #2979 (half-open
-	// detection deregisters a transport once the far end stops ponging) plus
-	// the per-transport main-entry TTL below, so refreshing both edges is safe.
+	// Refresh both edges' index, or one cannot be a route source and multi-hop setup fails. Ghost
+	// transports are handled by half-open detection and the entry TTL.
 	pipe := s.client.Pipeline()
 	pipe.Set(ctx, tpKey, string(raw), s.ttl)
 	pipe.SAdd(ctx, s.allTpsIndexKey(), entry.ID.String())
@@ -85,11 +69,8 @@ func (s *redisStore) RegisterTransport(ctx context.Context, _ cipher.PubKey, sEn
 	}
 	pipe.Expire(ctx, s.visorAllKey(), 400*24*time.Hour)
 
-	// Persist the real edge pair, as long as the daily bandwidth it names, so
-	// recoverBandwidthEdges can identify the counterparty after this transport
-	// expires — even when that edge never publishes its own bandwidth, which is
-	// the common case and the reason ~half of expired transports otherwise lose
-	// their second edge to the zero PK.
+	// Store the edge pair as long as the bandwidth it names, so an expired transport's silent
+	// edge is not lost to the zero PK.
 	if entry.Edges[0] != (cipher.PubKey{}) && entry.Edges[1] != (cipher.PubKey{}) {
 		pipe.Set(ctx, s.bandwidthEdgesKey(entry.ID.String()),
 			bandwidthEdgesValue(entry), s.bandwidthEdgesTTL())
@@ -107,10 +88,8 @@ func (s *redisStore) RegisterTransport(ctx context.Context, _ cipher.PubKey, sEn
 	return nil
 }
 
-// RegisterTransportsBatch registers multiple transports in a single Redis
-// pipeline. This reduces TCP round-trips from N pipelines (one per transport)
-// to 1 pipeline for the entire batch. At ~50 registrations/sec × 8 commands
-// each, this cuts Redis syscall overhead significantly.
+// RegisterTransportsBatch registers many transports in one redis pipeline to cut round trips
+// and syscalls.
 func (s *redisStore) RegisterTransportsBatch(ctx context.Context, _ cipher.PubKey, entries []*transport.SignedEntry) error {
 	if len(entries) == 0 {
 		return nil
@@ -258,16 +237,8 @@ func (s *redisStore) GetTransportByID(ctx context.Context, id uuid.UUID) (*trans
 	return entry, nil
 }
 
-// GetTransportsByEdge returns every transport involving pk, with the
-// durable latency overlay applied so HTTP responses include current
-// min/max/avg from the lat:<id> keys.
-//
-// Callers that don't need latency (DHT mirroring, transport-count
-// stats) should use GetTransportsByEdgeNoLatency to skip the per-call
-// MGET on the latency keyspace and the JSON decode that follows.
-// Production pprof traced 97.7% of GetTransportsByEdge invocations
-// to mirrorEdges, where the DHT consumer doesn't read the latency
-// field at all — that's the hot path the no-latency variant is for.
+// GetTransportsByEdge returns pk's transports with durable latency. Callers that do not need
+// latency should use GetTransportsByEdgeNoLatency, which is cheaper.
 func (s *redisStore) GetTransportsByEdge(ctx context.Context, pk cipher.PubKey) ([]*transport.Entry, error) {
 	if entries, ok := s.liveByEdge(pk, true); ok {
 		return entries, s.edgeErr(entries)
@@ -281,10 +252,8 @@ func (s *redisStore) GetTransportsByEdge(ctx context.Context, pk cipher.PubKey) 
 	return entries, nil
 }
 
-// GetTransportsByEdgeNoLatency is the no-overlay sibling of
-// GetTransportsByEdge. The returned entries' Latency field reflects
-// what was in the tp:<id> blob (typically 0 — see #2418), not the
-// durable lat:<id> store.
+// GetTransportsByEdgeNoLatency skips the overlay, so Latency is what the tp:<id> blob holds,
+// typically 0 (#2418).
 func (s *redisStore) GetTransportsByEdgeNoLatency(ctx context.Context, pk cipher.PubKey) ([]*transport.Entry, error) {
 	if entries, ok := s.edgeCache.Get(pk); ok {
 		return entries, nil
@@ -292,9 +261,8 @@ func (s *redisStore) GetTransportsByEdgeNoLatency(ctx context.Context, pk cipher
 	return s.getTransportsByEdge(ctx, pk)
 }
 
-// getTransportsByEdge does the MGET + decode without any latency
-// hydration or cache write. Shared by both public methods so the
-// fetch logic stays in one place.
+// getTransportsByEdge does the MGET and decode, with no latency or cache write, for both
+// public methods.
 func (s *redisStore) getTransportsByEdge(ctx context.Context, pk cipher.PubKey) ([]*transport.Entry, error) {
 	if entries, ok := s.liveByEdge(pk, false); ok {
 		return entries, s.edgeErr(entries)
@@ -394,11 +362,8 @@ func (s *redisStore) GetNumberOfTransports(ctx context.Context) (map[types.Type]
 		end := min(i+mgetBatch, len(keys))
 		vals, err := s.client.MGet(ctx, keys[i:end]...).Result()
 		if err != nil {
-			// Unlike GetTransportSummary there is nowhere in a bare
-			// map[Type]int to record that the answer is short, and a count
-			// that silently omits up to mgetBatch transports is worse than no
-			// count: it is indistinguishable from the network shrinking.
-			// Fail loudly instead.
+			// A count map cannot mark itself partial, and a short count looks like the network shrinking,
+			// so fail instead.
 			return nil, fmt.Errorf("transport count is incomplete: batch %d-%d failed: %w", i, end, err)
 		}
 		for j, val := range vals {
@@ -419,11 +384,8 @@ func (s *redisStore) GetNumberOfTransports(ctx context.Context) (map[types.Type]
 	return response, nil
 }
 
-// GetTransportSummary counts total transports, per-type totals and unique
-// visors in a single index+MGET pass. It decodes only Type and the two
-// edge PKs from each blob — no *transport.Entry allocation and no durable
-// latency overlay — so /all-transports/stats can answer on a cold cache
-// without materializing the whole list.
+// GetTransportSummary counts totals, types and visors in one index and MGET pass, decoding
+// only type and edges, so a cold stats request is cheap.
 func (s *redisStore) GetTransportSummary(ctx context.Context, selfTransports bool) (*TransportSummary, error) {
 	keys, ids, err := s.allTransportKeysFromIndex(ctx)
 	if err != nil {
@@ -439,12 +401,8 @@ func (s *redisStore) GetTransportSummary(ctx context.Context, selfTransports boo
 		end := min(i+mgetBatch, len(keys))
 		vals, err := s.client.MGet(ctx, keys[i:end]...).Result()
 		if err != nil {
-			// A failed batch removes up to mgetBatch transports from the
-			// answer. Skipping it silently returns a plausible number that
-			// undercounts by an unknown amount, which reads downstream as the
-			// network having shrunk. Record it so the caller can tell the
-			// difference; the partial result is still worth returning, since
-			// some data with a warning beats none.
+			// A failed batch drops up to mgetBatch transports. Mark the result partial so the caller does
+			// not read it as the network shrinking.
 			summary.Partial = true
 			summary.MissingBatches++
 			continue
@@ -493,23 +451,8 @@ func (s *redisStore) GetAllTransports(ctx context.Context, selfTransports bool) 
 	return entries, nil
 }
 
-// getAllTransportsWithQoS returns all transports including QoS metrics.
-// Used internally by metrics functions that need bandwidth/latency data.
-// Cached with the same TTL+slot scheme as GetAllTransports — metrics
-// scrapers (Prometheus / Victoria Metrics) hit these endpoints on a
-// regular cadence and were paying a full SCAN+MGET each time.
-//
-// Latency lives in dedicated lat:<id> keys (independent of the tp:<id>
-// registration TTL); after scanAllTransports populates entries from the
-// blobs we overlay the durable latency so aggregate-metric paths
-// (GetNetworkMetrics, GetVisorAggregateMetrics) see the same values
-// /metrics surfaces, including across registration churn.
-// GetAllTransportsWithLatency returns every transport with its durable per-edge
-// latency overlaid (the QoS bulk read, same short-TTL cache as GetAllTransports).
-// Exported so the route finder can build its shared graph with latency for
-// latency-weighted routing without the plain GetAllTransports (latency-free) path;
-// callers that only have the base Store interface type-assert for this method and
-// fall back to GetAllTransports when it is absent (e.g. the in-memory store).
+// GetAllTransportsWithLatency returns all transports with durable latency, cached like
+// GetAllTransports. The route finder type-asserts for it and falls back without it.
 func (s *redisStore) GetAllTransportsWithLatency(ctx context.Context, selfTransports bool) ([]*transport.Entry, error) {
 	return s.getAllTransportsWithQoS(ctx, selfTransports)
 }
@@ -530,12 +473,8 @@ func (s *redisStore) getAllTransportsWithQoS(ctx context.Context, selfTransports
 	return entries, nil
 }
 
-// hydrateDurableLatency overlays the persisted lat:<id> values onto
-// entry.Latency. Best-effort: a redis or decode error leaves the entry
-// at whatever scanAllTransports produced (which after the latency
-// move-out is 0 — the blob's lat_avg field is no longer written, but
-// remains in the schema for backwards-compatible decoding of older
-// payloads still present in redis).
+// hydrateDurableLatency overlays lat:<id> onto entry.Latency. It is best effort, and on error
+// the entry keeps what the scan gave.
 func (s *redisStore) hydrateDurableLatency(ctx context.Context, entries []*transport.Entry) {
 	if len(entries) == 0 {
 		return
@@ -565,10 +504,8 @@ func (s *redisStore) hydrateDurableLatency(ctx context.Context, entries []*trans
 	s.hydrateDurableThroughput(ctx, entries)
 }
 
-// hydrateDurableThroughput overlays the durable peak-goodput snapshot
-// (tput:<id>) onto each entry's ThroughputBps, mirroring
-// hydrateDurableLatency. Best-effort: a missing or unreadable record
-// leaves the entry's own registered value untouched.
+// hydrateDurableThroughput overlays tput:<id> onto ThroughputBps. A missing or unreadable
+// record leaves the registered value.
 func (s *redisStore) hydrateDurableThroughput(ctx context.Context, entries []*transport.Entry) {
 	if len(entries) == 0 {
 		return
@@ -596,10 +533,8 @@ func (s *redisStore) hydrateDurableThroughput(ctx context.Context, entries []*tr
 	}
 }
 
-// scanAllTransports is the shared implementation for GetAllTransports and getAllTransportsWithQoS.
-// Reads the transport-id index set built by RegisterTransport / DeregisterTransport
-// and MGET-fetches the values; lazy-removes stale members whose primary
-// key TTL'd without an explicit deregister.
+// scanAllTransports reads the id index set and MGETs the values, removing members whose key
+// expired without a deregister.
 func (s *redisStore) scanAllTransports(ctx context.Context, selfTransports, withQoS bool) ([]*transport.Entry, error) {
 	keys, ids, err := s.allTransportKeysFromIndex(ctx)
 	if err != nil {
@@ -655,22 +590,14 @@ func (s *redisStore) scanAllTransports(ctx context.Context, selfTransports, with
 	return entries, nil
 }
 
-// allTpsIndexKey is the SET that tracks every live transport ID.
-// Maintained on Register/Deregister; replaces the pre-existing
-// SCAN of the tp:* keyspace used by GetNumberOfTransports,
-// scanAllTransports, and getP2PTransportCounts.
-//
-// Hot-path key builders use string concatenation rather than
-// fmt.Sprintf. Sprintf was 9% of TPD's total alloc_objects in
-// production pprof; concat compiles to a single buffer write and
-// avoids the format-state machinery.
+// allTpsIndexKey is the SET of all live transport IDs, kept on register and deregister. Hot
+// key builders concatenate because Sprintf allocates more.
 func (s *redisStore) allTpsIndexKey() string {
 	return serviceName + ":tp:_index"
 }
 
-// allTransportKeysFromIndex reads the transport-id index set and returns
-// the corresponding transport keys plus the raw IDs (parallel slices).
-// Use the returned ids slice to SREM stale members on MGet miss.
+// allTransportKeysFromIndex returns the keys and ids from the index set, as parallel slices.
+// Use ids to SREM members that MGET misses.
 func (s *redisStore) allTransportKeysFromIndex(ctx context.Context) (keys, ids []string, err error) {
 	ids, err = s.client.SMembers(ctx, s.allTpsIndexKey()).Result()
 	if err != nil {
@@ -683,10 +610,8 @@ func (s *redisStore) allTransportKeysFromIndex(ctx context.Context) (keys, ids [
 	return keys, ids, nil
 }
 
-// maybeReapStaleTransports removes index members whose primary key
-// TTL'd without an explicit Deregister. Fire-and-forget so the read
-// path stays fast; index converges over time as readers detect stale
-// members.
+// maybeReapStaleTransports removes index members whose key expired without a deregister. It
+// does not block the read.
 func (s *redisStore) maybeReapStaleTransports(stale []any) {
 	if len(stale) == 0 {
 		return

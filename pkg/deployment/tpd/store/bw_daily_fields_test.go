@@ -31,9 +31,8 @@ func TestReporterLabelLuaMatchesGo(t *testing.T) {
 	}
 }
 
-// bwFixture is a small network: some transports registered, some expired,
-// reported by one or both edges over three days, with checkpoints and a
-// same-network day.
+// bwFixture is a small network with registered and expired transports, one or two reporters,
+// three days, checkpoints and a same-network day.
 type bwFixture struct {
 	pks     []cipher.PubKey
 	entries []*transport.Entry
@@ -193,9 +192,8 @@ func bwRewriteFields(t *testing.T, s *redisStore, share uint64) {
 	}
 }
 
-// Every bw:daily reader answers the same whether a hash's reporter fields
-// are in the label form, the hex form of hashes written before it, or split
-// across both, and writes on top of a hex hash end where label ones do.
+// TestBandwidthDailyFieldFormsReadTheSame checks that label, hex and mixed reporter fields
+// read the same, and that writes on a hex hash end where label writes do.
 func TestBandwidthDailyFieldFormsReadTheSame(t *testing.T) {
 	if now := time.Now().UTC(); now.Hour() == 23 && now.Minute() >= 58 {
 		t.Skip("too close to UTC midnight for a same-day fixture")

@@ -1,14 +1,7 @@
 // Package rewardsserver pkg/deployment/rewards/server/seo.go c3-app-rewards
-// pages.
 //
-// Crawlers index per-page metadata better when the title + description
-// carry the actual reward numbers (visor count, total SKY, country
-// count) instead of templated stubs, and the schema.org Dataset
-// JSON-LD block gives Google et al a machine-readable rich-snippet
-// target. All inputs come from the same hist/<date>_stats.txt the
-// /skycoin-rewards/hist/:date route already reads to render the page,
-// so there's no extra disk hit and no risk of metadata diverging
-// from rendered content.
+// Per-page SEO metadata and JSON-LD built from hist/<date>_stats.txt, the file the page is
+// rendered from, so metadata cannot diverge from content.
 package rewardsserver
 
 import (
@@ -21,10 +14,8 @@ import (
 	"strings"
 )
 
-// rewardStats is the parsed summary of a per-date _stats.txt file
-// surfaced for SEO meta generation. Zero values mean the field
-// couldn't be parsed — callers degrade gracefully to a generic
-// description instead of asserting.
+// rewardStats is the parsed summary of a _stats.txt for SEO meta. A zero field could not
+// be parsed, and callers fall back to a generic description.
 type rewardStats struct {
 	Date             string  // YYYY-MM-DD (from "date:" line)
 	QualifyingVisors int     // from "qualifying visors:" (first occurrence — Presence Pool)
@@ -36,9 +27,8 @@ type rewardStats struct {
 	RewardMode       string  // from "reward mode:" (e.g. "presence + bandwidth")
 }
 
-// parseRewardStats reads hist/<date>_stats.txt and extracts the fields
-// used for SEO meta + JSON-LD. Missing or malformed stats files yield
-// an empty struct; the caller methods are designed to handle that.
+// parseRewardStats reads hist/<date>_stats.txt. A missing or malformed file gives an
+// empty struct, which the methods handle.
 func parseRewardStats(wd, date string) rewardStats {
 	stats := rewardStats{Date: date}
 	path := filepath.Join(wd, "hist", date+"_stats.txt")
@@ -48,12 +38,8 @@ func parseRewardStats(wd, date string) rewardStats {
 	}
 	body := string(data)
 
-	// Single-line scalar extractors. Use FIRST match for fields that
-	// appear multiple times (qualifying visors appears once per pool
-	// in bandwidth mode but is the same count by construction).
-	// strconv errors are unreachable: the regex capture groups
-	// guarantee the matched substring parses as the target type
-	// (\d+ → Atoi; \d+\.\d+ → ParseFloat). errcheck-ignored.
+	// Use the first match, as qualifying visors repeats per pool with the same count. The
+	// regex groups guarantee parsing, so strconv errors are ignored.
 	if m := regexp.MustCompile(`(?m)^qualifying visors:\s*(\d+)`).FindStringSubmatch(body); len(m) == 2 {
 		stats.QualifyingVisors, _ = strconv.Atoi(m[1]) //nolint:errcheck
 	}
@@ -70,12 +56,8 @@ func parseRewardStats(wd, date string) rewardStats {
 		stats.RewardMode = strings.TrimSpace(m[1])
 	}
 
-	// Country count = number of data rows in the Regional Saturation
-	// table. Header is "CC    Visors   IPs     Shares  SKY/visor";
-	// data rows start with a 2-letter country code followed by
-	// whitespace and digits. Stop scanning at the next blank line or
-	// "Total Reward Amount" line so we don't accidentally count
-	// tail content.
+	// Count the Regional Saturation data rows. Stop at a blank line or "Total Reward Amount"
+	// so tail content is not counted.
 	if i := strings.Index(body, "CC    Visors"); i >= 0 {
 		tail := body[i:]
 		// Drop the header line itself.
@@ -94,9 +76,7 @@ func parseRewardStats(wd, date string) rewardStats {
 		}
 	}
 
-	// Ineligible-visor count is just the row count of the matching
-	// ineligible.csv. File may be absent on dates that predate the
-	// feature; absent is a 0 count, not an error.
+	// The ineligible count is the CSV's rows. Old dates have no file, which means 0.
 	if ineligibleData, err := os.ReadFile(filepath.Join(wd, "hist", date+"_ineligible.csv")); err == nil { //nolint:gosec
 		// Count non-empty lines.
 		for line := range strings.SplitSeq(string(ineligibleData), "\n") {
@@ -109,17 +89,12 @@ func parseRewardStats(wd, date string) rewardStats {
 	return stats
 }
 
-// title returns a descriptive page title for the per-date page. The
-// templated <title> in htmlHeadTemplate already appends " - Skywire
-// Network", so this just supplies the prefix.
+// title returns the per-date page title prefix. htmlHeadTemplate appends the site name.
 func (s rewardStats) title(date string) string {
 	if s.QualifyingVisors == 0 || s.TotalRewardSKY == 0 {
 		return "Skycoin Rewards " + date
 	}
-	// When ineligibles are recorded, surface the full "X of Y (Z
-	// ineligible)" breakdown so the headline numbers don't hide the
-	// excluded visors. Falls back to the simpler "to N visors" form
-	// when no ineligible data is available (dates before the feature).
+	// Show "X of Y (Z ineligible)" when recorded so excluded visors are not hidden.
 	if s.IneligibleVisors > 0 {
 		return fmt.Sprintf("Skycoin Rewards %s — %.2f SKY to %d of %d visors (%d ineligible)",
 			date, s.TotalRewardSKY, s.QualifyingVisors,
@@ -128,13 +103,9 @@ func (s rewardStats) title(date string) string {
 	return fmt.Sprintf("Skycoin Rewards %s — %.2f SKY to %d visors", date, s.TotalRewardSKY, s.QualifyingVisors)
 }
 
-// description returns a rich, indexable per-page description. Crawlers
-// see real numbers (visor count, total SKY, country count) instead of
-// the previous generic "reward calculation details for <date>" stub.
+// description returns a per-page description with real visor count, SKY and countries.
 func (s rewardStats) description(date string) string {
-	// Graceful degradation: if stats parse failed, fall back to the
-	// pre-PR templated stub so we don't render an obviously-empty
-	// page description.
+	// If stats did not parse, use a generic stub instead of an empty-looking description.
 	if s.QualifyingVisors == 0 || s.TotalRewardSKY == 0 {
 		return "Skycoin reward calculation details for " + date + " on the Skywire Network."
 	}
@@ -154,19 +125,13 @@ func (s rewardStats) description(date string) string {
 	return desc
 }
 
-// jsonLD returns the schema.org Dataset block (already wrapped in a
-// <script type='application/ld+json'> tag) describing this date's
-// reward distribution. Empty string when the stats file couldn't be
-// parsed — the htmlHeadTemplate conditional skips emitting anything
-// in that case.
+// jsonLD returns the schema.org Dataset block in its <script> tag for this date.
+// It is empty if stats did not parse, and the template then emits nothing.
 func (s rewardStats) jsonLD(canonicalURL, date string) string {
 	if s.QualifyingVisors == 0 || s.TotalRewardSKY == 0 || canonicalURL == "" {
 		return ""
 	}
-	// Derive the index-page URL from the canonical so the isPartOf
-	// link points at the same host the page was served from rather
-	// than hard-coding theskywirenetwork.net (the configured canonical
-	// could be anything via the --canonical flag).
+	// Derive the index URL from canonical so isPartOf uses whatever host --canonical sets.
 	idx := canonicalURL
 	if i := strings.Index(canonicalURL, "/skycoin-rewards/"); i >= 0 {
 		idx = canonicalURL[:i+len("/skycoin-rewards")]

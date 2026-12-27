@@ -20,12 +20,8 @@ import (
 // bw:daily hashes, so nothing older can exist.
 const bwIndexMaxDays = 35
 
-// bwDayIndex records, per transport, which UTC days in the history window
-// have a bw:daily hash, learned from ONE SCAN of the keyspace, plus the edge
-// pair recovered for every such transport. It answers two questions the
-// metrics paths used to put to redis one key at a time: "which transports
-// carried bandwidth in the last N days but are no longer registered" and
-// "which of this transport's 30 daily hashes actually exist".
+// bwDayIndex records per transport which UTC days in the window have a bw:daily hash, and its
+// edge pair. It comes from one SCAN, so metrics reads need not ask redis key by key.
 type bwDayIndex struct {
 	// anchor is the UTC epoch day the scan ran on. Bit k of a transport's
 	// mask means a hash exists for day anchor-k.
@@ -39,9 +35,8 @@ type bwDayIndex struct {
 
 func epochDay(t time.Time) int64 { return t.UTC().Unix() / 86400 }
 
-// dayBit maps a calendar day to its bit in the masks: (bit, true), or false
-// when the day is after the scan (nothing was known about it) or before the
-// window (nothing can exist).
+// dayBit maps a calendar day to its bit in the masks. It returns false for a day after the
+// scan, about which nothing is known, or before the window.
 func (ix *bwDayIndex) dayBit(t time.Time) (uint, bool) {
 	k := ix.anchor - epochDay(t)
 	if k < 0 || k >= 64 {
@@ -50,11 +45,8 @@ func (ix *bwDayIndex) dayBit(t time.Time) (uint, bool) {
 	return uint(k), true
 }
 
-// mayHave reports whether a bw:daily hash for id on day (now-offset) may
-// exist: true for today and yesterday, which may have gained one since the
-// scan (writes stamp the current UTC day of the writer, so a hash further back can
-// only be one the scan already saw), and otherwise only when the scan saw
-// it. A nil index knows nothing and answers true.
+// mayHave reports whether id may have a bw:daily hash on day now-offset. Today and yesterday
+// are always true since they may be newer than the scan, and so is a nil index.
 func (ix *bwDayIndex) mayHave(id uuid.UUID, day time.Time, offset int) bool {
 	if ix == nil || offset <= 1 {
 		return true
@@ -104,12 +96,8 @@ func parseBWDailyKey(key, prefix string) (uuid.UUID, time.Time, bool) {
 	return id, t, true
 }
 
-// edgesFromDailyHash reconstructs a transport's edge public keys from a daily
-// bandwidth hash whose fields are "<edgePK>:sent" / "<edgePK>:recv". Only the
-// reporting edge(s) can be recovered this way; a single-reporter transport
-// leaves the second edge zero-valued (its bandwidth fields simply won't match,
-// contributing 0 — the total stays correct). False when the hash has only the
-// legacy combined "bandwidth" field.
+// edgesFromDailyHash rebuilds the edge keys from "<edgePK>:sent" and ":recv" fields. A lone
+// reporter leaves the second key zero, and a legacy combined-only hash returns false.
 func edgesFromDailyHash(h map[string]string) ([2]cipher.PubKey, bool) {
 	var edges [2]cipher.PubKey
 	// A reporter may have fields in both forms; order by hex as before.
@@ -146,9 +134,8 @@ func edgesFromDailyHash(h map[string]string) ([2]cipher.PubKey, bool) {
 // that started it is canceled.
 const bwIndexScanTimeout = 5 * time.Minute
 
-// bandwidthIndex returns the cached index, rebuilding it after bwIndexTTL.
-// The scan runs to completion even when ctx is canceled, since every reader
-// shares it, and only a complete index is cached or returned.
+// bandwidthIndex returns the cached index, rebuilding it after bwIndexTTL. The scan ignores
+// cancellation because readers share it, and only a complete index is cached or returned.
 func (s *redisStore) bandwidthIndex(ctx context.Context) (*bwDayIndex, error) {
 	if ix, ok := s.bwIndex.get(); ok {
 		return ix, nil
@@ -166,10 +153,8 @@ func (s *redisStore) bandwidthIndex(ctx context.Context) (*bwDayIndex, error) {
 // scanBatch bounds one pipeline in the edge-recovery pass.
 const scanBatch = 1000
 
-// scanBandwidthIndex walks the bw:daily:* keyspace once and recovers the edge
-// pair of every transport it finds: from the persisted bw:edges:<id> value
-// (pipelined GETs), falling back to the field names of a daily hash the scan
-// saw for transports registered before that value existed.
+// scanBandwidthIndex walks bw:daily:* once and recovers each edge pair
+// from bw:edges:<id>, or else from the field names of a daily hash.
 func (s *redisStore) scanBandwidthIndex(ctx context.Context) (*bwDayIndex, error) {
 	started := time.Now()
 	now := started.UTC()
@@ -253,8 +238,7 @@ func (s *redisStore) scanBandwidthIndex(ctx context.Context) (*bwDayIndex, error
 	return ix, nil
 }
 
-// recoverBandwidthTypes fills the type of each transport whose bw:edges value is gone or
-// predates the type, from its ID, or else from its uptime hash for the newest day it has data.
+// recoverBandwidthTypes fills missing types from the transport ID or its newest uptime hash.
 // That hash lives 36 hours, so older transports stay without a type.
 func (s *redisStore) recoverBandwidthTypes(ctx context.Context, ix *bwDayIndex, now time.Time) {
 	var missing []uuid.UUID
@@ -295,15 +279,8 @@ func newestBit(mask uint64) int {
 	return 0
 }
 
-// expiredTransportEntries returns synthetic transport.Entry values for
-// transports that have daily-bandwidth records within the last `days` days but
-// are no longer in the registered set. The returned set marks those IDs so
-// buildTransportMetrics reports them Live=false. Their bw:daily:* keys have a
-// 35-day TTL and outlive the ~5-minute registration TTL, so the bandwidth they
-// carried keeps counting toward the metrics and rewards after the transport
-// drops offline. The `registered` filter is applied FRESH on every call so a
-// transport that just (re)registered is dropped at once rather than being
-// reported as expired for up to the index TTL.
+// expiredTransportEntries builds entries for unregistered transports with bandwidth in the
+// last days, so it still counts. registered is applied fresh, not cached with the index.
 func (s *redisStore) expiredTransportEntries(ctx context.Context, registered map[uuid.UUID]bool, days int) ([]*transport.Entry, map[uuid.UUID]bool, error) {
 	if days <= 0 || days > bwIndexMaxDays {
 		days = bwIndexMaxDays

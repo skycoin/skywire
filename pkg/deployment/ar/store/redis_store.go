@@ -133,23 +133,8 @@ func (s *redisStore) resolve(ctx context.Context, key string) (addrresolver.Viso
 	return data, nil
 }
 
-// bindWithIndex pipelines the per-PK Set with an SAdd to the per-netType
-// index set. The SAdd is idempotent on re-bind (90 s refresh cadence), so
-// the index converges to the live set without explicit dedup.
-//
-// Family merge: a dual-stack visor binds twice (once per IPv4 / IPv6
-// HTTP socket). Each call sets exactly one of RemoteAddr / RemoteAddrV6
-// (the family the AR server observed). We Get the existing record first
-// and preserve whichever family addr the new payload didn't touch, so
-// the dual-stack record converges to {v4, v6} both populated. Naive
-// overwrite would clobber the prior family for ~90s until the next
-// refresh — operators dialing during that window would see only one
-// family even though the visor offers both.
-//
-// The Get + Set is NOT atomic; two concurrent binds for the same PK
-// over different families can race and lose one update. The 90 s
-// refresh cycle naturally heals such a race within one period, so we
-// accept the simpler implementation rather than a WATCH/MULTI loop.
+// bindWithIndex sets the record and indexes it, keeping the other IP family's address.
+// Get and Set are not atomic, but the 90s refresh heals a lost update.
 func (s *redisStore) bindWithIndex(ctx context.Context, netType types.Type, pk cipher.PubKey, visorData addrresolver.VisorData) error {
 	key := getKey(string(netType), pk)
 	if existing, err := s.resolve(ctx, key); err == nil {
@@ -171,9 +156,8 @@ func (s *redisStore) bindWithIndex(ctx context.Context, netType types.Type, pk c
 	return err
 }
 
-// delBindWithIndex pipelines the per-PK Del with an SRem from the
-// per-netType index set so the index doesn't keep stale members after
-// an explicit deregister.
+// delBindWithIndex deletes the record and removes it from the index so no stale member
+// remains.
 func (s *redisStore) delBindWithIndex(ctx context.Context, netType types.Type, pk cipher.PubKey) error {
 	pipe := s.client.Pipeline()
 	pipe.Del(ctx, getKey(string(netType), pk))
@@ -182,16 +166,8 @@ func (s *redisStore) delBindWithIndex(ctx context.Context, netType types.Type, p
 	return err
 }
 
-// getAllFromIndex reads the per-netType index set, then verifies each
-// member's primary key still exists (TTL-evicted bindings can leave
-// stale members behind when a visor crashes without DelBind). Stale
-// members are SREM'd asynchronously so the next read is clean —
-// mirrors the lazy-SREM pattern in pkg/deployment/sd's ServicesByPK
-// and the SD index lookup added in #2339.
-//
-// Replaces the old SCAN COUNT=30000 over address-resolver:<type>:* —
-// at ~150K total redis keys, the SCAN was the largest source of redis
-// CPU on AR's host even after the cache from #2343 collapsed bursts.
+// getAllFromIndex lists index members whose key still exists and SREMs stale ones.
+// It replaces a SCAN that dominated redis CPU.
 func (s *redisStore) getAllFromIndex(ctx context.Context, netType types.Type) ([]string, error) {
 	idx := indexKey(string(netType))
 	members, err := s.client.SMembers(ctx, idx).Result()
@@ -214,10 +190,7 @@ func (s *redisStore) getAllFromIndex(ctx context.Context, netType types.Type) ([
 		end := min(i+existsBatch, len(keys))
 		batchKeys := keys[i:end]
 		batchPKs := members[i:end]
-		// Issue one EXISTS per key in a pipeline so we can tell which
-		// individual keys are missing (multi-key EXISTS only returns a
-		// count). EXISTS is O(1) per key; the pipeline batches them
-		// into a single round-trip.
+		// Pipeline one EXISTS per key to learn which are missing, as multi-key EXISTS only counts.
 		pipe := s.client.Pipeline()
 		cmds := make([]*redis.IntCmd, len(batchKeys))
 		for j, k := range batchKeys {
@@ -236,12 +209,8 @@ func (s *redisStore) getAllFromIndex(ctx context.Context, netType types.Type) ([
 	}
 
 	if len(stale) > 0 {
-		// Fire-and-forget: stale members will get cleaned on the next
-		// read regardless, but doing it now keeps the index from
-		// growing unbounded under churn. context.Background is
-		// intentional — the request ctx may be canceled by the time
-		// this runs, and the cleanup is bounded (single SREM with a
-		// small stale slice).
+		// Clean stale members in the background so the index stays bounded. Use
+		// context.Background since the request ctx may already be canceled.
 		go func() { //nolint:gosec // intentional bg ctx, see comment above
 			removeExpiredScript.Run(context.Background(), s.client, []string{idx}, append([]any{fmt.Sprintf("%s:%s:", serviceName, netType)}, stale...)...) //nolint:errcheck
 		}()

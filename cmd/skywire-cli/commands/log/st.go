@@ -53,9 +53,7 @@ visor's current online status + last-two-days uptime, read from /tmp/ut.json.`,
 	},
 }
 
-// nolint: gocyclo
-//
-//	//nolint:errcheck
+// makeTree prints the collected logs and surveys as a tree.
 //
 //gocyclo:ignore
 func makeTree() {

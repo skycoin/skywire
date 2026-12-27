@@ -354,9 +354,8 @@ func bootstrapLoginChain(skywireBin, publisherURL, fiberTOMLPath, genesisPath, g
 	return fmt.Errorf("bootstrap block not confirmed on peer after 60s")
 }
 
-// ensureLoginChain is the old embedded approach — now just returns an error
-// directing users to run the loginchain subcommand separately.
-// Kept for backward compatibility with --login-node auto.
+// ensureLoginChain only returns an error telling users to run the loginchain subcommand.
+// It is kept for --login-node auto.
 func ensureLoginChain(_ string) (string, func(), error) {
 	return "", nil, fmt.Errorf("--login-node auto is no longer supported; run 'skywire cli rewards loginchain' separately and use --login-node http://127.0.0.1:6422")
 }

@@ -1,8 +1,5 @@
-// Package tpd pkg/services/tpd/tpd_test.go unit tests for config loading (ParseBlock /
-// LoadFile), the service factory + New,
-// the aggregatorSink delegation wrappers, and the early-return / error
-// paths of Run (invalid mode, listener start failure, and the canceled-ctx
-// Testing path) that don't require a live redis or dmsg network.
+// Package tpd tests config loading, the factory, the sink wrappers and Run's early returns,
+// with no redis or live dmsg.
 package tpd
 
 import (
@@ -33,9 +30,7 @@ func canceledCtx() context.Context {
 	return ctx
 }
 
-// runWithin runs fn in a goroutine and fails the test if it does not return
-// within d. Used for Run paths that bring up background goroutines but should
-// unwind promptly on a canceled context.
+// runWithin runs fn in a goroutine and fails the test if it does not return within d.
 func runWithin(t *testing.T, d time.Duration, fn func() error) error {
 	t.Helper()
 	errCh := make(chan error, 1)
@@ -167,9 +162,8 @@ func TestRun_DmsgModeNoSecKey(t *testing.T) {
 }
 
 func TestRun_TestingHTTPCanceledCtx(t *testing.T) {
-	// Testing=true uses in-memory stores (no redis), mode=http with a null
-	// SK means no dmsg bootstrap, and a canceled context makes the run loop
-	// unwind immediately with nil.
+	// Testing uses memory stores, mode http with a null SK skips dmsg, and a canceled context
+	// makes the loop return nil at once.
 	svc := New(&Config{
 		Testing: true,
 		Mode:    "http",
@@ -180,9 +174,8 @@ func TestRun_TestingHTTPCanceledCtx(t *testing.T) {
 }
 
 func TestRun_WithUptimeDBAndMetrics(t *testing.T) {
-	// Exercises the uptime-recorder bring-up branch (UptimeDB set) and the
-	// VictoriaMetrics branch (MetricsAddr set), then unwinds on the canceled
-	// context. Defaults Tag/Addr/StoreDataPath are also taken here.
+	// Covers the UptimeDB and MetricsAddr branches and the Tag, Addr and StoreDataPath defaults,
+	// then unwinds on the canceled context.
 	dir := t.TempDir()
 	svc := New(&Config{
 		Testing:       true,
@@ -198,10 +191,8 @@ func TestRun_WithUptimeDBAndMetrics(t *testing.T) {
 }
 
 func TestRun_WithSecKeyDerivesPubKey(t *testing.T) {
-	// Only a secret key is supplied: Run derives the public key from it and
-	// brings up dmsg, which on a canceled context unwinds promptly. We don't
-	// assert on the error value (bootstrap may or may not surface one); we
-	// only require that Run returns rather than hangs.
+	// With only a secret key, Run derives the public key and brings up dmsg. The error may or may
+	// not surface, so only require that Run returns.
 	_, sk := cipher.GenerateKeyPair()
 	svc := New(&Config{
 		Testing: true,

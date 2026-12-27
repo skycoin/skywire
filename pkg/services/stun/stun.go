@@ -1,8 +1,7 @@
 // Package stun pkg/services/stun/stun.go c3-vis-appsvc
 //
-// stun-server as a pkg/services.Service. Implements RFC 3489 NAT
-// discovery; requires two distinct IPs for full NAT-type detection
-// (the `change-address` STUN attribute path needs the secondary).
+// stun-server as a pkg/services.Service (RFC 3489). Full NAT-type detection needs two
+// distinct IPs.
 package stun
 
 import (

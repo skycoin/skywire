@@ -1,7 +1,5 @@
-// Package dmsgdisc pkg/services/dmsgdisc/rundmsg_test.go integration coverage for runDMSG, driven
-// against an in-memory dmsg server with a mock discovery store (so no redis
-// is needed). runDMSG takes the *api.API as a parameter, letting us bypass
-// Run's redis-backed openStore entirely.
+// Package dmsgdisc covers runDMSG against an in-memory dmsg server and mock store. It takes
+// the API as a parameter, which bypasses openStore and redis.
 package dmsgdisc
 
 import (
@@ -59,10 +57,8 @@ func TestRunDMSG_WithConfigServers(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	// MinSessions is 0 inside runDMSG, so StartDmsg becomes Ready promptly
-	// regardless of session count; runDMSG returns once the dmsg client is
-	// up and the background goroutines (server-PK ticker, updateServers,
-	// dmsghttp, debug, CXO publisher) are launched.
+	// runDMSG uses MinSessions 0, so it returns once the client is up and the background
+	// goroutines are launched.
 	err := svc.runDMSG(ctx, cancel, cfg, a, pk, sk, testLog())
 	require.NoError(t, err)
 
@@ -73,20 +69,16 @@ func TestRunDMSG_WithConfigServers(t *testing.T) {
 }
 
 func TestRunDMSG_DefaultDeploymentSource(t *testing.T) {
-	// No config servers => runDMSG falls to the embedded deployment keyring
-	// branch. MinSessions is 0, so StartDmsg becomes Ready promptly even
-	// though those prod servers aren't reachable from the test.
+	// No config servers means the embedded keyring is used. MinSessions 0 makes StartDmsg Ready
+	// even though those prod servers are unreachable.
 	pk, sk := cipher.GenerateKeyPair()
 	a := api.New(testLog(), store.NewMock(), metrics.NewEmpty(), true, false, false, pk.Hex()+":80", "", 0)
 
 	cfg := &Config{} // no DmsgServers
 	svc := &service{cfg: cfg, log: testLog()}
 
-	// Short deadline: with an empty embedded keyring runDMSG falls to the
-	// poll fallback, which exhausts the ctx and makes StartDmsg return a
-	// ctx error; with a populated keyring StartDmsg is Ready (MinSessions
-	// 0) and returns nil. Both outcomes traverse the default-source branch,
-	// so we accept either rather than asserting one.
+	// Short deadline since an empty keyring polls until ctx ends and a full one returns nil. Both
+	// cover the default-source branch, so accept either.
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 

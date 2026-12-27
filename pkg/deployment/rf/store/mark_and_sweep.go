@@ -36,9 +36,8 @@ func newVertex(edgeID cipher.PubKey, transports []*transport.Entry) *vertex {
 		} else {
 			neighbourPk = tr.Edges[0]
 		}
-		// When multiple transports exist between the same edges, prefer the
-		// one with the lower TypePreference (see tptypes.defaultPreference:
-		// STCPR > QUIC > SUDPH > STCP > WEBRTC > WS > WT > DMSG).
+		// Of several transports between the same edges, prefer the lower TypePreference
+		// (see tptypes.defaultPreference).
 		if existing, ok := connections[neighbourPk]; ok &&
 			tptypes.TypePreference(tr.Type) >= tptypes.TypePreference(existing.Type) {
 			continue
@@ -59,19 +58,11 @@ type Graph struct {
 	store   store.Store
 	visited map[cipher.PubKey]*vertex
 	graph   map[cipher.PubKey]*vertex
-	// routeMemo caches GetRouteWeighted results for THIS graph instance
-	// (routeKey -> *routeEntry). The graph is immutable once built and the
-	// route-finder swaps in a freshly-built *Graph every refresh cycle, so
-	// the cache's lifetime is exactly the graph's — no explicit
-	// invalidation, and no staleness beyond what the graph snapshot already
-	// carries. It collapses the fleet's repeated identical route requests
-	// (churning clients re-asking for the same src→dst) from a full
-	// exhaustive BFS each time to one BFS per unique request per cycle.
+	// routeMemo caches GetRouteWeighted results (routeKey to *routeEntry). The graph is immutable
+	// and replaced on each rebuild, so no invalidation is needed.
 	routeMemo sync.Map
-	// landmarks holds the precomputed node<->hub route tables for landmark
-	// (transit-node) routing (landmark.go), built once per graph via
-	// landmarkOnce. Like routeMemo, lifetime == this graph's, so no explicit
-	// invalidation is needed. nil until first use / when the feature is off.
+	// landmarks holds the hub route tables (landmark.go), built once per graph via landmarkOnce.
+	// It is nil until first use or when the feature is off.
 	landmarks    *landmarkTables
 	landmarkOnce sync.Once
 	// built is landmarks once landmarkOnce has run; inherited is the
@@ -134,19 +125,16 @@ func (g *Graph) MarkAndSweep(ctx context.Context, rootPK cipher.PubKey) ([]ciphe
 // This prevents OOM on large networks. Used as default by NewGraph.
 var MaxGraphDepth = 10
 
-// deepFirstSearch explores the graph iteratively with depth limiting.
-// Uses an explicit stack to avoid stack overflow on large networks.
-// Vertices are created once and shared via the pending map to ensure
-// neighbor links point to the canonical vertex for each PK.
+// deepFirstSearch explores the graph to a depth limit with an explicit stack, to avoid stack
+// overflow. Vertices are shared through pending so each PK has one vertex.
 func (g *Graph) deepFirstSearch(ctx context.Context, v *vertex, maxDepth int) error {
 	type stackItem struct {
 		v     *vertex
 		depth int
 	}
 
-	// pending tracks vertices created but not yet visited, keyed by PK.
-	// This ensures only one vertex object exists per PK, so all neighbor
-	// links point to the same object regardless of exploration order.
+	// pending holds vertices created but not yet visited, so there is only one vertex per PK
+	// whatever the exploration order.
 	pending := make(map[cipher.PubKey]*vertex)
 	pending[v.edge] = v
 

@@ -1,11 +1,7 @@
 // Package rewardsserver pkg/deployment/rewards/server/metricsdigest.go c3-app-rewards
 //
-// The statistics pages read three things from TPD's per-transport metrics
-// feed: the newest day's verified bandwidth, each visor's daily bytes over
-// tpdDailyDays, and how many transports each visor has in that window. The
-// feed is hundreds of megabytes once filled, so it is no longer held for the
-// life of the process. Every interval it is filled on a manager of its own,
-// reduced to those figures one day at a time, and dropped.
+// The statistics pages need three figures from TPD's metrics feed. The feed is hundreds
+// of MB, so each interval it is filled, reduced a day at a time and dropped.
 package rewardsserver
 
 import (
@@ -132,15 +128,12 @@ func metricsDayPartsOf(byDate map[string][][]byte) func(date string) [][]byte {
 	return func(date string) [][]byte { return byDate[date] }
 }
 
-// metricsDigestHeldDays is how many of the newest days a local build keeps
-// between its two passes. They are the days TPD still republishes
-// (store.OpenMetricsDays), and both passes must read the same bytes.
+// metricsDigestHeldDays is how many newest days a local build keeps between passes. TPD
+// still republishes them (store.OpenMetricsDays), and both passes need the same bytes.
 const metricsDigestHeldDays = 2
 
-// metricsDigestLocal builds the digest from the day leaves transport
-// discovery publishes in this process, the bytes a fill of the feed would
-// bring. A settled day never changes, so it is read again for the second
-// pass rather than held, and only one day is in memory at a time.
+// metricsDigestLocal builds the digest from this process's TPD day leaves. Settled days
+// are read again in pass 2, so only one day is held at a time.
 func metricsDigestLocal(tpd TransportDiscoveryLocal) (*metricsDigest, error) {
 	dates := tpd.MetricsDaysRead()
 	if len(dates) == 0 {
@@ -205,9 +198,8 @@ func decodeMetricsDay(bodies [][]byte) ([]tpdstore.TransportMetric, bool) {
 	return recs, len(recs) > 0
 }
 
-// eachMetric streams one day's records to fn, decompressing and decoding one
-// record at a time. It reports false where decodeMetricsDay would, and fn may
-// have seen part of the day by then.
+// eachMetric streams one day's records to fn. It returns false where decodeMetricsDay
+// would, by which time fn may have seen part of the day.
 func eachMetric(bodies [][]byte, fn func(*tpdstore.TransportMetric)) bool {
 	n := 0
 	for _, body := range bodies {
@@ -247,20 +239,16 @@ func eachMetric(bodies [][]byte, fn func(*tpdstore.TransportMetric)) bool {
 	return n > 0
 }
 
-// digestMetricsDays reduces the newest days of dates (newest first) to a
-// digest, streaming each day. The figures equal those computed from
-// tpdstore.MergeDailyMetrics over the same days: a transport's edges are the
-// first non-empty ones in newest-first order, and every row of the transport
-// is attributed to them.
+// digestMetricsDays digests the newest days of dates (newest first), matching
+// MergeDailyMetrics. A transport's edges are its first non-empty ones.
 func digestMetricsDays(dayParts func(date string) [][]byte, dates []string, days int) *metricsDigest {
 	d := &metricsDigest{dayErr: "no metrics day leaf parsed"}
 	if len(dates) > days {
 		dates = dates[:days]
 	}
 
-	// Pass 1: the edges of each transport, and the newest day's total. A
-	// day is applied only once all of it parsed. Edge keys repeat across
-	// transports and days, so they are interned.
+	// Pass 1 collects edges and the newest day's total, applying a day only if all of it
+	// parsed. Edge keys repeat, so they are interned.
 	intern := make(map[string]string)
 	internEdges := func(edges []string) []string {
 		if len(edges) == 0 {

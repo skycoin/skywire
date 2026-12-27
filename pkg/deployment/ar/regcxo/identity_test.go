@@ -1,13 +1,5 @@
-// Package regcxo — identity_test.go: pins the AR-bind aggregator's
-// service-identity binding.
-//
-// A visor gates this feed's subscriber allowlist on the CXO node's
-// PeerID, allowing the AR PK it holds in transport.address_resolver_dmsg.
-// If the aggregator's node is built without the AR's SecKey,
-// node.NewNode mints a random keypair and every gated visor rejects the
-// subscribe — silently, with the HTTP/UDP bind path still carrying
-// registration so nothing looks broken. That is #4168 on TPD and #4569
-// on dmsg-discovery; the AR had no test for it.
+// Package regcxo pins the aggregator to the AR's SecKey. With a random key, gated visors
+// silently reject the subscribe while HTTP/UDP hides it (#4168, #4569).
 package regcxo
 
 import (

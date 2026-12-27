@@ -61,9 +61,8 @@ type MetricsQuery struct {
 type EdgeBandwidth struct {
 	Sent uint64 `json:"sent"` // Cumulative bytes sent
 	Recv uint64 `json:"recv"` // Cumulative bytes received
-	// Verified is how much of what this edge sent the other edge's stream
-	// checkpoints confirm. Checked is set once both reported the same conn that
-	// day, which is when Verified caps what this edge is paid (checkpoints.go).
+	// Verified is how much of this edge's sent bytes the other's checkpoints confirm. Checked
+	// means both reported one conn that day, and then Verified caps the pay (checkpoints.go).
 	Verified uint64 `json:"verified,omitempty"`
 	Checked  bool   `json:"checked,omitempty"`
 }
@@ -81,9 +80,8 @@ type DailyEdgeBandwidth struct {
 	Date string         `json:"date"`
 	A    *EdgeBandwidth `json:"a,omitempty"`
 	B    *EdgeBandwidth `json:"b,omitempty"`
-	// SameNetwork: an edge reported that day that the other is on its own
-	// network (one IP). The bytes are real, but the reward system does not
-	// pay for them.
+	// SameNetwork means an edge reported the other on its own network (one IP) that day.
+	// The bytes are real, but the reward system does not pay for them.
 	SameNetwork bool `json:"same_network,omitempty"`
 }
 
@@ -154,10 +152,8 @@ type VisorMetricResponse struct {
 	Cumulative *VisorCumulativeAggregate `json:"cumulative"`
 }
 
-// VisorSummary holds a visor's uptime data.
-// This format matches the Uptime Tracker's response format.
-// v3 adds Timeline — a per-day string of 288 chars (one per 5-minute slot)
-// where '.' = heartbeat received and ' ' = missed.
+// VisorSummary holds a visor's uptime data in the Uptime Tracker's response format. v3 adds
+// Timeline, a 288-char string per day with '.' for a heartbeat and ' ' for a miss.
 type VisorSummary struct {
 	PK       cipher.PubKey     `json:"pk"`
 	Online   bool              `json:"on"`
@@ -178,27 +174,15 @@ type TransportUptimeSummary struct {
 	Timeline map[string]string `json:"timeline,omitempty"`
 }
 
-// TransportSummary is a network-wide aggregate of registered transports,
-// computed server-side so a client can obtain the counts without fetching
-// (and counting) the full transport list. Marshals to the same JSON shape
-// as GET /all-transports/stats.
+// TransportSummary is a server-side aggregate of registered transports, so clients need not
+// fetch the full list. It marshals like GET /all-transports/stats.
 type TransportSummary struct {
 	Total        int            `json:"total_transports"`
 	ByType       map[string]int `json:"by_type"`
 	UniqueVisors int            `json:"unique_visors"`
 
-	// Partial reports that at least one batch of the underlying read failed,
-	// so Total and ByType undercount by an unknown amount.
-	//
-	// This exists because the counts are assembled from batched MGETs over the
-	// transport index, and a failed batch used to be skipped with a bare
-	// `continue` — silently removing up to mgetBatch transports from the
-	// answer while still returning a plausible-looking number. A consumer had
-	// no way to tell "there are N transports" from "N is what I managed to
-	// read", which is indistinguishable from the network shrinking.
-	//
-	// Callers that publish or chart these numbers must treat Partial as
-	// "do not trust this sample" rather than as data.
+	// Partial means a batch read failed, so Total and ByType undercount by an unknown amount.
+	// Publishers and charts must not trust such a sample.
 	Partial bool `json:"partial,omitempty"`
 	// MissingBatches counts the failed batches, for logging and for judging
 	// how far off Total might be.
@@ -212,43 +196,29 @@ type Store interface {
 
 // TransportStore stores Transport metadata.
 type TransportStore interface {
-	// RegisterTransport registers/refreshes a transport. reporter is the
-	// authenticated registering edge: only that edge's per-edge index TTL is
-	// refreshed, so an offline edge's index expires even while its live peer
-	// keeps re-registering the shared transport. A zero reporter (or one that
-	// is not an edge) falls back to refreshing both edges (legacy behavior).
+	// RegisterTransport refreshes only the reporter's edge index TTL, so an offline edge expires.
+	// A zero or non-edge reporter refreshes both edges.
 	RegisterTransport(context.Context, cipher.PubKey, *transport.SignedEntry) error
 	RegisterTransportsBatch(context.Context, cipher.PubKey, []*transport.SignedEntry) error
 	DeregisterTransport(context.Context, uuid.UUID) error
 	GetTransportByID(context.Context, uuid.UUID) (*transport.Entry, error)
 	GetTransportsByEdge(context.Context, cipher.PubKey) ([]*transport.Entry, error)
-	// GetTransportsByEdgeNoLatency is the cheap variant for callers
-	// (DHT mirror, transport-count stats) that don't need the
-	// durable latency overlay. Skips the per-call MGET on lat:<id>
-	// keys and the JSON decode that follows.
+	// GetTransportsByEdgeNoLatency is the cheap variant that skips the durable latency overlay,
+	// for callers that do not need it.
 	GetTransportsByEdgeNoLatency(context.Context, cipher.PubKey) ([]*transport.Entry, error)
 	GetNumberOfTransports(context.Context) (map[types.Type]int, error)
-	// GetTransportSummary returns network-wide aggregate counts (total,
-	// per-type, unique visors) computed in a single index+MGET pass that
-	// never materializes []*transport.Entry — the cheap path behind GET
-	// /all-transports/stats, so a client counting transports doesn't have
-	// to fetch every entry. selfTransports=false excludes loopback
-	// self-transports (Edges[0]==Edges[1]), matching GetAllTransports.
+	// GetTransportSummary counts totals, types and visors without building entries (GET
+	// /all-transports/stats). selfTransports=false excludes self-transports.
 	GetTransportSummary(ctx context.Context, selfTransports bool) (*TransportSummary, error)
 	GetAllTransports(context.Context, bool) ([]*transport.Entry, error)
-	// Bandwidth ingest (called by the CXO aggregator with the
-	// reporter's cumulative counters; deltas are computed
-	// internally against the per-reporter previous snapshot).
+	// UpdateBandwidth takes the reporter's cumulative counters from the CXO aggregator and
+	// computes deltas against its previous snapshot.
 	UpdateBandwidth(ctx context.Context, transportID string, reporterPK cipher.PubKey, sent, recv uint64, tpType string) error
-	// Latency ingest (called by the CXO aggregator with the
-	// reporter's window min/max/avg in milliseconds). RTT-symmetric,
-	// so last-writer-wins across the two edges is acceptable.
+	// UpdateLatency takes a reporter's min, max and avg in milliseconds. RTT is symmetric, so the
+	// last writer of the two edges wins.
 	UpdateLatency(ctx context.Context, transportID string, minMS, maxMS, avgMS float64, tpType string) error
-	// Throughput ingest (called by the CXO aggregator with the
-	// reporter's passively-observed PEAK goodput estimate in bytes/sec,
-	// carried on the sharded telemetry feed). Recorded per-transport with
-	// a peak-preserving max so the higher of the two edges' observations
-	// survives; overlaid onto Entry.ThroughputBps on read.
+	// UpdateThroughput records a reporter's peak goodput in bytes/sec, keeping the higher of the
+	// two edges' values. Reads overlay it onto Entry.ThroughputBps.
 	UpdateThroughput(ctx context.Context, transportID string, reporterPK cipher.PubKey, bps float64) error
 	// Bandwidth query methods (legacy)
 	GetTransportBandwidth(ctx context.Context, tpID uuid.UUID, period string, limit int) ([]BandwidthAggregation, error)
@@ -256,19 +226,11 @@ type TransportStore interface {
 	GetAllVisorSummaries(ctx context.Context, v2 bool, timeline bool) ([]VisorSummary, error)
 	RecordHeartbeat(ctx context.Context, pk cipher.PubKey, version string) error
 	GetDailyTimeline(ctx context.Context, pkHex string, now time.Time) map[string]string
-	// Transport uptime tracking (stcpr/sudph only).
-	// at is the time the heartbeat was *observed* on the visor side
-	// (snap.SampledAt for the CXO path, time.Now() for the HTTP
-	// register path); the slot bit and date bucket derive from it,
-	// so leaf-arrival skew that crosses a 5-minute boundary still
-	// credits the correct slot. Zero time falls back to time.Now().
+	// RecordTransportHeartbeat tracks stcpr/sudph uptime. at is when the visor observed it, which
+	// picks the slot and date, and a zero at means now.
 	RecordTransportHeartbeat(ctx context.Context, tpID uuid.UUID, tpType string, at time.Time) error
-	// IngestTransportTimeline OR-merges a visor-supplied per-transport
-	// uptime bitmap into the persistent timeline. Used by the CXO
-	// aggregator to absorb the visor's locally-tracked bitmap, which
-	// captures slots TPD's heartbeat path never observed (e.g.
-	// during TPD downtime). bitmap must be 36 bytes; date is the
-	// UTC YYYY-MM-DD the bitmap covers.
+	// IngestTransportTimeline ORs a visor's bitmap, with slots TPD never saw, into the stored
+	// one. bitmap must be 36 bytes and date is the UTC YYYY-MM-DD it covers.
 	IngestTransportTimeline(ctx context.Context, tpID uuid.UUID, date string, bitmap []byte) error
 	GetTransportUptimeSummaries(ctx context.Context, tpIDs []uuid.UUID, v2 bool, timeline bool) ([]TransportUptimeSummary, error)
 	GetTransportUptimeByVisor(ctx context.Context, pk cipher.PubKey, v2 bool, timeline bool) ([]TransportUptimeSummary, error)

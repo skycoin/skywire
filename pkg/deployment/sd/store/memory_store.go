@@ -14,10 +14,8 @@ import (
 	"github.com/skycoin/skywire/pkg/servicedisc"
 )
 
-// memoryStore is the in-process Store: the same semantics as the redis
-// store (entries expire ttl after their last update, heartbeats keep seven
-// days of daily counts and 5-minute timelines), for a test network or a
-// deployment that runs without redis.
+// memoryStore is the in-process Store with redis semantics (TTL expiry, seven days of
+// heartbeats), for test networks or deployments without redis.
 type memoryStore struct {
 	ttl time.Duration
 

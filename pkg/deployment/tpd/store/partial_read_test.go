@@ -6,16 +6,8 @@ import (
 	"testing"
 )
 
-// The counts are assembled from batched MGETs over the transport index, and a
-// failed batch used to be skipped with a bare `continue` — silently removing
-// up to mgetBatch (10,000) transports while still returning a plausible
-// number. With an index observed between roughly 4,400 and 15,800 members
-// that is one or two batches, so losing one could halve the reported total,
-// and a consumer had no way to distinguish it from the network shrinking.
-//
-// TransportSummary now carries that state. These tests pin the contract; the
-// batch paths themselves need a live Redis and are exercised in the
-// integration suite.
+// TestTransportSummaryDefaultsToComplete pins the partial flag, as a skipped MGET batch would
+// undercount unnoticed. The batch paths need a live redis and run in integration.
 func TestTransportSummaryDefaultsToComplete(t *testing.T) {
 	var s TransportSummary
 	if s.Partial {

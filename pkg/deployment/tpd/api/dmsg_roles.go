@@ -26,9 +26,8 @@ const (
 	dmsgRolesTimeout = 30 * time.Second
 )
 
-// dmsgRoles knows which visors run a dmsg server: those with a server entry
-// in dmsg discovery, and those clients delegate to without one, which are the
-// servers hypervisors run for their LAN.
+// dmsgRoles knows which visors run a dmsg server, listed in dmsg discovery or delegated to
+// without an entry, as hypervisors' LAN servers are.
 type dmsgRoles struct {
 	client *http.Client
 	base   string
@@ -106,9 +105,8 @@ func (d *dmsgRoles) get(ctx context.Context, path string, out any) error {
 	return json.NewDecoder(resp.Body).Decode(out)
 }
 
-// SetDmsgDiscoveryFeed has the role lookup read the servers from mgr's
-// subscription to dmsg discovery's clients-by-server feed, falling back to
-// HTTP while that has no servers. Call after SetDmsgDiscovery.
+// SetDmsgDiscoveryFeed reads servers from mgr's clients-by-server feed, falling back to HTTP
+// while it has none. Call after SetDmsgDiscovery.
 func (api *API) SetDmsgDiscoveryFeed(mgr *cxosub.Manager) {
 	if d := api.dmsgRoles.Load(); d != nil {
 		d.mu.Lock()

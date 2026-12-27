@@ -39,9 +39,8 @@ func TestEachTPDTransportAgreesWithUnmarshal(t *testing.T) {
 	}
 }
 
-// TestWriteBandwidthDataMatchesMarshalIndent checks the streamed bandwidth
-// file is byte for byte what json.MarshalIndent wrote, and the streamed cache
-// reads back to the same list.
+// TestWriteBandwidthDataMatchesMarshalIndent checks the streamed file is byte for byte
+// json.MarshalIndent's and the cache reads back the same list.
 func TestWriteBandwidthDataMatchesMarshalIndent(t *testing.T) {
 	for name, ts := range map[string][]TransportBW{
 		"nil":   nil,

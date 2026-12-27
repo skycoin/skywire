@@ -1,12 +1,5 @@
-// Package api — pkg/deployment/ar/api/ipv6_declared_test.go
-//
-// Coverage for #1525 Phase 2c: the AR bind handler honors a declared
-// LocalAddresses.PublicIPv6 to populate VisorData.RemoteAddrV6 when
-// the observed remote source is v4 (typical of the dmsg-routed AR
-// path where the visor's request reaches AR through a dmsg-bridge
-// whose own family doesn't reflect the visor's). Validates that the
-// AR accepts public v6 declarations and ignores private / non-IPv6
-// values to prevent spoofed registrations.
+// Package api tests that bind uses a declared public PublicIPv6 for RemoteAddrV6 when the
+// observed source is v4, and ignores private or non-v6 values (#1525).
 package api
 
 import (
@@ -14,16 +7,8 @@ import (
 	"testing"
 )
 
-// TestIsPublicIPv6 verifies the Phase 2c v6 public-address validator
-// the AR bind handler uses to gate declared LocalAddresses.PublicIPv6
-// before promoting it into VisorData.RemoteAddrV6. Coverage:
-//   - real globally-routable v6 → accepted
-//   - documentation range (2001:db8::/32) → accepted today (no stdlib
-//     flag for it; operators using doc ranges in real configs is a
-//     config bug not worth specially handling)
-//   - loopback / link-local / ULA → rejected
-//   - v4 input → rejected (caller is expected to gate on family)
-//   - empty / garbage → rejected
+// TestIsPublicIPv6 checks the validator for declared PublicIPv6. Documentation ranges are
+// accepted, while loopback, link-local, ULA, v4 and garbage are rejected.
 func TestIsPublicIPv6(t *testing.T) {
 	cases := []struct {
 		name string

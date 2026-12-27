@@ -172,9 +172,8 @@ func (s *memoryStore) Close() {
 
 }
 
-// UpdateBandwidth is a no-op for the in-memory store; bandwidth
-// aggregation is a redis-backed concern and the memory store is only
-// used by tests of higher-level handlers that don't exercise it.
+// UpdateBandwidth is a no-op for the in-memory store, since bandwidth aggregation needs redis
+// and only handler tests use this store.
 func (s *memoryStore) UpdateBandwidth(_ context.Context, _ string, _ cipher.PubKey, _, _ uint64, _ string) error {
 	return nil
 }
@@ -199,9 +198,8 @@ func (s *memoryStore) GetVisorBandwidth(_ context.Context, _ cipher.PubKey, _ st
 	return []BandwidthAggregation{}, nil
 }
 
-// GetAllVisorSummaries groups in-memory transports by visor PK, returns uptime summaries.
-// Online status is determined by having active transports.
-// Version and Daily fields require uptime tracker integration.
+// GetAllVisorSummaries groups transports by visor PK. A visor with active transports is
+// online, and Version and Daily need the uptime tracker.
 func (s *memoryStore) GetAllVisorSummaries(_ context.Context, _ bool, _ bool) ([]VisorSummary, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

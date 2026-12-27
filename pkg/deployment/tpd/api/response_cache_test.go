@@ -20,11 +20,8 @@ func gunzip(t *testing.T, b []byte) []byte {
 	return out
 }
 
-// TestGzipBytesPoolReuse pins the pooled gzipBytes against the un-pooled
-// reference implementation under concurrent callers — guards against a
-// pooled gzip.Writer that isn't fully reset between callers (e.g. leaving
-// dictionary state, header flags, or output offset from a prior payload
-// that would corrupt the next caller's body).
+// TestGzipBytesPoolReuse checks the pooled gzipBytes under concurrency, so a writer not fully
+// reset cannot corrupt the next caller's body.
 func TestGzipBytesPoolReuse(t *testing.T) {
 	payloads := [][]byte{
 		[]byte(`[]`),
@@ -33,9 +30,7 @@ func TestGzipBytesPoolReuse(t *testing.T) {
 		bytes.Repeat([]byte("abcdef0123"), 10_000), // ~100KB to exercise the compressor
 	}
 
-	// Reference: un-pooled gzip of the same body. The pooled output need
-	// not be byte-identical (flate has implementation freedom), but the
-	// gunzipped result MUST equal the input — that's the contract.
+	// Pooled output need not be byte-identical, but it must gunzip to the input.
 	for _, p := range payloads {
 		out := gunzip(t, gzipBytes(p))
 		require.Equal(t, p, out, "round-trip mismatch for payload len=%d", len(p))

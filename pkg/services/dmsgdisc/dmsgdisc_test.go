@@ -1,7 +1,5 @@
-// Package dmsgdisc pkg/services/dmsgdisc/dmsgdisc_test.go unit tests for config loading, the
-// service factory, the pure helpers, and the bounded/early-return paths of
-// the run loop (pollServersUntilFound, updateServers, openStore, Run's
-// store-open failure) that don't require redis or a live dmsg network.
+// Package dmsgdisc tests config loading, the factory, pure helpers and the early-return paths
+// of the run loop, with no redis or live dmsg.
 package dmsgdisc
 
 import (
@@ -117,9 +115,8 @@ func TestFilterServersByType(t *testing.T) {
 // ---- openStore -------------------------------------------------------------
 
 func TestOpenStore_DefaultURLNoRedis(t *testing.T) {
-	// No redis running: newRedis pings with a retrier that bails on the
-	// canceled context, so this returns an error promptly (and exercises
-	// the default-URL branch).
+	// With no redis, the ping bails on the canceled context, so this errors quickly and covers
+	// the default-URL branch.
 	_, err := openStore(canceledCtx(), &Config{
 		Redis: "",
 	}, testLog())
@@ -162,9 +159,8 @@ func TestPollServersUntilFound_Found(t *testing.T) {
 
 func TestConnectConfiguredServers_CtxCanceled(t *testing.T) {
 	a := newMockAPI(t)
-	// With a canceled ctx and no servers (mock store empty, no static seed) the
-	// maintenance loop reconciles to an empty set and returns on the first select
-	// instead of waiting out the interval. Must not block or panic.
+	// With a canceled ctx and no servers the loop returns at the first select. It must not block
+	// or panic.
 	done := make(chan struct{})
 	go func() {
 		connectConfiguredServers(canceledCtx(), nil, a, nil, nil, "", testLog())
@@ -220,11 +216,8 @@ func TestRun_StoreOpenFails(t *testing.T) {
 	require.Contains(t, err.Error(), "open store")
 }
 
-// TestOfficialServerPKsDefaultsToSeedList pins the rule that the official-server
-// allowlist falls back to the embedded deployment seed list. Maintaining the two
-// by hand let them drift: production listed 7 of the 9 seeded servers plus 2 PKs
-// for servers that no longer exist, so two live deployment servers were labeled
-// "community" and skipped by clients running connected_servers_type=official.
+// TestOfficialServerPKsDefaultsToSeedList pins the fallback to the seed list, since a list
+// kept by hand drifts and labels real servers "community".
 func TestOfficialServerPKsDefaultsToSeedList(t *testing.T) {
 	seeded := officialServerPKs(nil)
 	require.NotEmpty(t, seeded, "embedded deployment config should seed the allowlist")
@@ -235,9 +228,8 @@ func TestOfficialServerPKsDefaultsToSeedList(t *testing.T) {
 	}
 }
 
-// TestOfficialServerPKsExplicitWins keeps the operator override intact: an
-// explicitly configured list replaces the seed default rather than merging with
-// it, so a deployment can still narrow or redirect the allowlist.
+// TestOfficialServerPKsExplicitWins checks that an explicit list replaces the seed default
+// rather than merging with it.
 func TestOfficialServerPKsExplicitWins(t *testing.T) {
 	explicit := []string{"abc", "def"}
 	require.Equal(t, explicit, officialServerPKs(explicit))

@@ -83,9 +83,8 @@ type SudphSessionsReport struct {
 	InMemory          int `json:"in_memory"`
 	InMemoryClosed    int `json:"in_memory_closed"`
 	InMemoryWrapperUp int `json:"in_memory_wrapper_reachable"`
-	// KCP counters are process wide, so they include the visor's own sessions.
-	// ListenerSessions is the size of the KCP listener's own session map, and
-	// ClosedInListener how many sessions this API closed are still in it.
+	// KCP counters are process wide. ListenerSessions is the listener's session map size and
+	// ClosedInListener counts sessions this API closed that are still in it.
 	ListenerSessions int    `json:"kcp_listener_sessions"`
 	ClosedInListener int    `json:"closed_in_listener_map"`
 	KCPCurrEstab     uint64 `json:"kcp_curr_estab"`

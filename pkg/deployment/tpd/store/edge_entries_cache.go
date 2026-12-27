@@ -9,22 +9,8 @@ import (
 	"github.com/skycoin/skywire/pkg/transport"
 )
 
-// edgeEntriesCache memoizes parsed *transport.Entry slices keyed by edge
-// pubkey. Cache hits skip the SMEMBERS+MGET+JSON-unmarshal+pubkey-parse
-// round-trip in GetTransportsByEdge.
-//
-// mirrorEdges fires GetTransportsByEdge once per touched edge after every
-// register / deregister. Hub edges (edges that participate in many
-// transports) are re-fetched every time another mutation touches them,
-// even though the list often hasn't changed since the previous call.
-// pprof on prod TPD showed mirrorEdges → GetTransportsByEdge dominating
-// CPU at ~35 % cumulative even after PRs #2334–#2336.
-//
-// Mutations (RegisterTransport, RegisterTransportsBatch,
-// DeregisterTransport) MUST call Invalidate for every touched edge so
-// the next GetTransportsByEdge picks up the post-mutation list. The
-// short TTL is a safety backstop only — correctness comes from explicit
-// invalidation.
+// edgeEntriesCache memoizes entries by edge key. Every register and deregister must Invalidate
+// each touched edge, because the TTL is only a backstop.
 type edgeEntriesCache struct {
 	mu    sync.RWMutex
 	cap   int
@@ -56,9 +42,8 @@ func newEdgeEntriesCache(cap int, ttl time.Duration) *edgeEntriesCache {
 	}
 }
 
-// Get returns the cached entries for an edge if the cache holds an
-// unexpired entry for it. The returned slice is the cache's own backing
-// slice — callers must not modify it.
+// Get returns the unexpired cached entries for an edge.
+// The slice is the cache's own, so callers must not modify it.
 func (c *edgeEntriesCache) Get(pk cipher.PubKey) ([]*transport.Entry, bool) {
 	c.mu.RLock()
 	e, ok := c.items[pk]
@@ -69,10 +54,8 @@ func (c *edgeEntriesCache) Get(pk cipher.PubKey) ([]*transport.Entry, bool) {
 	return e.entries, true
 }
 
-// Put stores entries for an edge with the cache's configured TTL.
-// Random eviction at capacity — the cache is a perf aid, not
-// correctness-critical (TTL bounds staleness; explicit Invalidate
-// handles correctness across mutations).
+// Put stores entries for an edge with the cache TTL. Eviction at capacity is random since the
+// cache is only a speed aid.
 func (c *edgeEntriesCache) Put(pk cipher.PubKey, entries []*transport.Entry) {
 	c.mu.Lock()
 	if len(c.items) >= c.cap {
@@ -88,9 +71,8 @@ func (c *edgeEntriesCache) Put(pk cipher.PubKey, entries []*transport.Entry) {
 	c.mu.Unlock()
 }
 
-// Invalidate drops any cached entry for the given edges. Mutators call
-// this for every touched edge before mirrorEdges runs so the next
-// GetTransportsByEdge sees the post-mutation state.
+// Invalidate drops the entries for the given edges. Mutators call it for every touched edge
+// before mirrorEdges runs.
 func (c *edgeEntriesCache) Invalidate(pks ...cipher.PubKey) {
 	if len(pks) == 0 {
 		return

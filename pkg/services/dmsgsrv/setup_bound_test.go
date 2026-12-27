@@ -46,9 +46,8 @@ func (l *floodListener) Accept() (net.Conn, error) {
 func (l *floodListener) Close() error   { return nil }
 func (l *floodListener) Addr() net.Addr { return dmsg.Addr{} }
 
-// TestServeSetupConnsIsBounded floods the setup port with streams that never
-// send a request. The slot must be taken before a stream is accepted, so the
-// accepted streams stay at the cap instead of every one parking a goroutine.
+// TestServeSetupConnsIsBounded floods the port with silent streams. The slot is taken before
+// accept, so accepted streams stay at the cap.
 func TestServeSetupConnsIsBounded(t *testing.T) {
 	lis := &floodListener{done: make(chan struct{})}
 	ctx, cancel := context.WithCancel(t.Context())
