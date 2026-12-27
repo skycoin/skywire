@@ -49,8 +49,14 @@ func TestWTConnJSWriteDeadlineAbortsAStalledWrite(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		_, err := c.Write([]byte("hello"))
-		done <- err
+		for {
+			// The first write is queued. The stall shows in a later one.
+			if _, err := c.Write([]byte("hello")); err != nil {
+				done <- err
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
 	}()
 
 	select {
@@ -63,9 +69,13 @@ func TestWTConnJSWriteDeadlineAbortsAStalledWrite(t *testing.T) {
 		t.Fatal("Write never returned, so the write deadline did not bound it")
 	}
 
-	if !writer.Call("aborted").Bool() {
-		t.Error("the deadline did not abort the writer")
+	for range 100 {
+		if writer.Call("aborted").Bool() {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
+	t.Error("the deadline did not abort the writer")
 }
 
 // TestWTConnJSSetDeadlineSetsBothHalves guards the regression this fixes, where
@@ -118,5 +128,79 @@ func TestWTConnJSWritePastDeadlineFailsFast(t *testing.T) {
 	var ne net.Error
 	if _, err := c.Write([]byte("hello")); !errors.As(err, &ne) || !ne.Timeout() {
 		t.Fatalf("want a timeout error, got %v (%T)", err, err)
+	}
+}
+
+// slowWriter takes 5 ms per write and records what it got.
+const slowWriter = `(() => {
+	let writes = 0, bytes = [], closed = -1;
+	return {
+		write: (b) => new Promise((resolve) => setTimeout(() => { writes++; bytes.push(...b); resolve(); }, 5)),
+		abort: () => Promise.resolve(),
+		close: () => { closed = bytes.length; },
+		writes: () => writes,
+		at: (i) => bytes[i],
+		length: () => bytes.length,
+		closed: () => closed,
+	};
+})()`
+
+// TestWTConnJSWriteBatches checks that packets written while the browser is busy go out
+// together and in order, and that Close sends what is still queued.
+func TestWTConnJSWriteBatches(t *testing.T) {
+	writer := js.Global().Call("eval", slowWriter)
+	c := &wtConnJS{wt: writer, writer: writer, notify: make(chan struct{})}
+	const packets, size = 200, 100
+	for i := range packets {
+		p := make([]byte, size)
+		p[0] = byte(i)
+		if n, err := c.Write(p); n != size || err != nil {
+			t.Fatalf("Write = %d, %v", n, err)
+		}
+	}
+	if err := c.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	for range 200 {
+		if writer.Call("closed").Int() >= 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := writer.Call("closed").Int(); got != packets*size {
+		t.Fatalf("closed after %d bytes, want %d", got, packets*size)
+	}
+	for i := range packets {
+		if got := writer.Call("at", i*size).Int(); got != i {
+			t.Fatalf("packet %d starts with %d", i, got)
+		}
+	}
+	if n := writer.Call("writes").Int(); n > packets/10 {
+		t.Errorf("%d packets took %d writes", packets, n)
+	}
+}
+
+// TestWTConnJSWriteQueueFull checks that a full queue holds Write back until the deadline.
+func TestWTConnJSWriteQueueFull(t *testing.T) {
+	writer := js.Global().Call("eval", stalledWriter)
+	c := &wtConnJS{writer: writer, notify: make(chan struct{})}
+	if err := c.SetWriteDeadline(time.Now().Add(200 * time.Millisecond)); err != nil {
+		t.Fatalf("SetWriteDeadline: %v", err)
+	}
+	var total int
+	for {
+		n, err := c.Write(make([]byte, 32<<10))
+		total += n
+		if err == nil {
+			continue
+		}
+		var ne net.Error
+		if !errors.As(err, &ne) || !ne.Timeout() {
+			t.Fatalf("want a timeout error, got %v", err)
+		}
+		break
+	}
+	if total > 2*wtWriteQueueMax {
+		t.Errorf("queued %d bytes, want at most %d", total, 2*wtWriteQueueMax)
 	}
 }
