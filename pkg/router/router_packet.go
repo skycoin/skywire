@@ -227,6 +227,18 @@ func (r *router) handleClosePacket(ctx context.Context, packet routing.Packet) e
 		}
 	}
 
+	if closeCode == routing.CloseRequested && nrg.rg.closeHoldStart(routeID, func() {
+		if err := r.closeRouteGroup(nrg, desc, routeID, closeCode); err != nil {
+			r.logger.WithError(err).Debug("Closing a route group after its last leg closed")
+		}
+	}) {
+		return nil
+	}
+	return r.closeRouteGroup(nrg, desc, routeID, closeCode)
+}
+
+// closeRouteGroup ends a group that the peer closed and forgets it.
+func (r *router) closeRouteGroup(nrg *NoiseRouteGroup, desc routing.RouteDescriptor, routeID routing.RouteID, closeCode routing.CloseCode) error {
 	defer func() {
 		r.rt.DelRules([]routing.RouteID{routeID})
 	}()
@@ -238,7 +250,7 @@ func (r *router) handleClosePacket(ctx context.Context, packet routing.Packet) e
 		return io.ErrClosedPipe
 	}
 
-	if err := nrg.handlePacket(packet); err != nil {
+	if err := nrg.handlePacket(routing.MakeClosePacket(routeID, closeCode)); err != nil {
 		return fmt.Errorf("error handling close packet with code %d by noise route group with descriptor %s: %v",
 			closeCode, &desc, err)
 	}
