@@ -161,10 +161,12 @@ whitelist (if any) can authorize it.`,
 		ctx, cancel := cmdutil.SignalContext(context.Background(), log)
 		defer cancel()
 
-		conn, err := dialDmsgStream(ctx, log, peerPK, port, dialIperfTimeout)
+		myPK, mySK := resolveChatIdentity(sk)
+		conn, closeDmsg, err := dialDmsgStream(ctx, log, myPK, mySK, dmsg.Addr{PK: peerPK, Port: port}, dialIperfTimeout)
 		if err != nil {
 			return err
 		}
+		defer closeDmsg()
 		defer conn.Close() //nolint:errcheck
 
 		if iperfVerbose {
@@ -411,29 +413,21 @@ func humanBytes(b uint64) string {
 	}
 }
 
-// dialDmsgStream builds a one-shot standalone dmsg client, dials
-// the target, and returns the live stream. Mirrors `dmsg cat`'s
-// standalone path; reuses startDmsgClient/resolveChatIdentity from
-// the shared helpers in this package.
-func dialDmsgStream(ctx context.Context, log *logging.Logger, peerPK cipher.PubKey, port uint16, timeout time.Duration) (net.Conn, error) {
+// dialDmsgStream starts a standalone dmsg client and dials addr with it, both
+// within timeout. The client stays up after the dial, until closeDmsg.
+func dialDmsgStream(ctx context.Context, log *logging.Logger, myPK cipher.PubKey, mySK cipher.SecKey, addr dmsg.Addr, timeout time.Duration) (conn net.Conn, closeDmsg func(), err error) {
+	dc, stop, err := startDmsgClientWithin(ctx, log, myPK, mySK, timeout)
+	if err != nil {
+		return nil, nil, fmt.Errorf("dmsg client: %w", err)
+	}
 	dialCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-
-	myPK, mySK := resolveChatIdentity(sk)
-	dc, closeDmsg, err := startDmsgClient(dialCtx, log, myPK, mySK)
+	stream, err := dc.DialStream(dialCtx, addr)
 	if err != nil {
-		return nil, fmt.Errorf("dmsg client init: %w", err)
+		stop()
+		return nil, nil, fmt.Errorf("dial %s: %w", addr, err)
 	}
-	go func() {
-		<-ctx.Done()
-		closeDmsg()
-	}()
-	stream, err := dc.DialStream(dialCtx, dmsg.Addr{PK: peerPK, Port: port})
-	if err != nil {
-		closeDmsg()
-		return nil, fmt.Errorf("dial %s:%d: %w", peerPK.String(), port, err)
-	}
-	return stream, nil
+	return stream, stop, nil
 }
 
 // listenDmsgIperf brings up a standalone dmsg client + listener on
@@ -489,24 +483,24 @@ func runIperfRTT(ctx context.Context, conn net.Conn, duration time.Duration, rat
 	// container and we never compact (test life-cycle is short).
 	sentTimes := make([]rttRecord, 0, rate*int(duration.Seconds())+rate)
 
-	// Receiver goroutine reads echoed probes, records RTT samples.
-	samples := make(chan rxSample, 4096)
+	// The receiver keeps its own samples, so a slow collector cannot delay it.
+	var received []rxSample
+	rxDone := make(chan struct{})
 	rxCtx, rxCancel := context.WithCancel(ctx)
 	defer rxCancel()
 	go func() {
+		defer close(rxDone)
 		buf := make([]byte, rttProbeSize)
 		for {
 			if _, err := io.ReadFull(conn, buf); err != nil {
 				if !errors.Is(err, io.EOF) && rxCtx.Err() == nil {
 					cmdutil.Eprintf("rtt rx error: %v\n", err)
 				}
-				close(samples)
 				return
 			}
 			seq := bigEndianUint64(buf[:8])
 			sent := time.Unix(0, int64(bigEndianUint64(buf[8:16]))) //nolint:gosec
-			samples <- rxSample{seq: seq, rtt: time.Since(sent)}
-			_ = sent // present for symmetry / diag; rtt already computed
+			received = append(received, rxSample{seq: seq, rtt: time.Since(sent)})
 		}
 	}()
 
@@ -540,22 +534,12 @@ sendLoop:
 	// Stop reading once we've waited a reasonable echo-window past
 	// the last send. After this fires, anything still in flight is
 	// counted as loss.
-	echoWindow := 2 * time.Second
-	settleTimer := time.NewTimer(echoWindow)
-	defer settleTimer.Stop()
-	var received []rxSample
-collect:
-	for {
-		select {
-		case s, ok := <-samples:
-			if !ok {
-				break collect
-			}
-			received = append(received, s)
-		case <-settleTimer.C:
-			rxCancel()
-			_ = conn.SetReadDeadline(time.Now()) //nolint:errcheck
-		}
+	select {
+	case <-rxDone:
+	case <-time.After(2 * time.Second):
+		rxCancel()
+		_ = conn.SetReadDeadline(time.Now()) //nolint:errcheck
+		<-rxDone
 	}
 
 	printRTTSummary(received, uint64(len(sentTimes)), time.Since(start)) //nolint:gosec

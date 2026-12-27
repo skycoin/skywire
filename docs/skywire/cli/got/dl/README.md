@@ -17,14 +17,14 @@ skywire cli got dl <URL> [URL...]
 ## Flags
 
 ```
-  -A, --agent string       user agent string
-      --chunk-size uint    chunk size in bytes (0 = auto)
-  -c, --concurrency uint   number of concurrent chunks (0 = auto)
-  -d, --dir string         output directory
-  -H, --header strings     HTTP header "Key: Value"
-  -o, --output string      output file path
-  -x, --proxy string       SOCKS5 proxy (host:port, socks5://host:port, or socks5h://host:port — h has the proxy resolve the destination, e.g. dmsgweb's <pk>.dmsg); unset: ALL_PROXY / https_proxy / http_proxy, minus NO_PROXY; '': none
-  -r, --resume             resume interrupted download
+  -A, --agent string         user agent string
+      --chunk-size uint      chunk size in bytes (0 = auto)
+  -c, --concurrency uint     number of concurrent chunks (0 = auto)
+  -d, --dir string           output directory
+  -H, --header stringArray   HTTP header "Key: Value"
+  -o, --output string        output file path
+  -x, --proxy string         SOCKS5 proxy (host:port, socks5://host:port, or socks5h://host:port — h has the proxy resolve the destination, e.g. dmsgweb's <pk>.dmsg); unset: ALL_PROXY / https_proxy / http_proxy, minus NO_PROXY; '': none
+  -r, --resume               resume interrupted download
 ```
 
 ## Global Flags

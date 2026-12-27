@@ -175,7 +175,7 @@ func downloadSkywire(cmd *cobra.Command, rawURL string) error {
 		return err
 	}
 	if resp.statusCode >= 400 {
-		cmdutil.Eprintf("%s\n", resp.status)
+		return fmt.Errorf("%s: nothing was saved", resp.status)
 	}
 
 	dest := output

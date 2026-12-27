@@ -22,6 +22,10 @@ IDENTITY (dmsg / tcp):
   --server <server-pk> forces a dmsg probe through a specific dmsg server, to ask
   "is <pk> reachable VIA this server?" — works in both RPC and standalone modes.
 
+EXIT CODE:
+  0 when the probe gave an answer, also when the port is unreachable. Scripts
+  should read "reachable" from --json. 1 when the probe could not be made.
+
 Common dmsg ports:
   80   - dmsghttp log server (/health, /ping)
   136  - route setup await port (used by RSN for route establishment)

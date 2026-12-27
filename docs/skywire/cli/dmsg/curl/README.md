@@ -32,7 +32,7 @@ skywire cli dmsg curl <dmsg-url>
   -v, --verbose                stream visor's dmsg-layer logs to stderr while the request is in flight
       --verbose-level string   minimum log level when --verbose is set: trace|debug|info|warn|error (default "debug")
       --wt                     standalone (--sk): dial the dmsg-server session over WebTransport (HTTP/3) with no TCP/QUIC fallback
-      --disc string            standalone (--wt): HTTP dmsg-discovery URL to fetch the WebTransport server set from (e.g. http://dmsg-discovery:9090)
+      --disc string            standalone (--wt): dmsg-discovery URL to fetch the WebTransport server set from, dmsg:// or http:// (default: the deployment's)
       --attach socket          standalone (--sk): attach to a local visor's dmsg relay socket instead of dialing dmsg servers
 ```
 

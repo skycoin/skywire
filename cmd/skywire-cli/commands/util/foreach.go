@@ -30,6 +30,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"strings"
 	"sync"
 	"time"
@@ -108,6 +109,9 @@ Exit codes:
 	DisableSuggestions:    true,
 	DisableFlagsInUseLine: true,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		if err := foreachFlagsCheck(); err != nil {
+			return err
+		}
 		targets, err := expandTargets(args[0])
 		if err != nil {
 			return err
@@ -127,14 +131,21 @@ Exit codes:
 		if jsonMode {
 			foreachQuiet = true
 		}
-		results := runForeach(cmd.Context(), targets, template)
+		ctx := cmd.Context()
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		// The commands run in process groups of their own, which a Ctrl-C does not reach.
+		ctx, stop := signal.NotifyContext(ctx, foreachStopSignals...)
+		defer stop()
+		results := runForeach(ctx, targets, template)
 
 		anyNonZero, anyTimeout := false, false
 		for _, r := range results {
 			if r.TimedOut {
 				anyTimeout = true
 			}
-			if r.ExitCode != 0 {
+			if r.ExitCode != 0 && (!r.skipped || foreachStopOn != "first-success") {
 				anyNonZero = true
 			}
 		}
@@ -167,6 +178,19 @@ type foreachResult struct {
 	ExitCode   int    `json:"exit_code"`
 	DurationMS int64  `json:"duration_ms"`
 	TimedOut   bool   `json:"timed_out,omitempty"`
+
+	skipped bool
+}
+
+func foreachFlagsCheck() error {
+	if foreachParallel < 1 {
+		return errors.New("foreach: --parallel must be at least 1")
+	}
+	switch foreachStopOn {
+	case "", "never", "first-error", "first-success":
+		return nil
+	}
+	return fmt.Errorf("foreach: unknown --stop-on %q (want never, first-error or first-success)", foreachStopOn)
 }
 
 // runForeach fans out the per-target work and streams headered
@@ -196,19 +220,28 @@ func runForeach(ctx context.Context, targets []string, template string) []foreac
 
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, foreachParallel)
+	var printMu sync.Mutex
 	for work := range in {
+		// The stop is read after the slot is taken, since the wait may be for the stop.
+		sem <- struct{}{}
 		select {
+		case <-ctx.Done():
+			<-sem
+			resultsMu.Lock()
+			results[work.i] = foreachResult{Index: work.i, Target: work.out.Target, ExitCode: -1, Stderr: "skipped (interrupted)"}
+			resultsMu.Unlock()
+			continue
 		case <-stopCh:
+			<-sem
 			// Stop dispatching; record skipped targets as exit=-1
 			// (sentinel "did not run") so the consumer sees them.
 			resultsMu.Lock()
-			results[work.i] = foreachResult{Index: work.i, Target: work.out.Target, ExitCode: -1, Stderr: "skipped (stop-on triggered)"}
+			results[work.i] = foreachResult{Index: work.i, Target: work.out.Target, ExitCode: -1, Stderr: "skipped (stop-on triggered)", skipped: true}
 			resultsMu.Unlock()
 			continue
 		default:
 		}
 		wg.Add(1)
-		sem <- struct{}{}
 		go func() {
 			defer wg.Done()
 			defer func() { <-sem }()
@@ -216,7 +249,13 @@ func runForeach(ctx context.Context, targets []string, template string) []foreac
 			resultsMu.Lock()
 			results[work.i] = r
 			resultsMu.Unlock()
+			// Before the slot is freed, so the next target cannot start after a stop.
+			if (foreachStopOn == "first-error" && r.ExitCode != 0) || (foreachStopOn == "first-success" && r.ExitCode == 0) {
+				requestStop()
+			}
 			if !foreachQuiet {
+				printMu.Lock()
+				defer printMu.Unlock()
 				cmdutil.Printf("=== [%d] %s ===\n", r.Index, r.Target)
 				if r.Stdout != "" {
 					cmdutil.Print(r.Stdout)
@@ -235,17 +274,6 @@ func runForeach(ctx context.Context, targets []string, template string) []foreac
 					status = "timed-out " + status
 				}
 				cmdutil.Println(status)
-			}
-			// Stop-on triggers.
-			switch foreachStopOn {
-			case "first-error":
-				if r.ExitCode != 0 {
-					requestStop()
-				}
-			case "first-success":
-				if r.ExitCode == 0 {
-					requestStop()
-				}
 			}
 		}()
 	}
@@ -268,8 +296,14 @@ func runOne(parent context.Context, target string, idx int, template string) for
 	stderr := &strings.Builder{}
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
+	foreachGroupKill(cmd)
+	cmd.WaitDelay = foreachTimeout
 	start := time.Now()
 	err := cmd.Run()
+	if errors.Is(err, exec.ErrWaitDelay) {
+		// The shell ended, but a child it left behind held the output past the timeout.
+		_ = cmd.Cancel() //nolint:errcheck
+	}
 	r.DurationMS = time.Since(start).Milliseconds()
 	r.Stdout = stdout.String()
 	r.Stderr = stderr.String()

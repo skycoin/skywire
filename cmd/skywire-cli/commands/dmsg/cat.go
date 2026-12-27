@@ -27,7 +27,6 @@ import (
 	"net"
 	"os"
 	"strconv"
-	"sync"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -43,8 +42,10 @@ import (
 var (
 	catTransport string
 	catTimeout   time.Duration
-	catRoutes    int
-	catVerbose   bool
+	// catListenTimeout is its own variable, or the later flag sets the default of both.
+	catListenTimeout time.Duration
+	catRoutes        int
+	catVerbose       bool
 )
 
 // catTransport* mirror scp's set so the same --transport flag value
@@ -74,7 +75,7 @@ func catFlagsAdd(catCmd *cobra.Command) {
 		"[ debug | warn | error | fatal | panic | trace | info ]")
 
 	catListenCmd.Flags().SortFlags = false
-	catListenCmd.Flags().DurationVarP(&catTimeout, "timeout", "t", 5*time.Minute,
+	catListenCmd.Flags().DurationVarP(&catListenTimeout, "timeout", "t", 5*time.Minute,
 		"accept timeout — how long to wait for an inbound stream")
 	catListenCmd.Flags().BoolVarP(&catVerbose, "verbose", "v", false,
 		"print connection info to stderr")
@@ -154,19 +155,24 @@ dmsg path; the VisorCat RPC uses the visor's own PK.`,
 
 			// Skynet path requires the visor — CLI has no appnet runtime.
 			if catTransport == catTransportSkynet {
-				return runVisorCatDial(visorapi.VisorCatTransportSkynet, peerPK, port, cmd)
+				conn, err := visorCatDial(visorapi.VisorCatTransportSkynet, peerPK, port, cmd)
+				if err != nil {
+					return err
+				}
+				return spliceStdio(conn)
 			}
 
 			// Auto path: try the visor's RPC first. The visor's own PK is
 			// stable + already on the peer's whitelist, so we save the
 			// operator from threading --sk.
 			if catTransport == catTransportAuto {
-				err := runVisorCatDial(visorapi.VisorCatTransportAuto, peerPK, port, cmd)
+				conn, err := visorCatDial(visorapi.VisorCatTransportAuto, peerPK, port, cmd)
 				if visorLacksAuto(err) {
-					err = runVisorCatDial(visorapi.VisorCatTransportDmsg, peerPK, port, cmd)
+					conn, err = visorCatDial(visorapi.VisorCatTransportDmsg, peerPK, port, cmd)
 				}
 				if err == nil {
-					return nil
+					// No fallback from here on, stdin is already partly read.
+					return spliceStdio(conn)
 				}
 				log.WithError(err).Debug("VisorCat RPC failed; falling back to standalone dmsg")
 			}
@@ -174,8 +180,6 @@ dmsg path; the VisorCat RPC uses the visor's own PK.`,
 			// Standalone dmsg path.
 			ctx, cancel := cmdutil.SignalContext(context.Background(), log)
 			defer cancel()
-			ctx, timeoutCancel := context.WithTimeout(ctx, catTimeout)
-			defer timeoutCancel()
 
 			myPK, mySK := resolveChatIdentity(sk)
 			if !cmd.Flags().Changed("sk") && os.Getenv("DMSG_SK") == "" {
@@ -183,17 +187,11 @@ dmsg path; the VisorCat RPC uses the visor's own PK.`,
 					myPK)
 			}
 
-			dmsgC, closeDmsg, err := startDmsgClient(ctx, log, myPK, mySK)
+			stream, closeDmsg, err := dialDmsgStream(ctx, log, myPK, mySK, dmsg.Addr{PK: peerPK, Port: port}, catTimeout)
 			if err != nil {
-				return fmt.Errorf("dmsg client: %w", err)
+				return err
 			}
 			defer closeDmsg()
-
-			stream, err := dmsgC.DialStream(ctx, dmsg.Addr{PK: peerPK, Port: port})
-			if err != nil {
-				return fmt.Errorf("dial %s:%d: %w", peerPK, port, err)
-			}
-			defer stream.Close() //nolint:errcheck
 
 			if catVerbose {
 				cmdutil.Eprintf("connected to %s:%d (standalone dmsg)\n", peerPK, port)
@@ -244,9 +242,9 @@ fallback because listening requires the dmsgscp whitelist.`,
 	}
 }
 
-// runVisorCatDial delegates the dial to the visor and dials the
-// returned loopback to splice stdio.
-func runVisorCatDial(transport string, peerPK cipher.PubKey, port uint16, cmd *cobra.Command) error {
+// visorCatDial has the visor open the stream and returns the loopback
+// conn to splice stdio with.
+func visorCatDial(transport string, peerPK cipher.PubKey, port uint16, cmd *cobra.Command) (net.Conn, error) {
 	// Drop the default 30s RPC call timeout — VisorCat splices stdio
 	// to a remote stream and the RPC handler doesn't return until the
 	// caller's connection EOFs. Any cat session past 30s would hit the
@@ -257,7 +255,7 @@ func runVisorCatDial(transport string, peerPK cipher.PubKey, port uint16, cmd *c
 	defer func() { clirpc.Timeout = prevTimeout }()
 	rc, err := clirpc.Client(cmd.Flags())
 	if err != nil {
-		return fmt.Errorf("VisorCat RPC client: %w", err)
+		return nil, fmt.Errorf("VisorCat RPC client: %w", err)
 	}
 	req := visorapi.VisorCatRequest{
 		Mode:      visorapi.VisorCatModeDial,
@@ -269,20 +267,19 @@ func runVisorCatDial(transport string, peerPK cipher.PubKey, port uint16, cmd *c
 	}
 	resp, err := rc.VisorCat(req)
 	if err != nil {
-		return fmt.Errorf("VisorCat (%s): %w", transport, err)
+		return nil, fmt.Errorf("VisorCat (%s): %w", transport, err)
 	}
 	conn, err := net.Dial("tcp", resp.LocalAddr)
 	if err != nil {
-		return fmt.Errorf("dial loopback %s: %w", resp.LocalAddr, err)
+		return nil, fmt.Errorf("dial loopback %s: %w", resp.LocalAddr, err)
 	}
-	defer conn.Close() //nolint:errcheck
 	if catVerbose {
 		if resp.Transport != "" {
 			transport = resp.Transport
 		}
 		cmdutil.Eprintf("connected to %s:%d (via visor %s)\n", peerPK, port, transport)
 	}
-	return spliceStdio(conn)
+	return conn, nil
 }
 
 // runVisorCatListen delegates the listen to the visor and dials the
@@ -291,7 +288,7 @@ func runVisorCatDial(transport string, peerPK cipher.PubKey, port uint16, cmd *c
 // transport choice at this layer.
 func runVisorCatListen(port uint16, cmd *cobra.Command) error {
 	// Drop the default 30s RPC call timeout — same reasoning as
-	// runVisorCatDial. Listen sessions trivially outlast 30s while
+	// visorCatDial. Listen sessions trivially outlast 30s while
 	// waiting for an inbound peer.
 	prevTimeout := clirpc.Timeout
 	clirpc.Timeout = 0
@@ -303,7 +300,7 @@ func runVisorCatListen(port uint16, cmd *cobra.Command) error {
 	req := visorapi.VisorCatRequest{
 		Mode:    visorapi.VisorCatModeListen,
 		Port:    port,
-		Timeout: catTimeout,
+		Timeout: catListenTimeout,
 	}
 	if catVerbose {
 		cmdutil.Eprintf("listening on dmsg+skynet :%d (via visor)\n", port)
@@ -320,7 +317,7 @@ func runVisorCatListen(port uint16, cmd *cobra.Command) error {
 	if catVerbose {
 		cmdutil.Eprintf("stream accepted; splicing stdio\n")
 	}
-	return spliceStdioHalfClose(conn)
+	return spliceStdio(conn)
 }
 
 // splitPKPort parses a `pkhex:port` argument used by `cli cat`.
@@ -344,80 +341,38 @@ func splitPKPort(s string) (cipher.PubKey, uint16, error) {
 	return pk, uint16(port64), nil
 }
 
-// spliceStdio runs bidirectional io.Copy between conn and the
-// process's stdio. Returns when either side EOFs or errors. The
-// stdin → conn half drives close-on-eof of conn so the remote sees
-// our stdin close.
-//
-// Used by dial mode (and standalone dmsg dial). For listen mode use
-// spliceStdioHalfClose — that variant doesn't tear down the receive
-// direction when the (often empty) local stdin EOFs.
-func spliceStdio(conn net.Conn) error {
-	var (
-		once    sync.Once
-		closeFn = func() { _ = conn.Close() } //nolint:errcheck
-	)
-	done := make(chan error, 2)
-	go func() {
-		_, err := io.Copy(conn, cmdutil.Stdin())
-		// Half-close the conn write side so the remote sees EOF on
-		// its read half. Plain Close is the portable approximation —
-		// dmsg.Stream and TCP both surface it as EOF on the peer's
-		// next read.
-		once.Do(closeFn)
-		done <- err
-	}()
-	go func() {
-		_, err := io.Copy(cmdutil.Stdout(), conn)
-		once.Do(closeFn)
-		done <- err
-	}()
-	first := <-done
-	// Drain the second goroutine.
-	<-done //nolint:errcheck
-	if first == nil || errors.Is(first, io.EOF) || errors.Is(first, net.ErrClosed) {
-		return nil
-	}
-	return first
-}
-
-// closeWriter is the optional half-close interface satisfied by
-// *net.TCPConn. The CLI's loopback conn to the visor always satisfies
-// this (it's TCP), so we use CloseWrite to signal "no more stdin
-// bytes" instead of full-closing the conn.
+// closeWriter is the half-close of TCP conns, such as the loopback to the visor.
+// A dmsg stream has none.
 type closeWriter interface {
 	CloseWrite() error
 }
 
-// spliceStdioHalfClose is the asymmetric variant of spliceStdio for
-// the listen-mode CLI. When stdin EOFs (commonly immediately, since
-// `cat listen` is usually invoked with `< /dev/null` or an idle TTY),
-// we CloseWrite on the conn rather than fully closing it. The reverse
-// direction (conn → stdout) keeps reading until the remote sender
-// naturally closes the stream.
-//
-// Hangs only if the remote never closes its side; the listen mode's
-// --timeout flag bounds that on the visor end.
-func spliceStdioHalfClose(conn net.Conn) error {
-	done := make(chan error, 2)
+// spliceStdio copies between conn and the process's stdio until the peer closes.
+// A waiting read of stdin cannot be stopped, so it is left behind.
+func spliceStdio(conn net.Conn) error {
+	defer conn.Close() //nolint:errcheck
+	stdin, stdout := cmdutil.Stdin(), cmdutil.Stdout()
+	sent := make(chan error, 1)
 	go func() {
-		_, err := io.Copy(conn, cmdutil.Stdin())
+		_, err := io.Copy(conn, stdin)
+		sent <- err
 		if cw, ok := conn.(closeWriter); ok {
 			_ = cw.CloseWrite() //nolint:errcheck
+			return
 		}
-		done <- err
+		// Only a full close tells the peer that stdin ended.
+		_ = conn.Close() //nolint:errcheck
 	}()
-	go func() {
-		_, err := io.Copy(cmdutil.Stdout(), conn)
-		done <- err
-	}()
-	e1 := <-done
-	e2 := <-done
-	_ = conn.Close() //nolint:errcheck
-	for _, e := range []error{e1, e2} {
-		if e != nil && !errors.Is(e, io.EOF) && !errors.Is(e, net.ErrClosed) {
-			return e
+	_, err := io.Copy(stdout, conn)
+	select {
+	case sendErr := <-sent:
+		if _, ok := conn.(closeWriter); !ok || err == nil {
+			err = sendErr
 		}
+	default:
 	}
-	return nil
+	if err == nil || errors.Is(err, io.EOF) || errors.Is(err, net.ErrClosed) {
+		return nil
+	}
+	return err
 }

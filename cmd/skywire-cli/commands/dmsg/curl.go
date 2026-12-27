@@ -2,6 +2,7 @@
 package clidmsg
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -22,11 +24,13 @@ import (
 	"github.com/skycoin/skywire/pkg/buildinfo"
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/cmdutil"
+	"github.com/skycoin/skywire/pkg/dmsg/disc"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsg"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsgboot"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsgclient"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsghttp"
 	"github.com/skycoin/skywire/pkg/logging"
+	"github.com/skycoin/skywire/pkg/util/pathutil"
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
@@ -57,7 +61,7 @@ func init() {
 	curlCmd.Flags().BoolVarP(&curlVerbose, "verbose", "v", false, "stream visor's dmsg-layer logs to stderr while the request is in flight")
 	curlCmd.Flags().StringVar(&curlVerboseLevel, "verbose-level", "debug", "minimum log level when --verbose is set: trace|debug|info|warn|error")
 	curlCmd.Flags().BoolVar(&curlWT, "wt", false, "standalone (--sk): dial the dmsg-server session over WebTransport (HTTP/3) with no TCP/QUIC fallback")
-	curlCmd.Flags().StringVar(&curlDisc, "disc", "", "standalone (--wt): HTTP dmsg-discovery URL to fetch the WebTransport server set from (e.g. http://dmsg-discovery:9090)")
+	curlCmd.Flags().StringVar(&curlDisc, "disc", "", "standalone (--wt): dmsg-discovery URL to fetch the WebTransport server set from, dmsg:// or http:// (default: the deployment's)")
 	curlCmd.Flags().StringVar(&attachSocket, "attach", "", "standalone (--sk): attach to a local visor's dmsg relay `socket` instead of dialing dmsg servers")
 	if os.Getenv("DMSG_SK") != "" {
 		sk.Set(os.Getenv("DMSG_SK")) //nolint
@@ -183,15 +187,10 @@ func curlViaVisor(cmd *cobra.Command, ctx context.Context, log *logging.Logger, 
 		}
 	}()
 
-	// Prepare output
-	output := cmdutil.Stdout()
 	if curlOutput != "" {
-		f, err := prepareOutputFile(curlOutput, curlReplace)
-		if err != nil {
+		if err := curlOutputCheck(curlOutput, curlReplace); err != nil {
 			return fmt.Errorf("failed to prepare output file: %w", err)
 		}
-		defer f.Close() //nolint:errcheck
-		output = f
 	}
 
 	// Prepare request
@@ -251,19 +250,19 @@ func curlViaVisor(cmd *cobra.Command, ctx context.Context, log *logging.Logger, 
 			continue
 		}
 
-		// Write response
 		if resp.StatusCode >= 400 {
-			log.Warnf("HTTP %d: %s", resp.StatusCode, resp.Status)
+			return curlStatusError(resp.StatusCode, bytes.NewReader(resp.Body))
 		}
-
-		_, err = output.Write(resp.Body)
-		if err != nil {
+		if curlOutput == "" {
+			if _, err := cmdutil.Stdout().Write(resp.Body); err != nil {
+				return fmt.Errorf("failed to write output: %w", err)
+			}
+			return nil
+		}
+		if err := pathutil.FileReplace(curlOutput, resp.Body, 0o644); err != nil {
 			return fmt.Errorf("failed to write output: %w", err)
 		}
-
-		if curlOutput != "" {
-			cmdutil.Printf("Downloaded %d bytes to %s\n", len(resp.Body), curlOutput)
-		}
+		cmdutil.Printf("Downloaded %d bytes to %s\n", len(resp.Body), curlOutput)
 		return nil
 	}
 
@@ -283,7 +282,7 @@ func curlStandalone(ctx context.Context, log *logging.Logger, pk cipher.PubKey, 
 	if curlWT {
 		dmsgC, closeDmsg, err = startDmsgClientWT(ctx, log, pk, sk, curlDisc)
 	} else {
-		dmsgC, closeDmsg, err = startDmsgClient(ctx, log, pk, sk)
+		dmsgC, closeDmsg, err = startDmsgClientWithin(ctx, log, pk, sk, dmsgStartTimeout)
 	}
 	if err != nil {
 		return fmt.Errorf("failed to start dmsg client: %w", err)
@@ -295,75 +294,93 @@ func curlStandalone(ctx context.Context, log *logging.Logger, pk cipher.PubKey, 
 		Transport: dmsghttp.MakeHTTPTransport(ctx, dmsgC),
 	}
 
-	// Prepare output
-	output := cmdutil.Stdout()
+	return curlFetch(ctx, log, httpClient, parsedURL.String())
+}
+
+// curlFetch does the request over httpClient, up to --try times.
+func curlFetch(ctx context.Context, log *logging.Logger, httpClient *http.Client, target string) error {
 	if curlOutput != "" {
-		f, err := prepareOutputFile(curlOutput, curlReplace)
-		if err != nil {
+		if err := curlOutputCheck(curlOutput, curlReplace); err != nil {
 			return fmt.Errorf("failed to prepare output file: %w", err)
 		}
-		defer f.Close() //nolint:errcheck
-		output = f
 	}
-
-	// Make request
 	tries := curlTries
 	if tries == 0 {
 		tries = 1<<31 - 1 // Effectively unlimited
 	}
-
 	var lastErr error
 	for i := 0; i < tries; i++ {
 		if i > 0 {
 			log.Debugf("Attempt %d/%d...", i+1, curlTries)
-			time.Sleep(time.Duration(curlWait) * time.Second)
-		}
-
-		var req *http.Request
-		var err error
-		if curlData != "" {
-			req, err = http.NewRequestWithContext(ctx, http.MethodPost, parsedURL.String(), strings.NewReader(curlData))
-			if err == nil {
-				req.Header.Set("Content-Type", "text/plain")
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(time.Duration(curlWait) * time.Second):
 			}
-		} else {
-			req, err = http.NewRequestWithContext(ctx, http.MethodGet, parsedURL.String(), nil)
 		}
-		if err != nil {
-			return fmt.Errorf("failed to create request: %w", err)
+		again, err := curlFetchOnce(ctx, httpClient, target)
+		if err == nil || !again {
+			return err
 		}
-		req.Header.Set("User-Agent", curlAgent)
-
-		resp, err := httpClient.Do(req)
-		if err != nil {
-			lastErr = err
-			log.WithError(err).Debug("Request failed")
-			if isFatalHTTPErr(err) {
-				return fmt.Errorf("fatal error: %w", err)
-			}
-			continue
+		if ctx.Err() != nil {
+			return ctx.Err()
 		}
-		defer resp.Body.Close() //nolint:errcheck
-
-		// Write response
-		if resp.StatusCode >= 400 {
-			log.Warnf("HTTP %d: %s", resp.StatusCode, resp.Status)
-		}
-
-		n, err := io.Copy(output, resp.Body)
-		if err != nil {
-			lastErr = err
-			log.WithError(err).Debug("Failed to read response")
-			continue
-		}
-
-		if curlOutput != "" {
-			cmdutil.Printf("Downloaded %d bytes to %s\n", n, curlOutput)
-		}
-		return nil
+		lastErr = err
+		log.WithError(err).Debug("Request failed")
 	}
-
 	return fmt.Errorf("all attempts failed: %w", lastErr)
+}
+
+// curlFetchOnce does one request. again tells whether another try can help.
+func curlFetchOnce(ctx context.Context, httpClient *http.Client, target string) (again bool, err error) {
+	method, body := http.MethodGet, io.Reader(nil)
+	if curlData != "" {
+		method, body = http.MethodPost, strings.NewReader(curlData)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, target, body)
+	if err != nil {
+		return false, fmt.Errorf("failed to create request: %w", err)
+	}
+	if curlData != "" {
+		req.Header.Set("Content-Type", "text/plain")
+	}
+	req.Header.Set("User-Agent", curlAgent)
+
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		if isFatalHTTPErr(err) {
+			return false, fmt.Errorf("fatal error: %w", err)
+		}
+		return true, err
+	}
+	defer resp.Body.Close() //nolint:errcheck
+
+	if resp.StatusCode >= 400 {
+		return false, curlStatusError(resp.StatusCode, resp.Body)
+	}
+	if curlOutput == "" {
+		n, err := io.Copy(cmdutil.Stdout(), resp.Body)
+		if err != nil {
+			// What was printed cannot be taken back, so a second try would follow it.
+			return n == 0, fmt.Errorf("response ended after %d bytes: %w", n, err)
+		}
+		return false, nil
+	}
+	n, err := curlOutputWrite(curlOutput, resp.Body)
+	if err != nil {
+		return true, err
+	}
+	cmdutil.Printf("Downloaded %d bytes to %s\n", n, curlOutput)
+	return false, nil
+}
+
+// curlStatusError prints the body of an error answer, unless --out is set, and
+// returns the status as an error.
+func curlStatusError(status int, body io.Reader) error {
+	if curlOutput == "" {
+		_, _ = io.Copy(cmdutil.Stdout(), body) //nolint:errcheck
+	}
+	return fmt.Errorf("HTTP %d %s", status, http.StatusText(status))
 }
 
 // startDmsgClient starts a standalone dmsg client
@@ -414,17 +431,38 @@ func startDmsgClient(ctx context.Context, log *logging.Logger, pk cipher.PubKey,
 	return dmsgC, stop, nil
 }
 
+// dmsgStartTimeout limits how long a standalone client may take to connect.
+const dmsgStartTimeout = 30 * time.Second
+
+// startDmsgClientWithin is startDmsgClient with a limit on the start alone. The
+// client keeps using its context, so that must not carry the deadline itself.
+func startDmsgClientWithin(ctx context.Context, log *logging.Logger, pk cipher.PubKey, sk cipher.SecKey, timeout time.Duration) (*dmsg.Client, func(), error) {
+	return dmsgStartWithin(ctx, timeout, func(ctx context.Context) (*dmsg.Client, func(), error) {
+		return startDmsgClient(ctx, log, pk, sk)
+	})
+}
+
+func dmsgStartWithin(ctx context.Context, timeout time.Duration, start func(context.Context) (*dmsg.Client, func(), error)) (*dmsg.Client, func(), error) {
+	clientCtx, cancel := context.WithCancel(ctx)
+	limit := time.AfterFunc(timeout, cancel)
+	c, stop, err := start(clientCtx)
+	if !limit.Stop() && err == nil {
+		stop()
+		err = context.Canceled
+	}
+	if err != nil {
+		if clientCtx.Err() != nil && ctx.Err() == nil {
+			err = fmt.Errorf("no dmsg connection within %s", timeout)
+		}
+		cancel()
+		return nil, nil, err
+	}
+	return c, func() { stop(); cancel() }, nil
+}
+
 // startDmsgClientWT starts a standalone dmsg client whose server session is
-// dialed over WebTransport (HTTP/3-over-QUIC) with NO TCP/QUIC fallback.
-//
-// Unlike startDmsgClient it does NOT seed from the embedded server set: the
-// WebTransport endpoint (Server.AddressWT) and its pinned self-signed cert
-// hash (Server.CertHashWT) live only in the discovery-PUBLISHED entry, not in
-// the address-only embedded seed. So the server set is fetched from the HTTP
-// dmsg-discovery (discURL) — those entries carry AddressWT + CertHashWT — and
-// WithCarriers(WT)+WithStrictCarrier make the session dial WebTransport and
-// forbid a silent fall-back to TCP/QUIC. A successful fetch through this
-// client therefore proves the traffic actually rode dmsg-over-WebTransport.
+// dialed over WebTransport only. The discovery entries carry the WebTransport
+// address and certificate hash, the embedded servers do not.
 func startDmsgClientWT(ctx context.Context, log *logging.Logger, pk cipher.PubKey, sk cipher.SecKey, discURL string) (*dmsg.Client, func(), error) {
 	if discURL == "" {
 		discURL = deployment.Prod.DmsgDiscovery
@@ -432,32 +470,58 @@ func startDmsgClientWT(ctx context.Context, log *logging.Logger, pk cipher.PubKe
 	if discURL == "" {
 		return nil, nil, fmt.Errorf("no dmsg-discovery URL for --wt; pass --disc http://<host>:<port>")
 	}
+	httpDisc, dmsgDisc := discURL, ""
+	var servers []disc.Entry
+	if strings.HasPrefix(discURL, "dmsg://") {
+		// Only a dmsg client can read this discovery, so ask with a normal one first.
+		var err error
+		if servers, err = dmsgServersOverDmsg(ctx, log, discURL); err != nil {
+			return nil, nil, fmt.Errorf("read the servers from %s: %w", discURL, err)
+		}
+		httpDisc, dmsgDisc = "", discURL
+	}
+	return dmsgStartWithin(ctx, dmsgStartTimeout, func(ctx context.Context) (*dmsg.Client, func(), error) {
+		bootstrap, err := dmsgboot.BootstrapDmsg(ctx, log, pk, sk, servers, httpDisc, dmsgDisc, "",
+			dmsgboot.WithCarriers(dmsg.CarrierWT), dmsgboot.WithStrictCarrier())
+		if err != nil {
+			return nil, nil, fmt.Errorf("dmsg bootstrap (wt): %w", err)
+		}
+		select {
+		case <-ctx.Done():
+			bootstrap.Close()
+			return nil, nil, ctx.Err()
+		case <-bootstrap.Client.Ready():
+			log.Debug("DMSG client ready (WebTransport carrier)")
+		}
+		return bootstrap.Client, bootstrap.Close, nil
+	})
+}
 
-	// embeddedServers=nil + a plain-HTTP discovery URL makes BootstrapDmsg
-	// fetch the full server entries (incl. AddressWT/CertHashWT) from
-	// discovery, and resolve the request's destination PK over the same HTTP
-	// discovery. dmsgDiscoveryDmsg is left empty (we want HTTP discovery, not
-	// dmsg-only, since the WT bootstrap has no prior session to read it over).
-	bootstrap, err := dmsgboot.BootstrapDmsg(ctx, log, pk, sk, nil, discURL, "", "",
-		dmsgboot.WithCarriers(dmsg.CarrierWT), dmsgboot.WithStrictCarrier())
+// dmsgServersOverDmsg lists the servers that offer WebTransport, read from a
+// dmsg:// discovery with a client of its own.
+func dmsgServersOverDmsg(ctx context.Context, log *logging.Logger, discURL string) ([]disc.Entry, error) {
+	pk, sk := cipher.GenerateKeyPair()
+	c, stop, err := startDmsgClientWithin(ctx, log, pk, sk, dmsgStartTimeout)
 	if err != nil {
-		return nil, nil, fmt.Errorf("dmsg bootstrap (wt): %w", err)
+		return nil, err
 	}
-	dmsgC := bootstrap.Client
-	closer := bootstrap.Close
-
-	select {
-	case <-ctx.Done():
-		closer()
-		return nil, nil, ctx.Err()
-	case <-dmsgC.Ready():
-		log.Debug("DMSG client ready (WebTransport carrier)")
-	case <-time.After(30 * time.Second):
-		closer()
-		return nil, nil, fmt.Errorf("timeout waiting for dmsg client (wt)")
+	defer stop()
+	ctx, cancel := context.WithTimeout(ctx, dmsgStartTimeout)
+	defer cancel()
+	entries, err := disc.NewHTTP(discURL, &http.Client{Transport: dmsghttp.MakeHTTPTransport(ctx, c)}, log).AllServers(ctx)
+	if err != nil {
+		return nil, err
 	}
-
-	return dmsgC, closer, nil
+	var servers []disc.Entry
+	for _, e := range entries {
+		if e != nil && e.Server != nil && e.Server.AddressWT != "" {
+			servers = append(servers, *e)
+		}
+	}
+	if len(servers) == 0 {
+		return nil, errors.New("no server offers WebTransport")
+	}
+	return servers, nil
 }
 
 func rpcClient(_ *cobra.Command) (visorapi.API, error) {
@@ -470,19 +534,62 @@ func rpcClient(_ *cobra.Command) (visorapi.API, error) {
 	return visorapi.NewRPCClient(log, conn, visorapi.RPCPrefix, 0), nil
 }
 
-func prepareOutputFile(path string, replace bool) (*os.File, error) {
+// curlOutputCheck refuses an existing file without --replace. It opens nothing,
+// so a request that fails leaves the file as it was.
+func curlOutputCheck(path string, replace bool) error {
 	_, err := os.Stat(path)
-	if err == nil {
-		// File exists
-		if !replace {
-			return nil, fmt.Errorf("file already exists: %s (use -r to replace)", path)
-		}
-		return os.OpenFile(path, os.O_WRONLY|os.O_TRUNC, 0644) //nolint:gosec
-	}
 	if errors.Is(err, fs.ErrNotExist) {
-		return os.Create(path) //nolint:gosec
+		_, err = os.Stat(filepath.Dir(path))
+		return err
 	}
-	return nil, err
+	if err == nil && !replace {
+		return fmt.Errorf("file already exists: %s (use -r to replace)", path)
+	}
+	return err
+}
+
+// curlOutputWrite writes body to path once all of it has arrived.
+func curlOutputWrite(path string, body io.Reader) (int64, error) {
+	old, err := os.Stat(path)
+	if err == nil && !old.Mode().IsRegular() {
+		return curlOutputCopy(path, body)
+	}
+	exists := err == nil
+	staged, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
+	if err != nil && exists {
+		staged, err = os.CreateTemp("", "dmsg-curl.*")
+	}
+	if err != nil {
+		return 0, err
+	}
+	defer func() {
+		_ = staged.Close()           //nolint:errcheck
+		_ = os.Remove(staged.Name()) //nolint:errcheck
+	}()
+	n, err := io.Copy(staged, body)
+	if err != nil {
+		return n, err
+	}
+	if exists {
+		// Written in place, so the file keeps its owner, mode and links.
+		if _, err := staged.Seek(0, io.SeekStart); err != nil {
+			return n, err
+		}
+		return curlOutputCopy(path, staged)
+	}
+	if err := errors.Join(staged.Close(), os.Chmod(staged.Name(), 0o644)); err != nil { //nolint:gosec
+		return n, err
+	}
+	return n, os.Rename(staged.Name(), path)
+}
+
+func curlOutputCopy(path string, body io.Reader) (int64, error) {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644) //nolint:gosec
+	if err != nil {
+		return 0, err
+	}
+	n, err := io.Copy(f, body)
+	return n, errors.Join(err, f.Close())
 }
 
 func isFatalHTTPErr(err error) bool {
