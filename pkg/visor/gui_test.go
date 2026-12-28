@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"net/rpc"
 	"os"
 	"regexp"
 	"runtime"
@@ -19,6 +20,7 @@ import (
 	"github.com/skycoin/skywire/pkg/servicedisc"
 	"github.com/skycoin/skywire/pkg/skyenv"
 	"github.com/skycoin/skywire/pkg/visor/ui2"
+	"github.com/skycoin/skywire/pkg/visor/visorapi"
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
 
@@ -99,4 +101,53 @@ func TestTrayOnlyConfig(t *testing.T) {
 	require.Equal(t, "http://127.0.0.1:8000", getHVAddr(conf))
 	require.False(t, isVPNExists(conf))
 	stopVisor()
+}
+
+type trayTestVisor struct{ stopped bool }
+
+func (v *trayTestVisor) Suspended(_ *struct{}, out *bool) error {
+	*out = v.stopped
+	return nil
+}
+
+// TestTrayRPCReconnect restarts the visor of a running tray.
+func TestTrayRPCReconnect(t *testing.T) {
+	serve := func(addr string, visor *trayTestVisor) (net.Listener, chan net.Conn) {
+		server := rpc.NewServer()
+		require.NoError(t, server.RegisterName(visorapi.RPCPrefix, visor))
+		listener, err := net.Listen("tcp", addr)
+		require.NoError(t, err)
+		conns := make(chan net.Conn, 4)
+		go func() {
+			for {
+				conn, err := listener.Accept()
+				if err != nil {
+					return
+				}
+				conns <- conn
+				go server.ServeConn(conn)
+			}
+		}()
+		return listener, conns
+	}
+	listener, conns := serve("127.0.0.1:0", &trayTestVisor{})
+	addr := listener.Addr().String()
+	tray := trayRPCConnect(addr, logging.MustGetLogger("t"))
+	suspended, err := tray.suspended()
+	require.NoError(t, err)
+	require.False(t, suspended)
+
+	require.NoError(t, listener.Close())
+	require.NoError(t, (<-conns).Close())
+	_, err = tray.suspended()
+	require.Error(t, err, "no visor runs")
+
+	listener, _ = serve(addr, &trayTestVisor{stopped: true})
+	defer listener.Close() //nolint:errcheck
+	suspended, err = tray.suspended()
+	require.NoError(t, err)
+	require.True(t, suspended, "the new visor answers")
+	suspended, err = tray.client().Suspended()
+	require.NoError(t, err)
+	require.True(t, suspended, "the buttons use the new connection")
 }

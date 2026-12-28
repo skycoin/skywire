@@ -20,6 +20,7 @@ function StartType { (Get-CimInstance Win32_Service -Filter "Name='skywire'").St
 function Visors { ,@(Get-CimInstance Win32_Process -Filter "Name='skywire.exe'" | Where-Object { $_.CommandLine -match " visor " -and $_.CommandLine -notmatch "systray-only" }) }
 function Trays { ,@(Get-CimInstance Win32_Process -Filter "Name='skywire.exe'" | Where-Object { $_.CommandLine -match "systray-only" }) }
 function Windows($id) { (Get-Process -Id $id).MainWindowHandle -ne 0 }
+function Denied { (Get-Content "$dir\skywire-config.json" -Raw | ConvertFrom-Json).transport.network.deny -join "," }
 function Key { (Get-Content "$dir\skywire-config.json" -Raw | ConvertFrom-Json).pk }
 function Page {
     foreach ($i in 1..60) {
@@ -56,6 +57,15 @@ Add-LocalGroupMember -SID S-1-5-32-545 -Member tester -ErrorAction SilentlyConti
 $tester = New-Object Management.Automation.PSCredential("$env:COMPUTERNAME\tester", $secure)
 New-Item -ItemType Directory C:\t -Force | Out-Null
 icacls C:\t /grant "*S-1-5-32-545:(OI)(CI)M" | Out-Null
+# An administrator like those of a home computer. A click runs without administrator rights
+# and skywire.bat asks for them. The CI machines say yes to that without a window.
+New-LocalUser boss -Password $secure | Out-Null
+Add-LocalGroupMember -SID S-1-5-32-544 -Member boss
+$boss = New-Object Management.Automation.PSCredential("$env:COMPUTERNAME\boss", $secure)
+function Icon {
+    Start-Process cmd.exe -ArgumentList "/c `"$dir\skywire.bat`"" -Credential $boss -WorkingDirectory C:\t -LoadUserProfile
+    Start-Sleep 10
+}
 # Runs one line of cmd as a user without rights and returns what it printed.
 function AsTester($line) {
     Set-Content C:\t\run.cmd "@echo off`r`n$line`r`necho exit %errorlevel%"
@@ -79,11 +89,15 @@ try {
     Remove-Item $dir, "$env:ProgramData\Skywire" -Recurse -Force
 
     Step "update from the release while the icon runs the visor"
+    Start-Process cmd.exe -ArgumentList "/c fltmc >nul 2>&1 && echo full> C:\t\boss.txt || echo filtered> C:\t\boss.txt" -Credential $boss -WorkingDirectory C:\t -LoadUserProfile
+    Start-Sleep 10
+    Check ((Get-Content C:\t\boss.txt).Trim() -eq "filtered") "a click of an administrator has no administrator rights"
     Msi "/i $released"
     Add-Content $conf "# kept"
     $key = Key
-    Start-Process cmd.exe -ArgumentList "/c `"$dir\skywire.bat`""
+    Icon
     Check (Page) "the released version answers"
+    Sky cli visor network set --deny icontest0* | Out-Null
     Msi "/i $new"
     Check ((Visors).Count -eq 0) "the update closed the visor of the icon"
     Check ((State) -eq "Stopped" -and (StartType) -eq "Manual") "the service is registered and off"
@@ -93,8 +107,11 @@ try {
     Closed "$env:ProgramData\Skywire"
 
     Step "the icon without the service, as before"
-    Start-Process cmd.exe -ArgumentList "/c `"$dir\skywire.bat`""
+    Icon
     Check (Page) "the page answers"
+    Check ((Key) -eq $key -and (Denied) -eq "icontest0*") "with the key and the settings from before the update"
+    Sky cli visor network set --deny icontest1* | Out-Null
+    Check ((Denied) -eq "icontest1*") "it saves a setting"
     Start-Service skywire
     Start-Sleep 5
     Check ((Get-NetTCPConnection -LocalPort 8000 -State Listen).OwningProcess -ne (Get-CimInstance Win32_Service -Filter "Name='skywire'").ProcessId) "the service waits for the visor of the icon"
@@ -164,10 +181,9 @@ try {
     $sddl = (& icacls.exe $socket /L | Out-String)
     Write-Host "terminal socket: $sddl"
     Check ($LASTEXITCODE -eq 0 -and $sddl -match "SYSTEM:" -and $sddl -notmatch "Users:|Everyone:|Authenticated") "only administrators can use the terminal of the service"
-    # -Wait would also wait for the tray.
-    (Start-Process cmd.exe -ArgumentList "/c `"$dir\skywire.bat`"" -PassThru).WaitForExit()
+    Icon
     Check ((Visors).Count -eq 1) "the icon starts no second visor"
-    (Start-Process cmd.exe -ArgumentList "/c `"$dir\skywire.bat`"" -PassThru).WaitForExit(); Start-Sleep 5
+    Icon
     Get-CimInstance Win32_Process -Filter "Name='skywire.exe'" | ForEach-Object { Write-Host "$($_.SessionId) $($_.CommandLine)" }
     $trays = Trays
     Check ($trays.Count -eq 1) "two clicks give one tray"
@@ -175,6 +191,8 @@ try {
     $id = (Visors)[0].ProcessId
     Sky service restart | Out-Null
     Check ((Page) -and (Visors)[0].ProcessId -ne $id) "skywire service restart"
+    Start-Sleep 5
+    Check (netstat -ano | Select-String "127.0.0.1:3435 +ESTABLISHED +$($trays[0].ProcessId)$") "the tray connects to the new visor"
     Sky autoconfig | Out-Null
     Check ((Page) -and (Visors).Count -eq 1) "skywire autoconfig restarts it"
     Stop-Process -Id (Visors)[0].ProcessId -Force
