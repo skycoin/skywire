@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/0magnet/sftp"
 
@@ -221,6 +222,7 @@ func (hv *Hypervisor) ui2FilesTransfer(w http.ResponseWriter, r *http.Request, u
 
 // ui2FilesDownload sends a file as it is and a folder as a zip file.
 func (hv *Hypervisor) ui2FilesDownload(w http.ResponseWriter, r *http.Request) {
+	ui2FilesTimeoutsClear(w)
 	session, ok := hv.ui2FilesTransfer(w, r, r.URL.Query().Get("user"))
 	if !ok {
 		return
@@ -271,6 +273,14 @@ func (hv *Hypervisor) ui2FilesDownload(w http.ResponseWriter, r *http.Request) {
 		hv.logger.WithError(err).Info("A file was not sent completely.")
 		panic(http.ErrAbortHandler)
 	}
+}
+
+// ui2FilesTimeoutsClear lifts the web server's limits of 5 and 10 seconds for this request.
+// A copy takes as long as it takes, and a browser can pause it.
+func ui2FilesTimeoutsClear(w http.ResponseWriter) {
+	control := http.NewResponseController(w)
+	_ = control.SetReadDeadline(time.Time{})  //nolint:errcheck // a test recorder has none
+	_ = control.SetWriteDeadline(time.Time{}) //nolint:errcheck
 }
 
 // ui2FilesSend sends size bytes of file. An io.LimitReader around the file would
@@ -355,6 +365,7 @@ func ui2FilesZip(w io.Writer, client *sftp.Client, from, name string) error {
 // ui2FilesUpload writes the files of the form as they arrive. The fields
 // path, user and replace come before them.
 func (hv *Hypervisor) ui2FilesUpload(w http.ResponseWriter, r *http.Request) {
+	ui2FilesTimeoutsClear(w)
 	form, err := r.MultipartReader()
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
