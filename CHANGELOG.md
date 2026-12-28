@@ -27,7 +27,7 @@ updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 ### Fixed
 
 - `skywire visor --systray-only`, a tray icon for a visor that runs as a service, stopped at
-  the start. It also connects again after a restart of the visor. (#6929)
+  the start. It also connects again after a restart of the visor. (#6929, #6931)
 
 ## 1.3.148
 
