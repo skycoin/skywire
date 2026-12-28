@@ -1,4 +1,4 @@
-// Package releasesig pkg/releasesig/releasesig.go c4-vis-cli
+// Package releasesig pkg/releasesig/releasesig.go c0-vis-cli
 //
 // Package releasesig signs and verifies release checksum files with a
 // hybrid of Ed25519 and ML-DSA-65 (FIPS 204). A signature is valid only

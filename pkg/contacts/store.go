@@ -1,4 +1,4 @@
-// Package contacts pkg/contacts/store.go c3-vis-core
+// Package contacts pkg/contacts/store.go c1-vis-core
 package contacts
 
 import (

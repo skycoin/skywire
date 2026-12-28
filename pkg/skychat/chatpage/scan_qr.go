@@ -1,6 +1,6 @@
 //go:build !tinygo && !mobile
 
-// Package chatpage pkg/skychat/chatpage/scan_qr.go c4-app-chat
+// Package chatpage pkg/skychat/chatpage/scan_qr.go c3-app-chat
 package chatpage
 
 import (

@@ -1,4 +1,4 @@
-// Package contacts pkg/contacts/contacts.go c3-vis-core
+// Package contacts pkg/contacts/contacts.go c1-vis-core
 //
 // The visor's address book: the people its operator knows, with the skywire
 // keys, mail addresses and payment addresses that reach them. One store serves

@@ -9,8 +9,7 @@
 # does NOT decide which domain a package belongs to — domain and system are a
 # documentation grouping with no Go analogue (an `app` package importing `net`
 # is normal), and the source standard is explicit that they must not become a
-# lint rule. The one part that IS enforced, the layer, is enforced by the Go
-# compiler already: import cycles do not build.
+# lint rule. `make check-layers` checks the layer against the imports.
 #
 # Generated files (the Go "Code generated ... DO NOT EDIT." header) and
 # testdata are skipped: a tag there would be lost on the next generate.

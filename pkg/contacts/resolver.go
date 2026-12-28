@@ -1,4 +1,4 @@
-// Package contacts pkg/contacts/resolver.go c3-vis-core
+// Package contacts pkg/contacts/resolver.go c1-vis-core
 //
 // Contacts as names in the resolving proxies and SkyDNS: a contact named
 // "My Home Server" with one skywire key is reachable as myhomeserver.dmsg and

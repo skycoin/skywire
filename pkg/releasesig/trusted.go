@@ -1,4 +1,4 @@
-// Package releasesig pkg/releasesig/trusted.go c4-vis-cli
+// Package releasesig pkg/releasesig/trusted.go c0-vis-cli
 package releasesig
 
 import (
