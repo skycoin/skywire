@@ -6,6 +6,43 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
+## 1.3.146
+
+Fixes the start of Skywire on a Chinese Windows, and data that was lost when a
+connection closed.
+
+Operators:
+
+- Check `VPNSERVERWL` and `PROXYSERVERWL` in skywire.conf once. A key you removed on a
+  running visor before this update may still be listed there. (#6895)
+- A port mapped in the hypervisor UI from now on answers only on the visor's own machine.
+  Tick "Share with the local network" if other devices need it. Saved ports stay
+  shared. (#6897)
+- `cli vpn start <pk>` and `cli proxy start <pk>` also save that server in
+  skywire.conf. (#6895)
+- `cli proxy list --json` and `cli vpn list --json` hide offline servers, as the plain
+  lists do. `--noton` shows all. (#6894)
+- `skywire doc serve` listens on 127.0.0.1. Use `--addr :8085` for the network. (#6894)
+- `wisp serve` accepts websites only from its `--origin` list. (#6892)
+
+### Added
+
+- `cli cat --reply-wait` sets how long to wait for more output after the input ended. (#6896)
+
+### Fixed
+
+- Windows: the Skywire icon starts the visor when the character set is a multibyte one,
+  such as Chinese. It opened new windows without end. (#6900)
+- App settings changed on a running visor, such as a whitelist or the killswitch, stay
+  after the next autoconfig. (#6895)
+- Data sent just before a connection closed is no longer lost. (#6893)
+- A connection that the other side closes at once ends, and no longer hangs. (#6898)
+- `cli cat` and forwarded ports keep a reply that comes after the input ended.
+  `cli cat listen` keeps input that came before the other side connected. (#6896)
+- Skychat: the messages of a large group load in minutes, not in an hour. (#6885)
+- Browser visor: faster files and WebTransport, no more freeze of a tab that runs a
+  Worker, and more peers with the TinyGo build. (#6888, #6889, #6890, #6891)
+
 ## 1.3.145
 
 Fixes the visor in a browser tab, which has not started since 1.3.140.
