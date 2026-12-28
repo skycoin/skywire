@@ -15,9 +15,9 @@ import (
 	"github.com/0magnet/sftp"
 
 	"github.com/skycoin/skywire/pkg/cipher"
-	"github.com/skycoin/skywire/pkg/dmsg/dmsg"
 	"github.com/skycoin/skywire/pkg/pty"
 	"github.com/skycoin/skywire/pkg/skyenv"
+	"github.com/skycoin/skywire/pkg/visor/ui2"
 )
 
 const (
@@ -33,6 +33,8 @@ type fileSession struct {
 	*sftp.Client
 	// root is true when the visor serves the files as root.
 	root bool
+	// link is how the session reaches the visor, or empty for this one.
+	link ui2.FilesLink
 	idle *time.Timer
 }
 
@@ -87,7 +89,7 @@ func (s *fileSessions) keep(key fileSessionKey, session *fileSession) {
 
 // fileSessionOpen opens an sftp session with the visor of key.
 func (hv *Hypervisor) fileSessionOpen(key fileSessionKey) (*fileSession, error) {
-	rwc, err := hv.fileSessionDial(key)
+	rwc, link, err := hv.fileSessionDial(key)
 	if err != nil {
 		return nil, err
 	}
@@ -98,7 +100,7 @@ func (hv *Hypervisor) fileSessionOpen(key fileSessionKey) (*fileSession, error) 
 		_ = rwc.Close() //nolint:errcheck
 		return nil, err
 	}
-	session := &fileSession{Client: client}
+	session := &fileSession{Client: client, link: link}
 	// The owner of /proc/self is no help: sftp on Android leaves owners out,
 	// which reads as 0.
 	if status, err := client.Open("/proc/self/status"); err == nil {
@@ -120,10 +122,12 @@ func processStatusRoot(status io.Reader) bool {
 	return false
 }
 
-func (hv *Hypervisor) fileSessionDial(key fileSessionKey) (io.ReadWriteCloser, error) {
+// fileSessionDial makes a direct transport first, as the pty does. Over DMSG servers a file
+// between two devices of one network can take many minutes.
+func (hv *Hypervisor) fileSessionDial(key fileSessionKey) (io.ReadWriteCloser, ui2.FilesLink, error) {
 	if key.pk == hv.c.PK {
 		if hv.visor == nil || hv.visor.dmsgPty == nil {
-			return nil, errUI2FilesNotServed
+			return nil, "", errUI2FilesNotServed
 		}
 		served, conn := net.Pipe()
 		go func() {
@@ -131,16 +135,35 @@ func (hv *Hypervisor) fileSessionDial(key fileSessionKey) (io.ReadWriteCloser, e
 				hv.logger.WithError(err).Debug("The file session of the Files tab ended.")
 			}
 		}()
-		return conn, nil
+		return conn, "", nil
 	}
-	conn, err := SkynetFirstUIDialer(hv.dmsgC, dmsg.Addr{PK: key.pk, Port: skyenv.DmsgPtyPort}).Dial()
+	var ensureTransport func(context.Context, cipher.PubKey) error
+	if hv.visor != nil {
+		ensureTransport = hv.visor.ensureDirectTransport
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), fileSessionWait)
+	defer cancel()
+	conn, err := buildDmsgptyDialer(hv.dmsgC, ensureTransport).DialStream(ctx, key.pk, skyenv.DmsgPtyPort)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
+	link := fileSessionLink(conn)
+	hv.logger.WithField("pk", key.pk.String()).WithField("link", string(link)).Info("Opened a file session.")
 	rwc, err := pty.OpenSftpConnAs(conn, key.user)
 	if err != nil {
 		_ = conn.Close() //nolint:errcheck
-		return nil, err
+		return nil, "", err
 	}
-	return rwc, nil
+	return rwc, link, nil
+}
+
+func fileSessionLink(conn net.Conn) ui2.FilesLink {
+	skynetConn, ok := conn.(interface{ Routed() bool })
+	switch {
+	case !ok:
+		return ui2.FilesLinkDmsg
+	case skynetConn.Routed():
+		return ui2.FilesLinkRoute
+	}
+	return ui2.FilesLinkDirect
 }

@@ -19,6 +19,9 @@
     }
   },
   "files": {
+    "link-direct": "连接方式：直接连接",
+    "link-route": "连接方式：经过其他 visor，可能较慢",
+    "link-dmsg": "连接方式：经过 DMSG 服务器，传输大文件时较慢",
     "title": "文件",
     "help": "此 visor 所在计算机上的文件。该 visor 必须允许此面板的公钥，与终端相同。",
     "root-title": "您正在以 root 身份操作。",

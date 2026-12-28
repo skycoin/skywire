@@ -19,6 +19,9 @@
     }
   },
   "files": {
+    "link-direct": "Connection: direct",
+    "link-route": "Connection: through other visors, which can be slower",
+    "link-dmsg": "Connection: through a DMSG server, which is slow for large files",
     "title": "Files",
     "help": "The files on the computer this visor runs on. The visor must allow this dashboard's key, as it does for the terminal.",
     "root-title": "You are working as root.",
