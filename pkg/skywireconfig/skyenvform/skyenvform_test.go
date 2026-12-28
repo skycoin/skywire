@@ -6,11 +6,10 @@ import (
 	"testing"
 
 	"github.com/skycoin/skywire/pkg/skywireconfig/autoconfigcmd"
-	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
-func testState(vals map[string]string) visorapi.SkyenvState {
-	return visorapi.SkyenvState{Exists: true, Writable: true, Values: vals, Flags: autoconfigcmd.Describe()}
+func testState(vals map[string]string) autoconfigcmd.SkyenvState {
+	return autoconfigcmd.SkyenvState{Exists: true, Writable: true, Values: vals, Flags: autoconfigcmd.Describe()}
 }
 
 func rowByKey(t *testing.T, rows []Row, key string) Row {
@@ -26,7 +25,7 @@ func rowByKey(t *testing.T, rows []Row, key string) Row {
 
 func TestSettingRowsOnePerVariable(t *testing.T) {
 	rows := Rows(testState(map[string]string{
-		"ISHYPERVISOR": "true", "HYPERVISORPKS": "aa bb", "DMSGWEBSK": visorapi.SkyenvRedacted,
+		"ISHYPERVISOR": "true", "HYPERVISORPKS": "aa bb", "DMSGWEBSK": autoconfigcmd.SkyenvRedacted,
 	}))
 	seen := map[string]bool{}
 	for _, r := range rows {
@@ -56,7 +55,7 @@ func TestSettingRowsOnePerVariable(t *testing.T) {
 
 func TestSettingsEdits(t *testing.T) {
 	rows := Rows(testState(map[string]string{
-		"MINDMSGSESS": "3", "HYPERVISORPKS": "aa bb", "DMSGWEBSK": visorapi.SkyenvRedacted,
+		"MINDMSGSESS": "3", "HYPERVISORPKS": "aa bb", "DMSGWEBSK": autoconfigcmd.SkyenvRedacted,
 		"PROXYSERVER": "true", "LOGLVL": "debug", "SURVEYPKS": "",
 	}))
 	for i := range rows {
@@ -131,7 +130,7 @@ func TestCheckAndCommand(t *testing.T) {
 	if Check(hvpks, "nope") == "" {
 		t.Fatal("pks check")
 	}
-	got := Command(rows, visorapi.SkyenvEdits{Set: map[string]string{"skychat": "true", "loglvl": "a b"}, Unset: []string{"ishv"}})
+	got := Command(rows, autoconfigcmd.SkyenvEdits{Set: map[string]string{"skychat": "true", "loglvl": "a b"}, Unset: []string{"ishv"}})
 	if want := "sudo skywire autoconfig '--loglvl=a b' --skychat=true --ishv=" + rowByKey(t, rows, "ISHYPERVISOR").Default; got != want {
 		t.Fatalf("Command = %q, want %q", got, want)
 	}

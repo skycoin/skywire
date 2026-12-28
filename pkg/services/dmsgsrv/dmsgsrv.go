@@ -154,7 +154,7 @@ func (s *service) Run(ctx context.Context) error {
 	if s.cfg.MetricsAddr == "" {
 		m = metrics.NewEmpty()
 	} else {
-		m = metrics.NewVictoriaMetrics()
+		m = newServerMetrics()
 	}
 	metricsutil.ServeHTTPMetrics(ctx, log, s.cfg.MetricsAddr)
 

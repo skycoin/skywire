@@ -12,12 +12,12 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/skycoin/skywire/pkg/cxo/feedlist"
 	"github.com/skycoin/skywire/pkg/cxo/treestore"
 	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/skychat/pairing"
 	"github.com/skycoin/skywire/pkg/skyenv"
 	"github.com/skycoin/skywire/pkg/telemetrywire"
-	"github.com/skycoin/skywire/pkg/visor/logserver"
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
@@ -152,8 +152,8 @@ func (v *Visor) UnregisterCXOFeed(name string) error {
 
 // ListCXOFeeds implements logserver.CXOFeedsLister with the system and user feeds, sorted by
 // port.
-func (v *Visor) ListCXOFeeds() []logserver.CXOFeedEntry {
-	out := []logserver.CXOFeedEntry{
+func (v *Visor) ListCXOFeeds() []feedlist.Entry {
+	out := []feedlist.Entry{
 		{
 			Name:        systemCXOFeedName,
 			DmsgPort:    skyenv.DmsgCXOPort,
@@ -163,7 +163,7 @@ func (v *Visor) ListCXOFeeds() []logserver.CXOFeedEntry {
 	}
 	v.cxoUserFeedsMu.Lock()
 	for _, fd := range v.cxoUserFeeds {
-		out = append(out, logserver.CXOFeedEntry{
+		out = append(out, feedlist.Entry{
 			Name:        fd.name,
 			DmsgPort:    fd.port,
 			Description: fd.description,
@@ -374,7 +374,7 @@ func (v *Visor) closeAllCXOUserFeeds() error {
 	return firstErr
 }
 
-func sortFeedsByPort(feeds []logserver.CXOFeedEntry) {
+func sortFeedsByPort(feeds []feedlist.Entry) {
 	for i := 1; i < len(feeds); i++ {
 		for j := i; j > 0 && feeds[j-1].DmsgPort > feeds[j].DmsgPort; j-- {
 			feeds[j-1], feeds[j] = feeds[j], feeds[j-1]

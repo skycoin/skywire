@@ -1,6 +1,6 @@
 // Package visorconfig pkg/visor/visorconfig/v1_runtime.go c3-vis-core
-// The V1 mutators that take a launcher, kept off js (!js) because pkg/app/launcher does not
-// compile there.
+//
+// The changes of the V1 config that the running app launcher must see too.
 
 package visorconfig
 
@@ -11,13 +11,18 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/skycoin/skywire/pkg/app/appserver"
-	"github.com/skycoin/skywire/pkg/app/launcher"
+	"github.com/skycoin/skywire/pkg/app/appserver/spec"
 	"github.com/skycoin/skywire/pkg/routing"
 )
 
+// AppLauncher is the part of the app launcher that a config change updates.
+type AppLauncher interface {
+	ResetConfig(conf spec.AppLauncherConfig)
+	SetAppAutoStart(name string, autoStart bool) bool
+}
+
 // UpdateAppAutostart sets an app's autostart and flushes the config if changed.
-func (v1 *V1) UpdateAppAutostart(launch *launcher.AppLauncher, appName string, autoStart bool) error {
+func (v1 *V1) UpdateAppAutostart(launch AppLauncher, appName string, autoStart bool) error {
 	v1.mu.Lock()
 	defer v1.mu.Unlock()
 	conf := v1.Launcher
@@ -39,7 +44,7 @@ func (v1 *V1) UpdateAppAutostart(launch *launcher.AppLauncher, appName string, a
 }
 
 // UpdateAppArg updates an app's CLI flag and flushes the config if changed.
-func (v1 *V1) UpdateAppArg(launch *launcher.AppLauncher, appName, argName string, value any) error {
+func (v1 *V1) UpdateAppArg(launch AppLauncher, appName, argName string, value any) error {
 	v1.mu.Lock()
 	defer v1.mu.Unlock()
 
@@ -58,7 +63,7 @@ func (v1 *V1) UpdateAppArg(launch *launcher.AppLauncher, appName, argName string
 	if !configChanged {
 		return nil
 	}
-	launch.ResetConfig(launcher.AppLauncherConfig{
+	launch.ResetConfig(spec.AppLauncherConfig{
 		VisorPK:       v1.PK,
 		Apps:          conf.Apps,
 		ServerAddr:    conf.ServerAddr,
@@ -68,7 +73,7 @@ func (v1 *V1) UpdateAppArg(launch *launcher.AppLauncher, appName, argName string
 }
 
 // UpdateAppArgBatch updates several CLI flags of an app and flushes the config if changed.
-func (v1 *V1) UpdateAppArgBatch(launch *launcher.AppLauncher, appName string, args map[string]any) error {
+func (v1 *V1) UpdateAppArgBatch(launch AppLauncher, appName string, args map[string]any) error {
 	v1.mu.Lock()
 	defer v1.mu.Unlock()
 
@@ -81,7 +86,7 @@ func (v1 *V1) UpdateAppArgBatch(launch *launcher.AppLauncher, appName string, ar
 	if !configChanged {
 		return nil
 	}
-	launch.ResetConfig(launcher.AppLauncherConfig{
+	launch.ResetConfig(spec.AppLauncherConfig{
 		VisorPK:       v1.PK,
 		Apps:          conf.Apps,
 		ServerAddr:    conf.ServerAddr,
@@ -92,7 +97,7 @@ func (v1 *V1) UpdateAppArgBatch(launch *launcher.AppLauncher, appName string, ar
 
 // UpdateAppEnv sets or deletes (empty value) a KEY=value in an app's Env, flushing and
 // resetting the launcher so it applies at the next start.
-func (v1 *V1) UpdateAppEnv(launch *launcher.AppLauncher, appName, key, value string) error {
+func (v1 *V1) UpdateAppEnv(launch AppLauncher, appName, key, value string) error {
 	v1.mu.Lock()
 	defer v1.mu.Unlock()
 
@@ -105,7 +110,7 @@ func (v1 *V1) UpdateAppEnv(launch *launcher.AppLauncher, appName, key, value str
 	if !configChanged {
 		return nil
 	}
-	launch.ResetConfig(launcher.AppLauncherConfig{
+	launch.ResetConfig(spec.AppLauncherConfig{
 		VisorPK:       v1.PK,
 		Apps:          conf.Apps,
 		ServerAddr:    conf.ServerAddr,
@@ -116,7 +121,7 @@ func (v1 *V1) UpdateAppEnv(launch *launcher.AppLauncher, appName, key, value str
 
 // UpdateAppEnvBatch is UpdateAppEnv for many keys, with one flush and launcher reset. An
 // empty value deletes its key.
-func (v1 *V1) UpdateAppEnvBatch(launch *launcher.AppLauncher, appName string, env map[string]string) error {
+func (v1 *V1) UpdateAppEnvBatch(launch AppLauncher, appName string, env map[string]string) error {
 	v1.mu.Lock()
 	defer v1.mu.Unlock()
 
@@ -133,7 +138,7 @@ func (v1 *V1) UpdateAppEnvBatch(launch *launcher.AppLauncher, appName string, en
 	if !configChanged {
 		return nil
 	}
-	launch.ResetConfig(launcher.AppLauncherConfig{
+	launch.ResetConfig(spec.AppLauncherConfig{
 		VisorPK:       v1.PK,
 		Apps:          conf.Apps,
 		ServerAddr:    conf.ServerAddr,
@@ -179,7 +184,7 @@ func updateEnvEntry(conf *Launcher, appName, key, value string) bool {
 }
 
 // UpdateAppPort update app port for communicat with visor
-func (v1 *V1) UpdateAppPort(launch *launcher.AppLauncher, appName string, port uint16) error {
+func (v1 *V1) UpdateAppPort(launch AppLauncher, appName string, port uint16) error {
 	v1.mu.Lock()
 	defer v1.mu.Unlock()
 	requestPort := routing.Port(port)
@@ -201,7 +206,7 @@ func (v1 *V1) UpdateAppPort(launch *launcher.AppLauncher, appName string, port u
 		return fmt.Errorf("app not available")
 	}
 
-	launch.ResetConfig(launcher.AppLauncherConfig{
+	launch.ResetConfig(spec.AppLauncherConfig{
 		VisorPK:       v1.PK,
 		Apps:          conf.Apps,
 		ServerAddr:    conf.ServerAddr,
@@ -211,7 +216,7 @@ func (v1 *V1) UpdateAppPort(launch *launcher.AppLauncher, appName string, port u
 }
 
 // DeleteAppArg Delete entire of args of a custom app
-func (v1 *V1) DeleteAppArg(launch *launcher.AppLauncher, appName string) error {
+func (v1 *V1) DeleteAppArg(launch AppLauncher, appName string) error {
 	v1.mu.Lock()
 	defer v1.mu.Unlock()
 
@@ -222,7 +227,7 @@ func (v1 *V1) DeleteAppArg(launch *launcher.AppLauncher, appName string) error {
 	if !configChanged {
 		return nil
 	}
-	launch.ResetConfig(launcher.AppLauncherConfig{
+	launch.ResetConfig(spec.AppLauncherConfig{
 		VisorPK:       v1.PK,
 		Apps:          conf.Apps,
 		ServerAddr:    conf.ServerAddr,
@@ -232,13 +237,13 @@ func (v1 *V1) DeleteAppArg(launch *launcher.AppLauncher, appName string) error {
 }
 
 // AddAppConfig add new config to apps if name was not same
-func (v1 *V1) AddAppConfig(launch *launcher.AppLauncher, appName, binaryName string) error {
+func (v1 *V1) AddAppConfig(launch AppLauncher, appName, binaryName string) error {
 	v1.mu.Lock()
 	defer v1.mu.Unlock()
 
 	// The binary is exec'd from bin_path, so a name escaping it would be arbitrary code
 	// execution through the app-add APIs.
-	if !launcher.ValidBinaryName(binaryName) {
+	if !spec.ValidBinaryName(binaryName) {
 		return fmt.Errorf("invalid app binary name %q: must be a relative path inside bin_path without \"..\"", binaryName)
 	}
 
@@ -260,9 +265,9 @@ func (v1 *V1) AddAppConfig(launch *launcher.AppLauncher, appName, binaryName str
 		}
 	}
 
-	conf.Apps = append(conf.Apps, appserver.AppConfig{Name: appName, Binary: binaryName, Port: routing.Port(randomNumber)}) //nolint: gosec
+	conf.Apps = append(conf.Apps, spec.AppConfig{Name: appName, Binary: binaryName, Port: routing.Port(randomNumber)}) //nolint: gosec
 
-	launch.ResetConfig(launcher.AppLauncherConfig{
+	launch.ResetConfig(spec.AppLauncherConfig{
 		VisorPK:       v1.PK,
 		Apps:          conf.Apps,
 		ServerAddr:    conf.ServerAddr,
@@ -273,7 +278,7 @@ func (v1 *V1) AddAppConfig(launch *launcher.AppLauncher, appName, binaryName str
 
 // UpdateAppArgsFull replaces an app's whole Args, for the app-settings panel's shell-string
 // editing.
-func (v1 *V1) UpdateAppArgsFull(launch *launcher.AppLauncher, appName string, args []string) error {
+func (v1 *V1) UpdateAppArgsFull(launch AppLauncher, appName string, args []string) error {
 	v1.mu.Lock()
 	defer v1.mu.Unlock()
 
@@ -283,7 +288,7 @@ func (v1 *V1) UpdateAppArgsFull(launch *launcher.AppLauncher, appName string, ar
 			continue
 		}
 		conf.Apps[i].Args = args
-		launch.ResetConfig(launcher.AppLauncherConfig{
+		launch.ResetConfig(spec.AppLauncherConfig{
 			VisorPK:       v1.PK,
 			Apps:          conf.Apps,
 			ServerAddr:    conf.ServerAddr,
@@ -296,7 +301,7 @@ func (v1 *V1) UpdateAppArgsFull(launch *launcher.AppLauncher, appName string, ar
 
 // UpdateAppEnvFull replaces an app's whole Env, so keys missing from the new list are
 // deleted.
-func (v1 *V1) UpdateAppEnvFull(launch *launcher.AppLauncher, appName string, env []string) error {
+func (v1 *V1) UpdateAppEnvFull(launch AppLauncher, appName string, env []string) error {
 	v1.mu.Lock()
 	defer v1.mu.Unlock()
 
@@ -306,7 +311,7 @@ func (v1 *V1) UpdateAppEnvFull(launch *launcher.AppLauncher, appName string, env
 			continue
 		}
 		conf.Apps[i].Env = env
-		launch.ResetConfig(launcher.AppLauncherConfig{
+		launch.ResetConfig(spec.AppLauncherConfig{
 			VisorPK:       v1.PK,
 			Apps:          conf.Apps,
 			ServerAddr:    conf.ServerAddr,
@@ -319,7 +324,7 @@ func (v1 *V1) UpdateAppEnvFull(launch *launcher.AppLauncher, appName string, env
 
 // UpdateAppLauncherMode persists an app's launcher mode, "" (visor default), "internal" or
 // "external".
-func (v1 *V1) UpdateAppLauncherMode(launch *launcher.AppLauncher, appName, mode string) error {
+func (v1 *V1) UpdateAppLauncherMode(launch AppLauncher, appName, mode string) error {
 	switch mode {
 	case "", "internal", "external":
 	default:
@@ -334,7 +339,7 @@ func (v1 *V1) UpdateAppLauncherMode(launch *launcher.AppLauncher, appName, mode 
 			continue
 		}
 		conf.Apps[i].LauncherMode = mode
-		launch.ResetConfig(launcher.AppLauncherConfig{
+		launch.ResetConfig(spec.AppLauncherConfig{
 			VisorPK:       v1.PK,
 			Apps:          conf.Apps,
 			ServerAddr:    conf.ServerAddr,
@@ -347,7 +352,7 @@ func (v1 *V1) UpdateAppLauncherMode(launch *launcher.AppLauncher, appName, mode 
 
 // DeleteAppConfig removes an app and flushes, erroring if absent. The caller must stop a
 // running proc first.
-func (v1 *V1) DeleteAppConfig(launch *launcher.AppLauncher, appName string) error {
+func (v1 *V1) DeleteAppConfig(launch AppLauncher, appName string) error {
 	v1.mu.Lock()
 	defer v1.mu.Unlock()
 
@@ -364,7 +369,7 @@ func (v1 *V1) DeleteAppConfig(launch *launcher.AppLauncher, appName string) erro
 	}
 	conf.Apps = append(conf.Apps[:idx], conf.Apps[idx+1:]...)
 
-	launch.ResetConfig(launcher.AppLauncherConfig{
+	launch.ResetConfig(spec.AppLauncherConfig{
 		VisorPK:       v1.PK,
 		Apps:          conf.Apps,
 		ServerAddr:    conf.ServerAddr,

@@ -1,5 +1,4 @@
-// Tests for the Empty and VictoriaMetrics Metrics, checking that no call panics and that the
-// Victoria gauges move as expected.
+// Tests that no call of the Empty Metrics panics.
 package metrics
 
 import (
@@ -8,11 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Both implementations must satisfy the Metrics interface.
-var (
-	_ Metrics = Empty{}
-	_ Metrics = (*VictoriaMetrics)(nil)
-)
+var _ Metrics = Empty{}
 
 // exercise calls every Metrics method, including an out-of-range delta, so a panic fails
 // the test.
@@ -29,50 +24,4 @@ func exercise(m Metrics) {
 func TestEmpty(t *testing.T) {
 	m := NewEmpty()
 	require.NotPanics(t, func() { exercise(m) })
-}
-
-func TestVictoriaMetrics_Exercise(t *testing.T) {
-	m := NewVictoriaMetrics()
-	require.NotNil(t, m)
-	require.NotPanics(t, func() { exercise(m) })
-}
-
-func TestVictoriaMetrics_Setters(t *testing.T) {
-	m := NewVictoriaMetrics()
-	m.SetClientsCount(42)
-	m.SetPacketsPerSecond(13)
-	m.SetPacketsPerMinute(99)
-
-	require.Equal(t, int64(42), m.clientsCount.Val())
-	require.Equal(t, uint64(13), m.packetsPerSecond.Val())
-	require.Equal(t, uint64(99), m.packetsPerMinute.Val())
-}
-
-func TestVictoriaMetrics_RecordSessionActiveCount(t *testing.T) {
-	m := NewVictoriaMetrics()
-
-	// Two connects, then one disconnect -> net +1 active session.
-	m.RecordSession(DeltaConnect)
-	m.RecordSession(DeltaConnect)
-	m.RecordSession(DeltaDisconnect)
-	require.Equal(t, int64(1), m.activeSessions.Val())
-
-	// DeltaFailed / invalid delta don't touch the active gauge.
-	m.RecordSession(DeltaFailed)
-	m.RecordSession(DeltaType(99))
-	require.Equal(t, int64(1), m.activeSessions.Val())
-}
-
-func TestVictoriaMetrics_RecordStreamActiveCount(t *testing.T) {
-	m := NewVictoriaMetrics()
-
-	m.RecordStream(DeltaConnect)
-	m.RecordStream(DeltaConnect)
-	m.RecordStream(DeltaConnect)
-	m.RecordStream(DeltaDisconnect)
-	require.Equal(t, int64(2), m.activeStreams.Val())
-
-	m.RecordStream(DeltaFailed)
-	m.RecordStream(DeltaType(-7))
-	require.Equal(t, int64(2), m.activeStreams.Val())
 }

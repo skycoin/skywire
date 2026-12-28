@@ -5,6 +5,7 @@
 package spec
 
 import (
+	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/routing"
 )
 
@@ -37,4 +38,14 @@ type AppConfig struct {
 	// RoutingPolicy overrides the visor routing policy for this app, as "@/path.star",
 	// "@/path.wasm" or inline Starlark (docs/routing_policy_rfc.md).
 	RoutingPolicy string `json:"routing_policy,omitempty"`
+}
+
+// AppLauncherConfig configures the launcher.
+type AppLauncherConfig struct {
+	VisorPK       cipher.PubKey
+	Apps          []AppConfig
+	ServerAddr    string
+	BinPath       string
+	LocalPath     string
+	DisplayNodeIP bool
 }

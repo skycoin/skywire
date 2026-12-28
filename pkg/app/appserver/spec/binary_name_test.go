@@ -1,5 +1,5 @@
-// Package launcher pkg/app/launcher/binary_name_test.go c2-vis-appsvc
-package launcher
+// Package spec pkg/app/appserver/spec/binary_name_test.go c2-vis-appsvc
+package spec
 
 import "testing"
 

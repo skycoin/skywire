@@ -1,7 +1,7 @@
 // Package skyenvform pkg/skywireconfig/skyenvform/skyenvform.go c3-vis-core
 //
 // Package skyenvform is the form side of a skywire.conf editor that works
-// through the visor's skyenv API (visorapi.SkyenvState), the same calls
+// through the visor's skyenv API (autoconfigcmd.SkyenvState), the same calls
 // `skywire cli visor skyenv` makes: one row per variable, and the edits a
 // filled-in form amounts to. The desk's settings window and the hypervisor
 // UI's settings tab both use it.
@@ -15,7 +15,6 @@ import (
 	"strings"
 
 	"github.com/skycoin/skywire/pkg/skywireconfig/autoconfigcmd"
-	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
 // Row is one skywire.conf variable as a settings form shows it.
@@ -43,7 +42,7 @@ type Row struct {
 // Rows turns the visor's skyenv state into one row per variable, in the
 // order autoconfig registers the flags. The secret key is left out: the
 // visor refuses to change it from here.
-func Rows(st visorapi.SkyenvState) []Row {
+func Rows(st autoconfigcmd.SkyenvState) []Row {
 	var rows []Row
 	at := map[string]int{}
 	for _, f := range st.Flags {
@@ -71,7 +70,7 @@ func rowFor(f autoconfigcmd.Flag, vals map[string]string) Row {
 	}
 	if v, ok := vals[f.EnvKey]; ok {
 		r.Set = true
-		r.Secret = v == visorapi.SkyenvRedacted
+		r.Secret = v == autoconfigcmd.SkyenvRedacted
 		r.Value = v
 		if r.Format == "bashArray" {
 			r.Value = strings.Join(strings.Fields(v), ",")
@@ -104,8 +103,8 @@ type Change struct {
 // Edits compares the form with the rows it was built from and returns the
 // edits for SetSkyenv, with a preview line per change. Rows the form did not
 // include, and locked rows, are left alone.
-func Edits(rows []Row, form map[string]Input) (visorapi.SkyenvEdits, []Change, error) {
-	edits := visorapi.SkyenvEdits{Set: map[string]string{}}
+func Edits(rows []Row, form map[string]Input) (autoconfigcmd.SkyenvEdits, []Change, error) {
+	edits := autoconfigcmd.SkyenvEdits{Set: map[string]string{}}
 	var changes []Change
 	for _, r := range rows {
 		in, ok := form[r.Key]
@@ -130,14 +129,14 @@ func Edits(rows []Row, form map[string]Input) (visorapi.SkyenvEdits, []Change, e
 			if r.Format == "bashArray" {
 				v = normalizeList(v)
 			}
-			if r.Set && v == r.Value || r.Secret && v == visorapi.SkyenvRedacted {
+			if r.Set && v == r.Value || r.Secret && v == autoconfigcmd.SkyenvRedacted {
 				continue
 			}
 			send := v
 			if r.Format == "bool" {
 				b, err := parseBool(v)
 				if err != nil {
-					return visorapi.SkyenvEdits{}, nil, fmt.Errorf("%s: %w", r.Key, err)
+					return autoconfigcmd.SkyenvEdits{}, nil, fmt.Errorf("%s: %w", r.Key, err)
 				}
 				if r.Set && b == (r.Value == "true") {
 					continue
@@ -147,7 +146,7 @@ func Edits(rows []Row, form map[string]Input) (visorapi.SkyenvEdits, []Change, e
 			}
 			edits.Set[r.Flag] = send
 			to := v
-			if r.Secret || visorapi.SkyenvSecret(r.Key) {
+			if r.Secret || autoconfigcmd.SkyenvSecret(r.Key) {
 				to = "(changed)"
 			}
 			changes = append(changes, Change{r.Key, from, to})
@@ -191,7 +190,7 @@ func parseBool(v string) (bool, error) {
 // would accept it. The visor makes the same checks on save.
 func Check(r Row, value string) string {
 	v := strings.TrimSpace(value)
-	if v == "" || r.Secret && v == visorapi.SkyenvRedacted {
+	if v == "" || r.Secret && v == autoconfigcmd.SkyenvRedacted {
 		return ""
 	}
 	if r.Format == "int" {
@@ -214,7 +213,7 @@ func Check(r Row, value string) string {
 // a visor that cannot write its own conf file. autoconfig has no unset, so an
 // unset sets the default instead. It also regenerates skywire.json and
 // restarts the visor, which applies the change.
-func Command(rows []Row, edits visorapi.SkyenvEdits) string {
+func Command(rows []Row, edits autoconfigcmd.SkyenvEdits) string {
 	byFlag := map[string]Row{}
 	for _, r := range rows {
 		byFlag[r.Flag] = r

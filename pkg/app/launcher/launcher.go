@@ -20,7 +20,7 @@ import (
 	"github.com/skycoin/skywire/pkg/app/appcommon"
 	"github.com/skycoin/skywire/pkg/app/appnet"
 	"github.com/skycoin/skywire/pkg/app/appserver"
-	"github.com/skycoin/skywire/pkg/cipher"
+	"github.com/skycoin/skywire/pkg/app/appserver/spec"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsg"
 	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/router"
@@ -53,15 +53,8 @@ type AppLauncher struct {
 	extraEnvs map[string][]string
 }
 
-// AppLauncherConfig configures the launcher.
-type AppLauncherConfig struct {
-	VisorPK       cipher.PubKey
-	Apps          []appserver.AppConfig
-	ServerAddr    string
-	BinPath       string
-	LocalPath     string
-	DisplayNodeIP bool
-}
+// AppLauncherConfig is defined in appserver/spec, so the visor config needs no launcher.
+type AppLauncherConfig = spec.AppLauncherConfig
 
 // ResetConfig resets the launcher config.
 func (l *AppLauncher) ResetConfig(conf AppLauncherConfig) {

@@ -4,8 +4,8 @@ package deskhost
 import (
 	"strings"
 
+	"github.com/skycoin/skywire/pkg/skywireconfig/autoconfigcmd"
 	"github.com/skycoin/skywire/pkg/skywireconfig/skyenvform"
-	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
 // deskOwned are the variables desk-boot.js sets on every load, so an edit
@@ -26,7 +26,7 @@ func hostOnly(key string) bool {
 }
 
 // settingRows is the settings window's rows, the desk's own variables locked.
-func settingRows(st visorapi.SkyenvState) []skyenvform.Row {
+func settingRows(st autoconfigcmd.SkyenvState) []skyenvform.Row {
 	rows := skyenvform.Rows(st)
 	for i := range rows {
 		rows[i].Locked = deskOwned[rows[i].Key]

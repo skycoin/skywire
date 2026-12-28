@@ -16,6 +16,7 @@ import (
 	"github.com/skycoin/skywire/pkg/app/appserver"
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/contacts"
+	"github.com/skycoin/skywire/pkg/cxo/feedlist"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsg"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsgasync"
 	"github.com/skycoin/skywire/pkg/netutil"
@@ -24,6 +25,7 @@ import (
 	"github.com/skycoin/skywire/pkg/routing"
 	"github.com/skycoin/skywire/pkg/servicedisc"
 	"github.com/skycoin/skywire/pkg/skymail"
+	"github.com/skycoin/skywire/pkg/skywireconfig/autoconfigcmd"
 	"github.com/skycoin/skywire/pkg/transport"
 	"github.com/skycoin/skywire/pkg/visor/dmsgtracker"
 	"github.com/skycoin/skywire/pkg/visor/logserver"
@@ -850,7 +852,7 @@ func (proxyDefaultAPI) UnregisterCXOFeed(_ string) error {
 	return ErrProxyNotSupported
 }
 
-func (proxyDefaultAPI) ListCXOFeeds() []logserver.CXOFeedEntry {
+func (proxyDefaultAPI) ListCXOFeeds() []feedlist.Entry {
 	return nil
 }
 
@@ -1463,12 +1465,12 @@ func (proxyDefaultAPI) MailSetSettings(_ visorapi.MailSettingsUpdate) error {
 	return ErrProxyNotSupported
 }
 
-func (proxyDefaultAPI) Skyenv() (visorapi.SkyenvState, error) {
-	return visorapi.SkyenvState{}, ErrProxyNotSupported
+func (proxyDefaultAPI) Skyenv() (autoconfigcmd.SkyenvState, error) {
+	return autoconfigcmd.SkyenvState{}, ErrProxyNotSupported
 }
 
-func (proxyDefaultAPI) SetSkyenv(_ visorapi.SkyenvEdits) (visorapi.SkyenvState, error) {
-	return visorapi.SkyenvState{}, ErrProxyNotSupported
+func (proxyDefaultAPI) SetSkyenv(_ autoconfigcmd.SkyenvEdits) (autoconfigcmd.SkyenvState, error) {
+	return autoconfigcmd.SkyenvState{}, ErrProxyNotSupported
 }
 
 func (proxyDefaultAPI) EmbeddedServiceControl(_, _ string) error {

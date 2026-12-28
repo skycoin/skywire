@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/skycoin/skywire/pkg/skywireconfig/autoconfigcmd"
 	"github.com/skycoin/skywire/pkg/skywireconfig/skyenvfile"
-	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
 func TestSkyenvRoundTrip(t *testing.T) {
@@ -21,7 +21,7 @@ func TestSkyenvRoundTrip(t *testing.T) {
 	if err != nil || st.Exists {
 		t.Fatalf("missing file: exists=%v err=%v", st.Exists, err)
 	}
-	if _, err := v.SetSkyenv(visorapi.SkyenvEdits{Set: map[string]string{"ishv": "true"}}); err == nil {
+	if _, err := v.SetSkyenv(autoconfigcmd.SkyenvEdits{Set: map[string]string{"ishv": "true"}}); err == nil {
 		t.Fatal("editing a missing file should fail, not create it")
 	}
 
@@ -29,7 +29,7 @@ func TestSkyenvRoundTrip(t *testing.T) {
 	if err := os.WriteFile(p, []byte(src), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	st, err = v.SetSkyenv(visorapi.SkyenvEdits{
+	st, err = v.SetSkyenv(autoconfigcmd.SkyenvEdits{
 		Set:   map[string]string{"ishv": "true", "vpnrouter-passphrase": "hunter22"},
 		Unset: []string{"public"},
 	})
@@ -43,7 +43,7 @@ func TestSkyenvRoundTrip(t *testing.T) {
 		t.Errorf("ISHYPERVISOR = %q", st.Values["ISHYPERVISOR"])
 	}
 	for _, k := range []string{"SK", "VPNROUTERPASSPHRASE"} {
-		if st.Values[k] != visorapi.SkyenvRedacted {
+		if st.Values[k] != autoconfigcmd.SkyenvRedacted {
 			t.Errorf("%s leaked: %q", k, st.Values[k])
 		}
 	}
@@ -51,17 +51,17 @@ func TestSkyenvRoundTrip(t *testing.T) {
 		t.Error("no flag metadata")
 	}
 
-	if _, err := v.SetSkyenv(visorapi.SkyenvEdits{Set: map[string]string{"vpnrouter-passphrase": visorapi.SkyenvRedacted}}); err != nil {
+	if _, err := v.SetSkyenv(autoconfigcmd.SkyenvEdits{Set: map[string]string{"vpnrouter-passphrase": autoconfigcmd.SkyenvRedacted}}); err != nil {
 		t.Fatal(err)
 	}
 	if got := readTestFile(t, p); !strings.Contains(got, "VPNROUTERPASSPHRASE='hunter22'") {
 		t.Errorf("echoed redaction overwrote the secret:\n%s", got)
 	}
 
-	if _, err := v.SetSkyenv(visorapi.SkyenvEdits{Set: map[string]string{"sk": "11bb"}}); err == nil {
+	if _, err := v.SetSkyenv(autoconfigcmd.SkyenvEdits{Set: map[string]string{"sk": "11bb"}}); err == nil {
 		t.Error("sk edit should be refused")
 	}
-	if _, err := v.SetSkyenv(visorapi.SkyenvEdits{Set: map[string]string{"nosuchflag": "1"}}); err == nil {
+	if _, err := v.SetSkyenv(autoconfigcmd.SkyenvEdits{Set: map[string]string{"nosuchflag": "1"}}); err == nil {
 		t.Error("unknown flag should be refused")
 	}
 	got := readTestFile(t, p)
@@ -100,7 +100,7 @@ func TestSkyenvEditsTheRecordedFile(t *testing.T) {
 	conf.Skyenv = recorded
 	v := &Visor{conf: conf}
 
-	st, err := v.SetSkyenv(visorapi.SkyenvEdits{Set: map[string]string{"ishv": "true"}})
+	st, err := v.SetSkyenv(autoconfigcmd.SkyenvEdits{Set: map[string]string{"ishv": "true"}})
 	if err != nil {
 		t.Fatal(err)
 	}

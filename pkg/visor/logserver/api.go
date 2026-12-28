@@ -22,6 +22,7 @@ import (
 
 	"github.com/skycoin/skywire/pkg/buildinfo"
 	"github.com/skycoin/skywire/pkg/cipher"
+	"github.com/skycoin/skywire/pkg/cxo/feedlist"
 	"github.com/skycoin/skywire/pkg/flightrec"
 	"github.com/skycoin/skywire/pkg/gcmon"
 	"github.com/skycoin/skywire/pkg/httputil"
@@ -82,14 +83,6 @@ type HealthStatsProvider interface {
 	GetNetworkTypes() []string
 }
 
-// CXOFeedEntry describes one CXO TreeStore feed that subscribers reach over DMSG.
-type CXOFeedEntry struct {
-	Name        string `json:"name"`
-	DmsgPort    uint16 `json:"dmsg_port"`
-	Description string `json:"description,omitempty"`
-	System      bool   `json:"system,omitempty"`
-}
-
 // RelatedNodesProvider gives the managed visors and trusted hypervisors, shown only to
 // authenticated callers because they reveal management topology. Nil renders nothing.
 type RelatedNodesProvider interface {
@@ -103,7 +96,7 @@ type RelatedNodesProvider interface {
 // CXOFeedsLister lists the CXO feeds the visor publishes, both system and user. It is
 // metadata only, and feed content is served over DMSG.
 type CXOFeedsLister interface {
-	ListCXOFeeds() []CXOFeedEntry
+	ListCXOFeeds() []feedlist.Entry
 }
 
 // API register all the API endpoints.
@@ -241,7 +234,7 @@ func New(log *logging.Logger, localPath, _ string, whitelistedPKs, surveyPKs []c
 	// Public catalog of the CXO feeds published over DMSG, with names and ports.
 	r.HandleFunc("GET /feeds", func(w http.ResponseWriter, _ *http.Request) {
 		if api.cxoFeedsLister == nil {
-			writeJSON(w, http.StatusOK, []CXOFeedEntry{})
+			writeJSON(w, http.StatusOK, []feedlist.Entry{})
 			return
 		}
 		writeJSON(w, http.StatusOK, api.cxoFeedsLister.ListCXOFeeds())
