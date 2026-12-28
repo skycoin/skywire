@@ -46,7 +46,9 @@ dmsg. --transport picks one. <pk>@<host>:<port> goes over TCP to the peer's
 		if err != nil {
 			return fmt.Errorf("ptyfs: %w", err)
 		}
+		driveWindowCheck()
 		return webdavTargetRun(cmd, args[0], func(ctx context.Context, url, peer string) error {
+			defer driveLabelSet(url, driveLabel(args[0]))()
 			if err := driveAttach(ctx, url, at, mountReadOnly); err != nil {
 				return fmt.Errorf("ptyfs: mount %s: %w", at, err)
 			}
@@ -78,6 +80,14 @@ var umountCmd = &cobra.Command{
 		}
 		return nil
 	},
+}
+
+// driveLabel names the drive after the peer as the user typed it.
+func driveLabel(target string) string {
+	if _, peer, found := strings.Cut(target, "://"); found {
+		target = peer
+	}
+	return "Skywire " + target
 }
 
 // driveCommand runs a mount tool of the system and returns what it printed as the error.
