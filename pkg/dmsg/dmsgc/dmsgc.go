@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"slices"
 
-	"github.com/skycoin/skywire/pkg/app/appevent"
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/dmsg/disc"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsg"
@@ -62,25 +61,12 @@ func (d *lanPriorityDisc) AllServers(ctx context.Context) ([]*disc.Entry, error)
 }
 
 // New builds the visor's single dmsg client, as a second one on the same PK self-evicts.
-// Wire httpC.Transport after it returns.
-func New(pk cipher.PubKey, sk cipher.SecKey, eb *appevent.Broadcaster, conf *DmsgConfig, httpC *http.Client, directClient disc.APIClient, directOnly bool, masterLogger *logging.MasterLogger) *dmsg.Client {
+// Wire httpC.Transport after it returns. The callbacks report the sessions to the caller.
+func New(pk cipher.PubKey, sk cipher.SecKey, callbacks *dmsg.ClientCallbacks, conf *DmsgConfig, httpC *http.Client, directClient disc.APIClient, directOnly bool, masterLogger *logging.MasterLogger) *dmsg.Client {
 	primary := conf.Primary()
 	dmsgConf := &dmsg.Config{
-		MinSessions: primary.SessionsCount,
-		Callbacks: &dmsg.ClientCallbacks{
-			OnSessionDial: func(network, addr string) error {
-				data := appevent.TCPDialData{RemoteNet: network, RemoteAddr: addr}
-				event := appevent.NewEvent(appevent.TCPDial, data)
-				_ = eb.Broadcast(context.Background(), event) //nolint:errcheck
-				// @evanlinjin: An error is not returned here as this will cancel the session dial.
-				return nil
-			},
-			OnSessionDisconnect: func(network, addr string, _ error) {
-				data := appevent.TCPCloseData{RemoteNet: network, RemoteAddr: addr}
-				event := appevent.NewEvent(appevent.TCPClose, data)
-				_ = eb.Broadcast(context.Background(), event) //nolint:errcheck
-			},
-		},
+		MinSessions:          primary.SessionsCount,
+		Callbacks:            callbacks,
 		ConnectedServersType: primary.ConnectedServersType,
 		OnlyServers:          OnlyServers(primary),
 		Protocol:             primary.Protocol,

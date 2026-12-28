@@ -1,4 +1,4 @@
-// Package dmsgscp pkg/dmsg/dmsgscp/const.go c3-net-dmsg
+// Package dmsgscp pkg/dmsg/dmsgscp/const.go c3-vis-pty
 //
 // scp over dmsg wire constants, default port and the host's safety caps.
 package dmsgscp

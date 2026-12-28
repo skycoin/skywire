@@ -1,4 +1,4 @@
-// Package dmsgscp pkg/dmsg/dmsgscp/protocol.go c3-net-dmsg
+// Package dmsgscp pkg/dmsg/dmsgscp/protocol.go c3-vis-pty
 //
 // Header parsing and ack helpers for an scp-like protocol. D and E records are rejected, and
 // callers must still run paths through ResolveSafePath.

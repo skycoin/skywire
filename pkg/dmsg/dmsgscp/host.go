@@ -1,4 +1,4 @@
-// Package dmsgscp pkg/dmsg/dmsgscp/host.go c3-net-dmsg
+// Package dmsgscp pkg/dmsg/dmsgscp/host.go c3-vis-pty
 //
 // scp over dmsg, host side. It authorizes the remote PK, reads the role line and serves one
 // request after another per stream. The accept loop mirrors pty/host.go.
@@ -19,13 +19,11 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/skycoin/skywire/pkg/app/appnet"
 	"github.com/skycoin/skywire/pkg/cipher"
 	dmsg "github.com/skycoin/skywire/pkg/dmsg/dmsg"
 	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/netutil"
 	"github.com/skycoin/skywire/pkg/pty"
-	"github.com/skycoin/skywire/pkg/routing"
 )
 
 // Whitelist is an alias for pty.Whitelist, so one instance can serve both daemons.
@@ -153,16 +151,14 @@ func (h *Host) ServeListener(ctx context.Context, lis net.Listener) error {
 	}
 }
 
-// remoteAddrToPK gets the PK from dmsg.Addr, appnet.Addr or routing.Addr. Without the last,
-// route-group conns are rejected and the client sees EOF.
+// remoteAddrToPK gets the PK from dmsg.Addr, or from appnet.Addr and routing.Addr, which
+// have the method. Without the last, route-group conns are rejected and the client sees EOF.
 func remoteAddrToPK(addr net.Addr) (cipher.PubKey, bool) {
 	switch a := addr.(type) {
 	case dmsg.Addr:
 		return a.PK, true
-	case appnet.Addr:
-		return a.PubKey, true
-	case routing.Addr:
-		return a.PubKey, true
+	case interface{ PK() cipher.PubKey }:
+		return a.PK(), true
 	}
 	return cipher.PubKey{}, false
 }

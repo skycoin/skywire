@@ -19,6 +19,7 @@ import (
 	dmsgcmdutil "github.com/skycoin/skywire/pkg/dmsg/cmdutil"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsg"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsgclient"
+	"github.com/skycoin/skywire/pkg/dmsg/noise"
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
@@ -105,7 +106,7 @@ the local service speaks all work unchanged.` + func() string {
 }
 
 func server() {
-	stopPProf := dmsgcmdutil.InitPProf(dlog, pprofMode, pprofAddr)
+	stopPProf := dmsgcmdutil.InitPProf(dlog, pprofMode, pprofAddr, noise.GetCacheStats)
 	defer stopPProf()
 
 	ctx, cancel := cmdutil.SignalContext(context.Background(), dlog)

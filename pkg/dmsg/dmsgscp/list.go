@@ -1,4 +1,4 @@
-// Package dmsgscp pkg/dmsg/dmsgscp/list.go c3-net-dmsg
+// Package dmsgscp pkg/dmsg/dmsgscp/list.go c3-vis-pty
 package dmsgscp
 
 import (

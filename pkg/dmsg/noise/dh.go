@@ -12,6 +12,8 @@ import (
 	"github.com/flynn/noise"
 	"github.com/skycoin/skycoin/src/cipher"
 	secp256k1 "github.com/skycoin/skycoin/src/cipher/secp256k1-go"
+
+	skycipher "github.com/skycoin/skywire/pkg/cipher"
 )
 
 // keypairPool holds ephemeral handshake keypairs generated in the background, using secp256k1
@@ -139,22 +141,13 @@ func ecdh(sk, pk []byte) ([]byte, error) {
 	return out, nil
 }
 
-// CacheStats is a snapshot of the DH cache counters. Evictions counts each dropped entry.
-type CacheStats struct {
-	Hits      uint64
-	Misses    uint64
-	Evictions uint64
-	Size      int
-	Capacity  int
-}
-
-// GetCacheStats returns a snapshot of the noise DH cache counters.
-// Safe to call concurrently with DH.
-func GetCacheStats() CacheStats {
+// GetCacheStats returns a snapshot of the noise DH cache counters. Evictions counts each
+// dropped entry. Safe to call concurrently with DH.
+func GetCacheStats() skycipher.CacheStats {
 	dhCacheMu.RLock()
 	size := len(dhCache)
 	dhCacheMu.RUnlock()
-	return CacheStats{
+	return skycipher.CacheStats{
 		Hits:      dhCacheHits.Load(),
 		Misses:    dhCacheMisses.Load(),
 		Evictions: dhCacheEvictions.Load(),

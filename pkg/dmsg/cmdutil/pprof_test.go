@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
@@ -27,14 +28,14 @@ func getFreePort(t *testing.T) string {
 
 func TestInitPProf_EmptyMode(t *testing.T) {
 	log := logging.MustGetLogger("test")
-	stop := InitPProf(log, "", "localhost:0")
+	stop := InitPProf(log, "", "localhost:0", noCache)
 	assert.NotNil(t, stop)
 	stop()
 }
 
 func TestInitPProf_UnknownMode(t *testing.T) {
 	log := logging.MustGetLogger("test")
-	stop := InitPProf(log, "invalid", "localhost:0")
+	stop := InitPProf(log, "invalid", "localhost:0", noCache)
 	assert.NotNil(t, stop)
 	stop()
 }
@@ -43,7 +44,7 @@ func TestInitPProf_HTTPMode(t *testing.T) {
 	log := logging.MustGetLogger("test")
 	addr := getFreePort(t)
 
-	stop := InitPProf(log, "http", addr)
+	stop := InitPProf(log, "http", addr, noCache)
 	defer stop()
 
 	// Wait for the server to start
@@ -59,7 +60,7 @@ func TestInitPProf_TraceMode(t *testing.T) {
 	log := logging.MustGetLogger("test")
 	addr := getFreePort(t)
 
-	stop := InitPProf(log, "trace", addr)
+	stop := InitPProf(log, "trace", addr, noCache)
 	defer stop()
 
 	time.Sleep(200 * time.Millisecond)
@@ -73,7 +74,7 @@ func TestInitPProf_TraceMode(t *testing.T) {
 
 func TestInitPProf_MemMode(t *testing.T) {
 	log := logging.MustGetLogger("test")
-	stop := InitPProf(log, "mem", "localhost:0")
+	stop := InitPProf(log, "mem", "localhost:0", noCache)
 	assert.NotNil(t, stop)
 	// stop() writes mem.pprof - just verify it doesn't panic
 	// Skip actual file creation in tests to avoid polluting test dirs
@@ -83,7 +84,7 @@ func TestInitPProf_MemMode(t *testing.T) {
 func TestCacheStatsHandler(t *testing.T) {
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/debug/cache", nil)
-	cacheStatsHandler(rec, req)
+	cacheStatsHandler(noCache)(rec, req)
 
 	assert.Equal(t, http.StatusOK, rec.Code)
 	assert.Equal(t, "application/json", rec.Header().Get("Content-Type"))
@@ -123,7 +124,7 @@ func TestInitPProf_HTTPMode_CacheEndpoint(t *testing.T) {
 	log := logging.MustGetLogger("test")
 	addr := getFreePort(t)
 
-	stop := InitPProf(log, "http", addr)
+	stop := InitPProf(log, "http", addr, noCache)
 	defer stop()
 
 	time.Sleep(200 * time.Millisecond)
@@ -141,7 +142,7 @@ func TestInitPProf_HTTPMode_GCTraceEndpoint(t *testing.T) {
 	log := logging.MustGetLogger("test")
 	addr := getFreePort(t)
 
-	stop := InitPProf(log, "http", addr)
+	stop := InitPProf(log, "http", addr, noCache)
 	defer stop()
 
 	time.Sleep(200 * time.Millisecond)
@@ -152,3 +153,5 @@ func TestInitPProf_HTTPMode_GCTraceEndpoint(t *testing.T) {
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
 	assert.Contains(t, resp.Header.Get("Content-Type"), "text/plain")
 }
+
+func noCache() cipher.CacheStats { return cipher.CacheStats{} }

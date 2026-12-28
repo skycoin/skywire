@@ -1,4 +1,4 @@
-// Package skyquic pkg/skyquic/webtransport.go c1-net-transport
+// Package skyquic pkg/skyquic/webtransport.go c0-com-util
 package skyquic
 
 import (

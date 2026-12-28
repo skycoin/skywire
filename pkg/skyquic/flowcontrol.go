@@ -1,4 +1,4 @@
-// Package skyquic pkg/skyquic/flowcontrol.go c1-net-transport
+// Package skyquic pkg/skyquic/flowcontrol.go c0-com-util
 //
 // Shared QUIC flow-control windows for every skywire QUIC-based carrier: the
 // skynet QUIC transport (squicr, pkg/transport/network), dmsg-over-QUIC

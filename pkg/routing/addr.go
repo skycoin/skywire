@@ -26,6 +26,11 @@ func (a Addr) Network() string {
 	return networkType
 }
 
+// PK returns the public key of the visor.
+func (a Addr) PK() cipher.PubKey {
+	return a.PubKey
+}
+
 func (a Addr) String() string {
 	return fmt.Sprintf("%s:%d", a.PubKey, a.Port)
 }

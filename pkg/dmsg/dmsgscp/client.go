@@ -1,4 +1,4 @@
-// Package dmsgscp pkg/dmsg/dmsgscp/client.go c3-net-dmsg
+// Package dmsgscp pkg/dmsg/dmsgscp/client.go c3-vis-pty
 //
 // scp over dmsg, client side. Hosts before 1.3.139 close the stream after one transfer, and
 // Tree handles both kinds.

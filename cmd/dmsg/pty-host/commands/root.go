@@ -22,6 +22,7 @@ import (
 	"github.com/skycoin/skywire/pkg/dmsg/disc"
 	dmsg "github.com/skycoin/skywire/pkg/dmsg/dmsg"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsgclient"
+	"github.com/skycoin/skywire/pkg/dmsg/noise"
 	"github.com/skycoin/skywire/pkg/fastjson"
 	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/pty"
@@ -150,7 +151,7 @@ var RootCmd = &cobra.Command{
 			log.Printf("Failed to output build info: %v", err)
 		}
 		log := logging.MustGetLogger("dmsgpty-host")
-		stopPProf := dmsgcmdutil.InitPProf(log, pprofMode, pprofAddr)
+		stopPProf := dmsgcmdutil.InitPProf(log, pprofMode, pprofAddr, noise.GetCacheStats)
 		defer stopPProf()
 		ctx, cancel := cmdutil.SignalContext(context.Background(), log)
 		defer cancel()

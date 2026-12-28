@@ -1,4 +1,4 @@
-// Package telemetrywire pkg/telemetrywire/checkpoints.go c3-vis-core
+// Package telemetrywire pkg/telemetrywire/checkpoints.go c2-net-transport
 //
 // Checkpoint shards carry each transport's stream digest checkpoints (see
 // pkg/transport/stream_digest.go) beside the telemetry shards, at

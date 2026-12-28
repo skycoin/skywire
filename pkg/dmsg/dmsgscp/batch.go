@@ -1,4 +1,4 @@
-// Package dmsgscp pkg/dmsg/dmsgscp/batch.go c3-net-dmsg
+// Package dmsgscp pkg/dmsg/dmsgscp/batch.go c3-vis-pty
 //
 // GET and PUT do not wait per file, so clients send many and read answers in order. Refusals
 // get a fatal line and a refused PUT's payload is dropped.
