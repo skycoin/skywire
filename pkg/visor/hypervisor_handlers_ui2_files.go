@@ -278,16 +278,13 @@ func (hv *Hypervisor) ui2FilesDownload(w http.ResponseWriter, r *http.Request) {
 func ui2FilesSend(w io.Writer, file io.WriterTo, size int64) error {
 	limited := &ui2FilesLimit{to: w, left: size}
 	_, err := file.WriteTo(limited)
-	if limited.left == 0 && errors.Is(err, errUI2FilesSent) {
+	if limited.left == 0 && errors.Is(err, io.ErrShortWrite) {
 		return nil
 	}
 	return err
 }
 
-// errUI2FilesSent ends the reading of a file that grew since its size was sent.
-var errUI2FilesSent = errors.New("the announced size is sent")
-
-// ui2FilesLimit passes left bytes on and refuses the rest.
+// ui2FilesLimit passes left bytes on and refuses the rest, as of a file that grew.
 type ui2FilesLimit struct {
 	to   io.Writer
 	left int64
@@ -301,7 +298,7 @@ func (l *ui2FilesLimit) Write(b []byte) (int, error) {
 	n, err := l.to.Write(b)
 	l.left -= int64(n)
 	if err == nil && over {
-		err = errUI2FilesSent
+		err = io.ErrShortWrite
 	}
 	return n, err
 }
