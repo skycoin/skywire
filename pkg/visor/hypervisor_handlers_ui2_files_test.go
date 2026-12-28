@@ -69,6 +69,33 @@ func TestUI2FilesApply(t *testing.T) {
 	require.FileExists(t, outside)
 }
 
+// A log file can grow between the header and the content.
+func TestUI2FilesSend(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses Unix paths")
+	}
+	client, at := filesTestClient(t), filepath.Join(t.TempDir(), "a")
+	content := bytes.Repeat([]byte("0123456789abcdef"), 20000)
+	require.NoError(t, os.WriteFile(at, content, 0o600))
+	for _, size := range []int{1, 32768, 100000, len(content) - 1, len(content)} {
+		file, err := client.Open(at)
+		require.NoError(t, err)
+		var sent bytes.Buffer
+		require.NoError(t, ui2FilesSend(&sent, file, int64(size)))
+		require.True(t, bytes.Equal(content[:size], sent.Bytes()), size)
+		require.NoError(t, file.Close())
+	}
+	file, err := client.Open(at)
+	require.NoError(t, err)
+	defer file.Close() //nolint:errcheck
+	require.ErrorIs(t, ui2FilesSend(failingWriter{}, file, int64(len(content))), io.ErrClosedPipe)
+}
+
+// failingWriter is a browser that went away.
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
+
 func TestUI2FilesWrite(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("uses Unix paths")
