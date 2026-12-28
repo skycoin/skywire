@@ -11,7 +11,7 @@ updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 ### Fixed
 
 - Downloads on the Files page that took longer than 10 seconds and uploads longer than 5
-  seconds broke off. A copy now runs as long as data moves.
+  seconds broke off. A copy now has no time limit.
 - The Files page makes a direct connection to the other visor before it uses a DMSG server,
   so files between two devices of one network copy at the speed of that network. The page
   names the connection it uses.
