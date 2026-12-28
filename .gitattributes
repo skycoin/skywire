@@ -1,3 +1,6 @@
 *.go text eol=lf
 *.mod text eol=lf
 *.sum text eol=lf
+
+# cmd misreads a script with LF line ends on a Windows with a multibyte character set.
+scripts/win_installer/*.bat text eol=crlf
