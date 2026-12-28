@@ -311,12 +311,12 @@ func TestDialWithinEndsAndClosesTheLateConn(t *testing.T) {
 		<-release
 		return ours, nil
 	})
+	require.NoError(t, theirs.SetReadDeadline(time.Now().Add(5*time.Second)))
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 	_, err := dial(ctx, appnet.Addr{})
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	close(release)
-	require.NoError(t, theirs.SetReadDeadline(time.Now().Add(5*time.Second)))
 	_, err = theirs.Read(make([]byte, 1))
 	require.ErrorIs(t, err, io.EOF)
 }
