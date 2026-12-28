@@ -35,6 +35,9 @@ templ FilesSection(f Files) {
 		</form>
 		@ErrorBox(f.Err)
 		if f.Err == "" {
+			if f.Link != "" {
+				<p class="small dim">{ T(ctx, string(f.Link)) }</p>
+			}
 			<nav class="files-steps" aria-label={ T(ctx, "files.path") }>
 				for _, step := range f.steps() {
 					<a class="btn sm mono" href={ templ.URL(f.at(step.Path)) }>{ step.Name }</a>

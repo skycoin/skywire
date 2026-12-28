@@ -15,7 +15,9 @@ type Files struct {
 	// User is the account asked for, or empty for the one the visor gives.
 	User string
 	// Root is true when the files are read and written as root.
-	Root    bool
+	Root bool
+	// Link is empty for the files of this visor.
+	Link    FilesLink
 	Path    string
 	Entries []FilesEntry
 	// Left is how many entries are not shown.
@@ -24,6 +26,18 @@ type Files struct {
 	Rename string
 	Err    string
 }
+
+// FilesLink is the way to the visor of the files, and the key of its text.
+type FilesLink string
+
+const (
+	// FilesLinkDirect is one transport between the two visors.
+	FilesLinkDirect FilesLink = "files.link-direct"
+	// FilesLinkRoute goes through other visors.
+	FilesLinkRoute FilesLink = "files.link-route"
+	// FilesLinkDmsg goes through a DMSG server.
+	FilesLinkDmsg FilesLink = "files.link-dmsg"
+)
 
 // FilesEntry is a file or folder in Files.
 type FilesEntry struct {

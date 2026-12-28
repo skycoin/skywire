@@ -14,6 +14,8 @@ import (
 
 	"github.com/0magnet/sftp"
 	"github.com/stretchr/testify/require"
+
+	"github.com/skycoin/skywire/pkg/visor/ui2"
 )
 
 func TestProcessStatusRoot(t *testing.T) {
@@ -40,4 +42,13 @@ func TestProcessStatusRootOverSftp(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, string(read), "\nUid:")
 	require.Equal(t, os.Geteuid() == 0, processStatusRoot(bytes.NewReader(read)))
+}
+
+func TestFileSessionLink(t *testing.T) {
+	require.Equal(t, ui2.FilesLinkDirect, fileSessionLink(routedConn{}))
+	require.Equal(t, ui2.FilesLinkRoute, fileSessionLink(routedConn{routed: true}))
+	served, conn := net.Pipe()
+	defer served.Close() //nolint:errcheck
+	defer conn.Close()   //nolint:errcheck
+	require.Equal(t, ui2.FilesLinkDmsg, fileSessionLink(conn), "only skynet conns say whether they are routed")
 }

@@ -59,7 +59,7 @@ func (hv *Hypervisor) ui2FilesUse(ctx *httpCtx, user string, f func(*fileSession
 func (hv *Hypervisor) ui2FilesOf(r *http.Request, ctx *httpCtx, dir, user string) ui2.Files {
 	page := ui2.Files{PK: r.PathValue("pk"), User: strings.TrimSpace(user), Path: dir}
 	err := hv.ui2FilesUse(ctx, user, func(session *fileSession) error {
-		page.Root = session.root
+		page.Root, page.Link = session.root, session.link
 		full, err := session.RealPath(ui2FilesPathOr(dir, "."))
 		if err != nil {
 			return err

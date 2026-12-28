@@ -1,3 +1,5 @@
+//go:build !mobile
+
 // Package visor pkg/visor/skynet_first_lan_test.go
 package visor
 
@@ -11,16 +13,24 @@ import (
 
 	"github.com/skycoin/skywire/pkg/app/appnet"
 	"github.com/skycoin/skywire/pkg/cipher"
+	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/transport"
 	"github.com/skycoin/skywire/pkg/transport/network"
 	"github.com/skycoin/skywire/pkg/transport/network/addrresolver"
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
+	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
 
-// TestSkynetDialLooksForPeerOnLAN: scp and cat ask whether a peer without a
+// TestSkynetDialLooksForPeerOnLAN: scp, cat and the Files page ask whether a peer without a
 // transport is on this visor's network before they dial skynet, as pty does.
 func TestSkynetDialLooksForPeerOnLAN(t *testing.T) {
 	dials := map[string]func(*Visor, context.Context, cipher.PubKey) error{
+		"files": func(v *Visor, _ context.Context, pk cipher.PubKey) error {
+			local, _ := cipher.GenerateKeyPair()
+			hv := &Hypervisor{c: visorconfig.HypervisorConfig{PK: local}, visor: v, logger: logging.MustGetLogger("test")}
+			_, _, err := hv.fileSessionDial(fileSessionKey{pk: pk})
+			return err
+		},
 		"scp": func(v *Visor, ctx context.Context, pk cipher.PubKey) error {
 			_, err := v.dialSCPSkynet(ctx, pk, 22)
 			return err

@@ -10,6 +10,9 @@ updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
 ### Fixed
 
+- The Files page makes a direct connection to the other visor before it uses a DMSG server,
+  so files between two devices of one network copy at the speed of that network. The page
+  names the connection it uses.
 - Windows: Skywire can be installed into another folder, such as one on drive D. Its
   config and data are in that folder, updates keep it, and an install that moves out of
   `C:\Program Files\Skywire` takes the key and the data along.
