@@ -24,7 +24,7 @@ type layerPackage struct {
 }
 
 // layersCheck fails when a package imports one with a higher c<layer> label, or when two
-// systems of one layer import each other. With list it prints the tiers instead.
+// systems of one layer import each other, or when only one system uses a c0 package. With list it prints the tiers instead.
 func layersCheck(list bool) error {
 	pkgs, err := layersScan()
 	if err != nil {
@@ -47,12 +47,19 @@ func layersCheck(list bool) error {
 	for _, c := range circles {
 		fmt.Println(c)
 	}
+	single := layersBaseSingleUse(pkgs)
+	for _, s := range single {
+		fmt.Println(s)
+	}
 	fmt.Printf("layers: %d packages in %d tiers\n", len(pkgs), len(layersTiers(pkgs)))
 	if len(upward) > 0 {
 		return fmt.Errorf("%d imports go up, see docs/code-descriptors.md", len(upward))
 	}
 	if len(circles) > 0 {
 		return fmt.Errorf("%d pairs of systems import each other, see docs/code-descriptors.md", len(circles))
+	}
+	if len(single) > 0 {
+		return fmt.Errorf("%d packages of c0 serve one system, see docs/code-descriptors.md", len(single))
 	}
 	return nil
 }
@@ -169,6 +176,35 @@ func layersCircles(pkgs map[string]*layerPackage) []string {
 	for k, e := range example {
 		if back := example[pair{k.layer, k.to, k.from}]; back != "" && k.from < k.to {
 			out = append(out, fmt.Sprintf("c%d-%s and c%d-%s import each other: %s, %s", k.layer, k.from, k.layer, k.to, e, back))
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// layersBaseSingleUse lists the c0 packages that only one system uses. They belong to that
+// system. A package that another c0 package uses is part of the base.
+func layersBaseSingleUse(pkgs map[string]*layerPackage) []string {
+	users := map[string]map[string]bool{}
+	for _, p := range pkgs {
+		for i := range p.imports {
+			if users[i] == nil {
+				users[i] = map[string]bool{}
+			}
+			user := p.system
+			if p.layer == 0 {
+				user = "c0"
+			}
+			users[i][user] = true
+		}
+	}
+	var out []string
+	for dir, p := range pkgs {
+		if p.layer != 0 || len(users[dir]) != 1 || users[dir]["c0"] {
+			continue
+		}
+		for system := range users[dir] {
+			out = append(out, fmt.Sprintf("%s (c0-%s) is used only by %s", dir, p.system, system))
 		}
 	}
 	sort.Strings(out)
