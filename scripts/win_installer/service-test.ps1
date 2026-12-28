@@ -66,6 +66,10 @@ function Icon {
     Start-Process cmd.exe -ArgumentList "/c `"$dir\skywire.bat`"" -Credential $boss -WorkingDirectory C:\t -LoadUserProfile
     Start-Sleep 10
 }
+# The tray needs the desktop, and that belongs to the account of the CI machine. runas takes
+# the administrator rights from that account.
+Set-Content C:\t\icon.cmd "@call `"$dir\skywire.bat`""
+function IconDesktop { runas.exe /trustlevel:0x20000 "cmd /c C:\t\icon.cmd" | Out-Null; Start-Sleep 15 }
 # Runs one line of cmd as a user without rights and returns what it printed.
 function AsTester($line) {
     Set-Content C:\t\run.cmd "@echo off`r`n$line`r`necho exit %errorlevel%"
@@ -181,9 +185,9 @@ try {
     $sddl = (& icacls.exe $socket /L | Out-String)
     Write-Host "terminal socket: $sddl"
     Check ($LASTEXITCODE -eq 0 -and $sddl -match "SYSTEM:" -and $sddl -notmatch "Users:|Everyone:|Authenticated") "only administrators can use the terminal of the service"
-    Icon
+    IconDesktop
     Check ((Visors).Count -eq 1) "the icon starts no second visor"
-    Icon
+    IconDesktop
     Get-CimInstance Win32_Process -Filter "Name='skywire.exe'" | ForEach-Object { Write-Host "$($_.SessionId) $($_.CommandLine)" }
     $trays = Trays
     Check ($trays.Count -eq 1) "two clicks give one tray"
