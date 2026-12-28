@@ -9,7 +9,7 @@ import (
 )
 
 // fileOwnerCopy gives the file at path the owner and group of old.
-func fileOwnerCopy(path string, old os.FileInfo) error {
+func fileOwnerCopy(path, _ string, old os.FileInfo) error {
 	want, ok := old.Sys().(*syscall.Stat_t)
 	if !ok {
 		return nil

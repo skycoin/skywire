@@ -10,7 +10,7 @@ import (
 )
 
 // FileReplace writes data to path through a temporary file and a rename, so a crash or a
-// full disk leaves the old file whole. An existing file keeps its mode and owner.
+// full disk leaves the old file whole. An existing file keeps its mode, owner and access list.
 func FileReplace(path string, data []byte, newFileMode os.FileMode) error {
 	target := path
 	if resolved, err := filepath.EvalSymlinks(path); err == nil {
@@ -61,7 +61,7 @@ func fileStage(target string, data []byte, mode os.FileMode, old os.FileInfo) (s
 	}
 	err = os.Chmod(name, mode)
 	if err == nil && old != nil {
-		err = fileOwnerCopy(name, old)
+		err = fileOwnerCopy(name, target, old)
 	}
 	if err != nil {
 		_ = os.Remove(name) //nolint:errcheck
