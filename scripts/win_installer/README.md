@@ -27,12 +27,25 @@ tray icon. The hypervisor page is at `http://127.0.0.1:8000`.
 There is no Windows service. The visor runs until you close it, and it does not
 start at boot unless you add the shortcut to the startup items.
 
+## Another folder
+
+The installer window has a `Change` button for the folder. Without the window, run
+this in an administrator terminal. The folder must not end with a backslash.
+
+```
+msiexec /i skywire-installer.msi /qn INSTALLDIR="D:\Skywire"
+```
+
+Updates keep the folder. An install that moves from `C:\Program Files\Skywire` to
+another folder takes the config, its key and the data along.
+
 ## Files on the machine
 
 | What | Where |
 |---|---|
-| program | `C:\Program Files\Skywire` |
-| visor config | `C:\Program Files\Skywire\skywire-config.json` |
+| program | `C:\Program Files\Skywire`, or the folder chosen in the installer |
+| visor config | `skywire-config.json` in that folder |
+| chats, files, logs | `local` in that folder |
 | settings | `%ProgramData%\Skywire\skywire.conf` |
 | log of the config step | `%ProgramData%\Skywire\autoconfig-install.log` |
 

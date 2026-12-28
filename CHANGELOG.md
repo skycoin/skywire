@@ -6,6 +6,14 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
+## Unreleased
+
+### Fixed
+
+- Windows: Skywire can be installed into another folder, such as one on drive D. Its
+  config and data are in that folder, updates keep it, and an install that moves out of
+  `C:\Program Files\Skywire` takes the key and the data along.
+
 ## 1.3.147
 
 Keeps a visor connected to a DMSG server, and repairs the drives of `pty fs mount` on

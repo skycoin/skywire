@@ -24,7 +24,7 @@ echo        #                                                                   
 echo        #                     Welcome to Skywire [Windows]                     #
 echo        #                                                                      #
 echo        #    - The hypervisor UI is at http://127.0.0.1:8000                   #
-echo        #    - The logs are in C:\Program Files\Skywire\local\logs             #
+echo        #    - The logs are in local\logs in the folder of Skywire.             #
 echo        #    - Ctrl+C stops Skywire.                                           #
 echo        #                                                                      #
 echo        ########################################################################

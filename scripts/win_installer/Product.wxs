@@ -101,6 +101,11 @@
             System="yes"/>
          </Component>
 
+         <Component Id="InstallFolderSaved" Guid="0b5f6c0e-4f0d-4d57-9a0c-6d1c0e3f7a52">
+            <RegistryValue Root="HKLM" Key="Software\Skycoin\Skywire" Name="InstallFolder"
+                           Type="string" Value="[INSTALLDIR]" KeyPath="yes"/>
+         </Component>
+
          <Directory Id="ProgramMenuFolder">
             <Directory Id="ProgramMenuSubfolder" Name="Skywire">
                <Component Id="ApplicationShortcuts" Guid="6d1f0af4-22dc-4eb1-8c9b-6bbf1191c5b6">
@@ -170,6 +175,7 @@
 
       <Feature Id="DefaultFeature" Level="1">
          <ComponentRef Id="ENVS"/>
+         <ComponentRef Id="InstallFolderSaved"/>
          <ComponentRef Id="ApplicationFiles"/>
          <ComponentRef Id="AppsFiles"/>
          <ComponentRef Id="ApplicationShortcuts"/>
@@ -182,6 +188,15 @@
       </UI>
 
       <Property Id="WIXUI_INSTALLDIR" Value="INSTALLDIR" />
+
+      <!-- An update installs to the folder of the last install. INSTALLDIR on the
+           command line wins. A folder that is gone is not used again. -->
+      <Property Id="INSTALLDIR" Secure="yes" />
+      <Property Id="INSTALLDIRSAVED" Secure="yes">
+         <RegistrySearch Id="InstallFolderSearch" Root="HKLM" Key="Software\Skycoin\Skywire"
+                         Name="InstallFolder" Type="directory" />
+      </Property>
+      <SetProperty Id="INSTALLDIR" Value="[INSTALLDIRSAVED]" After="AppSearch" Sequence="both">INSTALLDIRSAVED AND NOT INSTALLDIR</SetProperty>
 
    </Product>
 
