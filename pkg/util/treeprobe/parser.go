@@ -5,7 +5,7 @@
 // lines across Read boundaries) and forgiving of trailing whitespace
 // + blank lines between events.
 
-// Package treeprobe pkg/util/treeprobe/parser.go c2-net-cxo
+// Package treeprobe pkg/util/treeprobe/parser.go c2-net-monitor
 package treeprobe
 
 import (
