@@ -185,6 +185,8 @@ try {
     $sddl = (& icacls.exe $socket /L | Out-String)
     Write-Host "terminal socket: $sddl"
     Check ($LASTEXITCODE -eq 0 -and $sddl -match "SYSTEM:" -and $sddl -notmatch "Users:|Everyone:|Authenticated") "only administrators can use the terminal of the service"
+    # The arm64 machine of the CI shows the first setup of Windows, which allows no tray icons.
+    Get-Process WWAHost -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 5
     IconDesktop
     Check ((Visors).Count -eq 1) "the icon starts no second visor"
     IconDesktop
