@@ -1,4 +1,4 @@
-// Package treeprobe pkg/util/treeprobe/event.go c2-net-cxo
+// Package treeprobe pkg/util/treeprobe/event.go c2-net-monitor
 // `cli visor ping tree-stream`, aggregates ping/latency/jitter
 // metrics per (level, parent_pk, remote_pk) tuple, joins against
 // TPD's per-transport bandwidth + latency snapshot, and emits a

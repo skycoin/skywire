@@ -6,7 +6,7 @@
 // cell key on receive + carry the canonical RunDone + LevelDone
 // aggregates alongside.
 
-// Package treeprobe pkg/util/treeprobe/aggregate.go c2-net-cxo
+// Package treeprobe pkg/util/treeprobe/aggregate.go c2-net-monitor
 package treeprobe
 
 import (

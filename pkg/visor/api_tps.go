@@ -293,10 +293,10 @@ func (v *Visor) StartUIServer(addr string) error {
 	srv := &http.Server{
 		ErrorLog:          logging.NewStdLogger(v.log),
 		Handler:           tpvizServer.Handler(),
-		ReadTimeout:       skyenv.HTTPReadTimeout,
-		WriteTimeout:      skyenv.HTTPWriteTimeout,
-		IdleTimeout:       skyenv.HTTPIdleTimeout,
-		ReadHeaderTimeout: skyenv.HTTPReadHeaderTimeout,
+		ReadTimeout:       httpReadTimeout,
+		WriteTimeout:      httpWriteTimeout,
+		IdleTimeout:       httpIdleTimeout,
+		ReadHeaderTimeout: httpReadHeaderTimeout,
 	}
 
 	go func() {

@@ -36,8 +36,23 @@ The Go compiler does not see this. It rejects only a cycle.
 It also fails when two systems of one layer import each other. Then one package has the
 wrong label, or a shared type is missing in a lower layer.
 
-`c0` holds only what more than one system uses. A package that serves one system has the
-label of that system, and so do its settings. The check fails on a `c0` package with one user.
+### What belongs in c0
+
+A package is in `c0` (layer 0, L0) only when all of these are true:
+
+1. It is independent of any application. It knows no app, no service and no visor, and it
+   would work without changes in a program that is not Skywire.
+2. More than one system uses it. `make check-layers` fails when only one does.
+3. It holds no settings of one program or app. A setting is in the package that reads it.
+4. It imports only the standard library, other modules and other `c0` packages.
+   `make check-layers` checks this too.
+5. It starts nothing by itself. It has no background work and no global state of an app.
+
+Code that fails one of these is in the layer and system of its user. Code that serves one
+project, such as CXO or dmsg, is in the folder of that project.
+
+`skyenv` is an exception to the first rule. It keeps the port numbers and app names that
+several systems must agree on, so that a test can find two equal ports.
 
 **`<domain>` — one of four.** Deliberately few. The guidance was *"1 to 3
 domains is enough — use fewer domains and push the detail into SYSTEMS; only
@@ -81,7 +96,7 @@ of one program.
 | `net.routing` | `routing`, `router`, `rfclient`, `route-finder`, `skyroute` (c1/c2) |
 | `net.cxo` | `cxo` (node, treestore, skyobject, cxosub), `storeconfig` (c2) |
 | `net.discovery` | UT, `serviceconfig`, config-bootstrapper (c4); the TPD, AR, SD, RF and conf backends, `deployment/charts`, `deployment/netgraph`, `cxo/cxoaggregate` and `dmsg/discovery/api`, `tpviz/netview`, which the visor embeds (c3); the clients `servicedisc`, `utclient`, `serviceuptime`, `uptimestats`, `dmsg/discovery/serverfeed` (c2) |
-| `net.monitor` | `networkmonitor`, `network-monitor` (c2) |
+| `net.monitor` | `networkmonitor`, `network-monitor`, `treeprobe` (c2) |
 
 ### `app` — what runs on the mesh
 

@@ -9,6 +9,12 @@ import (
 	tnspec "github.com/skycoin/skywire/pkg/transport/network/spec"
 )
 
+const (
+	// each dmsg server that is also a visor gets one automatic transport
+	dmsgServerTransportsDefault = true
+	visorPublicDefault          = false
+)
+
 // MakeBaseConfig returns a latest-version config with only enforced fields, used as
 // defaults for a missing config or required fields.
 func MakeBaseConfig(common *Common, dmsgHTTP bool, services *Services, dmsgHTTPServersList *DmsgHTTPServers) *V1 {
@@ -28,7 +34,7 @@ func MakeBaseConfig(common *Common, dmsgHTTP bool, services *Services, dmsgHTTPS
 		Carriers:             skyenv.DefaultDmsgCarriers,
 	}
 	hypervisorAutoconnect := skyenv.HypervisorAutoconnect
-	dmsgServerTransports := skyenv.DmsgServerTransports
+	dmsgServerTransports := dmsgServerTransportsDefault
 	conf.Transport = &Transport{
 		Discovery:             services.TransportDiscovery,
 		AddressResolver:       services.AddressResolver,
@@ -97,7 +103,7 @@ func MakeBaseConfig(common *Common, dmsgHTTP bool, services *Services, dmsgHTTPS
 			conf.Launcher.ServiceDisc = dmsgHTTPServersList.Prod.ServiceDiscovery
 		}
 	}
-	conf.Public = skyenv.Public
+	conf.Public = visorPublicDefault
 	conf.PublicVisorConfig = &PublicVisorConfig{
 		RegistrationTimeout: Duration(skyenv.PublicVisorRegistrationTimeout),
 		MaxTransports:       PublicVisorMaxTransports,

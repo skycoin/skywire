@@ -15,14 +15,13 @@ import (
 	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/netutil"
 	"github.com/skycoin/skywire/pkg/servicedisc"
-	"github.com/skycoin/skywire/pkg/skyenv"
 	"github.com/skycoin/skywire/pkg/transport"
 	tptypes "github.com/skycoin/skywire/pkg/transport/types"
 	"github.com/skycoin/skywire/pkg/visor/visorcore"
 )
 
 // PublicServiceDelay defines the interval for checking service discovery and adding transports to public visors.
-const PublicServiceDelay = skyenv.PublicAutoconnectInterval
+const PublicServiceDelay = 300 * time.Second
 
 // initialAutoconnectDelay is the delay before the first autoconnect pass, enough for dmsg
 // and transport clients to be up.

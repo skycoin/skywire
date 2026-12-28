@@ -20,6 +20,11 @@ const (
 	cookieExpiration = 12 * time.Hour
 	hashKeyLen       = 64
 	blockKeyLen      = 32
+
+	hypervisorAuthDefault = true
+	hypervisorTLSDefault  = false
+	hypervisorTLSKeyFile  = "./ssl/key.pem"
+	hypervisorTLSCertFile = "./ssl/cert.pem"
 )
 
 // HTTPAddr returns the httpAddr
@@ -188,10 +193,10 @@ func (c *HypervisorConfig) FillDefaults() {
 		c.DeskAddr = c.EffectiveDeskAddr()
 		c.Cookies.FillDefaults()
 		c.TPViz.Enable = true
-		c.EnableAuth = skyenv.EnableAuth
-		c.EnableTLS = skyenv.EnableTLS
-		c.TLSCertFile = skyenv.TLSCert
-		c.TLSKeyFile = skyenv.TLSKey
+		c.EnableAuth = hypervisorAuthDefault
+		c.EnableTLS = hypervisorTLSDefault
+		c.TLSCertFile = hypervisorTLSCertFile
+		c.TLSKeyFile = hypervisorTLSKeyFile
 
 	}
 }
@@ -202,7 +207,7 @@ func (c *HypervisorConfig) EffectiveDeskAddr() string {
 	if c.DeskAddr != "" {
 		return c.DeskAddr
 	}
-	return skyenv.DefaultHypervisorDeskAddr
+	return hypervisorDeskAddrDefault
 }
 
 // Parse reads the file into c, in hypervisorconfig_native.go (!js). Under js/wasm build

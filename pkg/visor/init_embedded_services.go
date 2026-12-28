@@ -15,7 +15,6 @@ import (
 	"github.com/skycoin/skywire/pkg/deployment/charts"
 	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/services"
-	"github.com/skycoin/skywire/pkg/skyenv"
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
 
@@ -94,7 +93,7 @@ func servePlainHTTP(ctx context.Context, addr string, handler http.Handler, log 
 	srv := &http.Server{
 		ErrorLog:          logging.NewStdLogger(log),
 		Handler:           handler,
-		ReadHeaderTimeout: skyenv.HTTPReadHeaderTimeout,
+		ReadHeaderTimeout: httpReadHeaderTimeout,
 	}
 	go func() {
 		if err := srv.Serve(lis); err != nil && !errors.Is(err, http.ErrServerClosed) {

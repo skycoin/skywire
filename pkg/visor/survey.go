@@ -15,6 +15,8 @@ import (
 	visconf "github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
 
+const surveyFileName = "node-info.json"
+
 // GenerateSurvey writes the reward eligibility survey, only with a valid reward address.
 // It needs no root, only write access to the local path.
 func GenerateSurvey(v *Visor, log *logging.Logger, routine bool) {
@@ -132,7 +134,7 @@ func GenerateSurvey(v *Visor, log *logging.Logger, routine bool) {
 			continue
 		}
 
-		surveyPath := v.conf.LocalPath + "/" + skyenv.NodeInfo
+		surveyPath := v.conf.LocalPath + "/" + surveyFileName
 		if err := os.WriteFile(surveyPath, s, 0644); err != nil { //nolint:gosec
 			log.WithError(err).Errorf("Failed to write survey to %s (check directory permissions)", surveyPath)
 			if !routine {

@@ -43,11 +43,11 @@ func isExpectedTrackerLookupErr(err error) bool {
 
 // Default values for DmsgTrackerManager
 const (
-	DefaultDTMUpdateInterval = skyenv.DmsgTrackerUpdateInterval
+	DefaultDTMUpdateInterval = 30 * time.Second
 	// trackerReadIdle is how long after its last read a tracker is still
 	// updated.
 	trackerReadIdle         = 5 * time.Minute
-	DefaultDTMUpdateTimeout = skyenv.DmsgTrackerUpdateTimeout
+	DefaultDTMUpdateTimeout = 10 * time.Second
 
 	// failedEstablishBackoff skips a PK after a failed establish, or every GetBulk or ShouldGet
 	// would redial it.
