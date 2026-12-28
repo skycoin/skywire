@@ -29,6 +29,12 @@ func driveTargetCheck(at string) (string, error) {
 	return at, nil
 }
 
+// driveWindowCheck has nothing to warn about on macOS.
+func driveWindowCheck() {}
+
+// driveLabelSet does nothing, as Finder shows the name driveAttach gives.
+func driveLabelSet(_, _ string) (remove func()) { return func() {} }
+
 func driveAttach(ctx context.Context, url, at string, readOnly bool) error {
 	if fi, err := os.Stat(at); err != nil {
 		return err
