@@ -6,6 +6,36 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
+## 1.3.147
+
+Repairs the drives of `pty fs mount` on Windows and the tray menu.
+
+### Added
+
+- The tray menu is in the language of the system: English, Chinese, German, Spanish or
+  Portuguese. (#6910)
+
+### Changed
+
+- Web wallet: "New addresses" and "Scan addresses" of a browser wallet are above its
+  address list. (skycoin #3402)
+- A drive on Windows and macOS is named after its peer. In an administrator window the
+  command warns that File Explorer does not show the drive. (#6903)
+- A visor on Windows or macOS refuses a saved pty fs mount, which it cannot keep, and
+  names the command that makes a drive. (#6909)
+
+### Fixed
+
+- Windows: copying a file to a drive no longer fails with "another program has locked the
+  file". A copy that failed may have left an empty file. (#6907)
+- "Open Hypervisor UI" and "Open VPN UI" in the tray menu work again. (#6908)
+- A folder that holds an unreadable entry, such as the FUSE mount of another user, can be
+  listed over `pty fs mount` and in the Files tab. The visor that has the folder needs
+  this version. (#6904)
+- The Files tab downloads faster from a distant visor. (#6905)
+- Windows: when the config from the user's folder replaces the one of the install, the
+  old one is kept as `skywire-config_replaced_<time>.json`. (#6902)
+
 ## 1.3.146
 
 Fixes the start of Skywire on a Chinese Windows, and data that was lost when a
