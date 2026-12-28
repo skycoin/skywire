@@ -6,7 +6,6 @@ package visor
 import (
 	"context"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"strings"
@@ -501,22 +500,12 @@ func stopVisor() {
 }
 
 func isHypervisorRunning(addr string) bool {
-	// we check if it's up by querying `health` endpoint
-	resp, err := http.Get(addr) //nolint:gosec
+	_, hostPort, _ := strings.Cut(addr, "://")
+	conn, err := net.DialTimeout("tcp", hostPort, time.Second)
 	if err != nil {
-		// hypervisor is not running in this case
 		return false
 	}
-	defer func() {
-		if err := resp.Body.Close(); err != nil {
-			mLog.WithError(err).Errorln("Failed to close hypervisor response body")
-		}
-	}()
-
-	if _, err := io.Copy(io.Discard, resp.Body); err != nil {
-		mLog.WithError(err).Errorln("Failed to discard hypervisor response body")
-	}
-
+	_ = conn.Close() //nolint:errcheck,gosec
 	return true
 }
 
@@ -539,15 +528,19 @@ func getHVAddr(conf *visorconfig.V1) string {
 	if conf.Hypervisor == nil {
 		return ""
 	}
-
-	// address may just start with the colon, so we make it valid by
-	// adding leading schema and address
-	addr := strings.TrimSpace(conf.Hypervisor.HTTPAddr)
-	if addr[0] == ':' {
-		addr = "http://localhost" + addr
+	host, port, err := net.SplitHostPort(strings.TrimSpace(conf.Hypervisor.HTTPAddr))
+	if err != nil {
+		return ""
 	}
-
-	return addr
+	// a UI that listens on every address is opened on this computer
+	if ip := net.ParseIP(host); host == "" || ip != nil && ip.IsUnspecified() {
+		host = "127.0.0.1"
+	}
+	scheme := "http://"
+	if conf.Hypervisor.EnableTLS {
+		scheme = "https://"
+	}
+	return scheme + net.JoinHostPort(host, port)
 }
 
 func isVPNExists(vc *visorconfig.V1) bool {
