@@ -1109,6 +1109,7 @@
       "nothing-chosen": "No se seleccionó nada.",
       "no-app-chosen": "No se seleccionó ninguna aplicación.",
       "pty-fs-mount-no-dir": "Escribe un directorio local o un nombre para el montaje.",
+      "pty-fs-mounts-not-kept": "El sistema de este visor no puede conservar montajes. En Windows y macOS ejecuta allí «skywire cli pty fs mount» en una terminal.",
       "pty-fs-mount-dir-taken": "Otro montaje guardado ya usa ese directorio local.",
       "nothing-to-forward": "No hay nada que reenviar.",
       "bad-reply": "No se encontró el mensaje al que se responde.",

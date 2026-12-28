@@ -2679,6 +2679,7 @@
       "nothing-chosen": "未选择任何内容。",
       "no-app-chosen": "未选择任何应用。",
       "pty-fs-mount-no-dir": "请输入本地目录或挂载名称。",
+      "pty-fs-mounts-not-kept": "此 visor 所在的系统无法保存挂载。在 Windows 和 macOS 上，请在该电脑的终端中运行“skywire cli pty fs mount”。",
       "pty-fs-mount-dir-taken": "另一个已保存的挂载已使用该本地目录。",
       "nothing-to-forward": "没有可转发的内容。",
       "bad-reply": "找不到要回复的消息。",

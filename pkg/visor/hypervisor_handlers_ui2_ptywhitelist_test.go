@@ -83,6 +83,7 @@ func TestUI2PtyWhitelist(t *testing.T) {
 // TestUI2PtyFsMounts adds and removes a saved mount from the terminal tab.
 func TestUI2PtyFsMounts(t *testing.T) {
 	v, path, _ := newPtyWhitelistVisor(t)
+	v.opts.PtyFsMountRun = (&ptyFsMountsFake{}).run
 	base := newUI2FakeServer(t, &ui2PtyWhitelistAPI{v: v})
 
 	code, body := ui2Do(t, ui2Req(t, http.MethodGet, base+"/terminal", "", ""))
@@ -117,6 +118,13 @@ func TestUI2PtyFsMounts(t *testing.T) {
 		{PK: pk, Dir: peerDir, RemoteRoot: "/srv", ReadOnly: true, LocalUser: "alice"},
 		{PK: pk, Dir: pcDir},
 	}, ptyFsMountsOnDisk(t, path))
+
+	// Where the visor keeps no mounts, saved ones can only be removed.
+	v.opts.PtyFsMountRun = nil
+	form = url.Values{"pk": {pk.Hex()}, "dir": {"new"}}
+	_, body = ui2HX(t, http.MethodPost, base+"/pty-fs-mounts/add", "application/x-www-form-urlencoded", form.Encode())
+	require.Contains(t, body, "cannot keep mounts")
+	require.Len(t, ptyFsMountsOnDisk(t, path), 2)
 
 	for _, dir := range []string{peerDir, pcDir} {
 		form = url.Values{"dir": {dir}}

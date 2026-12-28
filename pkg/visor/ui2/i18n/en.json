@@ -2679,6 +2679,7 @@
       "nothing-chosen": "Nothing was selected.",
       "no-app-chosen": "No app was selected.",
       "pty-fs-mount-no-dir": "Enter a local directory or a name for the mount.",
+      "pty-fs-mounts-not-kept": "This visor's system cannot keep mounts. On Windows and macOS run “skywire cli pty fs mount” in a terminal there.",
       "pty-fs-mount-dir-taken": "Another saved mount already uses that local directory.",
       "nothing-to-forward": "There is nothing to forward.",
       "bad-reply": "The message being replied to could not be found.",

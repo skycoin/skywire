@@ -45,8 +45,8 @@ type Options struct {
 	// ForceColor colors the log even when it is not a terminal.
 	ForceColor bool
 
-	// PtyFsMountRun mounts each entry of pty_fs_mounts. When nil the list is
-	// kept in the config but nothing is mounted.
+	// PtyFsMountRun mounts each entry of pty_fs_mounts. When nil nothing is
+	// mounted, and entries can only be removed.
 	PtyFsMountRun PtyFsMountRun
 
 	// PtyFsMountClear unmounts a pty fs mount left at dir after its mount
