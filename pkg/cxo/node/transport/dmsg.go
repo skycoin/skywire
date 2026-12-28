@@ -11,12 +11,10 @@ import (
 
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsg"
-	"github.com/skycoin/skywire/pkg/skyenv"
 )
 
-// DefaultCXOPort is the DMSG port for CXO, taken from skyenv so it cannot clash with
-// other ports such as DmsgHypervisorPort.
-const DefaultCXOPort = skyenv.DmsgCXOPort
+// DefaultCXOPort is the DMSG port CXO listens on and dials when the caller names none.
+const DefaultCXOPort uint16 = 50
 
 // DMSGFactory creates and manages CXO connections over DMSG streams, with the same
 // interface as TCPFactory.
