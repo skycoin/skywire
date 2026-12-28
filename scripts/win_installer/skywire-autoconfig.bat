@@ -17,6 +17,17 @@ echo(>> "%SKYLOG%"
 echo ===== skywire-autoconfig %DATE% %TIME% =====>> "%SKYLOG%"
 "%~dp0skywire.exe" --version >> "%SKYLOG%" 2>&1
 
+rem An install into another folder takes the config and the data of the old one along.
+rem The config goes last, because it ends this step.
+set "SKYOLD=%ProgramFiles%\Skywire"
+if exist "skywire-config.json" goto data_here
+if not exist "%SKYOLD%\skywire-config.json" goto data_here
+echo moving the data from "%SKYOLD%" to "%CD%">> "%SKYLOG%"
+if exist "%SKYOLD%\local\" robocopy "%SKYOLD%\local" "local" /E /MOVE /R:2 /W:2 /NFL /NDL /NP >> "%SKYLOG%" 2>&1
+if exist "%SKYOLD%\users.db" move /Y "%SKYOLD%\users.db" . >> "%SKYLOG%" 2>&1
+move /Y "%SKYOLD%\skywire-config.json" . >> "%SKYLOG%" 2>&1
+:data_here
+
 rem Only a new file gets these defaults. Later runs keep what the user set.
 set "SKYDEFAULTS="
 if exist "%SKYENV%" goto conf_exists

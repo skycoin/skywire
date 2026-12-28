@@ -24,7 +24,7 @@ import (
 // UserConfig contains installation paths for running skywire as the user
 func UserConfig() skyenv.PkgConfig {
 	usrConfig := skyenv.PkgConfig{
-		LauncherBinPath: "C:/Program Files/Skywire",
+		LauncherBinPath: skyenv.SkywirePath,
 		LocalPath:       HomePath() + "/.skywire/local",
 		DbPath:          HomePath() + "/.skywire/users.db",
 		EnableAuth:      true,

@@ -34,5 +34,18 @@ try {
     if ((Setting PKGENV) -notmatch "true") { throw "the file is still for the user mode" }
     if ($first.pk -ne $third.pk) { throw "the key changed after the repair" }
     if (Test-Path "$env:USERPROFILE\skywire-config.json") { throw "a config was written to the user folder" }
+    # An install into another folder takes the config, its key and the data along.
+    New-Item -ItemType Directory -Force "$dir\local\skychat" | Out-Null
+    Set-Content "$dir\local\skychat\kept.txt" "kept"
+    $old = $dir
+    $dir = "$env:RUNNER_TEMP\Skywire Other"
+    $json = "$dir\skywire-config.json"
+    New-Item -ItemType Directory -Force $dir | Out-Null
+    Copy-Item "$old\skywire.exe", "$old\skywire-autoconfig.bat" $dir
+    $moved = Run
+    if ($first.pk -ne $moved.pk) { throw "the key changed in the other folder" }
+    if ($moved.local_path -ne ($dir -replace "\\", "/") + "/local") { throw "the data folder is $($moved.local_path)" }
+    if (-not (Test-Path "$dir\local\skychat\kept.txt")) { throw "the data stayed behind" }
+    if (Test-Path "$old\skywire-config.json") { throw "the config is in both folders" }
     "the settings of the user stay"
 } finally { Get-Content "$env:ProgramData\Skywire\autoconfig-install.log" }
