@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/skycoin/skywire/pkg/dmsg/dmsg"
 	"github.com/skycoin/skywire/pkg/netutil"
 	"github.com/skycoin/skywire/pkg/transport"
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
@@ -274,8 +275,8 @@ func (l visorLevers) capDmsgSessions(n int) {
 	if was := s.dmsgMinWas; was == 0 || was > n {
 		c.SetMinSessions(n)
 	}
-	// Keep the sessions carrying the most streams.
-	sessions := c.AllSessions()
+	// Keep the server sessions carrying the most streams. Relays do not count toward the minimum.
+	sessions := slices.DeleteFunc(c.AllSessions(), func(s dmsg.ClientSession) bool { return s.Carrier() == dmsg.CarrierSkynet })
 	if len(sessions) <= n {
 		return
 	}

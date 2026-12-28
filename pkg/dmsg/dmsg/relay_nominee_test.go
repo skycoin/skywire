@@ -54,12 +54,24 @@ func TestRelayNominee_AttachesAtRuntimeAndIsPreferred(t *testing.T) {
 	require.Equal(t, 1, env.relay.RelayedStreams(), "the stream must be carried by the relay")
 	echoCheck(t, str, s)
 
-	// The idle reaper never takes the relay session: with MinSessions 1 and two
-	// sessions, the streamless SERVER session is the surplus.
+	// The idle reaper takes neither: the relay is the chosen path, and the one server
+	// session keeps the client reachable for peers that look up its entry.
 	streak := map[cipher.PubKey]int{}
 	c.reapExcessIdleSessions(streak, 1)
-	require.Eventually(t, func() bool { _, ok := c.Session(env.srvPK); return !ok }, 5*time.Second, 50*time.Millisecond)
+	c.reapExcessIdleSessions(streak, 1)
+	time.Sleep(500 * time.Millisecond)
+	_, direct = c.Session(env.srvPK)
+	require.True(t, direct)
 	require.True(t, c.hasRelaySession())
+
+	// A lost server is dialed again even though the relay session is still up.
+	ses, _ := c.Session(env.srvPK)
+	require.NoError(t, ses.Close())
+	require.Eventually(t, func() bool {
+		again, ok := c.Session(env.srvPK)
+		return ok && again.SessionCommon != ses.SessionCommon
+	}, 15*time.Second, 50*time.Millisecond, "the relay must not stand in for a dmsg server")
+	require.Equal(t, 1, c.serverSessionCount())
 }
 
 // A nominee that refuses is backed off: the client does not keep re-dialing it,

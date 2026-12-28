@@ -378,6 +378,9 @@ func (ce *Client) Serve(ctx context.Context) {
 
 	setupNodeTicker := time.NewTicker(1 * time.Minute)
 	defer setupNodeTicker.Stop()
+	// A parked loop also looks at its sessions now and then, in case a wake-up was dropped.
+	parkedTicker := time.NewTicker(parkedCheckInterval)
+	defer parkedTicker.Stop()
 
 	go func(ctx context.Context) {
 		select {
@@ -433,7 +436,7 @@ serve:
 			entries, err = ce.discoverServers(cancellabelCtx, true)
 			if err != nil {
 				ce.log.WithError(err).Warn("Failed to discover dmsg servers.")
-				if err == context.Canceled || err == context.DeadlineExceeded {
+				if cancellabelCtx.Err() != nil {
 					return
 				}
 				ce.pinnedFailures.Add(1)
@@ -462,7 +465,7 @@ serve:
 			entries, err = ce.discoverServers(cancellabelCtx, true)
 			if err != nil {
 				ce.log.WithError(err).Warn("Failed to discover dmsg servers.")
-				if err == context.Canceled || err == context.DeadlineExceeded {
+				if cancellabelCtx.Err() != nil {
 					return
 				}
 				ce.serveWait()
@@ -474,7 +477,7 @@ serve:
 			entries, err = ce.discoverServers(cancellabelCtx, ce.MinSessions() == 0)
 			if err != nil {
 				ce.log.WithError(err).Warn("Failed to discover dmsg servers.")
-				if err == context.Canceled || err == context.DeadlineExceeded {
+				if cancellabelCtx.Err() != nil {
 					return
 				}
 				ce.serveWait()
@@ -500,13 +503,16 @@ serve:
 			// A satisfied client can have nothing to dial, since connected nominees are skipped, so
 			// rest here instead of warning and backing off.
 			if ce.MinSessions() != 0 && ce.sessionsSatisfied() {
-				select {
-				case <-ce.done:
-					return
-				case err := <-ce.errCh:
-					ce.log.WithError(err).Debug("Session stopped.")
-					if isClosed(ce.done) {
+				for ce.MinSessions() != 0 && ce.sessionsSatisfied() {
+					select {
+					case <-ce.done:
 						return
+					case <-parkedTicker.C:
+					case err := <-ce.errCh:
+						ce.log.WithError(err).Debug("Session stopped.")
+						if isClosed(ce.done) {
+							return
+						}
 					}
 				}
 				continue
@@ -597,10 +603,11 @@ serve:
 
 			// If MinSessions is set to 0 then we connect to all available servers.
 			// If MinSessions is not 0 AND we have enough sessions, we wait for error or done signal.
-			if ce.MinSessions() != 0 && ce.sessionsSatisfied() {
+			for ce.MinSessions() != 0 && ce.sessionsSatisfied() {
 				select {
 				case <-ce.done:
 					return
+				case <-parkedTicker.C:
 				case err := <-ce.errCh:
 					ce.log.WithError(err).Debug("Session stopped.")
 					if isClosed(ce.done) {
@@ -620,7 +627,7 @@ serve:
 			}
 
 			if err := ce.EnsureSession(cancellabelCtx, entry); err != nil {
-				if err == context.Canceled || err == context.DeadlineExceeded {
+				if cancellabelCtx.Err() != nil {
 					ce.log.WithField("remote_pk", entry.Static).WithError(err).Warn("Failed to establish session.")
 					return
 				}
@@ -806,6 +813,9 @@ func (ce *Client) PorterDiag() netutil.EphemeralDiagResult {
 func (ce *Client) SweepStalePorterEntries(maxAge time.Duration) int {
 	return ce.porter.SweepStaleEphemeral(maxAge)
 }
+
+// parkedCheckInterval is how often a satisfied serve loop checks that it still is.
+var parkedCheckInterval = 15 * time.Second
 
 // ForceReconnect closes all server sessions so they are re-dialed and the entry refreshed,
 // for one-sided sessions. In-flight streams fail. Returns the count.
@@ -1403,9 +1413,10 @@ func (ce *Client) reapExcessIdleSessions(idleStreak map[cipher.PubKey]int, idleC
 	for pk, ses := range ce.sessions {
 		sessions[pk] = ses
 		if ses.carrier == CarrierSkynet {
-			// A relay session counts toward the floor but is never reaped: it is
-			// the path the visor chose, idle or not.
-			streams[pk] = -1
+			// Never reaped, and it holds the floor only for a relay-only client.
+			if ce.relayOnly {
+				streams[pk] = -1
+			}
 			continue
 		}
 		streams[pk] = ses.NumStreams()

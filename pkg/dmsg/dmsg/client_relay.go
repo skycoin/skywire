@@ -356,14 +356,14 @@ func (ce *Client) hasRelaySession() bool {
 	return false
 }
 
-// sessionsSatisfied means MinSessions is met plus a relay session when nominees are
-// dialable. Only meaningful when MinSessions != 0.
+// sessionsSatisfied means MinSessions servers plus a relay when nominees are dialable. A
+// relay is no substitute, since the entry names servers only. For MinSessions != 0.
 func (ce *Client) sessionsSatisfied() bool {
 	if ce.relayOnly && ce.hasRelaySession() {
 		// A relay-only client on a relay needs nothing else (#4484 stage 4).
 		return true
 	}
-	if ce.SessionCount() < ce.MinSessions() {
+	if ce.serverSessionCount() < ce.MinSessions() {
 		return false
 	}
 	if len(ce.relayEntries()) > 0 && !ce.hasRelaySession() {
@@ -491,15 +491,19 @@ func (ce *Client) RelaySessionStreams() map[cipher.PubKey]int {
 
 // hasServerSession reports whether any session is to a dmsg server (not the
 // skynet relay carrier): what a discovery entry can name.
-func (ce *Client) hasServerSession() bool {
+func (ce *Client) hasServerSession() bool { return ce.serverSessionCount() > 0 }
+
+// serverSessionCount counts the sessions to dmsg servers, without relays.
+func (ce *Client) serverSessionCount() int {
 	ce.sessionsMx.Lock()
 	defer ce.sessionsMx.Unlock()
+	n := 0
 	for _, ses := range ce.sessions {
 		if ses.carrier != CarrierSkynet {
-			return true
+			n++
 		}
 	}
-	return false
+	return n
 }
 
 // RelayRefused counts requests refused with ErrRelayCapacityReached, shown in `visor state`
