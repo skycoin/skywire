@@ -13,6 +13,7 @@ import (
 	"github.com/benhoyt/goawk/parser"
 
 	"github.com/0magnet/afero"
+	"mvdan.cc/sh/v3/expand"
 	"mvdan.cc/sh/v3/interp"
 )
 
@@ -58,6 +59,11 @@ func runAwk(ctx context.Context, s *Shell, hc *interp.HandlerContext, args []str
 		// A virtual file ends lines with \n on every host, Windows too.
 		NewlineOutput: goawkinterp.RawNewlineMode,
 	}
+	if !s.native {
+		// goawk opens files and starts programs through the OS, which this shell must not reach.
+		config.NoExec, config.NoFileReads, config.NoFileWrites = true, true, true
+		config.Environ = awkEnviron(hc)
+	}
 	if fieldSep != "" {
 		config.Vars = append(config.Vars, "FS", fieldSep)
 	}
@@ -79,4 +85,16 @@ func runAwk(ctx context.Context, s *Shell, hc *interp.HandlerContext, args []str
 		return fail(hc, "awk", err)
 	}
 	return status
+}
+
+// awkEnviron returns the exported variables of the shell as name and value pairs.
+func awkEnviron(hc *interp.HandlerContext) []string {
+	pairs := []string{}
+	hc.Env.Each(func(name string, v expand.Variable) bool {
+		if v.Exported && v.IsSet() {
+			pairs = append(pairs, name, v.String())
+		}
+		return true
+	})
+	return pairs
 }

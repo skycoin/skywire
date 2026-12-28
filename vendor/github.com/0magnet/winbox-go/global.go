@@ -158,6 +158,7 @@ func addWindowListener(w *WinBox, part wm.Part) {
 	}
 
 	var touch bool
+	var finger int // the touch that grabs, whatever other fingers do
 	var mousemoveFn, mouseupFn js.Func
 
 	mousemoveFn = js.FuncOf(func(this js.Value, args []js.Value) interface{} {
@@ -165,7 +166,9 @@ func addWindowListener(w *WinBox, part wm.Part) {
 		preventEvent(event, false)
 
 		if touch {
-			event = event.Get("touches").Index(0)
+			if event = touchOf(event.Get("touches"), finger); !event.Truthy() {
+				return nil
+			}
 		}
 		x, y := event.Get("pageX").Float(), event.Get("pageY").Float()
 		w.run(func(c *wm.Window) { c.GrabMove(x, y) })
@@ -173,6 +176,9 @@ func addWindowListener(w *WinBox, part wm.Part) {
 	})
 
 	mouseupFn = js.FuncOf(func(this js.Value, args []js.Value) interface{} {
+		if touch && !touchOf(args[0].Get("changedTouches"), finger).Truthy() {
+			return nil // another finger's
+		}
 		preventEvent(args[0], false)
 		removeClass(body, "wb-lock")
 		if w.win != nil {
@@ -182,6 +188,8 @@ func addWindowListener(w *WinBox, part wm.Part) {
 		if touch {
 			removeListener(window, "touchmove", mousemoveFn, eventOptionsPassive)
 			removeListener(window, "touchend", mouseupFn, eventOptionsPassive)
+			removeListener(window, "touchcancel", mouseupFn, eventOptionsPassive)
+			touch = false
 		} else {
 			removeListener(window, "mousemove", mousemoveFn, eventOptionsPassive)
 			removeListener(window, "mouseup", mouseupFn, eventOptionsPassive)
@@ -205,10 +213,13 @@ func addWindowListener(w *WinBox, part wm.Part) {
 		// event (touch > mouse > click)
 		preventEvent(event, true)
 
-		touches := event.Get("touches")
-		touch = touches.Truthy() && touches.Index(0).Truthy()
-		pt := event
 		if touch {
+			return nil // a second finger, while the first grabs
+		}
+		pt := event
+		touches := event.Get("changedTouches")
+		touched := touches.Truthy() && touches.Index(0).Truthy()
+		if touched {
 			pt = touches.Index(0)
 		}
 		x, y := pt.Get("pageX").Float(), pt.Get("pageY").Float()
@@ -220,9 +231,11 @@ func addWindowListener(w *WinBox, part wm.Part) {
 		}
 
 		addClass(body, "wb-lock")
-		if touch {
+		if touched {
+			touch, finger = true, pt.Get("identifier").Int()
 			addListener(window, "touchmove", mousemoveFn, eventOptionsPassive)
 			addListener(window, "touchend", mouseupFn, eventOptionsPassive)
+			addListener(window, "touchcancel", mouseupFn, eventOptionsPassive)
 		} else {
 			addListener(window, "mousemove", mousemoveFn, eventOptionsPassive)
 			addListener(window, "mouseup", mouseupFn, eventOptionsPassive)
@@ -234,6 +247,19 @@ func addWindowListener(w *WinBox, part wm.Part) {
 
 	addListener(node, "mousedown", mousedownFn, eventOptions)
 	addListener(node, "touchstart", mousedownFn, eventOptions)
+}
+
+// touchOf is the touch in touches whose identifier is finger, or null.
+func touchOf(touches js.Value, finger int) js.Value {
+	if !touches.Truthy() {
+		return js.Null()
+	}
+	for i := range touches.Length() {
+		if t := touches.Index(i); t.Get("identifier").Int() == finger {
+			return t
+		}
+	}
+	return js.Null()
 }
 
 func hasFullscreen() bool {

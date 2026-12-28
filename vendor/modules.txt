@@ -27,7 +27,7 @@ github.com/0magnet/bbolt/internal/freelist
 # github.com/0magnet/bitree v0.0.1-0.20261123114152-2d9dbdc0eccf
 ## explicit; go 1.25.0
 github.com/0magnet/bitree
-# github.com/0magnet/bottle v0.0.1-0.20261227165629-fe7cfccfbedf
+# github.com/0magnet/bottle v0.0.1-0.20261227191616-cd497bcd4e7d
 ## explicit; go 1.24
 github.com/0magnet/bottle
 github.com/0magnet/bottle/proc
@@ -232,7 +232,7 @@ github.com/0magnet/webrtc/v4/internal/mux
 github.com/0magnet/webrtc/v4/internal/util
 github.com/0magnet/webrtc/v4/pkg/media
 github.com/0magnet/webrtc/v4/pkg/rtcerr
-# github.com/0magnet/websh v0.0.1-0.20261225155731-931b435ecf4c
+# github.com/0magnet/websh v0.0.1-0.20261228144129-e4183c19a239
 ## explicit; go 1.27.0
 github.com/0magnet/websh/childtty
 github.com/0magnet/websh/console
@@ -247,14 +247,14 @@ github.com/0magnet/websh/widget
 # github.com/0magnet/wfdrive v0.3.3-0.20261218112901-eedbe62e9826
 ## explicit; go 1.26.0
 github.com/0magnet/wfdrive/bidi
-# github.com/0magnet/winbox-go v0.0.1-0.20261225122444-75912f7c076f
+# github.com/0magnet/winbox-go v0.0.1-0.20261228143456-ed2b73b421cc
 ## explicit; go 1.26.0
 github.com/0magnet/winbox-go
 github.com/0magnet/winbox-go/wm
 # github.com/0magnet/wisp v0.0.0-20261218113009-f9381cd5a19e
 ## explicit; go 1.26.4
 github.com/0magnet/wisp
-# github.com/0magnet/xterm-go v0.0.1-0.20261222043803-6fa4fe1f35f3
+# github.com/0magnet/xterm-go v0.0.1-0.20261227102636-f2e36c7e4839
 ## explicit; go 1.24
 github.com/0magnet/xterm-go
 github.com/0magnet/xterm-go/vt
