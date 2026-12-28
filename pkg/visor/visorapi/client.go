@@ -29,7 +29,6 @@ import (
 	"github.com/skycoin/skywire/pkg/router/setupmetrics"
 	"github.com/skycoin/skywire/pkg/routing"
 	"github.com/skycoin/skywire/pkg/servicedisc"
-	"github.com/skycoin/skywire/pkg/skyenv"
 	"github.com/skycoin/skywire/pkg/skymail"
 	"github.com/skycoin/skywire/pkg/skywireconfig/autoconfigcmd"
 	"github.com/skycoin/skywire/pkg/transport"
@@ -39,6 +38,12 @@ import (
 // closeOnConsecTimeouts is how many consecutive call timeouts close the shared conn. One
 // slow call must not, since closing kills the row until the remote redials.
 const closeOnConsecTimeouts = 3
+
+// Calls that outlast the client's own timeout get a longer one.
+const (
+	transportRPCTimeout = 1 * time.Minute
+	updateRPCTimeout    = 6 * time.Hour
+)
 
 // API provides methods to call an RPC Server.
 // It implements API
@@ -104,9 +109,9 @@ func (rc *rpcClient) Call(method string, args, reply any) error {
 
 	switch method {
 	case "AddTransport":
-		timeout = skyenv.TransportRPCTimeout
+		timeout = transportRPCTimeout
 	case "Update":
-		timeout = skyenv.UpdateRPCTimeout
+		timeout = updateRPCTimeout
 	case "ServiceHealth":
 		timeout = 2 * time.Minute
 	case "MailSend":

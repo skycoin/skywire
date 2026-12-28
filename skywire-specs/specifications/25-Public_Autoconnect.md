@@ -62,7 +62,7 @@ limit stops new dials and closes nothing.
 | Constant                  | Value  | Meaning                                       |
 |---------------------------|--------|-----------------------------------------------|
 | `initialAutoconnectDelay` | 3 s    | delay of the first pass after start           |
-| `PublicServiceDelay`      | 300 s  | delay between passes (`skyenv.PublicAutoconnectInterval`) |
+| `PublicServiceDelay`      | 300 s  | delay between passes |
 | `browserAutoconnectRetry` | 30 s   | next delay for a visor without `stcpr` that holds fewer `swtr` transports than its cap |
 
 ### Pass

@@ -39,6 +39,8 @@ import (
 
 const (
 	httpTimeout = 30 * time.Second
+	// rpcTimeout limits one call to a visor over its hypervisor link.
+	rpcTimeout = 20 * time.Second
 )
 
 // bootstrapSecretEnv names a variable that, when set, requires X-Bootstrap-Secret to
@@ -527,7 +529,7 @@ func (hv *Hypervisor) ServeRPC(ctx context.Context, dmsgPort uint16) error {
 				visorConn := &Conn{
 					Addr:  dmsg.Addr{PK: peerPK, Port: dmsgPort},
 					SrvPK: cipher.PubKey{},
-					API:   visorapi.NewRPCClient(log, conn, visorapi.RPCPrefix, skyenv.RPCTimeout),
+					API:   visorapi.NewRPCClient(log, conn, visorapi.RPCPrefix, rpcTimeout),
 					PtyUI: setupDmsgPtyUI(hv.dmsgC, peerPK),
 				}
 				if hv.visor.isDTMReady() {
@@ -587,7 +589,7 @@ func (hv *Hypervisor) ServeRPC(ctx context.Context, dmsgPort uint16) error {
 		visorConn := &Conn{
 			Addr:  addr,
 			SrvPK: conn.ServerPK(),
-			API:   visorapi.NewRPCClient(log, conn, visorapi.RPCPrefix, skyenv.RPCTimeout),
+			API:   visorapi.NewRPCClient(log, conn, visorapi.RPCPrefix, rpcTimeout),
 			PtyUI: setupDmsgPtyUI(hv.dmsgC, addr.PK),
 		}
 		if hv.visor.isDTMReady() {

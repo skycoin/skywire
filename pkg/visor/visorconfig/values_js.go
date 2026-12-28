@@ -14,6 +14,10 @@ import (
 	"github.com/skycoin/skywire/pkg/skyenv"
 )
 
+// hypervisorDeskAddrDefault is empty in a browser: a page-hosted visor has no
+// command module to serve a desk out of, and it already runs inside one.
+const hypervisorDeskAddrDefault = ""
+
 // resolveVersion is the js counterpart of the native helper. No
 // git fallback — returns the buildinfo version unchanged.
 func resolveVersion(buildVersion string) string {

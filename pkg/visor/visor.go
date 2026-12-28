@@ -85,6 +85,14 @@ const (
 	runtimeLogMaxEntries = 300
 )
 
+// Limits of the HTTP servers the visor runs, over dmsg and locally.
+const (
+	httpReadTimeout       = 30 * time.Second
+	httpWriteTimeout      = 60 * time.Second
+	httpIdleTimeout       = 90 * time.Second
+	httpReadHeaderTimeout = 10 * time.Second
+)
+
 var mLog = initLogger()
 
 // Visor provides messaging runtime for Apps by setting up all

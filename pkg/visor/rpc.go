@@ -11,7 +11,6 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/router/setupmetrics"
-	"github.com/skycoin/skywire/pkg/skyenv"
 	"github.com/skycoin/skywire/pkg/transport"
 	"github.com/skycoin/skywire/pkg/util/rpcutil"
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
@@ -20,9 +19,9 @@ import (
 const (
 
 	// HealthTimeout defines timeout for /health endpoint calls done from hypervisor.
-	HealthTimeout = skyenv.HealthTimeout
-	// InnerHealthTimeout defines timeout for /health endpoint calls done from visor.
-	InnerHealthTimeout = skyenv.InnerHealthTimeout
+	HealthTimeout = 5 * time.Second
+	// InnerHealthTimeout is for /health calls from the visor, below HealthTimeout so the outer call completes.
+	InnerHealthTimeout = 3 * time.Second
 )
 
 var (

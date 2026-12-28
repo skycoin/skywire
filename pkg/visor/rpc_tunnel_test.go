@@ -41,7 +41,7 @@ func rpcTunnelTestAttach(t *testing.T, managed *Visor) visorapi.API {
 	hvEnd, visorEnd := net.Pipe()
 	go rpcS.ServeConn(visorEnd)
 	t.Cleanup(func() { _ = hvEnd.Close() }) //nolint:errcheck
-	return visorapi.NewRPCClient(nil, hvEnd, visorapi.RPCPrefix, skyenv.RPCTimeout)
+	return visorapi.NewRPCClient(nil, hvEnd, visorapi.RPCPrefix, rpcTimeout)
 }
 
 func rpcTunnelTestHypervisor(v *Visor, remotes map[cipher.PubKey]Conn) {

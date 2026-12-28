@@ -33,7 +33,7 @@ as described in Service Discovery.
 
 | JSON key                           | Type     | Default  | Meaning                                  |
 |------------------------------------|----------|----------|------------------------------------------|
-| `is_public`                        | bool     | false (`skyenv.Public`) | enables public visor mode |
+| `is_public`                        | bool     | false (`visorPublicDefault` in `visorconfig`) | enables public visor mode |
 | `public_visor.registration_timeout`| duration | 10 min (`skyenv.PublicVisorRegistrationTimeout`) | time allowed to receive an external `stcpr` connection; 0 disables the check |
 | `public_visor.max_transports`      | int      | 2048 (`visorconfig.PublicVisorMaxTransports`) | distinct peer count that pauses registration; 0 disables the limit |
 

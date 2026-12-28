@@ -10,10 +10,6 @@ const (
 
 	// ConfigName is the default config name. Updated by setting config file path.
 	ConfigName = "skywire-config.json"
-	// DMSGHTTPName is the default dmsghttp config name
-	DMSGHTTPName = "dmsghttp-config.json"
-	// SERVICESName is the default services config name - should be the same contents as conf.skywire.skycoin.com or hardcoded fallback in skywire-utilities/pkg/skyenv
-	SERVICESName = "services-config.json"
 
 	// Dmsg port constants.
 
@@ -316,9 +312,6 @@ const (
 	// (stcpr/sudph) transport to each configured hypervisor, so RPC + skypty ride a
 	// fast p2p path instead of the dmsg relay (dmsg stays the bootstrap/fallback).
 	HypervisorAutoconnect = true
-	// DmsgServerTransports determines if the visor keeps one automatic transport to
-	// each dmsg server it holds a session with, when that server is also a visor.
-	DmsgServerTransports = true
 
 	// Dmsgpty constants.
 
@@ -462,15 +455,9 @@ const (
 	// of the numbers the visor itself claims.
 	VPNRouterPort uint16 = 66
 
-	// ExampleServerName is the name of the example server app
-	ExampleServerName = "example-server-app"
-
 	// ExampleServerPort is dmsg port of example server app
 	// Previously 45 — conflicted with TransportPort
 	ExampleServerPort uint16 = 55
-
-	// SkyForwardingServerName name of sky forwarding server app (built-in)
-	SkyForwardingServerName = "sky-forwarding"
 
 	// SkyForwardingServerPort skynet port of skyfwd server app (built-in)
 	// Previously 47 — conflicted with DmsgTransportSetupPort
@@ -544,48 +531,10 @@ const (
 	// handler; everything else falls through to gRPC or net/rpc.
 	RPCAddr = "localhost:3435"
 
-	// RPCTimeout timeout of rpc requests
-	RPCTimeout = 20 * time.Second
-
-	// TransportRPCTimeout timeout of transport rpc
-	TransportRPCTimeout = 1 * time.Minute
-
-	// UpdateRPCTimeout is the RPC timeout for the "Update" method (used by rpcClient.Call)
-	UpdateRPCTimeout = 6 * time.Hour
-
-	// HealthTimeout defines timeout for /health endpoint calls done from hypervisor.
-	HealthTimeout = 5 * time.Second
-
-	// InnerHealthTimeout defines timeout for /health endpoint calls done from visor.
-	// Kept less than HealthTimeout so that the outer call completes.
-	InnerHealthTimeout = 3 * time.Second
-
-	// DMSG tracker constants.
-
-	// DmsgTrackerUpdateInterval is the interval for updating DMSG client summaries.
-	DmsgTrackerUpdateInterval = 30 * time.Second
-
-	// DmsgTrackerUpdateTimeout is the timeout for a single DMSG tracker update.
-	DmsgTrackerUpdateTimeout = 10 * time.Second
-
 	// Visor registration constants.
 
 	// PublicVisorRegistrationTimeout is the timeout for registering as a public visor.
 	PublicVisorRegistrationTimeout = 10 * time.Minute
-
-	// HTTP server timeout constants (for dmsg and local HTTP servers).
-
-	// HTTPReadTimeout is the maximum duration for reading the entire request.
-	HTTPReadTimeout = 30 * time.Second
-
-	// HTTPWriteTimeout is the maximum duration before timing out writes of the response.
-	HTTPWriteTimeout = 60 * time.Second
-
-	// HTTPIdleTimeout is the maximum time to wait for the next request when keep-alives are enabled.
-	HTTPIdleTimeout = 90 * time.Second
-
-	// HTTPReadHeaderTimeout is the amount of time allowed to read request headers.
-	HTTPReadHeaderTimeout = 10 * time.Second
 
 	// Default skywire app server and discovery constants
 
@@ -594,9 +543,6 @@ const (
 
 	// ServiceDiscUpdateInterval update interval (heartbeat) for apps in service discovery
 	ServiceDiscUpdateInterval = 90 * time.Second
-
-	// PublicAutoconnectInterval interval for checking service discovery and connecting to public visors
-	PublicAutoconnectInterval = 300 * time.Second
 
 	// AppBinPath is the default path for the apps
 	AppBinPath = "./"
@@ -616,37 +562,12 @@ const (
 	// LocalPath where the visor writes files to
 	LocalPath = "./local"
 
-	// Default hypervisor constants
-
-	// EnableAuth enables auth on the hypervisor UI
-	EnableAuth = true
-
-	// EnableTLS enables tls for accessing hypervisor ui
-	EnableTLS = false
-
-	// TLSKey for access to hvui
-	TLSKey = "./ssl/key.pem"
-
-	// TLSCert for access to hvui
-	TLSCert = "./ssl/cert.pem"
-
 	// IPCShutdownMessageType sends IPC shutdown message type
 	IPCShutdownMessageType = 68
 
-	// Public advertises the visor in the service discovery
-	Public = false
-
 	// RewardFile is the name of the file containing skycoin rewards address and privacy setting
 	RewardFile string = "reward.txt"
-
-	// NodeInfo is the name of the survey file
-	NodeInfo string = "node-info.json"
 )
-
-// SkywireConfig returns the full path to the package config
-func SkywireConfig() string {
-	return SkywirePath + "/" + ConfigJSON
-}
 
 // AppDisplayName maps an app's id to the human label a user-facing surface
 // shows for it — today the app name on a desktop notification.

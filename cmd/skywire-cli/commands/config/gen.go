@@ -60,6 +60,14 @@ const (
 	servicesFetchTimeout = 15 * time.Second
 )
 
+// Default file and app names
+const (
+	dmsghttpConfigName = "dmsghttp-config.json"
+	// the same contents as conf.skywire.skycoin.com or the embedded fallback
+	servicesConfigName = "services-config.json"
+	exampleServerName  = "example-server-app"
+)
+
 // Default file permissions
 const (
 	configFilePerms = 0600
@@ -677,8 +685,8 @@ var genConfigCmd = &cobra.Command{
 				}
 			}
 		}
-		if pkgEnv && configServicePath == skyenv.SERVICESName {
-			configServicePath = skyenv.SkywirePath + "/" + skyenv.SERVICESName
+		if pkgEnv && configServicePath == servicesConfigName {
+			configServicePath = skyenv.SkywirePath + "/" + servicesConfigName
 		}
 	},
 	Run: func(_ *cobra.Command, _ []string) {
@@ -1301,7 +1309,7 @@ func configureDMSGHTTP(log *logging.Logger, outerErr error) {
 			}
 			err = json.Unmarshal(dmsghttpConfigData, &dmsgHTTPServersList)
 			if err != nil {
-				log.WithError(err).Fatal("Failed to unmarshal " + skyenv.DMSGHTTPName)
+				log.WithError(err).Fatal("Failed to unmarshal " + dmsghttpConfigName)
 			}
 		} else if !services.DmsgEndpointsSet() {
 			// Fallback: if fetched config didn't have DMSG fields,
@@ -2370,7 +2378,7 @@ func configureApps(log *logging.Logger) {
 	if addExampleApps {
 		exampleApps := []appserver.AppConfig{
 			{
-				Name:      skyenv.ExampleServerName,
+				Name:      exampleServerName,
 				AutoStart: false,
 				Port:      routing.Port(skyenv.ExampleServerPort),
 			},

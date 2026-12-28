@@ -15,6 +15,10 @@ import (
 	"github.com/skycoin/skywire/pkg/androidenv"
 )
 
+// hypervisorDeskAddrDefault is loopback only, like the dashboard. Not :8002,
+// which is the default port of skycoin-web and of the tab's vnet desk.
+const hypervisorDeskAddrDefault = "127.0.0.1:8010"
+
 // resolveVersion runs `git describe --always` when the version is "unknown" in a source
 // checkout, else returns the input.
 func resolveVersion(buildVersion string) string {

@@ -597,10 +597,10 @@ func initDmsgHTTPLogServer(ctx context.Context, v *Visor, _ *logging.Logger) err
 	// DMSG has higher latency than direct TCP due to multi-hop routing
 	srv := &http.Server{
 		ErrorLog:          logging.NewStdLogger(logger),
-		ReadTimeout:       skyenv.HTTPReadTimeout,
-		WriteTimeout:      skyenv.HTTPWriteTimeout,
-		IdleTimeout:       skyenv.HTTPIdleTimeout,
-		ReadHeaderTimeout: skyenv.HTTPReadHeaderTimeout,
+		ReadTimeout:       httpReadTimeout,
+		WriteTimeout:      httpWriteTimeout,
+		IdleTimeout:       httpIdleTimeout,
+		ReadHeaderTimeout: httpReadHeaderTimeout,
 		Handler:           mux,
 		ConnContext:       connTransportContext,
 	}
