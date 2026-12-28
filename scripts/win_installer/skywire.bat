@@ -33,14 +33,18 @@ echo(
 if not exist "local\logs\" mkdir "local\logs" >nul 2>&1
 if exist "wintun.dll" move /Y wintun.dll "%SystemRoot%\System32" >nul 2>&1
 
+set "start_time=visor"
+for /f %%a in ('powershell -NoProfile -Command "Get-Date -Format yyyy-MM-dd_HH-mm-ss"') do set "start_time=%%a"
+
 rem A config in the user folder is from an older version or a failed first setup.
-if exist "%USERPROFILE%\skywire-config.json" move /Y "%USERPROFILE%\skywire-config.json" . >nul 2>&1
+rem It replaces the one here, which holds a key too, so keep that file.
+if not exist "%USERPROFILE%\skywire-config.json" goto config_set
+if exist "skywire-config.json" move /Y "skywire-config.json" "skywire-config_replaced_%start_time%.json" >nul 2>&1
+move /Y "%USERPROFILE%\skywire-config.json" . >nul 2>&1
+:config_set
 
 rem This also sets SKYENV for the visor.
 call "%~dp0skywire-autoconfig.bat"
-
-set "start_time=visor"
-for /f %%a in ('powershell -NoProfile -Command "Get-Date -Format yyyy-MM-dd_HH-mm-ss"') do set "start_time=%%a"
 
 start "" http://127.0.0.1:8000
 skywire.exe visor -c "skywire-config.json" --systray >> "local\logs\skywire_%start_time%.log"
