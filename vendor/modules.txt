@@ -206,6 +206,11 @@ github.com/0magnet/rsync/internal/version
 github.com/0magnet/rsync/rsyncclient
 github.com/0magnet/rsync/rsynccmd
 github.com/0magnet/rsync/rsyncd
+# github.com/0magnet/sftp v1.13.14-0.20261228060529-36d65783634e
+## explicit; go 1.25.0
+github.com/0magnet/sftp
+github.com/0magnet/sftp/internal/encoding/ssh/filexfer
+github.com/0magnet/sftp/internal/encoding/ssh/filexfer/openssh
 # github.com/0magnet/spheregraph v0.0.1-0.20261123112714-ba280948532d
 ## explicit; go 1.25.0
 github.com/0magnet/spheregraph
@@ -963,11 +968,6 @@ github.com/pires/go-proxyproto
 # github.com/pkg/errors v0.9.1
 ## explicit
 github.com/pkg/errors
-# github.com/pkg/sftp v1.13.13
-## explicit; go 1.25.0
-github.com/pkg/sftp
-github.com/pkg/sftp/internal/encoding/ssh/filexfer
-github.com/pkg/sftp/internal/encoding/ssh/filexfer/openssh
 # github.com/power-devops/perfstat v0.0.0-20260916203055-22a1a467d9f0
 ## explicit; go 1.14
 github.com/power-devops/perfstat

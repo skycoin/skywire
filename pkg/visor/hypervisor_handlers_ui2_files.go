@@ -22,7 +22,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/pkg/sftp"
+	"github.com/0magnet/sftp"
 
 	"github.com/skycoin/skywire/pkg/httputil"
 	"github.com/skycoin/skywire/pkg/visor/ui2"

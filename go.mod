@@ -30,6 +30,7 @@ require (
 	github.com/0magnet/realorigin v0.2.4-0.20261209190737-cd1904ab9f44
 	github.com/0magnet/router7 v0.0.0-20260918203824-9d84d0024076
 	github.com/0magnet/rsync v0.3.13-0.20261225192243-f953880922c9
+	github.com/0magnet/sftp v1.13.14-0.20261228060529-36d65783634e
 	github.com/0magnet/spheregraph v0.0.1-0.20261123112714-ba280948532d
 	github.com/0magnet/termanim v0.0.1-0.20261223123756-89fbeecfad17
 	github.com/0magnet/webrtc/v4 v4.2.31-0.20261214000414-aefb138dc4d0
@@ -88,7 +89,6 @@ require (
 	github.com/pion/interceptor v0.1.53
 	github.com/pion/rtp v1.10.6
 	github.com/pires/go-proxyproto v0.16.0
-	github.com/pkg/sftp v1.13.13
 	github.com/quic-go/quic-go v0.67.0
 	github.com/quic-go/webtransport-go v0.14.0
 	github.com/rivo/uniseg v0.4.7

@@ -24,6 +24,7 @@ import (
 // Drive is the HTTP handler of one provider root.
 type Drive struct {
 	secret   string
+	files    *peerFiles
 	readOnly bool
 	dav      *webdav.Handler
 	// Logger, when set, is called after each request that reached the files.
@@ -34,9 +35,10 @@ type Drive struct {
 // secret, since any program or web page on this computer can reach the port.
 func NewDrive(provider *ptyfsdocuments.Provider, rootID string, readOnly bool) *Drive {
 	d := &Drive{secret: strings.ToLower(rand.Text()), readOnly: readOnly}
+	d.files = &peerFiles{provider: provider, rootID: rootID, started: time.Now()}
 	d.dav = &webdav.Handler{
 		Prefix:     "/" + d.secret,
-		FileSystem: &peerFiles{provider: provider, rootID: rootID, started: time.Now()},
+		FileSystem: d.files,
 		LockSystem: webdav.NewMemLS(),
 		Logger: func(r *http.Request, err error) {
 			if d.Logger != nil {
@@ -145,6 +147,17 @@ func (d *Drive) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			_, _ = w.Write([]byte(`<?xml version="1.0" encoding="UTF-8"?><D:error xmlns:D="DAV:"><D:propfind-finite-depth/></D:error>`)) //nolint:errcheck
 			return
 		}
+		if err := d.listingCheck(r); err != nil {
+			if d.Logger != nil {
+				d.Logger(r, err)
+			}
+			status := http.StatusInternalServerError
+			if errors.Is(err, fs.ErrPermission) {
+				status = http.StatusForbidden
+			}
+			http.Error(w, "the peer cannot list this folder", status)
+			return
+		}
 	default:
 		if d.readOnly {
 			if d.Logger != nil {
@@ -155,6 +168,21 @@ func (d *Drive) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	d.dav.ServeHTTP(w, r)
+}
+
+// listingCheck returns why the folder of r cannot be listed. x/net/webdav finds
+// out after it began a good answer, and Windows then reports a wrong parameter.
+func (d *Drive) listingCheck(r *http.Request) error {
+	if r.Header.Get("Depth") != "1" {
+		return nil
+	}
+	name := nameClean(strings.TrimPrefix(r.URL.Path, d.dav.Prefix))
+	doc, err := d.files.document(name)
+	if err != nil || !doc.Dir {
+		return nil // the handler answers this well
+	}
+	_, err = d.files.children(r.Context(), name)
+	return err
 }
 
 // optionsWrite names the methods. Without class 2, which is locking, macOS
