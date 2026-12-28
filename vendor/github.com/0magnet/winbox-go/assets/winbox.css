@@ -146,6 +146,26 @@ body > .wb-body{
   cursor: nw-resize;
   z-index: 2;
 }
+/* A finger is wider than a handle: it has more of one, outside the window. */
+.wb-n, .wb-e, .wb-s, .wb-w, .wb-nw, .wb-ne, .wb-sw, .wb-se, .wb-drag {
+  touch-action: none;
+}
+@media (pointer: coarse) {
+  .wb-n::after, .wb-e::after, .wb-s::after, .wb-w::after,
+  .wb-nw::after, .wb-ne::after, .wb-sw::after, .wb-se::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+  }
+  .wb-n::after { top: -14px; }
+  .wb-e::after { right: -14px; }
+  .wb-s::after { bottom: -14px; }
+  .wb-w::after { left: -14px; }
+  .wb-nw::after { top: -14px; left: -14px; }
+  .wb-ne::after { top: -14px; right: -14px; }
+  .wb-sw::after { top: -10px; right: -10px; bottom: -14px; left: -14px; }
+  .wb-se::after { top: -10px; right: -14px; bottom: -14px; left: -10px; }
+}
 .wb-control {
   float: right;
   height: 100%;

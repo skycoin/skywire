@@ -26,6 +26,11 @@ self.addEventListener('fetch', (event) => {
 	// navigation preload; passing them to fetch() throws.
 	if (req.cache === 'only-if-cached' && req.mode !== 'same-origin') return;
 
+	// A browser asks the user before a site may reach this computer, but not
+	// for a request of a service worker, which fails instead.
+	const url = new URL(req.url);
+	if (url.origin !== self.location.origin && ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)) return;
+
 	event.respondWith(
 		fetch(req)
 			.then((res) => {

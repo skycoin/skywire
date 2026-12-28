@@ -667,6 +667,12 @@ func (t *Terminal) wireDomEvents() {
 		if t.selectionMouseDown(args[0]) {
 			return nil
 		}
+		if t.Core.MouseService().AreMouseEventsActive() {
+			// The default action blurs the textarea, and a program told of
+			// that (mode 1004) in the middle of a drag gives the drag up.
+			args[0].Call("preventDefault")
+			t.Focus()
+		}
 		t.reportMouse(args[0], vt.MouseActionDown)
 		return nil
 	}))

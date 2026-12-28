@@ -9,7 +9,7 @@ require (
 	github.com/0magnet/audioprism-go v0.0.1-0.20261222125355-bf667350e208
 	github.com/0magnet/bbolt v1.5.1-0.20261227145214-ce1b60378d77
 	github.com/0magnet/bitree v0.0.1-0.20261123114152-2d9dbdc0eccf
-	github.com/0magnet/bottle v0.0.1-0.20261227165629-fe7cfccfbedf
+	github.com/0magnet/bottle v0.0.1-0.20261227191616-cd497bcd4e7d
 	github.com/0magnet/calvin v0.0.1-0.20261209190639-8ddf7a030c9a
 	github.com/0magnet/cosmos-go v0.0.1-0.20261209190748-608139653c42
 	github.com/0magnet/desk v0.0.3-0.20261227115428-e4200d723af9
@@ -34,9 +34,9 @@ require (
 	github.com/0magnet/spheregraph v0.0.1-0.20261123112714-ba280948532d
 	github.com/0magnet/termanim v0.0.1-0.20261223123756-89fbeecfad17
 	github.com/0magnet/webrtc/v4 v4.2.31-0.20261214000414-aefb138dc4d0
-	github.com/0magnet/websh v0.0.1-0.20261225155731-931b435ecf4c
+	github.com/0magnet/websh v0.0.1-0.20261228144129-e4183c19a239
 	github.com/0magnet/wfdrive v0.3.3-0.20261218112901-eedbe62e9826
-	github.com/0magnet/winbox-go v0.0.1-0.20261225122444-75912f7c076f
+	github.com/0magnet/winbox-go v0.0.1-0.20261228143456-ed2b73b421cc
 	github.com/0magnet/wisp v0.0.0-20261218113009-f9381cd5a19e
 	github.com/0magnet/yamux v0.1.3-0.20261104192149-fa611686e2cf
 	github.com/ActiveState/termtest/conpty v0.5.0
@@ -136,7 +136,7 @@ require (
 	github.com/0magnet/go-dsp v0.0.1-0.20261013221717-1ec76fa9affb // indirect
 	github.com/0magnet/img2txt-go v0.0.1-0.20261209190716-9fb33547bf7e // indirect
 	github.com/0magnet/u-root v0.16.1-0.20261223200536-a9545dcd90f3 // indirect
-	github.com/0magnet/xterm-go v0.0.1-0.20261222043803-6fa4fe1f35f3 // indirect
+	github.com/0magnet/xterm-go v0.0.1-0.20261227102636-f2e36c7e4839 // indirect
 	github.com/Azure/go-ansiterm v0.0.0-20261013165250-51075c6ea6bc // indirect
 	github.com/BurntSushi/toml v1.6.0 // indirect
 	github.com/MichaelMure/go-term-text v0.3.1 // indirect
