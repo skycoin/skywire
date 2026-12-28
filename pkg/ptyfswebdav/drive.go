@@ -39,7 +39,7 @@ func NewDrive(provider *ptyfsdocuments.Provider, rootID string, readOnly bool) *
 	d.dav = &webdav.Handler{
 		Prefix:     "/" + d.secret,
 		FileSystem: d.files,
-		LockSystem: webdav.NewMemLS(),
+		LockSystem: newDriveLocks(),
 		Logger: func(r *http.Request, err error) {
 			if d.Logger != nil {
 				d.Logger(r, err)
@@ -166,6 +166,10 @@ func (d *Drive) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "the drive is read only", http.StatusForbidden)
 			return
 		}
+	}
+	if r.Method != "LOCK" {
+		// The library checks the locks named here before it asks driveLocks.
+		r.Header.Del("If")
 	}
 	d.dav.ServeHTTP(w, r)
 }
