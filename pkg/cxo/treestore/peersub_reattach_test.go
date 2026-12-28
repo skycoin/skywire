@@ -45,6 +45,8 @@ func isTransientConnectErr(err error) bool {
 // transient dmsg errors, and returns the last error.
 func connectWithRetry(ctx context.Context, sub *Subscriber, peerPK cipher.PubKey) error {
 	const maxAttempts = 6
+	// The dmsg client answers for 2 s after a failure, longer than all attempts here.
+	ctx = dmsg.WithoutDialFailBackoff(ctx)
 	backoff := 50 * time.Millisecond
 	var err error
 	for range maxAttempts {
