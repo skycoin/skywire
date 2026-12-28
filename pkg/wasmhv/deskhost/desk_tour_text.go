@@ -1,4 +1,4 @@
-// Package deskhost pkg/wasmhv/deskhost/desk_tour_text.go c3-vis-wasm
+// Package deskhost pkg/wasmhv/deskhost/desk_tour_text.go c4-vis-wasm
 package deskhost
 
 import (

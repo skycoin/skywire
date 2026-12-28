@@ -1,6 +1,6 @@
 //go:build js && wasm
 
-// Package deskhost pkg/wasmhv/deskhost/shellenv_js.go c3-vis-wasm
+// Package deskhost pkg/wasmhv/deskhost/shellenv_js.go c4-vis-wasm
 package deskhost
 
 import (

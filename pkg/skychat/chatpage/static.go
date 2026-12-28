@@ -1,4 +1,4 @@
-// Package chatpage pkg/skychat/chatpage/static.go c3-app-chat
+// Package chatpage pkg/skychat/chatpage/static.go c3-vis-core
 package chatpage
 
 import (

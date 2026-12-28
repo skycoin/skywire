@@ -28,6 +28,25 @@ func TestLayers(t *testing.T) {
 	}
 }
 
+func TestLayersCircles(t *testing.T) {
+	pkgs := map[string]*layerPackage{}
+	for file, src := range map[string]string{
+		"a/a.go": "// Package a a/a.go c1-net-a\npackage a\n\nimport _ \"example.org/m/b\"\n",
+		"b/b.go": "// Package b b/b.go c1-net-b\npackage b\n",
+		"c/c.go": "// Package c c/c.go c1-net-b\npackage c\n\nimport _ \"example.org/m/d\"\n",
+		"d/d.go": "// Package d d/d.go c1-net-a\npackage d\n\nimport _ \"example.org/m/e\"\n",
+		"e/e.go": "// Package e e/e.go c0-net-b\npackage e\n",
+	} {
+		if err := layerFileAdd(pkgs, "example.org/m", file, src); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := []string{"c1-net-a and c1-net-b import each other: a imports b, c imports d"}
+	if got := layersCircles(pkgs); !reflect.DeepEqual(got, want) {
+		t.Errorf("circles %q, want %q", got, want)
+	}
+}
+
 func TestLayerModule(t *testing.T) {
 	if m, err := layerModule("// x\nmodule example.org/m\n\ngo 1.26\n"); err != nil || m != "example.org/m" {
 		t.Errorf("got %q, %v", m, err)

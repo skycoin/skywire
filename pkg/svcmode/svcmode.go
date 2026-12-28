@@ -1,4 +1,4 @@
-// Package svcmode pkg/svcmode/svcmode.go c3-vis-core
+// Package svcmode pkg/svcmode/svcmode.go c3-vis-appsvc
 // services (transport-discovery, address-resolver, route-finder,
 // service-discovery, config-bootstrapper) that need
 // to listen on HTTP, dmsghttp, or both simultaneously. It centralizes:

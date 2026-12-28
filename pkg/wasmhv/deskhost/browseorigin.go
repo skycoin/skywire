@@ -1,4 +1,4 @@
-// Package deskhost pkg/wasmhv/deskhost/browseorigin.go c3-vis-wasm
+// Package deskhost pkg/wasmhv/deskhost/browseorigin.go c4-vis-wasm
 // Untagged on purpose, like sameorigin.go: pure string work with no
 // syscall/js, so the rules it encodes — which URLs earn a real isolated
 // origin, and what canonical string names the target — are pinned by tests

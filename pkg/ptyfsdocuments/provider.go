@@ -28,8 +28,8 @@ import (
 	"github.com/0magnet/sftp"
 
 	"github.com/skycoin/skywire/pkg/logging"
+	"github.com/skycoin/skywire/pkg/ptyfsmount"
 	"github.com/skycoin/skywire/pkg/readahead"
-	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 	"github.com/skycoin/skywire/pkg/writebehind"
 )
 
@@ -177,9 +177,9 @@ func sessionPathOf(rwc io.ReadWriteCloser) sessionPath {
 // transport. An unnamed path ranks with dmsg.
 func (s sessionPath) rank() int {
 	switch {
-	case s.transport == visorconfig.PtyFsMountTransportSkynet && !s.routed:
+	case s.transport == ptyfsmount.TransportSkynet && !s.routed:
 		return 2
-	case s.transport == visorconfig.PtyFsMountTransportSkynet:
+	case s.transport == ptyfsmount.TransportSkynet:
 		return 1
 	}
 	return 0
@@ -188,7 +188,7 @@ func (s sessionPath) rank() int {
 // upgradeWanted reports whether an auto mount on s should dial again for a
 // direct skynet session.
 func (s sessionPath) upgradeWanted() bool {
-	return s.transport == visorconfig.PtyFsMountTransportDmsg || (s.transport == visorconfig.PtyFsMountTransportSkynet && s.routed)
+	return s.transport == ptyfsmount.TransportDmsg || (s.transport == ptyfsmount.TransportSkynet && s.routed)
 }
 
 // shown is the path as the Files app summary names it.
@@ -213,7 +213,7 @@ var (
 // again after it drops.
 type root struct {
 	id    string
-	mount visorconfig.PtyFsMount
+	mount ptyfsmount.Mount
 	dial  func() (io.ReadWriteCloser, error)
 	// auto is set when the mount's transport is auto.
 	auto bool
@@ -255,14 +255,14 @@ type root struct {
 // RootRun serves m as a root until ctx ends. dial opens the peer's sftp
 // subsystem. The root is listed at once; the peer is dialed on first use,
 // so an unreachable peer shows as an error when browsed.
-func (p *Provider) RootRun(ctx context.Context, m visorconfig.PtyFsMount, dial func() (io.ReadWriteCloser, error)) error {
+func (p *Provider) RootRun(ctx context.Context, m ptyfsmount.Mount, dial func() (io.ReadWriteCloser, error)) error {
 	remoteRoot := path.Clean(m.RemoteRoot)
 	if m.RemoteRoot == "" {
 		remoteRoot = "/"
 	}
 	r := &root{
 		id: RootID(m.Dir), unbounded: p.unbounded, mount: m, remoteRoot: remoteRoot, dial: dial,
-		auto:    m.Transport == "" || m.Transport == visorconfig.PtyFsMountTransportAuto,
+		auto:    m.Transport == "" || m.Transport == ptyfsmount.TransportAuto,
 		changed: p.rootsChangedCall, childrenChanged: p.childrenChangedCall,
 		files: map[*sftp.Client]int{}, retired: map[*sftp.Client]bool{},
 		streams: map[*sftp.Client]*streamCounted{}, stallChecking: map[*sftp.Client]bool{}, listings: map[string]*listing{},

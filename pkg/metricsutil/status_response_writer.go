@@ -1,4 +1,4 @@
-// Package metricsutil pkg/metricsutil/status_response_writer.go c0-com-util
+// Package metricsutil pkg/metricsutil/status_response_writer.go c0-com-http
 package metricsutil
 
 import (

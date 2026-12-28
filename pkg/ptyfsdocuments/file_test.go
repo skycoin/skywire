@@ -17,7 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/skycoin/skywire/pkg/cipher"
-	"github.com/skycoin/skywire/pkg/visor/visorconfig"
+	"github.com/skycoin/skywire/pkg/ptyfsmount"
 )
 
 // linkDelayed is one direction of a link that delivers every write delay
@@ -90,7 +90,7 @@ func providerDelayed(t *testing.T, rtt time.Duration, requests *atomic.Int64) (*
 	p.RootsChangedNotify(func() { changed <- struct{}{} })
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
-	m := visorconfig.PtyFsMount{PK: pk, Dir: "/data/peer", RemoteRoot: dir}
+	m := ptyfsmount.Mount{PK: pk, Dir: "/data/peer", RemoteRoot: dir}
 	go func() {
 		defer close(done)
 		require.NoError(t, p.RootRun(ctx, m, sftpDelayedDial(t, rtt, requests)))

@@ -1,6 +1,6 @@
 //go:build js && wasm
 
-// Package deskhost pkg/wasmhv/deskhost/shellmesh_js.go c3-vis-wasm
+// Package deskhost pkg/wasmhv/deskhost/shellmesh_js.go c4-vis-wasm
 // The mesh as the shell's network: fetch and dial by public key, over dmsg,
 // from the terminal in the visor tab.
 //

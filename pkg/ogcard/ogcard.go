@@ -1,4 +1,4 @@
-// Package ogcard pkg/ogcard/ogcard.go c3-vis-core
+// Package ogcard pkg/ogcard/ogcard.go c0-com-http
 package ogcard
 
 // SkywirePath is where a site serves SkywireJPEG.

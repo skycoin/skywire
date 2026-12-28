@@ -1,6 +1,6 @@
 //go:build mobile
 
-// Package ogcard pkg/ogcard/image_mobile.go c3-vis-core
+// Package ogcard pkg/ogcard/image_mobile.go c0-com-http
 package ogcard
 
 // SkywireJPEG is empty: a phone serves no public site to preview, and the

@@ -1,6 +1,6 @@
 //go:build js && wasm
 
-// Package deskhost pkg/wasmhv/deskhost/shell_js.go c3-vis-wasm
+// Package deskhost pkg/wasmhv/deskhost/shell_js.go c4-vis-wasm
 // A real shell for the browser desk. The wasm desk has no host to run a
 // dmsgpty against, so the "visor cli" window was once a bespoke REPL in JS:
 // one command per line, no pipes, no scripting, its own history and alias

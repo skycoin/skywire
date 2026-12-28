@@ -1,6 +1,6 @@
 //go:build js && wasm
 
-// Package deskhost pkg/wasmhv/deskhost/deskhost.go c3-vis-wasm
+// Package deskhost pkg/wasmhv/deskhost/deskhost.go c4-vis-wasm
 //
 // The desk host: the DOM-side surfaces of the skywire desk — the websh
 // terminal (shell_js.go), the netscrape browser (browser_js.go), the desk

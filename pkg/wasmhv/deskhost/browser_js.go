@@ -1,6 +1,6 @@
 //go:build js && wasm
 
-// Package deskhost pkg/wasmhv/deskhost/browser_js.go c3-vis-wasm
+// Package deskhost pkg/wasmhv/deskhost/browser_js.go c4-vis-wasm
 // The netscrape Go/wasm browser as a page-realm SURFACE of the wasm-visor
 // binary — the same "one binary, several roles" trick shell_js.go documents.
 //

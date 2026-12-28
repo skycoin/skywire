@@ -1,6 +1,6 @@
 //go:build js && wasm
 
-// Package deskhost pkg/wasmhv/deskhost/skywirecmd_js.go c3-vis-wasm
+// Package deskhost pkg/wasmhv/deskhost/skywirecmd_js.go c4-vis-wasm
 //
 // The `skywire` command inside the browser shell: each invocation executes
 // the FULL skywire CLI wasm module (the repo-root binary compiled for

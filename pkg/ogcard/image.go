@@ -1,6 +1,6 @@
 //go:build !mobile
 
-// Package ogcard pkg/ogcard/image.go c3-vis-core
+// Package ogcard pkg/ogcard/image.go c0-com-http
 package ogcard
 
 import _ "embed"

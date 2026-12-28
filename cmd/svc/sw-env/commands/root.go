@@ -1,4 +1,4 @@
-// Package commands cmd/svc/sw-env/commands/root.go c4-com-env
+// Package commands cmd/svc/sw-env/commands/root.go c4-net-discovery
 package commands
 
 import (

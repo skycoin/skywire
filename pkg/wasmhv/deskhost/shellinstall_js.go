@@ -1,6 +1,6 @@
 //go:build js && wasm
 
-// Package deskhost pkg/wasmhv/deskhost/shellinstall_js.go c3-vis-wasm
+// Package deskhost pkg/wasmhv/deskhost/shellinstall_js.go c4-vis-wasm
 //
 // Installed programs in the desk shell. websh's install fetches a wasm
 // program, or a package of many files from its manifest, into bottle's

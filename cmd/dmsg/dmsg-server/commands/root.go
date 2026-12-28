@@ -1,4 +1,4 @@
-// Package commands cmd/dmsg/dmsg-server/commands/root.go c3-net-dmsg
+// Package commands cmd/dmsg/dmsg-server/commands/root.go c4-net-dmsg
 package commands
 
 import (

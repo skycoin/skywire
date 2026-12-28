@@ -1,4 +1,4 @@
-// Package mcpchannel pkg/skychat/mcpchannel/inbound.go c3-app-chat
+// Package mcpchannel pkg/skychat/mcpchannel/inbound.go c4-app-chat
 package mcpchannel
 
 import (
