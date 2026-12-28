@@ -15,7 +15,10 @@ import (
 	"strings"
 	"syscall"
 
+	"golang.org/x/sys/windows"
+
 	"github.com/skycoin/skywire/pkg/app/appcommon"
+	"github.com/skycoin/skywire/pkg/hostservice"
 	"github.com/skycoin/skywire/pkg/releasesig"
 )
 
@@ -28,8 +31,11 @@ var installScript string
 const createNoWindow = 0x08000000
 
 // New returns an updater for the running program, or nil when it was not
-// installed by the Windows installer.
+// installed by the Windows installer, or the visor has no rights to run that.
 func New(version string, visorStop func()) (*Updater, error) {
+	if !windows.GetCurrentProcessToken().IsElevated() {
+		return nil, nil
+	}
 	executable, err := os.Executable()
 	if err != nil {
 		return nil, err
@@ -45,6 +51,9 @@ func New(version string, visorStop func()) (*Updater, error) {
 	trusted, err := releasesig.TrustedKeys()
 	if err != nil {
 		return nil, err
+	}
+	if hostservice.Started() {
+		visorStop = func() {} // the installer stops the service, and starts it again
 	}
 	return &Updater{
 		Version:     version,
@@ -71,6 +80,9 @@ func scriptStart(dir string) error {
 	cmd := exec.Command(filepath.Join(os.Getenv("SystemRoot"), "System32", "cmd.exe"), "/c", "install.cmd") //nolint:gosec
 	cmd.Dir = dir
 	cmd.Env = appcommon.EnvironWithoutInternalApps()
+	if hostservice.Started() {
+		cmd.Env = append(cmd.Env, "SKYWIRE_SERVICE="+hostservice.Name)
+	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: createNoWindow | syscall.CREATE_NEW_PROCESS_GROUP}
 	if err := cmd.Start(); err != nil {
 		return err

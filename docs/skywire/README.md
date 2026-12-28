@@ -22,6 +22,7 @@ skywire
 - [cxo](cxo/README.md) — CXO object distribution system
 - [dmsg](dmsg/README.md) — DMSG services & utilities
 - [hostbridge](hostbridge/README.md) — Lend a browser visor this host's sockets
+- [service](service/README.md) — Start and stop Skywire as a service, now and at boot
 - [sh](sh/README.md) — websh, the shell of the browser desk, on this terminal
 - [skycoin](skycoin/README.md) — skycoin daemon & cli
 - [svc](svc/README.md) — Skywire services

@@ -2,6 +2,18 @@
 rem Starts the visor. The desktop and Start menu icons run this file.
 rem Keep it plain ASCII with CRLF line ends, see skywire-autoconfig.bat.
 
+rem When a service runs, of the computer or of this user, the icon only shows its page and
+rem a tray icon. A second visor cannot run. skywirew.exe opens no window.
+"%~dp0skywire.exe" service status >nul 2>&1
+if not errorlevel 1 goto service_runs
+"%~dp0skywire.exe" service status --user >nul 2>&1
+if errorlevel 1 goto no_service
+:service_runs
+start "" "%~dp0skywirew.exe" visor --systray-only
+start "" http://127.0.0.1:8000
+exit /b
+:no_service
+
 rem fltmc works only for an administrator. The argument stops an endless restart.
 fltmc >nul 2>&1
 if not errorlevel 1 goto admin
@@ -39,6 +51,8 @@ for /f %%a in ('powershell -NoProfile -Command "Get-Date -Format yyyy-MM-dd_HH-m
 rem A config in the user folder is from an older version or a failed first setup.
 rem It replaces the one here, which holds a key too, so keep that file.
 if not exist "%USERPROFILE%\skywire-config.json" goto config_set
+rem With this file it is the config of the service of this user.
+if exist "%LOCALAPPDATA%\Skywire\skywire.conf" goto config_set
 if exist "skywire-config.json" move /Y "skywire-config.json" "skywire-config_replaced_%start_time%.json" >nul 2>&1
 move /Y "%USERPROFILE%\skywire-config.json" . >nul 2>&1
 :config_set

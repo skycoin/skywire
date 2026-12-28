@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"io/fs"
 	"net"
+	"net/http"
 	"os"
 	"regexp"
 	"runtime"
@@ -14,6 +15,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/skycoin/skywire/pkg/logging"
+	"github.com/skycoin/skywire/pkg/servicedisc"
 	"github.com/skycoin/skywire/pkg/skyenv"
 	"github.com/skycoin/skywire/pkg/visor/ui2"
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
@@ -80,4 +83,20 @@ func TestTraySystemLangs(t *testing.T) {
 		t.Setenv("LANG", "")
 		require.Equal(t, want, ui2.PickLang("", systemLangs()), env)
 	}
+}
+
+type noNetwork struct{}
+
+func (noNetwork) RoundTrip(*http.Request) (*http.Response, error) { return nil, net.ErrClosed }
+
+// TestTrayOnlyConfig runs what the tray does with its config before it shows the menu.
+func TestTrayOnlyConfig(t *testing.T) {
+	conf, err := trayConfig("127.0.0.1:1")
+	require.NoError(t, err)
+	log := logging.NewMasterLogger()
+	require.NotNil(t, getSystrayHTTPClient(t.Context(), conf, log))
+	require.Empty(t, getAvailPublicServers(conf, servicedisc.ServiceTypeVPN, &http.Client{Transport: noNetwork{}}, log.PackageLogger("t")))
+	require.Equal(t, "http://127.0.0.1:8000", getHVAddr(conf))
+	require.False(t, isVPNExists(conf))
+	stopVisor()
 }

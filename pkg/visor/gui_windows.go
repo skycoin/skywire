@@ -4,6 +4,7 @@
 package visor
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -43,4 +44,15 @@ func systemLangs() string {
 
 func isRoot() bool {
 	return false
+}
+
+// trayFirst reports whether no other tray runs in this login. Each click on the icon
+// starts one. The event it makes lives as long as this process.
+func trayFirst() bool {
+	name, err := windows.UTF16PtrFromString(`Local\SkywireTray`)
+	if err != nil {
+		return true
+	}
+	_, err = windows.CreateEvent(nil, 1, 0, name)
+	return !errors.Is(err, windows.ERROR_ALREADY_EXISTS)
 }

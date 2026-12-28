@@ -55,14 +55,10 @@ packages, it runs `skywire autoconfig` after each install and update. That creat
 update restarts the service if it runs. The log of the install is
 `/Library/Logs/Skywire/install.log`.
 
-The service is off after the first install. Turn it on, and off again:
+The service is off after the first install. See [Skywire as a
+service](#skywire-as-a-service) for how to start it, now and at boot.
 
-```
-sudo launchctl enable system/com.skycoin.skywire && sudo launchctl bootstrap system /Library/LaunchDaemons/com.skycoin.skywire.plist
-sudo launchctl disable system/com.skycoin.skywire && sudo launchctl bootout system/com.skycoin.skywire
-```
-
-Its log is `/Library/Logs/Skywire/visor.log`. There is no menu bar or Applications
+There is no menu bar or Applications
 integration. See [configuration.md](configuration.md) and [visor.md](visor.md).
 
 The binary carries the linker's ad hoc signature, but the `.pkg` is not signed
@@ -84,6 +80,63 @@ xattr -d com.apple.quarantine ./skywire
 
 These steps are standard macOS behaviour for unsigned downloads. The project
 has not tested them on a Mac for this guide.
+
+## Skywire as a service
+
+The packages for Linux, macOS and Windows install a service that runs the visor
+without a login. It is off after a first install. An update keeps it as it was.
+
+| | Linux | macOS | Windows |
+|---|---|---|---|
+| Start | `sudo systemctl start skywire` | `sudo skywire service start` | `sc.exe start skywire` |
+| Stop | `sudo systemctl stop skywire` | `sudo skywire service stop` | `sc.exe stop skywire` |
+| Restart | `sudo systemctl restart skywire` | `sudo skywire service restart` | `Restart-Service skywire` in PowerShell |
+| Status | `systemctl status skywire` | `skywire service status` | `sc.exe query skywire` |
+| Start at boot, on | `sudo systemctl enable skywire` | `sudo skywire service enable` | `sc.exe config skywire start= auto` |
+| Start at boot, off | `sudo systemctl disable skywire` | `sudo skywire service disable` | `sc.exe config skywire start= demand` |
+| Log | `sudo journalctl -u skywire` | `/Library/Logs/Skywire/visor.log` | `local\logs\skywire_service.log` in the install folder |
+| Settings | `/etc/skywire.conf` | `/etc/skywire.conf` | `%ProgramData%\Skywire\skywire.conf` |
+| Account | root, or the one in `SKYWIRE_USER` | root | LocalSystem |
+
+`skywire service` with `start`, `stop`, `restart`, `status`, `enable` or `disable`
+does the same on all three systems. All but `status` need `sudo` on Linux and
+macOS. On Windows, open a terminal with "Run as administrator". The service is
+also in `services.msc` there, under the name Skywire.
+
+### User level
+
+With `--user` the same commands run the visor as you, without administrator
+rights. It starts at your login and not at boot.
+
+```
+skywire service start --user
+skywire service enable --user
+```
+
+| | Linux | macOS | Windows |
+|---|---|---|---|
+| Config | `~/skywire-config.json` | `~/skywire-config.json` | `%USERPROFILE%\skywire-config.json` |
+| Settings | `/etc/skywire.conf` | `~/Library/Application Support/Skywire/skywire.conf` | `%LOCALAPPDATA%\Skywire\skywire.conf` |
+| Log | `journalctl --user -u skywire` | `~/Library/Application Support/Skywire/visor.log` | `%LOCALAPPDATA%\Skywire\visor.log` |
+
+macOS and Windows create the config at the first start. On Linux, set
+`USRENV=true` in `/etc/skywire.conf`, comment out `PKGENV` and run
+`skywire autoconfig` as your user first.
+
+The user unit of the Linux packages up to 1.3.148 does not start, because it asks for
+the config of root. This corrects it:
+
+```
+mkdir -p ~/.config/systemd/user/skywire.service.d
+printf '[Service]\nExecStart=\nExecStart=/usr/bin/skywire visor -us -q http\n' > ~/.config/systemd/user/skywire.service.d/user.conf
+systemctl --user daemon-reload
+```
+
+On Windows it opens no window, and the VPN client does not work this way, see
+[permissions.md](permissions.md).
+
+Only one visor runs at a time. Stop the service of the computer before you start
+the one of a user.
 
 ## Linux Packages
 

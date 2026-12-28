@@ -491,6 +491,8 @@ jobs:
           New-Item -ItemType Directory -Force -Path "bin"
           go build -trimpath -mod=vendor -tags cxcoresembedded -ldflags "-s -w -X ${{ env.MODULE }}/pkg/buildinfo.version=${{ env.RELEASE_TAG }}" -o bin\skywire.exe .
           if ($LASTEXITCODE -ne 0) { exit 1 }
+          go build -trimpath -mod=vendor -ldflags "-s -w -H windowsgui" -o bin\skywirew.exe ./cmd/skywirew
+          if ($LASTEXITCODE -ne 0) { exit 1 }
           $info = go version -m bin\skywire.exe | Out-String
           if ($info -match 'vcs\.modified=true' -or $info -match '\+dirty') {
             Write-Error "bin\skywire.exe is stamped dirty"
@@ -532,6 +534,7 @@ jobs:
           $ARCHIVE_NAME = "skywire-${{ env.RELEASE_TAG }}-windows-${{ matrix.arch }}"
           New-Item -ItemType Directory -Force -Path "dist"
           Copy-Item "bin\skywire.exe" "dist\"
+          Copy-Item "bin\skywirew.exe" "dist\"
 
           # Include hardware wallet binary and required DLLs if present
           if (Test-Path "bin\skyhw.exe") {
@@ -568,6 +571,7 @@ jobs:
           Set-Location scripts\win_installer
           New-Item -ItemType Directory -Force -Path "build\apps"
           Copy-Item ..\..\bin\skywire.exe build\skywire.exe
+          Copy-Item ..\..\bin\skywirew.exe build\skywirew.exe
           Copy-Item skywire.bat build\skywire.bat
           Copy-Item skywire-autoconfig.bat build\skywire-autoconfig.bat
           New-Item -ItemType File -Path "build\new.update"

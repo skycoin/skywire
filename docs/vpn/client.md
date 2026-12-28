@@ -94,7 +94,8 @@ live throughput.
 ## Troubleshooting
 
 - **Permission denied / no tunnel** — the client needs `CAP_NET_ADMIN`; run with
-  sudo or grant the capability ([permissions guide](../guides/permissions.md)).
+  sudo or grant the capability. On Windows it needs administrator rights, which
+  the Skywire service has ([permissions guide](../guides/permissions.md)).
 - **`start` times out** — the server may be offline or unreachable; pick another
   from `vpn list`. A server with no transport and no route won't connect.
 - **No internet after connecting / DNS broken** — `vpn stop` restores the

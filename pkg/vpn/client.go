@@ -181,6 +181,11 @@ func (c *Client) Serve() error {
 
 	c.setAppStatus(appserver.AppDetailedStatusStarting)
 
+	if err := clientRightsCheck(); err != nil {
+		c.setAppError(err)
+		return err
+	}
+
 	// we setup direct routes to skywire services once for all the client lifetime since routes don't change.
 	// but if they change, new routes get delivered to the app via callbacks.
 	if err := c.setupDirectRoutes(); err != nil {

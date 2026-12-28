@@ -69,11 +69,10 @@ func execConfigGen(r resolvedConfig, args []string) error {
 }
 
 // restartOrPrompt restarts an active unit via systemctl, else prints start instructions.
-// It never enables. Windows only prints the manual command.
+// It never enables.
 func restartOrPrompt(r resolvedConfig) {
 	if runtime.GOOS == "windows" {
-		msg2(fmt.Sprintf("Start skywire on Windows with (admin PowerShell):\n\t%sskywire visor -c %q%s",
-			colorRed, r.configPath, colorReset))
+		serviceRestartOrPrompt(r)
 		return
 	}
 	// Android has no systemd, and running a bare "systemctl" there would
