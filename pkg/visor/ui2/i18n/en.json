@@ -2744,5 +2744,26 @@
     "short": "Short tour",
     "all": "All steps",
     "launch": "Take the dashboard tour"
+  },
+  "tray": {
+    "open-hypervisor": "Open Hypervisor UI",
+    "open-vpn": "Open VPN UI",
+    "proxy": "Proxy",
+    "servers": "Servers",
+    "connect": "Connect",
+    "disconnect": "Disconnect",
+    "connected": "Status: Connected",
+    "connecting": "Status: Connecting",
+    "disconnected": "Status: Disconnected",
+    "failed": "Status: Failed",
+    "suspend": "Suspend visor",
+    "suspend-hint": "Stop the networking but keep the visor running",
+    "resume": "Resume visor",
+    "autoconnect": "Public autoconnect",
+    "autoconnect-hint": "Connect to public visors automatically",
+    "advanced": "Advanced",
+    "uninstall": "Uninstall",
+    "uninstall-confirm": "Do you want to uninstall Skywire?",
+    "quit": "Quit"
   }
 }

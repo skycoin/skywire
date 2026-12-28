@@ -4,12 +4,18 @@
 package visor
 
 import (
+	"encoding/json"
+	"io/fs"
 	"net"
+	"os"
+	"regexp"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/skycoin/skywire/pkg/skyenv"
+	"github.com/skycoin/skywire/pkg/visor/ui2"
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
 
@@ -44,4 +50,34 @@ func TestTrayHypervisorAddr(t *testing.T) {
 	require.True(t, isHypervisorRunning(getHVAddr(conf)))
 	require.NoError(t, l.Close())
 	require.False(t, isHypervisorRunning(getHVAddr(conf)))
+}
+
+// Every text of the tray menu is in each translation.
+func TestTrayTexts(t *testing.T) {
+	src, err := os.ReadFile("gui.go")
+	require.NoError(t, err)
+	keys := regexp.MustCompile(`trayText\("([a-z-]+)"\)`).FindAllSubmatch(src, -1)
+	require.NotEmpty(t, keys)
+	for _, lang := range ui2.Langs {
+		b, err := fs.ReadFile(ui2.Translations(), lang.Code+".json")
+		require.NoError(t, err)
+		var texts struct{ Tray map[string]string }
+		require.NoError(t, json.Unmarshal(b, &texts))
+		for _, key := range keys {
+			require.NotEmpty(t, texts.Tray[string(key[1])], "%s: %s", lang.Code, key[1])
+		}
+	}
+}
+
+func TestTraySystemLangs(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		require.NotEmpty(t, systemLangs())
+		return
+	}
+	for env, want := range map[string]string{"zh_CN.UTF-8": "zh", "pt_BR": "pt", "C.UTF-8": "en", "": "en"} {
+		t.Setenv("LC_ALL", env)
+		t.Setenv("LC_MESSAGES", "")
+		t.Setenv("LANG", "")
+		require.Equal(t, want, ui2.PickLang("", systemLangs()), env)
+	}
 }

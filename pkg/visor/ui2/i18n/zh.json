@@ -2744,5 +2744,26 @@
     "short": "简短导览",
     "all": "全部步骤",
     "launch": "开始仪表板导览"
+  },
+  "tray": {
+    "open-hypervisor": "打开 Hypervisor 界面",
+    "open-vpn": "打开 VPN 界面",
+    "proxy": "代理",
+    "servers": "服务器",
+    "connect": "连接",
+    "disconnect": "断开连接",
+    "connected": "状态：已连接",
+    "connecting": "状态：正在连接",
+    "disconnected": "状态：未连接",
+    "failed": "状态：失败",
+    "suspend": "暂停节点",
+    "suspend-hint": "停止网络，但保持节点运行",
+    "resume": "恢复节点",
+    "autoconnect": "自动连接公共节点",
+    "autoconnect-hint": "自动连接到公共节点",
+    "advanced": "高级",
+    "uninstall": "卸载",
+    "uninstall-confirm": "要卸载 Skywire 吗？",
+    "quit": "退出"
   }
 }

@@ -744,5 +744,26 @@
       "open-to-machine": "Apenas a máquina do visor",
       "shared-old-visor": "Conectado, mas este visor é antigo demais para manter a porta privada. A rede local pode acessá-la. Atualize o visor ou desconecte."
     }
+  },
+  "tray": {
+    "open-hypervisor": "Abrir a interface do hypervisor",
+    "open-vpn": "Abrir a interface da VPN",
+    "proxy": "Proxy",
+    "servers": "Servidores",
+    "connect": "Conectar",
+    "disconnect": "Desconectar",
+    "connected": "Status: Conectado",
+    "connecting": "Status: Conectando",
+    "disconnected": "Status: Desconectado",
+    "failed": "Status: Falhou",
+    "suspend": "Suspender o visor",
+    "suspend-hint": "Parar a rede, mas manter o visor em execução",
+    "resume": "Retomar o visor",
+    "autoconnect": "Autoconexão pública",
+    "autoconnect-hint": "Conectar-se automaticamente a visores públicos",
+    "advanced": "Avançado",
+    "uninstall": "Desinstalar",
+    "uninstall-confirm": "Deseja desinstalar o Skywire?",
+    "quit": "Sair"
   }
 }

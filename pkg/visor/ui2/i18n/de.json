@@ -743,5 +743,26 @@
       "open-to-machine": "Nur den Rechner des Visors",
       "shared-old-visor": "Verbunden, aber dieser Visor ist zu alt, um den Port privat zu halten. Das lokale Netzwerk kann ihn erreichen. Aktualisiere den Visor oder trenne die Verbindung."
     }
+  },
+  "tray": {
+    "open-hypervisor": "Hypervisor-Oberfläche öffnen",
+    "open-vpn": "VPN-Oberfläche öffnen",
+    "proxy": "Proxy",
+    "servers": "Server",
+    "connect": "Verbinden",
+    "disconnect": "Trennen",
+    "connected": "Status: Verbunden",
+    "connecting": "Status: Verbindet",
+    "disconnected": "Status: Getrennt",
+    "failed": "Status: Fehlgeschlagen",
+    "suspend": "Visor anhalten",
+    "suspend-hint": "Das Netzwerk beenden, den Visor aber laufen lassen",
+    "resume": "Visor fortsetzen",
+    "autoconnect": "Automatisch mit öffentlichen Visoren verbinden",
+    "autoconnect-hint": "Verbindet sich automatisch mit öffentlichen Visoren",
+    "advanced": "Erweitert",
+    "uninstall": "Deinstallieren",
+    "uninstall-confirm": "Möchtest du Skywire deinstallieren?",
+    "quit": "Beenden"
   }
 }
