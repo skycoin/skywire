@@ -21,6 +21,7 @@ import (
 	"sync"
 	"testing"
 	"testing/iotest"
+	"time"
 
 	"github.com/0magnet/sftp"
 	"github.com/stretchr/testify/require"
@@ -198,4 +199,71 @@ func TestUI2FilesPages(t *testing.T) {
 
 	require.Contains(t, post("list", "").Body.String(), "two")
 	require.NotContains(t, page, "<b>.txt")
+}
+
+// The web server limits a whole request to seconds, and a large file takes longer.
+func TestUI2FilesOutlastServerTimeouts(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses Unix paths")
+	}
+	pk, sk := cipher.GenerateKeyPair()
+	hv := &Hypervisor{c: visorconfig.HypervisorConfig{PK: pk, SK: sk}, logger: logging.MustGetLogger("test"), mu: new(sync.RWMutex)}
+	hv.selfConn.Addr.PK = pk
+	hv.visor = &Visor{dmsgPty: pty.NewHost(nil, nil)}
+	dir := filepath.ToSlash(t.TempDir())
+	const size = 32 << 20
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "large"), make([]byte, size), 0o600))
+
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.SetPathValue("pk", pk.Hex())
+		if r.Method == http.MethodPost {
+			hv.ui2FilesUpload(w, r)
+			return
+		}
+		hv.ui2FilesDownload(w, r)
+	}))
+	server.Config.ReadTimeout, server.Config.WriteTimeout = 200*time.Millisecond, 200*time.Millisecond
+	server.Start()
+	defer server.Close()
+
+	answer, err := http.Get(server.URL + "/?" + url.Values{"path": {dir + "/large"}}.Encode())
+	require.NoError(t, err)
+	defer answer.Body.Close() //nolint:errcheck
+	read := 0
+	for piece := make([]byte, 1<<20); ; time.Sleep(20 * time.Millisecond) {
+		n, err := io.ReadFull(answer.Body, piece)
+		read += n
+		if err != nil {
+			require.ErrorIs(t, err, io.EOF)
+			break
+		}
+	}
+	require.Equal(t, size, read)
+
+	body, sent := io.Pipe()
+	form := multipart.NewWriter(sent)
+	go func() {
+		_ = form.WriteField("path", dir)               //nolint:errcheck
+		part, _ := form.CreateFormFile("file", "sent") //nolint:errcheck
+		for range 6 {
+			time.Sleep(100 * time.Millisecond)
+			_, _ = part.Write([]byte("0123456789")) //nolint:errcheck
+		}
+		_ = sent.CloseWithError(form.Close()) //nolint:errcheck
+	}()
+	token, err := newCSRFToken()
+	require.NoError(t, err)
+	upload, err := http.NewRequest(http.MethodPost, server.URL, body)
+	require.NoError(t, err)
+	upload.Header.Set("Content-Type", form.FormDataContentType())
+	upload.Header.Set(CSRFHeaderName, token)
+	answer, err = http.DefaultClient.Do(upload)
+	require.NoError(t, err)
+	defer answer.Body.Close() //nolint:errcheck
+	page, err := io.ReadAll(answer.Body)
+	require.NoError(t, err)
+	require.Contains(t, string(page), "1 uploaded.")
+	uploaded, err := os.ReadFile(filepath.Join(dir, "sent")) //nolint:gosec // a test file
+	require.NoError(t, err)
+	require.Len(t, uploaded, 60)
 }

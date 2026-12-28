@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/0magnet/sftp"
 
@@ -33,6 +34,10 @@ const ui2FilesIncluded = true
 
 // ui2FilesShownMax bounds the rows of one page.
 const ui2FilesShownMax = 2000
+
+// ui2FilesStallMax ends a copy that moves no byte for this long. The time limits of the
+// web server are for whole requests, and a large file takes longer.
+const ui2FilesStallMax = 2 * time.Minute
 
 func (hv *Hypervisor) ui2FilesRoutes(r *httputil.Router) {
 	r.Get("/visors/{pk}/files", hv.withCtx(hv.ui2VisorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
@@ -226,6 +231,7 @@ func (hv *Hypervisor) ui2FilesDownload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer session.Close() //nolint:errcheck
+	content := newUI2FilesOutput(w)
 	from := path.Clean(r.URL.Query().Get("path"))
 	stat, err := session.Stat(from)
 	if err != nil || !path.IsAbs(from) {
@@ -243,7 +249,7 @@ func (hv *Hypervisor) ui2FilesDownload(w http.ResponseWriter, r *http.Request) {
 	if stat.IsDir() {
 		header.Set("Content-Type", "application/zip")
 		header.Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name + ".zip"}))
-		if err := ui2FilesZip(w, session.Client, from, name); err != nil {
+		if err := ui2FilesZip(content, session.Client, from, name); err != nil {
 			hv.logger.WithError(err).Info("A folder was not sent completely.")
 			panic(http.ErrAbortHandler) // the browser then shows a failed download
 		}
@@ -263,14 +269,46 @@ func (hv *Hypervisor) ui2FilesDownload(w http.ResponseWriter, r *http.Request) {
 	// Files in /proc have content and the size 0.
 	if size := stat.Size(); size > 0 {
 		header.Set("Content-Length", strconv.FormatInt(size, 10))
-		err = ui2FilesSend(w, file, size)
+		err = ui2FilesSend(content, file, size)
 	} else {
-		_, err = io.Copy(w, file)
+		_, err = io.Copy(content, file)
 	}
 	if err != nil {
 		hv.logger.WithError(err).Info("A file was not sent completely.")
 		panic(http.ErrAbortHandler)
 	}
+}
+
+// ui2FilesOutput gives the browser ui2FilesStallMax for each write.
+type ui2FilesOutput struct {
+	to      io.Writer
+	control *http.ResponseController
+}
+
+func newUI2FilesOutput(w http.ResponseWriter) *ui2FilesOutput {
+	out := &ui2FilesOutput{to: w, control: http.NewResponseController(w)}
+	out.extend()
+	return out
+}
+
+func (out *ui2FilesOutput) extend() {
+	_ = out.control.SetWriteDeadline(time.Now().Add(ui2FilesStallMax)) //nolint:errcheck // a test recorder has none
+}
+
+func (out *ui2FilesOutput) Write(b []byte) (int, error) {
+	out.extend()
+	return out.to.Write(b)
+}
+
+// ui2FilesInput gives the browser ui2FilesStallMax for each read of an upload.
+type ui2FilesInput struct {
+	io.ReadCloser
+	out *ui2FilesOutput
+}
+
+func (in ui2FilesInput) Read(b []byte) (int, error) {
+	_ = in.out.control.SetReadDeadline(time.Now().Add(ui2FilesStallMax)) //nolint:errcheck // a test recorder has none
+	return in.ReadCloser.Read(b)
 }
 
 // ui2FilesSend sends size bytes of file. An io.LimitReader around the file would
@@ -355,6 +393,8 @@ func ui2FilesZip(w io.Writer, client *sftp.Client, from, name string) error {
 // ui2FilesUpload writes the files of the form as they arrive. The fields
 // path, user and replace come before them.
 func (hv *Hypervisor) ui2FilesUpload(w http.ResponseWriter, r *http.Request) {
+	answer := newUI2FilesOutput(w)
+	r.Body = ui2FilesInput{r.Body, answer}
 	form, err := r.MultipartReader()
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -366,6 +406,7 @@ func (hv *Hypervisor) ui2FilesUpload(w http.ResponseWriter, r *http.Request) {
 	}
 	fields := map[string]string{}
 	written, err := hv.ui2FilesReceive(ctx, r, form, fields)
+	answer.extend()
 	page := hv.ui2FilesOf(r, ctx, fields["path"], fields["user"])
 	switch {
 	case err != nil:
