@@ -42,6 +42,7 @@ import (
 	"github.com/skycoin/skywire/pkg/skyenv"
 	tptypes "github.com/skycoin/skywire/pkg/transport/types"
 	"github.com/skycoin/skywire/pkg/util/osutil"
+	"github.com/skycoin/skywire/pkg/util/pathutil"
 	"github.com/skycoin/skywire/pkg/visor/dmsgtracker"
 	"github.com/skycoin/skywire/pkg/visor/logserver"
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
@@ -869,7 +870,7 @@ func initDmsgpty(ctx context.Context, v *Visor, log *logging.Logger) error {
 		// Whoever can connect gets a shell without limits, whatever the umask is.
 		// In a browser tab the socket is not a file, and only the tab can connect to it.
 		if conf.CLINet == "unix" && runtime.GOOS != "js" {
-			if err := os.Chmod(conf.CLIAddr, 0o600); err != nil {
+			if err := pathutil.FileRestrict(conf.CLIAddr); err != nil {
 				cliL.Close() //nolint:errcheck,gosec
 				return fmt.Errorf("failed to restrict the dmsgpty cli socket: %w", err)
 			}
