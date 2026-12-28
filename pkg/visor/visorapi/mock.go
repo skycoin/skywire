@@ -19,6 +19,7 @@ import (
 	"github.com/skycoin/skywire/pkg/buildinfo"
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/contacts"
+	"github.com/skycoin/skywire/pkg/cxo/feedlist"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsg"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsgasync"
 	"github.com/skycoin/skywire/pkg/logging"
@@ -29,10 +30,10 @@ import (
 	"github.com/skycoin/skywire/pkg/routing"
 	"github.com/skycoin/skywire/pkg/servicedisc"
 	"github.com/skycoin/skywire/pkg/skymail"
+	"github.com/skycoin/skywire/pkg/skywireconfig/autoconfigcmd"
 	"github.com/skycoin/skywire/pkg/transport"
 	types "github.com/skycoin/skywire/pkg/transport/types"
 	"github.com/skycoin/skywire/pkg/util/cipherutil"
-	"github.com/skycoin/skywire/pkg/visor/logserver"
 	"github.com/skycoin/skywire/pkg/visor/rewardconfig"
 )
 
@@ -1373,7 +1374,7 @@ func (mc *mockRPCClient) RegisterCXOFeed(_ string, _ uint16, _ string) error { r
 func (mc *mockRPCClient) UnregisterCXOFeed(_ string) error { return nil }
 
 // ListCXOFeeds implements API.
-func (mc *mockRPCClient) ListCXOFeeds() []logserver.CXOFeedEntry { return nil }
+func (mc *mockRPCClient) ListCXOFeeds() []feedlist.Entry { return nil }
 
 // PairAdd implements API.
 func (mc *mockRPCClient) PairAdd(_ cipher.PubKey) error { return nil }
@@ -1996,10 +1997,14 @@ func (mc *mockRPCClient) MailAttachment(string, string, int) (*skymail.Attachmen
 func (mc *mockRPCClient) MailSetSettings(MailSettingsUpdate) error { return nil }
 
 // Skyenv implements API.
-func (mc *mockRPCClient) Skyenv() (SkyenvState, error) { return SkyenvState{}, nil }
+func (mc *mockRPCClient) Skyenv() (autoconfigcmd.SkyenvState, error) {
+	return autoconfigcmd.SkyenvState{}, nil
+}
 
 // SetSkyenv implements API.
-func (mc *mockRPCClient) SetSkyenv(_ SkyenvEdits) (SkyenvState, error) { return SkyenvState{}, nil }
+func (mc *mockRPCClient) SetSkyenv(_ autoconfigcmd.SkyenvEdits) (autoconfigcmd.SkyenvState, error) {
+	return autoconfigcmd.SkyenvState{}, nil
+}
 
 // EmbeddedServiceControl implements API.
 func (mc *mockRPCClient) EmbeddedServiceControl(_, _ string) error {

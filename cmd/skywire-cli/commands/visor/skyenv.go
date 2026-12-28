@@ -8,12 +8,12 @@ import (
 	"text/tabwriter"
 
 	"github.com/skycoin/skywire/pkg/cmdutil"
+	"github.com/skycoin/skywire/pkg/skywireconfig/autoconfigcmd"
 
 	"github.com/spf13/cobra"
 
 	internal "github.com/skycoin/skywire/cmd/skywire-cli/cliutil"
 	clirpc "github.com/skycoin/skywire/cmd/skywire-cli/commands/rpc"
-	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
 var skyenvUnset []string
@@ -44,11 +44,11 @@ reload of the browser visor. With --via, this edits a remote visor's file.`,
 		if err != nil {
 			cmdutil.Exit(1)
 		}
-		var st visorapi.SkyenvState
+		var st autoconfigcmd.SkyenvState
 		if len(args) == 0 && len(skyenvUnset) == 0 {
 			st, err = rpcClient.Skyenv()
 		} else {
-			req := visorapi.SkyenvEdits{Set: map[string]string{}, Unset: skyenvUnset}
+			req := autoconfigcmd.SkyenvEdits{Set: map[string]string{}, Unset: skyenvUnset}
 			for _, a := range args {
 				k, v, ok := strings.Cut(a, "=")
 				if !ok {
@@ -67,7 +67,7 @@ reload of the browser visor. With --via, this edits a remote visor's file.`,
 
 // formatSkyenv lists one row per variable: what the file sets it to, or the
 // default config gen uses while it is commented out.
-func formatSkyenv(st visorapi.SkyenvState) string {
+func formatSkyenv(st autoconfigcmd.SkyenvState) string {
 	var b strings.Builder
 	if !st.Exists {
 		fmt.Fprintf(&b, "%s does not exist yet; `skywire autoconfig` creates it\n", st.Path)

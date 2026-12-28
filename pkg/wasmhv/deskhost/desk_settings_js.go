@@ -21,6 +21,7 @@ import (
 
 	"github.com/0magnet/desk"
 
+	"github.com/skycoin/skywire/pkg/skywireconfig/autoconfigcmd"
 	"github.com/skycoin/skywire/pkg/skywireconfig/skyenvform"
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
@@ -93,7 +94,7 @@ func (p *settingsPane) clear() { p.body.Set("textContent", "") }
 
 // showForm loads the file and draws one row per variable.
 func (p *settingsPane) showForm() {
-	var st visorapi.SkyenvState
+	var st autoconfigcmd.SkyenvState
 	if err := p.call(func(a visorapi.API) (err error) { st, err = a.Skyenv(); return err }); err != nil {
 		p.setStatus("settings: " + err.Error())
 		return
@@ -230,7 +231,7 @@ func (p *settingsPane) fieldEl(r skyenvform.Row) js.Value {
 	if r.Format == "int" {
 		in.Set("inputMode", "numeric")
 	}
-	if r.Secret || visorapi.SkyenvSecret(r.Key) {
+	if r.Secret || autoconfigcmd.SkyenvSecret(r.Key) {
 		in.Set("type", "password")
 		in.Set("autocomplete", "off")
 	}
@@ -279,7 +280,7 @@ func (p *settingsPane) review() {
 	p.body.Call("appendChild", paneButton(p.doc, "Back", p.showForm))
 }
 
-func (p *settingsPane) save(edits visorapi.SkyenvEdits) {
+func (p *settingsPane) save(edits autoconfigcmd.SkyenvEdits) {
 	if err := p.call(func(a visorapi.API) error { _, err := a.SetSkyenv(edits); return err }); err != nil {
 		p.setStatus("not saved: " + err.Error())
 		return

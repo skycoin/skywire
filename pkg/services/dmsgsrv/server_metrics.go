@@ -1,62 +1,61 @@
-// Package metrics pkg/dmsg/dmsg/metrics/victoria_metrics.go c1-net-dmsg
-//
-// VictoriaMetrics implementation, tagged out of TinyGo builds. Only the dmsg server services
-// use it (docs/design/tinygo-dmsg-client.md).
-package metrics
+// Package dmsgsrv pkg/services/dmsgsrv/server_metrics.go c3-vis-appsvc
+package dmsgsrv
 
 import (
 	"log"
 
-	"github.com/0magnet/metrics"
+	victoria "github.com/0magnet/metrics"
 
+	"github.com/skycoin/skywire/pkg/dmsg/dmsg/metrics"
 	"github.com/skycoin/skywire/pkg/metricsutil"
 )
 
-// VictoriaMetrics implements `Metrics` using `VictoriaMetrics`.
-type VictoriaMetrics struct {
+// serverMetrics exports the metrics of the dmsg server. It is not in the metrics package,
+// because every dmsg client imports that one.
+type serverMetrics struct {
 	packetsPerMinute   *metricsutil.VictoriaMetricsUintGaugeWrapper
 	packetsPerSecond   *metricsutil.VictoriaMetricsUintGaugeWrapper
 	clientsCount       *metricsutil.VictoriaMetricsIntGaugeWrapper
 	activeSessions     *metricsutil.VictoriaMetricsIntGaugeWrapper
-	successfulSessions *metrics.Counter
-	failedSessions     *metrics.Counter
+	successfulSessions *victoria.Counter
+	failedSessions     *victoria.Counter
 	activeStreams      *metricsutil.VictoriaMetricsIntGaugeWrapper
-	successfulStreams  *metrics.Counter
-	failedStreams      *metrics.Counter
+	successfulStreams  *victoria.Counter
+	failedStreams      *victoria.Counter
 }
 
-// NewVictoriaMetrics returns the Victoria Metrics implementation of Metrics.
-func NewVictoriaMetrics() *VictoriaMetrics {
-	return &VictoriaMetrics{
+// newServerMetrics returns the Victoria Metrics implementation of Metrics.
+func newServerMetrics() *serverMetrics {
+	return &serverMetrics{
 		packetsPerMinute:   metricsutil.NewVictoriaMetricsUintGauge("dmsg_server_packets_per_minute"),
 		packetsPerSecond:   metricsutil.NewVictoriaMetricsUintGauge("dmsg_server_packets_per_second"),
 		clientsCount:       metricsutil.NewVictoriaMetricsIntGauge("dmsg_server_clients_count"),
 		activeSessions:     metricsutil.NewVictoriaMetricsIntGauge("dmsg_server_vm_active_sessions_count"),
-		successfulSessions: metrics.GetOrCreateCounter("dmsg_server_vm_session_success_total"),
-		failedSessions:     metrics.GetOrCreateCounter("dmsg_server_vm_session_fail_total"),
+		successfulSessions: victoria.GetOrCreateCounter("dmsg_server_vm_session_success_total"),
+		failedSessions:     victoria.GetOrCreateCounter("dmsg_server_vm_session_fail_total"),
 		activeStreams:      metricsutil.NewVictoriaMetricsIntGauge("dmsg_server_vm_active_streams_count"),
-		successfulStreams:  metrics.GetOrCreateCounter("dmsg_server_vm_stream_success_total"),
-		failedStreams:      metrics.GetOrCreateCounter("dmsg_server_vm_stream_fail_total"),
+		successfulStreams:  victoria.GetOrCreateCounter("dmsg_server_vm_stream_success_total"),
+		failedStreams:      victoria.GetOrCreateCounter("dmsg_server_vm_stream_fail_total"),
 	}
 }
 
 // SetPacketsPerMinute implements `Metrics`.
-func (m *VictoriaMetrics) SetPacketsPerMinute(val uint64) {
+func (m *serverMetrics) SetPacketsPerMinute(val uint64) {
 	m.packetsPerMinute.Set(val)
 }
 
 // SetPacketsPerSecond implements `Metrics`.
-func (m *VictoriaMetrics) SetPacketsPerSecond(val uint64) {
+func (m *serverMetrics) SetPacketsPerSecond(val uint64) {
 	m.packetsPerSecond.Set(val)
 }
 
 // SetClientsCount implements `Metrics`.
-func (m *VictoriaMetrics) SetClientsCount(val int64) {
+func (m *serverMetrics) SetClientsCount(val int64) {
 	m.clientsCount.Set(val)
 }
 
 // RecordSession implements `Metrics`.
-func (m *VictoriaMetrics) RecordSession(delta DeltaType) {
+func (m *serverMetrics) RecordSession(delta metrics.DeltaType) {
 	switch delta {
 	case 0:
 		m.failedSessions.Inc()
@@ -71,7 +70,7 @@ func (m *VictoriaMetrics) RecordSession(delta DeltaType) {
 }
 
 // RecordStream implements Metrics.
-func (m *VictoriaMetrics) RecordStream(delta DeltaType) {
+func (m *serverMetrics) RecordStream(delta metrics.DeltaType) {
 	switch delta {
 	case 0:
 		m.failedStreams.Inc()

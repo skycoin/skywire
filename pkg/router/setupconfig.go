@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"github.com/skycoin/skywire/pkg/cipher"
-	"github.com/skycoin/skywire/pkg/dmsg/dmsgc"
+	"github.com/skycoin/skywire/pkg/dmsg/dmsgc/spec"
 )
 
 // Various timeouts for setup node.
@@ -16,12 +16,12 @@ const (
 
 // SetupConfig defines configuration parameters for setup Node.
 type SetupConfig struct {
-	PK                 cipher.PubKey    `json:"public_key"`
-	SK                 cipher.SecKey    `json:"secret_key"`
-	Dmsg               dmsgc.DmsgConfig `json:"dmsg"`
-	TransportDiscovery string           `json:"transport_discovery"`
-	LogLevel           string           `json:"log_level"`
-	LogHookLevel       string           `json:"log_hook_level,omitempty"` // most verbose level kept for /debug/log, info when empty
+	PK                 cipher.PubKey   `json:"public_key"`
+	SK                 cipher.SecKey   `json:"secret_key"`
+	Dmsg               spec.DmsgConfig `json:"dmsg"`
+	TransportDiscovery string          `json:"transport_discovery"`
+	LogLevel           string          `json:"log_level"`
+	LogHookLevel       string          `json:"log_hook_level,omitempty"` // most verbose level kept for /debug/log, info when empty
 
 	// Cascade, when set, makes the RSN try installing rules by transport-level cascade (route ID
 	// 0) before falling back to DMSG setup.

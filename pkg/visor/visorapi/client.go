@@ -20,6 +20,7 @@ import (
 	"github.com/skycoin/skywire/pkg/app/appserver"
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/contacts"
+	"github.com/skycoin/skywire/pkg/cxo/feedlist"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsg"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsgasync"
 	"github.com/skycoin/skywire/pkg/logging"
@@ -30,8 +31,8 @@ import (
 	"github.com/skycoin/skywire/pkg/servicedisc"
 	"github.com/skycoin/skywire/pkg/skyenv"
 	"github.com/skycoin/skywire/pkg/skymail"
+	"github.com/skycoin/skywire/pkg/skywireconfig/autoconfigcmd"
 	"github.com/skycoin/skywire/pkg/transport"
-	"github.com/skycoin/skywire/pkg/visor/logserver"
 	"github.com/skycoin/skywire/pkg/visor/rewardconfig"
 )
 
@@ -811,15 +812,15 @@ func (rc *rpcClient) SetConfigFields(fields map[string]json.RawMessage) ([]Confi
 }
 
 // Skyenv implements API.
-func (rc *rpcClient) Skyenv() (SkyenvState, error) {
-	var out SkyenvState
+func (rc *rpcClient) Skyenv() (autoconfigcmd.SkyenvState, error) {
+	var out autoconfigcmd.SkyenvState
 	err := rc.Call("Skyenv", &struct{}{}, &out)
 	return out, err
 }
 
 // SetSkyenv implements API.
-func (rc *rpcClient) SetSkyenv(edits SkyenvEdits) (SkyenvState, error) {
-	var out SkyenvState
+func (rc *rpcClient) SetSkyenv(edits autoconfigcmd.SkyenvEdits) (autoconfigcmd.SkyenvState, error) {
+	var out autoconfigcmd.SkyenvState
 	err := rc.Call("SetSkyenv", &edits, &out)
 	return out, err
 }
@@ -1666,8 +1667,8 @@ func (rc *rpcClient) UnregisterCXOFeed(name string) error {
 }
 
 // ListCXOFeeds implements API.
-func (rc *rpcClient) ListCXOFeeds() []logserver.CXOFeedEntry {
-	var resp []logserver.CXOFeedEntry
+func (rc *rpcClient) ListCXOFeeds() []feedlist.Entry {
+	var resp []feedlist.Entry
 	if err := rc.Call("ListCXOFeeds", &struct{}{}, &resp); err != nil {
 		return nil
 	}

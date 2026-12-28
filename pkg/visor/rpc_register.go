@@ -16,6 +16,7 @@ import (
 	"github.com/skycoin/skywire/pkg/app/appserver"
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/contacts"
+	"github.com/skycoin/skywire/pkg/cxo/feedlist"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsg"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsgasync"
 	"github.com/skycoin/skywire/pkg/netutil"
@@ -25,8 +26,8 @@ import (
 	"github.com/skycoin/skywire/pkg/routing"
 	"github.com/skycoin/skywire/pkg/servicedisc"
 	"github.com/skycoin/skywire/pkg/skymail"
+	"github.com/skycoin/skywire/pkg/skywireconfig/autoconfigcmd"
 	"github.com/skycoin/skywire/pkg/transport"
-	"github.com/skycoin/skywire/pkg/visor/logserver"
 	"github.com/skycoin/skywire/pkg/visor/rewardconfig"
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
@@ -1969,7 +1970,7 @@ func registerVisorRPC(rpcSrv *rpc.Server, rpcName string, rpcRcvr *RPC) error {
 			return nil, err
 		}
 		return func() (any, error) {
-			rpcReply := new([]logserver.CXOFeedEntry)
+			rpcReply := new([]feedlist.Entry)
 			return rpcReply, rpcRcvr.ListCXOFeeds(rpcArg, rpcReply)
 		}, nil
 	})
@@ -3214,12 +3215,12 @@ func registerVisorRPC(rpcSrv *rpc.Server, rpcName string, rpcRcvr *RPC) error {
 		}, nil
 	})
 	rpcSrv.HandleCall(rpcName+".SetSkyenv", func(rpcDec *gob.Decoder) (rpc.CallFunc, error) {
-		rpcArg := new(visorapi.SkyenvEdits)
+		rpcArg := new(autoconfigcmd.SkyenvEdits)
 		if err := rpcDec.Decode(rpcArg); err != nil {
 			return nil, err
 		}
 		return func() (any, error) {
-			rpcReply := new(visorapi.SkyenvState)
+			rpcReply := new(autoconfigcmd.SkyenvState)
 			return rpcReply, rpcRcvr.SetSkyenv(rpcArg, rpcReply)
 		}, nil
 	})
@@ -3269,7 +3270,7 @@ func registerVisorRPC(rpcSrv *rpc.Server, rpcName string, rpcRcvr *RPC) error {
 			return nil, err
 		}
 		return func() (any, error) {
-			rpcReply := new(visorapi.SkyenvState)
+			rpcReply := new(autoconfigcmd.SkyenvState)
 			return rpcReply, rpcRcvr.Skyenv(rpcArg, rpcReply)
 		}, nil
 	})
@@ -5740,7 +5741,7 @@ func registerVisorRPCRestricted(rpcSrv *rpc.Server, rpcName string, rpcRcvr *RPC
 			return nil, err
 		}
 		return func() (any, error) {
-			rpcReply := new([]logserver.CXOFeedEntry)
+			rpcReply := new([]feedlist.Entry)
 			return rpcReply, rpcRcvr.ListCXOFeeds(rpcArg, rpcReply)
 		}, nil
 	})
@@ -6860,7 +6861,7 @@ func registerVisorRPCRestricted(rpcSrv *rpc.Server, rpcName string, rpcRcvr *RPC
 			return nil, err
 		}
 		return func() (any, error) {
-			rpcReply := new(visorapi.SkyenvState)
+			rpcReply := new(autoconfigcmd.SkyenvState)
 			return rpcReply, rpcRcvr.Skyenv(rpcArg, rpcReply)
 		}, nil
 	})

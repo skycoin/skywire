@@ -159,7 +159,6 @@ cmd/skywire-cli/commands/proxy/route_far_end_test.go 1
 cmd/skywire-cli/commands/proxy/settings.go 1
 cmd/skywire-cli/commands/pty/root.go 1
 cmd/skywire-cli/commands/ptyfs/bridge.go 1
-cmd/skywire-cli/commands/ptyfs/identity_linux.go 1
 cmd/skywire-cli/commands/ptyfs/mount_android.go 1
 cmd/skywire-cli/commands/ptyfs/mount_js.go 1
 cmd/skywire-cli/commands/ptyfs/mount_linux.go 1
@@ -437,7 +436,6 @@ pkg/dmsg/discovery/serverfeed/serverfeed.go 1
 pkg/dmsg/dmsg/browser_edge_test.go 1
 pkg/dmsg/dmsg/client_relay.go 1
 pkg/dmsg/dmsg/jsaddr_js.go 1
-pkg/dmsg/dmsg/metrics/victoria_metrics.go 1
 pkg/dmsg/dmsg/quic_native.go 1
 pkg/dmsg/dmsg/relay_inproc.go 1
 pkg/dmsg/dmsg/relay_local.go 1
@@ -866,7 +864,7 @@ pkg/skymailbridge/server.go 81
 pkg/skymailbridge/server_test.go 4
 pkg/skymailbridge/session.go 5
 pkg/skymailbridge/session_test.go 2
-pkg/skynet/client.go 39
+pkg/skynet/client.go 28
 pkg/skynet/client_test.go 1
 pkg/skynet/common.go 4
 pkg/skynet/fallback.go 6
@@ -953,7 +951,6 @@ pkg/transport/entry_test.go 2
 pkg/transport/log.go 1
 pkg/transport/network/addrresolver/client_sudph.go 1
 pkg/transport/network/addrresolver/sudph_control_stats.go 1
-pkg/transport/network/client_resolved.go 1
 pkg/transport/network/client_unified_quic.go 1
 pkg/transport/network/client_unified_tcp.go 1
 pkg/transport/network/client_unified_udp.go 1
@@ -971,10 +968,8 @@ pkg/transport/network/webrtc_tinygo.go 1
 pkg/transport/network/ws.go 1
 pkg/transport/network/ws_browser.go 1
 pkg/transport/network/ws_native.go 1
-pkg/transport/network/ws_tinygo.go 1
 pkg/transport/network/wt.go 1
 pkg/transport/network/wt_browser.go 1
-pkg/transport/network/wt_browser_resolve.go 1
 pkg/transport/network/wt_native.go 1
 pkg/transport/spec/spec.go 1
 pkg/transport/spec/spec_test.go 1

@@ -8,6 +8,7 @@ import (
 
 	"github.com/skycoin/skywire/pkg/dmsg/dmsg"
 	"github.com/skycoin/skywire/pkg/pty"
+	"github.com/skycoin/skywire/pkg/skywireconfig/autoconfigcmd"
 	"github.com/skycoin/skywire/pkg/util/rpcutil"
 	"github.com/skycoin/skywire/pkg/visor/rewardconfig"
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
@@ -275,7 +276,7 @@ func (r *RPC) SetRuntimeConfig(rawJSON *[]byte, _ *struct{}) (err error) {
 }
 
 // Skyenv returns the visor's /etc/skywire.conf settings. See api_skyenv.go.
-func (r *RPC) Skyenv(_ *struct{}, out *visorapi.SkyenvState) (err error) {
+func (r *RPC) Skyenv(_ *struct{}, out *autoconfigcmd.SkyenvState) (err error) {
 	defer rpcutil.LogCall(r.log, "Skyenv", nil)(out, &err)
 	st, err := r.visor.Skyenv()
 	*out = st
@@ -283,7 +284,7 @@ func (r *RPC) Skyenv(_ *struct{}, out *visorapi.SkyenvState) (err error) {
 }
 
 // SetSkyenv edits /etc/skywire.conf the way `skywire autoconfig --<flag>` does.
-func (r *RPC) SetSkyenv(edits *visorapi.SkyenvEdits, out *visorapi.SkyenvState) (err error) {
+func (r *RPC) SetSkyenv(edits *autoconfigcmd.SkyenvEdits, out *autoconfigcmd.SkyenvState) (err error) {
 	// nil args: the values may be secrets.
 	defer rpcutil.LogCall(r.log, "SetSkyenv", nil)(out, &err)
 	if edits == nil {

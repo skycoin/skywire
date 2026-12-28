@@ -15,6 +15,7 @@ import (
 	"github.com/skycoin/skywire/pkg/app/appserver"
 	"github.com/skycoin/skywire/pkg/buildinfo"
 	"github.com/skycoin/skywire/pkg/cipher"
+	"github.com/skycoin/skywire/pkg/cxo/feedlist"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsg"
 	"github.com/skycoin/skywire/pkg/netutil"
 	"github.com/skycoin/skywire/pkg/proxyroute"
@@ -27,7 +28,6 @@ import (
 	"github.com/skycoin/skywire/pkg/skywireconfig/autoconfigcmd"
 	"github.com/skycoin/skywire/pkg/transport"
 	"github.com/skycoin/skywire/pkg/visor/dmsgtracker"
-	"github.com/skycoin/skywire/pkg/visor/logserver"
 	"github.com/skycoin/skywire/pkg/visor/netview"
 	"github.com/skycoin/skywire/pkg/visor/rewardconfig"
 )
@@ -96,8 +96,8 @@ type Node interface {
 	SetConfigFields(fields map[string]json.RawMessage) ([]ConfigFieldChange, error)
 	// Skyenv reads /etc/skywire.conf, the settings each config regen is built from. SetSkyenv
 	// edits it as `skywire autoconfig --<flag>` does, effective at the next regen.
-	Skyenv() (SkyenvState, error)
-	SetSkyenv(edits SkyenvEdits) (SkyenvState, error)
+	Skyenv() (autoconfigcmd.SkyenvState, error)
+	SetSkyenv(edits autoconfigcmd.SkyenvEdits) (autoconfigcmd.SkyenvState, error)
 	GetConfigPath() (string, error)
 	ReinitiateModule(module string) error
 	DeregisterService(pks []cipher.PubKey, serviceType string) error
@@ -290,7 +290,7 @@ type CXO interface {
 	// always-on telemetry one. See pkg/visor/cxo_user_feeds.go.
 	RegisterCXOFeed(name string, dmsgPort uint16, description string) error
 	UnregisterCXOFeed(name string) error
-	ListCXOFeeds() []logserver.CXOFeedEntry
+	ListCXOFeeds() []feedlist.Entry
 }
 
 // Proxies is the visor's embedded proxies.
@@ -1343,43 +1343,4 @@ func (c ConfigFieldChange) String() string {
 		state += ", saved as " + c.SkyenvKey + " in skywire.conf"
 	}
 	return fmt.Sprintf("%s: %s -> %s (%s)", c.Path, string(c.Old), string(c.New), state)
-}
-
-// SkyenvState is the visor's /etc/skywire.conf as a settings form needs it.
-type SkyenvState struct {
-	// Path is the file the visor resolved (SKYENV, else the OS default).
-	Path string `json:"path"`
-	// Exists is false before the first `skywire autoconfig` run creates it.
-	Exists bool `json:"exists"`
-	// Writable is whether this visor can edit the file. If not, a form should show the
-	// `sudo skywire autoconfig --<flag>` command instead.
-	Writable bool `json:"writable"`
-	// Values holds the ACTIVE assignments only; a commented line means the
-	// variable is at its default and is absent here.
-	Values map[string]string `json:"values"`
-	// Flags describes every autoconfig flag and the variable it writes.
-	Flags []autoconfigcmd.Flag `json:"flags"`
-}
-
-// SkyenvRedacted is what Skyenv reports in place of a secret's value, and
-// what SetSkyenv ignores when a form sends it back unchanged.
-const SkyenvRedacted = "(set)"
-
-// SkyenvSecret reports variables whose value never leaves the visor: Skyenv
-// reports only that they are set.
-func SkyenvSecret(key string) bool {
-	switch key {
-	case "SK", "DMSGWEBSK", "VPNROUTERPASSPHRASE":
-		return true
-	}
-	return false
-}
-
-// SkyenvEdits is one SetSkyenv request, addressed by autoconfig flag name.
-type SkyenvEdits struct {
-	// Set maps a flag name (e.g. "ishv", "hvpks") to its value as the flag
-	// would take it: "true"/"false", a number, or a comma-separated list.
-	Set map[string]string `json:"set,omitempty"`
-	// Unset lists flag names whose variable returns to its default.
-	Unset []string `json:"unset,omitempty"`
 }

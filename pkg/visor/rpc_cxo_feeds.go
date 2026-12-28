@@ -6,8 +6,8 @@ package visor
 import (
 	"fmt"
 
+	"github.com/skycoin/skywire/pkg/cxo/feedlist"
 	"github.com/skycoin/skywire/pkg/util/rpcutil"
-	"github.com/skycoin/skywire/pkg/visor/logserver"
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
@@ -31,7 +31,7 @@ func (r *RPC) UnregisterCXOFeed(name *string, _ *struct{}) (err error) {
 }
 
 // ListCXOFeeds returns system and user feeds, like the logserver's /feeds.
-func (r *RPC) ListCXOFeeds(_ *struct{}, out *[]logserver.CXOFeedEntry) (err error) {
+func (r *RPC) ListCXOFeeds(_ *struct{}, out *[]feedlist.Entry) (err error) {
 	defer rpcutil.LogCall(r.log, "ListCXOFeeds", nil)(out, &err)
 	*out = r.visor.ListCXOFeeds()
 	return nil

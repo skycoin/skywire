@@ -84,7 +84,7 @@ proven, before merge.
 
 **Status: done.** `quic_iface.go` / `quic_native.go` / `quic_stub.go` land the
 interface + adapters + stubs; the six core files hold `quicConn` / `quicStream`;
-`wt.go` is `!tinygo`; `victoria_metrics.go` is `!tinygo` (server-only); and
+`wt.go` is `!tinygo`; the server metrics are in `pkg/services/dmsgsrv`; and
 `pkg/logging` now builds real logrus on all targets (logrus/json compile under
 TinyGo 0.41, so the no-op stub — which couldn't satisfy `logrus.FieldLogger` for
 the full client — was dropped). `pkg/dmsg/dmsg` is verified quic-free under
