@@ -27,8 +27,9 @@ if not using the windows .msi installer.
 
 ## Keep it running
 
-The Linux packages install a systemd service that starts the visor at boot and
-restarts it when it stops. Its settings are in `/etc/skywire.conf`. After a
+The packages for Linux, macOS and Windows install a service that runs the visor and
+restarts it when it stops. [install.md](install.md#skywire-as-a-service) shows how to
+start it, now and at boot. On Linux its settings are in `/etc/skywire.conf`. After a
 change there, run:
 
 ```

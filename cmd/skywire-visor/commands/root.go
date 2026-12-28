@@ -25,6 +25,7 @@ import (
 	"github.com/skycoin/skywire/pkg/androidenv"
 	"github.com/skycoin/skywire/pkg/buildinfo"
 	"github.com/skycoin/skywire/pkg/cipher"
+	"github.com/skycoin/skywire/pkg/hostservice"
 	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/skyenv"
 	"github.com/skycoin/skywire/pkg/visor"
@@ -188,6 +189,9 @@ var RootCmd = &cobra.Command{
 	└─┐├┴┐└┬┘││││├┬┘├┤
 	└─┘┴ ┴ ┴ └┴┘┴┴└─└─┘`,
 	PreRun: func(cmd *cobra.Command, _ []string) {
+		if err := hostservice.Prepare(); err != nil {
+			mLog.PackageLogger("pre-run").WithError(err).Fatal("Failed to prepare the service.")
+		}
 		// --all unhide flags and print help menu
 		if all {
 			for _, j := range hiddenflags {
@@ -201,6 +205,10 @@ var RootCmd = &cobra.Command{
 			}
 			cmdutil.Println("\033[F                            * \u001b[94moverrides config file\u001b[0m")
 			cmdutil.Exit(0)
+		}
+		// The tray alone uses the RPC of the visor and may not read the config.
+		if runSystrayOnly {
+			return
 		}
 		// -z --completion
 		genCompletion(cmd)
@@ -333,6 +341,13 @@ var RootCmd = &cobra.Command{
 		conf, err := loadConfig()
 		if err != nil {
 			mLog.PackageLogger("visor:config").WithError(err).Fatal("Failed to load config.")
+		}
+		if hostservice.Started() {
+			err := hostservice.Run(conf.CLIAddr, func(ctx context.Context) error { return visor.Run(ctx, conf, options()) })
+			if err != nil {
+				mLog.WithError(err).Fatal("The service failed.")
+			}
+			return
 		}
 		if runAsSystray {
 			visor.RunSystray(conf, options())

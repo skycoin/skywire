@@ -118,6 +118,7 @@ of one program.
 |---|---|
 | `vis.core` | `visor` (with `visorapi`), `skywireconfig`/`visorconfig`, `alerts`, `skychat/chatpage` (c3), a page over the visor API |
 | `vis.appsvc` | `app` (the app-running framework / appserver) (c2); `services`, `svcmode` (c3); `services/visor` (c4) |
+| `vis.service` | `hostservice` (c2), the service of systemd or the Windows service manager |
 | `vis.wasm` | `wasmhv` (with `execwasm`), `wasmrpc` (c3); `wasmhv/deskhost` (c4) |
 | `vis.pty` | `ptyfsmount` (c2); `pty`, `ptyfsdocuments`, `ptyfswebdav`, `dmsg/dmsgscp`, `cmd/dmsg/pty-*` (c3) |
 | `vis.cli` | `cmd/skywire`, `cmd/skywire-cli`, `cmd/skywire-visor`, `cmd/hvinspect`, `clicache`, the `cliout/cli*` output shapes, `internal/rpcgen` (c3/c4) |

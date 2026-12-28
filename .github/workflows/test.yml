@@ -362,6 +362,7 @@ jobs:
           go build -mod=vendor -o ./_nbin/skywire-all .
           sh scripts/mac_installer/package/build.sh ./_nbin/skywire-all v0.0.1 skywire.pkg
           sh scripts/mac_installer/package/test.sh skywire.pkg
+          sh scripts/mac_installer/package/service-test.sh skywire.pkg
 
   # Native client-side e2e on Windows: visor + hypervisor + skysocks-client +
   # vpn-client/vpn-server (WinTUN + WinNAT, os_server_windows.go). The runner is
@@ -417,6 +418,23 @@ jobs:
         run: |
           go build -mod=vendor -o ./_nbin/skywire-all.exe .
           ./scripts/win_installer/autoconfig-test.ps1 ./_nbin/skywire-all.exe
+
+      # Last, because it changes the machine.
+      - name: Install, start, update and remove the service
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Stop"
+          $env:CGO_ENABLED = "0"
+          New-Item -ItemType Directory C:\build | Out-Null
+          Copy-Item ./_nbin/skywire-all.exe C:\build\skywire.exe
+          go build -mod=vendor -ldflags "-H windowsgui" -o C:\build\skywirew.exe ./cmd/skywirew
+          if ($LASTEXITCODE) { exit 1 }
+          foreach ($name in "new", "again") {
+            ./scripts/win_installer/script.ps1 v99.0.0 amd64 C:\build\skywire.exe
+            Move-Item skywire-installer-v99.0.0-windows-amd64.msi C:\build\$name.msi
+          }
+          Invoke-WebRequest https://github.com/skycoin/skywire/releases/download/v1.3.148/skywire-installer-v1.3.148-windows-amd64.msi -OutFile C:\build\released.msi
+          ./scripts/win_installer/service-test.ps1 C:\build\released.msi C:\build\new.msi C:\build\again.msi
 
   # The js/wasm visor, the one a browser tab runs, under Node against the
   # native e2e deployment: it registers over a dmsg WebSocket session and a

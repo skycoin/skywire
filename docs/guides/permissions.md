@@ -25,6 +25,12 @@ getcap /path/to/skywire
 sudo skywire visor
 ```
 
+**On Windows** the client needs administrator rights to create its adapter and
+routes. The Skywire service has them, and it runs without a login. While it runs,
+a user without administrator rights can start and stop the VPN in the web UI or
+with `skywire cli vpn`. A visor started with `skywire service start --user` cannot
+run the VPN client, and says so. See [install.md](install.md#skywire-as-a-service).
+
 ### SkyDNS
 
 SkyDNS (the `skydns` app) lets every program on the computer open `.dmsg` and

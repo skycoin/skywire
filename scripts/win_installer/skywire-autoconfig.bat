@@ -17,6 +17,10 @@ echo(>> "%SKYLOG%"
 echo ===== skywire-autoconfig %DATE% %TIME% =====>> "%SKYLOG%"
 "%~dp0skywire.exe" --version >> "%SKYLOG%" 2>&1
 
+rem Closes the folders for changes by normal users, then registers the service. It is
+rem done again at the end for the files made here.
+"%~dp0skywire.exe" service installer register >nul 2>&1
+
 rem An install into another folder takes the config and the data of the old one along.
 rem The config goes last, because it ends this step.
 set "SKYOLD=%ProgramFiles%\Skywire"
@@ -44,3 +48,6 @@ powershell -NoProfile -Command "$f = $env:SKYENV; $t = [IO.File]::ReadAllText($f
 
 "%~dp0skywire.exe" autoconfig %SKYDEFAULTS% >> "%SKYLOG%" 2>&1
 echo ----- autoconfig exit %ERRORLEVEL% ----->> "%SKYLOG%"
+"%~dp0skywire.exe" service installer register >nul 2>&1
+rem Starts the service when an update had stopped it.
+"%~dp0skywire.exe" service installer resume >nul 2>&1

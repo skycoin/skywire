@@ -38,7 +38,7 @@ var iconFS = &icons.Assets
 var (
 	stopVisorFnMx sync.Mutex
 	stopVisorFn   func()
-	closeDmsgDC   func()
+	closeDmsgDC   = func() {}
 	rpcC          visorapi.API
 )
 

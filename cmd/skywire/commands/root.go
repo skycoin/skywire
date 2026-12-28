@@ -79,6 +79,7 @@ func init() {
 		doc.RootCmd,
 		hostbridge.RootCmd,
 	)
+	serviceCmdAdd(RootCmd)
 
 	// Register --json, --jq, --shape and `--help --json` on the binary root so top-level
 	// commands have them too.

@@ -2,6 +2,7 @@
 $ErrorActionPreference = "Stop"
 $version = $args[0]
 $arch = $args[1]
+$exe = $args[2] # a skywire.exe beside a skywirew.exe, to use in place of the release
 function CleanStage
 {
     if (Test-Path ".\archive.zip") { Remove-Item ".\archive.zip" -Recurse -Force}
@@ -30,6 +31,10 @@ function BuildInstaller()
         $wintun_arch="x86"
         $arch_title="386  "
         $wix_arch="x86"
+    } elseif ($arch -eq "arm64") {
+        $wintun_arch="arm64"
+        $arch_title="arm64"
+        $wix_arch="x64"
     } else {
         $wintun_arch="amd64"
         $arch_title="amd64"
@@ -43,7 +48,12 @@ function BuildInstaller()
     Write-Output "#       1. Installing Wix...                             #"
     InstallWix
     Write-Output "#       2. Fetching Archive from GitHub...               #"
-    if ($version -eq "latest") {
+    if ($exe) {
+        $msiName = "skywire-installer-$version-windows-$arch"
+        New-Item -ItemType Directory archive > $null
+        Copy-Item $exe archive\skywire.exe
+        Copy-Item (Join-Path (Split-Path $exe) skywirew.exe) archive\skywirew.exe
+    } elseif ($version -eq "latest") {
         $url = 'https://github.com/skycoin/skywire/releases/latest'
         $request = [System.Net.WebRequest]::Create($url)
         $response = $request.GetResponse()
@@ -61,15 +71,16 @@ function BuildInstaller()
     }
 
     Write-Output "#       3. Extracing Downloaded Archive File...          #"
-    Expand-Archive -Path archive.zip
+    if (-not $exe) { Expand-Archive -Path archive.zip }
 
     Write-Output "#       4. Preparing Environment for Wix...              #"
     Set-Location .\scripts\win_installer
     mkdir -p ".\build\apps" > $null
     Move-Item ..\..\archive\skywire.exe .\build\skywire.exe
+    Move-Item ..\..\archive\skywirew.exe .\build\skywirew.exe
     Copy-Item skywire.bat .\build\skywire.bat
     Copy-Item skywire-autoconfig.bat .\build\skywire-autoconfig.bat
-    Invoke-WebRequest "https://freeshell.de/~mrpalide/wintun-0.14.1.zip" -OutFile wintun.zip
+    Invoke-WebRequest "https://www.wintun.net/builds/wintun-0.14.1.zip" -OutFile wintun.zip
     Expand-Archive wintun.zip
     Copy-Item .\wintun\wintun\bin\$wintun_arch\wintun.dll .\build\wintun.dll
     $installerVersion = $version -replace '(^v|-.+$)', ''
@@ -78,8 +89,10 @@ function BuildInstaller()
     Set-Content -Path Product.wxs -Value $newContent
 
     Write-Output "#       5. Building MSI Installer...                     #"
-    .\wix\candle.exe UI.wxs Product.wxs -arch $wix_arch  > $null
+    .\wix\candle.exe -ext WixUtilExtension UI.wxs Product.wxs -arch $wix_arch  > $null
+    if ($LASTEXITCODE -ne 0) { throw "candle failed" }
     .\wix\light.exe -ext WixUIExtension -ext WixUtilExtension -sacl -spdb -out skywire.msi UI.wixobj Product.wixobj  > $null
+    if ($LASTEXITCODE -ne 0) { throw "light failed" }
     Move-Item skywire.msi ../../$msiName.msi -Force
 
     Write-Output "#          ==> Build Completed for $arch_title!                #"

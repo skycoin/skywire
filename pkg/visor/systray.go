@@ -8,6 +8,7 @@ import (
 
 	"fyne.io/systray"
 
+	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
 
@@ -34,16 +35,31 @@ func RunSystray(conf *visorconfig.V1, opts Options) {
 // RunTrayOnly runs only the system tray, no in-process visor. It uses the local RPC of the
 // visor serving cli_addr and retries until one is up (`skywire visor --systray-only`).
 func RunTrayOnly(rpcAddr string) {
+	if !trayFirst() {
+		return
+	}
 	sysTrayIcon, err := readSysTrayIcon()
 	if err != nil {
 		mLog.WithError(err).Fatalln("Failed to read system tray icon")
 	}
 
-	// Do not read the visor's config file here. It holds the secret key and should be root-only,
-	// and the tray is unprivileged. The UI link is enabled only after a live probe.
-	conf := visorconfig.MakeBaseConfig(nil, false, nil, nil)
-	conf.CLIAddr = rpcAddr
-	conf.Hypervisor = &visorconfig.HypervisorConfig{HTTPAddr: ":8000"}
+	conf, err := trayConfig(rpcAddr)
+	if err != nil {
+		mLog.WithError(err).Fatalln("Failed to make the config of the tray")
+	}
 
 	systray.Run(getOnGUIReady(sysTrayIcon, conf), onGUIQuit)
+}
+
+// trayConfig does not read the config file of the visor. It holds the secret key and should
+// be root-only, and the tray is unprivileged. The UI link is enabled after a live probe.
+func trayConfig(rpcAddr string) (*visorconfig.V1, error) {
+	common, err := visorconfig.NewCommon(nil, "", new(cipher.SecKey))
+	if err != nil {
+		return nil, err
+	}
+	conf := visorconfig.MakeBaseConfig(common, false, nil, nil)
+	conf.CLIAddr = rpcAddr
+	conf.Hypervisor = &visorconfig.HypervisorConfig{HTTPAddr: ":8000"}
+	return conf, nil
 }

@@ -76,6 +76,7 @@
             <Directory Id="INSTALLDIR" Name="Skywire">
                <Component Id="ApplicationFiles" Guid="d6963d6c-acea-49a0-bd9b-610f8a8bce82">
                     <File Id="SKYWIRE" Source=".\build\skywire.exe"/>
+                    <File Id="SKYWIREW" Source=".\build\skywirew.exe"/>
                     <!-- The js/wasm module is not installed: the visor fetches it
                          beside skywire.exe the first time the desk is opened. -->
                     <File Id="SKYWIREBAT" Source=".\build\skywire.bat"/>
@@ -167,7 +168,18 @@
                     Impersonate="no"
                     Return="ignore"/>
 
+      <!-- An update stops the service here, and skywire-autoconfig.bat starts it again
+           if it ran. An uninstall removes it. The restart manager of Windows would stop
+           it earlier, and nothing would know that it ran. -->
+      <Property Id="MSIRESTARTMANAGERCONTROL" Value="Disable" />
+      <CustomAction Id="ServicePause" FileKey="SKYWIRE" ExeCommand="service installer pause"
+                    Execute="deferred" Impersonate="no" Return="ignore"/>
+      <CustomAction Id="ServiceUnregister" FileKey="SKYWIRE" ExeCommand="service installer unregister"
+                    Execute="deferred" Impersonate="no" Return="ignore"/>
+
       <InstallExecuteSequence>
+         <Custom Action="ServicePause" After="InstallInitialize">Installed AND (NOT REMOVE="ALL" OR UPGRADINGPRODUCTCODE)</Custom>
+         <Custom Action="ServiceUnregister" After="ServicePause">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
          <!-- RemoveExistingProducts is scheduled by <MajorUpgrade> above. -->
          <!-- Run on install/upgrade only, not on uninstall. -->
          <Custom Action="RunSkywireAutoconfig" After="InstallFiles">NOT REMOVE</Custom>

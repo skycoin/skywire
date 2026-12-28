@@ -20,3 +20,6 @@ func systemLangs() string {
 	lang, _, _ := strings.Cut(cmp.Or(os.Getenv("LC_ALL"), os.Getenv("LC_MESSAGES"), os.Getenv("LANG")), ".")
 	return strings.ReplaceAll(lang, "_", "-")
 }
+
+// trayFirst is always true here, where the desktop starts one tray.
+func trayFirst() bool { return true }
