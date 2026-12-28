@@ -16,6 +16,7 @@ import (
 	"github.com/skycoin/skywire/pkg/cxo/treestore"
 	sdregcxo "github.com/skycoin/skywire/pkg/deployment/sd/regcxo"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsg"
+	"github.com/skycoin/skywire/pkg/dmsg/dmsgcxo"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsgtest"
 	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/servicedisc"
@@ -88,7 +89,7 @@ func TestSystemFeedMixedFleet(t *testing.T) {
 	t.Cleanup(cxoaggregate.RegisterFeedConsumer(sdregcxo.NewFeedConsumer(sink, logging.MustGetLogger("sd"))))
 
 	// The new visor: its SD entries ride the system feed, announced to TPD.
-	newPub, err := treestore.NewWithDMSG(client(newPK, newSK), newSK, treestore.PubConfig{
+	newPub, err := treestore.NewWithDMSG(dmsgcxo.Network{Client: client(newPK, newSK)}, newSK, treestore.PubConfig{
 		InMemoryDB: true, BatchWindow: 5 * time.Millisecond, DmsgPort: skyenv.DmsgCXOPort,
 		SubscriberAllowlist: []cipher.PubKey{tpdPK}, Logger: logging.MustGetLogger("new-visor"),
 	})
@@ -99,7 +100,7 @@ func TestSystemFeedMixedFleet(t *testing.T) {
 	announce(ctx, t, newPub, tpdPK)
 
 	// The old visor: its own SD feed on port 72, announced to the SD.
-	oldPub, err := treestore.NewWithDMSG(client(oldPK, oldSK), oldSK, treestore.PubConfig{
+	oldPub, err := treestore.NewWithDMSG(dmsgcxo.Network{Client: client(oldPK, oldSK)}, oldSK, treestore.PubConfig{
 		InMemoryDB: true, BatchWindow: 5 * time.Millisecond, DmsgPort: skyenv.DmsgVisorSDRegCXOPort,
 		SubscriberAllowlist: []cipher.PubKey{sdPK}, Logger: logging.MustGetLogger("old-visor"),
 	})

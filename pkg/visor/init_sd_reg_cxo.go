@@ -15,6 +15,7 @@ import (
 	"github.com/skycoin/skywire/pkg/cxo/cxoutils"
 	"github.com/skycoin/skywire/pkg/cxo/sysfeed"
 	"github.com/skycoin/skywire/pkg/cxo/treestore"
+	"github.com/skycoin/skywire/pkg/dmsg/dmsgcxo"
 	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/servicedisc"
 	"github.com/skycoin/skywire/pkg/skyenv"
@@ -187,8 +188,7 @@ func initSDRegCXO(_ context.Context, v *Visor, log *logging.Logger) error {
 	dataDir, inMemDB := v.hostCXOPubStorage(filepath.Join(v.conf.LocalPath, "cxo-sd-reg"), skyenv.DmsgVisorSDRegCXOPort)
 	// The SD must be on the allowlist, or its subscribe is rejected.
 	allow := composeFeedAllowlist(v, sdPK, true)
-	pub, err := treestore.NewWithDMSG(v.dmsgC, v.conf.SK, treestore.PubConfig{
-		Dial:                v.cxoDial,
+	pub, err := treestore.NewWithDMSG(dmsgcxo.Network{Client: v.dmsgC, Dialer: v.cxoDial}, v.conf.SK, treestore.PubConfig{
 		Redial:              v.cxoRedial,
 		DmsgPort:            skyenv.DmsgVisorSDRegCXOPort,
 		BatchWindow:         sdRegBatchWindow,

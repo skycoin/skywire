@@ -10,6 +10,7 @@ import (
 	"github.com/skycoin/skywire/deployment"
 	"github.com/skycoin/skywire/pkg/cxo/cxoutils"
 	"github.com/skycoin/skywire/pkg/cxo/treestore"
+	"github.com/skycoin/skywire/pkg/dmsg/dmsgcxo"
 	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/skyenv"
 	"github.com/skycoin/skywire/pkg/visor/visorcore"
@@ -35,8 +36,7 @@ func (v *Visor) startConfCXOSubscriber(ctx context.Context) {
 		return
 	}
 
-	sub, err := treestore.NewSubscriber(v.dmsgC, confPK, treestore.SubConfig{
-		Dial:       v.cxoDial,
+	sub, err := treestore.NewSubscriber(dmsgcxo.Network{Client: v.dmsgC, Dialer: v.cxoDial}, confPK, treestore.SubConfig{
 		Logger:     log,
 		InMemoryDB: true,
 		DmsgPort:   skyenv.DmsgConfCXOPort,

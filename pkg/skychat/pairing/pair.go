@@ -19,6 +19,7 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/cxo/treestore"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsg"
+	"github.com/skycoin/skywire/pkg/dmsg/dmsgcxo"
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
@@ -172,7 +173,7 @@ func Open(cfg Config) (*Pair, error) {
 	}
 
 	peerHex := cfg.PeerPK.Hex()
-	pub, err := treestore.NewWithDMSG(cfg.DmsgC, cfg.MySK, treestore.PubConfig{
+	pub, err := treestore.NewWithDMSG(dmsgcxo.Network{Client: cfg.DmsgC}, cfg.MySK, treestore.PubConfig{
 		BatchWindow:         cfg.BatchWindow,
 		Logger:              log,
 		DataDir:             filepath.Join(cfg.DataDir, "pair", peerHex),

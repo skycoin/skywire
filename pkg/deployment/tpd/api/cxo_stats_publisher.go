@@ -15,6 +15,7 @@ import (
 	"github.com/skycoin/skywire/pkg/cxo/treestore"
 	"github.com/skycoin/skywire/pkg/deployment/tpd/store"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsg"
+	"github.com/skycoin/skywire/pkg/dmsg/dmsgcxo"
 	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/skyenv"
 )
@@ -170,7 +171,7 @@ type StatsCXOPublisher struct {
 func StartStatsCXOPublisher(ctx context.Context, api *API, dmsgC *dmsg.Client, sk cipher.SecKey, logger logging.FieldLogger) (*StatsCXOPublisher, error) {
 	log := logging.MustGetLogger("tpd-cxo-stats-pub")
 
-	pub, err := treestore.NewWithDMSG(dmsgC, sk, treestore.PubConfig{
+	pub, err := treestore.NewWithDMSG(dmsgcxo.Network{Client: dmsgC}, sk, treestore.PubConfig{
 		Logger:     log,
 		InMemoryDB: true, // recomputed from the in-RAM caches each tick
 		DmsgPort:   skyenv.DmsgTPDStatsCXOPort,

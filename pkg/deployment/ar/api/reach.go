@@ -17,6 +17,7 @@ import (
 	"github.com/skycoin/skywire/pkg/cxo/treestore"
 	"github.com/skycoin/skywire/pkg/deployment/ar/arfeed"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsg"
+	"github.com/skycoin/skywire/pkg/dmsg/dmsgcxo"
 	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/skyenv"
 	"github.com/skycoin/skywire/pkg/transport/network/addrresolver"
@@ -520,7 +521,7 @@ func (p *ReachCXOPublisher) Close() error {
 // StartReachCXOPublisher publishes the reach book as the reach feed on
 // DmsgARReachCXOPort.
 func (a *API) StartReachCXOPublisher(dmsgC *dmsg.Client, sk cipher.SecKey) (*ReachCXOPublisher, error) {
-	pub, err := treestore.NewWithDMSG(dmsgC, sk, treestore.PubConfig{
+	pub, err := treestore.NewWithDMSG(dmsgcxo.Network{Client: dmsgC}, sk, treestore.PubConfig{
 		Logger:      a.reach.log,
 		InMemoryDB:  true, // rebuilt from bindings and visor feeds after a restart
 		DmsgPort:    skyenv.DmsgARReachCXOPort,

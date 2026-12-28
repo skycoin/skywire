@@ -16,6 +16,7 @@ import (
 	"github.com/skycoin/skywire/pkg/cxo/node"
 	"github.com/skycoin/skywire/pkg/cxo/treestore"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsg"
+	"github.com/skycoin/skywire/pkg/dmsg/dmsgcxo"
 	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/skyenv"
 )
@@ -149,7 +150,7 @@ type Deps struct {
 	// called on each sync.
 	Dmsg func() *dmsg.Client
 	// Dial, when set, is how subscribers reach publishers instead of a plain
-	// dmsg dial (treestore.SubConfig.Dial).
+	// dmsg dial (dmsgcxo.Network.Dialer).
 	Dial func(ctx context.Context, addr dmsg.Addr) (net.Conn, error)
 	// FeedSpec resolves a feed to publisher PK, port and prefix. An error means the feed
 	// cannot sync until the host config is fixed.
@@ -850,10 +851,9 @@ func (m *Manager) liveServe(ctx context.Context, fk Feed, f *managedFeed) error 
 	}
 	window := f.metricsWindowOpen(fk, time.Now())
 	defer window.close()
-	sub, err := treestore.NewSubscriber(dmsgC, peerPK, treestore.SubConfig{
+	sub, err := treestore.NewSubscriber(dmsgcxo.Network{Client: dmsgC, Dialer: m.deps.Dial}, peerPK, treestore.SubConfig{
 		InMemoryDB:  true,
 		DmsgPort:    port,
-		Dial:        m.deps.Dial,
 		SubtreeSkip: window.skip,
 	})
 	if err != nil {
@@ -978,10 +978,9 @@ func (m *Manager) syncOnce(ctx context.Context, fk Feed, f *managedFeed) {
 
 	window := f.metricsWindowOpen(fk, time.Now())
 	defer window.close()
-	sub, err := treestore.NewSubscriber(dmsgC, peerPK, treestore.SubConfig{
+	sub, err := treestore.NewSubscriber(dmsgcxo.Network{Client: dmsgC, Dialer: m.deps.Dial}, peerPK, treestore.SubConfig{
 		InMemoryDB:  true,
 		DmsgPort:    port,
-		Dial:        m.deps.Dial,
 		SubtreeSkip: window.skip,
 	})
 	if err != nil {

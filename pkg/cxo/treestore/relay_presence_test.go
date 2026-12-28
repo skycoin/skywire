@@ -16,6 +16,7 @@ import (
 	cxotransport "github.com/skycoin/skywire/pkg/cxo/node/transport"
 	"github.com/skycoin/skywire/pkg/cxo/skyobject"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsg"
+	"github.com/skycoin/skywire/pkg/dmsg/dmsgcxo"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsgtest"
 )
 
@@ -51,7 +52,7 @@ func newInstrumentedNode(t *testing.T, dmsgC *dmsg.Client, sk cipher.SecKey, pro
 	cfg.OnUnsubscribeRemote = probe.onUnsub
 	n, err := node.NewNode(cfg)
 	require.NoError(t, err)
-	require.NoError(t, n.EnableDMSG(cxotransport.NewDMSGFactory(dmsgC, cxotransport.DefaultCXOPort)))
+	require.NoError(t, n.EnableDMSG(cxotransport.NewDMSGFactory(dmsgcxo.Network{Client: dmsgC}, cxotransport.DefaultCXOPort)))
 	t.Cleanup(func() { _ = n.Close() }) //nolint:errcheck
 	return n
 }
@@ -77,7 +78,7 @@ func TestRelayPresenceNotTransitive(t *testing.T) {
 	require.NoError(t, err)
 
 	// V: publisher on feedV = vpk.
-	pub, err := NewWithDMSG(vClient, vsk, PubConfig{InMemoryDB: true, BatchWindow: 5 * time.Millisecond})
+	pub, err := NewWithDMSG(dmsgcxo.Network{Client: vClient}, vsk, PubConfig{InMemoryDB: true, BatchWindow: 5 * time.Millisecond})
 	require.NoError(t, err)
 	feedV := pub.Feed()
 

@@ -12,6 +12,7 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 	cxotransport "github.com/skycoin/skywire/pkg/cxo/node/transport"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsg"
+	"github.com/skycoin/skywire/pkg/dmsg/dmsgcxo"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsgtest"
 )
 
@@ -62,8 +63,8 @@ func TestConnectPKAdoptsExistingConn(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = nodeB.Close() }) //nolint:errcheck
 
-	require.NoError(t, nodeA.EnableDMSG(cxotransport.NewDMSGFactory(clientA, port)))
-	require.NoError(t, nodeB.EnableDMSG(cxotransport.NewDMSGFactory(clientB, port)))
+	require.NoError(t, nodeA.EnableDMSG(cxotransport.NewDMSGFactory(dmsgcxo.Network{Client: clientA}, port)))
+	require.NoError(t, nodeB.EnableDMSG(cxotransport.NewDMSGFactory(dmsgcxo.Network{Client: clientB}, port)))
 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()

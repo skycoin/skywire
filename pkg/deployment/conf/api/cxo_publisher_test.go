@@ -14,6 +14,7 @@ import (
 	"github.com/skycoin/skywire/pkg/cxo/cxoutils"
 	"github.com/skycoin/skywire/pkg/cxo/treestore"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsg"
+	"github.com/skycoin/skywire/pkg/dmsg/dmsgcxo"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsgtest"
 	"github.com/skycoin/skywire/pkg/skyenv"
 )
@@ -42,7 +43,7 @@ func TestServicesCXOPublisherDeliversAndUpdates(t *testing.T) {
 	t.Cleanup(func() { _ = sp.Close() }) //nolint:errcheck
 	require.Equal(t, confPK, sp.FeedPK())
 
-	sub, err := treestore.NewSubscriber(visorC, confPK, treestore.SubConfig{
+	sub, err := treestore.NewSubscriber(dmsgcxo.Network{Client: visorC}, confPK, treestore.SubConfig{
 		InMemoryDB: true,
 		DmsgPort:   skyenv.DmsgConfCXOPort,
 	})

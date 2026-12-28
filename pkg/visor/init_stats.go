@@ -19,6 +19,7 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/cxo/treestore"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsgcurl"
+	"github.com/skycoin/skywire/pkg/dmsg/dmsgcxo"
 	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/netutil"
 	"github.com/skycoin/skywire/pkg/skyenv"
@@ -246,8 +247,7 @@ func buildStatsPublisher(v *Visor, log *logging.Logger) (*treestore.Publisher, s
 	allow := composeFeedAllowlist(v, tpdPK, tpdOK)
 	// A 10s BatchWindow cuts fsyncs on write-sensitive media. Stats are sampled per minute,
 	// so freshness is unaffected.
-	pub, err := treestore.NewWithDMSG(v.dmsgC, v.conf.SK, treestore.PubConfig{
-		Dial:                v.cxoDial,
+	pub, err := treestore.NewWithDMSG(dmsgcxo.Network{Client: v.dmsgC, Dialer: v.cxoDial}, v.conf.SK, treestore.PubConfig{
 		Redial:              v.cxoRedial,
 		BatchWindow:         10 * time.Second,
 		Logger:              log,
@@ -279,8 +279,7 @@ func buildTPListPublisher(v *Visor, log *logging.Logger) *treestore.Publisher {
 	// Same gate as the telemetry feed: peer whitelist ∪ consuming TPD.
 	tpdPK, tpdOK := tpdCXOPeer(v)
 	allow := composeFeedAllowlist(v, tpdPK, tpdOK)
-	pub, err := treestore.NewWithDMSG(v.dmsgC, v.conf.SK, treestore.PubConfig{
-		Dial:   v.cxoDial,
+	pub, err := treestore.NewWithDMSG(dmsgcxo.Network{Client: v.dmsgC, Dialer: v.cxoDial}, v.conf.SK, treestore.PubConfig{
 		Redial: v.cxoRedial,
 		// A short window keeps discovery prompt, and one small leaf causes no churn.
 		BatchWindow:         2 * time.Second,

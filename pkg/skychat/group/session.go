@@ -30,6 +30,7 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/cxo/treestore"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsg"
+	"github.com/skycoin/skywire/pkg/dmsg/dmsgcxo"
 	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/routing"
 	"github.com/skycoin/skywire/pkg/skychat/message"
@@ -369,7 +370,7 @@ func (cfg *Config) newPublisher(pc treestore.PubConfig) (*treestore.Publisher, e
 	pc.LeadingEdge = true
 	pc.FillParallel = feedFillParallel
 	if cfg.DmsgC != nil {
-		return treestore.NewWithDMSG(cfg.DmsgC, cfg.MySK, pc)
+		return treestore.NewWithDMSG(dmsgcxo.Network{Client: cfg.DmsgC}, cfg.MySK, pc)
 	}
 	// Use the in-memory CXDS on native TCP. The disk store failed to set up the feed head, and
 	// subscribers got "no such head".

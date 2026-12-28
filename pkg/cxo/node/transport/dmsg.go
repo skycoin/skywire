@@ -10,13 +10,19 @@ import (
 	"sync"
 
 	"github.com/skycoin/skywire/pkg/cipher"
-	"github.com/skycoin/skywire/pkg/dmsg/dmsg"
-	"github.com/skycoin/skywire/pkg/skyenv"
 )
 
-// DefaultCXOPort is the DMSG port for CXO, taken from skyenv so it cannot clash with
-// other ports such as DmsgHypervisorPort.
-const DefaultCXOPort = skyenv.DmsgCXOPort
+// DefaultCXOPort is the DMSG port CXO listens on and dials when the caller names none.
+const DefaultCXOPort uint16 = 50
+
+// DMSGNetwork reaches peers by public key and port. The caller supplies it, so that CXO does
+// not import dmsg.
+type DMSGNetwork interface {
+	Listen(port uint16) (net.Listener, error)
+	Dial(ctx context.Context, pk cipher.PubKey, port uint16) (net.Conn, error)
+	// AddrPK returns the public key of a peer from the remote address of its conn.
+	AddrPK(addr net.Addr) (cipher.PubKey, bool)
+}
 
 // DMSGFactory creates and manages CXO connections over DMSG streams, with the same
 // interface as TCPFactory.
@@ -27,31 +33,27 @@ type DMSGFactory struct {
 	// Zero means unbounded.
 	MaxPendingAccepts int
 
-	// Dial, when set, replaces the dmsg dial in Connect: a visor sets it to
-	// reach a deployment service over skynet through its host first.
-	Dial func(ctx context.Context, addr dmsg.Addr) (net.Conn, error)
-
-	dmsgC *dmsg.Client
-	port  uint16
+	network DMSGNetwork
+	port    uint16
 
 	mu       sync.Mutex
-	listener *dmsg.Listener
+	listener net.Listener
 	closed   bool
 	sem      chan struct{} // nil when MaxPendingAccepts == 0
 }
 
-// NewDMSGFactory creates a new DMSGFactory using the given DMSG client.
+// NewDMSGFactory creates a new DMSGFactory on the given DMSG network.
 // The port parameter specifies the DMSG port to listen on and dial to.
-func NewDMSGFactory(dmsgC *dmsg.Client, port uint16) *DMSGFactory {
+func NewDMSGFactory(network DMSGNetwork, port uint16) *DMSGFactory {
 	return &DMSGFactory{
-		dmsgC: dmsgC,
-		port:  port,
+		network: network,
+		port:    port,
 	}
 }
 
 // Listen starts listening on the DMSG port for incoming CXO connections.
 func (f *DMSGFactory) Listen() error {
-	lis, err := f.dmsgC.Listen(f.port)
+	lis, err := f.network.Listen(f.port)
 	if err != nil {
 		return fmt.Errorf("dmsg listen on port %d: %w", f.port, err)
 	}
@@ -80,14 +82,9 @@ func (f *DMSGFactory) Address() string {
 // Connect dials a CXO node over DMSG by public key. A canceled or expired ctx aborts the
 // dial.
 func (f *DMSGFactory) Connect(ctx context.Context, remotePK cipher.PubKey) (*Connection, error) {
-	addr := dmsg.Addr{PK: remotePK, Port: f.port}
-	dial := f.dmsgC.Dial
-	if f.Dial != nil {
-		dial = f.Dial
-	}
-	conn, err := dial(ctx, addr)
+	conn, err := f.network.Dial(ctx, remotePK, f.port)
 	if err != nil {
-		return nil, fmt.Errorf("dmsg dial %v: %w", addr, err)
+		return nil, fmt.Errorf("dmsg dial %s:%d: %w", remotePK, f.port, err)
 	}
 	return newConnection(conn, false).remotePKSet(remotePK), nil
 }
@@ -124,8 +121,8 @@ func (f *DMSGFactory) acceptLoop(lis net.Listener) {
 			return
 		}
 		c := newConnection(conn, false)
-		if addr, ok := conn.RemoteAddr().(dmsg.Addr); ok {
-			c.remotePKSet(addr.PK)
+		if pk, ok := f.network.AddrPK(conn.RemoteAddr()); ok {
+			c.remotePKSet(pk)
 		}
 		cb := f.AcceptedCallback
 		if cb == nil {

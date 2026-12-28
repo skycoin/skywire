@@ -20,7 +20,6 @@ import (
 	"github.com/skycoin/skywire/pkg/cxo/skyobject"
 	"github.com/skycoin/skywire/pkg/cxo/skyobject/registry"
 	"github.com/skycoin/skywire/pkg/cxo/treestore"
-	"github.com/skycoin/skywire/pkg/dmsg/dmsg"
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
@@ -79,17 +78,16 @@ type Reader struct {
 	tcpAddr map[cipher.PubKey]string
 }
 
-// NewDMSG builds a dmsg Reader on the publisher's listen port, such as
-// skyenv.DmsgARBindingsCXOPort.
-func NewDMSG(dmsgC *dmsg.Client, sk cipher.SecKey, port uint16, conf Config) (*Reader, error) {
-	if dmsgC == nil {
-		return nil, errors.New("cxopreview: nil dmsg client")
+// NewDMSG builds a dmsg Reader on the publisher's listen port.
+func NewDMSG(network cxotransport.DMSGNetwork, sk cipher.SecKey, port uint16, conf Config) (*Reader, error) {
+	if network == nil {
+		return nil, errors.New("cxopreview: nil dmsg network")
 	}
 	cxoNode, maxObjects, err := newNode(sk, conf)
 	if err != nil {
 		return nil, err
 	}
-	if err := cxoNode.EnableDMSG(cxotransport.NewDMSGFactory(dmsgC, port)); err != nil {
+	if err := cxoNode.EnableDMSG(cxotransport.NewDMSGFactory(network, port)); err != nil {
 		_ = cxoNode.Close() //nolint:errcheck
 		return nil, err
 	}

@@ -18,6 +18,7 @@ import (
 	"github.com/skycoin/skywire/pkg/cxo/treestore"
 	"github.com/skycoin/skywire/pkg/deployment/ar/arfeed"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsg"
+	"github.com/skycoin/skywire/pkg/dmsg/dmsgcxo"
 	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/skyenv"
 	"github.com/skycoin/skywire/pkg/transport/network/addrresolver"
@@ -54,6 +55,9 @@ type Config struct {
 // New builds a Resolver for the AR at arPK, with the visor's own sk. It does not dial, so
 // call Connect at setup, as dialing during a lookup defeats the fast path.
 func New(dmsgC *dmsg.Client, sk cipher.SecKey, arPK cipher.PubKey, conf Config) (*Resolver, error) {
+	if dmsgC == nil {
+		return nil, errors.New("arpreview: nil dmsg client")
+	}
 	if arPK == (cipher.PubKey{}) {
 		return nil, errors.New("arpreview: zero address-resolver public key")
 	}
@@ -64,7 +68,7 @@ func New(dmsgC *dmsg.Client, sk cipher.SecKey, arPK cipher.PubKey, conf Config) 
 	if port == 0 {
 		port = skyenv.DmsgARBindingsCXOPort
 	}
-	reader, err := cxopreview.NewDMSG(dmsgC, sk, port, cxopreview.Config{
+	reader, err := cxopreview.NewDMSG(dmsgcxo.Network{Client: dmsgC}, sk, port, cxopreview.Config{
 		Logger:     conf.Logger,
 		MaxObjects: conf.MaxObjects,
 	})

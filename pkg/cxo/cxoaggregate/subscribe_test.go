@@ -12,6 +12,7 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/cxo/treestore"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsg"
+	"github.com/skycoin/skywire/pkg/dmsg/dmsgcxo"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsgtest"
 	"github.com/skycoin/skywire/pkg/logging"
 )
@@ -41,7 +42,7 @@ func TestAnnouncingVisorsAreSubscribedOnConnect(t *testing.T) {
 		pk, sk := cipher.GenerateKeyPair()
 		c, err := env.NewClientWithKeys(pk, sk, &dmsg.Config{MinSessions: 1})
 		require.NoError(t, err)
-		pub, err := treestore.NewWithDMSG(c, sk, treestore.PubConfig{
+		pub, err := treestore.NewWithDMSG(dmsgcxo.Network{Client: c}, sk, treestore.PubConfig{
 			InMemoryDB: true, DmsgPort: 50, SubscriberAllowlist: []cipher.PubKey{svcPK},
 			Logger: logging.MustGetLogger("visor"),
 		})

@@ -12,6 +12,7 @@ import (
 	"github.com/skycoin/skywire/pkg/cxo/treestore"
 	dmsgdisc "github.com/skycoin/skywire/pkg/dmsg/disc"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsg"
+	"github.com/skycoin/skywire/pkg/dmsg/dmsgcxo"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsgtest"
 	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/servicedisc"
@@ -95,7 +96,7 @@ func TestSystemFeedForDmsgdEntry(t *testing.T) {
 	dmsgd, _ := cipher.GenerateKeyPair()
 	c, err := env.NewClientWithKeys(pk, sk, &dmsg.Config{MinSessions: 1})
 	require.NoError(t, err)
-	pub, err := treestore.NewWithDMSG(c, sk, treestore.PubConfig{InMemoryDB: true, BatchWindow: 5 * time.Millisecond})
+	pub, err := treestore.NewWithDMSG(dmsgcxo.Network{Client: c}, sk, treestore.PubConfig{InMemoryDB: true, BatchWindow: 5 * time.Millisecond})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = pub.Close() }) //nolint:errcheck
 

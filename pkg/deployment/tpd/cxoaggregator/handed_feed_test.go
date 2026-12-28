@@ -13,6 +13,7 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/cxo/treestore"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsg"
+	"github.com/skycoin/skywire/pkg/dmsg/dmsgcxo"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsgtest"
 	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/skyenv"
@@ -48,23 +49,23 @@ func TestFeedOverHandedStream(t *testing.T) {
 	agg.Run(ctx)
 
 	var dmsgDials int
-	pub, err := treestore.NewWithDMSG(visorClient, visorSK, treestore.PubConfig{
+	dialer := func(_ context.Context, addr dmsg.Addr) (net.Conn, error) {
+		ln, ok := dmsg.LocalListener(addr)
+		if !ok {
+			dmsgDials++
+			return nil, errors.New("no listener in process")
+		}
+		ours, theirs := net.Pipe()
+		if err := ln.Hand(theirs, dmsg.Addr{PK: visorPK, Port: 49999}); err != nil {
+			return nil, err
+		}
+		return ours, nil
+	}
+	pub, err := treestore.NewWithDMSG(dmsgcxo.Network{Client: visorClient, Dialer: dialer}, visorSK, treestore.PubConfig{
 		InMemoryDB:  true,
 		BatchWindow: 5 * time.Millisecond,
 		DmsgPort:    skyenv.DmsgVisorTPListCXOPort,
 		Logger:      logging.MustGetLogger("visor-tplist-pub"),
-		Dial: func(_ context.Context, addr dmsg.Addr) (net.Conn, error) {
-			ln, ok := dmsg.LocalListener(addr)
-			if !ok {
-				dmsgDials++
-				return nil, errors.New("no listener in process")
-			}
-			ours, theirs := net.Pipe()
-			if err := ln.Hand(theirs, dmsg.Addr{PK: visorPK, Port: 49999}); err != nil {
-				return nil, err
-			}
-			return ours, nil
-		},
 	})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = pub.Close() }) //nolint:errcheck

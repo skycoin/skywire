@@ -15,6 +15,7 @@ import (
 	"github.com/skycoin/skywire/pkg/cxo/treestore"
 	"github.com/skycoin/skywire/pkg/dmsg/disc"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsg"
+	"github.com/skycoin/skywire/pkg/dmsg/dmsgcxo"
 	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/skyenv"
 )
@@ -80,7 +81,7 @@ type ClientsByServerCXOPublisher struct {
 func StartClientsByServerCXOPublisher(dmsgC *dmsg.Client, sk cipher.SecKey, logger logging.FieldLogger) (*ClientsByServerCXOPublisher, error) {
 	log := logging.MustGetLogger("dmsgd-cxo-clients-pub")
 
-	pub, err := treestore.NewWithDMSG(dmsgC, sk, treestore.PubConfig{
+	pub, err := treestore.NewWithDMSG(dmsgcxo.Network{Client: dmsgC}, sk, treestore.PubConfig{
 		Logger:      log,
 		InMemoryDB:  true, // recomputed from redis on every mutation
 		DmsgPort:    skyenv.DmsgDMSGDClientsByServerCXOPort,

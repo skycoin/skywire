@@ -19,6 +19,7 @@ import (
 	"github.com/skycoin/skywire/pkg/cxo/treestore"
 	"github.com/skycoin/skywire/pkg/deployment/tpd/store"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsg"
+	"github.com/skycoin/skywire/pkg/dmsg/dmsgcxo"
 	"github.com/skycoin/skywire/pkg/fastjson"
 	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/skyenv"
@@ -79,7 +80,7 @@ func StartMetricsCXOPublisher(ctx context.Context, api *API, dmsgC *dmsg.Client,
 	log := logging.MustGetLogger("tpd-cxo-metrics-pub")
 
 	// Keep the store on disk, or 30 days of leaves would sit in the heap twice.
-	pub, err := treestore.NewWithDMSG(dmsgC, sk, metricsPubConfig(log, api.backupPath))
+	pub, err := treestore.NewWithDMSG(dmsgcxo.Network{Client: dmsgC}, sk, metricsPubConfig(log, api.backupPath))
 	if err != nil {
 		return nil, err
 	}
