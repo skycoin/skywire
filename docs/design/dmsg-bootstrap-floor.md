@@ -214,7 +214,8 @@ simpler.
 2. It reaches deployment services over the CXO-forward (via skynet), and other
    visors via relay visors over its transports.
 3. The idle-session reaper lets its dmsg-**server** sessions settle toward
-   `sessions_count`; once it has transports and relays, it need not hold more.
+   `sessions_count`; relays do not count, since a visor with no dmsg server in its
+   entry cannot be found over dmsg.
 4. dmsg servers remain only as the bootstrap/fallback floor.
 
 ## Registration over CXO (the fan-in direction)

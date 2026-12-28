@@ -470,16 +470,29 @@ func (c *EntityCommon) setSession(ctx context.Context, dSes *SessionCommon) {
 // delSession removes pk only if the stored session is dSes, so an evicted one cannot remove
 // its replacement. nil deletes always.
 func (c *EntityCommon) delSession(ctx context.Context, pk cipher.PubKey, dSes *SessionCommon) {
+	if c.sessionRemove(pk, dSes) {
+		c.sessionRemoved(ctx)
+	}
+}
+
+// sessionRemove takes the session out of the map and reports whether it was there. The
+// caller then owes a sessionRemoved.
+func (c *EntityCommon) sessionRemove(pk cipher.PubKey, dSes *SessionCommon) bool {
 	c.sessionsMx.Lock()
+	defer c.sessionsMx.Unlock()
 	cur, ok := c.sessions[pk]
 	if !ok || (dSes != nil && cur != dSes) {
-		c.sessionsMx.Unlock()
-		return
+		return false
 	}
 	delete(c.sessions, pk)
+	return true
+}
+
+// sessionRemoved runs the delete callback, which can do network IO.
+func (c *EntityCommon) sessionRemoved(ctx context.Context) {
+	c.sessionsMx.Lock()
 	cb := c.delSessionCallback
 	c.sessionsMx.Unlock()
-
 	if cb != nil {
 		if err := cb(ctx); err != nil {
 			c.log.

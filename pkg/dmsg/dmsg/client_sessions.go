@@ -705,6 +705,13 @@ func (ce *Client) finishDialedSession(ctx context.Context, dSes ClientSession, n
 		ce.log.WithField("remote_pk", dSes.RemotePK()).Debug("Serving session.")
 		err := dSes.serve()
 		ce.logSessionEnd(dSes, started, err)
+		// Take the session out before waking Serve, which otherwise still counts it and parks.
+		// By identity, so a newer reconnect is not evicted.
+		removed := ce.sessionRemove(dSes.RemotePK(), dSes.SessionCommon)
+		if dSes.carrier != CarrierSkynet && !dSes.wasReaped() {
+			// Serve re-dials THIS server before moving to a different one (#4086).
+			ce.noteLostSession(dSes.RemotePK())
+		}
 		// Hold sesMx over the done check and errCh send, so Close cannot close errCh in between.
 		ce.sesMx.Lock()
 		if isClosed(ce.done) {
@@ -713,7 +720,6 @@ func (ce *Client) finishDialedSession(ctx context.Context, dSes ClientSession, n
 			// The reaper closed this session, so neither wake Serve nor mark it lost, else it is
 			// re-dialed.
 			ce.sesMx.Unlock()
-			ce.delSession(ctx, dSes.RemotePK(), dSes.SessionCommon)
 		} else {
 			select {
 			case ce.errCh <- fmt.Errorf("failed to serve dialed session to %s: %v", dSes.RemotePK(), err):
@@ -727,19 +733,14 @@ func (ce *Client) finishDialedSession(ctx context.Context, dSes ClientSession, n
 					ce.noteQUICSessionOK(dSes.RemotePK())
 				}
 			}
-			// Delete by identity, so a newer reconnect is not evicted.
-			ce.delSession(ctx, dSes.RemotePK(), dSes.SessionCommon)
-			// Remember which server we just lost so the Serve loop re-dials
-			// THIS server before moving to a different one (#4086).
-			if dSes.carrier == CarrierSkynet {
-				// Relay entries are synthetic and never re-dialed as lost. One that dies within probation
-				// was refused, so back its nominee off.
-				if time.Since(started) < relayProbation {
-					ce.noteRelayFailure(dSes.RemotePK(), relayFailureBackoff)
-				}
-			} else {
-				ce.noteLostSession(dSes.RemotePK())
+			// Relay entries are synthetic and never re-dialed as lost. One that dies within probation
+			// was refused, so back its nominee off.
+			if dSes.carrier == CarrierSkynet && time.Since(started) < relayProbation {
+				ce.noteRelayFailure(dSes.RemotePK(), relayFailureBackoff)
 			}
+		}
+		if removed && !isClosed(ce.done) {
+			ce.sessionRemoved(ctx)
 		}
 
 		// Trigger disconnect callback.
