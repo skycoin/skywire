@@ -263,7 +263,7 @@ func (hv *Hypervisor) ui2FilesDownload(w http.ResponseWriter, r *http.Request) {
 	// Files in /proc have content and the size 0.
 	if size := stat.Size(); size > 0 {
 		header.Set("Content-Length", strconv.FormatInt(size, 10))
-		_, err = io.Copy(w, io.LimitReader(file, size))
+		err = ui2FilesSend(w, file, size)
 	} else {
 		_, err = io.Copy(w, file)
 	}
@@ -271,6 +271,39 @@ func (hv *Hypervisor) ui2FilesDownload(w http.ResponseWriter, r *http.Request) {
 		hv.logger.WithError(err).Info("A file was not sent completely.")
 		panic(http.ErrAbortHandler)
 	}
+}
+
+// ui2FilesSend sends size bytes of file. An io.LimitReader around the file would
+// hide its WriteTo, which asks the peer for many pieces at once.
+func ui2FilesSend(w io.Writer, file io.WriterTo, size int64) error {
+	limited := &ui2FilesLimit{to: w, left: size}
+	_, err := file.WriteTo(limited)
+	if limited.left == 0 && errors.Is(err, errUI2FilesSent) {
+		return nil
+	}
+	return err
+}
+
+// errUI2FilesSent ends the reading of a file that grew since its size was sent.
+var errUI2FilesSent = errors.New("the announced size is sent")
+
+// ui2FilesLimit passes left bytes on and refuses the rest.
+type ui2FilesLimit struct {
+	to   io.Writer
+	left int64
+}
+
+func (l *ui2FilesLimit) Write(b []byte) (int, error) {
+	over := int64(len(b)) > l.left
+	if over {
+		b = b[:l.left]
+	}
+	n, err := l.to.Write(b)
+	l.left -= int64(n)
+	if err == nil && over {
+		err = errUI2FilesSent
+	}
+	return n, err
 }
 
 // ui2FilesZip writes the folder from, without following links. What cannot be
