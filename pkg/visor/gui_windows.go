@@ -6,6 +6,9 @@ package visor
 import (
 	"os"
 	"path/filepath"
+	"strings"
+
+	"golang.org/x/sys/windows"
 
 	"github.com/skycoin/skywire/pkg/util/osutil"
 )
@@ -27,6 +30,15 @@ func platformExecUninstall() error {
 func checkIsPackage() bool {
 	_, err := os.Stat(deinstallerPath())
 	return err == nil
+}
+
+// systemLangs lists the display languages of Windows, the preferred one first.
+func systemLangs() string {
+	langs, err := windows.GetUserPreferredUILanguages(windows.MUI_LANGUAGE_NAME)
+	if err != nil {
+		return ""
+	}
+	return strings.Join(langs, ",")
 }
 
 func isRoot() bool {

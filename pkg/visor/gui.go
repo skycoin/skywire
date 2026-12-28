@@ -119,8 +119,8 @@ func Stop() {
 }
 
 func initAdvancedButton() {
-	mAdvancedButton := systray.AddMenuItem("Advanced", "Advanced Menu")
-	mUninstall = mAdvancedButton.AddSubMenuItem("Uninstall", "Uninstall Application")
+	mAdvancedButton := systray.AddMenuItem(trayText("advanced"), "")
+	mUninstall = mAdvancedButton.AddSubMenuItem(trayText("uninstall"), "")
 
 	// if it's not installed via package, hide the uninstall button
 	if !checkIsPackage() {
@@ -129,8 +129,8 @@ func initAdvancedButton() {
 }
 
 func initUIBtns(vc *visorconfig.V1) {
-	mOpenHypervisor = systray.AddMenuItem("Open Hypervisor UI", "Open Hypervisor")
-	mVPNLink = systray.AddMenuItem("Open VPN UI", "Open VPN UI in browser")
+	mOpenHypervisor = systray.AddMenuItem(trayText("open-hypervisor"), "")
+	mVPNLink = systray.AddMenuItem(trayText("open-vpn"), "")
 	hvAddr := getHVAddr(vc)
 	mVPNLink.Disable()
 	mOpenHypervisor.Disable()
@@ -174,18 +174,18 @@ func initClientBtns(conf *visorconfig.V1, httpClient *http.Client, logger *loggi
 	vpnTray = &appTray{name: skyenv.VPNClientName, svcType: servicedisc.ServiceTypeVPN}
 	proxyTray = &appTray{name: skyenv.SkysocksClientName, svcType: servicedisc.ServiceTypeProxy}
 
-	initClientTray(vpnTray, "VPN", "VPN client", conf, httpClient, logger)
-	initClientTray(proxyTray, "Proxy", "Skysocks proxy client", conf, httpClient, logger)
+	initClientTray(vpnTray, "VPN", conf, httpClient, logger)
+	initClientTray(proxyTray, trayText("proxy"), conf, httpClient, logger)
 }
 
 // initClientTray wires one appTray's submenu items and starts its pollers.
-func initClientTray(t *appTray, label, desc string, conf *visorconfig.V1, httpClient *http.Client, logger *logging.MasterLogger) {
-	t.menu = systray.AddMenuItem(label, desc+" submenu")
-	t.status = t.menu.AddSubMenuItem("Status: Disconnected", desc+" status")
+func initClientTray(t *appTray, label string, conf *visorconfig.V1, httpClient *http.Client, logger *logging.MasterLogger) {
+	t.menu = systray.AddMenuItem(label, "")
+	t.status = t.menu.AddSubMenuItem(trayText("disconnected"), "")
 	t.status.Disable()
-	t.button = t.menu.AddSubMenuItem("Connect", desc+" connect/disconnect")
+	t.button = t.menu.AddSubMenuItem(trayText("connect"), "")
 
-	serversList := t.menu.AddSubMenuItem("Servers", desc+" public servers")
+	serversList := t.menu.AddSubMenuItem(trayText("servers"), "")
 	for _, server := range getAvailPublicServers(conf, t.svcType, httpClient, logger.PackageLogger("systray:servers")) {
 		t.servers = append(t.servers, serversList.AddSubMenuItemCheckbox(server, "", false))
 	}
@@ -203,25 +203,25 @@ func appStatusBtn(t *appTray, rpcClient visorapi.API) {
 		if len(stats) == 1 {
 			if stats[0].Alive {
 				if t.lastStatus != 1 {
-					t.status.SetTitle("Status: Connected")
-					t.button.SetTitle("Disconnect")
+					t.status.SetTitle(trayText("connected"))
+					t.button.SetTitle(trayText("disconnect"))
 					t.lastStatus = 1
 				}
 			} else {
 				if t.lastStatus != 2 {
-					t.status.SetTitle("Status: Connecting")
-					t.button.SetTitle("Disconnect")
+					t.status.SetTitle(trayText("connecting"))
+					t.button.SetTitle(trayText("disconnect"))
 					t.lastStatus = 2
 				}
 			}
 		} else {
 			if t.lastStatus != 0 {
 				if t.lastStatus == 2 || t.lastStatus == 3 {
-					t.status.SetTitle("Status: Errored")
+					t.status.SetTitle(trayText("failed"))
 				} else {
-					t.status.SetTitle("Status: Disconnected")
+					t.status.SetTitle(trayText("disconnected"))
 				}
-				t.button.SetTitle("Connect")
+				t.button.SetTitle(trayText("connect"))
 				t.lastStatus = 0
 			}
 		}
@@ -279,8 +279,8 @@ func handleAppButton(t *appTray, rpcClient visorapi.API) {
 // initVisorControlBtns adds the Suspend/Resume toggle and the public-autoconnect
 // checkbox.
 func initVisorControlBtns(conf *visorconfig.V1) {
-	mSuspend = systray.AddMenuItem("Suspend visor", "Tear down networking but keep the visor process (resume without root)")
-	mAutoconnect = systray.AddMenuItemCheckbox("Public autoconnect", "Automatically connect to public visors", conf.Transport != nil && conf.Transport.PublicAutoconnect)
+	mSuspend = systray.AddMenuItem(trayText("suspend"), trayText("suspend-hint"))
+	mAutoconnect = systray.AddMenuItemCheckbox(trayText("autoconnect"), trayText("autoconnect-hint"), conf.Transport != nil && conf.Transport.PublicAutoconnect)
 	go visorControlPoll(rpcC)
 }
 
@@ -291,9 +291,9 @@ func visorControlPoll(rpcClient visorapi.API) {
 		if rpcClient != nil {
 			if suspended, err := rpcClient.Suspended(); err == nil {
 				if suspended {
-					mSuspend.SetTitle("Resume visor")
+					mSuspend.SetTitle(trayText("resume"))
 				} else {
-					mSuspend.SetTitle("Suspend visor")
+					mSuspend.SetTitle(trayText("suspend"))
 				}
 			}
 		}
@@ -433,7 +433,7 @@ func getSystrayHTTPClient(ctx context.Context, conf *visorconfig.V1, logger *log
 }
 
 func initQuitBtn() {
-	mQuit = systray.AddMenuItem("Quit", "")
+	mQuit = systray.AddMenuItem(trayText("quit"), "")
 }
 
 func handleUserInteraction(conf *visorconfig.V1, doneCh chan<- bool) {
@@ -467,7 +467,7 @@ func handleOpenHypervisor(conf *visorconfig.V1) {
 }
 
 func handleUninstall() {
-	cond, err := dlgs.Question("Uninstall", "Do you want to uninstall visor?", true)
+	cond, err := dlgs.Question(trayText("uninstall"), trayText("uninstall-confirm"), true)
 	if err != nil {
 		return
 	}

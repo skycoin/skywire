@@ -4,9 +4,19 @@
 package visor
 
 import (
+	"cmp"
+	"os"
+	"strings"
+
 	"github.com/skycoin/skywire/pkg/util/osutil"
 )
 
 func platformExecUninstall() error {
 	return osutil.Run("/bin/bash", "-c", deinstallerPath)
+}
+
+// systemLangs is the language of the environment, as in zh-CN.
+func systemLangs() string {
+	lang, _, _ := strings.Cut(cmp.Or(os.Getenv("LC_ALL"), os.Getenv("LC_MESSAGES"), os.Getenv("LANG")), ".")
+	return strings.ReplaceAll(lang, "_", "-")
 }
