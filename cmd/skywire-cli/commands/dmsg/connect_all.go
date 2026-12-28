@@ -63,6 +63,7 @@ waiting on phase-3 new-session dials during route setup.`,
 
 var setSessionsCmd = &cobra.Command{
 	Use:   "set-sessions",
+	Args:  cobra.NoArgs,
 	Short: "Write dmsg.sessions_count to config and connect-all immediately",
 	Long: `Updates the dmsg.sessions_count at runtime and in the config file.
 

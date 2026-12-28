@@ -1,4 +1,4 @@
-// Package chatpage pkg/skychat/chatpage/peers.go c4-app-chat
+// Package chatpage pkg/skychat/chatpage/peers.go c3-app-chat
 package chatpage
 
 import (

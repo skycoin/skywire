@@ -1,7 +1,7 @@
-// Command guard checks the Naming, interface and init rules of AGENTS.md.
+// Command guard checks the Naming, interface, init and layer rules.
 // Existing violations are listed in an allowlist that may only shrink.
 //
-//	go run ./scripts/guard names|ifaces|inits|comments
+//	go run ./scripts/guard names|ifaces|inits|comments|layers
 package main
 
 import (
@@ -51,15 +51,22 @@ var guards = map[string]guard{
 
 func main() {
 	dir := flag.String("dir", "scripts/guard", "directory holding the allowlists")
-	list := flag.Bool("list", false, "print the current violations instead of checking")
+	list := flag.Bool("list", false, "print the current violations, or the tiers for layers, instead of checking")
 	update := flag.Bool("update", false, "comments only, lower the counts in the allowlist")
 	flag.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: guard [-dir d] [-list] [-update] names|ifaces|inits|comments")
+		fmt.Fprintln(os.Stderr, "usage: guard [-dir d] [-list] [-update] names|ifaces|inits|comments|layers")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
 	if flag.NArg() == 1 && flag.Arg(0) == "comments" {
 		if err := commentsCheck(*dir, *list, *update); err != nil {
+			fmt.Fprintln(os.Stderr, "guard:", err)
+			os.Exit(1)
+		}
+		return
+	}
+	if flag.NArg() == 1 && flag.Arg(0) == "layers" {
+		if err := layersCheck(*list); err != nil {
 			fmt.Fprintln(os.Stderr, "guard:", err)
 			os.Exit(1)
 		}

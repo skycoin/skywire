@@ -31,9 +31,8 @@ c<layer>-<domain>-<system>
 ```
 
 **`c<layer>` — the dependency tier.** `c0` is the most generic; a lower tier
-never imports a higher one. This is the one part that is a hard fact rather than
-a label: Go's compiler rejects import cycles, so the layering is enforced by
-`go build` and cannot silently rot.
+never imports a higher one. `make check-layers` fails on an import that goes up.
+The Go compiler does not see this. It rejects only a cycle.
 
 **`<domain>` — one of four.** Deliberately few. The guidance was *"1 to 3
 domains is enough — use fewer domains and push the detail into SYSTEMS; only
@@ -83,7 +82,7 @@ the dmsg client, and `httpauth` is c2 because it imports `cxo/storeconfig`.
 | system | packages |
 |---|---|
 | `app.proxy` | `skysocks` (+ client) (c4); `proxyenv`, `proxyfront`, `proxyroute`, `skysocks/skysettings` (c2) |
-| `app.chat` | `skychat` |
+| `app.chat` | `skychat`; `skychat/chatpage` (c3), which the visor embeds |
 | `app.vpn` | `vpn` (client/server), `skydns` |
 | `app.skynet` | `skynet`, `skynetweb`, `skynetca` |
 | `app.web` | `dmsgweb`, `proxyinterstitial` (c3); `proxystatus` (c2) |
@@ -152,8 +151,7 @@ grep. They are never part of an identifier, a package name or an import path.
 
 **Domain and system must not become a lint rule.** They are a documentation
 grouping with no Go analogue — an `app` package importing `net` is entirely
-normal. Only the *layer* corresponds to something the compiler checks, and it
-checks it already.
+normal. Only the *layer* is checked, by `make check-layers`.
 
 So `make check-descriptors` deliberately verifies only two things:
 
@@ -181,15 +179,19 @@ The header convention is the package clause, the path, then the descriptor:
 Where a file already has prose package documentation, the descriptor line goes
 first and a bare `//` line separates it from the prose.
 
+## Tiers
+
+A layer groups several tiers. A package of tier t0 imports no other package of the
+repository. Any other package is one tier above the highest one it imports.
+`go run ./scripts/guard -list layers` prints the packages of every tier.
+
 ## Known drift
 
 None that the check can see. As of 2026-11-12 every hand-written non-test file
 carries a descriptor and every package carries exactly one, so
 `scripts/check-descriptors.sh` has no allow list and fails on any new drift.
 
-What the check cannot see is the layer. The compiler forbids cycles but not a
-lower tier label importing a higher one. As of 2026-11-14 no package does
-that. The visor-launched apps and the deployment backends the visor embeds
+`make check-layers` checks the layer. No package imports one with a higher label. The visor-launched apps and the deployment backends the visor embeds
 are c3, the layer they are used at, and the reward system server lives in
 `pkg/deployment/rewards/server` rather than under `cmd/`. When a new import
 points upward, retag the package to the layer of what it imports, or move
