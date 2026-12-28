@@ -13,7 +13,7 @@ import (
 
 const (
 	tmpSuffix      = ".tmp"
-	ownerRWOtherRW = 0606
+	ownerRW        = 0600
 	userRWXGroupRX = 0750
 )
 
@@ -37,7 +37,7 @@ func AtomicWriteFile(filename string, data []byte) error {
 		}
 	}
 
-	if err := os.WriteFile(tempFilePath, data, ownerRWOtherRW); err != nil { //nolint:gosec
+	if err := os.WriteFile(tempFilePath, data, ownerRW); err != nil { //nolint:gosec
 		return err
 	}
 

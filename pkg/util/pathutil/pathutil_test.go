@@ -5,6 +5,7 @@ package pathutil
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -49,6 +50,11 @@ func TestAtomicWriteFile(t *testing.T) {
 	got, err := os.ReadFile(target) //nolint
 	require.NoError(t, err)
 	assert.Equal(t, "first", string(got))
+	if runtime.GOOS != "windows" && runtime.GOOS != "js" {
+		st, err := os.Stat(target)
+		require.NoError(t, err)
+		assert.Equal(t, os.FileMode(0600), st.Mode().Perm())
+	}
 
 	// Overwrite: the existing target must be replaced.
 	require.NoError(t, AtomicWriteFile(target, []byte("second")))

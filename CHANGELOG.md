@@ -8,7 +8,8 @@ updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
 ## 1.3.147
 
-Repairs the drives of `pty fs mount` on Windows and the tray menu.
+Keeps a visor connected to a DMSG server, and repairs the drives of `pty fs mount` on
+Windows and the tray menu.
 
 ### Added
 
@@ -26,6 +27,9 @@ Repairs the drives of `pty fs mount` on Windows and the tray menu.
 
 ### Fixed
 
+- A visor connects to a DMSG server again after it lost the last one. It counted a
+  connection to a relay visor as a server, and stayed without one until the connection was
+  forced. (#6912)
 - Windows: copying a file to a drive no longer fails with "another program has locked the
   file". A copy that failed may have left an empty file. (#6907)
 - "Open Hypervisor UI" and "Open VPN UI" in the tray menu work again. (#6908)
