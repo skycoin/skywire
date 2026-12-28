@@ -11,7 +11,7 @@ import (
 	"net/url"
 	"os"
 
-	"github.com/pkg/sftp"
+	"github.com/0magnet/sftp"
 
 	"github.com/skycoin/skywire/pkg/logging"
 )

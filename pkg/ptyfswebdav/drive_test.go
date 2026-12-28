@@ -10,13 +10,14 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/pkg/sftp"
+	"github.com/0magnet/sftp"
 	"github.com/stretchr/testify/require"
 
 	"github.com/skycoin/skywire/pkg/cipher"
@@ -171,6 +172,20 @@ func TestDriveListingAnswersForItsFiles(t *testing.T) {
 	dt.status(http.StatusCreated, "MOVE", "/mine.txt", "", "Destination", dt.url+"/yours.txt")
 	dt.status(http.StatusNotFound, "PROPFIND", "/mine.txt", "", "Depth", "0")
 	dt.status(http.StatusMultiStatus, "PROPFIND", "/yours.txt", "", "Depth", "0")
+}
+
+// A folder the peer may not list is refused, and its parent still lists it.
+func TestDriveListingRefused(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a folder that refuses its owner")
+	}
+	dt := newDriveTest(t, false)
+	closed := filepath.Join(dt.dir, "closed")
+	require.NoError(t, os.Mkdir(closed, 0o000))
+	t.Cleanup(func() { _ = os.Chmod(closed, 0o700) }) //nolint:errcheck,gosec
+	require.Contains(t, dt.status(http.StatusMultiStatus, "PROPFIND", "", "", "Depth", "1"), "/closed/")
+	dt.status(http.StatusMultiStatus, "PROPFIND", "/closed", "", "Depth", "0")
+	dt.status(http.StatusForbidden, "PROPFIND", "/closed", "", "Depth", "1")
 }
 
 func TestDriveWindowsTimes(t *testing.T) {

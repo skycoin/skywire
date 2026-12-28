@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pkg/sftp"
+	"github.com/0magnet/sftp"
 )
 
 // TestMux_BackwardsCompat_RejectsUnknownURI checks that a server without SftpURI, here an

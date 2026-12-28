@@ -20,7 +20,7 @@ import (
 	"syscall/js"
 	"time"
 
-	"github.com/pkg/sftp"
+	"github.com/0magnet/sftp"
 	"github.com/spf13/cobra"
 
 	internal "github.com/skycoin/skywire/cmd/skywire-cli/cliutil"

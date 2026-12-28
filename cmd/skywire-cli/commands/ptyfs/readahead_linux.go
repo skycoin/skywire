@@ -8,7 +8,7 @@ import (
 	"errors"
 	"io"
 
-	"github.com/pkg/sftp"
+	"github.com/0magnet/sftp"
 
 	"github.com/skycoin/skywire/pkg/readahead"
 )

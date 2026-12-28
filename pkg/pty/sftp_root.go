@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/pkg/sftp"
+	"github.com/0magnet/sftp"
 )
 
 // sftpRootHandlers serves sftp inside one folder through os.Root, which refuses ".." and
@@ -137,7 +137,7 @@ func (h *sftpRootHandlers) Filelist(r *sftp.Request) (sftp.ListerAt, error) {
 			return nil, err
 		}
 		defer dir.Close() //nolint:errcheck
-		infos, err := dir.Readdir(-1)
+		infos, err := sftp.Readdir(dir, -1)
 		if err != nil {
 			return nil, err
 		}

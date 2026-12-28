@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"time"
 
-	sshfx "github.com/pkg/sftp/internal/encoding/ssh/filexfer"
+	sshfx "github.com/0magnet/sftp/internal/encoding/ssh/filexfer"
 )
 
 func lsFormatID(id uint32) string {

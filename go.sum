@@ -119,6 +119,8 @@ github.com/0magnet/router7 v0.0.0-20260918203824-9d84d0024076 h1:25bEd9CynC/HmPE
 github.com/0magnet/router7 v0.0.0-20260918203824-9d84d0024076/go.mod h1:QaGfTxerTG6grc5YQD3C+0AkkbFmPmZtZF8ZW5D5Tro=
 github.com/0magnet/rsync v0.3.13-0.20261225192243-f953880922c9 h1:+8TgNnRSpuVK2q+Ujoity41/ODaSdd6YKJ/F7Snf0D4=
 github.com/0magnet/rsync v0.3.13-0.20261225192243-f953880922c9/go.mod h1:JfDvLANfMPu+m9YR4nm9qIDie1F4REqsPcUtZrkHX8k=
+github.com/0magnet/sftp v1.13.14-0.20261228060529-36d65783634e h1:isbaAPtGrFmeDKdSBaqpuz0aqVD32ciwe1U78tiHxhU=
+github.com/0magnet/sftp v1.13.14-0.20261228060529-36d65783634e/go.mod h1:H4o/RIij192Kw/3NbaIKivgOcYLKz4fMLGlqMq1d8O0=
 github.com/0magnet/spheregraph v0.0.1-0.20261123112714-ba280948532d h1:PD556/F469dZhEDII6H2IV6y6ddvUUwpfL+Gf6Iezeo=
 github.com/0magnet/spheregraph v0.0.1-0.20261123112714-ba280948532d/go.mod h1:Lo6dEOjpVn+ra0q7gNWsvxxcd/SUF7Pg3dkRhykOScI=
 github.com/0magnet/termanim v0.0.1-0.20261223123756-89fbeecfad17 h1:qgvSv8zfKungOxhWjbRpltTPOMU8QI8kzHhWEY/58pY=
@@ -739,8 +741,6 @@ github.com/pkg/errors v0.8.1/go.mod h1:bwawxfHBFNV+L2hUp1rHADufV3IMtnDRdf1r5NINE
 github.com/pkg/errors v0.9.1 h1:FEBLx1zS214owpjy7qsBeixbURkuhQAwrK5UwLGTwt4=
 github.com/pkg/errors v0.9.1/go.mod h1:bwawxfHBFNV+L2hUp1rHADufV3IMtnDRdf1r5NINEl0=
 github.com/pkg/sftp v1.13.1/go.mod h1:3HaPG6Dq1ILlpPZRO0HVMrsydcdLt6HRDccSgb87qRg=
-github.com/pkg/sftp v1.13.13 h1:lfbNTnT3zEilT8XxmwBBb5sdqJJBTunll5OVNCZPwrs=
-github.com/pkg/sftp v1.13.13/go.mod h1:uNkH9roSXglNJqM+glJJi+TQXQUm0fXFWqCFmT8hsN0=
 github.com/pmezard/go-difflib v1.0.0/go.mod h1:iKH77koFhYxTK1pcRnkKkqfTogsbg7gZNVY4sRDYZ/4=
 github.com/posener/complete v1.1.1/go.mod h1:em0nMJCgc9GFtwrmVmEMR/ZL6WyhyjMBndrE9hABlRI=
 github.com/posener/complete v1.2.3/go.mod h1:WZIdtGGp+qx0sLrYKtIRAruyNpv6hFCicSgv7Sy7s/s=

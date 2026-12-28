@@ -33,7 +33,7 @@ const (
 // Subsystems share the mux, noise stream and whitelist and are dispatched by URI alone, so a
 // new one needs only a new URI and older peers reject it without a protocol version bump.
 const (
-	// SftpURI is the dispatch key for the sftp subsystem, served by github.com/pkg/sftp with the
+	// SftpURI is the dispatch key for the sftp subsystem, served by github.com/0magnet/sftp with the
 	// same whitelist gating as PtyURI.
 	SftpURI = "dmsgpty/sftp"
 

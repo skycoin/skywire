@@ -7,7 +7,7 @@ package cliptyfs
 import (
 	"strings"
 
-	"github.com/pkg/sftp"
+	"github.com/0magnet/sftp"
 )
 
 // writeDirect writes all of b at off, reopening the file on a new session if needed.
