@@ -67,6 +67,10 @@ func PtyFsMountsRemove(mounts []visorconfig.PtyFsMount, dir string) ([]visorconf
 	return out, nil
 }
 
+// ErrPtyFsMountsNotKept is returned for a new mount on a system where the visor
+// cannot keep one, such as Windows.
+var ErrPtyFsMountsNotKept = errors.New("the visor cannot keep mounts on this system; run 'skywire cli pty fs mount' in a terminal there")
+
 // ErrPtyFsMountDirTaken is returned by PtyFsMountsReplace when the new dir is
 // the dir of another saved mount.
 var ErrPtyFsMountDirTaken = errors.New("another saved mount uses that dir")

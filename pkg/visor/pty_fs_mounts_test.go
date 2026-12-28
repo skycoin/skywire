@@ -16,6 +16,7 @@ import (
 
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/logging"
+	"github.com/skycoin/skywire/pkg/visor/visorapi"
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
 
@@ -117,23 +118,27 @@ func TestPtyFsMounts(t *testing.T) {
 	require.Empty(t, ptyFsMountsOnDisk(t, path))
 }
 
-// With no runner the list is still saved, for a visor that cannot mount.
+// With no runner a saved mount can only be removed.
 func TestPtyFsMountsNoRunner(t *testing.T) {
 	conf, path := newTestConfig(t)
 	v := &Visor{conf: conf, log: logging.MustGetLogger("test"), initLock: new(sync.RWMutex)}
 	require.NoError(t, initPtyFsMounts(context.Background(), v, logging.MustGetLogger("test")))
 	pk, _ := cipher.GenerateKeyPair()
 	m := []visorconfig.PtyFsMount{{PK: pk, Dir: ptyFsMountTestDir("a")}}
-	require.NoError(t, v.ptyFsMountsSet(m))
-	require.Equal(t, m, ptyFsMountsOnDisk(t, path))
+	require.ErrorIs(t, v.ptyFsMountsSet(m), visorapi.ErrPtyFsMountsNotKept)
+	require.Empty(t, ptyFsMountsOnDisk(t, path))
+
+	m = append(m, visorconfig.PtyFsMount{PK: pk, Dir: ptyFsMountTestDir("b")})
+	require.NoError(t, conf.PtyFsMountsUpdate(m))
+	require.NoError(t, v.ptyFsMountsSet(m[1:]))
+	require.Equal(t, m[1:], ptyFsMountsOnDisk(t, path))
 }
 
 // A bare name, as the hypervisor UI may send, is saved as the absolute path
 // filepath.Abs gives it on the visor, as the CLI does.
 func TestPtyFsMountsRelativeDir(t *testing.T) {
 	conf, path := newTestConfig(t)
-	v := &Visor{conf: conf, log: logging.MustGetLogger("test"), initLock: new(sync.RWMutex)}
-	require.NoError(t, initPtyFsMounts(context.Background(), v, logging.MustGetLogger("test")))
+	v := &Visor{conf: conf, log: logging.MustGetLogger("test"), initLock: new(sync.RWMutex), opts: Options{PtyFsMountRun: (&ptyFsMountsFake{}).run}}
 	pk, _ := cipher.GenerateKeyPair()
 	require.NoError(t, v.ptyFsMountsSet([]visorconfig.PtyFsMount{{PK: pk, Dir: "pc"}}))
 	want, err := filepath.Abs("pc")

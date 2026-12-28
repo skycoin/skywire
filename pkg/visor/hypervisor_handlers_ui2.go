@@ -322,6 +322,7 @@ var ui2ErrorKeys = []struct {
 	{errUI2FilesName, "files.bad-name"},
 	{errUI2FilesTaken, "files.taken"},
 	{errUI2FilesAsleep, "files.asleep"},
+	{visorapi.ErrPtyFsMountsNotKept, "ui2.errors.pty-fs-mounts-not-kept"},
 	{visorapi.ErrPtyFsMountDirTaken, "ui2.errors.pty-fs-mount-dir-taken"},
 	{ui2.ErrBadReplyReference, "ui2.errors.bad-reply"},
 }

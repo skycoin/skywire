@@ -725,6 +725,7 @@
       "nothing-chosen": "Nichts ausgewählt.",
       "no-app-chosen": "Keine App ausgewählt.",
       "pty-fs-mount-no-dir": "Gib ein lokales Verzeichnis oder einen Namen für den Mount ein.",
+      "pty-fs-mounts-not-kept": "Das System dieses Visors kann keine Mounts behalten. Führe unter Windows und macOS dort „skywire cli pty fs mount“ in einem Terminal aus.",
       "pty-fs-mount-dir-taken": "Ein anderer gespeicherter Mount nutzt dieses lokale Verzeichnis bereits.",
       "nothing-to-forward": "Es gibt nichts weiterzuleiten.",
       "bad-reply": "Die Nachricht, auf die geantwortet wird, wurde nicht gefunden.",

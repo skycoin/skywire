@@ -9,12 +9,14 @@ import (
 	"fmt"
 	"net"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/skycoin/skywire/pkg/dmsg/dmsg"
 	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/skyenv"
+	"github.com/skycoin/skywire/pkg/visor/visorapi"
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
 
@@ -153,6 +155,14 @@ func (v *Visor) ptyFsMountsSet(mounts []visorconfig.PtyFsMount) error {
 	}
 	for i := range mounts {
 		mounts[i].Dir = filepath.Clean(mounts[i].Dir)
+	}
+	if v.opts.PtyFsMountRun == nil {
+		saved := v.conf.PtyFsMountsList()
+		for _, m := range mounts {
+			if !slices.Contains(saved, m) {
+				return visorapi.ErrPtyFsMountsNotKept
+			}
+		}
 	}
 	if err := v.conf.PtyFsMountsUpdate(mounts); err != nil {
 		return err
