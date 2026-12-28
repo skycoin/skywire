@@ -20,6 +20,7 @@ import (
 	"github.com/skycoin/skywire/pkg/cxo/skyobject"
 	"github.com/skycoin/skywire/pkg/cxo/skyobject/registry"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsg"
+	"github.com/skycoin/skywire/pkg/dmsg/dmsgcxo"
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
@@ -520,7 +521,7 @@ func newNode(dmsgC *dmsg.Client, sk cipher.SecKey, wantPK cipher.PubKey, dmsgPor
 		return nil, ErrIdentityMismatch
 	}
 
-	factory := cxotransport.NewDMSGFactory(dmsgC, dmsgPort)
+	factory := cxotransport.NewDMSGFactory(dmsgcxo.Network{Client: dmsgC}, dmsgPort)
 	if err := cxoNode.EnableDMSG(factory); err != nil {
 		_ = cxoNode.Close() //nolint:errcheck
 		return nil, err

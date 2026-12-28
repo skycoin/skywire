@@ -14,6 +14,7 @@ import (
 
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsg"
+	"github.com/skycoin/skywire/pkg/dmsg/dmsgcxo"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsgtest"
 )
 
@@ -78,7 +79,7 @@ func newFederatedBurstRig(t *testing.T, n int) *federatedBurstRig {
 	for i, vm := range rig.visors {
 		client := clientByPK[vm.pk]
 		require.NotNilf(t, client, "visor %d: dmsg client lookup", i)
-		pub, err := NewWithDMSG(client, vm.sk, PubConfig{
+		pub, err := NewWithDMSG(dmsgcxo.Network{Client: client}, vm.sk, PubConfig{
 			InMemoryDB:  true,
 			BatchWindow: 5 * time.Millisecond,
 		})

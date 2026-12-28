@@ -14,6 +14,7 @@ import (
 	cxotransport "github.com/skycoin/skywire/pkg/cxo/node/transport"
 	"github.com/skycoin/skywire/pkg/cxo/treestore"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsg"
+	"github.com/skycoin/skywire/pkg/dmsg/dmsgcxo"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsgtest"
 	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/skyenv"
@@ -70,7 +71,7 @@ func TestTwoAggregatorsShareOneClientSecondAccepts(t *testing.T) {
 
 	// Visor-side: a dedicated tp-list publisher on the matching port, under
 	// the visor's own keypair (so reporter == feed PK).
-	pub, err := treestore.NewWithDMSG(visorClient, visorSK, treestore.PubConfig{
+	pub, err := treestore.NewWithDMSG(dmsgcxo.Network{Client: visorClient}, visorSK, treestore.PubConfig{
 		InMemoryDB:  true,
 		BatchWindow: 5 * time.Millisecond,
 		DmsgPort:    skyenv.DmsgVisorTPListCXOPort,

@@ -14,6 +14,7 @@ import (
 	"github.com/skycoin/skywire/pkg/cxo/cxoutils"
 	"github.com/skycoin/skywire/pkg/cxo/treestore"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsg"
+	"github.com/skycoin/skywire/pkg/dmsg/dmsgcxo"
 	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/skyenv"
 	"github.com/skycoin/skywire/pkg/transport"
@@ -66,7 +67,7 @@ type PerKeyCXOPublisher struct {
 func StartPerKeyCXOPublisher(ctx context.Context, api *API, dmsgC *dmsg.Client, sk cipher.SecKey, logger logging.FieldLogger) (*PerKeyCXOPublisher, error) {
 	log := logging.MustGetLogger("tpd-cxo-perkey-pub")
 
-	pub, err := treestore.NewWithDMSG(dmsgC, sk, treestore.PubConfig{
+	pub, err := treestore.NewWithDMSG(dmsgcxo.Network{Client: dmsgC}, sk, treestore.PubConfig{
 		Logger:     log,
 		InMemoryDB: true,
 		DmsgPort:   skyenv.DmsgTPDPerKeyCXOPort,

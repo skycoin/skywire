@@ -14,6 +14,7 @@ import (
 
 	"github.com/skycoin/skywire/pkg/cxo/feedlist"
 	"github.com/skycoin/skywire/pkg/cxo/treestore"
+	"github.com/skycoin/skywire/pkg/dmsg/dmsgcxo"
 	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/skychat/pairing"
 	"github.com/skycoin/skywire/pkg/skyenv"
@@ -105,7 +106,7 @@ func (v *Visor) RegisterCXOFeed(name string, dmsgPort uint16, description string
 	log := v.MasterLogger().PackageLogger("cxo_user_feed:" + name)
 	dataDir, inMemDB := cxoPubStorage(filepath.Join(v.conf.LocalPath, "cxo-user-feeds", name))
 	// Coalesce over 10s like the stats publisher, which cuts bbolt commits.
-	pub, err := treestore.NewWithDMSG(v.dmsgC, v.conf.SK, treestore.PubConfig{
+	pub, err := treestore.NewWithDMSG(dmsgcxo.Network{Client: v.dmsgC}, v.conf.SK, treestore.PubConfig{
 		BatchWindow: 10 * time.Second,
 		Logger:      log,
 		DataDir:     dataDir,

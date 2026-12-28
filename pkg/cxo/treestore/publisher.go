@@ -25,7 +25,6 @@ import (
 	cxotransport "github.com/skycoin/skywire/pkg/cxo/node/transport"
 	"github.com/skycoin/skywire/pkg/cxo/skyobject"
 	"github.com/skycoin/skywire/pkg/cxo/skyobject/registry"
-	"github.com/skycoin/skywire/pkg/dmsg/dmsg"
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
@@ -200,17 +199,14 @@ type PubConfig struct {
 	// skyobject.MaxFillingParallel.
 	FillParallel int
 
-	// Dial, when set, is how the node dials peers instead of a plain dmsg
-	// dial (cxotransport.DMSGFactory.Dial).
-	Dial func(ctx context.Context, addr dmsg.Addr) (net.Conn, error)
 	// Redial, when set, is asked on each AnnounceTo about the live conn to the
 	// peer; true closes it so the announce dials again.
 	Redial func(ctx context.Context, peer cipher.PubKey, addr net.Addr) bool
 }
 
-// NewWithDMSG creates a CXO node on dmsgC and returns a Publisher that owns it, so Close
+// NewWithDMSG creates a CXO node on network and returns a Publisher that owns it, so Close
 // releases both.
-func NewWithDMSG(dmsgC *dmsg.Client, sk cipher.SecKey, conf PubConfig) (*Publisher, error) {
+func NewWithDMSG(network cxotransport.DMSGNetwork, sk cipher.SecKey, conf PubConfig) (*Publisher, error) {
 	cfg := node.NewConfig()
 	// Bind the node identity to sk so the handshake PK matches the feed PK, or allowlists keyed
 	// on the feed PK break.
@@ -244,8 +240,7 @@ func NewWithDMSG(dmsgC *dmsg.Client, sk cipher.SecKey, conf PubConfig) (*Publish
 	if port == 0 {
 		port = cxotransport.DefaultCXOPort
 	}
-	factory := cxotransport.NewDMSGFactory(dmsgC, port)
-	factory.Dial = conf.Dial
+	factory := cxotransport.NewDMSGFactory(network, port)
 	if err := cxoNode.EnableDMSG(factory); err != nil {
 		_ = cxoNode.Close() //nolint:errcheck
 		return nil, err

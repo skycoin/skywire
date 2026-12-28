@@ -17,6 +17,7 @@ import (
 	"github.com/skycoin/skywire/pkg/deployment/ar/arfeed"
 	"github.com/skycoin/skywire/pkg/deployment/ar/store"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsg"
+	"github.com/skycoin/skywire/pkg/dmsg/dmsgcxo"
 	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/skyenv"
 	"github.com/skycoin/skywire/pkg/transport/network/addrresolver"
@@ -84,7 +85,7 @@ type BindingsCXOPublisher struct {
 func StartBindingsCXOPublisher(dmsgC *dmsg.Client, sk cipher.SecKey, st store.Store, logger logging.FieldLogger) (*BindingsCXOPublisher, error) {
 	log := logging.MustGetLogger("ar-cxo-bindings-pub")
 
-	pub, err := treestore.NewWithDMSG(dmsgC, sk, treestore.PubConfig{
+	pub, err := treestore.NewWithDMSG(dmsgcxo.Network{Client: dmsgC}, sk, treestore.PubConfig{
 		Logger:      log,
 		InMemoryDB:  true, // the tree is recomputed from the store on every resync
 		DmsgPort:    skyenv.DmsgARBindingsCXOPort,

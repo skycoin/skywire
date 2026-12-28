@@ -13,6 +13,7 @@ import (
 	"github.com/skycoin/skywire/pkg/cxo/sysfeed"
 	"github.com/skycoin/skywire/pkg/cxo/treestore"
 	dmsgdisc "github.com/skycoin/skywire/pkg/dmsg/disc"
+	"github.com/skycoin/skywire/pkg/dmsg/dmsgcxo"
 	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/skyenv"
 )
@@ -51,8 +52,7 @@ func initRegistrationCXO(_ context.Context, v *Visor, log *logging.Logger) error
 	dataDir, inMemDB := v.hostCXOPubStorage(filepath.Join(v.conf.LocalPath, "cxo-registration"), skyenv.DmsgDMSGDRegistrationCXOPort)
 	// dmsgd must be on the allowlist, or its subscribe is rejected.
 	allow := composeFeedAllowlist(v, dmsgdPK, true)
-	pub, err := treestore.NewWithDMSG(v.dmsgC, v.conf.SK, treestore.PubConfig{
-		Dial:                v.cxoDial,
+	pub, err := treestore.NewWithDMSG(dmsgcxo.Network{Client: v.dmsgC, Dialer: v.cxoDial}, v.conf.SK, treestore.PubConfig{
 		Redial:              v.cxoRedial,
 		DmsgPort:            skyenv.DmsgDMSGDRegistrationCXOPort,
 		BatchWindow:         registrationBatchWindow,

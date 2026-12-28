@@ -12,6 +12,7 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/cxo/treestore"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsg"
+	"github.com/skycoin/skywire/pkg/dmsg/dmsgcxo"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsgtest"
 	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/skyenv"
@@ -44,14 +45,14 @@ func TestRedialReplacesLiveConn(t *testing.T) {
 
 	var dials atomic.Int32
 	var redial atomic.Bool
-	pub, err := treestore.NewWithDMSG(visorClient, visorSK, treestore.PubConfig{
+	dialer := func(ctx context.Context, addr dmsg.Addr) (net.Conn, error) {
+		dials.Add(1)
+		return visorClient.Dial(ctx, addr)
+	}
+	pub, err := treestore.NewWithDMSG(dmsgcxo.Network{Client: visorClient, Dialer: dialer}, visorSK, treestore.PubConfig{
 		InMemoryDB: true,
 		DmsgPort:   skyenv.DmsgVisorTPListCXOPort,
 		Logger:     logging.MustGetLogger("visor-tplist-pub"),
-		Dial: func(ctx context.Context, addr dmsg.Addr) (net.Conn, error) {
-			dials.Add(1)
-			return visorClient.Dial(ctx, addr)
-		},
 		Redial: func(_ context.Context, peer cipher.PubKey, addr net.Addr) bool {
 			require.Equal(t, tpdPK, peer)
 			_, overDmsg := addr.(dmsg.Addr)

@@ -14,6 +14,7 @@ import (
 	"github.com/skycoin/skywire/pkg/cxo/skyobject/registry"
 	"github.com/skycoin/skywire/pkg/cxo/treestore"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsg"
+	"github.com/skycoin/skywire/pkg/dmsg/dmsgcxo"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsgtest"
 	"github.com/skycoin/skywire/pkg/logging"
 )
@@ -28,7 +29,7 @@ func TestAggregatorOnHostNode(t *testing.T) {
 	hostPK, hostSK := cipher.GenerateKeyPair()
 	hostC, err := env.NewClientWithKeys(hostPK, hostSK, &dmsg.Config{MinSessions: 1})
 	require.NoError(t, err)
-	hostPub, err := treestore.NewWithDMSG(hostC, hostSK, treestore.PubConfig{
+	hostPub, err := treestore.NewWithDMSG(dmsgcxo.Network{Client: hostC}, hostSK, treestore.PubConfig{
 		InMemoryDB: true, DmsgPort: 50, Logger: logging.MustGetLogger("host"),
 	})
 	require.NoError(t, err)
@@ -55,7 +56,7 @@ func TestAggregatorOnHostNode(t *testing.T) {
 	visorPK, visorSK := cipher.GenerateKeyPair()
 	visorC, err := env.NewClientWithKeys(visorPK, visorSK, &dmsg.Config{MinSessions: 1})
 	require.NoError(t, err)
-	visorPub, err := treestore.NewWithDMSG(visorC, visorSK, treestore.PubConfig{
+	visorPub, err := treestore.NewWithDMSG(dmsgcxo.Network{Client: visorC}, visorSK, treestore.PubConfig{
 		InMemoryDB: true, DmsgPort: 50, SubscriberAllowlist: []cipher.PubKey{hostPK},
 		Logger: logging.MustGetLogger("visor"),
 	})

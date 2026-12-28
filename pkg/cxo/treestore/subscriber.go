@@ -9,7 +9,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -23,7 +22,6 @@ import (
 	cxotransport "github.com/skycoin/skywire/pkg/cxo/node/transport"
 	"github.com/skycoin/skywire/pkg/cxo/skyobject"
 	"github.com/skycoin/skywire/pkg/cxo/skyobject/registry"
-	"github.com/skycoin/skywire/pkg/dmsg/dmsg"
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
@@ -155,10 +153,6 @@ type SubConfig struct {
 	// Subscribers on one visor need distinct ports.
 	DmsgPort uint16
 
-	// Dial, when set, is how Connect reaches the publisher instead of a
-	// plain dmsg dial (cxotransport.DMSGFactory.Dial).
-	Dial func(ctx context.Context, addr dmsg.Addr) (net.Conn, error)
-
 	// SubtreeSkip names subtrees that are never fetched, by their own path
 	// segment. NewSubscriber and NewSubscriberTCP use it.
 	SubtreeSkip func(name string) bool
@@ -170,7 +164,7 @@ type SubConfig struct {
 
 // NewSubscriber creates a Subscriber for feedPK that owns its CXO node, which Close
 // releases.
-func NewSubscriber(dmsgC *dmsg.Client, feedPK cipher.PubKey, conf SubConfig) (*Subscriber, error) {
+func NewSubscriber(network cxotransport.DMSGNetwork, feedPK cipher.PubKey, conf SubConfig) (*Subscriber, error) {
 	if conf.Logger == nil {
 		conf.Logger = logging.MustGetLogger("cxo-treestore-sub")
 	}
@@ -196,8 +190,7 @@ func NewSubscriber(dmsgC *dmsg.Client, feedPK cipher.PubKey, conf SubConfig) (*S
 	if port == 0 {
 		port = cxotransport.DefaultCXOPort
 	}
-	factory := cxotransport.NewDMSGFactory(dmsgC, port)
-	factory.Dial = conf.Dial
+	factory := cxotransport.NewDMSGFactory(network, port)
 	if err := cxoNode.EnableDMSG(factory); err != nil {
 		_ = cxoNode.Close() //nolint:errcheck
 		return nil, err
