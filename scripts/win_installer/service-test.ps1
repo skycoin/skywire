@@ -42,6 +42,12 @@ function Closed($folder) {
     Write-Host "ok: $folder is closed"
 }
 
+# autoconfig-test.ps1 runs before this in the CI and leaves a service and its folders.
+if (Get-Service skywire -ErrorAction SilentlyContinue) { Stop-Service skywire; sc.exe delete skywire | Out-Null }
+Get-Process skywire -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
+Remove-Item $dir, "$env:ProgramData\Skywire" -Recurse -Force -ErrorAction SilentlyContinue
+if (Test-Path "$env:ProgramData\Skywire") { throw "the machine is not clean" }
+
 Add-Type -AssemblyName System.Web
 $password = [Web.Security.Membership]::GeneratePassword(20, 4) + "aA1!"
 $secure = ConvertTo-SecureString $password -AsPlainText -Force
