@@ -40,16 +40,17 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          # A tag like v1.3.104-alpha1 is a prerelease, never "Latest".
-          pre=""
-          case "${{ env.RELEASE_TAG }}" in *-*) pre="--prerelease" ;; esac
+          # "Latest" waits for the checksums, since visors read checksums.txt of the
+          # latest release. A tag like v1.3.104-alpha1 is a prerelease, never "Latest".
+          mark="--latest=false"
+          case "${{ env.RELEASE_TAG }}" in *-*) mark="--prerelease" ;; esac
           # Notes grouped by target, or GitHub's flat list when the tool fails.
           if go run ./scripts/releasenotes -repo "${{ github.repository }}" -tag "${{ env.RELEASE_TAG }}" -out "$RUNNER_TEMP/notes.md"; then
             notes=(--notes-file "$RUNNER_TEMP/notes.md")
           else
             notes=(--generate-notes)
           fi
-          gh release create "${{ env.RELEASE_TAG }}" $pre \
+          gh release create "${{ env.RELEASE_TAG }}" $mark \
             --repo ${{ github.repository }} \
             --title "${{ env.RELEASE_TAG }}" \
             "${notes[@]}" || true
@@ -679,6 +680,18 @@ jobs:
           gh release upload "${{ env.RELEASE_TAG }}" checksums.txt checksums.txt.sig \
             --repo ${{ github.repository }} \
             --clobber
+
+      - name: Mark the release as latest
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          case "${{ env.RELEASE_TAG }}" in *-*) exit 0 ;; esac
+          latest=$(gh release view --repo ${{ github.repository }} --json tagName -q .tagName || true)
+          # A repeated run of an old release must not replace a newer one.
+          newest=$(printf '%s\n' "$latest" "${{ env.RELEASE_TAG }}" | sort -V | tail -n 1)
+          if [ "$newest" = "${{ env.RELEASE_TAG }}" ]; then
+            gh release edit "${{ env.RELEASE_TAG }}" --repo ${{ github.repository }} --latest
+          fi
 
   publish-release:
     # create-release publishes the release immediately (no --draft) so it is
