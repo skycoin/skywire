@@ -60,7 +60,7 @@ labels should go. Earlier drafts had eight domains; `rte`, `cxo`, `dsc` and
 | `com.log` | `logging` |
 | `com.http` | `httputil`, `httpauth`, `httpauthclient`, `gobrpc` |
 | `com.env` | `skyenv` — shared constants only |
-| `com.util` | `util`, `netutil`, `cmdutil`, `flags`, `metricsutil`, `buildinfo`, `geo`, `geoip`, `pg`, `testhelpers`, `fastjson`, `gcmon`, `flightrec`, `cliout` and `cliout/clihelp` |
+| `com.util` | `util`, `netutil`, `cmdutil`, `flags`, `skyquic`, `metricsutil`, `buildinfo`, `geo`, `geoip`, `pg`, `testhelpers`, `fastjson`, `gcmon`, `flightrec`, `cliout` and `cliout/clihelp` |
 
 Three of these are not c0. `cmdutil` and `flags` are c1 because they import
 the dmsg client, and `httpauth` is c2 because it imports `cxo/storeconfig`.
@@ -70,8 +70,8 @@ the dmsg client, and `httpauth` is c2 because it imports `cxo/storeconfig`.
 
 | system | packages |
 |---|---|
-| `net.dmsg` | `dmsg` (c1) — the substrate; `dmsgc` (c2), which imports `app/appevent` |
-| `net.transport` | `transport`, `transport-setup`, `skyquic`, `skyudpbridge`, `stunserver`, `tcpproxy` (c1/c2) |
+| `net.dmsg` | `dmsg` (c1) — the substrate; `dmsgc` (c2) |
+| `net.transport` | `transport`, `transport-setup`, `telemetrywire`, `skyudpbridge`, `stunserver`, `tcpproxy` (c1/c2) |
 | `net.routing` | `routing`, `router`, `rfclient`, `route-finder`, `skyroute` (c1/c2) |
 | `net.cxo` | `cxo` (node, treestore, skyobject, cxosub), `storeconfig` (c2) |
 | `net.discovery` | UT, `serviceconfig`, config-bootstrapper (c4); the TPD, AR, SD, RF and conf backends, `deployment/charts`, `deployment/netgraph`, `cxo/cxoaggregate` and `dmsg/discovery/api`, which the visor embeds (c3); the clients `servicedisc`, `utclient`, `serviceuptime`, `uptimestats`, `dmsg/discovery/serverfeed` (c2) |
@@ -98,7 +98,7 @@ the dmsg client, and `httpauth` is c2 because it imports `cxo/storeconfig`.
 | `vis.core` | `visor` (with `visorapi`), `skywireconfig`/`visorconfig`, `svcmode`, `alerts` (c3) |
 | `vis.appsvc` | `app` (the app-running framework / appserver) (c2); `services` (c3) |
 | `vis.wasm` | `wasmhv` (with `deskhost`, `execwasm`), `wasmrpc` (c3) |
-| `vis.pty` | `pty` (c3) |
+| `vis.pty` | `pty` and `dmsg/dmsgscp` (c3) |
 | `vis.cli` | `cmd/skywire`, `cmd/skywire-cli`, `cmd/skywire-visor`, `cmd/hvinspect`, `clicache`, the `cliout/cli*` output shapes, `internal/rpcgen` (c3/c4) |
 
 ### Choices for packages that carried more than one descriptor

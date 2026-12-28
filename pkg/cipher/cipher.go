@@ -70,11 +70,11 @@ func verifyCacheStore(pk cipher.PubKey, sig cipher.Sig, hash cipher.SHA256) {
 	verifyCacheMu.Unlock()
 }
 
-// VerifyCacheStats is a snapshot of the signature-verify cache counters.
+// CacheStats is a snapshot of the counters of a cache of the cipher or the noise code.
 // Hits/Misses are counted on every verifyCacheCheck; Evictions is
 // incremented each time the cache hits maxVerifyCacheSize and is wiped.
 // Size is the current entry count.
-type VerifyCacheStats struct {
+type CacheStats struct {
 	Hits      uint64
 	Misses    uint64
 	Evictions uint64
@@ -84,11 +84,11 @@ type VerifyCacheStats struct {
 
 // GetVerifyCacheStats returns a snapshot of the signature-verify
 // cache counters. Safe to call concurrently with verification.
-func GetVerifyCacheStats() VerifyCacheStats {
+func GetVerifyCacheStats() CacheStats {
 	verifyCacheMu.RLock()
 	size := verifyCacheSize
 	verifyCacheMu.RUnlock()
-	return VerifyCacheStats{
+	return CacheStats{
 		Hits:      verifyCacheHits.Load(),
 		Misses:    verifyCacheMisses.Load(),
 		Evictions: verifyCacheEvictions.Load(),

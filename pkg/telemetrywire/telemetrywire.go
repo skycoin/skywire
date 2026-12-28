@@ -1,4 +1,4 @@
-// Package telemetrywire pkg/telemetrywire/telemetrywire.go c3-vis-core
+// Package telemetrywire pkg/telemetrywire/telemetrywire.go c2-net-transport
 //
 // telemetrywire is the SHARED, compact, sharded binary codec for the
 // visor→TPD CXO telemetry feed. It is imported by BOTH the publishing

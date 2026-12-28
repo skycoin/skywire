@@ -21,6 +21,7 @@ import (
 	dmsgcmdutil "github.com/skycoin/skywire/pkg/dmsg/cmdutil"
 	dmsg "github.com/skycoin/skywire/pkg/dmsg/dmsg"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsgclient"
+	"github.com/skycoin/skywire/pkg/dmsg/noise"
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
@@ -93,7 +94,7 @@ var serveCmd = &cobra.Command{
 	DisableFlagsInUseLine: true,
 	Run: func(_ *cobra.Command, _ []string) {
 		dlog = logging.MustGetLogger("dmsg-proxy")
-		stopPProf := dmsgcmdutil.InitPProf(dlog, pprofMode, pprofAddr)
+		stopPProf := dmsgcmdutil.InitPProf(dlog, pprofMode, pprofAddr, noise.GetCacheStats)
 		defer stopPProf()
 
 		if err := dmsgclient.InitConfig(); err != nil {
@@ -230,7 +231,7 @@ var proxyCmd = &cobra.Command{
 	DisableFlagsInUseLine: true,
 	Run: func(_ *cobra.Command, _ []string) {
 		dlog = logging.MustGetLogger("dmsg-proxy-client")
-		stopPProf := dmsgcmdutil.InitPProf(dlog, pprofMode, pprofAddr)
+		stopPProf := dmsgcmdutil.InitPProf(dlog, pprofMode, pprofAddr, noise.GetCacheStats)
 		defer stopPProf()
 
 		if err := dmsgclient.InitConfig(); err != nil {

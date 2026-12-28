@@ -15,6 +15,7 @@ import (
 	dmsgcmdutil "github.com/skycoin/skywire/pkg/dmsg/cmdutil"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsg"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsgclient"
+	"github.com/skycoin/skywire/pkg/dmsg/noise"
 	"github.com/skycoin/skywire/pkg/dmsgweb"
 	"github.com/skycoin/skywire/pkg/logging"
 	types "github.com/skycoin/skywire/pkg/transport/types"
@@ -136,7 +137,7 @@ dmsgweb conf file detected: ` + dwcfg
 		}
 	},
 	Run: func(_ *cobra.Command, _ []string) {
-		stopPProf := dmsgcmdutil.InitPProf(dlog, pprofMode, pprofAddr)
+		stopPProf := dmsgcmdutil.InitPProf(dlog, pprofMode, pprofAddr, noise.GetCacheStats)
 		defer stopPProf()
 
 		ctx, cancel := cmdutil.SignalContext(context.Background(), dlog)

@@ -32,6 +32,7 @@ import (
 	dmsgcmdutil "github.com/skycoin/skywire/pkg/dmsg/cmdutil"
 	dmsgdisc "github.com/skycoin/skywire/pkg/dmsg/disc"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsg"
+	"github.com/skycoin/skywire/pkg/dmsg/noise"
 	"github.com/skycoin/skywire/pkg/flightrec"
 	"github.com/skycoin/skywire/pkg/gcmon"
 	"github.com/skycoin/skywire/pkg/httputil"
@@ -682,7 +683,7 @@ func runUntilReload(parentCtx context.Context, conf *visorconfig.V1, opts Option
 
 	gcmon.Configure(conf.GCTraceSamples)
 	gcmon.Default()
-	stopPProf := dmsgcmdutil.InitPProf(mLog.PackageLogger("pprof"), opts.PprofMode, opts.PprofAddr)
+	stopPProf := dmsgcmdutil.InitPProf(mLog.PackageLogger("pprof"), opts.PprofMode, opts.PprofAddr, noise.GetCacheStats)
 	defer stopPProf()
 
 	conf.MasterLogger().AddHook(hook)

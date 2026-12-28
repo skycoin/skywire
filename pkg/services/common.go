@@ -8,6 +8,7 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/cxo/storeconfig"
 	dmsgcmdutil "github.com/skycoin/skywire/pkg/dmsg/cmdutil"
+	"github.com/skycoin/skywire/pkg/dmsg/noise"
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
@@ -146,7 +147,7 @@ func (c *Common) StartPprof(log *logging.Logger) (stop func()) {
 	if addr == "" {
 		addr = DefaultPprofAddr
 	}
-	return dmsgcmdutil.InitPProf(log, mode, addr)
+	return dmsgcmdutil.InitPProf(log, mode, addr, noise.GetCacheStats)
 }
 
 // MergeCommon overlays every field src sets onto dst, so a config file overrides the

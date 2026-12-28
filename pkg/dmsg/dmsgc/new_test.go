@@ -4,19 +4,14 @@ package dmsgc
 import (
 	"net/http"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/skycoin/skywire/pkg/app/appevent"
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/dmsg/disc"
+	"github.com/skycoin/skywire/pkg/dmsg/dmsg"
 	"github.com/skycoin/skywire/pkg/logging"
 )
-
-func testBroadcaster() *appevent.Broadcaster {
-	return appevent.NewBroadcaster(logging.MustGetLogger("dmsgc-test"), time.Second)
-}
 
 func serverEntry(addr string) *disc.Entry {
 	pk, _ := cipher.GenerateKeyPair()
@@ -28,7 +23,7 @@ func newClient(t *testing.T, conf *DmsgConfig, direct disc.APIClient, directOnly
 	t.Helper()
 	pk, sk := cipher.GenerateKeyPair()
 	mLog := logging.NewMasterLogger()
-	c := New(pk, sk, testBroadcaster(), conf, &http.Client{}, direct, directOnly, mLog)
+	c := New(pk, sk, &dmsg.ClientCallbacks{}, conf, &http.Client{}, direct, directOnly, mLog)
 	require.NotNil(t, c)
 	require.Equal(t, pk, c.LocalPK())
 }

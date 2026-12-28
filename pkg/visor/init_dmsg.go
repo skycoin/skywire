@@ -184,7 +184,7 @@ func initDmsg(ctx context.Context, v *Visor, log *logging.Logger) (err error) {
 	// made before Serve, and seeded entries resolve from v.dClient.
 	httpC := &http.Client{}
 	directOnly := v.conf.Dmsg != nil && v.conf.Dmsg.DirectOnly
-	dmsgC := dmsgc.New(v.conf.PK, v.conf.SK, v.ebc, &dmsgConf, httpC, v.dClient, directOnly, v.MasterLogger())
+	dmsgC := dmsgc.New(v.conf.PK, v.conf.SK, dmsgSessionCallbacks(v.ebc), &dmsgConf, httpC, v.dClient, directOnly, v.MasterLogger())
 	selfOnly := dmsgConf.Server != nil && dmsgConf.Server.Enabled && dmsgConf.Server.ConfigPath == "" &&
 		!dmsgc.SkipSelfServer(v.conf.PK, &dmsgConf)
 	// skynet carrier: seeded "skynet://<pk>:70" server entries are dialed as a

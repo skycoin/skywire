@@ -10,36 +10,35 @@ import (
 	"time"
 
 	"github.com/skycoin/skywire/pkg/cipher"
-	"github.com/skycoin/skywire/pkg/dmsg/noise"
 	"github.com/skycoin/skywire/pkg/gcmon"
 	"github.com/skycoin/skywire/pkg/logging"
 )
 
+// CacheStatsSource reads the counters of a cache, such as noise.GetCacheStats.
+type CacheStatsSource func() cipher.CacheStats
+
 // cacheStatsHandler serves the signature-verify and noise DH cache counters as JSON at
 // /debug/cache, beside the pprof endpoints.
-func cacheStatsHandler(w http.ResponseWriter, _ *http.Request) {
-	vs := cipher.GetVerifyCacheStats()
-	ds := noise.GetCacheStats()
-	out := map[string]any{
-		"verify_cache": map[string]any{
-			"hits":      vs.Hits,
-			"misses":    vs.Misses,
-			"evictions": vs.Evictions,
-			"size":      vs.Size,
-			"capacity":  vs.Capacity,
-			"hit_rate":  hitRate(vs.Hits, vs.Misses),
-		},
-		"dh_cache": map[string]any{
-			"hits":      ds.Hits,
-			"misses":    ds.Misses,
-			"evictions": ds.Evictions,
-			"size":      ds.Size,
-			"capacity":  ds.Capacity,
-			"hit_rate":  hitRate(ds.Hits, ds.Misses),
-		},
+func cacheStatsHandler(dhCache CacheStatsSource) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		out := map[string]any{
+			"verify_cache": cacheStatsFields(cipher.GetVerifyCacheStats()),
+			"dh_cache":     cacheStatsFields(dhCache()),
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(out) //nolint:errcheck
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(out) //nolint:errcheck
+}
+
+func cacheStatsFields(stats cipher.CacheStats) map[string]any {
+	return map[string]any{
+		"hits":      stats.Hits,
+		"misses":    stats.Misses,
+		"evictions": stats.Evictions,
+		"size":      stats.Size,
+		"capacity":  stats.Capacity,
+		"hit_rate":  hitRate(stats.Hits, stats.Misses),
+	}
 }
 
 func hitRate(hits, misses uint64) float64 {
@@ -51,13 +50,13 @@ func hitRate(hits, misses uint64) float64 {
 }
 
 // InitPProf starts profiling in mode http, cpu, mem, mutex, block or trace (empty is a
-// no-op) and returns a stop function to call at shutdown.
-func InitPProf(log *logging.Logger, mode string, addr string) func() { //nolint:gocyclo
+// no-op) and returns a stop function to call at shutdown. Mode http also serves dhCache.
+func InitPProf(log *logging.Logger, mode string, addr string, dhCache CacheStatsSource) func() { //nolint:gocyclo
 	noop := func() {}
 
 	switch mode {
 	case "http":
-		startPProfHTTP(log, addr, false)
+		startPProfHTTP(log, addr, false, dhCache)
 		time.Sleep(100 * time.Millisecond)
 		return noop
 
@@ -135,7 +134,7 @@ func InitPProf(log *logging.Logger, mode string, addr string) func() { //nolint:
 		}
 
 	case "trace":
-		startPProfHTTP(log, addr, true)
+		startPProfHTTP(log, addr, true, dhCache)
 		time.Sleep(100 * time.Millisecond)
 		return noop
 
@@ -151,7 +150,7 @@ func InitPProf(log *logging.Logger, mode string, addr string) func() { //nolint:
 
 // startPProfHTTP serves pprof on a locked OS thread, so it gets CPU time even when
 // goroutines saturate the runtime.
-func startPProfHTTP(log *logging.Logger, addr string, traceOnly bool) {
+func startPProfHTTP(log *logging.Logger, addr string, traceOnly bool, dhCache CacheStatsSource) {
 	// Reserve an extra OS thread for the pprof server so it doesn't
 	// compete with application goroutines for GOMAXPROCS slots.
 	runtime.GOMAXPROCS(runtime.GOMAXPROCS(0) + 1)
@@ -165,7 +164,7 @@ func startPProfHTTP(log *logging.Logger, addr string, traceOnly bool) {
 		if traceOnly {
 			log.Infof("Serving trace endpoint on http://%s/debug/pprof/trace (dedicated thread)", addr)
 		} else {
-			mux.HandleFunc("/debug/cache", cacheStatsHandler)
+			mux.HandleFunc("/debug/cache", cacheStatsHandler(dhCache))
 			mux.Handle("/debug/gctrace", gcmon.DefaultHandler())
 			log.Infof("Serving pprof on http://%s (dedicated thread); cipher+DH cache stats at /debug/cache", addr)
 		}

@@ -21,6 +21,7 @@ import (
 	dmsgcmdutil "github.com/skycoin/skywire/pkg/dmsg/cmdutil"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsgclient"
 	"github.com/skycoin/skywire/pkg/dmsg/dmsgserver"
+	"github.com/skycoin/skywire/pkg/dmsg/noise"
 	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/services/dmsgsrv"
 )
@@ -75,7 +76,7 @@ var RootCmd = &cobra.Command{
 			MetricsAddr:    sf.MetricsAddr,
 		}
 
-		stopPProf := dmsgcmdutil.InitPProf(logger, cfg.PProfMode, cfg.PProfAddr)
+		stopPProf := dmsgcmdutil.InitPProf(logger, cfg.PProfMode, cfg.PProfAddr, noise.GetCacheStats)
 		defer stopPProf()
 
 		ctx, cancel := cmdutil.SignalContext(context.Background(), logger)
