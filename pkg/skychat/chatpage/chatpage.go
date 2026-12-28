@@ -1,4 +1,4 @@
-// Package chatpage pkg/skychat/chatpage/chatpage.go c3-app-chat
+// Package chatpage pkg/skychat/chatpage/chatpage.go c3-vis-core
 //
 // Package chatpage serves the skychat web page from the pkg/visor/ui2 chat templates, both
 // as the hypervisor's Chat tab and from the skychat app, with or without a visor.

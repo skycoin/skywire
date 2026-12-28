@@ -1,4 +1,4 @@
-// Package svcmode pkg/svcmode/close_test.go c3-vis-core
+// Package svcmode pkg/svcmode/close_test.go c3-vis-appsvc
 package svcmode
 
 import (

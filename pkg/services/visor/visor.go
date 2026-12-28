@@ -1,4 +1,4 @@
-// Package visor pkg/services/visor/visor.go c3-vis-appsvc
+// Package visor pkg/services/visor/visor.go c4-vis-appsvc
 //
 // skywire-visor as a pkg/services.Service, so `skywire svc run` can host it. The block takes
 // only `config_path`, as the visor config is too large to embed.

@@ -1,4 +1,4 @@
-// Package rewardconfig pkg/visor/rewardconfig/exposure.go c3-vis-core
+// Package rewardconfig pkg/visor/rewardconfig/exposure.go c0-app-rewards
 package rewardconfig
 
 import (

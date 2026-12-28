@@ -1,4 +1,4 @@
-// Package metricsutil pkg/metricsutil/requests_in_flight_count_middleware.go c0-com-util
+// Package metricsutil pkg/metricsutil/requests_in_flight_count_middleware.go c0-com-http
 package metricsutil
 
 import (

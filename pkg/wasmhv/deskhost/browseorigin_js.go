@@ -1,6 +1,6 @@
 //go:build js && wasm
 
-// Package deskhost pkg/wasmhv/deskhost/browseorigin_js.go c3-vis-wasm
+// Package deskhost pkg/wasmhv/deskhost/browseorigin_js.go c4-vis-wasm
 // Installs netscrape's OriginLoader: the half that turns a mesh address or a
 // clearnet site into a
 // REAL isolated browse origin instead of a sandboxed srcdoc.

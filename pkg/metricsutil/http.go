@@ -1,4 +1,4 @@
-// Package metricsutil pkg/metricsutil/http.go c0-com-util
+// Package metricsutil pkg/metricsutil/http.go c0-com-http
 
 package metricsutil
 

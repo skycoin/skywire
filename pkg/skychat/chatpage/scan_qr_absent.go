@@ -1,6 +1,6 @@
 //go:build tinygo || mobile
 
-// Package chatpage pkg/skychat/chatpage/scan_qr_absent.go c3-app-chat
+// Package chatpage pkg/skychat/chatpage/scan_qr_absent.go c3-vis-core
 package chatpage
 
 // QRDecode is not built under TinyGo, where it is untested, nor in the mobile library,

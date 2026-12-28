@@ -1,4 +1,4 @@
-// Package mcpchannel pkg/skychat/mcpchannel/server.go c3-app-chat
+// Package mcpchannel pkg/skychat/mcpchannel/server.go c4-app-chat
 //
 // Serves skychat to Claude Code as an MCP channel on stdio through the visor API, local or
 // --via. https://code.claude.com/docs/en/channels-reference

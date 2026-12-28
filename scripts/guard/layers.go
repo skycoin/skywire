@@ -14,16 +14,17 @@ import (
 	"strings"
 )
 
-var layerDescriptor = regexp.MustCompile(`(?m)^// Package .*\bc([0-9])-[a-z]+-[a-z0-9]+\s*$`)
+var layerDescriptor = regexp.MustCompile(`(?m)^// Package .*\bc([0-9])-([a-z]+-[a-z0-9]+)\s*$`)
 
 // layerPackage is one package of this module and what it imports from the module.
 type layerPackage struct {
 	layer   int
+	system  string
 	imports map[string]bool
 }
 
-// layersCheck fails when a package imports one with a higher c<layer> label. With list it
-// prints the tiers instead.
+// layersCheck fails when a package imports one with a higher c<layer> label, or when two
+// systems of one layer import each other. With list it prints the tiers instead.
 func layersCheck(list bool) error {
 	pkgs, err := layersScan()
 	if err != nil {
@@ -42,9 +43,16 @@ func layersCheck(list bool) error {
 	for _, u := range upward {
 		fmt.Println(u)
 	}
+	circles := layersCircles(pkgs)
+	for _, c := range circles {
+		fmt.Println(c)
+	}
 	fmt.Printf("layers: %d packages in %d tiers\n", len(pkgs), len(layersTiers(pkgs)))
 	if len(upward) > 0 {
 		return fmt.Errorf("%d imports go up, see docs/code-descriptors.md", len(upward))
+	}
+	if len(circles) > 0 {
+		return fmt.Errorf("%d pairs of systems import each other, see docs/code-descriptors.md", len(circles))
 	}
 	return nil
 }
@@ -105,6 +113,7 @@ func layerFileAdd(pkgs map[string]*layerPackage, module, file, src string) error
 	}
 	if m := layerDescriptor.FindStringSubmatch(src); m != nil {
 		p.layer = max(p.layer, int(m[1][0]-'0'))
+		p.system = m[2]
 	}
 	for _, spec := range f.Imports {
 		name, err := strconv.Unquote(spec.Path.Value)
@@ -130,6 +139,36 @@ func layersUpward(pkgs map[string]*layerPackage) []string {
 				continue
 			}
 			out = append(out, fmt.Sprintf("%s (c%d) imports %s (c%d)", dir, p.layer, i, q.layer))
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// layersCircles lists the pairs of systems of one layer that import each other through
+// different packages, with one import each way.
+func layersCircles(pkgs map[string]*layerPackage) []string {
+	type pair struct {
+		layer    int
+		from, to string
+	}
+	example := map[pair]string{}
+	for dir, p := range pkgs {
+		for i := range p.imports {
+			q := pkgs[i]
+			if q == nil || p.layer < 0 || q.layer != p.layer || q.system == p.system {
+				continue
+			}
+			k, e := pair{p.layer, p.system, q.system}, dir+" imports "+i
+			if old := example[k]; old == "" || e < old {
+				example[k] = e
+			}
+		}
+	}
+	var out []string
+	for k, e := range example {
+		if back := example[pair{k.layer, k.to, k.from}]; back != "" && k.from < k.to {
+			out = append(out, fmt.Sprintf("c%d-%s and c%d-%s import each other: %s, %s", k.layer, k.from, k.layer, k.to, e, back))
 		}
 	}
 	sort.Strings(out)

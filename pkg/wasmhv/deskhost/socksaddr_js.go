@@ -1,6 +1,6 @@
 //go:build js && wasm
 
-// Package deskhost pkg/wasmhv/deskhost/socksaddr_js.go c3-vis-wasm
+// Package deskhost pkg/wasmhv/deskhost/socksaddr_js.go c4-vis-wasm
 //
 // The shell's `curl -x`: a clearnet fetch names a local SOCKS5 proxy ADDRESS —
 // 127.0.0.1:1080 — and we speak standard SOCKS5 to whatever listens there

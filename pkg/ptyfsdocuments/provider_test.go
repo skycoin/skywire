@@ -17,7 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/skycoin/skywire/pkg/cipher"
-	"github.com/skycoin/skywire/pkg/visor/visorconfig"
+	"github.com/skycoin/skywire/pkg/ptyfsmount"
 )
 
 // sftpServerDial returns a dial func serving the local filesystem over an
@@ -42,7 +42,7 @@ func providerWithRoot(t *testing.T, readOnly bool) (*Provider, string, string, *
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	dials := new(int)
-	m := visorconfig.PtyFsMount{PK: pk, Dir: "/data/peer", RemoteRoot: dir, ReadOnly: readOnly}
+	m := ptyfsmount.Mount{PK: pk, Dir: "/data/peer", RemoteRoot: dir, ReadOnly: readOnly}
 	go func() {
 		defer close(done)
 		require.NoError(t, p.RootRun(ctx, m, sftpServerDial(t, dials)))
@@ -208,13 +208,13 @@ func TestProviderSessionUpgradeToSkynet(t *testing.T) {
 		mu.Lock()
 		defer mu.Unlock()
 		if skynetUp {
-			return ConnTransport{ReadWriteCloser: client, Transport: visorconfig.PtyFsMountTransportSkynet}, nil
+			return ConnTransport{ReadWriteCloser: client, Transport: ptyfsmount.TransportSkynet}, nil
 		}
-		return ConnTransport{ReadWriteCloser: client, Transport: visorconfig.PtyFsMountTransportDmsg}, nil
+		return ConnTransport{ReadWriteCloser: client, Transport: ptyfsmount.TransportDmsg}, nil
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
-	m := visorconfig.PtyFsMount{PK: pk, Dir: "/data/peer", RemoteRoot: dir, Transport: visorconfig.PtyFsMountTransportAuto}
+	m := ptyfsmount.Mount{PK: pk, Dir: "/data/peer", RemoteRoot: dir, Transport: ptyfsmount.TransportAuto}
 	go func() {
 		defer close(done)
 		require.NoError(t, p.RootRun(ctx, m, dial))
@@ -293,11 +293,11 @@ func TestProviderSessionUpgradeRouteToDirect(t *testing.T) {
 		go srv.Serve() //nolint:errcheck
 		mu.Lock()
 		defer mu.Unlock()
-		return ConnTransport{ReadWriteCloser: client, Transport: visorconfig.PtyFsMountTransportSkynet, Routed: routedNow}, nil
+		return ConnTransport{ReadWriteCloser: client, Transport: ptyfsmount.TransportSkynet, Routed: routedNow}, nil
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
-	m := visorconfig.PtyFsMount{PK: pk, Dir: "/data/peer", RemoteRoot: dir}
+	m := ptyfsmount.Mount{PK: pk, Dir: "/data/peer", RemoteRoot: dir}
 	go func() {
 		defer close(done)
 		require.NoError(t, p.RootRun(ctx, m, dial))
@@ -371,7 +371,7 @@ func rootServe(t *testing.T, p *Provider, mountDir, dir string, dial func() (io.
 	pk, _ := cipher.GenerateKeyPair()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
-	m := visorconfig.PtyFsMount{PK: pk, Dir: mountDir, RemoteRoot: dir, Transport: visorconfig.PtyFsMountTransportDmsg}
+	m := ptyfsmount.Mount{PK: pk, Dir: mountDir, RemoteRoot: dir, Transport: ptyfsmount.TransportDmsg}
 	go func() {
 		defer close(done)
 		require.NoError(t, p.RootRun(ctx, m, dial))

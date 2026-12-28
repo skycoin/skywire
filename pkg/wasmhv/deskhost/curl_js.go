@@ -1,6 +1,6 @@
 //go:build js && wasm
 
-// Package deskhost pkg/wasmhv/deskhost/curl_js.go c3-vis-wasm
+// Package deskhost pkg/wasmhv/deskhost/curl_js.go c4-vis-wasm
 //
 // curl with -x support: the shell's curl, upgraded from websh's fetch()-based
 // applet to Go's net/http so it can honor a proxy flag —

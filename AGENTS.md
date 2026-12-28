@@ -147,8 +147,9 @@ only shrinks.
 limit than `scripts/guard/comments-allowlist.txt` gives it. After shortening
 comments, run `go run ./scripts/guard -update comments` to lower the counts.
 
-`make check-layers` fails when a package imports one with a higher `c<layer>` label,
-see docs/code-descriptors.md. `go run ./scripts/guard -list layers` prints the tiers.
+`make check-layers` fails when a package imports one with a higher `c<layer>` label or
+two systems of one layer import each other, see docs/code-descriptors.md.
+`go run ./scripts/guard -list layers` prints the tiers.
 
 `make format` fixes import order and formatting. `make lint` needs
 `make install-linters` first.

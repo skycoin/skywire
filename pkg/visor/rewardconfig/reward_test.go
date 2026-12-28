@@ -1,4 +1,4 @@
-// Package rewardconfig pkg/visor/rewardconfig/reward_test.go c3-vis-core
+// Package rewardconfig pkg/visor/rewardconfig/reward_test.go c0-app-rewards
 package rewardconfig
 
 import (

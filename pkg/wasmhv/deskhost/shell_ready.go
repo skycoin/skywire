@@ -1,4 +1,4 @@
-// Package deskhost pkg/wasmhv/deskhost/shell_ready.go c3-vis-wasm
+// Package deskhost pkg/wasmhv/deskhost/shell_ready.go c4-vis-wasm
 package deskhost
 
 import "time"

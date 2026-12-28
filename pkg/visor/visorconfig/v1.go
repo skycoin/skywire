@@ -9,6 +9,7 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 	dmsgspec "github.com/skycoin/skywire/pkg/dmsg/dmsgc/spec"
 	"github.com/skycoin/skywire/pkg/proxyroute"
+	"github.com/skycoin/skywire/pkg/ptyfsmount"
 	"github.com/skycoin/skywire/pkg/services"
 	tnspec "github.com/skycoin/skywire/pkg/transport/network/spec"
 	tspec "github.com/skycoin/skywire/pkg/transport/spec"
@@ -675,28 +676,14 @@ func (v1 *V1) GetHypervisors() []cipher.PubKey {
 	return append([]cipher.PubKey(nil), v1.Hypervisors...)
 }
 
-// PtyFsMount is a peer visor's filesystem, served by its sftp-over-pty
-// subsystem, that the visor mounts at Dir and keeps mounted.
-type PtyFsMount struct {
-	PK         cipher.PubKey `json:"pk"`
-	Dir        string        `json:"dir"`
-	RemoteRoot string        `json:"remote_root,omitempty"`
-	ReadOnly   bool          `json:"read_only,omitempty"`
-	// Transport is "dmsg", "skynet", or empty for auto (skynet, then dmsg).
-	Transport string `json:"transport,omitempty"`
-	// LocalUser owns the mounted files, which other local users may then
-	// open as their mode allows. Empty keeps the mount to the visor's user.
-	LocalUser string `json:"local_user,omitempty"`
-	// RemoteUser asks the peer to serve the files as that account. The peer
-	// allows it only if its pty.key_access lists that user for this visor.
-	RemoteUser string `json:"remote_user,omitempty"`
-}
+// PtyFsMount is one entry of pty_fs_mounts.
+type PtyFsMount = ptyfsmount.Mount
 
 // PtyFsMount transports.
 const (
-	PtyFsMountTransportAuto   = "auto"
-	PtyFsMountTransportDmsg   = "dmsg"
-	PtyFsMountTransportSkynet = "skynet"
+	PtyFsMountTransportAuto   = ptyfsmount.TransportAuto
+	PtyFsMountTransportDmsg   = ptyfsmount.TransportDmsg
+	PtyFsMountTransportSkynet = ptyfsmount.TransportSkynet
 )
 
 // PtyFsMountsUpdate replaces pty_fs_mounts and writes the config.

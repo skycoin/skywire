@@ -33,6 +33,8 @@ c<layer>-<domain>-<system>
 **`c<layer>` — the dependency tier.** `c0` is the most generic; a lower tier
 never imports a higher one. `make check-layers` fails on an import that goes up.
 The Go compiler does not see this. It rejects only a cycle.
+It also fails when two systems of one layer import each other. Then one package has the
+wrong label, or a shared type is missing in a lower layer.
 
 **`<domain>` — one of four.** Deliberately few. The guidance was *"1 to 3
 domains is enough — use fewer domains and push the detail into SYSTEMS; only
@@ -58,9 +60,9 @@ labels should go. Earlier drafts had eight domains; `rte`, `cxo`, `dsc` and
 |---|---|
 | `com.crypto` | `cipher` |
 | `com.log` | `logging` |
-| `com.http` | `httputil`, `httpauth`, `httpauthclient`, `gobrpc` |
+| `com.http` | `httputil`, `metricsutil`, `ogcard`, `httpauth`, `httpauthclient`, `gobrpc` |
 | `com.env` | `skyenv` — shared constants only |
-| `com.util` | `util`, `netutil`, `cmdutil`, `flags`, `skyquic`, `metricsutil`, `buildinfo`, `geo`, `geoip`, `pg`, `testhelpers`, `fastjson`, `gcmon`, `flightrec`, `cliout` and `cliout/clihelp` |
+| `com.util` | `util`, `netutil`, `cmdutil`, `flags`, `skyquic`, `buildinfo`, `geo`, `geoip`, `pg`, `testhelpers`, `fastjson`, `gcmon`, `flightrec`, `cliout` and `cliout/clihelp` |
 
 Three of these are not c0. `cmdutil` and `flags` are c1 because they import
 the dmsg client, and `httpauth` is c2 because it imports `cxo/storeconfig`.
@@ -74,7 +76,7 @@ the dmsg client, and `httpauth` is c2 because it imports `cxo/storeconfig`.
 | `net.transport` | `transport`, `transport-setup`, `telemetrywire`, `skyudpbridge`, `stunserver`, `tcpproxy` (c1/c2) |
 | `net.routing` | `routing`, `router`, `rfclient`, `route-finder`, `skyroute` (c1/c2) |
 | `net.cxo` | `cxo` (node, treestore, skyobject, cxosub), `storeconfig` (c2) |
-| `net.discovery` | UT, `serviceconfig`, config-bootstrapper (c4); the TPD, AR, SD, RF and conf backends, `deployment/charts`, `deployment/netgraph`, `cxo/cxoaggregate` and `dmsg/discovery/api`, which the visor embeds (c3); the clients `servicedisc`, `utclient`, `serviceuptime`, `uptimestats`, `dmsg/discovery/serverfeed` (c2) |
+| `net.discovery` | UT, `serviceconfig`, config-bootstrapper (c4); the TPD, AR, SD, RF and conf backends, `deployment/charts`, `deployment/netgraph`, `cxo/cxoaggregate` and `dmsg/discovery/api`, `tpviz/netview`, which the visor embeds (c3); the clients `servicedisc`, `utclient`, `serviceuptime`, `uptimestats`, `dmsg/discovery/serverfeed` (c2) |
 | `net.monitor` | `networkmonitor`, `network-monitor` (c2) |
 
 ### `app` — what runs on the mesh
@@ -82,12 +84,12 @@ the dmsg client, and `httpauth` is c2 because it imports `cxo/storeconfig`.
 | system | packages |
 |---|---|
 | `app.proxy` | `skysocks` (+ client) (c4); `proxyenv`, `proxyfront`, `proxyroute`, `skysocks/skysettings` (c2) |
-| `app.chat` | `skychat`; `skychat/chatpage` (c3), which the visor embeds |
+| `app.chat` | `skychat` (c3); `skychat/mcpchannel` (c4) |
 | `app.vpn` | `vpn` (client/server), `skydns` |
 | `app.skynet` | `skynet`, `skynetweb`, `skynetca` |
-| `app.web` | `dmsgweb`, `proxyinterstitial` (c3); `proxystatus` (c2) |
+| `app.web` | `dmsgweb` (c3); `proxyinterstitial`, `proxystatus` (c2) |
 | `app.mail` | `skymail`, `skymailbridge` |
-| `app.rewards` | `rewards` (with the reward system server `deployment/rewards/server`), `tpviz` (with `netview`, `wasmgl`, `cmd/netview`), `visnetwork` |
+| `app.rewards` | `rewards` (with the reward system server `deployment/rewards/server`), `tpviz` (with `wasmgl`, `cmd/netview`), `visnetwork`, `visor/rewardconfig` (c0) |
 | `app.wallet` | `wallet`, `btcgateway`, `skycoin-web`, `cmd/skycoin`, skydex client and market |
 | `app.cx` | `cmd/cx`, the `skywire cx` group of the skycoin-cx language tools (c4) |
 
@@ -95,10 +97,10 @@ the dmsg client, and `httpauth` is c2 because it imports `cxo/storeconfig`.
 
 | system | packages |
 |---|---|
-| `vis.core` | `visor` (with `visorapi`), `skywireconfig`/`visorconfig`, `svcmode`, `alerts` (c3) |
-| `vis.appsvc` | `app` (the app-running framework / appserver) (c2); `services` (c3) |
-| `vis.wasm` | `wasmhv` (with `deskhost`, `execwasm`), `wasmrpc` (c3) |
-| `vis.pty` | `pty` and `dmsg/dmsgscp` (c3) |
+| `vis.core` | `visor` (with `visorapi`), `skywireconfig`/`visorconfig`, `alerts`, `skychat/chatpage` (c3), a page over the visor API |
+| `vis.appsvc` | `app` (the app-running framework / appserver) (c2); `services`, `svcmode` (c3); `services/visor` (c4) |
+| `vis.wasm` | `wasmhv` (with `execwasm`), `wasmrpc` (c3); `wasmhv/deskhost` (c4) |
+| `vis.pty` | `ptyfsmount` (c2); `pty`, `ptyfsdocuments`, `ptyfswebdav`, `dmsg/dmsgscp`, `cmd/dmsg/pty-*` (c3) |
 | `vis.cli` | `cmd/skywire`, `cmd/skywire-cli`, `cmd/skywire-visor`, `cmd/hvinspect`, `clicache`, the `cliout/cli*` output shapes, `internal/rpcgen` (c3/c4) |
 
 ### Choices for packages that carried more than one descriptor
@@ -114,7 +116,7 @@ took the descriptor of what it is as a whole. The non-obvious ones:
 | `pkg/routing` | `c1-net-routing` | it imports only `cipher` and `logging` |
 | `pkg/services` | `c3-vis-appsvc` | the embedded service runner, which imports `svcmode` and the c3 backends; `keyfile.go` is part of it, not of discovery |
 | `pkg/transport` | `c2-net-transport` | `c1-net-tp` and `c4-net-transport` were stray labels on single files |
-| `pkg/tpviz` | `c3-app-rewards` | `vis.latency` was never a system; `netview` and `wasmgl` follow their parent |
+| `pkg/tpviz` | `c3-app-rewards` | `vis.latency` was never a system; `wasmgl` follows its parent, and `netview` is `c3-net-discovery`, since the TPD serves it |
 | `pkg/visor`, `pkg/visor/visorapi` | `c3-vis-core` | `vis.api` and `vis.browse` were never systems, and the hostbridge and pty files are part of the visor |
 | `pkg/visor/visorconfig` | `c3-vis-core` | the wallet section is part of the visor config; config rides with what it configures |
 | `pkg/app/appnet`, `pkg/app/launcher` | `c2-vis-appsvc` | the app framework |
@@ -133,7 +135,7 @@ the domain/system of *the thing it configures* — it sits next to its subject.
 |---|---|---|
 | `skyenv` | everyone (constants) | `c0-com-env` |
 | `skywireconfig` / `visorconfig` | the visor | `c3-vis-core` |
-| `svcmode` | visor service mode | `c3-vis-core` |
+| `svcmode` | service mode | `c3-vis-appsvc` |
 | `clicache` | the CLI's RPC address | `c4-vis-cli` |
 | `serviceconfig` | deployment services | `c4-net-discovery` |
 | `storeconfig` | a service's backing store | `c2-net-cxo` / `c4-net-discovery` |
