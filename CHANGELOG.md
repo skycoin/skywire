@@ -14,15 +14,20 @@ updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
   a login. It is off after the install, as on Linux. `skywire service start` starts it and
   `skywire service enable` starts it at each boot, both in an administrator terminal. An
   update keeps the choice. The VPN works for users without administrator rights while it
-  runs.
+  runs. (#6929)
 - `skywire service start`, `stop`, `restart`, `status`, `enable` and `disable` work on
   Linux, macOS and Windows. With `--user` they run the visor as the current user, without
-  administrator rights.
+  administrator rights. (#6929)
 
 ### Changed
 
 - Windows: only administrators can write to the install folder and read the visor config,
-  which holds the key.
+  which holds the key. (#6928, #6929)
+
+### Fixed
+
+- `skywire visor --systray-only`, a tray icon for a visor that runs as a service, stopped at
+  the start. (#6929)
 
 ## 1.3.148
 
