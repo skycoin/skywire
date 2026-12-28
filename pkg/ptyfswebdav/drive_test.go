@@ -77,12 +77,12 @@ func (dt *driveTest) request(method, at, body string, headers ...string) (*http.
 	}
 	r, err := http.NewRequest(method, at, strings.NewReader(body))
 	require.NoError(dt.t, err)
-	for i := 0; i < len(headers); i += 2 {
-		if headers[i] == "Host" {
-			r.Host = headers[i+1]
+	for i := 1; i < len(headers); i += 2 {
+		if headers[i-1] == "Host" {
+			r.Host = headers[i]
 			continue
 		}
-		r.Header.Set(headers[i], headers[i+1])
+		r.Header.Set(headers[i-1], headers[i])
 	}
 	resp, err := http.DefaultClient.Do(r)
 	require.NoError(dt.t, err)
@@ -186,6 +186,30 @@ func TestDriveListingRefused(t *testing.T) {
 	require.Contains(t, dt.status(http.StatusMultiStatus, "PROPFIND", "", "", "Depth", "1"), "/closed/")
 	dt.status(http.StatusMultiStatus, "PROPFIND", "/closed", "", "Depth", "0")
 	dt.status(http.StatusForbidden, "PROPFIND", "/closed", "", "Depth", "1")
+}
+
+// Windows may write to a file it locked without naming the lock.
+func TestDriveLocksRefuseNothing(t *testing.T) {
+	dt := newDriveTest(t, false)
+	const lockInfo = `<?xml version="1.0"?><D:lockinfo xmlns:D="DAV:"><D:lockscope><D:exclusive/></D:lockscope><D:locktype><D:write/></D:locktype><D:owner><D:href>PC\user</D:href></D:owner></D:lockinfo>`
+	dt.status(http.StatusCreated, "PUT", "/a.zip", "")
+	resp, body := dt.request("LOCK", "/a.zip", lockInfo, "Timeout", "Second-3600")
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	token := resp.Header.Get("Lock-Token")
+	require.Contains(t, body, strings.Trim(token, "<>"))
+
+	dt.status(http.StatusCreated, "PUT", "/a.zip", "without the lock")
+	dt.status(http.StatusCreated, "PUT", "/a.zip", "another lock", "If", "(<opaquelocktoken:other>)")
+	dt.status(http.StatusCreated, "PUT", "/a.zip", "another host", "If", "<http://other/a.zip> ("+token+")")
+	dt.status(http.StatusCreated, "PUT", "/a.zip", "content", "If", "("+token+")")
+	require.Equal(t, "content", dt.status(http.StatusOK, "GET", "/a.zip", ""))
+
+	dt.status(http.StatusOK, "LOCK", "/a.zip", "", "If", "("+token+")", "Timeout", "Second-60")
+	dt.status(http.StatusOK, "LOCK", "/a.zip", lockInfo)
+	dt.status(http.StatusNoContent, "UNLOCK", "/a.zip", "", "Lock-Token", token)
+	dt.status(http.StatusConflict, "UNLOCK", "/a.zip", "", "Lock-Token", token)
+	dt.status(http.StatusPreconditionFailed, "LOCK", "/a.zip", "", "If", "("+token+")")
+	dt.status(http.StatusNoContent, "DELETE", "/a.zip", "")
 }
 
 func TestDriveWindowsTimes(t *testing.T) {
