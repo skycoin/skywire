@@ -1,4 +1,4 @@
-// Package logrusbridge pkg/logging/logrusbridge/logrusbridge.go c0-com-log
+// Package logrusbridge pkg/logging/logrusbridge/logrusbridge.go c4-app-wallet
 //
 // Package logrusbridge hands a pkg/logging logger to dependencies that still
 // take a logrus.FieldLogger (the skycoin skydex engines).

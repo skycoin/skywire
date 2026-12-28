@@ -1,4 +1,4 @@
-// Package skyenvfile pkg/skywireconfig/skyenvfile/skyenvfile_test.go c0-com-env
+// Package skyenvfile pkg/skywireconfig/skyenvfile/skyenvfile_test.go c1-com-env
 package skyenvfile
 
 import (

@@ -1,4 +1,4 @@
-// Package cipherutil pkg/util/cipherutil/cipherutil.go c0-com-util
+// Package cipherutil pkg/util/cipherutil/cipherutil.go c3-vis-core
 package cipherutil
 
 import "github.com/skycoin/skywire/pkg/cipher"

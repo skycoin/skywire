@@ -36,6 +36,9 @@ The Go compiler does not see this. It rejects only a cycle.
 It also fails when two systems of one layer import each other. Then one package has the
 wrong label, or a shared type is missing in a lower layer.
 
+`c0` holds only what more than one system uses. A package that serves one system has the
+label of that system, and so do its settings. The check fails on a `c0` package with one user.
+
 **`<domain>` — one of four.** Deliberately few. The guidance was *"1 to 3
 domains is enough — use fewer domains and push the detail into SYSTEMS; only
 make a domain if a thing can't be a system."*
@@ -66,7 +69,8 @@ labels should go. Earlier drafts had eight domains; `rte`, `cxo`, `dsc` and
 
 Three of these are not c0. `cmdutil` and `flags` are c1 because they import
 the dmsg client, and `httpauth` is c2 because it imports `cxo/storeconfig`.
-`skywireconfig/skyenvfile` is `c0-com-env`, since it imports nothing.
+`skywireconfig/skyenvfile` is `c1-com-env`. It imports nothing, but it holds the settings
+of one program.
 
 ### `net` — the mesh
 
@@ -89,7 +93,7 @@ the dmsg client, and `httpauth` is c2 because it imports `cxo/storeconfig`.
 | `app.skynet` | `skynet`, `skynetweb`, `skynetca` |
 | `app.web` | `dmsgweb` (c3); `proxyinterstitial`, `proxystatus` (c2) |
 | `app.mail` | `skymail`, `skymailbridge` |
-| `app.rewards` | `rewards` (with the reward system server `deployment/rewards/server`), `tpviz` (with `wasmgl`, `cmd/netview`), `visnetwork`, `visor/rewardconfig` (c0) |
+| `app.rewards` | `rewards` (with the reward system server `deployment/rewards/server`), `tpviz` (with `wasmgl`, `cmd/netview`), `visnetwork`, `visor/rewardconfig` |
 | `app.wallet` | `wallet`, `btcgateway`, `skycoin-web`, `cmd/skycoin`, skydex client and market |
 | `app.cx` | `cmd/cx`, the `skywire cx` group of the skycoin-cx language tools (c4) |
 

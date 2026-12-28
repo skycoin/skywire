@@ -47,6 +47,27 @@ func TestLayersCircles(t *testing.T) {
 	}
 }
 
+func TestLayersBaseSingleUse(t *testing.T) {
+	pkgs := map[string]*layerPackage{}
+	for file, src := range map[string]string{
+		"one/a.go":    "// Package one one/a.go c0-com-a\npackage one\n\nimport _ \"example.org/m/deep\"\n",
+		"two/a.go":    "// Package two two/a.go c0-com-a\npackage two\n",
+		"deep/a.go":   "// Package deep deep/a.go c0-com-b\npackage deep\n",
+		"unused/a.go": "// Package unused unused/a.go c0-com-b\npackage unused\n",
+		"x/a.go":      "// Package x x/a.go c1-net-x\npackage x\n\nimport _ \"example.org/m/one\"\nimport _ \"example.org/m/two\"\n",
+		"x2/a.go":     "// Package x2 x2/a.go c2-net-x\npackage x2\n\nimport _ \"example.org/m/one\"\n",
+		"y/a.go":      "// Package y y/a.go c1-net-y\npackage y\n\nimport _ \"example.org/m/two\"\n",
+	} {
+		if err := layerFileAdd(pkgs, "example.org/m", file, src); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := []string{"one (c0-com-a) is used only by net-x"}
+	if got := layersBaseSingleUse(pkgs); !reflect.DeepEqual(got, want) {
+		t.Errorf("single use %q, want %q", got, want)
+	}
+}
+
 func TestLayerModule(t *testing.T) {
 	if m, err := layerModule("// x\nmodule example.org/m\n\ngo 1.26\n"); err != nil || m != "example.org/m" {
 		t.Errorf("got %q, %v", m, err)
