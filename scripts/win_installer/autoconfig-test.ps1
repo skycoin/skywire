@@ -8,7 +8,14 @@ $json = "$dir\skywire-config.json"
 New-Item -ItemType Directory -Force $dir | Out-Null
 Copy-Item $args[0] "$dir\skywire.exe"
 Copy-Item "$PSScriptRoot\skywire-autoconfig.bat" $dir
-function Run { cmd /c "`"$dir\skywire-autoconfig.bat`""; Get-Content $json -Raw | ConvertFrom-Json }
+# cmd loses its place in a script with LF line ends or other characters when the
+# character set is a multibyte one, so run it with the Chinese one.
+foreach ($bat in "skywire.bat", "skywire-autoconfig.bat") {
+    $text = [IO.File]::ReadAllText("$PSScriptRoot\$bat")
+    if ($text -match "[^\x00-\x7F]") { throw "$bat is not plain ASCII" }
+    if ($text -match "(?<!\r)\n") { throw "$bat has LF line ends" }
+}
+function Run { cmd /c "chcp 936 >nul & call `"$dir\skywire-autoconfig.bat`""; Get-Content $json -Raw | ConvertFrom-Json }
 function Setting($name) { (Select-String -Path $conf -Pattern "^$name=").Line }
 try {
     $first = Run
@@ -21,5 +28,11 @@ try {
     if ($second.hypervisor.enable) { throw "the hypervisor is on against the setting" }
     if ((Setting VPNSERVER) -notmatch "true") { throw "the VPN server setting was overwritten" }
     if ($first.pk -ne $second.pk) { throw "the key changed" }
+    # A file for the user mode, as a failed first setup leaves it.
+    (Get-Content $conf) -replace "^PKGENV=.*", "USRENV=true" | Set-Content $conf
+    $third = Run
+    if ((Setting PKGENV) -notmatch "true") { throw "the file is still for the user mode" }
+    if ($first.pk -ne $third.pk) { throw "the key changed after the repair" }
+    if (Test-Path "$env:USERPROFILE\skywire-config.json") { throw "a config was written to the user folder" }
     "the settings of the user stay"
 } finally { Get-Content "$env:ProgramData\Skywire\autoconfig-install.log" }
