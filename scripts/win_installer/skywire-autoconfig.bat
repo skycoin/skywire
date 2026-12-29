@@ -27,7 +27,7 @@ set "SKYOLD=%ProgramFiles%\Skywire"
 if exist "skywire-config.json" goto data_here
 if not exist "%SKYOLD%\skywire-config.json" goto data_here
 echo moving the data from "%SKYOLD%" to "%CD%">> "%SKYLOG%"
-if exist "%SKYOLD%\local\" robocopy "%SKYOLD%\local" "local" /E /MOVE /R:2 /W:2 /NFL /NDL /NP >> "%SKYLOG%" 2>&1
+for %%D in (local contacts mail dmsg-async) do if exist "%SKYOLD%\%%D\" robocopy "%SKYOLD%\%%D" "%%D" /E /MOVE /R:2 /W:2 /NFL /NDL /NP >> "%SKYLOG%" 2>&1
 if exist "%SKYOLD%\users.db" move /Y "%SKYOLD%\users.db" . >> "%SKYLOG%" 2>&1
 move /Y "%SKYOLD%\skywire-config.json" . >> "%SKYLOG%" 2>&1
 :data_here

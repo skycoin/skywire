@@ -419,6 +419,9 @@ jobs:
           go build -mod=vendor -o ./_nbin/skywire-all.exe .
           ./scripts/win_installer/autoconfig-test.ps1 ./_nbin/skywire-all.exe
 
+      - name: Test the service package
+        run: go test -mod=vendor -count=1 ./pkg/hostservice/ ./pkg/util/pathutil/
+
       # Last, because it changes the machine.
       - name: Install, start, update and remove the service
         shell: powershell
