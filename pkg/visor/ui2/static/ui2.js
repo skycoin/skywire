@@ -77,11 +77,22 @@ function ui2EmbedHref(href) {
 		if (e.detail.verb !== 'get' && token) e.detail.headers['X-CSRF-Token'] = token;
 	});
 
-	// The upload of the Files tab shows how far it is.
+	// The upload of the Files tab shows how far it is, with a button to stop it.
+	function filesSendingEnd(e) {
+		var sending = e.target.matches && e.target.matches('[data-files-upload]') && e.target.querySelector('[data-files-sending]');
+		if (!sending) return;
+		sending.hidden = true;
+		e.target.reset();
+	}
+	document.addEventListener('htmx:sendAbort', filesSendingEnd);
+	document.addEventListener('click', function (e) {
+		var stop = e.target.closest('[data-files-cancel]');
+		if (stop) htmx.trigger(stop.closest('form'), 'htmx:abort');
+	});
 	document.addEventListener('htmx:xhr:progress', function (e) {
 		var bar = e.target.matches && e.target.matches('[data-files-upload]') && e.target.querySelector('progress');
 		if (!bar || !e.detail.lengthComputable) return;
-		bar.hidden = false;
+		bar.parentElement.hidden = false;
 		bar.max = e.detail.total;
 		bar.value = e.detail.loaded;
 	});
@@ -108,7 +119,10 @@ function ui2EmbedHref(href) {
 		if (msg) toast(failed(msg), true);
 		else toast((document.body.getAttribute('data-request-failed') || '{{ status }}').replace('{{ status }}', x.status), true);
 	});
-	document.addEventListener('htmx:sendError', function (e) { if (!e.target.closest('[data-quiet]')) toast(document.body.getAttribute('data-unreachable'), true); });
+	document.addEventListener('htmx:sendError', function (e) {
+		filesSendingEnd(e);
+		if (!e.target.closest('[data-quiet]')) toast(document.body.getAttribute('data-unreachable'), true);
+	});
 
 	// Capture phase, so a click on a key copies it instead of opening the row.
 	document.addEventListener('click', function (e) {
