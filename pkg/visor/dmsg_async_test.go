@@ -35,6 +35,11 @@ func asyncVisor(t *testing.T, ctx context.Context, c *dmsg.Client, conf *visorco
 	v.conf.Hypervisors = hvs
 	v.conf.SetLogger(logging.NewMasterLogger())
 	require.NoError(t, initDmsgAsync(ctx, v, logging.MustGetLogger("dmsg-async-test")))
+	// The inbox loop writes to the temporary folder, which goes away at the end.
+	t.Cleanup(func() {
+		v.asyncStopInbox()
+		v.asyncStopHost()
+	})
 	return v
 }
 
