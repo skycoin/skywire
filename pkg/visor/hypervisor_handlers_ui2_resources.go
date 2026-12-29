@@ -112,7 +112,7 @@ func (hv *Hypervisor) ui2Resources(rows bool) http.HandlerFunc {
 				out[i].Stats, out[i].Err, out[i].TxRate, out[i].RxRate = src.Stats, src.Err, src.TxRate, src.RxRate
 			}
 		}
-		sampled := time.Now().Format(time.TimeOnly)
+		sampled := time.Now().In(ui2.ZoneOf(r)).Format(time.TimeOnly)
 		if rows {
 			hv.render(w, r, ui2.ResourceRows(out, sampled))
 			return
@@ -147,7 +147,7 @@ func (hv *Hypervisor) ui2ResourcesAPI(n ui2.Node) (visorapi.API, bool) {
 
 func (hv *Hypervisor) ui2VisorResources(live bool) http.HandlerFunc {
 	return hv.withCtx(hv.ui2VisorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
-		v := ui2.VisorRes{PK: r.PathValue("pk"), TxRate: -1, RxRate: -1, Sampled: time.Now().Format(time.TimeOnly)}
+		v := ui2.VisorRes{PK: r.PathValue("pk"), TxRate: -1, RxRate: -1, Sampled: time.Now().In(ui2.ZoneOf(r)).Format(time.TimeOnly)}
 		if h, err := ctx.API.HostStats(); err != nil {
 			v.HostErr = err.Error()
 		} else {

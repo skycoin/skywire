@@ -2,6 +2,7 @@
 package ui2
 
 import (
+	"context"
 	"fmt"
 	"net/url"
 	"regexp"
@@ -151,10 +152,10 @@ func MailUnread(folder string, s skymail.Summary) bool {
 	return folder == FolderInbox && !s.Seen
 }
 
-// When prints a time in local time, or "" for the zero time.
-func When(t time.Time) string {
+// When prints a time in the time zone of the page, or "" for the zero time.
+func When(ctx context.Context, t time.Time) string {
 	if t.IsZero() {
 		return ""
 	}
-	return t.Local().Format("2006-01-02 15:04")
+	return InZone(ctx, t).Format("2006-01-02 15:04")
 }

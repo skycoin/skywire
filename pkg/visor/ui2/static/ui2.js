@@ -164,6 +164,26 @@ function ui2EmbedHref(href) {
 		if (ng && ng !== document.documentElement.lang) { setLang(ng); window.location.reload(); }
 		else if (document.documentElement.lang) setLang(document.documentElement.lang);
 	}
+
+	// Times: the server formats them in the zone of this cookie. A page that came
+	// with another offset is loaded once more, but never twice for the same offset.
+	function setZone() {
+		var name = '';
+		try { name = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) { /* the offset is enough */ }
+		var minutes = String(-new Date().getTimezoneOffset());
+		document.cookie = 'ui2-zone=' + name + ':' + minutes + ';path=/;max-age=31536000;samesite=lax';
+		return minutes;
+	}
+	var zone = document.body && document.body.getAttribute('data-zone');
+	var zoneNow = setZone();
+	try {
+		if (zone === zoneNow) sessionStorage.removeItem('ui2-zone-tried');
+		else if (zone && sessionStorage.getItem('ui2-zone-tried') !== zoneNow) {
+			sessionStorage.setItem('ui2-zone-tried', zoneNow);
+			window.location.reload();
+		}
+	} catch (e) { /* without storage the next page has it right */ }
+	document.addEventListener('visibilitychange', setZone);
 })();
 
 // A [data-follow] list keeps showing its newest line while the reader is at

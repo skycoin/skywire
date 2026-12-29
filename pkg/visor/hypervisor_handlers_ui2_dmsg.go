@@ -19,7 +19,7 @@ func (hv *Hypervisor) ui2DmsgRoutes(r *httputil.Router) {
 	r.Put("/visors/{pk}/dmsg/sessions-count", hv.ui2DmsgSessionsCount())
 }
 
-func ui2DmsgState(pk string, ctx *httpCtx) ui2.Dmsg {
+func ui2DmsgState(r *http.Request, pk string, ctx *httpCtx) ui2.Dmsg {
 	d := ui2.Dmsg{PK: pk}
 	s, err := ctx.API.DmsgSessions()
 	if err != nil {
@@ -27,14 +27,14 @@ func ui2DmsgState(pk string, ctx *httpCtx) ui2.Dmsg {
 		return d
 	}
 	d.Clients, d.Count = ui2.DmsgOf(s)
-	d.Fetched = time.Now().Format(time.TimeOnly)
+	d.Fetched = time.Now().In(ui2.ZoneOf(r)).Format(time.TimeOnly)
 	return d
 }
 
 // ui2Dmsg serves the tab, or with part set only the polled client list.
 func (hv *Hypervisor) ui2Dmsg(part bool) http.HandlerFunc {
 	return hv.withCtx(hv.ui2VisorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
-		d := ui2DmsgState(r.PathValue("pk"), ctx)
+		d := ui2DmsgState(r, r.PathValue("pk"), ctx)
 		if part {
 			hv.render(w, r, ui2.DmsgClients(d))
 			return

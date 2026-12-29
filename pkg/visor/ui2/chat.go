@@ -221,19 +221,19 @@ func chatHexRune(r rune) bool {
 	return r >= '0' && r <= '9' || r >= 'a' && r <= 'f' || r >= 'A' && r <= 'F'
 }
 
-func chatTime(t time.Time) string {
+func chatTime(ctx context.Context, t time.Time) string {
 	if t.IsZero() {
 		return ""
 	}
-	return t.Local().Format("15:04")
+	return InZone(ctx, t).Format("15:04")
 }
 
 // chatListTime is the time of a list row: the clock today, else the date.
-func chatListTime(t time.Time, now time.Time) string {
+func chatListTime(ctx context.Context, t, now time.Time) string {
 	if t.IsZero() {
 		return ""
 	}
-	t, now = t.Local(), now.Local()
+	t, now = InZone(ctx, t), InZone(ctx, now)
 	switch {
 	case sameDay(t, now):
 		return t.Format("15:04")
@@ -252,7 +252,7 @@ func sameDay(a, b time.Time) bool {
 
 // chatDay is the separator above the first message of a day.
 func chatDay(ctx context.Context, t, now time.Time) string {
-	t, now = t.Local(), now.Local()
+	t, now = InZone(ctx, t), InZone(ctx, now)
 	switch {
 	case sameDay(t, now):
 		return T(ctx, "ui2.chat.today")
@@ -661,7 +661,7 @@ func (c Chat) Lines(ctx context.Context, now time.Time) []ChatLine {
 	}
 	for i := range ls {
 		l := &ls[i]
-		if i == 0 || !sameDay(ls[i-1].TS.Local(), l.TS.Local()) {
+		if i == 0 || !sameDay(InZone(ctx, ls[i-1].TS), InZone(ctx, l.TS)) {
 			l.Day = chatDay(ctx, l.TS, now)
 		}
 		l.First = i == 0 || l.Day != "" || ls[i-1].Out != l.Out || ls[i-1].From != l.From || ls[i-1].Bridged != l.Bridged || l.TS.Sub(ls[i-1].TS) > chatRunGap

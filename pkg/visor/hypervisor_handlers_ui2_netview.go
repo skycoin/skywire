@@ -38,7 +38,7 @@ func (hv *Hypervisor) ui2NetView(body bool) http.HandlerFunc {
 		var v ui2.NetView
 		if resp != nil {
 			v = ui2.NetViewOf(resp.Entries, ui2.ParseListQuery(r.FormValue), strings.TrimSpace(r.FormValue("country")), strings.TrimSpace(r.FormValue("version")), minT, all)
-			v.Fetched = resp.FetchedAt.Local().Format(time.TimeOnly)
+			v.Fetched = resp.FetchedAt.In(ui2.ZoneOf(r)).Format(time.TimeOnly)
 		}
 		if err != nil {
 			v.Err = hv.ui2ErrorText(r, err)

@@ -2,6 +2,7 @@
 package ui2
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -355,11 +356,11 @@ func (l VPNServerList) emptyKey() string {
 }
 
 // vpnLastUsed prints a history date.
-func vpnLastUsed(ms int64) string {
+func vpnLastUsed(ctx context.Context, ms int64) string {
 	if ms <= 0 {
 		return "-"
 	}
-	return time.UnixMilli(ms).Format("2006-01-02 15:04")
+	return InZone(ctx, time.UnixMilli(ms)).Format("2006-01-02 15:04")
 }
 
 // VPNUnitsKey is the label key of a data units option.

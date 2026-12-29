@@ -279,7 +279,7 @@ templ chatRow(c Chat, r ChatRow) {
 				if c.Notify.MutedKey(r.ID) {
 					<span class="mi tg-lock" title={ T(ctx, "ui2.chat.notify-muted") }>volume_off</span>
 				}
-				<span class="tg-time">{ chatListTime(r.Time, time.Now()) }</span>
+				<span class="tg-time">{ chatListTime(ctx, r.Time, time.Now()) }</span>
 			</div>
 			<div class="tg-row-bottom">
 				switch r.Disabled {
@@ -432,7 +432,7 @@ templ chatBubble(c Chat, l ChatLine) {
 
 templ chatMeta(c Chat, l ChatLine) {
 	<span class="tg-meta">
-		{ chatTime(l.TS) }
+		{ chatTime(ctx, l.TS) }
 		if l.Out && c.Mode != "groups" && !c.Saved() && l.ID != "" && !l.Deleted {
 			<span class="mi tg-tick" data-tick title={ T(ctx, "ui2.chat.sent") } data-sent={ T(ctx, "ui2.chat.sent") } data-received={ T(ctx, "ui2.chat.received") } data-read={ T(ctx, "ui2.chat.read") }>done</span>
 		}
@@ -884,7 +884,7 @@ templ ChatHits(c Chat) {
 				<a class="tg-hit" href={ templ.URL(c.HitHref(h)) }>
 					<div class="tg-row-top">
 						<span class="tg-name">{ c.HitTitle(h) }</span>
-						<span class="tg-time">{ chatListTime(h.TS, time.Now()) }</span>
+						<span class="tg-time">{ chatListTime(ctx, h.TS, time.Now()) }</span>
 					</div>
 					<div class="tg-preview">{ chatClip(chatCallText(ctx, groupText(h.Text)), 90) }</div>
 				</a>

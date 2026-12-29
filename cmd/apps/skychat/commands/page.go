@@ -46,6 +46,7 @@ func (pageHost) PageContext(r *http.Request) context.Context {
 		lang = c.Value
 	}
 	p.Lang = ui2.PickLang(lang, r.Header.Get("Accept-Language"))
+	p.Zone = ui2.ZoneOf(r)
 	return ui2.With(r.Context(), p, pageCatalog())
 }
 

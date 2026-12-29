@@ -24,7 +24,7 @@ func (hv *Hypervisor) ui2ServicesRoutes(r *httputil.Router) {
 func (hv *Hypervisor) ui2Services(body bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(httpTimeout + 5*time.Second)) //nolint:errcheck
-		s := ui2.Services{Checked: time.Now().Format(time.TimeOnly)}
+		s := ui2.Services{Checked: time.Now().In(ui2.ZoneOf(r)).Format(time.TimeOnly)}
 		if hv.visor == nil {
 			s.Err = hv.ui2T(r, "ui2.errors.visor-unavailable")
 		} else if es, err := hv.visor.ServiceHealth(); err != nil {
@@ -80,10 +80,10 @@ func (hv *Hypervisor) ui2RSN() http.HandlerFunc {
 				row.Rate, row.Successful, row.Failed, row.Active = sn.SuccessRatePct, sn.Successful, sn.Failed, sn.ActiveRequests
 				row.P50, row.P95, row.P99 = sn.LatencyMs.P50, sn.LatencyMs.P95, sn.LatencyMs.P99
 				if sn.LastSuccessAt != nil && !sn.LastSuccessAt.IsZero() {
-					row.LastSuccess = sn.LastSuccessAt.Local().Format(time.TimeOnly)
+					row.LastSuccess = sn.LastSuccessAt.In(ui2.ZoneOf(r)).Format(time.TimeOnly)
 				}
 				if sn.LastFailureAt != nil && !sn.LastFailureAt.IsZero() {
-					row.LastFailure = sn.LastFailureAt.Local().Format(time.TimeOnly)
+					row.LastFailure = sn.LastFailureAt.In(ui2.ZoneOf(r)).Format(time.TimeOnly)
 				}
 				fails := map[string]uint64{}
 				for k, n := range sn.FailuresByReason {

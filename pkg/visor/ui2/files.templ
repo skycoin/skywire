@@ -104,7 +104,7 @@ templ filesRow(f Files, e FilesEntry) {
 			}
 		</td>
 		<td class="small" data-label={ T(ctx, "files.size") }>{ e.size() }</td>
-		<td class="small" data-label={ T(ctx, "files.modified") } title={ e.Mode }>{ e.Modified.Format("2006-01-02 15:04") }</td>
+		<td class="small" data-label={ T(ctx, "files.modified") } title={ e.Mode }>{ InZone(ctx, e.Modified).Format("2006-01-02 15:04") }</td>
 		<td class="actions">
 			<a class="icon-btn sm" href={ templ.URL(f.download(e.Path)) } download title={ T(ctx, "files.download") } aria-label={ T(ctx, "files.download") }><span class="mi">file_download</span></a>
 			<button class="icon-btn sm" type="button" hx-post={ f.url("/rename-open") } hx-vals={ f.values(e.Name) } hx-target="#files" hx-swap="outerHTML" title={ T(ctx, "files.rename") } aria-label={ T(ctx, "files.rename") }><span class="mi">edit</span></button>

@@ -38,7 +38,7 @@ type Node struct {
 	// RoundTripMeasuring is an online visor with no sample yet.
 	RoundTripMeasuring bool
 	Reward             string
-	LastSeen           string
+	LastSeen           time.Time
 	// Outdated is a version older than the newest one in the list.
 	Outdated bool
 
@@ -90,7 +90,7 @@ func NodeOf(s visorapi.Summary) Node {
 	n.RoundTrip, n.PingMS = RoundTripOf(s)
 	n.RoundTripMeasuring = n.RoundTrip == "" && s.Online
 	if s.LastSeenAt != nil && !s.Online {
-		n.LastSeen = s.LastSeenAt.Local().Format(time.DateTime)
+		n.LastSeen = *s.LastSeenAt
 	}
 	return n
 }

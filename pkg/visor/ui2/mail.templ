@@ -170,12 +170,12 @@ templ mailRow(m Mail, s skymail.Summary) {
 		</td>
 		<td class="small" data-label={ T(ctx, "mail.date") } title={ queueErr(s.Queue) }>
 			if m.Folder == FolderOutbox && s.Queue != nil {
-				{ When(s.Queue.NextAttempt) } · { strconv.Itoa(s.Queue.Attempts) } { tries(ctx, s.Queue.Attempts) }
+				{ When(ctx, s.Queue.NextAttempt) } · { strconv.Itoa(s.Queue.Attempts) } { tries(ctx, s.Queue.Attempts) }
 				if len(s.Queue.Parked) > 0 {
 					· { T(ctx, "mail.parked") }
 				}
 			} else {
-				{ When(s.Date) }
+				{ When(ctx, s.Date) }
 			}
 		</td>
 	</tr>
@@ -233,9 +233,9 @@ templ mailMessage(m Mail) {
 			<div class="small mail-queue">
 				<div>{ T(ctx, "mail.waiting-for") } <span class="mono">{ strings.Join(q.Pending, ", ") }</span></div>
 				<div class="dim">
-					{ T(ctx, "mail.tries-so-far") } { strconv.Itoa(q.Attempts) } · { T(ctx, "mail.next-try") } { When(q.NextAttempt) }
+					{ T(ctx, "mail.tries-so-far") } { strconv.Itoa(q.Attempts) } · { T(ctx, "mail.next-try") } { When(ctx, q.NextAttempt) }
 					if !q.GiveUp.IsZero() {
-						· { T(ctx, "mail.gives-up") } { When(q.GiveUp) }
+						· { T(ctx, "mail.gives-up") } { When(ctx, q.GiveUp) }
 					}
 				</div>
 				if len(q.Handed) > 0 {

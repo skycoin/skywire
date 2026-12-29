@@ -320,7 +320,7 @@ templ skynetAccessItem(s Skynet, p visorapi.ForwardedPort, k skynetAccessKey) {
 				{ T(ctx, "ui2.skynet.connected") }
 			} else if !k.LastSeen.IsZero() {
 				<span class="dot off"></span>
-				{ T(ctx, "ui2.skynet.last-seen", "time", k.LastSeen.Local().Format("2006-01-02 15:04")) }
+				{ T(ctx, "ui2.skynet.last-seen", "time", InZone(ctx, k.LastSeen).Format("2006-01-02 15:04")) }
 			} else {
 				<span class="dot off"></span>
 				{ T(ctx, "ui2.skynet.not-seen") }
