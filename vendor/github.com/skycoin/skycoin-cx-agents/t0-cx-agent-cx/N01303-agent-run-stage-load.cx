@@ -1,11 +1,13 @@
 package main
 
 import "run"
+import "texts"
 import "sys/string"
 
 // agentRunStageLoad is the load stage main calls after the setup: it reads
 // what a run starts from. A replay reads the recording into lines, the kind
-// of each parsed once. Live and record mode read the ++clock-override-file
+// of each parsed once, and takes the format from the first. Record mode starts
+// the recording with that line. Live and record mode read the ++clock-override-file
 // values, one unix time per line, past the capacity dropped, and the user
 // requests: ++task as one, else one per line of the ++inbound-file file as
 // channel, chat id and text, tab separated and escaped as the recording is.
@@ -48,7 +50,21 @@ func agentRunStageLoad(state *AgentState) {
 				parsed.lineEscapedText.AgentHostCallRecordingEscapedTextStr = tapeLine
 			}
 		}
+		// The first line names the format. A recording without it has the first format.
+		state.hostCallRecording.formatCode = AgentHostCallRecordingFormatFirst
+		if state.hostCallRecordingLineMgn.AgentHostCallRecordingLineMgnCountRead() > 0 {
+			var formatLine *AgentHostCallRecordingLineDef = state.hostCallRecordingLineMgn.AgentHostCallRecordingLineGet(state.hostCallRecordingLineMgn.AgentHostCallRecordingLineGidCompose(0))
+			if formatLine.kindCode == AgentHostCallKindRecordingFormat {
+				state.hostCallRecording.formatCode = string.ParseDecimalI32(state.hostCallRecording.AgentHostCallRecordingReplayLineTake(formatLine, AgentHostCallKindRecordingFormat, AgentHostCallRecordingEscapedText{AgentHostCallRecordingEscapedTextStr: "recording-format\t"}).AgentHostCallRecordingEscapedTextStr)
+				if state.hostCallRecording.formatCode > AgentHostCallRecordingFormatCurrent {
+					run.Abort(&state.runState, texts.Join([]str{"the recording has format ", i32.str(state.hostCallRecording.formatCode), ", and this cx-agent reads up to ", i32.str(AgentHostCallRecordingFormatCurrent)}))
+				}
+			}
+		}
 		return
+	}
+	if state.settings.hostCallMode == AgentHostCallModeRecord {
+		state.hostCallRecording.LineWrite(state.hostCallRecordingLineMgn.AgentHostCallRecordingLineGet(state.hostCallRecordingLineMgn.AgentHostCallRecordingLineAllocate()), AgentHostCallKindRecordingFormat, AgentHostCallRecordingEscapedText{AgentHostCallRecordingEscapedTextStr: "recording-format\t"}, AgentHostCallRecordingEscapedText{AgentHostCallRecordingEscapedTextStr: i32.str(AgentHostCallRecordingFormatCurrent)})
 	}
 	if string.ByteLength(state.settings.clockOverrideFilePath.AgentFileSystemPathHostTextStr) > 0 {
 		var clockText AgentFileSystemFileContentText

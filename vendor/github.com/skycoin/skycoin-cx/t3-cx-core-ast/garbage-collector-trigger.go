@@ -2,7 +2,8 @@ package ast
 
 import (
 	"github.com/skycoin/skycoin-cx/t0-cx-core-valuetypes"
-	gc "github.com/skycoin/skycoin-cx/t2-cx-runtime-gc"
+	gc "github.com/skycoin/skycoin-cx/t2-cx-core-gc"
+	"github.com/skycoin/skycoin-cx/t2-cx-core-runstate"
 )
 
 // GarbageCollectorCheck reports whether the heap has taken more bytes since
@@ -47,10 +48,12 @@ func GarbageCollectorTrigger(prgrm *CXProgram) {
 		frames = append(frames, gc.RootFrame{RootFramePointer: call.FramePointer, RootFrameRoots: gcFrameRoots(prgrm, prgrm.CxIrState.CXFunctionMng.CXFunctionGet(call.Function))})
 	}
 	roots.RootTableFrames = frames
+	previous := prgrm.CxRunState.CxRunStateCodeSet(runstate.CxRunStateCodeHeapCollect)
 	heap.Pointer = gc.GarbageCollectorCollect(prgrm.Memory, heap.StartsAt, heap.Pointer, roots, &heap.Collector)
 	heapFreeRatioKeep(prgrm)
 	heap.Pressure = 0
 	heap.PressureLimit = heapPressureLimit(prgrm)
+	prgrm.CxRunState.CxRunStateCodeSet(previous)
 }
 
 // heapFreeRatioKeep grows the heap when less than MinHeapFreeRatio of it

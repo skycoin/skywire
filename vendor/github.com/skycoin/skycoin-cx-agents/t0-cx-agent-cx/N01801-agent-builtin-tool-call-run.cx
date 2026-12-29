@@ -18,7 +18,8 @@ import "sys/time"
 // paths. A recording line holds the outcome of a file or listing host call
 // as found, missing, ok or failed. A replay writes a file only with
 // ++replay-file-writes=1. Dispatch is a chain of compares on the integer
-// kind, as CX has no switch.
+// kind, as CX has no switch. The calls of a reply that was cut off at the
+// output limit do not run, and their outputs say so to the LLM.
 func agentBuiltinToolCallRunSystemUpdate(state *AgentState) {
 	if state.chatTurnGid.AgentChatTurnGidI64 == 0L {
 		return
@@ -31,7 +32,15 @@ func agentBuiltinToolCallRunSystemUpdate(state *AgentState) {
 	var mode i32 = state.settings.hostCallMode
 	var lines *AgentHostCallRecordingLineMgn = &state.hostCallRecordingLineMgn
 	var count i32 = reply.builtinToolCallCount
-	for callOffset := 0; callOffset < count; callOffset++ {
+	var runCount i32 = count
+	if reply.builtinToolCallsCut {
+		runCount = 0
+		for cutOffset := 0; cutOffset < count; cutOffset++ {
+			var cutCall *AgentBuiltinToolCallDef = state.builtinToolCallMgn.AgentBuiltinToolCallGet(reply.builtinToolCallGids[cutOffset])
+			cutCall.outputText.AgentBuiltinToolCallOutputTextStr = "Error: this tool call was not run, because the reply was cut off at the output limit. Send it again with less text, such as a large file in several parts."
+		}
+	}
+	for callOffset := 0; callOffset < runCount; callOffset++ {
 		var call *AgentBuiltinToolCallDef = state.builtinToolCallMgn.AgentBuiltinToolCallGet(reply.builtinToolCallGids[callOffset])
 		var kind i32 = call.kindCode
 		var output str = ""
@@ -109,9 +118,15 @@ func agentBuiltinToolCallRunSystemUpdate(state *AgentState) {
 				written = string.EqualityByByteValue(state.hostCallRecording.AgentHostCallRecordingReplayLineTake(lines.AgentHostCallRecordingLineGet(lines.AgentHostCallRecordingLineGidCompose(state.hostCallRecording.replayPosition)), AgentHostCallKindFileWrite, writeExpected).AgentHostCallRecordingEscapedTextStr, "ok")
 				if written && state.settings.replayFileWrites {
 					written = agentFileSystemFileContentWrite(hostPath, fileWriteContent)
+					if !written && agentFileSystemParentFolderMake(state.settings.hostClientCommand, hostPath) {
+						written = agentFileSystemFileContentWrite(hostPath, fileWriteContent)
+					}
 				}
 			} else {
-				written = agentFileSystemFileContentWrite(hostPath, fileWriteContent)
+				written = agentFileSystemPathFileNameCheck(hostPath) && agentFileSystemFileContentWrite(hostPath, fileWriteContent)
+				if !written && agentFileSystemParentFolderMake(state.settings.hostClientCommand, hostPath) {
+					written = agentFileSystemFileContentWrite(hostPath, fileWriteContent)
+				}
 				if mode == AgentHostCallModeRecord {
 					var writeOutcome AgentHostCallRecordingEscapedText = AgentHostCallRecordingEscapedText{AgentHostCallRecordingEscapedTextStr: "failed"}
 					if written {
@@ -212,7 +227,7 @@ func agentBuiltinToolCallRunSystemUpdate(state *AgentState) {
 				}
 			}
 			output = texts.Join([]str{agentClockTimestampFormat(seconds).AgentClockTimestampTextStr, " | epoch=", i64.str(seconds)})
-		} else if kind == AgentBuiltinToolKindRunCx || kind == AgentBuiltinToolKindTaskCheck {
+		} else if kind == AgentBuiltinToolKindRunCx || kind == AgentBuiltinToolKindTaskCheck || kind == AgentBuiltinToolKindDesktop {
 			var definition *AgentBuiltinToolDefinitionDef = state.builtinToolDefinitionMgn.AgentBuiltinToolDefinitionGet(state.builtinToolDefinitionMgn.AgentBuiltinToolDefinitionGidCompose(kind))
 			var toolExpected AgentHostCallRecordingEscapedText = AgentHostCallRecordingEscapedText{AgentHostCallRecordingEscapedTextStr: ""}
 			if mode != AgentHostCallModeLive {

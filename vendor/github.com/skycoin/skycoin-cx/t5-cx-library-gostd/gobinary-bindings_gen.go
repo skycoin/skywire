@@ -267,7 +267,7 @@ func opGobinaryPutVarint(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []a
 
 // opGobinaryReadUvarint is binary.ReadUvarint, func(r io.ByteReader) (uint64, error).
 func opGobinaryReadUvarint(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(io.ByteReader)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(io.ByteReader)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*io.ByteReader)(nil))
 		return
@@ -279,7 +279,7 @@ func opGobinaryReadUvarint(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs [
 
 // opGobinaryReadVarint is binary.ReadVarint, func(r io.ByteReader) (int64, error).
 func opGobinaryReadVarint(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(io.ByteReader)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(io.ByteReader)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*io.ByteReader)(nil))
 		return
@@ -309,7 +309,7 @@ func opGobinaryVarint(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.
 
 // opGobinaryReaderRead is io.Reader.Read, func(p []byte) (n int, err error).
 func opGobinaryReaderRead(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(io.Reader)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(io.Reader)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*io.Reader)(nil))
 		return
@@ -323,7 +323,7 @@ func opGobinaryReaderRead(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []
 
 // opGobinaryWriterWrite is io.Writer.Write, func(p []byte) (n int, err error).
 func opGobinaryWriterWrite(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(io.Writer)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(io.Writer)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*io.Writer)(nil))
 		return
@@ -337,7 +337,7 @@ func opGobinaryWriterWrite(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs [
 
 // opGobinaryByteReaderReadByte is io.ByteReader.ReadByte, func() (byte, error).
 func opGobinaryByteReaderReadByte(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(io.ByteReader)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(io.ByteReader)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*io.ByteReader)(nil))
 		return

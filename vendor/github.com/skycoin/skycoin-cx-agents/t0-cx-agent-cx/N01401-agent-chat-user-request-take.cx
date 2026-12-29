@@ -5,10 +5,12 @@ import "texts"
 import "sys/string"
 
 // agentChatUserRequestTakeSystemUpdate starts a turn when none is live: it
-// takes the next user request through the recording, releases the whole
-// conversation when a turn of a user entry, two per LLM call and the final
-// reply no longer fits, allocates the turn and appends the user request
-// entry. With no request left it sets chatUserRequestsExhausted, which ends
+// takes the next user request through the recording, allocates the turn and
+// appends the user request entry. Entries are only added: when a whole turn
+// may not fit, the turn ends at once with the reply that the conversation is
+// full, and only the user request /new starts a new conversation. A recording
+// of the first format released the full conversation, and its replay does so
+// too. With no request left it sets chatUserRequestsExhausted, which ends
 // the tick loop. A replay allocates the request from its inbound line, and
 // with ++task checks that the recorded request is the same.
 func agentChatUserRequestTakeSystemUpdate(state *AgentState) {
@@ -72,7 +74,10 @@ func agentChatUserRequestTakeSystemUpdate(state *AgentState) {
 		return
 	}
 	var order *AgentLlmConversationEntryOrder = &state.llmConversationEntryOrder
-	if order.entryCount + 2 + 2 * AgentChatTurnLlmHttpCallLimit > AgentLlmConversationEntryCapacity {
+	var request *AgentChatUserRequestDef = state.chatUserRequestMgn.AgentChatUserRequestGet(userRequestGid)
+	var firstFormat bool = state.hostCallRecording.formatCode < AgentHostCallRecordingFormatConversationKept
+	var conversationStarted bool = !firstFormat && texts.EqualsWithoutSurroundingSpaces(request.content.AgentChatUserRequestTextStr, "/new")
+	if conversationStarted || (firstFormat && order.entryCount + AgentChatTurnConversationEntryLimit > AgentLlmConversationEntryFirstFormatCapacity) {
 		var count i32 = order.entryCount
 		for entryIndex := 0; entryIndex < count; entryIndex++ {
 			var released *AgentLlmConversationEntryDef = state.llmConversationEntryMgn.AgentLlmConversationEntryGet(order.entryGids[entryIndex])
@@ -89,10 +94,21 @@ func agentChatUserRequestTakeSystemUpdate(state *AgentState) {
 	state.chatTurnGid = state.chatTurnMgn.AgentChatTurnAllocate()
 	var turn *AgentChatTurnDef = state.chatTurnMgn.AgentChatTurnGet(state.chatTurnGid)
 	turn.phaseCode = AgentChatTurnPhaseLlmRequestBuild
+	turn.outcomeCode = AgentChatTurnOutcomeAnswered
 	turn.userRequestGid = userRequestGid
 	turn.llmHttpCallCount = 0
-	turn.failed = false
 	turn.conversationEntryFirstIndex = order.entryCount
+	if conversationStarted {
+		turn.outcomeCode = AgentChatTurnOutcomeConversationStarted
+		state.llmRequestLastTokenCount.reported = false
+		turn.phaseCode = AgentChatTurnPhaseTurnEnd
+		return
+	}
+	if order.entryCount + AgentChatTurnConversationEntryLimit > AgentLlmConversationEntryCapacity || state.builtinToolCallMgn.AgentBuiltinToolCallMgnCountRead() + AgentChatTurnBuiltinToolCallLimit > AgentBuiltinToolCallCapacity {
+		turn.outcomeCode = AgentChatTurnOutcomeConversationFull
+		turn.phaseCode = AgentChatTurnPhaseTurnEnd
+		return
+	}
 	var entryIndex i32 = order.entryCount
 	if entryIndex >= AgentLlmConversationEntryCapacity || state.llmConversationEntryMgn.AgentLlmConversationEntryMgnFullRead() {
 		run.Abort(&state.runState, "the conversation is full")
@@ -101,7 +117,6 @@ func agentChatUserRequestTakeSystemUpdate(state *AgentState) {
 	var entry *AgentLlmConversationEntryDef = state.llmConversationEntryMgn.AgentLlmConversationEntryGet(entryGid)
 	entry.roleCode = AgentLlmConversationEntryRoleUser
 	entry.kindCode = AgentLlmConversationEntryKindText
-	var request *AgentChatUserRequestDef = state.chatUserRequestMgn.AgentChatUserRequestGet(userRequestGid)
 	entry.userRequestText = request.content
 	order.entryGids[entryIndex] = entryGid
 	order.entryCount = entryIndex + 1

@@ -1,0 +1,22 @@
+package main
+
+// AgentModelHttpStatusCode is the status of one HTTP call to the LLM server.
+// The first three are no HTTP status. They say why there is none.
+const (
+	AgentModelHttpStatusConnectionFailed = 0
+	AgentModelHttpStatusTimeLimitPassed = 1
+	AgentModelHttpStatusRequestNotSent = 2
+	AgentModelHttpStatusSucceeded = 200
+	AgentModelHttpStatusRequestInvalid = 400
+	AgentModelHttpStatusKeyInvalid = 401
+	AgentModelHttpStatusPaymentRequired = 402
+	AgentModelHttpStatusAccessForbidden = 403
+	AgentModelHttpStatusAddressNotFound = 404
+	AgentModelHttpStatusRequestTooLarge = 413
+	AgentModelHttpStatusRequestsTooMany = 429
+	AgentModelHttpStatusServerFailed = 500
+	AgentModelHttpStatusGatewayFailed = 502
+	AgentModelHttpStatusServiceUnavailable = 503
+	AgentModelHttpStatusGatewayTimeLimitPassed = 504
+	AgentModelHttpStatusServerOverloaded = 529
+)

@@ -12,7 +12,7 @@ import (
 	"github.com/gdamore/tcell/v3"
 	"github.com/gdamore/tcell/v3/color"
 	"github.com/gdamore/tcell/v3/vt"
-	terminal "github.com/skycoin/skycoin-cx/t0-cx-library-terminal"
+	terminal "github.com/skycoin/skycoin-cx/t0-cx-core-terminal"
 )
 
 // The kinds of event EventRead returns.

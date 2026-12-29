@@ -4,7 +4,7 @@
 // fmt (docs/Microcontrollers.md).
 package gidtag
 
-//go:generate go run ../t1-cx-core-gidtaggen -root ..
+//go:generate go run ../t1-cx-tools-gidtaggen -root ..
 
 // The tag ranges of decision D154. Tag 0x00 is GidNil and 0x80 to 0xFF are
 // never used, so every valid Gid is positive.
@@ -37,12 +37,16 @@ var Table = []Tag{
 	{"CXCall", 0x0E, VariantObject, RangeCompiler, "t3-cx-core-ast"},
 	{"String", 0x0F, VariantInterned, RangeCompiler, "t2-cx-core-stringpool"},
 	{"SourceFile", 0x10, VariantInterned, RangeCompiler, "t3-cx-core-ast"},
-	{"ReflectTypeName", 0x11, VariantInterned, RangeCompiler, "t2-cx-library-reflecttable"},
+	{"ReflectTypeName", 0x11, VariantInterned, RangeCompiler, "t2-cx-core-reflecttable"},
 	{"CxirName", 0x12, VariantInterned, RangeCompiler, "t2-cx-runtime-ir"},
-	{"ReflectType", 0x40, VariantType, RangeReflect, "t2-cx-library-reflecttable"},
-	{"ReflectFunction", 0x41, VariantInterned, RangeReflect, "t2-cx-library-reflecttable"},
-	{"MetaPackage", 0x42, VariantInterned, RangeReflect, "t2-cx-library-reflecttable"},
+	{"ReflectType", 0x40, VariantType, RangeReflect, "t2-cx-core-reflecttable"},
+	{"ReflectFunction", 0x41, VariantInterned, RangeReflect, "t2-cx-core-reflecttable"},
+	{"MetaPackage", 0x42, VariantInterned, RangeReflect, "t2-cx-core-reflecttable"},
 	{"CxirImage", 0x43, VariantLibraryResource, RangeReflect, "t2-cx-runtime-ir"},
 	{"CompilerAst", 0x44, VariantLibraryResource, RangeReflect, "t4-cx-library-compileropcodes"},
-	{"CommandRun", 0x20, VariantLibraryResource, RangeSystemLibrary, "t5-cx-library-fileopcodes"},
+	{"CommandRun", 0x20, VariantLibraryResource, RangeSystemLibrary, "t1-cx-library-osprocstate"},
+	{"HostAbiString", 0x21, VariantLibraryResource, RangeSystemLibrary, "t1-cx-core-hostabi"},
+	{"HostAbiBuffer", 0x22, VariantLibraryResource, RangeSystemLibrary, "t1-cx-core-hostabi"},
+	{"HostAbiFile", 0x23, VariantLibraryResource, RangeSystemLibrary, "t1-cx-core-hostabi"},
+	{"HashState", 0x24, VariantObject, RangeSystemLibrary, "t1-cx-core-cipherstate"},
 }

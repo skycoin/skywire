@@ -1,6 +1,6 @@
 // Package terminalopcodes holds the old loop form of the terminal library,
 // the opcodes of opcodetable.OpcodeGroupTerminal (decision D142). The vm and
-// the native runtime run their own forms on the same t0-cx-library-terminal.
+// the native runtime run their own forms on the same t0-cx-core-terminal.
 package terminalopcodes
 
 import (

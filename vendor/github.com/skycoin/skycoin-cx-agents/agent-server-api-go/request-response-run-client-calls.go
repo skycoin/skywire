@@ -97,20 +97,37 @@ type RunStart struct {
 
 // Totals are the summed counts of a run or a turn.
 type Totals struct {
-	TokensIn     int64   `json:"tokens_in"`
-	TokensOut    int64   `json:"tokens_out"`
-	CacheRead    int64   `json:"cache_read"`
-	CacheWrite   int64   `json:"cache_write"`
-	CostUSD      float64 `json:"cost_usd"`
-	CostSavedUSD float64 `json:"cost_saved_usd"`
-	CostUnknown  bool    `json:"cost_unknown,omitempty"`
-	CacheHits    int     `json:"cache_hits"`
-	CacheMisses  int     `json:"cache_misses"`
-	Rounds       int     `json:"rounds"`
+	TokensIn   int64 `json:"tokens_in"`
+	TokensOut  int64 `json:"tokens_out"`
+	CacheRead  int64 `json:"cache_read"`
+	CacheWrite int64 `json:"cache_write"`
+	// The reported flags are false when no reply held the count, which is not
+	// the same as a count of 0.
+	CacheReadReported  bool    `json:"cache_read_reported,omitempty"`
+	CacheWriteReported bool    `json:"cache_write_reported,omitempty"`
+	CostUSD            float64 `json:"cost_usd"`
+	CostSavedUSD       float64 `json:"cost_saved_usd"`
+	CostUnknown        bool    `json:"cost_unknown,omitempty"`
+	CacheHits          int     `json:"cache_hits"`
+	CacheMisses        int     `json:"cache_misses"`
+	Rounds             int     `json:"rounds"`
 	// ToolRuns counts the tool calls of the model replies, of every tool.
 	ToolRuns     int     `json:"tool_runs"`
 	ModelSeconds float64 `json:"model_seconds"`
 	WallSeconds  float64 `json:"wall_seconds"`
+}
+
+// TokenCountsText names the token counts on one line. Input is what the
+// prefix cache of the LLM service neither read nor wrote.
+func (t Totals) TokenCountsText() string {
+	cached := func(count int64, reported bool) string {
+		if !reported {
+			return "not reported"
+		}
+		return strconv.FormatInt(count, 10)
+	}
+	return "tokens: input " + strconv.FormatInt(t.TokensIn, 10) + ", cached read " + cached(t.CacheRead, t.CacheReadReported) +
+		", cached written " + cached(t.CacheWrite, t.CacheWriteReported) + ", output " + strconv.FormatInt(t.TokensOut, 10)
 }
 
 // Turn is one message and the agent's work on it.

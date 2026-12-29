@@ -20,7 +20,7 @@ func (s *state) strConcatenation(code []ir.Instr, inputs []ast.CXTypeSignatureIn
 		if code, inputOperand, reason = s.read(code, signatureIndex); reason != ReasonNone {
 			return code, reason
 		}
-		operandSet(&in, i, inputOperand)
+		operandSet(s.stateProgram, &in, i, inputOperand)
 	}
 	return s.strWrite(code, in, outputs[0], nil)
 }
@@ -52,7 +52,7 @@ func (s *state) strWrite(code []ir.Instr, in ir.Instr, output ast.CXTypeSignatur
 	if before != nil {
 		code = before(code)
 	}
-	operandSet(&in, 2, destination)
+	operandSet(s.stateProgram, &in, 2, destination)
 	s.stateHeapUsed = true
 	return append(writeEnd(append(code, in), store), ir.Instr{InstrOpcode: ir.OpcodeHeapCollect}), ReasonNone
 }
@@ -70,7 +70,7 @@ func (s *state) strSubstring(code []ir.Instr, inputs []ast.CXTypeSignatureIndex,
 		if code, inputOperand, reason = s.read(code, signatureIndex); reason != ReasonNone {
 			return code, reason
 		}
-		operandSet(&in, i, inputOperand)
+		operandSet(s.stateProgram, &in, i, inputOperand)
 	}
 	return s.strWrite(code, ir.Instr{InstrOpcode: ir.OpcodeStrOfFormat}, outputs[0], func(code []ir.Instr) []ir.Instr {
 		return append(code, in)
@@ -88,7 +88,7 @@ func (s *state) strOfInteger(code []ir.Instr, inputs []ast.CXTypeSignatureIndex,
 		return code, reason
 	}
 	in := ir.Instr{InstrOpcode: ir.OpcodeFormatValue, InstrM: uint32(typ), InstrN: 'd'}
-	operandSet(&in, 0, inputOperand)
+	operandSet(s.stateProgram, &in, 0, inputOperand)
 	return s.strWrite(code, ir.Instr{InstrOpcode: ir.OpcodeStrOfFormat}, outputs[0], func(code []ir.Instr) []ir.Instr {
 		return append(code, in)
 	})
@@ -104,6 +104,6 @@ func (s *state) sliceOfStr(code []ir.Instr, inputs []ast.CXTypeSignatureIndex, o
 		return code, reason
 	}
 	in := ir.Instr{InstrOpcode: ir.OpcodeSliceOfStr}
-	operandSet(&in, 0, inputOperand)
+	operandSet(s.stateProgram, &in, 0, inputOperand)
 	return s.strWrite(code, in, outputs[0], nil)
 }

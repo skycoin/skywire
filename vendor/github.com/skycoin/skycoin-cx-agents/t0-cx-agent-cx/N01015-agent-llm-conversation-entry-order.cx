@@ -5,6 +5,6 @@ package main
 // AgentLlmConversationEntryMgn, whose free list does not keep this order
 // once entries are released, so the request encode walks this list.
 type AgentLlmConversationEntryOrder struct {
-	entryGids [64]AgentLlmConversationEntryGid
+	entryGids [1024]AgentLlmConversationEntryGid
 	entryCount i32
 }

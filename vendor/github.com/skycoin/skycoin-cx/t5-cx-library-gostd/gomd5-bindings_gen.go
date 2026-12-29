@@ -41,7 +41,7 @@ func opGomd5Sum(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValu
 
 // opGomd5HashBlockSize is hash.Hash.BlockSize, func() int.
 func opGomd5HashBlockSize(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(hash.Hash)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(hash.Hash)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*hash.Hash)(nil))
 		return
@@ -52,7 +52,7 @@ func opGomd5HashBlockSize(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []
 
 // opGomd5HashReset is hash.Hash.Reset, func().
 func opGomd5HashReset(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(hash.Hash)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(hash.Hash)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*hash.Hash)(nil))
 		return
@@ -62,7 +62,7 @@ func opGomd5HashReset(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.
 
 // opGomd5HashSize is hash.Hash.Size, func() int.
 func opGomd5HashSize(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(hash.Hash)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(hash.Hash)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*hash.Hash)(nil))
 		return
@@ -73,7 +73,7 @@ func opGomd5HashSize(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.C
 
 // opGomd5HashSum is hash.Hash.Sum, func(b []byte) []byte.
 func opGomd5HashSum(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(hash.Hash)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(hash.Hash)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*hash.Hash)(nil))
 		return
@@ -86,7 +86,7 @@ func opGomd5HashSum(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CX
 
 // opGomd5HashWrite is hash.Hash.Write, func(p []byte) (n int, err error).
 func opGomd5HashWrite(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(hash.Hash)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(hash.Hash)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*hash.Hash)(nil))
 		return

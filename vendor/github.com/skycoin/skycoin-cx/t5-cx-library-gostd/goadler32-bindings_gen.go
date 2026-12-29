@@ -42,7 +42,7 @@ func opGoadler32New(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CX
 
 // opGoadler32Hash32BlockSize is hash.Hash32.BlockSize, func() int.
 func opGoadler32Hash32BlockSize(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(hash.Hash32)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(hash.Hash32)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*hash.Hash32)(nil))
 		return
@@ -53,7 +53,7 @@ func opGoadler32Hash32BlockSize(prgrm *ast.CXProgram, inputs []ast.CXValue, outp
 
 // opGoadler32Hash32Reset is hash.Hash32.Reset, func().
 func opGoadler32Hash32Reset(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(hash.Hash32)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(hash.Hash32)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*hash.Hash32)(nil))
 		return
@@ -63,7 +63,7 @@ func opGoadler32Hash32Reset(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs 
 
 // opGoadler32Hash32Size is hash.Hash32.Size, func() int.
 func opGoadler32Hash32Size(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(hash.Hash32)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(hash.Hash32)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*hash.Hash32)(nil))
 		return
@@ -74,7 +74,7 @@ func opGoadler32Hash32Size(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs [
 
 // opGoadler32Hash32Sum is hash.Hash32.Sum, func(b []byte) []byte.
 func opGoadler32Hash32Sum(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(hash.Hash32)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(hash.Hash32)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*hash.Hash32)(nil))
 		return
@@ -87,7 +87,7 @@ func opGoadler32Hash32Sum(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []
 
 // opGoadler32Hash32Sum32 is hash.Hash32.Sum32, func() uint32.
 func opGoadler32Hash32Sum32(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(hash.Hash32)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(hash.Hash32)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*hash.Hash32)(nil))
 		return
@@ -98,7 +98,7 @@ func opGoadler32Hash32Sum32(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs 
 
 // opGoadler32Hash32Write is hash.Hash32.Write, func(p []byte) (n int, err error).
 func opGoadler32Hash32Write(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(hash.Hash32)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(hash.Hash32)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*hash.Hash32)(nil))
 		return

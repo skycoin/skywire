@@ -184,7 +184,7 @@ func (fn *CXFunction) ExpressionAdd(prgrm *CXProgram, expr *CXExpression) {
 		// Now an arena getter, site S0142.
 		cxAtomicOp, err := prgrm.CXAtomicOpGet(expr.Index)
 		if err != nil {
-			panic(err)
+			prgrm.RunInvariantErrorReport(err)
 		}
 
 		cxAtomicOp.Package = fn.Package
@@ -200,7 +200,7 @@ func (fn *CXFunction) ExpressionByLineNumberAdd(prgrm *CXProgram, expr *CXExpres
 	// Now an arena getter, site S0143.
 	cxAtomicOp, err := prgrm.CXAtomicOpGet(expr.Index)
 	if err != nil {
-		panic(err)
+		prgrm.RunInvariantErrorReport(err)
 	}
 	cxAtomicOp.Package = fn.Package
 	cxAtomicOp.EnclosingFunction = prgrm.CXProgramFunctionGid(fn)

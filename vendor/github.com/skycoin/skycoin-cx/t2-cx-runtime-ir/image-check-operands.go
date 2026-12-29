@@ -80,7 +80,7 @@ func (operands imageCheckOperands) instrValid(in *Instr) bool {
 		return operands.scalarsValid(in, scalarA|scalarB|scalarC)
 	case op == OpcodeStrOfFormat:
 		return operands.scalarsValid(in, scalarC)
-	case op == OpcodeTimeUnixNano, op == OpcodeTimeUnixMilli:
+	case OpcodeClock(op):
 		return operands.scalarsValid(in, scalarC)
 	case op == OpcodeOsExit:
 		return operands.scalarsValid(in, scalarA)

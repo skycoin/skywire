@@ -1,8 +1,11 @@
+// VIOLATION HOST-098: S, the executor calls the terminal of the host itself. It needs the new command
+// cx-host-abi.terminal_bytes-write.
+
 package vm
 
 import (
+	"github.com/skycoin/skycoin-cx/t0-cx-core-terminal"
 	"github.com/skycoin/skycoin-cx/t0-cx-core-valuetypes"
-	"github.com/skycoin/skycoin-cx/t0-cx-library-terminal"
 	"github.com/skycoin/skycoin-cx/t2-cx-runtime-ir"
 )
 

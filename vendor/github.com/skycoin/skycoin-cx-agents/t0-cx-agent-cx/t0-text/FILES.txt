@@ -16,6 +16,7 @@ N00105-text-join.cx  This file holds the function Join, which concatenates a []s
 N00106-text-first-difference-find.cx  This file holds the function FirstDifferenceFind, which returns the first byte at which two strs differ.
 N00107-text-two-digits-format.cx  This file holds the function TwoDigitsFormat, which prints 0 to 99 as two digits.
 N00108-text-comma-list-contains.cx  This file holds the function CommaListContains, which reports whether an item is one whole item of a comma separated list.
+N00109-text-equals-without-surrounding-spaces.cx  This file holds the function EqualsWithoutSurroundingSpaces, which compares a text with a word and ignores the spaces around the word.
 N00201-json-string-quote.cx  This file holds the function JsonStringQuote, which returns a text as a JSON string, the escapes from the State.
 N00202-json-string-end-find.cx  This file holds the function JsonStringEndFind, which returns the index of the quote that closes a JSON string, or -1.
 N00203-json-hex-four-parse.cx  This file holds the function JsonHexFourParse, which reads four hex digits, or -1.

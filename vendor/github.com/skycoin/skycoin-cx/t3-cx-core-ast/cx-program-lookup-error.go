@@ -2,8 +2,6 @@ package ast
 
 import (
 	"strconv"
-
-	assert "github.com/skycoin/skycoin-cx/t0-cx-core-assert"
 )
 
 // CXProgramLookupError is a failed lookup in a table of the program as
@@ -37,6 +35,5 @@ func (lookupError CXProgramLookupError) Error() string {
 	case CXProgramLookupErrorCodeLineMissing:
 		return "CXLine not found."
 	}
-	assert.Unreachable(assert.ViolationText("CXProgramLookupError with code " + strconv.FormatUint(uint64(lookupError.CXProgramLookupErrorCode), 10)))
-	return ""
+	return "lookup error of unknown code " + strconv.FormatUint(uint64(lookupError.CXProgramLookupErrorCode), 10)
 }

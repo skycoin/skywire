@@ -147,10 +147,12 @@ func PriceLoad(model, url string) error {
 	return PricesOpenRouterLoad(url)
 }
 
-// Usage is the token count of one reply.
+// Usage is the token count of one reply. The reported flags tell a cache count
+// of 0 from one the reply did not hold.
 type Usage struct {
-	TokensIn, TokensOut               int64
-	TokensCacheRead, TokensCacheWrite int64
+	TokensIn, TokensOut                   int64
+	TokensCacheRead, TokensCacheWrite     int64
+	CacheReadReported, CacheWriteReported bool
 }
 
 // CostUSD is the cost of one reply's usage at price.
@@ -171,14 +173,21 @@ func UsageRead(reply []byte) (usage Usage, model string, found bool) {
 	var r struct {
 		Model string `json:"model"`
 		Usage *struct {
-			InputTokens              int64 `json:"input_tokens"`
-			OutputTokens             int64 `json:"output_tokens"`
-			CacheReadInputTokens     int64 `json:"cache_read_input_tokens"`
-			CacheCreationInputTokens int64 `json:"cache_creation_input_tokens"`
+			InputTokens              int64  `json:"input_tokens"`
+			OutputTokens             int64  `json:"output_tokens"`
+			CacheReadInputTokens     *int64 `json:"cache_read_input_tokens"`
+			CacheCreationInputTokens *int64 `json:"cache_creation_input_tokens"`
 		} `json:"usage"`
 	}
 	if json.Unmarshal(reply, &r) != nil || r.Usage == nil {
 		return Usage{}, r.Model, false
 	}
-	return Usage{TokensIn: r.Usage.InputTokens, TokensOut: r.Usage.OutputTokens, TokensCacheRead: r.Usage.CacheReadInputTokens, TokensCacheWrite: r.Usage.CacheCreationInputTokens}, r.Model, true
+	usage = Usage{TokensIn: r.Usage.InputTokens, TokensOut: r.Usage.OutputTokens}
+	if count := r.Usage.CacheReadInputTokens; count != nil {
+		usage.TokensCacheRead, usage.CacheReadReported = *count, true
+	}
+	if count := r.Usage.CacheCreationInputTokens; count != nil {
+		usage.TokensCacheWrite, usage.CacheWriteReported = *count, true
+	}
+	return usage, r.Model, true
 }

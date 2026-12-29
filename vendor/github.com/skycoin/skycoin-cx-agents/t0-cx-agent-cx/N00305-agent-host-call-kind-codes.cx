@@ -15,5 +15,10 @@ const (
 	AgentHostCallKindNetReply
 	AgentHostCallKindToolRun
 	AgentHostCallKindNetImage
+	AgentHostCallKindRecordingFormat
+	AgentHostCallKindNetTokenCount
+	AgentHostCallKindNetPrefixCacheMiss
+	AgentHostCallKindNetRetryAfter
+	AgentHostCallKindNetRequestRepeat
 	AgentHostCallKindUnknown
 )

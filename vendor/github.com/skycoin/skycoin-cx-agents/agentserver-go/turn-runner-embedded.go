@@ -10,8 +10,8 @@ import (
 
 	api "github.com/skycoin/skycoin-cx-agents/agent-server-api-go"
 	valuetypes "github.com/skycoin/skycoin-cx/t0-cx-core-valuetypes"
-	cx "github.com/skycoin/skycoin-cx/t11-cx-command-cx"
 	fileopcodes "github.com/skycoin/skycoin-cx/t5-cx-library-fileopcodes"
+	cx "github.com/skycoin/skycoin-cx/t8-cx-command-cx"
 )
 
 // turnRunnerEmbedded runs the cx program of a turn inside the server with

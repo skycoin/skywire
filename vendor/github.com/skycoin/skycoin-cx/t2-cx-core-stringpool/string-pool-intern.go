@@ -31,7 +31,7 @@ func stringPoolHash(text []byte) uint32 {
 }
 
 func stringPoolGidOf(slot uint32) StringGid {
-	return StringGid(objmodel.GidCompose(StringGidTypeTag, objmodel.GidGenerationFirst, slot))
+	return StringGid(gidtag.GidOfSlot(uint8(StringGidTypeTag), objmodel.GidGenerationFirst, slot))
 }
 
 // stringPoolInternFrozenReport asserts the StringPoolIntern of text on a
@@ -39,8 +39,8 @@ func stringPoolGidOf(slot uint32) StringGid {
 // STRHOT REPORTER: builds the assert text from the bytes, #412.
 //
 //go:noinline
-func stringPoolInternFrozenReport(text []byte) {
-	assert.PreconditionTrue(false, assert.ViolationText(fmt.Sprintf("StringPoolIntern of %q on a frozen pool", string(text))))
+func stringPoolInternFrozenReport(run *assert.RunInvariantState, text []byte) {
+	assert.RunInvariantTrue(run, false, assert.ViolationText(fmt.Sprintf("StringPoolIntern of %q on a frozen pool", string(text))))
 }
 
 // stringPoolFullReport asserts a pool that holds slots strings in an arena
@@ -48,6 +48,6 @@ func stringPoolInternFrozenReport(text []byte) {
 // STRHOT REPORTER: builds the assert text from the integers, #412.
 //
 //go:noinline
-func stringPoolFullReport(slots int, arenaSizeBytes int) {
-	assert.InvariantTrue(false, assert.ViolationText(fmt.Sprintf("StringPool full at %d strings and %d bytes", slots, arenaSizeBytes)))
+func stringPoolFullReport(run *assert.RunInvariantState, slots int, arenaSizeBytes int) {
+	assert.RunInvariantTrue(run, false, assert.ViolationText(fmt.Sprintf("StringPool full at %d strings and %d bytes", slots, arenaSizeBytes)))
 }

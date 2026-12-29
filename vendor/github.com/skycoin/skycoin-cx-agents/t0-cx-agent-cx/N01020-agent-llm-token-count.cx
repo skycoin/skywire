@@ -1,0 +1,8 @@
+package main
+
+// AgentLlmTokenCount is one of the token counts of a reply. A count the LLM
+// service did not report has reported false, so it differs from 0 tokens.
+type AgentLlmTokenCount struct {
+	tokenCount i32
+	reported bool
+}

@@ -3,7 +3,7 @@ package javascript
 import (
 	"github.com/skycoin/skycoin-cx/t3-cx-core-ast"
 
-	webgl "github.com/skycoin/skycoin-cx/t0-cx-library-webgl"
+	webgl "github.com/skycoin/skycoin-cx/t0-cx-host-webgl"
 )
 
 // opWebglContext is the WebGL2 context sys/gl draws on, undefined before

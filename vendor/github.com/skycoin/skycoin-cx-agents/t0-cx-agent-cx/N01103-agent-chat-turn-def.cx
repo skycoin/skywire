@@ -2,15 +2,19 @@ package main
 
 // AgentChatTurnDef is one turn, the agent answering one user request: its
 // phase, which picks the tick system that acts on it next, the request, the
-// HTTP calls to the LLM so far, whether it failed, where its entries start
+// HTTP calls to the LLM so far, how it ended, where its entries start
 // in the conversation order, and the HTTP-out and HTTP-in objects of its
-// current call while they are live.
+// current call while they are live. The repeat counts are those of the
+// current request, and a repeat is no new call in llmHttpCallCount.
 type AgentChatTurnDef struct {
 	phaseCode i32
 	userRequestGid AgentChatUserRequestGid
 	llmHttpCallCount i32
-	failed bool
+	outcomeCode i32
 	conversationEntryFirstIndex i32
 	llmRequestGid AgentLlmRequestGid
 	llmReplyGid AgentLlmReplyGid
+	llmRequestTemporaryErrorRepeatCount i32
+	llmRequestUnusableReplyRepeatCount i32
+	llmRequestRepeatWaitMilliseconds i32
 }

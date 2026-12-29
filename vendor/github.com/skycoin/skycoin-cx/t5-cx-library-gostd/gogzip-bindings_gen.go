@@ -47,7 +47,7 @@ func opGogzipErrHeaderError(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs 
 
 // opGogzipNewReader is gzip.NewReader, func(r io.Reader) (*Reader, error).
 func opGogzipNewReader(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(io.Reader)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(io.Reader)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*io.Reader)(nil))
 		return
@@ -59,7 +59,7 @@ func opGogzipNewReader(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast
 
 // opGogzipNewWriter is gzip.NewWriter, func(w io.Writer) *Writer.
 func opGogzipNewWriter(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(io.Writer)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(io.Writer)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*io.Writer)(nil))
 		return
@@ -70,7 +70,7 @@ func opGogzipNewWriter(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast
 
 // opGogzipNewWriterLevel is gzip.NewWriterLevel, func(w io.Writer, level int) (*Writer, error).
 func opGogzipNewWriterLevel(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(io.Writer)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(io.Writer)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*io.Writer)(nil))
 		return
@@ -83,7 +83,7 @@ func opGogzipNewWriterLevel(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs 
 
 // opGogzipReaderClose is gzip.Reader.Close, func() error.
 func opGogzipReaderClose(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*gzip.Reader)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*gzip.Reader)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*gzip.Reader)(nil))
 		return
@@ -94,7 +94,7 @@ func opGogzipReaderClose(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []a
 
 // opGogzipReaderMultistream is gzip.Reader.Multistream, func(ok bool).
 func opGogzipReaderMultistream(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*gzip.Reader)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*gzip.Reader)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*gzip.Reader)(nil))
 		return
@@ -105,7 +105,7 @@ func opGogzipReaderMultistream(prgrm *ast.CXProgram, inputs []ast.CXValue, outpu
 
 // opGogzipReaderRead is gzip.Reader.Read, func(p []byte) (n int, err error).
 func opGogzipReaderRead(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*gzip.Reader)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*gzip.Reader)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*gzip.Reader)(nil))
 		return
@@ -119,12 +119,12 @@ func opGogzipReaderRead(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []as
 
 // opGogzipReaderReset is gzip.Reader.Reset, func(r io.Reader) error.
 func opGogzipReaderReset(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*gzip.Reader)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*gzip.Reader)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*gzip.Reader)(nil))
 		return
 	}
-	input1, found1 := objectReferenceObject(inputs[1].I32Get(prgrm)).(io.Reader)
+	input1, found1 := objectReferenceObject(prgrm, inputs[1].I32Get(prgrm)).(io.Reader)
 	if !found1 {
 		objectReferenceFault(prgrm, inputs[1].I32Get(prgrm), (*io.Reader)(nil))
 		return
@@ -135,7 +135,7 @@ func opGogzipReaderReset(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []a
 
 // opGogzipWriterClose is gzip.Writer.Close, func() error.
 func opGogzipWriterClose(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*gzip.Writer)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*gzip.Writer)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*gzip.Writer)(nil))
 		return
@@ -146,7 +146,7 @@ func opGogzipWriterClose(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []a
 
 // opGogzipWriterFlush is gzip.Writer.Flush, func() error.
 func opGogzipWriterFlush(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*gzip.Writer)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*gzip.Writer)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*gzip.Writer)(nil))
 		return
@@ -157,12 +157,12 @@ func opGogzipWriterFlush(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []a
 
 // opGogzipWriterReset is gzip.Writer.Reset, func(w io.Writer).
 func opGogzipWriterReset(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*gzip.Writer)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*gzip.Writer)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*gzip.Writer)(nil))
 		return
 	}
-	input1, found1 := objectReferenceObject(inputs[1].I32Get(prgrm)).(io.Writer)
+	input1, found1 := objectReferenceObject(prgrm, inputs[1].I32Get(prgrm)).(io.Writer)
 	if !found1 {
 		objectReferenceFault(prgrm, inputs[1].I32Get(prgrm), (*io.Writer)(nil))
 		return
@@ -172,7 +172,7 @@ func opGogzipWriterReset(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []a
 
 // opGogzipWriterWrite is gzip.Writer.Write, func(p []byte) (int, error).
 func opGogzipWriterWrite(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*gzip.Writer)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*gzip.Writer)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*gzip.Writer)(nil))
 		return

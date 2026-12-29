@@ -1,3 +1,5 @@
+// VIOLATION HOST-111: M, sin, pow and others of Go differ by processor in the last bit, needs one own implementation.
+
 package opcodes
 
 import (

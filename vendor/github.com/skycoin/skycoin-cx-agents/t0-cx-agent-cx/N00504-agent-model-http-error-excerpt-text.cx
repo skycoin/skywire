@@ -1,0 +1,6 @@
+package main
+
+// AgentModelHttpErrorExcerptText is the short beginning of the error text of the LLM server that a person may read.
+type AgentModelHttpErrorExcerptText struct {
+	AgentModelHttpErrorExcerptTextStr str
+}

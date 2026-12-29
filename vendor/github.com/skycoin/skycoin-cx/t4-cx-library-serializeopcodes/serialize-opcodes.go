@@ -5,25 +5,9 @@
 package serializeopcodes
 
 import (
-	reflecttable "github.com/skycoin/skycoin-cx/t2-cx-library-reflecttable"
+	reflecttable "github.com/skycoin/skycoin-cx/t2-cx-core-reflecttable"
 	"github.com/skycoin/skycoin-cx/t3-cx-core-ast"
 )
-
-// LibraryState is the state of the serialize library, its one global, see
-// D139 on #412. LibraryTypeTable is the type table of the reflect library,
-// shared and not built again.
-type LibraryState struct {
-	LibraryTypeTable ast.ReflectTable
-}
-
-// Library is the state of the serialize library.
-var Library LibraryState
-
-// LibraryPrepare gives the library the type table the reflect library
-// built for the run, before the old loop runs it.
-func LibraryPrepare(table ast.ReflectTable) {
-	Library.LibraryTypeTable = table
-}
 
 // cxValueBytes returns the bytes of value in place in program memory, so a
 // decode reaches the variable.
@@ -36,13 +20,13 @@ func cxValueBytes(prgrm *ast.CXProgram, cxValue *ast.CXValue) []byte {
 }
 
 func OpCxSerializeEncodedSizeInBytesGet(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	outputs[0].I32Set(prgrm, reflecttable.TypeEncodedSizeInBytesGet(Library.LibraryTypeTable.ReflectTableBytes, inputs[0].I64Get(prgrm)))
+	outputs[0].I32Set(prgrm, reflecttable.TypeEncodedSizeInBytesGet(prgrm.ProgramReflectTableOf().ReflectTableBytes, inputs[0].I64Get(prgrm)))
 }
 
 func OpCxSerializeValueEncode(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	outputs[0].I32Set(prgrm, reflecttable.ValueEncode(Library.LibraryTypeTable.ReflectTableBytes, prgrm.Memory, cxValueBytes(prgrm, &inputs[0]), inputs[1].I64Get(prgrm), cxValueBytes(prgrm, &inputs[2])))
+	outputs[0].I32Set(prgrm, reflecttable.ValueEncode(prgrm.ProgramReflectTableOf().ReflectTableBytes, prgrm.Memory, cxValueBytes(prgrm, &inputs[0]), inputs[1].I64Get(prgrm), cxValueBytes(prgrm, &inputs[2])))
 }
 
 func OpCxSerializeValueDecode(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	outputs[0].I32Set(prgrm, reflecttable.ValueDecode(Library.LibraryTypeTable.ReflectTableBytes, prgrm.Memory, cxValueBytes(prgrm, &inputs[0]), cxValueBytes(prgrm, &inputs[1]), inputs[2].I64Get(prgrm)))
+	outputs[0].I32Set(prgrm, reflecttable.ValueDecode(prgrm.ProgramReflectTableOf().ReflectTableBytes, prgrm.Memory, cxValueBytes(prgrm, &inputs[0]), cxValueBytes(prgrm, &inputs[1]), inputs[2].I64Get(prgrm)))
 }

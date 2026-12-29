@@ -18,7 +18,7 @@ import (
 
 	"github.com/skycoin/skycoin-cx/t0-cx-core-digest"
 	"github.com/skycoin/skycoin-cx/t0-cx-core-syspackages"
-	"github.com/skycoin/skycoin-cx/t0-cx-library-driver/t0-cx-runtime-hostpath"
+	"github.com/skycoin/skycoin-cx/t0-cx-library-driver/t0-cx-core-hostpath"
 )
 
 // windowBytes is the zstd window. A core is about 5.5 MB, so the window holds
@@ -47,7 +47,7 @@ func FileName(libraries []syspackages.PackageLibraryName, goos PlatformOperating
 }
 
 // LibraryTags returns the go build tags that select libraries in
-// t6-cx-command-core, cxcorelibrary<library> for each.
+// t7-cx-command-core, cxcorelibrary<library> for each.
 func LibraryTags(libraries []syspackages.PackageLibraryName) []string {
 	tags := make([]string, 0, len(libraries))
 	for _, library := range libraries {

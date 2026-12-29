@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -267,20 +268,22 @@ func replyToolCallCount(reply []byte) int {
 
 // modelExchange answers a model request of a run: from the cache, or from
 // the run's backend, and adds its tokens, cost and tool calls to the turn.
-func (s *server) modelExchange(r *run, body []byte) (int, []byte, error) {
+func (s *server) modelExchange(r *run, body []byte) (modelbackend.ProviderReply, error) {
 	s.mu.Lock()
 	runRecord := r.record
 	s.mu.Unlock()
 	backend := s.backends[runRecord.Backend]
 	if backend == nil {
-		return 0, nil, api.ErrorMake(api.CodeBackendNotFound, "no backend %q", runRecord.Backend)
+		return modelbackend.ProviderReply{}, api.ErrorMake(api.CodeBackendNotFound, "no backend %q", runRecord.Backend)
 	}
 	e := exchange{request: body, start: time.Now(), model: runRecord.Model}
 	var err error
-	e.status, e.reply, e.cache, err = s.modelAnswer(r, backend, runRecord, body)
+	var forwarded modelbackend.ProviderReply
+	forwarded, e.cache, err = s.modelAnswer(r, backend, runRecord, body)
+	e.status, e.reply = forwarded.Status, forwarded.Reply
 	e.elapsedNanoseconds = time.Since(e.start).Nanoseconds()
 	if err != nil {
-		return 0, nil, err
+		return modelbackend.ProviderReply{}, err
 	}
 	var replyModel string
 	e.usage, replyModel, e.usageSet = modelbackend.UsageRead(e.reply)
@@ -303,6 +306,8 @@ func (s *server) modelExchange(r *run, body []byte) (int, []byte, error) {
 		t.TokensOut += e.usage.TokensOut
 		t.CacheRead += e.usage.TokensCacheRead
 		t.CacheWrite += e.usage.TokensCacheWrite
+		t.CacheReadReported = t.CacheReadReported || e.usage.CacheReadReported
+		t.CacheWriteReported = t.CacheWriteReported || e.usage.CacheWriteReported
 		if e.usageSet && !priced {
 			t.CostUnknown = true
 		}
@@ -319,35 +324,39 @@ func (s *server) modelExchange(r *run, body []byte) (int, []byte, error) {
 	}
 	s.mu.Unlock()
 	s.llmEvent(r, e)
-	return e.status, e.reply, nil
+	return forwarded, nil
 }
 
 // backendForward sends a request to the backend: the stub answers it in
 // the server, any other provider gets a copy with the run's model, reply
 // limit and reasoning. Only that copy changes and only it carries the key.
-func (s *server) backendForward(backend *backendConfig, runRecord api.Run, body []byte) (int, []byte, error) {
+func (s *server) backendForward(backend *backendConfig, runRecord api.Run, body []byte) (modelbackend.ProviderReply, error) {
 	if backend.listing.Provider == api.BackendStub {
-		return modelstub.ReplyFor(body)
+		answer, err := modelstub.ReplyForAttempt(body, s.stubAttemptCounter.AttemptCountNext(runRecord.Identifier, body))
+		if err == nil && answer.ConnectionDropped {
+			err = errors.New("the stub dropped the connection")
+		}
+		return modelbackend.ProviderReply{Status: answer.Status, Reply: answer.Body, RetryAfterSecondsText: answer.RetryAfterText}, err
 	}
 	forwarded := body
 	var err error
 	if runRecord.Model != "" && runRecord.Model != modelbackend.RequestModel(body) {
 		if forwarded, err = modelbackend.RequestModelSet(forwarded, runRecord.Model); err != nil {
-			return 0, nil, err
+			return modelbackend.ProviderReply{}, err
 		}
 	}
 	maxTokens, reasoning, err := forwardLimits(backend, runRecord)
 	if err != nil {
-		return 0, nil, err
+		return modelbackend.ProviderReply{}, err
 	}
 	if maxTokens > 0 || reasoning != nil {
 		if forwarded, err = modelbackend.RequestLimitsSet(forwarded, maxTokens, reasoning); err != nil {
-			return 0, nil, err
+			return modelbackend.ProviderReply{}, err
 		}
 	}
 	if backend.promptCache {
 		if forwarded, err = modelbackend.RequestCacheMark(forwarded); err != nil {
-			return 0, nil, err
+			return modelbackend.ProviderReply{}, err
 		}
 	}
 	client := http.DefaultClient

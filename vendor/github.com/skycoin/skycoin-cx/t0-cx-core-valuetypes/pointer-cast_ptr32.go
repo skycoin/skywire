@@ -7,11 +7,6 @@ type Pointer uint32
 const PointerSizeBytes = UI32SizeBytes
 const InvalidPointer = Pointer(MaxUint32)
 
-func PtrToI32Cast(pointer Pointer) int32 {
-	panicIf(int64(pointer) > int64(MaxInt32), CXRuntimeInvalidCast)
-	return int32(pointer)
-}
-
 func PtrToUI32Cast(pointer Pointer) uint32 {
 	return uint32(pointer)
 }
@@ -25,18 +20,19 @@ func IntToPtrCast(integer int) Pointer {
 	return Pointer(integer)
 }
 
-func UI64ToPtrCast(integer uint64) Pointer {
-	panicIf(integer > uint64(InvalidPointer), CXRuntimeInvalidCast)
-	return Pointer(integer)
-}
-
+// F32ToPtrCast gives InvalidPointer, the largest size, for a value out of range.
 func F32ToPtrCast(floatingPoint float32) Pointer {
-	panicIf(floatingPoint < 0 || uint64(floatingPoint) > uint64(InvalidPointer), CXRuntimeInvalidCast)
+	if !(floatingPoint >= 0 && floatingPoint < float32(InvalidPointer)) {
+		return InvalidPointer
+	}
 	return Pointer(floatingPoint)
 }
 
+// F64ToPtrCast gives InvalidPointer, the largest size, for a value out of range.
 func F64ToPtrCast(floatingPoint float64) Pointer {
-	panicIf(floatingPoint < 0 || uint64(floatingPoint) > uint64(InvalidPointer), CXRuntimeInvalidCast)
+	if !(floatingPoint >= 0 && floatingPoint < float64(InvalidPointer)) {
+		return InvalidPointer
+	}
 	return Pointer(floatingPoint)
 }
 

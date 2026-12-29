@@ -112,7 +112,7 @@ func (s *state) printfEmit(code []ir.Instr, steps []printfStep, values []operand
 			in = ir.Instr{InstrOpcode: ir.OpcodePrintText, InstrN: uint32(len(s.stateImage.ImageText)), InstrM: uint32(len(step.printfStepText))}
 			s.stateImage.ImageText = append(s.stateImage.ImageText, step.printfStepText...)
 		} else {
-			operandSet(&in, 0, values[step.printfStepInput])
+			operandSet(s.stateProgram, &in, 0, values[step.printfStepInput])
 		}
 		if step.printfStepPlan != nil {
 			in.InstrN, in.InstrM = uint32(len(s.stateImage.ImageText)), uint32(len(step.printfStepPlan))
@@ -231,7 +231,7 @@ func (s *state) printfVerb(verb byte, signatureIndex ast.CXTypeSignatureIndex) (
 	printValueStepMake := func(typ valuetypes.Code, verb byte) (printfStep, bool, ReasonCode) {
 		return printfStep{
 			printfStepInstr:     ir.Instr{InstrOpcode: ir.OpcodePrintValue, InstrM: uint32(typ), InstrN: uint32(verb)},
-			printfStepSizeBytes: pointerToUint32(typ.Size()),
+			printfStepSizeBytes: pointerToUint32(s.stateProgram, typ.Size()),
 		}, true, ReasonNone
 	}
 	str := func(mode ir.PrintStrMode) (printfStep, bool, ReasonCode) {

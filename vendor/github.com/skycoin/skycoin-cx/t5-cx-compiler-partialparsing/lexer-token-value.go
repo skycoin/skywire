@@ -1,7 +1,6 @@
 package partialparsing
 
 import (
-	"fmt"
 	"io"
 	"strings"
 
@@ -14,11 +13,6 @@ import (
 var CurrentFile ast.SourceFileGid
 
 func (yylex Lexer) Error(e string) {
-	if inREPL {
-		fmt.Printf("syntax error: %s\n", e)
-		yylex.stop()
-		return
-	}
 	// CompileErrorSyntaxText takes the token as Go text.
 	tokenText := ""
 	switch {
@@ -58,10 +52,6 @@ func (yylex *Lexer) Lex(lval *yySymType) int {
 func LexerNew(rdr io.Reader) *Lexer {
 	lx := &Lexer{}
 	lx.init(rdr, func(l, c int, problem lexerProblemText) {
-		// The REPL recovers this panic and keeps going.
-		if ast.InREPL {
-			panic(fmt.Sprintf("[%d:%d] %s\n", l, c, problem))
-		}
 		Program.CXProgramCompileErrorAddPosition(ast.CompileErrorCodeText, CurrentFile, l, c, ast.CompileErrorOperands{ast.CompileErrorOperandIntern(Program, problem)})
 	})
 	return lx

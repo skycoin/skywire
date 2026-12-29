@@ -1,5 +1,7 @@
 //go:build !tinygo
 
+// VIOLATION HOST-055: P, starts the CPU profile of the process. It moves to cx-host.
+
 package profiling
 
 import (

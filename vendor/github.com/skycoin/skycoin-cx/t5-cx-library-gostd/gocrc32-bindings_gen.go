@@ -34,7 +34,7 @@ func gocrc32Functions() []extension.Function {
 // opGocrc32Checksum is crc32.Checksum, func(data []byte, tab *Table) uint32.
 func opGocrc32Checksum(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
 	input0 := sliceUI8Read(prgrm, &inputs[0])
-	input1, found1 := objectReferenceObject(inputs[1].I32Get(prgrm)).(*crc32.Table)
+	input1, found1 := objectReferenceObject(prgrm, inputs[1].I32Get(prgrm)).(*crc32.Table)
 	if !found1 {
 		objectReferenceFault(prgrm, inputs[1].I32Get(prgrm), (*crc32.Table)(nil))
 		return
@@ -67,7 +67,7 @@ func opGocrc32MakeTable(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []as
 
 // opGocrc32New is crc32.New, func(tab *Table) hash.Hash32.
 func opGocrc32New(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*crc32.Table)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*crc32.Table)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*crc32.Table)(nil))
 		return
@@ -85,7 +85,7 @@ func opGocrc32NewIEEE(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.
 // opGocrc32Update is crc32.Update, func(crc uint32, tab *Table, p []byte) uint32.
 func opGocrc32Update(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
 	input0 := inputs[0].UI32Get(prgrm)
-	input1, found1 := objectReferenceObject(inputs[1].I32Get(prgrm)).(*crc32.Table)
+	input1, found1 := objectReferenceObject(prgrm, inputs[1].I32Get(prgrm)).(*crc32.Table)
 	if !found1 {
 		objectReferenceFault(prgrm, inputs[1].I32Get(prgrm), (*crc32.Table)(nil))
 		return
@@ -98,7 +98,7 @@ func opGocrc32Update(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.C
 
 // opGocrc32Hash32BlockSize is hash.Hash32.BlockSize, func() int.
 func opGocrc32Hash32BlockSize(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(hash.Hash32)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(hash.Hash32)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*hash.Hash32)(nil))
 		return
@@ -109,7 +109,7 @@ func opGocrc32Hash32BlockSize(prgrm *ast.CXProgram, inputs []ast.CXValue, output
 
 // opGocrc32Hash32Reset is hash.Hash32.Reset, func().
 func opGocrc32Hash32Reset(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(hash.Hash32)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(hash.Hash32)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*hash.Hash32)(nil))
 		return
@@ -119,7 +119,7 @@ func opGocrc32Hash32Reset(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []
 
 // opGocrc32Hash32Size is hash.Hash32.Size, func() int.
 func opGocrc32Hash32Size(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(hash.Hash32)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(hash.Hash32)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*hash.Hash32)(nil))
 		return
@@ -130,7 +130,7 @@ func opGocrc32Hash32Size(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []a
 
 // opGocrc32Hash32Sum is hash.Hash32.Sum, func(b []byte) []byte.
 func opGocrc32Hash32Sum(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(hash.Hash32)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(hash.Hash32)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*hash.Hash32)(nil))
 		return
@@ -143,7 +143,7 @@ func opGocrc32Hash32Sum(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []as
 
 // opGocrc32Hash32Sum32 is hash.Hash32.Sum32, func() uint32.
 func opGocrc32Hash32Sum32(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(hash.Hash32)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(hash.Hash32)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*hash.Hash32)(nil))
 		return
@@ -154,7 +154,7 @@ func opGocrc32Hash32Sum32(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []
 
 // opGocrc32Hash32Write is hash.Hash32.Write, func(p []byte) (n int, err error).
 func opGocrc32Hash32Write(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(hash.Hash32)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(hash.Hash32)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*hash.Hash32)(nil))
 		return

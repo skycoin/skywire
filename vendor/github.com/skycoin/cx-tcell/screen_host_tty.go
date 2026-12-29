@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/gdamore/tcell/v3"
-	terminal "github.com/skycoin/skycoin-cx/t0-cx-library-terminal"
+	terminal "github.com/skycoin/skycoin-cx/t0-cx-core-terminal"
 )
 
 // screenHostPollInterval is how often screenHostTty looks for keys and for a

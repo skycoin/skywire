@@ -163,6 +163,8 @@ func totalsSet(record *settings, prefix string, t api.Totals) {
 		setInt(prefix+"tokens_out", t.TokensOut).
 		setInt(prefix+"cache_read", t.CacheRead).
 		setInt(prefix+"cache_write", t.CacheWrite).
+		set(prefix+"cache_read_reported", strconv.FormatBool(t.CacheReadReported)).
+		set(prefix+"cache_write_reported", strconv.FormatBool(t.CacheWriteReported)).
 		setFloat(prefix+"cost_usd", t.CostUSD).
 		setFloat(prefix+"cost_saved_usd", t.CostSavedUSD).
 		set(prefix+"cost_unknown", strconv.FormatBool(t.CostUnknown)).
@@ -176,19 +178,22 @@ func totalsSet(record *settings, prefix string, t api.Totals) {
 
 func totalsGet(record *settings, prefix string) api.Totals {
 	return api.Totals{
-		TokensIn:     record.getInt(prefix + "tokens_in"),
-		TokensOut:    record.getInt(prefix + "tokens_out"),
-		CacheRead:    record.getInt(prefix + "cache_read"),
-		CacheWrite:   record.getInt(prefix + "cache_write"),
-		CostUSD:      record.getFloat(prefix + "cost_usd"),
-		CostSavedUSD: record.getFloat(prefix + "cost_saved_usd"),
-		CostUnknown:  record.getText(prefix+"cost_unknown") == "true",
-		CacheHits:    int(record.getInt(prefix + "cache_hits")),
-		CacheMisses:  int(record.getInt(prefix + "cache_misses")),
-		Rounds:       int(record.getInt(prefix + "rounds")),
-		ToolRuns:     int(record.getInt(prefix + "tool_runs")),
-		ModelSeconds: record.getFloat(prefix + "model_seconds"),
-		WallSeconds:  record.getFloat(prefix + "wall_seconds"),
+		TokensIn:   record.getInt(prefix + "tokens_in"),
+		TokensOut:  record.getInt(prefix + "tokens_out"),
+		CacheRead:  record.getInt(prefix + "cache_read"),
+		CacheWrite: record.getInt(prefix + "cache_write"),
+		// A record from before the flags holds a count above 0 only when it was reported.
+		CacheReadReported:  record.getText(prefix+"cache_read_reported") == "true" || record.getInt(prefix+"cache_read") > 0,
+		CacheWriteReported: record.getText(prefix+"cache_write_reported") == "true" || record.getInt(prefix+"cache_write") > 0,
+		CostUSD:            record.getFloat(prefix + "cost_usd"),
+		CostSavedUSD:       record.getFloat(prefix + "cost_saved_usd"),
+		CostUnknown:        record.getText(prefix+"cost_unknown") == "true",
+		CacheHits:          int(record.getInt(prefix + "cache_hits")),
+		CacheMisses:        int(record.getInt(prefix + "cache_misses")),
+		Rounds:             int(record.getInt(prefix + "rounds")),
+		ToolRuns:           int(record.getInt(prefix + "tool_runs")),
+		ModelSeconds:       record.getFloat(prefix + "model_seconds"),
+		WallSeconds:        record.getFloat(prefix + "wall_seconds"),
 	}
 }
 
@@ -197,6 +202,8 @@ func totalsAdd(sum *api.Totals, t api.Totals) {
 	sum.TokensOut += t.TokensOut
 	sum.CacheRead += t.CacheRead
 	sum.CacheWrite += t.CacheWrite
+	sum.CacheReadReported = sum.CacheReadReported || t.CacheReadReported
+	sum.CacheWriteReported = sum.CacheWriteReported || t.CacheWriteReported
 	sum.CostUSD += t.CostUSD
 	sum.CostSavedUSD += t.CostSavedUSD
 	sum.CostUnknown = sum.CostUnknown || t.CostUnknown

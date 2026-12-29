@@ -6,4 +6,4 @@ type PackageModuleDirectoryName string
 
 // PackageHostCommandLayer is the package that runs host commands. No
 // utility package may import it.
-const PackageHostCommandLayer PackageModuleDirectoryName = "t0-cx-runtime-hostcommand"
+const PackageHostCommandLayer PackageModuleDirectoryName = "t0-cx-core-hostcommand"

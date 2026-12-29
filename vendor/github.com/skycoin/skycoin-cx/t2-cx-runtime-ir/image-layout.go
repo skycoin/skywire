@@ -27,7 +27,7 @@ const ImageCallDepthMax = uint32(opcodetable.CallStackFrameCount)
 // libraries, which run on the block at sp (decision D119).
 const (
 	OpcodeLibraryFirst = OpcodeCipherHashStateNew
-	OpcodeLibraryLast  = OpcodeCompilerCxCompilerAstRelease
+	OpcodeLibraryLast  = OpcodeHostAbiLast
 )
 
 // OpcodeReflectFirst and OpcodeReflectLast bound the opcodes of the reflect
@@ -65,6 +65,13 @@ const (
 const (
 	OpcodeCompilerFirst = OpcodeCompilerCxCompilerSourceFileAppend
 	OpcodeCompilerLast  = OpcodeCompilerCxCompilerAstRelease
+)
+
+// OpcodeHostAbiFirst and OpcodeHostAbiLast bound the commands of the host
+// ABI, in the order of opcodetable.OpcodeHostAbiFirst on.
+const (
+	OpcodeHostAbiFirst = OpcodeHostAbiTestSumProduct
+	OpcodeHostAbiLast  = OpcodeHostAbiClockMonotonicNanosecondsWait
 )
 
 // OpcodeStrFirst and OpcodeStrLast bound the str opcodes that allocate

@@ -41,7 +41,7 @@ func Library() extension.Library {
 	functions = append(functions, gounicodeFunctions()...)
 	functions = append(functions, goutf16Functions()...)
 	functions = append(functions, goutf8Functions()...)
-	return extension.Library{LibraryRunEnd: objectReferenceTableReset, LibraryFunctions: functions}
+	return extension.Library{LibraryProgramsConcurrent: true, LibraryProgramRunEnd: objectReferenceTableDrop, LibraryFunctions: functions}
 }
 
 // sliceF32Read returns a copy of the elements of a CX slice input.

@@ -3,10 +3,12 @@ package vm
 import (
 	"sync/atomic"
 
+	hostcommand "github.com/skycoin/skycoin-cx/t0-cx-core-hostcommand"
+	"github.com/skycoin/skycoin-cx/t0-cx-core-terminal"
 	"github.com/skycoin/skycoin-cx/t0-cx-core-valuetypes"
-	"github.com/skycoin/skycoin-cx/t0-cx-library-terminal"
-	hostcommand "github.com/skycoin/skycoin-cx/t0-cx-runtime-hostcommand"
+	hostabi "github.com/skycoin/skycoin-cx/t1-cx-core-hostabi"
 	"github.com/skycoin/skycoin-cx/t1-cx-core-opcodetable"
+	"github.com/skycoin/skycoin-cx/t2-cx-core-runstate"
 	"github.com/skycoin/skycoin-cx/t2-cx-runtime-ir"
 )
 
@@ -42,11 +44,14 @@ type Machine struct {
 	MachineCompiler CompilerOpcodeRunner
 	// MachineHostProvider runs the file commands of the slow path, set by
 	// the host as CXProgram.ProgramHostProvider is, docs/Sandbox.md.
+	// VIOLATION HOST-099: H, the machine holds the old command layer beside the ABI. It moves to cx-host.
 	MachineHostProvider hostcommand.Provider
 	// MachineFiles holds the open files and the file log of the program, which
 	// an image it runs shares. The host sets it.
-	MachineFiles         *MachineFileState
-	machineCommand       hostcommand.Command
+	MachineFiles *MachineFileState
+	// VIOLATION HOST-100: H, the machine holds a command of the old layer. It moves to cx-host.
+	machineCommand hostcommand.Command
+	// VIOLATION HOST-101: H, the machine holds a result of the old layer. It moves to cx-host.
 	machineCommandResult hostcommand.CommandResult
 	// The heap, see machine-heap-allocate.go. Its fields are those of HeapSegmentStruct
 	// of the old loop. MachineHeapRequest is the size of the allocation
@@ -64,13 +69,31 @@ type Machine struct {
 	MachineHeapFreeRatioMaximum float32
 	// MachineStopRequested stops the run with StopProgramStopped at the next
 	// backward jump once another goroutine sets it. It is never nil.
+	// VIOLATION HOST-102: H, another goroutine stops the run at a step that differs by run, needs that step in the record.
 	MachineStopRequested      *atomic.Bool
 	machineStopRequestedNever atomic.Bool
 	// MachineTerminal is the terminal library of the program, never nil, and
 	// MachineNet its net library, nil for a program without it. The host sets
 	// them.
+	// VIOLATION HOST-103: H, the machine holds the terminal of the host. It moves to cx-host.
 	MachineTerminal *terminal.ProgramState
 	MachineNet      *MachineNetState
+	// MachineRunState is the run state the machine shares with its program,
+	// never nil. The host sets it.
+	MachineRunState *runstate.CxRunState
+	// machineRunStateParent is true for an image that another machine runs, whose
+	// stops are no state of the run.
+	machineRunStateParent bool
+	// machineEntry is the function that Run started.
+	machineEntry uint32
+	// machineTimeWaiting is true from StopTimeWait to the next Resume.
+	machineTimeWaiting bool
+	// MachineHostAbi is the host ABI of the program, nil for a program without
+	// it. The host sets it.
+	MachineHostAbi *hostabi.ProgramState
+	// MachineClockHostAbi is the host ABI that the clock opcodes read. An image
+	// of sys/cxir has it too and no MachineHostAbi. The host sets it.
+	MachineClockHostAbi *hostabi.ProgramState
 	// MachineExitCode is the code of the os.Exit that stopped the run with
 	// StopProgramExit.
 	MachineExitCode int32
@@ -81,6 +104,7 @@ type Machine struct {
 	MachineArgumentsAddress uint32
 	// MachineProgramRun runs osproc.Run for OpcodeOsprocRun, set by the host,
 	// nil where the osproc library is not linked.
+	// VIOLATION HOST-104: H, the machine holds a function that starts a process. It moves to cx-host.
 	MachineProgramRun ProgramRunner
 	// MachineExtensionCall runs the vm form of a registered function for
 	// OpcodeExtensionCall, set by the host, nil where none is registered.
@@ -97,6 +121,7 @@ type Machine struct {
 
 // MachineNew sizes the memory of a machine for image and gives it an output
 // buffer of outputSizeBytes bytes, at least MachineOutputMin.
+// VIOLATION HOST-105: H, makes a terminal state of the host for every machine. It moves to cx-host.
 func MachineNew(image *ir.Image, outputSizeBytes int) *Machine {
 	machine := &Machine{MachineImage: image}
 	machine.machineDataEnd = ir.ImageDataEnd(image)
@@ -106,6 +131,7 @@ func MachineNew(image *ir.Image, outputSizeBytes int) *Machine {
 	machine.MachineHeapFreeRatioMaximum = opcodetable.HeapFreeRatioMaximumDefault
 	machine.MachineStopRequested = &machine.machineStopRequestedNever
 	machine.MachineTerminal = &terminal.ProgramState{}
+	machine.MachineRunState = &runstate.CxRunState{}
 	machine.machineHeapEnd = machine.machineDataEnd + image.ImageHeapSizeBytes
 	machine.MachineMemory = make([]byte, int(ir.ImageScratchStart(image))+int(image.ImageScratchSizeBytes)+ir.ImageCheckTailSizeBytes)
 	machine.MachineOutput = make([]byte, 0, max(outputSizeBytes, MachineOutputMin))
@@ -129,6 +155,7 @@ func (machine *Machine) Reset() {
 	machine.machinePrintCursor = 0
 	machine.machineFormatSizeBytes = 0
 	machine.MachineTestFailures = 0
+	machine.machineTimeWaiting = false
 	machine.MachineDepth = 0
 	machine.heapReset()
 }
@@ -140,11 +167,13 @@ func (machine *Machine) Run(entry uint32, framePointer uint32) Stop {
 	image := machine.MachineImage
 	machine.MachineDepth = 0
 	machine.MachineFunction = entry
+	machine.machineEntry = entry
 	machine.MachinePc = 0
 	machine.MachineFramePointer = framePointer
 	machine.MachineStackPointer = framePointer + image.ImageFuncs[entry].FuncFrameSizeBytes
 	if machine.MachineStackPointer > image.ImageStackSizeBytes || machine.MachineStackPointer < framePointer {
 		machine.MachineStackPointer = framePointer
+		machine.runStateCodeStopSet(StopStackOverflow)
 		return StopStackOverflow
 	}
 	machine.machineResumePc = 0
@@ -153,14 +182,29 @@ func (machine *Machine) Run(entry uint32, framePointer uint32) Stop {
 
 // Resume continues a run after a resumable stop.
 func (machine *Machine) Resume() Stop {
+	if machine.machineTimeWaiting && !machine.clockWaitFinish() {
+		machine.runStateCodeStopSet(StopProgramStopped)
+		return StopProgramStopped
+	}
+	if !machine.machineRunStateParent {
+		machine.MachineRunState.CxRunStateCodeSet(runstate.CxRunStateCodeInstructionsExecute)
+	}
 	for {
 		stop := machine.loop()
 		machine.machineResumePc--
 		machine.MachinePc = machine.machineResumePc
-		if stop == stopSlow {
+		switch stop {
+		case stopHostAbi:
+			if machine.MachineRunState.CxRunStateShortCommandsShown() {
+				stop = machine.hostAbiOpcodeShownRun()
+			} else {
+				stop = machine.hostAbiOpcodeRun()
+			}
+		case stopSlow:
 			stop = machine.slow()
 		}
 		if stop != stopSlow {
+			machine.runStateCodeStopSet(stop)
 			return stop
 		}
 	}

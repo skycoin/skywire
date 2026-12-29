@@ -34,7 +34,8 @@ const (
 	LibraryCodeClock     = 12
 	LibraryCodeRandom    = 13
 	LibraryCodeGraphics  = 14
-	LibraryCount         = 15
+	LibraryCodeHostAbi   = 15
+	LibraryCount         = 16
 )
 
 // LibraryPolicyEnabledWhenImported is the default policy for a library that
@@ -65,6 +66,7 @@ var LibraryTable = [...]Library{
 	{LibraryCodeClock, "clock", 2612020001, false, true},
 	{LibraryCodeRandom, "random", 2612020001, false, true},
 	{LibraryCodeGraphics, "graphics", 2612020001, false, false},
+	{LibraryCodeHostAbi, "cx-host-abi", 2612280001, false, true},
 }
 
 // LibraryFunctionLifecycleTable is every function number ever assigned in a

@@ -12,7 +12,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 module=github.com/skycoin/skycoin-cx
 version=$(awk -v m="$module" '$1 == "#" && $2 == m { print $3 }' "$root/vendor/modules.txt")
 test -n "$version" || { echo "no $module in vendor/modules.txt" >&2; exit 1; }
-archive=$root/vendor/$module/t11-cx-command-cx/build_cores/build_cores.tar.zst
+archive=$root/vendor/$module/t8-cx-command-cx/build_cores/build_cores.tar.zst
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -34,7 +34,7 @@ for set in $sets; do
 	tags=$(echo "$set" | sed 's/^none$//; s/[a-z][a-z]*/cxcorelibrary&/g; s/,/ /g')
 	(cd "$moddir" && GOOS=$goos GOARCH=$goarch CGO_ENABLED=0 GOFLAGS= \
 		go build -trimpath -buildvcs=false -mod=readonly -ldflags=-s \
-		-tags="netgo osusergo cxcore $tags" -o "$work/cores/cx-core$suffix$exe" ./t6-cx-command-core)
+		-tags="netgo osusergo cxcore $tags" -o "$work/cores/cx-core$suffix$exe" ./t7-cx-command-core)
 done
 "$writer" -goos "$goos" -goarch "$goarch" -o "$archive" "$work/cores"
 ls -l "$archive"

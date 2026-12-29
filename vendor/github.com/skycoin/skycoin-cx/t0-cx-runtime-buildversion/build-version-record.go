@@ -1,3 +1,5 @@
+// VIOLATION HOST-036: E, reads the version that the Go tool wrote into the binary, no program sees it.
+
 // Package buildversion reads the version of cx from the build information
 // that the Go toolchain stamps into every binary, runtime/debug.BuildInfo.
 package buildversion

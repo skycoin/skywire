@@ -1,9 +1,11 @@
 //go:build !nocxos
 
+// VIOLATION HOST-122: P, starts a process of the host and waits for it in goroutines. It needs the new command
+// cx-host-abi.executable_start.
+
 package fileopcodes
 
 import (
-	"bytes"
 	"errors"
 	"math"
 	"os"
@@ -12,7 +14,7 @@ import (
 	"time"
 	"unsafe"
 
-	hosttrace "github.com/skycoin/skycoin-cx/t1-cx-runtime-hosttrace"
+	hosttrace "github.com/skycoin/skycoin-cx/t1-cx-core-hosttrace"
 	stringpool "github.com/skycoin/skycoin-cx/t2-cx-core-stringpool"
 	"github.com/skycoin/skycoin-cx/t3-cx-core-ast"
 )
@@ -104,9 +106,9 @@ func osprocRunBytes(pool *stringpool.StringPool, words []stringpool.StringGid, c
 
 	cmd := exec.Command(args[0], args[1:]...)
 	cmd.Dir = unsafe.String(unsafe.SliceData(dir), len(dir))
-	var out bytes.Buffer
-	cmd.Stdout = &out
-	cmd.Stderr = &out
+	out := &commandRunOutput{commandRunOutputLimit: int(max(0, outputSizeMaxBytes))}
+	cmd.Stdout = out
+	cmd.Stderr = out
 
 	timeoutNanoseconds := time.Duration(math.MaxInt64)
 	if timeoutMilliseconds > 0 {
@@ -116,7 +118,7 @@ func osprocRunBytes(pool *stringpool.StringPool, words []stringpool.StringGid, c
 	if err := cmd.Start(); err != nil {
 		runError = OsprocRunStartFailed
 	} else {
-		done := make(chan error)
+		done := make(chan error, 1)
 		go func() { done <- cmd.Wait() }()
 
 		select {
@@ -140,11 +142,7 @@ func osprocRunBytes(pool *stringpool.StringPool, words []stringpool.StringGid, c
 		}
 	}
 
-	stdOutBytes := out.Bytes()
-	if (outputSizeMaxBytes > 0) && (len(stdOutBytes) > int(outputSizeMaxBytes)) {
-		stdOutBytes = stdOutBytes[0:outputSizeMaxBytes]
-	}
-	return runError, exitCode, stdOutBytes, words
+	return runError, exitCode, out.commandRunOutputBytesRead(), words
 }
 
 // osprocCommandSplit splits a osproc.Run command into words at spaces, tabs and

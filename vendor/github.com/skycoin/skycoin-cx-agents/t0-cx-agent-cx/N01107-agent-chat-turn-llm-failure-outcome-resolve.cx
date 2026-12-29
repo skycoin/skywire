@@ -1,0 +1,26 @@
+package main
+
+// agentChatTurnLlmFailureOutcomeResolve returns the outcome of a turn whose
+// last LLM reply holds no answer, from the status of the HTTP call and from
+// what the reply parse found in the body.
+func agentChatTurnLlmFailureOutcomeResolve(httpStatusCode i32, contextFull bool, parsed bool, builtinToolCallsTooMany bool) (outcomeCode i32) {
+	outcomeCode = AgentChatTurnOutcomeLlmServerErrorLasting
+	if contextFull {
+		outcomeCode = AgentChatTurnOutcomeLlmContextFull
+	} else if httpStatusCode == AgentModelHttpStatusSucceeded {
+		outcomeCode = AgentChatTurnOutcomeLlmReplyTextMissing
+		if builtinToolCallsTooMany {
+			outcomeCode = AgentChatTurnOutcomeLlmReplyBuiltinToolCallsTooMany
+		} else if !parsed {
+			outcomeCode = AgentChatTurnOutcomeLlmReplyJsonInvalid
+		}
+	} else if httpStatusCode == AgentModelHttpStatusConnectionFailed {
+		outcomeCode = AgentChatTurnOutcomeLlmConnectionFailed
+	} else if httpStatusCode == AgentModelHttpStatusTimeLimitPassed {
+		outcomeCode = AgentChatTurnOutcomeLlmTimeLimitPassed
+	} else if httpStatusCode == AgentModelHttpStatusRequestNotSent {
+		outcomeCode = AgentChatTurnOutcomeLlmRequestNotSent
+	} else if httpStatusCode == AgentModelHttpStatusRequestsTooMany || httpStatusCode == AgentModelHttpStatusServerFailed || httpStatusCode == AgentModelHttpStatusGatewayFailed || httpStatusCode == AgentModelHttpStatusServiceUnavailable || httpStatusCode == AgentModelHttpStatusGatewayTimeLimitPassed || httpStatusCode == AgentModelHttpStatusServerOverloaded {
+		outcomeCode = AgentChatTurnOutcomeLlmServerErrorTemporary
+	}
+}

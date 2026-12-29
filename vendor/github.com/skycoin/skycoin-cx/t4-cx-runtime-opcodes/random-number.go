@@ -4,39 +4,25 @@ package opcodes
 // self-containment. A generator written in CX from a seed argument replays.
 
 import (
-	"math/bits"
-	"math/rand"
-
-	// GCREACH: t3-cx-core-ast owns the heap and the GC roots. This file only reads the random
-	// source of the program, see docs/GarbageCollector.md.
+	hostabi "github.com/skycoin/skycoin-cx/t1-cx-core-hostabi"
+	// GCREACH: t3-cx-core-ast owns the heap and the GC roots. This file only
+	// asks the host of the program, see docs/GarbageCollector.md.
 	"github.com/skycoin/skycoin-cx/t3-cx-core-ast"
 )
 
-// randomBelow returns a number in [0, n), n above 0, from the seeded source
-// of prgrm or from the global source of math/rand without one. The seeded
-// reduction is Lemire's with rejection on 64 bits, so 32 and 64 bit hosts
-// draw the same numbers, which IntN of math/rand/v2 does not promise.
+// randomBelow returns a number in [0, n), n above 0.
 func randomBelow(prgrm *ast.CXProgram, n uint64) uint64 {
-	source := prgrm.ProgramRandomSource
-	if source == nil {
-		return uint64(rand.Int63n(int64(n)))
-	}
-	threshold := -n % n
 	for {
-		high, low := bits.Mul64(source.Uint64(), n)
-		if low >= threshold {
-			return high
+		below, accepted := hostabi.RandomNumberReduce(randomUint64(prgrm), n)
+		if accepted || prgrm.RuntimeFaultRaised() {
+			return below
 		}
 	}
 }
 
-// randomUint64 returns 64 random bits from the seeded source of prgrm, or
-// from the global source of math/rand without one.
+// randomUint64 returns 64 random bits from the host of prgrm.
 func randomUint64(prgrm *ast.CXProgram) uint64 {
-	if prgrm.ProgramRandomSource == nil {
-		return rand.Uint64()
-	}
-	return prgrm.ProgramRandomSource.Uint64()
+	return uint64(prgrm.ProgramHostNumberRead(hostabi.CommandTypeRandomI64Generate))
 }
 
 // randomInRange returns a number in [minimum, maximum), or

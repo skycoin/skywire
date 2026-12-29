@@ -14,7 +14,7 @@ const (
 	OpcodeGroupOsCore
 	// OpcodeGroupRegexp is t4-cx-library-regexp, left out by the noregexp tag.
 	OpcodeGroupRegexp
-	// OpcodeGroupCxfx is t6-cx-library-graphics, linked only with the cxfx tag.
+	// OpcodeGroupCxfx is t5-cx-library-graphics, linked only with the cxfx tag.
 	OpcodeGroupCxfx
 	// OpcodeGroupCipher is the cipher library in t4-cx-library-cipher, left out by the
 	// nocipher tag.
@@ -47,5 +47,8 @@ const (
 	// t5-cx-library-fileopcodes with the file library and which the nocxos tag
 	// leaves out (decisions D119 and D170).
 	OpcodeGroupOsproc
+	// OpcodeGroupHostAbi is the host ABI in t4-cx-library-hostabiopcodes, in every
+	// build and every core. The file commands are in OpcodeGroupFile.
+	OpcodeGroupHostAbi
 	OpcodeGroupCount
 )

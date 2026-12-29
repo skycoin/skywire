@@ -9,7 +9,7 @@ package compileropcodes
 
 import (
 	gidtag "github.com/skycoin/skycoin-cx/t0-cx-core-gidtag"
-	"github.com/skycoin/skycoin-cx/t0-cx-runtime-output"
+	"github.com/skycoin/skycoin-cx/t0-cx-core-output"
 	"github.com/skycoin/skycoin-cx/t1-cx-core-opcodetable"
 	"github.com/skycoin/skycoin-cx/t2-cx-runtime-ir"
 )

@@ -29,7 +29,7 @@ func (pkg *CXPackage) ImportGet(prgrm *CXProgram, impName stringpool.StringGid) 
 	// Now an arena getter, site S0161.
 	imp, err := prgrm.PackageFromArrayGet(pkg.Imports[impName])
 	if err != nil {
-		panic(err)
+		prgrm.RunInvariantErrorReport(err)
 	}
 	return imp, nil
 }

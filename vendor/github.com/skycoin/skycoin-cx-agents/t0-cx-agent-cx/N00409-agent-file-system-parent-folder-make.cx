@@ -1,0 +1,16 @@
+package main
+
+import "sys/string"
+import "sys/osproc"
+
+// agentFileSystemParentFolderMake makes the missing folders above the file at
+// path, spiffs/ and a name, with the run client. os.DirectoryCreate does not
+// run on vm. The path goes through a file, as a command would split it.
+func agentFileSystemParentFolderMake(hostClientCommand AgentHostCallCommandLineText, path AgentFileSystemPathHostText) (made bool) {
+	made = false
+	var below str = string.SubstringByByteRange(path.AgentFileSystemPathHostTextStr, 7, string.ByteLength(path.AgentFileSystemPathHostTextStr))
+	if agentFileSystemFileContentWrite(AgentFileSystemPathHostText{AgentFileSystemPathHostTextStr: "folder-path.txt"}, AgentFileSystemFileContentText{AgentFileSystemFileContentTextStr: below}) {
+		runError, exitCode, output := osproc.Run(string.Concatenation(hostClientCommand.AgentHostCallCommandLineTextStr, " mkdir -root spiffs -path-file folder-path.txt"), 0, 300000, ".")
+		made = runError == 0 && exitCode == 0
+	}
+}

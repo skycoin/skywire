@@ -7,41 +7,52 @@ import (
 
 	"github.com/skycoin/skycoin-cx/t0-cx-core-digest"
 	"github.com/skycoin/skycoin-cx/t0-cx-core-valuetypes"
-	"github.com/skycoin/skycoin-cx/t0-cx-library-cipherstate"
+	"github.com/skycoin/skycoin-cx/t1-cx-core-cipherstate"
+	"github.com/skycoin/skycoin-cx/t1-cx-core-opcodetable"
 	"github.com/skycoin/skycoin-cx/t3-cx-core-ast"
 	"github.com/skycoin/skycoin/src/cipher"
 )
 
-// HashTable holds the hash of each handle of t0-cx-library-cipherstate. Each hash
-// is made once and reset when its handle is taken, so a run allocates
-// nothing for it.
+// HashTable holds the hashes of one run, by the slot of its HashState. Each
+// hash is made once and reset for the next HashState of its slot.
 type HashTable struct {
-	HashTableHashes [cipherstate.HashStateCountMax]hash.Hash
+	HashTableHashes [cipherstate.HashStateMngCap]hash.Hash
+	// HashTableGids is the HashState each hash belongs to. The vm takes a
+	// state without this package, so another Gid means a new hash.
+	HashTableGids [cipherstate.HashStateMngCap]cipherstate.HashStateGid
 	// HashTableDigestScratch receives HashStateSum, so the sum
 	// allocates nothing.
 	HashTableDigestScratch [digest.CxHashSizeBytes]byte
 }
 
-// VIOLATION: state outside State. Owner: t4-cx-library-cipher; moves to a per program state with the cxfx tables, see D45.
-var cipherHashTable HashTable
-
-// cipherHashTablePrepare makes every hash of the table once, before a run.
-func cipherHashTablePrepare() {
-	for hashStateIndex := range cipherHashTable.HashTableHashes {
-		if cipherHashTable.HashTableHashes[hashStateIndex] == nil {
-			cipherHashTable.HashTableHashes[hashStateIndex] = digest.CxHashNew()
-		}
+// hashTableOf returns the hashes of the run of prgrm, made at first use.
+func hashTableOf(prgrm *ast.CXProgram) *HashTable {
+	state := &prgrm.CxRunState.CxRunStateLibraries[opcodetable.LibraryCodeCipher]
+	table, found := (*state).(*HashTable)
+	if !found {
+		table = &HashTable{}
+		*state = table
 	}
+	return table
 }
 
 // cipherHashTaken returns the hash of a taken handle, or nil after it
 // raised the runtime error of a handle that names no taken state.
 func cipherHashTaken(prgrm *ast.CXProgram, hashStateIndex int32) hash.Hash {
-	if !cipherstate.HashStateTaken(hashStateIndex) {
+	gid := prgrm.CxRunState.HashStateMng.HashStateGidOfIndex(hashStateIndex)
+	if gid == cipherstate.HashStateGidNil {
 		ast.RuntimeFaultRaise(prgrm, cipherstate.HashStateInvalid{})
 		return nil
 	}
-	return cipherHashTable.HashTableHashes[hashStateIndex]
+	table := hashTableOf(prgrm)
+	if table.HashTableGids[hashStateIndex] != gid {
+		if table.HashTableHashes[hashStateIndex] == nil {
+			table.HashTableHashes[hashStateIndex] = digest.CxHashNew()
+		}
+		table.HashTableHashes[hashStateIndex].Reset()
+		table.HashTableGids[hashStateIndex] = gid
+	}
+	return table.HashTableHashes[hashStateIndex]
 }
 
 // cipherBytesView returns the elements of the []ui8 value, a view of program
@@ -94,12 +105,11 @@ func OpCipherHashOfBytes(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []a
 
 // OpCipherHashStateNew is cipher.HashStateNew, a new incremental hash.
 func OpCipherHashStateNew(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	hashStateIndex, free := cipherstate.HashStateNew()
+	hashStateIndex, free := prgrm.CxRunState.HashStateMng.HashStateNew()
 	if !free {
 		ast.RuntimeFaultRaise(prgrm, cipherstate.HashStateTableFull{})
 		return
 	}
-	cipherHashTable.HashTableHashes[hashStateIndex].Reset()
 	outputs[0].I32Set(prgrm, hashStateIndex)
 }
 
@@ -118,13 +128,13 @@ func OpCipherHashStateSum(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []
 	if state == nil {
 		return
 	}
-	digest := state.Sum(cipherHashTable.HashTableDigestScratch[:0])
+	digest := state.Sum(hashTableOf(prgrm).HashTableDigestScratch[:0])
 	cipherBytesOutput(prgrm, &outputs[0], digest)
 }
 
 // OpCipherHashStateRelease is cipher.HashStateRelease, which frees a state.
 func OpCipherHashStateRelease(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	if !cipherstate.HashStateRelease(inputs[0].I32Get(prgrm)) {
+	if !prgrm.CxRunState.HashStateMng.HashStateIndexRelease(inputs[0].I32Get(prgrm)) {
 		ast.RuntimeFaultRaise(prgrm, cipherstate.HashStateInvalid{})
 	}
 }
@@ -190,4 +200,9 @@ func cipherSliceOutput(prgrm *ast.CXProgram, output *ast.CXValue, content []byte
 		return
 	}
 	cipherBytesOutput(prgrm, output, content)
+}
+
+// LibraryStateRelease drops the hashes, which hold nothing of the host.
+func (table *HashTable) LibraryStateRelease() {
+	*table = HashTable{}
 }

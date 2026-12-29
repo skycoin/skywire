@@ -5,6 +5,7 @@ import (
 	"strconv"
 
 	"github.com/skycoin/skycoin-cx/t0-cx-core-valuetypes"
+	"github.com/skycoin/skycoin-cx/t2-cx-core-runstate"
 	// GCREACH: t3-cx-core-ast owns the heap and the GC roots. This file allocates strs, which
 	// adds to the GC pressure, see docs/GarbageCollector.md.
 	"github.com/skycoin/skycoin-cx/t3-cx-core-ast"
@@ -91,7 +92,9 @@ func assertFailurePrint(prgrm *ast.CXProgram, testDescription []byte) {
 		line = append(line, testDescription...)
 	}
 	line = append(line, '\n')
+	previous := prgrm.CxRunState.CxRunStateCodeSet(runstate.CxRunStateCodeTestFailureReport)
 	prgrm.ProgramStdoutWriterOf().Write(line)
+	prgrm.CxRunState.CxRunStateCodeSet(previous)
 	formatBufferKeep(prgrm, line)
 }
 

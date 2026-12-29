@@ -5,10 +5,10 @@ import "sys/time"
 // agentRunStageSetup is the setup stage main calls after agentRunStageInit:
 // it reads the settings, stamps the run start, fills the host call kind
 // names of the recording and fills the tool table once, in kind order, so
-// the slot of each definition is its kind. run_cx and check are enabled
-// only when ++code-tools-enabled names them. The names, descriptions and
-// input schemas are the ones of femtoclaw, so the codingbench solutions and
-// the code tool command work unchanged.
+// the slot of each definition is its kind. run_cx, check and desktop are
+// enabled only when ++code-tools-enabled names them. The names,
+// descriptions and input schemas are the ones of femtoclaw, except desktop,
+// so the codingbench solutions and the code tool command work unchanged.
 func agentRunStageSetup(state *AgentState) {
 	agentSettingsRead(&state.settings, &state.runState)
 	state.runStartNanoseconds = time.UnixNano()
@@ -26,25 +26,25 @@ func agentRunStageSetup(state *AgentState) {
 	definition.name = AgentBuiltinToolIdentifierName{AgentBuiltinToolIdentifierNameStr: "read_file"}
 	definition.description = AgentBuiltinToolDescriptionText{AgentBuiltinToolDescriptionTextStr: "Read a file from SPIFFS storage. Path must start with /spiffs/."}
 	definition.inputSchemaJson = AgentBuiltinToolInputSchemaJsonText{AgentBuiltinToolInputSchemaJsonTextStr: "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\",\"description\":\"Absolute path starting with /spiffs/\"}},\"required\":[\"path\"]}"}
-	definition.enabled = true
+	definition.enabled = state.settings.fileToolsEnabled
 	definition = definitions.AgentBuiltinToolDefinitionGet(definitions.AgentBuiltinToolDefinitionAllocate())
 	definition.kindCode = AgentBuiltinToolKindWriteFile
 	definition.name = AgentBuiltinToolIdentifierName{AgentBuiltinToolIdentifierNameStr: "write_file"}
 	definition.description = AgentBuiltinToolDescriptionText{AgentBuiltinToolDescriptionTextStr: "Write or overwrite a file on SPIFFS storage. Path must start with /spiffs/."}
 	definition.inputSchemaJson = AgentBuiltinToolInputSchemaJsonText{AgentBuiltinToolInputSchemaJsonTextStr: "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\",\"description\":\"Absolute path starting with /spiffs/\"},\"content\":{\"type\":\"string\",\"description\":\"File content to write\"}},\"required\":[\"path\",\"content\"]}"}
-	definition.enabled = true
+	definition.enabled = state.settings.fileToolsEnabled
 	definition = definitions.AgentBuiltinToolDefinitionGet(definitions.AgentBuiltinToolDefinitionAllocate())
 	definition.kindCode = AgentBuiltinToolKindEditFile
 	definition.name = AgentBuiltinToolIdentifierName{AgentBuiltinToolIdentifierNameStr: "edit_file"}
 	definition.description = AgentBuiltinToolDescriptionText{AgentBuiltinToolDescriptionTextStr: "Find and replace text in a file on SPIFFS. Replaces first occurrence of old_string with new_string."}
 	definition.inputSchemaJson = AgentBuiltinToolInputSchemaJsonText{AgentBuiltinToolInputSchemaJsonTextStr: "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\",\"description\":\"Absolute path starting with /spiffs/\"},\"old_string\":{\"type\":\"string\",\"description\":\"Text to find\"},\"new_string\":{\"type\":\"string\",\"description\":\"Replacement text\"}},\"required\":[\"path\",\"old_string\",\"new_string\"]}"}
-	definition.enabled = true
+	definition.enabled = state.settings.fileToolsEnabled
 	definition = definitions.AgentBuiltinToolDefinitionGet(definitions.AgentBuiltinToolDefinitionAllocate())
 	definition.kindCode = AgentBuiltinToolKindListDirectory
 	definition.name = AgentBuiltinToolIdentifierName{AgentBuiltinToolIdentifierNameStr: "list_dir"}
 	definition.description = AgentBuiltinToolDescriptionText{AgentBuiltinToolDescriptionTextStr: "List files on SPIFFS storage, optionally filtered by path prefix."}
 	definition.inputSchemaJson = AgentBuiltinToolInputSchemaJsonText{AgentBuiltinToolInputSchemaJsonTextStr: "{\"type\":\"object\",\"properties\":{\"prefix\":{\"type\":\"string\",\"description\":\"Optional path prefix filter, e.g. /spiffs/memory/\"}},\"required\":[]}"}
-	definition.enabled = true
+	definition.enabled = state.settings.fileToolsEnabled
 	definition = definitions.AgentBuiltinToolDefinitionGet(definitions.AgentBuiltinToolDefinitionAllocate())
 	definition.kindCode = AgentBuiltinToolKindRunCx
 	definition.name = AgentBuiltinToolIdentifierName{AgentBuiltinToolIdentifierNameStr: "run_cx"}
@@ -57,4 +57,10 @@ func agentRunStageSetup(state *AgentState) {
 	definition.description = AgentBuiltinToolDescriptionText{AgentBuiltinToolDescriptionTextStr: "Run the checks of the task on the files in /spiffs and return PASS or FAIL for each, with the difference when a program prints the wrong text."}
 	definition.inputSchemaJson = AgentBuiltinToolInputSchemaJsonText{AgentBuiltinToolInputSchemaJsonTextStr: "{\"type\":\"object\",\"properties\":{},\"required\":[]}"}
 	definition.enabled = state.settings.codeToolCheck
+	definition = definitions.AgentBuiltinToolDefinitionGet(definitions.AgentBuiltinToolDefinitionAllocate())
+	definition.kindCode = AgentBuiltinToolKindDesktop
+	definition.name = AgentBuiltinToolIdentifierName{AgentBuiltinToolIdentifierNameStr: "desktop"}
+	definition.description = AgentBuiltinToolDescriptionText{AgentBuiltinToolDescriptionTextStr: "Control the desktop of the user. The answer is text and starts with Error when the operation failed. The user may refuse to have a file written or a program run."}
+	definition.inputSchemaJson = AgentBuiltinToolInputSchemaJsonText{AgentBuiltinToolInputSchemaJsonTextStr: "{\"type\":\"object\",\"properties\":{\"operation\":{\"type\":\"string\",\"enum\":[\"window_list\",\"window_open\",\"window_close\",\"window_focus\",\"window_move\",\"screen_text\",\"file_list\",\"file_read\",\"file_write\",\"program_run\"],\"description\":\"window_list: the open windows and the applications. window_open: open application, with path for a file to edit. window_close, window_focus, window_move: act on window. screen_text: the text that window shows. file_list, file_read, file_write: act on path. program_run: run command and get its output.\"},\"window\":{\"type\":\"string\",\"description\":\"Number of a window from window_list, or the name of an application for its top window\"},\"application\":{\"type\":\"string\",\"description\":\"Name of an application from window_list\"},\"x\":{\"type\":\"integer\",\"description\":\"Left edge for window_move, in pixels\"},\"y\":{\"type\":\"integer\",\"description\":\"Top edge for window_move, in pixels\"},\"path\":{\"type\":\"string\",\"description\":\"File or folder, relative to the home folder\"},\"content\":{\"type\":\"string\",\"description\":\"Whole new content for file_write\"},\"command\":{\"type\":\"string\",\"description\":\"Command line for program_run, such as cx hello.cx\"}},\"required\":[\"operation\"]}"}
+	definition.enabled = state.settings.codeToolDesktop
 }

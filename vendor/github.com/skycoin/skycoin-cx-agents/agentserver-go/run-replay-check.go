@@ -57,6 +57,9 @@ func (s *server) replayTurn(runRecord api.Run, n int, executor string) (api.Chec
 	for _, folder := range agentFoldersNeeded[runRecord.Agent] {
 		os.MkdirAll(filepath.Join(spiffs, folder), 0o700)
 	}
+	if containsString(s.agents[runRecord.Agent].Arguments, "replay-file-writes") {
+		modelbackend.FileWriteTapeFoldersMake(tape, spiffs)
+	}
 	if err := os.WriteFile(filepath.Join(scratch, "tape.txt"), tape, 0o600); err != nil {
 		return values, "", err
 	}

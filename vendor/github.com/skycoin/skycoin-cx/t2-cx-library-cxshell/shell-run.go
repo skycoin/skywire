@@ -1,5 +1,7 @@
 //go:build !(tinygo && js)
 
+// VIOLATION HOST-063: F, a shell uses the file system directly, needs the file commands (T55j).
+
 package cxshell
 
 import (

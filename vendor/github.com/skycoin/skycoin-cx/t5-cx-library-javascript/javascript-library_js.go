@@ -1,3 +1,6 @@
+// VIOLATION HOST-134: P, runs JavaScript of the page without a limit once enabled. It needs the new command
+// cx-host-abi.javascript_function-call.
+
 package javascript
 
 import (
@@ -5,6 +8,7 @@ import (
 	"syscall/js"
 
 	"github.com/skycoin/skycoin-cx/t0-cx-core-valuetypes"
+	"github.com/skycoin/skycoin-cx/t2-cx-core-runstate"
 	"github.com/skycoin/skycoin-cx/t3-cx-core-ast"
 	"github.com/skycoin/skycoin-cx/t4-cx-runtime-extension"
 )
@@ -328,7 +332,9 @@ func opPromiseAwait(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CX
 		return nil
 	})
 	js.Global().Get("Promise").Call("resolve", valueOfReference(inputs[0].I32Get(prgrm))).Call("then", onFulfilled, onRejected)
+	previous := prgrm.CxRunState.CxRunStateCodeSet(runstate.CxRunStateCodeHostAnswerWait)
 	<-settled
+	prgrm.CxRunState.CxRunStateCodeSet(previous)
 	onFulfilled.Release()
 	onRejected.Release()
 	outputs[0].I32Set(prgrm, valueReferenceAdd(callResult))
@@ -353,7 +359,9 @@ func opFrameWait(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXVal
 	} else {
 		js.Global().Call("setTimeout", callback, 16)
 	}
+	previous := prgrm.CxRunState.CxRunStateCodeSet(runstate.CxRunStateCodeScreenFrameWait)
 	milliseconds := <-frame
+	prgrm.CxRunState.CxRunStateCodeSet(previous)
 	callback.Release()
 	outputs[0].F64Set(prgrm, milliseconds)
 }

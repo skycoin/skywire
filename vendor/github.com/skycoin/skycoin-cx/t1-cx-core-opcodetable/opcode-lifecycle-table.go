@@ -993,6 +993,29 @@ var OpcodeLifecycleTable = [...]OpcodeLifecycle{
 	{1040, "gl.BindTransformFeedback", 2612190001, 0, 0},
 	{1041, "gl.DeleteTransformFeedbacks", 2612190001, 0, 0},
 	{1042, "FunctionValueCall", 2612190002, 0, 0},
+	{1043, "net.WriteWaitSet", 2612230001, 0, 0},
+	{1044, "net.ReadPauseSet", 2612230001, 0, 0},
+	{1045, "cx-host-abi.test_sum-product", 2612280001, 0, 0},
+	{1046, "cx-host-abi.string_create", 2612280001, 0, 0},
+	{1047, "cx-host-abi.string_reference-remove", 2612280001, 0, 0},
+	{1048, "cx-host-abi.buffer_create", 2612280001, 0, 0},
+	{1049, "cx-host-abi.buffer_reference-add", 2612280001, 0, 0},
+	{1050, "cx-host-abi.buffer_reference-remove", 2612280001, 0, 0},
+	{1051, "cx-host-abi.buffer_bytes-write", 2612280001, 0, 0},
+	{1052, "cx-host-abi.buffer_bytes-read", 2612280001, 0, 0},
+	{1053, "cx-host-abi.file_open-read", 2612280002, 0, 0},
+	{1054, "cx-host-abi.file_open-write", 2612280002, 0, 0},
+	{1055, "cx-host-abi.file_open-append", 2612280002, 0, 0},
+	{1056, "cx-host-abi.file_create", 2612280002, 0, 0},
+	{1057, "cx-host-abi.file_close", 2612280002, 0, 0},
+	{1058, "cx-host-abi.file_bytes-read", 2612280002, 0, 0},
+	{1059, "cx-host-abi.file_bytes-write", 2612280002, 0, 0},
+	{1060, "cx-host-abi.file_size-read", 2612280002, 0, 0},
+	{1061, "cx-host-abi.file_remove", 2612280002, 0, 0},
+	{1062, "cx-host-abi.clock-monotonic_nanoseconds-read", 2612280003, 0, 0},
+	{1063, "cx-host-abi.random_i64-generate", 2612280003, 0, 0},
+	{1064, "cx-host-abi.clock-wall_nanoseconds-read", 2612280003, 0, 0},
+	{1065, "cx-host-abi.clock-monotonic_nanoseconds-wait", 2612280004, 0, 0},
 }
 
 // OpcodeRenameTable is every opcode rename, in version order. A renamed opcode
@@ -1171,6 +1194,14 @@ const (
 	OpcodeNetUDPReadFrom    = 817
 	OpcodeNetUDPWriteTo     = 818
 	OpcodeNetUDPPeerResolve = 819
+	OpcodeNetWriteWaitSet   = 1043
+	OpcodeNetReadPauseSet   = 1044
+
+	// The commands of the host ABI, docs/CxHostAbi.md. Those of the library
+	// cx-host-abi come first, the others belong to file, clock and random.
+	OpcodeHostAbiFirst       = 1045
+	OpcodeHostAbiLibraryLast = 1052
+	OpcodeHostAbiLast        = 1065
 
 	// The file library, decision D119.
 	OpcodeFileGetWorkingDirectory = 820

@@ -3,6 +3,7 @@ package vm
 import (
 	"github.com/skycoin/skycoin-cx/t0-cx-core-valuetypes"
 	"github.com/skycoin/skycoin-cx/t1-cx-core-opcodetable"
+	"github.com/skycoin/skycoin-cx/t2-cx-core-runstate"
 	"github.com/skycoin/skycoin-cx/t2-cx-runtime-ir"
 )
 
@@ -88,6 +89,7 @@ func (machine *Machine) heapCollect() {
 	if machine.MachineHeapPressure <= machine.MachineHeapPressureLimit || machine.MachineHeapCollector == nil {
 		return
 	}
+	previous := machine.MachineRunState.CxRunStateCodeSet(runstate.CxRunStateCodeHeapCollect)
 	machine.MachineHeapPointer = machine.MachineHeapCollector(machine)
 	used := machine.MachineHeapPointer
 	free := 1.0 - float32(used)/float32(machine.MachineHeapSizeBytes)
@@ -102,6 +104,7 @@ func (machine *Machine) heapCollect() {
 	}
 	machine.MachineHeapPressure = 0
 	machine.MachineHeapPressureLimit = machine.heapPressureLimit()
+	machine.MachineRunState.CxRunStateCodeSet(previous)
 }
 
 // heapObjectValid reports whether the object at address and sizeBytes bytes of

@@ -17,8 +17,9 @@ import "sys/os"
 //	++host-client-command=CMD   backendstore, which posts and lists files
 //	++model-backend-url=URL     the model backend (http://127.0.0.1:18080)
 //	++model-name=NAME           the model of the requests (claude-opus-4-5)
-//	++code-tools-enabled=LIST   run_cx and check, the code tools offered
+//	++code-tools-enabled=LIST   run_cx, check and desktop, the code tools offered
 //	++code-tool-command=CMD     the command that runs a code tool
+//	++file-tools-enabled=0      takes the tools for the /spiffs/ files away
 //	++transcript-file=FILE      every reply of a one-shot run
 //	++round-timings-file=FILE   the time of each model round
 //	++replay-file-writes=1      a replay also writes the recorded files
@@ -31,6 +32,7 @@ func agentSettingsRead(settings *AgentSettings, runState *run.State) { global os
 	settings.inboundFilePath.AgentFileSystemPathHostTextStr = "inbound.txt"
 	settings.hostClientCommand.AgentHostCallCommandLineTextStr = "backendstore"
 	settings.modelName.AgentModelIdentifierNameStr = "claude-opus-4-5"
+	settings.fileToolsEnabled = true
 	var count i32 = len(os.Args)
 	for argumentIndex := 0; argumentIndex < count; argumentIndex++ {
 		var argument str = os.Args[argumentIndex]
@@ -58,6 +60,8 @@ func agentSettingsRead(settings *AgentSettings, runState *run.State) { global os
 				name = AgentSettingsArgumentCodeToolsEnabled
 			} else if string.EqualityByByteValue(argumentName, "code-tool-command") {
 				name = AgentSettingsArgumentCodeToolCommand
+			} else if string.EqualityByByteValue(argumentName, "file-tools-enabled") {
+				name = AgentSettingsArgumentFileToolsEnabled
 			} else if string.EqualityByByteValue(argumentName, "transcript-file") {
 				name = AgentSettingsArgumentTranscriptFile
 			} else if string.EqualityByByteValue(argumentName, "round-timings-file") {
@@ -98,6 +102,9 @@ func agentSettingsRead(settings *AgentSettings, runState *run.State) { global os
 			} else if name == AgentSettingsArgumentCodeToolsEnabled {
 				settings.codeToolRunCx = texts.CommaListContains(value, "run_cx")
 				settings.codeToolCheck = texts.CommaListContains(value, "check")
+				settings.codeToolDesktop = texts.CommaListContains(value, "desktop")
+			} else if name == AgentSettingsArgumentFileToolsEnabled {
+				settings.fileToolsEnabled = !string.EqualityByByteValue(value, "0")
 			} else if name == AgentSettingsArgumentCodeToolCommand {
 				settings.codeToolCommand.AgentHostCallCommandLineTextStr = value
 			} else if name == AgentSettingsArgumentTranscriptFile {

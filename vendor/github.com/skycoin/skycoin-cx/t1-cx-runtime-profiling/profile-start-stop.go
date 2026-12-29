@@ -1,3 +1,6 @@
+// VIOLATION HOST-059: P, reads the clock, writes profiles, ends the process and keeps its state per process. It
+// moves to cx-host.
+
 package profiling
 
 import (
@@ -10,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/skycoin/skycoin-cx/t0-cx-library-driver/t0-cx-runtime-hostpath"
+	"github.com/skycoin/skycoin-cx/t0-cx-library-driver/t0-cx-core-hostpath"
 	filelog "github.com/skycoin/skycoin-cx/t0-cx-runtime-filelog"
 )
 

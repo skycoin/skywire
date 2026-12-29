@@ -46,7 +46,7 @@ func opGolistElementNew(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []as
 
 // opGolistElementNext is list.Element.Next, func() *Element.
 func opGolistElementNext(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*list.Element)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*list.Element)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*list.Element)(nil))
 		return
@@ -57,7 +57,7 @@ func opGolistElementNext(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []a
 
 // opGolistElementPrev is list.Element.Prev, func() *Element.
 func opGolistElementPrev(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*list.Element)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*list.Element)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*list.Element)(nil))
 		return
@@ -68,7 +68,7 @@ func opGolistElementPrev(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []a
 
 // opGolistElementValue is list.Element.Value, the field Value.
 func opGolistElementValue(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*list.Element)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*list.Element)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*list.Element)(nil))
 		return
@@ -79,7 +79,7 @@ func opGolistElementValue(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []
 
 // opGolistElementValueSet is list.Element.Value, set the field Value.
 func opGolistElementValueSet(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*list.Element)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*list.Element)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*list.Element)(nil))
 		return
@@ -90,7 +90,7 @@ func opGolistElementValueSet(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs
 
 // opGolistListBack is list.List.Back, func() *Element.
 func opGolistListBack(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*list.List)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*list.List)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*list.List)(nil))
 		return
@@ -101,7 +101,7 @@ func opGolistListBack(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.
 
 // opGolistListFront is list.List.Front, func() *Element.
 func opGolistListFront(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*list.List)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*list.List)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*list.List)(nil))
 		return
@@ -112,7 +112,7 @@ func opGolistListFront(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast
 
 // opGolistListInit is list.List.Init, func() *List.
 func opGolistListInit(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*list.List)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*list.List)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*list.List)(nil))
 		return
@@ -123,13 +123,13 @@ func opGolistListInit(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.
 
 // opGolistListInsertAfter is list.List.InsertAfter, func(v any, mark *Element) *Element.
 func opGolistListInsertAfter(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*list.List)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*list.List)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*list.List)(nil))
 		return
 	}
 	input1 := any(inputs[1].I32Get(prgrm))
-	input2, found2 := objectReferenceObject(inputs[2].I32Get(prgrm)).(*list.Element)
+	input2, found2 := objectReferenceObject(prgrm, inputs[2].I32Get(prgrm)).(*list.Element)
 	if !found2 {
 		objectReferenceFault(prgrm, inputs[2].I32Get(prgrm), (*list.Element)(nil))
 		return
@@ -140,13 +140,13 @@ func opGolistListInsertAfter(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs
 
 // opGolistListInsertBefore is list.List.InsertBefore, func(v any, mark *Element) *Element.
 func opGolistListInsertBefore(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*list.List)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*list.List)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*list.List)(nil))
 		return
 	}
 	input1 := any(inputs[1].I32Get(prgrm))
-	input2, found2 := objectReferenceObject(inputs[2].I32Get(prgrm)).(*list.Element)
+	input2, found2 := objectReferenceObject(prgrm, inputs[2].I32Get(prgrm)).(*list.Element)
 	if !found2 {
 		objectReferenceFault(prgrm, inputs[2].I32Get(prgrm), (*list.Element)(nil))
 		return
@@ -157,7 +157,7 @@ func opGolistListInsertBefore(prgrm *ast.CXProgram, inputs []ast.CXValue, output
 
 // opGolistListLen is list.List.Len, func() int.
 func opGolistListLen(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*list.List)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*list.List)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*list.List)(nil))
 		return
@@ -168,17 +168,17 @@ func opGolistListLen(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.C
 
 // opGolistListMoveAfter is list.List.MoveAfter, func(e *Element, mark *Element).
 func opGolistListMoveAfter(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*list.List)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*list.List)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*list.List)(nil))
 		return
 	}
-	input1, found1 := objectReferenceObject(inputs[1].I32Get(prgrm)).(*list.Element)
+	input1, found1 := objectReferenceObject(prgrm, inputs[1].I32Get(prgrm)).(*list.Element)
 	if !found1 {
 		objectReferenceFault(prgrm, inputs[1].I32Get(prgrm), (*list.Element)(nil))
 		return
 	}
-	input2, found2 := objectReferenceObject(inputs[2].I32Get(prgrm)).(*list.Element)
+	input2, found2 := objectReferenceObject(prgrm, inputs[2].I32Get(prgrm)).(*list.Element)
 	if !found2 {
 		objectReferenceFault(prgrm, inputs[2].I32Get(prgrm), (*list.Element)(nil))
 		return
@@ -188,17 +188,17 @@ func opGolistListMoveAfter(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs [
 
 // opGolistListMoveBefore is list.List.MoveBefore, func(e *Element, mark *Element).
 func opGolistListMoveBefore(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*list.List)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*list.List)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*list.List)(nil))
 		return
 	}
-	input1, found1 := objectReferenceObject(inputs[1].I32Get(prgrm)).(*list.Element)
+	input1, found1 := objectReferenceObject(prgrm, inputs[1].I32Get(prgrm)).(*list.Element)
 	if !found1 {
 		objectReferenceFault(prgrm, inputs[1].I32Get(prgrm), (*list.Element)(nil))
 		return
 	}
-	input2, found2 := objectReferenceObject(inputs[2].I32Get(prgrm)).(*list.Element)
+	input2, found2 := objectReferenceObject(prgrm, inputs[2].I32Get(prgrm)).(*list.Element)
 	if !found2 {
 		objectReferenceFault(prgrm, inputs[2].I32Get(prgrm), (*list.Element)(nil))
 		return
@@ -208,12 +208,12 @@ func opGolistListMoveBefore(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs 
 
 // opGolistListMoveToBack is list.List.MoveToBack, func(e *Element).
 func opGolistListMoveToBack(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*list.List)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*list.List)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*list.List)(nil))
 		return
 	}
-	input1, found1 := objectReferenceObject(inputs[1].I32Get(prgrm)).(*list.Element)
+	input1, found1 := objectReferenceObject(prgrm, inputs[1].I32Get(prgrm)).(*list.Element)
 	if !found1 {
 		objectReferenceFault(prgrm, inputs[1].I32Get(prgrm), (*list.Element)(nil))
 		return
@@ -223,12 +223,12 @@ func opGolistListMoveToBack(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs 
 
 // opGolistListMoveToFront is list.List.MoveToFront, func(e *Element).
 func opGolistListMoveToFront(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*list.List)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*list.List)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*list.List)(nil))
 		return
 	}
-	input1, found1 := objectReferenceObject(inputs[1].I32Get(prgrm)).(*list.Element)
+	input1, found1 := objectReferenceObject(prgrm, inputs[1].I32Get(prgrm)).(*list.Element)
 	if !found1 {
 		objectReferenceFault(prgrm, inputs[1].I32Get(prgrm), (*list.Element)(nil))
 		return
@@ -238,7 +238,7 @@ func opGolistListMoveToFront(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs
 
 // opGolistListPushBack is list.List.PushBack, func(v any) *Element.
 func opGolistListPushBack(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*list.List)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*list.List)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*list.List)(nil))
 		return
@@ -250,12 +250,12 @@ func opGolistListPushBack(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []
 
 // opGolistListPushBackList is list.List.PushBackList, func(other *List).
 func opGolistListPushBackList(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*list.List)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*list.List)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*list.List)(nil))
 		return
 	}
-	input1, found1 := objectReferenceObject(inputs[1].I32Get(prgrm)).(*list.List)
+	input1, found1 := objectReferenceObject(prgrm, inputs[1].I32Get(prgrm)).(*list.List)
 	if !found1 {
 		objectReferenceFault(prgrm, inputs[1].I32Get(prgrm), (*list.List)(nil))
 		return
@@ -265,7 +265,7 @@ func opGolistListPushBackList(prgrm *ast.CXProgram, inputs []ast.CXValue, output
 
 // opGolistListPushFront is list.List.PushFront, func(v any) *Element.
 func opGolistListPushFront(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*list.List)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*list.List)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*list.List)(nil))
 		return
@@ -277,12 +277,12 @@ func opGolistListPushFront(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs [
 
 // opGolistListPushFrontList is list.List.PushFrontList, func(other *List).
 func opGolistListPushFrontList(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*list.List)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*list.List)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*list.List)(nil))
 		return
 	}
-	input1, found1 := objectReferenceObject(inputs[1].I32Get(prgrm)).(*list.List)
+	input1, found1 := objectReferenceObject(prgrm, inputs[1].I32Get(prgrm)).(*list.List)
 	if !found1 {
 		objectReferenceFault(prgrm, inputs[1].I32Get(prgrm), (*list.List)(nil))
 		return
@@ -292,12 +292,12 @@ func opGolistListPushFrontList(prgrm *ast.CXProgram, inputs []ast.CXValue, outpu
 
 // opGolistListRemove is list.List.Remove, func(e *Element) any.
 func opGolistListRemove(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*list.List)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*list.List)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*list.List)(nil))
 		return
 	}
-	input1, found1 := objectReferenceObject(inputs[1].I32Get(prgrm)).(*list.Element)
+	input1, found1 := objectReferenceObject(prgrm, inputs[1].I32Get(prgrm)).(*list.Element)
 	if !found1 {
 		objectReferenceFault(prgrm, inputs[1].I32Get(prgrm), (*list.Element)(nil))
 		return

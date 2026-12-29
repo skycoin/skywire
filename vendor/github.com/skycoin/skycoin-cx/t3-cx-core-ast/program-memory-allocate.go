@@ -3,9 +3,10 @@ package ast
 import (
 	"sync"
 
+	assert "github.com/skycoin/skycoin-cx/t0-cx-core-assert"
 	"github.com/skycoin/skycoin-cx/t0-cx-core-valuetypes"
 	"github.com/skycoin/skycoin-cx/t1-cx-core-opcodetable"
-	gc "github.com/skycoin/skycoin-cx/t2-cx-runtime-gc"
+	gc "github.com/skycoin/skycoin-cx/t2-cx-core-gc"
 )
 
 // MinHeapSize is the initial heap of a program with the heap cap
@@ -39,7 +40,7 @@ func HeapCap(prgrm *CXProgram) valuetypes.Pointer {
 // see docs/GarbageCollector.md.
 func (cxprogram *CXProgram) EnsureMinimumHeapSize() {
 	if cxprogram.Memory == nil {
-		panic("ast: the memory of the program was released")
+		assert.RunInvariantTrue(&cxprogram.CxIrState.CxIrStateRunInvariant, false, "ast: the memory of the program was released")
 	}
 	heap := &cxprogram.Heap
 	heap.Max = min(HeapCap(cxprogram), opcodetable.EscapeOffsetFlag/2)

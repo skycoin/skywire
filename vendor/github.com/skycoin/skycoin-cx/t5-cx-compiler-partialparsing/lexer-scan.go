@@ -7,7 +7,6 @@ import (
 
 const sentinel = utf8.RuneSelf
 const LexerBufferMin = 12
-const LexerBufferMax = 20
 const readCountMax = 10
 
 func lower(ch rune) rune       { return ('a' - 'A') | ch } // returns lower-case ch iff ch is ASCII letter

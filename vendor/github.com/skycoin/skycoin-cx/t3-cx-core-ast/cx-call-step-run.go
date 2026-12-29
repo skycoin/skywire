@@ -4,6 +4,7 @@ import (
 	"github.com/skycoin/skycoin-cx/t0-cx-core-valuetypes"
 	objmodel "github.com/skycoin/skycoin-cx/t1-cx-core-objmodel"
 	"github.com/skycoin/skycoin-cx/t1-cx-core-opcodetable"
+	"github.com/skycoin/skycoin-cx/t2-cx-core-runstate"
 	//"fmt"
 )
 
@@ -105,6 +106,18 @@ func stepDeclarationRun(prgrm *CXProgram, cxAtomicOp *CXAtomicOperator) error {
 	return nil
 }
 
+// nativeShownRun runs the native callee with the state of the run around it. The
+// opcodes of runstate.CxRunStateOpcodeShown hold every library and registered function.
+func nativeShownRun(prgrm *CXProgram, callee *CXFunction, inputValues []CXValue, outputValues []CXValue) {
+	previous := prgrm.CxRunState.CxRunStateOpcodeBegin(callee.Opcode)
+	if callee.Opcode == opcodetable.OpLibraryCall {
+		libraryCall(prgrm, callee, inputValues, outputValues)
+	} else if !OpcodeDispatch(prgrm, callee.Opcode, inputValues, outputValues) && !extensionCall(prgrm, callee.Opcode, inputValues, outputValues) {
+		RuntimeFaultRaise(prgrm, RuntimeOpcodeUnlinked(callee.Opcode))
+	}
+	prgrm.CxRunState.CxRunStateCodeSet(previous)
+}
+
 func stepNativeRun(prgrm *CXProgram, expr *CXExpression, cxAtomicOp *CXAtomicOperator, callee *CXFunction, inputScratch *[]CXValue, outputScratch *[]CXValue, fp valuetypes.Pointer) error {
 	inputs := cxAtomicOp.InputsGet(prgrm)
 	inputCount := len(inputs)
@@ -195,9 +208,9 @@ func stepNativeRun(prgrm *CXProgram, expr *CXExpression, cxAtomicOp *CXAtomicOpe
 	if prgrm.RuntimeFaultRaised() {
 		return nil
 	}
-	if callee.Opcode == opcodetable.OpLibraryCall {
-		libraryCall(prgrm, callee, inputValues, outputValues)
-	} else if !OpcodeDispatch(prgrm, callee.Opcode, inputValues, outputValues) && !extensionCall(prgrm, callee.Opcode, inputValues, outputValues) {
+	if runstate.CxRunStateOpcodeShown(callee.Opcode) && prgrm.CxRunState.CxRunStateOpcodeWritten(callee.Opcode) {
+		nativeShownRun(prgrm, callee, inputValues, outputValues)
+	} else if !OpcodeDispatch(prgrm, callee.Opcode, inputValues, outputValues) {
 		RuntimeFaultRaise(prgrm, RuntimeOpcodeUnlinked(callee.Opcode))
 	}
 

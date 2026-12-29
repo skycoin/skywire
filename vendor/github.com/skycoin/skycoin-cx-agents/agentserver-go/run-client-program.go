@@ -23,6 +23,7 @@ import (
 //	agent-server client -server URL -run RUN -token-file F post -url U -body F
 //	agent-server client ... head -url U
 //	agent-server client ... listdir -root DIR
+//	agent-server client ... mkdir -root DIR -path-file F
 //	agent-server client ... tool -name NAME -input F
 func ClientRun(args []string) error {
 	flags := flag.NewFlagSet("client", flag.ContinueOnError)
@@ -34,9 +35,18 @@ func ClientRun(args []string) error {
 	}
 	rest := flags.Args()
 	if len(rest) == 0 {
-		return errors.New("want post, head, listdir or tool")
+		return errors.New("want post, head, listdir, mkdir or tool")
 	}
 	operation, operationArgs := rest[0], rest[1:]
+	if operation == "mkdir" {
+		mkdirFlags := flag.NewFlagSet(operation, flag.ContinueOnError)
+		root := mkdirFlags.String("root", "spiffs", "folder to make folders below")
+		pathFile := mkdirFlags.String("path-file", "", "file holding the path of the file to write")
+		if err := mkdirFlags.Parse(operationArgs); err != nil {
+			return err
+		}
+		return api.RunClientParentFolderMake(*root, *pathFile)
+	}
 	if operation == "listdir" {
 		return clientListDir(operationArgs)
 	}

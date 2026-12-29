@@ -71,6 +71,13 @@ There are two browser hosts:
       it yet, so today it is a building block, not something a user
       opens.
 
+      With --desktop-folder=DIR the agent has one tool, desktop, in place
+      of its file tools: windows, files, programs and the text on the
+      screen. Each call is a file DIR/request.json, and the agent waits
+      for DIR/answer.json, so the desktop decides what it does and can
+      ask the user first. With --model-stand-in a stand-in model answers,
+      with no network and no key.
+
   the CX playground desk
       https://skycoin.github.io/skycoin-cx-playground/desk.html runs
       cx.wasm in a Worker. It replays agents from tapes. It has no

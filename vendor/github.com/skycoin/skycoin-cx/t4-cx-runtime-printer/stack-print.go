@@ -62,7 +62,7 @@ func printerStackAtomicOp(cxprogram *ast.CXProgram, expr *ast.CXExpression) (*as
 	// Now an arena getter, site S0469.
 	cxAtomicOp, err := cxprogram.CXAtomicOpGet(expr.Index)
 	if err != nil {
-		panic(err)
+		cxprogram.RunInvariantErrorReport(err)
 	}
 	return cxAtomicOp, cxprogram.CxIrState.CxIrStateFunctionGetOrNil(cxAtomicOp.Callee)
 }
@@ -136,7 +136,7 @@ func StackPrint(cxprogram *ast.CXProgram) {
 				// OBJMODEL: state.CXPackageMng.CXPackageGet(gid), phase 5 #362.
 				// Now an arena getter, site S0466.
 				if _, err := cxprogram.PackageFromArrayGet(param.Package); err != nil {
-					panic(err)
+					cxprogram.RunInvariantErrorReport(err)
 				}
 			}
 		}
@@ -170,7 +170,7 @@ func StackPrint(cxprogram *ast.CXProgram) {
 					// OBJMODEL: state.CXPackageMng.CXPackageGet(gid), phase 5 #362.
 					// Now an arena getter, site S0472.
 					if _, err := cxprogram.PackageFromArrayGet(sig.Package); err != nil {
-						panic(err)
+						cxprogram.RunInvariantErrorReport(err)
 					}
 					if printerStackShownBefore(cxprogram, op, sig, e, index) {
 						continue

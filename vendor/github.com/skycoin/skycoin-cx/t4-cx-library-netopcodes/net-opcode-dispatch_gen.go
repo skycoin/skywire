@@ -40,6 +40,10 @@ func NetOpcodeDispatch(prgrm *ast.CXProgram, code int, inputs []ast.CXValue, out
 		OpNetUDPWriteTo(prgrm, inputs, outputs)
 	case 819:
 		OpNetUDPPeerResolve(prgrm, inputs, outputs)
+	case 1043:
+		OpNetWriteWaitSet(prgrm, inputs, outputs)
+	case 1044:
+		OpNetReadPauseSet(prgrm, inputs, outputs)
 	default:
 		return false
 	}

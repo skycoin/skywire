@@ -3,7 +3,7 @@ package cxshell
 import (
 	"io"
 
-	sandbox "github.com/skycoin/skycoin-cx/t0-cx-library-driver/t1-cx-runtime-sandbox"
+	sandbox "github.com/skycoin/skycoin-cx/t0-cx-library-driver/t1-cx-core-sandbox"
 )
 
 // Options are the inputs of a run other than the script. The environment

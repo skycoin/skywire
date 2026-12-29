@@ -146,14 +146,18 @@ func ImageErrorReply(err error) []byte {
 	return reply
 }
 
-// ImageStatusLine is the first line a client prints for a reply: the
+// ProviderReplyStatusLine is the first line a client prints for a reply: the
 // status, and for each image of the request a tab separated "net-image"
 // group of path, SHA-256, size and media type, which the agent records on
-// its tape. A request without images gets the bare status.
-func ImageStatusLine(status int, images []Image) string {
+// its tape. A last field "retry-after=SECONDS" is how long the server asks to
+// wait. A request without images and a server without it give the bare status.
+func ProviderReplyStatusLine(status int, images []Image, retryAfterSecondsText string) string {
 	fields := []string{strconv.Itoa(status)}
 	for _, image := range images {
 		fields = append(fields, "net-image", image.Path, image.SHA256, strconv.Itoa(image.Bytes), image.MediaType)
+	}
+	if retryAfterSecondsText != "" {
+		fields = append(fields, "retry-after="+retryAfterSecondsText)
 	}
 	return strings.Join(fields, "\t")
 }

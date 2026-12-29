@@ -14,7 +14,8 @@ import "texts"
 // of each module the agent imports, handed to its operations. chatTurnGid
 // is the zero Gid between turns, chatUserRequestsExhausted ends the tick
 // loop, and clockOverrideNextIndex is the next ++clock-override-file value
-// the clock host call reads.
+// the clock host call reads. llmRequestLastTokenCount is the input tokens of
+// the last request of the conversation, cached ones included.
 type AgentState struct {
 	settings AgentSettings
 	hostCallRecording AgentHostCallRecording
@@ -22,6 +23,7 @@ type AgentState struct {
 	runState run.State
 	runStartNanoseconds i64
 	llmHttpCallLastEndNanoseconds i64
+	llmRequestLastTokenCount AgentLlmTokenCount
 	chatUserRequestsExhausted bool
 	chatTurnGid AgentChatTurnGid
 	clockOverrideNextIndex i32

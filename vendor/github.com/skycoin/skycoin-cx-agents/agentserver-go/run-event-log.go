@@ -122,6 +122,8 @@ func (s *server) llmEvent(r *run, e exchange) {
 		}
 		events[i].TokensCacheRead = int(e.usage.TokensCacheRead)
 		events[i].TokensCacheWrite = int(e.usage.TokensCacheWrite)
+		events[i].TokensCacheReadReported = e.usage.CacheReadReported
+		events[i].TokensCacheWriteReported = e.usage.CacheWriteReported
 		if e.model != "" {
 			events[i].Model = e.model
 		}

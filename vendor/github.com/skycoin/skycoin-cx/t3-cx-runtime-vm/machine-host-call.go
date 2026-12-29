@@ -3,19 +3,30 @@ package vm
 import (
 	"time"
 
+	hostabi "github.com/skycoin/skycoin-cx/t1-cx-core-hostabi"
 	"github.com/skycoin/skycoin-cx/t2-cx-runtime-ir"
 )
 
 // The host opcodes and the program arguments, see docs/IR.md "Host calls".
 
-// timeRead runs OpcodeTimeUnixNano and OpcodeTimeUnixMilli as OpTimeUnixNano
-// and OpTimeUnixMilli read the clock.
-func (machine *Machine) timeRead(op ir.Opcode, c uint32) {
-	now := time.Now().UnixNano()
+// timeRead runs OpcodeTimeUnixNano and OpcodeTimeUnixMilli with the wall clock
+// command of the host ABI, as OpTimeUnixNano and OpTimeUnixMilli do.
+func (machine *Machine) timeRead(op ir.Opcode, c uint32) Stop {
+	state := machine.MachineClockHostAbi
+	if state == nil {
+		return machine.slowStop(StopOpcodeInvalid)
+	}
+	command, taken := state.ProgramStateCommandTake(hostabi.CommandTypeClockWallNanosecondsRead, 0)
+	if !taken || !state.ProgramStateCommandRun(command, machine.MachineMemory) {
+		return machine.slowStop(StopHostAbiEnded)
+	}
+	now := command.CommandField(hostabi.ClockWallNanosecondsReadNanosecondsOffset)
+	state.ProgramStateCommandsReclaim()
 	if op == ir.OpcodeTimeUnixMilli {
 		now /= int64(time.Millisecond)
 	}
 	wI64(machine.MachineMemory, c, now)
+	return stopSlow
 }
 
 // ArgumentsWrite gives os.Args at MachineArgumentsAddress the

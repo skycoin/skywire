@@ -1,9 +1,6 @@
 package ast
 
 import (
-	"os"
-
-	"github.com/skycoin/skycoin-cx/t0-cx-core-valuetypes"
 	stringpool "github.com/skycoin/skycoin-cx/t2-cx-core-stringpool"
 )
 
@@ -90,15 +87,6 @@ func (prgrm *CXProgram) CXProgramCompileErrorAddPosition(code CompileErrorCode, 
 // each text type as it is, a type name, a built-in name or a CX name.
 func CompileErrorOperandIntern[OperandText ~string](prgrm *CXProgram, text OperandText) int64 {
 	return int64(prgrm.CxIrState.StringPool.StringPoolIntern([]byte(text)))
-}
-
-// CXProgramCompileErrorExit prints the compile errors not printed yet and
-// ends the process, for a compile error the compiler cannot go on after.
-func (prgrm *CXProgram) CXProgramCompileErrorExit() {
-	if prgrm.CompileErrorPrint != nil {
-		prgrm.CompileErrorPrint(prgrm)
-	}
-	os.Exit(valuetypes.CXCompilationError)
 }
 
 // CXArgumentDebugFileGidLine returns the source file and line of the debug

@@ -116,10 +116,15 @@ func (s *server) runsRecover() error {
 		if n := len(runRecord.Turns); n > 0 {
 			t := &r.record.Turns[n-1]
 			t.Interrupted = true
+			foldersErr := s.turnFoldersEnd(runRecord, n)
 			if t.StartSnapshot != "" {
 				if err := s.snapshotRestore(runRecord.Sandbox, t.StartSnapshot); err != nil {
 					return err
 				}
+			}
+			if foldersErr == nil {
+				s.turnFoldersMadeRemove(runRecord, n, func(string) bool { return true })
+				os.Remove(s.turnFoldersMadePath(runRecord.Identifier, n))
 			}
 			liveDir := filepath.Join(s.sandboxFolder(runRecord.Sandbox), runLiveDir(runRecord.Identifier))
 			s.turnFilesCollect(runRecord, n, liveDir, ".interrupted")

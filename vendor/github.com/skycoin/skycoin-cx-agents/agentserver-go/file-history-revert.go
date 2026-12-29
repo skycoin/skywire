@@ -588,13 +588,22 @@ func (s *server) runRevert(w http.ResponseWriter, r *http.Request) error {
 		return api.ErrorMake(api.CodeRevertConflict, "later runs changed the same paths: %s (give force to revert anyway)", strings.Join(conflicts, ", "))
 	}
 	answer.TreeHash = hashHex(treeText(next))
+	foldersRemove := func() {
+		if turn := s.revertTurn(runRecord, request.Before); turn > 0 {
+			s.turnFoldersMadeRemove(runRecord, turn, selected)
+		}
+	}
 	if request.DryRun || len(answer.Changes) == 0 {
+		if !request.DryRun {
+			foldersRemove()
+		}
 		answer.HistoryEntry = current
 		return jsonWrite(w, http.StatusOK, answer)
 	}
 	if err := s.treeWrite(s.sandboxSpiffs(runRecord.Sandbox), next); err != nil {
 		return err
 	}
+	foldersRemove()
 	s.stampsMu.Lock()
 	delete(s.stamps, runRecord.Sandbox)
 	s.stampsMu.Unlock()

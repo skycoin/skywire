@@ -93,7 +93,7 @@ func opGotimeDate(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXVa
 	input4 := int(inputs[4].I32Get(prgrm))
 	input5 := int(inputs[5].I32Get(prgrm))
 	input6 := int(inputs[6].I32Get(prgrm))
-	input7, found7 := objectReferenceObject(inputs[7].I32Get(prgrm)).(*time.Location)
+	input7, found7 := objectReferenceObject(prgrm, inputs[7].I32Get(prgrm)).(*time.Location)
 	if !found7 {
 		objectReferenceFault(prgrm, inputs[7].I32Get(prgrm), (*time.Location)(nil))
 		return
@@ -252,7 +252,7 @@ func opGotimeFixedZone(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast
 // opGotimeLocationString is time.Location.String, func() string.
 // VIOLATION STRHOT-487: B, the bound Go function takes or gives text as Go strings, copied from or into program memory, see docs/GoStandardLibrary.md, #412.
 func opGotimeLocationString(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*time.Location)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*time.Location)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*time.Location)(nil))
 		return
@@ -274,7 +274,7 @@ func opGotimeMonthString(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []a
 func opGotimeParse(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
 	input0 := string(inputs[0].StrBytesGet(prgrm))
 	input1 := string(inputs[1].StrBytesGet(prgrm))
-	output0, output1 := time.Parse(input0, input1)
+	output0, output1 := time.ParseInLocation(input0, input1, time.UTC)
 	outputs[0].I32Set(prgrm, objectReferenceAdd(prgrm, &output0, false))
 	errorOutput(prgrm, &outputs[1], output1)
 }
@@ -293,7 +293,7 @@ func opGotimeParseDuration(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs [
 func opGotimeParseInLocation(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
 	input0 := string(inputs[0].StrBytesGet(prgrm))
 	input1 := string(inputs[1].StrBytesGet(prgrm))
-	input2, found2 := objectReferenceObject(inputs[2].I32Get(prgrm)).(*time.Location)
+	input2, found2 := objectReferenceObject(prgrm, inputs[2].I32Get(prgrm)).(*time.Location)
 	if !found2 {
 		objectReferenceFault(prgrm, inputs[2].I32Get(prgrm), (*time.Location)(nil))
 		return
@@ -305,7 +305,7 @@ func opGotimeParseInLocation(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs
 
 // opGotimeTimeAdd is time.Time.Add, func(d Duration) Time.
 func opGotimeTimeAdd(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*time.Time)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*time.Time)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*time.Time)(nil))
 		return
@@ -317,7 +317,7 @@ func opGotimeTimeAdd(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.C
 
 // opGotimeTimeAddDate is time.Time.AddDate, func(years int, months int, days int) Time.
 func opGotimeTimeAddDate(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*time.Time)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*time.Time)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*time.Time)(nil))
 		return
@@ -331,12 +331,12 @@ func opGotimeTimeAddDate(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []a
 
 // opGotimeTimeAfter is time.Time.After, func(u Time) bool.
 func opGotimeTimeAfter(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*time.Time)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*time.Time)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*time.Time)(nil))
 		return
 	}
-	input1, found1 := objectReferenceObject(inputs[1].I32Get(prgrm)).(*time.Time)
+	input1, found1 := objectReferenceObject(prgrm, inputs[1].I32Get(prgrm)).(*time.Time)
 	if !found1 {
 		objectReferenceFault(prgrm, inputs[1].I32Get(prgrm), (*time.Time)(nil))
 		return
@@ -347,7 +347,7 @@ func opGotimeTimeAfter(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast
 
 // opGotimeTimeAppendBinary is time.Time.AppendBinary, func(b []byte) ([]byte, error).
 func opGotimeTimeAppendBinary(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*time.Time)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*time.Time)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*time.Time)(nil))
 		return
@@ -362,7 +362,7 @@ func opGotimeTimeAppendBinary(prgrm *ast.CXProgram, inputs []ast.CXValue, output
 // opGotimeTimeAppendFormat is time.Time.AppendFormat, func(b []byte, layout string) []byte.
 // VIOLATION STRHOT-490: B, the bound Go function takes or gives text as Go strings, copied from or into program memory, see docs/GoStandardLibrary.md, #412.
 func opGotimeTimeAppendFormat(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*time.Time)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*time.Time)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*time.Time)(nil))
 		return
@@ -376,7 +376,7 @@ func opGotimeTimeAppendFormat(prgrm *ast.CXProgram, inputs []ast.CXValue, output
 
 // opGotimeTimeAppendText is time.Time.AppendText, func(b []byte) ([]byte, error).
 func opGotimeTimeAppendText(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*time.Time)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*time.Time)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*time.Time)(nil))
 		return
@@ -390,12 +390,12 @@ func opGotimeTimeAppendText(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs 
 
 // opGotimeTimeBefore is time.Time.Before, func(u Time) bool.
 func opGotimeTimeBefore(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*time.Time)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*time.Time)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*time.Time)(nil))
 		return
 	}
-	input1, found1 := objectReferenceObject(inputs[1].I32Get(prgrm)).(*time.Time)
+	input1, found1 := objectReferenceObject(prgrm, inputs[1].I32Get(prgrm)).(*time.Time)
 	if !found1 {
 		objectReferenceFault(prgrm, inputs[1].I32Get(prgrm), (*time.Time)(nil))
 		return
@@ -406,7 +406,7 @@ func opGotimeTimeBefore(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []as
 
 // opGotimeTimeClock is time.Time.Clock, func() (hour int, min int, sec int).
 func opGotimeTimeClock(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*time.Time)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*time.Time)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*time.Time)(nil))
 		return
@@ -419,12 +419,12 @@ func opGotimeTimeClock(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast
 
 // opGotimeTimeCompare is time.Time.Compare, func(u Time) int.
 func opGotimeTimeCompare(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*time.Time)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*time.Time)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*time.Time)(nil))
 		return
 	}
-	input1, found1 := objectReferenceObject(inputs[1].I32Get(prgrm)).(*time.Time)
+	input1, found1 := objectReferenceObject(prgrm, inputs[1].I32Get(prgrm)).(*time.Time)
 	if !found1 {
 		objectReferenceFault(prgrm, inputs[1].I32Get(prgrm), (*time.Time)(nil))
 		return
@@ -435,7 +435,7 @@ func opGotimeTimeCompare(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []a
 
 // opGotimeTimeDate is time.Time.Date, func() (year int, month Month, day int).
 func opGotimeTimeDate(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*time.Time)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*time.Time)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*time.Time)(nil))
 		return
@@ -448,7 +448,7 @@ func opGotimeTimeDate(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.
 
 // opGotimeTimeDay is time.Time.Day, func() int.
 func opGotimeTimeDay(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*time.Time)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*time.Time)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*time.Time)(nil))
 		return
@@ -459,12 +459,12 @@ func opGotimeTimeDay(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.C
 
 // opGotimeTimeEqual is time.Time.Equal, func(u Time) bool.
 func opGotimeTimeEqual(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*time.Time)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*time.Time)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*time.Time)(nil))
 		return
 	}
-	input1, found1 := objectReferenceObject(inputs[1].I32Get(prgrm)).(*time.Time)
+	input1, found1 := objectReferenceObject(prgrm, inputs[1].I32Get(prgrm)).(*time.Time)
 	if !found1 {
 		objectReferenceFault(prgrm, inputs[1].I32Get(prgrm), (*time.Time)(nil))
 		return
@@ -476,7 +476,7 @@ func opGotimeTimeEqual(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast
 // opGotimeTimeFormat is time.Time.Format, func(layout string) string.
 // VIOLATION STRHOT-491: B, the bound Go function takes or gives text as Go strings, copied from or into program memory, see docs/GoStandardLibrary.md, #412.
 func opGotimeTimeFormat(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*time.Time)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*time.Time)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*time.Time)(nil))
 		return
@@ -489,7 +489,7 @@ func opGotimeTimeFormat(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []as
 // opGotimeTimeGoString is time.Time.GoString, func() string.
 // VIOLATION STRHOT-492: B, the bound Go function takes or gives text as Go strings, copied from or into program memory, see docs/GoStandardLibrary.md, #412.
 func opGotimeTimeGoString(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*time.Time)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*time.Time)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*time.Time)(nil))
 		return
@@ -500,7 +500,7 @@ func opGotimeTimeGoString(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []
 
 // opGotimeTimeGobDecode is time.Time.GobDecode, func(data []byte) error.
 func opGotimeTimeGobDecode(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*time.Time)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*time.Time)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*time.Time)(nil))
 		return
@@ -513,7 +513,7 @@ func opGotimeTimeGobDecode(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs [
 
 // opGotimeTimeGobEncode is time.Time.GobEncode, func() ([]byte, error).
 func opGotimeTimeGobEncode(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*time.Time)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*time.Time)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*time.Time)(nil))
 		return
@@ -525,7 +525,7 @@ func opGotimeTimeGobEncode(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs [
 
 // opGotimeTimeHour is time.Time.Hour, func() int.
 func opGotimeTimeHour(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*time.Time)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*time.Time)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*time.Time)(nil))
 		return
@@ -536,7 +536,7 @@ func opGotimeTimeHour(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.
 
 // opGotimeTimeISOWeek is time.Time.ISOWeek, func() (year int, week int).
 func opGotimeTimeISOWeek(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*time.Time)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*time.Time)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*time.Time)(nil))
 		return
@@ -548,12 +548,12 @@ func opGotimeTimeISOWeek(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []a
 
 // opGotimeTimeIn is time.Time.In, func(loc *Location) Time.
 func opGotimeTimeIn(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*time.Time)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*time.Time)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*time.Time)(nil))
 		return
 	}
-	input1, found1 := objectReferenceObject(inputs[1].I32Get(prgrm)).(*time.Location)
+	input1, found1 := objectReferenceObject(prgrm, inputs[1].I32Get(prgrm)).(*time.Location)
 	if !found1 {
 		objectReferenceFault(prgrm, inputs[1].I32Get(prgrm), (*time.Location)(nil))
 		return
@@ -564,7 +564,7 @@ func opGotimeTimeIn(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CX
 
 // opGotimeTimeIsDST is time.Time.IsDST, func() bool.
 func opGotimeTimeIsDST(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*time.Time)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*time.Time)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*time.Time)(nil))
 		return
@@ -575,7 +575,7 @@ func opGotimeTimeIsDST(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast
 
 // opGotimeTimeIsZero is time.Time.IsZero, func() bool.
 func opGotimeTimeIsZero(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*time.Time)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*time.Time)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*time.Time)(nil))
 		return
@@ -586,7 +586,7 @@ func opGotimeTimeIsZero(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []as
 
 // opGotimeTimeLocation is time.Time.Location, func() *Location.
 func opGotimeTimeLocation(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*time.Time)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*time.Time)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*time.Time)(nil))
 		return
@@ -597,7 +597,7 @@ func opGotimeTimeLocation(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []
 
 // opGotimeTimeMarshalBinary is time.Time.MarshalBinary, func() ([]byte, error).
 func opGotimeTimeMarshalBinary(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*time.Time)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*time.Time)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*time.Time)(nil))
 		return
@@ -609,7 +609,7 @@ func opGotimeTimeMarshalBinary(prgrm *ast.CXProgram, inputs []ast.CXValue, outpu
 
 // opGotimeTimeMarshalJSON is time.Time.MarshalJSON, func() ([]byte, error).
 func opGotimeTimeMarshalJSON(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*time.Time)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*time.Time)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*time.Time)(nil))
 		return
@@ -621,7 +621,7 @@ func opGotimeTimeMarshalJSON(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs
 
 // opGotimeTimeMarshalText is time.Time.MarshalText, func() ([]byte, error).
 func opGotimeTimeMarshalText(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*time.Time)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*time.Time)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*time.Time)(nil))
 		return
@@ -633,7 +633,7 @@ func opGotimeTimeMarshalText(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs
 
 // opGotimeTimeMinute is time.Time.Minute, func() int.
 func opGotimeTimeMinute(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*time.Time)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*time.Time)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*time.Time)(nil))
 		return
@@ -644,7 +644,7 @@ func opGotimeTimeMinute(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []as
 
 // opGotimeTimeMonth is time.Time.Month, func() Month.
 func opGotimeTimeMonth(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*time.Time)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*time.Time)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*time.Time)(nil))
 		return
@@ -655,7 +655,7 @@ func opGotimeTimeMonth(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast
 
 // opGotimeTimeNanosecond is time.Time.Nanosecond, func() int.
 func opGotimeTimeNanosecond(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*time.Time)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*time.Time)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*time.Time)(nil))
 		return
@@ -666,7 +666,7 @@ func opGotimeTimeNanosecond(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs 
 
 // opGotimeTimeRound is time.Time.Round, func(d Duration) Time.
 func opGotimeTimeRound(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*time.Time)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*time.Time)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*time.Time)(nil))
 		return
@@ -678,7 +678,7 @@ func opGotimeTimeRound(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast
 
 // opGotimeTimeSecond is time.Time.Second, func() int.
 func opGotimeTimeSecond(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*time.Time)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*time.Time)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*time.Time)(nil))
 		return
@@ -690,7 +690,7 @@ func opGotimeTimeSecond(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []as
 // opGotimeTimeString is time.Time.String, func() string.
 // VIOLATION STRHOT-493: B, the bound Go function takes or gives text as Go strings, copied from or into program memory, see docs/GoStandardLibrary.md, #412.
 func opGotimeTimeString(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*time.Time)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*time.Time)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*time.Time)(nil))
 		return
@@ -701,12 +701,12 @@ func opGotimeTimeString(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []as
 
 // opGotimeTimeSub is time.Time.Sub, func(u Time) Duration.
 func opGotimeTimeSub(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*time.Time)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*time.Time)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*time.Time)(nil))
 		return
 	}
-	input1, found1 := objectReferenceObject(inputs[1].I32Get(prgrm)).(*time.Time)
+	input1, found1 := objectReferenceObject(prgrm, inputs[1].I32Get(prgrm)).(*time.Time)
 	if !found1 {
 		objectReferenceFault(prgrm, inputs[1].I32Get(prgrm), (*time.Time)(nil))
 		return
@@ -717,7 +717,7 @@ func opGotimeTimeSub(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.C
 
 // opGotimeTimeTruncate is time.Time.Truncate, func(d Duration) Time.
 func opGotimeTimeTruncate(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*time.Time)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*time.Time)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*time.Time)(nil))
 		return
@@ -729,7 +729,7 @@ func opGotimeTimeTruncate(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []
 
 // opGotimeTimeUTC is time.Time.UTC, func() Time.
 func opGotimeTimeUTC(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*time.Time)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*time.Time)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*time.Time)(nil))
 		return
@@ -740,7 +740,7 @@ func opGotimeTimeUTC(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.C
 
 // opGotimeTimeUnix is time.Time.Unix, func() int64.
 func opGotimeTimeUnix(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*time.Time)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*time.Time)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*time.Time)(nil))
 		return
@@ -751,7 +751,7 @@ func opGotimeTimeUnix(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.
 
 // opGotimeTimeUnixMicro is time.Time.UnixMicro, func() int64.
 func opGotimeTimeUnixMicro(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*time.Time)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*time.Time)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*time.Time)(nil))
 		return
@@ -762,7 +762,7 @@ func opGotimeTimeUnixMicro(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs [
 
 // opGotimeTimeUnixMilli is time.Time.UnixMilli, func() int64.
 func opGotimeTimeUnixMilli(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*time.Time)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*time.Time)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*time.Time)(nil))
 		return
@@ -773,7 +773,7 @@ func opGotimeTimeUnixMilli(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs [
 
 // opGotimeTimeUnixNano is time.Time.UnixNano, func() int64.
 func opGotimeTimeUnixNano(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*time.Time)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*time.Time)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*time.Time)(nil))
 		return
@@ -784,7 +784,7 @@ func opGotimeTimeUnixNano(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []
 
 // opGotimeTimeUnmarshalBinary is time.Time.UnmarshalBinary, func(data []byte) error.
 func opGotimeTimeUnmarshalBinary(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*time.Time)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*time.Time)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*time.Time)(nil))
 		return
@@ -797,7 +797,7 @@ func opGotimeTimeUnmarshalBinary(prgrm *ast.CXProgram, inputs []ast.CXValue, out
 
 // opGotimeTimeUnmarshalJSON is time.Time.UnmarshalJSON, func(data []byte) error.
 func opGotimeTimeUnmarshalJSON(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*time.Time)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*time.Time)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*time.Time)(nil))
 		return
@@ -810,7 +810,7 @@ func opGotimeTimeUnmarshalJSON(prgrm *ast.CXProgram, inputs []ast.CXValue, outpu
 
 // opGotimeTimeUnmarshalText is time.Time.UnmarshalText, func(data []byte) error.
 func opGotimeTimeUnmarshalText(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*time.Time)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*time.Time)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*time.Time)(nil))
 		return
@@ -823,7 +823,7 @@ func opGotimeTimeUnmarshalText(prgrm *ast.CXProgram, inputs []ast.CXValue, outpu
 
 // opGotimeTimeWeekday is time.Time.Weekday, func() Weekday.
 func opGotimeTimeWeekday(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*time.Time)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*time.Time)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*time.Time)(nil))
 		return
@@ -834,7 +834,7 @@ func opGotimeTimeWeekday(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []a
 
 // opGotimeTimeYear is time.Time.Year, func() int.
 func opGotimeTimeYear(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*time.Time)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*time.Time)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*time.Time)(nil))
 		return
@@ -845,7 +845,7 @@ func opGotimeTimeYear(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.
 
 // opGotimeTimeYearDay is time.Time.YearDay, func() int.
 func opGotimeTimeYearDay(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*time.Time)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*time.Time)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*time.Time)(nil))
 		return
@@ -857,7 +857,7 @@ func opGotimeTimeYearDay(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []a
 // opGotimeTimeZone is time.Time.Zone, func() (name string, offset int).
 // VIOLATION STRHOT-494: B, the bound Go function takes or gives text as Go strings, copied from or into program memory, see docs/GoStandardLibrary.md, #412.
 func opGotimeTimeZone(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*time.Time)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*time.Time)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*time.Time)(nil))
 		return
@@ -869,7 +869,7 @@ func opGotimeTimeZone(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.
 
 // opGotimeTimeZoneBounds is time.Time.ZoneBounds, func() (start Time, end Time).
 func opGotimeTimeZoneBounds(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*time.Time)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*time.Time)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*time.Time)(nil))
 		return

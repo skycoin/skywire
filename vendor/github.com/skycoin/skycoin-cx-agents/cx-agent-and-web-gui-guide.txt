@@ -458,6 +458,7 @@ then the answer:
 
 Commands you can type:
 
+  /new         starts a new conversation, the files stay
   /help        lists the commands
   /run FILE    runs a CX program
   /programs    lists the example programs
@@ -579,8 +580,8 @@ The agent says "Error: cannot open file for writing: /spiffs/hello.txt".
   You sent a message to a paused run. Click Resume, or run
   "$C run resume RUN", then send it again.
 
-"Sorry, I encountered an error."
-  The agent could not reach the model. Check that the stub or
+"The connection to the LLM server failed. ..."
+  The agent tried 4 times. Check that the stub or
   backendstore is running, and that the address in ++model-backend-url
   or BACKEND is the same one it listens on.
 

@@ -208,7 +208,7 @@ func (typeSignature *CXTypeSignature) TypeGet(prgrm *CXProgram) valuetypes.Code 
 			}
 		}
 	default:
-		panic("type is not known")
+		prgrm.RunInvariantTypeReport()
 	}
 
 	return atomicType
@@ -238,7 +238,8 @@ func (typeSignature *CXTypeSignature) typeNameOf(prgrm *CXProgram) (code valuety
 		elt := prgrm.CXArgFromArrayGet(structDetails.Fields[fieldCount-1]).AssignmentElementGet(prgrm)
 		return argumentTypeNameOf(elt)
 	}
-	panic("type is not known")
+	prgrm.RunInvariantTypeReport()
+	return valuetypes.UNDEFINED, stringpool.StringGidNil, false
 }
 
 // argumentTypeNameOf returns what names the type of elt, its struct or, for a
