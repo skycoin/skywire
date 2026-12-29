@@ -28,6 +28,10 @@ updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
 - `skywire visor --systray-only`, a tray icon for a visor that runs as a service, stopped at
   the start. It also connects again after a restart of the visor. (#6929, #6931)
+- Uploads on the Files page sent one block of 32 KB and waited for the reply before the next
+  one, which limited them to about 800 KB per second at a delay of 40 ms. (#6934)
+- Skychat: a file of a group that failed to arrive showed up as a private message of the
+  member who had posted it. (#6934)
 - The tray menu lists the VPN servers and proxies also when it runs beside a visor. It asks
   the visor for them and starts no DMSG client of its own. (#6932)
 
