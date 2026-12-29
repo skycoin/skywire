@@ -5,17 +5,20 @@ package visor
 
 import (
 	"encoding/json"
+	"errors"
 	"io/fs"
 	"net"
-	"net/http"
 	"net/rpc"
 	"os"
 	"regexp"
 	"runtime"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/skycoin/skywire/pkg/cipher"
+	"github.com/skycoin/skywire/pkg/geo"
 	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/servicedisc"
 	"github.com/skycoin/skywire/pkg/skyenv"
@@ -87,17 +90,10 @@ func TestTraySystemLangs(t *testing.T) {
 	}
 }
 
-type noNetwork struct{}
-
-func (noNetwork) RoundTrip(*http.Request) (*http.Response, error) { return nil, net.ErrClosed }
-
 // TestTrayOnlyConfig runs what the tray does with its config before it shows the menu.
 func TestTrayOnlyConfig(t *testing.T) {
 	conf, err := trayConfig("127.0.0.1:1")
 	require.NoError(t, err)
-	log := logging.NewMasterLogger()
-	require.NotNil(t, getSystrayHTTPClient(t.Context(), conf, log))
-	require.Empty(t, getAvailPublicServers(conf, servicedisc.ServiceTypeVPN, &http.Client{Transport: noNetwork{}}, log.PackageLogger("t")))
 	require.Equal(t, "http://127.0.0.1:8000", getHVAddr(conf))
 	require.False(t, isVPNExists(conf))
 	stopVisor()
@@ -150,4 +146,43 @@ func TestTrayRPCReconnect(t *testing.T) {
 	suspended, err = tray.client().Suspended()
 	require.NoError(t, err)
 	require.True(t, suspended, "the buttons use the new connection")
+}
+
+type trayTestServers struct {
+	asked int
+	pks   [2]cipher.PubKey
+}
+
+func (v *trayTestServers) VPNServers(_ *visorapi.FilterServersIn, out *[]servicedisc.Service) error {
+	v.asked++
+	switch v.asked {
+	case 1:
+		return errors.New("not ready")
+	case 2:
+		return nil
+	}
+	*out = []servicedisc.Service{
+		{Addr: servicedisc.NewSWAddr(v.pks[0], 44), Geo: &geo.LocationData{Country: "DE"}},
+		{Addr: servicedisc.NewSWAddr(v.pks[1], 44)},
+	}
+	return nil
+}
+
+// TestTrayServersWait asks a visor that has no list of servers at first.
+func TestTrayServersWait(t *testing.T) {
+	server := rpc.NewServer()
+	var pks [2]cipher.PubKey
+	pks[0], _ = cipher.GenerateKeyPair()
+	pks[1], _ = cipher.GenerateKeyPair()
+	require.NoError(t, server.RegisterName(visorapi.RPCPrefix, &trayTestServers{pks: pks}))
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer listener.Close() //nolint:errcheck
+	go server.Accept(listener)
+
+	tray := trayRPCConnect(listener.Addr().String(), logging.MustGetLogger("t"))
+	services := trayServersWait(tray, visorapi.API.VPNServers, time.Millisecond)
+	require.Len(t, services, 2)
+	require.Equal(t, pks[0].String()+" | DE", trayServerTitle(&services[0]))
+	require.Equal(t, pks[1].String()+" | NA", trayServerTitle(&services[1]))
 }

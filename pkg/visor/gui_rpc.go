@@ -11,12 +11,14 @@ import (
 	"time"
 
 	"github.com/skycoin/skywire/pkg/logging"
+	"github.com/skycoin/skywire/pkg/servicedisc"
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
 
 const (
 	trayRPCPoll        = 2 * time.Second
 	trayRPCDialTimeout = 2 * time.Second
+	trayServersPoll    = 15 * time.Second
 )
 
 // trayRPC is the connection of the tray to the visor. The visor can be restarted while the
@@ -73,4 +75,27 @@ func (r *trayRPC) suspended() (bool, error) {
 		return false, dialErr
 	}
 	return r.client().Suspended()
+}
+
+// trayServersWait asks the visor for the servers until it has some. A visor that just
+// started has no list yet.
+func trayServersWait(visor *trayRPC, services func(visorapi.API, string, string) ([]servicedisc.Service, error), poll time.Duration) []servicedisc.Service {
+	for {
+		found, err := services(visor.client(), "", "")
+		if err == nil && len(found) > 0 {
+			return found
+		}
+		if err != nil {
+			visor.log.WithError(err).Warn("The visor gave no list of servers. Try again later.")
+		}
+		time.Sleep(poll)
+	}
+}
+
+func trayServerTitle(service *servicedisc.Service) string {
+	country := "NA"
+	if service.Geo != nil {
+		country = service.Geo.Country
+	}
+	return service.Addr.PubKey().String() + " | " + country
 }

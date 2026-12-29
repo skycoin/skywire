@@ -28,6 +28,8 @@ updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
 - `skywire visor --systray-only`, a tray icon for a visor that runs as a service, stopped at
   the start. It also connects again after a restart of the visor. (#6929, #6931)
+- The tray menu lists the VPN servers and proxies also when it runs beside a visor. It asks
+  the visor for them and starts no DMSG client of its own. (#6932)
 
 ## 1.3.148
 

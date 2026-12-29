@@ -4,10 +4,8 @@
 package visor
 
 import (
-	"context"
 	"fmt"
 	"net"
-	"net/http"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -17,12 +15,6 @@ import (
 	"github.com/gen2brain/dlgs"
 	"github.com/toqueteos/webbrowser"
 
-	"github.com/skycoin/skywire/pkg/cipher"
-	"github.com/skycoin/skywire/pkg/dmsg/direct"
-	dmsgdisc "github.com/skycoin/skywire/pkg/dmsg/disc"
-	"github.com/skycoin/skywire/pkg/dmsg/dmsg"
-	"github.com/skycoin/skywire/pkg/dmsg/dmsgcurl"
-	"github.com/skycoin/skywire/pkg/dmsg/dmsghttp"
 	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/servicedisc"
 	"github.com/skycoin/skywire/pkg/skyenv"
@@ -38,7 +30,6 @@ var iconFS = &icons.Assets
 var (
 	stopVisorFnMx sync.Mutex
 	stopVisorFn   func()
-	closeDmsgDC   = func() {}
 	rpcC          *trayRPC
 )
 
@@ -61,8 +52,8 @@ var (
 // appTray holds the submenu items of a client app (VPN or skysocks), so both share the
 // status poller, server list and connect button.
 type appTray struct {
-	name    string // launcher app name (skyenv.VPNClientName / SkysocksClientName)
-	svcType string // servicedisc.ServiceType* used to list public servers
+	name     string // launcher app name (skyenv.VPNClientName / SkysocksClientName)
+	services func(visor visorapi.API, version, country string) ([]servicedisc.Service, error)
 
 	menu    *systray.MenuItem
 	status  *systray.MenuItem
@@ -79,13 +70,11 @@ func getOnGUIReady(icon []byte, conf *visorconfig.V1) func() {
 	logger := logging.NewMasterLogger()
 	logger.SetLevel(logging.InfoLevel)
 
-	httpC := getSystrayHTTPClient(context.Background(), conf, logger)
-
 	return func() {
 		systray.SetTemplateIcon(icon, icon)
 		systray.SetTooltip("Skywire")
 		initUIBtns(conf)
-		initClientBtns(conf, httpC, logger)
+		initClientBtns(conf, logger)
 		initVisorControlBtns(conf)
 		initAdvancedButton()
 		initQuitBtn()
@@ -167,31 +156,29 @@ func initUIBtns(vc *visorconfig.V1) {
 }
 
 // initClientBtns builds the VPN and skysocks-proxy client submenus.
-func initClientBtns(conf *visorconfig.V1, httpClient *http.Client, logger *logging.MasterLogger) {
+func initClientBtns(conf *visorconfig.V1, logger *logging.MasterLogger) {
 	rpcLogger := logger.PackageLogger("systray:rpc_client")
 	rpcC = trayRPCConnect(conf.CLIAddr, rpcLogger)
 
-	vpnTray = &appTray{name: skyenv.VPNClientName, svcType: servicedisc.ServiceTypeVPN}
-	proxyTray = &appTray{name: skyenv.SkysocksClientName, svcType: servicedisc.ServiceTypeProxy}
+	vpnTray = &appTray{name: skyenv.VPNClientName, services: visorapi.API.VPNServers}
+	proxyTray = &appTray{name: skyenv.SkysocksClientName, services: visorapi.API.ProxyServers}
 
-	initClientTray(vpnTray, "VPN", conf, httpClient, logger)
-	initClientTray(proxyTray, trayText("proxy"), conf, httpClient, logger)
+	initClientTray(vpnTray, "VPN")
+	initClientTray(proxyTray, trayText("proxy"))
 }
 
 // initClientTray wires one appTray's submenu items and starts its pollers.
-func initClientTray(t *appTray, label string, conf *visorconfig.V1, httpClient *http.Client, logger *logging.MasterLogger) {
+func initClientTray(t *appTray, label string) {
 	t.menu = systray.AddMenuItem(label, "")
 	t.status = t.menu.AddSubMenuItem(trayText("disconnected"), "")
 	t.status.Disable()
 	t.button = t.menu.AddSubMenuItem(trayText("connect"), "")
 
 	serversList := t.menu.AddSubMenuItem(trayText("servers"), "")
-	for _, server := range getAvailPublicServers(conf, t.svcType, httpClient, logger.PackageLogger("systray:servers")) {
-		t.servers = append(t.servers, serversList.AddSubMenuItemCheckbox(server, "", false))
-	}
-
 	go appStatusBtn(t, rpcC)
-	go serversBtn(t, rpcC)
+	go func() {
+		serversBtn(t, serversList, trayServersWait(rpcC, t.services, trayServersPoll), rpcC)
+	}()
 }
 
 // appStatusBtn polls the client app's connection summary into the tray.
@@ -230,7 +217,11 @@ func appStatusBtn(t *appTray, visor *trayRPC) {
 	}
 }
 
-func serversBtn(t *appTray, visor *trayRPC) {
+// serversBtn lists the servers and connects to the one that is clicked.
+func serversBtn(t *appTray, list *systray.MenuItem, services []servicedisc.Service, visor *trayRPC) {
+	for i := range services {
+		t.servers = append(t.servers, list.AddSubMenuItemCheckbox(trayServerTitle(&services[i]), "", false))
+	}
 	btnChannel := make(chan int)
 	for index, server := range t.servers {
 		go func(chn chan int, server *systray.MenuItem, index int) {
@@ -241,19 +232,15 @@ func serversBtn(t *appTray, visor *trayRPC) {
 	}
 
 	for {
-		selectedServer := t.servers[<-btnChannel]
-		serverTempValue := strings.Split(selectedServer.String(), ",")[2]
-		serverPK := serverTempValue[2 : len(serverTempValue)-7]
+		selected := <-btnChannel
+		selectedServer := t.servers[selected]
 		for _, server := range t.servers {
 			server.Uncheck()
 			server.Enable()
 		}
 		selectedServer.Check()
 		selectedServer.Disable()
-		pk := cipher.PubKey{}
-		if err := pk.UnmarshalText([]byte(serverPK)); err != nil {
-			continue
-		}
+		pk := services[selected].Addr.PubKey()
 
 		rpcClient := visor.client()
 		rpcClient.StopApp(t.name)      //nolint:errcheck,gosec
@@ -353,84 +340,6 @@ func handleVPNLinkButton(conf *visorconfig.V1) {
 	}
 }
 
-// getAvailPublicServers gets all available public servers of the given
-// service type (VPN or proxy) from the service-discovery URL.
-func getAvailPublicServers(conf *visorconfig.V1, svcType string, httpC *http.Client, logger *logging.Logger) []string {
-	svrConfig := servicedisc.Config{
-		Type:     svcType,
-		PK:       conf.PK,
-		SK:       conf.SK,
-		DiscAddr: conf.Launcher.ServiceDisc,
-	}
-	sdClient := servicedisc.NewClient(mLog, mLog, svrConfig, httpC, "")
-	vpnServers, err := sdClient.Services(context.Background(), 0, "", "")
-	if err != nil {
-		logger.Error("Error getting vpn servers: ", err)
-		return nil
-	}
-	serverAddrs := make([]string, len(vpnServers))
-	for idx, server := range vpnServers {
-		if server.Geo != nil {
-			serverAddrs[idx] = server.Addr.PubKey().String() + " | " + server.Geo.Country
-		} else {
-			serverAddrs[idx] = server.Addr.PubKey().String() + " | NA"
-		}
-	}
-	return serverAddrs
-}
-
-func getSystrayHTTPClient(ctx context.Context, conf *visorconfig.V1, logger *logging.MasterLogger) *http.Client {
-	var serviceURL dmsgcurl.URL
-	serviceURL.Fill(conf.Launcher.ServiceDisc) //nolint:errcheck,gosec
-	if serviceURL.Scheme == "dmsg" {
-		var keys cipher.PubKeys
-		servers := conf.Dmsg.Servers
-		var delegatedServers []cipher.PubKey
-
-		if len(servers) == 0 {
-			return &http.Client{}
-		}
-
-		pk, sk := cipher.GenerateKeyPair()
-		keys = append(keys, pk)
-		entries := direct.GetAllEntries(keys, servers)
-		dClient := direct.NewClient(entries, logger.PackageLogger("systray:dmsghttp_direct_client"))
-		dmsgDC, closeDmsg, err := direct.StartDmsg(ctx, logger.PackageLogger("systray:dsmghttp_dmsgDC"),
-			pk, sk, dClient, dmsg.DefaultConfig())
-		if err != nil {
-			return &http.Client{}
-		}
-		dmsgHTTP := http.Client{Transport: dmsghttp.MakeHTTPTransport(ctx, dmsgDC)}
-
-		servers, err = dClient.AvailableServers(ctx)
-		if err != nil {
-			closeDmsg()
-			return &http.Client{}
-		}
-
-		for _, server := range servers {
-			delegatedServers = append(delegatedServers, server.Static)
-		}
-
-		clientEntry := &dmsgdisc.Entry{
-			Client: &dmsgdisc.Client{
-				DelegatedServers: delegatedServers,
-			},
-			Static: serviceURL.Addr.PK,
-		}
-
-		err = dClient.PostEntry(ctx, clientEntry)
-		if err != nil {
-			closeDmsg()
-			return &http.Client{}
-		}
-		closeDmsgDC = closeDmsg
-		return &dmsgHTTP
-	}
-	closeDmsgDC = func() {}
-	return &http.Client{}
-}
-
 func initQuitBtn() {
 	mQuit = systray.AddMenuItem(trayText("quit"), "")
 }
@@ -489,7 +398,6 @@ func handleUninstall() {
 
 func stopVisor() {
 	stopVisorFnMx.Lock()
-	closeDmsgDC()
 	stop := stopVisorFn
 	stopVisorFnMx.Unlock()
 
