@@ -103,8 +103,8 @@ github.com/0magnet/lolcat-go v0.0.1-0.20261125222059-e56e4561ced3 h1:WGqO08c3Ey7
 github.com/0magnet/lolcat-go v0.0.1-0.20261125222059-e56e4561ced3/go.mod h1:DbbClVrvQ558CvwGWU78xx0k03aEY/uS9qf5Wtw+n3o=
 github.com/0magnet/metrics v1.44.1-0.20261104204112-415e795e7886 h1:sFcrhDVYBGsyNF+VwjTcOxLhgTwtq0lpSSjYhSBHD1w=
 github.com/0magnet/metrics v1.44.1-0.20261104204112-415e795e7886/go.mod h1:SwLy2vvXGWJQxefDI4DncGdXJWIob5IGczxeFMtUIj8=
-github.com/0magnet/netscrape v0.0.1-0.20261209190723-44620afb0341 h1:vfWSL4RjzIuS3gokbrdkzPx6pQzGFUD50yDWiI27Iow=
-github.com/0magnet/netscrape v0.0.1-0.20261209190723-44620afb0341/go.mod h1:4hV9plukVMYRYGRM4FDI6HUkVI7x3v9F2SFQo7mUIBI=
+github.com/0magnet/netscrape v0.0.1-0.20261229033946-5b96385d6458 h1:VVOGEHX4SBXd0mxpdyzRmp74yRfcbnx+taaQOEyTOcU=
+github.com/0magnet/netscrape v0.0.1-0.20261229033946-5b96385d6458/go.mod h1:4hV9plukVMYRYGRM4FDI6HUkVI7x3v9F2SFQo7mUIBI=
 github.com/0magnet/osnotify v0.0.1-0.20261123113915-f41c4f8af1c7 h1:qM1SiSGfkHdOuSfUg3bevsLsvF9RMBvLXaNU+MWvDqs=
 github.com/0magnet/osnotify v0.0.1-0.20261123113915-f41c4f8af1c7/go.mod h1:xNKk6t2OtJQfb/pmWNiH8zUi0YCBuhYAr+fYa+rQ46s=
 github.com/0magnet/plot-go v0.0.2-0.20261125222210-4a19a2ae9494 h1:heDjnwYDVdCJIXwfGgHmcvtae9tOhUJLsovl0N1DxMk=

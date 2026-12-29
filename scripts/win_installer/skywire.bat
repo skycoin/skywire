@@ -60,5 +60,7 @@ move /Y "%USERPROFILE%\skywire-config.json" . >nul 2>&1
 rem This also sets SKYENV for the visor.
 call "%~dp0skywire-autoconfig.bat"
 
-start "" http://127.0.0.1:8000
-skywire.exe visor -c "skywire-config.json" --systray >> "local\logs\skywire_%start_time%.log"
+rem --browser opens the page once it answers. It would turn on a page that is turned off.
+set "page="
+findstr /c:"\"hypervisor\":" skywire-config.json >nul 2>&1 && set "page=--browser"
+skywire.exe visor -c "skywire-config.json" --systray %page% >> "local\logs\skywire_%start_time%.log"

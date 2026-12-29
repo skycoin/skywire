@@ -431,25 +431,6 @@ func openHypervisor(conf *visorconfig.V1) error {
 	return nil
 }
 
-func getHVAddr(conf *visorconfig.V1) string {
-	if conf.Hypervisor == nil {
-		return ""
-	}
-	host, port, err := net.SplitHostPort(strings.TrimSpace(conf.Hypervisor.HTTPAddr))
-	if err != nil {
-		return ""
-	}
-	// a UI that listens on every address is opened on this computer
-	if ip := net.ParseIP(host); host == "" || ip != nil && ip.IsUnspecified() {
-		host = "127.0.0.1"
-	}
-	scheme := "http://"
-	if conf.Hypervisor.EnableTLS {
-		scheme = "https://"
-	}
-	return scheme + net.JoinHostPort(host, port)
-}
-
 func isVPNExists(vc *visorconfig.V1) bool {
 	status := false
 	for _, app := range vc.Launcher.Apps {

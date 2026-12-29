@@ -28,6 +28,11 @@ updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
 - `skywire visor --systray-only`, a tray icon for a visor that runs as a service, stopped at
   the start. It also connects again after a restart of the visor. (#6929, #6931)
+- Windows: the icon opened the page of the visor before the visor ran, so the browser showed
+  an error. The page now opens when it can be shown. (#6935)
+- `skywire visor --browser` replaced the hypervisor settings of the config, such as its address
+  and login, with new ones. (#6935)
+- The browser visor sometimes stayed on the start page and did not show the visor list. (#6935)
 - Uploads on the Files page sent one block of 32 KB and waited for the reply before the next
   one, which limited them to about 800 KB per second at a delay of 40 ms. (#6934)
 - Skychat: a file of a group that failed to arrive showed up as a private message of the
