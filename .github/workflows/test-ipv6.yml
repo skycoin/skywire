@@ -5,7 +5,7 @@
 # straight to the server's IPv6 endpoint.
 #
 # This replaces the earlier compose-syntax-only check: the images are
-# built from source via a self-contained Dockerfile (no docker_build.sh
+# built from source via a self-contained dockerfile (no docker_build.sh
 # / image_tag / base_image prerequisite), the stack is brought up, and
 # docker/dmsg/scripts/assert-ipv6-e2e.sh runs the v6 assertions.
 #
@@ -29,6 +29,7 @@ on:
       - 'pkg/services/dmsgdisc/**'
       - 'cmd/dmsg/**'
       - 'docker/dmsg/**'
+      - 'docker/skywire-dmsg-e2e.dockerfile'
       - 'docker/config/dmsg-server-v6.json'
       - 'docker/config/services-dmsg-v6.json'
       - '.github/workflows/test-ipv6.yml'
@@ -78,7 +79,7 @@ jobs:
         run: |
           set -eux
           docker build \
-            -f docker/dmsg/images/dmsg-e2e/Dockerfile \
+            -f docker/skywire-dmsg-e2e.dockerfile \
             -t skywire-dmsg-e2e:local .
 
       - name: Validate dual-stack compose config

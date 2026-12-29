@@ -22,14 +22,15 @@
 # discovery OVER DMSG, so the discovery must be reachable over the mesh
 # it is simultaneously registering; svc run resolves that chicken-and-
 # egg locally). Everything is built from ONE self-contained image
-# (images/dmsg-e2e/) straight from the repo root, so `docker compose up
-# --build` needs no docker_build.sh / image_tag / base_image step.
+# (docker/skywire-dmsg-e2e.dockerfile) straight from the repo root,
+# so `docker compose up --build` needs no docker_build.sh / image_tag /
+# base_image step.
 
 x-dmsg-build: &dmsg-build
   # Context is the repo root (two levels up from docker/dmsg/) so the
   # image can `go build` skywire + dmsgip from source.
   context: ../..
-  dockerfile: docker/dmsg/images/dmsg-e2e/Dockerfile
+  dockerfile: docker/skywire-dmsg-e2e.dockerfile
 
 networks:
   dmsg:

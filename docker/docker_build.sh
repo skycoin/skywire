@@ -76,12 +76,12 @@ if [[ "$image_tag" == "integration" ]]; then
   echo ============ Base images ready ======================
 
   echo "build dmsg discovery image"
-  DOCKER_BUILDKIT="$bldkit" docker build -f docker/images/dmsg-discovery/DockerfileInt \
+  DOCKER_BUILDKIT="$bldkit" docker build -f docker/dmsg-discovery-integration.dockerfile \
     $platform \
     -t "$registry"/dmsg-discovery:"$image_tag" .
 
   echo "build dmsg server image"
-  DOCKER_BUILDKIT="$bldkit" docker build -f docker/images/dmsg-server/DockerfileInt \
+  DOCKER_BUILDKIT="$bldkit" docker build -f docker/dmsg-server-integration.dockerfile \
     $platform \
     -t "$registry"/dmsg-server:"$image_tag" .
 
@@ -102,7 +102,7 @@ if [[ "$image_tag" == "e2e" ]] && [[ -n "$E2E_PREBUILT" ]]; then
   echo "Using prebuilt binary: $E2E_PREBUILT"
   commit_arg="--build-arg prebuilt=$E2E_PREBUILT"
 fi
-DOCKER_BUILDKIT="$bldkit" docker build -f docker/images/skywire/Dockerfile \
+DOCKER_BUILDKIT="$bldkit" docker build -f docker/skywire.dockerfile \
   --build-arg base_image="$base_image" \
   --build-arg image_tag="$image_tag" \
   $commit_arg \
