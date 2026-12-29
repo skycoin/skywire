@@ -1,11 +1,9 @@
 # Self-contained image for the IPv6 dual-stack dmsg e2e lane (#1525).
 #
-# Unlike docker/images/{skywire,dmsg-server,dmsg-discovery}/Dockerfile
-# (multi-stage stubs that resolve to a pre-built skywire:<tag> image
-# via docker/docker_build.sh with image_tag/base_image build args),
-# this Dockerfile builds `skywire` straight from the repo root — so
-# `docker compose up --build` alone produces a runnable stack with no
-# docker_build.sh prerequisite.
+# Unlike docker/skywire.dockerfile, which docker/docker_build.sh builds with
+# the image_tag and base_image build args, this file builds `skywire` straight
+# from the repo root, so `docker compose up --build` alone produces a runnable
+# stack with no docker_build.sh prerequisite.
 #
 # One image carries both roles the compose needs:
 #   skywire svc run --config ...   the deployment (dmsg-discovery +

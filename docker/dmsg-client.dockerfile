@@ -10,8 +10,8 @@ ENV CGO_ENABLED=${CGO_ENABLED} \
 COPY . /dmsg
 WORKDIR /dmsg
 
-RUN go build -o /release/dmsg . && \
-    go build -o /release/testserver ./internal/e2e/testserver
+RUN go build -o /release/dmsg ./cmd/dmsg/dmsg && \
+    go build -o /release/testserver ./internal/dmsg-e2e/testserver
 
 ## Resulting image
 FROM alpine:latest

@@ -6,16 +6,18 @@ a dmsg discovery, a dmsg server and a client container, on ports 6380, 9090 and
 8080 of the host.
 
 CI does not run these tests. It runs the
-[IPv6 test](#ipv6-test) below. The Dockerfile paths in
-`docker/dmsg/docker-compose.e2e.yml` point to the layout of the former dmsg
-repository, so check them before you use that file.
+[IPv6 test](#ipv6-test) below. `docker/dmsg/docker-compose.e2e.yml` builds its
+images from `docker/dmsg-discovery.dockerfile`, `docker/dmsg-server.dockerfile`
+and `docker/dmsg-client.dockerfile`.
 
 ## Running
 
-From the root of the repository, with the containers up:
+From the root of the repository:
 
 ```bash
+docker compose -f docker/dmsg/docker-compose.e2e.yml up -d --build
 go test -v ./internal/dmsg-e2e/
+docker compose -f docker/dmsg/docker-compose.e2e.yml down -v
 ```
 
 The build tag `no_ci` leaves the tests out.
@@ -40,7 +42,7 @@ New tests go into `e2e_test.go`. `TestEnv` runs commands in the containers.
 `.github/workflows/test-ipv6.yml` runs this one:
 
 ```bash
-docker build -f docker/dmsg/images/dmsg-e2e/Dockerfile -t skywire-dmsg-e2e:local .
+docker build -f docker/skywire-dmsg-e2e.dockerfile -t skywire-dmsg-e2e:local .
 docker compose -f docker/dmsg/docker-compose.e2e-v6.yml up -d --wait
 bash docker/dmsg/scripts/assert-ipv6-e2e.sh
 docker compose -f docker/dmsg/docker-compose.e2e-v6.yml down -v

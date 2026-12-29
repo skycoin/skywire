@@ -13,11 +13,11 @@ function docker_login() {
 function docker_build() {
   docker image build \
     --tag=skycoin/dmsg-server:"$tag" \
-    -f ./docker/images/dmsg-server/Dockerfile .
+    -f ./docker/dmsg-server-stub.dockerfile .
 
   docker image build \
     --tag=skycoin/dmsg-discovery:"$tag" \
-    -f ./docker/images/dmsg-discovery/Dockerfile .
+    -f ./docker/dmsg-discovery-stub.dockerfile .
 }
 
 function docker_push() {
