@@ -280,7 +280,7 @@ templ VPNServerRows(l VPNServerList) {
 								</td>
 								<td data-label={ T(ctx, "vpn.server-list.public-key-small-table-label") }><span class="mono small key pk-full" data-copy={ r.PK } title={ T(ctx, "nodes.copy-key") }>{ r.PK }</span></td>
 								if l.List == "history" {
-									<td data-label={ T(ctx, "vpn.server-list.date-small-table-label") } class="small nowrap">{ vpnLastUsed(r.LastUsed) }</td>
+									<td data-label={ T(ctx, "vpn.server-list.date-small-table-label") } class="small nowrap">{ vpnLastUsed(ctx, r.LastUsed) }</td>
 								}
 								<td data-label={ T(ctx, "vpn.server-list.note-small-table-label") } class="small">
 									if r.PersonalNote != "" && r.Note != "" {

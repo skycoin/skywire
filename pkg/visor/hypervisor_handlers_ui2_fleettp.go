@@ -58,7 +58,7 @@ func (hv *Hypervisor) ui2FleetTps(body bool) http.HandlerFunc {
 			}
 		}
 		f = ui2.FleetTpsOf(f, tps, ui2.ParseListQuery(r.FormValue))
-		f.Fetched = time.Now().Format(time.TimeOnly)
+		f.Fetched = time.Now().In(ui2.ZoneOf(r)).Format(time.TimeOnly)
 		if body {
 			hv.render(w, r, ui2.FleetTpsBody(f))
 			return

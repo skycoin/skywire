@@ -34,7 +34,7 @@ func (hv *Hypervisor) ui2Bandwidth(op string) http.HandlerFunc {
 			}
 		} else {
 			b = ui2.BandwidthOf(r.PathValue("pk"), days, resp.Transports, time.Now())
-			b.Fetched = resp.FetchedAt.Local().Format(time.TimeOnly)
+			b.Fetched = resp.FetchedAt.In(ui2.ZoneOf(r)).Format(time.TimeOnly)
 		}
 		if op == "tp" {
 			x, ok := b.Find(r.URL.Query().Get("id"))

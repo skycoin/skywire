@@ -45,7 +45,7 @@ func (hv *Hypervisor) ui2FleetUptime(body bool) http.HandlerFunc {
 			errMsg = hv.ui2ErrorText(r, err)
 		}
 		f := ui2.FleetUptimeOf(sums, <-tree, all, days, time.Now())
-		f.Err, f.Fetched = errMsg, time.Now().Format(time.TimeOnly)
+		f.Err, f.Fetched = errMsg, time.Now().In(ui2.ZoneOf(r)).Format(time.TimeOnly)
 		if body {
 			hv.render(w, r, ui2.FleetUptimeBody(f))
 			return

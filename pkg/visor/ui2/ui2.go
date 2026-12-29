@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"io/fs"
 	"strings"
+	"time"
 )
 
 //go:generate go run github.com/a-h/templ/cmd/templ@v0.3.1070 generate
@@ -83,8 +84,10 @@ func BaseFor(path string) string {
 // Page is what every page and fragment needs to render: where the root is,
 // the language, and whether there is a session to log out of.
 type Page struct {
-	Base   string
-	Lang   string
+	Base string
+	Lang string
+	// Zone is the time zone of the browser, nil for that of this computer.
+	Zone   *time.Location
 	Auth   bool
 	HVPK   string
 	Remote bool

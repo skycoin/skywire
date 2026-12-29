@@ -36,7 +36,7 @@ func (hv *Hypervisor) ui2Uptime(bars bool) http.HandlerFunc {
 		} else {
 			u.List, u.Summary = ui2.UptimeOf(resp, now)
 			if !resp.FetchedAt.IsZero() {
-				u.Fetched = resp.FetchedAt.Local().Format(time.TimeOnly)
+				u.Fetched = resp.FetchedAt.In(ui2.ZoneOf(r)).Format(time.TimeOnly)
 			}
 		}
 		if bars {

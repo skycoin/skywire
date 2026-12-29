@@ -86,7 +86,7 @@ templ ChatCalls(p ChatPanel) {
 					@chatName(p.NameOf(cl.Peer), cl.Peer, "tg-name")
 					<span class="small dim">{ chatCallOutcome(ctx, cl.Outcome) } { cl.callLength() }</span>
 				</span>
-				<span class="tg-time">{ chatListTime(cl.At, time.Now()) }</span>
+				<span class="tg-time">{ chatListTime(ctx, cl.At, time.Now()) }</span>
 			</a>
 		}
 	</div>

@@ -1,5 +1,7 @@
 package ui2
 
+import "time"
+
 // NodesPage is the list of visors this hypervisor manages.
 templ NodesPage(ns []Node, errMsg string) {
 	@Layout(T(ctx, "nodes.title")) {
@@ -131,8 +133,8 @@ templ nodeRow(n Node, parent string) {
 				}
 			</div>
 			<div class="small dim" data-host-for={ n.PK } hidden>{ n.Name() }</div>
-			if !n.Online && n.LastSeen != "" {
-				<div class="small dim">{ T(ctx, "ui2.last-seen") } { n.LastSeen }</div>
+			if !n.Online && !n.LastSeen.IsZero() {
+				<div class="small dim">{ T(ctx, "ui2.last-seen") } { InZone(ctx, n.LastSeen).Format(time.DateTime) }</div>
 			}
 		</td>
 		<td class="pk" data-label={ T(ctx, "nodes.key") }>

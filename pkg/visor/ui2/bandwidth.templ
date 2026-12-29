@@ -70,7 +70,7 @@ templ BwDetail(r BwRow) {
 			<dd>{ latencyTriple(c.LatencyMinMS, c.LatencyAvgMS, c.LatencyMaxMS) }</dd>
 			if !c.SampledAt.IsZero() {
 				<dt>{ T(ctx, "bandwidth.sampled-at") }</dt>
-				<dd>{ c.SampledAt.Local().Format("15:04:05") }</dd>
+				<dd>{ InZone(ctx, c.SampledAt).Format("15:04:05") }</dd>
 			}
 		</dl>
 	}

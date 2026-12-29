@@ -213,6 +213,7 @@ func (hv *Hypervisor) ui2Ctx(r *http.Request) context.Context {
 		lang = c.Value
 	}
 	p.Lang = ui2.PickLang(lang, r.Header.Get("Accept-Language"))
+	p.Zone = ui2.ZoneOf(r)
 	var refresh string
 	if c, err := r.Cookie(ui2.RefreshCookie); err == nil {
 		refresh = c.Value
