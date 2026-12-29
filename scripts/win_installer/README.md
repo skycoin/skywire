@@ -68,7 +68,8 @@ msiexec /i skywire-installer.msi /qn INSTALLDIR="D:\Skywire"
 ```
 
 Use a folder of its own for Skywire. The service is not registered when the folder
-is the root of a drive or holds files of other programs. Do not put it into a home
+is the root of a drive or holds files of other programs. A folder named `Skywire` may
+hold other files, such as uploads, but no other `.exe` or `.dll`. Do not put it into a home
 folder. The owner of that could swap the files that the service runs.
 
 Updates keep the folder. An install that moves from `C:\Program Files\Skywire` to

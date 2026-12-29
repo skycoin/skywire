@@ -180,8 +180,8 @@ func accessOf(dir, path string) string {
 }
 
 // installNames are the files and folders of an install, next to those that start with skywire.
-var installNames = []string{"apps", "deployment-services.json", "dmsghttp-config.json", "ico.ico",
-	"local", "new.update", "services-config.json", "skyhw.exe", "update", "users.db", "wintun.dll"}
+var installNames = []string{"apps", "contacts", "deployment-services.json", "dmsg-async", "dmsghttp-config.json", "ico.ico",
+	"local", "mail", "new.update", "services-config.json", "skyhw.exe", "update", "users.db", "wintun.dll"}
 
 // foreignCheck refuses a folder with files of others, such as D:\ or a desktop, whose
 // access list must not change. Program Files is closed to normal users already.
@@ -195,17 +195,50 @@ func foreignCheck(dir string) error {
 	if filepath.Dir(dir) == dir {
 		return fmt.Errorf("%s is a whole drive, install Skywire into a folder of its own", dir)
 	}
+	if closed, err := folderClosed(dir); err != nil || closed {
+		return err
+	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return err
 	}
 	for _, entry := range entries {
-		name := strings.ToLower(entry.Name())
-		if !strings.HasPrefix(name, "skywire") && !slices.Contains(installNames, name) {
-			return fmt.Errorf("%s holds %q, which is not a file of Skywire. Install Skywire into a folder of its own", dir, entry.Name())
+		if err := foreignEntryCheck(dir, entry.Name()); err != nil {
+			return err
 		}
 	}
 	return nil
+}
+
+// foreignEntryCheck refuses the file name in dir when it is not a part of Skywire. A folder
+// named Skywire may hold other files, such as uploads, but no programs a user put there.
+func foreignEntryCheck(dir, name string) error {
+	lower := strings.ToLower(name)
+	switch {
+	case strings.HasPrefix(lower, "skywire") || slices.Contains(installNames, lower):
+		return nil
+	case !strings.EqualFold(filepath.Base(dir), "Skywire"):
+		return fmt.Errorf("%s holds %q, which is not a file of Skywire. Install Skywire into a folder of its own", dir, name)
+	case slices.Contains([]string{".dll", ".exe"}, filepath.Ext(lower)):
+		return fmt.Errorf("%s holds %q, a program that is not a part of Skywire. Move it to another folder", dir, name)
+	}
+	return nil
+}
+
+// folderClosed reports whether foldersClose did dir before. Only administrators could add
+// files since then.
+func folderClosed(dir string) (bool, error) {
+	found, err := windows.GetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT,
+		windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
+	if err != nil {
+		return false, err
+	}
+	wanted, err := windows.SecurityDescriptorFromString(accessUsers)
+	if err != nil {
+		return false, err
+	}
+	// Windows adds the flag AI for inheritance, which a protected list does not use.
+	return strings.Replace(found.String(), "D:PAI", "D:P", 1) == wanted.String(), nil
 }
 
 // foreignConfMove renames a skywire.conf that a normal user wrote. Everybody can create

@@ -279,11 +279,13 @@ try {
     Check ((State) -eq "Running" -and (Page) -and (Visors).Count -eq 1 -and (Visors)[0].ProcessId -ne $id) "the new version runs"
 
     Step "move the running service to another folder"
+    New-Item -ItemType Directory "$dir\contacts", "$dir\mail" -Force | Out-Null; Set-Content "$dir\contacts\friend.vcf" "x"
     $dir = if (Test-Path D:\) { "D:\Skywire" } else { "C:\Skywire" }
     Msi "/i $again INSTALLDIR=$dir"
     Check ((State) -eq "Running" -and (StartType) -eq "Auto" -and (Page)) "it runs again"
     Check ((Get-CimInstance Win32_Service -Filter "Name='skywire'").PathName -like "*$dir\skywire.exe*") "from there"
     Check ((Key) -eq $key) "the key is the same"
+    Check ((Test-Path "$dir\contacts\friend.vcf") -and (Test-Path "$dir\mail")) "the address book and the mail came along"
     Closed $dir
     Check ((AsTester "(echo x> $dir\new.dll) 2>nul && echo WRITTEN") -notmatch "WRITTEN") "a normal user cannot write there"
 
@@ -292,8 +294,19 @@ try {
     Check (-not (Get-Service skywire -ErrorAction SilentlyContinue) -and (Visors).Count -eq 0) "the service is gone"
     Check (Test-Path "$dir\skywire-config.json") "the config stays"
 
+    Step "uploads in the Skywire folder"
+    $dir = if (Test-Path D:\) { "D:\Program Files\Skywire" } else { "C:\Other\Skywire" }
+    New-Item -ItemType Directory $dir -Force | Out-Null; Set-Content "$dir\.film.mp4.skywire-part" "x"
+    Msi "/i $new INSTALLDIR=`"$dir`""
+    Check ([bool](Get-Service skywire -ErrorAction SilentlyContinue)) "keep the service"
+    Set-Content "$dir\film.mp4" "x"
+    Sky service installer register | Out-Null
+    Check ($code -eq 0 -and (Get-Service skywire -ErrorAction SilentlyContinue)) "also when they come later"
+    Closed $dir
+    Msi "/x $new"
+
     Step "a folder with other files"
-    $dir = $dir + "-shared"
+    $dir = if (Test-Path D:\) { "D:\Skywire-shared" } else { "C:\Skywire-shared" }
     New-Item -ItemType Directory $dir | Out-Null; Set-Content "$dir\letter.txt" "x"
     $before = (Get-Acl $dir).Sddl
     Msi "/i $new INSTALLDIR=$dir"

@@ -34,7 +34,7 @@ func open(access uint32) (*mgr.Service, func(), error) {
 	if err != nil {
 		windows.CloseServiceHandle(manager) //nolint:errcheck,gosec
 		if errors.Is(err, windows.ERROR_SERVICE_DOES_NOT_EXIST) {
-			err = ErrNotInstalled
+			err = fmt.Errorf("%w. Register it with administrator rights: skywire service installer register", ErrNotInstalled)
 		}
 		return nil, nil, err
 	}
