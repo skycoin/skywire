@@ -177,7 +177,7 @@ func (hv *Hypervisor) skychatRemoteRoundTripper() http.RoundTripper {
 			DisableCompression:    true,
 			ResponseHeaderTimeout: skychatRemoteHeaderTimeout,
 			IdleConnTimeout:       90 * time.Second,
-			MaxIdleConnsPerHost:   2,
+			MaxIdleConnsPerHost:   8, // what one load of the chat page asks at once
 		}
 	})
 	return hv.skychatRemoteTransport

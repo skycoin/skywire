@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/skycoin/skywire/pkg/cipher"
@@ -150,8 +151,19 @@ func (s *Server) names(api Visor, pks []string) (map[string]string, map[string]b
 // direct fills the direct message view.
 func (s *Server) direct(api Visor, c ui2.Chat) ui2.Chat {
 	c.History = true
-	b, code, err := s.Host.SkychatCall(c.PK, http.MethodGet, "history", "limit=500&every_peer=1", nil)
-	var ms []ui2.ChatMsg
+	var b []byte
+	var code int
+	var err error
+	var ms, own []ui2.ChatMsg
+	atOnce(
+		func() {
+			b, code, err = s.Host.SkychatCall(c.PK, http.MethodGet, "history", "limit=500&every_peer=1", nil)
+		},
+		func() { own = s.peerHistory(c.PK, c.Peer) },
+		func() { c.Pairs = s.pairsLive(c.PK) },
+		func() { c.Notify = s.notify(c.PK) },
+		func() { c.Privacy = s.privacy(c.PK) },
+	)
 	var gone UnavailableError
 	switch {
 	case code == http.StatusServiceUnavailable:
@@ -165,36 +177,64 @@ func (s *Server) direct(api Visor, c ui2.Chat) ui2.Chat {
 			c.Err = err.Error()
 		}
 	}
-	if c.Peer != "" && c.History {
-		ms = s.peerHistory(c, ms)
+	if own != nil && c.History {
+		ms = peerHistoryMerge(c.Peer, ms, own)
 	}
-	c.Pairs = s.pairsLive(c.PK)
 	c = ui2.ChatOf(c, ms)
 	c.Names, c.Contacts = s.names(api, c.Peers)
-	c.Notify = s.notify(c.PK)
-	c.Privacy = s.privacy(c.PK)
 	return c
 }
 
-// peerHistory is ms with the open peer's own newest 500 messages, which busier chats
-// push out of the shared list.
-func (s *Server) peerHistory(c ui2.Chat, ms []ui2.ChatMsg) []ui2.ChatMsg {
-	b, _, err := s.Host.SkychatCall(c.PK, http.MethodGet, "history", "limit=500&peer="+c.Peer, nil)
+// atOnce runs calls side by side and waits for all of them. A remote visor
+// answers each one only after a round trip. A panic is passed on to the caller.
+func atOnce(calls ...func()) {
+	var wg sync.WaitGroup
+	panics := make(chan any, len(calls))
+	for _, call := range calls {
+		wg.Go(func() {
+			defer func() {
+				if p := recover(); p != nil {
+					panics <- p
+				}
+			}()
+			call()
+		})
+	}
+	wg.Wait()
+	select {
+	case p := <-panics:
+		panic(p)
+	default:
+	}
+}
+
+// peerHistory is the newest 500 messages with the open peer, nil without one.
+func (s *Server) peerHistory(visorPK, peer string) []ui2.ChatMsg {
+	if peer == "" {
+		return nil
+	}
+	b, _, err := s.Host.SkychatCall(visorPK, http.MethodGet, "history", "limit=500&peer="+peer, nil)
 	if err != nil {
-		return ms
+		return nil
 	}
 	own, err := ui2.ParseChatHistory(b)
 	if err != nil {
-		return ms
+		return nil
 	}
+	return own
+}
+
+// peerHistoryMerge is ms with the messages of peer taken from own, as busier chats
+// push them out of the shared list.
+func peerHistoryMerge(peer string, ms, own []ui2.ChatMsg) []ui2.ChatMsg {
 	all := make([]ui2.ChatMsg, 0, len(ms)+len(own))
 	for _, m := range ms {
-		if m.Peer != c.Peer {
+		if m.Peer != peer {
 			all = append(all, m)
 		}
 	}
 	for _, m := range own {
-		if m.Peer == c.Peer {
+		if m.Peer == peer {
 			all = append(all, m)
 		}
 	}
@@ -264,8 +304,14 @@ func (s *Server) read(c ui2.Chat) {
 
 // rooms fills the room view for the selected room.
 func (s *Server) rooms(api Visor, c ui2.Chat, group string) ui2.Chat {
-	c.Notify = s.notify(c.PK)
-	gs, err := api.GroupList()
+	var gs []visorapi.GroupInfo
+	var ms []visorapi.GroupMessage
+	var err, pollErr error
+	atOnce(
+		func() { c.Notify = s.notify(c.PK) },
+		func() { gs, err = api.GroupList() },
+		func() { ms, pollErr = api.GroupPoll(time.Time{}) },
+	)
 	if err != nil {
 		c.Err = err.Error()
 		return c
@@ -282,9 +328,8 @@ func (s *Server) rooms(api Visor, c ui2.Chat, group string) ui2.Chat {
 			c.Group = &g
 		}
 	}
-	ms, err := api.GroupPoll(time.Time{})
-	if err != nil {
-		c.Err = err.Error()
+	if pollErr != nil {
+		c.Err = pollErr.Error()
 		return c
 	}
 	c.AllGMsgs = ms
@@ -333,10 +378,18 @@ func (s *Server) roomNames(api Visor, c ui2.Chat, pks []string) ui2.Chat {
 // load fills the list with direct chats and rooms, and the open thread. Only the open
 // mode's errors show, so a visor with rooms off still reads direct chats cleanly.
 func (s *Server) load(api Visor, c ui2.Chat, group string) ui2.Chat {
-	c = s.direct(api, c)
+	var direct, rooms ui2.Chat
+	var pins []string
+	atOnce(
+		func() { direct = s.direct(api, c) },
+		func() { rooms = s.rooms(api, c, group) },
+		func() { pins = s.pins(c.PK) },
+	)
+	c = direct
 	dmNames, dmErr := c.Names, c.Err
-	c.Err = ""
-	c = s.rooms(api, c, group)
+	c.Err, c.Pins = rooms.Err, pins
+	c.Groups, c.Group, c.GMsgs, c.AllGMsgs = rooms.Groups, rooms.Group, rooms.GMsgs, rooms.AllGMsgs
+	c.Names, c.Contacts, c.NamesPending = rooms.Names, rooms.Contacts, rooms.NamesPending
 	if c.Names == nil {
 		c.Names = map[string]string{}
 	}
@@ -351,7 +404,6 @@ func (s *Server) load(api Visor, c ui2.Chat, group string) ui2.Chat {
 	if c.Mode != "groups" {
 		c.Err = dmErr
 	}
-	c.Pins = s.pins(c.PK)
 	return c
 }
 

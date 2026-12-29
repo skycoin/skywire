@@ -25,6 +25,7 @@ import (
 // what was asked.
 type skychatStub struct {
 	answers map[string]any
+	mu      sync.Mutex
 	calls   []string
 }
 
@@ -35,7 +36,9 @@ func (h *skychatStub) PageContext(*http.Request) context.Context {
 func (h *skychatStub) SkychatCall(_, method, path, query string, body any) ([]byte, int, error) {
 	key := method + " " + path
 	b, _ := json.Marshal(body) //nolint:errcheck
+	h.mu.Lock()
 	h.calls = append(h.calls, key+" "+query+" "+string(b))
+	h.mu.Unlock()
 	a, ok := h.answers[key]
 	if !ok {
 		return nil, http.StatusNotFound, errors.New("skychat: 404 not found")

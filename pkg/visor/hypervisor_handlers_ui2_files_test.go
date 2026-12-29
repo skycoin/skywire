@@ -5,9 +5,11 @@ package visor
 
 import (
 	"archive/zip"
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"mime/multipart"
 	"net"
@@ -332,4 +334,65 @@ func TestUI2FilesWriteDelay(t *testing.T) {
 	written, err := os.ReadFile(filepath.Join(dir, "large")) //nolint:gosec
 	require.NoError(t, err)
 	require.True(t, bytes.Equal(content, written))
+}
+
+// A browser reads the answer only after it has sent the whole file.
+func TestUI2FilesUploadAnswers(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses Unix paths")
+	}
+	pk, sk := cipher.GenerateKeyPair()
+	hv := &Hypervisor{c: visorconfig.HypervisorConfig{PK: pk, SK: sk}, logger: logging.MustGetLogger("test"), mu: new(sync.RWMutex)}
+	hv.selfConn.Addr.PK = pk
+	hv.visor = &Visor{dmsgPty: pty.NewHost(nil, nil)}
+	dir := filepath.ToSlash(t.TempDir())
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "taken"), []byte("old"), 0o600))
+	done := make(chan struct{}, 2)
+	token, err := newCSRFToken()
+	require.NoError(t, err)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.SetPathValue("pk", pk.Hex())
+		hv.ui2FilesUpload(w, r)
+		done <- struct{}{}
+	}))
+	defer server.Close()
+
+	const size = 24 << 20
+	send := func(name string, sent int) net.Conn {
+		var head bytes.Buffer
+		form := multipart.NewWriter(&head)
+		require.NoError(t, form.WriteField("path", dir))
+		_, err := form.CreateFormFile("file", name)
+		require.NoError(t, err)
+		tail := "\r\n--" + form.Boundary() + "--\r\n"
+		conn, err := net.Dial("tcp", server.Listener.Addr().String())
+		require.NoError(t, err)
+		_, err = fmt.Fprintf(conn, "POST / HTTP/1.1\r\nHost: test\r\n%s: %s\r\nContent-Type: %s\r\nContent-Length: %d\r\n\r\n%s",
+			CSRFHeaderName, token, form.FormDataContentType(), head.Len()+size+len(tail), head.String())
+		require.NoError(t, err)
+		_, err = conn.Write(make([]byte, sent))
+		require.NoError(t, err)
+		if sent == size {
+			_, err = io.WriteString(conn, tail)
+			require.NoError(t, err)
+		}
+		return conn
+	}
+
+	conn := send("taken", size)
+	answer, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	require.NoError(t, err)
+	page, err := io.ReadAll(answer.Body)
+	require.NoError(t, err)
+	require.Contains(t, string(page), "already there")
+	require.NoError(t, answer.Body.Close())
+	require.NoError(t, conn.Close())
+	<-done
+
+	conn = send("canceled", size/2)
+	require.NoError(t, conn.Close())
+	<-done
+	left, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	require.Len(t, left, 1, "a canceled upload leaves nothing behind")
 }

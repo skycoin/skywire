@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -53,6 +54,8 @@ func (a *ui2FakeAPI) ContactsList() ([]contacts.Contact, error) { return nil, ni
 func (a *ui2FakeAPI) ProfileFetch(cipher.PubKey) (visorapi.Profile, error) {
 	return visorapi.Profile{}, errors.New("offline")
 }
+
+func (a *ui2FakeAPI) GroupPoll(time.Time) ([]visorapi.GroupMessage, error) { return nil, nil }
 
 func (a *ui2FakeAPI) GroupList() ([]visorapi.GroupInfo, error) {
 	return nil, errors.New("grouping off")

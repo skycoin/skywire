@@ -9,6 +9,7 @@ package visor
 import (
 	"archive/zip"
 	"context"
+	"crypto/rand"
 	"errors"
 	"io"
 	"io/fs"
@@ -212,7 +213,10 @@ func (hv *Hypervisor) ui2FilesTransfer(w http.ResponseWriter, r *http.Request, u
 	if ctx.rec == nil {
 		var session *fileSession
 		if session, err = hv.fileSessionOpen(ui2FilesKey(ctx, user)); err == nil {
-			context.AfterFunc(r.Context(), func() { _ = session.Close() }) //nolint:errcheck
+			// The time left is for removing the partial file of a canceled upload.
+			context.AfterFunc(r.Context(), func() {
+				time.AfterFunc(ui2FilesCancelWait, func() { _ = session.Close() }) //nolint:errcheck
+			})
 			return session, true
 		}
 	}
@@ -362,6 +366,9 @@ func ui2FilesZip(w io.Writer, client *sftp.Client, from, name string) error {
 	return archive.Close()
 }
 
+// ui2FilesCancelWait is how long a canceled upload may take to end on a slow connection.
+const ui2FilesCancelWait = 2 * time.Minute
+
 // ui2FilesUpload writes the files of the form as they arrive. The fields
 // path, user and replace come before them.
 func (hv *Hypervisor) ui2FilesUpload(w http.ResponseWriter, r *http.Request) {
@@ -377,6 +384,10 @@ func (hv *Hypervisor) ui2FilesUpload(w http.ResponseWriter, r *http.Request) {
 	}
 	fields := map[string]string{}
 	written, err := hv.ui2FilesReceive(ctx, r, form, fields)
+	if err != nil {
+		// A browser that is still sending reads no answer, so take the rest of the files first.
+		_, _ = io.Copy(io.Discard, r.Body) //nolint:errcheck
+	}
 	page := hv.ui2FilesOf(r, ctx, fields["path"], fields["user"])
 	switch {
 	case err != nil:
@@ -416,8 +427,11 @@ func (hv *Hypervisor) ui2FilesReceive(ctx *httpCtx, r *http.Request, form *multi
 			if session, err = hv.fileSessionOpen(ui2FilesKey(ctx, fields["user"])); err != nil {
 				return written, err
 			}
-			defer session.Close()                                          //nolint:errcheck
-			context.AfterFunc(r.Context(), func() { _ = session.Close() }) //nolint:errcheck
+			defer session.Close() //nolint:errcheck
+			// The time left is for removing the partial file of a canceled upload.
+			context.AfterFunc(r.Context(), func() {
+				time.AfterFunc(ui2FilesCancelWait, func() { _ = session.Close() }) //nolint:errcheck
+			})
 		}
 		if err := ui2FilesWrite(session.Client, fields["path"], part.FileName(), fields["replace"] != "", part); err != nil {
 			return written, err
@@ -437,7 +451,8 @@ func ui2FilesWrite(client *sftp.Client, dir, name string, replace bool, content 
 	if err == nil && (!replace || !existing.Mode().IsRegular()) {
 		return errUI2FilesTaken
 	}
-	partial := path.Join(dir, "."+name+".skywire-part")
+	// An own name, so that ending a canceled upload does not remove the file of the next one.
+	partial := path.Join(dir, "."+name+"."+rand.Text()[:6]+".skywire-part")
 	file, err := client.OpenFile(partial, os.O_WRONLY|os.O_CREATE|os.O_TRUNC)
 	if err != nil {
 		return err

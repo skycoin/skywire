@@ -49,7 +49,10 @@ templ FilesSection(f Files) {
 					<input type="hidden" name="user" value={ f.User }/>
 					<label class="check small"><input type="checkbox" name="replace" value="1"/> { T(ctx, "files.replace") }</label>
 					<label class="btn primary"><span class="mi">file_upload</span>{ T(ctx, "files.upload") }<input type="file" name="file" multiple hidden/></label>
-					<progress max="1" value="0" hidden aria-label={ T(ctx, "files.upload") }></progress>
+					<span class="files-sending" data-files-sending hidden>
+						<progress max="1" value="0" aria-label={ T(ctx, "files.upload") }></progress>
+						<button class="btn sm" type="button" data-files-cancel>{ T(ctx, "common.cancel") }</button>
+					</span>
 				</form>
 				<a class="btn" href={ templ.URL(f.download(f.Path)) } download><span class="mi">file_download</span>{ T(ctx, "files.download-folder") }</a>
 				<span class="spacer"></span>

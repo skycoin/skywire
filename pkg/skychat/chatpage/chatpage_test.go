@@ -148,3 +148,12 @@ func TestMentionPopNamesMembers(t *testing.T) {
 	require.Equal(t, http.StatusNotFound, w.Code)
 	require.Equal(t, "no-store", w.Header().Get("Cache-Control"), "a failed fetch is not cached by the browser")
 }
+
+// The web server catches a panic only in its own goroutine.
+func TestAtOncePassesPanicsOn(t *testing.T) {
+	ran := false
+	require.PanicsWithValue(t, "broken", func() {
+		atOnce(func() { panic("broken") }, func() { ran = true })
+	})
+	require.True(t, ran)
+}
