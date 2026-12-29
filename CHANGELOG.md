@@ -6,6 +6,32 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
+## 1.3.150
+
+The service for Windows starts also when the Skywire folder holds files of its own, and the
+Files and Chat pages got several fixes.
+
+### Added
+
+- The Files page has a button to cancel an upload. (#6940)
+
+### Changed
+
+- The web pages show times in the time zone of the browser. They used the zone of the
+  computer that runs the hypervisor, which is always UTC on Android. (#6939)
+- The chat of a remote visor opens faster. The page asks the visor for its parts at once and
+  not one after another. (#6940)
+
+### Fixed
+
+- Windows: the service was not registered when the Skywire folder held files that Skywire
+  itself had put there, such as contacts, mail or an unfinished upload. (#6938)
+- Uploading a file that already exists ended with "the hypervisor did not answer". The page
+  now says that the name is taken. (#6940)
+- A canceled upload left a file ending in `.skywire-part` behind. (#6940)
+- When a direct connection to a visor on the same network fails, the error says that the
+  local addresses were tried as well. (#6941)
+
 ## 1.3.149
 
 Skywire for Windows can run as a service, and uploads on the Files page are several times
