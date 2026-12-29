@@ -442,7 +442,8 @@ func ui2FilesWrite(client *sftp.Client, dir, name string, replace bool, content 
 	if err != nil {
 		return err
 	}
-	_, err = file.ReadFrom(content)
+	// The size is not known, so ReadFrom would wait for the reply to each block.
+	_, err = file.ReadFromWithConcurrency(content, 0)
 	err = errors.Join(err, file.Close())
 	if err == nil && existing != nil {
 		err = client.Chmod(partial, existing.Mode().Perm())
