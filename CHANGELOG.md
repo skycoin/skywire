@@ -6,7 +6,10 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
-## Unreleased
+## 1.3.149
+
+Skywire for Windows can run as a service, and uploads on the Files page are several times
+faster.
 
 ### Added
 
