@@ -5,6 +5,7 @@ package network
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"time"
@@ -94,6 +95,7 @@ func (c *resolvedClient) dialVisor(ctx context.Context, rPK cipher.PubKey, dial 
 		}
 	}
 
+	var lanErr error
 	hosts := visorData.Addresses
 	lanFirst := visorData.Local || selfConnection || samePublicIP
 	if !lanFirst && onSameLAN(ctx) {
@@ -127,10 +129,32 @@ func (c *resolvedClient) dialVisor(ctx context.Context, rPK cipher.PubKey, dial 
 				c.log.Debugf("Successfully connected via LAN address: %s", addr)
 				return conn, nil
 			}
+			lanErr = err
 			c.log.WithError(err).Debugf("Failed to dial %s, trying next address", addr)
 		}
 	}
 
+	conn, err := c.dialPublic(ctx, visorData, dial)
+	if err != nil && lanErr != nil {
+		return nil, fmt.Errorf("%w (its local network addresses failed too: %s)", err, dialErrorReason(lanErr))
+	}
+	return conn, err
+}
+
+// dialErrorReason is err without the address, as the error may reach other visors.
+func dialErrorReason(err error) string {
+	var opErr *net.OpError
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return "timed out"
+	case errors.As(err, &opErr) && opErr.Err != nil:
+		return opErr.Err.Error()
+	}
+	return "no connection"
+}
+
+// dialPublic dials the public addresses of a visor.
+func (c *resolvedClient) dialPublic(ctx context.Context, visorData addrresolver.VisorData, dial dialFunc) (net.Conn, error) {
 	// Try v6 first within v6HeadStart, then v4, sequentially to avoid a double noise handshake.
 	// Single-stack peers are dialed directly (#1525).
 	addrV4 := canonicalAddr(visorData.RemoteAddr, visorData.Port)

@@ -720,3 +720,21 @@ func TestDialVisor_SameLANBehindVPN(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{"192.168.1.117:5"}, dialed)
 }
+
+func TestDialVisorNamesTheLANFailure(t *testing.T) {
+	lPK, _ := keyPair(t)
+	remote, _ := keyPair(t)
+	ar := &addrresolver.MockAPIClient{}
+	ar.On("LocalPublicIP").Return("9.9.9.9")
+	ar.On("Resolve", mock.Anything, mock.Anything, remote).Return(addrresolver.VisorData{
+		RemoteAddr: "9.9.9.9:1",
+		Port:       "1",
+		Addresses:  []string{"192.168.7.7"},
+	}, nil)
+	c := newTestResolvedClient(types.STCPR, lPK, ar)
+	_, err := c.dialVisor(context.Background(), remote, func(_ context.Context, addr string) (net.Conn, error) {
+		return nil, &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("no route to " + addr[:3])}
+	})
+	require.ErrorContains(t, err, "its local network addresses failed too: no route to 192")
+	require.NotContains(t, err.Error(), "192.168.7.7")
+}
