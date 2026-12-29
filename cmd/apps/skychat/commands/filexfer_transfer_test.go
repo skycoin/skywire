@@ -715,6 +715,35 @@ func TestOnXferDone_RequestedFileEmitsFileReady(t *testing.T) {
 	}
 }
 
+// TestOnXferDone_RequestedFileFailureIsNoMessage checks that a failed answer to
+// a request, such as for a group file, does not show up as a private message.
+func TestOnXferDone_RequestedFileFailureIsNoMessage(t *testing.T) {
+	withXferEnv(t)
+	restoreHistoryStore(t)
+	historyStore = newTempStore(t, history.Limits{})
+	withCleanDownloads(t)
+	drain := collectEvents(t)
+
+	peer, _ := cipher.GenerateKeyPair()
+	offer := xfer.Offer{ID: "oxd-reqerr-1", Name: "tg-video-1.mp4", Size: 32}
+	markFileRequested(offer.ID, peer)
+	onXferDone(xfer.Incoming, peer, offer, context.DeadlineExceeded)
+
+	if evs := drain(); len(evs) != 0 {
+		t.Errorf("got %d events, want none: %+v", len(evs), evs)
+	}
+	if isRequestedFile(offer.ID, peer) {
+		t.Error("the request is still pending, so the file cannot be asked for again")
+	}
+	msgs, err := historyStore.ListByPeer(peer.Hex(), 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(msgs) != 0 {
+		t.Errorf("stored %d private messages, want none", len(msgs))
+	}
+}
+
 // A file re-sent on a peer's request is one the holder already shows. Recording
 // it put a second bubble in the DM with whoever asked (bug channel #157).
 func TestOnXferDone_ResendOnRequestIsNotASecondMessage(t *testing.T) {

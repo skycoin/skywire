@@ -267,3 +267,69 @@ func TestUI2FilesOutlastServerTimeouts(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, uploaded, 60)
 }
+
+// filesDelayConn delivers what is written to it after delay, in order.
+type filesDelayConn struct {
+	net.Conn
+	delay   time.Duration
+	pending chan filesDelayWrite
+}
+
+type filesDelayWrite struct {
+	due   time.Time
+	bytes []byte
+}
+
+func filesDelayConnNew(conn net.Conn, delay time.Duration) *filesDelayConn {
+	c := &filesDelayConn{Conn: conn, delay: delay, pending: make(chan filesDelayWrite, 4096)}
+	go func() {
+		for write := range c.pending {
+			time.Sleep(time.Until(write.due))
+			if _, err := conn.Write(write.bytes); err != nil {
+				return
+			}
+		}
+	}()
+	return c
+}
+
+func (c *filesDelayConn) Write(b []byte) (int, error) {
+	c.pending <- filesDelayWrite{due: time.Now().Add(c.delay), bytes: bytes.Clone(b)}
+	return len(b), nil
+}
+
+// TestUI2FilesWriteDelay uploads a form part, whose size is not known, over a slow connection.
+func TestUI2FilesWriteDelay(t *testing.T) {
+	const delay, blocks = 20 * time.Millisecond, 100
+	served, conn := net.Pipe()
+	go func() { _ = pty.NewHost(nil, nil).SftpServeOwn(context.Background(), served, "") }() //nolint:errcheck
+	delayed := filesDelayConnNew(conn, delay)
+	client, err := sftp.NewClientPipe(delayed, delayed, sftp.UseConcurrentWrites(true))
+	require.NoError(t, err)
+	defer client.Close() //nolint:errcheck
+
+	content := bytes.Repeat([]byte("0123456789abcdef"), blocks*32<<10/16)
+	var body bytes.Buffer
+	form := multipart.NewWriter(&body)
+	file, err := form.CreateFormFile("file", "large")
+	require.NoError(t, err)
+	_, err = file.Write(content)
+	require.NoError(t, err)
+	require.NoError(t, form.Close())
+	part, err := multipart.NewReader(&body, form.Boundary()).NextPart()
+	require.NoError(t, err)
+
+	dir := t.TempDir()
+	at := filepath.ToSlash(dir)
+	if runtime.GOOS == "windows" {
+		at = "/" + at
+	}
+	started := time.Now()
+	require.NoError(t, ui2FilesWrite(client, at, "large", false, part))
+	elapsed := time.Since(started)
+	t.Log("elapsed", elapsed)
+	require.Less(t, elapsed, blocks*delay/2, "each block waited for the one before")
+	written, err := os.ReadFile(filepath.Join(dir, "large")) //nolint:gosec
+	require.NoError(t, err)
+	require.True(t, bytes.Equal(content, written))
+}

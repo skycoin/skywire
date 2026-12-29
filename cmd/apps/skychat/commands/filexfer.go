@@ -401,6 +401,8 @@ func onXferDone(dir xfer.Direction, peer cipher.PubKey, offer xfer.Offer, err er
 				hub.broadcast(string(body))
 			}
 		}
+	case wasRequested:
+		// The message that offers the file stays, and it can be asked for again.
 	case hub != nil:
 		hub.publishEvent(ev)
 	}
