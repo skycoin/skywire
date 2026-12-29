@@ -39,7 +39,7 @@ var (
 	stopVisorFnMx sync.Mutex
 	stopVisorFn   func()
 	closeDmsgDC   = func() {}
-	rpcC          visorapi.API
+	rpcC          *trayRPC
 )
 
 var (
@@ -169,7 +169,7 @@ func initUIBtns(vc *visorconfig.V1) {
 // initClientBtns builds the VPN and skysocks-proxy client submenus.
 func initClientBtns(conf *visorconfig.V1, httpClient *http.Client, logger *logging.MasterLogger) {
 	rpcLogger := logger.PackageLogger("systray:rpc_client")
-	rpcC = rpcClientSystray(conf, rpcLogger)
+	rpcC = trayRPCConnect(conf.CLIAddr, rpcLogger)
 
 	vpnTray = &appTray{name: skyenv.VPNClientName, svcType: servicedisc.ServiceTypeVPN}
 	proxyTray = &appTray{name: skyenv.SkysocksClientName, svcType: servicedisc.ServiceTypeProxy}
@@ -196,10 +196,10 @@ func initClientTray(t *appTray, label string, conf *visorconfig.V1, httpClient *
 
 // appStatusBtn polls the client app's connection summary into the tray.
 // lastStatus is 0 off, 1 alive, 2 connecting, 3 just requested.
-func appStatusBtn(t *appTray, rpcClient visorapi.API) {
+func appStatusBtn(t *appTray, visor *trayRPC) {
 	for {
 		t.mx.Lock()
-		stats, _ := rpcClient.GetAppConnectionsSummary(t.name) //nolint:errcheck
+		stats, _ := visor.client().GetAppConnectionsSummary(t.name) //nolint:errcheck
 		if len(stats) == 1 {
 			if stats[0].Alive {
 				if t.lastStatus != 1 {
@@ -230,7 +230,7 @@ func appStatusBtn(t *appTray, rpcClient visorapi.API) {
 	}
 }
 
-func serversBtn(t *appTray, rpcClient visorapi.API) {
+func serversBtn(t *appTray, visor *trayRPC) {
 	btnChannel := make(chan int)
 	for index, server := range t.servers {
 		go func(chn chan int, server *systray.MenuItem, index int) {
@@ -255,6 +255,7 @@ func serversBtn(t *appTray, rpcClient visorapi.API) {
 			continue
 		}
 
+		rpcClient := visor.client()
 		rpcClient.StopApp(t.name)      //nolint:errcheck,gosec
 		rpcClient.SetAppPK(t.name, pk) //nolint:errcheck,gosec
 		t.mx.Lock()
@@ -286,15 +287,13 @@ func initVisorControlBtns(conf *visorconfig.V1) {
 
 // visorControlPoll keeps the Suspend/Resume toggle label and the
 // autoconnect checkbox in sync with the visor's actual state.
-func visorControlPoll(rpcClient visorapi.API) {
+func visorControlPoll(visor *trayRPC) {
 	for {
-		if rpcClient != nil {
-			if suspended, err := rpcClient.Suspended(); err == nil {
-				if suspended {
-					mSuspend.SetTitle(trayText("resume"))
-				} else {
-					mSuspend.SetTitle(trayText("suspend"))
-				}
+		if suspended, err := visor.suspended(); err == nil {
+			if suspended {
+				mSuspend.SetTitle(trayText("resume"))
+			} else {
+				mSuspend.SetTitle(trayText("suspend"))
 			}
 		}
 		time.Sleep(2 * time.Second)
@@ -442,15 +441,15 @@ func handleUserInteraction(conf *visorconfig.V1, doneCh chan<- bool) {
 		case <-mOpenHypervisor.ClickedCh:
 			handleOpenHypervisor(conf)
 		case <-vpnTray.button.ClickedCh:
-			handleAppButton(vpnTray, rpcC)
+			handleAppButton(vpnTray, rpcC.client())
 		case <-proxyTray.button.ClickedCh:
-			handleAppButton(proxyTray, rpcC)
+			handleAppButton(proxyTray, rpcC.client())
 		case <-mVPNLink.ClickedCh:
 			handleVPNLinkButton(conf)
 		case <-mSuspend.ClickedCh:
-			handleSuspendButton(rpcC)
+			handleSuspendButton(rpcC.client())
 		case <-mAutoconnect.ClickedCh:
-			handleAutoconnectButton(rpcC)
+			handleAutoconnectButton(rpcC.client())
 		case <-mUninstall.ClickedCh:
 			handleUninstall()
 		case <-mQuit.ClickedCh:
@@ -561,22 +560,4 @@ func getVPNAddr(conf *visorconfig.V1) string {
 	}
 
 	return hvAddr + "/vpn/" + conf.PK.Hex() + "/status"
-}
-
-func rpcClientSystray(conf *visorconfig.V1, logger *logging.Logger) visorapi.API {
-	var conn net.Conn
-	var err error
-	var rpcConnected bool
-	logger.Info("Connecting to RPC")
-	for !rpcConnected {
-		conn, err = net.Dial("tcp", conf.CLIAddr)
-		if err != nil {
-			logger.Warn("RPC connection failed. Try again in 2 seconds.")
-		} else {
-			rpcConnected = true
-		}
-		time.Sleep(2 * time.Second)
-	}
-	logger.Info("RPC Connection established")
-	return visorapi.NewRPCClient(logger, conn, visorapi.RPCPrefix, 0)
 }
