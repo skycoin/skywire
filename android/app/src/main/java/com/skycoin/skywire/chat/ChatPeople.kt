@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.SystemClock
 import android.util.Base64
 import androidx.core.net.toUri
 import com.skycoin.skywire.R
@@ -15,6 +16,7 @@ import com.skycoin.skywire.core.VoiceCalls
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
 
@@ -250,6 +252,21 @@ suspend fun ChatRepository.lookupPeer(pk: String): PeerLookup? {
         PeerLookup(unreachable = true)
     }
 }
+
+/** Fetches what [pk] publishes into [ChatRepository.published], once, trying an unreachable peer again later. */
+fun ChatRepository.fetchPublished(pk: String) {
+    val p = pk.lowercase()
+    val now = SystemClock.elapsedRealtime()
+    if (published.value[p]?.unreachable == false) return
+    if (publishedAsked[p]?.let { now - it < PUBLISHED_RETRY_MS } == true) return
+    publishedAsked[p] = now
+    scope.launch {
+        val found = publishedSlots.withPermit { lookupPeer(p) } ?: return@launch
+        published.update { it + (p to found) }
+    }
+}
+
+private const val PUBLISHED_RETRY_MS = 120_000L
 
 fun decodeDataUrl(uri: String): ByteArray? {
     val b64 = uri.substringAfter("base64,", "").ifEmpty { return null }

@@ -197,7 +197,7 @@ fun AddAddressScreen(vm: ChatViewModel, prefill: String, fromLink: Boolean, onBa
                         }
                         ResultCard(res.pk, title, sub, avatar = p?.avatar)
                         Help(R.string.chat_person_hint)
-                        if (!repo.isContact(res.pk)) {
+                        if (!repo.isContact(res.pk) && !repo.isMe(res.pk)) {
                             Row(
                                 Modifier.toggleable(value = save, role = androidx.compose.ui.semantics.Role.Checkbox) { save = it },
                                 verticalAlignment = Alignment.CenterVertically,
@@ -209,7 +209,7 @@ fun AddAddressScreen(vm: ChatViewModel, prefill: String, fromLink: Boolean, onBa
                         Spacer(Modifier.height(8.dp))
                         val known = res.pk in local.recipients
                         Button(modifier = Modifier.fillMaxWidth(), onClick = {
-                            if (save && !repo.isContact(res.pk)) {
+                            if (save && !repo.isContact(res.pk) && !repo.isMe(res.pk)) {
                                 repo.addContact(res.pk, p?.name, p?.avatar)
                                 repo.note(R.string.chat_saved_to_contacts)
                             }

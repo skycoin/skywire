@@ -24,6 +24,8 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -42,11 +44,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import com.skycoin.skywire.chat.abbrevPk
+import com.skycoin.skywire.chat.fetchPublished
 import com.skycoin.skywire.chat.isPk
 import com.skycoin.skywire.chat.mentionText
 import com.skycoin.skywire.chat.mentionQueryAt
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.material3.TextFieldDefaults
@@ -110,7 +114,7 @@ fun Composer(vm: ChatViewModel, key: String) {
     var field by remember(key) { mutableStateOf(TextFieldValue(vm.drafts[key].orEmpty())) }
     val text = field.text
     val group = repo.isGroupKey(key)
-    val mentionShown = remember(key) { MentionTransformation(repo::displayName) }
+    val mentionShown = remember(key) { MentionTransformation(repo::mentionName) }
     val video = local.mediaMode == "video"
 
     val voice = remember { VoiceRecorder(context) }
@@ -482,14 +486,25 @@ private const val LOCK_DY = 56
 private fun MentionPicker(vm: ChatViewModel, key: String, field: TextFieldValue, onPick: (TextFieldValue) -> Unit) {
     val repo = vm.repo
     val (query, at) = mentionQueryAt(field.text, field.selection.start) ?: return
-    val me = repo.myPk.value
-    val members = repo.groupInfo(key)?.members.orEmpty().map { it.lowercase() }.filter { it != me && isPk(it) }
-    val matches = members.filter { pk ->
-        query.isEmpty() || repo.displayName(pk).contains(query, ignoreCase = true) || pk.startsWith(query.lowercase())
-    }.take(MENTION_PICKER_MAX)
+    val groups by repo.groups.collectAsState()
+    val names by repo.names.collectAsState()
+    val published by repo.published.collectAsState()
+    val avatars by repo.store.avatarsChanged.collectAsState()
+    val me by repo.myPk.collectAsState()
+    val members = remember(groups, key, me) {
+        groups.firstOrNull { it.id == key }?.members.orEmpty().map { it.lowercase() }.filter { it != me && isPk(it) }.distinct()
+    }
+    LaunchedEffect(members) { members.forEach(repo::fetchPublished) }
+    val matches = remember(members, names, published, query) {
+        members.filter { pk ->
+            query.isEmpty() || repo.mentionName(pk).contains(query, ignoreCase = true) || pk.startsWith(query.lowercase())
+        }
+    }
     if (matches.isEmpty()) return
-    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
-        matches.forEach { pk ->
+    LazyColumn(Modifier.fillMaxWidth().heightIn(max = 264.dp).background(MaterialTheme.colorScheme.surfaceContainerHigh)) {
+        items(matches, key = { it }) { pk ->
+            val name = repo.mentionName(pk)
+            val picture = published[pk]?.avatar
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -498,14 +513,15 @@ private fun MentionPicker(vm: ChatViewModel, key: String, field: TextFieldValue,
                         val text = field.text.substring(0, at) + inserted + field.text.substring(field.selection.start)
                         onPick(TextFieldValue(text, TextRange(at + inserted.length)))
                     }
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("@" + repo.displayName(pk), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                ChatAvatar(pk, name, 32.dp, version = "$avatars:${picture?.size}", load = { repo.store.avatar(pk) ?: picture })
+                Spacer(Modifier.width(10.dp))
+                Text("@$name", style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                Spacer(Modifier.width(8.dp))
                 Text(abbrevPk(pk), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
 }
-
-private const val MENTION_PICKER_MAX = 6

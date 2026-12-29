@@ -28,6 +28,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import kotlin.coroutines.coroutineContext
@@ -78,6 +79,11 @@ class ChatRepository private constructor(internal val app: Context) {
     val sseUp = MutableStateFlow(false)
     val myPk = MutableStateFlow("")
     val names = MutableStateFlow<Map<String, String>>(emptyMap())
+
+    /** Names and pictures peers publish, by key: unverified, and kept only for this run. */
+    val published = MutableStateFlow<Map<String, PeerLookup>>(emptyMap())
+    internal val publishedAsked = mutableMapOf<String, Long>()
+    internal val publishedSlots = Semaphore(4)
     val profile = MutableStateFlow<Profile?>(null)
     val profileAvailable = MutableStateFlow<Boolean?>(null)
     val groups = MutableStateFlow<List<GroupInfo>>(emptyList())
@@ -712,14 +718,23 @@ class ChatRepository private constructor(internal val app: Context) {
         return names.value[p]?.takeIf { it.isNotEmpty() } ?: abbrevPk(p)
     }
 
+    /** [displayName], or the name the peer publishes when this phone has none for them. */
+    fun mentionName(pk: String): String {
+        val p = pk.lowercase()
+        if (p == myPk.value || !names.value[p].isNullOrEmpty()) return displayName(p)
+        return published.value[p]?.name?.trim()?.take(NAME_MAX)?.takeIf { it.isNotEmpty() } ?: displayName(p)
+    }
+
     fun groupInfo(gid: String): GroupInfo? = groups.value.firstOrNull { it.id == gid }
 
     fun isContact(pk: String): Boolean = pk.lowercase() in store.state.value.contacts
 
+    fun isMe(pk: String): Boolean = myPk.value.isNotEmpty() && pk.equals(myPk.value, true)
+
     /** [share] false is SkyMail adding from the visor's book, which already holds the contact. */
     fun addContact(pk: String, name: String? = null, avatar: ByteArray? = null, share: Boolean = true): Boolean {
         val p = pk.lowercase()
-        if (!isPk(p)) return false
+        if (!isPk(p) || isMe(p)) return false
         if (!name.isNullOrBlank() && names.value[p].isNullOrEmpty()) setName(p, name, share = false)
         if (avatar != null && !store.hasAvatar(p)) store.setAvatar(p, avatar)
         if (p !in store.state.value.contacts) store.update { s -> s.copy(contacts = s.contacts + p) }

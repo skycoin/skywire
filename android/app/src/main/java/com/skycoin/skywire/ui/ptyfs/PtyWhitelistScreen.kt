@@ -2,6 +2,7 @@ package com.skycoin.skywire.ui.ptyfs
 
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -41,12 +42,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import com.skycoin.skywire.R
 import com.skycoin.skywire.api.PtyWhitelistEntry
 import com.skycoin.skywire.core.CoreState
+import com.skycoin.skywire.core.StorageAccess
 import com.skycoin.skywire.ui.components.HelpTopic
 import com.skycoin.skywire.ui.components.SectionCard
 import com.skycoin.skywire.ui.components.SkyTopBar
@@ -86,6 +89,7 @@ fun PtyWhitelistScreen(
             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
+            item { FileAccessCard() }
             if (!state.coreReady) {
                 item {
                     WhitelistNote(
@@ -130,6 +134,44 @@ fun PtyWhitelistScreen(
             },
             dismissButton = { TextButton(onClick = { removing = null }) { Text(stringResource(R.string.cancel)) } },
         )
+    }
+}
+
+
+@Composable
+private fun FileAccessCard() {
+    val context = LocalContext.current
+    var granted by remember { mutableStateOf(StorageAccess.granted(context)) }
+    LifecycleResumeEffect(Unit) {
+        granted = StorageAccess.granted(context)
+        onPauseOrDispose {}
+    }
+    val noSettings = stringResource(R.string.ptywl_files_no_settings)
+    val request = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        granted = StorageAccess.granted(context)
+    }
+
+    SectionCard {
+        Text(stringResource(R.string.ptywl_files_title), style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            stringResource(if (granted) R.string.ptywl_files_granted else R.string.ptywl_files_denied),
+            style = MaterialTheme.typography.bodyMedium,
+            color = if (granted) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+        )
+        if (!granted) {
+            Spacer(Modifier.height(8.dp))
+            Button(
+                onClick = {
+                    if (StorageAccess.legacyPermission) {
+                        request.launch(StorageAccess.legacyPermissions)
+                    } else if (!StorageAccess.openAllFilesSettings(context)) {
+                        Toast.makeText(context, noSettings, Toast.LENGTH_LONG).show()
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text(stringResource(R.string.ptywl_files_action)) }
+        }
     }
 }
 

@@ -275,7 +275,10 @@ fun ContactSettingsScreen(vm: ChatViewModel, pk: String, viaTelegram: Boolean = 
                     }
                 } else {
                     TextButton(onClick = {
-                        repo.addContact(pk)
+                        if (!repo.addContact(pk)) {
+                            repo.note(R.string.chat_own_key, error = true)
+                            return@TextButton
+                        }
                         repo.note(R.string.chat_saved_to_contacts)
                     }) { Text(stringResource(R.string.chat_save_to_contacts)) }
                 }
@@ -296,9 +299,10 @@ fun NewContactScreen(vm: ChatViewModel, prefill: String, onBack: () -> Unit) {
     var retry by remember { mutableIntStateOf(0) }
     val pk = keyFrom(raw)
     val already = pk.isNotEmpty() && repo.isContact(pk)
+    val mine = repo.isMe(pk)
     LaunchedEffect(pk, retry) {
         lookup = null
-        if (pk.isEmpty() || already) return@LaunchedEffect
+        if (pk.isEmpty() || already || mine) return@LaunchedEffect
         looking = true
         delay(350)
         val p = repo.lookupPeer(pk)
@@ -322,6 +326,7 @@ fun NewContactScreen(vm: ChatViewModel, prefill: String, onBack: () -> Unit) {
             Spacer(Modifier.height(8.dp))
             when {
                 pk.isEmpty() -> Unit
+                mine -> Text(stringResource(R.string.chat_own_key), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                 already -> Text(stringResource(R.string.chat_already_in_book), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                 looking -> Row(verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator(Modifier.width(16.dp).height(16.dp), strokeWidth = 2.dp)
@@ -365,6 +370,7 @@ fun NewContactScreen(vm: ChatViewModel, prefill: String, onBack: () -> Unit) {
                 onClick = {
                     when {
                         pk.isEmpty() -> repo.note(R.string.chat_enter_valid_key, error = true)
+                        mine -> repo.note(R.string.chat_own_key, error = true)
                         already -> repo.note(R.string.chat_key_already_saved, error = true)
                         name.isBlank() && lookup?.name.isNullOrEmpty() -> repo.note(R.string.chat_give_nickname, error = true)
                         else -> {
