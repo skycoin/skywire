@@ -111,7 +111,7 @@ func (s *server) runClientCommandAnswer(ctx context.Context, found *run, directo
 // runClientCommandOutput is what ClientRun prints for operationWords.
 func (s *server) runClientCommandOutput(ctx context.Context, found *run, directory string, operationWords []string) ([]byte, error) {
 	if len(operationWords) == 0 {
-		return nil, errors.New("want post, head, listdir or tool")
+		return nil, errors.New("want post, head, listdir, mkdir or tool")
 	}
 	operation := operationWords[0]
 	flags := flag.NewFlagSet(operation, flag.ContinueOnError)
@@ -121,6 +121,7 @@ func (s *server) runClientCommandOutput(ctx context.Context, found *run, directo
 	body := flags.String("body", "", "file holding the request body")
 	toolName := flags.String("name", "", "code tool")
 	inputFile := flags.String("input", "", "file holding the tool input")
+	pathFile := flags.String("path-file", "", "file holding the path of the file to write")
 	if err := flags.Parse(operationWords[1:]); err != nil {
 		return nil, err
 	}
@@ -129,6 +130,9 @@ func (s *server) runClientCommandOutput(ctx context.Context, found *run, directo
 			return fileName
 		}
 		return filepath.Join(directory, fileName)
+	}
+	if operation == "mkdir" {
+		return nil, api.RunClientParentFolderMake(path(*root), path(*pathFile))
 	}
 	if operation == "listdir" {
 		listing, err := api.RunClientListDirText(path(*root))

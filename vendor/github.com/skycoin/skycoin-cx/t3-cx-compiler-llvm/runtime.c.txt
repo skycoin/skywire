@@ -4,6 +4,8 @@
 // compiles it with the emitted module. It allocates nothing but the replay
 // record of the net library, which it reads once: the output
 // buffer is static, as the vm output buffer is sized before the run.
+// VIOLATION HOST-064: S, the C runtime calls files, sockets, the clock, threads and stdin of the host itself. It
+// moves to cx-host.
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -479,10 +481,10 @@ void cx_rt_stop(int32_t code, const char *text) {
 // The native stack guard of decision D143. A function in or reaching a cycle
 // of calls stops the run when its stack pointer is below cx_rt_stack_limit,
 // which cx_rt_stack_start sets to the stack base of the entry less the byte
-// budget. A budget of 0 is 7/8 of the stack of the main thread: the soft
-// RLIMIT_STACK on POSIX (8 MiB when unlimited), the 1 MiB that the Windows
-// linkers reserve by default, or CX_RT_STACK_SIZE for wasm and TinyGo off
-// Linux. TinyGo on Linux runs main on the main thread.
+// budget. A budget of 0 is 7/8 of a stack of fixed size, 8 MiB on POSIX, the
+// 1 MiB that the Windows linkers reserve by default, or CX_RT_STACK_SIZE for
+// wasm and TinyGo off Linux, so a program overflows at the same depth on every
+// computer of a target. TinyGo on Linux runs main on the main thread.
 #if !defined(_WIN32) && !defined(__wasm__) && (!defined(CX_RT_TINYGO) || defined(__linux__))
 #define CX_RT_STACK_RLIMIT
 #include <sys/resource.h>
@@ -494,21 +496,40 @@ uint64_t cx_rt_stack_limit;
 static uint64_t stackBudget;
 
 static uint64_t stackBudgetDefault(void) {
-	uint64_t size = (uint64_t)8 << 20;
 #if defined(CX_RT_STACK_RLIMIT)
-	struct rlimit limit;
-	if (getrlimit(RLIMIT_STACK, &limit) == 0 && limit.rlim_cur != RLIM_INFINITY)
-		size = (uint64_t)limit.rlim_cur;
+	uint64_t size = (uint64_t)8 << 20;
 #elif defined(_WIN32)
-	size = (uint64_t)1 << 20;
+	uint64_t size = (uint64_t)1 << 20;
 #else
-	size = CX_RT_STACK_SIZE;
+	uint64_t size = CX_RT_STACK_SIZE;
 #endif
 	return size / 8 * 7;
 }
 
+#if defined(CX_RT_STACK_RLIMIT)
+// stackRoomRequire raises a soft limit of the stack that is below budget with
+// an eighth more, or ends the run when the budget still does not fit.
+static void stackRoomRequire(uint64_t budget) {
+	struct rlimit limit;
+	uint64_t size = budget + budget / 7;
+	if (getrlimit(RLIMIT_STACK, &limit) != 0 || limit.rlim_cur == RLIM_INFINITY || (uint64_t)limit.rlim_cur >= size)
+		return;
+	rlim_t before = limit.rlim_cur;
+	limit.rlim_cur = limit.rlim_max == RLIM_INFINITY || (uint64_t)limit.rlim_max > size ? (rlim_t)size : limit.rlim_max;
+	if (setrlimit(RLIMIT_STACK, &limit) != 0)
+		limit.rlim_cur = before;
+	if ((uint64_t)limit.rlim_cur >= budget + (64 << 10))
+		return;
+	fprintf(stderr, "cx: the program needs a stack of %llu bytes, see ulimit -s\n", (unsigned long long)size);
+	CX_RT_EXIT(1);
+}
+#endif
+
 void cx_rt_stack_start(char *base, uint64_t budget) {
 	stackBudget = budget ? budget : stackBudgetDefault();
+#if defined(CX_RT_STACK_RLIMIT)
+	stackRoomRequire(stackBudget);
+#endif
 	uint64_t at = (uint64_t)(uintptr_t)base;
 	cx_rt_stack_limit = at > stackBudget ? at - stackBudget : 0;
 }
@@ -537,7 +558,7 @@ int32_t cx_rt_finish(int32_t assertCode) {
 // fail returns 1, and the emitted code stops with the stop of the vm form.
 
 // cipherHashStateTaken marks the taken states of the cipher library, as
-// t0-cx-library-cipherstate does. The digest itself is only read by functions that do
+// t1-cx-core-cipherstate does. The digest itself is only read by functions that do
 // not run on vm.
 #define CX_CIPHER_HASH_STATE_COUNT_MAX 64
 static uint8_t cipherHashStateTaken[CX_CIPHER_HASH_STATE_COUNT_MAX];
@@ -689,6 +710,8 @@ CX_FLOAT(f64, double, 64)
 
 // The float math of package math. The vm computes the f32 forms in float64
 // and rounds, as cx does with math of Go.
+// VIOLATION HOST-066: M, sin, pow and others come from the C library and differ in the last bit, needs one own
+// implementation.
 #define CX_FLOAT_MATH(N, T)                                                                 \
 	T cx_rt_##N##_pow(T a, T b) { return (T)pow(a, b); }                                    \
 	T cx_rt_##N##_atan2(T a, T b) { return (T)atan2(a, b); }                                \
@@ -747,7 +770,7 @@ CX_CONVERT_FROM(f32, float)
 CX_CONVERT_FROM(f64, double)
 
 #ifndef CX_RT_NET_NONE
-// The net library, decision D119, as t1-cx-library-networkbatch runs it: sockets are read
+// The net library, decision D119, as t1-cx-core-networkbatch runs it: sockets are read
 // when the program calls net.Update, everything that arrived becomes one
 // batch sorted by socket handle, and the writes of a batch are sent at the
 // next update. With CX_NET_REPLAY set the batches come from a replay record
@@ -762,9 +785,10 @@ CX_CONVERT_FROM(f64, double)
 #define NET_DATAGRAM_SIZE_MAX (64 << 10)
 #define NET_PEER_COUNT_MAX 1024
 #define NET_DIAL_TIMEOUT_MS 30000
+#define NET_CLOSE_SEND_MS 30000
 #define NET_DATAGRAM_HEADER 20
 
-enum { netTriggerNone, netTriggerData, netTriggerAccepted, netTriggerConnected, netTriggerListening, netTriggerClosed, netTriggerError, netTriggerTimeout, netTriggerDropped, netTriggerCount };
+enum { netTriggerNone, netTriggerData, netTriggerAccepted, netTriggerConnected, netTriggerListening, netTriggerClosed, netTriggerError, netTriggerTimeout, netTriggerDropped, netTriggerSent, netTriggerCount };
 enum { netErrorNone, netErrorOther, netErrorRefused, netErrorReset, netErrorTimeout, netErrorAddress, netErrorAddressInUse, netErrorSocketTableFull };
 enum { netKindNone, netKindListener, netKindStream, netKindUDP };
 
@@ -789,6 +813,12 @@ typedef struct {
 	int32_t socketVisibleBytes;
 	int32_t socketDropped;
 	int32_t socketSendLength;
+	// socketWriteNoWait is set by net.WriteWaitSet. socketFlush is then being
+	// sent, the bytes from socketFlushSent on, and socketSending is 1 until
+	// the program sees netTriggerSent.
+	int32_t socketFlushLength, socketFlushSent;
+	uint8_t socketWriteNoWait, socketWritten, socketSending, socketReadPaused;
+	uint8_t *socketFlush;
 	uint8_t socketSendPending;
 	uint8_t *socketRing;
 	uint8_t *socketSend;
@@ -813,6 +843,11 @@ static netSocket netAcceptedPool[NET_ARRIVAL_COUNT_MAX];
 static int32_t netAcceptedCount;
 static uint8_t netRings[NET_SOCKET_COUNT_MAX + NET_ARRIVAL_COUNT_MAX][NET_RING_SIZE];
 static uint8_t netSends[NET_SOCKET_COUNT_MAX + NET_ARRIVAL_COUNT_MAX][NET_SEND_SIZE];
+static uint8_t netFlushes[NET_SOCKET_COUNT_MAX + NET_ARRIVAL_COUNT_MAX][NET_SEND_SIZE];
+// netClosing are closed sockets with socketWriteNoWait whose last bytes are
+// still sent, for NET_CLOSE_SEND_MS at most.
+static netSocket netClosing[NET_SOCKET_COUNT_MAX];
+static int32_t netClosingCount;
 static int32_t netBufferNext;
 static int32_t netBufferFree[NET_SOCKET_COUNT_MAX + NET_ARRIVAL_COUNT_MAX];
 static int32_t netBufferFreeCount;
@@ -820,7 +855,7 @@ static uint8_t netDatagram[NET_DATAGRAM_SIZE_MAX];
 static netEntry netBatch[NET_BATCH_COUNT_MAX];
 static netEntry netSorted[NET_BATCH_COUNT_MAX];
 static int32_t netBatchCount, netBatchNext;
-static netEntry netLocal[NET_SOCKET_COUNT_MAX];
+static netEntry netLocal[3 * NET_SOCKET_COUNT_MAX];
 static int32_t netLocalCount;
 static int32_t netSendList[NET_SOCKET_COUNT_MAX];
 static int32_t netSendCount;
@@ -916,6 +951,7 @@ static void netSocketInit(netSocket *socket, int kind) {
 		int32_t buffer = netBufferTake();
 		socket->socketRing = netRings[buffer];
 		socket->socketSend = netSends[buffer];
+		socket->socketFlush = netFlushes[buffer];
 	}
 }
 
@@ -1069,7 +1105,7 @@ static int32_t netErrorOf(int code) {
 	return netErrorOther;
 }
 
-// The replay record, see t1-cx-library-networkbatch/net-replay-record.go.
+// The replay record, see t1-cx-core-networkbatch/net-replay-record.go.
 
 static char *netReplayField(char **cursor) {
 	char *s = *cursor;
@@ -1213,6 +1249,7 @@ static void netReplayLoad(const char *path) {
 		netReplayFail(path, "not a net replay record of format 1");
 }
 
+// VIOLATION HOST-067: E, an environment variable of the host turns replay on. It moves to cx-host.
 static void netStart(void) {
 	if (netStarted)
 		return;
@@ -1235,14 +1272,86 @@ static void netSendMark(int32_t handle) {
 	netSendList[netSendCount++] = handle;
 }
 
+// netFlushSend sends what the peer of socket takes now of socketFlush and
+// returns 1 when all of it is sent, 0 when some is left and -1 on an error.
+static int netFlushSend(netSocket *socket) {
+	while (socket->socketFlushSent < socket->socketFlushLength) {
+		long k = send(socket->socketDescriptor, (const char *)socket->socketFlush + socket->socketFlushSent, socket->socketFlushLength - socket->socketFlushSent, CX_SEND_FLAGS);
+		if (k < 0 && cx_socket_would_block())
+			return 0;
+		if (k <= 0)
+			return -1;
+		socket->socketFlushSent += (int32_t)k;
+	}
+	return 1;
+}
+
+// netFlushTake makes what is queued the buffer netFlushSend sends.
+static void netFlushTake(netSocket *socket) {
+	uint8_t *queued = socket->socketSend;
+	socket->socketSend = socket->socketFlush, socket->socketFlush = queued;
+	socket->socketFlushLength = socket->socketSendLength, socket->socketFlushSent = 0;
+	socket->socketSendLength = 0;
+}
+
+// netFlushRun sends for handle and posts netTriggerSent once all is sent. As
+// in t1-cx-core-networkbatch a failed send posts its error and drops the rest.
+static void netFlushRun(int32_t handle) {
+	netSocket *socket = &netSockets[handle];
+	int done = socket->socketDescriptor == CX_SOCKET_INVALID ? 1 : netFlushSend(socket);
+	if (done == 0)
+		return;
+	socket->socketFlushLength = socket->socketFlushSent = 0;
+	if (done < 0)
+		netLocalPost(handle, netTriggerError, netErrorOf(cx_socket_error()));
+	netLocalPost(handle, netTriggerSent, 0);
+}
+
+// netSendNoWait starts sending what is queued, unless the buffer before is
+// still being sent.
+static void netSendNoWait(int32_t handle) {
+	netSocket *socket = &netSockets[handle];
+	if (socket->socketSending || socket->socketSendLength == 0)
+		return;
+	socket->socketSending = 1;
+	if (netReplayMode) {
+		socket->socketSendLength = 0;
+		return;
+	}
+	netFlushTake(socket);
+	netFlushRun(handle);
+}
+
+// netClosingRun sends for the closed sockets and closes those that are done.
+static void netClosingRun(void) {
+	int32_t kept = 0;
+	for (int32_t i = 0; i < netClosingCount; i++) {
+		netSocket socket = netClosing[i];
+		int done = netFlushSend(&socket);
+		if (done == 1 && socket.socketSendLength > 0) {
+			netFlushTake(&socket);
+			done = netFlushSend(&socket);
+		}
+		if (done == 0 && netNow() < socket.socketDeadline)
+			netClosing[kept++] = socket;
+		else
+			netSocketRelease(&socket);
+	}
+	netClosingCount = kept;
+}
+
 // netSendOne sends what socket handle queued since the last update, as the
-// writer of t1-cx-library-networkbatch does, and posts the error of a failed send.
+// writer of t1-cx-core-networkbatch does, and posts the error of a failed send.
 static void netSendOne(int32_t handle) {
 	{
 		netSocket *socket = &netSockets[handle];
 		if (socket->socketKind == netKindNone || !socket->socketSendPending)
 			return;
 		socket->socketSendPending = 0;
+		if (socket->socketWriteNoWait) {
+			netSendNoWait(handle);
+			return;
+		}
 		if (!netReplayMode && socket->socketDescriptor != CX_SOCKET_INVALID) {
 			int failed = 0;
 			if (socket->socketKind == netKindStream) {
@@ -1299,7 +1408,7 @@ static void netSendFlush(void) {
 static void netTouchedFree(void) {
 	for (int32_t handle = 1; handle < NET_SOCKET_COUNT_MAX; handle++) {
 		netSocket *socket = &netSockets[handle];
-		if (socket->socketTouched) {
+		if (socket->socketTouched && !socket->socketReadPaused) {
 			socket->socketRingUsed -= socket->socketVisibleBytes;
 			socket->socketVisibleBytes = 0;
 			socket->socketTouched = 0;
@@ -1323,18 +1432,29 @@ static void netDataPost(int32_t handle, int32_t offset, int32_t length, const ne
 // netPoll reads every socket that is ready, waiting up to wait milliseconds
 // for the first one when wait is positive.
 static void netPoll(int32_t wait) {
-	static struct pollfd fds[NET_SOCKET_COUNT_MAX];
-	static int32_t handles[NET_SOCKET_COUNT_MAX];
+	static struct pollfd fds[2 * NET_SOCKET_COUNT_MAX];
+	static int32_t handles[2 * NET_SOCKET_COUNT_MAX];
 	int count = 0;
 	for (int32_t handle = 1; handle < NET_SOCKET_COUNT_MAX; handle++) {
 		netSocket *socket = &netSockets[handle];
 		if (socket->socketKind == netKindNone || socket->socketDescriptor == CX_SOCKET_INVALID)
 			continue;
 		short events = socket->socketConnecting ? POLLOUT : POLLIN;
-		if (socket->socketKind == netKindStream && !socket->socketConnecting && socket->socketRingUsed == NET_RING_SIZE)
+		if (socket->socketKind == netKindStream && !socket->socketConnecting) {
+			if (socket->socketRingUsed == NET_RING_SIZE)
+				events = 0;
+			if (socket->socketFlushSent < socket->socketFlushLength)
+				events |= POLLOUT;
+		}
+		if (events == 0)
 			continue;
 		fds[count].fd = socket->socketDescriptor, fds[count].events = events, fds[count].revents = 0;
 		handles[count++] = handle;
+	}
+	// A closed socket still sending wakes the poll and netClosingRun sends.
+	for (int32_t i = 0; i < netClosingCount; i++) {
+		fds[count].fd = netClosing[i].socketDescriptor, fds[count].events = POLLOUT, fds[count].revents = 0;
+		handles[count++] = 0;
 	}
 	if (count == 0) {
 		if (wait > 0) {
@@ -1352,7 +1472,7 @@ static void netPoll(int32_t wait) {
 	for (int i = 0; i < count; i++) {
 		int32_t handle = handles[i];
 		netSocket *socket = &netSockets[handle];
-		if (!fds[i].revents)
+		if (!fds[i].revents || handle == 0)
 			continue;
 		if (socket->socketKind == netKindListener) {
 			for (;;) {
@@ -1390,6 +1510,10 @@ static void netPoll(int32_t wait) {
 			}
 			netEntryAdd(&e);
 		} else if (socket->socketKind == netKindStream) {
+			if (socket->socketFlushSent < socket->socketFlushLength && (fds[i].revents & ~POLLIN))
+				netFlushRun(handle);
+			if (socket->socketRingUsed == NET_RING_SIZE || !(fds[i].revents & ~POLLOUT))
+				continue;
 			int32_t start = socket->socketRingWrite;
 			int32_t span = NET_RING_SIZE - socket->socketRingUsed;
 			if (span > NET_RING_SIZE - start)
@@ -1469,6 +1593,10 @@ static void netBatchFinish(void) {
 			if (netHandleValid(e->entryDetail))
 				netSockets[e->entryDetail].socketConnectedVisible = 1;
 			break;
+		case netTriggerSent:
+			socket->socketSending = 0;
+			netSendNoWait(e->entryHandle);
+			break;
 		case netTriggerData:
 			if (socket->socketKind == netKindUDP)
 				e->entryPeer = netPeerFind(&e->entryAddress);
@@ -1508,9 +1636,11 @@ static int32_t netUpdate(int32_t wait) {
 	int dropped = 0;
 	for (int32_t handle = 1; handle < NET_SOCKET_COUNT_MAX; handle++)
 		dropped |= netSockets[handle].socketDropped != 0;
+	netClosingRun();
 	netPoll(netLocalCount == 0 && !dropped ? wait : 0);
+	netClosingRun();
 	netClockMilliseconds = netNow() - netClockStart;
-	// Local events come first, as t1-cx-library-networkbatch drains them before the
+	// Local events come first, as t1-cx-core-networkbatch drains them before the
 	// channel, and the sort keeps that order within a socket.
 	if (netLocalCount > 0) {
 		memmove(netBatch + netLocalCount, netBatch, sizeof(netEntry) * (size_t)netBatchCount);
@@ -1608,8 +1738,15 @@ static int netClose(int32_t handle) {
 		return 0;
 	netSocket *socket = &netSockets[handle];
 	// What the program queued since the last update is still sent.
-	netSendOne(handle);
-	netSocketRelease(socket);
+	if (socket->socketWriteNoWait && !netReplayMode && socket->socketDescriptor != CX_SOCKET_INVALID && (socket->socketSendLength > 0 || socket->socketFlushSent < socket->socketFlushLength) && netClosingCount < NET_SOCKET_COUNT_MAX) {
+		netClosing[netClosingCount] = *socket;
+		netClosing[netClosingCount++].socketDeadline = netNow() + NET_CLOSE_SEND_MS;
+		memset(socket, 0, sizeof *socket);
+		netClosingRun();
+	} else {
+		netSendOne(handle);
+		netSocketRelease(socket);
+	}
 	for (int32_t i = 0; i < netLocalCount; i++)
 		if (netLocal[i].entryHandle == handle)
 			netLocal[i].entryHandle = 0;
@@ -1747,6 +1884,7 @@ CX_NET_FUNCTION(write) {
 				if (socket->socketSend)
 					memcpy(socket->socketSend + socket->socketSendLength, buffer, (size_t)queued);
 				socket->socketSendLength += queued;
+				socket->socketWritten = 1;
 				netSendMark(handle);
 			}
 		}
@@ -1763,6 +1901,24 @@ CX_NET_FUNCTION(timeout_set) {
 	int valid = netHandleValid(handle) && milliseconds >= 0;
 	if (valid)
 		netSockets[handle].socketDeadline = milliseconds > 0 ? netClockMilliseconds + milliseconds : 0;
+	netBlockBoolWrite(&block, valid);
+}
+CX_NET_FUNCTION(write_wait_set) {
+	CX_NET_BLOCK;
+	int32_t handle = netBlockI32(&block);
+	int wait = *block.blockAt++ != 0;
+	int valid = netHandleValid(handle) && netSockets[handle].socketKind == netKindStream && !netSockets[handle].socketWritten;
+	if (valid)
+		netSockets[handle].socketWriteNoWait = !wait;
+	netBlockBoolWrite(&block, valid);
+}
+CX_NET_FUNCTION(read_pause_set) {
+	CX_NET_BLOCK;
+	int32_t handle = netBlockI32(&block);
+	int paused = *block.blockAt++ != 0;
+	int valid = netHandleValid(handle) && netSockets[handle].socketKind == netKindStream;
+	if (valid)
+		netSockets[handle].socketReadPaused = (uint8_t)paused;
 	netBlockBoolWrite(&block, valid);
 }
 
@@ -1817,7 +1973,7 @@ CX_NET_FUNCTION(udp_peer_resolve) {
 // The file opcodes that run on vm, decision D119. Every function that opens
 // a file takes or returns a str and runs on the old loop only, so a program
 // that lowers holds no open file: os.Close and os.Sync of any handle report
-// false and os.Seek -1, as t0-cx-library-driver/t0-cx-library-filetable does for a handle that is not open.
+// false and os.Seek -1, as t0-cx-library-driver/t0-cx-core-filetable does for a handle that is not open.
 void cx_rt_file_close(uint8_t *mem, uint64_t size, uint32_t ptrSize, uint8_t *block) {
 	(void)mem, (void)size, (void)ptrSize;
 	block[4] = 0;
@@ -1872,7 +2028,7 @@ void cx_rt_terminal_arg_read(uint8_t *mem, uint64_t size, uint32_t ptrSize, uint
 #else
 	copied = -1;
 	if (index >= 0 && index < terminalArgCount) {
-		// cx passes ++arg, and every form drops the ++, see t0-cx-library-terminal.
+		// cx passes ++arg, and every form drops the ++, see t0-cx-core-terminal.
 		const char *arg = terminalArgs[index];
 		if (arg[0] == '+' && arg[1] == '+')
 			arg += 2;
@@ -1910,7 +2066,7 @@ void cx_rt_terminal_input_line_read(uint8_t *mem, uint64_t size, uint32_t ptrSiz
 }
 
 // The reflect opcodes, decision D150. table is the address of the type
-// table of t2-cx-library-reflecttable in mem and typeIndex the type number
+// table of t2-cx-core-reflecttable in mem and typeIndex the type number
 // of cx_rt_reflect_cx_type_of_value_get. They read the block as
 // reflectOpcodeRun of the vm does and the table as its Go functions do.
 typedef struct {
@@ -2247,7 +2403,7 @@ CX_RT_REFLECT(cx_string_pool_text_read) {
 
 // The serialize opcodes, decision D150. They read the type table of the
 // reflect library as ValueEncode and ValueDecode of
-// t2-cx-library-reflecttable do. No slice lowers to an image, so a slice
+// t2-cx-core-reflecttable do. No slice lowers to an image, so a slice
 // type does not encode here.
 static int reflectTypeNamed(reflectTable t, int32_t index, const char *text, int32_t length) {
 	int32_t name = reflectRecord(t, reflectHeaderTypes, index, reflectTypeWords, reflectTypeName);
@@ -2440,7 +2596,7 @@ void cx_rt_serialize_value_decode(uint8_t *mem, uint64_t size, uint32_t ptrSize,
 
 // The meta opcodes, decision D151. They add records to the type table in
 // the room it keeps, as the Go functions of meta-record-write.go in
-// t2-cx-library-reflecttable do, and write it in place in mem.
+// t2-cx-core-reflecttable do, and write it in place in mem.
 #define metaTagPackage 0x42
 #define metaKindInvalid 0
 

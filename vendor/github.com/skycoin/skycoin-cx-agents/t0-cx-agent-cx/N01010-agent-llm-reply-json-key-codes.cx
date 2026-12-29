@@ -16,4 +16,9 @@ const (
 	AgentLlmReplyJsonKeyOldString
 	AgentLlmReplyJsonKeyNewString
 	AgentLlmReplyJsonKeyPrefix
+	AgentLlmReplyJsonKeyUsage
+	AgentLlmReplyJsonKeyInputTokens
+	AgentLlmReplyJsonKeyCacheReadInputTokens
+	AgentLlmReplyJsonKeyCacheCreationInputTokens
+	AgentLlmReplyJsonKeyOutputTokens
 )

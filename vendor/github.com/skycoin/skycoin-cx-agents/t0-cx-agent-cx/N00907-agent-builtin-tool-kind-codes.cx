@@ -10,5 +10,6 @@ const (
 	AgentBuiltinToolKindListDirectory
 	AgentBuiltinToolKindRunCx
 	AgentBuiltinToolKindTaskCheck
+	AgentBuiltinToolKindDesktop
 	AgentBuiltinToolKindUnknown
 )

@@ -1,13 +1,15 @@
 //go:build !nocxos && (!cxcore || cxcorelibraryfile)
 
+// VIOLATION HOST-083: H, the program holds the open files and the file log. It moves to cx-host.
+
 package ast
 
 import (
 	"fmt"
 
-	"github.com/skycoin/skycoin-cx/t0-cx-library-driver/t0-cx-library-filetable"
-	sandbox "github.com/skycoin/skycoin-cx/t0-cx-library-driver/t1-cx-runtime-sandbox"
-	fileprovider "github.com/skycoin/skycoin-cx/t2-cx-runtime-fileprovider"
+	"github.com/skycoin/skycoin-cx/t0-cx-library-driver/t0-cx-core-filetable"
+	sandbox "github.com/skycoin/skycoin-cx/t0-cx-library-driver/t1-cx-core-sandbox"
+	fileprovider "github.com/skycoin/skycoin-cx/t2-cx-core-fileprovider"
 )
 
 // ProgramFileState is the open files and the file log of one program run.

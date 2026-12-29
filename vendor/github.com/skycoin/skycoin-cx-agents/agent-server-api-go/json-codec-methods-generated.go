@@ -2558,6 +2558,10 @@ func (v *Totals) JSONRead(decoder *jsontext.Decoder) error {
 			return jsoncodec.Int64Read(decoder, &v.CacheRead)
 		case "cache_write":
 			return jsoncodec.Int64Read(decoder, &v.CacheWrite)
+		case "cache_read_reported":
+			return jsoncodec.BoolRead(decoder, &v.CacheReadReported)
+		case "cache_write_reported":
+			return jsoncodec.BoolRead(decoder, &v.CacheWriteReported)
 		case "cost_usd":
 			return jsoncodec.Float64Read(decoder, &v.CostUSD)
 		case "cost_saved_usd":
@@ -2609,6 +2613,22 @@ func (v Totals) JSONWrite(encoder *jsontext.Encoder) error {
 	}
 	if err := jsoncodec.Int64Write(encoder, v.CacheWrite); err != nil {
 		return err
+	}
+	if v.CacheReadReported {
+		if err := jsoncodec.MemberName(encoder, "cache_read_reported"); err != nil {
+			return err
+		}
+		if err := jsoncodec.BoolWrite(encoder, v.CacheReadReported); err != nil {
+			return err
+		}
+	}
+	if v.CacheWriteReported {
+		if err := jsoncodec.MemberName(encoder, "cache_write_reported"); err != nil {
+			return err
+		}
+		if err := jsoncodec.BoolWrite(encoder, v.CacheWriteReported); err != nil {
+			return err
+		}
 	}
 	if err := jsoncodec.MemberName(encoder, "cost_usd"); err != nil {
 		return err

@@ -2,20 +2,26 @@ package netopcodes
 
 import (
 	"github.com/skycoin/skycoin-cx/t0-cx-core-valuetypes"
-	"github.com/skycoin/skycoin-cx/t1-cx-library-networkbatch"
+	"github.com/skycoin/skycoin-cx/t1-cx-core-networkbatch"
+	"github.com/skycoin/skycoin-cx/t2-cx-core-runstate"
 	"github.com/skycoin/skycoin-cx/t3-cx-core-ast"
 )
 
-// netBufferView returns the bytes of the ui8 array value, in place in
-// program memory, or nil after it raised the runtime error of a buffer that
-// is not a ui8 array.
+// netBufferView returns the bytes of the ui8 array or the elements of the
+// []ui8 slice value, in place in program memory, or false after it raised the
+// runtime error of any other buffer.
 func netBufferView(prgrm *ast.CXProgram, cxValue *ast.CXValue) ([]byte, bool) {
 	signature := cxValue.TypeSignature
-	if signature.Type != ast.TypeArrayAtomic || signature.TypeGet(prgrm) != valuetypes.UI8 {
-		ast.RuntimeFaultRaise(prgrm, netBufferTypeInvalid{})
-		return nil, false
+	if signature.TypeGet(prgrm) == valuetypes.UI8 {
+		switch signature.Type {
+		case ast.TypeArrayAtomic:
+			return prgrm.Memory[cxValue.Offset : cxValue.Offset+signature.ArraySizeGet(prgrm)], true
+		case ast.TypeSliceAtomic:
+			return cxValue.SliceBytesGet(prgrm), true
+		}
 	}
-	return prgrm.Memory[cxValue.Offset : cxValue.Offset+signature.ArraySizeGet(prgrm)], true
+	ast.RuntimeFaultRaise(prgrm, netBufferTypeInvalid{})
+	return nil, false
 }
 
 // netBufferLength clamps bufferUsedBytes, the length the program passes, to
@@ -28,7 +34,11 @@ func netBufferLength(buffer []byte, bufferUsedBytes int32) []byte {
 // program with a runtime error, since the program then differs from the
 // recorded one.
 func OpNetUpdate(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	count := prgrm.ProgramNet.NetUpdate(inputs[0].I32Get(prgrm))
+	waitMilliseconds := inputs[0].I32Get(prgrm)
+	if waitMilliseconds != 0 {
+		defer prgrm.CxRunState.CxRunStateCodeSet(prgrm.CxRunState.CxRunStateCodeSet(runstate.CxRunStateCodeHostAnswerWait))
+	}
+	count := prgrm.ProgramNet.NetUpdate(waitMilliseconds)
 	if count < 0 {
 		ast.RuntimeFaultRaise(prgrm, networkbatch.NetReplayRecordMismatch{})
 		return
@@ -120,4 +130,12 @@ func OpNetUDPPeerResolve(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []a
 // them.
 func netAddress(prgrm *ast.CXProgram, inputs []ast.CXValue) []byte {
 	return networkbatch.NetAddressAppend(nil, inputs[0].StrBytesGet(prgrm), inputs[1].I32Get(prgrm))
+}
+
+func OpNetWriteWaitSet(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
+	outputs[0].BoolSet(prgrm, prgrm.ProgramNet.NetWriteWaitSet(inputs[0].I32Get(prgrm), inputs[1].BoolGet(prgrm)))
+}
+
+func OpNetReadPauseSet(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
+	outputs[0].BoolSet(prgrm, prgrm.ProgramNet.NetReadPauseSet(inputs[0].I32Get(prgrm), inputs[1].BoolGet(prgrm)))
 }

@@ -1,0 +1,72 @@
+package main
+
+import "texts"
+import "sys/string"
+
+// agentChatTurnLlmFailureTextCompose returns what a person reads when the LLM
+// gave no answer: the cause, how often the request was sent, and what to do.
+// Of the text of the server only the excerpt of an invalid request is shown.
+func agentChatTurnLlmFailureTextCompose(turn *AgentChatTurnDef, reply *AgentLlmReplyDef, oneShot bool) (failureText AgentChatReplyText) {
+	var cause str = ""
+	var statusText str = i32.str(reply.httpStatusCode)
+	if turn.outcomeCode == AgentChatTurnOutcomeLlmConnectionFailed {
+		cause = "The connection to the LLM server failed."
+	} else if turn.outcomeCode == AgentChatTurnOutcomeLlmTimeLimitPassed {
+		cause = texts.Join([]str{"The LLM server did not answer within ", i32.str(AgentLlmHttpCallTimeLimitMilliseconds / 60000), " minutes."})
+	} else if turn.outcomeCode == AgentChatTurnOutcomeLlmRequestNotSent {
+		cause = "The agent could not send the request to the LLM server. It could not write the request file or start the program that sends it."
+	} else if turn.outcomeCode == AgentChatTurnOutcomeLlmServerErrorTemporary {
+		var temporaryCause str = "the server failed"
+		if reply.httpStatusCode == AgentModelHttpStatusRequestsTooMany {
+			temporaryCause = "too many requests"
+		} else if reply.httpStatusCode == AgentModelHttpStatusGatewayFailed {
+			temporaryCause = "a gateway got no valid answer from the LLM server"
+		} else if reply.httpStatusCode == AgentModelHttpStatusServiceUnavailable {
+			temporaryCause = "the service is not available"
+		} else if reply.httpStatusCode == AgentModelHttpStatusGatewayTimeLimitPassed {
+			temporaryCause = "a gateway waited too long for the LLM server"
+		} else if reply.httpStatusCode == AgentModelHttpStatusServerOverloaded {
+			temporaryCause = "the server is overloaded"
+		}
+		cause = texts.Join([]str{"The LLM server answered with the temporary error ", statusText, ", ", temporaryCause, "."})
+	} else if turn.outcomeCode == AgentChatTurnOutcomeLlmReplyJsonInvalid {
+		cause = "The agent could not read the answer of the LLM server, because it was not valid JSON."
+	} else if turn.outcomeCode == AgentChatTurnOutcomeLlmReplyTextMissing {
+		cause = "The answer of the LLM had no text."
+		if reply.stopReasonCode == AgentLlmReplyStopReasonMaxTokens {
+			cause = "The LLM reached its output limit before it wrote any text."
+		}
+	} else if turn.outcomeCode == AgentChatTurnOutcomeLlmReplyBuiltinToolCallsTooMany {
+		cause = texts.Join([]str{"The LLM asked for more than ", i32.str(AgentBuiltinToolCallsPerReplyLimit), " tool calls at once, which is more than the agent takes. None of them was run."})
+	} else {
+		var lastingCause str = ""
+		if reply.httpStatusCode == AgentModelHttpStatusRequestInvalid {
+			lastingCause = ", the request is not valid"
+		} else if reply.httpStatusCode == AgentModelHttpStatusKeyInvalid {
+			lastingCause = ", the API key is missing or wrong"
+		} else if reply.httpStatusCode == AgentModelHttpStatusPaymentRequired {
+			lastingCause = ", the account needs a payment"
+		} else if reply.httpStatusCode == AgentModelHttpStatusAccessForbidden {
+			lastingCause = ", the API key has no access to this LLM"
+		} else if reply.httpStatusCode == AgentModelHttpStatusAddressNotFound {
+			lastingCause = ", the address or the name of the LLM is wrong"
+		}
+		cause = texts.Join([]str{"The LLM server refused the request with error ", statusText, lastingCause, "."})
+		if string.ByteLength(reply.httpErrorExcerptText.AgentModelHttpErrorExcerptTextStr) > 0 {
+			cause = texts.Join([]str{cause, " The server wrote: \"", reply.httpErrorExcerptText.AgentModelHttpErrorExcerptTextStr, "\"."})
+		}
+		cause = string.Concatenation(cause, " The request was not sent again, because it would fail again.")
+	}
+	var sentCount i32 = 1 + turn.llmRequestTemporaryErrorRepeatCount + turn.llmRequestUnusableReplyRepeatCount
+	if sentCount > 1 {
+		cause = texts.Join([]str{cause, " The request was sent ", i32.str(sentCount), " times."})
+	}
+	var advice str = " Your message and the results of the tools stay in the conversation. Write \"continue\" to try again."
+	if turn.outcomeCode == AgentChatTurnOutcomeLlmServerErrorLasting || turn.outcomeCode == AgentChatTurnOutcomeLlmRequestNotSent {
+		advice = " Your message and the results of the tools stay in the conversation. Write \"continue\" when the cause is removed, or send /new to start a new conversation."
+	}
+	if oneShot {
+		advice = " The files stay as they are. Send your message again to try again."
+	}
+	failureText.AgentChatReplyTextStr = string.Concatenation(cause, advice)
+}

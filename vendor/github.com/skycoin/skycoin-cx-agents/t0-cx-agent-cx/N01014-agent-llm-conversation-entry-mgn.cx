@@ -11,10 +11,10 @@ import "run"
 // operations stop the run with. Its operations are in the file after the
 // nouns.
 type AgentLlmConversationEntryMgn struct {
-	objects [64]AgentLlmConversationEntryDef
-	generations [64]i32
-	live [64]bool
-	freeSlots [64]i32
+	objects [1024]AgentLlmConversationEntryDef
+	generations [1024]i32
+	live [1024]bool
+	freeSlots [1024]i32
 	freeCount i32
 	runState run.State
 }

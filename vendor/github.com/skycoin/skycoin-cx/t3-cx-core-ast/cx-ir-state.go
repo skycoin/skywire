@@ -1,11 +1,12 @@
 package ast
 
-//go:generate go run ../t0-cx-core-objmodelgen -dir .
+//go:generate go run ../t0-cx-tools-objmodelgen -dir .
 
 import (
 	"fmt"
-	"os"
+	"io"
 
+	assert "github.com/skycoin/skycoin-cx/t0-cx-core-assert"
 	objmodel "github.com/skycoin/skycoin-cx/t1-cx-core-objmodel"
 	"github.com/skycoin/skycoin-cx/t1-cx-core-opcodetable"
 	stringpool "github.com/skycoin/skycoin-cx/t2-cx-core-stringpool"
@@ -15,7 +16,10 @@ import (
 // every IR object, see docs/ObjectModel.md. Until phase 5 of CXProgram a
 // program reaches its state through CXProgram.CxIrState.
 type CxIrState struct {
-	StringPool stringpool.StringPool
+	// CxIrStateRunInvariant is what the checks of the run of this program
+	// belong to, see docs/RunState.md.
+	CxIrStateRunInvariant assert.RunInvariantState
+	StringPool            stringpool.StringPool
 	// SourceFileMng holds every source file path once, see #413.
 	SourceFileMng SourceFileMng
 	// CompileErrorList holds the compile errors found so far, see #413.
@@ -57,6 +61,9 @@ type CxIrState struct {
 	// CxIrStateCompileTarget holds the facts a compile-time #if reads. It is
 	// compile state and is not serialized.
 	CxIrStateCompileTarget CompileTarget
+	// CxIrStateCompileHost is what the caller gives the compiler of the computer.
+	// It is compile state and is not serialized.
+	CxIrStateCompileHost CompileHost
 }
 
 // CxIrStateInit sets up every manager. One state holds one program, and the
@@ -65,27 +72,29 @@ type CxIrState struct {
 // examples/, so a stage never fills a manager. A manager no stage uses yet
 // starts at 64.
 func (state *CxIrState) CxIrStateInit() {
+	run := &state.CxIrStateRunInvariant
 	state.StringPool.StringPoolInit(1024, 16384)
-	state.SourceFileMng.SourceFileMngInit(16)
+	state.StringPool.StringPoolRunInvariant = run
+	state.SourceFileMng.SourceFileMngInit(run, 16)
 	state.CompileErrorList.CompileErrorListInit(16)
 	state.CxIrStateNameMain = state.StringPool.StringPoolIntern([]byte(opcodetable.MainPackage))
 	state.CxIrStateNameSysInit = state.StringPool.StringPoolIntern([]byte(opcodetable.SysInitFunction))
 	state.CxIrStateNameOsArgs = state.StringPool.StringPoolIntern([]byte(opcodetable.OsArgs))
 	state.CxIrStateNameOs = state.StringPool.StringPoolIntern([]byte(opcodetable.OsPackage))
-	state.CXProgramMng.CXProgramMngInit(1, false)
-	state.CXPackageMng.CXPackageMngInit(64, true)
-	state.CXFunctionMng.CXFunctionMngInit(2048, true)
-	state.CXNativeFunctionMng.CXNativeFunctionMngInit(64, true)
-	state.CXStructMng.CXStructMngInit(64, true)
-	state.CXExpressionMng.CXExpressionMngInit(64, true)
-	state.CXAtomicOperatorMng.CXAtomicOperatorMngInit(64, true)
-	state.CXLineMng.CXLineMngInit(2048, true)
-	state.CXArgumentMng.CXArgumentMngInit(8192, true)
-	state.CXArgumentDebugMng.CXArgumentDebugMngInit(4096, true)
-	state.CXTypeSignatureMng.CXTypeSignatureMngInit(8192, true)
-	state.CXTypeSignatureArrayMng.CXTypeSignatureArrayMngInit(1024, true)
-	state.CXTypeSignatureStructMng.CXTypeSignatureStructMngInit(256, true)
-	state.CXCallMng.CXCallMngInit(int(opcodetable.CallStackFrameCount), false)
+	state.CXProgramMng.CXProgramMngInit(run, 1, false)
+	state.CXPackageMng.CXPackageMngInit(run, 64, true)
+	state.CXFunctionMng.CXFunctionMngInit(run, 2048, true)
+	state.CXNativeFunctionMng.CXNativeFunctionMngInit(run, 64, true)
+	state.CXStructMng.CXStructMngInit(run, 64, true)
+	state.CXExpressionMng.CXExpressionMngInit(run, 64, true)
+	state.CXAtomicOperatorMng.CXAtomicOperatorMngInit(run, 64, true)
+	state.CXLineMng.CXLineMngInit(run, 2048, true)
+	state.CXArgumentMng.CXArgumentMngInit(run, 8192, true)
+	state.CXArgumentDebugMng.CXArgumentDebugMngInit(run, 4096, true)
+	state.CXTypeSignatureMng.CXTypeSignatureMngInit(run, 8192, true)
+	state.CXTypeSignatureArrayMng.CXTypeSignatureArrayMngInit(run, 1024, true)
+	state.CXTypeSignatureStructMng.CXTypeSignatureStructMngInit(run, 256, true)
+	state.CXCallMng.CXCallMngInit(run, int(opcodetable.CallStackFrameCount), false)
 }
 
 // CxIrStateTeardown1 releases the program. Releasing every object the
@@ -95,7 +104,7 @@ func (state *CxIrState) CxIrStateTeardown1() {
 	for index, live := range programMng.CXProgramMngLive {
 		if live {
 			generation := programMng.CXProgramMngGenerations[index]
-			programMng.CXProgramRelease(CXProgramGid(objmodel.GidCompose(CXProgramGidTypeTag, generation, uint32(index))))
+			programMng.CXProgramRelease(CXProgramGid(objmodel.GidCompose(&state.CxIrStateRunInvariant, CXProgramGidTypeTag, generation, uint32(index))))
 		}
 	}
 }
@@ -123,26 +132,26 @@ func (state *CxIrState) CxIrStateTeardown2() {
 // for each. It moves the arrays, so it runs only where no Get pointer is
 // held, between compile stages and main loop iterations, see
 // docs/ObjectModel.md.
-func (state *CxIrState) CxIrStateMngGrowBoundary() {
-	cxIrStateGrowWarn("CXProgramMng", state.CXProgramMng.CXProgramMngGrowBoundary)
-	cxIrStateGrowWarn("CXPackageMng", state.CXPackageMng.CXPackageMngGrowBoundary)
-	cxIrStateGrowWarn("CXFunctionMng", state.CXFunctionMng.CXFunctionMngGrowBoundary)
-	cxIrStateGrowWarn("CXNativeFunctionMng", state.CXNativeFunctionMng.CXNativeFunctionMngGrowBoundary)
-	cxIrStateGrowWarn("CXStructMng", state.CXStructMng.CXStructMngGrowBoundary)
-	cxIrStateGrowWarn("CXExpressionMng", state.CXExpressionMng.CXExpressionMngGrowBoundary)
-	cxIrStateGrowWarn("CXAtomicOperatorMng", state.CXAtomicOperatorMng.CXAtomicOperatorMngGrowBoundary)
-	cxIrStateGrowWarn("CXLineMng", state.CXLineMng.CXLineMngGrowBoundary)
-	cxIrStateGrowWarn("CXArgumentMng", state.CXArgumentMng.CXArgumentMngGrowBoundary)
-	cxIrStateGrowWarn("CXArgumentDebugMng", state.CXArgumentDebugMng.CXArgumentDebugMngGrowBoundary)
-	cxIrStateGrowWarn("CXTypeSignatureMng", state.CXTypeSignatureMng.CXTypeSignatureMngGrowBoundary)
-	cxIrStateGrowWarn("CXTypeSignatureArrayMng", state.CXTypeSignatureArrayMng.CXTypeSignatureArrayMngGrowBoundary)
-	cxIrStateGrowWarn("CXTypeSignatureStructMng", state.CXTypeSignatureStructMng.CXTypeSignatureStructMngGrowBoundary)
-	cxIrStateGrowWarn("CXCallMng", state.CXCallMng.CXCallMngGrowBoundary)
+func (state *CxIrState) CxIrStateMngGrowBoundary(stderr io.Writer) {
+	cxIrStateGrowWarn(stderr, "CXProgramMng", state.CXProgramMng.CXProgramMngGrowBoundary)
+	cxIrStateGrowWarn(stderr, "CXPackageMng", state.CXPackageMng.CXPackageMngGrowBoundary)
+	cxIrStateGrowWarn(stderr, "CXFunctionMng", state.CXFunctionMng.CXFunctionMngGrowBoundary)
+	cxIrStateGrowWarn(stderr, "CXNativeFunctionMng", state.CXNativeFunctionMng.CXNativeFunctionMngGrowBoundary)
+	cxIrStateGrowWarn(stderr, "CXStructMng", state.CXStructMng.CXStructMngGrowBoundary)
+	cxIrStateGrowWarn(stderr, "CXExpressionMng", state.CXExpressionMng.CXExpressionMngGrowBoundary)
+	cxIrStateGrowWarn(stderr, "CXAtomicOperatorMng", state.CXAtomicOperatorMng.CXAtomicOperatorMngGrowBoundary)
+	cxIrStateGrowWarn(stderr, "CXLineMng", state.CXLineMng.CXLineMngGrowBoundary)
+	cxIrStateGrowWarn(stderr, "CXArgumentMng", state.CXArgumentMng.CXArgumentMngGrowBoundary)
+	cxIrStateGrowWarn(stderr, "CXArgumentDebugMng", state.CXArgumentDebugMng.CXArgumentDebugMngGrowBoundary)
+	cxIrStateGrowWarn(stderr, "CXTypeSignatureMng", state.CXTypeSignatureMng.CXTypeSignatureMngGrowBoundary)
+	cxIrStateGrowWarn(stderr, "CXTypeSignatureArrayMng", state.CXTypeSignatureArrayMng.CXTypeSignatureArrayMngGrowBoundary)
+	cxIrStateGrowWarn(stderr, "CXTypeSignatureStructMng", state.CXTypeSignatureStructMng.CXTypeSignatureStructMngGrowBoundary)
+	cxIrStateGrowWarn(stderr, "CXCallMng", state.CXCallMng.CXCallMngGrowBoundary)
 }
 
-func cxIrStateGrowWarn(mngName cxIrStateMngName, grow func() (int, int)) {
+func cxIrStateGrowWarn(stderr io.Writer, mngName cxIrStateMngName, grow func() (int, int)) {
 	if oldCap, newCap := grow(); newCap != oldCap {
-		fmt.Fprintf(os.Stderr, "warning: object model %s grew from Cap %d to %d\n", mngName, oldCap, newCap)
+		fmt.Fprintf(stderr, "warning: object model %s grew from Cap %d to %d\n", mngName, oldCap, newCap) //nolint:errcheck // the warning is advice
 	}
 }
 

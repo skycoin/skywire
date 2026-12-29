@@ -1,0 +1,58 @@
+package main
+
+import "texts"
+import "sys/string"
+
+// agentLlmHttpErrorExcerptRead returns the beginning of the "message" of an
+// error body on one line, or "" without one. The text comes from outside, so
+// it is cut to AgentModelHttpErrorExcerptLimitBytes, and "..." stands for a
+// word that is long enough to be a key or is not printable ASCII.
+func agentLlmHttpErrorExcerptRead(textsState *texts.State, body *AgentLlmHttpResponseBodyJsonText) (excerpt AgentModelHttpErrorExcerptText) {
+	excerpt.AgentModelHttpErrorExcerptTextStr = ""
+	var keyText str = "\"message\":"
+	var keyStart i32 = string.ByteIndexOfFirstSubstring(body.AgentLlmHttpResponseBodyJsonTextStr, keyText)
+	if keyStart < 0 {
+		return
+	}
+	var bytes []ui8 = string.BytesOfString(body.AgentLlmHttpResponseBodyJsonTextStr)
+	var start i32 = keyStart + string.ByteLength(keyText)
+	for start < len(bytes) && bytes[start] == 32UB {
+		start++
+	}
+	if start >= len(bytes) || bytes[start] != 34UB {
+		return
+	}
+	var end i32 = texts.JsonStringEndFind(body.AgentLlmHttpResponseBodyJsonTextStr, bytes, start + 1)
+	if end < 0 {
+		return
+	}
+	var plain str = texts.JsonStringDecode(textsState, body.AgentLlmHttpResponseBodyJsonTextStr, bytes, start + 1, end)
+	var plainBytes []ui8 = string.BytesOfString(plain)
+	var length i32 = len(plainBytes)
+	var wordStart i32 = 0
+	for wordStart < length && string.ByteLength(excerpt.AgentModelHttpErrorExcerptTextStr) < AgentModelHttpErrorExcerptLimitBytes {
+		var wordEnd i32 = wordStart
+		var printable bool = true
+		for wordEnd < length && plainBytes[wordEnd] > 32UB {
+			if plainBytes[wordEnd] > 126UB {
+				printable = false
+			}
+			wordEnd++
+		}
+		if wordEnd > wordStart {
+			var word str = "..."
+			if printable && wordEnd - wordStart <= AgentModelHttpErrorExcerptWordLimitBytes {
+				word = string.SubstringByByteRange(plain, wordStart, wordEnd)
+			}
+			if string.ByteLength(excerpt.AgentModelHttpErrorExcerptTextStr) + 1 + string.ByteLength(word) > AgentModelHttpErrorExcerptLimitBytes {
+				excerpt.AgentModelHttpErrorExcerptTextStr = string.Concatenation(excerpt.AgentModelHttpErrorExcerptTextStr, " ...")
+				return
+			}
+			if string.ByteLength(excerpt.AgentModelHttpErrorExcerptTextStr) > 0 {
+				excerpt.AgentModelHttpErrorExcerptTextStr = string.Concatenation(excerpt.AgentModelHttpErrorExcerptTextStr, " ")
+			}
+			excerpt.AgentModelHttpErrorExcerptTextStr = string.Concatenation(excerpt.AgentModelHttpErrorExcerptTextStr, word)
+		}
+		wordStart = wordEnd + 1
+	}
+}

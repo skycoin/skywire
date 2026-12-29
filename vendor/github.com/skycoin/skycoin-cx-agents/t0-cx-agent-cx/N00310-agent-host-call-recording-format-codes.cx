@@ -1,0 +1,11 @@
+package main
+
+// AgentHostCallRecordingFormatCode is the format of a recording, which its
+// first line names. A recording without that line has the first format.
+const (
+	AgentHostCallRecordingFormatFirst = 1
+	AgentHostCallRecordingFormatConversationKept = 2
+	AgentHostCallRecordingFormatTokenCounts = 3
+	AgentHostCallRecordingFormatRequestRepeats = 4
+	AgentHostCallRecordingFormatCurrent = 4
+)

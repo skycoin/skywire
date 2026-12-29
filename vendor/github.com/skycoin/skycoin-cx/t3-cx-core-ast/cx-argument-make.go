@@ -193,12 +193,12 @@ func PointerMake(arg *CXArgument) *CXArgument {
 func StructParameterMake(prgrm *CXProgram, pkgName syspackages.PackageName, strctName opcodetable.CXStructName, argName opcodetable.CXParameterName) *CXArgument {
 	pkg, err := prgrm.PackageGet(prgrm.CXProgramNameIntern(CXNameText(pkgName)))
 	if err != nil {
-		panic(err)
+		prgrm.RunInvariantErrorReport(err)
 	}
 
 	strct, err := pkg.StructGet(prgrm, prgrm.CXProgramNameIntern(CXNameText(strctName)))
 	if err != nil {
-		panic(err)
+		prgrm.RunInvariantErrorReport(err)
 	}
 
 	// Native function arguments are shared by every program, so this argument belongs to none.

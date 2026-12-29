@@ -15,8 +15,8 @@ type opcodeTable [opcodeTableCount]opcodeEntry
 func opcodeTableBuild(table *opcodeTable) {
 	for _, entry := range opcodeEntries {
 		row, found := opcodetable.OpcodeLifecycleLiveByName(entry.opcodeEntryName)
-		assert.InvariantTrue(found, assert.ViolationText("lower: opcode "+entry.opcodeEntryName+" is not live"))
-		assert.InvariantTrue(row.Code > 0 && row.Code < opcodeTableCount, assert.ViolationText("lower: opcode "+entry.opcodeEntryName+" outside the table"))
+		assert.SharedInvariantTrue(found, assert.ViolationText("lower: opcode "+entry.opcodeEntryName+" is not live"))
+		assert.SharedInvariantTrue(row.Code > 0 && row.Code < opcodeTableCount, assert.ViolationText("lower: opcode "+entry.opcodeEntryName+" outside the table"))
 		table[row.Code] = entry
 	}
 }

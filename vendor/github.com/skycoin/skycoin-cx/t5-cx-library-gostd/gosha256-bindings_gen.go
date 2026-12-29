@@ -57,7 +57,7 @@ func opGosha256Sum256(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.
 
 // opGosha256HashBlockSize is hash.Hash.BlockSize, func() int.
 func opGosha256HashBlockSize(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(hash.Hash)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(hash.Hash)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*hash.Hash)(nil))
 		return
@@ -68,7 +68,7 @@ func opGosha256HashBlockSize(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs
 
 // opGosha256HashReset is hash.Hash.Reset, func().
 func opGosha256HashReset(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(hash.Hash)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(hash.Hash)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*hash.Hash)(nil))
 		return
@@ -78,7 +78,7 @@ func opGosha256HashReset(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []a
 
 // opGosha256HashSize is hash.Hash.Size, func() int.
 func opGosha256HashSize(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(hash.Hash)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(hash.Hash)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*hash.Hash)(nil))
 		return
@@ -89,7 +89,7 @@ func opGosha256HashSize(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []as
 
 // opGosha256HashSum is hash.Hash.Sum, func(b []byte) []byte.
 func opGosha256HashSum(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(hash.Hash)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(hash.Hash)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*hash.Hash)(nil))
 		return
@@ -102,7 +102,7 @@ func opGosha256HashSum(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast
 
 // opGosha256HashWrite is hash.Hash.Write, func(p []byte) (n int, err error).
 func opGosha256HashWrite(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(hash.Hash)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(hash.Hash)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*hash.Hash)(nil))
 		return

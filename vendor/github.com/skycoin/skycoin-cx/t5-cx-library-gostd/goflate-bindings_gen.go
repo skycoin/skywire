@@ -49,7 +49,7 @@ func opGoflateInternalErrorError(prgrm *ast.CXProgram, inputs []ast.CXValue, out
 
 // opGoflateNewReader is flate.NewReader, func(r io.Reader) io.ReadCloser.
 func opGoflateNewReader(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(io.Reader)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(io.Reader)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*io.Reader)(nil))
 		return
@@ -60,7 +60,7 @@ func opGoflateNewReader(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []as
 
 // opGoflateNewReaderDict is flate.NewReaderDict, func(r io.Reader, dict []byte) io.ReadCloser.
 func opGoflateNewReaderDict(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(io.Reader)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(io.Reader)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*io.Reader)(nil))
 		return
@@ -73,7 +73,7 @@ func opGoflateNewReaderDict(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs 
 
 // opGoflateNewWriter is flate.NewWriter, func(w io.Writer, level int) (*Writer, error).
 func opGoflateNewWriter(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(io.Writer)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(io.Writer)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*io.Writer)(nil))
 		return
@@ -86,7 +86,7 @@ func opGoflateNewWriter(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []as
 
 // opGoflateNewWriterDict is flate.NewWriterDict, func(w io.Writer, level int, dict []byte) (*Writer, error).
 func opGoflateNewWriterDict(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(io.Writer)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(io.Writer)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*io.Writer)(nil))
 		return
@@ -101,7 +101,7 @@ func opGoflateNewWriterDict(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs 
 
 // opGoflateWriterClose is flate.Writer.Close, func() error.
 func opGoflateWriterClose(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*flate.Writer)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*flate.Writer)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*flate.Writer)(nil))
 		return
@@ -112,7 +112,7 @@ func opGoflateWriterClose(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []
 
 // opGoflateWriterFlush is flate.Writer.Flush, func() error.
 func opGoflateWriterFlush(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*flate.Writer)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*flate.Writer)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*flate.Writer)(nil))
 		return
@@ -123,12 +123,12 @@ func opGoflateWriterFlush(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []
 
 // opGoflateWriterReset is flate.Writer.Reset, func(dst io.Writer).
 func opGoflateWriterReset(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*flate.Writer)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*flate.Writer)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*flate.Writer)(nil))
 		return
 	}
-	input1, found1 := objectReferenceObject(inputs[1].I32Get(prgrm)).(io.Writer)
+	input1, found1 := objectReferenceObject(prgrm, inputs[1].I32Get(prgrm)).(io.Writer)
 	if !found1 {
 		objectReferenceFault(prgrm, inputs[1].I32Get(prgrm), (*io.Writer)(nil))
 		return
@@ -138,7 +138,7 @@ func opGoflateWriterReset(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []
 
 // opGoflateWriterWrite is flate.Writer.Write, func(data []byte) (n int, err error).
 func opGoflateWriterWrite(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*flate.Writer)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*flate.Writer)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*flate.Writer)(nil))
 		return
@@ -152,7 +152,7 @@ func opGoflateWriterWrite(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []
 
 // opGoflateReaderRead is io.Reader.Read, func(p []byte) (n int, err error).
 func opGoflateReaderRead(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(io.Reader)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(io.Reader)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*io.Reader)(nil))
 		return
@@ -166,7 +166,7 @@ func opGoflateReaderRead(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []a
 
 // opGoflateReadCloserClose is io.ReadCloser.Close, func() error.
 func opGoflateReadCloserClose(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(io.ReadCloser)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(io.ReadCloser)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*io.ReadCloser)(nil))
 		return
@@ -177,7 +177,7 @@ func opGoflateReadCloserClose(prgrm *ast.CXProgram, inputs []ast.CXValue, output
 
 // opGoflateReadCloserRead is io.ReadCloser.Read, func(p []byte) (n int, err error).
 func opGoflateReadCloserRead(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(io.ReadCloser)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(io.ReadCloser)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*io.ReadCloser)(nil))
 		return

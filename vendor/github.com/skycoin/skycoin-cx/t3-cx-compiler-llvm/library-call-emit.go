@@ -29,6 +29,8 @@ var libraryRuntimeFunctions = map[ir.Opcode]SymbolName{
 	ir.OpcodeNetUDPReadFrom:                            "cx_rt_net_udp_read_from",
 	ir.OpcodeNetUDPWriteTo:                             "cx_rt_net_udp_write_to",
 	ir.OpcodeNetUDPPeerResolve:                         "cx_rt_net_udp_peer_resolve",
+	ir.OpcodeNetWriteWaitSet:                           "cx_rt_net_write_wait_set",
+	ir.OpcodeNetReadPauseSet:                           "cx_rt_net_read_pause_set",
 	ir.OpcodeFileClose:                                 "cx_rt_file_close",
 	ir.OpcodeFileSeek:                                  "cx_rt_file_seek",
 	ir.OpcodeFileSync:                                  "cx_rt_file_sync",

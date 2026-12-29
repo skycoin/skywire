@@ -69,13 +69,13 @@ func (s *state) sliceLength(code []ir.Instr, inputs []ast.CXTypeSignatureIndex, 
 		if code, placeOperand, reason = s.placeRead(code, p); reason != ReasonNone {
 			return code, reason
 		}
-		operandSet(&in, 0, placeOperand)
+		operandSet(s.stateProgram, &in, 0, placeOperand)
 	}
 	code, destination, store, reason := s.writeBegin(code, outputs[0], 4)
 	if reason != ReasonNone {
 		return code, reason
 	}
-	operandSet(&in, 2, destination)
+	operandSet(s.stateProgram, &in, 2, destination)
 	return writeEnd(append(code, in), store), ReasonNone
 }
 
@@ -158,7 +158,7 @@ func (s *state) sliceAppend(code []ir.Instr, inputs []ast.CXTypeSignatureIndex, 
 			return code, ReasonOperandByReference
 		}
 	}
-	elementSizeBytes := pointerToUint32(ast.DerefSizeSliceGet(prgrm, prgrm.CXTypeSignatureFromArrayGet(inputs[0])))
+	elementSizeBytes := pointerToUint32(s.stateProgram, ast.DerefSizeSliceGet(prgrm, prgrm.CXTypeSignatureFromArrayGet(inputs[0])))
 	if elementSizeBytes == 0 {
 		return code, ReasonOperandNotScalar
 	}
@@ -193,7 +193,7 @@ func (s *state) sliceAppend(code []ir.Instr, inputs []ast.CXTypeSignatureIndex, 
 			elements = operand{operandOffset: s.scratch(count * elementSizeBytes), operandSizeBytes: count * elementSizeBytes}
 		}
 		move := ir.Instr{InstrOpcode: ir.OpcodeMove, InstrN: elementSizeBytes, InstrC: elements.operandOffset + uint32(i)*elementSizeBytes}
-		operandSet(&move, 0, placeOperand)
+		operandSet(s.stateProgram, &move, 0, placeOperand)
 		code = append(code, move)
 	}
 	code, destination, store, reason := s.writeBegin(code, outputs[0], machinePointerSizeBytes)
@@ -201,9 +201,9 @@ func (s *state) sliceAppend(code []ir.Instr, inputs []ast.CXTypeSignatureIndex, 
 		return code, reason
 	}
 	in := ir.Instr{InstrOpcode: ir.OpcodeSliceAppend, InstrN: elementSizeBytes, InstrM: count}
-	operandSet(&in, 0, input)
-	operandSet(&in, 1, elements)
-	operandSet(&in, 2, destination)
+	operandSet(s.stateProgram, &in, 0, input)
+	operandSet(s.stateProgram, &in, 1, elements)
+	operandSet(s.stateProgram, &in, 2, destination)
 	code = writeEnd(append(code, in), store)
 	return append(code, ir.Instr{InstrOpcode: ir.OpcodeHeapCollect}), ReasonNone
 }

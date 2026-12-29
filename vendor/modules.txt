@@ -1061,7 +1061,7 @@ github.com/shopspring/decimal
 # github.com/sirupsen/logrus v1.10.3-0.20261118153946-954b418844d9
 ## explicit; go 1.23
 github.com/sirupsen/logrus
-# github.com/skycoin/cx-tcell v0.0.0-20261223002634-5a92be6d4979
+# github.com/skycoin/cx-tcell v0.0.0-20261229001404-442b88ed8765
 ## explicit; go 1.27.5
 github.com/skycoin/cx-tcell
 # github.com/skycoin/gltext v0.0.0-20200425002731-afdd8ff94e14
@@ -1154,48 +1154,51 @@ github.com/skycoin/skycoin/src/wallet/sweep
 github.com/skycoin/skycoin/src/wallet/sweep/plan
 github.com/skycoin/skycoin/src/wallet/xpubwallet
 github.com/skycoin/skycoin/templates
-# github.com/skycoin/skycoin-cx v0.9.0-alpha2.0.20261223011448-e56fb3542f10
+# github.com/skycoin/skycoin-cx v0.9.0-alpha2.0.20261229000151-f2e6de247c03
 ## explicit; go 1.27.5
-github.com/skycoin/skycoin-cx/t0-cx-compiler-sourceargs
 github.com/skycoin/skycoin-cx/t0-cx-core-assert
 github.com/skycoin/skycoin-cx/t0-cx-core-digest
-github.com/skycoin/skycoin-cx/t0-cx-core-floatparse
 github.com/skycoin/skycoin-cx/t0-cx-core-gidtag
+github.com/skycoin/skycoin-cx/t0-cx-core-hostcommand
+github.com/skycoin/skycoin-cx/t0-cx-core-output
 github.com/skycoin/skycoin-cx/t0-cx-core-syspackages
+github.com/skycoin/skycoin-cx/t0-cx-core-terminal
 github.com/skycoin/skycoin-cx/t0-cx-core-textsections
 github.com/skycoin/skycoin-cx/t0-cx-core-valuetypes
-github.com/skycoin/skycoin-cx/t0-cx-library-cipherstate
-github.com/skycoin/skycoin-cx/t0-cx-library-glfw
-github.com/skycoin/skycoin-cx/t0-cx-library-terminal
-github.com/skycoin/skycoin-cx/t0-cx-library-webgl
+github.com/skycoin/skycoin-cx/t0-cx-host-glfw
+github.com/skycoin/skycoin-cx/t0-cx-host-sourceargs
+github.com/skycoin/skycoin-cx/t0-cx-host-webgl
 github.com/skycoin/skycoin-cx/t0-cx-runtime-buildversion
 github.com/skycoin/skycoin-cx/t0-cx-runtime-filelog
-github.com/skycoin/skycoin-cx/t0-cx-runtime-hostcommand
-github.com/skycoin/skycoin-cx/t0-cx-runtime-output
+github.com/skycoin/skycoin-cx/t1-cx-core-cipherstate
+github.com/skycoin/skycoin-cx/t1-cx-core-hostabi
+github.com/skycoin/skycoin-cx/t1-cx-core-hosttrace
+github.com/skycoin/skycoin-cx/t1-cx-core-networkbatch
 github.com/skycoin/skycoin-cx/t1-cx-core-objmodel
 github.com/skycoin/skycoin-cx/t1-cx-core-opcodetable
-github.com/skycoin/skycoin-cx/t1-cx-library-networkbatch
-github.com/skycoin/skycoin-cx/t1-cx-library-terminalos
-github.com/skycoin/skycoin-cx/t1-cx-runtime-hosttrace
+github.com/skycoin/skycoin-cx/t1-cx-host-terminalos
+github.com/skycoin/skycoin-cx/t1-cx-library-osprocstate
 github.com/skycoin/skycoin-cx/t1-cx-runtime-profiling
 github.com/skycoin/skycoin-cx/t1-cx-tools-corearchive
-github.com/skycoin/skycoin-cx/t10-cx-compiler-embedding
-github.com/skycoin/skycoin-cx/t10-cx-tools-repl
-github.com/skycoin/skycoin-cx/t11-cx-command-cx
+github.com/skycoin/skycoin-cx/t2-cx-core-fileprovider
+github.com/skycoin/skycoin-cx/t2-cx-core-gc
+github.com/skycoin/skycoin-cx/t2-cx-core-reflecttable
+github.com/skycoin/skycoin-cx/t2-cx-core-runstate
 github.com/skycoin/skycoin-cx/t2-cx-core-stringpool
+github.com/skycoin/skycoin-cx/t2-cx-host-hostabilive
 github.com/skycoin/skycoin-cx/t2-cx-library-cxshell
-github.com/skycoin/skycoin-cx/t2-cx-library-reflecttable
-github.com/skycoin/skycoin-cx/t2-cx-runtime-fileprovider
-github.com/skycoin/skycoin-cx/t2-cx-runtime-gc
 github.com/skycoin/skycoin-cx/t2-cx-runtime-ir
 github.com/skycoin/skycoin-cx/t3-cx-compiler-llvm
 github.com/skycoin/skycoin-cx/t3-cx-core-ast
+github.com/skycoin/skycoin-cx/t3-cx-library-hostabirecord
 github.com/skycoin/skycoin-cx/t3-cx-runtime-vm
+github.com/skycoin/skycoin-cx/t4-cx-command-compilehost
 github.com/skycoin/skycoin-cx/t4-cx-compiler-astbuild
 github.com/skycoin/skycoin-cx/t4-cx-compiler-lower
 github.com/skycoin/skycoin-cx/t4-cx-library-cipher
 github.com/skycoin/skycoin-cx/t4-cx-library-compileropcodes
 github.com/skycoin/skycoin-cx/t4-cx-library-cxiropcodes
+github.com/skycoin/skycoin-cx/t4-cx-library-hostabiopcodes
 github.com/skycoin/skycoin-cx/t4-cx-library-metaopcodes
 github.com/skycoin/skycoin-cx/t4-cx-library-netopcodes
 github.com/skycoin/skycoin-cx/t4-cx-library-osopcodes
@@ -1207,17 +1210,21 @@ github.com/skycoin/skycoin-cx/t4-cx-runtime-extension
 github.com/skycoin/skycoin-cx/t4-cx-runtime-interpreter
 github.com/skycoin/skycoin-cx/t4-cx-runtime-opcodes
 github.com/skycoin/skycoin-cx/t4-cx-runtime-printer
+github.com/skycoin/skycoin-cx/t5-cx-compiler-fullparsing
 github.com/skycoin/skycoin-cx/t5-cx-compiler-partialparsing
+github.com/skycoin/skycoin-cx/t5-cx-library-core
 github.com/skycoin/skycoin-cx/t5-cx-library-cxshellopcodes
 github.com/skycoin/skycoin-cx/t5-cx-library-fileopcodes
 github.com/skycoin/skycoin-cx/t5-cx-library-gostd
+github.com/skycoin/skycoin-cx/t5-cx-library-graphics
 github.com/skycoin/skycoin-cx/t5-cx-library-javascript
-github.com/skycoin/skycoin-cx/t5-cx-runtime-core
-github.com/skycoin/skycoin-cx/t6-cx-library-graphics
-github.com/skycoin/skycoin-cx/t7-cx-runtime-libraries
-github.com/skycoin/skycoin-cx/t8-cx-compiler-fullparsing
-github.com/skycoin/skycoin-cx/t9-cx-compiler-parsing
-# github.com/skycoin/skycoin-cx-agents v0.1.1-0.20261223013816-2964f59b1dfe
+github.com/skycoin/skycoin-cx/t6-cx-command-programrun
+github.com/skycoin/skycoin-cx/t6-cx-compiler-parsing
+github.com/skycoin/skycoin-cx/t6-cx-library-registry
+github.com/skycoin/skycoin-cx/t7-cx-command-embedding
+github.com/skycoin/skycoin-cx/t7-cx-tools-repl
+github.com/skycoin/skycoin-cx/t8-cx-command-cx
+# github.com/skycoin/skycoin-cx-agents v0.1.1-0.20261229005940-f8a23ce887bc
 ## explicit; go 1.27.5
 github.com/skycoin/skycoin-cx-agents
 github.com/skycoin/skycoin-cx-agents/agent-server-api-go
@@ -1228,11 +1235,12 @@ github.com/skycoin/skycoin-cx-agents/cxtetrismatch-go
 github.com/skycoin/skycoin-cx-agents/jsoncodec-go
 github.com/skycoin/skycoin-cx-agents/modelbackend-go
 github.com/skycoin/skycoin-cx-agents/modelstub-go
-# github.com/skycoin/skycoin-cx/t0-cx-library-driver v0.0.0-20261223011448-e56fb3542f10
+# github.com/skycoin/skycoin-cx/t0-cx-library-driver v0.0.0-20261229000151-f2e6de247c03
 ## explicit; go 1.27.5
-github.com/skycoin/skycoin-cx/t0-cx-library-driver/t0-cx-library-filetable
-github.com/skycoin/skycoin-cx/t0-cx-library-driver/t0-cx-runtime-hostpath
-github.com/skycoin/skycoin-cx/t0-cx-library-driver/t1-cx-runtime-sandbox
+github.com/skycoin/skycoin-cx/t0-cx-library-driver/t0-cx-core-filetable
+github.com/skycoin/skycoin-cx/t0-cx-library-driver/t0-cx-core-hostpath
+github.com/skycoin/skycoin-cx/t0-cx-library-driver/t1-cx-core-sandbox
+github.com/skycoin/skycoin-cx/t0-cx-library-driver/t2-cx-host-sandboxfiles
 # github.com/soheilhy/cmux v0.1.5
 ## explicit; go 1.11
 github.com/soheilhy/cmux

@@ -1,9 +1,11 @@
 package vm
 
 import (
+	"github.com/skycoin/skycoin-cx/t0-cx-core-terminal"
 	"github.com/skycoin/skycoin-cx/t0-cx-core-valuetypes"
-	"github.com/skycoin/skycoin-cx/t0-cx-library-terminal"
+	hostabi "github.com/skycoin/skycoin-cx/t1-cx-core-hostabi"
 	"github.com/skycoin/skycoin-cx/t1-cx-core-opcodetable"
+	"github.com/skycoin/skycoin-cx/t2-cx-core-runstate"
 	"github.com/skycoin/skycoin-cx/t2-cx-runtime-ir"
 )
 
@@ -34,6 +36,7 @@ func ImageRunnerNew(store *ir.ImageStore, operations *opcodetable.OpcodeSet) *Im
 	runner.imageRunnerMachine.MachineHeapFreeRatioMinimum = opcodetable.HeapFreeRatioMinimumDefault
 	runner.imageRunnerMachine.MachineHeapFreeRatioMaximum = opcodetable.HeapFreeRatioMaximumDefault
 	runner.imageRunnerMachine.MachineStopRequested = &runner.imageRunnerMachine.machineStopRequestedNever
+	runner.imageRunnerMachine.machineRunStateParent = true
 	return runner
 }
 
@@ -123,15 +126,15 @@ func (runner *ImageRunner) imageRunnerMainFramePointer() uint32 {
 // ImageRunnerRun runs the image of imageGid to its end for a caller that is
 // not a machine, the old loop, passing its output to write at every stop.
 // It returns the exit code, -1 when the image is refused. current is the
-// image of the caller, nil when it has none, and terminalState, netState and
-// files
-// are its libraries, which the image shares.
-func (runner *ImageRunner) ImageRunnerRun(current *ir.Image, imageGid int64, terminalState *terminal.ProgramState, netState *MachineNetState, files *MachineFileState, write func([]byte)) int32 {
+// image of the caller, nil when it has none, and terminalState, netState,
+// files and runState are its libraries, which the image shares.
+// VIOLATION HOST-092: H, gives an image a terminal state of the host. It moves to cx-host.
+func (runner *ImageRunner) ImageRunnerRun(current *ir.Image, imageGid int64, terminalState *terminal.ProgramState, netState *MachineNetState, files *MachineFileState, runState *runstate.CxRunState, clockHostAbi *hostabi.ProgramState, write func([]byte)) int32 {
 	if runner.imageRunnerActive || !runner.imageRunnerStart(current, imageGid) {
 		return -1
 	}
 	machine := &runner.imageRunnerMachine
-	machine.MachineTerminal, machine.MachineNet = terminalState, netState
+	machine.MachineTerminal, machine.MachineNet, machine.MachineRunState, machine.MachineClockHostAbi = terminalState, netState, runState, clockHostAbi
 	machine.machineFilesSet(files)
 	for {
 		_, done, code := runner.imageRunnerResume()

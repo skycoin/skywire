@@ -22,7 +22,6 @@
 
 	// VIOLATION: state outside State. Owner: t5-cx-compiler-partialparsing; moves to ParseMng in phase 2.
 	var lineNo int = -1
-	var inREPL bool = false
 
 	// CXSourceText is the source text of a CX file.
 	type CXSourceText string

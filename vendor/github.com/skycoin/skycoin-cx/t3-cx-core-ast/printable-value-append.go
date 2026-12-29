@@ -331,5 +331,6 @@ func PrintableValueAppend(dst []byte, prgrm *CXProgram, fp valuetypes.Pointer, a
 		}
 		return appendStructAt(dst, prgrm, addr, structDetails.StructType)
 	}
-	panic("type is not known")
+	prgrm.RunInvariantTypeReport()
+	return dst
 }

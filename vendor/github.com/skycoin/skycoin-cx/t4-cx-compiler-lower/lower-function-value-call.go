@@ -38,7 +38,7 @@ func (s *state) functionValueCall(code []ir.Instr, cxAtomicOp *ast.CXAtomicOpera
 		}
 	}
 	in := ir.Instr{InstrOpcode: ir.OpcodeFunctionValueCall, InstrN: parameterBytes}
-	operandSet(&in, 0, functionSlot)
+	operandSet(s.stateProgram, &in, 0, functionSlot)
 	code = append(code, in)
 	return s.callResults(code, outputs, outputSlots[:len(outputs)])
 }
@@ -60,7 +60,7 @@ func (s *state) functionValueSlots(operator *ast.CXFunction) ([]ir.Slot, []ir.Sl
 		if fn == nil || fn.BuiltIn() || !functionValueSignatureSame(prgrm, fn.InputsGet(prgrm), typeInputs) || !functionValueSignatureSame(prgrm, fn.OutputsGet(prgrm), typeOutputs) {
 			continue
 		}
-		frameSizeBytes := pointerToUint32(fn.FrameSizeBytes)
+		frameSizeBytes := pointerToUint32(s.stateProgram, fn.FrameSizeBytes)
 		functionInputs, reason := s.functionValueParameterSlots(fn.InputsGet(prgrm), frameSizeBytes)
 		if reason != ReasonNone {
 			return nil, nil, 0, reason
@@ -105,7 +105,7 @@ func functionValueSlotsSequential(prgrm *ast.CXProgram, inputs []ast.CXTypeSigna
 	place := func(parameters []ast.CXTypeSignatureIndex) []ir.Slot {
 		slots := make([]ir.Slot, len(parameters))
 		for i, parameter := range parameters {
-			sizeBytes := pointerToUint32(prgrm.CXTypeSignatureFromArrayGet(parameter).SizeGet(prgrm, true))
+			sizeBytes := pointerToUint32(prgrm, prgrm.CXTypeSignatureFromArrayGet(parameter).SizeGet(prgrm, true))
 			slots[i] = ir.Slot{SlotOffset: offset, SlotSizeBytes: sizeBytes}
 			offset += sizeBytes
 		}

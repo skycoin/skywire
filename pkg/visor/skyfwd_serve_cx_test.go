@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	cx "github.com/skycoin/skycoin-cx/t11-cx-command-cx"
+	cx "github.com/skycoin/skycoin-cx/t8-cx-command-cx"
 	"github.com/stretchr/testify/require"
 
 	"github.com/skycoin/skywire/pkg/cipher"

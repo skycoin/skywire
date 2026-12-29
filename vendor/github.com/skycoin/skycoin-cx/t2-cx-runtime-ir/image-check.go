@@ -125,13 +125,21 @@ func imageCheckFunction(image *Image, function uint32, memory uint64, labels []u
 	// of the call that returned last, -1 when there is none. A jump target
 	// starts a block, which knows neither.
 	pending, returned := int64(-1), int64(-1)
+	// commandEnd is one past the operands of the last host ABI command, which no
+	// jump may enter.
+	commandEnd := 0
 	for pc := range code {
 		if labels[pc/64]&(1<<(pc%64)) != 0 {
+			if pc < commandEnd {
+				return ImageCheckProblemCall
+			}
 			pending, returned = -1, -1
 		}
 		in := &code[pc]
 		op := in.InstrOpcode
 		switch {
+		case pc < commandEnd:
+			// imageCheckHostAbiOperands checked it with its command.
 		case op == OpcodeInvalid || op >= OpcodeCount || op == OpcodeOldLoopOperatorRun || op == OpcodeFunctionValueCall:
 			// An image file has no program whose old loop could run the operator,
 			// and its function values are not checked (skycoin-cx#895).
@@ -154,6 +162,14 @@ func imageCheckFunction(image *Image, function uint32, memory uint64, labels []u
 			if returned < 0 || uint64(in.InstrA)+uint64(in.InstrN) > uint64(returned) {
 				return ImageCheckProblemCall
 			}
+		case OpcodeHostAbi(op) && !OpcodeHostAbiCommandType(op).CommandTypeVariable():
+			if !image.ImageOperationsEnabled.OpcodeSetContains(OpcodeLibraryOperation(op)) {
+				return ImageCheckProblemOperation
+			}
+			if in.InstrM != 0 || uint64(pc)+1+uint64(in.InstrN) > uint64(count) || !imageCheckHostAbiOperands(op, code[pc+1:pc+1+int(in.InstrN)]) {
+				return ImageCheckProblemCall
+			}
+			commandEnd = pc + 1 + int(in.InstrN)
 		case OpcodeLibrary(op):
 			if pending < 0 {
 				return ImageCheckProblemCall

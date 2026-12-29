@@ -1,5 +1,7 @@
 //go:build !tinygo
 
+// VIOLATION HOST-057: P, replaces a file descriptor of the process. It moves to cx-host.
+
 package profiling
 
 import "syscall"

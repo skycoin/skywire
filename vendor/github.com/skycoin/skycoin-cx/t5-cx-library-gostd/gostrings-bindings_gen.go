@@ -102,7 +102,7 @@ func opGostringsBuilderNew(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs [
 // opGostringsBuilderCap is strings.Builder.Cap, func() int.
 // VIOLATION STRHOT-496: B, the bound Go function takes or gives text as Go strings, copied from or into program memory, see docs/GoStandardLibrary.md, #412.
 func opGostringsBuilderCap(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*strings.Builder)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*strings.Builder)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*strings.Builder)(nil))
 		return
@@ -114,7 +114,7 @@ func opGostringsBuilderCap(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs [
 // opGostringsBuilderGrow is strings.Builder.Grow, func(n int).
 // VIOLATION STRHOT-497: B, the bound Go function takes or gives text as Go strings, copied from or into program memory, see docs/GoStandardLibrary.md, #412.
 func opGostringsBuilderGrow(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*strings.Builder)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*strings.Builder)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*strings.Builder)(nil))
 		return
@@ -126,7 +126,7 @@ func opGostringsBuilderGrow(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs 
 // opGostringsBuilderLen is strings.Builder.Len, func() int.
 // VIOLATION STRHOT-498: B, the bound Go function takes or gives text as Go strings, copied from or into program memory, see docs/GoStandardLibrary.md, #412.
 func opGostringsBuilderLen(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*strings.Builder)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*strings.Builder)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*strings.Builder)(nil))
 		return
@@ -138,7 +138,7 @@ func opGostringsBuilderLen(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs [
 // opGostringsBuilderReset is strings.Builder.Reset, func().
 // VIOLATION STRHOT-499: B, the bound Go function takes or gives text as Go strings, copied from or into program memory, see docs/GoStandardLibrary.md, #412.
 func opGostringsBuilderReset(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*strings.Builder)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*strings.Builder)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*strings.Builder)(nil))
 		return
@@ -149,7 +149,7 @@ func opGostringsBuilderReset(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs
 // opGostringsBuilderString is strings.Builder.String, func() string.
 // VIOLATION STRHOT-476: B, the bound Go function takes or gives text as Go strings, copied from or into program memory, see docs/GoStandardLibrary.md, #412.
 func opGostringsBuilderString(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*strings.Builder)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*strings.Builder)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*strings.Builder)(nil))
 		return
@@ -161,7 +161,7 @@ func opGostringsBuilderString(prgrm *ast.CXProgram, inputs []ast.CXValue, output
 // opGostringsBuilderWrite is strings.Builder.Write, func(p []byte) (int, error).
 // VIOLATION STRHOT-500: B, the bound Go function takes or gives text as Go strings, copied from or into program memory, see docs/GoStandardLibrary.md, #412.
 func opGostringsBuilderWrite(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*strings.Builder)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*strings.Builder)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*strings.Builder)(nil))
 		return
@@ -176,7 +176,7 @@ func opGostringsBuilderWrite(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs
 // opGostringsBuilderWriteByte is strings.Builder.WriteByte, func(c byte) error.
 // VIOLATION STRHOT-501: B, the bound Go function takes or gives text as Go strings, copied from or into program memory, see docs/GoStandardLibrary.md, #412.
 func opGostringsBuilderWriteByte(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*strings.Builder)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*strings.Builder)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*strings.Builder)(nil))
 		return
@@ -189,7 +189,7 @@ func opGostringsBuilderWriteByte(prgrm *ast.CXProgram, inputs []ast.CXValue, out
 // opGostringsBuilderWriteRune is strings.Builder.WriteRune, func(r rune) (int, error).
 // VIOLATION STRHOT-502: B, the bound Go function takes or gives text as Go strings, copied from or into program memory, see docs/GoStandardLibrary.md, #412.
 func opGostringsBuilderWriteRune(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*strings.Builder)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*strings.Builder)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*strings.Builder)(nil))
 		return
@@ -203,7 +203,7 @@ func opGostringsBuilderWriteRune(prgrm *ast.CXProgram, inputs []ast.CXValue, out
 // opGostringsBuilderWriteString is strings.Builder.WriteString, func(s string) (int, error).
 // VIOLATION STRHOT-477: B, the bound Go function takes or gives text as Go strings, copied from or into program memory, see docs/GoStandardLibrary.md, #412.
 func opGostringsBuilderWriteString(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*strings.Builder)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*strings.Builder)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*strings.Builder)(nil))
 		return
@@ -502,7 +502,7 @@ func opGostringsNewReplacer(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs 
 // opGostringsReaderLen is strings.Reader.Len, func() int.
 // VIOLATION STRHOT-503: B, the bound Go function takes or gives text as Go strings, copied from or into program memory, see docs/GoStandardLibrary.md, #412.
 func opGostringsReaderLen(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*strings.Reader)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*strings.Reader)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*strings.Reader)(nil))
 		return
@@ -514,7 +514,7 @@ func opGostringsReaderLen(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []
 // opGostringsReaderRead is strings.Reader.Read, func(b []byte) (n int, err error).
 // VIOLATION STRHOT-504: B, the bound Go function takes or gives text as Go strings, copied from or into program memory, see docs/GoStandardLibrary.md, #412.
 func opGostringsReaderRead(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*strings.Reader)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*strings.Reader)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*strings.Reader)(nil))
 		return
@@ -529,7 +529,7 @@ func opGostringsReaderRead(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs [
 // opGostringsReaderReadAt is strings.Reader.ReadAt, func(b []byte, off int64) (n int, err error).
 // VIOLATION STRHOT-505: B, the bound Go function takes or gives text as Go strings, copied from or into program memory, see docs/GoStandardLibrary.md, #412.
 func opGostringsReaderReadAt(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*strings.Reader)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*strings.Reader)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*strings.Reader)(nil))
 		return
@@ -545,7 +545,7 @@ func opGostringsReaderReadAt(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs
 // opGostringsReaderReadByte is strings.Reader.ReadByte, func() (byte, error).
 // VIOLATION STRHOT-506: B, the bound Go function takes or gives text as Go strings, copied from or into program memory, see docs/GoStandardLibrary.md, #412.
 func opGostringsReaderReadByte(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*strings.Reader)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*strings.Reader)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*strings.Reader)(nil))
 		return
@@ -558,7 +558,7 @@ func opGostringsReaderReadByte(prgrm *ast.CXProgram, inputs []ast.CXValue, outpu
 // opGostringsReaderReadRune is strings.Reader.ReadRune, func() (ch rune, size int, err error).
 // VIOLATION STRHOT-507: B, the bound Go function takes or gives text as Go strings, copied from or into program memory, see docs/GoStandardLibrary.md, #412.
 func opGostringsReaderReadRune(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*strings.Reader)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*strings.Reader)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*strings.Reader)(nil))
 		return
@@ -572,7 +572,7 @@ func opGostringsReaderReadRune(prgrm *ast.CXProgram, inputs []ast.CXValue, outpu
 // opGostringsReaderReset is strings.Reader.Reset, func(s string).
 // VIOLATION STRHOT-480: B, the bound Go function takes or gives text as Go strings, copied from or into program memory, see docs/GoStandardLibrary.md, #412.
 func opGostringsReaderReset(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*strings.Reader)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*strings.Reader)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*strings.Reader)(nil))
 		return
@@ -584,7 +584,7 @@ func opGostringsReaderReset(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs 
 // opGostringsReaderSeek is strings.Reader.Seek, func(offset int64, whence int) (int64, error).
 // VIOLATION STRHOT-508: B, the bound Go function takes or gives text as Go strings, copied from or into program memory, see docs/GoStandardLibrary.md, #412.
 func opGostringsReaderSeek(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*strings.Reader)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*strings.Reader)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*strings.Reader)(nil))
 		return
@@ -599,7 +599,7 @@ func opGostringsReaderSeek(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs [
 // opGostringsReaderSize is strings.Reader.Size, func() int64.
 // VIOLATION STRHOT-509: B, the bound Go function takes or gives text as Go strings, copied from or into program memory, see docs/GoStandardLibrary.md, #412.
 func opGostringsReaderSize(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*strings.Reader)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*strings.Reader)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*strings.Reader)(nil))
 		return
@@ -611,7 +611,7 @@ func opGostringsReaderSize(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs [
 // opGostringsReaderUnreadByte is strings.Reader.UnreadByte, func() error.
 // VIOLATION STRHOT-510: B, the bound Go function takes or gives text as Go strings, copied from or into program memory, see docs/GoStandardLibrary.md, #412.
 func opGostringsReaderUnreadByte(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*strings.Reader)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*strings.Reader)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*strings.Reader)(nil))
 		return
@@ -623,7 +623,7 @@ func opGostringsReaderUnreadByte(prgrm *ast.CXProgram, inputs []ast.CXValue, out
 // opGostringsReaderUnreadRune is strings.Reader.UnreadRune, func() error.
 // VIOLATION STRHOT-511: B, the bound Go function takes or gives text as Go strings, copied from or into program memory, see docs/GoStandardLibrary.md, #412.
 func opGostringsReaderUnreadRune(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*strings.Reader)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*strings.Reader)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*strings.Reader)(nil))
 		return
@@ -635,12 +635,12 @@ func opGostringsReaderUnreadRune(prgrm *ast.CXProgram, inputs []ast.CXValue, out
 // opGostringsReaderWriteTo is strings.Reader.WriteTo, func(w io.Writer) (n int64, err error).
 // VIOLATION STRHOT-543: B, the bound Go function takes or gives text as Go strings, copied from or into program memory, see docs/GoStandardLibrary.md, #412.
 func opGostringsReaderWriteTo(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*strings.Reader)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*strings.Reader)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*strings.Reader)(nil))
 		return
 	}
-	input1, found1 := objectReferenceObject(inputs[1].I32Get(prgrm)).(io.Writer)
+	input1, found1 := objectReferenceObject(prgrm, inputs[1].I32Get(prgrm)).(io.Writer)
 	if !found1 {
 		objectReferenceFault(prgrm, inputs[1].I32Get(prgrm), (*io.Writer)(nil))
 		return
@@ -683,7 +683,7 @@ func opGostringsReplaceAll(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs [
 // opGostringsReplacerReplace is strings.Replacer.Replace, func(s string) string.
 // VIOLATION STRHOT-481: B, the bound Go function takes or gives text as Go strings, copied from or into program memory, see docs/GoStandardLibrary.md, #412.
 func opGostringsReplacerReplace(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*strings.Replacer)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*strings.Replacer)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*strings.Replacer)(nil))
 		return
@@ -696,12 +696,12 @@ func opGostringsReplacerReplace(prgrm *ast.CXProgram, inputs []ast.CXValue, outp
 // opGostringsReplacerWriteString is strings.Replacer.WriteString, func(w io.Writer, s string) (n int, err error).
 // VIOLATION STRHOT-544: B, the bound Go function takes or gives text as Go strings, copied from or into program memory, see docs/GoStandardLibrary.md, #412.
 func opGostringsReplacerWriteString(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*strings.Replacer)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*strings.Replacer)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*strings.Replacer)(nil))
 		return
 	}
-	input1, found1 := objectReferenceObject(inputs[1].I32Get(prgrm)).(io.Writer)
+	input1, found1 := objectReferenceObject(prgrm, inputs[1].I32Get(prgrm)).(io.Writer)
 	if !found1 {
 		objectReferenceFault(prgrm, inputs[1].I32Get(prgrm), (*io.Writer)(nil))
 		return
@@ -885,7 +885,7 @@ func opGostringsTrimSuffix(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs [
 
 // opGostringsWriterWrite is io.Writer.Write, func(p []byte) (n int, err error).
 func opGostringsWriterWrite(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(io.Writer)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(io.Writer)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*io.Writer)(nil))
 		return

@@ -9,4 +9,5 @@ const (
 	AgentChatTurnPhaseLlmReplyParse
 	AgentChatTurnPhaseBuiltinToolCallRun
 	AgentChatTurnPhaseTurnEnd
+	AgentChatTurnPhaseLlmRequestRepeatWait
 )

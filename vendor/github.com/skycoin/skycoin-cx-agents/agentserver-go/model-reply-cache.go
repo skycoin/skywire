@@ -186,11 +186,11 @@ func (s *server) cacheFor(sandbox string) (*modelCache, error) {
 // use answers a hit from the store and stores a 200 miss, refresh always
 // forwards and replaces the stored 200 reply, off forwards and keeps
 // nothing. Only a miss can cost money, so only a miss waits for a cost
-// limit.
-func (s *server) modelAnswer(r *run, backend *backendConfig, runRecord api.Run, body []byte) (int, []byte, string, error) {
+// limit. An unusable reply is not kept, since the agent repeats its request.
+func (s *server) modelAnswer(r *run, backend *backendConfig, runRecord api.Run, body []byte) (modelbackend.ProviderReply, string, error) {
 	maxTokens, reasoning, err := forwardLimits(backend, runRecord)
 	if err != nil {
-		return 0, nil, "", api.ErrorMake(api.CodeRequestInvalid, "%v", err)
+		return modelbackend.ProviderReply{}, "", api.ErrorMake(api.CodeRequestInvalid, "%v", err)
 	}
 	model := runRecord.Model
 	if model == "" {
@@ -200,44 +200,44 @@ func (s *server) modelAnswer(r *run, backend *backendConfig, runRecord api.Run, 
 	var cache *modelCache
 	if runRecord.Cache != api.CacheOff {
 		if cache, err = s.cacheFor(runRecord.Sandbox); err != nil {
-			return 0, nil, "", err
+			return modelbackend.ProviderReply{}, "", err
 		}
 	}
 	if runRecord.Cache == api.CacheUse {
 		entry, found, err := cache.lookup(key)
 		if err != nil {
-			return 0, nil, "", err
+			return modelbackend.ProviderReply{}, "", err
 		}
-		if found {
+		if found && modelbackend.ProviderReplyUsable(entry.status, entry.reply) {
 			cache.count("hits", 1)
 			cache.count("saved_usd", entry.costUSD)
-			return entry.status, entry.reply, cacheHit, nil
+			return modelbackend.ProviderReply{Status: entry.status, Reply: entry.reply}, cacheHit, nil
 		}
 	}
 	if err := s.costLimitWait(r); err != nil {
-		return 0, nil, "", err
+		return modelbackend.ProviderReply{}, "", err
 	}
-	status, reply, err := s.backendForward(backend, runRecord, body)
+	forwarded, err := s.backendForward(backend, runRecord, body)
 	if err != nil {
-		return 0, nil, "", api.ErrorMake(api.CodeBackendFailed, "backend %s: %v", backend.listing.BackendName, err)
+		return modelbackend.ProviderReply{}, "", api.ErrorMake(api.CodeBackendFailed, "backend %s: %v", backend.listing.BackendName, err)
 	}
 	state := cacheOff
 	if cache != nil {
 		state = cacheMiss
 		cache.count("misses", 1)
-		if status == http.StatusOK {
-			entry := cacheEntry{backend: backend.listing.BackendName, model: model, created: time.Now(), status: status, request: body, reply: reply}
-			if usage, _, found := modelbackend.UsageRead(reply); found {
+		if forwarded.Status == http.StatusOK && modelbackend.ProviderReplyUsable(forwarded.Status, forwarded.Reply) {
+			entry := cacheEntry{backend: backend.listing.BackendName, model: model, created: time.Now(), status: forwarded.Status, request: body, reply: forwarded.Reply}
+			if usage, _, found := modelbackend.UsageRead(forwarded.Reply); found {
 				if price, priced := backend.priceOf(model); priced {
 					entry.costUSD = modelbackend.CostUSD(price, usage)
 				}
 			}
 			if err := cache.store(key, entry); err != nil {
-				return 0, nil, "", err
+				return modelbackend.ProviderReply{}, "", err
 			}
 		}
 	}
-	return status, reply, state, nil
+	return forwarded, state, nil
 }
 
 // cacheStats sums the entries of the shared store.

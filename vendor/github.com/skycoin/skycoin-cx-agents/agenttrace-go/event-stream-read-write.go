@@ -9,7 +9,7 @@
 // request and reply that a host sends for the agent, backendstore serve or
 // a page, into an llm event and its tool events. TextEventsRead turns the
 // text trace of the cx host commands, which cx --trace writes and
-// skycoin-cx t1-cx-runtime-hosttrace makes, into file and proc events.
+// skycoin-cx t1-cx-core-hosttrace makes, into file and proc events.
 // TapeEventsRead turns the tape of a recorded run into the same events, so
 // a recording can be shown and a new run compared with it.
 package agenttrace
@@ -96,6 +96,9 @@ type Event struct {
 	CostSavedUSD     float64 `json:"cost_saved_usd,omitempty"`
 	TokensCacheRead  int     `json:"tokens_cache_read,omitempty"`
 	TokensCacheWrite int     `json:"tokens_cache_write,omitempty"`
+	// The reported flags tell a count of 0 from one the reply did not hold.
+	TokensCacheReadReported  bool `json:"tokens_cache_read_reported,omitempty"`
+	TokensCacheWriteReported bool `json:"tokens_cache_write_reported,omitempty"`
 
 	// tool: a tool_use block of a reply and the tool_result block of the
 	// next request that answers it. The time runs from the reply to that

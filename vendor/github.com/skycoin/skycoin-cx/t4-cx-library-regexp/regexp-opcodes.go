@@ -10,12 +10,20 @@ import (
 
 	"github.com/skycoin/skycoin-cx/t0-cx-core-valuetypes" // thin: only StrBytesRead, STR, CXRuntimeError; no depth gain
 	objmodel "github.com/skycoin/skycoin-cx/t1-cx-core-objmodel"
+	"github.com/skycoin/skycoin-cx/t2-cx-core-runstate"
 	stringpool "github.com/skycoin/skycoin-cx/t2-cx-core-stringpool"
 	"github.com/skycoin/skycoin-cx/t3-cx-core-ast"
 )
 
-// Library is the state of the regexp library.
-var Library LibraryState
+// LibraryStateOf returns the regexp state of the run of prgrm, made at first use.
+func LibraryStateOf(prgrm *ast.CXProgram) *LibraryState {
+	state, found := prgrm.CxRunState.CxRunStatePackages[runstate.PackageCodeRegexp].(*LibraryState)
+	if !found {
+		state = &LibraryState{}
+		prgrm.CxRunState.CxRunStatePackages[runstate.PackageCodeRegexp] = state
+	}
+	return state
+}
 
 func compiledMngIndex(expression stringpool.StringGid) int {
 	if expression == stringpool.StringGidNil {
@@ -46,22 +54,21 @@ func regexpCompile(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXV
 	// parts of a program shares one compiled instance.
 	ast.StrBytesAllocateAt(prgrm, expOffset(outputs[0]), exp, nil)
 
-	Library.LibraryMutex.Lock()
-	defer Library.LibraryMutex.Unlock()
-	expression, room := Library.LibraryPool.StringPoolInternBounded(exp)
+	library := LibraryStateOf(prgrm)
+	expression, room := library.LibraryPool.StringPoolInternBounded(exp)
 	if !room {
 		ast.RuntimeFaultRaise(prgrm, regexpPoolFull{})
 		return nil
 	}
-	if Library.LibraryCompiledMng.CompiledGet(expression) != nil {
+	if library.LibraryCompiledMng.CompiledGet(expression) != nil {
 		return nil
 	}
-	text := Library.LibraryPool.StringPoolBytes(expression)
+	text := library.LibraryPool.StringPoolBytes(expression)
 	r, err := regexp.Compile(unsafe.String(unsafe.SliceData(text), len(text)))
 	if err != nil {
 		return err
 	}
-	Library.LibraryCompiledMng.CompiledSet(expression, r)
+	library.LibraryCompiledMng.CompiledSet(expression, r)
 	return nil
 }
 
@@ -111,10 +118,9 @@ func OpRegexpCompile(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.C
 // VIOLATION VMALLOC-017: compiles and matches with the Go regexp package, #407.
 func OpRegexpFind(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
 	exp := valuetypes.StrBytesRead(prgrm.Memory, expOffset(inputs[0]))
-	Library.LibraryMutex.Lock()
-	expression, found := Library.LibraryPool.StringPoolFind(exp)
-	r := Library.LibraryCompiledMng.CompiledGet(expression)
-	Library.LibraryMutex.Unlock()
+	library := LibraryStateOf(prgrm)
+	expression, found := library.LibraryPool.StringPoolFind(exp)
+	r := library.LibraryCompiledMng.CompiledGet(expression)
 	if !found || r == nil {
 		regexpFindFailureReport(prgrm, exp)
 		return

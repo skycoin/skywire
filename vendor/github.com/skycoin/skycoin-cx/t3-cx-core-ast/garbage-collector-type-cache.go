@@ -3,7 +3,7 @@ package ast
 import (
 	"github.com/skycoin/skycoin-cx/t0-cx-core-valuetypes"
 	"github.com/skycoin/skycoin-cx/t1-cx-core-opcodetable"
-	gc "github.com/skycoin/skycoin-cx/t2-cx-runtime-gc"
+	gc "github.com/skycoin/skycoin-cx/t2-cx-core-gc"
 )
 
 // gcTypeCache returns the GCTypeCache of prgrm.
@@ -192,7 +192,7 @@ func gcGlobalRoots(prgrm *CXProgram) []gc.Root {
 	for _, pkgIdx := range prgrm.Packages {
 		pkg, err := prgrm.PackageFromArrayGet(pkgIdx)
 		if err != nil {
-			panic(err)
+			prgrm.RunInvariantErrorReport(err)
 		}
 		count += len(pkg.Globals.Fields)
 	}
@@ -203,7 +203,7 @@ func gcGlobalRoots(prgrm *CXProgram) []gc.Root {
 	for _, pkgIdx := range prgrm.Packages {
 		pkg, err := prgrm.PackageFromArrayGet(pkgIdx)
 		if err != nil {
-			panic(err)
+			prgrm.RunInvariantErrorReport(err)
 		}
 		for _, glblFldIdx := range pkg.Globals.Fields {
 			sig := prgrm.CXTypeSignatureFromArrayGet(glblFldIdx)

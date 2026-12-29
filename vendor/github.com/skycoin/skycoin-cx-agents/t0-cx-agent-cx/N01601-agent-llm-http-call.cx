@@ -91,7 +91,8 @@ func agentLlmHttpCallSystemUpdate(state *AgentState) {
 		requestRecordingPrefix.AgentHostCallRecordingEscapedTextStr = texts.Join([]str{"net-request\t", state.hostCallRecording.FieldEscape(endpointUrl.AgentModelEndpointUrlStr), "\t"})
 	}
 	var networkStart i64 = time.UnixNano()
-	var status i32 = 0
+	var status i32 = AgentModelHttpStatusConnectionFailed
+	var retryAfterText str = ""
 	var responseBody AgentLlmHttpResponseBodyJsonText = AgentLlmHttpResponseBodyJsonText{AgentLlmHttpResponseBodyJsonTextStr: ""}
 	if mode == AgentHostCallModeReplay {
 		var skipping bool = true
@@ -120,10 +121,22 @@ func agentLlmHttpCallSystemUpdate(state *AgentState) {
 		responseBody.AgentLlmHttpResponseBodyJsonTextStr = state.hostCallRecording.FieldUnescape(string.SubstringByByteRange(rest.AgentHostCallRecordingEscapedTextStr, tab + 1, string.ByteLength(rest.AgentHostCallRecordingEscapedTextStr)))
 	} else {
 		if agentFileSystemFileContentWrite(AgentFileSystemPathHostText{AgentFileSystemPathHostTextStr: "net-request.json"}, AgentFileSystemFileContentText{AgentFileSystemFileContentTextStr: body.AgentLlmHttpRequestBodyJsonTextStr}) {
-			runError, exitCode, output := osproc.Run(texts.Join([]str{state.settings.hostClientCommand.AgentHostCallCommandLineTextStr, " post -url ", endpointUrl.AgentModelEndpointUrlStr, " -body net-request.json"}), 0, 300000, ".")
+			runError, exitCode, output := osproc.Run(texts.Join([]str{state.settings.hostClientCommand.AgentHostCallCommandLineTextStr, " post -url ", endpointUrl.AgentModelEndpointUrlStr, " -body net-request.json"}), 0, AgentLlmHttpCallTimeLimitMilliseconds, ".")
+			if runError == osproc.RUN_TIMEOUT {
+				status = AgentModelHttpStatusTimeLimitPassed
+			} else if runError != osproc.RUN_SUCCESS && runError != osproc.RUN_WAIT_FAILED {
+				status = AgentModelHttpStatusRequestNotSent
+			}
 			var newline i32 = string.ByteIndexOfFirstSubstring(output, "\n")
 			if runError == 0 && exitCode == 0 && newline >= 0 {
 				var statusLine str = string.SubstringByByteRange(output, 0, newline)
+				// The last field after the images is how long the server asks to wait.
+				var retryAfterPrefix str = "\tretry-after="
+				var retryAfterStart i32 = string.ByteIndexOfFirstSubstring(statusLine, retryAfterPrefix)
+				if retryAfterStart >= 0 {
+					retryAfterText = string.SubstringByByteRange(statusLine, retryAfterStart + string.ByteLength(retryAfterPrefix), string.ByteLength(statusLine))
+					statusLine = string.SubstringByByteRange(statusLine, 0, retryAfterStart)
+				}
 				var tab i32 = string.ByteIndexOfFirstSubstring(statusLine, "\t")
 				if tab >= 0 {
 					if mode == AgentHostCallModeRecord {
@@ -158,6 +171,8 @@ func agentLlmHttpCallSystemUpdate(state *AgentState) {
 				status = string.ParseDecimalI32(statusLine)
 				responseBody.AgentLlmHttpResponseBodyJsonTextStr = string.SubstringByByteRange(output, newline + 1, string.ByteLength(output))
 			}
+		} else {
+			status = AgentModelHttpStatusRequestNotSent
 		}
 		if mode == AgentHostCallModeRecord {
 			state.hostCallRecording.AppendFullCheck(lines.AgentHostCallRecordingLineMgnFullRead())
@@ -169,6 +184,10 @@ func agentLlmHttpCallSystemUpdate(state *AgentState) {
 	turn.llmReplyGid = state.llmReplyMgn.AgentLlmReplyAllocate()
 	var reply *AgentLlmReplyDef = state.llmReplyMgn.AgentLlmReplyGet(turn.llmReplyGid)
 	reply.httpStatusCode = status
+	reply.retryAfterPresent = string.ByteLength(retryAfterText) > 0
+	if reply.retryAfterPresent {
+		reply.retryAfterSeconds = string.ParseDecimalI32(retryAfterText)
+	}
 	reply.responseBodyJsonText = responseBody
 	reply.encodeStartNanoseconds = encodeStart
 	reply.networkStartNanoseconds = networkStart

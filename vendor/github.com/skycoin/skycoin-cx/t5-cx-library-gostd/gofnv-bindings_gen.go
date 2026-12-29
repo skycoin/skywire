@@ -79,7 +79,7 @@ func opGofnvNew64a(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXV
 
 // opGofnvHash32BlockSize is hash.Hash32.BlockSize, func() int.
 func opGofnvHash32BlockSize(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(hash.Hash32)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(hash.Hash32)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*hash.Hash32)(nil))
 		return
@@ -90,7 +90,7 @@ func opGofnvHash32BlockSize(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs 
 
 // opGofnvHash32Reset is hash.Hash32.Reset, func().
 func opGofnvHash32Reset(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(hash.Hash32)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(hash.Hash32)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*hash.Hash32)(nil))
 		return
@@ -100,7 +100,7 @@ func opGofnvHash32Reset(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []as
 
 // opGofnvHash32Size is hash.Hash32.Size, func() int.
 func opGofnvHash32Size(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(hash.Hash32)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(hash.Hash32)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*hash.Hash32)(nil))
 		return
@@ -111,7 +111,7 @@ func opGofnvHash32Size(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast
 
 // opGofnvHash32Sum is hash.Hash32.Sum, func(b []byte) []byte.
 func opGofnvHash32Sum(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(hash.Hash32)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(hash.Hash32)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*hash.Hash32)(nil))
 		return
@@ -124,7 +124,7 @@ func opGofnvHash32Sum(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.
 
 // opGofnvHash32Sum32 is hash.Hash32.Sum32, func() uint32.
 func opGofnvHash32Sum32(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(hash.Hash32)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(hash.Hash32)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*hash.Hash32)(nil))
 		return
@@ -135,7 +135,7 @@ func opGofnvHash32Sum32(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []as
 
 // opGofnvHash32Write is hash.Hash32.Write, func(p []byte) (n int, err error).
 func opGofnvHash32Write(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(hash.Hash32)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(hash.Hash32)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*hash.Hash32)(nil))
 		return
@@ -149,7 +149,7 @@ func opGofnvHash32Write(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []as
 
 // opGofnvHash64BlockSize is hash.Hash64.BlockSize, func() int.
 func opGofnvHash64BlockSize(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(hash.Hash64)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(hash.Hash64)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*hash.Hash64)(nil))
 		return
@@ -160,7 +160,7 @@ func opGofnvHash64BlockSize(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs 
 
 // opGofnvHash64Reset is hash.Hash64.Reset, func().
 func opGofnvHash64Reset(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(hash.Hash64)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(hash.Hash64)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*hash.Hash64)(nil))
 		return
@@ -170,7 +170,7 @@ func opGofnvHash64Reset(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []as
 
 // opGofnvHash64Size is hash.Hash64.Size, func() int.
 func opGofnvHash64Size(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(hash.Hash64)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(hash.Hash64)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*hash.Hash64)(nil))
 		return
@@ -181,7 +181,7 @@ func opGofnvHash64Size(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast
 
 // opGofnvHash64Sum is hash.Hash64.Sum, func(b []byte) []byte.
 func opGofnvHash64Sum(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(hash.Hash64)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(hash.Hash64)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*hash.Hash64)(nil))
 		return
@@ -194,7 +194,7 @@ func opGofnvHash64Sum(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.
 
 // opGofnvHash64Sum64 is hash.Hash64.Sum64, func() uint64.
 func opGofnvHash64Sum64(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(hash.Hash64)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(hash.Hash64)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*hash.Hash64)(nil))
 		return
@@ -205,7 +205,7 @@ func opGofnvHash64Sum64(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []as
 
 // opGofnvHash64Write is hash.Hash64.Write, func(p []byte) (n int, err error).
 func opGofnvHash64Write(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(hash.Hash64)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(hash.Hash64)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*hash.Hash64)(nil))
 		return
@@ -219,7 +219,7 @@ func opGofnvHash64Write(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []as
 
 // opGofnvHashBlockSize is hash.Hash.BlockSize, func() int.
 func opGofnvHashBlockSize(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(hash.Hash)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(hash.Hash)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*hash.Hash)(nil))
 		return
@@ -230,7 +230,7 @@ func opGofnvHashBlockSize(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []
 
 // opGofnvHashReset is hash.Hash.Reset, func().
 func opGofnvHashReset(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(hash.Hash)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(hash.Hash)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*hash.Hash)(nil))
 		return
@@ -240,7 +240,7 @@ func opGofnvHashReset(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.
 
 // opGofnvHashSize is hash.Hash.Size, func() int.
 func opGofnvHashSize(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(hash.Hash)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(hash.Hash)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*hash.Hash)(nil))
 		return
@@ -251,7 +251,7 @@ func opGofnvHashSize(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.C
 
 // opGofnvHashSum is hash.Hash.Sum, func(b []byte) []byte.
 func opGofnvHashSum(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(hash.Hash)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(hash.Hash)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*hash.Hash)(nil))
 		return
@@ -264,7 +264,7 @@ func opGofnvHashSum(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CX
 
 // opGofnvHashWrite is hash.Hash.Write, func(p []byte) (n int, err error).
 func opGofnvHashWrite(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(hash.Hash)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(hash.Hash)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*hash.Hash)(nil))
 		return

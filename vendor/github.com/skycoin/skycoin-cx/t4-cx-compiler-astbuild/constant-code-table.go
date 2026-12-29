@@ -33,7 +33,7 @@ func ConstantsInit() {
 	ConstI32Add(valuetypes.CXRuntimeInvalidArgument, "cx.RUNTIME_INVALID_ARGUMENT", valuetypes.CXRuntimeInvalidArgument)
 	ConstI32Add(valuetypes.CXRuntimeSliceIndexOutOfRange, "cx.RUNTIME_SLICE_INDEX_OUT_OF_RANGE", valuetypes.CXRuntimeSliceIndexOutOfRange)
 	ConstI32Add(valuetypes.CXRuntimeNotImplemented, "cx.RUNTIME_NOT_IMPLEMENTED", valuetypes.CXRuntimeNotImplemented)
-	ConstI32Add(constPointerSizeCode, "cx.POINTER_SIZE", valuetypes.PtrToI32Cast(valuetypes.PointerSizeBytes))
+	ConstI32Add(constPointerSizeCode, "cx.POINTER_SIZE", int32(valuetypes.PointerSizeBytes))
 }
 
 // ConstCodeAdd ...

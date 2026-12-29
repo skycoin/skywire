@@ -3,6 +3,7 @@ package ast
 import (
 	"runtime/debug"
 
+	assert "github.com/skycoin/skycoin-cx/t0-cx-core-assert"
 	"github.com/skycoin/skycoin-cx/t0-cx-core-valuetypes"
 	"github.com/skycoin/skycoin-cx/t1-cx-core-opcodetable"
 )
@@ -84,6 +85,7 @@ func errorCode(r interface{}) int {
 
 // runtimeErrorRecordSet records the panic value r with the call the program
 // stopped in. stackPrint is false for an overflow at the entry point.
+// VIOLATION HOST-089: E, gives the Go stack to the writer of the run for --debug, no program sees it.
 func runtimeErrorRecordSet(prgrm *CXProgram, r interface{}, stackPrint bool, defaultError int) {
 	call := prgrm.CallStack[prgrm.CallStackTop]
 	code := errorCode(r)
@@ -101,7 +103,7 @@ func runtimeErrorRecordSet(prgrm *CXProgram, r interface{}, stackPrint bool, def
 
 	// The Go stack of the panic exists only here, so it is printed here.
 	if prgrm.ProgramDebugGoStack {
-		debug.PrintStack()
+		prgrm.ProgramStderrWriterOf().Write(debug.Stack()) //nolint:errcheck // a closed stderr changes no result
 	}
 }
 
@@ -111,6 +113,10 @@ func runtimeErrorRecordSet(prgrm *CXProgram, r interface{}, stackPrint bool, def
 // RuntimeErrorRecordBackstop set, so the host keeps running.
 func RuntimeError(prgrm *CXProgram) {
 	if r := recover(); r != nil {
+		if failure, failed := r.(*assert.RunInvariantFailure); failed {
+			// A failed check of the run goes on to the edge of the run.
+			panic(failure)
+		}
 		if !prgrm.RuntimeError.RuntimeErrorRecordRaised {
 			runtimeErrorRecordSet(prgrm, r, true, valuetypes.CXRuntimeError)
 		}

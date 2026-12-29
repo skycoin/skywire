@@ -4,7 +4,8 @@ package main
 // load, execute and finish. The execute stage is the tick loop, which runs
 // until the user requests run out. One tick calls each system once, in
 // this order: take a user request, build the LLM request, make the HTTP
-// call, parse the reply, run the tool calls, end the turn, print the
+// call, parse the reply, wait before a repeat of the request, run the tool
+// calls, end the turn, print the
 // replies. The loop is single threaded, like the loop of a game.
 func main() { global gAgentState
 	var state *AgentState = &gAgentState
@@ -16,6 +17,7 @@ func main() { global gAgentState
 		agentLlmRequestBuildSystemUpdate(state)
 		agentLlmHttpCallSystemUpdate(state)
 		agentLlmReplyParseSystemUpdate(state)
+		agentLlmHttpCallRepeatWaitSystemUpdate(state)
 		agentBuiltinToolCallRunSystemUpdate(state)
 		agentChatTurnEndSystemUpdate(state)
 		agentChatReplyPrintSystemUpdate(state)

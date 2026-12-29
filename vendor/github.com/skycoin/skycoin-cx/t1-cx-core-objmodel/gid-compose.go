@@ -1,6 +1,7 @@
 // Package objmodel holds the generational index of docs/ObjectModel.md. A Gid
 // is an int64 with the slot index in bits 0 to 31, the generation in bits 32
-// to 55 and the type tag in bits 56 to 63. Every check is a class B assert.
+// to 55 and the type tag in bits 56 to 63. A failed check ends the run that the
+// manager belongs to, see docs/RunState.md.
 package objmodel
 
 import (
@@ -38,10 +39,10 @@ const (
 	GidCapMax uint64 = GidIndexMask
 )
 
-// GidCompose builds a Gid. It asserts the tag, generation and index ranges.
-func GidCompose(typeTag TypeTag, generation uint32, index uint32) int64 {
+// GidCompose builds a Gid of a manager of run. It asserts the tag, generation and index ranges.
+func GidCompose(run *assert.RunInvariantState, typeTag TypeTag, generation uint32, index uint32) int64 {
 	if typeTag < GidTypeTagFirst || typeTag > GidTypeTagLast || generation < GidGenerationFirst || generation >= GidGenerationLast {
-		GidComposeFailureReport(typeTag, generation)
+		GidComposeFailureReport(run, typeTag, generation)
 	}
 	return int64(uint64(typeTag)<<GidTypeTagShift | uint64(generation)<<GidGenerationShift | uint64(index))
 }
@@ -50,11 +51,11 @@ func GidCompose(typeTag TypeTag, generation uint32, index uint32) int64 {
 // STRHOT REPORTER: builds the assert text from the integers, #412.
 //
 //go:noinline
-func GidComposeFailureReport(typeTag TypeTag, generation uint32) {
+func GidComposeFailureReport(run *assert.RunInvariantState, typeTag TypeTag, generation uint32) {
 	if typeTag < GidTypeTagFirst || typeTag > GidTypeTagLast {
-		assert.PreconditionTrue(false, assert.ViolationText(fmt.Sprintf("Gid type tag %#x outside %#x to %#x", typeTag, GidTypeTagFirst, GidTypeTagLast)))
+		assert.RunInvariantTrue(run, false, assert.ViolationText(fmt.Sprintf("Gid type tag %#x outside %#x to %#x", typeTag, GidTypeTagFirst, GidTypeTagLast)))
 	}
-	assert.PreconditionTrue(false, assert.ViolationText(fmt.Sprintf("Gid generation %#x outside %#x to %#x", generation, GidGenerationFirst, GidGenerationLast-1)))
+	assert.RunInvariantTrue(run, false, assert.ViolationText(fmt.Sprintf("Gid generation %#x outside %#x to %#x", generation, GidGenerationFirst, GidGenerationLast-1)))
 }
 
 // GidIndex returns bits 0 to 31.
@@ -79,17 +80,17 @@ func GidTypeTag(gid int64) TypeTag {
 // slot that is not live or a stale generation.
 //
 //go:noinline
-func GidAssertFailure(gid int64, typeTag TypeTag, capacity int) {
+func GidAssertFailure(run *assert.RunInvariantState, gid int64, typeTag TypeTag, capacity int) {
 	if gid <= GidNil {
-		assert.PreconditionTrue(false, assert.ViolationText(fmt.Sprintf("%s Gid %#x is nil or negative", GidTypeTagNameTable[typeTag], gid)))
+		assert.RunInvariantTrue(run, false, assert.ViolationText(fmt.Sprintf("%s Gid %#x is nil or negative", GidTypeTagNameTable[typeTag], gid)))
 	}
 	if GidTypeTag(gid) != typeTag {
-		assert.PreconditionTrue(false, assert.ViolationText(
+		assert.RunInvariantTrue(run, false, assert.ViolationText(
 			fmt.Sprintf("%s Gid %#x has type tag %#x, want %#x", GidTypeTagNameTable[typeTag], gid, GidTypeTag(gid), typeTag)))
 
 	}
 	if uint64(GidIndex(gid)) >= uint64(capacity) {
-		assert.PreconditionTrue(false, assert.ViolationText(
+		assert.RunInvariantTrue(run, false, assert.ViolationText(
 			fmt.Sprintf("%s Gid %#x has index %d, Cap is %d", GidTypeTagNameTable[typeTag], gid, GidIndex(gid), capacity)))
 
 	}
@@ -100,13 +101,13 @@ func GidAssertFailure(gid int64, typeTag TypeTag, capacity int) {
 // STRHOT REPORTER: builds the assert text from the integers, #412.
 //
 //go:noinline
-func GidGetFailureReport(gid int64, typeTag TypeTag, capacity int, live []bool, generations []uint32) {
-	GidAssertFailure(gid, typeTag, capacity)
+func GidGetFailureReport(run *assert.RunInvariantState, gid int64, typeTag TypeTag, capacity int, live []bool, generations []uint32) {
+	GidAssertFailure(run, gid, typeTag, capacity)
 	index := GidIndex(gid)
 	if !live[index] {
-		assert.PreconditionTrue(false, assert.ViolationText(fmt.Sprintf("%sGet of slot %d, which is not live, a stale Gid %#x", GidTypeTagNameTable[typeTag], index, gid)))
+		assert.RunInvariantTrue(run, false, assert.ViolationText(fmt.Sprintf("%sGet of slot %d, which is not live, a stale Gid %#x", GidTypeTagNameTable[typeTag], index, gid)))
 	}
-	assert.PreconditionTrue(false, assert.ViolationText(fmt.Sprintf("%sGet of a stale Gid %#x, slot %d is at generation %d", GidTypeTagNameTable[typeTag], gid, index, generations[index])))
+	assert.RunInvariantTrue(run, false, assert.ViolationText(fmt.Sprintf("%sGet of a stale Gid %#x, slot %d is at generation %d", GidTypeTagNameTable[typeTag], gid, index, generations[index])))
 }
 
 // GidMngInitFailureReport asserts the failed check of a generated
@@ -114,11 +115,11 @@ func GidGetFailureReport(gid int64, typeTag TypeTag, capacity int, live []bool, 
 // STRHOT REPORTER: builds the assert text from the integers, #412.
 //
 //go:noinline
-func GidMngInitFailureReport(typeTag TypeTag, objectCount int, capacity int) {
+func GidMngInitFailureReport(run *assert.RunInvariantState, typeTag TypeTag, objectCount int, capacity int) {
 	if objectCount != 0 {
-		assert.PreconditionTrue(false, assert.ViolationText(fmt.Sprintf("%sMngInit on a manager holding %d objects", GidTypeTagNameTable[typeTag], objectCount)))
+		assert.RunInvariantTrue(run, false, assert.ViolationText(fmt.Sprintf("%sMngInit on a manager holding %d objects", GidTypeTagNameTable[typeTag], objectCount)))
 	}
-	assert.PreconditionTrue(false, assert.ViolationText(fmt.Sprintf("%sMngInit capacity %d outside 0 to %d", GidTypeTagNameTable[typeTag], capacity, GidCapMax)))
+	assert.RunInvariantTrue(run, false, assert.ViolationText(fmt.Sprintf("%sMngInit capacity %d outside 0 to %d", GidTypeTagNameTable[typeTag], capacity, GidCapMax)))
 }
 
 // GidFirstGenerationFailureReport asserts the failed check of a Gid that
@@ -127,9 +128,9 @@ func GidMngInitFailureReport(typeTag TypeTag, objectCount int, capacity int) {
 // STRHOT REPORTER: builds the assert text from the integers, #412.
 //
 //go:noinline
-func GidFirstGenerationFailureReport(gid int64, typeTag TypeTag, capacity int) {
-	GidAssertFailure(gid, typeTag, capacity)
-	assert.PreconditionTrue(false, assert.ViolationText(fmt.Sprintf("%s Gid %#x has generation %#x, want %#x", GidTypeTagNameTable[typeTag], gid, GidGeneration(gid), GidGenerationFirst)))
+func GidFirstGenerationFailureReport(run *assert.RunInvariantState, gid int64, typeTag TypeTag, capacity int) {
+	GidAssertFailure(run, gid, typeTag, capacity)
+	assert.RunInvariantTrue(run, false, assert.ViolationText(fmt.Sprintf("%s Gid %#x has generation %#x, want %#x", GidTypeTagNameTable[typeTag], gid, GidGeneration(gid), GidGenerationFirst)))
 }
 
 // GidTypeTagNameTable names the object type of each type tag, from the

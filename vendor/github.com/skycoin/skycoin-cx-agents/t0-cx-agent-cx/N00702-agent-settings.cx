@@ -17,5 +17,7 @@ type AgentSettings struct {
 	replayFileWrites bool
 	codeToolRunCx bool
 	codeToolCheck bool
+	codeToolDesktop bool
+	fileToolsEnabled bool
 	imagePaths []AgentFileSystemPathSandboxText
 }

@@ -1,7 +1,7 @@
 package ast
 
 import (
-	gc "github.com/skycoin/skycoin-cx/t2-cx-runtime-gc"
+	gc "github.com/skycoin/skycoin-cx/t2-cx-core-gc"
 )
 
 // GCFrameRoots are the roots of the frame of a function, built from

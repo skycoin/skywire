@@ -60,6 +60,10 @@ func (v *Event) JSONRead(decoder *jsontext.Decoder) error {
 			return jsoncodec.IntRead(decoder, &v.TokensCacheRead)
 		case "tokens_cache_write":
 			return jsoncodec.IntRead(decoder, &v.TokensCacheWrite)
+		case "tokens_cache_read_reported":
+			return jsoncodec.BoolRead(decoder, &v.TokensCacheReadReported)
+		case "tokens_cache_write_reported":
+			return jsoncodec.BoolRead(decoder, &v.TokensCacheWriteReported)
 		case "tool":
 			return jsoncodec.StringRead(decoder, &v.ToolName)
 		case "tool_id":
@@ -285,6 +289,22 @@ func (v Event) JSONWrite(encoder *jsontext.Encoder) error {
 			return err
 		}
 		if err := jsoncodec.IntWrite(encoder, v.TokensCacheWrite); err != nil {
+			return err
+		}
+	}
+	if v.TokensCacheReadReported {
+		if err := jsoncodec.MemberName(encoder, "tokens_cache_read_reported"); err != nil {
+			return err
+		}
+		if err := jsoncodec.BoolWrite(encoder, v.TokensCacheReadReported); err != nil {
+			return err
+		}
+	}
+	if v.TokensCacheWriteReported {
+		if err := jsoncodec.MemberName(encoder, "tokens_cache_write_reported"); err != nil {
+			return err
+		}
+		if err := jsoncodec.BoolWrite(encoder, v.TokensCacheWriteReported); err != nil {
 			return err
 		}
 	}

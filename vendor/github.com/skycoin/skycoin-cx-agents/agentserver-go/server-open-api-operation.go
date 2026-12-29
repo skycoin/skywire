@@ -19,6 +19,7 @@ import (
 	"time"
 
 	api "github.com/skycoin/skycoin-cx-agents/agent-server-api-go"
+	modelstub "github.com/skycoin/skycoin-cx-agents/modelstub-go"
 )
 
 // stateFolderLayoutVersionText is the version of the data folder layout in server.txt.
@@ -65,6 +66,8 @@ type server struct {
 	logs     map[string]*runLog
 	cachesMu sync.Mutex
 	caches   map[string]*modelCache
+	// stubAttemptCounter counts the requests a stub backend got in each run.
+	stubAttemptCounter modelstub.RequestAttemptCounter
 	// runIDLast is the greatest run id made or found in the runs folder,
 	// which is read once, when runIDLastRead is still false.
 	runIDMu       sync.Mutex

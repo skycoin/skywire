@@ -1,10 +1,13 @@
 //go:build !cxcore || cxcorelibrarynet
 
+// VIOLATION HOST-097: N, the executor calls the sockets of the host itself.
+// cx-host-abi.tcp-socket_bytes-receive replaces it.
+
 package vm
 
 import (
 	"github.com/skycoin/skycoin-cx/t0-cx-core-valuetypes"
-	"github.com/skycoin/skycoin-cx/t1-cx-library-networkbatch"
+	"github.com/skycoin/skycoin-cx/t1-cx-core-networkbatch"
 	"github.com/skycoin/skycoin-cx/t2-cx-runtime-ir"
 )
 
@@ -33,6 +36,12 @@ func (block *netBlock) blockI32Write(operand int32) {
 func (block *netBlock) blockBoolWrite(operand bool) {
 	valuetypes.BoolWrite(block.blockMemory, valuetypes.Pointer(block.blockOffset), operand)
 	block.blockOffset++
+}
+
+func (block *netBlock) blockBool() bool {
+	operand := valuetypes.BoolRead(block.blockMemory, valuetypes.Pointer(block.blockOffset))
+	block.blockOffset++
+	return operand
 }
 
 // blockBuffer returns the ui8 array at the address and size the lowering
@@ -95,6 +104,12 @@ func netOpcodeRun(netState *MachineNetState, op ir.Opcode, memory []byte, offset
 	case ir.OpcodeNetTimeoutSet:
 		socketIndex, milliseconds := block.blockI32(), block.blockI32()
 		block.blockBoolWrite(netState.NetTimeoutSet(socketIndex, milliseconds))
+	case ir.OpcodeNetWriteWaitSet:
+		socketIndex, wait := block.blockI32(), block.blockBool()
+		block.blockBoolWrite(netState.NetWriteWaitSet(socketIndex, wait))
+	case ir.OpcodeNetReadPauseSet:
+		socketIndex, paused := block.blockI32(), block.blockBool()
+		block.blockBoolWrite(netState.NetReadPauseSet(socketIndex, paused))
 	case ir.OpcodeNetTCPListen:
 		block.blockI32Write(netState.NetTCPListen(block.blockAddress()))
 	case ir.OpcodeNetTCPDial:

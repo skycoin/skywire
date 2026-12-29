@@ -16,7 +16,7 @@ const OsArgs = "Args"
 // LanguageVersionCurrent is the language version this CX implements, a
 // yymmddnnnn integer stored in serialized programs as CXProgram.Version.
 // See the Language versions section of LanguageGuide.md.
-const LanguageVersionCurrent int64 = 2612190002
+const LanguageVersionCurrent int64 = 2612280004
 
 const LocalPrefix = "*tmp"
 

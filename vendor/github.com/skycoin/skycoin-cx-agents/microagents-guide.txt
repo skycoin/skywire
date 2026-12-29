@@ -108,6 +108,10 @@ Step 3. The model backend (backendstore).
        [[tool NAME JSON]]   make it call that tool
        [[then]]             next step, after the tool result comes back
        [[status 502]]       make it answer with that HTTP status
+       [[status 529 retry-after 5]]  the same, with a Retry-After header
+       [[drop connection]]  close the connection without an answer
+       [[raw 200 BODY]]     answer with BODY as it is, such as broken JSON
+       [[next attempt]]     what follows answers the same request sent again
      Otherwise it just echoes what you said.
 
   b) Live model, Anthropic:
@@ -180,7 +184,7 @@ What works: REPLAY only. What does not: a live model.
 Reason: the agents reach the model through the helper program
 backendstore, started as a process, and a browser or wasm build of cx
 cannot start processes or open real sockets. (verified under node: a
-live run answers "Sorry, I encountered an error.")
+live run answers that the request to the LLM server could not be sent.)
 
 Under node (verified):
 
@@ -284,7 +288,8 @@ private folder, not a shared folder.
   ++task="TASK" gives the agent one request. It works until it ends its
   turn, prints ONLY the final answer to stdout, and exits 0. If the
   agent ends with its error reply it exits 1 (femtoclaw prints
-  "Sorry, I encountered an error.", zclaw a line starting "Error: ").
+  "Sorry, I encountered an error.", zclaw a line starting "Error: ",
+  cx-agent the cause of the failure).
   ++transcript-file=FILE keeps every message the agent sent.
 
 3c. Coding benchmark task (record against a real model)
@@ -420,7 +425,10 @@ private folder, not a shared folder.
 ======================================================================
 
 "Sorry, I encountered an error." and exit code 1
-  The agent's generic failure reply. Causes below. Look at the backend
+  The failure reply of femtoclaw. cx-agent names the cause instead, after
+  it sent a request with a temporary error up to 3 times more, which can
+  take 42 seconds, or 3 minutes when the server asks for longer waits.
+  Causes below. Look at the backend
   terminal first; it logs the status of each request.
 
 Provider 502
@@ -441,6 +449,8 @@ Reply cut at max tokens
   Fix: record with -max-reply-tokens 16384 (recovered 38 of 40 cuts), or
   -reasoning off (openrouter only, removed 36). Prefer more tokens when
   the task needs reasoning. The agents themselves always send 4096.
+  cx-agent shows a cut text with a note that it is not complete, and does
+  not run a cut tool call but lets the model send it again.
 
 run_cx compile errors
   run_cx returns the compiler's message and exit code. Example seen:

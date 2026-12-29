@@ -524,7 +524,7 @@ type GlobalValue struct {
 // GlobalsDeclare declares the globals of var a, b T and var a, b T = x, y.
 // Pass one passes each value in passOneValues, and pass two the values. A
 // spec without a type, var a, b = x, y, takes the type of each literal value
-// in pass one, and the inference pass of t9-cx-compiler-parsing gives the others the
+// in pass one, and the inference pass of t6-cx-compiler-parsing gives the others the
 // type of their value. Pass two then only adds the initializer.
 func GlobalsDeclare(prgrm *ast.CXProgram, names []*ast.CXArgument, spec *ast.CXArgument, values [][]ast.CXExpression, passOneValues []GlobalValue, initialized bool) {
 	count := len(values)
@@ -655,7 +655,7 @@ func globalsDeclareResults(prgrm *ast.CXProgram, names []*ast.CXArgument, spec *
 }
 
 // globalDeferredAdd records the global name of var name = value, whose value
-// is not a literal, for the inference pass of t9-cx-compiler-parsing. The global of
+// is not a literal, for the inference pass of t6-cx-compiler-parsing. The global of
 // var a, b = f() takes the result at result of f, which has results.
 func globalDeferredAdd(prgrm *ast.CXProgram, globalArgument *ast.CXArgument, globalValue GlobalValue, resultIndex int, results int) {
 	pkg, err := prgrm.CurrentPackageGet()

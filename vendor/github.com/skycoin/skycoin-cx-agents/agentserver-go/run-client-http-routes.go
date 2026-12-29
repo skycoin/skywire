@@ -105,12 +105,12 @@ func (s *server) runClientPostAnswer(ctx context.Context, found *run, body []byt
 		}
 		body, images = resolved, read
 	}
-	status, reply, err := s.modelExchange(found, body)
+	forwarded, err := s.modelExchange(found, body)
 	if err != nil {
 		return nil, err
 	}
-	answer := fmt.Appendln(nil, modelbackend.ImageStatusLine(status, images))
-	return append(answer, reply...), nil
+	answer := fmt.Appendln(nil, modelbackend.ProviderReplyStatusLine(forwarded.Status, images, forwarded.RetryAfterSecondsText))
+	return append(answer, forwarded.Reply...), nil
 }
 
 // runClientTool runs a code tool of the run over HTTP, see

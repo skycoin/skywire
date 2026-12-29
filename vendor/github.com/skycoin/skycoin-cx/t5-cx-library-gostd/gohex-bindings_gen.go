@@ -103,7 +103,7 @@ func opGohexDump(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXVal
 
 // opGohexDumper is hex.Dumper, func(w io.Writer) io.WriteCloser.
 func opGohexDumper(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(io.Writer)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(io.Writer)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*io.Writer)(nil))
 		return
@@ -162,7 +162,7 @@ func opGohexInvalidByteErrorError(prgrm *ast.CXProgram, inputs []ast.CXValue, ou
 
 // opGohexNewDecoder is hex.NewDecoder, func(r io.Reader) io.Reader.
 func opGohexNewDecoder(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(io.Reader)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(io.Reader)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*io.Reader)(nil))
 		return
@@ -173,7 +173,7 @@ func opGohexNewDecoder(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast
 
 // opGohexNewEncoder is hex.NewEncoder, func(w io.Writer) io.Writer.
 func opGohexNewEncoder(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(io.Writer)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(io.Writer)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*io.Writer)(nil))
 		return
@@ -184,7 +184,7 @@ func opGohexNewEncoder(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast
 
 // opGohexReaderRead is io.Reader.Read, func(p []byte) (n int, err error).
 func opGohexReaderRead(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(io.Reader)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(io.Reader)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*io.Reader)(nil))
 		return
@@ -198,7 +198,7 @@ func opGohexReaderRead(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast
 
 // opGohexWriterWrite is io.Writer.Write, func(p []byte) (n int, err error).
 func opGohexWriterWrite(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(io.Writer)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(io.Writer)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*io.Writer)(nil))
 		return
@@ -212,7 +212,7 @@ func opGohexWriterWrite(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []as
 
 // opGohexWriteCloserClose is io.WriteCloser.Close, func() error.
 func opGohexWriteCloserClose(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(io.WriteCloser)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(io.WriteCloser)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*io.WriteCloser)(nil))
 		return
@@ -223,7 +223,7 @@ func opGohexWriteCloserClose(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs
 
 // opGohexWriteCloserWrite is io.WriteCloser.Write, func(p []byte) (n int, err error).
 func opGohexWriteCloserWrite(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(io.WriteCloser)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(io.WriteCloser)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*io.WriteCloser)(nil))
 		return

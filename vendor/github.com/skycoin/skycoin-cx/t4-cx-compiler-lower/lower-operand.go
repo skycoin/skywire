@@ -5,6 +5,9 @@ import (
 
 	assert "github.com/skycoin/skycoin-cx/t0-cx-core-assert"
 	"github.com/skycoin/skycoin-cx/t2-cx-runtime-ir"
+	// GCREACH: t3-cx-core-ast owns the heap and the GC roots. Only the run state is
+	// read here, see docs/GarbageCollector.md.
+	"github.com/skycoin/skycoin-cx/t3-cx-core-ast"
 )
 
 // operand is one lowered operand, a byte offset the instruction reads or
@@ -16,7 +19,7 @@ type operand struct {
 }
 
 // operandSet puts lowered in operand slot i of in, 0 to 3 for A to D.
-func operandSet(in *ir.Instr, i int, lowered operand) {
+func operandSet(prgrm *ast.CXProgram, in *ir.Instr, i int, lowered operand) {
 	var mode ir.InstrMode
 	switch i {
 	case 0:
@@ -32,7 +35,7 @@ func operandSet(in *ir.Instr, i int, lowered operand) {
 		in.InstrD = lowered.operandOffset
 		mode = ir.InstrModeFrameD
 	default:
-		assert.Unreachable(assert.ViolationText(fmt.Sprintf("lower: operand slot %d", i)))
+		assert.RunInvariantTrue(&prgrm.CxIrState.CxIrStateRunInvariant, false, assert.ViolationText(fmt.Sprintf("lower: operand slot %d", i)))
 	}
 	if lowered.operandFrame {
 		in.InstrMode |= mode

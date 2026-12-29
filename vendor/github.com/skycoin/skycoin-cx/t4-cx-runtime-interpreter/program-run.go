@@ -4,6 +4,7 @@ import (
 	"errors"
 
 	"github.com/skycoin/skycoin-cx/t0-cx-core-valuetypes"
+	"github.com/skycoin/skycoin-cx/t2-cx-core-runstate"
 	// GCREACH: t3-cx-core-ast owns the heap and the GC roots. The old loop runs opcodes that
 	// allocate, which adds to the GC pressure, see docs/GarbageCollector.md.
 	"github.com/skycoin/skycoin-cx/t3-cx-core-ast"
@@ -140,6 +141,16 @@ func RunPrepare(cxprogram *ast.CXProgram) {
 // RunCompiled runs cxprogram from *init and main, or goes on with the call
 // in progress, for at most maxOps steps when maxOps is not 0.
 func RunCompiled(cxprogram *ast.CXProgram, maxOps int, args []string) error {
+	cxprogram.CxRunState.CxRunStateCodeSet(runstate.CxRunStateCodeInstructionsExecute)
+	err := runCompiled(cxprogram, maxOps, args)
+	cxprogram.CxRunState.CxRunStateCodeSet(programRunStateCodeEnd(cxprogram, err))
+	return err
+}
+
+func runCompiled(cxprogram *ast.CXProgram, maxOps int, args []string) error {
+	if cxprogram.ProgramTimeWaiting {
+		timeWaitFinish(cxprogram)
+	}
 	if code := cxprogram.CXProgramOperationRefused(); code != 0 {
 		return errors.New(string(cxprogram.CXProgramOperationRefusalLine(code)))
 	}
@@ -160,7 +171,11 @@ func RunCompiled(cxprogram *ast.CXProgram, maxOps int, args []string) error {
 		}
 
 		// then the program is just starting and we need to run the SysInitFunction
+		// A run cannot go on in the middle of *init, so a wait there stays in place.
+		timeWaitReturns := cxprogram.ProgramTimeWaitReturns
+		cxprogram.ProgramTimeWaitReturns = false
 		err = sysInitRun(cxprogram, mod)
+		cxprogram.ProgramTimeWaitReturns = timeWaitReturns
 		if err != nil {
 			return err
 		}
@@ -204,6 +219,11 @@ func RunCompiled(cxprogram *ast.CXProgram, maxOps int, args []string) error {
 		return nil
 	}
 
+	if cxprogram.ProgramTimeWaiting {
+		cxprogram.ProgramHalted = false
+		return nil
+	}
+
 	if cxprogram.ProgramHalted {
 		cxprogram.ProgramHalted = false
 		cxprogram.CallStackTop = 0
@@ -216,6 +236,14 @@ func RunCompiled(cxprogram *ast.CXProgram, maxOps int, args []string) error {
 	// }
 
 	return nil
+}
+
+// timeWaitFinish waits for the rest of the wait at which the run returned.
+func timeWaitFinish(cxprogram *ast.CXProgram) {
+	cxprogram.ProgramTimeWaiting = false
+	previous := cxprogram.CxRunState.CxRunStateCodeSet(runstate.CxRunStateCodeTimeWait)
+	cxprogram.ProgramHostAbi.ProgramStateWaitRun()
+	cxprogram.CxRunState.CxRunStateCodeSet(previous)
 }
 
 // OBJMODEL: state.CXCallMng.CXCallAlloc(), phase 4 #366.

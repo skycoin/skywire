@@ -79,7 +79,7 @@ agenttrace-go/           the NDJSON trace of a run and its line diff (Go)
 modelstub-go/            the deterministic stub model of backendstore stub (Go)
 t0-cx-agent-cx/ t0-cx-agent-cx.test/ t0-cx-tools-cxagent/
 cxprogramhost-go/        runs a cx program in the calling process and answers its run client calls, for deskrunner and the skywire visor (Go)
-t1-cx-tools-deskrunner/  runs cx-agent in one js/wasm process, for the skywire wasm visor desk (Go)
+t1-cx-tools-deskrunner/  runs cx-agent in one js/wasm process, for the skywire wasm visor desk and the CX desktops, whose windows and files its desktop tool controls (Go)
 t0-cxtui-cx/ t0-cxtui-cx.*/    the terminal UI that drives an agent
 t0-tetris-cx/ t0-tetris-cx.*/  the layered plugin test (#79): a Tetris in layered modules, checked
                                 byte for byte against termanim tetris
@@ -174,15 +174,69 @@ table lists one that nothing calls. `main` runs the init stage,
 |---|---|---|
 | `AgentChatUserRequest` | 64 | a request a person sent to the agent |
 | `AgentChatTurn` | 1 | the turn answering one request |
-| `AgentLlmConversationEntry` | 64 | one entry of the conversation, with the tool calls it names |
+| `AgentLlmConversationEntry` | 1024 | one entry of the conversation, with the tool calls it names |
 | `AgentBuiltinToolDefinition` | 8 | a built-in tool as the model sees it, append-only |
-| `AgentBuiltinToolCall` | 256 | a tool call, arguments decoded once |
+| `AgentBuiltinToolCall` | 2048 | a tool call, arguments decoded once |
 | `AgentLlmRequest` | 1 | one HTTP call to the LLM on its way out |
 | `AgentLlmReply` | 1 | the reply of that call |
 | `AgentLlmHttpCallTiming` | 1024 | the times of one call, append-only |
 | `AgentHostCallRecordingLine` | 4096 | one line of the recording, append-only |
 | `AgentClockOverride` | 256 | a stand-in time of `++clock-override-file`, append-only |
 | `AgentChatReply` | 64 | a reply of the agent |
+
+The conversation only grows. Each LLM request begins with the bytes of the one
+before it, up to the closing `]}`, the one place where the format does not allow
+it. A failed turn stays, and an assistant entry after it says that it failed. A
+turn starts only when 42 entries and 320 tool calls are free, the most one turn
+can need. Otherwise the person gets the reply that the conversation is full, and
+nothing is removed. The user request `/new` starts a new conversation, on the
+terminal and in an inbound file. The agent server starts a process for each
+message, so there each message, and each New chat, has its own conversation.
+
+On a 64 bit host the arrays of entries and tool calls take 369,664 bytes without
+their texts, and took 34,624 with the earlier capacities of 64 and 256. A
+recording holds each request whole and is written when the run ends, so
+recording a long conversation needs a larger `--heap-max`.
+
+The first line of a recording names its format, now 4. A recording without the
+line has format 1, and its replay drops a full conversation and a failed turn as
+the agent of that time did.
+
+A failed turn is a turn that ends without an answer of the LLM. cx-agent sends
+the same request again when that can help. It repeats only the request to the
+LLM, never a tool, and a repeat is not counted in the 20 requests of a turn.
+
+| Cause | Repeats | Wait before each repeat |
+|---|---|---|
+| no connection, no answer in 5 minutes, status 429, 500, 502, 503, 504 or 529 | 3 | 2, 10 and 30 seconds, or `Retry-After` up to 60 seconds |
+| broken JSON, no text, more than 16 tool calls | 1 | none |
+| any other status, a conversation that is too long for the LLM | 0 | |
+
+The person then reads the cause and what to do. The text of the server is shown
+only for status 400, on one line of at most 200 bytes and without words long
+enough to be a key. After 20 requests without an answer the turn ends, the
+results of the tools stay in the conversation, and `continue` goes on from there.
+
+A text that ends at the output limit of the LLM (`max_tokens`) is shown with a
+note that it is not complete. A tool call in such a reply may be cut, so none of
+its calls runs. The LLM reads that as their result and can send them again.
+
+From format 4 on the recording holds each attempt. `net-retry-after` holds the
+seconds the server asked for, and `net-request-repeat` the number of the repeat
+and its wait. A replay checks both and does not wait. A `net-reply` with status
+0, 1 or 2 has no HTTP status, as the connection failed, the 5 minutes passed or
+the request was not sent. The replay of an older recording ends the turn at the
+first failure, as that run did.
+
+The token counts that the LLM service reports are in the reply, in the terminal
+after each round, and from format 3 on in the recording. `net-token-count` holds
+the input that was not cached, the cached input read and written, and the output.
+A count that the service leaves out reads `not reported`, so it differs from 0.
+The whole request before is the unchanged beginning of the next one. When the
+service reads fewer cached tokens than that, `net-prefix-cache-miss` records both
+numbers. Some OpenAI models round the cached count down to a multiple of 128, so
+they show small misses. The Anthropic API looks back 20 blocks for a cached
+beginning, so a round with more blocks than that also misses.
 
 `AgentChatUserRequestOrder`, `AgentLlmConversationEntryOrder` and
 `AgentChatReplyOrder` keep the Gids of requests, entries and replies in
@@ -208,9 +262,9 @@ Nouns and verbs never share a file (#27). A noun file declares a type,
 constants or a variable and no function, such as a Def, a Gid or a Mgn.
 The methods of a type are its object operations, in a file named for the
 operations it holds, such as
-`N01105-agent-chat-turn-initialize-allocate-get-release.cx`, after the
+`N01106-agent-chat-turn-initialize-allocate-get-release.cx`, after the
 nouns of its hundred. The tick systems are the system operations, each in
-a file named for what it does, such as `N01701-agent-llm-reply-parse.cx`,
+a file named for what it does, such as `N01703-agent-llm-reply-parse.cx`,
 and the stages and `main` the project operations. portlayout checks all
 of it.
 
@@ -233,10 +287,11 @@ function with one short use is written in place.
 `main` in `N02101-agent-main.cx` runs the five stages itself: init, setup
 and load (`agentRunStageInit`, `agentRunStageSetup`, `agentRunStageLoad`),
 execute, one single threaded tick loop like a game loop until the requests
-run out, and finish (`agentRunStageFinish`). Each tick calls seven systems
+run out, and finish (`agentRunStageFinish`). Each tick calls eight systems
 in order, free update functions that hold no data: take a user request,
-build the LLM request, make the HTTP call, parse the reply, run the tool
-calls, end the turn, print the replies. Each acts only on a turn in its own
+build the LLM request, make the HTTP call, parse the reply, wait before a
+repeat of the request, run the tool calls, end the turn, print the
+replies. Each acts only on a turn in its own
 phase. There is no recursion, no callback and no interface; tools are
 dispatched on an integer kind.
 
@@ -251,3 +306,11 @@ replays twice, on the old loop and on vm, and once changed by a byte.
 `t0-cx-tools-cxagent/steps-compare.sh RUN` prints the operations cx-agent and
 femtoclaw run to replay each task of a scripted stub run, from a cx built with
 `make cx-opcount`.
+
+## License
+
+skycoin-cx-agents is licensed under the
+[GNU Affero General Public License v3.0](LICENSE) (AGPL-3.0-only). A commercial
+license is also available for uses that cannot comply with the AGPL. See
+[COMMERCIAL-LICENSE.md](COMMERCIAL-LICENSE.md). The code from femtoclaw and zclaw
+keeps its MIT license, see [THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md).

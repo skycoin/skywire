@@ -1,7 +1,7 @@
 package compileropcodes
 
 import (
-	reflecttable "github.com/skycoin/skycoin-cx/t2-cx-library-reflecttable"
+	reflecttable "github.com/skycoin/skycoin-cx/t2-cx-core-reflecttable"
 	// GCREACH: t3-cx-core-ast owns the heap. The library holds the programs
 	// the Go compiler builds, which allocate while it parses (D152).
 	"github.com/skycoin/skycoin-cx/t3-cx-core-ast"

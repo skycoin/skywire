@@ -1,0 +1,13 @@
+package main
+
+import "sys/string"
+
+// agentFileSystemPathFileNameCheck tells if the path ends in the name of a
+// file. cx drops a last "/" or "/." and would make a file named as the folder.
+func agentFileSystemPathFileNameCheck(path AgentFileSystemPathHostText) (present bool) {
+	var size i32 = string.ByteLength(path.AgentFileSystemPathHostTextStr)
+	present = false
+	if size > 1 {
+		present = !string.EqualityByByteValue(string.SubstringByByteRange(path.AgentFileSystemPathHostTextStr, size - 1, size), "/") && !string.EqualityByByteValue(string.SubstringByByteRange(path.AgentFileSystemPathHostTextStr, size - 2, size), "/.")
+	}
+}

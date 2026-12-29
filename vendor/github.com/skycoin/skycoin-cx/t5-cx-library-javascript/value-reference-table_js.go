@@ -1,3 +1,6 @@
+// VIOLATION HOST-135: P, holds objects of the page.
+// It needs the new command cx-host-abi.javascript_function-call.
+
 package javascript
 
 import (

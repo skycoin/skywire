@@ -1,13 +1,16 @@
 package main
 
 import "run"
+import "texts"
 
 // agentChatTurnEndSystemUpdate ends a turn in phase TurnEnd: it queues the
-// reply of the turn, or the error reply after releasing the entries of a
-// failed turn and the calls they own, so the conversation stays a valid
-// alternation of user and assistant entries. It then releases the turn
-// with its user request and its last LLM reply. The error reply is the one
-// femtoclaw sends.
+// reply its outcome asks for and releases the turn with its user request and
+// its last LLM reply. A failed turn keeps its entries, as they were sent. An
+// assistant entry after them marks it as failed, so the conversation stays an
+// alternation of user and assistant entries. The replay of a recording of the
+// first format releases the entries of a failed turn, as that run did. The
+// replay of a recording without repeats answers with the one error text of
+// those runs.
 func agentChatTurnEndSystemUpdate(state *AgentState) {
 	if state.chatTurnGid.AgentChatTurnGidI64 == 0L {
 		return
@@ -17,24 +20,68 @@ func agentChatTurnEndSystemUpdate(state *AgentState) {
 		return
 	}
 	var request *AgentChatUserRequestDef = state.chatUserRequestMgn.AgentChatUserRequestGet(turn.userRequestGid)
+	var order *AgentLlmConversationEntryOrder = &state.llmConversationEntryOrder
 	var content AgentChatReplyText = AgentChatReplyText{AgentChatReplyTextStr: "Sorry, I encountered an error."}
-	if turn.failed {
-		var order *AgentLlmConversationEntryOrder = &state.llmConversationEntryOrder
-		var count i32 = order.entryCount
-		for entryIndex := turn.conversationEntryFirstIndex; entryIndex < count; entryIndex++ {
-			var released *AgentLlmConversationEntryDef = state.llmConversationEntryMgn.AgentLlmConversationEntryGet(order.entryGids[entryIndex])
-			if released.kindCode == AgentLlmConversationEntryKindBuiltinToolCalls {
-				var callCount i32 = released.builtinToolCallCount
-				for callIndex := 0; callIndex < callCount; callIndex++ {
-					state.builtinToolCallMgn.AgentBuiltinToolCallRelease(released.builtinToolCallGids[callIndex])
-				}
-			}
-			state.llmConversationEntryMgn.AgentLlmConversationEntryRelease(order.entryGids[entryIndex])
-		}
-		order.entryCount = turn.conversationEntryFirstIndex
-	} else {
+	var failureMark AgentLlmOutputText = AgentLlmOutputText{AgentLlmOutputTextStr: ""}
+	var failed bool = true
+	if turn.outcomeCode == AgentChatTurnOutcomeAnswered || turn.outcomeCode == AgentChatTurnOutcomeAnsweredIncomplete {
 		var llmReply *AgentLlmReplyDef = state.llmReplyMgn.AgentLlmReplyGet(turn.llmReplyGid)
 		content.AgentChatReplyTextStr = llmReply.outputText.AgentLlmOutputTextStr
+		if turn.outcomeCode == AgentChatTurnOutcomeAnsweredIncomplete {
+			var advice str = "Write \"continue\" to get the rest."
+			if state.settings.oneShot {
+				advice = "Send a smaller task to get a complete answer."
+			}
+			content.AgentChatReplyTextStr = texts.Join([]str{content.AgentChatReplyTextStr, "\n\n[This answer is not complete. The LLM stopped, because it reached its output limit. ", advice, "]"})
+		}
+		failed = false
+	} else if turn.outcomeCode == AgentChatTurnOutcomeConversationStarted {
+		content.AgentChatReplyTextStr = "A new conversation starts with your next message. The files stay as they are."
+		failed = false
+	} else if turn.outcomeCode == AgentChatTurnOutcomeConversationFull {
+		content.AgentChatReplyTextStr = texts.Join([]str{"This conversation is full. It holds ", i32.str(order.entryCount), " of ", i32.str(AgentLlmConversationEntryCapacity), " entries and ", i32.str(state.builtinToolCallMgn.AgentBuiltinToolCallMgnCountRead()), " of ", i32.str(AgentBuiltinToolCallCapacity), " tool calls, and one more message may need ", i32.str(AgentChatTurnConversationEntryLimit), " entries and ", i32.str(AgentChatTurnBuiltinToolCallLimit), " tool calls. Your message was not sent, and nothing was removed. Send /new to start a new conversation, then send your message again."})
+	} else if turn.outcomeCode == AgentChatTurnOutcomeLlmContextFull {
+		content.AgentChatReplyTextStr = "This conversation is full. It is longer than the LLM can read, so the LLM service refused it. Nothing was removed. Send /new to start a new conversation, then send your message again."
+		failureMark.AgentLlmOutputTextStr = "[This turn failed and has no answer: the LLM service refused the request as too long.]"
+	} else if turn.outcomeCode == AgentChatTurnOutcomeLlmHttpCallLimitReached {
+		failureMark.AgentLlmOutputTextStr = "[This turn failed and has no answer: it reached the limit of LLM calls.]"
+		if state.hostCallRecording.formatCode >= AgentHostCallRecordingFormatRequestRepeats {
+			var limitAdvice str = "The results of the tools stay in the conversation. Write \"continue\" to go on."
+			if state.settings.oneShot {
+				limitAdvice = "The files stay as they are. Send what is left to do as a new message."
+			}
+			content.AgentChatReplyTextStr = texts.Join([]str{"The agent used all ", i32.str(AgentChatTurnLlmHttpCallLimit), " LLM requests that one message may use, and the work is not finished. ", limitAdvice})
+		}
+	} else {
+		failureMark.AgentLlmOutputTextStr = "[This turn failed and has no answer: the LLM service gave no usable reply.]"
+		if state.hostCallRecording.formatCode >= AgentHostCallRecordingFormatRequestRepeats {
+			content = agentChatTurnLlmFailureTextCompose(turn, state.llmReplyMgn.AgentLlmReplyGet(turn.llmReplyGid), state.settings.oneShot)
+		}
+	}
+	if failed && turn.outcomeCode != AgentChatTurnOutcomeConversationFull {
+		if state.hostCallRecording.formatCode < AgentHostCallRecordingFormatConversationKept {
+			var count i32 = order.entryCount
+			for entryIndex := turn.conversationEntryFirstIndex; entryIndex < count; entryIndex++ {
+				var released *AgentLlmConversationEntryDef = state.llmConversationEntryMgn.AgentLlmConversationEntryGet(order.entryGids[entryIndex])
+				if released.kindCode == AgentLlmConversationEntryKindBuiltinToolCalls {
+					var callCount i32 = released.builtinToolCallCount
+					for callIndex := 0; callIndex < callCount; callIndex++ {
+						state.builtinToolCallMgn.AgentBuiltinToolCallRelease(released.builtinToolCallGids[callIndex])
+					}
+				}
+				state.llmConversationEntryMgn.AgentLlmConversationEntryRelease(order.entryGids[entryIndex])
+			}
+			order.entryCount = turn.conversationEntryFirstIndex
+		} else {
+			// The take system keeps room for this entry.
+			var markGid AgentLlmConversationEntryGid = state.llmConversationEntryMgn.AgentLlmConversationEntryAllocate()
+			var mark *AgentLlmConversationEntryDef = state.llmConversationEntryMgn.AgentLlmConversationEntryGet(markGid)
+			mark.roleCode = AgentLlmConversationEntryRoleAssistant
+			mark.kindCode = AgentLlmConversationEntryKindText
+			mark.assistantText = failureMark
+			order.entryGids[order.entryCount] = markGid
+			order.entryCount = order.entryCount + 1
+		}
 	}
 	if state.chatReplyOrder.replyCount >= AgentChatReplyCapacity || state.chatReplyMgn.AgentChatReplyMgnFullRead() {
 		run.Abort(&state.runState, "more replies than the outbound queue holds")
@@ -44,7 +91,7 @@ func agentChatTurnEndSystemUpdate(state *AgentState) {
 	chatReply.channel = request.channel
 	chatReply.conversationIdentifier = request.conversationIdentifier
 	chatReply.content = content
-	chatReply.failed = turn.failed
+	chatReply.failed = failed
 	state.chatReplyOrder.replyGids[state.chatReplyOrder.replyCount] = chatReplyGid
 	state.chatReplyOrder.replyCount = state.chatReplyOrder.replyCount + 1
 	if turn.llmReplyGid.AgentLlmReplyGidI64 != 0L {

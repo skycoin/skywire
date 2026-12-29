@@ -13,8 +13,8 @@ import (
 	"fmt"
 
 	assert "github.com/skycoin/skycoin-cx/t0-cx-core-assert"
+	"github.com/skycoin/skycoin-cx/t0-cx-core-output"
 	"github.com/skycoin/skycoin-cx/t0-cx-core-valuetypes"
-	"github.com/skycoin/skycoin-cx/t0-cx-runtime-output"
 	"github.com/skycoin/skycoin-cx/t1-cx-core-opcodetable"
 	"github.com/skycoin/skycoin-cx/t2-cx-runtime-ir"
 	// GCREACH: t3-cx-core-ast owns the heap and the GC roots. Lowering reads them and emits
@@ -70,10 +70,10 @@ func programLowerWithHeapCap(prgrm *ast.CXProgram, oldLoopOperatorsAllowed bool)
 	}
 	image, failures, heapFunction := programLower(prgrm, 0, oldLoopOperatorsAllowed)
 	if heapFunction >= 0 {
-		heapCap := pointerToUint32(min(ast.HeapCap(prgrm), opcodetable.EscapeOffsetFlag/2))
+		heapCap := pointerToUint32(prgrm, min(ast.HeapCap(prgrm), opcodetable.EscapeOffsetFlag/2))
 		image, failures, _ = programLower(prgrm, heapCap, oldLoopOperatorsAllowed)
 		image.ImageHeapSizeBytes = heapCap
-		image.ImageHeapSizeInit = pointerToUint32(min(prgrm.ProgramHeapInitialSizeOf(), opcodetable.EscapeOffsetFlag/2))
+		image.ImageHeapSizeInit = pointerToUint32(prgrm, min(prgrm.ProgramHeapInitialSizeOf(), opcodetable.EscapeOffsetFlag/2))
 	}
 	return image, failures
 }
@@ -85,16 +85,17 @@ func programLower(prgrm *ast.CXProgram, heapSizeBytes uint32, oldLoopOperatorsAl
 		stateProgram:                 prgrm,
 		stateOldLoopOperatorsAllowed: oldLoopOperatorsAllowed,
 		stateHeapSizeBytes:           heapSizeBytes,
-		stateStackSizeBytes:          pointerToUint32(prgrm.Stack.SizeBytes),
-		stateDataStart:               pointerToUint32(prgrm.Data.StartsAt),
+		stateStackSizeBytes:          pointerToUint32(prgrm, prgrm.Stack.SizeBytes),
+		stateDataStart:               pointerToUint32(prgrm, prgrm.Data.StartsAt),
 		stateFiles:                   map[ast.SourceFileGid]uint32{},
 		stateLocalNames:              map[ir.ImageNameText]uint32{},
 	}
-	s.stateDataEnd = s.stateDataStart + pointerToUint32(prgrm.Data.SizeBytes)
+	s.stateDataEnd = s.stateDataStart + pointerToUint32(prgrm, prgrm.Data.SizeBytes)
 	opcodeTableBuild(&s.stateTable)
 	s.statePrintfCode = opcodeNumber("printf")
 	s.statePrintLineCode = opcodeNumber("string.PrintLine")
 	s.stateLengthCode = opcodeNumber("len")
+	s.stateTimeSleepCode = opcodeNumber("time.Sleep")
 	s.stateSprintfCode = opcodeNumber("sprintf")
 	s.stateStrConcatenationCode = opcodeNumber("string.Concatenation")
 	s.stateStrSubstringCode = opcodeNumber("string.SubstringByByteRange")
@@ -124,7 +125,7 @@ func programLower(prgrm *ast.CXProgram, heapSizeBytes uint32, oldLoopOperatorsAl
 
 	if packageIndex, found := prgrm.Packages[prgrm.CxIrState.CxIrStateNameMain]; found {
 		mainPackage, err := prgrm.PackageFromArrayGet(packageIndex)
-		assert.InvariantTrue(err == nil, "lower: main package index out of range")
+		assert.RunInvariantTrue(&prgrm.CxIrState.CxIrStateRunInvariant, err == nil, "lower: main package index out of range")
 		if functionIndex, found := mainPackage.Functions[prgrm.CxIrState.CxIrStateNameSysInit]; found {
 			image.ImageEntryInit = ast.CXFunctionGidSlot(functionIndex)
 		}
@@ -158,14 +159,14 @@ func programLower(prgrm *ast.CXProgram, heapSizeBytes uint32, oldLoopOperatorsAl
 // opcodeNumber returns the language number of a live opcode name.
 func opcodeNumber(builtinName opcodetable.CXBuiltinName) int {
 	row, found := opcodetable.OpcodeLifecycleLiveByName(builtinName)
-	assert.InvariantTrue(found, "lower: opcode "+assert.ViolationText(builtinName)+" is not live")
+	assert.SharedInvariantTrue(found, "lower: opcode "+assert.ViolationText(builtinName)+" is not live")
 	return row.Code
 }
 
 // jumpTarget clamps a target expression to lineCount, where the old loop
 // returns. A negative target would index out of range in the old loop.
-func jumpTarget(target int, lineCount int) int {
-	assert.InvariantTrue(target >= 0, assert.ViolationText(fmt.Sprintf("lower: jump to expression %d", target)))
+func jumpTarget(prgrm *ast.CXProgram, target int, lineCount int) int {
+	assert.RunInvariantTrue(&prgrm.CxIrState.CxIrStateRunInvariant, target >= 0, assert.ViolationText(fmt.Sprintf("lower: jump to expression %d", target)))
 	if target > lineCount {
 		return lineCount
 	}
@@ -184,8 +185,8 @@ func writeEnd(code []ir.Instr, store pendingStore) []ir.Instr {
 }
 
 // pointerToUint32 narrows an offset or size. An image addresses 4 GB.
-func pointerToUint32(pointer valuetypes.Pointer) uint32 {
-	assert.InvariantTrue(uint64(pointer) <= uint64(^uint32(0)), "lower: offset does not fit in 32 bits")
+func pointerToUint32(prgrm *ast.CXProgram, pointer valuetypes.Pointer) uint32 {
+	assert.RunInvariantTrue(&prgrm.CxIrState.CxIrStateRunInvariant, uint64(pointer) <= uint64(^uint32(0)), "lower: offset does not fit in 32 bits")
 	return uint32(pointer)
 }
 
@@ -225,5 +226,5 @@ func OsArgsAddress(prgrm *ast.CXProgram) uint32 {
 	if err != nil {
 		return 0
 	}
-	return pointerToUint32(global.OffsetGet(prgrm))
+	return pointerToUint32(prgrm, global.OffsetGet(prgrm))
 }

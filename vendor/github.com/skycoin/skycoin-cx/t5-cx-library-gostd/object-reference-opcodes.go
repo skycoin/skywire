@@ -13,5 +13,5 @@ func opObjectReferenceRelease(prgrm *ast.CXProgram, inputs []ast.CXValue, output
 // opObjectReferenceCount is ReferenceCount() (count i32), the objects the
 // program holds references to.
 func opObjectReferenceCount(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	outputs[0].I32Set(prgrm, objectReferenceCount())
+	outputs[0].I32Set(prgrm, objectReferenceCount(prgrm))
 }

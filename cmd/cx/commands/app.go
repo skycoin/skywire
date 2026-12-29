@@ -13,8 +13,8 @@ import (
 
 	cxtcell "github.com/skycoin/cx-tcell"
 	valuetypes "github.com/skycoin/skycoin-cx/t0-cx-core-valuetypes"
-	cx "github.com/skycoin/skycoin-cx/t11-cx-command-cx"
 	extension "github.com/skycoin/skycoin-cx/t4-cx-runtime-extension"
+	cx "github.com/skycoin/skycoin-cx/t8-cx-command-cx"
 
 	"github.com/skycoin/skywire/pkg/app"
 	"github.com/skycoin/skywire/pkg/app/appserver"

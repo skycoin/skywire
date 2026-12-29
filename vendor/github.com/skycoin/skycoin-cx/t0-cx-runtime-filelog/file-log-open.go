@@ -1,3 +1,6 @@
+// VIOLATION HOST-037: F, opens files outside the sandbox for the cx command and keeps one switch per process. It
+// moves to cx-host.
+
 // Package filelog opens, creates and stats files, and prints each call and
 // its failure while logging is enabled, by cx --log-file or os.LogFile.
 package filelog
@@ -7,7 +10,7 @@ import (
 	"os"
 )
 
-// validatedHostPath is a path type of t0-cx-library-driver/t0-cx-runtime-hostpath, such as
+// validatedHostPath is a path type of t0-cx-library-driver/t0-cx-core-hostpath, such as
 // hostpath.Path. Both packages are tier 0, so this one cannot import it.
 type validatedHostPath interface {
 	Text() string

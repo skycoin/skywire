@@ -1,0 +1,44 @@
+package main
+
+import "run"
+import "texts"
+import "sys/string"
+import "sys/time"
+
+// agentLlmHttpCallRepeatWaitSystemUpdate waits before the request of a turn
+// in phase LlmRequestRepeatWait is sent again, releases the reply without an
+// answer and hands the turn back to the request build. The recording holds
+// the repeat and its wait. A replay checks both and does not wait. The wait
+// is made of short sleeps, so a stop of the program does not wait for its
+// end. In a browser a sleep lets the page go on.
+func agentLlmHttpCallRepeatWaitSystemUpdate(state *AgentState) {
+	if state.chatTurnGid.AgentChatTurnGidI64 == 0L {
+		return
+	}
+	var turn *AgentChatTurnDef = state.chatTurnMgn.AgentChatTurnGet(state.chatTurnGid)
+	if turn.phaseCode != AgentChatTurnPhaseLlmRequestRepeatWait {
+		return
+	}
+	var mode i32 = state.settings.hostCallMode
+	var lines *AgentHostCallRecordingLineMgn = &state.hostCallRecordingLineMgn
+	var recording *AgentHostCallRecording = &state.hostCallRecording
+	var expected AgentHostCallRecordingEscapedText = AgentHostCallRecordingEscapedText{AgentHostCallRecordingEscapedTextStr: texts.Join([]str{"net-request-repeat\trepeat=", i32.str(turn.llmRequestTemporaryErrorRepeatCount + turn.llmRequestUnusableReplyRepeatCount), "\twait-milliseconds=", i32.str(turn.llmRequestRepeatWaitMilliseconds)})}
+	if mode == AgentHostCallModeReplay {
+		recording.AgentHostCallRecordingReplayLineRemainingCheck(lines.AgentHostCallRecordingLineMgnCountRead(), AgentHostCallKindNetRequestRepeat)
+		var unmatched AgentHostCallRecordingEscapedText = recording.AgentHostCallRecordingReplayLineTake(lines.AgentHostCallRecordingLineGet(lines.AgentHostCallRecordingLineGidCompose(recording.replayPosition)), AgentHostCallKindNetRequestRepeat, expected)
+		if string.ByteLength(unmatched.AgentHostCallRecordingEscapedTextStr) > 0 {
+			run.Abort(&state.runState, "the recorded wait before a repeated request is longer than the one of cx-agent")
+		}
+	} else {
+		if mode == AgentHostCallModeRecord {
+			recording.AppendFullCheck(lines.AgentHostCallRecordingLineMgnFullRead())
+			recording.LineWrite(lines.AgentHostCallRecordingLineGet(lines.AgentHostCallRecordingLineAllocate()), AgentHostCallKindNetRequestRepeat, expected, AgentHostCallRecordingEscapedText{AgentHostCallRecordingEscapedTextStr: ""})
+		}
+		for waitedMilliseconds := 0; waitedMilliseconds < turn.llmRequestRepeatWaitMilliseconds; waitedMilliseconds = waitedMilliseconds + AgentLlmRequestRepeatWaitSliceMilliseconds {
+			time.Sleep(AgentLlmRequestRepeatWaitSliceMilliseconds)
+		}
+	}
+	state.llmReplyMgn.AgentLlmReplyRelease(turn.llmReplyGid)
+	turn.llmReplyGid.AgentLlmReplyGidI64 = 0L
+	turn.phaseCode = AgentChatTurnPhaseLlmRequestBuild
+}

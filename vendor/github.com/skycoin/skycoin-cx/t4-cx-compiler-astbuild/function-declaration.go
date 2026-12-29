@@ -2776,6 +2776,9 @@ func TemporaryVariableComplete(prgrm *ast.CXProgram, expr *ast.CXExpression) {
 					// Now an arena getter, site S0935.
 					sliceDetails := prgrm.CXTypeSignatureArrayFromArrayGet(expressionInputTypeSig.Meta)
 					outputTypeSig.Meta = sliceDetails.Meta
+				} else if expressionInputTypeSig.Type == ast.TypeStruct || expressionInputTypeSig.Type == ast.TypePointerStruct {
+					// A field, the operand of && or || in list.items[i].open.
+					outputTypeSig.Meta = int(expressionInputTypeSig.TypeGet(prgrm))
 				} else {
 					CompileErrorStatementAdd(prgrm, "type is not known")
 					return

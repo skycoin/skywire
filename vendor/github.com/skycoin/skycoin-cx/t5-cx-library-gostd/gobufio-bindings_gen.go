@@ -132,7 +132,7 @@ func opGobufioErrTooLongError(prgrm *ast.CXProgram, inputs []ast.CXValue, output
 
 // opGobufioNewReader is bufio.NewReader, func(rd io.Reader) *Reader.
 func opGobufioNewReader(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(io.Reader)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(io.Reader)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*io.Reader)(nil))
 		return
@@ -143,7 +143,7 @@ func opGobufioNewReader(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []as
 
 // opGobufioNewReaderSize is bufio.NewReaderSize, func(rd io.Reader, size int) *Reader.
 func opGobufioNewReaderSize(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(io.Reader)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(io.Reader)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*io.Reader)(nil))
 		return
@@ -155,7 +155,7 @@ func opGobufioNewReaderSize(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs 
 
 // opGobufioNewScanner is bufio.NewScanner, func(r io.Reader) *Scanner.
 func opGobufioNewScanner(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(io.Reader)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(io.Reader)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*io.Reader)(nil))
 		return
@@ -166,7 +166,7 @@ func opGobufioNewScanner(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []a
 
 // opGobufioNewWriter is bufio.NewWriter, func(w io.Writer) *Writer.
 func opGobufioNewWriter(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(io.Writer)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(io.Writer)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*io.Writer)(nil))
 		return
@@ -177,7 +177,7 @@ func opGobufioNewWriter(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []as
 
 // opGobufioNewWriterSize is bufio.NewWriterSize, func(w io.Writer, size int) *Writer.
 func opGobufioNewWriterSize(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(io.Writer)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(io.Writer)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*io.Writer)(nil))
 		return
@@ -189,7 +189,7 @@ func opGobufioNewWriterSize(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs 
 
 // opGobufioReaderBuffered is bufio.Reader.Buffered, func() int.
 func opGobufioReaderBuffered(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*bufio.Reader)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*bufio.Reader)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*bufio.Reader)(nil))
 		return
@@ -200,7 +200,7 @@ func opGobufioReaderBuffered(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs
 
 // opGobufioReaderDiscard is bufio.Reader.Discard, func(n int) (discarded int, err error).
 func opGobufioReaderDiscard(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*bufio.Reader)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*bufio.Reader)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*bufio.Reader)(nil))
 		return
@@ -213,7 +213,7 @@ func opGobufioReaderDiscard(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs 
 
 // opGobufioReaderPeek is bufio.Reader.Peek, func(n int) ([]byte, error).
 func opGobufioReaderPeek(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*bufio.Reader)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*bufio.Reader)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*bufio.Reader)(nil))
 		return
@@ -226,7 +226,7 @@ func opGobufioReaderPeek(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []a
 
 // opGobufioReaderRead is bufio.Reader.Read, func(p []byte) (n int, err error).
 func opGobufioReaderRead(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*bufio.Reader)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*bufio.Reader)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*bufio.Reader)(nil))
 		return
@@ -240,7 +240,7 @@ func opGobufioReaderRead(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []a
 
 // opGobufioReaderReadByte is bufio.Reader.ReadByte, func() (byte, error).
 func opGobufioReaderReadByte(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*bufio.Reader)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*bufio.Reader)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*bufio.Reader)(nil))
 		return
@@ -252,7 +252,7 @@ func opGobufioReaderReadByte(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs
 
 // opGobufioReaderReadBytes is bufio.Reader.ReadBytes, func(delim byte) ([]byte, error).
 func opGobufioReaderReadBytes(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*bufio.Reader)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*bufio.Reader)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*bufio.Reader)(nil))
 		return
@@ -265,7 +265,7 @@ func opGobufioReaderReadBytes(prgrm *ast.CXProgram, inputs []ast.CXValue, output
 
 // opGobufioReaderReadLine is bufio.Reader.ReadLine, func() (line []byte, isPrefix bool, err error).
 func opGobufioReaderReadLine(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*bufio.Reader)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*bufio.Reader)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*bufio.Reader)(nil))
 		return
@@ -278,7 +278,7 @@ func opGobufioReaderReadLine(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs
 
 // opGobufioReaderReadRune is bufio.Reader.ReadRune, func() (r rune, size int, err error).
 func opGobufioReaderReadRune(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*bufio.Reader)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*bufio.Reader)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*bufio.Reader)(nil))
 		return
@@ -291,7 +291,7 @@ func opGobufioReaderReadRune(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs
 
 // opGobufioReaderReadSlice is bufio.Reader.ReadSlice, func(delim byte) (line []byte, err error).
 func opGobufioReaderReadSlice(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*bufio.Reader)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*bufio.Reader)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*bufio.Reader)(nil))
 		return
@@ -305,7 +305,7 @@ func opGobufioReaderReadSlice(prgrm *ast.CXProgram, inputs []ast.CXValue, output
 // opGobufioReaderReadString is bufio.Reader.ReadString, func(delim byte) (string, error).
 // VIOLATION STRHOT-562: B, the bound Go function takes or gives text as Go strings, copied from or into program memory, see docs/GoStandardLibrary.md, #412.
 func opGobufioReaderReadString(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*bufio.Reader)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*bufio.Reader)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*bufio.Reader)(nil))
 		return
@@ -318,12 +318,12 @@ func opGobufioReaderReadString(prgrm *ast.CXProgram, inputs []ast.CXValue, outpu
 
 // opGobufioReaderReset is bufio.Reader.Reset, func(r io.Reader).
 func opGobufioReaderReset(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*bufio.Reader)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*bufio.Reader)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*bufio.Reader)(nil))
 		return
 	}
-	input1, found1 := objectReferenceObject(inputs[1].I32Get(prgrm)).(io.Reader)
+	input1, found1 := objectReferenceObject(prgrm, inputs[1].I32Get(prgrm)).(io.Reader)
 	if !found1 {
 		objectReferenceFault(prgrm, inputs[1].I32Get(prgrm), (*io.Reader)(nil))
 		return
@@ -333,7 +333,7 @@ func opGobufioReaderReset(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []
 
 // opGobufioReaderSize is bufio.Reader.Size, func() int.
 func opGobufioReaderSize(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*bufio.Reader)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*bufio.Reader)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*bufio.Reader)(nil))
 		return
@@ -344,7 +344,7 @@ func opGobufioReaderSize(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []a
 
 // opGobufioReaderUnreadByte is bufio.Reader.UnreadByte, func() error.
 func opGobufioReaderUnreadByte(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*bufio.Reader)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*bufio.Reader)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*bufio.Reader)(nil))
 		return
@@ -355,7 +355,7 @@ func opGobufioReaderUnreadByte(prgrm *ast.CXProgram, inputs []ast.CXValue, outpu
 
 // opGobufioReaderUnreadRune is bufio.Reader.UnreadRune, func() error.
 func opGobufioReaderUnreadRune(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*bufio.Reader)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*bufio.Reader)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*bufio.Reader)(nil))
 		return
@@ -366,12 +366,12 @@ func opGobufioReaderUnreadRune(prgrm *ast.CXProgram, inputs []ast.CXValue, outpu
 
 // opGobufioReaderWriteTo is bufio.Reader.WriteTo, func(w io.Writer) (n int64, err error).
 func opGobufioReaderWriteTo(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*bufio.Reader)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*bufio.Reader)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*bufio.Reader)(nil))
 		return
 	}
-	input1, found1 := objectReferenceObject(inputs[1].I32Get(prgrm)).(io.Writer)
+	input1, found1 := objectReferenceObject(prgrm, inputs[1].I32Get(prgrm)).(io.Writer)
 	if !found1 {
 		objectReferenceFault(prgrm, inputs[1].I32Get(prgrm), (*io.Writer)(nil))
 		return
@@ -427,7 +427,7 @@ func opGobufioScanWords(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []as
 
 // opGobufioScannerBuffer is bufio.Scanner.Buffer, func(buf []byte, max int).
 func opGobufioScannerBuffer(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*bufio.Scanner)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*bufio.Scanner)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*bufio.Scanner)(nil))
 		return
@@ -440,7 +440,7 @@ func opGobufioScannerBuffer(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs 
 
 // opGobufioScannerBytes is bufio.Scanner.Bytes, func() []byte.
 func opGobufioScannerBytes(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*bufio.Scanner)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*bufio.Scanner)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*bufio.Scanner)(nil))
 		return
@@ -451,7 +451,7 @@ func opGobufioScannerBytes(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs [
 
 // opGobufioScannerErr is bufio.Scanner.Err, func() error.
 func opGobufioScannerErr(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*bufio.Scanner)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*bufio.Scanner)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*bufio.Scanner)(nil))
 		return
@@ -462,7 +462,7 @@ func opGobufioScannerErr(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []a
 
 // opGobufioScannerScan is bufio.Scanner.Scan, func() bool.
 func opGobufioScannerScan(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*bufio.Scanner)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*bufio.Scanner)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*bufio.Scanner)(nil))
 		return
@@ -474,7 +474,7 @@ func opGobufioScannerScan(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []
 // opGobufioScannerText is bufio.Scanner.Text, func() string.
 // VIOLATION STRHOT-563: B, the bound Go function takes or gives text as Go strings, copied from or into program memory, see docs/GoStandardLibrary.md, #412.
 func opGobufioScannerText(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*bufio.Scanner)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*bufio.Scanner)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*bufio.Scanner)(nil))
 		return
@@ -485,7 +485,7 @@ func opGobufioScannerText(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []
 
 // opGobufioWriterAvailable is bufio.Writer.Available, func() int.
 func opGobufioWriterAvailable(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*bufio.Writer)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*bufio.Writer)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*bufio.Writer)(nil))
 		return
@@ -496,7 +496,7 @@ func opGobufioWriterAvailable(prgrm *ast.CXProgram, inputs []ast.CXValue, output
 
 // opGobufioWriterAvailableBuffer is bufio.Writer.AvailableBuffer, func() []byte.
 func opGobufioWriterAvailableBuffer(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*bufio.Writer)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*bufio.Writer)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*bufio.Writer)(nil))
 		return
@@ -507,7 +507,7 @@ func opGobufioWriterAvailableBuffer(prgrm *ast.CXProgram, inputs []ast.CXValue, 
 
 // opGobufioWriterBuffered is bufio.Writer.Buffered, func() int.
 func opGobufioWriterBuffered(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*bufio.Writer)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*bufio.Writer)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*bufio.Writer)(nil))
 		return
@@ -518,7 +518,7 @@ func opGobufioWriterBuffered(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs
 
 // opGobufioWriterFlush is bufio.Writer.Flush, func() error.
 func opGobufioWriterFlush(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*bufio.Writer)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*bufio.Writer)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*bufio.Writer)(nil))
 		return
@@ -529,12 +529,12 @@ func opGobufioWriterFlush(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []
 
 // opGobufioWriterReadFrom is bufio.Writer.ReadFrom, func(r io.Reader) (n int64, err error).
 func opGobufioWriterReadFrom(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*bufio.Writer)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*bufio.Writer)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*bufio.Writer)(nil))
 		return
 	}
-	input1, found1 := objectReferenceObject(inputs[1].I32Get(prgrm)).(io.Reader)
+	input1, found1 := objectReferenceObject(prgrm, inputs[1].I32Get(prgrm)).(io.Reader)
 	if !found1 {
 		objectReferenceFault(prgrm, inputs[1].I32Get(prgrm), (*io.Reader)(nil))
 		return
@@ -546,12 +546,12 @@ func opGobufioWriterReadFrom(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs
 
 // opGobufioWriterReset is bufio.Writer.Reset, func(w io.Writer).
 func opGobufioWriterReset(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*bufio.Writer)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*bufio.Writer)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*bufio.Writer)(nil))
 		return
 	}
-	input1, found1 := objectReferenceObject(inputs[1].I32Get(prgrm)).(io.Writer)
+	input1, found1 := objectReferenceObject(prgrm, inputs[1].I32Get(prgrm)).(io.Writer)
 	if !found1 {
 		objectReferenceFault(prgrm, inputs[1].I32Get(prgrm), (*io.Writer)(nil))
 		return
@@ -561,7 +561,7 @@ func opGobufioWriterReset(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []
 
 // opGobufioWriterSize is bufio.Writer.Size, func() int.
 func opGobufioWriterSize(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*bufio.Writer)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*bufio.Writer)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*bufio.Writer)(nil))
 		return
@@ -572,7 +572,7 @@ func opGobufioWriterSize(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []a
 
 // opGobufioWriterWrite is bufio.Writer.Write, func(p []byte) (nn int, err error).
 func opGobufioWriterWrite(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*bufio.Writer)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*bufio.Writer)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*bufio.Writer)(nil))
 		return
@@ -586,7 +586,7 @@ func opGobufioWriterWrite(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []
 
 // opGobufioWriterWriteByte is bufio.Writer.WriteByte, func(c byte) error.
 func opGobufioWriterWriteByte(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*bufio.Writer)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*bufio.Writer)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*bufio.Writer)(nil))
 		return
@@ -598,7 +598,7 @@ func opGobufioWriterWriteByte(prgrm *ast.CXProgram, inputs []ast.CXValue, output
 
 // opGobufioWriterWriteRune is bufio.Writer.WriteRune, func(r rune) (size int, err error).
 func opGobufioWriterWriteRune(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*bufio.Writer)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*bufio.Writer)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*bufio.Writer)(nil))
 		return
@@ -612,7 +612,7 @@ func opGobufioWriterWriteRune(prgrm *ast.CXProgram, inputs []ast.CXValue, output
 // opGobufioWriterWriteString is bufio.Writer.WriteString, func(s string) (int, error).
 // VIOLATION STRHOT-564: B, the bound Go function takes or gives text as Go strings, copied from or into program memory, see docs/GoStandardLibrary.md, #412.
 func opGobufioWriterWriteString(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(*bufio.Writer)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(*bufio.Writer)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*bufio.Writer)(nil))
 		return

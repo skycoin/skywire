@@ -7,10 +7,10 @@ import (
 	"io"
 	"os"
 
-	cx "github.com/skycoin/skycoin-cx/t11-cx-command-cx"
+	cx "github.com/skycoin/skycoin-cx/t8-cx-command-cx"
 
+	terminal "github.com/skycoin/skycoin-cx/t0-cx-core-terminal"
 	valuetypes "github.com/skycoin/skycoin-cx/t0-cx-core-valuetypes"
-	terminal "github.com/skycoin/skycoin-cx/t0-cx-library-terminal"
 )
 
 // RunOptions is what the host gives a match.

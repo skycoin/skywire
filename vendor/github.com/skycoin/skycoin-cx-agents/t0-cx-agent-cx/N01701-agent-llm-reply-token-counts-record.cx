@@ -1,0 +1,46 @@
+package main
+
+import "run"
+import "texts"
+import "sys/string"
+
+// agentLlmReplyTokenCountsRecord compares the token counts of reply with the
+// request before it and writes them into the recording, or checks them in a
+// replay. The whole request before is the unchanged beginning of this one, so
+// a cached read below its tokens is a prefix cache miss. Recordings of an
+// earlier format have no such lines.
+func agentLlmReplyTokenCountsRecord(state *AgentState, reply *AgentLlmReplyDef) {
+	if state.hostCallRecording.formatCode < AgentHostCallRecordingFormatTokenCounts {
+		return
+	}
+	reply.unchangedBeginningTokenCount = state.llmRequestLastTokenCount
+	reply.prefixCacheMissed = reply.cachedReadTokenCount.reported && reply.unchangedBeginningTokenCount.reported && reply.cachedReadTokenCount.tokenCount < reply.unchangedBeginningTokenCount.tokenCount
+	if reply.inputTokenCount.reported {
+		state.llmRequestLastTokenCount.reported = true
+		state.llmRequestLastTokenCount.tokenCount = reply.inputTokenCount.tokenCount + reply.cachedReadTokenCount.tokenCount + reply.cachedWrittenTokenCount.tokenCount
+	}
+	if state.settings.hostCallMode == AgentHostCallModeLive {
+		return
+	}
+	var lines *AgentHostCallRecordingLineMgn = &state.hostCallRecordingLineMgn
+	var recording *AgentHostCallRecording = &state.hostCallRecording
+	var kinds []i32 = []i32{AgentHostCallKindNetTokenCount}
+	var fields []str = []str{texts.Join([]str{"net-token-count\tinput=", reply.inputTokenCount.TextFormat(), "\tcached-read=", reply.cachedReadTokenCount.TextFormat(), "\tcached-written=", reply.cachedWrittenTokenCount.TextFormat(), "\toutput=", reply.outputTokenCount.TextFormat()})}
+	if reply.prefixCacheMissed {
+		kinds = append(kinds, AgentHostCallKindNetPrefixCacheMiss)
+		fields = append(fields, texts.Join([]str{"net-prefix-cache-miss\tunchanged=", reply.unchangedBeginningTokenCount.TextFormat(), "\tcached-read=", reply.cachedReadTokenCount.TextFormat()}))
+	}
+	for lineIndex := 0; lineIndex < len(kinds); lineIndex++ {
+		var expected AgentHostCallRecordingEscapedText = AgentHostCallRecordingEscapedText{AgentHostCallRecordingEscapedTextStr: fields[lineIndex]}
+		if state.settings.hostCallMode == AgentHostCallModeRecord {
+			recording.AppendFullCheck(lines.AgentHostCallRecordingLineMgnFullRead())
+			recording.LineWrite(lines.AgentHostCallRecordingLineGet(lines.AgentHostCallRecordingLineAllocate()), kinds[lineIndex], expected, AgentHostCallRecordingEscapedText{AgentHostCallRecordingEscapedTextStr: ""})
+		} else {
+			recording.AgentHostCallRecordingReplayLineRemainingCheck(lines.AgentHostCallRecordingLineMgnCountRead(), kinds[lineIndex])
+			var unmatched AgentHostCallRecordingEscapedText = recording.AgentHostCallRecordingReplayLineTake(lines.AgentHostCallRecordingLineGet(lines.AgentHostCallRecordingLineGidCompose(recording.replayPosition)), kinds[lineIndex], expected)
+			if string.ByteLength(unmatched.AgentHostCallRecordingEscapedTextStr) > 0 {
+				run.Abort(&state.runState, "the recorded token counts are longer than the ones of the reply")
+			}
+		}
+	}
+}

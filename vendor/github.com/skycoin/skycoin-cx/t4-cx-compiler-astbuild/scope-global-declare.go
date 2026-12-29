@@ -182,3 +182,13 @@ func scopeShadowCheck(prgrm *ast.CXProgram, symbolTable *SymbolTable, pkg *ast.C
 	}
 	importScopedMaskCheck(prgrm, pkg, typeSig, variableName)
 }
+
+// ScopeStateReset clears what a compile that ended early left of its function,
+// its scoped imports and its directives, before the next compile.
+func ScopeStateReset() {
+	scopeGlobals = scopeGlobalsState{}
+	ScopeGlobalsInitializer = false
+	importScoped = importScopedState{}
+	importScopedDirectives = nil
+	importScopedNamesPending = nil
+}

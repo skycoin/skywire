@@ -57,9 +57,60 @@ type request struct {
 	} `json:"messages"`
 }
 
-// ReplyFor builds the stub reply to an Anthropic Messages request body
-// and its HTTP status.
+// RequestAttemptReply is the answer of the stub to one attempt of a request.
+type RequestAttemptReply struct {
+	Status int
+	Body   []byte
+	// RetryAfterText is the Retry-After header, empty for none.
+	RetryAfterText string
+	// ConnectionDropped closes the connection in place of an answer.
+	ConnectionDropped bool
+}
+
+// ReplyFor builds the stub reply to the first attempt of an Anthropic Messages
+// request body and its HTTP status.
 func ReplyFor(body []byte) (int, []byte, error) {
+	reply, err := ReplyForAttempt(body, 1)
+	return reply.Status, reply.Body, err
+}
+
+// ReplyForAttempt is the answer to attempt attemptIndex of a request, from 1.
+func ReplyForAttempt(body []byte, attemptIndex int) (RequestAttemptReply, error) {
+	directives, err := requestDirectives(body)
+	if err != nil {
+		return RequestAttemptReply{}, err
+	}
+	directives = attemptDirectives(directives, attemptIndex)
+	if connectionDropDirective(directives) {
+		return RequestAttemptReply{ConnectionDropped: true}, nil
+	}
+	status, reply, err := replyBuild(body, attemptIndex)
+	return RequestAttemptReply{Status: status, Body: reply, RetryAfterText: retryAfterDirective(directives)}, err
+}
+
+// requestDirectives are the directives of the step body asks for.
+func requestDirectives(body []byte) (string, error) {
+	var req request
+	if err := json.Unmarshal(body, &req); err != nil {
+		return "", err
+	}
+	if len(req.Messages) == 0 {
+		return "", errors.New("no messages")
+	}
+	last := req.Messages[len(req.Messages)-1]
+	if text, found := userText(last.Content); found {
+		directives, _, _ := strings.Cut(text, stepSeparator)
+		return directives, nil
+	}
+	results, err := toolResults(last.Content)
+	if err != nil {
+		return "", err
+	}
+	return nextStep(req.Messages, results), nil
+}
+
+// replyBuild builds the reply to attempt attemptIndex of a request.
+func replyBuild(body []byte, attemptIndex int) (int, []byte, error) {
 	var req request
 	if err := json.Unmarshal(body, &req); err != nil {
 		return 0, nil, err
@@ -77,7 +128,10 @@ func ReplyFor(body []byte) (int, []byte, error) {
 		if err != nil {
 			return 0, nil, err
 		}
-		directives := nextStep(req.Messages, results)
+		directives := attemptDirectives(nextStep(req.Messages, results), attemptIndex)
+		if status, found := statusDirective(directives); found {
+			return statusErrorReplyMarshal(status, tag)
+		}
 		if status, raw, found := rawDirective(directives); found {
 			return status, raw, nil
 		}
@@ -95,6 +149,7 @@ func ReplyFor(body []byte) (int, []byte, error) {
 		return replyMarshal(body, reply)
 	}
 	text, _, _ = strings.Cut(text, stepSeparator)
+	text = attemptDirectives(text, attemptIndex)
 
 	if status, raw, found := rawDirective(text); found {
 		return status, raw, nil
@@ -106,7 +161,7 @@ func ReplyFor(body []byte) (int, []byte, error) {
 	}
 
 	if status, found := statusDirective(text); found {
-		return statusReplyMarshal(status, ErrorReply{Type: "error", Error: ErrorDetail{Type: "overloaded_error", ErrorText: fmt.Sprintf("Stub %s: status %d", tag, status)}})
+		return statusErrorReplyMarshal(status, tag)
 	}
 	calls := toolDirectives(text, tag)
 	if len(calls) > 0 {
@@ -238,6 +293,11 @@ func statusReplyMarshal(status int, reply any) (int, []byte, error) {
 	return status, encoded, err
 }
 
+// statusErrorReplyMarshal is the error reply of a [[status N]] directive.
+func statusErrorReplyMarshal(status int, tag string) (int, []byte, error) {
+	return statusReplyMarshal(status, ErrorReply{Type: "error", Error: ErrorDetail{Type: "overloaded_error", ErrorText: fmt.Sprintf("Stub %s: status %d", tag, status)}})
+}
+
 // ErrorDetail is the error of an ErrorReply.
 type ErrorDetail struct {
 	Type      string `json:"type"`
@@ -250,7 +310,8 @@ type ErrorReply struct {
 	Error ErrorDetail `json:"error"`
 }
 
-// statusDirective finds "[[status N]]" in a message. The stub then
+// statusDirective finds "[[status N]]" in a message, which may name a
+// Retry-After, see retryAfterDirective. The stub then
 // answers with HTTP status N and an Anthropic error body.
 func statusDirective(text string) (int, bool) {
 	i := strings.Index(text, "[[status ")
@@ -262,7 +323,8 @@ func statusDirective(text string) (int, bool) {
 	if end < 0 {
 		return 0, false
 	}
-	status, err := strconv.Atoi(rest[:end])
+	code, _, _ := strings.Cut(rest[:end], " ")
+	status, err := strconv.Atoi(code)
 	if err != nil || status < 100 || status > 599 {
 		return 0, false
 	}

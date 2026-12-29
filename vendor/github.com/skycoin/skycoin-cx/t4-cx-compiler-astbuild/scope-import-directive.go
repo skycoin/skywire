@@ -214,9 +214,9 @@ func importScopedDeclared(prgrm *ast.CXProgram, pkg *ast.CXPackage, importedName
 	return importScopedGlobal(prgrm, pkg, importedName)
 }
 
-// importScopedSource returns the package an import into scope brings name of
+// ImportScopedSource returns the package an import into scope brings name of
 // file of pkg from, nil when name is declared in pkg or no import brings it.
-func importScopedSource(prgrm *ast.CXProgram, pkg *ast.CXPackage, file ast.SourceFileGid, importedName stringpool.StringGid) *ast.CXPackage {
+func ImportScopedSource(prgrm *ast.CXProgram, pkg *ast.CXPackage, file ast.SourceFileGid, importedName stringpool.StringGid) *ast.CXPackage {
 	if len(prgrm.ImportScoped) == 0 || importScopedDeclared(prgrm, pkg, importedName) {
 		return nil
 	}
@@ -243,7 +243,7 @@ func importScopedIdentifier(prgrm *ast.CXProgram, importedName stringpool.String
 		CompileErrorStatementFailureAdd(prgrm, err)
 		return nil
 	}
-	source := importScopedSource(prgrm, pkg, CurrentFile, importedName)
+	source := ImportScopedSource(prgrm, pkg, CurrentFile, importedName)
 	if source == nil {
 		return nil
 	}
@@ -300,7 +300,7 @@ func ImportScopedLocalsDeclare(prgrm *ast.CXProgram, names []*ast.CXArgument) {
 // importScopedStruct returns the struct name an import into scope brings into
 // file of pkg, nil when none does.
 func importScopedStruct(prgrm *ast.CXProgram, pkg *ast.CXPackage, file ast.SourceFileGid, structName stringpool.StringGid) *ast.CXStruct {
-	source := importScopedSource(prgrm, pkg, file, structName)
+	source := ImportScopedSource(prgrm, pkg, file, structName)
 	if source == nil {
 		return nil
 	}
@@ -314,7 +314,7 @@ func importScopedStruct(prgrm *ast.CXProgram, pkg *ast.CXPackage, file ast.Sourc
 // importScopedGlobalPackage returns the package an import into scope brings
 // the global name of the current file from, nil when none does.
 func importScopedGlobalPackage(prgrm *ast.CXProgram, pkg *ast.CXPackage, globalName stringpool.StringGid) *ast.CXPackage {
-	source := importScopedSource(prgrm, pkg, CurrentFile, globalName)
+	source := ImportScopedSource(prgrm, pkg, CurrentFile, globalName)
 	if source == nil || !importScopedGlobal(prgrm, source, globalName) {
 		return nil
 	}

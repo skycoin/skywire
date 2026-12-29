@@ -138,9 +138,6 @@ func (s *Lexer) fill() {
 	content := s.buf[b:s.bufferEnd]
 	if len(content)*2 > len(s.buf) {
 		s.bsize++
-		if s.bsize > LexerBufferMax {
-			s.bsize = LexerBufferMax
-		}
 		s.buf = make([]byte, 1<<s.bsize)
 		copy(s.buf, content)
 	} else if b > 0 {

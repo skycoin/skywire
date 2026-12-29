@@ -1,0 +1,23 @@
+package main
+
+// AgentChatTurnOutcomeCode is how a turn ended, which picks its reply and,
+// for a failed turn, the mark it leaves in the conversation. The replay of a
+// recording before AgentHostCallRecordingFormatRequestRepeats knows
+// LlmReplyUnusable in place of the outcomes after LlmHttpCallLimitReached.
+const (
+	AgentChatTurnOutcomeAnswered = iota
+	AgentChatTurnOutcomeConversationStarted
+	AgentChatTurnOutcomeConversationFull
+	AgentChatTurnOutcomeLlmContextFull
+	AgentChatTurnOutcomeLlmReplyUnusable
+	AgentChatTurnOutcomeLlmHttpCallLimitReached
+	AgentChatTurnOutcomeAnsweredIncomplete
+	AgentChatTurnOutcomeLlmConnectionFailed
+	AgentChatTurnOutcomeLlmTimeLimitPassed
+	AgentChatTurnOutcomeLlmRequestNotSent
+	AgentChatTurnOutcomeLlmServerErrorTemporary
+	AgentChatTurnOutcomeLlmServerErrorLasting
+	AgentChatTurnOutcomeLlmReplyJsonInvalid
+	AgentChatTurnOutcomeLlmReplyTextMissing
+	AgentChatTurnOutcomeLlmReplyBuiltinToolCallsTooMany
+)

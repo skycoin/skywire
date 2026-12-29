@@ -7,7 +7,7 @@ import (
 
 // CXProgramOperationRefused returns the lowest library opcode that prgrm
 // uses and its run does not enable, and 0 when there is none. Every way to
-// run a program checks it, core.ExecutorRun, execute.RunCompiled and
+// run a program checks it, programrun.ExecutorRun, execute.RunCompiled and
 // lower.Program, so no executor runs a refused program (decision D119).
 func (prgrm *CXProgram) CXProgramOperationRefused() int {
 	refused := 0
@@ -28,7 +28,7 @@ func (prgrm *CXProgram) CXProgramOperationRefused() int {
 			continue
 		}
 		// A seeded source draws the same numbers on every run.
-		if library == opcodetable.LibraryCodeRandom && prgrm.ProgramRandomSource != nil {
+		if library == opcodetable.LibraryCodeRandom && prgrm.ProgramRandomSeeded {
 			continue
 		}
 		if refused == 0 || code < refused {

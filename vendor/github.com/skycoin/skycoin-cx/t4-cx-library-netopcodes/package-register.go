@@ -1,8 +1,8 @@
 package netopcodes
 
 import (
+	networkbatch "github.com/skycoin/skycoin-cx/t1-cx-core-networkbatch"
 	opcodetable "github.com/skycoin/skycoin-cx/t1-cx-core-opcodetable"
-	networkbatch "github.com/skycoin/skycoin-cx/t1-cx-library-networkbatch"
 	ast "github.com/skycoin/skycoin-cx/t3-cx-core-ast"
 )
 
@@ -28,7 +28,7 @@ const (
 // constantAdd, actions.ConstI32Add in cx, which keeps the compiler out of
 // the cx build core.
 func ConstantsInit(constantAdd func(code int, constantName opcodetable.CXBuiltinName, constantI32 int32)) {
-	triggers := [networkbatch.NetTriggerCount]opcodetable.CXBuiltinName{"None", "Data", "Accepted", "Connected", "Listening", "Closed", "Error", "Timeout", "Dropped"}
+	triggers := [networkbatch.NetTriggerCount]opcodetable.CXBuiltinName{"None", "Data", "Accepted", "Connected", "Listening", "Closed", "Error", "Timeout", "Dropped", "Sent"}
 	for triggerIndex, triggerName := range triggers {
 		constantAdd(constNetTriggerFirst+triggerIndex, "net.Trigger"+triggerName, int32(triggerIndex))
 	}

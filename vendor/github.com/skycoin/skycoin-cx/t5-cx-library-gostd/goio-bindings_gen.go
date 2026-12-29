@@ -38,12 +38,12 @@ func goioFunctions() []extension.Function {
 
 // opGoioCopy is io.Copy, func(dst Writer, src Reader) (written int64, err error).
 func opGoioCopy(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(io.Writer)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(io.Writer)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*io.Writer)(nil))
 		return
 	}
-	input1, found1 := objectReferenceObject(inputs[1].I32Get(prgrm)).(io.Reader)
+	input1, found1 := objectReferenceObject(prgrm, inputs[1].I32Get(prgrm)).(io.Reader)
 	if !found1 {
 		objectReferenceFault(prgrm, inputs[1].I32Get(prgrm), (*io.Reader)(nil))
 		return
@@ -55,12 +55,12 @@ func opGoioCopy(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValu
 
 // opGoioCopyBuffer is io.CopyBuffer, func(dst Writer, src Reader, buf []byte) (written int64, err error).
 func opGoioCopyBuffer(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(io.Writer)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(io.Writer)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*io.Writer)(nil))
 		return
 	}
-	input1, found1 := objectReferenceObject(inputs[1].I32Get(prgrm)).(io.Reader)
+	input1, found1 := objectReferenceObject(prgrm, inputs[1].I32Get(prgrm)).(io.Reader)
 	if !found1 {
 		objectReferenceFault(prgrm, inputs[1].I32Get(prgrm), (*io.Reader)(nil))
 		return
@@ -74,12 +74,12 @@ func opGoioCopyBuffer(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.
 
 // opGoioCopyN is io.CopyN, func(dst Writer, src Reader, n int64) (written int64, err error).
 func opGoioCopyN(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(io.Writer)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(io.Writer)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*io.Writer)(nil))
 		return
 	}
-	input1, found1 := objectReferenceObject(inputs[1].I32Get(prgrm)).(io.Reader)
+	input1, found1 := objectReferenceObject(prgrm, inputs[1].I32Get(prgrm)).(io.Reader)
 	if !found1 {
 		objectReferenceFault(prgrm, inputs[1].I32Get(prgrm), (*io.Reader)(nil))
 		return
@@ -149,7 +149,7 @@ func opGoioErrUnexpectedEOFError(prgrm *ast.CXProgram, inputs []ast.CXValue, out
 
 // opGoioLimitReader is io.LimitReader, func(r Reader, n int64) Reader.
 func opGoioLimitReader(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(io.Reader)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(io.Reader)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*io.Reader)(nil))
 		return
@@ -161,7 +161,7 @@ func opGoioLimitReader(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast
 
 // opGoioReadAll is io.ReadAll, func(r Reader) ([]byte, error).
 func opGoioReadAll(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(io.Reader)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(io.Reader)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*io.Reader)(nil))
 		return
@@ -173,7 +173,7 @@ func opGoioReadAll(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXV
 
 // opGoioReadAtLeast is io.ReadAtLeast, func(r Reader, buf []byte, min int) (n int, err error).
 func opGoioReadAtLeast(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(io.Reader)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(io.Reader)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*io.Reader)(nil))
 		return
@@ -188,7 +188,7 @@ func opGoioReadAtLeast(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast
 
 // opGoioReadFull is io.ReadFull, func(r Reader, buf []byte) (n int, err error).
 func opGoioReadFull(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(io.Reader)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(io.Reader)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*io.Reader)(nil))
 		return
@@ -202,12 +202,12 @@ func opGoioReadFull(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CX
 
 // opGoioTeeReader is io.TeeReader, func(r Reader, w Writer) Reader.
 func opGoioTeeReader(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(io.Reader)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(io.Reader)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*io.Reader)(nil))
 		return
 	}
-	input1, found1 := objectReferenceObject(inputs[1].I32Get(prgrm)).(io.Writer)
+	input1, found1 := objectReferenceObject(prgrm, inputs[1].I32Get(prgrm)).(io.Writer)
 	if !found1 {
 		objectReferenceFault(prgrm, inputs[1].I32Get(prgrm), (*io.Writer)(nil))
 		return
@@ -219,7 +219,7 @@ func opGoioTeeReader(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.C
 // opGoioWriteString is io.WriteString, func(w Writer, s string) (n int, err error).
 // VIOLATION STRHOT-552: B, the bound Go function takes or gives text as Go strings, copied from or into program memory, see docs/GoStandardLibrary.md, #412.
 func opGoioWriteString(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(io.Writer)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(io.Writer)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*io.Writer)(nil))
 		return
@@ -232,7 +232,7 @@ func opGoioWriteString(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast
 
 // opGoioReaderRead is Reader.Read, func(p []byte) (n int, err error).
 func opGoioReaderRead(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(io.Reader)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(io.Reader)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*io.Reader)(nil))
 		return
@@ -246,7 +246,7 @@ func opGoioReaderRead(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.
 
 // opGoioWriterWrite is Writer.Write, func(p []byte) (n int, err error).
 func opGoioWriterWrite(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
-	input0, found0 := objectReferenceObject(inputs[0].I32Get(prgrm)).(io.Writer)
+	input0, found0 := objectReferenceObject(prgrm, inputs[0].I32Get(prgrm)).(io.Writer)
 	if !found0 {
 		objectReferenceFault(prgrm, inputs[0].I32Get(prgrm), (*io.Writer)(nil))
 		return

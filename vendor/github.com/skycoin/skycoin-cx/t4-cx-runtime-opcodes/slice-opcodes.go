@@ -72,7 +72,11 @@ func OpSliceLen(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValu
 		return
 	}
 
-	outputs[0].I32Set(prgrm, valuetypes.PtrToI32Cast(elementCount)) // TODO:PTR remove hardcode i32, should use ptr alias.
+	if uint64(elementCount) > uint64(valuetypes.MaxInt32) {
+		ast.RuntimeFaultRaise(prgrm, valuetypes.CXRuntimeInvalidCast)
+		return
+	}
+	outputs[0].I32Set(prgrm, int32(elementCount)) // TODO:PTR remove hardcode i32, should use ptr alias.
 }
 
 // TODO: Rework
@@ -541,7 +545,11 @@ func OpSliceCopy(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXVal
 		return
 	}
 
-	outputs[0].I32Set(prgrm, valuetypes.PtrToI32Cast(count/dstSizeBytes)) // TODO:PTR use ptr instead of i32
+	if uint64(count/dstSizeBytes) > uint64(valuetypes.MaxInt32) {
+		ast.RuntimeFaultRaise(prgrm, valuetypes.CXRuntimeInvalidCast)
+		return
+	}
+	outputs[0].I32Set(prgrm, int32(count/dstSizeBytes)) // TODO:PTR remove hardcode i32, should use ptr alias.
 }
 
 // opcodeIndexRead returns the i32 value as an index or length. A negative

@@ -549,7 +549,7 @@ func OperatorExpression(prgrm *ast.CXProgram, leftExprs []ast.CXExpression, righ
 		return
 	}
 
-	if (opcode == opcodetable.OpBoolAnd || opcode == opcodetable.OpBoolOr) && lastRightExpressionOperator == nil && (operandIndexed(prgrm, lastRightExpressionOutputTypeSig) || lastRightExpressionOutputArg != nil && len(lastRightExpressionOutputArg.DereferenceOperations) > 0) {
+	if (opcode == opcodetable.OpBoolAnd || opcode == opcodetable.OpBoolOr) && lastRightExpressionOperator == nil && (operandIndexed(prgrm, lastRightExpressionOutputTypeSig) || operandDereferenced(lastRightExpressionOutputArg)) {
 		lastRightExpressionOperator = shortCircuitOperandExpression(prgrm, lastRightExpressionIdx)
 		lastRightExpressionOutputTypeSig = prgrm.CXTypeSignatureFromArrayGet(prgrm.CXAtomicOps[lastRightExpressionIdx].OutputsGet(prgrm)[0])
 	}
@@ -649,6 +649,12 @@ func operandIndexed(prgrm *ast.CXProgram, sig *ast.CXTypeSignature) bool {
 		return len(prgrm.CXTypeSignatureArrayFromArrayGet(sig.Meta).Indexes) > 0
 	}
 	return false
+}
+
+// operandDereferenced reports whether reading the operand arg can fail on a pointer
+// or an index. A field counts, as in list.items[i].open the item is in the fields.
+func operandDereferenced(arg *ast.CXArgument) bool {
+	return arg != nil && (len(arg.DereferenceOperations) > 0 || len(arg.Fields) > 0)
 }
 
 // shortCircuitLinesPending marks the skip of a short-circuit jmp until ShortCircuitJumpsResolve sets it.

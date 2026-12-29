@@ -396,7 +396,7 @@ func PrimaryStructLiteral(prgrm *ast.CXProgram, structName ast.CXNameText, line 
 			return nil
 		}
 		structNameGid := prgrm.CXProgramNameIntern(structName)
-		if source := importScopedSource(prgrm, pkg, CurrentFile, structNameGid); source != nil {
+		if source := ImportScopedSource(prgrm, pkg, CurrentFile, structNameGid); source != nil {
 			if _, found := source.Structs[structNameGid]; found {
 				return PrimaryStructLiteralExternal(prgrm, prgrm.CXProgramNameText(source.NameGid), structName, line, column, structFields)
 			}

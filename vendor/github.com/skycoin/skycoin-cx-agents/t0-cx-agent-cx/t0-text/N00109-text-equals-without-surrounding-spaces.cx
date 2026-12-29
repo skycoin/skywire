@@ -1,0 +1,21 @@
+package texts
+
+import "sys/string"
+
+// EqualsWithoutSurroundingSpaces reports whether text is word with only
+// spaces and control bytes around it. The library trim does not run on vm.
+func EqualsWithoutSurroundingSpaces(text str, word str) (equals bool) {
+	equals = false
+	var start i32 = string.ByteIndexOfFirstSubstring(text, word)
+	if start < 0 {
+		return
+	}
+	var end i32 = start + string.ByteLength(word)
+	var bytes []ui8 = string.BytesOfString(text)
+	for position := 0; position < len(bytes); position++ {
+		if (position < start || position >= end) && bytes[position] > 32UB {
+			return
+		}
+	}
+	equals = true
+}

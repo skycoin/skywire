@@ -1,0 +1,28 @@
+package main
+
+import "sys/string"
+
+// NumberKeep takes the JSON value of bytes from start to end. Only a whole
+// number of up to nine digits is a count, null and other values report none.
+func (count *AgentLlmTokenCount) NumberKeep(body *AgentLlmHttpResponseBodyJsonText, bytes []ui8, start i32, end i32) {
+	count.reported = false
+	count.tokenCount = 0
+	if end <= start || end - start > 9 {
+		return
+	}
+	for position := start; position < end; position++ {
+		if bytes[position] < 48UB || bytes[position] > 57UB {
+			return
+		}
+	}
+	count.tokenCount = string.ParseDecimalI32(string.SubstringByByteRange(body.AgentLlmHttpResponseBodyJsonTextStr, start, end))
+	count.reported = true
+}
+
+// TextFormat returns the count in digits, or that it was not reported.
+func (count *AgentLlmTokenCount) TextFormat() (text str) {
+	text = "not reported"
+	if count.reported {
+		text = i32.str(count.tokenCount)
+	}
+}

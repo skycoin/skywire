@@ -53,7 +53,7 @@ func (cxe CXExpression) BreakOperator(prgrm *CXProgram) bool {
 	// Now an arena getter, site S0120.
 	expression, err := prgrm.CXAtomicOpGet(cxe.Index)
 	if err != nil {
-		panic(err)
+		prgrm.RunInvariantErrorReport(err)
 	}
 
 	expressionOperator := prgrm.CxIrState.CxIrStateFunctionGetOrNil(expression.Callee)
@@ -66,7 +66,7 @@ func (cxe CXExpression) ContinueOperator(prgrm *CXProgram) bool {
 	// Now an arena getter, site S0122.
 	expression, err := prgrm.CXAtomicOpGet(cxe.Index)
 	if err != nil {
-		panic(err)
+		prgrm.RunInvariantErrorReport(err)
 	}
 
 	expressionOperator := prgrm.CxIrState.CxIrStateFunctionGetOrNil(expression.Callee)
@@ -79,7 +79,7 @@ func (cxe CXExpression) UndTyped(prgrm *CXProgram) bool {
 	// Now an arena getter, site S0124.
 	expression, err := prgrm.CXAtomicOpGet(cxe.Index)
 	if err != nil {
-		panic(err)
+		prgrm.RunInvariantErrorReport(err)
 	}
 
 	expressionOperator := prgrm.CxIrState.CxIrStateFunctionGetOrNil(expression.Callee)
@@ -95,7 +95,7 @@ func (cxe CXExpression) LabelGet(prgrm *CXProgram) stringpool.StringGid {
 	// Now an arena getter, site S0126.
 	expression, err := prgrm.CXAtomicOpGet(cxe.Index)
 	if err != nil {
-		panic(err)
+		prgrm.RunInvariantErrorReport(err)
 	}
 
 	return expression.Label

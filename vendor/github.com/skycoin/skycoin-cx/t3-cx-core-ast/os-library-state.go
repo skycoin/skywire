@@ -1,7 +1,9 @@
+// VIOLATION HOST-082: H, the state of the file opcodes holds commands of the old layer. It moves to cx-host.
+
 package ast
 
 import (
-	hostcommand "github.com/skycoin/skycoin-cx/t0-cx-runtime-hostcommand"
+	hostcommand "github.com/skycoin/skycoin-cx/t0-cx-core-hostcommand"
 	stringpool "github.com/skycoin/skycoin-cx/t2-cx-core-stringpool"
 )
 

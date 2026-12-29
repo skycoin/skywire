@@ -1,0 +1,37 @@
+package main
+
+// agentChatTurnLlmRequestRepeatSchedule decides whether the request of turn
+// is sent again after outcomeCode, and if so counts the repeat, sets the wait
+// before it and moves the turn to the phase that waits. Only the request to
+// the LLM is repeated. The tool calls before it have run and stay as they are.
+func agentChatTurnLlmRequestRepeatSchedule(turn *AgentChatTurnDef, reply *AgentLlmReplyDef, outcomeCode i32) (scheduled bool) {
+	scheduled = false
+	if outcomeCode == AgentChatTurnOutcomeLlmConnectionFailed || outcomeCode == AgentChatTurnOutcomeLlmTimeLimitPassed || outcomeCode == AgentChatTurnOutcomeLlmServerErrorTemporary {
+		if turn.llmRequestTemporaryErrorRepeatCount >= AgentLlmRequestTemporaryErrorRepeatLimit {
+			return
+		}
+		turn.llmRequestRepeatWaitMilliseconds = AgentLlmRequestRepeatWaitFirstMilliseconds
+		if turn.llmRequestTemporaryErrorRepeatCount == 1 {
+			turn.llmRequestRepeatWaitMilliseconds = AgentLlmRequestRepeatWaitSecondMilliseconds
+		} else if turn.llmRequestTemporaryErrorRepeatCount == 2 {
+			turn.llmRequestRepeatWaitMilliseconds = AgentLlmRequestRepeatWaitThirdMilliseconds
+		}
+		if reply.retryAfterPresent {
+			turn.llmRequestRepeatWaitMilliseconds = AgentLlmRequestRepeatWaitLimitMilliseconds
+			if reply.retryAfterSeconds < AgentLlmRequestRepeatWaitLimitMilliseconds / 1000 {
+				turn.llmRequestRepeatWaitMilliseconds = reply.retryAfterSeconds * 1000
+			}
+		}
+		turn.llmRequestTemporaryErrorRepeatCount = turn.llmRequestTemporaryErrorRepeatCount + 1
+	} else if outcomeCode == AgentChatTurnOutcomeLlmReplyJsonInvalid || outcomeCode == AgentChatTurnOutcomeLlmReplyTextMissing || outcomeCode == AgentChatTurnOutcomeLlmReplyBuiltinToolCallsTooMany {
+		if turn.llmRequestUnusableReplyRepeatCount >= AgentLlmRequestUnusableReplyRepeatLimit {
+			return
+		}
+		turn.llmRequestRepeatWaitMilliseconds = 0
+		turn.llmRequestUnusableReplyRepeatCount = turn.llmRequestUnusableReplyRepeatCount + 1
+	} else {
+		return
+	}
+	turn.phaseCode = AgentChatTurnPhaseLlmRequestRepeatWait
+	scheduled = true
+}

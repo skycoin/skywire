@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"unsafe"
 
+	assert "github.com/skycoin/skycoin-cx/t0-cx-core-assert"
 	objmodel "github.com/skycoin/skycoin-cx/t1-cx-core-objmodel"
 )
 
@@ -20,6 +21,9 @@ type StringPool struct {
 	// StringPoolSlotCountMax is the most strings the pool holds, 0 for
 	// objmodel.GidCapMax. A test sets it to fill a pool.
 	StringPoolSlotCountMax uint32
+	// StringPoolRunInvariant is the run a failed check ends. It is nil in a
+	// pool of one library call, whose failure still unwinds to the edge of its run.
+	StringPoolRunInvariant *assert.RunInvariantState
 }
 
 // StringPoolInit sets up an empty pool with room for slotCap strings and
@@ -42,7 +46,7 @@ func (pool *StringPool) StringPoolInit(slotCap int, arenaCap int) {
 func (pool *StringPool) StringPoolIntern(bytes []byte) StringGid {
 	gid, room := pool.StringPoolInternBounded(bytes)
 	if !room {
-		stringPoolFullReport(len(pool.StringPoolOffsets), len(pool.StringPoolArena))
+		stringPoolFullReport(pool.StringPoolRunInvariant, len(pool.StringPoolOffsets), len(pool.StringPoolArena))
 	}
 	return gid
 }
@@ -51,7 +55,7 @@ func (pool *StringPool) StringPoolIntern(bytes []byte) StringGid {
 // the pool as it was when the pool has no room for bytes.
 func (pool *StringPool) StringPoolInternBounded(bytes []byte) (StringGid, bool) {
 	if pool.StringPoolFrozen {
-		stringPoolInternFrozenReport(bytes)
+		stringPoolInternFrozenReport(pool.StringPoolRunInvariant, bytes)
 	}
 	if len(bytes) == 0 {
 		return StringGidNil, true
@@ -145,7 +149,7 @@ func (pool *StringPool) StringPoolBytes(gid StringGid) []byte {
 	}
 	slot := objmodel.GidIndex(int64(gid))
 	if objmodel.GidTypeTag(int64(gid)) != StringGidTypeTag || objmodel.GidGeneration(int64(gid)) != objmodel.GidGenerationFirst || uint64(slot) >= uint64(len(pool.StringPoolOffsets)) {
-		objmodel.GidFirstGenerationFailureReport(int64(gid), StringGidTypeTag, len(pool.StringPoolOffsets))
+		objmodel.GidFirstGenerationFailureReport(pool.StringPoolRunInvariant, int64(gid), StringGidTypeTag, len(pool.StringPoolOffsets))
 	}
 	return pool.stringPoolSlotBytes(slot)
 }

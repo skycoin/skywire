@@ -7,9 +7,8 @@ import (
 	"math"
 	"os"
 
+	hostcommand "github.com/skycoin/skycoin-cx/t0-cx-core-hostcommand"
 	"github.com/skycoin/skycoin-cx/t0-cx-core-valuetypes"
-	"github.com/skycoin/skycoin-cx/t0-cx-library-driver/t0-cx-library-filetable"
-	hostcommand "github.com/skycoin/skycoin-cx/t0-cx-runtime-hostcommand"
 	"github.com/skycoin/skycoin-cx/t3-cx-core-ast"
 )
 
@@ -18,11 +17,6 @@ const (
 	OsSeekCurrent
 	OsSeekEnd
 )
-
-// ValidFile returns the open file of the handle resource of prgrm, nil for one that is not open.
-func ValidFile(prgrm *ast.CXProgram, resource int32) filetable.File {
-	return prgrm.ProgramFileGet(resource)
-}
 
 // osFileCommandRun runs OsLibraryCommand on the provider of prgrm, docs/Sandbox.md section 2.
 func osFileCommandRun(prgrm *ast.CXProgram) *hostcommand.CommandResult {
@@ -622,6 +616,7 @@ func OpOsWriteI8Slice(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.
 // OpOsGetWorkingDirectory is os.GetWorkingDirectory() (dir str): the working
 // directory the file system backing gives, ending in the path separator, or
 // the empty str when it has none, as the ram disk.
+// VIOLATION HOST-117: E, adds the path separator of the host, needs always a slash.
 func OpOsGetWorkingDirectory(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs []ast.CXValue) {
 	prgrm.ProgramOsLibrary.OsLibraryCommand = hostcommand.CommandWorkingDirectoryReadMake()
 	dir := osFileCommandRun(prgrm).CommandResultBytes
@@ -632,4 +627,5 @@ func OpOsGetWorkingDirectory(prgrm *ast.CXProgram, inputs []ast.CXValue, outputs
 	outputs[0].StrConcatSet(prgrm, dir, separator)
 }
 
+// VIOLATION HOST-118: E, gives the program the path separator of the host, needs always a slash.
 var osPathSeparator = [1]byte{os.PathSeparator}
