@@ -8,9 +8,11 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -825,7 +827,7 @@ func runUntilReload(parentCtx context.Context, conf *visorconfig.V1, opts Option
 		if conf.Hypervisor == nil {
 			mLog.Errorln("Hypervisor not started - hypervisor UI unavailable")
 		} else {
-			runBrowser(conf.Hypervisor.HTTPAddr, conf.Hypervisor.EnableTLS)
+			runBrowser(getHVAddr(conf))
 		}
 	}
 	<-ctx.Done()
@@ -1039,24 +1041,32 @@ func initLogger() *logging.MasterLogger {
 	return mLog
 }
 
-// runBrowser opens the hypervisor interface in the browser
-func runBrowser(httpAddr string, enableTLS bool) {
-	log := mLog.PackageLogger("visor:launch-browser")
+func getHVAddr(conf *visorconfig.V1) string {
+	if conf.Hypervisor == nil {
+		return ""
+	}
+	host, port, err := net.SplitHostPort(strings.TrimSpace(conf.Hypervisor.HTTPAddr))
+	if err != nil {
+		return ""
+	}
+	// a UI that listens on every address is opened on this computer
+	if ip := net.ParseIP(host); host == "" || ip != nil && ip.IsUnspecified() {
+		host = "127.0.0.1"
+	}
+	scheme := "http://"
+	if conf.Hypervisor.EnableTLS {
+		scheme = "https://"
+	}
+	return scheme + net.JoinHostPort(host, port)
+}
 
-	addr := httpAddr
-	if addr[0] == ':' {
-		addr = "localhost" + addr
-	}
-	if addr[:4] != "http" {
-		if enableTLS {
-			addr = "https://" + addr
-		} else {
-			addr = "http://" + addr
-		}
-	}
+// runBrowser opens the hypervisor interface in the browser as soon as it answers.
+func runBrowser(addr string) {
+	log := mLog.PackageLogger("visor:launch-browser")
 	go func() {
-		if !isHvRunning(addr, 5) {
-			log.Error("Cannot open hypervisor in browser: status check failed")
+		// a slow computer needs more than a minute
+		if !hypervisorUIWait(addr, 3*time.Minute) {
+			log.Error("Cannot open hypervisor in browser: it does not answer")
 			return
 		}
 		if err := webbrowser.Open(addr); err != nil {
@@ -1065,21 +1075,19 @@ func runBrowser(httpAddr string, enableTLS bool) {
 	}()
 }
 
-func isHvRunning(addr string, retries int) bool {
-	url := addr + "/api/ping"
-	for range retries {
-		time.Sleep(500 * time.Millisecond)
-		resp, err := http.Get(url) // nolint: gosec
+// hypervisorUIWait waits until something listens at the address of a URL.
+func hypervisorUIWait(addr string, timeout time.Duration) bool {
+	u, err := url.Parse(addr)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	for end := time.Now().Add(timeout); time.Now().Before(end); time.Sleep(500 * time.Millisecond) {
+		conn, err := net.DialTimeout("tcp", u.Host, time.Second)
 		if err != nil {
 			continue
 		}
-		err = resp.Body.Close()
-		if err != nil {
-			continue
-		}
-		if resp.StatusCode < 400 {
-			return true
-		}
+		_ = conn.Close() //nolint:errcheck,gosec
+		return true
 	}
 	return false
 }

@@ -437,7 +437,7 @@ func loadConfig() (*visorconfig.V1, error) {
 	if !compat {
 		return nil, errors.New("config version is incompatible")
 	}
-	if hypervisorUI {
+	if hypervisorUI && conf.Hypervisor == nil {
 		config := visorconfig.GenerateWorkDirConfig()
 		conf.Hypervisor = &config
 	}

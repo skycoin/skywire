@@ -113,6 +113,7 @@ try {
     Step "the icon without the service, as before"
     Icon
     Check (Page) "the page answers"
+    Check ((Visors)[0].CommandLine -match "--browser") "the visor opens the page when it is ready"
     Check ((Key) -eq $key -and (Denied) -eq "icontest0*") "with the key and the settings from before the update"
     Sky cli visor network set --deny icontest1* | Out-Null
     Check ((Denied) -eq "icontest1*") "it saves a setting"

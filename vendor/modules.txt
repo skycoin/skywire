@@ -159,7 +159,7 @@ github.com/0magnet/lolcat-go/lol
 # github.com/0magnet/metrics v1.44.1-0.20261104204112-415e795e7886
 ## explicit; go 1.24.0
 github.com/0magnet/metrics
-# github.com/0magnet/netscrape v0.0.1-0.20261209190723-44620afb0341
+# github.com/0magnet/netscrape v0.0.1-0.20261229033946-5b96385d6458
 ## explicit; go 1.26.0
 github.com/0magnet/netscrape
 # github.com/0magnet/osnotify v0.0.1-0.20261123113915-f41c4f8af1c7

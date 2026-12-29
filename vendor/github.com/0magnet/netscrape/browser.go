@@ -140,6 +140,9 @@ type tab struct {
 	directSrc string
 	// directNavWired guards the one-time load listener that notices it.
 	directNavWired bool
+	// directPending: a natively rendered page was asked for and has not been
+	// seen in the frame yet. directReloading: it was asked for a second time.
+	directPending, directReloading bool
 	// originLoaded: this browser has just pointed the frame at a real-origin
 	// page, and the page has not yet said where it landed (originMoved).
 	originLoaded bool
@@ -330,6 +333,7 @@ func displayURL(src string) string {
 func load(t *tab, url string) {
 	fromHistory := t.fromHistory
 	t.fromHistory = false
+	t.directPending, t.directReloading = false, false
 	t.startedAt, t.readyAt, t.isOrigin, t.cached = nowMs(), 0, false, false
 	// Name the tab after where it is. "tab 3" tells a person nothing once
 	// three of them are open; the host is what they recognize, and it fits in
@@ -359,6 +363,7 @@ func load(t *tab, url string) {
 				t.frame.Call("removeAttribute", "sandbox")
 				setLoading(t, true)
 				t.directSrc = src
+				t.directPending = true
 				t.frame.Set("src", src)
 				watchDirectNav(t)
 				// A natively rendered page is same-origin, so its title and
@@ -613,12 +618,18 @@ func watchDirectNav(t *tab) {
 		if !w.Truthy() {
 			return nil
 		}
-		href := w.Get("location").Get("href")
-		if href.Type() != js.TypeString {
-			return nil
+		cur, readable := locationHref(w)
+		if t.directPending {
+			t.directPending = false
+			// The start page can finish after src was set and take its place.
+			// Ask once more, so an address that cannot load does not loop.
+			if !readable || cur == "" || strings.HasPrefix(cur, "about:") {
+				t.directReloading = true
+				t.frame.Set("src", t.directSrc)
+				return nil
+			}
 		}
-		cur := href.String()
-		if cur == "" || cur == "about:blank" || cur == t.directSrc {
+		if !readable || cur == "" || strings.HasPrefix(cur, "about:") || cur == t.directSrc {
 			return nil
 		}
 		// Also not a self-navigation when it matches where history already
@@ -648,6 +659,21 @@ func watchDirectNav(t *tab) {
 	}))
 }
 
+// locationHref reads a window's address, false when it is cross-origin. It goes
+// through Call: wasm_exec.js catches a throw there, but not in Value.Get.
+func locationHref(w js.Value) (href string, ok bool) {
+	defer func() {
+		if recover() != nil {
+			href, ok = "", false
+		}
+	}()
+	v := js.Global().Get("Reflect").Call("get", w.Get("location"), "href")
+	if v.Type() != js.TypeString {
+		return "", false
+	}
+	return v.String(), true
+}
+
 // watchDirect reads a natively rendered page's title and icon once it has
 // loaded. It is same-origin by construction (DirectLoader only claims URLs the
 // host serves), so the document is simply readable — but a single-page app
@@ -674,6 +700,10 @@ func watchDirect(t *tab, url string) {
 	}
 	var onLoad js.Func
 	onLoad = js.FuncOf(func(_ js.Value, _ []js.Value) any {
+		if t.directReloading { // this load was another page, ours comes next
+			t.directReloading = false
+			return nil
+		}
 		setLoading(t, false)
 		read()
 		// The second read catches an SPA that titles itself after routing.
