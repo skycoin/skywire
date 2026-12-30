@@ -6,6 +6,34 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
+## 1.3.151
+
+The Files page connects directly to more devices and shows the drives, and the tray icon on
+Windows comes back after a reboot.
+
+### Added
+
+- The Files page lists the start folder, the drives of a Windows computer, the shared storage
+  of a phone and USB drives. Folders can be saved there too. (#6946)
+
+### Changed
+
+- The Files page, the terminal and file copies try all direct connection types at once and go
+  on in the background, so that two phones on mobile data can connect with WebRTC. (#6945)
+- Windows: while the service starts at boot, the tray icon also comes at each login. An update
+  adds it when the service was enabled before. (#6947)
+- Windows: the icons on the desktop and in the Start menu show no console window while the
+  service runs. (#6947)
+
+### Fixed
+
+- A phone on mobile data refused the direct connection that the Files page asked for, so the
+  files went over DMSG. (#6948)
+- A phone on mobile data forgot after a restart of Skywire that it should save data, and made
+  about 20 connections. (#6948)
+- The entry for the VPN page in the tray menu stayed gray when Skywire ran as a service.
+  (#6947)
+
 ## 1.3.150
 
 The service for Windows starts also when the Skywire folder holds files of its own, and the
