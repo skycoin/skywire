@@ -102,7 +102,8 @@ func (v *Visor) ensureFastTransportCtx(ctx context.Context, remotePK cipher.PubK
 		first, later := fastTransportWaves(v.tpM.PreferredDirectCreateOrder())
 		race := fastTransportRace{
 			save: func(ctx context.Context, t tptypes.Type) (*transport.ManagedTransport, error) {
-				return v.tpM.SaveTransport(ctx, remotePK, t, transport.LabelAutomatic)
+				// A peer on mobile data refuses automatic ones.
+				return v.tpM.SaveTransport(ctx, remotePK, t, transport.LabelUser)
 			},
 			drop:       func(tp *transport.ManagedTransport) { v.tpM.DeleteTransport(tp.Entry.ID) },
 			laterAfter: fastTransportLaterAfter,

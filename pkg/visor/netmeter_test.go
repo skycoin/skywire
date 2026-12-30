@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -260,4 +261,28 @@ func TestNetworkEventOverRPC(t *testing.T) {
 	require.Equal(t, visorapi.ModeLean, v.NetworkState().Mode)
 	require.NoError(t, api.NetworkEvent(visorapi.NetworkEvent{Event: "moved", Metered: new(false), Source: "android"}))
 	require.Equal(t, visorapi.ModeNormal, v.NetworkState().Mode)
+}
+
+// TestMeterReportSurvivesReload checks that the visor after a Reload knows that the network is
+// metered, though the app reports only changes.
+func TestMeterReportSurvivesReload(t *testing.T) {
+	opts := Options{meterReport: new(atomic.Pointer[visorapi.NetworkEvent])}
+	metered := true
+	first, _ := meterVisor(t)
+	first.opts = opts
+	require.NoError(t, first.NetworkEvent(visorapi.NetworkEvent{Event: "changed", Metered: &metered, Interface: "rmnet0"}))
+
+	next, _ := meterVisor(t)
+	next.opts = opts
+	next.meterReportRestore()
+	require.True(t, next.inboundAutomaticRefused())
+	next.meterEvaluate()
+	require.Equal(t, visorapi.ModeLean, next.meter.mode)
+
+	metered = false
+	require.NoError(t, next.NetworkEvent(visorapi.NetworkEvent{Event: "changed", Metered: &metered}))
+	last, _ := meterVisor(t)
+	last.opts = opts
+	last.meterReportRestore()
+	require.False(t, last.inboundAutomaticRefused())
 }

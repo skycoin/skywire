@@ -2,7 +2,10 @@
 package visor
 
 import (
+	"sync/atomic"
+
 	"github.com/skycoin/skywire/pkg/ptyfsdocuments"
+	"github.com/skycoin/skywire/pkg/visor/visorapi"
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
 
@@ -60,4 +63,8 @@ type Options struct {
 	// reloadConfigs carries the config Reload read to the run that owns the
 	// visor, which then ends this visor and starts the next one with it.
 	reloadConfigs chan *visorconfig.V1
+
+	// meterReport is the last report on the network, for the next visor after a
+	// Reload. The app sends one only when the network changes.
+	meterReport *atomic.Pointer[visorapi.NetworkEvent]
 }

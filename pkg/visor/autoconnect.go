@@ -103,6 +103,11 @@ func (a *autoconnector) Run(ctx context.Context, v *Visor) (err error) {
 				continue
 			}
 
+			if v.meter.lean.Load() {
+				a.log.Debug("Metered network, skipping autoconnect")
+				continue
+			}
+
 			a.log.Infoln("Fetching public visors")
 
 			// fetch public visors

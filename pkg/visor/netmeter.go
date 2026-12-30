@@ -323,6 +323,24 @@ func (v *Visor) tpMLocked() *transport.Manager {
 	return v.tpM
 }
 
+// meterReportRestore takes over the report the visor before a Reload had.
+func (v *Visor) meterReportRestore() {
+	if v.opts.meterReport == nil {
+		return
+	}
+	last := v.opts.meterReport.Load()
+	if last == nil {
+		return
+	}
+	s := &v.meter
+	s.mu.Lock()
+	s.reported, s.reporter, s.reportedIf = last.Metered, last.Source, last.Interface
+	metered, _ := s.meteredNow()
+	s.mu.Unlock()
+	// The levers follow at the first check. This stops autoconnect until then.
+	s.lean.Store(metered && modeLevel(v.meteredMode()) >= 1)
+}
+
 // NetworkEvent takes an app's report of a move, a metered flag, or "offline" or "online".
 func (v *Visor) NetworkEvent(ev visorapi.NetworkEvent) error {
 	switch ev.Event {
@@ -341,6 +359,9 @@ func (v *Visor) NetworkEvent(ev visorapi.NetworkEvent) error {
 		s.reported, s.reporter = &m, src
 	}
 	s.reportedIf = ev.Interface
+	if r := v.opts.meterReport; r != nil {
+		r.Store(&visorapi.NetworkEvent{Metered: s.reported, Interface: s.reportedIf, Source: s.reporter})
+	}
 	s.mu.Unlock()
 	switch ev.Event {
 	case "moved":
