@@ -8,6 +8,7 @@ package netutil
 import (
 	"fmt"
 	"net"
+	"slices"
 	"strings"
 )
 
@@ -49,6 +50,25 @@ func ExtractPort(addr net.Addr) (uint16, error) {
 	default:
 		return 0, fmt.Errorf("extract port: invalid address: %s", addr.String())
 	}
+}
+
+// ipv6GlobalUnicast is the only IPv6 space in use on the internet, RFC 4291 section 2.4.
+// The others are 6to4, Teredo and documentation, which no peer can dial.
+var (
+	ipv6GlobalUnicast = &net.IPNet{IP: net.ParseIP("2000::"), Mask: net.CIDRMask(3, 128)}
+	ipv6NotDialable   = []*net.IPNet{
+		{IP: net.ParseIP("2002::"), Mask: net.CIDRMask(16, 128)},
+		{IP: net.ParseIP("2001::"), Mask: net.CIDRMask(32, 128)},
+		{IP: net.ParseIP("2001:db8::"), Mask: net.CIDRMask(32, 128)},
+	}
+)
+
+// IsPublicIPv6 reports whether ip is an IPv6 address peers on the internet can dial.
+func IsPublicIPv6(ip net.IP) bool {
+	if ip == nil || ip.To4() != nil || !ipv6GlobalUnicast.Contains(ip) {
+		return false
+	}
+	return !slices.ContainsFunc(ipv6NotDialable, func(n *net.IPNet) bool { return n.Contains(ip) })
 }
 
 // virtualIfacePrefixes names interfaces that never carry a path a peer can

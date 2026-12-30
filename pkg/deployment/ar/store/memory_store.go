@@ -33,12 +33,7 @@ func (s *memStore) Bind(_ context.Context, netType types.Type, pk cipher.PubKey,
 	// A dual-stack visor binds once per family, so keep the family this bind does not carry
 	// instead of overwriting it.
 	if existing, ok := s.visorData[netType][pk.String()]; ok {
-		if visorData.RemoteAddr == "" && existing.RemoteAddr != "" {
-			visorData.RemoteAddr = existing.RemoteAddr
-		}
-		if visorData.RemoteAddrV6 == "" && existing.RemoteAddrV6 != "" {
-			visorData.RemoteAddrV6 = existing.RemoteAddrV6
-		}
+		keepOtherFamily(&visorData, existing)
 	}
 
 	s.visorData[netType][pk.String()] = visorData

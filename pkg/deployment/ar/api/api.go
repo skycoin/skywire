@@ -327,6 +327,14 @@ func isPublicIPv6(ip net.IP) bool {
 	return true
 }
 
+// declaredIPv6 is the public IPv6 a visor declares, or "" when it is not one.
+func declaredIPv6(la addrresolver.LocalAddresses) string {
+	if isPublicIPv6(net.ParseIP(la.PublicIPv6)) {
+		return la.PublicIPv6
+	}
+	return ""
+}
+
 // splitFamilyAddr returns addr (host or host:port) as v4 or v6, v4 if unparseable.
 // The store merges per family, so a dual-stack visor's two binds form one record (#1525).
 func splitFamilyAddr(addr string) (v4, v6 string) {
@@ -680,6 +688,12 @@ func (a *API) sendDialRequest(dialerPK, dialeePK cipher.PubKey, dialeeVisorData 
 		PK:   dialeePK,
 		Addr: dialeeVisorData.RemoteAddr,
 	}
+	if v6 := dialeeVisorData.RemoteAddrV6; v6 != "" {
+		if _, _, err := net.SplitHostPort(v6); err != nil {
+			v6 = net.JoinHostPort(v6, dialeeVisorData.Port)
+		}
+		remote.AddrV6 = v6
+	}
 
 	data, err := json.Marshal(remote)
 	if err != nil {
@@ -905,6 +919,9 @@ func (a *API) bindSUDPH(conn net.Conn, remoteAddr, strPK string) {
 	}
 
 	v4SUDPH, v6SUDPH := splitFamilyAddr(a.effectiveSUDPHAddr(remoteAddr, localAddresses, pk))
+	if v6SUDPH == "" {
+		v6SUDPH = declaredIPv6(localAddresses)
+	}
 	visorData := addrresolver.VisorData{
 		RemoteAddr:     v4SUDPH,
 		RemoteAddrV6:   v6SUDPH,
@@ -992,6 +1009,9 @@ func (a *API) bindSUDPH(conn net.Conn, remoteAddr, strPK string) {
 			if err := json.Unmarshal(data, &localAddresses); err == nil && localAddresses.Port != "" {
 				// Apply the hairpin SNAT override here too, or re-register stores the bridge address.
 				v4Re, v6Re := splitFamilyAddr(a.effectiveSUDPHAddr(fromAddr, localAddresses, pk))
+				if v6Re == "" {
+					v6Re = declaredIPv6(localAddresses)
+				}
 				newVisorData := addrresolver.VisorData{
 					RemoteAddr:     v4Re,
 					RemoteAddrV6:   v6Re,
