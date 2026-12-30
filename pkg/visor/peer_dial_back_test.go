@@ -109,6 +109,7 @@ func TestDirectOrDialBack(t *testing.T) {
 				err := directOrDialBack(t.Context(), peerDialBackAfter, answer(test.direct, test.directErr, &direct), answer(test.back, test.backErr, &asked))
 				require.ErrorIs(t, err, test.fails)
 				require.Equal(t, test.took, time.Since(start))
+				synctest.Wait() // the losing side has returned
 				require.Equal(t, test.asked, asked)
 				if errors.Is(test.backErr, errPeerNotManaged) {
 					require.Equal(t, failed, err)

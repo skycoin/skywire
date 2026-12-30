@@ -18,13 +18,6 @@ import (
 	types "github.com/skycoin/skywire/pkg/transport/types"
 )
 
-func setIPv6Routed(t *testing.T, routed bool) {
-	t.Helper()
-	prev := ipv6Routed
-	ipv6Routed = func() bool { return routed }
-	t.Cleanup(func() { ipv6Routed = prev })
-}
-
 func listenLoopback6(t *testing.T) net.PacketConn {
 	t.Helper()
 	pc, err := net.ListenPacket("udp6", "[::1]:0")

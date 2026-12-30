@@ -1088,6 +1088,8 @@ main:has(.rtree) { max-width: 1600px; }
 .files-root .mi { vertical-align: middle; color: rgb(var(--amber)); }
 .files-steps { display: flex; flex-wrap: wrap; gap: 4px; margin: 8px 0; }
 .files-saved { display: contents; }
+#files-downloads { position: sticky; top: 57px; z-index: 5; background: var(--bar-bg); }
+.files-download { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 0; padding: 6px 0; overflow-wrap: anywhere; }
 .files-saved-one { display: inline-flex; align-items: center; }
 .files-saved-one .mi { font-size: 16px; }
 .files-list td.name { overflow-wrap: anywhere; }

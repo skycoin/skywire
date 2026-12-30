@@ -83,6 +83,7 @@ func (hv *Hypervisor) ui2Routes(r *httputil.Router) {
 		hv.ui2DmsgRoutes(r)
 		hv.ui2SettingsRoutes(r)
 		hv.ui2AlertsRoutes(r)
+		hv.ui2MeterRoutes(r)
 	})
 }
 

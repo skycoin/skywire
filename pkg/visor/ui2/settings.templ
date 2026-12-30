@@ -5,6 +5,7 @@ import "strconv"
 // SettingsPage is the settings tab.
 templ SettingsPage(s Settings) {
 	@VisorLayout(s.PK, "settings") {
+		<div hx-get={ VisorURL(s.PK, "settings/meter") } hx-trigger="load" hx-swap="outerHTML"></div>
 		@ErrorBox(s.Err)
 		if s.Path != "" {
 			<p class="small">

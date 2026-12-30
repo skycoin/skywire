@@ -90,6 +90,10 @@ function ui2EmbedHref(href) {
 		var stop = e.target.closest('[data-files-cancel]');
 		if (stop) htmx.trigger(stop.closest('form'), 'htmx:abort');
 	});
+	// The server lists a download as soon as it is asked for it.
+	document.addEventListener('click', function (e) {
+		if (e.target.closest('a[download]') && document.getElementById('files-downloads')) setTimeout(function () { htmx.trigger(document.body, 'filesDownload'); }, 700);
+	});
 	// filesSpeed is the rate over the last seconds, so that a stall shows.
 	function filesSpeed(sending, loaded) {
 		var now = Date.now(), seen = sending.filesSeen;

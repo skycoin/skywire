@@ -1,0 +1,39 @@
+package ui2
+
+// Meter is the data-saving switch of the settings tab.
+type Meter struct {
+	PK string
+	// Saving is true when the visor saves data on a metered network.
+	Saving bool
+	// Metered is true while the network counts as metered.
+	Metered     bool
+	Unavailable bool
+	Err         string
+}
+
+func (m Meter) state() string {
+	switch {
+	case !m.Metered:
+		return "meter.not-metered"
+	case m.Saving:
+		return "meter.saving"
+	}
+	return "meter.not-saving"
+}
+
+// MeterPanel saves the switch as soon as it changes.
+templ MeterPanel(m Meter) {
+	<section id="meter" class="card sub">
+		<div class="head"><h2>{ T(ctx, "meter.title") }</h2></div>
+		@ErrorBox(m.Err)
+		if m.Unavailable {
+			<p class="dim">{ T(ctx, "meter.unavailable") }</p>
+		} else if m.Err == "" {
+			<form hx-put={ VisorURL(m.PK, "settings/meter") } hx-trigger="change" hx-target="#meter" hx-swap="outerHTML">
+				<label class="check"><input type="checkbox" name="saving" value="1" checked?={ m.Saving }/> { T(ctx, "meter.switch") }</label>
+			</form>
+			<p class="small dim">{ T(ctx, "meter.help") }</p>
+			<p class="small">{ T(ctx, m.state()) }</p>
+		}
+	</section>
+}

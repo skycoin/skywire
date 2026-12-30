@@ -10,6 +10,7 @@ templ FilesPage(f Files) {
 		</div>
 		<p class="small dim">{ T(ctx, "files.help") }</p>
 		@FilesPlaces(f, nil, false)
+		@FilesDownloads(f.PK, nil)
 		@FilesSection(f)
 	}
 }
@@ -140,4 +141,21 @@ templ FilesPlaces(f Files, places []FilesPlace, loaded bool) {
 		<button class="icon-btn sm" type="button" data-files-save title={ T(ctx, "files.place-save") } aria-label={ T(ctx, "files.place-save") }><span class="mi">star_border</span></button>
 		<button class="icon-btn sm" type="button" data-files-refresh title={ T(ctx, "files.places-refresh") } aria-label={ T(ctx, "files.places-refresh") }><span class="mi">refresh</span></button>
 	</nav>
+}
+
+// FilesDownloads shows how far the running downloads are, which the browser counts
+// only in its own list, and not on a phone.
+templ FilesDownloads(pk string, downloads []FilesDownload) {
+	<div id="files-downloads" hx-get={ Files{PK: pk}.url("/downloads") } hx-trigger={ filesDownloadsTrigger(downloads) } hx-swap="outerHTML">
+		for _, d := range downloads {
+			<p class="files-download small">
+				<span class="mi">file_download</span>
+				<span class="mono">{ d.Name }</span>
+				if d.Size > 0 {
+					<progress max={ strconv.FormatInt(d.Size, 10) } value={ strconv.FormatInt(d.Sent, 10) } aria-label={ d.Name }></progress>
+				}
+				<span>{ d.progress(ctx) }</span>
+			</p>
+		}
+	</div>
 }

@@ -90,18 +90,19 @@ type Hypervisor struct {
 	c     visorconfig.HypervisorConfig
 	visor *Visor
 	// ptyFsFiles are the pty fs documents the app has open.
-	ptyFsFiles   ptyFsOpenFiles
-	fileSessions fileSessions           // of the Files tab
-	remoteVisors map[cipher.PubKey]Conn // connected remote visors to hypervisor
-	dmsgC        *dmsg.Client
-	users        *usermanager.UserManager
-	mu           *sync.RWMutex
-	vsMu         *sync.RWMutex
-	selfConn     Conn
-	updater      hostUpdater // nil where the visor cannot update itself
-	logger       *logging.Logger
-	tpvizServer  *tpviz.Server
-	lanDmsg      *LANDmsgServer // embedded LAN DMSG server (nil if disabled)
+	ptyFsFiles    ptyFsOpenFiles
+	fileSessions  fileSessions           // of the Files tab
+	fileDownloads fileDownloads          // of the Files tab
+	remoteVisors  map[cipher.PubKey]Conn // connected remote visors to hypervisor
+	dmsgC         *dmsg.Client
+	users         *usermanager.UserManager
+	mu            *sync.RWMutex
+	vsMu          *sync.RWMutex
+	selfConn      Conn
+	updater       hostUpdater // nil where the visor cannot update itself
+	logger        *logging.Logger
+	tpvizServer   *tpviz.Server
+	lanDmsg       *LANDmsgServer // embedded LAN DMSG server (nil if disabled)
 
 	// links holds goodbyes and call back outcomes, see visorState.
 	links linkTable
