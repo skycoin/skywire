@@ -172,6 +172,11 @@ func (v *Visor) lookupPublicIP(ctx context.Context, log *logging.Logger) publicI
 		}
 	}
 
+	// No session runs over IPv6 when the dmsg servers are IPv4 only.
+	if r.v6 == "" && !v.hidesAddress() {
+		r.v6 = netutil.PublicIPv6()
+	}
+
 	if r.geo == nil {
 		if local := LookupGeo(r.v4); local != nil {
 			log.WithField("country", local.CountryCode).Debug("Got geolocation from embedded GeoIP database (fallback)")

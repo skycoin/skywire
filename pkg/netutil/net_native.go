@@ -207,6 +207,24 @@ func routeSource(network, addr string) string {
 	return ""
 }
 
+// PublicIPv6 is the public IPv6 address internet traffic leaves from, or "". IPv6 has no
+// address translation, so the interface holds the address peers see.
+func PublicIPv6() string {
+	return publicIPv6Of(RouteInterfaces(), AdvertisePolicy())
+}
+
+func publicIPv6Of(routes []IfaceAddr, pol AddrPolicy) string {
+	for _, r := range routes {
+		if !IsPublicIPv6(r.IP) || (IsVirtualInterface(r.Name) && !pol.AllowsNamed(r.Name)) {
+			continue
+		}
+		if pol.IsZero() || pol.Permits(r.Name, r.IP) {
+			return r.IP.String()
+		}
+	}
+	return ""
+}
+
 // IfaceAddr is one address and the interface holding it.
 type IfaceAddr struct {
 	Name string

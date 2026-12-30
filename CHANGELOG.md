@@ -22,6 +22,9 @@ updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
 - The tray icon says that Skywire is not running once the visor stops, and grays out the
   entries that need it. It also has its whole menu when it starts before the visor.
+- A visor registers its public IPv6 address, which it learned only from DMSG servers with IPv6
+  before, and hole punching (sudph) uses IPv6 too. Two devices behind different IPv4 networks
+  can reach each other directly when both have IPv6.
 - The check for a new version goes on when the page is left, and its error is short.
 
 ## 1.3.151

@@ -159,6 +159,9 @@ func (c *resolvedClient) dialPublic(ctx context.Context, visorData addrresolver.
 	// Single-stack peers are dialed directly (#1525).
 	addrV4 := canonicalAddr(visorData.RemoteAddr, visorData.Port)
 	addrV6 := canonicalAddr(visorData.RemoteAddrV6, visorData.Port)
+	if addrV4 != "" && !ipv6Routed() {
+		addrV6 = ""
+	}
 	switch {
 	case addrV6 != "" && addrV4 != "":
 		c.log.Debugf("Happy Eyeballs: dual-stack %s (v6) / %s (v4)", addrV6, addrV4)
@@ -176,6 +179,12 @@ func (c *resolvedClient) dialPublic(ctx context.Context, visorData addrresolver.
 	default:
 		return nil, fmt.Errorf("visor data has neither RemoteAddr nor RemoteAddrV6")
 	}
+}
+
+// ipv6Routed reports whether this host has an IPv6 route, a variable for tests.
+var ipv6Routed = func() bool {
+	_, v6 := netutil.RouteSourceIPs()
+	return v6 != ""
 }
 
 // v6HeadStart bounds the v6 attempt, RFC 8305's 250ms widened to 1s for slow v6 routes.

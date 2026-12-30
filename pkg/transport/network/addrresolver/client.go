@@ -1136,6 +1136,8 @@ func (c *httpClient) isReady() bool {
 type RemoteVisor struct {
 	PK   cipher.PubKey
 	Addr string
+	// AddrV6 is the visor's IPv6 host:port, absent when it has none.
+	AddrV6 string `json:",omitempty"`
 }
 
 // readSUDPHIntoChan forwards RemoteVisor entries to out, which it never closes. On close, a

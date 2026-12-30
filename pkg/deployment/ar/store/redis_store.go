@@ -138,12 +138,7 @@ func (s *redisStore) resolve(ctx context.Context, key string) (addrresolver.Viso
 func (s *redisStore) bindWithIndex(ctx context.Context, netType types.Type, pk cipher.PubKey, visorData addrresolver.VisorData) error {
 	key := getKey(string(netType), pk)
 	if existing, err := s.resolve(ctx, key); err == nil {
-		if visorData.RemoteAddr == "" && existing.RemoteAddr != "" {
-			visorData.RemoteAddr = existing.RemoteAddr
-		}
-		if visorData.RemoteAddrV6 == "" && existing.RemoteAddrV6 != "" {
-			visorData.RemoteAddrV6 = existing.RemoteAddrV6
-		}
+		keepOtherFamily(&visorData, existing)
 	}
 	raw, err := json.Marshal(visorData)
 	if err != nil {

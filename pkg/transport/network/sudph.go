@@ -139,6 +139,8 @@ func (c *sudphClient) acceptAddresses(conn net.PacketConn, addrCh <-chan addrres
 	sameLANCache := make(map[cipher.PubKey]*lanCache)
 
 	for addr := range addrCh {
+		c.punchIPv6(conn, addr.AddrV6)
+
 		// Check if the remote visor shares our public IP (same LAN)
 		// If so, try to send hole punch to their LAN addresses instead
 		localPublicIP := c.ar.LocalPublicIP()
@@ -199,6 +201,22 @@ func (c *sudphClient) acceptAddresses(conn net.PacketConn, addrCh <-chan addrres
 		c.announceDial(types.SUDPH, udpAddr.String())
 
 		conn.WriteTo([]byte(holePunchMessage), udpAddr) //nolint:errcheck,gosec
+	}
+}
+
+// punchIPv6 opens the firewalls on the IPv6 path, which the peer tries first.
+func (c *sudphClient) punchIPv6(conn net.PacketConn, addr string) {
+	if addr == "" || !ipv6Routed() {
+		return
+	}
+	udpAddr, err := net.ResolveUDPAddr("udp6", addr)
+	if err != nil {
+		c.log.WithError(err).Debugf("Unusable IPv6 address %q from the address resolver", addr)
+		return
+	}
+	c.announceDial(types.SUDPH, udpAddr.String())
+	if _, err := conn.WriteTo([]byte(holePunchMessage), udpAddr); err != nil {
+		c.log.WithError(err).Debugf("IPv6 hole punch to %s failed", udpAddr)
 	}
 }
 
