@@ -4,8 +4,10 @@
 package visor
 
 import (
+	"errors"
 	"fmt"
 	"net"
+	"net/rpc"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -15,6 +17,7 @@ import (
 	"github.com/gen2brain/dlgs"
 	"github.com/toqueteos/webbrowser"
 
+	"github.com/skycoin/skywire/pkg/hostservice"
 	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/servicedisc"
 	"github.com/skycoin/skywire/pkg/skyenv"
@@ -44,6 +47,9 @@ var (
 	mSuspend        *systray.MenuItem // toggle: suspend / resume the visor
 	mAutoconnect    *systray.MenuItem // checkbox: public autoconnect on/off
 	mQuit           *systray.MenuItem
+	mVisorStopped   *systray.MenuItem // a gray line, shown while no visor answers
+	mServiceStart   *systray.MenuItem // shown while the service is stopped
+	mServiceBoot    *systray.MenuItem // checkbox: the service starts with the computer
 
 	vpnTray   *appTray
 	proxyTray *appTray
@@ -61,6 +67,7 @@ type appTray struct {
 	menu    *systray.MenuItem
 	status  *systray.MenuItem
 	button  *systray.MenuItem
+	list    *systray.MenuItem // the submenu of servers
 	servers []*systray.MenuItem
 
 	mx         sync.Mutex
@@ -75,13 +82,16 @@ func getOnGUIReady(icon []byte, conf *visorconfig.V1) func() {
 
 	return func() {
 		systray.SetTemplateIcon(icon, icon)
-		systray.SetTooltip("Skywire")
+		initServiceBtns()
 		initUIBtns(conf)
-		initClientBtns(conf, logger)
+		initClientBtns()
 		initVisorControlBtns(conf)
 		initAdvancedButton()
 		initQuitBtn()
+		trayVisorAnswersSet(false)
+		rpcC = &trayRPC{addr: conf.CLIAddr, log: logger.PackageLogger("systray:rpc_client")}
 		go handleUserInteraction(conf, doneCh)
+		go visorPollsStart(conf, rpcC)
 	}
 }
 
@@ -136,11 +146,97 @@ func initUIBtns(vc *visorconfig.V1) {
 	}
 
 	go func() {
-		for !isHypervisorRunning(hvAddr) {
-			time.Sleep(time.Second)
+		for ; ; time.Sleep(trayRPCPoll) {
+			if isHypervisorRunning(hvAddr) {
+				mOpenHypervisor.Enable()
+			} else {
+				mOpenHypervisor.Disable()
+			}
 		}
-		mOpenHypervisor.Enable()
 	}()
+}
+
+// initServiceBtns adds what the menu shows about the service. The rest of the menu waits for
+// a visor, so these buttons have their own goroutines.
+func initServiceBtns() {
+	mVisorStopped = systray.AddMenuItem(trayText("visor-stopped"), "")
+	mVisorStopped.Disable()
+	mServiceStart = systray.AddMenuItem(trayText("service-start"), "")
+	mServiceBoot = systray.AddMenuItemCheckbox(trayText("service-boot"), "", false)
+	trayVisorStoppedShow(true)
+	go func() {
+		for ; ; time.Sleep(trayRPCPoll) {
+			serviceBtnsUpdate(hostservice.ConsentService())
+		}
+	}()
+	go func() {
+		for {
+			var err error
+			select {
+			case <-mServiceStart.ClickedCh:
+				var service hostservice.Service
+				if service, _, err = hostservice.ConsentService(); err == nil {
+					err = service.StartWithConsent()
+				}
+			case <-mServiceBoot.ClickedCh:
+				var service hostservice.Service
+				var status hostservice.Status
+				if service, status, err = hostservice.ConsentService(); err == nil {
+					err = service.BootSetWithConsent(!status.Boot)
+				}
+			}
+			if err != nil {
+				mLog.WithError(err).Error("failed to change the service")
+			}
+		}
+	}()
+}
+
+// serviceBtnsUpdate hides the buttons where the tray cannot control a service.
+func serviceBtnsUpdate(_ hostservice.Service, status hostservice.Status, err error) {
+	if err != nil {
+		mServiceStart.Hide()
+		mServiceBoot.Hide()
+		return
+	}
+	if status.Running {
+		mServiceStart.Hide()
+	} else {
+		mServiceStart.Show()
+	}
+	mServiceBoot.Show()
+	if status.Boot {
+		mServiceBoot.Check()
+	} else {
+		mServiceBoot.Uncheck()
+	}
+}
+
+func trayVisorStoppedShow(stopped bool) {
+	if stopped {
+		systray.SetTooltip(trayText("visor-stopped"))
+		mVisorStopped.Show()
+	} else {
+		systray.SetTooltip("Skywire")
+		mVisorStopped.Hide()
+	}
+}
+
+// trayVisorAnswersSet grays out what needs a visor while none answers.
+func trayVisorAnswersSet(answers bool) {
+	trayVisorStoppedShow(!answers)
+	for _, item := range []*systray.MenuItem{vpnTray.menu, proxyTray.menu, mSuspend, mAutoconnect} {
+		if answers {
+			item.Enable()
+		} else {
+			item.Disable()
+		}
+	}
+	if answers && vpnPageAddr.Load() != nil {
+		mVPNLink.Enable()
+	} else {
+		mVPNLink.Disable()
+	}
 }
 
 // vpnLinkWait enables the link to the VPN page once the visor has a VPN client. A tray beside
@@ -163,30 +259,33 @@ func vpnLinkWait(conf *visorconfig.V1, visor *trayRPC) {
 }
 
 // initClientBtns builds the VPN and skysocks-proxy client submenus.
-func initClientBtns(conf *visorconfig.V1, logger *logging.MasterLogger) {
-	rpcLogger := logger.PackageLogger("systray:rpc_client")
-	rpcC = trayRPCConnect(conf.CLIAddr, rpcLogger)
-
+func initClientBtns() {
 	vpnTray = &appTray{name: skyenv.VPNClientName, services: visorapi.API.VPNServers}
 	proxyTray = &appTray{name: skyenv.SkysocksClientName, services: visorapi.API.ProxyServers}
 
-	go vpnLinkWait(conf, rpcC)
 	initClientTray(vpnTray, "VPN")
 	initClientTray(proxyTray, trayText("proxy"))
 }
 
-// initClientTray wires one appTray's submenu items and starts its pollers.
+// visorPollsStart waits for a visor and then keeps the menu in line with it.
+func visorPollsStart(conf *visorconfig.V1, visor *trayRPC) {
+	visor.connect()
+	go vpnLinkWait(conf, visor)
+	for _, t := range []*appTray{vpnTray, proxyTray} {
+		go appStatusBtn(t, visor)
+		go func() { serversBtn(t, t.list, trayServersWait(visor, t.services, trayServersPoll), visor) }()
+	}
+	visorControlPoll(visor)
+}
+
+// initClientTray adds the submenu items of one appTray.
 func initClientTray(t *appTray, label string) {
 	t.menu = systray.AddMenuItem(label, "")
 	t.status = t.menu.AddSubMenuItem(trayText("disconnected"), "")
 	t.status.Disable()
 	t.button = t.menu.AddSubMenuItem(trayText("connect"), "")
 
-	serversList := t.menu.AddSubMenuItem(trayText("servers"), "")
-	go appStatusBtn(t, rpcC)
-	go func() {
-		serversBtn(t, serversList, trayServersWait(rpcC, t.services, trayServersPoll), rpcC)
-	}()
+	t.list = t.menu.AddSubMenuItem(trayText("servers"), "")
 }
 
 // appStatusBtn polls the client app's connection summary into the tray.
@@ -280,14 +379,20 @@ func handleAppButton(t *appTray, rpcClient visorapi.API) {
 func initVisorControlBtns(conf *visorconfig.V1) {
 	mSuspend = systray.AddMenuItem(trayText("suspend"), trayText("suspend-hint"))
 	mAutoconnect = systray.AddMenuItemCheckbox(trayText("autoconnect"), trayText("autoconnect-hint"), conf.Transport != nil && conf.Transport.PublicAutoconnect)
-	go visorControlPoll(rpcC)
 }
 
 // visorControlPoll keeps the Suspend/Resume toggle label and the
 // autoconnect checkbox in sync with the visor's actual state.
 func visorControlPoll(visor *trayRPC) {
+	answered := false
 	for {
-		if suspended, err := visor.suspended(); err == nil {
+		suspended, err := visor.suspended()
+		_, visorError := errors.AsType[rpc.ServerError](err)
+		if answers := err == nil || visorError; answers != answered {
+			trayVisorAnswersSet(answers)
+			answered = answers
+		}
+		if err == nil {
 			if suspended {
 				mSuspend.SetTitle(trayText("resume"))
 			} else {

@@ -745,6 +745,9 @@
     }
   },
   "tray": {
+    "visor-stopped": "Skywire läuft nicht",
+    "service-start": "Skywire starten",
+    "service-boot": "Mit dem Computer starten",
     "open-hypervisor": "Hypervisor-Oberfläche öffnen",
     "open-vpn": "VPN-Oberfläche öffnen",
     "proxy": "Proxy",

@@ -108,7 +108,9 @@ func (v *Visor) ensureFastTransportCtx(ctx context.Context, remotePK cipher.PubK
 			drop:       func(tp *transport.ManagedTransport) { v.tpM.DeleteTransport(tp.Entry.ID) },
 			laterAfter: fastTransportLaterAfter,
 		}
-		return race.run(raceCtx, first, later)
+		return directOrDialBack(raceCtx, peerDialBackAfter, func(ctx context.Context) error {
+			return race.run(ctx, first, later)
+		}, func(ctx context.Context) error { return v.peerDialBack(ctx, remotePK) })
 	})
 	// Re-check, since SaveTransport can error on an existing entry while the transport is fine.
 	if err == nil || hasFastTransportTo(v.tpM, remotePK) {

@@ -46,7 +46,8 @@ skywire service disable
 `enable` starts it at each boot. `sc.exe`, `Start-Service` and `services.msc` work
 too. After `enable` the tray icon also comes at each login, and the task manager can
 turn it off. While the service runs, the shortcut opens its page and a tray icon and does
-not start a second visor.
+not start a second visor. The tray menu can also start a stopped service, and turn its start
+with the computer on and off. Windows asks for administrator rights then.
 
 An update stops the service and starts it again only if it ran before. It keeps the
 start at boot on or off. An uninstall removes the service.
