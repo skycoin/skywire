@@ -239,12 +239,20 @@ func TestUI2FilesOutlastServerTimeouts(t *testing.T) {
 	for piece := make([]byte, 1<<20); ; time.Sleep(20 * time.Millisecond) {
 		n, err := io.ReadFull(answer.Body, piece)
 		read += n
+		if read == 1<<20 {
+			running := hv.fileDownloads.Of(pk, time.Now())
+			require.Len(t, running, 1)
+			require.Equal(t, "large", running[0].Name)
+			require.EqualValues(t, size, running[0].Size)
+			require.GreaterOrEqual(t, running[0].Sent, int64(read))
+		}
 		if err != nil {
 			require.ErrorIs(t, err, io.EOF)
 			break
 		}
 	}
 	require.Equal(t, size, read)
+	require.Eventually(t, func() bool { return len(hv.fileDownloads.Of(pk, time.Now())) == 0 }, 5*time.Second, 10*time.Millisecond)
 
 	body, sent := io.Pipe()
 	form := multipart.NewWriter(sent)

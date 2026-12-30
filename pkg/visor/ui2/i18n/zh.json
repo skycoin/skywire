@@ -18,7 +18,18 @@
       "transitive": "经由已连接的 hypervisor"
     }
   },
+  "meter": {
+    "title": "移动数据",
+    "switch": "在按流量计费的网络上节省数据",
+    "help": "启用后，在移动数据或其他按流量计费的网络上，Visor 不会为他人转发流量，不会自动建立连接，也会拒绝他人的自动连接。您自己建立的连接仍可使用。设置立即生效，重启后保留。",
+    "not-metered": "当前网络不按流量计费，因此没有任何限制。",
+    "saving": "当前网络按流量计费，Visor 正在节省数据。",
+    "not-saving": "当前网络按流量计费，但 Visor 没有任何限制。",
+    "saved": "已保存。",
+    "unavailable": "此 Visor 版本过旧，不支持此设置。"
+  },
   "files": {
+    "download-waiting": "正在连接",
     "link-direct": "连接方式：直接连接",
     "link-route": "连接方式：经过其他 visor，可能较慢",
     "link-dmsg": "连接方式：经过 DMSG 服务器，传输大文件时较慢",

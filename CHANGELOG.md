@@ -12,6 +12,8 @@ updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
 - The tray icon on Windows can start the service, and turn its start with the computer on and
   off. Windows asks for administrator rights first.
+- The Files page shows how much of a download is sent, and its speed.
+- The Settings page has a switch for saving data on metered networks, such as mobile data.
 
 ### Changed
 

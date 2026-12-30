@@ -8,6 +8,9 @@ import "github.com/skycoin/skywire/pkg/httputil"
 // ui2FilesIncluded is false in the mobile build, which has no room for the tab.
 const ui2FilesIncluded = false
 
-type fileSessions struct{}
+type (
+	fileSessions  struct{}
+	fileDownloads struct{}
+)
 
 func (hv *Hypervisor) ui2FilesRoutes(*httputil.Router) {}

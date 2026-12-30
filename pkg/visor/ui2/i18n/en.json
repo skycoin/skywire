@@ -18,7 +18,18 @@
       "transitive": "via a connected hypervisor"
     }
   },
+  "meter": {
+    "title": "Mobile data",
+    "switch": "Save data on metered networks",
+    "help": "On mobile data, or another network that costs money by the amount, the visor then does not carry traffic for others, makes no connections by itself and refuses the automatic ones of others. Connections you make yourself still work. It applies at once and is kept after a restart.",
+    "not-metered": "This network does not count as metered now, so nothing is limited.",
+    "saving": "This network counts as metered, and the visor is saving data now.",
+    "not-saving": "This network counts as metered, and the visor does not limit anything.",
+    "saved": "Saved.",
+    "unavailable": "This visor is too old for this setting."
+  },
   "files": {
+    "download-waiting": "Connecting",
     "link-direct": "Connection: direct",
     "link-route": "Connection: through other visors, which can be slower",
     "link-dmsg": "Connection: through a DMSG server, which is slow for large files",

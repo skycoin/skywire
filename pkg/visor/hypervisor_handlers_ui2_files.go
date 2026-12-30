@@ -26,6 +26,7 @@ import (
 
 	"github.com/0magnet/sftp"
 
+	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/httputil"
 	"github.com/skycoin/skywire/pkg/visor/ui2"
 )
@@ -42,6 +43,9 @@ func (hv *Hypervisor) ui2FilesRoutes(r *httputil.Router) {
 	}))
 	r.Get("/visors/{pk}/files/places", hv.withCtx(hv.ui2VisorCtx, hv.ui2FilesPlaces))
 	r.Get("/visors/{pk}/files/download", hv.ui2FilesDownload)
+	r.Get("/visors/{pk}/files/downloads", hv.withCtx(hv.ui2VisorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
+		hv.render(w, r, ui2.FilesDownloads(r.PathValue("pk"), hv.fileDownloads.Of(ctx.Addr.PK, time.Now())))
+	}))
 	r.Post("/visors/{pk}/files/upload", hv.ui2FilesUpload)
 	r.Post("/visors/{pk}/files/{op}", hv.ui2FilesEdit())
 }
@@ -229,12 +233,20 @@ func (hv *Hypervisor) ui2FilesTransfer(w http.ResponseWriter, r *http.Request, u
 // ui2FilesDownload sends a file as it is and a folder as a zip file.
 func (hv *Hypervisor) ui2FilesDownload(w http.ResponseWriter, r *http.Request) {
 	ui2FilesTimeoutsClear(w)
+	from := path.Clean(r.URL.Query().Get("path"))
+	var pk cipher.PubKey
+	if err := pk.Set(r.PathValue("pk")); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	download, end := hv.fileDownloads.Begin(pk, path.Base(from))
+	defer end()
+	to := download.Writer(w)
 	session, ok := hv.ui2FilesTransfer(w, r, r.URL.Query().Get("user"))
 	if !ok {
 		return
 	}
 	defer session.Close() //nolint:errcheck
-	from := path.Clean(r.URL.Query().Get("path"))
 	stat, err := session.Stat(from)
 	if err != nil || !path.IsAbs(from) {
 		http.Error(w, hv.ui2ErrorText(r, errors.Join(err)), http.StatusNotFound)
@@ -251,7 +263,7 @@ func (hv *Hypervisor) ui2FilesDownload(w http.ResponseWriter, r *http.Request) {
 	if stat.IsDir() {
 		header.Set("Content-Type", "application/zip")
 		header.Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name + ".zip"}))
-		if err := ui2FilesZip(w, session.Client, from, name); err != nil {
+		if err := ui2FilesZip(to, session.Client, from, name); err != nil {
 			hv.logger.WithError(err).Info("A folder was not sent completely.")
 			panic(http.ErrAbortHandler) // the browser then shows a failed download
 		}
@@ -271,9 +283,10 @@ func (hv *Hypervisor) ui2FilesDownload(w http.ResponseWriter, r *http.Request) {
 	// Files in /proc have content and the size 0.
 	if size := stat.Size(); size > 0 {
 		header.Set("Content-Length", strconv.FormatInt(size, 10))
-		err = ui2FilesSend(w, file, size)
+		download.size.Store(size)
+		err = ui2FilesSend(to, file, size)
 	} else {
-		_, err = io.Copy(w, file)
+		_, err = io.Copy(to, file)
 	}
 	if err != nil {
 		hv.logger.WithError(err).Info("A file was not sent completely.")
