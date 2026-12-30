@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2026 The Pion community <https://pion.ly>
 // SPDX-License-Identifier: MIT
 
-// Package datachannel implements WebRTC Data Channels
+// Package datachannel implements WebRTC Data Channels.
+// It is pion/datachannel v1.6.4 on top of the 0magnet/sctp fork, whose types are part of its API.
 package datachannel
 
 import (
@@ -12,8 +13,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/0magnet/sctp"
 	"github.com/pion/logging"
-	"github.com/pion/sctp"
 )
 
 const receiveMTU = 8192

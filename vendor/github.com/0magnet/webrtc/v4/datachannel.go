@@ -12,8 +12,8 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/0magnet/webrtc/v4/pkg/datachannel"
 	"github.com/0magnet/webrtc/v4/pkg/rtcerr"
-	"github.com/pion/datachannel"
 	"github.com/pion/logging"
 )
 

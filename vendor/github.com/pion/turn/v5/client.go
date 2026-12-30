@@ -53,6 +53,11 @@ type ClientConfig struct {
 	// PermissionTimeout sets the refresh interval of permissions. Defaults to 2 minutes.
 	PermissionRefreshInterval time.Duration
 
+	// AsyncCreatePermission makes the first WriteTo to a peer send the payload right behind the
+	// CreatePermission request, instead of waiting a round trip for the response. If the request is
+	// lost or rejected, the payload is lost too, and WriteTo doesn't return an error.
+	AsyncCreatePermission bool
+
 	// RequestedAddressFamily is the address family to request in allocations (IPv4 or IPv6).
 	// If not specified (zero value), the client will attempt to infer from the PacketConn's
 	// local address, falling back to IPv4 if inference fails. See RFC 6156.
@@ -98,6 +103,7 @@ type Client struct {
 	permissionRefreshInterval time.Duration
 	bindingRefreshInterval    time.Duration
 	bindingCheckInterval      time.Duration
+	asyncCreatePermission     bool
 }
 
 // inferAddressFamilyFromConn attempts to determine the address
@@ -251,6 +257,7 @@ func NewClient(config *ClientConfig) (*Client, error) { //nolint:gocyclo,cyclop
 		permissionRefreshInterval: config.PermissionRefreshInterval,
 		bindingRefreshInterval:    config.bindingRefreshInterval,
 		bindingCheckInterval:      config.bindingCheckInterval,
+		asyncCreatePermission:     config.AsyncCreatePermission,
 	}
 
 	return client, nil
@@ -513,7 +520,7 @@ func (c *Client) AllocateWithContext(ctx context.Context) (net.PacketConn, error
 
 	//nolint: contextcheck
 	relayedConn = client.NewUDPConn(&client.AllocationConfig{
-		Client:                    c,
+		Client:                    allocationClient{c},
 		RelayedAddr:               relayedAddr,
 		MappedAddr:                mappedAddr,
 		ServerAddr:                c.turnServerAddr,
@@ -527,6 +534,7 @@ func (c *Client) AllocateWithContext(ctx context.Context) (net.PacketConn, error
 		PermissionRefreshInterval: c.permissionRefreshInterval,
 		BindingRefreshInterval:    c.bindingRefreshInterval,
 		BindingCheckInterval:      c.bindingCheckInterval,
+		AsyncCreatePermission:     c.asyncCreatePermission,
 	})
 	c.setRelayedUDPConn(relayedConn)
 	c.setReservationToken(reservationToken)
@@ -563,7 +571,7 @@ func (c *Client) AllocateTCPWithContext(ctx context.Context) (*client.TCPAllocat
 	}
 
 	allocation = client.NewTCPAllocation(&client.AllocationConfig{
-		Client:      c,
+		Client:      allocationClient{c},
 		RelayedAddr: relayedAddr,
 		MappedAddr:  mappedAddr,
 		ServerAddr:  c.turnServerAddr,
@@ -618,6 +626,30 @@ func (c *Client) PerformTransactionWithContext(msg *stun.Message, to net.Addr, i
 		return client.TransactionResult{}, err
 	}
 
+	tr, err := c.startTransaction(msg, to, ignoreResult)
+	// If ignoreResult is true, get the transaction going and return immediately
+	if err != nil || ignoreResult {
+		return client.TransactionResult{}, err
+	}
+
+	defer c.removeTransaction(tr.Key)
+
+	res := tr.WaitForResult(ctx)
+
+	return res, res.Err
+}
+
+// allocationClient lets allocations start transactions without exposing
+// the internal transaction type on the public Client.
+type allocationClient struct{ *Client }
+
+func (c allocationClient) StartTransaction(msg *stun.Message, to net.Addr) (*client.Transaction, error) {
+	return c.startTransaction(msg, to, false)
+}
+
+// startTransaction sends a STUN request and returns without waiting for the response.
+// Unless ignoreResult is set, the result can be read from the returned transaction.
+func (c *Client) startTransaction(msg *stun.Message, to net.Addr, ignoreResult bool) (*client.Transaction, error) {
 	trKey := b64.StdEncoding.EncodeToString(msg.TransactionID[:])
 
 	raw := make([]byte, len(msg.Raw))
@@ -643,24 +675,12 @@ func (c *Client) PerformTransactionWithContext(msg *stun.Message, to net.Addr, i
 	if err != nil {
 		c.removeTransaction(trKey)
 
-		return client.TransactionResult{}, err
+		return nil, err
 	}
 
 	tr.StartRtxTimer(c.onRtxTimeout)
 
-	// If ignoreResult is true, get the transaction going and return immediately
-	if ignoreResult {
-		return client.TransactionResult{}, nil
-	}
-
-	defer c.removeTransaction(trKey)
-
-	res := tr.WaitForResult(ctx)
-	if res.Err != nil {
-		return res, res.Err
-	}
-
-	return res, nil
+	return tr, nil
 }
 
 func (c *Client) removeTransaction(trKey string) (*client.Transaction, bool) {

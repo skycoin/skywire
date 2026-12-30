@@ -93,6 +93,7 @@ type SettingEngine struct {
 		minCwnd              uint32
 		fastRtxWnd           uint32
 		cwndCAStep           uint32
+		lossTolerance        bool
 		enableSnap           bool
 	}
 	sdpMediaLevelFingerprints                 bool
@@ -703,6 +704,12 @@ func (e *SettingEngine) SetSCTPFastRtxWnd(fastRtxWnd uint32) {
 // SetSCTPCwndCAStep sets congestion window adjustment step size during congestion avoidance.
 func (e *SettingEngine) SetSCTPCwndCAStep(cwndCAStep uint32) {
 	e.sctp.cwndCAStep = cwndCAStep
+}
+
+// SetSCTPLossTolerance keeps the congestion window when chunks are lost while neither the RTT nor
+// the share of lost chunks shows congestion. It changes only the sender. It is off by default.
+func (e *SettingEngine) SetSCTPLossTolerance(isEnabled bool) {
+	e.sctp.lossTolerance = isEnabled
 }
 
 // SetICEBindingRequestHandler sets a callback that is fired on a STUN BindingRequest
