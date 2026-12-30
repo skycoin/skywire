@@ -109,9 +109,10 @@ function ui2EmbedHref(href) {
 		if (!box) return;
 		box.textContent = '';
 		filesSaved(box).forEach(function (path) {
-			var a = document.createElement('a'), x = document.createElement('button'), i = document.createElement('span');
+			var one = document.createElement('span'), a = document.createElement('a'), x = document.createElement('button'), i = document.createElement('span');
 			var open = new URL(box.getAttribute('data-open'), document.baseURI);
 			open.searchParams.set('path', path);
+			one.className = 'files-saved-one';
 			a.className = 'btn sm';
 			a.href = open.href;
 			a.title = path;
@@ -124,8 +125,9 @@ function ui2EmbedHref(href) {
 			i.className = 'mi';
 			i.textContent = 'close';
 			x.appendChild(i);
-			box.appendChild(a);
-			box.appendChild(x);
+			one.appendChild(a);
+			one.appendChild(x);
+			box.appendChild(one);
 		});
 	}
 	document.addEventListener('click', function (e) {
@@ -140,7 +142,7 @@ function ui2EmbedHref(href) {
 		filesSavedShow();
 	});
 	document.addEventListener('DOMContentLoaded', filesSavedShow);
-	document.addEventListener('htmx:afterSettle', filesSavedShow);
+	document.addEventListener('htmx:afterSwap', filesSavedShow);
 
 	document.addEventListener('htmx:oobAfterSwap', function (e) {
 		if (e.detail.target && e.detail.target.id === 'toast') arm();
