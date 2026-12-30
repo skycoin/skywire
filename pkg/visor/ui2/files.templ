@@ -52,6 +52,7 @@ templ FilesSection(f Files) {
 					<label class="btn primary"><span class="mi">file_upload</span>{ T(ctx, "files.upload") }<input type="file" name="file" multiple hidden/></label>
 					<span class="files-sending" data-files-sending hidden>
 						<progress max="1" value="0" aria-label={ T(ctx, "files.upload") }></progress>
+						<span class="small" data-files-speed></span>
 						<button class="btn sm" type="button" data-files-cancel>{ T(ctx, "common.cancel") }</button>
 					</span>
 				</form>
