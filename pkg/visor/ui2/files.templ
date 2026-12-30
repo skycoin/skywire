@@ -9,6 +9,7 @@ templ FilesPage(f Files) {
 			<h1>{ T(ctx, "files.title") }</h1>
 		</div>
 		<p class="small dim">{ T(ctx, "files.help") }</p>
+		@FilesPlaces(f, nil, false)
 		@FilesSection(f)
 	}
 }
@@ -114,4 +115,28 @@ templ filesRow(f Files, e FilesEntry) {
 			<button class="icon-btn sm" type="button" hx-post={ f.url("/delete") } hx-vals={ f.values(e.Name) } hx-confirm={ filesDeleteQuestion(ctx, e) } hx-target="#files" hx-swap="outerHTML" title={ T(ctx, "files.delete") } aria-label={ T(ctx, "files.delete") }><span class="mi">delete</span></button>
 		</td>
 	</tr>
+}
+
+// FilesPlaces lists the drives, and the folders that this browser saved. Asking
+// for the drives takes a moment, so the page comes without them first.
+templ FilesPlaces(f Files, places []FilesPlace, loaded bool) {
+	<nav
+		id="files-places"
+		class="files-steps"
+		aria-label={ T(ctx, "files.places") }
+		hx-get={ f.url("/places?" + f.query(f.Path)) }
+		hx-swap="outerHTML"
+		if loaded {
+			hx-trigger="refresh"
+		} else {
+			hx-trigger="load, refresh"
+		}
+	>
+		for _, p := range places {
+			<a class="btn sm" href={ templ.URL(f.at(p.Path)) } title={ p.Path }>{ p.title(ctx) }</a>
+		}
+		<span class="files-saved" data-files-saved={ f.PK } data-open={ f.at("") } data-remove={ T(ctx, "files.place-remove") }></span>
+		<button class="icon-btn sm" type="button" data-files-save title={ T(ctx, "files.place-save") } aria-label={ T(ctx, "files.place-save") }><span class="mi">star_border</span></button>
+		<button class="icon-btn sm" type="button" data-files-refresh title={ T(ctx, "files.places-refresh") } aria-label={ T(ctx, "files.places-refresh") }><span class="mi">refresh</span></button>
+	</nav>
 }

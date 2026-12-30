@@ -109,3 +109,22 @@ func filesDeleteQuestion(ctx context.Context, e FilesEntry) string {
 	}
 	return T(ctx, "files.delete-file", "name", e.Name)
 }
+
+// FilesPlace is a drive or folder to open with one click.
+type FilesPlace struct {
+	Name, Path string
+	// Start is the folder where the visor runs.
+	Start bool
+	// Shared is the shared storage of an Android device.
+	Shared bool
+}
+
+func (p FilesPlace) title(ctx context.Context) string {
+	switch {
+	case p.Start:
+		return T(ctx, "files.place-start")
+	case p.Shared:
+		return T(ctx, "files.place-shared")
+	}
+	return p.Name
+}

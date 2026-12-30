@@ -56,7 +56,13 @@
     "not-served": "This visor does not serve its files.",
     "bad-name": "That is not a name for a file or folder.",
     "taken": "Something with that name is already there.",
-    "asleep": "The visor is not connected."
+    "asleep": "The visor is not connected.",
+    "places": "Places",
+    "place-start": "Start folder",
+    "place-shared": "Shared storage",
+    "place-save": "Save this folder here",
+    "place-remove": "Remove this folder from the list",
+    "places-refresh": "Look for drives again"
   },
   "pty-fs-mounts": {
     "title": "Pty fs mounts",

@@ -97,6 +97,51 @@ function ui2EmbedHref(href) {
 		bar.value = e.detail.loaded;
 	});
 
+	// The folders saved in the Files tab stay in this browser, one list per visor.
+	function filesSavedKey(box) { return (document.body.getAttribute('data-hvpk') || '') + 'filesPlaces:' + box.getAttribute('data-files-saved'); }
+	function filesSaved(box) {
+		var list;
+		try { list = JSON.parse(load(filesSavedKey(box)) || '[]'); } catch (_) { /* not JSON */ }
+		return Array.isArray(list) ? list.filter(function (p) { return typeof p === 'string' && p; }) : [];
+	}
+	function filesSavedShow() {
+		var box = document.querySelector('[data-files-saved]');
+		if (!box) return;
+		box.textContent = '';
+		filesSaved(box).forEach(function (path) {
+			var a = document.createElement('a'), x = document.createElement('button'), i = document.createElement('span');
+			var open = new URL(box.getAttribute('data-open'), document.baseURI);
+			open.searchParams.set('path', path);
+			a.className = 'btn sm';
+			a.href = open.href;
+			a.title = path;
+			a.textContent = path.replace(/\/+$/, '').split('/').pop() || path;
+			x.className = 'icon-btn sm';
+			x.type = 'button';
+			x.title = box.getAttribute('data-remove');
+			x.setAttribute('aria-label', x.title + ' ' + path);
+			x.setAttribute('data-files-unsave', path);
+			i.className = 'mi';
+			i.textContent = 'close';
+			x.appendChild(i);
+			box.appendChild(a);
+			box.appendChild(x);
+		});
+	}
+	document.addEventListener('click', function (e) {
+		var b = e.target.closest && e.target.closest('[data-files-save], [data-files-unsave], [data-files-refresh]');
+		if (!b) return;
+		if (b.hasAttribute('data-files-refresh')) { htmx.trigger('#files-places', 'refresh'); return; }
+		var box = document.querySelector('[data-files-saved]'), saved = filesSaved(box), gone = b.getAttribute('data-files-unsave');
+		var at = document.querySelector('#files .files-path');
+		if (gone !== null) saved = saved.filter(function (p) { return p !== gone; });
+		else if (at && at.value.trim() && saved.indexOf(at.value.trim()) < 0) saved.push(at.value.trim());
+		store(filesSavedKey(box), saved.length ? JSON.stringify(saved) : null);
+		filesSavedShow();
+	});
+	document.addEventListener('DOMContentLoaded', filesSavedShow);
+	document.addEventListener('htmx:afterSettle', filesSavedShow);
+
 	document.addEventListener('htmx:oobAfterSwap', function (e) {
 		if (e.detail.target && e.detail.target.id === 'toast') arm();
 	});
