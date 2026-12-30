@@ -170,6 +170,10 @@ func TestUI2FilesPages(t *testing.T) {
 	require.Equal(t, http.StatusNotFound, post("other", "made").Code)
 	require.Len(t, hv.fileSessions.open, 1)
 
+	places := serve(hv.withCtx(hv.ui2VisorCtx, hv.ui2FilesPlaces), httptest.NewRequest(http.MethodGet, query(dir), nil), "").Body.String()
+	require.Contains(t, places, "Start folder")
+	require.Contains(t, places, `hx-trigger="refresh"`, "the list does not load itself again")
+
 	w := serve(hv.ui2FilesDownload, httptest.NewRequest(http.MethodGet, query(dir+"/sub/<b>.txt"), nil), "")
 	require.Equal(t, "content", w.Body.String())
 	require.Contains(t, w.Header().Get("Content-Disposition"), "attachment")

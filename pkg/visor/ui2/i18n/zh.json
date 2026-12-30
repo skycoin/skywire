@@ -56,7 +56,13 @@
     "not-served": "此 visor 不提供其文件。",
     "bad-name": "这不是有效的文件或文件夹名称。",
     "taken": "已存在同名的项目。",
-    "asleep": "该 visor 未连接。"
+    "asleep": "该 visor 未连接。",
+    "places": "位置",
+    "place-start": "起始文件夹",
+    "place-shared": "共享存储",
+    "place-save": "将此文件夹保存到这里",
+    "place-remove": "从列表中移除此文件夹",
+    "places-refresh": "重新查找驱动器"
   },
   "pty-fs-mounts": {
     "title": "Pty 文件系统挂载",

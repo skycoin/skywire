@@ -1087,6 +1087,9 @@ main:has(.rtree) { max-width: 1600px; }
 .bar .files-name, td .files-name { flex: 0 1 220px; width: 220px; }
 .files-root .mi { vertical-align: middle; color: rgb(var(--amber)); }
 .files-steps { display: flex; flex-wrap: wrap; gap: 4px; margin: 8px 0; }
+.files-saved { display: contents; }
+.files-saved-one { display: inline-flex; align-items: center; }
+.files-saved-one .mi { font-size: 16px; }
 .files-list td.name { overflow-wrap: anywhere; }
 .files-list td.name .mi { vertical-align: middle; font-size: 18px; margin-right: 6px; }
 .files-list td.actions { white-space: nowrap; text-align: right; }

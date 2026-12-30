@@ -40,6 +40,7 @@ func (hv *Hypervisor) ui2FilesRoutes(r *httputil.Router) {
 	r.Get("/visors/{pk}/files", hv.withCtx(hv.ui2VisorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
 		hv.render(w, r, ui2.FilesPage(hv.ui2FilesOf(r, ctx, r.URL.Query().Get("path"), r.URL.Query().Get("user"))))
 	}))
+	r.Get("/visors/{pk}/files/places", hv.withCtx(hv.ui2VisorCtx, hv.ui2FilesPlaces))
 	r.Get("/visors/{pk}/files/download", hv.ui2FilesDownload)
 	r.Post("/visors/{pk}/files/upload", hv.ui2FilesUpload)
 	r.Post("/visors/{pk}/files/{op}", hv.ui2FilesEdit())
