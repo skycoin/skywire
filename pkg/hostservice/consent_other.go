@@ -9,5 +9,8 @@ func ConsentService() (Service, Status, error) { return Service{}, Status{}, Err
 // StartWithConsent is only on Windows.
 func (s Service) StartWithConsent() error { return ErrUnsupported }
 
+// StopWithConsent is only on Windows.
+func (s Service) StopWithConsent() error { return ErrUnsupported }
+
 // BootSetWithConsent is only on Windows.
 func (s Service) BootSetWithConsent(bool) error { return ErrUnsupported }

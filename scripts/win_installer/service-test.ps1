@@ -229,6 +229,16 @@ try {
     sc.exe config skywire start= auto | Out-Null
     Check ((StartType) -eq "Auto") "sc.exe config start= auto"
 
+    Step "the icon starts a stopped service"
+    Get-Process skywire -ErrorAction SilentlyContinue | Where-Object { $_.Id -in (Trays).ProcessId } | Stop-Process -Force
+    Sky service stop | Out-Null
+    # The account of IconDesktop has no administrator rights to ask for.
+    Start-Process "$dir\skywirew.exe" -ArgumentList "icon" -Credential $boss -WorkingDirectory C:\t -LoadUserProfile
+    $answers = Page
+    Get-CimInstance Win32_Process -Filter "Name like 'skywire%'" | ForEach-Object { Write-Host "$($_.SessionId) $($_.CommandLine)" }
+    Check $answers "the page answers"
+    Check ((State) -eq "Running" -and (Visors).Count -eq 1) "the service runs, and no other visor"
+
     Step "a normal user starts the VPN client of the service"
     $servers = [regex]::Matches((AsTester "`"$dir\skywire.exe`" cli vpn list"), "\b0[23][0-9a-f]{64}\b") | ForEach-Object Value | Select-Object -Unique -First 6
     $adapter = $null

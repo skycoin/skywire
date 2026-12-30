@@ -6,6 +6,19 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
+## Unreleased
+
+### Added
+
+- The tray icon on Windows can stop the service. (#6957)
+
+### Changed
+
+- The Skywire shortcut on Windows starts the stopped service instead of a visor in a command
+  line window, and opens the page when it answers. (#6957)
+- The last entry in the menu of a tray icon that runs no visor says that it closes only the icon.
+  (#6957)
+
 ## 1.3.152
 
 Direct connections between two devices are much faster on networks that lose packets, and the
