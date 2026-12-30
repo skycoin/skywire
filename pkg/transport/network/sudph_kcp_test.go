@@ -3,10 +3,12 @@
 package network
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"net"
 	"reflect"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -166,4 +168,54 @@ func TestSudphDialTriesTheNextAddress(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, server.PK(), tp.RemotePK())
 	require.NoError(t, tp.Close())
+}
+
+// lossyPacketConn drops every tenth packet it writes and delays the rest.
+type lossyPacketConn struct {
+	net.PacketConn
+	written atomic.Uint32
+}
+
+func (c *lossyPacketConn) WriteTo(b []byte, addr net.Addr) (int, error) {
+	if c.written.Add(1)%10 != 0 {
+		p := bytes.Clone(b)
+		time.AfterFunc(5*time.Millisecond, func() {
+			_, _ = c.PacketConn.WriteTo(p, addr) //nolint:errcheck
+		})
+	}
+	return len(b), nil
+}
+
+// TestSudphSessionTunedCrossesALossyPath sends more than one window over a path that
+// loses packets. Accept returns the plain session, which the link stats need.
+func TestSudphSessionTunedCrossesALossyPath(t *testing.T) {
+	srv, err := net.ListenPacket("udp", "127.0.0.1:0")
+	require.NoError(t, err)
+	l, err := kcp.ServeConn(nil, 0, 0, srv)
+	require.NoError(t, err)
+	lis := sudphListener{l}
+	defer lis.Close() //nolint:errcheck
+
+	udp, err := net.ListenPacket("udp", "127.0.0.1:0")
+	require.NoError(t, err)
+	sess, err := kcp.NewConn4(7, srv.LocalAddr(), nil, 0, 0, true, &lossyPacketConn{PacketConn: udp})
+	require.NoError(t, err)
+	defer sess.Close() //nolint:errcheck
+	sudphSessionTune(sess)
+
+	sent := make([]byte, 3<<20)
+	for i := range sent {
+		sent[i] = byte(i >> 8)
+	}
+	go func() { _, _ = sess.Write(sent) }() //nolint:errcheck
+
+	conn, err := lis.Accept()
+	require.NoError(t, err)
+	defer conn.Close() //nolint:errcheck
+	require.IsType(t, &kcp.UDPSession{}, conn)
+	require.NoError(t, conn.SetReadDeadline(time.Now().Add(30*time.Second)))
+	got := make([]byte, len(sent))
+	_, err = io.ReadFull(conn, got)
+	require.NoError(t, err)
+	require.True(t, bytes.Equal(sent, got))
 }
