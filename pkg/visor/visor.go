@@ -676,6 +676,7 @@ func run(parentCtx context.Context, conf *visorconfig.V1, opts Options) error {
 	mLog.AddHook(logBroadcaster)
 
 	opts.reloadConfigs = make(chan *visorconfig.V1, 1)
+	opts.meterReport = new(atomic.Pointer[visorapi.NetworkEvent])
 	for {
 		next, err := runUntilReload(parentCtx, conf, opts, store, hook, logBroadcaster)
 		if err != nil || next == nil {
@@ -901,6 +902,7 @@ func NewVisor(ctx context.Context, conf *visorconfig.V1, opts Options, logBcast 
 		// until initSDRegCXO attaches a publisher.
 		sdEntryMirror: newSDEntryMirror(),
 	}
+	v.meterReportRestore()
 	v.ptyWhitelist = newPtyWhitelist(conf, v.peerWhitelist)
 	v.watchSkyenv()
 	v.isServicesHealthy.init()
