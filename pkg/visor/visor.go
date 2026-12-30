@@ -459,6 +459,8 @@ type Visor struct {
 	// Visor RPC mux over transport, shared by server and dialer. The transport.Manager routes
 	// VisorRPCPacket to one handler, so a separate dial mux would hang.
 	transportRPCMux *transport.VStreamMux
+	// fastTransports are the direct transports being made for waiting dials.
+	fastTransports fastTransportRaces
 
 	// Hypervisor instance (nil if never initialized; may be enabled/disabled at runtime)
 	hvInstance *Hypervisor

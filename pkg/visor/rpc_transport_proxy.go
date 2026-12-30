@@ -10,7 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
+	"sync"
 	"time"
 
 	rpc "github.com/0magnet/gobrpc"
@@ -70,7 +70,9 @@ func (v *Visor) TransportRPCCall(remotePK cipher.PubKey, method string, args jso
 // ensureFastTransport makes a direct transport if none exists, within 8s. dmsg is
 // excluded since VStreamMux cannot use it.
 func (v *Visor) ensureFastTransport(remotePK cipher.PubKey) error {
-	return v.ensureFastTransportCtx(context.Background(), remotePK)
+	ctx, cancel := context.WithTimeout(context.Background(), fastTransportWait)
+	defer cancel()
+	return v.ensureFastTransportCtx(ctx, remotePK)
 }
 
 // ensureDirectTransport is ensureFastTransport for a waiting skynet dial. It tries the LAN
@@ -87,45 +89,85 @@ func (v *Visor) ensureDirectTransport(ctx context.Context, remotePK cipher.PubKe
 	return v.ensureFastTransportCtx(ctx, remotePK)
 }
 
-func (v *Visor) ensureFastTransportCtx(parent context.Context, remotePK cipher.PubKey) error {
+// ensureFastTransportCtx waits for the race until ctx ends. The race goes on after that, so
+// that a slow type such as WebRTC serves the next dial.
+func (v *Visor) ensureFastTransportCtx(ctx context.Context, remotePK cipher.PubKey) error {
 	if v.tpM == nil {
 		return errors.New("transport manager not available yet")
 	}
 	if hasFastTransportTo(v.tpM, remotePK) {
 		return nil
 	}
-
-	first, later := fastTransportWaves(v.tpM.PreferredDirectCreateOrder())
-	if len(first)+len(later) == 0 {
-		return errors.New("local visor has no direct transport type available")
-	}
-	race := fastTransportRace{
-		save: func(ctx context.Context, t tptypes.Type) (*transport.ManagedTransport, error) {
-			return v.tpM.SaveTransport(ctx, remotePK, t, transport.LabelAutomatic)
-		},
-		drop:       func(tp *transport.ManagedTransport) { v.tpM.DeleteTransport(tp.Entry.ID) },
-		laterAfter: fastTransportLaterAfter,
-	}
-	raceErr := race.run(parent, first, later)
-	if raceErr == nil {
-		return nil
-	}
+	err := v.fastTransports.wait(ctx, remotePK, func(raceCtx context.Context) error {
+		first, later := fastTransportWaves(v.tpM.PreferredDirectCreateOrder())
+		race := fastTransportRace{
+			save: func(ctx context.Context, t tptypes.Type) (*transport.ManagedTransport, error) {
+				return v.tpM.SaveTransport(ctx, remotePK, t, transport.LabelAutomatic)
+			},
+			drop:       func(tp *transport.ManagedTransport) { v.tpM.DeleteTransport(tp.Entry.ID) },
+			laterAfter: fastTransportLaterAfter,
+		}
+		return race.run(raceCtx, first, later)
+	})
 	// Re-check, since SaveTransport can error on an existing entry while the transport is fine.
-	if hasFastTransportTo(v.tpM, remotePK) {
+	if err == nil || hasFastTransportTo(v.tpM, remotePK) {
 		return nil
 	}
-	if strings.Contains(raceErr.Error(), "context") {
-		return fmt.Errorf("transport create timed out: %w", raceErr)
+	if ctx.Err() != nil {
+		return fmt.Errorf("transport create timed out: %w", err)
 	}
-	return fmt.Errorf("transport create failed: %w", raceErr)
+	return fmt.Errorf("transport create failed: %w", err)
 }
 
 const (
-	// fastTransportAttemptTimeout bounds the race of all transport types.
-	fastTransportAttemptTimeout = 8 * time.Second
+	// fastTransportWait bounds ensureFastTransport, whose callers have no deadline.
+	fastTransportWait = 8 * time.Second
+	// fastTransportRaceTimeout bounds a race. Between two phones WebRTC took 7s to open.
+	fastTransportRaceTimeout = 25 * time.Second
 	// fastTransportLaterAfter is the head start of the first wave.
 	fastTransportLaterAfter = time.Second
 )
+
+// fastTransportRaces holds the race in progress to each peer. Dials to one peer share it.
+type fastTransportRaces struct {
+	mu      sync.Mutex
+	running map[cipher.PubKey]*fastTransportRunning
+}
+
+// fastTransportRunning is one race. err is set before done is closed.
+type fastTransportRunning struct {
+	done chan struct{}
+	err  error
+}
+
+// wait joins the race to remotePK, or starts it with run, and waits until it or ctx ends.
+func (r *fastTransportRaces) wait(ctx context.Context, remotePK cipher.PubKey, run func(context.Context) error) error {
+	r.mu.Lock()
+	running := r.running[remotePK]
+	if running == nil {
+		running = &fastTransportRunning{done: make(chan struct{})}
+		if r.running == nil {
+			r.running = make(map[cipher.PubKey]*fastTransportRunning)
+		}
+		r.running[remotePK] = running
+		go func() {
+			raceCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), fastTransportRaceTimeout)
+			defer cancel()
+			running.err = run(raceCtx)
+			r.mu.Lock()
+			delete(r.running, remotePK)
+			r.mu.Unlock()
+			close(running.done)
+		}()
+	}
+	r.mu.Unlock()
+	select {
+	case <-running.done:
+		return running.err
+	case <-ctx.Done():
+		return fmt.Errorf("no direct transport came up in time: %w", ctx.Err())
+	}
+}
 
 // fastTransportWaves splits the direct types: stcpr, squicr and sudph cost little to try. The
 // others, WebRTC above all, are for peers that those do not reach.
@@ -157,14 +199,12 @@ type fastTransportRace struct {
 }
 
 // run starts the later types after laterAfter, or once every first one failed. It returns on
-// success or parent's end, else each type's error.
-func (r fastTransportRace) run(parent context.Context, first, later []tptypes.Type) error {
+// success or the end of ctx, else each type's error.
+func (r fastTransportRace) run(ctx context.Context, first, later []tptypes.Type) error {
 	attempts := slices.Concat(first, later)
 	if len(attempts) == 0 {
 		return errors.New("no transport type to try")
 	}
-	ctx, cancel := context.WithTimeout(parent, fastTransportAttemptTimeout)
-	defer cancel()
 	results := make(chan fastTransportAttempt, len(attempts))
 	started := 0
 	start := func(until int) {

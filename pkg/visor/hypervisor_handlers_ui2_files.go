@@ -54,7 +54,8 @@ func (hv *Hypervisor) ui2FilesUse(ctx *httpCtx, user string, f func(*fileSession
 		return errUI2FilesAsleep
 	}
 	key := ui2FilesKey(ctx, user)
-	return hv.fileSessions.Use(key, func() (*fileSession, error) { return hv.fileSessionOpen(key) }, f)
+	return hv.fileSessions.Use(key, func() (*fileSession, error) { return hv.fileSessionOpen(key) },
+		func(session *fileSession) bool { return hv.fileSessionBetterLink(key, session) }, f)
 }
 
 // ui2FilesOf reads the folder at dir. An empty dir is where the visor runs.

@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/transport"
 	tptypes "github.com/skycoin/skywire/pkg/transport/types"
 )
@@ -129,6 +130,35 @@ func TestFastTransportRaceErrors(t *testing.T) {
 		err := f.race().run(ctx, fastFirst, fastLater)
 		require.ErrorContains(t, err, "stcpr: refused")
 		require.ErrorContains(t, err, "webrtc: context deadline exceeded")
+		synctest.Wait()
 		require.ElementsMatch(t, append(fastFirst[:3:3], fastLater...), f.tried)
+	})
+}
+
+// WebRTC between two phones needs longer than the Files page waits. The race must
+// go on, serve a second dial, and end.
+func TestFastTransportRacesOutliveDial(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		pk, _ := cipher.GenerateKeyPair()
+		var races fastTransportRaces
+		runs := 0
+		run := func(ctx context.Context) error {
+			runs++
+			select {
+			case <-time.After(7 * time.Second):
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		dial := func(wait time.Duration) error {
+			ctx, cancel := context.WithTimeout(t.Context(), wait)
+			defer cancel()
+			return races.wait(ctx, pk, run)
+		}
+		require.ErrorIs(t, dial(4*time.Second), context.DeadlineExceeded)
+		require.NoError(t, dial(4*time.Second), "the second dial gets the result of the first race")
+		require.Equal(t, 1, runs)
+		require.Empty(t, races.running)
 	})
 }

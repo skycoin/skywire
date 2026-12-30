@@ -52,3 +52,44 @@ func TestFileSessionLink(t *testing.T) {
 	defer conn.Close()   //nolint:errcheck
 	require.Equal(t, ui2.FilesLinkDmsg, fileSessionLink(conn), "only skynet conns say whether they are routed")
 }
+
+// A page opened over a DMSG server moves to a direct transport that came up
+// later, and asks for it only once.
+func TestFileSessionsBetterLink(t *testing.T) {
+	open := func(link ui2.FilesLink) *fileSession {
+		served, conn := net.Pipe()
+		server, err := sftp.NewServer(served)
+		require.NoError(t, err)
+		go func() { _ = server.Serve() }() //nolint:errcheck
+		client, err := sftp.NewClientPipe(conn, conn)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = client.Close() }) //nolint:errcheck
+		return &fileSession{Client: client, link: link}
+	}
+	var sessions fileSessions
+	var dialed *fileSession
+	var dialErr error
+	dials, direct := 0, false
+	use := func() *fileSession {
+		var used *fileSession
+		require.NoError(t, sessions.Use(fileSessionKey{},
+			func() (*fileSession, error) { dials++; return dialed, dialErr },
+			func(session *fileSession) bool { return direct && session.link == ui2.FilesLinkDmsg },
+			func(session *fileSession) error { used = session; return nil }))
+		return used
+	}
+	first := open(ui2.FilesLinkDmsg)
+	dialed = first
+	require.Same(t, first, use())
+	require.Same(t, first, use())
+	require.Equal(t, 1, dials)
+
+	direct = true
+	dialed, dialErr = nil, io.EOF
+	require.Same(t, first, use(), "a failed dial keeps the session that works")
+	second := open(ui2.FilesLinkDmsg)
+	dialed, dialErr = second, nil
+	require.Same(t, second, use())
+	require.Same(t, second, use())
+	require.Equal(t, 3, dials, "a link that did not get better is not dialed for on every click")
+}

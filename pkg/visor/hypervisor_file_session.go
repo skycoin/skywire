@@ -35,7 +35,9 @@ type fileSession struct {
 	root bool
 	// link is how the session reaches the visor, or empty for this one.
 	link ui2.FilesLink
-	idle *time.Timer
+	// linkTried is true for a session opened to replace one with a slower link.
+	linkTried bool
+	idle      *time.Timer
 }
 
 type fileSessionKey struct {
@@ -49,18 +51,23 @@ type fileSessions struct {
 	open map[fileSessionKey]*fileSession
 }
 
-// Use runs f with the session of key, opened by dial when there is none. A
-// session that takes longer than fileSessionWait is closed, which ends f.
-func (s *fileSessions) Use(key fileSessionKey, dial func() (*fileSession, error), f func(*fileSession) error) error {
+// Use runs f with the session of key, opened by dial when there is none or when better says
+// that a new one gets a better link. A session over fileSessionWait is closed, which ends f.
+func (s *fileSessions) Use(key fileSessionKey, dial func() (*fileSession, error), better func(*fileSession) bool, f func(*fileSession) error) error {
 	s.mu.Lock()
 	session := s.open[key]
 	s.mu.Unlock()
-	if session == nil {
-		var err error
-		if session, err = dial(); err != nil {
+	if session == nil || (!session.linkTried && better(session)) {
+		opened, err := dial()
+		switch {
+		case err == nil:
+			// Another request may still use the old session, which closes when idle.
+			opened.linkTried = session != nil
+			session = opened
+			s.keep(key, session)
+		case session == nil:
 			return err
 		}
-		s.keep(key, session)
 	}
 	session.idle.Reset(fileSessionIdle)
 	limit := time.AfterFunc(fileSessionWait, func() { _ = session.Close() }) //nolint:errcheck
@@ -166,4 +173,11 @@ func fileSessionLink(conn net.Conn) ui2.FilesLink {
 		return ui2.FilesLinkRoute
 	}
 	return ui2.FilesLinkDirect
+}
+
+// fileSessionBetterLink reports whether a direct transport to the visor came up after session
+// was opened without one.
+func (hv *Hypervisor) fileSessionBetterLink(key fileSessionKey, session *fileSession) bool {
+	slow := session.link == ui2.FilesLinkDmsg || session.link == ui2.FilesLinkRoute
+	return slow && hv.visor != nil && hasFastTransportTo(hv.visor.tpM, key.pk)
 }
