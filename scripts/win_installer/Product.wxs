@@ -113,7 +113,8 @@
                   <Shortcut Id="ApplicationShortcut0"
                         Name="Skywire"
                         Description="run skywire"
-                        Target="[INSTALLDIR]\skywire.bat"
+                        Target="[INSTALLDIR]\skywirew.exe"
+                        Arguments="icon"
                         WorkingDirectory="INSTALLDIR">
                         <Icon Id="Icon0" SourceFile=".\images\ico.ico" />
                   </Shortcut>
@@ -133,7 +134,8 @@
                <Shortcut Id="ApplicationDesktopShortcut"
                   Name="Skywire"
                   Description="run skywire"
-                  Target="[INSTALLDIR]\skywire.bat"
+                  Target="[INSTALLDIR]\skywirew.exe"
+                  Arguments="icon"
                   WorkingDirectory="INSTALLDIR">
                <Icon Id="IconDesktop" SourceFile=".\images\ico.ico" />
                </Shortcut>

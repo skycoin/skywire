@@ -87,7 +87,8 @@ func register(exe string) error {
 	restart := mgr.RecoveryAction{Type: mgr.ServiceRestart, Delay: restartDelay}
 	return errors.Join(
 		service.SetRecoveryActions([]mgr.RecoveryAction{restart, restart, restart}, restartCountDays*24*60*60),
-		service.SetRecoveryActionsOnNonCrashFailures(true))
+		service.SetRecoveryActionsOnNonCrashFailures(true),
+		trayAtLoginSet(config.StartType == mgr.StartAutomatic))
 }
 
 // Uninstall stops and removes the service.
@@ -105,7 +106,7 @@ func Uninstall() error {
 		return err
 	}
 	defer service.Close() //nolint:errcheck
-	return errors.Join(serviceStop(service), service.Delete())
+	return errors.Join(serviceStop(service), service.Delete(), trayAtLoginSet(false))
 }
 
 // Pause stops a running service for an update, and notes that Resume must start it.

@@ -17,6 +17,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/skycoin/skywire/pkg/app/appserver"
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/geo"
 	"github.com/skycoin/skywire/pkg/logging"
@@ -36,7 +37,6 @@ func TestReadEmbeddedIcon(t *testing.T) {
 func TestTrayHypervisorAddr(t *testing.T) {
 	conf := &visorconfig.V1{}
 	require.Empty(t, getHVAddr(conf))
-	require.Empty(t, getVPNAddr(conf))
 
 	conf.Hypervisor = &visorconfig.HypervisorConfig{}
 	for listen, want := range map[string]string{
@@ -95,7 +95,6 @@ func TestTrayOnlyConfig(t *testing.T) {
 	conf, err := trayConfig("127.0.0.1:1")
 	require.NoError(t, err)
 	require.Equal(t, "http://127.0.0.1:8000", getHVAddr(conf))
-	require.False(t, isVPNExists(conf))
 	stopVisor()
 }
 
@@ -185,4 +184,13 @@ func TestTrayServersWait(t *testing.T) {
 	require.Len(t, services, 2)
 	require.Equal(t, pks[0].String()+" | DE", trayServerTitle(&services[0]))
 	require.Equal(t, pks[1].String()+" | NA", trayServerTitle(&services[1]))
+}
+
+// The VPN page of a tray that has no config of the visor.
+func TestTrayVPNAddr(t *testing.T) {
+	pk, _ := cipher.GenerateKeyPair()
+	overview := &visorapi.Overview{PubKey: pk, Apps: []*appserver.AppState{{AppConfig: appserver.AppConfig{Name: skyenv.SkysocksClientName}}}}
+	require.Empty(t, getVPNAddr("http://127.0.0.1:8000", overview))
+	overview.Apps = append(overview.Apps, &appserver.AppState{AppConfig: appserver.AppConfig{Name: skyenv.VPNClientName}})
+	require.Equal(t, "http://127.0.0.1:8000/vpn/"+pk.Hex()+"/status", getVPNAddr("http://127.0.0.1:8000", overview))
 }
