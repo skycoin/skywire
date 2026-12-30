@@ -57,15 +57,13 @@ func hasFastTransportTo(tpM *transport.Manager, pk cipher.PubKey) bool {
 	if tpM == nil {
 		return false
 	}
-	if tp, err := tpM.GetTransport(pk, tptypes.STCPR); err == nil && tp != nil {
-		return true
-	}
-	if tp, err := tpM.GetTransport(pk, tptypes.SUDPH); err == nil && tp != nil {
-		return true
-	}
-	// WebSocket is direct too, as used by browser visors attached to this hypervisor.
-	if tp, err := tpM.GetTransport(pk, tptypes.WS); err == nil && tp != nil {
-		return true
+	for _, t := range tptypes.PreferenceOrder() {
+		if !tptypes.Direct(t) {
+			continue
+		}
+		if tp, err := tpM.GetTransport(pk, t); err == nil && tp != nil {
+			return true
+		}
 	}
 	return false
 }

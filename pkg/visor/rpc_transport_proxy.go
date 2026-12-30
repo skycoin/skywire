@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -66,7 +67,7 @@ func (v *Visor) TransportRPCCall(remotePK cipher.PubKey, method string, args jso
 	return result, nil
 }
 
-// ensureFastTransport makes a stcpr or sudph transport if none exists, within 8s. dmsg is
+// ensureFastTransport makes a direct transport if none exists, within 8s. dmsg is
 // excluded since VStreamMux cannot use it.
 func (v *Visor) ensureFastTransport(remotePK cipher.PubKey) error {
 	return v.ensureFastTransportCtx(context.Background(), remotePK)
@@ -94,20 +95,18 @@ func (v *Visor) ensureFastTransportCtx(parent context.Context, remotePK cipher.P
 		return nil
 	}
 
-	localSTCPR := v.tpM.KnownNetwork(tptypes.STCPR)
-	localSUDPH := v.tpM.KnownNetwork(tptypes.SUDPH)
-	if !localSTCPR && !localSUDPH {
-		return fmt.Errorf("local visor has neither stcpr nor sudph available")
+	first, later := fastTransportWaves(v.tpM.PreferredDirectCreateOrder())
+	if len(first)+len(later) == 0 {
+		return errors.New("local visor has no direct transport type available")
 	}
-
-	var attempts []tptypes.Type
-	if localSTCPR {
-		attempts = append(attempts, tptypes.STCPR)
+	race := fastTransportRace{
+		save: func(ctx context.Context, t tptypes.Type) (*transport.ManagedTransport, error) {
+			return v.tpM.SaveTransport(ctx, remotePK, t, transport.LabelAutomatic)
+		},
+		drop:       func(tp *transport.ManagedTransport) { v.tpM.DeleteTransport(tp.Entry.ID) },
+		laterAfter: fastTransportLaterAfter,
 	}
-	if localSUDPH {
-		attempts = append(attempts, tptypes.SUDPH)
-	}
-	raceErr := v.fastTransportRace(parent, remotePK, attempts)
+	raceErr := race.run(parent, first, later)
 	if raceErr == nil {
 		return nil
 	}
@@ -121,8 +120,26 @@ func (v *Visor) ensureFastTransportCtx(parent context.Context, remotePK cipher.P
 	return fmt.Errorf("transport create failed: %w", raceErr)
 }
 
-// fastTransportAttemptTimeout bounds the race of all transport types.
-const fastTransportAttemptTimeout = 8 * time.Second
+const (
+	// fastTransportAttemptTimeout bounds the race of all transport types.
+	fastTransportAttemptTimeout = 8 * time.Second
+	// fastTransportLaterAfter is the head start of the first wave.
+	fastTransportLaterAfter = time.Second
+)
+
+// fastTransportWaves splits the direct types: stcpr, squicr and sudph cost little to try. The
+// others, WebRTC above all, are for peers that those do not reach.
+func fastTransportWaves(order []tptypes.Type) (first, later []tptypes.Type) {
+	for _, t := range order {
+		switch t {
+		case tptypes.STCPR, tptypes.QUIC, tptypes.SUDPH:
+			first = append(first, t)
+		default:
+			later = append(later, t)
+		}
+	}
+	return first, later
+}
 
 // fastTransportAttempt is one transport type's answer in fastTransportRace.
 type fastTransportAttempt struct {
@@ -131,32 +148,53 @@ type fastTransportAttempt struct {
 	err error
 }
 
-// fastTransportRace dials all types at once and keeps the first, since NATed peers never
-// answer stcpr. It returns on success or parent's end, else each type's error.
-func (v *Visor) fastTransportRace(parent context.Context, remotePK cipher.PubKey, attempts []tptypes.Type) error {
+// fastTransportRace dials several types at once and keeps the first transport, since which
+// types get through depends on the NAT of both peers.
+type fastTransportRace struct {
+	save       func(context.Context, tptypes.Type) (*transport.ManagedTransport, error)
+	drop       func(*transport.ManagedTransport)
+	laterAfter time.Duration
+}
+
+// run starts the later types after laterAfter, or once every first one failed. It returns on
+// success or parent's end, else each type's error.
+func (r fastTransportRace) run(parent context.Context, first, later []tptypes.Type) error {
+	attempts := slices.Concat(first, later)
 	if len(attempts) == 0 {
 		return errors.New("no transport type to try")
 	}
 	ctx, cancel := context.WithTimeout(parent, fastTransportAttemptTimeout)
 	defer cancel()
 	results := make(chan fastTransportAttempt, len(attempts))
-	for i, t := range attempts {
-		go func() {
-			tp, err := v.tpM.SaveTransport(ctx, remotePK, t, transport.LabelAutomatic)
-			results <- fastTransportAttempt{i: i, tp: tp, err: err}
-		}()
+	started := 0
+	start := func(until int) {
+		for ; started < until; started++ {
+			go func(i int) {
+				tp, err := r.save(ctx, attempts[i])
+				results <- fastTransportAttempt{i: i, tp: tp, err: err}
+			}(started)
+		}
 	}
+	start(len(first))
+	laterTimer := time.NewTimer(r.laterAfter)
+	defer laterTimer.Stop()
+
 	errs := make([]error, len(attempts))
-	for left := len(attempts); left > 0; left-- {
+	for answered := 0; answered < len(attempts) && ctx.Err() == nil; {
+		if answered == started {
+			start(len(attempts))
+		}
 		select {
-		case r := <-results:
-			if r.err == nil {
-				go v.fastTransportRaceDrop(results, left-1, r.tp)
+		case a := <-results:
+			if a.err == nil {
+				go r.dropLosers(results, started-answered-1, a.tp)
 				return nil
 			}
-			errs[r.i] = r.err
+			errs[a.i] = a.err
+			answered++
+		case <-laterTimer.C:
+			start(len(attempts))
 		case <-ctx.Done():
-			left = 0
 		}
 	}
 	err := fmt.Errorf("%s: %w", attempts[0], cmp.Or(errs[0], ctx.Err()))
@@ -166,12 +204,12 @@ func (v *Visor) fastTransportRace(parent context.Context, remotePK cipher.PubKey
 	return err
 }
 
-// fastTransportRaceDrop deletes the transports the n attempts still running
-// bring up after winner did, so the race leaves one transport to the peer.
-func (v *Visor) fastTransportRaceDrop(results <-chan fastTransportAttempt, n int, winner *transport.ManagedTransport) {
+// dropLosers deletes the transports the n attempts still running bring up after winner did,
+// so the race leaves one transport to the peer.
+func (r fastTransportRace) dropLosers(results <-chan fastTransportAttempt, n int, winner *transport.ManagedTransport) {
 	for range n {
-		if r := <-results; r.err == nil && r.tp != nil && r.tp != winner {
-			v.tpM.DeleteTransport(r.tp.Entry.ID)
+		if a := <-results; a.err == nil && a.tp != nil && a.tp != winner {
+			r.drop(a.tp)
 		}
 	}
 }
