@@ -114,7 +114,35 @@ func (c *sudphClient) listen() (net.Listener, error) {
 	c.log.Debugf("Successfully bound sudph to port %s", localPort)
 
 	go c.acceptAddresses(c.sudphVisorsConn, addrCh)
-	return kcp.ServeConn(nil, 0, 0, pushPacketConn(c.sudphVisorsConn))
+	lis, err := kcp.ServeConn(nil, 0, 0, pushPacketConn(c.sudphVisorsConn))
+	if err != nil {
+		return nil, err
+	}
+	return sudphListener{lis}, nil
+}
+
+// sudphWindow is the most packets in flight or waiting to be read, per direction.
+const sudphWindow = 1024
+
+// sudphSessionTune keeps a session fast on a path that loses packets. KCP's defaults
+// allow 32 packets in flight and take every loss for congestion.
+func sudphSessionTune(s *kcp.UDPSession) {
+	s.SetWindowSize(sudphWindow, sudphWindow)
+	s.SetACKNoDelay(true)
+	// The flush interval stays at 100 ms, so an idle session costs no more than before.
+	s.SetNoDelay(0, kcp.IKCP_INTERVAL, 3, kcp.KCP_NC_DELAY)
+}
+
+// sudphListener tunes the sessions it accepts.
+type sudphListener struct{ *kcp.Listener }
+
+func (l sudphListener) Accept() (net.Conn, error) {
+	s, err := l.AcceptKCP()
+	if err != nil {
+		return nil, err
+	}
+	sudphSessionTune(s)
+	return s, nil
 }
 
 // make a handshake function that is compatible with address resolver interface
@@ -309,6 +337,7 @@ func (c *sudphClient) dial(remoteAddr string) (net.Conn, error) {
 		dialConn.Close() //nolint:errcheck,gosec
 		return nil, err
 	}
+	sudphSessionTune(kcpConn)
 
 	return kcpConn, nil
 }

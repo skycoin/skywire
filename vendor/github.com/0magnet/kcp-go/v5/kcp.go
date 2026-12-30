@@ -237,14 +237,15 @@ type KCP struct {
 	rcv_nxt uint32 // next expected sequence number to receive
 
 	// Congestion control
-	ssthresh           uint32 // slow-start threshold (packets)
-	rx_rttvar, rx_srtt int32  // RTT variance and smoothed RTT (ms), per RFC 6298
-	rx_rto, rx_minrto  uint32 // retransmission timeout and its lower bound (ms)
-	snd_wnd            uint32 // local send window size (packets)
-	rcv_wnd            uint32 // local receive window size (packets)
-	rmt_wnd            uint32 // remote advertised window size (packets)
-	cwnd               uint32 // congestion window (packets)
-	incr               uint32 // bytes accumulated for cwnd increment
+	ssthresh           uint32    // slow-start threshold (packets)
+	rx_rttvar, rx_srtt int32     // RTT variance and smoothed RTT (ms), per RFC 6298
+	rx_rto, rx_minrto  uint32    // retransmission timeout and its lower bound (ms)
+	snd_wnd            uint32    // local send window size (packets)
+	rcv_wnd            uint32    // local receive window size (packets)
+	rmt_wnd            uint32    // remote advertised window size (packets)
+	cwnd               uint32    // congestion window (packets)
+	incr               uint32    // bytes accumulated for cwnd increment
+	delay              delayCwnd // used when nocwnd is KCP_NC_DELAY
 
 	// Window probing
 	probe      uint32 // probe flags (IKCP_ASK_SEND / IKCP_ASK_TELL)
@@ -260,7 +261,7 @@ type KCP struct {
 	// Reliability
 	dead_link  uint32 // transmission count at which the link is considered dead
 	fastresend int32  // fast retransmit trigger count, 0 = disabled
-	nocwnd     int32  // 1 = disable congestion control
+	nocwnd     int32  // 1 = disable congestion control, 2 = control by delay
 	stream     int32  // 1 = stream mode (no message boundaries), 0 = message mode
 
 	// Logging
@@ -534,6 +535,9 @@ func (kcp *KCP) parse_ack(sn uint32) {
 			// Mark it acknowledged and recycle its data, but leave the slot
 			// until `una` advances. This avoids shifting later segments in the
 			// ring buffer.
+			if seg.acked == 0 {
+				kcp.delay.inflight--
+			}
 			seg.acked = 1
 			kcp.recycleSegment(seg)
 			break
@@ -576,6 +580,9 @@ func (kcp *KCP) parse_una(una uint32) int {
 	for ri := 0; ri < kcp.snd_buf.Len(); ri++ {
 		seg := kcp.snd_buf.At(ri)
 		if _itimediff(una, seg.sn) > 0 {
+			if seg.acked == 0 {
+				kcp.delay.inflight--
+			}
 			kcp.recycleSegment(seg)
 			count++
 		} else {
@@ -729,6 +736,10 @@ func (kcp *KCP) Input(data []byte, pktType PacketType, ackNoDelay bool) int {
 		current := currentMs()
 		if _itimediff(current, latest) >= 0 {
 			kcp.update_ack(_itimediff(current, latest))
+			kcp.delay.sample(_itimediff(current, latest))
+		}
+		if kcp.nocwnd == KCP_NC_DELAY {
+			kcp.delay.acked(current, kcp.snd_una, kcp.snd_nxt, min(kcp.snd_wnd, kcp.rmt_wnd))
 		}
 	}
 
@@ -890,6 +901,10 @@ func (kcp *KCP) flush(flushType FlushType) (nextUpdate uint32) {
 			break
 		}
 
+		if kcp.nocwnd == KCP_NC_DELAY && kcp.snd_queue.Len() > 0 && kcp.delay.full() {
+			break
+		}
+
 		newseg, ok := kcp.snd_queue.Pop()
 		if !ok {
 			break
@@ -900,6 +915,7 @@ func (kcp *KCP) flush(flushType FlushType) (nextUpdate uint32) {
 		newseg.sn = kcp.snd_nxt
 		kcp.snd_buf.Push(newseg)
 		kcp.snd_nxt++
+		kcp.delay.inflight++
 		newSegsCount++
 	}
 
@@ -1007,6 +1023,8 @@ func (kcp *KCP) flush(flushType FlushType) (nextUpdate uint32) {
 	}
 
 	// cwnd update
+	kcp.delay.sent += uint32(outSegs)
+	kcp.delay.lost += uint32(sum)
 	if kcp.nocwnd == 0 {
 		// Update ssthresh after fast or early retransmit.
 		// Reduce the slow-start threshold to half the inflight window.
@@ -1161,7 +1179,8 @@ func (kcp *KCP) SetMtu(mtu int) int {
 // nodelay: 0 disables (default); 1 enables
 // interval: internal update interval in milliseconds (default 100 ms)
 // resend: fast retransmit threshold; 0 disables it (default)
-// nc: 0 enables congestion control (default); 1 disables it
+// nc: 0 enables congestion control (default); 1 disables it; KCP_NC_DELAY controls
+// it by delay, which keeps its speed on a path with random loss
 func (kcp *KCP) NoDelay(nodelay, interval, resend, nc int) int {
 	if nodelay >= 0 {
 		kcp.nodelay = uint32(nodelay)

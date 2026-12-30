@@ -22,6 +22,8 @@ updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
 ### Fixed
 
+- Hole punched connections (sudph) stay fast when the network loses packets. Both sides need this
+  version for the full speed.
 - The tray icon says that Skywire is not running once the visor stops, and grays out the
   entries that need it. It also has its whole menu when it starts before the visor.
 - A visor registers its public IPv6 address, which it learned only from DMSG servers with IPv6
