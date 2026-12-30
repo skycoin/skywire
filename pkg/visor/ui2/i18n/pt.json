@@ -746,6 +746,9 @@
     }
   },
   "tray": {
+    "visor-stopped": "O Skywire não está em execução",
+    "service-start": "Iniciar o Skywire",
+    "service-boot": "Iniciar com o computador",
     "open-hypervisor": "Abrir a interface do hypervisor",
     "open-vpn": "Abrir a interface da VPN",
     "proxy": "Proxy",

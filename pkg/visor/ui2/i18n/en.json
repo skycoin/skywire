@@ -2755,6 +2755,9 @@
     "launch": "Take the dashboard tour"
   },
   "tray": {
+    "visor-stopped": "Skywire is not running",
+    "service-start": "Start Skywire",
+    "service-boot": "Start with the computer",
     "open-hypervisor": "Open Hypervisor UI",
     "open-vpn": "Open VPN UI",
     "proxy": "Proxy",

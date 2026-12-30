@@ -141,3 +141,24 @@ func TestCheckNotice(t *testing.T) {
 	require.Empty(t, s.Newest)
 	require.Contains(t, s.CheckErr, "no archive for darwin")
 }
+
+// TestCheckOutlivesPage checks for a release while the page that asked is being left.
+func TestCheckOutlivesPage(t *testing.T) {
+	asked := make(chan struct{}, 4)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked <- struct{}{}
+		if r.URL.Path != "/signed" {
+			http.Redirect(w, r, "/signed?signature=long", http.StatusFound)
+			return
+		}
+		// Ends the connection without an answer.
+		panic(http.ErrAbortHandler)
+	}))
+	defer server.Close()
+	u := &Updater{Version: "v1.0.0", ReleasesURL: server.URL, HTTP: server.Client()}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	status := u.Check(ctx)
+	require.NotEmpty(t, asked, "a page that was left still gets its check")
+	require.Equal(t, server.URL+"/latest/download/checksums.txt: EOF", status.CheckErr)
+}

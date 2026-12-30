@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	neturl "net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -130,7 +131,8 @@ func (u *Updater) Check(ctx context.Context) Status {
 		return u.Status()
 	}
 
-	found, err := u.newest(ctx)
+	// Leaving the page must not end the check, or the next page shows an error for minutes.
+	found, err := u.newest(context.WithoutCancel(ctx))
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	if u.status.Step != StepNone {
@@ -223,6 +225,10 @@ func (u *Updater) get(ctx context.Context, url string) (*http.Response, error) {
 		return nil, err
 	}
 	resp, err := u.HTTP.Do(req)
+	if failed, ok := errors.AsType[*neturl.Error](err); ok {
+		// Its text has the long signed address that GitHub redirects to.
+		return nil, fmt.Errorf("%s: %w", url, failed.Err)
+	}
 	if err != nil {
 		return nil, err
 	}

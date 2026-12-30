@@ -2755,6 +2755,9 @@
     "launch": "开始仪表板导览"
   },
   "tray": {
+    "visor-stopped": "Skywire 未运行",
+    "service-start": "启动 Skywire",
+    "service-boot": "随电脑启动",
     "open-hypervisor": "打开 Hypervisor 界面",
     "open-vpn": "打开 VPN 界面",
     "proxy": "代理",

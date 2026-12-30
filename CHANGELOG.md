@@ -6,6 +6,24 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
+## Unreleased
+
+### Added
+
+- The tray icon on Windows can start the service, and turn its start with the computer on and
+  off. Windows asks for administrator rights first.
+
+### Changed
+
+- When a device cannot reach a visor that it manages, it asks that visor to connect back, for
+  the Files page, the terminal and other direct connections.
+
+### Fixed
+
+- The tray icon says that Skywire is not running once the visor stops, and grays out the
+  entries that need it. It also has its whole menu when it starts before the visor.
+- The check for a new version goes on when the page is left, and its error is short.
+
 ## 1.3.151
 
 The Files page connects directly to more devices and shows the drives, and the tray icon on

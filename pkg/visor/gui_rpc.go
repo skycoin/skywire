@@ -34,14 +34,19 @@ type trayRPC struct {
 // trayRPCConnect waits until a visor answers at addr.
 func trayRPCConnect(addr string, log *logging.Logger) *trayRPC {
 	r := &trayRPC{addr: addr, log: log}
-	log.Info("Connecting to RPC")
-	for r.dial() != nil {
-		log.Warn("RPC connection failed. Try again in 2 seconds.")
-		time.Sleep(trayRPCPoll)
-	}
+	r.connect()
 	return r
 }
 
+func (r *trayRPC) connect() {
+	r.log.Info("Connecting to RPC")
+	for r.dial() != nil {
+		r.log.Warn("RPC connection failed. Try again in 2 seconds.")
+		time.Sleep(trayRPCPoll)
+	}
+}
+
+// client is nil until the first connection.
 func (r *trayRPC) client() visorapi.API {
 	r.mx.Lock()
 	defer r.mx.Unlock()
