@@ -28,7 +28,7 @@ func RunSystray(conf *visorconfig.V1, opts Options) {
 		systray.Quit()
 	}()
 
-	systray.Run(getOnGUIReady(sysTrayIcon, conf), onGUIQuit)
+	systray.Run(getOnGUIReady(sysTrayIcon, conf, "quit"), onGUIQuit)
 
 }
 
@@ -48,7 +48,7 @@ func RunTrayOnly(rpcAddr string) {
 		mLog.WithError(err).Fatalln("Failed to make the config of the tray")
 	}
 
-	systray.Run(getOnGUIReady(sysTrayIcon, conf), onGUIQuit)
+	systray.Run(getOnGUIReady(sysTrayIcon, conf, "icon-close"), onGUIQuit)
 }
 
 // trayConfig does not read the config file of the visor. It holds the secret key and should

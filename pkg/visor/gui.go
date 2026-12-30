@@ -49,6 +49,7 @@ var (
 	mQuit           *systray.MenuItem
 	mVisorStopped   *systray.MenuItem // a gray line, shown while no visor answers
 	mServiceStart   *systray.MenuItem // shown while the service is stopped
+	mServiceStop    *systray.MenuItem // shown while the service runs
 	mServiceBoot    *systray.MenuItem // checkbox: the service starts with the computer
 
 	vpnTray   *appTray
@@ -56,6 +57,8 @@ var (
 
 	// vpnPageAddr is set when mVPNLink is enabled.
 	vpnPageAddr atomic.Pointer[string]
+
+	trayVisorAnswers atomic.Bool
 )
 
 // appTray holds the submenu items of a client app (VPN or skysocks), so both share the
@@ -75,7 +78,8 @@ type appTray struct {
 }
 
 // getOnGUIReady creates func to run on GUI startup.
-func getOnGUIReady(icon []byte, conf *visorconfig.V1) func() {
+// quitText names what the last entry of the menu does.
+func getOnGUIReady(icon []byte, conf *visorconfig.V1, quitText string) func() {
 	doneCh := make(chan bool, 1)
 	logger := logging.NewMasterLogger()
 	logger.SetLevel(logging.InfoLevel)
@@ -87,7 +91,7 @@ func getOnGUIReady(icon []byte, conf *visorconfig.V1) func() {
 		initClientBtns()
 		initVisorControlBtns(conf)
 		initAdvancedButton()
-		initQuitBtn()
+		mQuit = systray.AddMenuItem(trayText(quitText), "")
 		trayVisorAnswersSet(false)
 		rpcC = &trayRPC{addr: conf.CLIAddr, log: logger.PackageLogger("systray:rpc_client")}
 		go handleUserInteraction(conf, doneCh)
@@ -162,6 +166,7 @@ func initServiceBtns() {
 	mVisorStopped = systray.AddMenuItem(trayText("visor-stopped"), "")
 	mVisorStopped.Disable()
 	mServiceStart = systray.AddMenuItem(trayText("service-start"), "")
+	mServiceStop = systray.AddMenuItem(trayText("service-stop"), "")
 	mServiceBoot = systray.AddMenuItemCheckbox(trayText("service-boot"), "", false)
 	trayVisorStoppedShow(true)
 	go func() {
@@ -177,6 +182,11 @@ func initServiceBtns() {
 				var service hostservice.Service
 				if service, _, err = hostservice.ConsentService(); err == nil {
 					err = service.StartWithConsent()
+				}
+			case <-mServiceStop.ClickedCh:
+				var service hostservice.Service
+				if service, _, err = hostservice.ConsentService(); err == nil {
+					err = service.StopWithConsent()
 				}
 			case <-mServiceBoot.ClickedCh:
 				var service hostservice.Service
@@ -196,13 +206,20 @@ func initServiceBtns() {
 func serviceBtnsUpdate(_ hostservice.Service, status hostservice.Status, err error) {
 	if err != nil {
 		mServiceStart.Hide()
+		mServiceStop.Hide()
 		mServiceBoot.Hide()
 		return
 	}
-	if status.Running {
+	// A visor that answers without the service was started by hand, and the service waits for it.
+	if status.Running || trayVisorAnswers.Load() {
 		mServiceStart.Hide()
 	} else {
 		mServiceStart.Show()
+	}
+	if status.Running {
+		mServiceStop.Show()
+	} else {
+		mServiceStop.Hide()
 	}
 	mServiceBoot.Show()
 	if status.Boot {
@@ -224,6 +241,7 @@ func trayVisorStoppedShow(stopped bool) {
 
 // trayVisorAnswersSet grays out what needs a visor while none answers.
 func trayVisorAnswersSet(answers bool) {
+	trayVisorAnswers.Store(answers)
 	trayVisorStoppedShow(!answers)
 	for _, item := range []*systray.MenuItem{vpnTray.menu, proxyTray.menu, mSuspend, mAutoconnect} {
 		if answers {
@@ -450,10 +468,6 @@ func handleVPNLinkButton() {
 	if err := webbrowser.Open(*addr); err != nil {
 		mLog.WithError(err).Error("failed to open link")
 	}
-}
-
-func initQuitBtn() {
-	mQuit = systray.AddMenuItem(trayText("quit"), "")
 }
 
 func handleUserInteraction(conf *visorconfig.V1, doneCh chan<- bool) {

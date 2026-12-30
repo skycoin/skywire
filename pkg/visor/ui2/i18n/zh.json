@@ -2768,6 +2768,7 @@
   "tray": {
     "visor-stopped": "Skywire 未运行",
     "service-start": "启动 Skywire",
+    "service-stop": "停止 Skywire",
     "service-boot": "随电脑启动",
     "open-hypervisor": "打开 Hypervisor 界面",
     "open-vpn": "打开 VPN 界面",
@@ -2787,6 +2788,7 @@
     "advanced": "高级",
     "uninstall": "卸载",
     "uninstall-confirm": "要卸载 Skywire 吗？",
+    "icon-close": "关闭此图标",
     "quit": "退出"
   }
 }

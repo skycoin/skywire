@@ -26,6 +26,9 @@ func ConsentService() (Service, Status, error) {
 // administrator rights.
 func (s Service) StartWithConsent() error { return s.consent("start", s.Start) }
 
+// StopWithConsent stops the service, with the question of StartWithConsent.
+func (s Service) StopWithConsent() error { return s.consent("stop", s.Stop) }
+
 // BootSetWithConsent is Enable or Disable, with the question of StartWithConsent.
 func (s Service) BootSetWithConsent(on bool) error {
 	if on {

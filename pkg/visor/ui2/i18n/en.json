@@ -2768,6 +2768,7 @@
   "tray": {
     "visor-stopped": "Skywire is not running",
     "service-start": "Start Skywire",
+    "service-stop": "Stop Skywire",
     "service-boot": "Start with the computer",
     "open-hypervisor": "Open Hypervisor UI",
     "open-vpn": "Open VPN UI",
@@ -2787,6 +2788,7 @@
     "advanced": "Advanced",
     "uninstall": "Uninstall",
     "uninstall-confirm": "Do you want to uninstall Skywire?",
+    "icon-close": "Close this icon",
     "quit": "Quit"
   }
 }

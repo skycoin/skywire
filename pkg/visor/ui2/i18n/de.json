@@ -747,6 +747,7 @@
   "tray": {
     "visor-stopped": "Skywire läuft nicht",
     "service-start": "Skywire starten",
+    "service-stop": "Skywire beenden",
     "service-boot": "Mit dem Computer starten",
     "open-hypervisor": "Hypervisor-Oberfläche öffnen",
     "open-vpn": "VPN-Oberfläche öffnen",
@@ -766,6 +767,7 @@
     "advanced": "Erweitert",
     "uninstall": "Deinstallieren",
     "uninstall-confirm": "Möchtest du Skywire deinstallieren?",
+    "icon-close": "Dieses Symbol schließen",
     "quit": "Beenden"
   }
 }

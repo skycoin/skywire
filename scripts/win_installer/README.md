@@ -26,10 +26,11 @@ do not have it, so build their installer from their own tag.
 ## Install and run
 
 Double click the installer. Then open the `Skywire` shortcut on the desktop or in
-the start menu. It asks for administrator rights, starts the visor and shows a
-tray icon. The hypervisor page is at `http://127.0.0.1:8000`.
+the start menu. It asks for administrator rights, starts the service and shows a
+tray icon. Then it opens the hypervisor page at `http://127.0.0.1:8000`.
 
-The visor started this way runs until you close it.
+The service runs until the computer shuts down or you click `Stop Skywire` in the tray
+menu. `Close this icon` leaves it running. `Start with the computer` starts it at each boot.
 
 ## Service
 
@@ -46,8 +47,10 @@ skywire service disable
 `enable` starts it at each boot. `sc.exe`, `Start-Service` and `services.msc` work
 too. After `enable` the tray icon also comes at each login, and the task manager can
 turn it off. While the service runs, the shortcut opens its page and a tray icon and does
-not start a second visor. The tray menu can also start a stopped service, and turn its start
+not start a second visor. The tray menu can start and stop the service, and turn its start
 with the computer on and off. Windows asks for administrator rights then.
+
+`skywire.bat` in the install folder still runs the visor in a window, without the service.
 
 An update stops the service and starts it again only if it ran before. It keeps the
 start at boot on or off. An uninstall removes the service.
