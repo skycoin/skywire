@@ -6,7 +6,10 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
-## Unreleased
+## 1.3.153
+
+WebRTC connections between two visors are much faster on networks that lose packets, such as mobile
+data. The Skywire shortcut on Windows starts the service.
 
 ### Added
 
@@ -22,7 +25,8 @@ updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 ### Fixed
 
 - WebRTC connections between two visors stay fast when the network loses single packets. The visor
-  that sends the data needs this version. (#6958)
+  that sends the data needs this version. A download beside such a connection can get a smaller
+  share of the line than before. (#6958)
 
 ## 1.3.152
 
