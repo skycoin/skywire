@@ -22,6 +22,7 @@ updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
 - The tray icon says that Skywire is not running once the visor stops, and grays out the
   entries that need it. It also has its whole menu when it starts before the visor.
+- The check for a new version goes on when the page is left, and its error is short.
 
 ## 1.3.151
 
