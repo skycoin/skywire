@@ -557,7 +557,15 @@ func TestDialVisor_SamePublicIP(t *testing.T) {
 	require.Equal(t, []string{"192.168.0.5:5"}, dialed)
 }
 
+func setIPv6Routed(t *testing.T, routed bool) {
+	t.Helper()
+	prev := ipv6Routed
+	ipv6Routed = func() bool { return routed }
+	t.Cleanup(func() { ipv6Routed = prev })
+}
+
 func TestDialVisor_DualStackHappyEyeballs(t *testing.T) {
+	setIPv6Routed(t, true)
 	lPK, _ := keyPair(t)
 	remote, _ := keyPair(t)
 	ar := &addrresolver.MockAPIClient{}
