@@ -20,6 +20,7 @@ function StartType { (Get-CimInstance Win32_Service -Filter "Name='skywire'").St
 function Visors { ,@(Get-CimInstance Win32_Process -Filter "Name='skywire.exe'" | Where-Object { $_.CommandLine -match " visor " -and $_.CommandLine -notmatch "systray-only" }) }
 function Trays { ,@(Get-CimInstance Win32_Process -Filter "Name='skywire.exe'" | Where-Object { $_.CommandLine -match "systray-only" }) }
 function Windows($id) { (Get-Process -Id $id).MainWindowHandle -ne 0 }
+function TrayAtLogin { (Get-ItemProperty HKLM:\Software\Microsoft\Windows\CurrentVersion\Run -ErrorAction SilentlyContinue).SkywireTray }
 function Denied { (Get-Content "$dir\skywire-config.json" -Raw | ConvertFrom-Json).transport.network.deny -join "," }
 function Key { (Get-Content "$dir\skywire-config.json" -Raw | ConvertFrom-Json).pk }
 function Page {
@@ -68,7 +69,7 @@ function Icon {
 }
 # The tray needs the desktop, and that belongs to the account of the CI machine. runas takes
 # the administrator rights from that account.
-Set-Content C:\t\icon.cmd "@call `"$dir\skywire.bat`""
+Set-Content C:\t\icon.cmd "@start `"`" `"$dir\skywirew.exe`" icon"
 function IconDesktop { runas.exe /trustlevel:0x20000 "cmd /c C:\t\icon.cmd" | Out-Null; Start-Sleep 15 }
 # Runs one line of cmd as a user without rights and returns what it printed.
 function AsTester($line) {
@@ -88,6 +89,12 @@ try {
     Msi "/i $new"
     Check (Test-Path "$conf.not-used-*") "it was put aside"
     Check ((State) -eq "Stopped" -and (StartType) -eq "Manual") "a new install does not start the service, nor at boot"
+    Check (-not (TrayAtLogin)) "and shows no tray icon at login"
+    foreach ($link in Get-ChildItem "$env:PUBLIC\Desktop", "$env:ProgramData\Microsoft\Windows\Start Menu", "$env:USERPROFILE\Desktop", "$env:APPDATA\Microsoft\Windows\Start Menu" -Recurse -Filter Skywire.lnk -ErrorAction SilentlyContinue) {
+        $to = (New-Object -ComObject WScript.Shell).CreateShortcut($link.FullName); $links++
+        Check ($to.TargetPath -like "*\skywirew.exe" -and $to.Arguments -eq "icon") "$($link.FullName) opens no console"
+    }
+    Check ($links -ge 1) "there is an icon"
     Msi "/x $new"
     Check (-not (Get-Service skywire -ErrorAction SilentlyContinue)) "an uninstall removes the service"
     Remove-Item $dir, "$env:ProgramData\Skywire" -Recurse -Force
@@ -176,6 +183,7 @@ try {
     Step "start, stop, enable and disable"
     Sky service enable | Out-Null
     Check ((StartType) -eq "Auto") "skywire service enable"
+    Check ((TrayAtLogin) -match "skywirew.exe.* visor --systray-only") "it shows the tray icon at login"
     Sky service start | Out-Null
     Check ($code -eq 0 -and (State) -eq "Running") "skywire service start"
     Check (Page) "the page answers"
@@ -241,12 +249,14 @@ try {
     Step "update while it runs and starts at boot"
     Msi "/i $again"
     Check ((State) -eq "Running" -and (StartType) -eq "Auto" -and (Page)) "it runs again and still starts at boot"
+    Check (TrayAtLogin) "with the tray icon at login"
     Check ((Key) -eq $key) "the key is the same"
 
     Step "update while it is stopped, and off at boot"
     Sky service stop | Out-Null
     Sky service disable | Out-Null
     Check ((StartType) -eq "Manual") "skywire service disable"
+    Check (-not (TrayAtLogin)) "and no tray icon at login"
     Msi "/i $new"
     Check ((State) -eq "Stopped" -and (StartType) -eq "Manual") "both stay"
 
@@ -284,6 +294,7 @@ try {
     Msi "/i $again INSTALLDIR=$dir"
     Check ((State) -eq "Running" -and (StartType) -eq "Auto" -and (Page)) "it runs again"
     Check ((Get-CimInstance Win32_Service -Filter "Name='skywire'").PathName -like "*$dir\skywire.exe*") "from there"
+    Check ((TrayAtLogin) -like "*$dir\skywirew.exe*") "the tray icon too"
     Check ((Key) -eq $key) "the key is the same"
     Check ((Test-Path "$dir\contacts\friend.vcf") -and (Test-Path "$dir\mail")) "the address book and the mail came along"
     Closed $dir
@@ -292,6 +303,7 @@ try {
     Step "uninstall"
     Msi "/x $again"
     Check (-not (Get-Service skywire -ErrorAction SilentlyContinue) -and (Visors).Count -eq 0) "the service is gone"
+    Check (-not (TrayAtLogin)) "and the tray icon at login"
     Check (Test-Path "$dir\skywire-config.json") "the config stays"
 
     Step "uploads in the Skywire folder"

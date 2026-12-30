@@ -79,19 +79,12 @@ func (s Service) Restart() error {
 
 // Enable makes the service start at boot, or at login for the current user.
 func (s Service) Enable() error {
-	return s.change("enable", windows.SERVICE_CHANGE_CONFIG, startType(mgr.StartAutomatic), userEnable)
+	return s.change("enable", windows.SERVICE_CHANGE_CONFIG, startTypeSet(mgr.StartAutomatic), userEnable)
 }
 
 // Disable stops the service from starting at boot. It can still be started by hand.
 func (s Service) Disable() error {
-	return s.change("disable", windows.SERVICE_CHANGE_CONFIG, startType(mgr.StartManual), func() error { return valueDelete(runKey) })
-}
-
-func startType(kind uint32) func(*mgr.Service) error {
-	return func(service *mgr.Service) error {
-		return windows.ChangeServiceConfig(service.Handle, windows.SERVICE_NO_CHANGE, kind,
-			windows.SERVICE_NO_CHANGE, nil, nil, nil, nil, nil, nil, nil)
-	}
+	return s.change("disable", windows.SERVICE_CHANGE_CONFIG, startTypeSet(mgr.StartManual), func() error { return valueDelete(runKey) })
 }
 
 func serviceStart(service *mgr.Service) error {

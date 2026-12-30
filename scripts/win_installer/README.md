@@ -44,7 +44,8 @@ skywire service disable
 ```
 
 `enable` starts it at each boot. `sc.exe`, `Start-Service` and `services.msc` work
-too. While the service runs, the shortcut opens its page and a tray icon and does
+too. After `enable` the tray icon also comes at each login, and the task manager can
+turn it off. While the service runs, the shortcut opens its page and a tray icon and does
 not start a second visor.
 
 An update stops the service and starts it again only if it ran before. It keeps the

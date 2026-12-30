@@ -47,6 +47,9 @@ var (
 
 	vpnTray   *appTray
 	proxyTray *appTray
+
+	// vpnPageAddr is set when mVPNLink is enabled.
+	vpnPageAddr atomic.Pointer[string]
 )
 
 // appTray holds the submenu items of a client app (VPN or skysocks), so both share the
@@ -132,27 +135,31 @@ func initUIBtns(vc *visorconfig.V1) {
 		return
 	}
 
-	// wait for the vpn client to start in the background
-	// if it's not started or if it isn't alive just disable the link.
 	go func() {
-		t := time.NewTicker(1 * time.Second)
-		defer t.Stop()
+		for !isHypervisorRunning(hvAddr) {
+			time.Sleep(time.Second)
+		}
+		mOpenHypervisor.Enable()
+	}()
+}
 
-		// we simply wait till the hypervisor is up
-		for {
-			<-t.C
-			if mOpenHypervisor.Disabled() {
-				if isHypervisorRunning(hvAddr) {
-					mOpenHypervisor.Enable()
-				}
-			} else {
-				if isVPNExists(vc) {
-					mVPNLink.Enable()
-					return
-				}
+// vpnLinkWait enables the link to the VPN page once the visor has a VPN client. A tray beside
+// a service may not read the config, so it asks the visor.
+func vpnLinkWait(conf *visorconfig.V1, visor *trayRPC) {
+	hvAddr := getHVAddr(conf)
+	if hvAddr == "" || isRoot() {
+		return
+	}
+	for {
+		if overview, err := visor.client().Overview(); err == nil {
+			if addr := getVPNAddr(hvAddr, overview); addr != "" && isHypervisorRunning(hvAddr) {
+				vpnPageAddr.Store(&addr)
+				mVPNLink.Enable()
+				return
 			}
 		}
-	}()
+		time.Sleep(trayRPCPoll)
+	}
 }
 
 // initClientBtns builds the VPN and skysocks-proxy client submenus.
@@ -163,6 +170,7 @@ func initClientBtns(conf *visorconfig.V1, logger *logging.MasterLogger) {
 	vpnTray = &appTray{name: skyenv.VPNClientName, services: visorapi.API.VPNServers}
 	proxyTray = &appTray{name: skyenv.SkysocksClientName, services: visorapi.API.ProxyServers}
 
+	go vpnLinkWait(conf, rpcC)
 	initClientTray(vpnTray, "VPN")
 	initClientTray(proxyTray, trayText("proxy"))
 }
@@ -191,12 +199,14 @@ func appStatusBtn(t *appTray, visor *trayRPC) {
 			if stats[0].Alive {
 				if t.lastStatus != 1 {
 					t.status.SetTitle(trayText("connected"))
+					t.status.Enable() // a disabled line is gray, which looks like off
 					t.button.SetTitle(trayText("disconnect"))
 					t.lastStatus = 1
 				}
 			} else {
 				if t.lastStatus != 2 {
 					t.status.SetTitle(trayText("connecting"))
+					t.status.Disable()
 					t.button.SetTitle(trayText("disconnect"))
 					t.lastStatus = 2
 				}
@@ -208,6 +218,7 @@ func appStatusBtn(t *appTray, visor *trayRPC) {
 				} else {
 					t.status.SetTitle(trayText("disconnected"))
 				}
+				t.status.Disable()
 				t.button.SetTitle(trayText("connect"))
 				t.lastStatus = 0
 			}
@@ -326,16 +337,12 @@ func handleAutoconnectButton(rpcClient visorapi.API) {
 	}
 }
 
-func handleVPNLinkButton(conf *visorconfig.V1) {
-	vpnAddr := getVPNAddr(conf)
-
-	if vpnAddr == "" {
-		mVPNLink.Disable()
-		mLog.Error("empty vpn URL address")
-		return // do nothing
+func handleVPNLinkButton() {
+	addr := vpnPageAddr.Load()
+	if addr == nil {
+		return
 	}
-
-	if err := webbrowser.Open(vpnAddr); err != nil {
+	if err := webbrowser.Open(*addr); err != nil {
 		mLog.WithError(err).Error("failed to open link")
 	}
 }
@@ -354,7 +361,7 @@ func handleUserInteraction(conf *visorconfig.V1, doneCh chan<- bool) {
 		case <-proxyTray.button.ClickedCh:
 			handleAppButton(proxyTray, rpcC.client())
 		case <-mVPNLink.ClickedCh:
-			handleVPNLinkButton(conf)
+			handleVPNLinkButton()
 		case <-mSuspend.ClickedCh:
 			handleSuspendButton(rpcC.client())
 		case <-mAutoconnect.ClickedCh:
@@ -431,22 +438,12 @@ func openHypervisor(conf *visorconfig.V1) error {
 	return nil
 }
 
-func isVPNExists(vc *visorconfig.V1) bool {
-	status := false
-	for _, app := range vc.Launcher.Apps {
+// getVPNAddr is the page of the VPN client, or empty when the visor has none.
+func getVPNAddr(hvAddr string, overview *visorapi.Overview) string {
+	for _, app := range overview.Apps {
 		if app.Name == skyenv.VPNClientName {
-			status = true
+			return hvAddr + "/vpn/" + overview.PubKey.Hex() + "/status"
 		}
 	}
-
-	return status
-}
-
-func getVPNAddr(conf *visorconfig.V1) string {
-	hvAddr := getHVAddr(conf)
-	if hvAddr == "" {
-		return ""
-	}
-
-	return hvAddr + "/vpn/" + conf.PK.Hex() + "/status"
+	return ""
 }
