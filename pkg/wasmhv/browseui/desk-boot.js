@@ -823,7 +823,8 @@
 	// this page spawns the desk host from. bottle's proc fetches and compiles
 	// it with the page's fetch and WebAssembly.compileStreaming, so both are
 	// wrapped while the desk boots. Returns the function that unwraps them.
-	function bootLogModule(screen, wasmURL) {
+	// progressed is called for every part that arrives and once it is compiled.
+	function bootLogModule(screen, wasmURL, progressed) {
 		var target;
 		try { target = new URL(wasmURL, location.href).href; } catch (e) { return function () {}; }
 		// Its path is what the log shows: the origin is the page's own.
@@ -903,6 +904,7 @@
 								if (head.length >= 4 && notModule(c)) return;
 							}
 							got += r.value.byteLength;
+							progressed();
 							st.text(bootLogFetchText(modulePath, got, total), total > 0 && got <= total ? got / total : null);
 							c.enqueue(r.value);
 						}, function (e) {
@@ -925,6 +927,7 @@
 				var cs = screen.step('compiling ' + modulePath + ' as it arrives', 'compile');
 				var started = Date.now();
 				return raw.apply(W, arguments).then(function (m) {
+					progressed();
 					cs.ok('compiled ' + modulePath + ' in ' + bootLogSeconds(Date.now() - started) + ', streamed with its download');
 					return m;
 				}, function (e) {
@@ -1057,12 +1060,16 @@
 		// Armed on ATTEMPT, not on load: a page that merely includes this script
 		// without calling in is left alone. One prompt only — if the operator
 		// declines, the desk stays as it is rather than nagging.
+		// A download that still moves is not stuck, so the time counts from its last part.
 		var BOOT_DEADLINE_MS = 60000; // waitFor gives up around 30s; leave room past it
-		setTimeout(function () {
+		var bootProgressAt = Date.now();
+		setTimeout(function bootGuard() {
 			if (globalThis.__skywireDesk) { return; }
+			var left = bootProgressAt + BOOT_DEADLINE_MS - Date.now();
+			if (left > 0) { setTimeout(bootGuard, left); return; }
 			// The boot log already says a reload fetches the same broken module.
 			if (bootErrorPermanent(bootFailure)) { return; }
-			console.warn('skywire desk: no desk panel after ' + (BOOT_DEADLINE_MS / 1000) + 's');
+			console.warn('skywire desk: no desk panel and no progress for ' + (BOOT_DEADLINE_MS / 1000) + 's');
 			notifyReload('The desk did not finish starting',
 				'Reloading fetches the module again and starts over.', 15);
 		}, BOOT_DEADLINE_MS);
@@ -1256,8 +1263,8 @@
 			// that is not wasm or does not compile fails the boot at once: every
 			// retry would download the same bytes (bootErrorPermanent).
 			var DESK_HOST_RETRIES = [2000, 4000, 8000, 16000, 30000];
-			// DESK_HOST_WAIT_MS: how long one spawn has to install the shell and
-			// the desk panel before the boot gives up on it.
+			// DESK_HOST_WAIT_MS: how long the boot waits without progress. A slow
+			// download may take longer than this in all.
 			var DESK_HOST_WAIT_MS = 30000;
 			// startDeskHost resolves when the shell and the desk panel are up and
 			// rejects with the spawn's own error when it cannot start.
@@ -1266,7 +1273,8 @@
 					return Promise.reject(new Error('no process layer to spawn the desk host on'));
 				}
 				return new Promise(function (resolve, reject) {
-					var settled = false, attemptAt = Date.now(), lastErr = null, retrying = false;
+					var settled = false, lastErr = null, retrying = false;
+					bootProgressAt = Date.now();
 					function fail(e) {
 						if (settled) return;
 						settled = true;
@@ -1275,15 +1283,15 @@
 					(function poll() {
 						if (settled) return;
 						if (globalThis.skywireShell && globalThis.__skywireDesk) { settled = true; resolve(); return; }
-						if (!retrying && Date.now() - attemptAt > DESK_HOST_WAIT_MS) {
-							fail(new Error('the shell and the desk panel were not up ' + (DESK_HOST_WAIT_MS / 1000) + ' s after the spawn' +
+						if (!retrying && Date.now() - bootProgressAt > DESK_HOST_WAIT_MS) {
+							fail(new Error('the shell and the desk panel are not up, and nothing happened for ' + (DESK_HOST_WAIT_MS / 1000) + ' s' +
 								(lastErr ? ', after an earlier try failed: ' + bootLogError(lastErr) : '')));
 							return;
 						}
 						setTimeout(poll, 50);
 					})();
 					(function spawnDeskHost(attempt) {
-						attemptAt = Date.now();
+						bootProgressAt = Date.now();
 						retrying = false;
 						var p;
 						try { p = localExec.spawn(['desk-host'], {}); } catch (e) { fail(e); return; }
@@ -1393,7 +1401,7 @@
 				// embed=1 also rides in the hash so the injected launcher inside
 				// knows not to grow a taskbar of its own.
 				globalThis.__DESK_DASHBOARD_URL__ = dashURL;
-				unwrapModule = bootLogModule(screen, skywireExec.wasmURL);
+				unwrapModule = bootLogModule(screen, skywireExec.wasmURL, function () { bootProgressAt = Date.now(); });
 				deskStep = screen.step('desk host: spawning skywire desk-host', 'desk');
 				return startDeskHost();
 			}).then(function () {

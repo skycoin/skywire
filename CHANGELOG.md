@@ -6,29 +6,35 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
-## Unreleased
+## 1.3.152
+
+Direct connections between two devices are much faster on networks that lose packets, and the
+Files page shows the speed of a download.
 
 ### Added
 
 - The tray icon on Windows can start the service, and turn its start with the computer on and
-  off. Windows asks for administrator rights first.
-- The Files page shows how much of a download is sent, and its speed.
+  off. Windows asks for administrator rights first. (#6952)
+- The Files page shows how much of a download is sent, and its speed. (#6954)
 - The Settings page has a switch for saving data on metered networks, such as mobile data.
+  (#6954)
 
 ### Changed
 
 - When a device cannot reach a visor that it manages, it asks that visor to connect back, for
-  the Files page, the terminal and other direct connections.
+  the Files page, the terminal and other direct connections. (#6952)
 
 ### Fixed
 
 - Hole punched connections (sudph) stay fast when the network loses packets. Both sides need this
-  version for the full speed.
-- The tray icon says that Skywire is not running once the visor stops, and grays out the
-  entries that need it. It also has its whole menu when it starts before the visor.
+  version for the full speed. (#6955)
 - A visor registers its public IPv6 address, which it learned only from DMSG servers with IPv6
   before, and hole punching (sudph) uses IPv6 too. Two devices behind different IPv4 networks
-  can reach each other directly when both have IPv6.
+  can reach each other directly when both have IPv6. (#6953)
+- The browser visor at skywire.dev starts on a slow connection too. It gave up when its download
+  took more than 30 seconds.
+- The tray icon says that Skywire is not running once the visor stops, and grays out the
+  entries that need it. It also has its whole menu when it starts before the visor. (#6952)
 - The check for a new version goes on when the page is left, and its error is short.
 
 ## 1.3.151

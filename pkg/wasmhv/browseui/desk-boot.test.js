@@ -43,7 +43,7 @@ ok('an HTTP 408 is retryable', !permanent(new Error('fetch /skywire.wasm: HTTP 4
 ok('an HTTP 403 is permanent', permanent(new Error('fetch /skywire.wasm: HTTP 403')));
 ok('a network error is retryable', !permanent(new TypeError('Failed to fetch')));
 ok('a cut download is retryable', !permanent(new TypeError('network error')));
-ok('a timeout is retryable', !permanent(new Error('the shell and the desk panel were not up 30 s after the spawn')));
+ok('a timeout is retryable', !permanent(new Error('the shell and the desk panel are not up, and nothing happened for 30 s')));
 ok('no error is not permanent', !permanent(null));
 
 const problem = boot.bootLogModuleProblem;
