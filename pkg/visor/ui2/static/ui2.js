@@ -82,6 +82,7 @@ function ui2EmbedHref(href) {
 		var sending = e.target.matches && e.target.matches('[data-files-upload]') && e.target.querySelector('[data-files-sending]');
 		if (!sending) return;
 		sending.hidden = true;
+		sending.filesSeen = null;
 		e.target.reset();
 	}
 	document.addEventListener('htmx:sendAbort', filesSendingEnd);
@@ -89,12 +90,22 @@ function ui2EmbedHref(href) {
 		var stop = e.target.closest('[data-files-cancel]');
 		if (stop) htmx.trigger(stop.closest('form'), 'htmx:abort');
 	});
+	// filesSpeed is the rate over the last seconds, so that a stall shows.
+	function filesSpeed(sending, loaded) {
+		var now = Date.now(), seen = sending.filesSeen;
+		if (!seen || loaded < seen[seen.length - 1].loaded) seen = sending.filesSeen = [];
+		seen.push({at: now, loaded: loaded});
+		while (seen.length > 2 && now - seen[1].at > 3000) seen.shift();
+		var ms = now - seen[0].at;
+		return ms < 500 ? '' : ', ' + ((loaded - seen[0].loaded) / ms / 1000).toFixed(1) + ' MB/s';
+	}
 	document.addEventListener('htmx:xhr:progress', function (e) {
 		var bar = e.target.matches && e.target.matches('[data-files-upload]') && e.target.querySelector('progress');
 		if (!bar || !e.detail.lengthComputable) return;
 		bar.parentElement.hidden = false;
 		bar.max = e.detail.total;
 		bar.value = e.detail.loaded;
+		bar.parentElement.querySelector('[data-files-speed]').textContent = (e.detail.loaded / 1e6).toFixed(1) + ' / ' + (e.detail.total / 1e6).toFixed(1) + ' MB' + filesSpeed(bar.parentElement, e.detail.loaded);
 	});
 
 	// The folders saved in the Files tab stay in this browser, one list per visor.

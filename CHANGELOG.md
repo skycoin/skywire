@@ -13,6 +13,7 @@ Windows comes back after a reboot.
 
 ### Added
 
+- The Files page shows how much of an upload is sent, and its speed. (#6950)
 - The Files page lists the start folder, the drives of a Windows computer, the shared storage
   of a phone and USB drives. Folders can be saved there too. (#6946)
 
