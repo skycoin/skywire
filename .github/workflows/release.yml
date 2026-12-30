@@ -715,3 +715,15 @@ jobs:
           gh release edit "${{ env.RELEASE_TAG }}" \
             --repo ${{ github.repository }} \
             --draft=false
+
+  winget:
+    # A rebuild of an old tag was submitted before, or is outdated.
+    needs: [windows, create-checksums]
+    if: github.event_name == 'push' && github.repository == 'skycoin/skywire'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/winget.yml
+    with:
+      tag: ${{ github.ref_name }}
+    secrets:
+      WINGET_PAT: ${{ secrets.WINGET_PAT }}

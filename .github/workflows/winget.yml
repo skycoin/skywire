@@ -1,0 +1,67 @@
+name: Winget
+
+# Opens a pull request at microsoft/winget-pkgs with the Windows installers of a release.
+# WINGET_PAT is a classic token with public_repo, of an account that has a fork of it.
+on:
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
+    secrets:
+      WINGET_PAT:
+        required: true
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: existing release tag to submit
+        required: true
+        type: string
+      dry_run:
+        description: only make the manifests and print them
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  submit:
+    # On Linux komac writes the install folder with a slash.
+    runs-on: windows-latest
+    defaults: {run: {shell: bash}}
+    timeout-minutes: 20
+    env:
+      TAG: ${{ inputs.tag }}
+      GITHUB_TOKEN: ${{ secrets.WINGET_PAT }}
+      KOMAC_VERSION: 2.17.2
+      KOMAC_SHA256: 38a5a53b2291e959157a46a9ed2f20c1c66e9e238666780519650fcc8d37ad58
+    steps:
+      - name: Install komac
+        run: |
+          mkdir komac
+          curl -fsSLo komac/komac.exe "https://github.com/russellbanks/Komac/releases/download/v$KOMAC_VERSION/komac-$KOMAC_VERSION-x86_64-pc-windows-msvc.exe"
+          echo "$KOMAC_SHA256  komac/komac.exe" | sha256sum -c
+          cygpath -w "$PWD/komac" >> "$GITHUB_PATH"
+
+      - name: Submit the installers
+        env:
+          DRY: ${{ inputs.dry_run }}
+        run: |
+          case "$TAG" in
+          *-*) echo "$TAG is a prerelease, winget gets none"; exit 0 ;;
+          esac
+          if [ "$DRY" = true ]; then
+            mode=--dry-run
+          else
+            mode=--submit
+            # One request at a time, since we release faster than winget reviews.
+            open=$(gh pr list --repo microsoft/winget-pkgs --state open --search 'Skycoin.Skywire in:title' --json url --jq '.[].url')
+            if [ -n "$open" ]; then
+              echo "::warning::$TAG not submitted, winget still reviews $open"
+              exit 0
+            fi
+          fi
+          base="https://github.com/skycoin/skywire/releases/download/$TAG/skywire-installer-$TAG-windows"
+          komac update Skycoin.Skywire --version "$TAG" --urls "$base-386.msi" "$base-amd64.msi" "$base-arm64.msi" \
+            --release-notes-url "https://github.com/skycoin/skywire/releases/tag/$TAG" "$mode"
