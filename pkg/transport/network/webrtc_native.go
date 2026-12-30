@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"github.com/0magnet/webrtc/v4"
-	"github.com/pion/datachannel"
+	"github.com/0magnet/webrtc/v4/pkg/datachannel"
 	"github.com/pion/ice/v4"
 	"github.com/pion/interceptor"
 
@@ -52,6 +52,9 @@ func newWebRTCAPI(mux ice.UDPMux) *webrtc.API {
 	// Raise the SCTP receive window off its 1 MiB default so a high-BDP mesh path
 	// isn't flow-control throttled/stalled — see sctpReceiveBufferBytes.
 	se.SetSCTPMaxReceiveBufferSize(sctpReceiveBufferBytes)
+	// Take a loss for congestion only when a queue or heavy loss shows it, or a mobile network
+	// with a little random loss holds the channel near an empty window.
+	se.SetSCTPLossTolerance(true)
 	// Disable mDNS, about 14 goroutines per PeerConnection, as peers are found by key. This loses
 	// same-LAN browser ".local" candidates.
 	se.SetICEMulticastDNSMode(ice.MulticastDNSModeDisabled)

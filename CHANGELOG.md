@@ -19,6 +19,11 @@ updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 - The last entry in the menu of a tray icon that runs no visor says that it closes only the icon.
   (#6957)
 
+### Fixed
+
+- WebRTC connections between two visors stay fast when the network loses single packets. The visor
+  that sends the data needs this version. (#6958)
+
 ## 1.3.152
 
 Direct connections between two devices are much faster on networks that lose packets, and the

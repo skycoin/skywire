@@ -33,7 +33,7 @@ require (
 	github.com/0magnet/sftp v1.13.14-0.20261228060529-36d65783634e
 	github.com/0magnet/spheregraph v0.0.1-0.20261123112714-ba280948532d
 	github.com/0magnet/termanim v0.0.1-0.20261223123756-89fbeecfad17
-	github.com/0magnet/webrtc/v4 v4.2.31-0.20261214000414-aefb138dc4d0
+	github.com/0magnet/webrtc/v4 v4.2.31-0.20261230155939-cea0a6601eaf
 	github.com/0magnet/websh v0.0.1-0.20261228144129-e4183c19a239
 	github.com/0magnet/wfdrive v0.3.3-0.20261218112901-eedbe62e9826
 	github.com/0magnet/winbox-go v0.0.1-0.20261228143456-ed2b73b421cc
@@ -84,8 +84,7 @@ require (
 	github.com/miekg/dns v1.1.74
 	github.com/oschwald/geoip2-golang/v2 v2.6.1
 	github.com/peterh/liner v1.2.3
-	github.com/pion/datachannel v1.6.4
-	github.com/pion/ice/v4 v4.4.10
+	github.com/pion/ice/v4 v4.4.11
 	github.com/pion/interceptor v0.1.53
 	github.com/pion/rtp v1.10.6
 	github.com/pires/go-proxyproto v0.16.0
@@ -135,6 +134,7 @@ require (
 	github.com/0magnet/dtls/v3 v3.1.17 // indirect
 	github.com/0magnet/go-dsp v0.0.1-0.20261013221717-1ec76fa9affb // indirect
 	github.com/0magnet/img2txt-go v0.0.1-0.20261209190716-9fb33547bf7e // indirect
+	github.com/0magnet/sctp v1.12.5-0.20261230155828-5b769b08253b // indirect
 	github.com/0magnet/u-root v0.16.1-0.20261223200536-a9545dcd90f3 // indirect
 	github.com/0magnet/xterm-go v0.0.1-0.20261227102636-f2e36c7e4839 // indirect
 	github.com/Azure/go-ansiterm v0.0.0-20261013165250-51075c6ea6bc // indirect
@@ -225,12 +225,11 @@ require (
 	github.com/pion/mdns/v2 v2.2.2 // indirect
 	github.com/pion/randutil v0.1.0 // indirect
 	github.com/pion/rtcp v1.2.21 // indirect
-	github.com/pion/sctp v1.12.3 // indirect
 	github.com/pion/sdp/v3 v3.0.20 // indirect
 	github.com/pion/srtp/v3 v3.1.3 // indirect
 	github.com/pion/stun/v4 v4.0.1 // indirect
 	github.com/pion/transport/v5 v5.1.7 // indirect
-	github.com/pion/turn/v5 v5.1.4 // indirect
+	github.com/pion/turn/v5 v5.1.5 // indirect
 	github.com/pkg/errors v0.9.1 // indirect
 	github.com/power-devops/perfstat v0.0.0-20260916203055-22a1a467d9f0 // indirect
 	github.com/prometheus/client_golang v1.25.0 // indirect

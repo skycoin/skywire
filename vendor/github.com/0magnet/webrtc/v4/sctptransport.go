@@ -14,10 +14,10 @@ import (
 	"time"
 	"weak"
 
+	"github.com/0magnet/sctp"
+	"github.com/0magnet/webrtc/v4/pkg/datachannel"
 	"github.com/0magnet/webrtc/v4/pkg/rtcerr"
-	"github.com/pion/datachannel"
 	"github.com/pion/logging"
-	"github.com/pion/sctp"
 )
 
 const sctpMaxChannels = uint16(65535)
@@ -259,6 +259,10 @@ func (r *SCTPTransport) optionalSCTPClientOptions() []sctp.ClientOption {
 
 	if r.api.settingEngine.sctp.cwndCAStep != 0 {
 		opts = append(opts, sctp.WithCwndCAStep(r.api.settingEngine.sctp.cwndCAStep))
+	}
+
+	if r.api.settingEngine.sctp.lossTolerance {
+		opts = append(opts, sctp.WithLossTolerance(true))
 	}
 
 	return opts

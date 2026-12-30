@@ -11,7 +11,7 @@ import (
 	"fmt"
 	"syscall/js"
 
-	"github.com/pion/datachannel"
+	"github.com/0magnet/webrtc/v4/pkg/datachannel"
 )
 
 const dataChannelBufferSize = 16384 // Lowest common denominator among browsers

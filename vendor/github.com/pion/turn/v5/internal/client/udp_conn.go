@@ -46,6 +46,7 @@ type UDPConn struct {
 	closeCh                chan struct{}     // Thread-safe
 	closeMutex             sync.Mutex        // Thread-safe
 	bindingRefreshInterval time.Duration     // Read-only
+	asyncCreatePermission  bool              // Read-only
 	allocation
 }
 
@@ -56,6 +57,7 @@ func NewUDPConn(config *AllocationConfig) *UDPConn {
 		readCh:                 make(chan *inboundData, maxReadQueueSize),
 		closeCh:                make(chan struct{}),
 		bindingRefreshInterval: defaultBindingRefreshInterval,
+		asyncCreatePermission:  config.AsyncCreatePermission,
 		allocation: allocation{
 			client:      config.Client,
 			relayedAddr: config.RelayedAddr,
@@ -165,17 +167,28 @@ func (c *UDPConn) ReadFrom(p []byte) (n int, addr net.Addr, err error) {
 }
 
 func (a *allocation) createPermission(perm *permission, addr net.Addr) error {
-	perm.mutex.Lock()
+	if perm.state() == permStatePermitted {
+		return nil
+	}
+
+	perm = a.permMap.lockCurrent(addr, perm)
 	defer perm.mutex.Unlock()
 
 	if perm.state() == permStateIdle {
 		// Punch a hole! (this would block a bit..)
-		if err := a.CreatePermissions(addr); err != nil {
+		var err error
+		for range maxRetryAttempts {
+			if err = a.CreatePermissions(addr); !errors.Is(err, errTryAgain) {
+				break
+			}
+		}
+		// Keep the permission cached across stale nonce retries, so a retry that succeeds isn't lost.
+		if err != nil {
 			a.permMap.delete(addr)
 
 			return err
 		}
-		perm.setState(permStatePermitted)
+		perm.markPermitted()
 	}
 
 	return nil
@@ -201,26 +214,19 @@ func (c *UDPConn) WriteTo(payload []byte, addr net.Addr) (int, error) { //nolint
 		}
 	}
 
-	// Check if we have a permission for the destination IP addr
-	perm, ok := c.permMap.find(addr)
-	if !ok {
-		perm = &permission{}
-		c.permMap.insert(addr, perm)
+	perm := c.permMap.getOrCreate(addr)
+	if c.asyncCreatePermission && perm.state() != permStatePermitted {
+		if err = c.requestPermission(perm, addr); err != nil {
+			return 0, err
+		}
+
+		return c.sendIndication(payload, addr)
 	}
 
-	for range maxRetryAttempts {
-		// c.createPermission() would block, per destination IP (, or perm),
-		// until the perm state becomes "requested". Purpose of this is to
-		// guarantee the order of packets (within the same perm).
-		// Note that CreatePermission transaction may not be complete before
-		// all the data transmission. This is done assuming that the request
-		// will be most likely successful and we can tolerate some loss of
-		// UDP packet (or reorder), inorder to minimize the latency in most cases.
-		if err = c.createPermission(perm, addr); !errors.Is(err, errTryAgain) {
-			break
-		}
-	}
-	if err != nil {
+	// c.createPermission() would block, per destination IP (, or perm),
+	// until the perm state becomes "permitted". Purpose of this is to
+	// guarantee the order of packets (within the same perm).
+	if err = c.createPermission(perm, addr); err != nil {
 		return 0, err
 	}
 
@@ -230,36 +236,84 @@ func (c *UDPConn) WriteTo(payload []byte, addr net.Addr) (int, error) { //nolint
 		bound = c.bindingMgr.create(addr)
 	}
 
-	//nolint:nestif
 	if !bound.ok() {
 		// Try to establish an initial binding with the server.
 		// Writes still occur via indications meanwhile.
 		c.maybeBind(bound)
 
-		// Send data using SendIndication
-		peerAddr := addr2PeerAddress(addr)
-		var msg *stun.Message
-		msg, err = stun.Build(
-			stun.TransactionID,
-			stun.NewType(stun.MethodSend, stun.ClassIndication),
-			proto.Data(payload),
-			peerAddr,
-			stun.Fingerprint,
-		)
-		if err != nil {
-			return 0, err
-		}
-
-		if _, err = c.client.WriteTo(msg.Raw, c.serverAddr); err != nil {
-			return 0, err
-		}
-
-		return len(payload), nil
+		return c.sendIndication(payload, addr)
 	}
 
 	// Binding is ready beyond this point, so send over it.
 	_, err = c.sendChannelData(payload, bound.number)
 	if err != nil {
+		return 0, err
+	}
+
+	return len(payload), nil
+}
+
+// requestPermission sends a CreatePermission request for addr, unless one has already been sent,
+// and returns without waiting for the response. It returns once the request has been written, so a
+// payload sent afterwards, by this or any other goroutine, can't overtake it.
+func (c *UDPConn) requestPermission(perm *permission, addr net.Addr) error {
+	if perm.requested.Load() {
+		return nil
+	}
+
+	perm = c.permMap.lockCurrent(addr, perm)
+	defer perm.mutex.Unlock()
+
+	if perm.requested.Load() {
+		return nil
+	}
+
+	tr, err := c.startCreatePermissions(addr)
+	if err != nil {
+		c.permMap.delete(addr)
+
+		return err
+	}
+	perm.requested.Store(true)
+	go c.awaitPermission(perm, addr, tr)
+
+	return nil
+}
+
+// awaitPermission reads the response to the request sent by requestPermission, retrying on a stale
+// nonce. If the server refuses the permission, it is removed, so the next write requests it again.
+func (c *UDPConn) awaitPermission(perm *permission, addr net.Addr, tr *Transaction) {
+	err := c.finishCreatePermissions(tr)
+	for i := 1; i < maxRetryAttempts && errors.Is(err, errTryAgain); i++ {
+		err = c.CreatePermissions(addr)
+	}
+	if err != nil {
+		c.log.Warnf("Failed to create permission for %s: %s", addr, err)
+		perm.mutex.Lock()
+		// Writers holding this entry must look up its replacement.
+		perm.requested.Store(false)
+		c.permMap.delete(addr)
+		perm.mutex.Unlock()
+
+		return
+	}
+
+	perm.markPermitted()
+}
+
+func (c *UDPConn) sendIndication(payload []byte, addr net.Addr) (int, error) {
+	msg, err := stun.Build(
+		stun.TransactionID,
+		stun.NewType(stun.MethodSend, stun.ClassIndication),
+		proto.Data(payload),
+		addr2PeerAddress(addr),
+		stun.Fingerprint,
+	)
+	if err != nil {
+		return 0, err
+	}
+
+	if _, err = c.client.WriteTo(msg.Raw, c.serverAddr); err != nil {
 		return 0, err
 	}
 
@@ -363,6 +417,40 @@ func addr2PeerAddress(addr net.Addr) proto.PeerAddress {
 // CreatePermissions Issues a CreatePermission request for the supplied addresses
 // as described in https://datatracker.ietf.org/doc/html/rfc5766#section-9
 func (a *allocation) CreatePermissions(addrs ...net.Addr) error {
+	msg, err := a.buildCreatePermissions(addrs...)
+	if err != nil {
+		return err
+	}
+
+	trRes, err := a.client.PerformTransactionWithContext(msg, a.serverAddr, false, context.TODO())
+	if err != nil {
+		return err
+	}
+
+	return a.handleCreatePermissionsResponse(trRes.Msg)
+}
+
+// startCreatePermissions sends a CreatePermission request without waiting for the response, which
+// finishCreatePermissions reads from the returned transaction.
+func (a *allocation) startCreatePermissions(addrs ...net.Addr) (*Transaction, error) {
+	msg, err := a.buildCreatePermissions(addrs...)
+	if err != nil {
+		return nil, err
+	}
+
+	return a.client.StartTransaction(msg, a.serverAddr)
+}
+
+func (a *allocation) finishCreatePermissions(tr *Transaction) error {
+	trRes := tr.WaitForResult(context.TODO())
+	if trRes.Err != nil {
+		return trRes.Err
+	}
+
+	return a.handleCreatePermissionsResponse(trRes.Msg)
+}
+
+func (a *allocation) buildCreatePermissions(addrs ...net.Addr) (*stun.Message, error) {
 	setters := []stun.Setter{
 		stun.TransactionID,
 		stun.NewType(stun.MethodCreatePermission, stun.ClassRequest),
@@ -379,21 +467,13 @@ func (a *allocation) CreatePermissions(addrs ...net.Addr) error {
 		a.integrity,
 		stun.Fingerprint)
 
-	msg, err := stun.Build(setters...)
-	if err != nil {
-		return err
-	}
+	return stun.Build(setters...)
+}
 
-	trRes, err := a.client.PerformTransactionWithContext(msg, a.serverAddr, false, context.TODO())
-	if err != nil {
-		return err
-	}
-
-	res := trRes.Msg
-
+func (a *allocation) handleCreatePermissionsResponse(res *stun.Message) error {
 	if res.Type.Class == stun.ClassErrorResponse {
 		var code stun.ErrorCodeAttribute
-		if err = code.GetFrom(res); err == nil {
+		if err := code.GetFrom(res); err == nil {
 			if code.Code == stun.CodeStaleNonce {
 				a.setNonceFromMsg(res)
 

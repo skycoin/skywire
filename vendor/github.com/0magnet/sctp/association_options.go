@@ -199,6 +199,16 @@ func WithCwndCAStep(cwndCAStep uint32) AssociationOption {
 	})
 }
 
+// WithLossTolerance keeps the congestion window when chunks are lost while neither the RTT nor
+// the share of lost chunks shows congestion. It changes only the sender. It is off by default.
+func WithLossTolerance(enabled bool) AssociationOption {
+	return sharedOption(func(c *Config) error {
+		c.lossTolerance = enabled
+
+		return nil
+	})
+}
+
 // WithSNAP enables SNAP, https://datatracker.ietf.org/doc/draft-hancke-tsvwg-snap/.
 func WithSNAP(localSctpInit []byte, remoteSctpInit []byte) AssociationOption {
 	return sharedOption(func(c *Config) error {
