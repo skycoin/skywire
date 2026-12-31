@@ -206,6 +206,7 @@ input:focus, textarea:focus, select:focus, .row:focus { outline: 2px solid var(-
   display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 0.75em; vertical-align: middle;
   border: 1px solid var(--card-border); color: rgba(var(--fg), 0.8);
 }
+.badge[hidden] { display: none; }
 .badge.on { border-color: rgb(var(--green)); color: rgb(var(--green)); }
 .badge.off { border-color: rgba(var(--fg), 0.35); }
 .badge.err { border-color: rgb(var(--rose)); color: rgb(var(--rose)); }

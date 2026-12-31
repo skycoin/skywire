@@ -82,6 +82,10 @@ func (v *Visor) ensureDirectTransport(ctx context.Context, remotePK cipher.PubKe
 		return errors.New("transport manager not available yet")
 	}
 	ctx = addrresolver.AskResolver(ctx)
+	if hasFastTransportTo(v.tpM, remotePK) {
+		v.fastTransportUpgrade(ctx, remotePK)
+		return nil
+	}
 	err := v.tpM.EnsureLocalTransport(ctx, remotePK)
 	if err == nil || !errors.Is(err, transport.ErrNotLocal) {
 		return err
@@ -96,21 +100,12 @@ func (v *Visor) ensureFastTransportCtx(ctx context.Context, remotePK cipher.PubK
 		return errors.New("transport manager not available yet")
 	}
 	if hasFastTransportTo(v.tpM, remotePK) {
+		v.fastTransportUpgrade(ctx, remotePK)
 		return nil
 	}
 	err := v.fastTransports.wait(ctx, remotePK, func(raceCtx context.Context) error {
 		first, later := fastTransportWaves(v.tpM.PreferredDirectCreateOrder())
-		race := fastTransportRace{
-			save: func(ctx context.Context, t tptypes.Type) (*transport.ManagedTransport, error) {
-				// A peer on mobile data refuses automatic ones.
-				return v.tpM.SaveTransport(ctx, remotePK, t, transport.LabelUser)
-			},
-			drop:       func(tp *transport.ManagedTransport) { v.tpM.DeleteTransport(tp.Entry.ID) },
-			laterAfter: fastTransportLaterAfter,
-		}
-		return directOrDialBack(raceCtx, peerDialBackAfter, func(ctx context.Context) error {
-			return race.run(ctx, first, later)
-		}, func(ctx context.Context) error { return v.peerDialBack(ctx, remotePK) })
+		return v.fastTransportRun(raceCtx, remotePK, first, later, hasFastTransportTo)
 	})
 	// Re-check, since SaveTransport can error on an existing entry while the transport is fine.
 	if err == nil || hasFastTransportTo(v.tpM, remotePK) {
@@ -120,6 +115,24 @@ func (v *Visor) ensureFastTransportCtx(ctx context.Context, remotePK cipher.PubK
 		return fmt.Errorf("transport create timed out: %w", err)
 	}
 	return fmt.Errorf("transport create failed: %w", err)
+}
+
+// fastTransportRun races the types to remotePK, and has the peer dial back when none is quick.
+// ready says when a transport that the peer made has arrived here.
+func (v *Visor) fastTransportRun(ctx context.Context, remotePK cipher.PubKey, first, later []tptypes.Type, ready func(*transport.Manager, cipher.PubKey) bool) error {
+	race := fastTransportRace{
+		save: func(ctx context.Context, t tptypes.Type) (*transport.ManagedTransport, error) {
+			// A peer on mobile data refuses automatic ones.
+			return v.tpM.SaveTransport(ctx, remotePK, t, transport.LabelUser)
+		},
+		drop:       func(tp *transport.ManagedTransport) { v.tpM.DeleteTransport(tp.Entry.ID) },
+		laterAfter: fastTransportLaterAfter,
+	}
+	return directOrDialBack(ctx, peerDialBackAfter, func(ctx context.Context) error {
+		return race.run(ctx, first, later)
+	}, func(ctx context.Context) error {
+		return v.peerDialBack(ctx, remotePK, func() bool { return ready(v.tpM, remotePK) })
+	})
 }
 
 const (

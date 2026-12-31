@@ -46,6 +46,12 @@ func (tm *Manager) EnsureLocalTransport(ctx context.Context, remote cipher.PubKe
 	if tm.hasDirectTransport(remote) {
 		return nil
 	}
+	return tm.AddLocalTransport(ctx, remote)
+}
+
+// AddLocalTransport is EnsureLocalTransport for a peer that already has a direct transport,
+// such as a sudph one, which is slower than a connection on the LAN.
+func (tm *Manager) AddLocalTransport(ctx context.Context, remote cipher.PubKey) error {
 	if until, ok := tm.localMiss.Load(remote); ok && time.Now().Before(until.(time.Time)) { //nolint:forcetypeassert
 		return ErrNotLocal
 	}

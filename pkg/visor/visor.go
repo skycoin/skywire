@@ -461,6 +461,8 @@ type Visor struct {
 	transportRPCMux *transport.VStreamMux
 	// fastTransports are the direct transports being made for waiting dials.
 	fastTransports fastTransportRaces
+	// fastTransportUpgrades are the stcpr or squicr dials to peers that have only sudph or WebRTC.
+	fastTransportUpgrades fastTransportUpgrades
 
 	// Hypervisor instance (nil if never initialized; may be enabled/disabled at runtime)
 	hvInstance *Hypervisor
