@@ -20,7 +20,7 @@ skywire cli vpn start [pk]
       --internal                force internal launcher
       --local-route             calculate routes locally instead of using route finder
   -k, --pk string               server public key
-      --routing-policy string   per-app routing policy: @/path/to/policy.star or @/path/to/policy.wasm ("" or "none" clears any previously-installed override)
+      --routing-policy string   per-app routing policy: @/path/to/policy.star or @/path/to/policy.wasm ("none" runs the app without a policy, "" goes back to the visor-wide one)
   -t, --timeout int             starting timeout value in second
   -v, --verbose                 stream the visor's logs scoped to vpn-client (app stdout + tagged router/mux/setup events); ctrl+c stops the vpn and exits
       --verbose-level string    minimum log level when --verbose is set: trace|debug|info|warn|error (default "debug")

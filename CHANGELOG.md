@@ -21,6 +21,12 @@ updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
 - The Skycoin wallet in the browser turns off the forms that need a seed or a password when the page is
   opened over plain http from another device, and says why. The browser cannot save a wallet there.
+- A proxy request on a tunnel whose route just died moves to another tunnel after about a second. It used
+  to wait 15 seconds and fail.
+- An app with the routing policy `none` runs without one. It used the visor-wide policy instead. An
+  empty value goes back to the visor-wide policy.
+- `skywire cli visor app arg routing-policy` is kept after a restart, and saving the config no longer
+  erases the routing and restart policies of apps.
 
 ## 1.3.154
 

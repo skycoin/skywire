@@ -57,6 +57,19 @@ func loadPolicyEngine(raw string, provider policy.Provider, logger func(string, 
 	return &policyEngine{engine: l, watch: l.Watch, tag: "router.policy"}, nil
 }
 
+// loadAppPolicyEngine is loadPolicyEngine for one app, where "none" gives an engine that does
+// nothing. A nil engine would leave the app on the visor-wide policy.
+func loadAppPolicyEngine(raw string, provider policy.Provider, logger func(string, ...any)) (*policyEngine, error) {
+	if raw != "none" {
+		return loadPolicyEngine(raw, provider, logger)
+	}
+	l, err := policy.NewLoader(raw)
+	if err != nil {
+		return nil, err
+	}
+	return &policyEngine{engine: l, watch: l.Watch, tag: "router.policy"}, nil
+}
+
 // isWasmPath reports whether raw names a .wasm file. Inline values (no "@") are Starlark.
 func isWasmPath(raw string) bool {
 	if !strings.HasPrefix(raw, "@") {

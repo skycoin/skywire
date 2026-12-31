@@ -116,7 +116,7 @@ type StartAppIn struct {
 }
 
 // SetAppRoutingPolicyIn is an app name and policy path, being "@/path.star", "@/path.wasm",
-// inline Starlark, or ""/"none" to clear.
+// inline Starlark, "none" for no policy, or "" for the visor-wide one.
 type SetAppRoutingPolicyIn struct {
 	AppName string
 	Path    string

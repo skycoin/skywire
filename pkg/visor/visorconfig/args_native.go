@@ -76,29 +76,33 @@ func unmarshalAppConfig(raw json.RawMessage) (appspec.AppConfig, error) {
 // appConfigOnDisk mirrors appspec.AppConfig with Args as a string.
 // Only used at the JSON boundary.
 type appConfigOnDisk struct {
-	Name         string       `json:"name"`
-	Binary       string       `json:"binary,omitempty"`
-	Args         string       `json:"args,omitempty"`
-	AutoStart    bool         `json:"auto_start"`
-	Port         routing.Port `json:"port"`
-	User         string       `json:"user,omitempty"`
-	Group        string       `json:"group,omitempty"`
-	WorkDir      string       `json:"work_dir,omitempty"`
-	Env          []string     `json:"env,omitempty"`
-	LauncherMode string       `json:"launcher_mode,omitempty"`
+	Name          string       `json:"name"`
+	Binary        string       `json:"binary,omitempty"`
+	Args          string       `json:"args,omitempty"`
+	AutoStart     bool         `json:"auto_start"`
+	Port          routing.Port `json:"port"`
+	User          string       `json:"user,omitempty"`
+	Group         string       `json:"group,omitempty"`
+	WorkDir       string       `json:"work_dir,omitempty"`
+	Env           []string     `json:"env,omitempty"`
+	LauncherMode  string       `json:"launcher_mode,omitempty"`
+	RestartPolicy string       `json:"restart_policy,omitempty"`
+	RoutingPolicy string       `json:"routing_policy,omitempty"`
 }
 
 func toOnDisk(c appspec.AppConfig) appConfigOnDisk {
 	return appConfigOnDisk{
-		Name:         c.Name,
-		Binary:       c.Binary,
-		Args:         joinArgs(c.Args),
-		AutoStart:    c.AutoStart,
-		Port:         c.Port,
-		User:         c.User,
-		Group:        c.Group,
-		WorkDir:      c.WorkDir,
-		Env:          c.Env,
-		LauncherMode: c.LauncherMode,
+		Name:          c.Name,
+		Binary:        c.Binary,
+		Args:          joinArgs(c.Args),
+		AutoStart:     c.AutoStart,
+		Port:          c.Port,
+		User:          c.User,
+		Group:         c.Group,
+		WorkDir:       c.WorkDir,
+		Env:           c.Env,
+		LauncherMode:  c.LauncherMode,
+		RestartPolicy: c.RestartPolicy,
+		RoutingPolicy: c.RoutingPolicy,
 	}
 }

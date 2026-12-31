@@ -2,6 +2,7 @@ package visorconfig
 
 import (
 	"encoding/json"
+	"reflect"
 	"testing"
 
 	"github.com/skycoin/skywire/pkg/app/appserver"
@@ -82,5 +83,31 @@ func TestAppsListEmitsString(t *testing.T) {
 	want := `[{"name":"skycoin-daemon-aix","binary":"skycoin-daemon","args":"skycoin daemon --port 6422","auto_start":true,"port":61}]`
 	if got != want {
 		t.Fatalf("marshal output:\n got=%s\n want=%s", got, want)
+	}
+}
+
+// Every app setting must reach the config file. One that the on-disk form leaves out is erased
+// at the next save.
+func TestAppsListKeepsEveryField(t *testing.T) {
+	app := appserver.AppConfig{
+		Name: "proxy", Binary: "skysocks-client", Args: []string{"--addr", ":1080"}, AutoStart: true, Port: 3,
+		User: "u", Group: "g", WorkDir: "/w", Env: []string{"A=b"}, LauncherMode: "external",
+		RestartPolicy: "always", RoutingPolicy: "none",
+	}
+	for v, i := reflect.ValueOf(app), 0; i < v.NumField(); i++ {
+		if v.Field(i).IsZero() {
+			t.Fatalf("set %s in this test", v.Type().Field(i).Name)
+		}
+	}
+	raw, err := json.Marshal(appsList{app})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got appsList
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || !reflect.DeepEqual(got[0], app) {
+		t.Fatalf("got %+v, want %+v", got, app)
 	}
 }

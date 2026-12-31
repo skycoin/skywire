@@ -93,7 +93,7 @@ func runSniff(t *testing.T, c *Client) (browser, exit net.Conn, result <-chan bo
 			_ = streamSniff.Close() //nolint:errcheck
 			return
 		}
-		proceed, _ := c.openExitFor(connSniff, streamSniff, br)
+		_, proceed, _ := c.openExitFor(connSniff, streamSniff, br)
 		res <- proceed
 		_ = connSniff.Close()   //nolint:errcheck
 		_ = streamSniff.Close() //nolint:errcheck

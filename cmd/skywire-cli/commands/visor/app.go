@@ -89,7 +89,7 @@ func init() {
 	startAppCmd.Flags().StringVar(&startAppRoutingPolicy, "routing-policy", "",
 		"per-app routing policy: @/path/to/policy.star or @/path/to/policy.wasm. "+
 			"Installed before the app starts; backend dispatched by file extension. "+
-			"Pass an empty string or \"none\" to clear a previously-installed override.")
+			"\"none\" runs the app without a policy, an empty string goes back to the visor-wide one.")
 	lsAppsCmd.Flags().BoolVarP(&lsAppsLive, "live", "L", false,
 		"live-refresh mode (TUI, 1s tick); shows app status transitions in place")
 }
@@ -204,8 +204,8 @@ var startAppCmd = &cobra.Command{
 			launcherMode = "external"
 		}
 
-		// Set the routing policy before start so the first dial uses it. "" or "none" still fires
-		// to clear an earlier override.
+		// Set the routing policy before start so the first dial uses it. "" still fires
+		// to go back to the visor-wide policy.
 		if cmd.Flags().Changed("routing-policy") {
 			internal.Catch(cmd.Flags(), rpcClient.SetAppRoutingPolicy(args[0], startAppRoutingPolicy))
 		}
@@ -494,14 +494,15 @@ var setAppAutostartCmd = &cobra.Command{
 
 var setAppRoutingPolicyCmd = &cobra.Command{
 	Use:   "routing-policy <name> <policy>",
-	Short: "Set an app's routing policy at runtime (no restart)",
+	Short: "Set and save an app's routing policy (no restart)",
 	Long: "\n  Install or replace an app's per-dial routing policy on a RUNNING app\n" +
-		"  without restarting it — the route-selection hook is swapped live.\n\n" +
+		"  without restarting it, and save it in the config.\n\n" +
 		"  <policy> accepts:\n" +
 		"    preset:<name>   a built-in preset (see 'route policy list')\n" +
 		"    @/path.star     a Starlark policy file (hot-reloaded on change)\n" +
 		"    @/path.wasm     a compiled WASM policy file (hot-reloaded on change)\n" +
-		"    \"\" or \"none\"     clear any previously-installed override",
+		"    none            run this app without a policy\n" +
+		"    \"\"              go back to the visor-wide policy",
 	Args: cobra.MinimumNArgs(2),
 	Run: func(cmd *cobra.Command, args []string) {
 		rpcClient, err := clirpc.Client(cmd.Flags())

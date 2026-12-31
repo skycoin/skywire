@@ -240,7 +240,7 @@ func initRouter(ctx context.Context, v *Visor, log *logging.Logger) error {
 				if app.RoutingPolicy == "" {
 					continue
 				}
-				pe, perr := loadPolicyEngine(app.RoutingPolicy, makeProvider(), policyLogger)
+				pe, perr := loadAppPolicyEngine(app.RoutingPolicy, makeProvider(), policyLogger)
 				if perr != nil {
 					log.WithError(perr).WithField("app", app.Name).Warn("Per-app routing policy failed to load; app will fall back to default policy.")
 					continue

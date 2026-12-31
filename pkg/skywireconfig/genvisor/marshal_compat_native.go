@@ -1235,6 +1235,14 @@ func marshalAppNative(w *strings.Builder, a appspec.AppConfig, indent int) {
 		o.field("launcher_mode")
 		writeQuotedNative(w, a.LauncherMode)
 	}
+	if a.RestartPolicy != "" {
+		o.field("restart_policy")
+		writeQuotedNative(w, a.RestartPolicy)
+	}
+	if a.RoutingPolicy != "" {
+		o.field("routing_policy")
+		writeQuotedNative(w, a.RoutingPolicy)
+	}
 	o.close()
 }
 

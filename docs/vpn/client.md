@@ -55,7 +55,7 @@ skywire cli vpn start --pk <server-pk> [flags]
 | `-t, --timeout` | start timeout (seconds) |
 | `--existing-tp` | only use existing transports, don't create new ones |
 | `--local-route` | calculate routes locally instead of using the route finder |
-| `--routing-policy` | per-app routing policy: `@/path/to/policy.star`, or `none` to clear |
+| `--routing-policy` | per-app routing policy: `@/path/to/policy.star`, or `none` to use no policy |
 | `--geoip <url>` | the service asked through the tunnel for the exit IP (default `https://ip.skycoin.com`) |
 | `-v, --verbose` | stream the visor's logs scoped to this session (router/mux/setup) until ctrl-c |
 | `--via dmsg://<pk>` | run the command against a **remote** visor instead of the local one |

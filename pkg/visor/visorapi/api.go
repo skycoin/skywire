@@ -313,7 +313,7 @@ type Apps interface {
 	AppCatalog() ([]CatalogEntry, error)
 	StartApp(appName string) error
 	StartAppWithMode(appName, launcherMode string) error
-	// SetAppRoutingPolicy sets or clears ("" or "none") an app's policy, live from its next
+	// SetAppRoutingPolicy sets an app's policy, or goes back to the visor-wide one for "", live from its next
 	// dial. "@/path.star" uses Starlark and "@/path.wasm" uses WASM.
 	SetAppRoutingPolicy(appName, path string) error
 	AddApp(appName, binaryName string) error
