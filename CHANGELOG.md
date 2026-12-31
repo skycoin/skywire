@@ -16,6 +16,7 @@ updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
   two visors only have sudph or WebRTC. Before, they stayed on the slower one.
 - A change in the UI that takes more than 10 seconds runs once and shows its result. Before, the
   browser sent it again, and the page showed `csrf token expired` instead of the real error.
+- An error message stays for 10 seconds, and a long address in it no longer runs off the screen.
 - The Transports page no longer shows an empty frame next to an ID without a label.
 
 ## 1.3.153
