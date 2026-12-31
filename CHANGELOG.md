@@ -6,28 +6,31 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
-## Unreleased
+## 1.3.154
+
+File transfers between two devices on the same local network move to a faster connection by
+themselves. The Files page sorts, and downloads several files as one zip.
 
 ### Added
 
 - The Files page sorts by name, type, size or date with a click on the column title, and the browser
-  remembers the order. Ticked files and folders download as one zip.
+  remembers the order. Ticked files and folders download as one zip. (#6963)
 
 ### Changed
 
 - The switch for the automatic connection to public visors on the Transports page has the same name
-  as in the tray menu.
+  as in the tray menu. (#6963)
 
 ### Fixed
 
 - The search on the Transports page and in the other long lists finds a visor by the label that
-  you gave it. The Transports page shows the label next to the key.
+  you gave it. The Transports page shows the label next to the key. (#6960)
 - The Files page, the terminal and `skywire cli scp` try a faster stcpr or squicr transport when the
-  two visors only have sudph or WebRTC. Before, they stayed on the slower one.
+  two visors only have sudph or WebRTC. Before, they stayed on the slower one. (#6961)
 - A change in the UI that takes more than 10 seconds runs once and shows its result. Before, the
-  browser sent it again, and the page showed `csrf token expired` instead of the real error.
-- An error message stays for 10 seconds, and a long address in it no longer runs off the screen.
-- The Transports page no longer shows an empty frame next to an ID without a label.
+  browser sent it again, and the page showed `csrf token expired` instead of the real error. (#6962)
+- An error message stays for 10 seconds, and a long address in it no longer runs off the screen. (#6962)
+- The Transports page no longer shows an empty frame next to an ID without a label. (#6961)
 
 ## 1.3.153
 
