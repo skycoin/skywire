@@ -275,7 +275,8 @@ func TestUI2FilesOutlastServerTimeouts(t *testing.T) {
 			require.Len(t, running, 1)
 			require.Equal(t, "large", running[0].Name)
 			require.EqualValues(t, size, running[0].Size)
-			require.GreaterOrEqual(t, running[0].Sent, int64(read))
+			// The count follows the write, so the bytes can be here before it.
+			require.Eventually(t, func() bool { return hv.fileDownloads.Of(pk, time.Now())[0].Sent >= int64(read) }, time.Second, time.Millisecond)
 		}
 		if err != nil {
 			require.ErrorIs(t, err, io.EOF)
