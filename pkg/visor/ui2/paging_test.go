@@ -52,6 +52,10 @@ func TestParseListQuery(t *testing.T) {
 	require.Equal(t, ListQuery{Q: "abc", Sort: "type", Desc: true}, q)
 	require.True(t, q.Match("xxABCxx"))
 	require.False(t, q.Match("ab", "c"))
+	form := map[string]string{"q": "hn70", "label_ids": "pk1,tp2"}
+	q = ParseListQuery(func(k string) string { return form[k] })
+	require.True(t, q.Match("other", "pk1"), "a key whose label matches")
+	require.False(t, q.Match("pk"), "only whole keys")
 }
 
 func TestSelectRules(t *testing.T) {
