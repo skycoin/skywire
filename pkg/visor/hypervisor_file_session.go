@@ -35,7 +35,9 @@ type fileSession struct {
 	root bool
 	// link is how the session reaches the visor, or empty for this one.
 	link ui2.FilesLink
-	// linkTried is true for a session opened to replace one with a slower link.
+	// upgraded is false for a session from before the visor had stcpr or squicr.
+	upgraded bool
+	// linkTried is true for a session that replaced one and got no better link.
 	linkTried bool
 	idle      *time.Timer
 }
@@ -62,7 +64,7 @@ func (s *fileSessions) Use(key fileSessionKey, dial func() (*fileSession, error)
 		switch {
 		case err == nil:
 			// Another request may still use the old session, which closes when idle.
-			opened.linkTried = session != nil
+			opened.linkTried = session != nil && opened.link == session.link && opened.upgraded == session.upgraded
 			session = opened
 			s.keep(key, session)
 		case session == nil:
@@ -96,6 +98,7 @@ func (s *fileSessions) keep(key fileSessionKey, session *fileSession) {
 
 // fileSessionOpen opens an sftp session with the visor of key.
 func (hv *Hypervisor) fileSessionOpen(key fileSessionKey) (*fileSession, error) {
+	upgraded := hv.visor != nil && fastTransportUpgraded(hv.visor.tpM, key.pk)
 	rwc, link, err := hv.fileSessionDial(key)
 	if err != nil {
 		return nil, err
@@ -107,7 +110,7 @@ func (hv *Hypervisor) fileSessionOpen(key fileSessionKey) (*fileSession, error) 
 		_ = rwc.Close() //nolint:errcheck
 		return nil, err
 	}
-	session := &fileSession{Client: client, link: link}
+	session := &fileSession{Client: client, link: link, upgraded: upgraded}
 	// The owner of /proc/self is no help: sftp on Android leaves owners out,
 	// which reads as 0.
 	if status, err := client.Open("/proc/self/status"); err == nil {
@@ -178,6 +181,11 @@ func fileSessionLink(conn net.Conn) ui2.FilesLink {
 // fileSessionBetterLink reports whether a direct transport to the visor came up after session
 // was opened without one.
 func (hv *Hypervisor) fileSessionBetterLink(key fileSessionKey, session *fileSession) bool {
-	slow := session.link == ui2.FilesLinkDmsg || session.link == ui2.FilesLinkRoute
-	return slow && hv.visor != nil && hasFastTransportTo(hv.visor.tpM, key.pk)
+	if hv.visor == nil || session.link == "" {
+		return false
+	}
+	if session.link == ui2.FilesLinkDirect {
+		return !session.upgraded && fastTransportUpgraded(hv.visor.tpM, key.pk)
+	}
+	return hasFastTransportTo(hv.visor.tpM, key.pk)
 }

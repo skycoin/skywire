@@ -25,8 +25,9 @@ const (
 // peerDialBackTypes need only our side to be reachable.
 var peerDialBackTypes = []tptypes.Type{tptypes.STCPR, tptypes.QUIC}
 
-// peerDialBack is that of the hypervisor of this visor, if there is one.
-func (v *Visor) peerDialBack(ctx context.Context, remotePK cipher.PubKey) error {
+// peerDialBack is that of the hypervisor of this visor, if there is one. It returns once ready
+// says that the transport is here too.
+func (v *Visor) peerDialBack(ctx context.Context, remotePK cipher.PubKey, ready func() bool) error {
 	if v.hvInstance == nil {
 		return errPeerNotManaged
 	}
@@ -34,7 +35,7 @@ func (v *Visor) peerDialBack(ctx context.Context, remotePK cipher.PubKey) error 
 		return err
 	}
 	// The peer can be ready before we have added its transport.
-	for ; !hasFastTransportTo(v.tpM, remotePK); time.Sleep(50 * time.Millisecond) {
+	for ; !ready(); time.Sleep(50 * time.Millisecond) {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}

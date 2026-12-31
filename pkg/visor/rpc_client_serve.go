@@ -54,18 +54,24 @@ func isDone(ctx context.Context) bool {
 // hasFastTransportTo reports a direct transport to pk. Without one a skynet dial fails or
 // hangs for its whole budget.
 func hasFastTransportTo(tpM *transport.Manager, pk cipher.PubKey) bool {
+	return len(fastTransportsTo(tpM, pk)) > 0
+}
+
+// fastTransportsTo lists the types of the direct transports to pk.
+func fastTransportsTo(tpM *transport.Manager, pk cipher.PubKey) []tptypes.Type {
 	if tpM == nil {
-		return false
+		return nil
 	}
+	var present []tptypes.Type
 	for _, t := range tptypes.PreferenceOrder() {
 		if !tptypes.Direct(t) {
 			continue
 		}
 		if tp, err := tpM.GetTransport(pk, t); err == nil && tp != nil {
-			return true
+			present = append(present, t)
 		}
 	}
-	return false
+	return present
 }
 
 // dialHypervisorRPC dials skynet if a direct transport exists and no cooldown runs, else

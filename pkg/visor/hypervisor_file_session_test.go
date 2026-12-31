@@ -69,12 +69,15 @@ func TestFileSessionsBetterLink(t *testing.T) {
 	var sessions fileSessions
 	var dialed *fileSession
 	var dialErr error
-	dials, direct := 0, false
+	dials, direct, stcpr := 0, false, false
 	use := func() *fileSession {
 		var used *fileSession
 		require.NoError(t, sessions.Use(fileSessionKey{},
 			func() (*fileSession, error) { dials++; return dialed, dialErr },
-			func(session *fileSession) bool { return direct && session.link == ui2.FilesLinkDmsg },
+			func(session *fileSession) bool {
+				return direct && session.link == ui2.FilesLinkDmsg ||
+					stcpr && session.link == ui2.FilesLinkDirect && !session.upgraded
+			},
 			func(session *fileSession) error { used = session; return nil }))
 		return used
 	}
@@ -92,4 +95,18 @@ func TestFileSessionsBetterLink(t *testing.T) {
 	require.Same(t, second, use())
 	require.Same(t, second, use())
 	require.Equal(t, 3, dials, "a link that did not get better is not dialed for on every click")
+
+	sessions = fileSessions{}
+	dialed = open(ui2.FilesLinkDmsg)
+	use()
+	sudph := open(ui2.FilesLinkDirect)
+	dialed = sudph
+	require.Same(t, sudph, use())
+	stcpr = true
+	upgraded := open(ui2.FilesLinkDirect)
+	upgraded.upgraded = true
+	dialed = upgraded
+	require.Same(t, upgraded, use(), "a session over sudph moves on to stcpr")
+	dialed = nil
+	require.Same(t, upgraded, use())
 }
