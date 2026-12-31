@@ -69,8 +69,23 @@ templ FilesSection(f Files) {
 			if len(f.Entries) == 0 {
 				<p class="dim">{ T(ctx, "files.empty") }</p>
 			} else {
+				<form class="bar files-picked" id="files-picked" method="get" action={ templ.URL(f.url("/download")) }>
+					<input type="hidden" name="path" value={ f.Path }/>
+					<input type="hidden" name="user" value={ f.User }/>
+					<button class="btn sm" type="submit"><span class="mi">file_download</span>{ T(ctx, "files.download-picked") } (<span data-files-picked-count></span>)</button>
+				</form>
 				<table class="list files-list">
-					<thead><tr><th>{ T(ctx, "files.name") }</th><th>{ T(ctx, "files.size") }</th><th>{ T(ctx, "files.modified") }</th><th></th></tr></thead>
+					<thead>
+						<tr>
+							<th class="files-pick"><input type="checkbox" data-files-pick-all title={ T(ctx, "files.pick-all") } aria-label={ T(ctx, "files.pick-all") }/></th>
+							for _, column := range filesColumns {
+								<th aria-sort={ f.Sort.aria(column.Name) }>
+									<a href={ templ.URL(f.sortURL(column.Name)) }>{ T(ctx, column.Text) }<span class="mi">{ f.Sort.icon(column.Name) }</span></a>
+								</th>
+							}
+							<th></th>
+						</tr>
+					</thead>
 					<tbody>
 						for _, e := range f.Entries {
 							@filesRow(f, e)
@@ -87,6 +102,7 @@ templ FilesSection(f Files) {
 
 templ filesRow(f Files, e FilesEntry) {
 	<tr>
+		<td class="files-pick"><input type="checkbox" name="name" value={ e.Name } form="files-picked" autocomplete="off" aria-label={ T(ctx, "files.pick", "name", e.Name) }/></td>
 		<td class="name" data-label={ T(ctx, "files.name") }>
 			if e.Name == f.Rename {
 				<form class="inline" hx-post={ f.url("/rename") } hx-target="#files" hx-swap="outerHTML">
@@ -109,6 +125,7 @@ templ filesRow(f Files, e FilesEntry) {
 				}
 			}
 		</td>
+		<td class="small files-kind" data-label={ T(ctx, "files.kind") }>{ e.kind() }</td>
 		<td class="small" data-label={ T(ctx, "files.size") }>{ e.size() }</td>
 		<td class="small" data-label={ T(ctx, "files.modified") } title={ e.Mode }>{ InZone(ctx, e.Modified).Format("2006-01-02 15:04") }</td>
 		<td class="actions">

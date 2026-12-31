@@ -31,6 +31,7 @@ import (
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/logging"
 	"github.com/skycoin/skywire/pkg/pty"
+	"github.com/skycoin/skywire/pkg/visor/ui2"
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
 )
 
@@ -188,6 +189,36 @@ func TestUI2FilesPages(t *testing.T) {
 	}
 	require.Equal(t, []string{"sub/", "sub/<b>.txt"}, names)
 
+	// The picked entries of a folder come as one zip, and only names in it are taken.
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "a.log"), []byte("aaa"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "left.log"), []byte("l"), 0o600))
+	require.NoError(t, os.Symlink("a.log", filepath.Join(dir, "link")))
+	pick := func(names ...string) *httptest.ResponseRecorder {
+		return serve(hv.ui2FilesDownload, httptest.NewRequest(http.MethodGet, "/?"+url.Values{"path": {dir}, "name": names}.Encode(), nil), "")
+	}
+	w = pick("sub", "a.log", "link", "gone")
+	archive, err = zip.NewReader(bytes.NewReader(w.Body.Bytes()), int64(w.Body.Len()))
+	require.NoError(t, err)
+	names = nil
+	for _, file := range archive.File {
+		names = append(names, strings.TrimPrefix(file.Name, filepath.Base(dir)+"/"))
+	}
+	require.Equal(t, []string{"sub/", "sub/<b>.txt", "a.log", "NOT-INCLUDED.txt"}, names)
+	for _, name := range []string{"../x", "..", "a/b"} {
+		require.Equal(t, http.StatusBadRequest, pick("a.log", name).Code, name)
+	}
+
+	// The order is kept for the next folder in a cookie.
+	pages := hv.withCtx(hv.ui2VisorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
+		hv.render(w, r, ui2.FilesSection(hv.ui2FilesOf(r, ctx, dir, "")))
+	})
+	bySize := httptest.NewRequest(http.MethodGet, query(dir), nil)
+	bySize.Header.Set("Cookie", ui2FilesSortCookie+"=-size")
+	list := serve(pages, bySize, "").Body.String()
+	require.Less(t, strings.Index(list, `value="a.log"`), strings.Index(list, `value="left.log"`))
+	list = serve(pages, httptest.NewRequest(http.MethodGet, query(dir)+"&sort=size", nil), "").Body.String()
+	require.Greater(t, strings.Index(list, `value="a.log"`), strings.Index(list, `value="left.log"`))
+
 	var body bytes.Buffer
 	form := multipart.NewWriter(&body)
 	require.NoError(t, form.WriteField("path", dir))
@@ -244,7 +275,8 @@ func TestUI2FilesOutlastServerTimeouts(t *testing.T) {
 			require.Len(t, running, 1)
 			require.Equal(t, "large", running[0].Name)
 			require.EqualValues(t, size, running[0].Size)
-			require.GreaterOrEqual(t, running[0].Sent, int64(read))
+			// The count follows the write, so the bytes can be here before it.
+			require.Eventually(t, func() bool { return hv.fileDownloads.Of(pk, time.Now())[0].Sent >= int64(read) }, time.Second, time.Millisecond)
 		}
 		if err != nil {
 			require.ErrorIs(t, err, io.EOF)

@@ -2,9 +2,11 @@
 package ui2
 
 import (
+	"cmp"
 	"context"
 	"net/url"
 	"path"
+	"slices"
 	"strings"
 	"time"
 )
@@ -20,6 +22,7 @@ type Files struct {
 	Link    FilesLink
 	Path    string
 	Entries []FilesEntry
+	Sort    FilesSort
 	// Left is how many entries are not shown.
 	Left int
 	// Rename is the name of the entry shown as a rename form.
@@ -48,6 +51,100 @@ type FilesEntry struct {
 	Size     uint64
 	Modified time.Time
 	Mode     string
+}
+
+// FilesSort is a column name of filesColumns, with a "-" in front for the other direction.
+type FilesSort string
+
+// filesColumns are the columns that sort, and the keys of their texts.
+var filesColumns = []struct{ Name, Text string }{
+	{"name", "files.name"}, {"kind", "files.kind"}, {"size", "files.size"}, {"modified", "files.modified"},
+}
+
+// Valid reports whether s names a column.
+func (s FilesSort) Valid() bool {
+	for _, column := range filesColumns {
+		if column.Name == s.column() {
+			return true
+		}
+	}
+	return false
+}
+
+func (s FilesSort) column() string { return strings.TrimPrefix(string(s), "-") }
+
+func (s FilesSort) reverse() bool { return strings.HasPrefix(string(s), "-") }
+
+// next is the order after a click on column. Large and new files come first at once.
+func (s FilesSort) next(column string) FilesSort {
+	first := column == "size" || column == "modified"
+	if s.column() == column {
+		first = !s.reverse()
+	}
+	if first {
+		return FilesSort("-" + column)
+	}
+	return FilesSort(column)
+}
+
+func (s FilesSort) icon(column string) string {
+	switch {
+	case s.column() != column:
+		return ""
+	case s.reverse():
+		return "arrow_downward"
+	}
+	return "arrow_upward"
+}
+
+func (s FilesSort) aria(column string) string {
+	switch {
+	case s.column() != column:
+		return "none"
+	case s.reverse():
+		return "descending"
+	}
+	return "ascending"
+}
+
+// Apply sorts entries, with the folders first and equal entries by name.
+func (s FilesSort) Apply(entries []FilesEntry) {
+	slices.SortFunc(entries, func(a, b FilesEntry) int {
+		if a.Folder != b.Folder {
+			if a.Folder {
+				return -1
+			}
+			return 1
+		}
+		order := 0
+		switch s.column() {
+		case "kind":
+			order = strings.Compare(a.kind(), b.kind())
+		case "size":
+			if !a.Folder {
+				order = cmp.Compare(a.Size, b.Size)
+			}
+		case "modified":
+			order = a.Modified.Compare(b.Modified)
+		default:
+			order = filesNamesCompare(a, b)
+		}
+		if s.reverse() {
+			order = -order
+		}
+		if order == 0 {
+			order = filesNamesCompare(a, b)
+		}
+		return order
+	})
+}
+
+func filesNamesCompare(a, b FilesEntry) int {
+	return cmp.Or(strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)), strings.Compare(a.Name, b.Name))
+}
+
+func (f Files) sortURL(column string) string {
+	return f.at(f.Path) + "&sort=" + url.QueryEscape(string(f.Sort.next(column)))
 }
 
 func (f Files) url(op string) string { return VisorURL(f.PK, "files") + op }
@@ -94,6 +191,15 @@ func (e FilesEntry) icon() string {
 		return "folder"
 	}
 	return "description"
+}
+
+// kind is the ending of a file name, or empty for a folder and a name without one.
+func (e FilesEntry) kind() string {
+	if e.Folder {
+		return ""
+	}
+	ending := path.Ext(strings.TrimLeft(e.Name, "."))
+	return strings.ToLower(strings.TrimPrefix(ending, "."))
 }
 
 func (e FilesEntry) size() string {
