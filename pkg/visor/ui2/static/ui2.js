@@ -157,6 +157,28 @@ function ui2EmbedHref(href) {
 		filesSavedShow();
 	});
 	document.addEventListener('DOMContentLoaded', filesSavedShow);
+
+	// The ticks of the Files tab belong to the form #files-picked, which makes one zip of them.
+	function filesPicks() { return Array.prototype.slice.call(document.querySelectorAll('#files td.files-pick input')); }
+	function filesPickedShow() {
+		var form = document.getElementById('files-picked');
+		if (!form) return;
+		var all = filesPicks(), count = all.filter(function (i) { return i.checked; }).length;
+		var head = document.querySelector('[data-files-pick-all]');
+		form.classList.toggle('some', count > 0);
+		form.querySelector('[data-files-picked-count]').textContent = count;
+		head.checked = count > 0 && count === all.length;
+		head.indeterminate = count > 0 && count < all.length;
+	}
+	document.addEventListener('change', function (e) {
+		if (!e.target.closest || !e.target.closest('.files-pick')) return;
+		if (e.target.hasAttribute('data-files-pick-all')) filesPicks().forEach(function (i) { i.checked = e.target.checked; });
+		filesPickedShow();
+	});
+	document.addEventListener('submit', function (e) {
+		if (e.target.id === 'files-picked') setTimeout(function () { htmx.trigger(document.body, 'filesDownload'); }, 700);
+	});
+	window.addEventListener('pageshow', filesPickedShow);
 	document.addEventListener('htmx:afterSwap', filesSavedShow);
 
 	document.addEventListener('htmx:oobAfterSwap', function (e) {

@@ -29,6 +29,10 @@
     "unavailable": "This visor is too old for this setting."
   },
   "files": {
+    "kind": "Type",
+    "download-picked": "Download selected as zip",
+    "pick-all": "Select all",
+    "pick": "Select {{ name }}",
     "download-waiting": "Connecting",
     "link-direct": "Connection: direct",
     "link-route": "Connection: through other visors, which can be slower",

@@ -29,6 +29,10 @@
     "unavailable": "此 Visor 版本过旧，不支持此设置。"
   },
   "files": {
+    "kind": "类型",
+    "download-picked": "将所选项下载为 zip",
+    "pick-all": "全选",
+    "pick": "选择 {{ name }}",
     "download-waiting": "正在连接",
     "link-direct": "连接方式：直接连接",
     "link-route": "连接方式：经过其他 visor，可能较慢",

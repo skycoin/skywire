@@ -8,6 +8,16 @@ updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
 ## Unreleased
 
+### Added
+
+- The Files page sorts by name, type, size or date with a click on the column title, and the browser
+  remembers the order. Ticked files and folders download as one zip.
+
+### Changed
+
+- The switch for the automatic connection to public visors on the Transports page has the same name
+  as in the tray menu.
+
 ### Fixed
 
 - The search on the Transports page and in the other long lists finds a visor by the label that

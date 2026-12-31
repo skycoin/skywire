@@ -1095,4 +1095,17 @@ main:has(.rtree) { max-width: 1600px; }
 .files-saved-one .mi { font-size: 16px; }
 .files-list td.name { overflow-wrap: anywhere; }
 .files-list td.name .mi { vertical-align: middle; font-size: 18px; margin-right: 6px; }
+.files-picked:not(.some) { display: none; }
+.files-list .files-pick { width: 1px; }
+.files-list th a { color: inherit; text-decoration: none; }
+.files-list th .mi { font-size: 16px; vertical-align: middle; }
+@media (max-width: 600px) {
+  .files-list thead { display: block; }
+  .files-list thead tr { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; padding: 4px 8px; }
+  .files-list th { padding: 4px 0; }
+  .files-list tr { position: relative; }
+  .files-list tbody tr { padding-left: 32px; }
+  .files-list td.files-pick { position: absolute; left: 0; width: auto; }
+  .files-list .files-kind { display: none; }
+}
 .files-list td.actions { white-space: nowrap; text-align: right; }

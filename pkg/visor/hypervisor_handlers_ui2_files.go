@@ -34,11 +34,27 @@ import (
 // ui2FilesIncluded shows the tab.
 const ui2FilesIncluded = true
 
+// ui2FilesSortCookie keeps the order that this browser chose for every folder and visor.
+const ui2FilesSortCookie = "files-sort"
+
+func ui2FilesSortOf(r *http.Request) ui2.FilesSort {
+	if sort := ui2.FilesSort(r.URL.Query().Get("sort")); sort.Valid() {
+		return sort
+	}
+	if cookie, err := r.Cookie(ui2FilesSortCookie); err == nil && ui2.FilesSort(cookie.Value).Valid() {
+		return ui2.FilesSort(cookie.Value)
+	}
+	return "name"
+}
+
 // ui2FilesShownMax bounds the rows of one page.
 const ui2FilesShownMax = 2000
 
 func (hv *Hypervisor) ui2FilesRoutes(r *httputil.Router) {
 	r.Get("/visors/{pk}/files", hv.withCtx(hv.ui2VisorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
+		if sort := ui2.FilesSort(r.URL.Query().Get("sort")); sort.Valid() {
+			http.SetCookie(w, &http.Cookie{Name: ui2FilesSortCookie, Value: string(sort), Path: "/", MaxAge: 365 * 24 * 60 * 60, HttpOnly: true, SameSite: http.SameSiteLaxMode}) //nolint:gosec // no secret
+		}
 		hv.render(w, r, ui2.FilesPage(hv.ui2FilesOf(r, ctx, r.URL.Query().Get("path"), r.URL.Query().Get("user"))))
 	}))
 	r.Get("/visors/{pk}/files/places", hv.withCtx(hv.ui2VisorCtx, hv.ui2FilesPlaces))
@@ -65,7 +81,7 @@ func (hv *Hypervisor) ui2FilesUse(ctx *httpCtx, user string, f func(*fileSession
 
 // ui2FilesOf reads the folder at dir. An empty dir is where the visor runs.
 func (hv *Hypervisor) ui2FilesOf(r *http.Request, ctx *httpCtx, dir, user string) ui2.Files {
-	page := ui2.Files{PK: r.PathValue("pk"), User: strings.TrimSpace(user), Path: dir}
+	page := ui2.Files{PK: r.PathValue("pk"), User: strings.TrimSpace(user), Path: dir, Sort: ui2FilesSortOf(r)}
 	err := hv.ui2FilesUse(ctx, user, func(session *fileSession) error {
 		page.Root, page.Link = session.root, session.link
 		full, err := session.RealPath(ui2FilesPathOr(dir, "."))
@@ -77,7 +93,7 @@ func (hv *Hypervisor) ui2FilesOf(r *http.Request, ctx *httpCtx, dir, user string
 		if err != nil {
 			return err
 		}
-		page.Entries, page.Left = ui2FilesEntriesOf(session.Client, full, found)
+		page.Entries, page.Left = ui2FilesEntriesOf(session.Client, full, found, page.Sort)
 		return nil
 	})
 	page.Err = hv.ui2ErrorText(r, err)
@@ -91,8 +107,8 @@ func ui2FilesPathOr(dir, fallback string) string {
 	return dir
 }
 
-// ui2FilesEntriesOf sorts folders first and says how many it left out.
-func ui2FilesEntriesOf(client *sftp.Client, dir string, found []fs.FileInfo) ([]ui2.FilesEntry, int) {
+// ui2FilesEntriesOf sorts the entries and says how many it left out.
+func ui2FilesEntriesOf(client *sftp.Client, dir string, found []fs.FileInfo, sort ui2.FilesSort) ([]ui2.FilesEntry, int) {
 	entries := make([]ui2.FilesEntry, len(found))
 	for i, file := range found {
 		entries[i] = ui2.FilesEntry{
@@ -100,18 +116,7 @@ func ui2FilesEntriesOf(client *sftp.Client, dir string, found []fs.FileInfo) ([]
 			Size: uint64(max(file.Size(), 0)), Modified: file.ModTime(), Mode: file.Mode().String(), //nolint:gosec
 		}
 	}
-	slices.SortFunc(entries, func(a, b ui2.FilesEntry) int {
-		if a.Folder != b.Folder {
-			if a.Folder {
-				return -1
-			}
-			return 1
-		}
-		if order := strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)); order != 0 {
-			return order
-		}
-		return strings.Compare(a.Name, b.Name)
-	})
+	sort.Apply(entries)
 	shown := entries[:min(len(entries), ui2FilesShownMax)]
 	// A link is a folder when it leads to one.
 	var wait sync.WaitGroup
@@ -230,13 +235,19 @@ func (hv *Hypervisor) ui2FilesTransfer(w http.ResponseWriter, r *http.Request, u
 	return nil, false
 }
 
-// ui2FilesDownload sends a file as it is and a folder as a zip file.
+// ui2FilesDownload sends a file as it is, and a folder or the entries of it named by "name"
+// as a zip file.
 func (hv *Hypervisor) ui2FilesDownload(w http.ResponseWriter, r *http.Request) {
 	ui2FilesTimeoutsClear(w)
 	from := path.Clean(r.URL.Query().Get("path"))
 	var pk cipher.PubKey
 	if err := pk.Set(r.PathValue("pk")); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	picked := r.URL.Query()["name"]
+	if slices.ContainsFunc(picked, func(name string) bool { return !ui2FilesNameValid(name) }) {
+		http.Error(w, hv.ui2ErrorText(r, errUI2FilesName), http.StatusBadRequest)
 		return
 	}
 	download, end := hv.fileDownloads.Begin(pk, path.Base(from))
@@ -263,7 +274,7 @@ func (hv *Hypervisor) ui2FilesDownload(w http.ResponseWriter, r *http.Request) {
 	if stat.IsDir() {
 		header.Set("Content-Type", "application/zip")
 		header.Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name + ".zip"}))
-		if err := ui2FilesZip(to, session.Client, from, name); err != nil {
+		if err := ui2FilesZip(to, session.Client, from, name, picked); err != nil {
 			hv.logger.WithError(err).Info("A folder was not sent completely.")
 			panic(http.ErrAbortHandler) // the browser then shows a failed download
 		}
@@ -332,18 +343,46 @@ func (l *ui2FilesLimit) Write(b []byte) (int, error) {
 	return n, err
 }
 
-// ui2FilesZip writes the folder from, without following links. What cannot be
-// read is left out and named in a file of its own.
-func ui2FilesZip(w io.Writer, client *sftp.Client, from, name string) error {
+// ui2FilesZip writes the folder from, or only the picked entries of it, without following
+// links. What cannot be read is left out and named in a file of its own.
+func ui2FilesZip(w io.Writer, client *sftp.Client, from, name string, picked []string) error {
 	archive := zip.NewWriter(w)
 	var unread []string
-	for walk := client.Walk(from); walk.Step(); {
+	if len(picked) == 0 {
+		picked = []string{""}
+	}
+	for _, entry := range picked {
+		left, err := ui2FilesZipAdd(archive, client, from, path.Join(from, entry), name)
+		if err != nil {
+			return err
+		}
+		unread = append(unread, left...)
+	}
+	if len(unread) > 0 {
+		entry, err := archive.Create(path.Join(name, "NOT-INCLUDED.txt"))
+		if err != nil {
+			return err
+		}
+		if _, err := io.WriteString(entry, strings.Join(unread, "\n")+"\n"); err != nil {
+			return err
+		}
+	}
+	return archive.Close()
+}
+
+// ui2FilesZipAdd adds root, which is the folder from or in it, and returns what it could not read.
+func ui2FilesZipAdd(archive *zip.Writer, client *sftp.Client, from, root, name string) ([]string, error) {
+	var unread []string
+	for walk := client.Walk(root); walk.Step(); {
 		at, stat := walk.Path(), walk.Stat()
 		if walk.Err() != nil {
 			unread = append(unread, at+": "+walk.Err().Error())
 			continue
 		}
 		if !stat.IsDir() && !stat.Mode().IsRegular() {
+			if at == root {
+				unread = append(unread, at+": "+stat.Mode().Type().String())
+			}
 			continue
 		}
 		header := &zip.FileHeader{Name: path.Join(name, strings.TrimPrefix(at, from)), Method: zip.Deflate, Modified: stat.ModTime()}
@@ -351,7 +390,7 @@ func ui2FilesZip(w io.Writer, client *sftp.Client, from, name string) error {
 		if stat.IsDir() {
 			header.Name += "/"
 			if _, err := archive.CreateHeader(header); err != nil {
-				return err
+				return nil, err
 			}
 			continue
 		}
@@ -366,19 +405,10 @@ func ui2FilesZip(w io.Writer, client *sftp.Client, from, name string) error {
 		}
 		_ = file.Close() //nolint:errcheck
 		if err != nil {
-			return err
+			return nil, err
 		}
 	}
-	if len(unread) > 0 {
-		entry, err := archive.Create(path.Join(name, "NOT-INCLUDED.txt"))
-		if err != nil {
-			return err
-		}
-		if _, err := io.WriteString(entry, strings.Join(unread, "\n")+"\n"); err != nil {
-			return err
-		}
-	}
-	return archive.Close()
+	return unread, nil
 }
 
 // ui2FilesCancelWait is how long a canceled upload may take to end on a slow connection.
