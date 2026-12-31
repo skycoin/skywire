@@ -148,22 +148,22 @@ func TestAppPolicyNoneOverridesTheVisorWidePolicy(t *testing.T) {
 	visorWide, err := loadPolicyEngine("preset:adaptive", nil, nil)
 	require.NoError(t, err)
 	hook := policy.NewHook(visorWide.engine)
-	shape := func() string {
+	routes := func() int {
 		adj, err := hook.BeforeDial(t.Context(), router.DialInfo{AppName: "skysocks-client"})
 		require.NoError(t, err)
-		return adj.SessionShape
+		return adj.MuxRoutes
 	}
-	require.NotEmpty(t, shape(), "the visor-wide policy sets a shape")
+	require.NotEmpty(t, routes(), "the visor-wide policy sets the route count")
 
 	none, err := loadAppPolicyEngine("none", nil, nil)
 	require.NoError(t, err)
 	require.NotNil(t, none)
 	hook.RegisterApp("skysocks-client", none.engine)
-	require.Empty(t, shape(), "none runs without a policy")
+	require.Empty(t, routes(), "none runs without a policy")
 
 	empty, err := loadAppPolicyEngine("", nil, nil)
 	require.NoError(t, err)
 	require.Nil(t, empty)
 	hook.RegisterApp("skysocks-client", nil)
-	require.NotEmpty(t, shape(), "empty goes back to the visor-wide policy")
+	require.NotEmpty(t, routes(), "empty goes back to the visor-wide policy")
 }
