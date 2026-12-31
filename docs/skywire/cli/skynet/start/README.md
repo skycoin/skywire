@@ -44,7 +44,7 @@ skywire cli skynet start -k <server-pk> -r 8096 -l 8096
       --reverse-min-hops int                          per-direction reverse MinHops override (>=2 forces multi-hop on reverse only; combine with low/0 --min-hops for direct-upstream + multi-hop-downstream)
       --reverse-mux int                               per-direction reverse MuxRoutes override (download-heavy: --forward-mux 1 --reverse-mux N)
       --routes int                                    number of parallel skynet mux routes (0 or 1 = single route)
-      --routing-policy proxy start --routing-policy   per-app routing policy for this skynet forward's mesh route: @/path/to/policy.wasm, preset:<name>, or "none" to clear (parity with proxy start --routing-policy)
+      --routing-policy proxy start --routing-policy   per-app routing policy for this skynet forward's mesh route: @/path/to/policy.wasm, preset:<name>, or "none" to use no policy (parity with proxy start --routing-policy)
       --spares int                                    spare routes held for leg fail-over; a dead leg is replaced from them (-1 = 3 with --routes above 1, else 0) (default -1)
       --transport string                              path to the server: auto tries skynet and sends a connection over dmsg when no skynet route comes up within 5s, skynet uses routes only, dmsg uses dmsg only (default auto, or skynet when a route flag such as --direct or --min-hops is set). The dmsg path needs the server started by skynet srv start with --dmsg, the default
 ```

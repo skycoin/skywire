@@ -9,7 +9,8 @@ Install or replace an app's per-dial routing policy on a RUNNING app
     preset:<name>   a built-in preset (see 'route policy list')
     @/path.star     a Starlark policy file (hot-reloaded on change)
     @/path.wasm     a compiled WASM policy file (hot-reloaded on change)
-    "" or "none"     clear any previously-installed override
+    none            run this app without a policy
+    ""              go back to the visor-wide policy
 
 ## Usage
 

@@ -84,7 +84,7 @@ func (r *RPC) StartApp(in *visorapi.StartAppIn, _ *struct{}) (err error) {
 	return r.visor.StartAppWithMode(in.AppName, in.LauncherMode)
 }
 
-// SetAppRoutingPolicy sets a per-app routing policy, or clears it for "" or "none". It
+// SetAppRoutingPolicy sets a per-app routing policy, or clears it for "". It
 // takes effect on the app's next dial.
 func (r *RPC) SetAppRoutingPolicy(in *visorapi.SetAppRoutingPolicyIn, _ *struct{}) (err error) {
 	defer rpcutil.LogCall(r.log, "SetAppRoutingPolicy", in)(nil, &err)

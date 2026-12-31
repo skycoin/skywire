@@ -128,7 +128,7 @@ func (v *Visor) StartAppWithMode(appName, launcherMode string) error {
 }
 
 // SetAppRoutingPolicy swaps an app's routing policy live, using WASM for .wasm and else
-// Starlark. "" or "none" clears it. It errors before router init.
+// Starlark. "none" runs it without a policy and "" goes back to the visor-wide one.
 func (v *Visor) SetAppRoutingPolicy(appName, path string) error {
 	if v.router == nil {
 		return ErrRouterNotAvailable
@@ -144,7 +144,7 @@ func (v *Visor) SetAppRoutingPolicy(appName, path string) error {
 	}
 	provider := newVisorPolicyProvider(v)
 
-	pe, err := loadPolicyEngine(path, provider, logger)
+	pe, err := loadAppPolicyEngine(path, provider, logger)
 	if err != nil {
 		return fmt.Errorf("load policy %q: %w", path, err)
 	}

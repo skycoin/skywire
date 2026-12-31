@@ -49,7 +49,7 @@ func init() {
 	startCmd.Flags().BoolVar(&hostTunnel, "host", false, "browser visor: put the tunnel on the computer through the host bridge, which needs the rights a native vpn-client has")
 	startCmd.Flags().BoolVarP(&startVerbose, "verbose", "v", false, "stream the visor's logs scoped to vpn-client (app stdout + tagged router/mux/setup events); ctrl+c stops the vpn and exits")
 	startCmd.Flags().StringVar(&startVerboseLevel, "verbose-level", "debug", "minimum log level when --verbose is set: trace|debug|info|warn|error")
-	startCmd.Flags().StringVar(&startRoutingPolicy, "routing-policy", "", "per-app routing policy: @/path/to/policy.star or @/path/to/policy.wasm (\"\" or \"none\" clears any previously-installed override)")
+	startCmd.Flags().StringVar(&startRoutingPolicy, "routing-policy", "", "per-app routing policy: @/path/to/policy.star or @/path/to/policy.wasm (\"none\" runs the app without a policy, \"\" goes back to the visor-wide one)")
 }
 
 var startCmd = &cobra.Command{
@@ -131,7 +131,6 @@ var startCmd = &cobra.Command{
 		}
 
 		// Install the routing policy before the app starts, so its first dial uses it.
-		// "" or "none" clears an earlier override.
 		if cmd.Flags().Changed("routing-policy") {
 			fail(rpcClient.SetAppRoutingPolicy(stateName, startRoutingPolicy))
 		}

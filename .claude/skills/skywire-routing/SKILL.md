@@ -13,7 +13,7 @@ description: Expert reference for skywire routing, mux (multipath route groups),
 ## Routing-policy presets (WASM + Starlark)
 - List: `skywire cli route policy list` prints every preset with a description. WASM presets include adaptive (opt in, not yet the default), app-mux, elastic-mux, latency-adaptive, probe-and-prune, rotating-bw, coupled, ledbat, geo-avoid, time-of-day, transport-diverse and trust-tiered. Starlark presets include balanced, low-latency-direct, privacy-max, spread-bw, asymmetric-fanout, hypervisor-priority and prefer-connected. The list is the source of truth.
 - Preview a policy's decision offline: `route policy test`. Source: `route policy show <name>`. Bench per-call time: `route policy bench`.
-- Apply to an app: config `"routing": {"policy_per_dial": "preset:<name>"}`, OR at start: `proxy start --routing-policy preset:<name>` / `skynet start --routing-policy preset:<name>`. Runtime, no restart: `visor app arg routing-policy <app> preset:<name>` (or clear with `none`). Selecting a preset needs no restart; to RE-apply/change, stop/start the app is fine.
+- Apply to an app: config `"routing": {"policy_per_dial": "preset:<name>"}`, OR at start: `proxy start --routing-policy preset:<name>` / `skynet start --routing-policy preset:<name>`. Runtime, no restart: `visor app arg routing-policy <app> preset:<name>` (`none` runs the app without a policy, `""` goes back to the visor-wide one). Selecting a preset needs no restart; to RE-apply/change, stop/start the app is fine.
 - The visor-global `mux_routes` setting is gone. The route count is an output of the routing policy, and `skynet start --routes N --min-hops K` sets it for one forward.
 
 ## Per-leg telemetry harness (gate-2)

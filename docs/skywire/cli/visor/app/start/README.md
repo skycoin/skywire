@@ -19,7 +19,7 @@ skywire cli visor app start <name>
       --local-route             calculate routes locally instead of using the route finder
       --min-hops uint16         minimum route hops for this app's routes
       --mux-mode string         mux weight mode: auto (latency-based) or equal (round-robin) (default "auto")
-      --routing-policy string   per-app routing policy: @/path/to/policy.star or @/path/to/policy.wasm. Installed before the app starts; backend dispatched by file extension. Pass an empty string or "none" to clear a previously-installed override.
+      --routing-policy string   per-app routing policy: @/path/to/policy.star or @/path/to/policy.wasm. Installed before the app starts; backend dispatched by file extension. "none" runs the app without a policy, an empty string goes back to the visor-wide one.
 ```
 
 ## Global Flags
