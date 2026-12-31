@@ -26,12 +26,11 @@ func TestReapIdleProbesQuietConn(t *testing.T) {
 	})
 
 	quiet := time.Now().Add(-idleProbeAfter - time.Second).UnixNano()
-	c.lastActivityNs.Store(quiet)
 	sc.lastActivityNs.Store(quiet)
-
-	cn.reapIdle(time.Now())
-
+	// A late message of the handshake makes the client busy again, so it may take several tries.
 	waitForCondition(t, "the server receives the probe", func() bool {
+		c.lastActivityNs.Store(quiet)
+		cn.reapIdle(time.Now())
 		return sc.lastActivityNs.Load() > quiet
 	})
 	waitForCondition(t, "the client receives the answer", func() bool {
