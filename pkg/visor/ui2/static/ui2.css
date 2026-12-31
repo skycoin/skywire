@@ -248,7 +248,7 @@ iframe.island { width: 100%; height: 70vh; min-height: 360px; border: 1px solid 
   padding: 10px 16px; border-radius: 6px; background: var(--accent); color: var(--accent-fg);
   opacity: 0; pointer-events: none; transition: opacity 0.2s;
 }
-#toast.show { opacity: 1; }
+#toast.show { opacity: 1; overflow-wrap: anywhere; }
 #toast.err { background: rgb(var(--rose)); color: rgb(var(--shade)); }
 
 @media (max-width: 600px) {

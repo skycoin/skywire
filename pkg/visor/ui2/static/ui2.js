@@ -53,7 +53,7 @@ function ui2EmbedHref(href) {
 		toastTimer = setTimeout(function () {
 			var t = document.getElementById('toast');
 			if (t) t.className = '';
-		}, 3000);
+		}, document.getElementById('toast').classList.contains('err') ? 10000 : 3000);
 	}
 	function store(k, v) {
 		try { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (_) { /* private mode */ }
