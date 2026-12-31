@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	appspec "github.com/skycoin/skywire/pkg/app/appserver/spec"
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/proxyroute"
 	"github.com/skycoin/skywire/pkg/visor/visorconfig"
@@ -65,6 +66,9 @@ func TestMustMarshalJSONNative_MatchesStdlib(t *testing.T) {
 		{"tcp-notsent-lowat", Options{}, func(v *visorconfig.V1) {
 			n := 0
 			v.Transport.TCPNotSentLowat = &n
+		}},
+		{"app-policies", Options{}, func(v *visorconfig.V1) {
+			v.Launcher.Apps = []appspec.AppConfig{{Name: "proxy", RestartPolicy: "always", RoutingPolicy: "none"}}
 		}},
 	}
 	for _, c := range cases {

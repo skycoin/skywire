@@ -128,7 +128,7 @@ func (v *Visor) StartAppWithMode(appName, launcherMode string) error {
 }
 
 // SetAppRoutingPolicy swaps an app's routing policy live, using WASM for .wasm and else
-// Starlark. "none" runs it without a policy and "" goes back to the visor-wide one.
+// Starlark, and saves it. "none" runs it without one, "" goes back to the visor-wide one.
 func (v *Visor) SetAppRoutingPolicy(appName, path string) error {
 	if v.router == nil {
 		return ErrRouterNotAvailable
@@ -172,6 +172,12 @@ func (v *Visor) SetAppRoutingPolicy(appName, path string) error {
 	} else {
 		v.log.WithField("app", appName).
 			Info("Per-app routing policy cleared at runtime.")
+	}
+	if v.appL == nil {
+		return nil
+	}
+	if err := v.conf.UpdateAppRoutingPolicy(v.appL, appName, path); err != nil {
+		return fmt.Errorf("the policy is active but not saved: %w", err)
 	}
 	return nil
 }

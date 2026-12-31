@@ -1220,6 +1220,14 @@ func marshalApp(w *strings.Builder, a appspec.AppConfig, indent int) {
 		o.field("launcher_mode")
 		writeQuoted(w, a.LauncherMode)
 	}
+	if a.RestartPolicy != "" {
+		o.field("restart_policy")
+		writeQuoted(w, a.RestartPolicy)
+	}
+	if a.RoutingPolicy != "" {
+		o.field("routing_policy")
+		writeQuoted(w, a.RoutingPolicy)
+	}
 	o.close()
 }
 

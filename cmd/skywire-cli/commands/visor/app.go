@@ -494,9 +494,9 @@ var setAppAutostartCmd = &cobra.Command{
 
 var setAppRoutingPolicyCmd = &cobra.Command{
 	Use:   "routing-policy <name> <policy>",
-	Short: "Set an app's routing policy at runtime (no restart)",
+	Short: "Set and save an app's routing policy (no restart)",
 	Long: "\n  Install or replace an app's per-dial routing policy on a RUNNING app\n" +
-		"  without restarting it — the route-selection hook is swapped live.\n\n" +
+		"  without restarting it, and save it in the config.\n\n" +
 		"  <policy> accepts:\n" +
 		"    preset:<name>   a built-in preset (see 'route policy list')\n" +
 		"    @/path.star     a Starlark policy file (hot-reloaded on change)\n" +

@@ -276,6 +276,32 @@ func (v1 *V1) AddAppConfig(launch AppLauncher, appName, binaryName string) error
 	return v1.flush(v1)
 }
 
+// UpdateAppRoutingPolicy saves an app's routing policy, "" for the visor-wide one. An app that
+// is not in the config, such as a one-time forward, has nothing to save.
+func (v1 *V1) UpdateAppRoutingPolicy(launch AppLauncher, appName, routingPolicy string) error {
+	v1.mu.Lock()
+	defer v1.mu.Unlock()
+
+	conf := v1.Launcher
+	for i := range conf.Apps {
+		if conf.Apps[i].Name != appName {
+			continue
+		}
+		if conf.Apps[i].RoutingPolicy == routingPolicy {
+			return nil
+		}
+		conf.Apps[i].RoutingPolicy = routingPolicy
+		launch.ResetConfig(spec.AppLauncherConfig{
+			VisorPK:       v1.PK,
+			Apps:          conf.Apps,
+			ServerAddr:    conf.ServerAddr,
+			DisplayNodeIP: conf.DisplayNodeIP,
+		})
+		return v1.flush(v1)
+	}
+	return nil
+}
+
 // UpdateAppArgsFull replaces an app's whole Args, for the app-settings panel's shell-string
 // editing.
 func (v1 *V1) UpdateAppArgsFull(launch AppLauncher, appName string, args []string) error {

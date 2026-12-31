@@ -1,6 +1,8 @@
 package visorconfig
 
 import (
+	"encoding/json"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -72,4 +74,43 @@ func TestUpdateAppArgKeepsRuntimeApps(t *testing.T) {
 	require.NoError(t, conf.UpdateAppArg(l, "skychat", "--addr", ":8002"))
 	_, ok := l.AppState("skymail")
 	require.True(t, ok, "a runtime app stays listed")
+}
+
+// A policy that is only installed would be lost at the next start, where the app would fall back
+// to the visor-wide one.
+func TestUpdateAppRoutingPolicySaves(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	_, sk := cipher.GenerateKeyPair()
+	cc, err := NewCommon(nil, path, &sk)
+	require.NoError(t, err)
+	conf := MakeBaseConfig(cc, true, nil, nil)
+	conf.Launcher.Apps = []appserver.AppConfig{{Name: "proxy-a"}, {Name: "proxy-b"}}
+
+	l, err := launcher.NewLauncher(logging.New(), launcher.AppLauncherConfig{
+		BinPath: filepath.Join(t.TempDir(), "bin"), LocalPath: filepath.Join(t.TempDir(), "local"), Apps: conf.Launcher.Apps,
+	}, nil, nil, &appserver.MockProcManager{})
+	require.NoError(t, err)
+
+	saved := func() []string {
+		raw, err := os.ReadFile(path) //nolint:gosec
+		require.NoError(t, err)
+		var file struct {
+			Launcher struct {
+				Apps []appserver.AppConfig `json:"apps"`
+			} `json:"launcher"`
+		}
+		require.NoError(t, json.Unmarshal(raw, &file))
+		var policies []string
+		for _, app := range file.Launcher.Apps {
+			policies = append(policies, app.RoutingPolicy)
+		}
+		return policies
+	}
+	require.NoError(t, conf.UpdateAppRoutingPolicy(l, "proxy-a", "none"))
+	require.Equal(t, []string{"none", ""}, saved())
+	require.NoError(t, conf.UpdateAppRoutingPolicy(l, "proxy-b", "preset:adaptive"))
+	require.Equal(t, []string{"none", "preset:adaptive"}, saved())
+	require.NoError(t, conf.UpdateAppRoutingPolicy(l, "proxy-a", ""))
+	require.Equal(t, []string{"", "preset:adaptive"}, saved())
+	require.NoError(t, conf.UpdateAppRoutingPolicy(l, "one-time-forward", "none"))
 }
