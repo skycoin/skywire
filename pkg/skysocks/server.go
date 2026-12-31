@@ -154,6 +154,7 @@ func (s *Server) Serve(l net.Listener) error {
 // serveSession hands each stream to the handler its first byte names. Peek only one byte,
 // since a SOCKS5 client may send just its 3-byte greeting and wait, which would deadlock.
 func (s *Server) serveSession(session net.Listener) {
+	var probing atomic.Bool
 	for {
 		stream, err := session.Accept()
 		if err != nil {
@@ -162,12 +163,12 @@ func (s *Server) serveSession(session net.Listener) {
 			}
 			return
 		}
-		go s.serveStream(stream)
+		go s.serveStream(stream, &probing)
 	}
 }
 
-// serveStream dispatches one stream on its first byte.
-func (s *Server) serveStream(stream net.Conn) {
+// serveStream dispatches one stream on its first byte. probing is the session's speed probe.
+func (s *Server) serveStream(stream net.Conn, probing *atomic.Bool) {
 	var first [1]byte
 	if _, err := io.ReadFull(stream, first[:]); err != nil {
 		stream.Close() //nolint:errcheck,gosec // nothing was ever served on it
@@ -183,6 +184,14 @@ func (s *Server) serveStream(stream net.Conn) {
 			return
 		}
 		serveUDPRelay(stream, s.appCl)
+		return
+	}
+
+	if first[0] == speedProbeMagic[0] {
+		defer stream.Close() //nolint:errcheck,gosec // the answer ends with the stream
+		if err := serveSpeedProbe(stream, probing); err != nil && s.appCl != nil {
+			s.appCl.Log().Debugf("skysocks: speed probe ended: %v", err)
+		}
 		return
 	}
 
