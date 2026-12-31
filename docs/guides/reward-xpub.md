@@ -89,7 +89,7 @@ another address, load it again from the seed.
 The wallet lives in this browser's storage. The xpub and the addresses show
 without the password, and sending asks for it. If a payout to an address the
 wallet does not list yet is missing, open **Wallet options** and press
-**Scan addresses**. In another browser press **Load wallet**, type the seed,
+**Scan addresses**. In another browser press **Restore from seed**, type the seed,
 and give the same seed passphrase.
 
 ## Make the wallet in the web wallet

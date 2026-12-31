@@ -95,7 +95,7 @@ require (
 	github.com/shirou/gopsutil/v3 v3.24.5
 	github.com/sirupsen/logrus v1.10.3-0.20261118153946-954b418844d9
 	github.com/skycoin/cx-tcell v0.0.0-20261229001404-442b88ed8765
-	github.com/skycoin/skycoin v0.28.9-0.20261228083821-7a79c18b3dfb
+	github.com/skycoin/skycoin v0.28.9-0.20261231220815-8e737ce8dcd9
 	github.com/skycoin/skycoin-cx v0.9.0-alpha2.0.20261229000151-f2e6de247c03
 	github.com/skycoin/skycoin-cx-agents v0.1.1-0.20261229005940-f8a23ce887bc
 	github.com/soheilhy/cmux v0.1.5
