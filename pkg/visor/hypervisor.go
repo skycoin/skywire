@@ -786,6 +786,7 @@ func (hv *Hypervisor) makeMux() *httputil.Router {
 	r := httputil.NewRouter()
 
 	r.Use(httputil.RequestID)
+	r.Use(writeAnswerDeadline)
 	r.Use(httputil.RealIP)
 	r.Use(hv.hostGuard)
 	r.Use(frameGuard)
