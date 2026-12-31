@@ -17,24 +17,31 @@ type ListQuery struct {
 	Sort string
 	Desc bool
 	Page int
+	// LabelIDs are the keys and IDs whose label matches Q. Labels are kept in the browser, so
+	// ui2.js sends them with the search.
+	LabelIDs []string
 }
 
-// ParseListQuery reads q, sort, desc and page through get, which is usually
+// ParseListQuery reads q, label_ids, sort, desc and page through get, which is usually
 // a request's FormValue.
 func ParseListQuery(get func(string) string) ListQuery {
 	q := ListQuery{Q: strings.TrimSpace(get("q")), Sort: get("sort"), Desc: get("desc") != ""}
+	if ids := get("label_ids"); ids != "" {
+		q.LabelIDs = strings.Split(ids, ",")
+	}
 	q.Page, _ = strconv.Atoi(get("page")) //nolint:errcheck
 	return q
 }
 
-// Match reports whether the filter text is in any of fields, ignoring case.
+// Match reports whether the filter text is in any of fields, ignoring case, or one of them is
+// a key or ID whose label matches.
 func (q ListQuery) Match(fields ...string) bool {
 	if q.Q == "" {
 		return true
 	}
 	needle := strings.ToLower(q.Q)
 	for _, f := range fields {
-		if strings.Contains(strings.ToLower(f), needle) {
+		if strings.Contains(strings.ToLower(f), needle) || slices.Contains(q.LabelIDs, f) {
 			return true
 		}
 	}

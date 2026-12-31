@@ -6,6 +6,13 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
+## Unreleased
+
+### Fixed
+
+- The search on the Transports page and in the other long lists finds a visor by the label that
+  you gave it. The Transports page shows the label next to the key.
+
 ## 1.3.153
 
 WebRTC connections between two visors are much faster on networks that lose packets, such as mobile

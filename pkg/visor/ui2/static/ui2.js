@@ -764,6 +764,18 @@ document.addEventListener('DOMContentLoaded', function () {
 	document.addEventListener('ui2:labels', apply);
 	document.addEventListener('htmx:afterSettle', apply);
 	document.addEventListener('DOMContentLoaded', apply);
+	// The visor filters the long lists and does not know the labels, so a search carries the
+	// keys and IDs whose label matches. The cap keeps the URL short.
+	document.addEventListener('htmx:configRequest', function (e) {
+		var q = String(e.detail.parameters.q || '').trim().toLowerCase(), hv = document.body.getAttribute('data-hvpk');
+		if (!q || !hv) return;
+		try {
+			var ids = (JSON.parse(localStorage.getItem(hv + 'labelsData') || '[]') || []).filter(function (l) {
+				return l && l.id && l.label && l.label.toLowerCase().indexOf(q) >= 0;
+			}).map(function (l) { return l.id; });
+			if (ids.length) e.detail.parameters.label_ids = ids.slice(0, 50).join(',');
+		} catch (_) { /* no storage */ }
+	});
 })();
 
 // Chat: the Telegram style tab. Replies, Enter to send, a log that keeps its
