@@ -6,6 +6,13 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
+## Unreleased
+
+### Added
+
+- A skysocks exit answers speed probes of up to 4 MiB from a client that it accepts, so that the
+  client can time a tunnel before it carries a download.
+
 ## 1.3.154
 
 File transfers between two devices on the same local network move to a faster connection by

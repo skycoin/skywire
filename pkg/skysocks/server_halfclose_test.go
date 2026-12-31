@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"io"
 	"net"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -59,7 +60,7 @@ func TestServerForwardsTheOriginsCloseAsEOF(t *testing.T) {
 		if err != nil {
 			return
 		}
-		srv.serveStream(stream)
+		srv.serveStream(stream, new(atomic.Bool))
 	}()
 
 	raw, err := net.Dial("tcp", mux.Addr().String())
