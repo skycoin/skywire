@@ -2026,7 +2026,7 @@ func (c *Client) sessionAlive(timeout time.Duration) bool {
 // handleStream serves an exit request on a new stream after the browser handshake is read,
 // replaying it byte for byte.
 func (c *Client) handleStream(conn, stream net.Conn, br browserRequest) {
-	proceed, target := c.openExitFor(conn, stream, br)
+	opened, proceed, target := c.openExitFor(conn, stream, br)
 	if !proceed {
 		conn.Close()   //nolint:errcheck,gosec
 		stream.Close() //nolint:errcheck,gosec
@@ -2035,6 +2035,8 @@ func (c *Client) handleStream(conn, stream net.Conn, br browserRequest) {
 		}
 		return
 	}
+
+	stream = opened
 
 	// Track the stream for the status page. Wrapping the stream in countingConn meters both the
 	// splice and range-split paths.
@@ -2195,33 +2197,34 @@ func readBrowserRequest(conn net.Conn, forceNoAuth bool) (browserRequest, bool) 
 	return br, true
 }
 
-// openExitFor completes br on stream and reports whether to splice. The returned target is
-// the CONNECT host:port, or "" if none was parsed.
-func (c *Client) openExitFor(conn, stream net.Conn, br browserRequest) (proceed bool, target string) {
+// openExitFor completes br and reports whether to splice opened, which is stream or one on
+// another tunnel. target is the CONNECT host:port, or "" if none was parsed.
+func (c *Client) openExitFor(conn, stream net.Conn, br browserRequest) (opened net.Conn, proceed bool, target string) {
 	switch {
 	case br.authForward:
-		return c.forwardExitHandshake(conn, stream, br.greeting)
+		return stream, c.forwardExitHandshake(conn, stream, br.greeting), ""
 	case br.unknownATYP:
 		if err := c.openExit(stream, br.greeting); err != nil {
-			return false, ""
+			return stream, false, ""
 		}
 		if _, err := stream.Write(br.req); err != nil {
-			return false, ""
+			return stream, false, ""
 		}
 		clearDeadlines(conn, stream)
-		return true, ""
+		return stream, true, ""
 	case br.udpAssociate:
 		clearDeadlines(conn, stream)
 		c.serveUDPAssociate(conn, stream)
-		return false, ""
+		return stream, false, ""
 	}
 
 	// The CONNECT is pipelined behind the greeting, which saves a round trip.
-	if err := c.openExitPipelined(stream, br.greeting, br.req); err != nil {
-		return false, ""
+	opened, err := c.openExitHedged(stream, br)
+	if err != nil {
+		return stream, false, ""
 	}
-	clearDeadlines(conn, stream)
-	return true, br.target()
+	clearDeadlines(conn, opened)
+	return opened, true, br.target()
 }
 
 // offersNoAuth reports whether a SOCKS5 greeting advertises no-auth (0x00).
@@ -2338,20 +2341,20 @@ func (c *Client) noteExitOpenTimeout(stream net.Conn, elapsed time.Duration, err
 
 // forwardExitHandshake relays the handshake to the exit and splices, for a browser with no
 // no-auth method. Such a client never uses status.skysocks.
-func (c *Client) forwardExitHandshake(conn, stream net.Conn, greeting []byte) (proceed bool, target string) {
+func (c *Client) forwardExitHandshake(conn, stream net.Conn, greeting []byte) bool {
 	_ = stream.SetReadDeadline(time.Now().Add(c.exitOpenWindow(stream))) //nolint:errcheck
 	if _, err := stream.Write(greeting); err != nil {
-		return false, ""
+		return false
 	}
 	method := make([]byte, 2)
 	if _, err := io.ReadFull(stream, method); err != nil {
-		return false, ""
+		return false
 	}
 	if _, err := conn.Write(method); err != nil {
-		return false, ""
+		return false
 	}
 	clearDeadlines(conn, stream)
-	return true, ""
+	return true
 }
 
 // streamID returns the yamux stream id, or ok=false for another conn type, which then is
