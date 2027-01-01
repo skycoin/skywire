@@ -74,8 +74,6 @@ func (hv *Hypervisor) ui2LoadTransports(ctx *httpCtx, r *http.Request) (ui2.Tran
 		t.Types = types
 	}
 	t.Public = ctx.API.GetIsPublic()
-	// The autoconnect setting is the config value, as the Angular tab reads
-	// it from the summary.
 	if raw, err := ctx.API.GetRuntimeConfig(); err == nil {
 		var c struct {
 			Transport struct {
@@ -86,6 +84,12 @@ func (hv *Hypervisor) ui2LoadTransports(ctx *httpCtx, r *http.Request) (ui2.Tran
 		if json.Unmarshal(raw, &c) == nil {
 			t.Autoconnect = c.Transport.PublicAutoconnect
 			t.TransportPort = c.Transport.TransportPort
+		}
+	} else {
+		// A phone keeps its config from a hypervisor (hypervisor_rpc_restricted).
+		t.TransportPortHidden = true
+		if s, err := ctx.API.Summary(); err == nil {
+			t.Autoconnect = s.PublicAutoconnect
 		}
 	}
 	t.Select(ui2.ParseListQuery(r.FormValue))
