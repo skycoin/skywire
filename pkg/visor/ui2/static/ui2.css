@@ -193,7 +193,8 @@ form.inline { display: contents; }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
 .btn.warn { border-color: rgb(var(--rose)); color: rgb(var(--rose)); }
 .btn[disabled] { opacity: 0.5; cursor: default; }
-.htmx-request.btn, .htmx-request .btn { opacity: 0.6; }
+/* A list that refreshes itself has .htmx-request too, and its buttons were not pressed. */
+.htmx-request.btn, form.htmx-request .btn[type="submit"] { opacity: 0.6; }
 
 input, textarea {
   background: var(--input-bg); color: inherit; border: 1px solid rgba(var(--fg), 0.25);
