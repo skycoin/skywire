@@ -106,6 +106,8 @@ type Hypervisor struct {
 
 	// links holds goodbyes and call back outcomes, see visorState.
 	links linkTable
+	// transportRates are of the Transports tab.
+	transportRates transportRateTable
 	// voiceAudioHold says who streams a bridged call's audio, an app or a page
 	// (hypervisor_handlers_voice_audio.go).
 	voiceAudioHold voiceAudioHolders

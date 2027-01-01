@@ -186,7 +186,7 @@ templ transportRow(t Transports, x Transport) {
 		<td class="num small" data-label={ T(ctx, "common.uploaded") }>{ x.Sent }</td>
 		<td class="num small" data-label={ T(ctx, "common.downloaded") }>{ x.Recv }</td>
 		<td class="num small" data-label={ T(ctx, "transports.latency") }>{ x.Latency }</td>
-		<td class="num small" data-label={ T(ctx, "ui2.transports.throughput") }>{ x.Throughput }</td>
+		<td class="num small" data-label={ T(ctx, "ui2.transports.throughput") } title={ T(ctx, "ui2.transports.throughput-info") }>{ x.Throughput }</td>
 		<td class="actions">
 			<button class="icon-btn" type="button" hx-get={ t.url("/" + x.ID + "/details") } hx-target="#tp-panel" hx-swap="innerHTML" title={ T(ctx, "transports.details.title") } aria-label={ T(ctx, "transports.details.title") }><span class="mi">info</span></button>
 			if !x.Offline {

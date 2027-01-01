@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/httputil"
@@ -22,7 +23,7 @@ func (hv *Hypervisor) ui2TransportsRoutes(r *httputil.Router) {
 	r.Get("/visors/{pk}/transports", hv.ui2Transports(false))
 	r.Get("/visors/{pk}/transports/body", hv.ui2Transports(true))
 	r.Get("/visors/{pk}/transports/{tid}/details", hv.withCtx(hv.ui2VisorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
-		t := ui2LoadTransports(ctx, r)
+		t := hv.ui2LoadTransports(ctx, r)
 		for _, x := range t.List {
 			if x.ID == r.PathValue("tid") {
 				hv.render(w, r, ui2.TransportDetails(t, x))
@@ -46,18 +47,27 @@ func (hv *Hypervisor) ui2TransportsRoutes(r *httputil.Router) {
 	r.Put("/visors/{pk}/transports/port", hv.ui2TransportWrite(ui2SetTransportPort, "ui2.transports.port-saved"))
 }
 
-func ui2LoadTransports(ctx *httpCtx, r *http.Request) ui2.Transports {
+func (hv *Hypervisor) ui2LoadTransports(ctx *httpCtx, r *http.Request) ui2.Transports {
 	pk := r.PathValue("pk")
 	var errs []string
+	var rates map[string]float64
 	tps, err := ctx.API.Transports(nil, nil, true)
 	if err != nil {
 		errs = append(errs, err.Error())
+	} else {
+		rates = hv.transportRates.sample(pk, tps, time.Now())
 	}
 	pts, err := ctx.API.GetPersistentTransports()
 	if err != nil {
 		errs = append(errs, err.Error())
 	}
 	t := ui2.TransportsOf(pk, tps, pts)
+	for i := range t.List {
+		x := &t.List[i]
+		if rate, ok := rates[x.ID]; ok {
+			x.SetThroughput(rate)
+		}
+	}
 	if types, err := ctx.API.TransportTypes(); err == nil {
 		t.Types = types
 	}
@@ -85,7 +95,7 @@ func ui2LoadTransports(ctx *httpCtx, r *http.Request) ui2.Transports {
 
 func (hv *Hypervisor) ui2Transports(body bool) http.HandlerFunc {
 	return hv.withCtx(hv.ui2VisorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
-		t := ui2LoadTransports(ctx, r)
+		t := hv.ui2LoadTransports(ctx, r)
 		if body {
 			hv.render(w, r, ui2.TransportsBody(t), ui2.TransportsSummary(t, true))
 			return
@@ -103,7 +113,7 @@ func (hv *Hypervisor) ui2TransportWrite(op ui2TransportOp, done string) http.Han
 		if !op(hv, w, r, ctx) {
 			return
 		}
-		t := ui2LoadTransports(ctx, r)
+		t := hv.ui2LoadTransports(ctx, r)
 		hv.render(w, r, ui2.TransportsBody(t), ui2.TransportsSummary(t, true), ui2.TransportsPort(t, true), ui2.Toast(hv.ui2T(r, done), false))
 	})
 }

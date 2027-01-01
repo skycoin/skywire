@@ -30,6 +30,11 @@ type Transport struct {
 	latencyN, tputN float64
 }
 
+// SetThroughput shows the bytes per second that moved over the transport.
+func (x *Transport) SetThroughput(perSecond float64) {
+	x.Throughput, x.tputN = Rate(perSecond), perSecond
+}
+
 // TypeCount is how many transports of one type there are.
 type TypeCount struct {
 	Type  string
@@ -89,10 +94,6 @@ func TransportsOf(pk string, tps []*visorapi.TransportSummary, persistent []tran
 		if s.LatencyMS > 0 {
 			row.Latency = fmt.Sprintf("%.0f ms", s.LatencyMS)
 			row.latencyN = s.LatencyMS
-		}
-		if s.ThroughputBps > 0 {
-			row.Throughput = Bytes(uint64(s.ThroughputBps)) + "/s"
-			row.tputN = s.ThroughputBps
 		}
 		if l := s.Log; l != nil {
 			if l.SentBytes != nil {

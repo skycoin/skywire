@@ -742,6 +742,9 @@
       "open-to-lan": "Lokales Netzwerk",
       "open-to-machine": "Nur den Rechner des Visors",
       "shared-old-visor": "Verbunden, aber dieser Visor ist zu alt, um den Port privat zu halten. Das lokale Netzwerk kann ihn erreichen. Aktualisiere den Visor oder trenne die Verbindung."
+    },
+    "transports": {
+      "throughput-info": "Gesendete und empfangene Bytes pro Sekunde seit der letzten Aktualisierung"
     }
   },
   "tray": {

@@ -1126,6 +1126,9 @@
       "open-to-lan": "Red local",
       "open-to-machine": "Solo la máquina del visor",
       "shared-old-visor": "Conectado, pero este visor es demasiado antiguo para mantener privado el puerto. La red local puede acceder a él. Actualiza el visor o desconecta."
+    },
+    "transports": {
+      "throughput-info": "Bytes enviados y recibidos por segundo desde la última actualización"
     }
   },
   "tray": {
