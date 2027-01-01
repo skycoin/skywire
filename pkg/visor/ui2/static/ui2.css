@@ -1093,8 +1093,12 @@ main:has(.rtree) { max-width: 1600px; }
 .files-download { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 0; padding: 6px 0; overflow-wrap: anywhere; }
 .files-saved-one { display: inline-flex; align-items: center; }
 .files-saved-one .mi { font-size: 16px; }
-.files-list td.name { overflow-wrap: anywhere; }
-.files-list td.name .mi { vertical-align: middle; font-size: 18px; margin-right: 6px; }
+.files-list th, .files-list td { white-space: nowrap; }
+.files-list td.name { width: 100%; white-space: normal; }
+.files-entry { display: flex; align-items: flex-start; gap: 6px; }
+.files-entry a { min-width: 0; overflow-wrap: anywhere; }
+.files-entry .badge { flex: none; }
+.files-list td.name .mi { font-size: 18px; margin-top: 3px; }
 .files-picked:not(.some) { display: none; }
 .files-list .files-pick { width: 1px; }
 .files-list th a { color: inherit; text-decoration: none; }
@@ -1102,7 +1106,7 @@ main:has(.rtree) { max-width: 1600px; }
 @media (max-width: 600px) {
   .files-list thead { display: block; }
   .files-list thead tr { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; padding: 4px 8px; }
-  .files-list th { padding: 4px 0; }
+  .files-list th, .files-list th.files-pick { width: auto; padding: 4px 0; }
   .files-list tr { position: relative; }
   .files-list tbody tr { padding-left: 32px; }
   .files-list td.files-pick { position: absolute; left: 0; width: auto; }

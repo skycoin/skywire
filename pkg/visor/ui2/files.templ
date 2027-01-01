@@ -114,15 +114,17 @@ templ filesRow(f Files, e FilesEntry) {
 					<button class="btn sm" type="button" hx-post={ f.url("/list") } hx-vals={ f.values("") } hx-target="#files" hx-swap="outerHTML">{ T(ctx, "common.cancel") }</button>
 				</form>
 			} else {
-				<span class={ "mi", templ.KV("dim", !e.Folder) }>{ e.icon() }</span>
-				if e.Folder {
-					<a href={ templ.URL(f.at(e.Path)) }>{ e.Name }</a>
-				} else {
-					<a href={ templ.URL(f.download(e.Path)) } download>{ e.Name }</a>
-				}
-				if e.Link {
-					<span class="badge off">{ T(ctx, "files.link") }</span>
-				}
+				<div class="files-entry">
+					<span class={ "mi", templ.KV("dim", !e.Folder) }>{ e.icon() }</span>
+					if e.Folder {
+						<a href={ templ.URL(f.at(e.Path)) }>{ e.Name }</a>
+					} else {
+						<a href={ templ.URL(f.download(e.Path)) } download>{ e.Name }</a>
+					}
+					if e.Link {
+						<span class="badge off">{ T(ctx, "files.link") }</span>
+					}
+				</div>
 			}
 		</td>
 		<td class="small files-kind" data-label={ T(ctx, "files.kind") }>{ e.kind() }</td>
