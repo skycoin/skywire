@@ -60,7 +60,7 @@ jobs:
             ${{ runner.os }}-gobuild-${{ hashFiles('**/go.sum') }}-
             ${{ runner.os }}-gobuild-
 
-      - uses: golangci/golangci-lint-action@v9
+      - uses: golangci/golangci-lint-action@v10
         with:
           version: v2.15.0
 
@@ -227,7 +227,7 @@ jobs:
       - name: Check descriptors
         run: /bin/bash scripts/check-descriptors.sh
 
-      - uses: golangci/golangci-lint-action@v9
+      - uses: golangci/golangci-lint-action@v10
         with:
           version: v2.15.0
 
@@ -291,7 +291,7 @@ jobs:
         run: bash scripts/check-descriptors.sh
 
       # The lint make lint-windows runs, so the make step below only tests.
-      - uses: golangci/golangci-lint-action@v9
+      - uses: golangci/golangci-lint-action@v10
         env:
           CGO_ENABLED: '0'
         with:
