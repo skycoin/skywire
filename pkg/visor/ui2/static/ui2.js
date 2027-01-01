@@ -821,6 +821,22 @@ document.addEventListener('DOMContentLoaded', function () {
 	var tabs = root() && document.querySelector('nav.tabs');
 	if (tabs && window.ResizeObserver) new ResizeObserver(fit).observe(tabs);
 
+	// The bare chat page opens the last conversation again, next to the list. A phone shows
+	// one of the two, so it keeps the list.
+	(function () {
+		var r = root(), open = r && r.getAttribute('data-chat-open');
+		if (!r) return;
+		var key = 'ui2-chat-last-' + r.getAttribute('data-chat-pk');
+		if (open) { store(key, open); return; }
+		var asked = false;
+		new URLSearchParams(location.search).forEach(function (_, k) { asked = asked || k !== 'embed'; });
+		var main = r.querySelector('.tg-main'), last = load(key);
+		if (asked || !last || !main || !main.offsetParent) return;
+		r.querySelectorAll('#chat-list [data-conv]').forEach(function (row) {
+			if (row.getAttribute('data-conv') === last) location.replace(ui2EmbedHref(row.href));
+		});
+	})();
+
 	function msgFlash(m) {
 		m.scrollIntoView({ behavior: 'smooth', block: 'center' });
 		m.classList.add('flash');

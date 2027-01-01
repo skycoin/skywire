@@ -19,6 +19,8 @@ updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
 ### Fixed
 
+- The chat page opens the last conversation again. It no longer shows a large "Join a group" button to a member of a
+  group, which looked as if the group was gone.
 - A file manager on Linux can delete a folder with files in it on a folder mounted with `pty fs mount`. It
   stopped with "input/output error", because the mount did not say that the folder was not empty.
 - Long pages of the visor UI show an arrow after one screen of scrolling. It leads back to the top.

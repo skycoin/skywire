@@ -49,7 +49,7 @@ templ ChatPage(c Chat) {
 					case c.Mode != "groups" && (c.Peer != "" || c.Compose):
 						@chatDirectMain(c)
 					default:
-						@chatEmptyMain()
+						@chatEmptyMain(c)
 						<span hidden hx-get={ c.url("/list") } hx-trigger="chat:list from:body, every 20s [document.visibilityState === 'visible']" hx-swap="none" data-quiet></span>
 				}
 				@chatMsgMenu(c)
@@ -219,10 +219,12 @@ templ chatName(name, pk, class string) {
 }
 
 // chatEmptyMain is the right side while no chat is open.
-templ chatEmptyMain() {
+templ chatEmptyMain(c Chat) {
 	<section class="tg-main tg-empty">
 		<span class="tg-empty-chip">{ T(ctx, "ui2.chat.pick") }</span>
-		<button class="btn tg-empty-join" type="button" data-join-open><span class="mi">input</span>{ T(ctx, "ui2.chat.join-group") }</button>
+		if len(c.Groups) == 0 {
+			<button class="btn tg-empty-join" type="button" data-join-open><span class="mi">input</span>{ T(ctx, "ui2.chat.join-group") }</button>
+		}
 	</section>
 }
 
