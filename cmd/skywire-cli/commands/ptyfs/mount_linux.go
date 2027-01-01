@@ -979,7 +979,7 @@ func (n *sftpNode) Unlink(_ context.Context, name string) syscall.Errno {
 }
 
 func (n *sftpNode) Rmdir(_ context.Context, name string) syscall.Errno {
-	if err := n.root.doChange(func(c *sftp.Client) error { return c.RemoveDirectory(path.Join(n.remotePath(), name)) }, sftpGone); err != nil {
+	if err := n.root.doChange(func(c *sftp.Client) error { return dirRemove(c, path.Join(n.remotePath(), name)) }, sftpGone); err != nil {
 		return sftpToErrno(err)
 	}
 	return 0
