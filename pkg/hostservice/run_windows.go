@@ -90,6 +90,12 @@ func (s visorService) Execute(_ []string, requests <-chan svc.ChangeRequest, sta
 		ended <- s.run(ctx)
 	}()
 	status <- svc.Status{State: svc.Running, Accepts: svc.AcceptStop | svc.AcceptShutdown}
+	// The service runs again after an update, also after one that failed and was undone.
+	go func() {
+		if err := trayResume(); err != nil {
+			fmt.Fprintln(os.Stderr, "the tray icons were not opened again:", err) //nolint:errcheck
+		}
+	}()
 	for {
 		select {
 		case err := <-ended:

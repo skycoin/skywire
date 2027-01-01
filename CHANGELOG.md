@@ -19,6 +19,8 @@ updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
 ### Fixed
 
+- Windows: the tray icon comes back after an update, for each user who had it open. It stayed away until the
+  next login. The update to this version still runs the old program, so it works from the next one on.
 - UDP sockets that a visor opens through the host bridge work again after a reconnect when their port was still
   in use at that moment. They stayed dead until the next reconnect.
 - The Files page keeps long file names in their own column, and the checkbox no longer covers the heading on

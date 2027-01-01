@@ -71,6 +71,37 @@ function Icon {
 # the administrator rights from that account.
 Set-Content C:\t\icon.cmd "@start `"`" `"$dir\skywirew.exe`" icon"
 function IconDesktop { runas.exe /trustlevel:0x20000 "cmd /c C:\t\icon.cmd" | Out-Null; Start-Sleep 15 }
+# The tray icon alone, as at login, in the session of the account of the CI machine.
+Set-Content C:\t\tray.cmd "@start `"`" `"$dir\skywirew.exe`" visor --systray-only"
+function TraysClose { $open = Trays; foreach ($tray in $open) { Stop-Process -Id $tray.ProcessId -Force }; Start-Sleep 2; Check ((Trays).Count -eq 0) "no tray icon is open" }
+function TrayOpen {
+    TraysClose
+    runas.exe /trustlevel:0x20000 "cmd /c C:\t\tray.cmd" | Out-Null; Start-Sleep 15
+    Check ((Trays).Count -eq 1 -and (Trays)[0].SessionId -ne 0) "a user has one tray icon"
+    (Trays)[0]
+}
+function TrayBack($old, $text) {
+    foreach ($i in 1..30) { if ((Trays).Count) { break }; Start-Sleep 1 }
+    Start-Sleep 5 # a second icon, or one that cannot run there, would show by now
+    $trays = Trays
+    foreach ($tray in $trays) { Write-Host "tray $($tray.ProcessId) session $($tray.SessionId) user $((Invoke-CimMethod -InputObject $tray -MethodName GetOwner).User)" }
+    Check ($trays.Count -eq 1) "$text, one tray icon is open"
+    Check ($trays[0].SessionId -eq $old.SessionId) "in the session of before"
+    Check ((Invoke-CimMethod -InputObject $trays[0] -MethodName GetOwner).User -eq $env:USERNAME) "as the user of that session"
+    Check (-not (Windows $trays[0].ProcessId)) "without a window"
+}
+# Runs install.cmd as the service does, and returns the exit code of the installer.
+function PageUpdate($msi) {
+    New-Item -ItemType Directory "$dir\update" -Force | Out-Null
+    Remove-Item "$dir\update\result.txt" -ErrorAction SilentlyContinue
+    Copy-Item $msi "$dir\update\skywire-installer.msi"
+    Copy-Item "$PSScriptRoot\..\..\pkg\winupdate\install.cmd" "$dir\update\install.cmd"
+    schtasks /create /tn update /ru SYSTEM /sc once /st 00:00 /f /tr "cmd /c set SKYWIRE_SERVICE=skywire&call \`"$dir\update\install.cmd\`"" | Out-Null
+    schtasks /run /tn update | Out-Null
+    foreach ($i in 1..60) { if (Test-Path "$dir\update\result.txt") { break }; Start-Sleep 3 }
+    Start-Sleep 5
+    (Get-Content "$dir\update\result.txt").Trim()
+}
 # Runs one line of cmd as a user without rights and returns what it printed.
 function AsTester($line) {
     Set-Content C:\t\run.cmd "@echo off`r`n$line`r`necho exit %errorlevel%"
@@ -257,9 +288,11 @@ try {
     } else { Write-Host "not tested: no VPN server answered" }
 
     Step "update while it runs and starts at boot"
+    TraysClose
     Msi "/i $again"
     Check ((State) -eq "Running" -and (StartType) -eq "Auto" -and (Page)) "it runs again and still starts at boot"
     Check (TrayAtLogin) "with the tray icon at login"
+    Check ((Trays).Count -eq 0) "the tray icon that the user closed stays closed"
     Check ((Key) -eq $key) "the key is the same"
 
     Step "update while it is stopped, and off at boot"
@@ -287,16 +320,43 @@ try {
     Step "update from the page of the service"
     Sky service enable | Out-Null; Sky service start | Out-Null
     Check (Page) "the page answers"
-    New-Item -ItemType Directory "$dir\update" -Force | Out-Null
-    Copy-Item $new "$dir\update\skywire-installer.msi"
-    Copy-Item "$PSScriptRoot\..\..\pkg\winupdate\install.cmd" "$dir\update\install.cmd"
     $id = (Visors)[0].ProcessId
-    schtasks /create /tn update /ru SYSTEM /sc once /st 00:00 /f /tr "cmd /c set SKYWIRE_SERVICE=skywire&call \`"$dir\update\install.cmd\`"" | Out-Null
-    schtasks /run /tn update | Out-Null
-    foreach ($i in 1..60) { if (Test-Path "$dir\update\result.txt") { break }; Start-Sleep 3 }
-    Start-Sleep 5
-    Check ((Get-Content "$dir\update\result.txt").Trim() -eq "0") "the installer worked"
+    $tray = TrayOpen
+    Check ((PageUpdate $new) -eq "0") "the installer worked"
     Check ((State) -eq "Running" -and (Page) -and (Visors).Count -eq 1 -and (Visors)[0].ProcessId -ne $id) "the new version runs"
+    Check (-not (Get-Process -Id $tray.ProcessId -ErrorAction SilentlyContinue)) "the update closed the tray icon"
+    TrayBack $tray "after the update"
+
+    Step "a failed update from the page"
+    Set-Content C:\build\broken.msi "x"
+    $tray = (Trays)[0]
+    Check ((PageUpdate C:\build\broken.msi) -ne "0") "the installer failed"
+    Check ((State) -eq "Running" -and (Page)) "the old version runs"
+    TrayBack $tray "after the failure"
+    # An update that Windows undoes leaves the same state as this.
+    Sky service installer pause | Out-Null
+    TraysClose
+    Check ((State) -eq "Stopped") "the installer stopped the service"
+    Check ((PageUpdate C:\build\broken.msi) -ne "0") "the installer failed"
+    Check ((State) -eq "Running" -and (Page)) "the old version runs"
+    TrayBack $tray "after the undone update"
+    TraysClose
+    Sky service restart | Out-Null; Start-Sleep 10
+    Check ((Page) -and (Trays).Count -eq 0) "a later start of the service opens no tray icon"
+
+    Step "update by hand with a tray icon"
+    $tray = TrayOpen
+    Msi "/i $again"
+    Check ((State) -eq "Running" -and (Page)) "the service runs again"
+    TrayBack $tray "after the update"
+    Sky service stop | Out-Null
+    $tray = (Trays)[0]
+    Msi "/i $new"
+    Check ((State) -eq "Stopped") "the service stays stopped"
+    TrayBack $tray "after the update of the stopped service"
+    TraysClose
+    Sky service start | Out-Null
+    Check (Page) "the page answers"
 
     Step "move the running service to another folder"
     New-Item -ItemType Directory "$dir\contacts", "$dir\mail" -Force | Out-Null; Set-Content "$dir\contacts\friend.vcf" "x"

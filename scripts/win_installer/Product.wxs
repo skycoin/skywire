@@ -181,7 +181,10 @@
 
       <InstallExecuteSequence>
          <Custom Action="ServicePause" After="InstallInitialize">Installed AND (NOT REMOVE="ALL" OR UPGRADINGPRODUCTCODE)</Custom>
-         <Custom Action="ServiceUnregister" After="ServicePause">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
+         <!-- Runs ServicePause now. WixCloseApplications would otherwise close the tray icon of
+              the user who runs the installer before ServicePause notes it. -->
+         <InstallExecute After="ServicePause">Installed AND UPGRADINGPRODUCTCODE</InstallExecute>
+         <Custom Action="ServiceUnregister" After="InstallExecute">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
          <!-- RemoveExistingProducts is scheduled by <MajorUpgrade> above. -->
          <!-- Run on install/upgrade only, not on uninstall. -->
          <Custom Action="RunSkywireAutoconfig" After="InstallFiles">NOT REMOVE</Custom>

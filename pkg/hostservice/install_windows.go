@@ -109,8 +109,9 @@ func Uninstall() error {
 	return errors.Join(serviceStop(service), service.Delete(), trayAtLoginSet(false))
 }
 
-// Pause stops a running service for an update, and notes that Resume must start it.
+// Pause stops a running service for an update, and notes it and the open tray icons for Resume.
 func Pause() error {
+	trayErr := trayPause()
 	err := Service{}.change("stop", windows.SERVICE_STOP, func(service *mgr.Service) error {
 		status, err := service.Query()
 		if err != nil || status.State == svc.Stopped {
@@ -124,23 +125,24 @@ func Pause() error {
 		return errors.Join(key.SetDWordValue(resumeValue, 1), serviceStop(service))
 	}, nil)
 	if errors.Is(err, ErrNotInstalled) {
-		return nil
+		return trayErr
 	}
-	return err
+	return errors.Join(trayErr, err)
 }
 
-// Resume starts the service that Pause stopped.
+// Resume starts the service that Pause stopped, which opens the tray icons again. They are
+// opened here when the service did not run.
 func Resume() error {
 	key, err := registry.OpenKey(registry.LOCAL_MACHINE, registryKey, registry.QUERY_VALUE|registry.SET_VALUE)
 	if errors.Is(err, registry.ErrNotExist) {
-		return nil
+		return trayResume()
 	}
 	if err != nil {
 		return err
 	}
 	defer key.Close() //nolint:errcheck
 	if _, _, err := key.GetIntegerValue(resumeValue); errors.Is(err, registry.ErrNotExist) {
-		return nil
+		return trayResume()
 	}
 	return errors.Join(key.DeleteValue(resumeValue), Service{}.Start())
 }
