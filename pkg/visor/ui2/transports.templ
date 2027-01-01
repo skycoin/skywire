@@ -77,14 +77,16 @@ templ TransportsPort(t Transports, oob bool) {
 			hx-swap-oob="true"
 		}
 	>
-		<form class="form tp-port" hx-put={ t.url("/port") } hx-target="#tp-body" hx-swap="outerHTML" hx-include="#tp-view">
-			<label title={ T(ctx, "ui2.transports.port-info") }>
-				{ T(ctx, "ui2.transports.port") }
-				<input type="number" name="port" min="0" max="65535" value={ itoa(t.TransportPort) }/>
-			</label>
-			<button class="btn sm" type="submit">{ T(ctx, "ui2.transports.port-save") }</button>
-		</form>
-		if t.Public {
+		if !t.TransportPortHidden {
+			<form class="form tp-port" hx-put={ t.url("/port") } hx-target="#tp-body" hx-swap="outerHTML" hx-include="#tp-view">
+				<label title={ T(ctx, "ui2.transports.port-info") }>
+					{ T(ctx, "ui2.transports.port") }
+					<input type="number" name="port" min="0" max="65535" value={ itoa(t.TransportPort) }/>
+				</label>
+				<button class="btn sm" type="submit">{ T(ctx, "ui2.transports.port-save") }</button>
+			</form>
+		}
+		if t.Public && !t.TransportPortHidden {
 			if t.TransportPort > 0 {
 				<p class="small dim">{ T(ctx, "ui2.transports.forward-port", "port", itoa(t.TransportPort)) }</p>
 			} else {

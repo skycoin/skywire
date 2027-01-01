@@ -59,7 +59,9 @@ type Transports struct {
 	Public      bool
 	// TransportPort is transport.transport_port from the config, 0 when unset.
 	TransportPort int
-	Err           string
+	// TransportPortHidden is a visor that does not let this hypervisor read its config.
+	TransportPortHidden bool
+	Err                 string
 }
 
 // Online is the number of transports that are up.

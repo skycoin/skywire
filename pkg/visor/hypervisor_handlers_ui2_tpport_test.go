@@ -2,9 +2,11 @@ package visor
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -61,4 +63,44 @@ func TestUI2TransportPort(t *testing.T) {
 	api.public = false
 	_, body = ui2HX(t, http.MethodGet, base+"/transports", "", "")
 	require.NotContains(t, body, "forward port 7800")
+}
+
+// ui2PhoneTransportsAPI is a visor that keeps its config from the hypervisor.
+type ui2PhoneTransportsAPI struct {
+	ui2TransportPortAPI
+	autoconnect bool
+}
+
+func (a *ui2PhoneTransportsAPI) GetRuntimeConfig() ([]byte, error) {
+	return nil, errors.New("rpc: can't find method app-visor.GetRuntimeConfig")
+}
+
+func (a *ui2PhoneTransportsAPI) Summary() (*visorapi.Summary, error) {
+	return &visorapi.Summary{PublicAutoconnect: a.autoconnect}, nil
+}
+
+func (a *ui2PhoneTransportsAPI) SetPublicAutoconnect(on bool) error {
+	a.autoconnect = on
+	return nil
+}
+
+func TestUI2TransportsPhoneAutoconnect(t *testing.T) {
+	api := &ui2PhoneTransportsAPI{autoconnect: true}
+	api.public = true
+	base := newUI2FakeServer(t, api)
+	form := "application/x-www-form-urlencoded"
+	autoconnectOn := regexp.MustCompile(`aria-checked="true"[^>]*/transports/autoconnect"`)
+
+	_, body := ui2HX(t, http.MethodGet, base+"/transports", "", "")
+	require.Regexp(t, autoconnectOn, body)
+	require.NotContains(t, body, `name="port"`)
+	require.NotContains(t, body, "set a transport port here and forward it")
+
+	_, body = ui2HX(t, http.MethodPut, base+"/transports/autoconnect", form, "")
+	require.False(t, api.autoconnect)
+	require.NotRegexp(t, autoconnectOn, body)
+
+	_, body = ui2HX(t, http.MethodPut, base+"/transports/autoconnect", form, url.Values{"on": {"1"}}.Encode())
+	require.True(t, api.autoconnect)
+	require.Regexp(t, autoconnectOn, body)
 }

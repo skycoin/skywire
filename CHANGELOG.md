@@ -27,6 +27,8 @@ updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
   a phone.
 - The Transports page shows what a transport really moves per second instead of an estimate, finds transports by
   the host name of the other visor, and no longer fades all buttons at each refresh.
+- The Transports page of a phone shows whether it connects to public visors automatically. The switch always
+  looked off in the hypervisor. The port field, which a hypervisor cannot change on a phone, is no longer shown.
 - "Remove all" on the Transports page removes only the matches while a search is active.
 - Removing the transport that the hypervisor itself uses no longer shows "unexpected EOF" when it worked.
 - The Skycoin wallet in the browser turns off the forms that need a seed or a password when the page is
