@@ -3,6 +3,8 @@ package ui2
 
 import (
 	"cmp"
+	"context"
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strconv"
@@ -45,9 +47,11 @@ type TypeCount struct {
 
 // Transports is the transports tab.
 type Transports struct {
-	PK          string
-	List        []Transport
-	Rows        []Transport
+	PK   string
+	List []Transport
+	Rows []Transport
+	// Matched are the IDs of the transports that are up and match the filter, on all pages.
+	Matched     []string
 	Pager       Pager
 	ByType      []TypeCount
 	Types       []string
@@ -173,12 +177,37 @@ var transportSorts = map[string]func(a, b Transport) int{
 	"throughput": func(a, b Transport) int { return cmp.Compare(a.tputN, b.tputN) },
 }
 
+// removeVals holds the search of the shown list, so that text typed since then
+// cannot change what the button removes.
+func (t Transports) removeVals() string {
+	vals, _ := json.Marshal(map[string]string{"q": t.Pager.Q, "label_ids": strings.Join(t.Pager.LabelIDs, ",")}) //nolint:errcheck // strings always encode
+	return string(vals)
+}
+
+func (t Transports) removeText(ctx context.Context) string {
+	if t.Pager.Q == "" {
+		return T(ctx, "ui2.transports.remove-all")
+	}
+	return T(ctx, "ui2.transports.remove-matching", "count", itoa(len(t.Matched)))
+}
+
+func (t Transports) removeQuestion(ctx context.Context) string {
+	if t.Pager.Q == "" {
+		return T(ctx, "ui2.transports.remove-all-confirm")
+	}
+	return T(ctx, "ui2.transports.remove-matching-confirm", "count", itoa(len(t.Matched)))
+}
+
 // Select filters, sorts and pages the list for q into Rows and Pager.
 func (t *Transports) Select(q ListQuery) {
 	rows := make([]Transport, 0, len(t.List))
+	t.Matched = nil
 	for _, x := range t.List {
 		if q.Match(x.ID, x.Remote, x.Type, x.Label, x.Host) {
 			rows = append(rows, x)
+			if !x.Offline {
+				t.Matched = append(t.Matched, x.ID)
+			}
 		}
 	}
 	sortBy(rows, q, transportSorts)

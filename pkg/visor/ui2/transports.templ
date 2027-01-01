@@ -101,8 +101,8 @@ templ TransportsBody(t Transports) {
 		@ListState(t.Pager)
 		<div class="bar">
 			@PagerNav(t.Pager, t.url("/body"), "#tp-body")
-			if t.Online() > 0 {
-				<button class="btn warn sm" type="button" hx-delete={ t.url("") } hx-confirm={ T(ctx, "ui2.transports.remove-all-confirm") } hx-target="#tp-body" hx-swap="outerHTML">{ T(ctx, "ui2.transports.remove-all") }</button>
+			if len(t.Matched) > 0 {
+				<button class="btn warn sm" type="button" hx-delete={ t.url("") } hx-vals={ t.removeVals() } hx-confirm={ t.removeQuestion(ctx) } hx-target="#tp-body" hx-swap="outerHTML">{ t.removeText(ctx) }</button>
 			}
 		</div>
 		if len(t.List) == 0 {

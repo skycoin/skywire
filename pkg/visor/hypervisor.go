@@ -735,10 +735,6 @@ type MockConfig struct {
 	MaxRoutesPerVisor int
 	EnableAuth        bool
 }
-type elementResponse struct {
-	Success bool   `json:"success"`
-	Error   string `json:"error"`
-}
 
 func (hv *Hypervisor) AddMockData(config MockConfig) error {
 	r := rand.New(rand.NewSource(time.Now().UnixNano())) // nolint:gosec

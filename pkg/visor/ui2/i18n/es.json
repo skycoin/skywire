@@ -1128,7 +1128,11 @@
       "shared-old-visor": "Conectado, pero este visor es demasiado antiguo para mantener privado el puerto. La red local puede acceder a él. Actualiza el visor o desconecta."
     },
     "transports": {
-      "throughput-info": "Bytes enviados y recibidos por segundo desde la última actualización"
+      "throughput-info": "Bytes enviados y recibidos por segundo desde la última actualización",
+      "remove-matching": "Eliminar coincidencias ({{ count }})",
+      "remove-matching-confirm": "¿Eliminar los transportes que coinciden con la búsqueda ({{ count }})? Los persistentes pueden volver a crearse en breve.",
+      "removal-unchecked": "La conexión con el visor se perdió durante la eliminación y no volvió a tiempo. No se sabe si el transporte se eliminó.",
+      "removal-undone": "La conexión con el visor se perdió durante la eliminación, y el visor aún muestra un transporte que debía eliminarse. No se eliminó o se volvió a crear."
     },
     "list": {
       "search-transports": "Filtrar por ID, clave, tipo, etiqueta o nombre de host"

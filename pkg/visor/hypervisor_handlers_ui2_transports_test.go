@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"sync"
 	"testing"
@@ -106,6 +107,10 @@ type transportsFixture struct {
 // the connection, two to the visor called "attic", and one to a stranger.
 func newTransportsFixture(t *testing.T) *transportsFixture {
 	t.Helper()
+	wait, poll := ui2VisorReturnWait, ui2VisorReturnPoll
+	ui2VisorReturnWait, ui2VisorReturnPoll = time.Second, 10*time.Millisecond
+	t.Cleanup(func() { ui2VisorReturnWait, ui2VisorReturnPoll = wait, poll })
+
 	hvPK, _ := cipher.GenerateKeyPair()
 	pk, _ := cipher.GenerateKeyPair()
 	named, _ := cipher.GenerateKeyPair()
@@ -142,6 +147,80 @@ func newTransportsFixture(t *testing.T) *transportsFixture {
 	return f
 }
 
+func TestUI2TransportsRemoveCarrier(t *testing.T) {
+	for name, silent := range map[string]bool{"ended": false, "silent": true} {
+		t.Run(name, func(t *testing.T) {
+			f := newTransportsFixture(t)
+			f.conn.silent = silent
+			started := time.Now()
+			code, body := ui2HX(t, http.MethodDelete, f.base+"/"+f.conn.carrier.String(), "", "")
+			require.Equal(t, http.StatusOK, code, body)
+			require.Contains(t, body, "Delete operation completed.")
+			require.NotContains(t, body, "EOF")
+			require.Contains(t, body, f.visor.ids()[0].String(), "the list comes over the new connection")
+			require.Less(t, time.Since(started), 2*time.Second)
+			require.Len(t, f.visor.ids(), 3)
+		})
+	}
+}
+
+func TestUI2TransportsRemoveUnchecked(t *testing.T) {
+	f := newTransportsFixture(t)
+	f.returns = false
+	code, body := ui2HX(t, http.MethodDelete, f.base+"/"+f.conn.carrier.String(), "", "")
+	require.Equal(t, http.StatusInternalServerError, code)
+	require.Contains(t, body, "It is not known whether the transport was removed.")
+
+	// A refresh keeps the list on the page rather than showing a total of 0.
+	code, body = ui2HX(t, http.MethodGet, f.base+"/body", "", "")
+	require.Equal(t, http.StatusServiceUnavailable, code)
+	require.Contains(t, body, "connection is shut down")
+}
+
+func TestUI2TransportsRemoveAll(t *testing.T) {
+	f := newTransportsFixture(t)
+	code, body := ui2HX(t, http.MethodDelete, f.base, "", "")
+	require.Equal(t, http.StatusOK, code, body)
+	require.Empty(t, f.visor.ids())
+	require.NotContains(t, body, "shut down")
+	require.Contains(t, body, "Delete operation completed.")
+}
+
+func TestUI2TransportsRemoveMatches(t *testing.T) {
+	f := newTransportsFixture(t)
+	before := f.visor.ids()
+	_, body := ui2HX(t, http.MethodGet, f.base+"/body", "", "")
+	require.Contains(t, body, ">Remove all</button>")
+	require.Contains(t, body, "Remove every transport")
+
+	_, body = ui2HX(t, http.MethodGet, f.base+"/body?q=ATTIC", "", "")
+	require.Contains(t, body, ">Remove matches (2)</button>")
+	require.Contains(t, body, "that match the search (2)?")
+
+	code, body := ui2HX(t, http.MethodDelete, f.base+"?q=attic", "", "")
+	require.Equal(t, http.StatusOK, code, body)
+	require.Equal(t, []uuid.UUID{before[0], before[3]}, f.visor.ids())
+
+	code, _ = ui2HX(t, http.MethodDelete, f.base+"?q=nothing-like-it", "", "")
+	require.Equal(t, http.StatusOK, code)
+	require.Len(t, f.visor.ids(), 2)
+
+	// A label is kept in the browser, which sends the key it belongs to.
+	code, _ = ui2HX(t, http.MethodDelete, f.base+"?"+url.Values{"q": {"my label"}, "label_ids": {before[3].String()}}.Encode(), "", "")
+	require.Equal(t, http.StatusOK, code)
+	require.Equal(t, []uuid.UUID{before[0]}, f.visor.ids())
+}
+
+func TestUI2TransportsHostName(t *testing.T) {
+	f := newTransportsFixture(t)
+	ids := f.visor.ids()
+	_, body := ui2HX(t, http.MethodGet, f.base+"/body?q=ATTIC", "", "")
+	require.Contains(t, body, ids[1].String())
+	require.Contains(t, body, ids[2].String())
+	require.NotContains(t, body, ids[3].String())
+	require.Contains(t, body, `data-host-for="`+f.named.Hex()+`">attic</span>`)
+}
+
 // The estimate of the capacity is 70 MiB/s here, and nothing moves.
 func TestUI2TransportsThroughputMeasured(t *testing.T) {
 	f := newTransportsFixture(t)
@@ -168,13 +247,4 @@ func TestTransportRateSample(t *testing.T) {
 	require.Empty(t, table.sample("a", tps, start.Add(30*time.Second)), "a counter that went back")
 	require.Empty(t, table.sample("a", tps, start.Add(2*time.Minute)), "an old count says nothing about now")
 	require.Len(t, table.visors, 1)
-}
-func TestUI2TransportsHostName(t *testing.T) {
-	f := newTransportsFixture(t)
-	ids := f.visor.ids()
-	_, body := ui2HX(t, http.MethodGet, f.base+"/body?q=ATTIC", "", "")
-	require.Contains(t, body, ids[1].String())
-	require.Contains(t, body, ids[2].String())
-	require.NotContains(t, body, ids[3].String())
-	require.Contains(t, body, `data-host-for="`+f.named.Hex()+`">attic</span>`)
 }
