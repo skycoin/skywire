@@ -19,6 +19,8 @@ updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
 ### Fixed
 
+- A file manager on Linux can delete a folder with files in it on a folder mounted with `pty fs mount`. It
+  stopped with "input/output error", because the mount did not say that the folder was not empty.
 - Long pages of the visor UI show an arrow after one screen of scrolling. It leads back to the top.
 - The Skynet page marks ports and named sites that everyone can reach with a color. It no longer says that a
   whitelist protects the landing page on port 80, which every visor can open.

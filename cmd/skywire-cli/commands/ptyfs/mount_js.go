@@ -17,6 +17,7 @@ import (
 	"path"
 	"path/filepath"
 	"sync"
+	"syscall"
 	"syscall/js"
 	"time"
 
@@ -428,7 +429,7 @@ func (m *browserMount) provider(onUnmount func()) (js.Value, func()) {
 		})
 	}
 	pathOp("mkdir", func(c *sftp.Client, a []js.Value) error { return c.Mkdir(m.remote(a[0].String())) })
-	pathOp("rmdir", func(c *sftp.Client, a []js.Value) error { return c.RemoveDirectory(m.remote(a[0].String())) })
+	pathOp("rmdir", func(c *sftp.Client, a []js.Value) error { return dirRemove(c, m.remote(a[0].String())) })
 	pathOp("unlink", func(c *sftp.Client, a []js.Value) error { return c.Remove(m.remote(a[0].String())) })
 	pathOp("rename", func(c *sftp.Client, a []js.Value) error {
 		from, to := m.remote(a[0].String()), m.remote(a[1].String())
@@ -576,6 +577,8 @@ func jsErr(err error) js.Value {
 	switch {
 	case errors.As(err, &se):
 		code = se.code
+	case errors.Is(err, syscall.ENOTEMPTY): // also an fs.ErrExist
+		code = "ENOTEMPTY"
 	case errors.Is(err, fs.ErrNotExist):
 		code = "ENOENT"
 	case errors.Is(err, fs.ErrExist):
