@@ -45,6 +45,15 @@ func TestUI2SkynetSites(t *testing.T) {
 	require.Contains(t, body, `href="http://blog.`+visorPK.DNSLabel()+`.skynet/"`)
 	require.Contains(t, body, `href="http://blog.example.com.`+visorPK.DNSLabel()+`.skynet/"`)
 
+	// The landing page is open whatever the whitelist, and the site has a key.
+	everyone := `<span class="badge warn-text">everyone</span>`
+	require.Contains(t, body, "landing page, open to everyone")
+	require.NotContains(t, body, "Once you add a key, only the keys you add can.")
+	require.NotContains(t, body, everyone)
+	ui2SkynetOp(t, base, "site-add", url.Values{"site": {"open"}, "proxy_addr": {"8081"}})
+	require.Contains(t, ui2SkynetOp(t, base, "site-save", url.Values{"site": {"open"}, "proxy_addr": {"8081"}}), everyone)
+	ui2SkynetOp(t, base, "site-remove", url.Values{"site": {"open"}})
+
 	// Settings the forms do not show stay, as a site set up on the CLI has them.
 	api.ports[0].Label = "web"
 	api.ports[0].Vhosts[0].Sites = []string{"shop.example.com"}

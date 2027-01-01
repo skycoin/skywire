@@ -80,6 +80,7 @@ templ Layout(title string) {
 			<main>
 				{ children... }
 			</main>
+			<button class="to-top" type="button" data-to-top hidden title={ T(ctx, "ui2.to-top") } aria-label={ T(ctx, "ui2.to-top") }><span class="mi">expand_more</span></button>
 			if From(ctx).CallPK != "" {
 				<div id="voice-ring" class="voice-ring" hidden data-voice-ring-url={ VisorURL(From(ctx).CallPK, "chat/voice/ring") } data-voice-audio-resume={ T(ctx, "skychat.voice.audio-resume") }></div>
 			}

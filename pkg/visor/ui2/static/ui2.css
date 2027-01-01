@@ -39,6 +39,13 @@ body {
   box-shadow: inset 0 0 200px 0 var(--glow);
   min-height: 100vh;
 }
+/* Above the help button, which hv-tour.js places in the corner. */
+.to-top {
+  position: fixed; right: 14px; bottom: 70px; z-index: 50; width: 44px; height: 44px; border-radius: 50%; cursor: pointer;
+  display: grid; place-items: center; background: var(--bg-2); color: inherit; border: 1px solid rgba(var(--fg), 0.35);
+}
+.to-top[hidden] { display: none; }
+.to-top .mi { transform: rotate(180deg); }
 main { padding: 16px; max-width: 1280px; margin: 0 auto; }
 a { color: var(--accent); }
 h1 { font-size: 1.25rem; font-weight: 700; margin: 0; }

@@ -113,7 +113,13 @@ func (s Skynet) siteHost(name string) string {
 // showsVisorPages reports a port that shows the visor's own pages: one set to,
 // or port 80 without a website.
 func showsVisorPages(p visorapi.ForwardedPort) bool {
-	return p.VisorPages || p.Port == visorapi.VhostsPort && p.ProxyAddr == "" && p.LocalPort == 0
+	return p.VisorPages || landingPageOnly(p)
+}
+
+// landingPageOnly reports a port 80 entry without a website. Its whitelist does
+// not apply, since every visor can open the landing page.
+func landingPageOnly(p visorapi.ForwardedPort) bool {
+	return p.Port == visorapi.VhostsPort && p.ProxyAddr == "" && p.LocalPort == 0
 }
 
 // portRemovable is false for a port 80 entry that only holds sites, which are
@@ -275,8 +281,10 @@ templ skynetAccessRow(s Skynet, p visorapi.ForwardedPort) {
 			<details open?={ s.AccessOpen == p.Port }>
 				<summary>
 					{ T(ctx, "ui2.skynet.access") }:
-					if len(p.Whitelist) == 0 {
-						{ T(ctx, "ui2.skynet.everyone") }
+					if landingPageOnly(p) {
+						{ T(ctx, "ui2.skynet.landing-everyone") }
+					} else if len(p.Whitelist) == 0 {
+						@skynetEveryoneBadge()
 					} else {
 						{ T(ctx, "ui2.skynet.keys-only", "n", itoa(len(p.Whitelist))) }
 					}
@@ -298,12 +306,19 @@ templ skynetAccessRow(s Skynet, p visorapi.ForwardedPort) {
 					<input class="pk-input" name="whitelist" required autocomplete="off" spellcheck="false" placeholder={ T(ctx, "ui2.skynet.access-key") } aria-label={ T(ctx, "ui2.skynet.access-key") }/>
 					<button class="btn sm primary" type="submit"><span class="mi">add</span>{ T(ctx, "ui2.skynet.access-add") }</button>
 				</form>
-				if len(p.Whitelist) == 0 {
+				if landingPageOnly(p) {
+					<p class="small dim">{ T(ctx, "ui2.skynet.landing-help") }</p>
+				} else if len(p.Whitelist) == 0 {
 					<p class="small dim">{ T(ctx, "ui2.skynet.access-first-help") }</p>
 				}
 			</details>
 		</td>
 	</tr>
+}
+
+// skynetEveryoneBadge marks a port or site without a whitelist.
+templ skynetEveryoneBadge() {
+	<span class="badge warn-text">{ T(ctx, "ui2.skynet.everyone") }</span>
 }
 
 templ skynetAccessItem(s Skynet, p visorapi.ForwardedPort, k skynetAccessKey) {
@@ -415,7 +430,7 @@ templ skynetSiteSettingsRow(s Skynet, v visorapi.Vhost) {
 				<summary>
 					{ T(ctx, "ui2.skynet.site-settings") }:
 					if len(v.Whitelist) == 0 {
-						{ T(ctx, "ui2.skynet.everyone") }
+						@skynetEveryoneBadge()
 					} else {
 						{ T(ctx, "ui2.skynet.keys-only", "n", itoa(len(v.Whitelist))) }
 					}

@@ -1007,6 +1007,7 @@
     }
   },
   "ui2": {
+    "to-top": "Volver arriba",
     "chat": {
       "post-blocked": {
         "banned": "Estás vetado en este grupo.",
