@@ -778,7 +778,7 @@ document.addEventListener('DOMContentLoaded', function () {
 		} catch (_) { return; }
 		document.querySelectorAll('[data-labels] [data-label-for]').forEach(function (a) {
 			var pk = a.getAttribute('data-label-for'), lab = m[pk], h = a.closest('td, div').parentNode.querySelector('[data-host-for="' + pk + '"]');
-			if (a.hasAttribute('data-label-only')) { a.textContent = lab || ''; a.hidden = !lab; return; }
+			if (a.hasAttribute('data-label-only')) { a.textContent = lab || ''; a.hidden = !lab; if (h) h.hidden = !!lab; return; }
 			if (lab) a.textContent = lab;
 			if (h) h.hidden = !lab || h.textContent === lab;
 		});

@@ -62,8 +62,10 @@ func (hv *Hypervisor) ui2LoadTransports(ctx *httpCtx, r *http.Request) ui2.Trans
 		errs = append(errs, err.Error())
 	}
 	t := ui2.TransportsOf(pk, tps, pts)
+	hosts := hv.ui2HostNames()
 	for i := range t.List {
 		x := &t.List[i]
+		x.Host = hosts[x.Remote]
 		if rate, ok := rates[x.ID]; ok {
 			x.SetThroughput(rate)
 		}

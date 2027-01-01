@@ -1129,6 +1129,9 @@
     },
     "transports": {
       "throughput-info": "Bytes enviados y recibidos por segundo desde la última actualización"
+    },
+    "list": {
+      "search-transports": "Filtrar por ID, clave, tipo, etiqueta o nombre de host"
     }
   },
   "tray": {

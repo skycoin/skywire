@@ -2423,7 +2423,7 @@
     "try": "Try new UI",
     "try-tooltip": "Open this page in the new server rendered UI",
     "list": {
-      "search-transports": "Filter by ID, key, type or label",
+      "search-transports": "Filter by ID, key, type, label or host name",
       "search-rules": "Filter by key, type, visor or transport",
       "showing": "{{ from }}–{{ to }} of {{ total }}",
       "page": "Page {{ n }} of {{ of }}",

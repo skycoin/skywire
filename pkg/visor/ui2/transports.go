@@ -15,10 +15,12 @@ import (
 // Transport is one row of the transports tab. A persistent transport that is
 // not up has no ID and Offline set, as the Angular list shows it.
 type Transport struct {
-	ID         string
-	Remote     string
-	Type       string
-	Label      string
+	ID     string
+	Remote string
+	Type   string
+	Label  string
+	// Host is the host name of Remote when this hypervisor knows it.
+	Host       string
 	Latency    string
 	Throughput string
 	Sent       string
@@ -175,7 +177,7 @@ var transportSorts = map[string]func(a, b Transport) int{
 func (t *Transports) Select(q ListQuery) {
 	rows := make([]Transport, 0, len(t.List))
 	for _, x := range t.List {
-		if q.Match(x.ID, x.Remote, x.Type, x.Label) {
+		if q.Match(x.ID, x.Remote, x.Type, x.Label, x.Host) {
 			rows = append(rows, x)
 		}
 	}

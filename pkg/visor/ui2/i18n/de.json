@@ -745,6 +745,9 @@
     },
     "transports": {
       "throughput-info": "Gesendete und empfangene Bytes pro Sekunde seit der letzten Aktualisierung"
+    },
+    "list": {
+      "search-transports": "Nach ID, Schlüssel, Typ, Bezeichnung oder Hostname filtern"
     }
   },
   "tray": {

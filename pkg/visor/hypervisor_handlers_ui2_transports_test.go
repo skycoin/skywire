@@ -169,3 +169,12 @@ func TestTransportRateSample(t *testing.T) {
 	require.Empty(t, table.sample("a", tps, start.Add(2*time.Minute)), "an old count says nothing about now")
 	require.Len(t, table.visors, 1)
 }
+func TestUI2TransportsHostName(t *testing.T) {
+	f := newTransportsFixture(t)
+	ids := f.visor.ids()
+	_, body := ui2HX(t, http.MethodGet, f.base+"/body?q=ATTIC", "", "")
+	require.Contains(t, body, ids[1].String())
+	require.Contains(t, body, ids[2].String())
+	require.NotContains(t, body, ids[3].String())
+	require.Contains(t, body, `data-host-for="`+f.named.Hex()+`">attic</span>`)
+}

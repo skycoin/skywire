@@ -2423,7 +2423,7 @@
     "try": "试用新界面",
     "try-tooltip": "在新的服务端渲染界面中打开此页面",
     "list": {
-      "search-transports": "按 ID、公钥、类型或标签筛选",
+      "search-transports": "按 ID、公钥、类型、标签或主机名筛选",
       "search-rules": "按键、类型、Visor 或传输筛选",
       "showing": "第 {{ from }}–{{ to }} 项，共 {{ total }} 项",
       "page": "第 {{ n }} / {{ of }} 页",

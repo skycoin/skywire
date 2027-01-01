@@ -2,6 +2,7 @@
 package visor
 
 import (
+	"os"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -61,4 +62,17 @@ func (t *transportRateTable) sample(pk string, tps []*visorapi.TransportSummary,
 	}
 	t.visors[pk] = next
 	return next.rates
+}
+
+// ui2HostNames are the host names of this hypervisor's visors and of its own, by key.
+func (hv *Hypervisor) ui2HostNames() map[string]string {
+	names := map[string]string{}
+	for _, known := range hv.snapshotKnownVisors() {
+		names[known.PK.Hex()] = known.Hostname
+	}
+	// A browser tab has no host name of its own.
+	if name, err := os.Hostname(); err == nil && !ui2HypervisorWasm {
+		names[hv.c.PK.Hex()] = name
+	}
+	return names
 }

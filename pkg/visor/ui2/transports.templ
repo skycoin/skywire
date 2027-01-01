@@ -176,6 +176,9 @@ templ transportRow(t Transports, x Transport) {
 		<td class="mono small" data-label={ T(ctx, "transports.remote-node") }>
 			<span class="key" data-copy={ x.Remote }>{ x.Remote }</span>
 			<span class="badge" data-label-for={ x.Remote } data-label-only hidden></span>
+			if x.Host != "" {
+				<span class="badge" data-host-for={ x.Remote }>{ x.Host }</span>
+			}
 		</td>
 		<td data-label={ T(ctx, "transports.type") }>
 			{ x.Type }
