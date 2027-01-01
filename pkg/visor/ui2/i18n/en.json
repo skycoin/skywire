@@ -2223,6 +2223,7 @@
     "visors-count": "{{ n }} visors",
     "no-session": "Your session ended. Log in again.",
     "unreachable": "The hypervisor did not answer.",
+    "to-top": "Back to the top",
     "language": "Language",
     "menu": "Menu",
     "password-confirm": "Confirm password",

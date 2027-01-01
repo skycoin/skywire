@@ -3227,3 +3227,19 @@ document.addEventListener('DOMContentLoaded', function () {
 	});
 	window.addEventListener('blur', function () { setTimeout(frameFit, 0); });
 })();
+
+(function () {
+	// The arrow back to the top shows once a whole screen is scrolled away.
+	var button;
+	function show() {
+		button = button || document.querySelector('[data-to-top]');
+		if (button) button.hidden = window.scrollY < window.innerHeight;
+	}
+	window.addEventListener('scroll', show, { passive: true });
+	document.addEventListener('htmx:afterSettle', show);
+	document.addEventListener('click', function (e) {
+		if (!e.target.closest('[data-to-top]')) return;
+		var still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+		window.scrollTo({ top: 0, behavior: still ? 'auto' : 'smooth' });
+	});
+})();

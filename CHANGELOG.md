@@ -19,6 +19,7 @@ updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
 ### Fixed
 
+- Long pages of the visor UI show an arrow after one screen of scrolling. It leads back to the top.
 - The Skynet page marks ports and named sites that everyone can reach with a color. It no longer says that a
   whitelist protects the landing page on port 80, which every visor can open.
 - `skywire cli got` over skynet sends a Host header that you set, so it reaches named sites as it does over DMSG.

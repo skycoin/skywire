@@ -624,6 +624,7 @@
     }
   },
   "ui2": {
+    "to-top": "Voltar ao topo",
     "chat": {
       "post-blocked": {
         "banned": "Você foi banido deste grupo.",

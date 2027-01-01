@@ -2223,6 +2223,7 @@
     "visors-count": "{{ n }} 个 Visor",
     "no-session": "会话已结束，请重新登录。",
     "unreachable": "Hypervisor 没有响应。",
+    "to-top": "回到顶部",
     "language": "语言",
     "menu": "菜单",
     "password-confirm": "确认密码",
