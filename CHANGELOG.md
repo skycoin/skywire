@@ -19,6 +19,9 @@ updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
 ### Fixed
 
+- The Skynet page marks ports and named sites that everyone can reach with a color. It no longer says that a
+  whitelist protects the landing page on port 80, which every visor can open.
+- `skywire cli got` over skynet sends a Host header that you set, so it reaches named sites as it does over DMSG.
 - Windows: the tray icon comes back after an update, for each user who had it open. It stayed away until the
   next login. The update to this version still runs the old program, so it works from the next one on.
 - UDP sockets that a visor opens through the host bridge work again after a reconnect when their port was still

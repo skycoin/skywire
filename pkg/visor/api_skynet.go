@@ -8,10 +8,22 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/skycoin/skywire/pkg/visor/visorapi"
 )
+
+// skynetHTTPHost is the Host of a request, which names the site on a visor with
+// several, and is the dialed address without a Host header.
+func skynetHTTPHost(req visorapi.SkynetHTTPRequest) string {
+	for k, v := range req.Header {
+		if strings.EqualFold(k, "Host") && v != "" {
+			return v
+		}
+	}
+	return fmt.Sprintf("%s:%d", req.PK.Hex(), req.Port)
+}
 
 // SkynetHTTP performs an HTTP request over skynet using the visor's router.
 func (v *Visor) SkynetHTTP(req visorapi.SkynetHTTPRequest) (*visorapi.SkynetHTTPResponse, error) {
@@ -56,7 +68,7 @@ func (v *Visor) SkynetHTTP(req visorapi.SkynetHTTPRequest) (*visorapi.SkynetHTTP
 	if err != nil {
 		return nil, fmt.Errorf("failed to create request: %w", err)
 	}
-	httpReq.Host = fmt.Sprintf("%s:%d", req.PK.Hex(), req.Port)
+	httpReq.Host = skynetHTTPHost(req)
 	// This is a new stream, so apply the clearnet header policy and drop hop-by-hop headers.
 	applyBrowseHeaders(httpReq, req.Header)
 
