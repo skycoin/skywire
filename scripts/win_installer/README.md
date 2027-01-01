@@ -53,7 +53,8 @@ with the computer on and off. Windows asks for administrator rights then.
 `skywire.bat` in the install folder still runs the visor in a window, without the service.
 
 An update stops the service and starts it again only if it ran before. It keeps the
-start at boot on or off. An uninstall removes the service.
+start at boot on or off. It also opens the tray icon again for each user who had it open.
+An uninstall removes the service.
 
 The service runs as LocalSystem, because the VPN needs to create adapters and
 routes. The installer therefore lets only administrators write to the install folder
