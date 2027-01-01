@@ -122,6 +122,56 @@ func TestHostBridgeSocketsSurviveReconnect(t *testing.T) {
 	_ = conn.Close() //nolint:errcheck
 }
 
+// A UDP port that is still held at the reconnect is bound once it is free, and a reader
+// that waits since before then gets its datagrams.
+func TestHostBridgePacketConnPortHeldAtReconnect(t *testing.T) {
+	const token = "fedcba9876543210"
+	srv, err := hostbridge.NewServer(hostbridge.Config{Token: token})
+	require.NoError(t, err)
+	bl, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = bl.Close() }) //nolint:errcheck
+	go srv.Serve(bl)                     //nolint:errcheck
+	proxy := newCutProxy(t, bl.Addr().String())
+
+	var s hostBridgeSockets
+	s.attach(bridgeClient(t, proxy.l.Addr().String(), token))
+	pc, err := s.ListenPacket("udp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer pc.Close() //nolint:errcheck
+	got := make(chan string, 1)
+	go func() {
+		b := make([]byte, 100)
+		if n, _, err := pc.ReadFrom(b); err == nil {
+			got <- string(b[:n])
+		}
+	}()
+
+	proxy.cut()
+	s.attach(nil)
+	var held net.PacketConn
+	require.Eventually(t, func() bool {
+		held, err = net.ListenPacket("udp", pc.LocalAddr().String())
+		return err == nil
+	}, 5*time.Second, 10*time.Millisecond)
+	s.attach(bridgeClient(t, proxy.l.Addr().String(), token))
+	require.NoError(t, held.Close())
+
+	host, err := net.ListenPacket("udp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer host.Close() //nolint:errcheck
+	require.Eventually(t, func() bool {
+		_, err := host.WriteTo([]byte("late"), pc.LocalAddr())
+		require.NoError(t, err)
+		select {
+		case m := <-got:
+			return m == "late"
+		default:
+			return false
+		}
+	}, 10*time.Second, 50*time.Millisecond)
+}
+
 // A host address bound before the bridge connects, on a port another
 // listener still holds, is listening once both clear.
 func TestHostBridgeHostListenDeferred(t *testing.T) {

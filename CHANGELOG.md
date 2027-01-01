@@ -19,6 +19,8 @@ updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
 ### Fixed
 
+- UDP sockets that a visor opens through the host bridge work again after a reconnect when their port was still
+  in use at that moment. They stayed dead until the next reconnect.
 - The Files page keeps long file names in their own column, and the checkbox no longer covers the heading on
   a phone.
 - The Transports page shows what a transport really moves per second instead of an estimate, finds transports by

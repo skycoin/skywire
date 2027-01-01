@@ -55,15 +55,19 @@ func (s *hostBridgeSockets) attach(c *hostbridge.Client) {
 			_ = l.bind(c) //nolint:errcheck // keepBound retries and logs
 		}
 		for _, p := range pcs {
-			if err := p.rebind(c); err != nil && s.log != nil {
-				s.log.WithError(err).WithField("addr", p.addr).Warn("Could not bind UDP again on the bridge's host")
-			}
+			_ = p.rebind(c) //nolint:errcheck // keepBound retries and logs
 		}
 	}
+	s.wakeReaders()
+}
+
+// wakeReaders ends the wait of every reader that has no socket.
+func (s *hostBridgeSockets) wakeReaders() {
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.init()
 	close(s.changed)
 	s.changed = make(chan struct{})
-	s.mu.Unlock()
 }
 
 func (s *hostBridgeSockets) current() (*hostbridge.Client, error) {
@@ -75,7 +79,7 @@ func (s *hostBridgeSockets) current() (*hostbridge.Client, error) {
 	return s.client, nil
 }
 
-// next returns a channel closed after the next attach.
+// next returns a channel closed after the next attach or late bind.
 func (s *hostBridgeSockets) next() <-chan struct{} {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -141,6 +145,7 @@ func (s *hostBridgeSockets) ListenPacket(network, addr string) (net.PacketConn, 
 	s.mu.Lock()
 	s.pcs[p] = struct{}{}
 	s.mu.Unlock()
+	go p.keepBound()
 	return p, nil
 }
 
@@ -232,28 +237,31 @@ func (l *durableListener) pump(inner net.Listener) {
 }
 
 // keepBound binds l again whenever a session is up and l is not listening, for example
-// when the port was still held. It logs only on changes.
-func (l *durableListener) keepBound() {
+// when the port was still held.
+func (l *durableListener) keepBound() { l.s.keepBound(l.done, l.bind, l.Addr) }
+
+// keepBound calls bind every second until done is closed. It logs only on changes.
+func (s *hostBridgeSockets) keepBound(done <-chan struct{}, bind func(*hostbridge.Client) error, addr func() net.Addr) {
 	t := time.NewTicker(time.Second)
 	defer t.Stop()
 	var failing error
 	for {
 		select {
-		case <-l.done:
+		case <-done:
 			return
 		case <-t.C:
 		}
-		c, err := l.s.current()
+		c, err := s.current()
 		if err != nil {
 			continue
 		}
-		err = l.bind(c)
-		if log := l.s.log; log != nil {
+		err = bind(c)
+		if s.log != nil {
 			switch {
 			case err != nil && failing == nil:
-				log.WithError(err).WithField("addr", l.Addr()).Warn("Could not listen on the bridge's host, retrying")
+				s.log.WithError(err).WithField("addr", addr()).Warn("Could not listen on the bridge's host, retrying")
 			case err == nil && failing != nil:
-				log.WithField("addr", l.Addr()).Info("Listening on the bridge's host again")
+				s.log.WithField("addr", addr()).Info("Listening on the bridge's host again")
 			}
 		}
 		failing = err
@@ -298,15 +306,44 @@ type durablePacketConn struct {
 	addr    string
 	bound   net.Addr
 
+	// bindMu serializes binds, which wait on the bridge, so mu stays short.
+	bindMu        sync.Mutex
 	mu            sync.Mutex
 	inner         net.PacketConn
+	client        *hostbridge.Client
 	readDeadline  time.Time
 	writeDeadline time.Time
 	once          sync.Once
 	done          chan struct{}
 }
 
+// keepBound binds p again when its port was still held at the reconnect.
+func (p *durablePacketConn) keepBound() {
+	p.s.keepBound(p.done, func(c *hostbridge.Client) error {
+		if p.boundOn(c) {
+			return nil
+		}
+		err := p.rebind(c)
+		if err == nil {
+			p.s.wakeReaders()
+		}
+		return err
+	}, p.LocalAddr)
+}
+
+func (p *durablePacketConn) boundOn(c *hostbridge.Client) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.inner != nil && p.client == c
+}
+
+// rebind opens the socket on c unless it is open there already.
 func (p *durablePacketConn) rebind(c *hostbridge.Client) error {
+	p.bindMu.Lock()
+	defer p.bindMu.Unlock()
+	if p.boundOn(c) {
+		return nil
+	}
 	inner, err := c.ListenPacket(p.network, p.addr)
 	if err != nil {
 		return err
@@ -327,7 +364,7 @@ func (p *durablePacketConn) rebind(c *hostbridge.Client) error {
 	}
 	_ = inner.SetReadDeadline(p.readDeadline)   //nolint:errcheck
 	_ = inner.SetWriteDeadline(p.writeDeadline) //nolint:errcheck
-	p.inner = inner
+	p.inner, p.client = inner, c
 	return nil
 }
 
