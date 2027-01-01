@@ -101,8 +101,8 @@ templ TransportsBody(t Transports) {
 		@ListState(t.Pager)
 		<div class="bar">
 			@PagerNav(t.Pager, t.url("/body"), "#tp-body")
-			if t.Online() > 0 {
-				<button class="btn warn sm" type="button" hx-delete={ t.url("") } hx-confirm={ T(ctx, "ui2.transports.remove-all-confirm") } hx-target="#tp-body" hx-swap="outerHTML">{ T(ctx, "ui2.transports.remove-all") }</button>
+			if len(t.Matched) > 0 {
+				<button class="btn warn sm" type="button" hx-delete={ t.url("") } hx-vals={ t.removeVals() } hx-confirm={ t.removeQuestion(ctx) } hx-target="#tp-body" hx-swap="outerHTML">{ t.removeText(ctx) }</button>
 			}
 		</div>
 		if len(t.List) == 0 {
@@ -176,6 +176,9 @@ templ transportRow(t Transports, x Transport) {
 		<td class="mono small" data-label={ T(ctx, "transports.remote-node") }>
 			<span class="key" data-copy={ x.Remote }>{ x.Remote }</span>
 			<span class="badge" data-label-for={ x.Remote } data-label-only hidden></span>
+			if x.Host != "" {
+				<span class="badge" data-host-for={ x.Remote }>{ x.Host }</span>
+			}
 		</td>
 		<td data-label={ T(ctx, "transports.type") }>
 			{ x.Type }
@@ -186,7 +189,7 @@ templ transportRow(t Transports, x Transport) {
 		<td class="num small" data-label={ T(ctx, "common.uploaded") }>{ x.Sent }</td>
 		<td class="num small" data-label={ T(ctx, "common.downloaded") }>{ x.Recv }</td>
 		<td class="num small" data-label={ T(ctx, "transports.latency") }>{ x.Latency }</td>
-		<td class="num small" data-label={ T(ctx, "ui2.transports.throughput") }>{ x.Throughput }</td>
+		<td class="num small" data-label={ T(ctx, "ui2.transports.throughput") } title={ T(ctx, "ui2.transports.throughput-info") }>{ x.Throughput }</td>
 		<td class="actions">
 			<button class="icon-btn" type="button" hx-get={ t.url("/" + x.ID + "/details") } hx-target="#tp-panel" hx-swap="innerHTML" title={ T(ctx, "transports.details.title") } aria-label={ T(ctx, "transports.details.title") }><span class="mi">info</span></button>
 			if !x.Offline {

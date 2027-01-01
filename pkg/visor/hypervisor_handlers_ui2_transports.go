@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/httputil"
@@ -22,7 +23,7 @@ func (hv *Hypervisor) ui2TransportsRoutes(r *httputil.Router) {
 	r.Get("/visors/{pk}/transports", hv.ui2Transports(false))
 	r.Get("/visors/{pk}/transports/body", hv.ui2Transports(true))
 	r.Get("/visors/{pk}/transports/{tid}/details", hv.withCtx(hv.ui2VisorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
-		t := ui2LoadTransports(ctx, r)
+		t, _ := hv.ui2LoadTransports(ctx, r) //nolint:errcheck // t.Err has it
 		for _, x := range t.List {
 			if x.ID == r.PathValue("tid") {
 				hv.render(w, r, ui2.TransportDetails(t, x))
@@ -32,10 +33,8 @@ func (hv *Hypervisor) ui2TransportsRoutes(r *httputil.Router) {
 		http.NotFound(w, r)
 	}))
 	r.Post("/visors/{pk}/transports", hv.ui2TransportAdd())
-	r.Delete("/visors/{pk}/transports/{tid}", hv.ui2TransportWrite(func(hv *Hypervisor, w http.ResponseWriter, r *http.Request, _ *httpCtx) bool {
-		return ui2CallAPI(w, r, hv.deleteTransport(), nil)
-	}, "transports.deleted"))
-	r.Delete("/visors/{pk}/transports", hv.ui2TransportWrite(ui2RemoveAllTransports, "transports.deleted"))
+	r.Delete("/visors/{pk}/transports/{tid}", hv.ui2TransportsRemove())
+	r.Delete("/visors/{pk}/transports", hv.ui2TransportsRemove())
 	r.Put("/visors/{pk}/transports/autoconnect", hv.ui2TransportWrite(func(hv *Hypervisor, w http.ResponseWriter, r *http.Request, _ *httpCtx) bool {
 		return ui2CallAPI(w, r, hv.putPublicAutoconnect(), publicAutoconnectReq{PublicAutoconnect: r.FormValue("on") != ""})
 	}, "transports.changes-made"))
@@ -46,18 +45,31 @@ func (hv *Hypervisor) ui2TransportsRoutes(r *httputil.Router) {
 	r.Put("/visors/{pk}/transports/port", hv.ui2TransportWrite(ui2SetTransportPort, "ui2.transports.port-saved"))
 }
 
-func ui2LoadTransports(ctx *httpCtx, r *http.Request) ui2.Transports {
+// ui2LoadTransports reads the tab. The error is the one of the transport list, without
+// which the tab has nothing to show.
+func (hv *Hypervisor) ui2LoadTransports(ctx *httpCtx, r *http.Request) (ui2.Transports, error) {
 	pk := r.PathValue("pk")
-	var errs []string
-	tps, err := ctx.API.Transports(nil, nil, true)
-	if err != nil {
-		errs = append(errs, err.Error())
-	}
+	tps, listErr := ctx.API.Transports(nil, nil, true)
 	pts, err := ctx.API.GetPersistentTransports()
-	if err != nil {
-		errs = append(errs, err.Error())
+	if listErr != nil {
+		err = listErr
 	}
 	t := ui2.TransportsOf(pk, tps, pts)
+	if err != nil {
+		t.Err = err.Error()
+	}
+	hosts := hv.ui2HostNames()
+	var rates map[string]float64
+	if listErr == nil {
+		rates = hv.transportRates.sample(pk, tps, time.Now())
+	}
+	for i := range t.List {
+		x := &t.List[i]
+		x.Host = hosts[x.Remote]
+		if rate, ok := rates[x.ID]; ok {
+			x.SetThroughput(rate)
+		}
+	}
 	if types, err := ctx.API.TransportTypes(); err == nil {
 		t.Types = types
 	}
@@ -76,17 +88,19 @@ func ui2LoadTransports(ctx *httpCtx, r *http.Request) ui2.Transports {
 			t.TransportPort = c.Transport.TransportPort
 		}
 	}
-	if len(errs) > 0 {
-		t.Err = errs[0]
-	}
 	t.Select(ui2.ParseListQuery(r.FormValue))
-	return t
+	return t, listErr
 }
 
 func (hv *Hypervisor) ui2Transports(body bool) http.HandlerFunc {
 	return hv.withCtx(hv.ui2VisorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
-		t := ui2LoadTransports(ctx, r)
+		t, err := hv.ui2LoadTransports(ctx, r)
 		if body {
+			// An empty list would read as if the visor had no transports.
+			if err != nil {
+				httputil.WriteJSON(w, r, http.StatusServiceUnavailable, err)
+				return
+			}
 			hv.render(w, r, ui2.TransportsBody(t), ui2.TransportsSummary(t, true))
 			return
 		}
@@ -103,9 +117,21 @@ func (hv *Hypervisor) ui2TransportWrite(op ui2TransportOp, done string) http.Han
 		if !op(hv, w, r, ctx) {
 			return
 		}
-		t := ui2LoadTransports(ctx, r)
-		hv.render(w, r, ui2.TransportsBody(t), ui2.TransportsSummary(t, true), ui2.TransportsPort(t, true), ui2.Toast(hv.ui2T(r, done), false))
+		t, err := hv.ui2LoadTransports(ctx, r)
+		hv.ui2TransportsWritten(w, r, t, err, done)
 	})
+}
+
+// ui2TransportsWritten answers a write with the new list and a toast, or with the toast
+// alone when the list could not be read.
+func (hv *Hypervisor) ui2TransportsWritten(w http.ResponseWriter, r *http.Request, t ui2.Transports, listErr error, done string) {
+	toast := ui2.Toast(hv.ui2T(r, done), false)
+	if listErr != nil {
+		w.Header().Set("HX-Reswap", "none")
+		hv.render(w, r, toast)
+		return
+	}
+	hv.render(w, r, ui2.TransportsBody(t), ui2.TransportsSummary(t, true), ui2.TransportsPort(t, true), toast)
 }
 
 // ui2SetTransportPort saves transport.transport_port. The visor binds the new
@@ -143,21 +169,6 @@ func (hv *Hypervisor) ui2TransportAdd() http.HandlerFunc {
 		}{tpType, remote}
 		return ui2CallAPI(w, r, hv.postTransport(), body)
 	}, "transports.dialog.success")
-}
-
-func ui2RemoveAllTransports(hv *Hypervisor, w http.ResponseWriter, r *http.Request, ctx *httpCtx) bool {
-	tps, err := ctx.API.Transports(nil, nil, false)
-	if err != nil {
-		httputil.WriteJSON(w, r, http.StatusInternalServerError, err)
-		return false
-	}
-	ids := make([]string, 0, len(tps))
-	for _, t := range tps {
-		if t != nil {
-			ids = append(ids, t.ID.String())
-		}
-	}
-	return ui2CallAPI(w, r, hv.deleteTransports(), ids)
 }
 
 func ui2SetPersistent(hv *Hypervisor, w http.ResponseWriter, r *http.Request, ctx *httpCtx) bool {

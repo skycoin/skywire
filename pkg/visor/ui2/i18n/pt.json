@@ -743,6 +743,16 @@
       "open-to-lan": "Rede local",
       "open-to-machine": "Apenas a máquina do visor",
       "shared-old-visor": "Conectado, mas este visor é antigo demais para manter a porta privada. A rede local pode acessá-la. Atualize o visor ou desconecte."
+    },
+    "transports": {
+      "throughput-info": "Bytes enviados e recebidos por segundo desde a última atualização",
+      "remove-matching": "Remover correspondências ({{ count }})",
+      "remove-matching-confirm": "Remover os transportes que correspondem à pesquisa ({{ count }})? Os persistentes podem ser criados novamente em breve.",
+      "removal-unchecked": "A conexão com o visor foi perdida durante a remoção e não voltou a tempo. Não se sabe se o transporte foi removido.",
+      "removal-undone": "A conexão com o visor foi perdida durante a remoção, e o visor ainda lista um transporte que deveria ter sido removido. Ele não foi removido ou foi criado novamente."
+    },
+    "list": {
+      "search-transports": "Filtrar por ID, chave, tipo, rótulo ou nome do host"
     }
   },
   "tray": {

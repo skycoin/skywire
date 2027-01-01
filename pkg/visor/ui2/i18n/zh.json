@@ -2245,7 +2245,12 @@
       "port-saved": "已保存。重启节点后使用新端口。",
       "port-invalid": "端口必须是 0 到 65535 之间的数字。",
       "forward-port": "如果在路由器后面，请在路由器上把端口 {{ port }}（TCP 和 UDP）转发到这台电脑。",
-      "forward-set-port": "如果在路由器后面，请在这里设置传输端口，并在路由器上把它（TCP 和 UDP）转发到这台电脑。直接连接互联网的电脑不需要端口。"
+      "forward-set-port": "如果在路由器后面，请在这里设置传输端口，并在路由器上把它（TCP 和 UDP）转发到这台电脑。直接连接互联网的电脑不需要端口。",
+      "throughput-info": "自上次刷新以来每秒发送和接收的字节数",
+      "remove-matching": "移除匹配项（{{ count }}）",
+      "remove-matching-confirm": "移除符合搜索条件的传输（{{ count }} 个）？持久传输可能很快会被重新创建。",
+      "removal-unchecked": "移除过程中与节点的连接中断，且未能及时恢复。无法确定传输是否已移除。",
+      "removal-undone": "移除过程中与节点的连接中断，节点仍列出本应移除的传输。它未被移除，或已被重新创建。"
     },
     "route-viz": "路由可视化",
     "alerts": {
@@ -2422,7 +2427,7 @@
     "try": "试用新界面",
     "try-tooltip": "在新的服务端渲染界面中打开此页面",
     "list": {
-      "search-transports": "按 ID、公钥、类型或标签筛选",
+      "search-transports": "按 ID、公钥、类型、标签或主机名筛选",
       "search-rules": "按键、类型、Visor 或传输筛选",
       "showing": "第 {{ from }}–{{ to }} 项，共 {{ total }} 项",
       "page": "第 {{ n }} / {{ of }} 页",

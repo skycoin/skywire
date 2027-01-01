@@ -742,6 +742,16 @@
       "open-to-lan": "Lokales Netzwerk",
       "open-to-machine": "Nur den Rechner des Visors",
       "shared-old-visor": "Verbunden, aber dieser Visor ist zu alt, um den Port privat zu halten. Das lokale Netzwerk kann ihn erreichen. Aktualisiere den Visor oder trenne die Verbindung."
+    },
+    "transports": {
+      "throughput-info": "Gesendete und empfangene Bytes pro Sekunde seit der letzten Aktualisierung",
+      "remove-matching": "Treffer entfernen ({{ count }})",
+      "remove-matching-confirm": "Die Transporte entfernen, die zur Suche passen ({{ count }})? Dauerhafte werden eventuell bald neu erstellt.",
+      "removal-unchecked": "Die Verbindung zum Visor ging beim Entfernen verloren und kam nicht rechtzeitig zurück. Es ist nicht bekannt, ob der Transport entfernt wurde.",
+      "removal-undone": "Die Verbindung zum Visor ging beim Entfernen verloren, und der Visor führt noch einen Transport auf, der entfernt werden sollte. Er wurde nicht entfernt oder neu erstellt."
+    },
+    "list": {
+      "search-transports": "Nach ID, Schlüssel, Typ, Bezeichnung oder Hostname filtern"
     }
   },
   "tray": {

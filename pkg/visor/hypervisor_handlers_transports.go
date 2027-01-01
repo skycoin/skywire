@@ -2,13 +2,9 @@
 package visor
 
 import (
-	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
 	"time"
-
-	"github.com/google/uuid"
 
 	"github.com/skycoin/skywire/pkg/cipher"
 	"github.com/skycoin/skywire/pkg/httputil"
@@ -97,51 +93,6 @@ func (hv *Hypervisor) deleteTransport() http.HandlerFunc {
 		}
 
 		httputil.WriteJSON(w, r, http.StatusOK, true)
-	})
-}
-
-func (hv *Hypervisor) deleteTransports() http.HandlerFunc {
-	return hv.withCtx(hv.visorCtx, func(w http.ResponseWriter, r *http.Request, ctx *httpCtx) {
-		var transports []string
-		response := make(map[string]elementResponse)
-		err := json.NewDecoder(r.Body).Decode(&transports)
-		if err != nil {
-			httputil.WriteJSON(w, r, http.StatusBadRequest, err)
-			return
-		}
-		for _, transport := range transports {
-			transportBoxed, err := uuid.Parse(transport)
-			if err != nil {
-				response[transport] = elementResponse{
-					Success: false,
-					Error:   err.Error(),
-				}
-				continue
-			}
-			_, err = ctx.API.Transport(transportBoxed)
-			if err != nil {
-				if err.Error() == ErrNotFound.Error() {
-					errMsg := fmt.Errorf("transport of ID %s is not found", transportBoxed)
-					response[transport] = elementResponse{
-						Success: false,
-						Error:   errMsg.Error(),
-					}
-					continue
-				}
-			}
-
-			if err := ctx.API.RemoveTransport(transportBoxed); err != nil {
-				response[transport] = elementResponse{
-					Success: false,
-					Error:   err.Error(),
-				}
-				continue
-			}
-			response[transport] = elementResponse{
-				Success: true,
-			}
-		}
-		httputil.WriteJSON(w, r, http.StatusOK, response)
 	})
 }
 

@@ -19,6 +19,12 @@ updates may be generated with `scripts/changelog.sh <PR#lowest> <PR#highest>`
 
 ### Fixed
 
+- The Files page keeps long file names in their own column, and the checkbox no longer covers the heading on
+  a phone.
+- The Transports page shows what a transport really moves per second instead of an estimate, finds transports by
+  the host name of the other visor, and no longer fades all buttons at each refresh.
+- "Remove all" on the Transports page removes only the matches while a search is active.
+- Removing the transport that the hypervisor itself uses no longer shows "unexpected EOF" when it worked.
 - The Skycoin wallet in the browser turns off the forms that need a seed or a password when the page is
   opened over plain http from another device, and says why. The browser cannot save a wallet there.
 - A proxy request on a tunnel whose route just died moves to another tunnel after about a second. It used

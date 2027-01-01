@@ -2245,7 +2245,12 @@
       "port-saved": "Saved. Restart the visor to use the new port.",
       "port-invalid": "The port must be a number from 0 to 65535.",
       "forward-port": "Behind a router, forward port {{ port }}, both TCP and UDP, to this computer.",
-      "forward-set-port": "Behind a router, set a transport port here and forward it, both TCP and UDP, to this computer. A computer connected straight to the internet needs no port."
+      "forward-set-port": "Behind a router, set a transport port here and forward it, both TCP and UDP, to this computer. A computer connected straight to the internet needs no port.",
+      "throughput-info": "Bytes sent and received per second since the last refresh",
+      "remove-matching": "Remove matches ({{ count }})",
+      "remove-matching-confirm": "Remove the transports that match the search ({{ count }})? Persistent ones may be created again shortly.",
+      "removal-unchecked": "The connection to the visor was lost during the removal and did not come back in time. It is not known whether the transport was removed.",
+      "removal-undone": "The connection to the visor was lost during the removal, and the visor still lists a transport that was to be removed. It was not removed, or it was created again."
     },
     "route-viz": "Route visualizer",
     "alerts": {
@@ -2422,7 +2427,7 @@
     "try": "Try new UI",
     "try-tooltip": "Open this page in the new server rendered UI",
     "list": {
-      "search-transports": "Filter by ID, key, type or label",
+      "search-transports": "Filter by ID, key, type, label or host name",
       "search-rules": "Filter by key, type, visor or transport",
       "showing": "{{ from }}–{{ to }} of {{ total }}",
       "page": "Page {{ n }} of {{ of }}",

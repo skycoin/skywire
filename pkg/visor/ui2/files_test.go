@@ -2,6 +2,8 @@
 package ui2
 
 import (
+	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -41,4 +43,13 @@ func TestFilesSortNext(t *testing.T) {
 	require.True(t, FilesSort("-kind").Valid())
 	require.False(t, FilesSort("").Valid())
 	require.False(t, FilesSort("--name").Valid())
+}
+
+// The icon and the name share one flex row, so a long name cannot push its icon to a line
+// of its own.
+func TestFilesIconBesideName(t *testing.T) {
+	out := renderString(t, func(ctx context.Context, b *strings.Builder) error {
+		return filesRow(Files{PK: "pk", Path: "/"}, FilesEntry{Name: "sub", Path: "/sub", Folder: true}).Render(ctx, b)
+	})
+	require.Regexp(t, `<div class="files-entry"><span class="mi">folder</span>\s*<a [^>]*>sub</a>\s*</div>`, out)
 }

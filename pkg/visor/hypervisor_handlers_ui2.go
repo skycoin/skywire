@@ -306,6 +306,9 @@ const (
 	errUI2FilesName        = ui2Err("that is not a name for a file or folder")
 	errUI2FilesTaken       = ui2Err("something with that name is already there")
 	errUI2FilesAsleep      = ui2Err("the visor is not connected")
+
+	errUI2TransportsUnchecked = ui2Err("the connection was lost and the removal could not be checked")
+	errUI2TransportsUndone    = ui2Err("the connection was lost and a transport to remove is still listed")
 )
 
 // ui2ErrorKeys are the translation keys of the errors the ui2 handlers make.
@@ -324,6 +327,8 @@ var ui2ErrorKeys = []struct {
 	{errUI2FilesName, "files.bad-name"},
 	{errUI2FilesTaken, "files.taken"},
 	{errUI2FilesAsleep, "files.asleep"},
+	{errUI2TransportsUnchecked, "ui2.transports.removal-unchecked"},
+	{errUI2TransportsUndone, "ui2.transports.removal-undone"},
 	{visorapi.ErrPtyFsMountsNotKept, "ui2.errors.pty-fs-mounts-not-kept"},
 	{visorapi.ErrPtyFsMountDirTaken, "ui2.errors.pty-fs-mount-dir-taken"},
 	{ui2.ErrBadReplyReference, "ui2.errors.bad-reply"},
